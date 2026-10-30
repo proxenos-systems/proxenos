@@ -2950,6 +2950,9 @@ records what shipped and the evidence.)*
     still be running. 8319ba75 makes the live AVF pins fail, not skip, when
     opted in but unable to run. 5b750ef4 (the pre-push review round)
     narrows AVF destroy's unconfirmed WARN to the stop's own error.
+    07e22049 (#788's review round) makes both closes release the pending
+    maps through `forfeit_pending_handshake` (one list) and rewords their
+    unconfirmed WARN for the rollback caller.
   - **Rulings.** rr-audit-attribution-2 (2026-10-29, the operator's pick):
     both arms as proposed, #701's HCS arm kept. rr-audit-attribution-11
     (arbiter): the Resolved status waits for these proofs.
@@ -2963,22 +2966,21 @@ records what shipped and the evidence.)*
       `an_unconfirmed_create_rollback_forfeits_the_handshake_before_its_shutdown`.
     - Splices, authored and judged by a non-author verifier; panoptest
       0.5.0 on both boxes:
-      - splice A1 (`62f137889d8036a5`) at 5b750ef4: discriminate
-        `20261030-050929Z-91552-000000` MET, 1 selected / 1 failed;
-      - splice A2 (`5d862c1c3de51fea`) at 5b750ef4: discriminate
-        `20261030-050951Z-93001-000000` MET, 1 selected / 1 failed;
-      - AVF control `20261030-051011Z-94244-000000` VIOLATED, 2 passed.
-        Earlier AVF runs are superseded: those at 7879c629 because a pin
-        could then pass by skipping, those at 8319ba75 because 5b750ef4
-        changed `close_vm_with`;
-      - splice H1 (`919c7ad0228f67a6`) at 3b263c78 (mjolnir,
+      - splice A1 (`e0744083cf59f4e3`) at 07e22049: discriminate
+        `20261030-053927Z-47857-000000` MET, 1 selected / 1 failed;
+      - splice A2 (`9d11387cdf177bb8`) at 07e22049: discriminate
+        `20261030-054005Z-51122-000000` MET, 1 selected / 1 failed;
+      - AVF control `20261030-054031Z-52821-000000` VIOLATED, 2 passed;
+      - splice H1 (`ed4001d9943a5730`) at 07e22049 (mjolnir,
         `discriminate-package`, proxenos-sandbox): discriminate
-        `20261030-043742Z-33164-000000` MET, 1 selected / 1 failed;
-      - splice H2 (`30f3bc0818fa9252`) at 3b263c78: discriminate
-        `20261030-043808Z-16852-000000` MET, 1 selected / 1 failed;
-      - mjolnir control `20261030-043820Z-7132-000000` VIOLATED, 2 passed.
-        `native_windows_vm.rs` differs after 3b263c78 only in doc comments
-        (5b750ef4).
+        `20261030-053717Z-30980-000000` MET, 1 selected / 1 failed;
+      - splice H2 (`9b85456bd423311c`) at 07e22049: discriminate
+        `20261030-053743Z-22152-000000` MET, 1 selected / 1 failed;
+      - mjolnir control `20261030-053756Z-8620-000000` VIOLATED, 2 passed.
+      - Superseded, because the proved code changed after them: the AVF
+        runs at 7879c629 (a pin could then pass by skipping), 8319ba75 and
+        5b750ef4, and the HCS runs at 3b263c78 (07e22049 changed both
+        closes).
     - A1 drops the rollback, A2 and H2 the forfeit, H1 the `close_uvm`.
   - **Residuals.** An unconfirmed stop leaves the row and entry ACTIVE, with
     egress unregistered and the handshake forfeited:
@@ -3003,10 +3005,10 @@ records what shipped and the evidence.)*
     at ERROR, the cascade's other rows are still appended, and the first
     error is returned.
   - **Rulings.** rr-audit-attribution-3 (the operator's pick of the fetch;
-    no signature change). rr-audit-attribution-7 (the arbiter's provisional
-    PROCEED, for the operator's confirmation): revoke wins, so the
-    mark-then-append order stays and the atomicity half is an accepted
-    residual.
+    no signature change). rr-audit-attribution-7 (the arbiter's PROCEED
+    while the operator was away, confirmed by the operator on 2026-10-29):
+    revoke wins, so the mark-then-append order stays and the atomicity half
+    is an accepted residual.
   - **Pinned by**:
     - `a_revoke_rows_carry_the_owner_and_the_revoking_session` — splice S1
       (`ef6e21eaf25c4803`) at 7879c629: discriminate
@@ -3030,8 +3032,8 @@ records what shipped and the evidence.)*
     session close's failed walk moves the revocation generation before the
     mark, by t13/04's pinned order: a spurious re-check, never a missed one. Not yet
     landed: the invariants.md:2510 / harness-recipes.md:313 rewording ("the
-    rows are unattributed"), which waits on the operator's words and on
-    their confirmation of -7. Status stays Open until then.
+    rows are unattributed"), which waits on the operator's words (W2).
+    Status stays Open until then.
 - **owed/release-readiness/t13/15 — a session close revokes every root past
   a failed one** (folded in by rr-audit-attribution-5; the item stays Owed)
   - **What shipped** (8ea57b2e, pinned in full by 7879c629). Every root is
@@ -3043,10 +3045,14 @@ records what shipped and the evidence.)*
       (`7398e34233cdc967`) at 7879c629: discriminate
       `20261030-044128Z-2412-000000` MET, 1 selected / 1 failed;
     - `a_session_close_revokes_every_root_past_a_failed_walk` (a trigger
-      refuses the first-listed root's walk) — splice S6
-      (`3a6b0dc936a9800f`) at 7879c629: discriminate
-      `20261030-044221Z-10777-000000` MET, 1 selected / 1 failed;
-    - the control is the hermetic one above.
+      refuses one root's walk, each root in turn, so the refused root is
+      walked first in one of the two runs whatever the store's order) —
+      splice S6 (`3a6b0dc936a9800f`) at 07e22049: discriminate
+      `20261030-053838Z-45055-000000` MET, 1 selected / 1 failed (run 0);
+      hermetic control at 07e22049 `20261030-054012Z-51709-000000`
+      VIOLATED, 6 passed. S6's run at 7879c629 is superseded (07e22049
+      reworked the pin); S1–S5 stand at 7879c629, since engine.rs is
+      byte-identical through 07e22049.
   - **Residual.** A failing `list_by_session` snapshot still returns before
     any root.
 

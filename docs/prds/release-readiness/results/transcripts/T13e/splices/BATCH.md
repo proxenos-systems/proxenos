@@ -9,8 +9,8 @@ pins' assertions and still has to be proved by a run.
 
 Unspliced sha256 at `3b263c78`:
 - `crates/proxenos-capabilities/src/engine.rs` = `193313001911a1cad8b3f3553fb94231ece50c5d3353d583840c2dc8a08f8670`
-- `crates/proxenos-sandbox/src/backend/native_macos_vm.rs` = `177765cfb749d00a7824a7b8cf149b1dcfc06dac0dd88c69363473f43ac8d8ce` at HEAD `5b750ef4` (the round-1 review fix). It was `a88806750d23044b83efd8586bd291b470e973aef49ff0a507fe09cc35dc9d23` at `8319ba75`. It was `14493a4063f3b9d9c2886c2747240b036542f3f7c8e84b753a56a4a565db3f48` at `3b263c78`/`7879c629`, the head of mac-dev runs -044257Z-14789 and -044317Z-16198.
-- `crates/proxenos-sandbox/src/backend/native_windows_vm.rs` = `c495c274328f232d2e1ea8e711f0e67e28441f42aea034097d9ddd7d96702510`
+- `crates/proxenos-sandbox/src/backend/native_macos_vm.rs` = `ad54396ef8f9f893bf0265c9fa22cbe3959dd8ed3a848f0bbe48fea90257ee84` at HEAD `07e22049` (#788 round-1 fix). Earlier: `177765cf…` at `5b750ef4`, `a8880675…` at `8319ba75`, `14493a40…` at `3b263c78`/`7879c629`.
+- `crates/proxenos-sandbox/src/backend/native_windows_vm.rs` = `3412676995abecd42363bc05f54bf7371d22024cc79faea5cca2ade7830b5e05` at HEAD `07e22049`. Earlier: `c495c274…` at `3b263c78` (mjolnir runs -043742Z / -043808Z / -043820Z).
 
 Suite: `panoptest run discriminate --root "$PWD" --param filter='<filter>'`
 (MET with >= 1 selected and >= 1 failed). The patches are warning-free in principle:
@@ -60,6 +60,7 @@ binding is renamed `_x`.
 - expected red: `a_failed_revoked_append_still_moves_the_generation`: `assert!(observer.has_changed().unwrap(), "the error exit moves it too")`.
 
 ## S6 — session close returns at the first failed WALK (the mark arm's `continue` becomes `return Err(e)`)
+At HEAD `07e22049` the patch still applies with `cmp` ok, and engine.rs is unchanged. Since then the pin loops over both refusal orders, each run on a fresh store, so S6 is red as long as `list_by_session` orders the same two inserts the same way in both runs (today: rowid order).
 Added 2026-10-29 at HEAD `ba2a7d69`, which changes only the integration test file, so engine.rs is byte-identical. S1–S5 were re-applied there: each passed `cmp` and hashed to its recorded spliced sha above.
 - patch: `S6-session-close-stops-at-first-failed-walk.patch`, sha256 `3a6b0dc936a9800fd3a209749e2f136d267a704e9132dabe0875a9a4842f4302`
 - spliced `crates/proxenos-capabilities/src/engine.rs`: `86910d02eaba838a27e5a6a8b04715e5917153706f1ac87d3be85259132e1da8`
@@ -73,38 +74,40 @@ Added 2026-10-29 at HEAD `ba2a7d69`, which changes only the integration test fil
 ## A1 — AVF `create`'s append back to a bare `?` (pre-fix 4 lines; `#[allow(dead_code)]` on `roll_back_failed_append`, whose only non-test caller is gone)
 - re-authored at HEAD `8319ba75`. The old patch applied with no offset and identical hunks, but its `index` line named the old blobs, so `cmp` failed; the patch was regenerated from `git diff`.
 - re-authored again at HEAD `5b750ef4`, because the old patch no longer applied (the rollback doc above `#[allow(dead_code)]` was reworded). It is the same two edits.
-- patch: `A1-avf-create-append-bare-question-mark.patch`, sha256 `62f137889d8036a5f4efa2f53dceb9361835560ea1a0e4d75fa33295e6567bad` (at 8319ba75 it was `fb582b0b…`; at 7879c629 `5dff5aab…`)
-- spliced `crates/proxenos-sandbox/src/backend/native_macos_vm.rs`: `2e4682e158ba31d96c9f8254ade9bcc4a760c2665b4acaea1e2aaa742b8256af`
-- unspliced: `177765cfb749d00a7824a7b8cf149b1dcfc06dac0dd88c69363473f43ac8d8ce`
+- re-authored at HEAD `07e22049`. The old patch no longer applied (the rollback doc was extended). Same two edits.
+- patch: `A1-avf-create-append-bare-question-mark.patch`, sha256 `e0744083cf59f4e3d6939fea2da1e5d4bf63f111461ccdf1daf8b4f740a9a5a6` (at 5b750ef4 `62f13788…`; at 8319ba75 `fb582b0b…`; at 7879c629 `5dff5aab…`)
+- spliced `crates/proxenos-sandbox/src/backend/native_macos_vm.rs`: `a0e711dbeafb2863cbf5e4554cf3ff010b0b9787f49e2d0d9c459a7cc241458e`
+- unspliced: `ad54396ef8f9f893bf0265c9fa22cbe3959dd8ed3a848f0bbe48fea90257ee84`
 - filter: `test(/(^|::)a_failed_created_append_stops_the_vm_and_releases_its_egress$/)`
 - box: mac-dev, live AVF (`PROXENOS_LIVE_AVF_TESTS=1`, `PROXENOS_PREBUILT_MACOS_GUEST_IMAGE`, signed lib test binary, under `gate.sh avf`'s lock)
 - expected red: `backend::native_macos_vm::tests::a_failed_created_append_stops_the_vm_and_releases_its_egress`. The error-string assert still passes (the message is the same). The red is `row.sandbox.termination_reason == Some(Killed{9})`, "the rollback closes the row on its observed stop" (left `None`). The VM is left running until the test process exits.
 
-## A2 — AVF rollback drops the forfeit (`#[allow(dead_code)]` on `forfeit_pending_handshake`, now uncalled)
+## A2 — AVF rollback drops its own forfeit call (since `07e22049` the close calls `forfeit_pending_handshake` itself, after a confirmed stop, so no `#[allow(dead_code)]` is needed)
 - re-authored at HEAD `8319ba75`, the same way as A1 (only the `index` line changed).
 - re-authored again at HEAD `5b750ef4`, because the old patch applied only at a 2-line offset. It is the same edits.
-- patch: `A2-avf-rollback-drops-the-forfeit.patch`, sha256 `5d862c1c3de51fea4a663d4ad27f225c729e8ca2ed4c89e72ceba98c326d251f` (at 8319ba75 it was `1be81c68…`; at 7879c629 `e1c641a1…`)
-- spliced `crates/proxenos-sandbox/src/backend/native_macos_vm.rs`: `8e9c763412573056b57d33489901e94500aac7d497a5d9640401e32954f362ce`
-- unspliced: `177765cfb749d00a7824a7b8cf149b1dcfc06dac0dd88c69363473f43ac8d8ce`
+- re-authored at HEAD `07e22049`: only the rollback's call is removed, and the `#[allow(dead_code)]` is dropped because the close still calls it.
+- patch: `A2-avf-rollback-drops-the-forfeit.patch`, sha256 `9d11387cdf177bb8c4992cc106d9bee77e7c687f31c5582c01d810061679fda5` (at 5b750ef4 `5d862c1c…`; at 8319ba75 `1be81c68…`; at 7879c629 `e1c641a1…`)
+- spliced `crates/proxenos-sandbox/src/backend/native_macos_vm.rs`: `69e89d7e68a67311812d90a49d5cc56df97239c29ca2904c6e99d40e593c2215`
+- unspliced: `ad54396ef8f9f893bf0265c9fa22cbe3959dd8ed3a848f0bbe48fea90257ee84`
 - filter: `test(/(^|::)the_create_rollback_forfeits_the_handshake_before_its_stop$/)`
 - box: mac-dev, live AVF (as A1)
 - expected red: `the_create_rollback_forfeits_the_handshake_before_its_stop`: `assert_eq!(*at_stop..., Some([false; 4]), "the stop must run with ... forfeited")`. The seeded maps are present at the stop; `close_vm_with` clears them only after it.
 - Sibling: `an_unconfirmed_create_rollback_keeps_the_vm_for_its_supervisor` ALSO goes red under A2. The stop fails, so nothing clears the seeded maps, and `assert_eq!(rig.pending(id).await, [false; 4])` fails. It is not in the filter. Add `| test(/(^|::)an_unconfirmed_create_rollback_keeps_the_vm_for_its_supervisor$/)` to observe it.
 
-> At HEAD `5b750ef4`, `native_windows_vm.rs` changed, and H1/H2 still apply but at an offset (`cmp` differs). Their rows below are valid at `3b263c78` only. They have NOT been re-authored.
+> H1/H2 re-authored at HEAD `07e22049`. The `3b263c78` rows were proved on mjolnir; the hashes below are the new ones.
 
 ## H1 — HCS rollback drops `close_uvm` (the let-else and its WARN removed; `close_uvm` is still used by `destroy`)
-- patch: `H1-hcs-rollback-drops-close-uvm.patch`, sha256 `919c7ad0228f67a639c4aff1b1e3d0e8a2cf5cefdd0a8b9e6712f84e143cbee3`
-- spliced `crates/proxenos-sandbox/src/backend/native_windows_vm.rs`: `cd42808efa18382906d19a74ef063eaf969c418b6bcd2b6bcfe652fe1e6c576f` (compare case-insensitively with `Get-FileHash`)
-- unspliced: `c495c274328f232d2e1ea8e711f0e67e28441f42aea034097d9ddd7d96702510`
+- patch: `H1-hcs-rollback-drops-close-uvm.patch`, sha256 `ed4001d9943a573013b780d381990c5c7bd3122f703fc77415325d512c7fb1cb` (at 3b263c78 `919c7ad0…`)
+- spliced `crates/proxenos-sandbox/src/backend/native_windows_vm.rs`: `606b8dcca0697b852e2f681e51cadc037586051d05d6cd407c18d7cc32d20b83` (compare case-insensitively with `Get-FileHash`)
+- unspliced: `3412676995abecd42363bc05f54bf7371d22024cc79faea5cca2ade7830b5e05`
 - filter: `test(/(^|::)a_confirmed_create_rollback_closes_the_row_and_releases_egress$/)`
 - box: mjolnir
 - expected red: `backend::native_windows_vm::tests::a_confirmed_create_rollback_closes_the_row_and_releases_egress`: `assert_eq!(out.err.to_string(), "backend error: audit append: refused")`. The entry is kept, so the error says "may still be running". The rig waits out its 10 s shutdown timeout first. `an_unconfirmed_..._before_its_shutdown` would also go red (`pending_at_shutdown` is `None`).
 
-## H2 — HCS rollback drops the forfeit (`#[allow(dead_code)]` on `forfeit_pending_handshake`)
-- patch: `H2-hcs-rollback-drops-the-forfeit.patch`, sha256 `30f3bc0818fa925282a3fbb09a938548c97721148a71ce822dbca97551dc4339`
-- spliced `crates/proxenos-sandbox/src/backend/native_windows_vm.rs`: `c67a76bca570684c9aee3d8667491069ad61ae06beb259e763e68e33eab5615f`
-- unspliced: `c495c274328f232d2e1ea8e711f0e67e28441f42aea034097d9ddd7d96702510`
+## H2 — HCS rollback drops its own forfeit call (since `07e22049` `close_uvm` calls `forfeit_pending_handshake` after a confirmed shutdown; no `#[allow(dead_code)]` is needed)
+- patch: `H2-hcs-rollback-drops-the-forfeit.patch`, sha256 `9b85456bd423311c554f145e1653b14737a7baa21487be47030dd746454d5b7c` (at 3b263c78 `30f3bc08…`)
+- spliced `crates/proxenos-sandbox/src/backend/native_windows_vm.rs`: `88b3424238d69ea7b37982a79f34a6f5c1bcf7e5968dd62fe7bff13335e1ec50`
+- unspliced: `3412676995abecd42363bc05f54bf7371d22024cc79faea5cca2ade7830b5e05`
 - filter: `test(/(^|::)an_unconfirmed_create_rollback_forfeits_the_handshake_before_its_shutdown$/)`
 - box: mjolnir
 - expected red: `an_unconfirmed_create_rollback_forfeits_the_handshake_before_its_shutdown`: `assert_eq!(out.pending_at_shutdown, Some((false, false)), ...)` (left `Some((true, true))`). The confirmed sibling stays GREEN under H2: `close_uvm` clears both maps after a confirmed stop, and that pin does not assert the state at the shutdown.

@@ -57,8 +57,8 @@ integration) and the IPC door's row in `capability_lifecycle_through_ipc`
 **Atomicity, an accepted residual.** The order stays as it was: mark the
 subtree revoked, then append its rows. A transaction that commits both or
 neither was chosen first (rr-audit-attribution-4), then reversed on a corrected
-premise (rr-audit-attribution-7, the arbiter's provisional ruling,
-2026-10-29, pending the operator's confirmation). Under an audit-store fault
+premise (rr-audit-attribution-7: the arbiter's ruling while the operator was
+away, confirmed by the operator on 2026-10-29). Under an audit-store fault
 that transaction would leave the capability LIVE, which is the un-mark this
 entry's fix was meant to avoid. So a revoke always takes effect, and the
 revocation bump fires on the committed mark (owed/release-readiness/t13/04's

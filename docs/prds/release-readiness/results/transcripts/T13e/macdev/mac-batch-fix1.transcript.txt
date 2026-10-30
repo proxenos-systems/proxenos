@@ -1,0 +1,49 @@
+2026-10-29T22:38:38-0700 start head 07e22049
+2026-10-29T22:38:38-0700 S6 apply .claude/splices/S6-session-close-stops-at-first-failed-walk.patch
+2026-10-29T22:38:38-0700 S6 spliced sha256 86910d02eaba838a27e5a6a8b04715e5917153706f1ac87d3be85259132e1da8
+20261030-053838Z-45055-000000
+suite discriminate: MET (strong evidence, 19.7s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261030-053838Z-45055-000000
+full output: .panoptest/runs/20261030-053838Z-45055-000000/
+2026-10-29T22:38:58-0700 S6 panoptest exit=0
+2026-10-29T22:38:58-0700 S6 reversed sha256 193313001911a1cad8b3f3553fb94231ece50c5d3353d583840c2dc8a08f8670
+2026-10-29T22:38:58-0700 A1 apply .claude/splices/A1-avf-create-append-bare-question-mark.patch
+2026-10-29T22:38:58-0700 A1 spliced sha256 a0e711dbeafb2863cbf5e4554cf3ff010b0b9787f49e2d0d9c459a7cc241458e
+/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/target/debug/deps/proxenos_sandbox-2feffe247f627986: replacing existing signature
+2026-10-29T22:39:27-0700 signed proxenos_sandbox-2feffe247f627986
+20261030-053927Z-47857-000000
+suite discriminate: MET (strong evidence, 6.4s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261030-053927Z-47857-000000
+full output: .panoptest/runs/20261030-053927Z-47857-000000/
+2026-10-29T22:39:34-0700 A1 panoptest exit=0
+2026-10-29T22:39:34-0700 A1 reversed sha256 ad54396ef8f9f893bf0265c9fa22cbe3959dd8ed3a848f0bbe48fea90257ee84
+2026-10-29T22:39:34-0700 A2 apply .claude/splices/A2-avf-rollback-drops-the-forfeit.patch
+2026-10-29T22:39:34-0700 A2 spliced sha256 69e89d7e68a67311812d90a49d5cc56df97239c29ca2904c6e99d40e593c2215
+/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/target/debug/deps/proxenos_sandbox-2feffe247f627986: replacing existing signature
+2026-10-29T22:40:05-0700 signed proxenos_sandbox-2feffe247f627986
+20261030-054005Z-51122-000000
+suite discriminate: MET (strong evidence, 6.6s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261030-054005Z-51122-000000
+full output: .panoptest/runs/20261030-054005Z-51122-000000/
+2026-10-29T22:40:12-0700 A2 panoptest exit=0
+2026-10-29T22:40:12-0700 A2 reversed sha256 ad54396ef8f9f893bf0265c9fa22cbe3959dd8ed3a848f0bbe48fea90257ee84
+2026-10-29T22:40:12-0700 CONTROL (hermetic) on the unspliced head
+20261030-054012Z-51709-000000
+suite discriminate: VIOLATED (strong evidence, 17.0s, tool exit 0)
+tests: 6 run, 6 passed, 0 failed, 0 skipped
+run 20261030-054012Z-51709-000000
+full output: .panoptest/runs/20261030-054012Z-51709-000000/
+2026-10-29T22:40:29-0700 CONTROL panoptest exit=2
+2026-10-29T22:40:29-0700 CONTROL (avf) on the unspliced head
+/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/target/debug/deps/proxenos_sandbox-2feffe247f627986: replacing existing signature
+2026-10-29T22:40:31-0700 signed proxenos_sandbox-2feffe247f627986
+20261030-054031Z-52821-000000
+suite discriminate: VIOLATED (strong evidence, 5.5s, tool exit 0)
+tests: 2 run, 2 passed, 0 failed, 0 skipped
+run 20261030-054031Z-52821-000000
+full output: .panoptest/runs/20261030-054031Z-52821-000000/
+2026-10-29T22:40:37-0700 CONTROL panoptest exit=2
+2026-10-29T22:40:37-0700 end

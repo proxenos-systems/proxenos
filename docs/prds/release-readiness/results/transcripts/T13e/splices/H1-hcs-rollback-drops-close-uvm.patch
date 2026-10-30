@@ -1,8 +1,8 @@
 diff --git a/crates/proxenos-sandbox/src/backend/native_windows_vm.rs b/crates/proxenos-sandbox/src/backend/native_windows_vm.rs
-index 8ac93f5c..9b63d066 100644
+index bfe20280..ab648e99 100644
 --- a/crates/proxenos-sandbox/src/backend/native_windows_vm.rs
 +++ b/crates/proxenos-sandbox/src/backend/native_windows_vm.rs
-@@ -1240,15 +1240,6 @@ impl NativeWindowsVmBackend {
+@@ -1243,15 +1243,6 @@ impl NativeWindowsVmBackend {
              egress.unregister_sandbox_policy(sandbox_id).await;
          }
          self.forfeit_pending_handshake(sandbox_id).await;

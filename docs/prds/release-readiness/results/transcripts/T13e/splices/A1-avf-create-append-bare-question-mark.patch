@@ -1,5 +1,5 @@
 diff --git a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
-index 9815ddf4..ee02060b 100644
+index 93687bae..80a50e26 100644
 --- a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
 +++ b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
 @@ -1342,13 +1342,10 @@ impl NativeMacOsVmBackend {
@@ -20,8 +20,8 @@ index 9815ddf4..ee02060b 100644
  
          Ok(sandbox)
      }
-@@ -1634,6 +1631,7 @@ impl NativeMacOsVmBackend {
-     /// accept loops, stay up until one of them observes the stop. No terminal
+@@ -1621,6 +1618,7 @@ impl NativeMacOsVmBackend {
+     /// caller reads the bare audit error (the T7a twins' shape). No terminal
      /// event is appended: the store just refused one, and there is no
      /// `sandbox.created` for it to close. Returns the error `create` returns.
 +    #[allow(dead_code)]
