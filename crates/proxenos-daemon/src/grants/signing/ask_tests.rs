@@ -2717,8 +2717,8 @@ async fn a_lapse_during_the_sheet_refuses_the_approval_marked_approved() {
 }
 
 /// 6.4b's call E, pinned (the security review's S5): the `grant_set_stale`
-/// window — one row per class per window — never withholds a row that
-/// records a SPEND or a human's APPROVAL, including an unlimited allowance.
+/// window — one row per class, per requesting sandbox, per window — never
+/// withholds a row that records a SPEND or a human's APPROVAL, including an unlimited allowance.
 /// The set goes stale while the sheet
 /// is up, AFTER this window's stale row was already written: the human
 /// approves, the recheck refuses `grant_set_stale` marked `approved` with the

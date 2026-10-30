@@ -358,7 +358,10 @@ mod tests {
         fn sole<P: proxenos_audit::AuditPayload + Default>(&self) -> P {
             let events = self.0.lock().unwrap();
             let [event] = events.as_slice() else {
-                panic!("expected exactly one audit row, got {:?}", self.kinds());
+                // From the guard we hold: `self.kinds()` would deadlock on this
+                // non-reentrant mutex (the `ssh.rs` twin's trap).
+                let kinds: Vec<_> = events.iter().map(|e| e.kind.clone()).collect();
+                panic!("expected exactly one audit row, got {kinds:?}");
             };
             assert_eq!(event.kind, P::KIND, "wrong kind appended");
             assert!(
@@ -1133,6 +1136,57 @@ mod tests {
         );
         let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
         assert_eq!(row.reason, "grant_set_stale");
+    }
+
+    /// The arm no grant reaches: a URL with no host denies fail-closed, and
+    /// its row still names the requester.
+    #[tokio::test]
+    async fn a_host_less_url_denial_names_the_sandbox() {
+        let rig = Rig::new(EnforcePosture::On, Arc::new(BudgetLedger::default()));
+        let verdict = rig
+            .authorizer
+            .authorize_egress(&EgressOp {
+                requester: Some(SANDBOX),
+                provider: "anthropic".into(),
+                endpoint_url: "api.anthropic.com".into(),
+                model: MODEL.into(),
+                request_class: Some("frontier".into()),
+            })
+            .await;
+        assert_eq!(
+            verdict,
+            EgressVerdict::Deny {
+                reason: "no_matching_grant".into()
+            }
+        );
+        let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
+        assert_eq!(row.reason, "no_matching_grant");
+    }
+
+    /// A ledger whose spend panics, so the spawned verdict task dies.
+    struct PanickingLedger;
+
+    #[async_trait::async_trait]
+    impl GrantLedger for PanickingLedger {
+        async fn try_spend(&self, _: &str, _: u32, _: u64, _: u64) -> Result<bool, LedgerError> {
+            panic!("the ledger's spend panics");
+        }
+    }
+
+    /// The task's own arm is gone with it, so the fallback row carries the
+    /// requester from outside the task.
+    #[tokio::test]
+    async fn a_panicked_verdict_task_denies_and_names_the_sandbox() {
+        let rig = Rig::new(EnforcePosture::On, Arc::new(PanickingLedger));
+        rig.grant(Some(1));
+        assert_eq!(
+            rig.ask().await,
+            EgressVerdict::Deny {
+                reason: "ledger_unavailable".into()
+            }
+        );
+        let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
+        assert_eq!(row.reason, "ledger_unavailable");
     }
 
     /// The row names its requester (future/0150), so the window is per

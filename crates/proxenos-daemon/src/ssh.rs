@@ -1692,6 +1692,32 @@ mod tests {
         );
     }
 
+    /// An admission has no local sandbox (`future/0150`), so a stale seat's
+    /// admissions share the class's one row, whoever dials.
+    #[tokio::test]
+    async fn stale_admissions_share_the_class_row() {
+        let rig = Rig::new(EnforcePosture::On);
+        let signed = rig
+            .root
+            .sign_grant_set(
+                GRANT_SET_PROFILE_V1,
+                1,
+                now_unix() - proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS - 1,
+                None,
+                None,
+                vec![],
+            )
+            .expect("sign set");
+        rig.plane.install_if_greater(
+            verify_grant_set(&signed, &rig.root.root_public_sec1(), SEAT).expect("verify set"),
+        );
+        for _ in 0..2 {
+            assert!(matches!(rig.admit().await, SshAdmission::Refused { .. }));
+        }
+        let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
+        assert_eq!(row.reason, "grant_set_stale");
+    }
+
     /// The stale-denial window suppresses ONLY `grant_set_stale`: every other
     /// denial is recorded every time (sweep-driven pin — with the suppression
     /// predicate's `!=` or `||` flipped, the second uncovered admission would

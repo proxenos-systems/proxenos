@@ -135,19 +135,22 @@ async fn channel_request_dispatches_with_sandbox_attribution() {
     let got: serde_json::Value = serde_json::from_slice(&reqs[0].body).unwrap();
     assert_eq!(got["model"], "backend-model");
 
-    // Structural attribution: route.decided carries sandbox:<id>.
-    let decided: Vec<proxenos_proto::audit::RouteDecidedPayload> = h
+    // Structural attribution: route.decided carries sandbox:<id>, in the
+    // payload and on the envelope (through the store's FK to sandboxes(id)).
+    let decided: Vec<_> = h
         .audit
         .query(AuditQuery::default())
         .await
         .unwrap()
         .into_iter()
         .filter(|e| e.event_kind == "route.decided")
-        .map(|e| proxenos_proto::audit::RouteDecidedPayload::decode(e.payload.as_slice()).unwrap())
         .collect();
     assert_eq!(decided.len(), 1);
+    assert_eq!(decided[0].actor_sandbox, Some(sandbox));
+    let payload =
+        proxenos_proto::audit::RouteDecidedPayload::decode(decided[0].payload.as_slice()).unwrap();
     assert_eq!(
-        decided[0].requestor_context,
+        payload.requestor_context,
         format!("sandbox:{}", sandbox.0),
         "the channel binds identity structurally"
     );
