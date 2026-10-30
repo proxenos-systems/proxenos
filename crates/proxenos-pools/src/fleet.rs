@@ -362,7 +362,6 @@ impl FleetView {
             })
             .collect();
         entries.sort_by(|a, b| a.device_uuid.cmp(&b.device_uuid));
-        entries.dedup();
         entries
     }
 

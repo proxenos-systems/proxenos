@@ -641,6 +641,16 @@ async fn local_down_error(
     target: &DownTarget,
     snapshot: &RegistrySnapshot,
 ) -> Result<Option<EndpointError>, EndpointError> {
+    // No backend in the snapshot could qualify, so no pool can: skip the read
+    // (and its failure) on every 404 while nothing local is down.
+    let qualifies = |b: &BackendInstance| {
+        b.reachability == Reachability::Unreachable
+            && flavor_admits_kind(flavor, b.kind)
+            && b.sovereignty_default == SovereigntyClass::Local
+    };
+    if !snapshot.backends.values().any(qualifies) {
+        return Ok(None);
+    }
     // A failed read is a 500, as `build_snapshot`'s own read failure is: it
     // cannot tell "never existed" (404) from "restarting" (503), and only a 5xx
     // keeps a retrying client alive through an outage it cannot see.
@@ -652,11 +662,10 @@ async fn local_down_error(
         .iter()
         .filter(|p| {
             target.admits(&p.model_variant_id)
-                && snapshot.backends.get(&p.backend_instance).is_some_and(|b| {
-                    b.reachability == Reachability::Unreachable
-                        && flavor_admits_kind(flavor, b.kind)
-                        && b.sovereignty_default == SovereigntyClass::Local
-                })
+                && snapshot
+                    .backends
+                    .get(&p.backend_instance)
+                    .is_some_and(qualifies)
         })
         .map(|p| format!("{}/{}", p.backend_instance, p.model_variant_id))
         .collect();
@@ -773,6 +782,18 @@ fn peer_down_error(
     if absent.is_empty() {
         return None;
     }
+    let down: Vec<String> = entries
+        .iter()
+        .map(|e| format!("{}/{}", e.backend, e.model_variant_id))
+        .collect();
+    tracing::warn!(
+        model = %requested,
+        target = %target,
+        peers = %peer_list(&absent),
+        down = %down.join(", "),
+        last_probe = "unreachable",
+        "endpoint dispatch: refused a model whose backend on an absent peer was last seen down (503)"
+    );
     Some(peer_unreachable_error(flavor, requested, &absent))
 }
 
