@@ -73,7 +73,7 @@
 
 **[35](./35-the-backend-down-503s-read-failure-branch-is-unpinned.md)** the backend-down 503's read-failure branch is unpinned: the pool registry has no fault seam — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/36: unfiled -->
+**[36](./36-a-departed-peers-fleet-slice-is-never-deleted.md)** a departed peer's fleet slice is never deleted: its models answer the peer-unreachable 503 until this seat restarts — Owed · defect · low · later-phase.
 
 <!-- owed/release-readiness/t13/37: unfiled -->
 

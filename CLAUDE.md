@@ -355,6 +355,10 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   append-only.
 - ONE inference body cap (`proxenos_types::MAX_REQUEST_BODY_BYTES`) across all
   three planes, request AND response; the over-cap refusal is flavor-shaped.
+- A known-but-down backend answers 503 + `Retry-After`, never 404
+  (`future/0194`): a Local backend reading `Unreachable` here or on a present
+  peer, gated as if up; a class alias keeps the 404 (t13/33), and an `Any`
+  alias ignores absent peers' down backends.
 
 ## Workflow conventions
 
