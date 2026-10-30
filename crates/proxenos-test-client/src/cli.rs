@@ -799,6 +799,13 @@ pub enum RecipeCommand {
         /// `github.com:443 https` one.
         #[arg(long = "ssh", value_name = "HOST[:PORT]")]
         ssh: Vec<String>,
+        /// `--ssh`, with the destination's private-address opt-in set
+        /// (future/0158): the egress proxy dials a PRIVATE address (RFC 1918,
+        /// CGNAT, unique-local) that the name resolves to only for such a
+        /// destination — a homelab LAN host. Loopback, link-local and the
+        /// rest of the always-deny set have no opt-in.
+        #[arg(long = "ssh-private", value_name = "HOST[:PORT]")]
+        ssh_private: Vec<String>,
     },
     /// Remove a recipe by id. Its harness folder, if it has one, is kept on
     /// disk and named in the output; no later recipe reaches it (except a
@@ -814,6 +821,17 @@ pub enum RecipeCommand {
     Get { recipe_id: String },
     /// Show the `NetworkPolicy` a recipe would launch with (tag-60).
     Policy { recipe_id: String },
+    /// Set the private-address opt-in (future/0158) on every destination of
+    /// a stored recipe whose host pattern is exactly HOST (`*.lan.example`
+    /// names a glob row), in place: an `UpdateRecipe` (tag 104) that keeps
+    /// the recipe's id, compare-and-swap on the descriptor just loaded.
+    /// `--off` clears it.
+    AllowPrivate {
+        recipe_id: String,
+        host: String,
+        #[arg(long, default_value_t = false)]
+        off: bool,
+    },
     /// Launch a sandbox from a recipe. `--workspace` supplies the workspace
     /// mount's host path; `--harness` supplies the harness mount's host path.
     ///

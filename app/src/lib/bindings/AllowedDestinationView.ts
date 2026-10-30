@@ -20,4 +20,12 @@ ports: Array<number>,
  * the wire enum (no canonical string set exists for it; v1.0
  * egress enforces HTTPS-CONNECT regardless).
  */
-protocols: Array<string>, };
+protocols: Array<string>, 
+/**
+ * The private-address opt-in (future/0158): `true` lets the egress
+ * proxy dial a PRIVATE address this row's name resolves to. Absent =
+ * false. Carried verbatim — the editor has no control for it yet
+ * (owed/release-readiness/t13/27) — so a save never drops it; a row the
+ * editor adds leaves it absent.
+ */
+allow_private_addresses?: boolean, };

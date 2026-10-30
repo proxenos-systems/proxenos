@@ -108,6 +108,9 @@ fn recipe_view(r: &HarnessRecipe) -> Result<RecipeView, AppError> {
                     .iter()
                     .map(|p| protocol_label(*p).map(str::to_string))
                     .collect::<Result<_, _>>()?,
+                // future/0158: carried through so a save keeps it; no
+                // control edits it (owed/release-readiness/t13/27).
+                allow_private_addresses: d.allow_private_addresses.then_some(true),
             })
         })
         .collect::<Result<Vec<_>, AppError>>()?;
@@ -207,6 +210,7 @@ fn destination_from_view(d: &AllowedDestinationView) -> Result<AllowedDestinatio
         .map(|s| protocol_from_label(s))
         .collect::<Result<Vec<_>, _>>()?;
     AllowedDestination::new(pattern, ports, protocols)
+        .map(|dest| dest.with_private_addresses(d.allow_private_addresses.unwrap_or(false)))
         .map_err(|e| bad(format!("destination {:?}: {e}", d.pattern)))
 }
 
@@ -1257,6 +1261,7 @@ fn https_443_row(host: &str) -> AllowedDestinationView {
         pattern: host.to_string(),
         ports: vec![443],
         protocols: vec!["https".into()],
+        allow_private_addresses: None,
     }
 }
 
@@ -1653,6 +1658,7 @@ mod tests {
             pattern: "github.com".into(),
             ports: vec![],
             protocols: vec!["ssh".into()],
+            allow_private_addresses: None,
         };
         let before = vec![
             https_443_row("github.com"),
@@ -1687,6 +1693,7 @@ mod tests {
             pattern: "api.github.com".into(),
             ports: vec![443],
             protocols: vec![protocol.into()],
+            allow_private_addresses: None,
         };
         for (protocol, counted) in [("ssh", 1), ("tcp", 1), ("http", 0)] {
             assert_eq!(
@@ -1725,6 +1732,7 @@ mod tests {
             pattern: "pypi.org".into(),
             ports: vec![443],
             protocols: vec!["http".into()],
+            allow_private_addresses: None,
         });
         let removed = toggled(&dests, false, "python").unwrap();
         let read = |d: &[AllowedDestinationView], allow_http: bool| {
@@ -1814,6 +1822,7 @@ mod tests {
                 pattern: (*h).into(),
                 ports: vec![443],
                 protocols: vec!["http".into()],
+                allow_private_addresses: None,
             })
             .collect();
         let after = toggled(&http_rows, true, "python").unwrap();
@@ -1838,6 +1847,7 @@ mod tests {
             pattern: "PyPI.org.".into(),
             ports: vec![443],
             protocols: vec![],
+            allow_private_addresses: None,
         };
         let err = toggled(std::slice::from_ref(&invalid), false, "python").unwrap_err();
         assert!(format!("{err:?}").contains("pypi.org"), "{err:?}");
@@ -1902,6 +1912,7 @@ mod tests {
             pattern: "codeload.github.com".into(),
             ports: vec![443],
             protocols: vec!["http".into()],
+            allow_private_addresses: None,
         };
         let dests = vec![https_443_row("github.com"), http_codeload];
         let msg = format!("{:?}", toggled(&dests, true, "github").unwrap_err());
@@ -1936,6 +1947,7 @@ mod tests {
             pattern: "pypi.org".into(),
             ports: vec![443],
             protocols: vec!["http".into()],
+            allow_private_addresses: None,
         };
         let after = toggled(&[http_pypi], true, "python").unwrap();
         assert!(
@@ -2027,6 +2039,7 @@ mod tests {
             pattern: "*.".into(),
             ports: vec![443],
             protocols: vec!["https".into()],
+            allow_private_addresses: None,
         };
         let dests = vec![https_443_row("*.example.com"), typing];
         let read = egress_group_presence(dests.clone(), false);
@@ -2118,6 +2131,40 @@ mod tests {
                 proxenos_recipes::content_hash(&recipe).unwrap()
             );
         }
+    }
+
+    /// future/0158: an app-side save must not CLEAR a destination's
+    /// private-address opt-in the editor has no control for (owed t13/27).
+    /// The content hash is the pin, as for the forwarding target below; the
+    /// JSON the frontend receives carries the field only where it is set.
+    #[test]
+    fn recipe_editor_preserves_a_private_address_opt_in_it_does_not_touch() {
+        let mut recipe = proxenos_recipes::claude_code_broker_recipe();
+        let lan = AllowedDestination::new(
+            DnsHostPattern::parse("nas.lan.example").unwrap(),
+            vec![22],
+            vec![Protocol::Ssh],
+        )
+        .unwrap();
+        recipe
+            .network_policy
+            .allowed_destinations
+            .push(lan.with_private_addresses(true));
+        let view = recipe_view(&recipe).unwrap();
+        let json = serde_json::to_value(&view.allowed_destinations).unwrap();
+        let flags: Vec<_> = json
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d.get("allow_private_addresses").cloned())
+            .collect();
+        assert_eq!(flags.iter().filter(|f| f.is_some()).count(), 1, "{json}");
+        assert!(flags.contains(&Some(serde_json::json!(true))), "{json}");
+        let returned = view_to_recipe(&view).unwrap();
+        assert_eq!(
+            proxenos_recipes::content_hash(&returned).unwrap(),
+            proxenos_recipes::content_hash(&recipe).unwrap()
+        );
     }
 
     /// gortyn/4.3: an app-side save must not CLEAR a forwarding target the
@@ -2883,6 +2930,7 @@ mod tests {
             pattern: pattern.into(),
             ports,
             protocols: protocols.iter().map(|p| (*p).to_string()).collect(),
+            allow_private_addresses: None,
         }
     }
 
