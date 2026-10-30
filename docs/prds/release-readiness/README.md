@@ -3287,8 +3287,9 @@ followed; the Windows helper timeout went to 0090, the pidfd residual is an
 accepted risk) · 0129
 (a moved door leaves a dead `IdentityAgent` line) · 0150 (verdict rows lack
 `actor_sandbox`) · 0155 (a failed create leaves a running sandbox — T7a
-fixed the native-Linux and Firecracker arms; the AVF and HCS arms are open)
-· 0156 (an unattributed capability revoke) · 0158 (no resolved-IP deny floor
+fixed the native-Linux and Firecracker arms; the AVF and HCS arms Resolved
+2026-10-29, T13e) · 0156 (an unattributed capability revoke — Resolved
+2026-10-29, T13e) · 0158 (no resolved-IP deny floor
 on egress — Resolved 2026-10-29, T13g) · 0159 (`clone` namespace flags unfiltered) · 0194 (a
 restarting backend answers 404, not 503 — Resolved 2026-10-30: T13f, #786, a known-but-down
 backend answers 503 + `Retry-After`, local and mesh; a class alias keeps the 404, owed
