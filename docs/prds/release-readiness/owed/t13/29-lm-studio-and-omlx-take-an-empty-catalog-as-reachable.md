@@ -19,8 +19,9 @@ here is all of them. invariants.md's destructive-empty rule (§Sandboxing, the b
 destructive-empty rule binds the HOSTED adapters too, and a PARTIAL catalog is the same fault")
 says the guard lives in the adapter. vLLM and llama.cpp `Err` on an empty list; these two do not.
 
-Three texts claim more than the code does. Each says "never reachable-with-no-pools", while only
-a non-success status or an unparseable body errs:
+Three texts claim more than the code does: the first two say "never reachable-with-no-pools", the
+third that the rule binds every adapter, while only a non-success status or an unparseable body
+errs:
 - invariants.md's LM Studio adapter bullet (same section);
 - the v1.0/phase-9 PRD's probe design (`docs/prds/v1.0/phase-9-lmstudio-backend.md`, the
   "The probe's empty result is destructive" decision, closed in 0.9.0);
