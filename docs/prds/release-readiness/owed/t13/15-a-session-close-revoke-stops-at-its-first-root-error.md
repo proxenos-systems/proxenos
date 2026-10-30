@@ -14,7 +14,8 @@ fixes the first candidate. `revoke_session_capabilities` tries every root, keeps
 first error and returns it after the last root. A root whose walk fails is logged at
 ERROR and skipped. A root whose rows fail stays revoked: its bump fires and its other
 rows are still appended (future/0156's revoke-wins order). Pinned by
-`a_session_close_revokes_every_root_past_a_failed_one`. Residual, unfixed: a failing
+`a_session_close_revokes_every_root_past_a_failed_one` (a failed row) and
+`a_session_close_revokes_every_root_past_a_failed_walk` (a failed walk). Residual, unfixed: a failing
 `list_by_session` snapshot still returns before any root (§Bounds, second bullet). The
 kernel's WARN-and-close and the "refuse to report the session closed" candidate are
 unchanged.
