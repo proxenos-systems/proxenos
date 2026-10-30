@@ -1,0 +1,19 @@
+diff --git a/crates/proxenos-capabilities/src/engine.rs b/crates/proxenos-capabilities/src/engine.rs
+index 68fd0137..77e08775 100644
+--- a/crates/proxenos-capabilities/src/engine.rs
++++ b/crates/proxenos-capabilities/src/engine.rs
+@@ -646,12 +646,8 @@ impl CapabilityEngine for CapabilityEngineImpl {
+                 }
+             };
+             total += revoked.len() as u32;
+-            if let Err(e) = self
+-                .append_revoked_rows(&revoked, reason, owner, session)
+-                .await
+-            {
+-                first_err.get_or_insert(e);
+-            }
++            self.append_revoked_rows(&revoked, reason, owner, session)
++                .await?;
+         }
+         match first_err {
+             Some(e) => Err(e),

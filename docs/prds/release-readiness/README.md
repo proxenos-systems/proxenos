@@ -2929,6 +2929,135 @@ evidence.)*
     (`owed/release-readiness/t13/23`); the wake report's non-blocking send
     is argued, not tested (its test went with a test-only helper).
 
+
+*Close texts (2026-10-29, release-readiness/T13e — the referenced form, as
+T9's block above: the items below are indexed by `results/T13e.jsonl`,
+registered in `results/evidence-registry.json`. Branch
+`release-readiness/audit-attribution`. future/0150's line follows with its
+commit. An owed item's fate is the operator's close triage; this block
+records what shipped and the evidence.)*
+
+- **future/0155 — a create whose `sandbox.created` append fails no longer
+  leaves a running sandbox, on AVF and HCS**
+  - **What shipped.** AVF (0ee988f4): `destroy()`'s gated close became
+    `close_vm_with`, and `create`'s bare `?` became `roll_back_failed_append`:
+    unregister egress, forfeit the pending handshake (all four maps the tier
+    holds: nonce, credentials, client files, notices), then the close; the
+    original audit error is returned and nothing is appended. HCS (3b263c78):
+    #701's arm (`8dcdca26`) was extracted into `roll_back_failed_append` and
+    given the forfeit (nonce and credentials, the two maps HCS fills) before
+    `close_uvm`. On both tiers an unconfirmed stop now says the sandbox may
+    still be running. 8319ba75 makes the live AVF pins fail, not skip, when
+    opted in but unable to run. 5b750ef4 (the pre-push review round)
+    narrows AVF destroy's unconfirmed WARN to the stop's own error.
+    07e22049 (#788's review round) makes both closes release the pending
+    maps through `forfeit_pending_handshake` (one list) and rewords their
+    unconfirmed WARN for the rollback caller.
+  - **Rulings.** rr-audit-attribution-2 (2026-10-29, the operator's pick):
+    both arms as proposed, #701's HCS arm kept. rr-audit-attribution-11
+    (arbiter): the Resolved status waits for these proofs.
+  - **Pinned by**:
+    - AVF, live in-crate (`PROXENOS_LIVE_AVF_TESTS`, a signed binary):
+      `a_failed_created_append_stops_the_vm_and_releases_its_egress`,
+      `the_create_rollback_forfeits_the_handshake_before_its_stop`,
+      `an_unconfirmed_create_rollback_keeps_the_vm_for_its_supervisor`.
+    - HCS (cfg(windows), hermetic):
+      `a_confirmed_create_rollback_closes_the_row_and_releases_egress`,
+      `an_unconfirmed_create_rollback_forfeits_the_handshake_before_its_shutdown`.
+    - Splices, authored and judged by a non-author verifier; panoptest
+      0.5.0 on both boxes:
+      - splice A1 (`e0744083cf59f4e3`) at 07e22049: discriminate
+        `20261030-053927Z-47857-000000` MET, 1 selected / 1 failed;
+      - splice A2 (`9d11387cdf177bb8`) at 07e22049: discriminate
+        `20261030-054005Z-51122-000000` MET, 1 selected / 1 failed;
+      - AVF control `20261030-054031Z-52821-000000` VIOLATED, 2 passed;
+      - splice H1 (`ed4001d9943a5730`) at 07e22049 (mjolnir,
+        `discriminate-package`, proxenos-sandbox): discriminate
+        `20261030-053717Z-30980-000000` MET, 1 selected / 1 failed;
+      - splice H2 (`9b85456bd423311c`) at 07e22049: discriminate
+        `20261030-053743Z-22152-000000` MET, 1 selected / 1 failed;
+      - mjolnir control `20261030-053756Z-8620-000000` VIOLATED, 2 passed.
+      - Superseded, because the proved code changed after them: the AVF
+        runs at 7879c629 (a pin could then pass by skipping), 8319ba75 and
+        5b750ef4, and the HCS runs at 3b263c78 (07e22049 changed both
+        closes).
+    - A1 drops the rollback, A2 and H2 the forfeit, H1 the `close_uvm`.
+  - **Residuals.** An unconfirmed stop leaves the row and entry ACTIVE, with
+    egress unregistered and the handshake forfeited:
+    - on AVF, until the supervisor, the wall clock or destroy observes it;
+    - on HCS, whose supervisor is wall-clock-only, until the wall clock, a
+      destroy or the next start's reconcile;
+    - on both tiers, unregistering egress refuses only NEW connections: an
+      egress tunnel spliced before the refused append stays open, and so do
+      the accept loops the entry holds (AVF: control, egress, inference,
+      agent; HCS: control, egress, inference), until the stop is observed.
+
+    An observed stop whose row write then fails leaves the row ACTIVE with
+    no entry until the next start's reconcile, and the caller reads the bare
+    audit error (the T7a twins' shape, on both tiers). The T7a residuals
+    carry over unchanged. HCS `create`'s call into the rollback is unpinned:
+    a hermetic create cannot reach the append (`owed/release-readiness/t13/30`).
+- **future/0156 — a direct capability revoke names its requestor**
+  - **What shipped** (8ea57b2e). Every `capability.revoked` row from
+    `revoke` names the root's owner, read in its existing pre-check outside
+    the seal lock, and the revoking session. `revoke_session_capabilities`
+    adds each root's owner beside its session. A failed row append is logged
+    at ERROR, the cascade's other rows are still appended, and the first
+    error is returned.
+  - **Rulings.** rr-audit-attribution-3 (the operator's pick of the fetch;
+    no signature change). rr-audit-attribution-7 (the arbiter's PROCEED
+    while the operator was away, confirmed by the operator on 2026-10-29):
+    revoke wins, so the mark-then-append order stays and the atomicity half
+    is an accepted residual.
+  - **Pinned by**:
+    - `a_revoke_rows_carry_the_owner_and_the_revoking_session` — splice S1
+      (`ef6e21eaf25c4803`) at 7879c629: discriminate
+      `20261030-044035Z-86674-000000` MET, 1 selected / 1 failed;
+    - `a_session_close_rows_carry_the_owner_and_the_session` — splice S2
+      (`c9b80cad6768a616`) at 7879c629: discriminate
+      `20261030-044106Z-93030-000000` MET, 1 selected / 1 failed;
+    - `a_failed_row_does_not_skip_the_rest_of_the_cascade` — splice S4
+      (`e81f6d009d5d0072`) at 7879c629: discriminate
+      `20261030-044148Z-6655-000000` MET, 1 selected / 1 failed;
+    - t13/04's `a_failed_revoked_append_still_moves_the_generation`, re-proved
+      under the rewritten body — splice S5 (`564eed19bdb20528`, the bump
+      forgotten on the failed-append exit) at 7879c629: discriminate
+      `20261030-044203Z-7708-000000` MET, 1 selected / 1 failed;
+    - the hermetic control `20261030-044322Z-16631-000000` VIOLATED, 6
+      passed;
+    - the IPC door's row, in `capability_lifecycle_through_ipc` (daemon e2e;
+      no splice).
+  - **Residuals.** A revocation is unrecorded only under an audit-store
+    fault, and the ERROR log names it; no repair path re-appends it. A
+    session close's failed walk moves the revocation generation before the
+    mark, by t13/04's pinned order: a spurious re-check, never a missed one.
+  - **Normative text.** invariants.md's recipe-launch bullet and
+    harness-recipes.md's failure-record list said the failed create's rows
+    "are unattributed". Reworded by the operator's approval
+    (rr-audit-attribution-8, 2026-10-29) to name the owner and the launching
+    session, with the audit-store-fault residual. future/0156 is Resolved.
+- **owed/release-readiness/t13/15 — a session close revokes every root past
+  a failed one** (folded in by rr-audit-attribution-5; the item stays Owed)
+  - **What shipped** (8ea57b2e, pinned in full by 7879c629). Every root is
+    tried, and the first error is returned after the last. A root whose walk
+    fails is logged and skipped. A root whose rows fail stays revoked, with
+    its bump.
+  - **Pinned by**:
+    - `a_session_close_revokes_every_root_past_a_failed_one` — splice S3
+      (`7398e34233cdc967`) at 7879c629: discriminate
+      `20261030-044128Z-2412-000000` MET, 1 selected / 1 failed;
+    - `a_session_close_revokes_every_root_past_a_failed_walk` (a trigger
+      refuses one root's walk, each root in turn, so the refused root is
+      walked first in one of the two runs whatever the store's order) —
+      splice S6 (`3a6b0dc936a9800f`) at 07e22049: discriminate
+      `20261030-053838Z-45055-000000` MET, 1 selected / 1 failed (run 0);
+      hermetic control at 07e22049 `20261030-054012Z-51709-000000`
+      VIOLATED, 6 passed. S6's run at 7879c629 is superseded (07e22049
+      reworked the pin); S1–S5 stand at 7879c629, since engine.rs is
+      byte-identical through 07e22049.
+  - **Residual.** A failing `list_by_session` snapshot still returns before
+    any root.
+
 *Close texts (2026-10-29, release-readiness/T13g — the referenced form, as
 T9's block above: the items below are indexed by `results/T13g.jsonl`,
 registered in `results/evidence-registry.json`. PR #787. Each future's fate

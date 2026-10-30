@@ -61,7 +61,7 @@
 
 <!-- owed/release-readiness/t13/29: unfiled -->
 
-<!-- owed/release-readiness/t13/30: unfiled -->
+**[30](./30-hcs-create-call-into-its-append-rollback-is-unpinned.md)** HCS create's call into its append rollback is unpinned — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t13/31: unfiled -->
 

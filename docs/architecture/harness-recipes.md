@@ -310,8 +310,9 @@ e2e — the fake-registry kernel tests are ready instantly — and is pinned by
   record is the returned error plus the partial trail:
   - the `capability.issued` rows for the grants minted so far;
   - for a failed create, up to N `capability.revoked` rows for N pre-issues
-    (best effort, unattributed, `future/0156`; a revocation or its audit
-    append can fail);
+    (best effort, attributed to the owner and the launching session; a
+    revocation can fail, and its row is lost only under an audit-store
+    fault (`future/0156`));
   - for a failed setup, `sandbox.created` and whichever later capability
     and exec rows were appended before the failure.
 

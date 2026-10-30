@@ -1,0 +1,20 @@
+diff --git a/crates/proxenos-capabilities/src/engine.rs b/crates/proxenos-capabilities/src/engine.rs
+index 68fd0137..38c2a2c5 100644
+--- a/crates/proxenos-capabilities/src/engine.rs
++++ b/crates/proxenos-capabilities/src/engine.rs
+@@ -431,8 +431,13 @@ impl CapabilityEngine for CapabilityEngineImpl {
+             .store
+             .mark_descendants_revoked(id, now, &reason)
+             .await?;
+-        self.append_revoked_rows(&revoked, &reason, root.owner_user, actor_session)
+-            .await?;
++        if let Err(e) = self
++            .append_revoked_rows(&revoked, &reason, root.owner_user, actor_session)
++            .await
++        {
++            std::mem::forget(_bump);
++            return Err(e);
++        }
+         Ok(revoked.len() as u32)
+     }
+ 
