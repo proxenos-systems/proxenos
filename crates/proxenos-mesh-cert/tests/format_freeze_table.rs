@@ -2112,6 +2112,50 @@ fn connect_token_composite_vector_pins_the_container() {
     assert_eq!((sv, sc), (swapped_voucher, swapped_cert));
 }
 
+/// The fuzz package's seeds (`fuzz/corpus/`) are extracted from the committed
+/// vectors, so a vector regeneration without a re-extraction fails here
+/// rather than leaving the fuzzer seeded from stale bytes. The extra
+/// `voucher_decode/regression-*` seeds are fuzzer finds, kept as they were.
+#[test]
+fn fuzz_seeds_are_the_committed_vectors() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let seed = |name: &str| {
+        std::fs::read(dir.join("fuzz/corpus").join(name))
+            .unwrap_or_else(|e| panic!("read seed {name}: {e}"))
+    };
+    let vector = |name: &str| {
+        std::fs::read(dir.join("tests/vectors").join(name))
+            .unwrap_or_else(|e| panic!("read vector {name}: {e}"))
+    };
+    let token = |bin: &[u8]| {
+        use base64::Engine as _;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(bin)
+            .into_bytes()
+    };
+    let raw = |bin: Vec<u8>| [vec![0u8], bin].concat();
+    assert_eq!(
+        seed("voucher_decode/premium-voucher-token"),
+        token(&vector("voucher.bin"))
+    );
+    assert_eq!(
+        seed("voucher_decode/basic-voucher-token"),
+        token(&vector("voucher-basic.bin"))
+    );
+    assert_eq!(
+        seed("voucher_decode/connect-token"),
+        vector("connect-token.txt")
+    );
+    assert_eq!(
+        seed("verify_voucher/premium-voucher"),
+        raw(vector("voucher.bin"))
+    );
+    assert_eq!(
+        seed("verify_basic_voucher/basic-voucher"),
+        raw(vector("voucher-basic.bin"))
+    );
+}
+
 // =============================================================================
 // The relay-registration proof-of-possession (release-readiness T8.4; ADR 0028
 // decisions 14 and 18) — subscribe-bind's shape with the ACTION bound in the
