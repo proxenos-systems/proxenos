@@ -3056,7 +3056,11 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   backend stays known-down. Known-but-down means an enabled local pool on an
   `Unreachable` backend, or a pool a peer last advertised whose backend view
   now reads `Unreachable`. Servable means it is on a `Local` backend and
-  passes the flavor gate and the fleet-use scope it would face when up. A
+  passes the flavor gate and the fleet-use scope it would face when up. This
+  covers an exact model, an alias to one, and an `Any` alias (the seeded
+  `proxenos/default`); a class alias (`proxenos/small|mid|large|frontier`)
+  still answers 404 while its pools are down
+  (owed/release-readiness/t13/33). A
   removed backend, a locally disabled pool, or a model a reachable backend no
   longer serves stays 404; a peer pool disabled during the outage answers 503
   until the backend returns. A down backend on an unreachable peer keeps the
