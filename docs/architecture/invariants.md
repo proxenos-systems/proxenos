@@ -3064,8 +3064,11 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   removed backend, a locally disabled pool, or a model a reachable backend no
   longer serves stays 404; a peer pool disabled during the outage answers 503
   until the backend returns. A down backend on an unreachable peer keeps the
-  PeerUnreachable 503, and when the engine already answers that 503, only a
-  local down backend replaces it. The peer half is RAM-only requester memory
+  PeerUnreachable 503 for an exact model or an alias to one; an `Any` alias
+  ignores it (nothing clears an absent peer's down set until this seat
+  restarts, and under `Any` it would answer every request nothing else can
+  serve). When the engine already answers that 503, only a local down backend
+  replaces it. The peer half is RAM-only requester memory
   outside the routable view, never a routing candidate. `route.decided` is
   unchanged (`unresolved` / `no_eligible`).
 

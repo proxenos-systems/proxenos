@@ -3,10 +3,11 @@
 > **Status:** Resolved
 > **Kind:** defect
 > **Severity:** moderate
-> **Resolved:** release-readiness/T13f (2026-10-29, #786) — a model whose servable pool is on a
+> **Resolved:** release-readiness/T13f (2026-10-30, #786) — a model whose servable pool is on a
 > known-but-down backend answers 503 + `Retry-After: 60`, not 404, on the local seat and across
-> the mesh; a removed or never-registered model stays 404. Measured hermetically (the pins fail
-> on the pre-fix source), not re-run live.
+> the mesh, through an exact id, an alias to one or an `Any` alias; a class alias keeps the 404
+> (owed/release-readiness/t13/33); a removed or never-registered model stays 404. Measured
+> hermetically (the pins fail on the pre-fix source), not re-run live.
 > **Blocking:** **Gate RELEASE** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06). Was recorded as
 > not blocking a release, but it ends any long agent run that spans a model
