@@ -34,6 +34,7 @@ use tokio_util::sync::CancellationToken;
 /// the helpers below.
 mod local_twin;
 mod path_open_spin;
+mod relay_liveness;
 
 /// Everything the production log subscriber writes, for the journal tests
 /// (`future/0188`).

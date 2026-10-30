@@ -320,6 +320,15 @@ pub trait MeshConn: Send + Sync {
     /// Current path observability for this connection.
     fn path(&self) -> PathMetrics;
 
+    /// Datagrams this connection has received from its peer so far, on any
+    /// path (relayed included); monotonic. A liveness signal, not a metric:
+    /// the ssh dial leg reads it to tell a cached connection whose paths died
+    /// (nothing arrives — not even the ACK for its own open frame) from one
+    /// that is merely slow (owed/release-readiness/t13/12). Required, with
+    /// no default: an implementor that read as "never heard" would have every
+    /// slow cached connection judged dead and torn down with its sessions.
+    fn rx_datagrams(&self) -> u64;
+
     /// Open a new bidirectional stream. Note QUIC streams are lazy: the peer's
     /// [`accept_stream`](Self::accept_stream) completes only once the first
     /// bytes are sent.
@@ -942,6 +951,12 @@ impl MeshConn for IrohConn {
         }
     }
 
+    fn rx_datagrams(&self) -> u64 {
+        // noq counts every datagram it decodes for this connection, on every
+        // path, into the connection-wide total.
+        self.conn.stats().udp_rx.datagrams
+    }
+
     async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
         let (send, recv) = self
             .conn
@@ -1255,6 +1270,14 @@ mod tests {
         let metrics = conn.path();
         assert_eq!(metrics.path_kind, PathKind::Direct);
         assert!(metrics.relay_url.is_none());
+        // The handshake's packets from A were received: the liveness count
+        // the ssh dial leg decides on is live, not the trait's default 0
+        // (owed/release-readiness/t13/12; the relayed and dead-path halves
+        // are pinned on raw iroh in proxenos-agora's `relay_liveness`).
+        assert!(
+            conn.rx_datagrams() > 0,
+            "IrohConn::rx_datagrams must count the peer's datagrams"
+        );
 
         let cause = tokio::time::timeout(d, conn.closed()).await.unwrap();
         assert_eq!(

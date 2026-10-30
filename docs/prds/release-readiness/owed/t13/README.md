@@ -41,15 +41,15 @@
 
 **[19](./19-issue-handle-accepts-a-pass-whose-capability-was-revoked.md)** issue_handle accepts a pass whose capability was revoked after its check — Owed · defect · low · second-opinion.
 
-<!-- owed/release-readiness/t13/20: unfiled -->
+**[20](./20-a-busy-throttled-relay-stalls-interactive-ssh.md)** a busy throttled relay stalls interactive ssh past its bounds — Owed · design-input · later-phase.
 
 **[21](./21-the-seal-lock-is-daemon-wide.md)** the seal lock is daemon-wide: every revoke pauses every mint — Owed · deferred-refinement · fix-optimization.
 
 **[22](./22-a-launch-never-consults-its-fired-stop-before-the-create.md)** a launch never consults its fired stop before the pre-issues or the create — Owed · defect · low · second-opinion.
 
-<!-- owed/release-readiness/t13/23: unfiled -->
+**[23](./23-the-agent-dial-leg-keeps-the-cached-connection-wedge.md)** the agent dial leg keeps the awake-move cached-connection wedge — Owed · defect · moderate · later-phase.
 
-<!-- owed/release-readiness/t13/24: unfiled -->
+**[24](./24-a-fragmented-sleep-never-retires-the-ssh-cache.md)** a sleep fragmented by dark wakes never retires the ssh cache — Owed · limitation · second-opinion.
 
 **[25](./25-a-failed-pre-issue-leaves-the-earlier-ones-live.md)** a failed pre-issue mid-launch leaves the earlier pre-issues live until the session closes — Owed · defect · low · second-opinion.
 

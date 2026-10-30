@@ -2836,6 +2836,99 @@ every image build) and is no item here. "Operator" marks the operator's ruling
   Docker under qemu on ubuntu-latest, stays unmeasured until the next `main`
   dispatch or release.
 
+*Close texts (2026-10-29, release-readiness/T13d — the referenced form, as
+T9's block above: the item below is indexed by `results/T13d.jsonl`,
+registered in `results/evidence-registry.json`. PR #779. The item's fate is
+the operator's close triage; this block records what shipped and the
+evidence.)*
+
+- **t13/12 — an ssh dial no longer wedges on a cached connection that a
+  network move or a host sleep left dead (owed/release-readiness/t13/12)**
+  - **What shipped.** Two triggers retire the peer's cached outbound
+    connection so the dial goes fresh. (1) Awake: the ssh dial leg's cached
+    exchange (open, open frame, decision) falls through to a fresh dial in
+    the same request when the connection has received NOTHING from its peer
+    through `CACHED_ANSWER_TIMEOUT` (10 s; `MeshConn::rx_datagrams`, noq's
+    per-connection received-datagram count); a connection that has heard
+    from its peer keeps waiting to `FIRST_FRAME_TIMEOUT` and is never cut; a
+    decoded decision, a refusal included, is final; a closed connection
+    falls through; every abandoned stream is reset (the fresh path too).
+    (2) After a host sleep longer than `QUIC_MAX_IDLE` (30 s, noq's default
+    `max_idle_timeout`, pinned against the vendored iroh by
+    `quic_max_idle_is_the_vendored_transport_default`): proxd's one suspend
+    detector (`host_clock`) reports the wake to the mesh supervisor, which
+    terminates every cached outbound ssh connection (`ssh-cache-stale`) and,
+    by the operator's ruling of 2026-10-29 (rr-t13-12-16), every cached
+    outbound agent connection (`agent-cache-stale`). Also: the ssh leg's
+    registered-candidate `open_stream` is bounded (the agent leg's F-56
+    parity). No wire, audit or config change.
+  - **Rulings.** The silence test, not slowness (rr-t13-12-2), after the
+    rig measured live connections silent for up to 19.9 s on a throttled
+    relay; the 10 s bound (rr-t13-12-4); D2, retirement after a long sleep
+    (rr-t13-12-11), because arm 2 showed the silence test cannot see the
+    real post-sleep wedge. Deviation (arbiter, provisional, flagged for the
+    operator's veto, rr-t13-12-12): D2 retires at the WAKE, not at the first
+    dial after it — the same stale path and the same cut, one place, and a
+    long-lived caller (vllm-mgr) is not left on the corpse.
+  - **Pinned by** (each red under a hand splice, outputs kept in the
+    builder's worktree): `a_cached_conn_without_a_decision_is_abandoned_at_the_cached_bound`
+    (red with the bound removed, "left: 30s, right: 10s"; with
+    never-fall-through-on-silence; with the reset dropped),
+    `a_slow_cached_conn_that_hears_from_its_peer_is_not_cut` and
+    `a_heard_but_unanswered_cached_conn_times_out_without_a_fall_through`
+    (red with the silence test off; the second also with the unanswered
+    branch falling through),
+    `a_stream_error_on_a_heard_cached_conn_is_answered_not_a_fall_through`,
+    `a_cached_conn_the_peer_closed_falls_through_although_heard`,
+    `a_cached_conn_whose_open_never_completes_is_bounded`,
+    `the_fresh_handshake_resets_a_stream_whose_decision_never_comes`,
+    `the_dial_leg_carries_a_refusal_reason_verbatim_and_leaves_the_conn_standing`
+    (red with a refusal falling through),
+    `a_wedged_stream_open_on_a_registered_ssh_candidate_times_out`,
+    `a_host_sleep_past_the_quic_idle_timeout_retires_only_the_dial_caches`
+    (red with the threshold removed, the arm a no-op, the direction or kind
+    filter dropped, the agent arm removed or widened to any direction),
+    `quic_max_idle_is_the_vendored_transport_default` (red at 31 s),
+    `close_cause_is_structured_and_loopback_path_is_direct`'s
+    `rx_datagrams() > 0` (red with the delegate returning 0), and
+    proxenos-agora's `a_relayed_connection_counts_received_datagrams_and_a_dead_one_stays_silent`
+    (red with the relay left running).
+  - **Repro on mac-dev** (attended, the operator at the Mac; each arm's
+    prediction written before it ran):
+    arm 1, the awake hotspot round trip on the pre-fix build: NOT
+    reproduced (31 of 31 dials fine, slowest 1.4 s) — an awake move
+    recovers on its own; arm 1b, the A6 lid sleep (197 s) on the pre-fix
+    build: REPRODUCED — the cached connection wedged 32 s after the wake
+    while odin read `up`, the first dial failed at the banner, held
+    sessions were cut by the timeout; arm 2, the same shape on the
+    silence-test build (16828b62): MIXED — a DarkWake's dial fell through
+    in 7.5 s (and the peer's other connections were heard, ruling out a
+    per-peer test), but after the full wake the dead connection RECEIVED 11
+    datagrams in the window ("slow but heard"), the dial failed at 30 s and
+    the connection died 31 s after the wake; arms 3, 3b and 3c on the D2
+    build (13aebf0e): INCONCLUSIVE by their gate — the Wi-Fi/Bluetooth chip
+    woke the Mac every 8-16 s, no sleep passed 30 s, and none wedged;
+    arm 3d, Bluetooth off: PASSED — one 184 s sleep, `host_resumed
+    slept_secs=184` and in the same millisecond `host slept past the QUIC
+    idle timeout; cached ssh connections retired … closed=1`; every dial
+    after the wake was cold and succeeded (0.2-2.3 s), no wedge.
+  - **Measured** (the relay rig, `measure_the_cached_exchange_through_a_rate_limited_relay`,
+    loopback iroh-relay, 10 exchanges a case): idle, the first receive
+    under 100 ms at every rate; with bulk on another connection to the
+    same peer, THIS connection's first receive up to 7.6 s at
+    `client_rx` 125 kB/s and 19.9 s at 50 kB/s, while any connection to the
+    peer heard within 202 ms; the decision up to 9.9 s and 46.0 s.
+  - **Residuals**: Windows has no suspend detector (`future/0154`), so a
+    Windows laptop seat keeps the post-sleep wedge with only the silence
+    test; at 50 kB/s the 10 s bound can cut a live connection and its
+    sessions, and interactive ssh through a busy throttled relay fails
+    regardless (`owed/release-readiness/t13/20`); a sleep fragmented by
+    dark wakes, or a direct-only connection after a 15-30 s sleep, can stay
+    under the single-gap bound (`owed/release-readiness/t13/24`,
+    unobserved); the agent leg's awake-move wedge
+    (`owed/release-readiness/t13/23`); the wake report's non-blocking send
+    is argued, not tested (its test went with a test-only helper).
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record
