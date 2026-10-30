@@ -448,6 +448,13 @@ pub async fn recipe_launch_until(
             }
         )
     });
+    // And a caller gone during the folder work above still gets nothing
+    // minted (#782's review): the prepared folder stays, as a create
+    // refusal leaves it.
+    if stop.is_stopped() {
+        stop.mark_ended();
+        return Err(RecipeLaunchError::Stopped);
+    }
     let lifecycle = kernel
         .capabilities
         .issue(
