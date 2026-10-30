@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+index 93687bae..be9b7d88 100644
+--- a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
++++ b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+@@ -1636,7 +1636,6 @@ impl NativeMacOsVmBackend {
+         if let Some(egress) = &self.egress {
+             egress.unregister_sandbox_policy(sandbox_id).await;
+         }
+-        self.forfeit_pending_handshake(sandbox_id).await;
+         let Err(close) = self.close_vm_with(sandbox_id, stop).await else {
+             return SandboxError::Backend(format!("audit append: {audit_err}"));
+         };

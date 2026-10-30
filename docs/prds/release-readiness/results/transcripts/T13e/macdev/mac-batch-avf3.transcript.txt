@@ -1,0 +1,33 @@
+2026-10-29T22:09:11-0700 start head 5b750ef4
+2026-10-29T22:09:11-0700 A1 apply .claude/splices/A1-avf-create-append-bare-question-mark.patch
+2026-10-29T22:09:11-0700 A1 spliced sha256 2e4682e158ba31d96c9f8254ade9bcc4a760c2665b4acaea1e2aaa742b8256af
+/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/target/debug/deps/proxenos_sandbox-2feffe247f627986: replacing existing signature
+2026-10-29T22:09:29-0700 signed proxenos_sandbox-2feffe247f627986
+20261030-050929Z-91552-000000
+suite discriminate: MET (strong evidence, 4.9s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261030-050929Z-91552-000000
+full output: .panoptest/runs/20261030-050929Z-91552-000000/
+2026-10-29T22:09:34-0700 A1 panoptest exit=0
+2026-10-29T22:09:35-0700 A1 reversed sha256 177765cfb749d00a7824a7b8cf149b1dcfc06dac0dd88c69363473f43ac8d8ce
+2026-10-29T22:09:35-0700 A2 apply .claude/splices/A2-avf-rollback-drops-the-forfeit.patch
+2026-10-29T22:09:35-0700 A2 spliced sha256 8e9c763412573056b57d33489901e94500aac7d497a5d9640401e32954f362ce
+/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/target/debug/deps/proxenos_sandbox-2feffe247f627986: replacing existing signature
+2026-10-29T22:09:51-0700 signed proxenos_sandbox-2feffe247f627986
+20261030-050951Z-93001-000000
+suite discriminate: MET (strong evidence, 5.0s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261030-050951Z-93001-000000
+full output: .panoptest/runs/20261030-050951Z-93001-000000/
+2026-10-29T22:09:56-0700 A2 panoptest exit=0
+2026-10-29T22:09:56-0700 A2 reversed sha256 177765cfb749d00a7824a7b8cf149b1dcfc06dac0dd88c69363473f43ac8d8ce
+2026-10-29T22:09:56-0700 CONTROL (avf) on the unspliced head
+/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/target/debug/deps/proxenos_sandbox-2feffe247f627986: replacing existing signature
+2026-10-29T22:10:11-0700 signed proxenos_sandbox-2feffe247f627986
+20261030-051011Z-94244-000000
+suite discriminate: VIOLATED (strong evidence, 5.3s, tool exit 0)
+tests: 2 run, 2 passed, 0 failed, 0 skipped
+run 20261030-051011Z-94244-000000
+full output: .panoptest/runs/20261030-051011Z-94244-000000/
+2026-10-29T22:10:17-0700 CONTROL panoptest exit=2
+2026-10-29T22:10:17-0700 end
