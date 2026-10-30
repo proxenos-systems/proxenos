@@ -333,7 +333,7 @@ fn mount_text(m: &RecipeMount) -> String {
 }
 
 /// The pattern kind and body, the ports (`default` when empty), the
-/// protocols. Ports and protocols keep their STORED order: sorting them would
+/// protocols, and `private` when the private-address opt-in is set. Ports and protocols keep their STORED order: sorting them would
 /// give `[80, 443]` and `[443, 80]` one text, so a reorder inside a record
 /// reads as that record removed and re-added (an over-report, never a
 /// hidden change).
@@ -355,7 +355,15 @@ fn destination_text(d: &AllowedDestination) -> String {
             .join(",")
     };
     let protocols: Vec<&str> = d.protocols.iter().map(|p| p.as_str()).collect();
-    member(&[kind, &host, &ports, &protocols.join(",")])
+    let protocols = protocols.join(",");
+    // The private-address opt-in (future/0158) is a fifth component, written
+    // only when set: a flip is then a removed + added member, never an empty
+    // diff, and a row without it keeps the text it had before the field.
+    if d.allow_private_addresses {
+        member(&[kind, &host, &ports, &protocols, "private"])
+    } else {
+        member(&[kind, &host, &ports, &protocols])
+    }
 }
 
 /// `<credential id>`, the operation's append-only string, `<env name>`.

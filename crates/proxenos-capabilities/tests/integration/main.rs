@@ -15,6 +15,8 @@ mod host_grammar_proptest;
 mod host_grammar_table;
 mod mesh_shape_proptest;
 mod mesh_shape_table;
+mod private_opt_in_proptest;
+mod private_opt_in_table;
 mod seed;
 mod session_less;
 mod session_seal_measure;

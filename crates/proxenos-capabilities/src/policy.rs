@@ -420,6 +420,11 @@ pub struct AllowedDestination {
     /// Protocols the destination supports. At least one entry; the
     /// constructor rejects an empty vec.
     pub protocols: Vec<Protocol>,
+    /// The egress proxy may dial a PRIVATE resolved address (RFC 1918,
+    /// CGNAT, unique-local) for this destination (future/0158). `false`
+    /// from [`Self::new`]; set with [`Self::with_private_addresses`]. The
+    /// wider value in the attenuation order.
+    pub allow_private_addresses: bool,
 }
 
 impl AllowedDestination {
@@ -448,7 +453,14 @@ impl AllowedDestination {
             host_pattern,
             ports,
             protocols,
+            allow_private_addresses: false,
         })
+    }
+
+    /// This destination with its private-address opt-in set to `allow`.
+    pub fn with_private_addresses(mut self, allow: bool) -> Self {
+        self.allow_private_addresses = allow;
+        self
     }
 
     /// Returns `true` iff this destination admits the concrete
@@ -515,6 +527,10 @@ impl AllowedDestination {
     /// subsumed, even though a vacuous child is trivially contained.
     fn is_subset_of(&self, parent: &AllowedDestination) -> bool {
         if !self.host_pattern.is_subset_of(&parent.host_pattern) {
+            return false;
+        }
+        // The private-address opt-in is the wider value (future/0158).
+        if self.allow_private_addresses && !parent.allow_private_addresses {
             return false;
         }
         self.protocols.iter().all(|&protocol| {
@@ -676,6 +692,22 @@ impl NetworkPolicy {
             .into_iter()
             .chain(CANONICAL)
             .find(|&p| self.permits(host, port, p))
+    }
+
+    /// `true` iff some destination that admits `(host, port, protocol)`
+    /// carries `allow_private_addresses` — the egress proxy's read for a
+    /// PRIVATE resolved address (future/0158), asked under the protocol
+    /// [`Self::admitting_protocol`] chose. The policy as a whole grants the
+    /// reach: an opted-in `*.lan.example` covers `nas.lan.example` even
+    /// beside an exact row for it that does not opt in. Judged under the
+    /// admitting protocol only, so a destination opting in under another
+    /// protocol on the same port lends nothing (the strict reading).
+    pub fn admits_private(&self, host: &str, port: u16, protocol: Protocol) -> bool {
+        self.permits(host, port, protocol)
+            && self
+                .allowed_destinations
+                .iter()
+                .any(|d| d.allow_private_addresses && d.admits(host, port, protocol))
     }
 }
 
