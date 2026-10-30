@@ -28,6 +28,7 @@
 //! [`NetworkingMode::DnsAllowList`]: crate::spec::NetworkingMode::DnsAllowList
 //! [`NetworkPolicy`]: proxenos_capabilities::NetworkPolicy
 
+pub mod address_floor;
 pub mod connect_parser;
 pub mod mesh;
 #[cfg(test)]
@@ -35,6 +36,7 @@ mod mesh_tests;
 pub mod policy_registry;
 mod proxy;
 
+pub use address_floor::{AddressClass, classify};
 pub use connect_parser::{ConnectParseError, ConnectTarget, parse_connect};
 pub use mesh::{
     MESH_STREAM_LIMIT, MeshDialActor, MeshDialFailure, MeshDialSeam, MeshDialSlot,
