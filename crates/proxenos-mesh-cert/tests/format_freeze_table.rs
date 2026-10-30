@@ -38,18 +38,20 @@ use proxenos_mesh_cert::{
     INFERENCE_ENVELOPE_TTL_SECS, KEY_BINDING_CONFIRMATION_WORDS_DOMAIN_LABEL,
     KEY_PROVENANCE_DEV_SOFTWARE, KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX,
     MEMBER_CERT_CLOCK_SKEW_SECS, MEMBER_CERT_MAX_REMAINING_LIFE_SECS, MINT_CURRENT_GRANT_PROFILES,
-    MINT_CURRENT_GRANT_SET_PROFILE, MeshRoot, RELAY_ROLE_RELAY, REVOCATION_DOMAIN_LABEL,
-    REVOCATION_DOMAIN_LABEL_V3, RelayEntry, RelayVoucher, RelayVoucherPayload,
-    SNAPSHOT_DOMAIN_LABEL, SNAPSHOT_DOMAIN_LABEL_V3, SNAPSHOT_FORMAT_VERSION,
-    SUBSCRIBE_BIND_DOMAIN_LABEL, SUBSCRIBE_BIND_NONCE_LEN, SUPPORTED_GRANT_PROFILES,
-    SUPPORTED_GRANT_SET_PROFILES, SignedSnapshot, SubscribeBindError, TRANSPORT_KEY_ED25519_IROH,
-    VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION, VOUCHER_FORWARD_SKEW_SECS,
-    VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_BASIC, VOUCHER_TIER_PREMIUM, VerifierPolicy,
-    VoucherError, VoucherIssuerKey, assemble_cert_from_signing_bytes, assemble_grant_record,
-    assemble_grant_set, assemble_snapshot_from_signing_bytes, confirmation_words,
-    external_cert_signing_bytes, external_snapshot_signing_bytes, grant_record_signing_bytes,
-    grant_set_signing_bytes, issuer_key_id_of, key_binding_confirmation_words, mint_envelope,
-    mint_voucher, subscribe_bind_signing_bytes, verify_basic_voucher, verify_cert, verify_envelope,
+    MINT_CURRENT_GRANT_SET_PROFILE, MeshRoot, RELAY_REGISTRATION_DOMAIN_LABEL,
+    RELAY_REGISTRATION_NONCE_LEN, RELAY_ROLE_RELAY, REVOCATION_DOMAIN_LABEL,
+    REVOCATION_DOMAIN_LABEL_V3, RelayEntry, RelayRegistrationAction, RelayRegistrationError,
+    RelayVoucher, RelayVoucherPayload, SNAPSHOT_DOMAIN_LABEL, SNAPSHOT_DOMAIN_LABEL_V3,
+    SNAPSHOT_FORMAT_VERSION, SUBSCRIBE_BIND_DOMAIN_LABEL, SUBSCRIBE_BIND_NONCE_LEN,
+    SUPPORTED_GRANT_PROFILES, SUPPORTED_GRANT_SET_PROFILES, SignedSnapshot, SubscribeBindError,
+    TRANSPORT_KEY_ED25519_IROH, VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION,
+    VOUCHER_FORWARD_SKEW_SECS, VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_BASIC, VOUCHER_TIER_PREMIUM,
+    VerifierPolicy, VoucherError, VoucherIssuerKey, assemble_cert_from_signing_bytes,
+    assemble_grant_record, assemble_grant_set, assemble_snapshot_from_signing_bytes,
+    confirmation_words, external_cert_signing_bytes, external_snapshot_signing_bytes,
+    grant_record_signing_bytes, grant_set_signing_bytes, issuer_key_id_of,
+    key_binding_confirmation_words, mint_envelope, mint_voucher, relay_registration_signing_bytes,
+    subscribe_bind_signing_bytes, verify_basic_voucher, verify_cert, verify_envelope,
     verify_grant_record, verify_grant_set, verify_voucher,
 };
 
@@ -1673,7 +1675,7 @@ fn every_domain_label_is_distinct_and_non_prefixing() {
     let labels = ALL_DOMAIN_LABELS;
     assert_eq!(
         labels.len(),
-        16,
+        17,
         "a family was added or removed: enlist it in ALL_DOMAIN_LABELS and update this pin"
     );
     for (i, a) in labels.iter().enumerate() {
@@ -1991,11 +1993,187 @@ fn subscribe_bind_refusal_table() {
     assert_eq!(SubscribeBindError::BadRootKey.reason(), "bad_root_key");
 }
 
+// =============================================================================
+// The relay-registration proof-of-possession (release-readiness T8.4; ADR 0028
+// decisions 14 and 18) — subscribe-bind's shape with the ACTION bound in the
+// signed bytes. Ephemeral like subscribe-bind, so each action's vector pins
+// the SIGNING BYTES plus one deterministic root signature over them.
+// =============================================================================
+
+/// The fixed relay-registration nonce — test-only; continues the fixture byte
+/// pattern after `VECTOR_SUBSCRIBE_NONCE` (0x81..=0xa0).
+const VECTOR_RELAY_REGISTRATION_NONCE: [u8; RELAY_REGISTRATION_NONCE_LEN] = [
+    0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac, 0xad, 0xae, 0xaf, 0xb0,
+    0xb1, 0xb2, 0xb3, 0xb4, 0xb5, 0xb6, 0xb7, 0xb8, 0xb9, 0xba, 0xbb, 0xbc, 0xbd, 0xbe, 0xbf, 0xc0,
+];
+
+/// Every action with its vector file stem, in signed-byte order.
+const RELAY_REGISTRATION_ACTIONS: [(RelayRegistrationAction, &str); 3] = [
+    (RelayRegistrationAction::Register, "register"),
+    (RelayRegistrationAction::Renew, "renew"),
+    (RelayRegistrationAction::Delete, "delete"),
+];
+
+/// Pin the relay-registration label bytes, the nonce width and the action
+/// bytes. Moving any is a format event; a v2 appends NEW constants.
+#[test]
+fn relay_registration_label_and_constants_are_pinned() {
+    assert_eq!(
+        RELAY_REGISTRATION_DOMAIN_LABEL,
+        b"proxenos-relay-registration-v1\0"
+    );
+    assert_eq!(RELAY_REGISTRATION_NONCE_LEN, 32);
+    assert_eq!(
+        RELAY_REGISTRATION_ACTIONS.map(|(a, _)| a.as_byte()),
+        [1, 2, 3]
+    );
+}
+
+/// Rebuild one action's vector: the signing bytes over the fixed nonce and
+/// the fixed mesh root, and the root's RFC 6979 signature over them.
+fn build_relay_registration_vector(action: RelayRegistrationAction) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    let root_key = SigningKey::from_slice(&VECTOR_VOUCHER_ROOT_SCALAR).unwrap();
+    let root_pub = root_key.verifying_key().to_sec1_bytes().to_vec();
+    let signing_bytes =
+        relay_registration_signing_bytes(action, &VECTOR_RELAY_REGISTRATION_NONCE, &root_pub)
+            .expect("the fixture is well-formed");
+    let sig: Signature = root_key.sign(&signing_bytes);
+    (root_pub, signing_bytes, sig.to_bytes().to_vec())
+}
+
+fn relay_registration_vector_file(name: &str) -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/vectors")
+        .join(name);
+    std::fs::read(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
+#[test]
+fn relay_registration_golden_vectors_pin_the_layout() {
+    use p256::ecdsa::VerifyingKey;
+    use p256::ecdsa::signature::Verifier as _;
+    let committed_root = relay_registration_vector_file("relay-registration-root-pub.sec1");
+    let verifying = VerifyingKey::from_sec1_bytes(&committed_root).unwrap();
+    for (action, stem) in RELAY_REGISTRATION_ACTIONS {
+        let (root_pub, signing_bytes, sig) = build_relay_registration_vector(action);
+        let committed_bytes =
+            relay_registration_vector_file(&format!("relay-registration-{stem}-signing-bytes.bin"));
+        let committed_sig =
+            relay_registration_vector_file(&format!("relay-registration-{stem}-sig.bin"));
+        assert_eq!(root_pub, committed_root, "{stem}: root");
+        assert_eq!(signing_bytes, committed_bytes, "{stem}: signing bytes");
+        assert_eq!(sig, committed_sig, "{stem}: signature");
+        // The committed signature verifies over the committed bytes, read from
+        // the files: the contract ee/'s verifier and Root's signer must meet.
+        verifying
+            .verify(
+                &committed_bytes,
+                &Signature::from_slice(&committed_sig).unwrap(),
+            )
+            .unwrap_or_else(|_| panic!("{stem}: the committed signature must verify"));
+    }
+}
+
+/// A root's signature for one action never verifies as another action, nor as
+/// a subscribe-bind proof over the same nonce and root (ADR 0028's approval
+/// surface: a nonce fetched for a renew can't be spent on a delete). Every
+/// ordered pair of the committed vectors, read from the files.
+#[test]
+fn relay_registration_signatures_never_cross_actions_or_families() {
+    use p256::ecdsa::VerifyingKey;
+    use p256::ecdsa::signature::Verifier as _;
+    let root = relay_registration_vector_file("relay-registration-root-pub.sec1");
+    let verifying = VerifyingKey::from_sec1_bytes(&root).unwrap();
+    let subscribe = subscribe_bind_signing_bytes(
+        &VECTOR_RELAY_REGISTRATION_NONCE,
+        VECTOR_SUBSCRIBE_JWS,
+        &root,
+    )
+    .unwrap();
+    for (_, signed_stem) in RELAY_REGISTRATION_ACTIONS {
+        let sig = Signature::from_slice(&relay_registration_vector_file(&format!(
+            "relay-registration-{signed_stem}-sig.bin"
+        )))
+        .unwrap();
+        for (_, other_stem) in RELAY_REGISTRATION_ACTIONS {
+            let bytes = relay_registration_vector_file(&format!(
+                "relay-registration-{other_stem}-signing-bytes.bin"
+            ));
+            assert_eq!(
+                verifying.verify(&bytes, &sig).is_ok(),
+                signed_stem == other_stem,
+                "signed {signed_stem}, verified as {other_stem}"
+            );
+        }
+        assert!(
+            verifying.verify(&subscribe, &sig).is_err(),
+            "a {signed_stem} proof verified as a subscribe-bind proof"
+        );
+    }
+}
+
+/// The refusal arms, as a table: both are caught before any signature exists.
+#[test]
+fn relay_registration_refusal_table() {
+    let root_pub = SigningKey::from_slice(&VECTOR_VOUCHER_ROOT_SCALAR)
+        .unwrap()
+        .verifying_key()
+        .to_sec1_bytes()
+        .to_vec();
+    let compressed = SigningKey::from_slice(&VECTOR_VOUCHER_ROOT_SCALAR)
+        .unwrap()
+        .verifying_key()
+        .to_encoded_point(true)
+        .as_bytes()
+        .to_vec();
+    let cases: [(&str, &[u8], &[u8], RelayRegistrationError); 5] = [
+        (
+            "empty nonce",
+            &[],
+            &root_pub,
+            RelayRegistrationError::BadNonceLength,
+        ),
+        (
+            "short nonce",
+            &[0xa1; 31],
+            &root_pub,
+            RelayRegistrationError::BadNonceLength,
+        ),
+        (
+            "long nonce",
+            &[0xa1; 33],
+            &root_pub,
+            RelayRegistrationError::BadNonceLength,
+        ),
+        (
+            "compressed root",
+            &VECTOR_RELAY_REGISTRATION_NONCE,
+            &compressed,
+            RelayRegistrationError::BadRootKey,
+        ),
+        (
+            "not a point",
+            &VECTOR_RELAY_REGISTRATION_NONCE,
+            &[0xEE; 65],
+            RelayRegistrationError::BadRootKey,
+        ),
+    ];
+    for (action, stem) in RELAY_REGISTRATION_ACTIONS {
+        for (name, nonce, root, expected) in &cases {
+            assert_eq!(
+                relay_registration_signing_bytes(action, nonce, root).unwrap_err(),
+                *expected,
+                "{stem}: {name}"
+            );
+        }
+    }
+}
+
 #[test]
 #[ignore = "regenerates tests/vectors/ — the committed bytes are the contract; run only on a deliberate vector change"]
 fn regenerate_golden_vectors() {
     // Writes ONLY the v3 + envelope + voucher (PREMIUM and BASIC) +
-    // subscribe-bind families. The
+    // subscribe-bind + relay-registration families. The
     // v1 files (cert.bin, cert-payload.bin, cert-sig.bin,
     // snapshot-{1,2,4}.bin, swift-*) AND the v2 files (cert-v2*.bin,
     // snapshot-v2-*.bin, swift-v2-*) are frozen history — refusal fixtures —
@@ -2046,6 +2224,18 @@ fn regenerate_golden_vectors() {
     std::fs::write(dir.join("subscribe-bind-root-pub.sec1"), &bind_root).unwrap();
     std::fs::write(dir.join("subscribe-bind-signing-bytes.bin"), &bind_bytes).unwrap();
     std::fs::write(dir.join("subscribe-bind-sig.bin"), &bind_sig).unwrap();
+
+    // The relay-registration proof family (release-readiness T8.4).
+    for (action, stem) in RELAY_REGISTRATION_ACTIONS {
+        let (root, bytes, sig) = build_relay_registration_vector(action);
+        std::fs::write(dir.join("relay-registration-root-pub.sec1"), &root).unwrap();
+        std::fs::write(
+            dir.join(format!("relay-registration-{stem}-signing-bytes.bin")),
+            &bytes,
+        )
+        .unwrap();
+        std::fs::write(dir.join(format!("relay-registration-{stem}-sig.bin")), &sig).unwrap();
+    }
 }
 
 // =============================================================================

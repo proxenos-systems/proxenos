@@ -122,6 +122,7 @@ use prost::Message;
 
 mod envelope;
 mod grant;
+mod relay_registration;
 mod subscribe_bind;
 mod voucher;
 
@@ -147,6 +148,10 @@ pub use grant::{
     assemble_grant_record, assemble_grant_set, grant_record_signing_bytes, grant_set_signing_bytes,
     mint_current_grant_set_profile, resolve_grant_profile, resolve_grant_set_profile,
     resolve_mint_current_grant_profile, verify_grant_record, verify_grant_set,
+};
+pub use relay_registration::{
+    RELAY_REGISTRATION_DOMAIN_LABEL, RELAY_REGISTRATION_NONCE_LEN, RelayRegistrationAction,
+    RelayRegistrationError, relay_registration_signing_bytes,
 };
 pub use subscribe_bind::{
     SUBSCRIBE_BIND_DOMAIN_LABEL, SUBSCRIBE_BIND_NONCE_LEN, SubscribeBindError,
@@ -747,6 +752,7 @@ pub const ALL_DOMAIN_LABELS: &[&[u8]] = &[
     ENVELOPE_DOMAIN_LABEL,
     VOUCHER_DOMAIN_LABEL,
     SUBSCRIBE_BIND_DOMAIN_LABEL,
+    RELAY_REGISTRATION_DOMAIN_LABEL,
     GRANT_SSH_ADMISSION_DOMAIN_LABEL_V1,
     GRANT_SSH_SIGNING_DOMAIN_LABEL_V1,
     GRANT_INFERENCE_EGRESS_DOMAIN_LABEL_V1,

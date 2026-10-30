@@ -507,6 +507,28 @@ first, then enable — not the reverse.
 
 Tracked as `docs/future/0070`.
 
+## The relay-registration family (release-readiness T8.4, ADR 0028 decisions 14 and 18 — live pins)
+
+The root's proof-of-possession for a BASIC relay registration: subscribe-bind's
+fixed-width shape with the ACTION bound in the signed bytes,
+`RELAY_REGISTRATION_DOMAIN_LABEL || action (1 byte) || nonce (32) ||
+root_pub_sec1 (65)`. Signed BY the mesh root (the fixed
+`VECTOR_VOUCHER_ROOT_SCALAR`) over the fixed nonce `0xa1..=0xc0`, RFC 6979
+deterministic. Ephemeral, so each vector is the signing bytes plus one
+signature.
+
+| File | Contents |
+|---|---|
+| `relay-registration-root-pub.sec1` | The signing mesh root's 65-byte SEC1 public key |
+| `relay-registration-{register,renew,delete}-signing-bytes.bin` | The exact message for each action (action bytes 1, 2, 3) |
+| `relay-registration-{register,renew,delete}-sig.bin` | The root's 64-byte `r\|\|s` signature over that action's bytes |
+
+`relay_registration_golden_vectors_pin_the_layout` byte-compares a rebuild of
+each action against the files and verifies each committed signature;
+`relay_registration_signatures_never_cross_actions_or_families` checks every
+ordered pair: a signature verifies over its own action's bytes only, and never
+as a subscribe-bind proof over the same nonce and root.
+
 ## The v2 family (refusal fixtures — frozen, never regenerated)
 
 Superseded at gortyn/1.1 (ADR 0030): the v3 verifiers refuse every file
@@ -546,8 +568,8 @@ it verifies `cert-v3-sig.bin` over `CERT_DOMAIN_LABEL_V3 || cert-v3-payload.bin`
 via CryptoKit against `root-pub.sec1`.
 
 **The committed bytes are the contract.** Regenerate only on a deliberate
-vector change. This writes only the v3 + envelope + voucher (PREMIUM and BASIC) + subscribe-bind
-families; the grant family has its own **separate** `regenerate_grant_vectors`
+vector change. This writes only the v3 + envelope + voucher (PREMIUM and
+BASIC) + subscribe-bind + relay-registration families; the grant family has its own **separate** `regenerate_grant_vectors`
 runner in the same test binary, writing only the six launch-v1 grant stems
 permitted by the manifest above — never any of the seven frozen stems
 (three max-version + three canonical-encoding + the decode-granularity stem;

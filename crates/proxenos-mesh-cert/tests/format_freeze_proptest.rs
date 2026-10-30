@@ -38,13 +38,14 @@ use proxenos_mesh_cert::{
     CapabilityKey, CertError, CertPayload, DeviceCert, ENVELOPE_FORWARD_SKEW_SECS,
     ENVELOPE_MAX_VALIDITY_SECS, ExternalKeyCustody, FORMAT_VERSION, KEY_PROVENANCE_DEV_SOFTWARE,
     KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX, MEMBER_CERT_CLOCK_SKEW_SECS,
-    MEMBER_CERT_MAX_REMAINING_LIFE_SECS, MeshRoot, RELAY_ROLE_RELAY, RelayEntry, RelayVoucher,
-    RelayVoucherPayload, SNAPSHOT_DOMAIN_LABEL_V3, SNAPSHOT_FORMAT_VERSION, SignedSnapshot,
-    SnapshotPayload, TRANSPORT_KEY_ED25519_IROH, VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION,
+    MEMBER_CERT_MAX_REMAINING_LIFE_SECS, MeshRoot, RELAY_REGISTRATION_NONCE_LEN, RELAY_ROLE_RELAY,
+    RelayEntry, RelayRegistrationAction, RelayVoucher, RelayVoucherPayload,
+    SNAPSHOT_DOMAIN_LABEL_V3, SNAPSHOT_FORMAT_VERSION, SignedSnapshot, SnapshotPayload,
+    TRANSPORT_KEY_ED25519_IROH, VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION,
     VOUCHER_FORWARD_SKEW_SECS, VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_BASIC, VOUCHER_TIER_PREMIUM,
     VerifierPolicy, VoucherIssuerKey, external_cert_signing_bytes, is_canonical_device_uuid,
-    issuer_key_id_of, mint_envelope, mint_voucher, verify_basic_voucher, verify_cert,
-    verify_envelope, verify_voucher,
+    issuer_key_id_of, mint_envelope, mint_voucher, relay_registration_signing_bytes,
+    verify_basic_voucher, verify_cert, verify_envelope, verify_voucher,
 };
 
 /// A canonical device-UUID strategy (the v3 grammar of ADR 0030).
@@ -831,6 +832,46 @@ proptest! {
         let signer_pinned = pins.contains(&signer_pub);
         prop_assert_eq!(premium, signer_pinned && tier == VOUCHER_TIER_PREMIUM);
         prop_assert_eq!(basic, signer_pinned && tier == VOUCHER_TIER_BASIC);
+    }
+}
+
+// =============================================================================
+// 6c. Relay-registration proofs never cross actions (release-readiness T8.4;
+//     ADR 0028's approval surface): over an arbitrary root, nonce and pair of
+//     DISTINCT actions, a root's signature for one action never verifies over
+//     another action's signing bytes. The table twin is
+//     `relay_registration_signatures_never_cross_actions_or_families`.
+// =============================================================================
+
+fn registration_action() -> impl Strategy<Value = RelayRegistrationAction> {
+    prop_oneof![
+        Just(RelayRegistrationAction::Register),
+        Just(RelayRegistrationAction::Renew),
+        Just(RelayRegistrationAction::Delete),
+    ]
+}
+
+proptest! {
+    #![proptest_config(cfg())]
+
+    #[test]
+    fn relay_registration_proofs_never_cross_actions(
+        root_seed in issuer_seed(),
+        nonce in any::<[u8; RELAY_REGISTRATION_NONCE_LEN]>(),
+        (signed, other) in (registration_action(), registration_action())
+            .prop_filter("distinct actions", |(a, b)| a != b),
+    ) {
+        use p256::ecdsa::signature::Verifier as _;
+        let root = SigningKey::from_slice(&root_seed).unwrap();
+        let root_pub = root.verifying_key().to_sec1_bytes().to_vec();
+        let signed_bytes = relay_registration_signing_bytes(signed, &nonce, &root_pub).unwrap();
+        let other_bytes = relay_registration_signing_bytes(other, &nonce, &root_pub).unwrap();
+        let sig: Signature = root.sign(&signed_bytes);
+        prop_assert!(root.verifying_key().verify(&signed_bytes, &sig).is_ok());
+        prop_assert!(
+            root.verifying_key().verify(&other_bytes, &sig).is_err(),
+            "a {:?} proof verified as {:?}", signed, other
+        );
     }
 }
 
