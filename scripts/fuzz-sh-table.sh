@@ -47,9 +47,11 @@ case "${1:-} ${2:-}" in
     echo "cargo-fuzz ${FAKE_CARGO_FUZZ:-0.13.2}" ;;
   metadata\ *)
     [ "$toolchain" = "+$FAKE_EXPECT_NIGHTLY" ] || bad_call
-    # preflight checks both packages; either manifest path is expected.
-    case "${3:-}" in
-      "$FAKE_BROKER/Cargo.toml"|"$FAKE_MESH_CERT/Cargo.toml") ;;
+    # `preflight` checks both packages; a replay or explore checks only its
+    # target's package.
+    case "$FAKE_EXPECT_MODE:${3:-}" in
+      preflight:"$FAKE_BROKER/Cargo.toml"|preflight:"$FAKE_MESH_CERT/Cargo.toml") ;;
+      replay:"$FAKE_EXPECT_DIR/Cargo.toml"|explore:"$FAKE_EXPECT_DIR/Cargo.toml") ;;
       *) bad_call ;;
     esac
     expected=(metadata --manifest-path "$3" --locked --format-version 1)

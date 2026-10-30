@@ -7,8 +7,9 @@
 # two packages, and each name maps to its package (fuzz_dir_of). A committed
 # seed corpus per target, an author-side instrument like the panoptest
 # mutation sweeps (never in gate.sh). CI: ci.yml's `fuzz` job
-# replays the seeds behind the lane's own path filter; fuzz-explore.yml runs
-# the explores weekly and on dispatch — both through this script.
+# replays every target's seeds behind the lane's own path filter;
+# fuzz-explore.yml runs the broker's three explores weekly and on dispatch —
+# both through this script.
 #
 #   scripts/fuzz.sh preflight              the toolchain, cargo-fuzz, both locks
 #   scripts/fuzz.sh replay <target>        every committed seed once (-runs=0)
@@ -81,11 +82,13 @@ check_target() {
   esac
 }
 
-# The package a (checked) target lives in.
+# The package a (checked) target lives in. Every target is named: a target
+# added to TARGETS but not here is a usage error, never a silent default.
 fuzz_dir_of() {
   case "$1" in
     framing|tbs|session_bind) echo "$BROKER_FUZZ" ;;
-    *) echo "$MESH_CERT_FUZZ" ;;
+    voucher_decode|verify_voucher|verify_basic_voucher) echo "$MESH_CERT_FUZZ" ;;
+    *) return 1 ;;
   esac
 }
 
@@ -149,7 +152,7 @@ preflight() {
 replay() {
   local target="$1"
   local FUZZ_DIR
-  FUZZ_DIR="$(fuzz_dir_of "$target")"
+  FUZZ_DIR="$(fuzz_dir_of "$target")" || usage
   preflight "$FUZZ_DIR"
   local dir="$FUZZ_DIR/corpus/$target"
   local n
@@ -184,7 +187,7 @@ replay() {
 explore() {
   local target="$1" seconds="$2"
   local FUZZ_DIR
-  FUZZ_DIR="$(fuzz_dir_of "$target")"
+  FUZZ_DIR="$(fuzz_dir_of "$target")" || usage
   preflight "$FUZZ_DIR"
   # -timeout=60: a hang becomes a timeout artifact rather than the suite cap.
   cargo "+$NIGHTLY" fuzz run --fuzz-dir "$FUZZ_DIR" "$target" -- -max_total_time="$seconds" -timeout=60
