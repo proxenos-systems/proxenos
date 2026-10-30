@@ -75,7 +75,7 @@
 
 **[36](./36-a-departed-peers-fleet-slice-is-never-deleted.md)** a departed peer's fleet slice is never deleted: its models answer the peer-unreachable 503 until this seat restarts — Owed · defect · low · later-phase.
 
-<!-- owed/release-readiness/t13/37: unfiled -->
+**[37](./37-the-user-guide-omits-the-backend-down-503.md)** the local-endpoint user guide omits the backend-down 503 and its `Retry-After` — Owed · deferred-refinement · later-phase.
 
 <!-- owed/release-readiness/t13/38: unfiled -->
 

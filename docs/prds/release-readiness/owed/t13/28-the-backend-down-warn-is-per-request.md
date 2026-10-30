@@ -12,10 +12,14 @@ future/0194's fix answers a request for a model on a known-but-down backend with
 (`crates/proxenos-endpoint/src/dispatch.rs`). The volume is unbounded: one line per request. The
 cases that answer 503 the longest are the ones that keep logging the longest:
 - a backend stopped for good but never removed;
-- a keyed local backend whose credential fails.
+- a keyed local backend whose credential fails;
+- since a54e6fe3, a down entry on a peer that has left the mesh: its branch logs the same WARN,
+  and a departed peer's slice is never deleted (t13/36), so no operator action on this seat stops
+  it short of a proxd restart.
 Add a client that retries every 60 s, or many sandboxes polling, and the log carries one WARN
-per request until the operator acts. `FleetView::record_merge_refusals` logs only the first
-occurrence for the same reason; this path has no such bound.
+per request until the operator acts, or, for a departed peer, until this seat restarts.
+`FleetView::record_merge_refusals` logs only the first occurrence for the same reason; this path
+has no such bound.
 
 ## Bounds
 

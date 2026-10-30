@@ -3186,7 +3186,8 @@ independent verifiers (not the author), panoptest 0.5.0 on mac-dev.)*
     `crates/proxenos-endpoint/src/error.rs`, and the host-listener guard
     test's list of dispatch codes, whose "never a 403" was also stale
     since gortyn/1.1's grant-plane refusal. Not stale but uncovered:
-    `docs/user/local-endpoint.md` does not mention the backend-down 503.
+    `docs/user/local-endpoint.md` does not mention the backend-down 503
+    (owed t13/37).
   - **Residuals.** Every item below is owed under
     `owed/release-readiness/t13/`:
     - the WARN is not rate-limited (t13/28);
@@ -3201,7 +3202,12 @@ independent verifiers (not the author), panoptest 0.5.0 on mac-dev.)*
       2026-10-30);
     - a peer that leaves the mesh keeps answering the peer-unreachable 503
       for its models until this seat restarts, since no fleet slice is ever
-      deleted (t13/36).
+      deleted (t13/36);
+    - the user guide (`docs/user/local-endpoint.md`) does not describe the
+      backend-down 503 or `Retry-After` (t13/37).
+
+    The WARNs are log-only and unpinned: the tests do not capture tracing,
+    so no splice proves a refusal logs one.
 
     A requester that restarts, or first pulls a peer, while that peer's
     backend is already down has no previous slice to carry, so that outage
