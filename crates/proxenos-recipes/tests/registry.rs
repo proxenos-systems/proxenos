@@ -464,6 +464,46 @@ async fn seeding_refuses_a_malformed_seat() {
     assert!(reg.list_recipes(true).await.unwrap().is_empty());
 }
 
+/// future/0158's write-door address rule rides the same writers: registration
+/// and an in-place update each refuse a `localhost` destination (label-
+/// anchored) and a forbidden-address literal before writing, and an update
+/// that would add one leaves the stored row as it was.
+#[tokio::test]
+async fn registration_and_update_refuse_localhost_and_forbidden_literals() {
+    let (_tmp, _store, audit, reg, actor) = open_registry().await;
+    for host in ["localhost", "app.localhost", "*.localhost", "127.0.0.1"] {
+        let err = reg
+            .register_recipe(recipe_with_ssh("bad", host, vec![22]), actor)
+            .await
+            .unwrap_err();
+        assert!(is_shape_refusal(&err), "{host}: {err}");
+    }
+    assert!(reg.list_recipes(true).await.unwrap().is_empty());
+    assert_eq!(count_kind(&audit, "recipe.registered").await, 0);
+
+    // The anchor: a label merely ending in the word is an ordinary name.
+    reg.register_recipe(recipe_with_ssh("ok", "mylocalhost", vec![22]), actor)
+        .await
+        .expect("`mylocalhost` registers");
+    let stored = reg.list_recipes(true).await.unwrap().remove(0);
+    let stored_hash = proxenos_recipes::content_hash(&stored).unwrap();
+    let mut next = stored.clone();
+    next.network_policy.allowed_destinations.push(
+        AllowedDestination::new(
+            DnsHostPattern::parse("localhost").unwrap(),
+            vec![22],
+            vec![Protocol::Ssh],
+        )
+        .unwrap(),
+    );
+    let err = reg
+        .update_recipe(next, &stored_hash, actor)
+        .await
+        .unwrap_err();
+    assert!(is_shape_refusal(&err), "{err}");
+    assert_eq!(reg.get_recipe(&stored.id).await.unwrap().unwrap(), stored);
+}
+
 // =============================================================================
 // The guest-path rules (HIGH-1/HIGH-2 of the #459 `/tmp`-lens review)
 // =============================================================================

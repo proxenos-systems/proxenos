@@ -10,10 +10,9 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use proptest::prelude::*;
-use proxenos_sandbox::egress::{AddressClass, classify};
+use proxenos_capabilities::address::{AddressClass, classify};
 
-/// See the capabilities crate's `attenuation_proptest.rs`;
-/// `PROPTEST_CASES` overrides.
+/// See `attenuation_proptest.rs`; `PROPTEST_CASES` overrides.
 const CASES: u32 = 4096;
 
 fn cfg() -> ProptestConfig {

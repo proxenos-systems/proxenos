@@ -106,7 +106,7 @@ async fn recipe_management_through_cli() -> Result<()> {
             "--ssh",
             "github.com",
             "--ssh",
-            "localhost:2222",
+            "git.example.com:2222",
         ],
     ));
     assert_eq!(ssh["agent_brokering"], true, "{ssh}");
@@ -121,7 +121,7 @@ async fn recipe_management_through_cli() -> Result<()> {
         })
     };
     assert!(has("github.com", &[], "ssh"), "{ssh}");
-    assert!(has("localhost", &[2222], "ssh"), "{ssh}");
+    assert!(has("git.example.com", &[2222], "ssh"), "{ssh}");
     assert!(
         has("github.com", &[443], "https"),
         "the seeded row stays: {ssh}"
@@ -131,6 +131,25 @@ async fn recipe_management_through_cli() -> Result<()> {
         &state_dir,
         &["recipe", "remove", ssh["id"].as_str().unwrap()],
     ));
+
+    // --- future/0158 (rr-egress-hardening-5/-8): a `localhost` destination
+    //     is refused at the write door, typed, through the real daemon —
+    //     the egress proxy would never dial what it resolves to.
+    let refused = cli_err(&run_cli(
+        &state_dir,
+        &[
+            "recipe",
+            "register",
+            "--name",
+            "cli-test-localhost",
+            "--ssh",
+            "localhost:2222",
+        ],
+    ));
+    assert!(
+        refused.contains("bad_request") && refused.contains("localhost"),
+        "a localhost destination is refused typed: {refused}"
+    );
 
     // --- gortyn/4.3 (P4-47): `--agent-forward DEVICE_UUID` rides the same
     //     register verb and survives the round trip through the store's

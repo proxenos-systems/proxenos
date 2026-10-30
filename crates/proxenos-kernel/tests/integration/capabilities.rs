@@ -488,6 +488,70 @@ async fn issue_refuses_a_malformed_seat_policy_before_persisting() {
     h.shutdown().await;
 }
 
+/// future/0158's write-door address rule at the two grant writers:
+/// `IssueCapability` refuses a `localhost` policy before persisting, and
+/// under a legacy `*.localhost` parent (minted past the door, as before the
+/// rule) the lattice admits an `app.localhost` child that only the rule
+/// refuses; no row is stored either way.
+#[tokio::test]
+async fn the_grant_writers_refuse_a_localhost_destination() {
+    let h = Harness::start().await;
+    let mut conn = h.connect().await;
+    let session = open_session(&mut conn).await;
+    let user = proxenos_types::UserId(Uuid::parse_str(&session.user_id).unwrap());
+    let session_id = proxenos_types::SessionId(Uuid::parse_str(&session.session_id).unwrap());
+    let before = list_scope(&mut conn, 2, "user").await.len();
+
+    conn.send(&issue_capability_frame(
+        3,
+        &ssh_policy("localhost"),
+        "session",
+        "",
+        "bad",
+    ))
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 3, error_codes::BAD_REQUEST).await;
+    assert!(msg.contains("localhost"), "{msg}");
+
+    let parent = h
+        .kernel
+        .capabilities
+        .issue(
+            ssh_policy("*.localhost"),
+            CapabilityBinding::Session(session_id),
+            user,
+            session_id,
+            None,
+            "legacy-parent".into(),
+        )
+        .await
+        .unwrap()
+        .id
+        .0
+        .to_string();
+    let with_parent = list_scope(&mut conn, 4, "user").await.len();
+    assert_eq!(with_parent, before + 1, "only the legacy parent was stored");
+    conn.send(&attenuate_frame(
+        5,
+        &parent,
+        &ssh_policy("app.localhost"),
+        "bad",
+    ))
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 5, error_codes::BAD_REQUEST).await;
+    assert!(msg.contains("localhost"), "{msg}");
+    assert_eq!(
+        list_scope(&mut conn, 6, "user").await.len(),
+        with_parent,
+        "no child row stored"
+    );
+
+    drop(conn);
+    h.shutdown().await;
+}
+
 /// `AttenuateCapability`'s child is a writer too (the Codex review's F2):
 /// under a legacy `*.mesh` parent the LATTICE admits `bad.mesh` (an exact
 /// host under the glob, 22 ⊆ 22) — only the shape rule refuses it, and no

@@ -9,7 +9,7 @@
 
 use std::net::IpAddr;
 
-use proxenos_sandbox::egress::{AddressClass, classify};
+use proxenos_capabilities::address::{AddressClass, classify};
 
 fn check(rows: &[(&str, AddressClass)]) {
     for (text, want) in rows {

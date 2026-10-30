@@ -25,6 +25,7 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use proxenos_audit::{AuditLogExt, build_event};
+use proxenos_capabilities::address::{AddressClass, classify};
 use proxenos_capabilities::{
     CapabilityError, CapabilityGrant, CheckContext, NetworkPolicy, Protocol, is_mesh_host,
     mesh_seat_of_host,
@@ -43,7 +44,6 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::EgressProxy;
-use super::address_floor::{AddressClass, classify};
 use super::connect_parser::parse_connect;
 use super::mesh::{MeshDialActor, MeshDialSeam, MeshPrecheckRefusal};
 use super::policy_registry::RegisteredPolicy;

@@ -6,6 +6,8 @@
 //! artifact. Each former `tests/<name>.rs` is a module below (see
 //! docs/future/0024 for why test-binary count is the macOS dev-loop bottleneck).
 
+mod address_floor_proptest;
+mod address_floor_table;
 mod attenuation_proptest;
 mod attenuation_table;
 mod egress_group_proptest;
@@ -23,3 +25,5 @@ mod session_seal_measure;
 mod session_seal_proptest;
 mod session_seal_table;
 mod store;
+mod write_address_proptest;
+mod write_address_table;

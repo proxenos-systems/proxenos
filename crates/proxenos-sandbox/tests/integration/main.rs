@@ -6,8 +6,6 @@
 //! artifact. Each former `tests/<name>.rs` is a module below (see
 //! docs/future/0024 for why test-binary count is the macOS dev-loop bottleneck).
 
-mod address_floor_proptest;
-mod address_floor_table;
 mod attach_channel;
 mod attribution;
 mod base_image;

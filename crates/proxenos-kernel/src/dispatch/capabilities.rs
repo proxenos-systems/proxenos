@@ -58,9 +58,14 @@ pub(crate) fn capability_error_wire_code(err: &CapabilityError) -> (&'static str
 /// stays lenient (a stored pre-rule row must keep listing and revoking), so
 /// the rule runs here, before persistence. Attenuation's subset check does
 /// not establish it: a legacy `*.mesh` parent admits `bad.mesh` as a child.
+/// future/0158's write-door address rule rides the same two doors for the
+/// same reasons (a legacy `localhost` parent admits a `localhost` child).
 fn check_grant_mesh_shape(grant: &CapabilityGrant) -> Result<(), CapabilityError> {
     match grant {
-        CapabilityGrant::NetworkPolicy(policy) => policy.check_mesh_shape().map(drop),
+        CapabilityGrant::NetworkPolicy(policy) => {
+            policy.check_mesh_shape()?;
+            policy.check_write_addresses()
+        }
         _ => Ok(()),
     }
 }

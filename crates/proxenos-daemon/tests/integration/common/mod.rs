@@ -1626,14 +1626,18 @@ pub async fn reassign_owner(pool: &Pool<Sqlite>, sandbox_id: &str, owner_user: &
 /// payload. Everything else (mounts, policy, endpoint env, the npm-prefix
 /// `extra_env`) stays the seeded shape, so the resolution under test is the
 /// shipping one.
+/// The never-contacted endpoint of [`no_internet_launch_recipe_proto`].
+pub const NO_INTERNET_BASE_URL: &str = "http://inference.example:8000";
+
 pub fn no_internet_launch_recipe_proto(name: &str) -> recipes_proto::HarnessRecipeProto {
     // A DIRECT-endpoint variant (not broker-targeted, so no inference-socket
     // mount): a no-internet node-version launch never does inference, and the
-    // placeholder loopback endpoint is never contacted — it just mirrors the
-    // shipping recipe's mounts/env/policy shape.
-    let mut r =
-        proxenos_recipes::claude_code_variant(name, Some("http://127.0.0.1:8000"), None, None)
-            .expect("the no-internet launch recipe must build");
+    // placeholder endpoint is never contacted — it just mirrors the shipping
+    // recipe's mounts/env/policy shape. Not a loopback address: the direct
+    // variant derives an egress destination from it, and the write doors
+    // refuse a loopback one (future/0158).
+    let mut r = proxenos_recipes::claude_code_variant(name, Some(NO_INTERNET_BASE_URL), None, None)
+        .expect("the no-internet launch recipe must build");
     r.setup_command = Some(vec!["node".into(), "--version".into()]);
     // The CONTAINER-tier launch recipe (its VM twin is below): pinned, since
     // the builder now requests the VM floor (release-readiness T7f). A daemon
@@ -2020,11 +2024,11 @@ pub async fn drive_live_recipe_launch(expected_kind: &str, test_name: &str) -> R
     // injected verbatim — there is no `proxenos://broker` sentinel to translate.
     // (Reading expectations from the broker seed was a latent bug after the
     // 0.10.5 claude-code-local drop: it expected the rewritten in-guest pump
-    // address, never the direct endpoint the launch actually injects. Keep this
-    // base_url in sync with `no_internet_launch_recipe_proto`.)
+    // address, never the direct endpoint the launch actually injects. Both read
+    // `NO_INTERNET_BASE_URL`.)
     let expected_recipe = proxenos_recipes::claude_code_variant(
         "claude-code-live",
-        Some("http://127.0.0.1:8000"),
+        Some(NO_INTERNET_BASE_URL),
         None,
         None,
     )

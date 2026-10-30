@@ -318,7 +318,53 @@ impl AllowedDestination {
     }
 }
 
+impl AllowedDestination {
+    /// The write-door address rule for ONE destination (future/0158,
+    /// rr-egress-hardening-8/-11): refused when its host is `localhost` or
+    /// any name whose LAST LABEL is `localhost` (RFC 6761: the whole tree
+    /// resolves to loopback), for an exact host and a glob's apex alike, or
+    /// a literal IPv4 address the egress proxy's floor forbids. The label
+    /// test is anchored: `mylocalhost` and `xlocalhost.io` pass. The body is
+    /// already normalized by [`DnsHostPattern::parse`].
+    ///
+    /// Deliberately NOT part of [`AllowedDestination::new`], for the reason
+    /// [`Self::check_mesh_shape`] gives: a stored row that violates it still
+    /// decodes, lists and revokes, and the proxy's floor refuses it at dial.
+    /// The literal test reads only the strict dotted-quad form; a numeric
+    /// spelling the system resolver also accepts (`2130706433`, `0x7f.1`)
+    /// passes here and is refused at dial.
+    pub fn check_write_address(&self) -> Result<(), CapabilityError> {
+        let (DnsHostPattern::Exact(body) | DnsHostPattern::SubdomainGlob(body)) =
+            &self.host_pattern;
+        if body.rsplit('.').next() == Some("localhost") {
+            return Err(CapabilityError::InvalidNetworkPolicy(
+                "a destination may not name `localhost` or a name under it: it resolves to \
+                 this host's loopback, which the egress proxy never dials",
+            ));
+        }
+        if let Ok(literal) = body.parse::<std::net::Ipv4Addr>()
+            && crate::address::classify(literal.into()) == crate::address::AddressClass::Forbidden
+        {
+            return Err(CapabilityError::InvalidNetworkPolicy(
+                "a destination may not be a loopback, link-local, this-network, multicast or \
+                 broadcast address: the egress proxy never dials one",
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl NetworkPolicy {
+    /// The write-door address rule (future/0158): every destination passes
+    /// [`AllowedDestination::check_write_address`]. Called at the doors that
+    /// WRITE a policy row — the recipe store's insert and update, and
+    /// `IssueCapability` / `AttenuateCapability`'s child — never at decode.
+    pub fn check_write_addresses(&self) -> Result<(), CapabilityError> {
+        self.allowed_destinations
+            .iter()
+            .try_for_each(AllowedDestination::check_write_address)
+    }
+
     /// THE fleet-seat shape check (gortyn/5.1 P5-1a): every `.mesh`
     /// destination in this policy passes
     /// [`AllowedDestination::check_mesh_shape`]. Returns the declared seats —
