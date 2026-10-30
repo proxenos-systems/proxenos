@@ -248,7 +248,8 @@ before the first `/review`; operator, standing, 2026-10-29):
    `TMPDIR=$HOME/fleet/mutants-tmp`. Set `CARGO_MUTANTS_JOBS=1` EXPLICITLY
    (the box env exports 8) for a diff in any crate that `cargo tree -i
    proxenos-sandbox --workspace --target all` names, or one that owns a
-   `serial-sandboxes` test (`.config/nextest.toml`), on odin and mjolnir alike:
+   `serial-sandboxes` test (`.config/nextest.toml`), on every box (mac-dev
+   too, over its 2–3: there the build script builds the macOS guest image):
    the sandbox build script runs a podman image build in every mutant tree (the
    2026-08-19 sweep beside two gates took odin to load 109, `sshd` unable to
    fork, ~35 min unreachable: `tools/fleet/README.md`), and
@@ -264,9 +265,12 @@ before the first `/review`; operator, standing, 2026-10-29):
    Stop a stuck sweep by TERMing its cargo-mutants pid first, then the
    wrapper (the pid fleet-lock's busy message prints); never a `pkill` that
    also matches other sessions' cargo-mutants. The box counts as free only once
-   `pgrep -af mutants-tmp` lists nothing: a child left in its own process group
-   outlives both. Defer the sweep when it would complicate or block other
-   work, and state the reason in the PR body.
+   `pgrep -af mutants-tmp` lists nothing (a child left in its own process group
+   outlives both) and, on Linux, `systemctl --user list-units 'proxenos-*'`
+   shows no unit the sweep's tests added since it began: the sandbox backends
+   leave a container or VM behind by design, and the dogfood seat runs its
+   own. Defer the sweep when it would complicate or block other work, and
+   state the reason in the PR body.
    mac-dev, odin and mjolnir may each sweep when available (fleet-lock, or
    mjolnir's token); frigg and its hlin/syn guests are CI runners and take
    none. Estimated 2026-10-29
