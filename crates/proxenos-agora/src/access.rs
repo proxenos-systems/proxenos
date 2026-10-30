@@ -689,9 +689,9 @@ mod tests {
     /// ADR 0028 binding rule 1: a tier mismatch is refused with the same
     /// string as an unknown issuer, byte for byte. The voucher is signed by
     /// the PINNED issuer, so only its tier can refuse it. Tier 0 stands in
-    /// for any non-PREMIUM value: no tier-2 voucher is built before D2's ruling
-    /// (binding rule 14), and `mint_voucher` refuses one, so it is signed by
-    /// hand here.
+    /// for any non-PREMIUM value, BASIC (2) included: `verify_voucher`'s tier
+    /// gate refuses both the same way (binding rules 13 and 14), and
+    /// `mint_voucher` refuses tier 0, so it is signed by hand here.
     #[tokio::test]
     async fn a_tier_mismatch_is_refused_as_an_unknown_issuer() {
         let iss = issuer();

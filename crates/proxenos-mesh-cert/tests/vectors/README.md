@@ -452,10 +452,16 @@ vector); its SUBJECT is a DISTINCT fixed mesh root (`VECTOR_VOUCHER_ROOT_SCALAR`
 | `voucher-payload.bin` | The bare signed-over `RelayVoucherPayload` (the signature covers `VOUCHER_DOMAIN_LABEL \|\| payload` — the label is NOT in this file) |
 | `voucher-sig.bin` | The 64-byte `r\|\|s` P-256 issuer signature over the labeled message |
 | `voucher.bin` | The full encoded `RelayVoucher` (161 bytes → a ~215-char base64url token) |
+| `voucher-basic-payload.bin` | The BASIC tier's payload (release-readiness T8.4; `VOUCHER_TIER_BASIC = 2` under the same v1 label): the same issuer, root and window as `voucher-payload.bin`, so the two differ in the tier byte only |
+| `voucher-basic-sig.bin` | The 64-byte `r\|\|s` issuer signature over the labeled BASIC payload |
+| `voucher-basic.bin` | The full encoded BASIC `RelayVoucher` (161 bytes) |
 
 `voucher_golden_vectors_pin_the_encoding` (default gate) byte-compares a fresh
-rebuild against these files and verifies the committed voucher against the
-committed issuer under the fixed clock.
+rebuild against the PREMIUM files and verifies the committed voucher against the
+committed issuer under the fixed clock; `basic_voucher_golden_vectors_pin_the_encoding`
+does the same for the BASIC files, and checks the one-byte difference. Each
+committed voucher verifies on its own tier's verifier and is refused
+`unknown_tier` by the other one (ADR 0028 binding rules 13 and 14).
 
 ### The canonical wire language does NOT yet apply here — deliberately
 
@@ -468,7 +474,10 @@ crate under the same decoder. `RelayVoucherPayload.tier` (tag 3, `uint32`) is
 the exact analogue of a grant record's `class`: `VOUCHER_TIER_PREMIUM` is 1, and
 `verify_voucher` compares `tier != VOUCHER_TIER_PREMIUM` against the *decoded*
 value, so a minimal five-byte varint of `0x1_0000_0001` truncates to 1 and reads
-as paid. Non-minimal varints, last-wins duplicate tags, and group wire types are
+as PREMIUM (and `0x1_0000_0002` truncates to 2 and reads as BASIC, at
+`verify_basic_voucher`'s `tier != VOUCHER_TIER_BASIC`). Only an issuer signature
+makes such a payload verify, so the tiers still never cross: the decoded value
+is what each verifier compares, and it is one value. Non-minimal varints, last-wins duplicate tags, and group wire types are
 all accepted here too. `RelayVoucher` is additionally decoded whole from
 attacker-controlled bytes (`decode_token` — the Bearer token a seat presents),
 which the grant containers are not.
@@ -537,7 +546,7 @@ it verifies `cert-v3-sig.bin` over `CERT_DOMAIN_LABEL_V3 || cert-v3-payload.bin`
 via CryptoKit against `root-pub.sec1`.
 
 **The committed bytes are the contract.** Regenerate only on a deliberate
-vector change. This writes only the v3 + envelope + voucher + subscribe-bind
+vector change. This writes only the v3 + envelope + voucher (PREMIUM and BASIC) + subscribe-bind
 families; the grant family has its own **separate** `regenerate_grant_vectors`
 runner in the same test binary, writing only the six launch-v1 grant stems
 permitted by the manifest above — never any of the seven frozen stems

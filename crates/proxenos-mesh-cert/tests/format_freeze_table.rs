@@ -44,12 +44,13 @@ use proxenos_mesh_cert::{
     SUBSCRIBE_BIND_DOMAIN_LABEL, SUBSCRIBE_BIND_NONCE_LEN, SUPPORTED_GRANT_PROFILES,
     SUPPORTED_GRANT_SET_PROFILES, SignedSnapshot, SubscribeBindError, TRANSPORT_KEY_ED25519_IROH,
     VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION, VOUCHER_FORWARD_SKEW_SECS,
-    VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_PREMIUM, VerifierPolicy, VoucherIssuerKey,
-    assemble_cert_from_signing_bytes, assemble_grant_record, assemble_grant_set,
-    assemble_snapshot_from_signing_bytes, confirmation_words, external_cert_signing_bytes,
-    external_snapshot_signing_bytes, grant_record_signing_bytes, grant_set_signing_bytes,
-    key_binding_confirmation_words, mint_envelope, mint_voucher, subscribe_bind_signing_bytes,
-    verify_cert, verify_envelope, verify_grant_record, verify_grant_set, verify_voucher,
+    VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_BASIC, VOUCHER_TIER_PREMIUM, VerifierPolicy,
+    VoucherError, VoucherIssuerKey, assemble_cert_from_signing_bytes, assemble_grant_record,
+    assemble_grant_set, assemble_snapshot_from_signing_bytes, confirmation_words,
+    external_cert_signing_bytes, external_snapshot_signing_bytes, grant_record_signing_bytes,
+    grant_set_signing_bytes, issuer_key_id_of, key_binding_confirmation_words, mint_envelope,
+    mint_voucher, subscribe_bind_signing_bytes, verify_basic_voucher, verify_cert, verify_envelope,
+    verify_grant_record, verify_grant_set, verify_voucher,
 };
 
 const NOW: u64 = 1_800_000_000;
@@ -1428,13 +1429,17 @@ fn voucher_domain_label_and_constants_are_pinned() {
     assert_eq!(VOUCHER_DOMAIN_LABEL, b"proxenos-relay-voucher-v1\0");
     assert_eq!(VOUCHER_FORMAT_VERSION, 1);
     assert_eq!(VOUCHER_TIER_PREMIUM, 1);
+    assert_eq!(VOUCHER_TIER_BASIC, 2);
     assert_eq!(VOUCHER_MAX_VALIDITY_SECS, 2_592_000);
     assert_eq!(VOUCHER_FORWARD_SKEW_SECS, 300);
 }
 
-/// Deterministically rebuild the voucher vector: minted by the shared vector
-/// signer over a distinct fixed mesh root, at the fixed voucher window.
-fn build_voucher_vector_artifacts() -> (Vec<u8>, RelayVoucher) {
+/// Deterministically rebuild a voucher vector of `tier`: minted by the shared
+/// vector signer over a distinct fixed mesh root, at the fixed voucher window.
+/// The PREMIUM and BASIC vectors share issuer, root and window, so their
+/// payloads differ in the tier byte alone — the one layer the cross-tier
+/// refusals below rest on when an issuer key is (wrongly) pinned on both tiers.
+fn build_voucher_vector_artifacts(tier: u32) -> (Vec<u8>, RelayVoucher) {
     let issuer =
         VoucherIssuerKey::from_seed(&VECTOR_SIGNING_SCALAR).expect("valid P-256 vector scalar");
     let issuer_pub = issuer.public_sec1();
@@ -1448,7 +1453,7 @@ fn build_voucher_vector_artifacts() -> (Vec<u8>, RelayVoucher) {
         RelayVoucherPayload {
             format_version: 0, // stamped by mint
             root_pub_sec1,
-            tier: VOUCHER_TIER_PREMIUM,
+            tier,
             issued_at_unix: VECTOR_VOUCHER_ISSUED_AT,
             expires_at_unix: VECTOR_VOUCHER_ISSUED_AT + VECTOR_VOUCHER_VALIDITY_SECS,
             issuer_key_id: vec![], // stamped by mint
@@ -1460,7 +1465,7 @@ fn build_voucher_vector_artifacts() -> (Vec<u8>, RelayVoucher) {
 
 #[test]
 fn voucher_golden_vectors_pin_the_encoding() {
-    let (issuer_pub, voucher) = build_voucher_vector_artifacts();
+    let (issuer_pub, voucher) = build_voucher_vector_artifacts(VOUCHER_TIER_PREMIUM);
 
     // Byte-identity against the committed contract.
     assert_eq!(
@@ -1491,6 +1496,134 @@ fn voucher_golden_vectors_pin_the_encoding() {
         VECTOR_VOUCHER_ISSUED_AT + VECTOR_VOUCHER_VALIDITY_SECS
     );
     assert_eq!(verified.root_pub_sec1().len(), 65);
+    // ...and the PREMIUM gate's twin refuses it (ADR 0028 binding rule 14).
+    assert_eq!(
+        verify_basic_voucher(&committed, &[issuer_pub.as_slice()], NOW).unwrap_err(),
+        VoucherError::UnknownTier
+    );
+}
+
+/// The BASIC voucher set (release-readiness T8.4; ADR 0028 binding rule 14:
+/// BASIC = 2 under the existing v1 label). Same issuer, root and window as the
+/// PREMIUM set, so the committed payloads differ in the tier byte only.
+#[test]
+fn basic_voucher_golden_vectors_pin_the_encoding() {
+    let (issuer_pub, voucher) = build_voucher_vector_artifacts(VOUCHER_TIER_BASIC);
+
+    assert_eq!(
+        issuer_pub.as_slice(),
+        &include_bytes!("vectors/voucher-issuer-pub.sec1")[..]
+    );
+    assert_eq!(
+        voucher.payload.as_slice(),
+        &include_bytes!("vectors/voucher-basic-payload.bin")[..]
+    );
+    assert_eq!(
+        voucher.signature.as_slice(),
+        &include_bytes!("vectors/voucher-basic-sig.bin")[..]
+    );
+    assert_eq!(
+        voucher.encode_to_vec().as_slice(),
+        &include_bytes!("vectors/voucher-basic.bin")[..]
+    );
+
+    // The payloads differ from the PREMIUM set's in exactly one byte: the tier.
+    let premium = &include_bytes!("vectors/voucher-payload.bin")[..];
+    let basic = &include_bytes!("vectors/voucher-basic-payload.bin")[..];
+    assert_eq!(premium.len(), basic.len());
+    let diffs: Vec<usize> = (0..basic.len())
+        .filter(|&i| premium[i] != basic[i])
+        .collect();
+    assert_eq!(diffs.len(), 1, "the BASIC payload differs only in the tier");
+    assert_eq!(
+        (premium[diffs[0]], basic[diffs[0]]),
+        (VOUCHER_TIER_PREMIUM as u8, VOUCHER_TIER_BASIC as u8)
+    );
+
+    // The committed BASIC voucher verifies on the BASIC path only.
+    let committed = RelayVoucher::decode(&include_bytes!("vectors/voucher-basic.bin")[..]).unwrap();
+    let verified = verify_basic_voucher(&committed, &[issuer_pub.as_slice()], NOW)
+        .expect("the committed BASIC voucher must verify under the fixed clock");
+    assert_eq!(
+        verified.expires_at_unix(),
+        VECTOR_VOUCHER_ISSUED_AT + VECTOR_VOUCHER_VALIDITY_SECS
+    );
+    assert_eq!(verified.root_pub_sec1().len(), 65);
+    assert_eq!(
+        verify_voucher(&committed, &[issuer_pub.as_slice()], NOW).unwrap_err(),
+        VoucherError::UnknownTier
+    );
+}
+
+/// The table twin of the proptest `voucher_tiers_never_cross` (ADR 0028
+/// binding rules 13 and 14): every pairing of two fixed issuer keys (one key
+/// pinned on both tiers; two distinct keys), every pinned set built from them,
+/// either signer, and the tiers 0, PREMIUM, BASIC, 3 and `u32::MAX`, signed
+/// raw so the mint's tier check is out of the way. Each row's expected outcome
+/// is spelled out: a voucher passes `verify_voucher` iff its signer is pinned
+/// and its tier is PREMIUM, `verify_basic_voucher` iff pinned and BASIC, and
+/// every cross-tier refusal is `unknown_tier` (the one generic refusal).
+#[test]
+fn voucher_tiers_never_cross_table() {
+    let seed_a = [0xA1u8; 32];
+    let seed_b = [0xB2u8; 32];
+    let root = SigningKey::from_slice(&VECTOR_VOUCHER_ROOT_SCALAR)
+        .unwrap()
+        .verifying_key()
+        .to_sec1_bytes()
+        .to_vec();
+    for (pairing, sa, sb) in [("one key", seed_a, seed_a), ("two keys", seed_a, seed_b)] {
+        let pub_a = VoucherIssuerKey::from_seed(&sa).unwrap().public_sec1();
+        let pub_b = VoucherIssuerKey::from_seed(&sb).unwrap().public_sec1();
+        let pin_sets: [Vec<&[u8]>; 4] = [vec![], vec![&pub_a], vec![&pub_b], vec![&pub_a, &pub_b]];
+        for (signer_name, seed, signer_pub) in [("a", sa, &pub_a), ("b", sb, &pub_b)] {
+            for tier in [0, VOUCHER_TIER_PREMIUM, VOUCHER_TIER_BASIC, 3, u32::MAX] {
+                let payload = RelayVoucherPayload {
+                    format_version: VOUCHER_FORMAT_VERSION,
+                    root_pub_sec1: root.clone(),
+                    tier,
+                    issued_at_unix: VECTOR_VOUCHER_ISSUED_AT,
+                    expires_at_unix: VECTOR_VOUCHER_ISSUED_AT + VECTOR_VOUCHER_VALIDITY_SECS,
+                    issuer_key_id: issuer_key_id_of(signer_pub).to_vec(),
+                }
+                .encode_to_vec();
+                let sig: Signature = SigningKey::from_slice(&seed)
+                    .unwrap()
+                    .sign(&labeled(VOUCHER_DOMAIN_LABEL, &payload));
+                let voucher = RelayVoucher {
+                    payload,
+                    signature: sig.to_bytes().to_vec(),
+                };
+                for pins in &pin_sets {
+                    let row = format!(
+                        "{pairing}, signer {signer_name}, tier {tier}, {} pin(s)",
+                        pins.len()
+                    );
+                    let pinned = pins.contains(&signer_pub.as_slice());
+                    let premium = verify_voucher(&voucher, pins, NOW);
+                    let basic = verify_basic_voucher(&voucher, pins, NOW);
+                    assert_eq!(
+                        premium.is_ok(),
+                        pinned && tier == VOUCHER_TIER_PREMIUM,
+                        "{row}: verify_voucher"
+                    );
+                    assert_eq!(
+                        basic.is_ok(),
+                        pinned && tier == VOUCHER_TIER_BASIC,
+                        "{row}: verify_basic_voucher"
+                    );
+                    if pinned {
+                        if tier != VOUCHER_TIER_PREMIUM {
+                            assert_eq!(premium.unwrap_err(), VoucherError::UnknownTier, "{row}");
+                        }
+                        if tier != VOUCHER_TIER_BASIC {
+                            assert_eq!(basic.unwrap_err(), VoucherError::UnknownTier, "{row}");
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // =============================================================================
@@ -1861,7 +1994,8 @@ fn subscribe_bind_refusal_table() {
 #[test]
 #[ignore = "regenerates tests/vectors/ — the committed bytes are the contract; run only on a deliberate vector change"]
 fn regenerate_golden_vectors() {
-    // Writes ONLY the v3 + envelope + voucher + subscribe-bind families. The
+    // Writes ONLY the v3 + envelope + voucher (PREMIUM and BASIC) +
+    // subscribe-bind families. The
     // v1 files (cert.bin, cert-payload.bin, cert-sig.bin,
     // snapshot-{1,2,4}.bin, swift-*) AND the v2 files (cert-v2*.bin,
     // snapshot-v2-*.bin, swift-v2-*) are frozen history — refusal fixtures —
@@ -1896,11 +2030,16 @@ fn regenerate_golden_vectors() {
     std::fs::write(dir.join("envelope.bin"), envelope.encode_to_vec()).unwrap();
 
     // The relay-entitlement voucher family (byzantion/10.1).
-    let (voucher_issuer, voucher) = build_voucher_vector_artifacts();
+    let (voucher_issuer, voucher) = build_voucher_vector_artifacts(VOUCHER_TIER_PREMIUM);
     std::fs::write(dir.join("voucher-issuer-pub.sec1"), &voucher_issuer).unwrap();
     std::fs::write(dir.join("voucher-payload.bin"), &voucher.payload).unwrap();
     std::fs::write(dir.join("voucher-sig.bin"), &voucher.signature).unwrap();
     std::fs::write(dir.join("voucher.bin"), voucher.encode_to_vec()).unwrap();
+    // Its BASIC set (release-readiness T8.4).
+    let (_, basic) = build_voucher_vector_artifacts(VOUCHER_TIER_BASIC);
+    std::fs::write(dir.join("voucher-basic-payload.bin"), &basic.payload).unwrap();
+    std::fs::write(dir.join("voucher-basic-sig.bin"), &basic.signature).unwrap();
+    std::fs::write(dir.join("voucher-basic.bin"), basic.encode_to_vec()).unwrap();
 
     // The subscribe-bind proof-of-possession family (byzantion/10.4).
     let (bind_root, bind_bytes, bind_sig) = build_subscribe_bind_vector_artifacts();

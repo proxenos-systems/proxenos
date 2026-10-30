@@ -40,10 +40,11 @@ use proxenos_mesh_cert::{
     KEY_PROVENANCE_SE, KEY_PROVENANCE_STRONGBOX, MEMBER_CERT_CLOCK_SKEW_SECS,
     MEMBER_CERT_MAX_REMAINING_LIFE_SECS, MeshRoot, RELAY_ROLE_RELAY, RelayEntry, RelayVoucher,
     RelayVoucherPayload, SNAPSHOT_DOMAIN_LABEL_V3, SNAPSHOT_FORMAT_VERSION, SignedSnapshot,
-    SnapshotPayload, TRANSPORT_KEY_ED25519_IROH, VOUCHER_FORWARD_SKEW_SECS,
-    VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_PREMIUM, VerifierPolicy, VoucherIssuerKey,
-    external_cert_signing_bytes, is_canonical_device_uuid, mint_envelope, mint_voucher,
-    verify_cert, verify_envelope, verify_voucher,
+    SnapshotPayload, TRANSPORT_KEY_ED25519_IROH, VOUCHER_DOMAIN_LABEL, VOUCHER_FORMAT_VERSION,
+    VOUCHER_FORWARD_SKEW_SECS, VOUCHER_MAX_VALIDITY_SECS, VOUCHER_TIER_BASIC, VOUCHER_TIER_PREMIUM,
+    VerifierPolicy, VoucherIssuerKey, external_cert_signing_bytes, is_canonical_device_uuid,
+    issuer_key_id_of, mint_envelope, mint_voucher, verify_basic_voucher, verify_cert,
+    verify_envelope, verify_voucher,
 };
 
 /// A canonical device-UUID strategy (the v3 grammar of ADR 0030).
@@ -744,6 +745,92 @@ proptest! {
             .expect("a well-shaped mint inside the window must verify");
         prop_assert_eq!(verified.root_pub_sec1(), root_pub_sec1.as_slice());
         prop_assert_eq!(verified.tier(), VOUCHER_TIER_PREMIUM);
+    }
+}
+
+// =============================================================================
+// 6b. The voucher tiers never cross (release-readiness T8.4; ADR 0028 binding
+//     rules 13 and 14): over two issuer keys, every pinned set built from them,
+//     either signer and an arbitrary `tier`, a voucher passes `verify_voucher`
+//     only if its tier is PREMIUM and passes `verify_basic_voucher` only if it
+//     is BASIC — never both, under any key pairing (the same key pinned on both
+//     tiers included, where the tier is the only layer left). The positive half
+//     keeps the property honest: an in-window voucher whose signer is pinned
+//     passes exactly its own tier's verifier. Vouchers are signed raw, bypassing
+//     the mint's tier check, so a tier no issuer should emit is under test too.
+//     The table twin is `voucher_tiers_never_cross_table` in the sibling file.
+// =============================================================================
+
+fn voucher_tier() -> impl Strategy<Value = u32> {
+    prop_oneof![
+        Just(0u32),
+        Just(VOUCHER_TIER_PREMIUM),
+        Just(VOUCHER_TIER_BASIC),
+        Just(3u32),
+        Just(u32::MAX),
+        any::<u32>(),
+    ]
+}
+
+fn issuer_seed() -> impl Strategy<Value = [u8; 32]> {
+    any::<[u8; 32]>().prop_filter("valid P-256 scalar", |s| SigningKey::from_slice(s).is_ok())
+}
+
+proptest! {
+    #![proptest_config(cfg())]
+
+    #[test]
+    fn voucher_tiers_never_cross(
+        seed_a in issuer_seed(),
+        seed_b in issuer_seed(),
+        same_key in any::<bool>(),
+        signer_is_b in any::<bool>(),
+        // bit 0 pins key a, bit 1 pins key b
+        pinned_mask in 0u8..4,
+        tier in voucher_tier(),
+    ) {
+        let seed_b = if same_key { seed_a } else { seed_b };
+        let key = |seed: &[u8; 32]| SigningKey::from_slice(seed).unwrap();
+        let pub_of = |seed: &[u8; 32]| VoucherIssuerKey::from_seed(seed).unwrap().public_sec1();
+        let (signer, signer_pub) = if signer_is_b {
+            (key(&seed_b), pub_of(&seed_b))
+        } else {
+            (key(&seed_a), pub_of(&seed_a))
+        };
+        let mut pins = Vec::new();
+        if pinned_mask & 1 != 0 {
+            pins.push(pub_of(&seed_a));
+        }
+        if pinned_mask & 2 != 0 {
+            pins.push(pub_of(&seed_b));
+        }
+        let pinned: Vec<&[u8]> = pins.iter().map(Vec::as_slice).collect();
+
+        let payload = RelayVoucherPayload {
+            format_version: VOUCHER_FORMAT_VERSION,
+            root_pub_sec1: SigningKey::from_slice(&[0x5Au8; 32])
+                .unwrap()
+                .verifying_key()
+                .to_sec1_bytes()
+                .to_vec(),
+            tier,
+            issued_at_unix: NOW - 3600,
+            expires_at_unix: NOW - 3600 + 7 * 24 * 3600,
+            issuer_key_id: issuer_key_id_of(&signer_pub).to_vec(),
+        }
+        .encode_to_vec();
+        let sig: Signature = signer.sign(&labeled(VOUCHER_DOMAIN_LABEL, &payload));
+        let voucher = RelayVoucher { payload, signature: sig.to_bytes().to_vec() };
+
+        let premium = verify_voucher(&voucher, &pinned, NOW).is_ok();
+        let basic = verify_basic_voucher(&voucher, &pinned, NOW).is_ok();
+        prop_assert!(!(premium && basic), "one voucher passed both tiers (tier {})", tier);
+        prop_assert!(!premium || tier == VOUCHER_TIER_PREMIUM, "verify_voucher passed tier {}", tier);
+        prop_assert!(!basic || tier == VOUCHER_TIER_BASIC, "verify_basic_voucher passed tier {}", tier);
+
+        let signer_pinned = pins.contains(&signer_pub);
+        prop_assert_eq!(premium, signer_pinned && tier == VOUCHER_TIER_PREMIUM);
+        prop_assert_eq!(basic, signer_pinned && tier == VOUCHER_TIER_BASIC);
     }
 }
 
