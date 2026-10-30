@@ -10,28 +10,32 @@
 > (owed/release-readiness/t13/12) the mesh supervisor also retires the cached
 > ssh and agent connections on this signal after a sleep past the QUIC idle
 > timeout, so a Windows laptop seat keeps that post-sleep wedge (about 30 s
-> after the wake) with only the dial leg's silence test, which a real sleep
-> defeats; owed as `owed/release-readiness/t13/26`. proxd's `host_resumed` line
+> after a few minutes' sleep): the ssh leg falls back only to its silence
+> test, which a real sleep defeats, and the agent leg has none
+> (`owed/release-readiness/t13/23`); owed as
+> `owed/release-readiness/t13/26`. proxd's `host_resumed` line
 > (`crates/proxenos-daemon/src/host_clock.rs`) detects a suspend as wall-clock
 > time the monotonic clock did not see. std's `Instant` is `CLOCK_UPTIME_RAW` on
 > Apple and `CLOCK_MONOTONIC` on Linux, and neither counts sleep. On Windows it
-> is `QueryPerformanceCounter`, which is reported to count sleep and hibernate.
-> If so, the gap stays near zero and a Windows seat never logs the line, so the
-> relay and peer resets after its wake stay unattributed.
+> is `QueryPerformanceCounter`, which counts both Modern Standby and hibernate
+> (measured, §Measured), so the gap stays near zero and a Windows seat never
+> logs the line, and the relay and peer resets after its wake stay
+> unattributed.
 > **Trigger:** a Windows laptop seat, or a Windows seat whose resets need
 > attributing.
 > **Related:** `tools/selfhost/README.md` §A laptop seat and sleep,
 > `docs/architecture/endpoint.md` (the unreachable-peer `503`),
-> `docs/prds/release-readiness/owed/t13/26-a-windows-seat-keeps-the-post-sleep-ssh-wedge.md`.
+> `docs/prds/release-readiness/owed/t13/26-a-windows-seat-keeps-the-post-sleep-wedge.md`.
 
 ## What is known
 
 std documents that whether `Instant` counts a suspend "varies across
-platforms", and it has not been measured on this fleet's Windows seats. The
+platforms"; on this fleet's Windows seat it counts both Modern Standby and
+hibernate (measured blind 2026-10-13, §Measured). The
 2026-09-26 investigation that motivated the line was a macOS laptop in
 lid-closed sleep. The detector's arithmetic is unit-tested on every platform;
 whether the clocks diverge across a suspend is platform behaviour, and on
-Windows it has not been observed.
+Windows they do not (§Measured).
 
 ## Two ways to close it
 
