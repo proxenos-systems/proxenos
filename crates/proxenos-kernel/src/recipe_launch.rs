@@ -229,10 +229,13 @@ pub enum RecipeLaunchError {
 
     /// The launch's caller went away (its client disconnected, or the daemon
     /// began shutting down) before the launch minted its pre-issues or before
-    /// it began the create (`owed/release-readiness/t13/22`). Nothing is left
-    /// behind: a stop before the pre-issues minted nothing, and one before
-    /// the create revoked them first. A create already under way is never
-    /// interrupted; it runs to its end.
+    /// it began the create (`owed/release-readiness/t13/22`). A stop before
+    /// the pre-issues reserved, prepared and minted nothing. A stop before the
+    /// create revoked the pre-issues first, but leaves what a create refusal
+    /// leaves: a prepared harness folder or image directory stays on disk,
+    /// and any credential handle rows stay, disarmed because each use
+    /// re-validates its revoked capability. A create already under way is
+    /// never interrupted; it runs to its end.
     #[error("recipe launch stopped: its caller is gone")]
     Stopped,
 
@@ -343,6 +346,14 @@ pub async fn recipe_launch_until(
             .collect();
         harness_folder::check_supplied_paths(&spellings, &own, &params.host_paths)?;
     }
+    // A caller already gone gets nothing minted (t13/22), and no folder
+    // reserved or prepared on disk for it either. The stop marks itself as
+    // what ended the launch, as the ready wait's does, so the sync door's
+    // shutdown arm answers it.
+    if stop.is_stopped() {
+        stop.mark_ended();
+        return Err(RecipeLaunchError::Stopped);
+    }
     let managed = managed_harness(kernel, sandboxes, &recipe, harness_binds, &mut params).await?;
     let image = managed_image(
         kernel,
@@ -437,13 +448,6 @@ pub async fn recipe_launch_until(
             }
         )
     });
-    // A caller already gone gets nothing minted (t13/22). The stop marks
-    // itself as what ended the launch, as the ready wait's does, so the sync
-    // door's shutdown arm answers it.
-    if stop.is_stopped() {
-        stop.mark_ended();
-        return Err(RecipeLaunchError::Stopped);
-    }
     let lifecycle = kernel
         .capabilities
         .issue(
@@ -625,9 +629,10 @@ pub async fn recipe_launch_until(
 
     // ---- create (the shared gate validates the two pre-issues) ----------
     // Nor does a caller gone during the pre-issues start a create no one will
-    // hold (t13/22): its pre-issues are revoked first, as a failed create's.
+    // hold (t13/22): its pre-issues are revoked first, as a failed create's are
+    // (with their own reason).
     if stop.is_stopped() {
-        revoke_after_failed_create(kernel, &preissued, session_id).await;
+        revoke_after_failed_create(kernel, &preissued, session_id, REVOKE_REASON_CALLER_GONE).await;
         stop.mark_ended();
         return Err(RecipeLaunchError::Stopped);
     }
@@ -651,11 +656,13 @@ pub async fn recipe_launch_until(
         // it unheld here: B-lite cannot name a holder it was never told of
         // (`future/0250` carries the durable lease that would).
         Ok(Err(refusal)) => {
-            revoke_after_failed_create(kernel, &preissued, session_id).await;
+            revoke_after_failed_create(kernel, &preissued, session_id, REVOKE_REASON_CREATE_FAILED)
+                .await;
             return Err(RecipeLaunchError::Create(refusal));
         }
         Err(e) => {
-            revoke_after_failed_create(kernel, &preissued, session_id).await;
+            revoke_after_failed_create(kernel, &preissued, session_id, REVOKE_REASON_CREATE_FAILED)
+                .await;
             return Err(e.into());
         }
     };
@@ -1005,33 +1012,40 @@ async fn blocking<T: Send + 'static>(
         })
 }
 
-/// Revoke a failed create's pre-issues (the gortyn/5.3 security review's U2;
-/// the module docs). Best effort: a revocation that fails is logged and the
-/// rest still run, and the create's own error is what the caller gets. The
-/// engine commits a revocation before it appends `capability.revoked`, so a
-/// failed call may have revoked the capability without its row; one it did
-/// not revoke is still session-bound, and session close revokes it.
+/// The `capability.revoked` reason for a failed create's pre-issues.
+const REVOKE_REASON_CREATE_FAILED: &str = "recipe_launch: the sandbox create failed";
+
+/// The `capability.revoked` reason for a stopped launch's pre-issues
+/// (`owed/release-readiness/t13/22`): its caller went away before the create.
+const REVOKE_REASON_CALLER_GONE: &str = "recipe_launch: its caller is gone";
+
+/// Revoke a launch's pre-issues when it ends before holding a sandbox: a
+/// failed create (the gortyn/5.3 security review's U2; the module docs), or a
+/// stop before the create (t13/22). `reason` says which. Best effort: a
+/// revocation that fails is logged and the rest still run, and the launch's
+/// own error is what the caller gets. The engine commits a revocation before
+/// it appends `capability.revoked`, so a failed call may have revoked the
+/// capability without its row; one it did not revoke is still session-bound,
+/// and session close revokes it.
 async fn revoke_after_failed_create(
     kernel: &Kernel,
     preissued: &[CapabilityId],
     session_id: SessionId,
+    reason: &'static str,
 ) {
     for &id in preissued {
         if let Err(e) = kernel
             .capabilities
-            .revoke(
-                id,
-                "recipe_launch: the sandbox create failed".into(),
-                session_id,
-            )
+            .revoke(id, reason.into(), session_id)
             .await
         {
             tracing::warn!(
                 capability_id = %id.0,
                 error = %e,
-                "recipe_launch: revoking a failed create's pre-issued capability returned an \
-                 error; it may be revoked without its capability.revoked row, or still live \
-                 until its session closes"
+                reason,
+                "recipe_launch: revoking a pre-issued capability returned an error; it may \
+                 be revoked without its capability.revoked row, or still live until its \
+                 session closes"
             );
         }
     }

@@ -1139,11 +1139,11 @@ async fn an_async_launch_setup_command_stops_with_daemon_shutdown_on_shutdown() 
 }
 
 /// The launch's own grants (labelled `recipe_launch.*`): (total, revoked by
-/// the launch itself, as a failed create's are).
+/// the launch itself because its caller went away).
 async fn launch_caps(pool: &sqlx::SqlitePool) -> (i64, i64) {
     sqlx::query_as(
         "SELECT COUNT(*), \
-         COALESCE(SUM(revoke_reason = 'recipe_launch: the sandbox create failed'), 0) \
+         COALESCE(SUM(revoke_reason = 'recipe_launch: its caller is gone'), 0) \
          FROM capabilities WHERE label LIKE 'recipe_launch.%'",
     )
     .fetch_one(pool)
