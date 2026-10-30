@@ -923,6 +923,34 @@ pub fn https_policy(host: &str, port: u16) -> (NetworkPolicy, cap_proto::Network
     (policy, proto)
 }
 
+/// [`https_policy`] with the destination's private-address opt-in set
+/// (future/0158): the policy for an upstream bound on
+/// [`primary_non_loopback_ipv4`], which is a private address on a LAN host
+/// (on a host whose address is public the opt-in is inert).
+pub fn lan_https_policy(host: &str, port: u16) -> (NetworkPolicy, cap_proto::NetworkPolicyProto) {
+    let (mut policy, _) = https_policy(host, port);
+    for destination in &mut policy.allowed_destinations {
+        destination.allow_private_addresses = true;
+    }
+    let proto = proxenos_capabilities::network_policy_to_proto(&policy);
+    (policy, proto)
+}
+
+/// This host's primary non-loopback IPv4 address, or `None` when it has
+/// none (future/0158). The egress proxy refuses a loopback upstream with no
+/// override, so a daemon-tier test whose sandbox must reach a host-side
+/// upstream binds it here instead, with the destination's private-address
+/// opt-in. Found as the source address the kernel picks for a route to a
+/// documentation address (RFC 5737): a UDP `connect` sends nothing.
+pub fn primary_non_loopback_ipv4() -> Option<std::net::Ipv4Addr> {
+    let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
+    socket.connect(("192.0.2.1", 9)).ok()?;
+    match socket.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_unspecified() => Some(v4),
+        _ => None,
+    }
+}
+
 /// Issue a session-bound `NetworkPolicy` capability granting `policy`,
 /// returning its id for `sandbox_create`'s `network_policy_capability_id`.
 pub async fn issue_network_policy(
@@ -938,13 +966,15 @@ pub async fn issue_network_policy(
     .await
 }
 
-/// A localhost TCP echo server bound on an ephemeral port. Each accepted
+/// A TCP echo server bound on `ip` at an ephemeral port. Each accepted
 /// connection echoes bytes until the peer half-closes. The daemon's egress
 /// proxy `connect`s here host-side (the sandbox's empty netns / NIC-less
 /// guest cannot reach it directly), so it is a reachable, deterministic
-/// in-policy destination on both backends. Used by the allow-path E2E.
-pub async fn spawn_echo_server() -> u16 {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+/// in-policy destination on both backends. Used by the allow-path E2E, on
+/// [`primary_non_loopback_ipv4`]: the egress proxy refuses a loopback
+/// upstream (future/0158).
+pub async fn spawn_echo_server(ip: std::net::Ipv4Addr) -> u16 {
+    let listener = tokio::net::TcpListener::bind((ip, 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
         loop {

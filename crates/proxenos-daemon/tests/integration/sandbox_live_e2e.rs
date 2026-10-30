@@ -1099,7 +1099,18 @@ async fn live_dns_allow_list_egress_allows() -> Result<()> {
     }
 
     // Host-side echo server: the in-policy destination the proxy connects to.
-    let echo_port = spawn_echo_server().await;
+    // future/0158: the egress proxy refuses a loopback upstream, so the
+    // echo listens on this host's own non-loopback address and the policy
+    // opts in to private addresses.
+    let Some(lan) = primary_non_loopback_ipv4() else {
+        require_live_sandbox(
+            "live_dns_allow_list_egress_allows",
+            "this host has no non-loopback IPv4",
+        );
+        eprintln!("skipping live_dns_allow_list_egress_allows: this host has no non-loopback IPv4");
+        return Ok(());
+    };
+    let echo_port = spawn_echo_server(lan).await;
 
     let mut d = LiveDaemon::spawn_with_container_opt_in(86_400).await?;
     let open = open_session(&mut d).await?;
@@ -1112,8 +1123,8 @@ async fn live_dns_allow_list_egress_allows() -> Result<()> {
         let lifecycle_cap = find_cap(&caps, "sandbox_lifecycle")?;
 
         // Policy + matching capability: allow only the echo server
-        // (127.0.0.1:<echo_port>, HTTPS/CONNECT).
-        let (policy, policy_proto) = https_policy("127.0.0.1", echo_port);
+        // (<lan>:<echo_port>, HTTPS/CONNECT).
+        let (policy, policy_proto) = lan_https_policy(&lan.to_string(), echo_port);
         np_cap = issue_network_policy(&mut d, policy, "live-egress-allow-np").await?;
 
         let spec = sbx::SandboxSpecProto {
@@ -1161,7 +1172,7 @@ async fn live_dns_allow_list_egress_allows() -> Result<()> {
         let inn = sandbox_exec_when_ready(
             &mut d,
             &created.sandbox_id,
-            &curl_via_proxy(&format!("https://127.0.0.1:{echo_port}/")),
+            &curl_via_proxy(&format!("https://{lan}:{echo_port}/")),
             &exec_cap,
         )
         .await?;

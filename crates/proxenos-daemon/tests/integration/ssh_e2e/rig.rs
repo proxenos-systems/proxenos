@@ -729,15 +729,29 @@ pub(super) struct LiveSshd {
 }
 
 pub(super) async fn spawn_live_sshd(dir: &Path, extra_config: &str) -> Result<LiveSshd> {
+    spawn_live_sshd_on(dir, extra_config, std::net::Ipv4Addr::LOCALHOST).await
+}
+
+/// [`spawn_live_sshd`] listening on `listen`. The G1 rig's sshd is reached
+/// THROUGH the egress proxy, which refuses a loopback upstream
+/// (future/0158), so it listens on the host's non-loopback address
+/// (`common::primary_non_loopback_ipv4`).
+pub(super) async fn spawn_live_sshd_on(
+    dir: &Path,
+    extra_config: &str,
+    listen: std::net::Ipv4Addr,
+) -> Result<LiveSshd> {
     let sshd = sshd_path().context("sshd not found (checked by the skip reason)")?;
     let host_key = dir.join("hostkey");
     let client_key = dir.join("clientkey");
     keygen(&host_key)?;
     keygen(&client_key)?;
     std::fs::copy(dir.join("clientkey.pub"), dir.join("authorized_keys"))?;
-    let port = free_port()?;
+    let port = std::net::TcpListener::bind((listen, 0))?
+        .local_addr()?
+        .port();
     let mut sshd_config = format!(
-        "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nAuthorizedKeysFile {}\n\
+        "Port {port}\nListenAddress {listen}\nHostKey {}\nAuthorizedKeysFile {}\n\
          PidFile none\nStrictModes no\nUsePAM no\nPasswordAuthentication no\n\
          KbdInteractiveAuthentication no\n",
         host_key.display(),
@@ -762,7 +776,7 @@ pub(super) async fn spawn_live_sshd(dir: &Path, extra_config: &str) -> Result<Li
         .spawn()
         .with_context(|| format!("spawn {}", sshd.display()))?;
     let deadline = Instant::now() + PATIENCE;
-    while tokio::net::TcpStream::connect(("127.0.0.1", port))
+    while tokio::net::TcpStream::connect((listen, port))
         .await
         .is_err()
     {

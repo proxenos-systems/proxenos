@@ -13,6 +13,7 @@ mod attribution;
 mod base_image;
 mod cmdline_env_literal_proptest;
 mod codec;
+mod egress_seams;
 mod egress_uds;
 mod exec_stop;
 mod exec_wall_clock;
