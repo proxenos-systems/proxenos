@@ -3058,6 +3058,180 @@ records what shipped and the evidence.)*
   - **Residual.** A failing `list_by_session` snapshot still returns before
     any root.
 
+*Close texts (2026-10-29, release-readiness/T13g — the referenced form, as
+T9's block above: the items below are indexed by `results/T13g.jsonl`,
+registered in `results/evidence-registry.json`. PR #787. Each future's fate
+is recorded in its own header; this block records what shipped and the
+evidence. The splices ran on the PR's final head 14792db2, by an independent
+verifier (not the author), panoptest 0.5.0 on mac-dev and on odin.)*
+
+- **0112 — the egress proxy admits exactly the policy's own host grammar**
+  - **What shipped.** `DnsHostPattern::matches` holds the connection target to
+    the body grammar `DnsHostPattern::parse` holds a pattern to (one helper,
+    `host_grammar_error`): after the same normalization, a host with an
+    empty label, a leading or trailing dot, or a character outside
+    `[a-z0-9.-]` matches nothing, so `.github.com` and `x..github.com` no
+    longer match `*.github.com`; such a CONNECT is an audited `403
+    destination_not_in_policy` at row 5. The `.mesh` claim (`is_mesh_host`)
+    is untouched, so no spelling can leave it for the resolver.
+  - **Rulings** (the operator, 2026-10-29): the grammar applies in the
+    MATCHER, not the CONNECT parser, so a refused name keeps its audit row —
+    a deviation from the future's "the parser and the matcher", stated;
+    today's grammar only (no LDH label rules, and no owed item: once both
+    sides speak one grammar no admitted name gains reach from LDH); the
+    gortyn/3.2 known_hosts derivation is unchanged, a superset of the
+    language the proxy now admits (it can keep a line for a refused name,
+    never drop one for an admitted name).
+  - **Pinned by** (each red under its splice):
+    - the grammar check removed from `matches`:
+      `host_grammar_table::matched_hosts_obey_the_policy_grammar_and_the_mesh_claim_does_not_narrow`
+      and
+      `host_grammar_proptest::every_matched_host_is_an_exact_pattern_the_matcher_subsumes`
+      red; splice S1 (`590ede05e3d38a5f`) at 14792db2: discriminate
+      `20261030-062340Z-64911-000000` MET, 4 selected / 2 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+
+- **0158 — egress judges the address an admitted name resolves to**
+  - **What shipped.** The proxy resolves a non-`.mesh` name ONCE, after the
+    policy and capability rows and before `allowed` (row 6f), judges every
+    answer against ONE deny set (`proxenos-capabilities/src/address.rs`),
+    and dials only the judged addresses (no second resolution). Always
+    forbidden, no override: loopback, all of `0/8`, link-local (cloud
+    metadata), multicast, broadcast, `::`, and the IPv4-mapped,
+    IPv4-compatible and NAT64 forms of any of them →
+    `destination_address_forbidden`, and one bad answer refuses the whole
+    name. Private (RFC 1918, CGNAT, unique-local) is refused unless an
+    admitting destination carries the new `allow_private_addresses` opt-in
+    (proto field 5, `optional`, written only when true, so stored rows keep
+    their bytes; the wider value in the attenuation order) →
+    `destination_address_private`. No answer → `dns_resolution_failed`,
+    refused before `allowed` but answering `502` (it may be transient). A
+    revocation or expiry during resolution is judged before `allowed` (row
+    6g). The write doors (recipe insert and update, IssueCapability,
+    AttenuateCapability's child) refuse `localhost` (label-anchored) and
+    forbidden literals, never at decode; an update judges only the
+    destinations it adds or changes. `proxenos-test-client` gains
+    `--ssh-private` and `recipe allow-private` (in place, same id); the app
+    carries the bit through (its control is owed t13/27). Two
+    `NETWORK_DENIAL_REASONS` strings appended.
+  - **Rulings and deviations** (the operator, 2026-10-29, through the arbiter
+    session unless noted): the deny set and the any-address rule; the whole
+    of `0/8`; the per-destination private opt-in, absent = deny; the floor
+    before `allowed` and its two reasons; the write doors and the whole
+    `.localhost` tree, label-anchored; test seams only for in-process tests,
+    daemon-tier tests on a LAN-bound upstream with the opt-in; a NAT64
+    address embedding a private IPv4 is Private; a resolution failure
+    answers `502` (ruled in the builder's tab after a side agent's retry
+    concern); a write-time refusal of un-opted LAN literals was built and
+    REVERTED (it blocked the only route to HTTPS and base-URL LAN
+    destinations), so LAN literals are judged at dial. The arbiter's
+    provisional rulings: the `recipe allow-private` edit path; the re-check
+    during resolution; a direct recipe can no longer reach a model server on
+    the host's loopback (future/0016's `nip.io` workaround ends; the broker
+    or a LAN bind with the opt-in remain) (the third confirmed by the
+    operator, 2026-10-29). Census (operator-run, 2026-10-29): no private rows on the fleet; one forbidden row (a
+    `localhost:2222` destination on thor) is refused at dial after the
+    merge.
+  - **Residuals.** 6to4, Teredo, the local-use NAT64 prefix, `fec0/10` and
+    `240/4` are not judged as embedded or forbidden; a numeric spelling the
+    resolver reads (`2130706433`) passes the write door and is refused at
+    dial; resolution has no deadline of its own and runs under the
+    connection's `MAX_INFLIGHT_EGRESS` permit, as the connect did before;
+    the mesh-shape rule still judges the whole policy at an update (owed
+    t13/32); which clients retry a CONNECT 502 is unmeasured. Not run for
+    this PR: the Firecracker live arms, the AVF live egress arm (only the
+    registration-refusal probe ran) and the HCS arm.
+  - **Pinned by** (each red under its splice):
+    - the forbidden check removed from `resolve_and_judge`:
+      `a_name_resolving_to_the_metadata_address_is_refused_before_allowed` and
+      `localhost_is_refused_by_the_floor_and_never_dialed` red; splice S3
+      (`83b4cf9c23c7e55f`) at 14792db2: discriminate
+      `20261030-062618Z-71713-000000` MET, 2 selected / 2 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - only the first answer judged:
+      `a_mixed_answer_is_refused_whole_in_either_order` red; splice S4
+      (`35cf3e8e5d2d0bc2`) at 14792db2: discriminate
+      `20261030-062751Z-74396-000000` MET, 1 selected / 1 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - the mapped / compatible / NAT64 canonicalization dropped: the
+      `address_floor` table and proptest red; splice S5 (`b99a71a81ec22255`)
+      at 14792db2: discriminate `20261030-062447Z-67216-000000` MET, 5
+      selected / 3 failed; control `20261030-063003Z-80119-000000` VIOLATED
+    - the revocation subscription moved below the resolution:
+      `a_revocation_during_resolution_is_refused_before_allowed` red; splice
+      S6a (`ec2202f82fb65fea`) at 14792db2: discriminate
+      `20261030-062806Z-74978-000000` MET, 1 selected / 1 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - row 6g deleted: the same pin red; splice S6b (`b05cff0ef24d10eb`) at
+      14792db2: discriminate `20261030-062820Z-75516-000000` MET, 1 selected /
+      1 failed; control `20261030-063003Z-80119-000000` VIOLATED
+    - a resolution failure answering 403:
+      `an_unresolvable_name_is_refused_before_allowed` red; splice S7
+      (`cd99791be680c5e2`) at 14792db2: discriminate
+      `20261030-062837Z-76159-000000` MET, 1 selected / 1 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - a `.mesh` host resolved: `an_admitted_seat_never_reaches_the_resolver`
+      red; splice S9 (`9a7d5c0fabf0a4ae`) at 14792db2: discriminate
+      `20261030-062852Z-76905-000000` MET, 1 selected / 1 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - the diff's fifth `private` member dropped:
+      `a_private_address_opt_in_flip_is_a_visible_member_change` red; splice
+      S10 (`06bcdf78c8920e55`) at 14792db2: discriminate
+      `20261030-062919Z-78011-000000` MET, 1 selected / 1 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - the lattice implication dropped: the `private_opt_in` table and proptest
+      red; splice S12 (`088654c31bba2b41`) at 14792db2: discriminate
+      `20261030-062500Z-67867-000000` MET, 6 selected / 2 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - `Some(false)` encoded for a row without the opt-in:
+      `the_opt_in_is_written_only_when_true_and_absent_decodes_as_deny` red;
+      splice S13 (`7c45eb0bd445e32c`) at 14792db2: discriminate
+      `20261030-062513Z-68540-000000` MET, 1 selected / 1 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - `admits_private` ignoring the opt-in:
+      `the_proxy_read_asks_the_destinations_that_admit_under_the_admitting_protocol`
+      and `a_private_answer_needs_the_destinations_opt_in` red (the
+      `private_opt_in` proptests cannot see this splice, by construction);
+      splice S14 (`87fa5ea11b7ef3c7`) at 14792db2: discriminate
+      `20261030-062529Z-69471-000000` MET, 7 selected / 2 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - the `localhost` test made a lexical suffix test: the `write_address`
+      table and proptest red; splice S15 (`e55cf0da30266606`) at 14792db2:
+      discriminate `20261030-062545Z-70257-000000` MET, 8 selected / 3 failed;
+      control `20261030-063003Z-80119-000000` VIOLATED
+    - the address rule dropped at the recipe store's insert:
+      `registration_and_update_refuse_localhost_and_forbidden_literals` red;
+      splice S16 (`e83a59eba43e6990`) at 14792db2: discriminate
+      `20261030-062930Z-78452-000000` MET, 1 selected / 1 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - the address rule dropped at `check_grant_write_rules`:
+      `the_grant_writers_refuse_a_localhost_destination` red; splice S16b
+      (`f30405cde0f1b8ce`) at 14792db2: discriminate
+      `20261030-062954Z-79567-000000` MET, 1 selected / 1 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - `check_write_addresses_beside` judging the whole policy:
+      `an_update_keeps_a_legacy_localhost_row_it_does_not_touch` and
+      `an_update_is_refused_iff_a_row_it_adds_or_changes_fails` red; splice
+      S17 (`557d89637967c663`) at 14792db2: discriminate
+      `20261030-062600Z-70945-000000` MET, 2 selected / 2 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - the update DOOR judging the whole policy:
+      `an_update_keeps_a_legacy_localhost_row_it_does_not_touch` alone red
+      (the door's one pin); splice S17d (`8927e0482b47e5a7`) at 14792db2:
+      discriminate `20261030-062942Z-78904-000000` MET, 2 selected / 1 failed;
+      control `20261030-063003Z-80119-000000` VIOLATED
+    - the seam guard passing a line that merely contains `fn <seam>`:
+      `the_seam_guard_sees_every_use_and_passes_definitions_and_docs` red;
+      splice S18 (`4fc64d484866e753`) at 14792db2: discriminate
+      `20261030-062905Z-77461-000000` MET, 1 selected / 1 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - Linux, on odin under fleet-lock: `admits_private` always false:
+      `sandbox_live_e2e::live_dns_allow_list_egress_allows` red (the proxy
+      refused the LAN echo as private; curl got a 403); splice L1
+      (`66e2b3cb8ef80f84`) at 14792db2: discriminate
+      `20261030-063508Z-3458127-000000` MET, 1 selected / 1 failed; control
+      `20261030-063552Z-3485490-000000` VIOLATED
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record
@@ -3107,7 +3281,7 @@ F1) · 0197 (the app keeps a dead daemon session — F2).
 boot-file refresh) · 0073 (a CLI-launched sandbox loses egress when its
 launcher exits — accepted risk 2026-10-18; the CLI now ends an orphan
 from any owner session, T13) · 0102 (coordinator carriage of grant sets) ·
-0112 (noncanonical host names) · 0118 (a stop failure retires a live sandbox —
+0112 (noncanonical host names — Resolved 2026-10-29, T13g) · 0118 (a stop failure retires a live sandbox —
 Resolved 2026-10-21: T7a fixed the native-Linux arm, the macOS and Windows arms
 followed; the Windows helper timeout went to 0090, the pidfd residual is an
 accepted risk) · 0129
@@ -3115,7 +3289,7 @@ accepted risk) · 0129
 `actor_sandbox`) · 0155 (a failed create leaves a running sandbox — T7a
 fixed the native-Linux and Firecracker arms; the AVF and HCS arms are open)
 · 0156 (an unattributed capability revoke) · 0158 (no resolved-IP deny floor
-on egress) · 0159 (`clone` namespace flags unfiltered) · 0194 (a
+on egress — Resolved 2026-10-29, T13g) · 0159 (`clone` namespace flags unfiltered) · 0194 (a
 restarting backend answers 404, not 503) · 0214 (an agent learns a
 refusal's reason only when its repository says where to look) · 0277 (rootless
 sandboxes share one rootfs whose metadata any of them can change — filed by

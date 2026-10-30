@@ -201,6 +201,11 @@ struct Rig {
 /// A proxy whose seam slot holds the scripted seam (`with_seam`) or stays
 /// empty (row 6b).
 async fn rig(with_seam: bool) -> Rig {
+    rig_with(with_seam, |proxy| proxy).await
+}
+
+/// [`rig`], with `seams` applied to the proxy before it is shared.
+async fn rig_with(with_seam: bool, seams: impl FnOnce(EgressProxy) -> EgressProxy) -> Rig {
     let tmp = TempDir::new().unwrap();
     let store = Store::open(tmp.path()).await.unwrap();
     let audit =
@@ -215,15 +220,17 @@ async fn rig(with_seam: bool) -> Rig {
     if with_seam {
         assert!(slot.set(seam.clone()).is_ok(), "a fresh slot");
     }
-    let proxy = Arc::new(
+    let proxy = Arc::new(seams(
         EgressProxy::new(
             engine.clone(),
             audit.clone(),
             Arc::new(Attribution::new()),
             Arc::new(SandboxStore::new(store.pool().clone())),
         )
-        .with_mesh_dial(slot.clone(), shutdown.clone()),
-    );
+        .with_mesh_dial(slot.clone(), shutdown.clone())
+        // The TCP tunnels here end at a `127.0.0.1` echo (future/0158).
+        .with_loopback_upstream_for_tests(),
+    ));
     Rig {
         _tmp: tmp,
         store,
@@ -606,6 +613,32 @@ async fn the_local_rungs_refuse_before_allowed_and_never_dial() {
 /// A declared seat splices through the seam both ways, after the `allowed`
 /// row. The dial is handed the seat and the principal the flow row names:
 /// the sandbox's owner, its registered session and the sandbox (P5-4).
+/// future/0158's floor never touches the `.mesh` branch: an admitted seat
+/// dials through the seam and the name is never handed to a resolver
+/// (gortyn/phase-2 decision 8's "mesh or nothing"). Splice: resolving before
+/// the branch is chosen reds it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_admitted_seat_never_reaches_the_resolver() {
+    let asked = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let record = asked.clone();
+    let rig = rig_with(true, move |proxy| {
+        proxy.with_resolver_for_tests(move |host, _port| {
+            record.lock().unwrap().push(host);
+            std::future::ready(Err(std::io::Error::other("the resolver was asked")))
+        })
+    })
+    .await;
+    let a = arm(&rig, None).await;
+    let (_client, status, _task) = connect_seat(&rig, a.sandbox).await;
+    assert!(status.contains("200"), "{status}");
+    assert_eq!(rig.seam.dials().len(), 1);
+    assert!(
+        asked.lock().unwrap().is_empty(),
+        "{:?}",
+        asked.lock().unwrap()
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_declared_seat_splices_through_the_seam() {
     let rig = rig(true).await;

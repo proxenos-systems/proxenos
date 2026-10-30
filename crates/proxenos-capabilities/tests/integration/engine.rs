@@ -2292,6 +2292,7 @@ async fn a_pre_rule_mesh_policy_row_lists_and_its_session_close_revokes_everythi
             host_pattern: DnsHostPattern::parse("*.mesh").unwrap(),
             ports: vec![],
             protocols: vec![Protocol::Ssh],
+            allow_private_addresses: false,
         }],
         allow_http: false,
         mitm_enabled: false,

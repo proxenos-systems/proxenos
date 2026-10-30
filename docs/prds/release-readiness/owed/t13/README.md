@@ -55,7 +55,7 @@
 
 **[26](./26-a-windows-seat-keeps-the-post-sleep-wedge.md)** a Windows seat keeps the post-sleep wedge on its cached ssh and agent connections — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t13/27: unfiled -->
+**[27](./27-the-recipe-editor-cannot-set-the-private-address-opt-in.md)** the recipe editor cannot set a destination's private-address opt-in — Owed · deferred-feature · cost.
 
 <!-- owed/release-readiness/t13/28: unfiled -->
 
@@ -65,7 +65,7 @@
 
 <!-- owed/release-readiness/t13/31: unfiled -->
 
-<!-- owed/release-readiness/t13/32: unfiled -->
+**[32](./32-the-mesh-shape-rule-judges-the-whole-policy-at-update.md)** the mesh-shape rule still judges the whole policy at a recipe update — Owed · limitation · later-phase.
 
 <!-- owed/release-readiness/t13/33: unfiled -->
 

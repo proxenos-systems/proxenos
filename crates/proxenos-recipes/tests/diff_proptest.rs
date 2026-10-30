@@ -41,16 +41,20 @@ fn destination() -> impl Strategy<Value = AllowedDestination> {
             ]),
             1..3,
         ),
+        any::<bool>(),
     )
-        .prop_map(|(glob, host, ports, protocols)| AllowedDestination {
-            host_pattern: if glob {
-                DnsHostPattern::SubdomainGlob(host.into())
-            } else {
-                DnsHostPattern::Exact(host.into())
+        .prop_map(
+            |(glob, host, ports, protocols, private)| AllowedDestination {
+                host_pattern: if glob {
+                    DnsHostPattern::SubdomainGlob(host.into())
+                } else {
+                    DnsHostPattern::Exact(host.into())
+                },
+                ports,
+                protocols,
+                allow_private_addresses: private,
             },
-            ports,
-            protocols,
-        })
+        )
 }
 
 fn mount() -> impl Strategy<Value = RecipeMount> {
