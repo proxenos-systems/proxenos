@@ -86,32 +86,8 @@ impl DnsHostPattern {
             (false, normalized)
         };
 
-        if body.is_empty() {
-            return Err(CapabilityError::InvalidNetworkPolicy(
-                "host pattern body is empty",
-            ));
-        }
-        if body.contains("..") {
-            return Err(CapabilityError::InvalidNetworkPolicy(
-                "host pattern contains empty label",
-            ));
-        }
-        if body.starts_with('.') || body.ends_with('.') {
-            return Err(CapabilityError::InvalidNetworkPolicy(
-                "host pattern has leading or trailing dot",
-            ));
-        }
-        if body.contains('*') {
-            return Err(CapabilityError::InvalidNetworkPolicy(
-                "wildcard `*` may only appear at the start as `*.`",
-            ));
-        }
-        for ch in body.chars() {
-            if !(ch.is_ascii_alphanumeric() || ch == '.' || ch == '-') {
-                return Err(CapabilityError::InvalidNetworkPolicy(
-                    "host pattern contains invalid character",
-                ));
-            }
+        if let Some(reason) = host_grammar_error(&body) {
+            return Err(CapabilityError::InvalidNetworkPolicy(reason));
         }
 
         Ok(if is_glob {
@@ -152,6 +128,11 @@ impl DnsHostPattern {
     /// pattern (lowercased, trailing `.` stripped) so a CONNECT line
     /// carrying `"API.GitHub.COM."` matches `Exact("api.github.com")`.
     ///
+    /// A normalized `host` outside the grammar [`Self::parse`] enforces
+    /// on a pattern body matches nothing (future/0112): the proxy admits
+    /// exactly the language the policy is written in, so `.github.com`
+    /// and `x..github.com` are not subdomains of `github.com` here.
+    ///
     /// Matching mirrors the subsumption rules:
     /// - `Exact(a)` matches `host` iff `host == a`.
     /// - `SubdomainGlob(b)` matches `host` iff `host` is a proper
@@ -165,6 +146,9 @@ impl DnsHostPattern {
             }
             h
         };
+        if host_grammar_error(&host).is_some() {
+            return false;
+        }
         match self {
             DnsHostPattern::Exact(a) => *a == host,
             DnsHostPattern::SubdomainGlob(b) => is_subdomain_of(&host, b),
@@ -185,6 +169,33 @@ fn default_port(protocol: Protocol) -> Option<u16> {
         // `#[non_exhaustive]` enum must declare its default here.
         Protocol::Tcp => None,
     }
+}
+
+/// Why an already-normalized host body is outside the policy grammar, or
+/// `None` when it is inside: non-empty, no empty label, no leading or
+/// trailing `.`, no `*`, and only `[a-z0-9.-]`. The ONE grammar both
+/// [`DnsHostPattern::parse`] (a pattern's body) and
+/// [`DnsHostPattern::matches`] (a connection target) apply.
+fn host_grammar_error(body: &str) -> Option<&'static str> {
+    if body.is_empty() {
+        return Some("host pattern body is empty");
+    }
+    if body.contains("..") {
+        return Some("host pattern contains empty label");
+    }
+    if body.starts_with('.') || body.ends_with('.') {
+        return Some("host pattern has leading or trailing dot");
+    }
+    if body.contains('*') {
+        return Some("wildcard `*` may only appear at the start as `*.`");
+    }
+    if !body
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || ch == '.' || ch == '-')
+    {
+        return Some("host pattern contains invalid character");
+    }
+    None
 }
 
 /// `true` iff `child` is a proper subdomain of `parent` (i.e. `child

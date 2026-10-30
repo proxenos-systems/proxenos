@@ -11,6 +11,8 @@ mod attenuation_table;
 mod egress_group_proptest;
 mod egress_group_table;
 mod engine;
+mod host_grammar_proptest;
+mod host_grammar_table;
 mod mesh_shape_proptest;
 mod mesh_shape_table;
 mod seed;
