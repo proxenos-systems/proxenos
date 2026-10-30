@@ -34,7 +34,7 @@ use proxenos_pools::{
     BackendInstance, BackendKind, Pool, PoolId, Reachability, Residency, SovereigntyClass,
 };
 use proxenos_routing::{ApiFlavor, InFlightGuard};
-use proxenos_types::MAX_REQUEST_BODY_BYTES;
+use proxenos_types::{MAX_REQUEST_BODY_BYTES, SandboxId};
 use serde_json::Value;
 
 use crate::state::EndpointState;
@@ -370,6 +370,8 @@ pub async fn serve_target(
         headers,
         &parsed,
         consumer,
+        // A mesh serve is a peer's request: no local sandbox drew it.
+        None,
     )
     .await
 }
@@ -431,6 +433,7 @@ pub(crate) async fn serve_resolved(
     headers: &HeaderMap,
     body: &Value,
     consumer: ServeConsumer,
+    requester: Option<SandboxId>,
 ) -> Result<ServeReply, ServeError> {
     // ---- The hosted-egress grant gate (gortyn/1.1, ADR 0029) ----
     //
@@ -455,6 +458,7 @@ pub(crate) async fn serve_resolved(
         && let Some(authorizer) = &state.egress_authorizer
     {
         let op = crate::egress_grant::EgressOp {
+            requester,
             provider: proxenos_pools::types::backend_kind_str(backend.kind).to_string(),
             // VERBATIM. The host derivation is the daemon's, in the one place
             // it can also be audited (see `EgressOp::endpoint_url`).

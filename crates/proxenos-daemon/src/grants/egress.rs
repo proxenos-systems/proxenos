@@ -5,7 +5,8 @@
 //! half of `proxenos_endpoint::EgressAuthorizer`, and the first of spike gate
 //! G1's three enforcement points to have a production caller.
 //!
-//! The endpoint hands over four plain strings and learns nothing; everything
+//! The endpoint hands over four plain strings and the requesting sandbox (for
+//! the audit row only, `docs/future/0150`) and learns nothing; everything
 //! policy-shaped lives here: the endpoint-host derivation, the verdict through
 //! the seat's [`GrantPlane`], the ledger spend that rides inside it, the audit
 //! row, and what the enforcement posture does with the answer.
@@ -22,6 +23,7 @@ use proxenos_endpoint::{EgressAuthorizer, EgressOp, EgressVerdict};
 use proxenos_grants::{ClassOperation, DenyReason, Verdict, canonical_endpoint_host};
 use proxenos_kernel::{EnforcePosture, GrantPlane};
 use proxenos_proto::audit as audit_proto;
+use proxenos_types::SandboxId;
 
 /// The `enforcement_point` discriminant for this call site (append-only; the
 /// registered set is `proxenos_audit::GRANT_ENFORCEMENT_POINTS`).
@@ -105,6 +107,7 @@ impl GrantEgressAuthorizer {
     async fn verdict(&self, op: OwnedEgressOp, advisory: bool) -> EgressVerdict {
         let authorizer = self.clone();
         let now = now_unix();
+        let requester = op.requester;
         match tokio::spawn(async move {
             let (verdict, spent) = authorizer
                 .plane
@@ -118,7 +121,9 @@ impl GrantEgressAuthorizer {
                     now,
                 )
                 .await;
-            authorizer.record(verdict, spent, advisory).await
+            authorizer
+                .record(verdict, spent, advisory, op.requester)
+                .await
         })
         .await
         {
@@ -133,6 +138,7 @@ impl GrantEgressAuthorizer {
                     Verdict::Deny(DenyReason::LedgerUnavailable),
                     false,
                     advisory,
+                    requester,
                 )
                 .await
             }
@@ -142,6 +148,7 @@ impl GrantEgressAuthorizer {
 
 /// The operation's strings, owned — what crosses into the spawned task.
 struct OwnedEgressOp {
+    requester: Option<SandboxId>,
     provider: String,
     endpoint_host: String,
     model: String,
@@ -162,11 +169,17 @@ impl EgressAuthorizer for GrantEgressAuthorizer {
                 "a registered backend URL yielded no host; denying egress"
             );
             return self
-                .record(Verdict::Deny(DenyReason::NoMatchingGrant), false, advisory)
+                .record(
+                    Verdict::Deny(DenyReason::NoMatchingGrant),
+                    false,
+                    advisory,
+                    op.requester,
+                )
                 .await;
         };
         self.verdict(
             OwnedEgressOp {
+                requester: op.requester,
                 provider: op.provider.clone(),
                 endpoint_host,
                 model: op.model.clone(),
@@ -200,7 +213,19 @@ impl GrantEgressAuthorizer {
     /// during the ledger await: a replacement that re-uses the grant id
     /// uncounted reads `false` for a use that was consumed (gortyn/4.6 review
     /// F-38, pre-existing on main).
-    async fn record(&self, verdict: Verdict, spent: bool, advisory: bool) -> EgressVerdict {
+    ///
+    /// `requester` is stamped as `actor_sandbox` on both verdict rows
+    /// (`docs/future/0150`): the per-sandbox channel is the identity. A
+    /// host-loopback request stamps none, the host listener authenticating no
+    /// caller BY DESIGN (`docs/future/0021`). User, session and task stay
+    /// `None`: no session on this seat drove an inference request.
+    async fn record(
+        &self,
+        verdict: Verdict,
+        spent: bool,
+        advisory: bool,
+        requester: Option<SandboxId>,
+    ) -> EgressVerdict {
         match verdict {
             Verdict::Allow { grant_id } => {
                 self.audit
@@ -213,9 +238,8 @@ impl GrantEgressAuthorizer {
                             enforcement_point: ENFORCEMENT_POINT.to_owned(),
                             counted: spent,
                             advisory,
-                            // The host listener has no caller authentication BY
-                            // DESIGN (future/0021), and `route.decided` carries
-                            // `actor_sandbox` one row away on this same chain.
+                            // No mesh peer is involved in this seat's own egress;
+                            // the requesting sandbox rides the envelope.
                             peer_device_uuid: String::new(),
                             // gortyn/phase-6's approval fields stay ABSENT:
                             // inference egress never asks a human (decision 7).
@@ -224,7 +248,7 @@ impl GrantEgressAuthorizer {
                         None,
                         None,
                         None,
-                        None,
+                        requester,
                     ))
                     .await;
                 EgressVerdict::Allow
@@ -264,7 +288,7 @@ impl GrantEgressAuthorizer {
                             None,
                             None,
                             None,
-                            None,
+                            requester,
                         ))
                         .await;
                 }
@@ -309,6 +333,8 @@ mod tests {
     const HOST: &str = "api.anthropic.com";
     const URL: &str = "https://api.anthropic.com/v1";
     const MODEL: &str = "claude-x";
+    /// The sandbox whose channel carried [`Rig::ask`]'s request.
+    const SANDBOX: SandboxId = SandboxId(uuid::Uuid::from_u128(0x5a_4db0));
 
     /// An audit log that keeps what it was handed — the `grants::install`
     /// double, restated here for the same reason: the assertion is about the
@@ -337,9 +363,14 @@ mod tests {
             assert!(
                 event.actor_user.is_none()
                     && event.actor_session.is_none()
-                    && event.actor_task.is_none()
-                    && event.actor_sandbox.is_none(),
-                "verdict rows carry ALL-None actors; attribution is in-payload"
+                    && event.actor_task.is_none(),
+                "no session on this seat drove the request; attribution is in-payload"
+            );
+            assert_eq!(
+                event.actor_sandbox,
+                Some(SANDBOX),
+                "the channel rule: a verdict row names the sandbox whose channel \
+                 carried the request (future/0150)"
             );
             P::decode(event.payload.as_slice()).expect("decode payload")
         }
@@ -515,8 +546,13 @@ mod tests {
         }
 
         async fn ask(&self) -> EgressVerdict {
+            self.ask_as(Some(SANDBOX)).await
+        }
+
+        async fn ask_as(&self, requester: Option<SandboxId>) -> EgressVerdict {
             self.authorizer
                 .authorize_egress(&EgressOp {
+                    requester,
                     provider: "anthropic".into(),
                     endpoint_url: URL.into(),
                     model: MODEL.into(),
@@ -591,6 +627,27 @@ mod tests {
             row.advisory,
             "an advisory record must never read as a refusal that happened"
         );
+    }
+
+    /// The other half of the channel rule: a host-loopback request names no
+    /// sandbox, because the host listener authenticates no caller BY DESIGN
+    /// (future/0021). Both verdict kinds, so neither row can borrow a sandbox
+    /// the request never had.
+    #[tokio::test]
+    async fn a_host_loopback_verdict_row_names_no_sandbox() {
+        let denied = Rig::new(EnforcePosture::On, Arc::new(BudgetLedger::default()));
+        let allowed = Rig::new(EnforcePosture::On, Arc::new(BudgetLedger::default()));
+        allowed.grant(None);
+        for (rig, want) in [(&denied, "grant.denied"), (&allowed, "grant.allowed")] {
+            rig.ask_as(None).await;
+            let kinds = rig.audit.kinds();
+            let events = rig.audit.0.lock().unwrap();
+            let [event] = events.as_slice() else {
+                panic!("expected exactly one audit row, got {kinds:?}");
+            };
+            assert_eq!(event.kind, want);
+            assert_eq!(event.actor_sandbox, None, "{want}");
+        }
     }
 
     #[tokio::test]
@@ -734,6 +791,7 @@ mod tests {
         let verdict = rig
             .authorizer
             .authorize_egress(&EgressOp {
+                requester: Some(SANDBOX),
                 provider: "anthropic".into(),
                 endpoint_url: "https://api.anthropic.com.evil.example/v1".into(),
                 model: MODEL.into(),

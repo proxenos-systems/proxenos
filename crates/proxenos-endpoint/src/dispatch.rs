@@ -242,6 +242,7 @@ async fn dispatch_inner(
         forward_headers,
         body,
         &parsed,
+        attribution,
     )
     .await
 }
@@ -262,6 +263,7 @@ async fn forward_chain(
     forward_headers: &HeaderMap,
     body_bytes: &Bytes,
     parsed: &Value,
+    attribution: &Attribution,
 ) -> Result<Response, EndpointError> {
     let mut last_err: Option<LastFailure> = None;
     for candidate in chain {
@@ -323,6 +325,7 @@ async fn forward_chain(
             forward_headers,
             parsed,
             ServeConsumer::EndpointDispatch,
+            attribution.sandbox(),
         )
         .await
         {
@@ -527,10 +530,6 @@ async fn emit_route_decided(
     attribution: &Attribution,
 ) {
     let payload = route_decided_payload(outcome, target, scorer, &attribution.context_str());
-    let actor_sandbox = match attribution {
-        Attribution::Sandbox(id) => Some(*id),
-        Attribution::HostLoopback => None,
-    };
     if let Err(e) = state
         .audit
         .append(proxenos_audit::build_event(
@@ -538,7 +537,7 @@ async fn emit_route_decided(
             None,
             None,
             None,
-            actor_sandbox,
+            attribution.sandbox(),
         ))
         .await
     {

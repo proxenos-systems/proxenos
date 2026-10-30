@@ -47,12 +47,25 @@ async fn serve(
     CancellationToken,
     tokio::task::JoinHandle<std::io::Result<()>>,
 ) {
+    serve_as(state, Attribution::HostLoopback).await
+}
+
+/// [`serve`] under a chosen ingress attribution: a TCP listener stands in for
+/// the per-sandbox channel's byte stream, which reaches the same router.
+async fn serve_as(
+    state: EndpointState,
+    attribution: Attribution,
+) -> (
+    String,
+    CancellationToken,
+    tokio::task::JoinHandle<std::io::Result<()>>,
+) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let shutdown = CancellationToken::new();
     let handle = tokio::spawn(serve_connections(
         listener,
-        Attribution::HostLoopback,
+        attribution,
         state,
         shutdown.clone(),
     ));
@@ -1548,6 +1561,8 @@ async fn the_egress_op_describes_the_resolved_candidate() {
     assert_eq!(
         seen[0],
         EgressOp {
+            // `serve_target` is the mesh serve's door: no local sandbox drew it.
+            requester: None,
             provider: "anthropic".to_string(),
             // Normalized at registration, then carried through untouched —
             // never a host, never a re-derived string.
@@ -1641,6 +1656,54 @@ async fn a_grant_denied_chain_exhausts_as_a_403_naming_the_reason() {
 
     shutdown.cancel();
     let _ = handle.await;
+}
+
+/// The requester the axum path hands the authorizer is the INGRESS's: the
+/// per-sandbox channel's sandbox, and none from the host listener, which
+/// authenticates no caller BY DESIGN (future/0021). The daemon stamps it as the
+/// verdict row's `actor_sandbox` (future/0150).
+#[tokio::test]
+async fn the_egress_op_carries_the_ingress_sandbox() {
+    let h = Harness::new().await;
+    let server = mock_backend().await;
+    h.register_backend_custom(
+        &format!("{}/v1", server.uri()),
+        BackendKind::Anthropic,
+        "hosted-model",
+        (1.0, 1.0),
+        Residency::Resident,
+        4,
+        SovereigntyClass::HostedTrusted,
+        None,
+    )
+    .await;
+    h.set_model_alias_with_hosted("hosted-alias", "hosted-model", true)
+        .await;
+    // A real sandboxes row: `route.decided`'s `actor_sandbox` has an FK to it.
+    let sandbox = h.seed_sandbox().await;
+
+    for (attribution, want) in [
+        (Attribution::Sandbox(sandbox), Some(sandbox)),
+        (Attribution::HostLoopback, None),
+    ] {
+        let authorizer = FixedAuthorizer::allow();
+        let state = h
+            .state(PolicyPreset::PreferLocal)
+            .with_egress_authorizer(authorizer.clone() as Arc<dyn EgressAuthorizer>);
+        let (base, shutdown, handle) = serve_as(state, attribution.clone()).await;
+        let resp = reqwest::Client::new()
+            .post(format!("{base}/v1/messages"))
+            .json(&json!({"model": "hosted-alias", "messages": []}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 200, "{attribution:?}");
+        let seen = authorizer.seen();
+        assert_eq!(seen.len(), 1, "one ask per attempt: {attribution:?}");
+        assert_eq!(seen[0].requester, want, "{attribution:?}");
+        shutdown.cancel();
+        let _ = handle.await;
+    }
 }
 
 /// The failover half: a denied HOSTED candidate walks the chain on, so a seat
