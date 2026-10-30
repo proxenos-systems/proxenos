@@ -39,9 +39,9 @@ use crate::{DeviceCert, RelayVoucher};
 pub const CONNECT_TOKEN_FORMAT_VERSION: u32 = 1;
 
 /// N8: the maximum connect-token length, in base64url characters, checked
-/// before any decode. PROPOSED, pending the operator's confirmation (the T8
-/// PRD's rule 2: "the operator's number"); the derivation is
-/// `connect_token_cap_derivation` in this module's tests.
+/// before any decode. Ruled 2026-10-30 (the T8 PRD's rule 2: "the operator's
+/// number"); the derivation is `connect_token_cap_derivation` in this
+/// module's tests.
 pub const CONNECT_TOKEN_MAX_LEN: usize = 4096;
 
 /// The connect-token container. Field tags are **append-only from birth**;

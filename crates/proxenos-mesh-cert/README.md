@@ -133,4 +133,6 @@ The seeds under `fuzz/corpus/<target>/` are extracted from `tests/vectors/`
 and pinned by `fuzz_seeds_are_the_committed_vectors`;
 `voucher_decode/regression-*` are fuzzer finds kept as seeds. The pins and the
 commands are the broker package's (`scripts/fuzz.sh`, see
-`crates/proxenos-ssh-agent-broker/README.md` §Fuzzing).
+`crates/proxenos-ssh-agent-broker/README.md` §Fuzzing), and so is CI: ci.yml's
+`fuzz` job replays the three seed corpora, and `fuzz-explore.yml` explores
+each target weekly beside the broker's.

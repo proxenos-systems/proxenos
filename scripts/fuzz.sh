@@ -8,8 +8,8 @@
 # seed corpus per target, an author-side instrument like the panoptest
 # mutation sweeps (never in gate.sh). CI: ci.yml's `fuzz` job
 # replays every target's seeds behind the lane's own path filter;
-# fuzz-explore.yml runs the broker's three explores weekly and on dispatch —
-# both through this script.
+# fuzz-explore.yml runs all six explores weekly and on dispatch — both
+# through this script.
 #
 #   scripts/fuzz.sh preflight              the toolchain, cargo-fuzz, both locks
 #   scripts/fuzz.sh replay <target>        every committed seed once (-runs=0)
