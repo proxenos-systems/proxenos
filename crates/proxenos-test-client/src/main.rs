@@ -3805,9 +3805,9 @@ fn build_registered_recipe(
     recipe
         .network_policy
         .allowed_destinations
-        .extend(ssh_destinations(ssh)?);
+        .extend(ssh_destinations("--ssh", ssh)?);
     recipe.network_policy.allowed_destinations.extend(
-        ssh_destinations(ssh_private)?
+        ssh_destinations("--ssh-private", ssh_private)?
             .into_iter()
             .map(|d| d.with_private_addresses(true)),
     );
@@ -3821,7 +3821,10 @@ fn build_registered_recipe(
 /// LAST colon and a host still holding one is refused: an IPv6 literal
 /// would parse as host `::1` port `2222` or `::` port `1`, and neither is
 /// what was typed.
-fn ssh_destinations(specs: &[String]) -> anyhow::Result<Vec<proxenos_recipes::AllowedDestination>> {
+fn ssh_destinations(
+    flag: &str,
+    specs: &[String],
+) -> anyhow::Result<Vec<proxenos_recipes::AllowedDestination>> {
     specs
         .iter()
         .map(|spec| {
@@ -3829,24 +3832,24 @@ fn ssh_destinations(specs: &[String]) -> anyhow::Result<Vec<proxenos_recipes::Al
                 Some((host, port)) => {
                     let port: u16 = port
                         .parse()
-                        .map_err(|e| anyhow!("--ssh {spec}: port {port:?} is not a u16: {e}"))?;
+                        .map_err(|e| anyhow!("{flag} {spec}: port {port:?} is not a u16: {e}"))?;
                     (host, vec![port])
                 }
                 None => (spec.as_str(), vec![]),
             };
             if host.contains(':') {
                 return Err(anyhow!(
-                    "--ssh {spec}: IPv6 literals are not accepted — use a hostname"
+                    "{flag} {spec}: IPv6 literals are not accepted — use a hostname"
                 ));
             }
             let pattern = proxenos_recipes::DnsHostPattern::parse(host)
-                .map_err(|e| anyhow!("--ssh {spec}: {e}"))?;
+                .map_err(|e| anyhow!("{flag} {spec}: {e}"))?;
             proxenos_recipes::AllowedDestination::new(
                 pattern,
                 ports,
                 vec![proxenos_recipes::Protocol::Ssh],
             )
-            .map_err(|e| anyhow!("--ssh {spec}: {e}"))
+            .map_err(|e| anyhow!("{flag} {spec}: {e}"))
         })
         .collect()
 }
@@ -5293,11 +5296,14 @@ mod ssh_destination_tests {
 
     #[test]
     fn ssh_destinations_parses_host_and_host_port_and_refuses_bad_specs() {
-        let ok = ssh_destinations(&[
-            "github.com".into(),
-            "localhost:2222".into(),
-            "*.corp.example".into(),
-        ])
+        let ok = ssh_destinations(
+            "--ssh",
+            &[
+                "github.com".into(),
+                "localhost:2222".into(),
+                "*.corp.example".into(),
+            ],
+        )
         .unwrap();
         let rows: Vec<_> = ok.iter().map(row).collect();
         assert_eq!(
@@ -5308,18 +5314,15 @@ mod ssh_destination_tests {
                 ("*.corp.example".to_string(), vec![], vec![Protocol::Ssh]),
             ]
         );
-        assert!(ssh_destinations(&[]).unwrap().is_empty());
+        assert!(ssh_destinations("--ssh", &[]).unwrap().is_empty());
         for bad in ["x:0", "x:abc", "x:1:2", "::1", "[::1]:22", ":22", "x:", ""] {
-            let err = ssh_destinations(&[bad.to_string()])
+            let err = ssh_destinations("--ssh", &[bad.to_string()])
                 .expect_err(bad)
                 .to_string();
             assert!(err.starts_with("--ssh "), "{bad}: {err}");
         }
     }
 
-    /// Nothing else in the tree pins that the recipe hash moves with the
-    /// policy — the m34 record relies on it (each seat's hash is recorded,
-    /// thor's differs from odin's BY DESIGN because of its extra `--ssh`).
     /// `--ssh-private` (future/0158) lands as an `Ssh` row with the
     /// private-address opt-in set, beside a plain `--ssh` row without it, and
     /// the JSON view prints the bit for both (absent on the wire = false).
@@ -5374,6 +5377,9 @@ mod ssh_destination_tests {
         );
     }
 
+    /// Nothing else in the tree pins that the recipe hash moves with the
+    /// policy — the m34 record relies on it (each seat's hash is recorded,
+    /// thor's differs from odin's BY DESIGN because of its extra `--ssh`).
     #[test]
     fn ssh_destinations_change_the_recipe_content_hash() {
         let plain = proxenos_recipes::claude_code_variant("m34", None, None, None).unwrap();
@@ -5381,7 +5387,7 @@ mod ssh_destination_tests {
         with_ssh
             .network_policy
             .allowed_destinations
-            .extend(ssh_destinations(&["localhost:2222".into()]).unwrap());
+            .extend(ssh_destinations("--ssh", &["localhost:2222".into()]).unwrap());
         with_ssh.validate().unwrap();
         assert_ne!(
             proxenos_recipes::content_hash(&plain).unwrap(),

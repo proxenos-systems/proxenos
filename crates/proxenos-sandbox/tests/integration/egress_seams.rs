@@ -2,11 +2,12 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! The egress proxy's test seams stay test seams (future/0158): no
-//! production source names `with_loopback_upstream_for_tests` (which lets a
+//! production source USES `with_loopback_upstream_for_tests` (which lets a
 //! loopback address past the resolved-address floor) or
-//! `with_resolver_for_tests` outside the egress module that defines them
-//! (`crates/proxenos-sandbox/src/egress/`, which builds no proxy) and test
-//! code. A production caller would be the floor's bypass.
+//! `with_resolver_for_tests` — a method call, a path call or a function value
+//! alike; only test code does. The egress module's own `fn` definitions and
+//! comments are the one exception. A production caller would be the floor's
+//! bypass.
 
 use std::path::{Path, PathBuf};
 
@@ -32,9 +33,12 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Test code (an integration-test tree), or the egress module itself.
+/// Test code: an integration-test tree or a `*_tests.rs` unit-test file.
+/// The egress module's production files are NOT exempt — they are where a
+/// regression would most likely land; [`uses_seam`] lets their definitions
+/// and doc links pass.
 fn is_exempt(relative: &str) -> bool {
-    relative.contains("/tests/") || relative.starts_with("crates/proxenos-sandbox/src/egress/")
+    relative.contains("/tests/") || relative.ends_with("_tests.rs")
 }
 
 #[test]
@@ -63,7 +67,7 @@ fn no_production_source_names_an_egress_test_seam() {
             continue;
         };
         for seam in SEAMS {
-            if text.contains(seam) {
+            if uses_seam(&text, seam) {
                 offenders.push(format!("{relative}: {seam}"));
             }
         }
@@ -72,4 +76,33 @@ fn no_production_source_names_an_egress_test_seam() {
         offenders.is_empty(),
         "production code names a test seam: {offenders:?}"
     );
+}
+
+/// `true` iff `text` names `seam` in code: on a line's code part (before any
+/// `//`), other than as its own `fn` definition.
+fn uses_seam(text: &str, seam: &str) -> bool {
+    let definition = format!("fn {seam}");
+    text.lines().any(|line| {
+        let code = line.split("//").next().unwrap_or("");
+        code.contains(seam) && !code.contains(&definition)
+    })
+}
+
+#[test]
+fn the_seam_guard_sees_every_use_and_passes_definitions_and_docs() {
+    let seam = SEAMS[0];
+    for used in [
+        format!("let p = p.{seam}();"),
+        format!("EgressProxy::{seam}(p)"),
+        format!("    .map(EgressProxy::{seam})"),
+    ] {
+        assert!(uses_seam(&used, seam), "{used}");
+    }
+    for passed in [
+        format!("    pub fn {seam}(mut self) -> Self {{"),
+        format!("/// [`{seam}`](Self::{seam})"),
+        format!("let x = 1; // calls {seam} in a test"),
+    ] {
+        assert!(!uses_seam(&passed, seam), "{passed}");
+    }
 }

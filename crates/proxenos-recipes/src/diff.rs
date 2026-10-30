@@ -333,8 +333,9 @@ fn mount_text(m: &RecipeMount) -> String {
 }
 
 /// The pattern kind and body, the ports (`default` when empty), the
-/// protocols, and `private` when the private-address opt-in is set. Ports and protocols keep their STORED order: sorting them would
-/// give `[80, 443]` and `[443, 80]` one text, so a reorder inside a record
+/// protocols, and `private` when the private-address opt-in is set. Ports
+/// and protocols keep their STORED order: sorting them would give
+/// `[80, 443]` and `[443, 80]` one text, so a reorder inside a record
 /// reads as that record removed and re-added (an over-report, never a
 /// hidden change).
 fn destination_text(d: &AllowedDestination) -> String {

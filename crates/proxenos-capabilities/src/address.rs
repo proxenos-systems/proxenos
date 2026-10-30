@@ -24,7 +24,9 @@
 //! judged as its embedded address, so no spelling of a forbidden IPv4
 //! address escapes. Not judged as embedded (stated residuals, each reaching
 //! a relay rather than this host): 6to4 `2002::/16`, Teredo, the local-use
-//! NAT64 prefix `64:ff9b:1::/48`, and SIIT's `::ffff:0:0:0/96`.
+//! NAT64 prefix `64:ff9b:1::/48`, and SIIT's `::ffff:0:0:0/96`. Deprecated
+//! IPv6 site-local fec0/10 (RFC 3879) is Public too, a stated residual: no
+//! current network should route it.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 

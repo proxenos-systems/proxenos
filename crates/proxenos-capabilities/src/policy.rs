@@ -749,7 +749,9 @@ impl NetworkPolicy {
     /// admitting protocol only, so a destination opting in under another
     /// protocol on the same port lends nothing (the strict reading).
     pub fn admits_private(&self, host: &str, port: u16, protocol: Protocol) -> bool {
-        self.permits(host, port, protocol)
+        // `permits` minus its own destination scan: an opted-in destination
+        // that admits the triple is itself the admitting row.
+        (protocol != Protocol::Http || self.allow_http)
             && self
                 .allowed_destinations
                 .iter()
