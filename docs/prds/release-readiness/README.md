@@ -2982,8 +2982,10 @@ records what shipped and the evidence.)*
     - on AVF, until the supervisor, the wall clock or destroy observes it;
     - on HCS, whose supervisor is wall-clock-only, until the wall clock, a
       destroy or the next start's reconcile;
-    - on both tiers, the inference and agent accept loops stay up until
-      then.
+    - on both tiers, unregistering egress refuses only NEW connections: an
+      egress tunnel spliced before the refused append stays open, and so do
+      the accept loops the entry holds (AVF: control, egress, inference,
+      agent; HCS: control, egress, inference), until the stop is observed.
 
     The T7a residuals carry over unchanged. HCS `create`'s call into the
     rollback is unpinned (a hermetic create cannot reach the append), and

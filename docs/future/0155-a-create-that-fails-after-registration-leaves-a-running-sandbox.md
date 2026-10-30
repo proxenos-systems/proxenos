@@ -109,9 +109,11 @@ How the stop maps:
 - **A failed or timed-out `stop()`:** this is not an observation, so it claims
   nothing. The row and entry stay ACTIVE for the supervisor, the wall clock
   and destroy, and the caller's error says the sandbox may still be running.
-  Egress is already unregistered and the handshake forfeited. The VM's
-  inference and agent accept loops stay up until one of the supervisor, the
-  wall clock or destroy observes the stop.
+  Egress is already unregistered and the handshake forfeited, but
+  unregistering refuses only NEW connections. An egress tunnel spliced in the
+  window between the egress registration and the refused append stays open,
+  and so do the VM's control, egress, inference and agent accept loops, until
+  one of the supervisor, the wall clock or destroy observes the stop.
 
 The T7a residuals carry over unchanged: no audit trace for a rollback that
 closes the row, and a `sandbox.unexpected_termination` with no
@@ -147,7 +149,10 @@ How the stop maps:
   forfeited. This tier's supervisor is wall-clock-only: there is no
   spontaneous-exit arm (`windows_uvm_supervisor_task.rs`). So the row stays
   ACTIVE until the wall clock closes it, an explicit destroy, or the next
-  start's reconcile. The inference and agent accept loops stay up until then.
+  start's reconcile. As on AVF, unregistering egress refuses only new
+  connections: an egress tunnel spliced before the refused append, and the
+  UVM's control, egress and inference accept loops (this tier has no agent
+  door), stay up until then.
 
 The T7a residuals carry over unchanged.
 

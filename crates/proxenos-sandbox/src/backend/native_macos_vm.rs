@@ -1456,15 +1456,7 @@ impl NativeMacOsVmBackend {
                 sandbox_id,
                 |vm| async move { Self::stop_vm_async(&vm).await },
             )
-            .await
-            .inspect_err(|e| {
-                tracing::warn!(
-                    sandbox_id = %sandbox_id,
-                    error = %e,
-                    "destroy: unconfirmed; the sandbox stays ACTIVE with its entry intact — \
-                     retry destroy"
-                );
-            })?;
+            .await?;
         if !closed {
             return Ok(());
         }
@@ -1542,6 +1534,12 @@ impl NativeMacOsVmBackend {
         // Stop and OBSERVE with the entry intact; the supervisor stays
         // alive across a failed stop (it is the only observer).
         stop(vm).await.map_err(|e| {
+            tracing::warn!(
+                sandbox_id = %sandbox_id,
+                error = %e,
+                "destroy: unconfirmed; the sandbox stays ACTIVE with its entry intact — \
+                 retry destroy"
+            );
             SandboxError::Backend(format!("destroy unconfirmed for sandbox {sandbox_id}: {e}"))
         })?;
 
@@ -1630,8 +1628,10 @@ impl NativeMacOsVmBackend {
     /// policy (a sandbox nobody holds must not keep its network) and forfeit
     /// the pending handshake. Then `destroy()`'s own gated close. An
     /// Unconfirmed stop claims nothing: the row and entry stay ACTIVE for the
-    /// supervisor, the wall clock and destroy, and the VM's inference and
-    /// agent accept loops stay up until one of them observes it. No terminal
+    /// supervisor, the wall clock and destroy. Unregistering egress refuses
+    /// only NEW connections: a tunnel spliced in the window before the
+    /// refused append, and the VM's control, egress, inference and agent
+    /// accept loops, stay up until one of them observes the stop. No terminal
     /// event is appended: the store just refused one, and there is no
     /// `sandbox.created` for it to close. Returns the error `create` returns.
     async fn roll_back_failed_append<F, Fut>(

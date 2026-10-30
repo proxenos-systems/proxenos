@@ -1215,7 +1215,6 @@ impl NativeWindowsVmBackend {
         Ok(())
     }
 
-    /// The gated close [`Self::destroy`] runs before its audit, shared with
     /// future/0155: `create`'s rollback when its `sandbox.created` append
     /// fails, after the row, the active entry, the supervisor and the egress
     /// policy exist (the Firecracker twin's shape, #701). The caller never
@@ -1226,8 +1225,9 @@ impl NativeWindowsVmBackend {
     /// confirmation). A shutdown the helper does not confirm claims nothing:
     /// the row and entry stay ACTIVE until the wall clock closes them, a
     /// destroy, or the next start's reconcile (this tier's supervisor has no
-    /// spontaneous-exit arm), and the inference and agent accept loops stay
-    /// up until then. No terminal event: there is no `sandbox.created` for
+    /// spontaneous-exit arm). Unregistering egress refuses only NEW
+    /// connections: a tunnel spliced before the refused append, and the UVM's
+    /// control, egress and inference accept loops, stay up until then. No terminal event: there is no `sandbox.created` for
     /// it to close. Returns the error `create` returns.
     async fn roll_back_failed_append(
         &self,
@@ -1277,8 +1277,9 @@ impl NativeWindowsVmBackend {
             .remove(&sandbox_id);
     }
 
-    /// `destroy()`'s gated close, shared with `create`'s audit-append
-    /// rollback (future/0155, the Firecracker twin's `close_vm`). `Ok(true)` = the helper confirmed the stop and the row is
+    /// The gated close [`Self::destroy`] runs before its audit, shared with
+    /// `create`'s audit-append rollback (future/0155, the Firecracker twin's
+    /// `close_vm`). `Ok(true)` = the helper confirmed the stop and the row is
     /// closed; `Ok(false)` = no entry (the supervisor or a concurrent destroy
     /// got there first). An `Err` from the helper claims nothing and releases
     /// nothing — the entry, the supervisor and the harness image's lock and
