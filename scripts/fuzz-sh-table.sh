@@ -7,8 +7,9 @@
 # five where libFuzzer counts three; the bound rows admitted 0 and 1800).
 #
 # No toolchain is touched: a fake `cargo` and `rustup` on PATH answer the
-# script's calls from FAKE_* variables, and FUZZ_DIR points the script at a
-# scratch package with a stub manifest, lock and corpus. One line per row,
+# script's calls from FAKE_* variables, and FUZZ_ROOT points the script at a
+# scratch tree holding both stub packages (manifest, lock, corpus); the fake
+# cargo checks each call names the package its target belongs to. One line per row,
 # PASS/FAIL; exit 1 if any row failed. Registered as panoptest's
 # `fuzz-sh-table` suite (the first member of the `fuzz-replay` gate) and run
 # by ci.yml's `fuzz` job before the replays.
@@ -17,7 +18,9 @@ cd "$(dirname "$0")/.."
 
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
-mkdir -p "$T/bin" "$T/fuzz"
+B="$T/crates/proxenos-ssh-agent-broker/fuzz"
+M="$T/crates/proxenos-mesh-cert/fuzz"
+mkdir -p "$T/bin" "$B" "$M"
 
 cat >"$T/bin/rustup" <<'EOF'
 #!/usr/bin/env bash
@@ -44,12 +47,17 @@ case "${1:-} ${2:-}" in
     echo "cargo-fuzz ${FAKE_CARGO_FUZZ:-0.13.2}" ;;
   metadata\ *)
     [ "$toolchain" = "+$FAKE_EXPECT_NIGHTLY" ] || bad_call
-    expected=(metadata --manifest-path "$FUZZ_DIR/Cargo.toml" --locked --format-version 1)
+    # preflight checks both packages; either manifest path is expected.
+    case "${3:-}" in
+      "$FAKE_BROKER/Cargo.toml"|"$FAKE_MESH_CERT/Cargo.toml") ;;
+      *) bad_call ;;
+    esac
+    expected=(metadata --manifest-path "$3" --locked --format-version 1)
     check_args "$@"
     printf '{"packages":[{"name":"libfuzzer-sys","license":"%s"}]}\n' "${FAKE_LICENSE:-(MIT OR Apache-2.0) AND NCSA}" ;;
   "fuzz run")
     [ "$toolchain" = "+$FAKE_EXPECT_NIGHTLY" ] || bad_call
-    expected=(fuzz run --fuzz-dir "$FUZZ_DIR" "$FAKE_EXPECT_TARGET" --)
+    expected=(fuzz run --fuzz-dir "$FAKE_EXPECT_DIR" "$FAKE_EXPECT_TARGET" --)
     case "$FAKE_EXPECT_MODE" in
       replay) expected+=(-runs=0 -timeout=30) ;;
       explore) expected+=("-max_total_time=$FAKE_EXPECT_SECONDS" -timeout=60) ;;
@@ -65,22 +73,24 @@ chmod +x "$T/bin/rustup" "$T/bin/cargo"
 
 # The stub package: the manifest quotes the declared license; the lock exists.
 manifest() {
-  printf '# libfuzzer-sys: %s\n[package]\nname = "stub"\n' "$1" >"$T/fuzz/Cargo.toml"
+  printf '# libfuzzer-sys: %s\n[package]\nname = "stub"\n' "$1" >"$2/Cargo.toml"
 }
-manifest "(MIT OR Apache-2.0) AND NCSA"
-: >"$T/fuzz/Cargo.lock"
+manifest "(MIT OR Apache-2.0) AND NCSA" "$B"
+manifest "(MIT OR Apache-2.0) AND NCSA" "$M"
+: >"$B/Cargo.lock"
+: >"$M/Cargo.lock"
 
 # The corpus libFuzzer counts as THREE (one, sub/two, sub/link) and
 # `find -type f` counted as five (empty, .hidden/three, .keep in; link out).
 corpus() {
-  rm -rf "$T/fuzz/corpus"
-  mkdir -p "$T/fuzz/corpus/framing/sub" "$T/fuzz/corpus/framing/.hidden"
-  printf 'seed1' >"$T/fuzz/corpus/framing/one"
-  printf 'seed2' >"$T/fuzz/corpus/framing/sub/two"
-  ln -s ../one "$T/fuzz/corpus/framing/sub/link"
-  : >"$T/fuzz/corpus/framing/empty"
-  : >"$T/fuzz/corpus/framing/.keep"
-  printf 'seed3' >"$T/fuzz/corpus/framing/.hidden/three"
+  rm -rf "$B/corpus"
+  mkdir -p "$B/corpus/framing/sub" "$B/corpus/framing/.hidden"
+  printf 'seed1' >"$B/corpus/framing/one"
+  printf 'seed2' >"$B/corpus/framing/sub/two"
+  ln -s ../one "$B/corpus/framing/sub/link"
+  : >"$B/corpus/framing/empty"
+  : >"$B/corpus/framing/.keep"
+  printf 'seed3' >"$B/corpus/framing/.hidden/three"
 }
 corpus
 
@@ -95,7 +105,8 @@ row() {
   local name="$1" want="$2" must="$3" mustnot="$4"
   shift 5
   local out got
-  out="$(PATH="$T/bin:$PATH" FUZZ_DIR="$T/fuzz" \
+  out="$(PATH="$T/bin:$PATH" FUZZ_ROOT="$T" FAKE_BROKER="$B" FAKE_MESH_CERT="$M" \
+    FAKE_EXPECT_DIR="${FAKE_EXPECT_DIR:-$B}" \
     FAKE_EXPECT_NIGHTLY="$nightly" FAKE_EXPECT_MODE="${1:-}" \
     FAKE_EXPECT_TARGET="${2:-}" FAKE_EXPECT_SECONDS="${3:-}" \
     scripts/fuzz.sh "$@" 2>&1)"
@@ -112,9 +123,25 @@ row() {
 row preflight-clean 0 '^preflight: nightly-[0-9-]+, cargo-fuzz 0\.13\.2, ' 'INSTRUMENT' -- preflight
 FAKE_CARGO_FUZZ=0.12.0 \
   row preflight-unpinned-cargo-fuzz 3 '^INSTRUMENT: cargo-fuzz 0\.12\.0 is not the pinned cargo-fuzz 0\.13\.2' '' -- preflight
-manifest "MIT OR Apache-2.0 OR NCSA"
-row preflight-license-misquoted 3 "^INSTRUMENT: .*does not quote libfuzzer-sys's declared license '\(MIT OR Apache-2\.0\) AND NCSA'" '' -- preflight
-manifest "(MIT OR Apache-2.0) AND NCSA"
+for pkg in "$B" "$M"; do
+  manifest "MIT OR Apache-2.0 OR NCSA" "$pkg"
+  row "preflight-license-misquoted-[${pkg#"$T"/crates/}]" 3 "^INSTRUMENT: .*does not quote libfuzzer-sys's declared license '\(MIT OR Apache-2\.0\) AND NCSA'" '' -- preflight
+  manifest "(MIT OR Apache-2.0) AND NCSA" "$pkg"
+done
+mv "$M/Cargo.lock" "$T/mesh-cert.lock"
+row preflight-checks-the-mesh-cert-lock 3 "^INSTRUMENT: .*proxenos-mesh-cert/fuzz/Cargo.lock is missing" '' -- preflight
+mv "$T/mesh-cert.lock" "$M/Cargo.lock"
+
+# Each target runs in ITS package: a target sent to the other package's
+# --fuzz-dir is an unexpected call to the fake cargo (exit 99).
+for target in voucher_decode verify_voucher verify_basic_voucher; do
+  mkdir -p "$M/corpus/$target"
+  printf 'seed1' >"$M/corpus/$target/one"
+  FAKE_EXPECT_DIR="$M" FAKE_TRANSCRIPT='INFO: seed corpus: files: 1 min: 5b max: 5b total: 5b rss: 40Mb' \
+    row "replay-runs-$target-in-mesh-cert" 0 "^replay: $target — 1 seed\(s\) replayed clean" 'INSTRUMENT' -- replay "$target"
+  FAKE_EXPECT_DIR="$M" \
+    row "explore-runs-$target-in-mesh-cert" 0 '' 'usage:|INSTRUMENT' -- explore "$target" 60
+done
 
 # replay: libFuzzer's count rules (C25), then the status before the count (C24)
 FAKE_TRANSCRIPT="$SEED_LINE" \
@@ -127,7 +154,7 @@ FAKE_TRANSCRIPT='INFO: A corpus is not provided, starting from an empty corpus' 
   row replay-no-corpus-is-instrument 3 '^INSTRUMENT: libFuzzer ran framing without the corpus' '' -- replay framing
 FAKE_TRANSCRIPT='INFO: seed corpus: files: 2 min: 5b max: 5b total: 10b rss: 40Mb' \
   row replay-seed-count-mismatch-is-instrument 3 "^INSTRUMENT: libFuzzer did not report 'seed corpus: files: 3'" '' -- replay framing
-rm -rf "$T/fuzz/corpus/framing"; mkdir -p "$T/fuzz/corpus/framing"; : >"$T/fuzz/corpus/framing/empty"
+rm -rf "$B/corpus/framing"; mkdir -p "$B/corpus/framing"; : >"$B/corpus/framing/empty"
 row replay-only-a-zero-byte-seed-is-empty 3 '^INSTRUMENT: empty corpus' '' -- replay framing
 corpus
 
@@ -138,17 +165,17 @@ mkdir -p "$T/external"
 printf 'seed1' >"$T/external/one"
 printf 'seed2' >"$T/external/two"
 for shape in directory-link parent-cycle newline-name dot-file leading-dash dangling-link self-link; do
-  rm -rf "$T/fuzz/corpus/framing"
-  mkdir -p "$T/fuzz/corpus/framing"
+  rm -rf "$B/corpus/framing"
+  mkdir -p "$B/corpus/framing"
   expected=1
   case "$shape" in
-    directory-link) ln -s "$T/external" "$T/fuzz/corpus/framing/link" ;;
-    parent-cycle) ln -s . "$T/fuzz/corpus/framing/loop" ;;
-    newline-name) printf 'seed1' >"$T/fuzz/corpus/framing/"$'one\ntwo' ;;
-    dot-file) printf 'seed1' >"$T/fuzz/corpus/framing/.seed" ;;
-    leading-dash) printf 'seed1' >"$T/fuzz/corpus/framing/-seed" ;;
-    dangling-link) ln -s absent "$T/fuzz/corpus/framing/link"; expected=0 ;;
-    self-link) ln -s link "$T/fuzz/corpus/framing/link"; expected=0 ;;
+    directory-link) ln -s "$T/external" "$B/corpus/framing/link" ;;
+    parent-cycle) ln -s . "$B/corpus/framing/loop" ;;
+    newline-name) printf 'seed1' >"$B/corpus/framing/"$'one\ntwo' ;;
+    dot-file) printf 'seed1' >"$B/corpus/framing/.seed" ;;
+    leading-dash) printf 'seed1' >"$B/corpus/framing/-seed" ;;
+    dangling-link) ln -s absent "$B/corpus/framing/link"; expected=0 ;;
+    self-link) ln -s link "$B/corpus/framing/link"; expected=0 ;;
   esac
   if [ "$expected" -eq 1 ]; then
     FAKE_TRANSCRIPT='INFO: seed corpus: files: 1 min: 5b max: 5b total: 5b rss: 40Mb' \
@@ -157,7 +184,7 @@ for shape in directory-link parent-cycle newline-name dot-file leading-dash dang
     row "replay-does-not-count-$shape" 3 '^INSTRUMENT: empty corpus' '' -- replay framing
   fi
 done
-rm -rf "$T/fuzz/corpus/framing"
+rm -rf "$B/corpus/framing"
 row replay-corpus-traversal-failure-is-instrument 3 '^INSTRUMENT: could not enumerate corpus' '' -- replay framing
 corpus
 
