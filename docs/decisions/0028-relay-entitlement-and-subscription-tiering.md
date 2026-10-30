@@ -5,7 +5,9 @@
 > **Ratified:** 2026-07-22 — Ratified-by: Dustin Douglas (the ADR-0023/0026
 > pattern: operator sign-off on the phase-10 PRD's resolved-decisions ledger
 > WAS the ratification act, recorded at byzantion/10.0).
-> **Amended:** 2026-10-21 — decision 20 names its clock-skew allowance (one
+> **Amended:** 2026-10-30 — the tier identifiers BASIC (value 2) and PREMIUM
+> (value 1, formerly PAID, bytes unchanged), as ruled 2026-10-15
+> (§Amendment); 2026-10-21 — decision 20 names its clock-skew allowance (one
 > day; N23) and that the hosted relay enforces the ceiling too; 2026-10-15 —
 > a free relay tier, and the price (§Amendment). Decision 1 is reversed;
 > decisions 2, 3, 4, 5 and 7 change as that section states. Ratified-by:
@@ -121,7 +123,8 @@ deterministic**, signature over `labeled(VOUCHER_DOMAIN_LABEL, payload)`
 with the per-type, per-version, NUL-terminated label
 `b"proxenos-relay-voucher-v1\0"` — a v2 is a new label constant, never an
 edit. Payload (prost): `{format_version = 1, root_pub_sec1 (the FULL
-65-byte key), tier (closed enum, PAID = 1; unknown ⇒ invalid, fail closed),
+65-byte key), tier (closed enum, PREMIUM = 1 (named PAID until 2026-10-15);
+BASIC = 2 under the Amendment; unknown ⇒ invalid, fail closed),
 issued_at_unix, expires_at_unix, issuer_key_id (8-byte SHA-256 prefix of
 the issuer pubkey — a selector into pinned keys, never a key)}`. Presented
 connect-time as a Bearer token (base64url, ~220 chars) via the auth-token
@@ -417,7 +420,7 @@ carries a note.
     platforms is per-device keying, with no purchase. *Not built for the test
     period. Decision 17 rules on it before the public release.*
 12. **Free admission is stateless, and free boxes are relay-only.**
-    - At connect, a seat presents its FREE voucher plus its DeviceCert.
+    - At connect, a seat presents its BASIC voucher plus its DeviceCert.
     - The relay checks four things:
       - the voucher's issuer signature;
       - the cert's root signature;
@@ -529,13 +532,16 @@ carries a note.
   - Re-checked on decision 2's own cost basis, the heavy mesh no longer pays
     its own way at $9.99/yr. The paid per-box budget (operator decision 7) is
     what bounds that worst case now. The figures are in `future/0190`.
-- **Decision 3 gains a FREE tier value (stop and ask; binding rule 14).**
-  - The operator's lean is a v1 value (FREE = 2 under the existing label).
-    It is tentative. The build makes it robust with fuzzing and cross-tier
-    tests.
-  - No vector or code is edited until the ruling is final.
+- **Decision 3 gains a BASIC tier value (binding rule 14).**
+  - Ruled 2026-10-15: BASIC = 2 under the existing v1 label. The build makes
+    it robust with fuzzing and cross-tier tests.
   - The tier gate stays in the library (binding rule 13). `future/0190` §5
     has the impact.
+- **Tier identifiers (ruled 2026-10-15).** BASIC (value 2) is the new tier.
+  PREMIUM is value 1, named PAID before this ruling, with its bytes
+  unchanged. Lowercase "free" and "paid" describe the offer, not an
+  identifier. Branding sits above the format and never enters this ADR or
+  code names.
 - **Decision 4's comp paragraph** said the anonymous self-serve machinery
   "stays dead". On free boxes it returns, bounded by the rules below.
   entitlementd gains free registration, renewal and delete routes.
@@ -567,21 +573,22 @@ invariants at the build.
      matching: sibling names, never nested. Seats match on label suffix
      (`crates/proxenos-mesh/src/endpoint.rs:139`), and deployed seats default
      to `relay.proxenos.systems`. So a free suffix nested under it would
-     receive every PAID voucher.
-   - **One tier per box.** A free box admits FREE vouchers only, and a paid
+     receive every PREMIUM voucher.
+   - **One tier per box.** A free box admits BASIC vouchers only, and a paid
      box refuses them.
    - **One tier per voucher.** A seat presents a voucher only to relays of its
      own tier.
-   - **A FREE-only route.** FREE vouchers are served only on a route or
+   - **A BASIC-only route.** BASIC vouchers are served only on a route or
      request flag that pre-free-tier seats never call. An old seat doesn't
-     verify the voucher it caches, so it would attach a FREE voucher to paid
+     verify the voucher it caches, so it would attach a BASIC voucher to paid
      relays.
-   - **`/v1/voucher` hides FREE status.** A request without the FREE flag
-     answers a FREE-only root exactly as an unknown root (`404 unknown_root`).
-     FREE status can be learned only on the FREE route or flag.
+   - **`/v1/voucher` hides BASIC status.** A request without the BASIC flag
+     answers a BASIC-only root exactly as an unknown root
+     (`404 unknown_root`). BASIC status can be learned only on the BASIC route
+     or flag.
    - **One generic refusal.** A tier mismatch is refused with the same string
      as any invalid voucher, and is never logged with the tier.
-   - **Paid boxes change first.** Before the first FREE mint, paid boxes
+   - **Paid boxes change first.** Before the first BASIC mint, paid boxes
      return that generic refusal and log slot-less lines at `debug`
      ([`future/0188`](../future/0188-the-relays-default-journal-records-client-addresses.md)).
 2. **Stateless admission (decision 12).**
@@ -731,7 +738,7 @@ invariants at the build.
    - **No widening on a serving free box** (decision 19). The INFO ceiling
      has no runtime, config or environment bypass.
    - **Rig-only diagnosis.** Identifying lines above `debug` may appear only
-     in a process that has no production FREE issuer key pinned. Such a
+     in a process that has no production BASIC issuer key pinned. Such a
      process admits no real free mesh, so it is a test rig run against the
      operator's own seats, not a free relay. The lift is tied to the key,
      never to an environment variable.
@@ -779,7 +786,7 @@ invariants at the build.
       - which devices talk to each other through it.
     - **The per-connection and per-mesh limits.**
     - **Cross-mesh liveness,** including to former members.
-    - **The tier oracle,** on the FREE route.
+    - **The tier oracle,** on the BASIC route.
     - **A removed device** loses mesh access as soon as the seats install
       the epoch that removes it: they refuse its new connections and tear
       down its live ones, SSH sessions included, because the seat's admission
@@ -803,23 +810,20 @@ invariants at the build.
     The copy is drafted in `future/0190` §10.
 13. **The tier gate stays in the library.**
     - **`verify_voucher` is unchanged**
-      (`crates/proxenos-mesh-cert/src/voucher.rs:492`): PAID-only, with the
+      (`crates/proxenos-mesh-cert/src/voucher.rs:492`): PREMIUM-only, with the
       same signature and behaviour.
-    - **A distinct `verify_free_voucher`** returns a distinct
-      `VerifiedFreeVoucher`, so the paid gate cannot compile against a FREE
-      voucher.
-    - **A SEPARATE FREE issuer key,** trusted only on free boxes. Pinning a key
+    - **A distinct `verify_basic_voucher`** returns a distinct
+      `VerifiedBasicVoucher`, so the PREMIUM gate cannot compile against a
+      BASIC voucher.
+    - **A SEPARATE BASIC issuer key,** trusted only on free boxes. Pinning a key
       is not a wire-format change.
 14. **The wire formats.**
-    - **The FREE tier value (stop and ask).** It changes a golden-vectored
-      signed format.
-      - The operator's tentative lean is a v1 value (FREE = 2 under the
-        existing label). No vector or code is edited until the ruling is
-        final.
-      - Whichever form is ruled ships with a fuzz target on decode and on
-        both verify functions, plus cross-tier property tests: a FREE voucher
-        never passes `verify_voucher`, and a PAID one never passes
-        `verify_free_voucher`, under any key pairing.
+    - **The BASIC tier value** (ruled 2026-10-15: BASIC = 2 under the
+      existing v1 label). It changes a golden-vectored signed format.
+      - It ships with a fuzz target on decode and on both verify functions,
+        plus cross-tier property tests: a BASIC voucher never passes
+        `verify_voucher`, and a PREMIUM one never passes
+        `verify_basic_voucher`, under any key pairing.
     - **The connect token** (voucher plus DeviceCert) is a new UNSIGNED wire
       shape, built from two already-signed artifacts.
     - **The root proofs-of-possession** (decisions 14 and 18: registration,
@@ -846,7 +850,7 @@ The details are in `future/0190` §15.
   reaches a seat as trust state.
 - **Paid relays, as built under decisions 4–7.** The one exception is rule 1:
   a tier mismatch gets the generic refusal string, and slot-less lines move
-  to `debug`. `verify_voucher`, every PAID voucher and its golden vectors
+  to `debug`. `verify_voucher`, every PREMIUM voucher and its golden vectors
   stay byte for byte.
 - **ADR 0019 decision 2.** Nothing rides the snapshot. The DeviceCert
   presented at connect is the seat's own cert, not the snapshot.
