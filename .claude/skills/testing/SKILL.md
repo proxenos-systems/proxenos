@@ -113,7 +113,7 @@ cargo-mutants on PATH.
 ```
 panoptest list                                          # suites + gates
 panoptest check verify                                  # warm-up + workspace tests
-panoptest check integrity-file --param file=crates/x/src/y.rs
+panoptest check integrity-file --param file=crates/x/src/y.rs   # a whole-file sweep, not a per-splice proof
 panoptest check integrity-crate --param package=proxenos-grants
 panoptest run mutants-binary --param package=proxenos-grants --param binary=integration
 panoptest run discriminate --param filter='test(some_test)'   # expects a FAILING test
@@ -185,18 +185,26 @@ id. Prose ("S7 red on odin") is not a proof: a filter that selects nothing
 fails like a real red, and only the run record tells them apart
 (`docs/future/0072` (b)). panoptest reads zero selected as
 `instrument_error (zero_selected)`, exit 4 (measured 2026-10-29 on the mac-dev
-junit path, odin's junit path and an ssh wrapper's Summary-line path).
+junit path, odin's junit path and an ssh wrapper's Summary-line path). The rule
+applies to proofs made from 2026-10-29 on. Earlier close texts stand as
+recorded; a later diff that touches one of their pins needs a `Re-verified:`
+trailer (`evidence.mjs touched`), and a splice re-verification cites a run id.
 
 - **A splice is a patch file**, `.claude/splices/<id>-<slug>.patch` in your
   worktree: make the edit, `git diff -- <path> > <patch>`, restore with
-  `git apply -R <patch>`. Re-apply it with `git apply`, which refuses a patch
-  whose context moved. Never re-splice with `perl -0pi`, `sed` or
-  `str.replace`: on a moved anchor they leave the file unchanged and exit 0
-  (`docs/future/0072` (a)). Reverse the patch on every exit path (a `trap`).
+  `git apply -R <patch>`. Re-apply it with `git apply -v`, which refuses a
+  patch whose context no longer matches, but applies at an OFFSET when the
+  context matches elsewhere ("Hunk #1 succeeded at 8 (offset 3 lines)",
+  measured 2026-10-29): an offset means remake the patch against the head,
+  never trust it. Never re-splice with `perl -0pi`, `sed` or `str.replace`: on
+  a moved anchor they leave the file unchanged and exit 0 (`docs/future/0072`
+  (a)). Reverse the patch on every exit path (a `trap`).
 - **One `discriminate` run per splice:** `panoptest run discriminate --root
   "$PWD" --param filter='<filterset>'`, read MET with ≥ 1 selected and ≥ 1
-  failed. Name the pin by regex (`test(/<name>$/)`) or by its full path
-  (`test(=<module>::tests::<name>)`); a bare `test(=<name>)` selects nothing. A
+  failed. Name the pin by an anchored regex (`test(/(^|::)<name>$/)`; a bare
+  `<name>$` also selects a `…_<name>` sibling, whose failure would read MET) or
+  by its full path (`test(=<module>::tests::<name>)`); a bare `test(=<name>)`
+  selects nothing. A
   feature-gated crate's pin takes `discriminate-package`. Name the failing test
   from `panoptest output`, not `verdict.violations`.
 - **One control per batch:** the union of the batch's filters on the unspliced
@@ -206,16 +214,17 @@ junit path, odin's junit path and an ssh wrapper's Summary-line path).
   nextest suite reads `instrument_error (unparseable_output)`.
 - **Linux-only pins run on odin** (the privileged sandbox tests cfg out on macOS
   and false-pass there). Sync the worktree to your own tree
-  `~/fleet/proxenos-<tab>` (`tools/fleet/remote-gate`'s rsync flags, plus
-  `--exclude .panoptest/`) and run odin's panoptest (a user-area `cargo
-  install`, kept at mac-dev's version) inside `tools/fleet/fleet-lock.sh`.
+  `~/fleet/proxenos-<tab>` (`tools/fleet/remote-gate`'s rsync flags) and copy
+  the patch over separately (the flags' `.gitignore` filter drops `.claude/`),
+  then apply it there and run odin's panoptest (a user-area `cargo install`,
+  kept at mac-dev's version) inside `tools/fleet/fleet-lock.sh`.
   `remote-gate` cannot carry a filterset: it runs `gate.sh` tiers only. Record
   `panoptest --version` from both boxes in the PR body.
 - **Windows-only pins run on mjolnir** (its panoptest is a user-area install
   too), under the mjolnir token, inside the session's one folder: ship the
-  tree with `git archive` + `tar -xf` (no rsync there; `git apply` works
-  outside a repo), and give every remote batch its own deadline (a local
-  timeout leaves the remote run going). Measured 2026-10-29 with
+  tree with `git archive` + `tar -xf` and the patch by `scp` (no rsync there;
+  `git apply` works outside a repo), and give every remote batch its own
+  deadline (a local timeout leaves the remote run going). Measured 2026-10-29 with
   `discriminate-package` on a `proxenos-store` custody pin: control VIOLATED,
   splice MET, zero-selected `instrument_error`, the same as odin.
 - **A generator's mutant** (one `cargo mutants --list` emits) runs as that one
@@ -233,7 +242,8 @@ junit path, odin's junit path and an ssh wrapper's Summary-line path).
   `[retention] runs = 100` prunes the oldest at every new run. At close, copy
   each cited run dir (minus `artifacts/`) into your worktree's `.claude/runs/`,
   and keep your odin tree until the PR merges, with the ids in the PR body
-  (ruled 2026-10-29, until panoptest can fetch remote runs).
+  (ruled 2026-10-29). After the merge a cited id may resolve nowhere: the
+  durable home is owed (`owed/release-readiness/t9/04`).
 
 **The diff-scoped sweep** (run when a mutation gate is relevant to the work,
 before the first `/review`; operator, standing, 2026-10-29):
