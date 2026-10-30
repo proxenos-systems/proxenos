@@ -5,10 +5,9 @@
 > **Severity:** minor
 > **Blocking:** **Gate RELEASE** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06). The native-Linux and Firecracker
-> arms are fixed (T7a, 2026-10-12), and the AVF arm (release-readiness T13, 2026-10-29); see
-> the as-builts at the end. Still open, owner the release-readiness coordinator: the HCS
-> (`native_windows_vm.rs`) arm's pin and forfeit (its rollback shipped with #701,
-> `8dcdca26`). Residuals of the fixed arms: a rollback that closes the
+> arms are fixed (T7a, 2026-10-12), and the AVF and HCS arms (release-readiness T13,
+> 2026-10-29; HCS's rollback shipped with #701, `8dcdca26`); see the as-builts at the end.
+> Resolved once H1/H2 (and the AVF splices) discriminate; see the proofs commit. Residuals of the fixed arms: a rollback that closes the
 > row itself leaves no audit trace (no audit change, ruled 2026-10-12; it reopens on
 > future/0087's triggers: the first multi-user seat, or any audit consumer outside the
 > operator's seats), while one the
@@ -124,3 +123,39 @@ Pinned live (`PROXENOS_LIVE_AVF_TESTS`, a signed test binary) in
 - `the_create_rollback_forfeits_the_handshake_before_its_stop`: the stop seam
   records the four maps at the stop;
 - `an_unconfirmed_create_rollback_keeps_the_vm_for_its_supervisor`.
+
+## As-built: HCS (release-readiness T13, 2026-10-29)
+
+The rollback itself shipped with #701 (`8dcdca26`, 2026-10-21): on a refused
+`sandbox.created` the append-error arm unregistered egress, ran `close_uvm`
+(`destroy()`'s gated close: flush, shutdown, release only on the helper's
+confirmation) and returned the original audit error. It had no pin and no
+forfeit. T13 extracts the arm into `NativeWindowsVmBackend::roll_back_failed_append`
+(native Linux's shape) and adds `forfeit_pending_handshake` before the close
+(arbiter-relayed operator ruling rr-audit-attribution-2, 2026-10-29). The
+forfeit drops the nonce and the credentials, the two pending maps this tier
+fills; client files and notices are never filled on HCS. When the close is
+unconfirmed, the caller's error now says the sandbox may still be running.
+
+How the stop maps:
+- **A confirmed shutdown:** the row closes `Killed { 9 }`, and the entry, the
+  harness image's lock and ACE, the supervisor and the accept loops go.
+- **A shutdown the helper does not confirm:** it claims nothing. The row and
+  entry stay ACTIVE, and egress is already unregistered and the handshake
+  forfeited. This tier's supervisor is wall-clock-only: there is no
+  spontaneous-exit arm (`windows_uvm_supervisor_task.rs`). So the row stays
+  ACTIVE until the wall clock closes it, an explicit destroy, or the next
+  start's reconcile. The inference and agent accept loops stay up until then.
+
+The T7a residuals carry over unchanged.
+
+Pinned hermetically (cfg(windows), CI's Windows lane and mjolnir) in
+`native_windows_vm::tests`, on a seeded live entry with a helper that parks
+the shutdown:
+- `a_confirmed_create_rollback_closes_the_row_and_releases_egress`;
+- `an_unconfirmed_create_rollback_forfeits_the_handshake_before_its_shutdown`:
+  both maps were empty when the helper was asked to stop.
+
+A hermetic `create` cannot reach the append, because the HvSocket bind needs a
+real compute system. So `create`'s call into the rollback is covered by
+reading the code, not by a pin.
