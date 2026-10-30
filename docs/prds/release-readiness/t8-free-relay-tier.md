@@ -1679,3 +1679,94 @@ item below is indexed by `results/T8.3.jsonl`, registered in
       `a_heal_prunes_a_removed_member_from_the_serving_directory` fail
       when the heal is unscoped, unwired, unlatched, has its latch
       unset, has its skew guard removed, or has its prune removed.
+
+*Close texts (2026-10-30, release-readiness/T8.4 — the referenced form: the
+item below is indexed by `results/T8.4.jsonl`, registered in
+`results/evidence-registry.json`.)*
+
+- **T8-4 — the free tier's wire formats shipped (B3, PR #789)** Four
+  formats, the fuzz lane, and the reviews.
+  - **The tiers (D2, ruled 2026-10-15, option a).** `VOUCHER_TIER_PAID`
+    is `VOUCHER_TIER_PREMIUM` (the same value, 1), and BASIC = 2 under
+    the existing `proxenos-relay-voucher-v1\0` label; every earlier
+    vector is byte-identical. `verify_voucher` (PREMIUM) and
+    `verify_basic_voucher` (BASIC) share one private tier check, and a
+    tier mismatch is refused `unknown_tier`, which a paid relay reports
+    as `unknown_issuer` (binding rule 1). `VerifiedBasicVoucher` has no
+    public constructor and cannot feed a `VerifiedVoucher` gate (two
+    `compile_fail` doctests).
+  - **The root proof (decisions 14 and 18).** The signed bytes are
+    `proxenos-relay-registration-v1\0 ‖ action ‖ nonce(32) ‖
+    root_pub_sec1(65)`, with Register = 1, Renew = 2 and Delete = 3, so a
+    nonce signed for one action can't be spent on another. The label
+    (the operator's, 2026-10-30) is one of the 17 labels in
+    `ALL_DOMAIN_LABELS`.
+    Golden vectors per action; the verifier is T8.5's, in `ee/`.
+  - **The connect token (rule 14).** An unsigned container of the BASIC
+    voucher and the seat's cert, base64url without padding. Its tag-1
+    wire type keeps it and a bare voucher token mutually undecodable;
+    both artifacts must carry a payload and a signature.
+  - **N8 = 4096 characters** (ruled 2026-10-30), checked before any
+    decode. Measured (`connect_token_cap_derivation`): the fixed part is
+    623 characters, and the cert's three free-length fields share 2605
+    encoded bytes (`user_id` alone: 2602). Today's token is 599
+    characters.
+  - **The fuzz lane.** `crates/proxenos-mesh-cert/fuzz` (`libfuzzer-sys
+    =0.4.13`): `voucher_decode`, `verify_voucher`, `verify_basic_voucher`.
+    CI's `fuzz` job replays their seeds, and the weekly explore lane runs
+    them beside the broker's three (the operator, 2026-10-30). panoptest
+    gained `discriminate-doc`, so a `compile_fail` guard's proof carries
+    a run id (the operator, option b).
+  - **Fuzzed** on odin at `0aa6f0c5`, the three targets in parallel
+    under the operator's stopping rule (stop at 60 min iff the 45→60
+    window shows no new `cov` and `ft` up less than 1%, else run to 120):
+    `voucher_decode` and `verify_basic_voucher` stopped at 60 min (no new
+    `cov`; `ft` +0.25% and +0.27% over 45→60; 813/2761 and 1080/2524 at the
+    end; 354 M and 12.6 M executions). `verify_voucher` gained one edge
+    (1058→1059), so it ran the full 120 min, with no edge after 60
+    (1059/2554 at the end; 25.9 M executions). odin (Aurora 44, x86_64),
+    `nightly-2026-09-01`, cargo-fuzz 0.13.2, ASan, the default
+    `-rss_limit_mb`; the lock held 19:53:30Z–21:54:03Z. No finding
+    (`transcripts/T8.4/fuzz-0aa6f0c5/`).
+  - **Reviews.** A Fable 5.1 format review before the first push (no
+    MAJOR; two MINORs fixed). `/review` high (9 MINOR) and its one delta
+    (8 MINOR), the cap: every finding fixed or answered on its thread,
+    except half of the delta's #7 (whether panoptest's local
+    `fuzz-replay` gate gains the mesh-cert members), which is the
+    operator's, held for the merge words.
+    The Codex round (GPT-6 Astra, Ultra effort, the operator's pick, run
+    2026-10-30 at `0aa6f0c5` against main `3cb23dba`) came back CLEAR with no new findings: it
+    confirmed the exact signed-byte vectors, the domain and action
+    separation, BASIC/PREMIUM isolation and the cap before decode. Its one
+    note, the paid voucher decoder's missing cap, is owed t8/06.
+  - **Deviations and records.** D7 (the revocation note) was ruled out of
+    this session. Owed: t8/06. Reading notes, not rewrites, on the
+    closed byzantion/10.1 text and the gortyn/phase-1 security review;
+    ADR 0012's FREE lines read BASIC (the operator, 2026-10-30).
+  - **Pinning tests, proved to discriminate** at `0aa6f0c5` (panoptest
+    0.5.0, mac-dev; `transcripts/T8.4/splices-0aa6f0c5.jsonl`; nextest
+    control `20261030-191710Z-75332-000000` VIOLATED, 15/15 passed):
+    - `verify_for_tier` admitting either tier fails the cross-tier table
+      and proptest twins, `basic_round_trip_and_each_verifier_admits_only_its_own_tier`,
+      `verify_refusal_matrix` and `ordering_tier_gate_precedes_expiry`
+      (`20261030-191456Z-69349-000000`, 5/5);
+    - `mint_voucher` admitting any tier fails
+      `mint_and_signing_bytes_admit_exactly_the_two_tiers` and
+      `mint_refuses_malformed_shapes_at_the_source`
+      (`20261030-191521Z-70457-000000`; the one pass is envelope's
+      same-named test, which the name also selects);
+    - a constant action byte fails `layout_is_label_action_nonce_root`,
+      the golden-vector test and the cross-action proptest
+      (`20261030-191546Z-71712-000000`). The cross-family table stays
+      green: it pins the committed vector files, not the builder;
+    - dropping the cap before decode fails `the_cap_runs_before_any_decode`
+      and its proptest twin (`20261030-191613Z-73007-000000`);
+    - dropping the empty-artifact check at decode fails `refusal_arms`
+      (`20261030-191641Z-74170-000000`);
+    - the two doctests, through `discriminate-doc`, whose grade reads
+      "weak" by construction (an exit-code parser; the command checks
+      selection itself): `VerifiedBasicVoucher` as a `VerifiedVoucher`
+      fails E0308 (`20261030-191727Z-76136-000000`, "selected 2, failed
+      1"), a public field fails E0451 (`20261030-191728Z-76255-000000`,
+      "selected 2, failed 1"); control `20261030-191730Z-76338-000000`,
+      "selected 2, failed 0".

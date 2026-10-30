@@ -1,0 +1,14 @@
+diff --git a/crates/proxenos-mesh-cert/src/connect_token.rs b/crates/proxenos-mesh-cert/src/connect_token.rs
+index 9d3da5f8..558677c7 100644
+--- a/crates/proxenos-mesh-cert/src/connect_token.rs
++++ b/crates/proxenos-mesh-cert/src/connect_token.rs
+@@ -133,9 +133,6 @@ pub fn encode_connect_token(
+ /// Does NOT verify either artifact — the relay's admission does
+ /// (`verify_basic_voucher`, then `verify_cert` against the voucher's root).
+ pub fn decode_connect_token(token: &str) -> Result<(RelayVoucher, DeviceCert), ConnectTokenError> {
+-    if token.len() > CONNECT_TOKEN_MAX_LEN {
+-        return Err(ConnectTokenError::TooLong);
+-    }
+     let bytes = URL_SAFE_NO_PAD
+         .decode(token)
+         .map_err(|_| ConnectTokenError::Malformed)?;

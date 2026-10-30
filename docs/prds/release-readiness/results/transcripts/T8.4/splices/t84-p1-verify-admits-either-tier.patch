@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-mesh-cert/src/voucher.rs b/crates/proxenos-mesh-cert/src/voucher.rs
+index bb2386a9..5e8739b3 100644
+--- a/crates/proxenos-mesh-cert/src/voucher.rs
++++ b/crates/proxenos-mesh-cert/src/voucher.rs
+@@ -631,7 +631,7 @@ fn verify_for_tier(
+     if !valid_pub_sec1(&payload.root_pub_sec1) {
+         return Err(VoucherError::BadRootKey);
+     }
+-    if payload.tier != tier {
++    if !mintable_tier(payload.tier) || tier == 0 {
+         return Err(VoucherError::UnknownTier);
+     }
+     check_voucher_shape(&payload)?;
