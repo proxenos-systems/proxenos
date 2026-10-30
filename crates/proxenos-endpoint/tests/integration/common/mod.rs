@@ -348,6 +348,26 @@ impl Harness {
             None,
         )
     }
+
+    /// Like [`Self::state`], with a fleet view merged into every snapshot —
+    /// what the daemon passes under `use_fleet_inference`.
+    pub fn state_with_fleet(
+        &self,
+        default_preset: PolicyPreset,
+        fleet: Arc<proxenos_pools::FleetView>,
+    ) -> EndpointState {
+        EndpointState::new(
+            self.pools.clone() as Arc<dyn PoolRegistry>,
+            self.aliases.clone() as Arc<dyn RouteAliasRegistry>,
+            self.router_state.clone(),
+            self.resolver.clone(),
+            self.audit.clone(),
+            default_preset,
+            proxenos_endpoint::dispatch_client().unwrap(),
+            Arc::from(Vec::new()),
+            Some(fleet),
+        )
+    }
 }
 
 /// Seed a real `users`/`auth_methods`/`sessions` row chain (the `register_backend`

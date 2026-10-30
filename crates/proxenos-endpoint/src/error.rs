@@ -4,7 +4,7 @@
 //! The single source of every endpoint error body.
 
 use axum::Json;
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use proxenos_routing::ApiFlavor;
 use serde_json::{Value, json};
@@ -24,6 +24,10 @@ pub struct EndpointError {
     status: StatusCode,
     error_type: &'static str,
     message: String,
+    /// `Retry-After` in seconds, when the refusal knows when to come back.
+    /// The endpoint's OWN header: a forwarded upstream response exposes only
+    /// its `Content-Type` and never passes through here.
+    retry_after: Option<u32>,
 }
 
 impl EndpointError {
@@ -39,7 +43,14 @@ impl EndpointError {
             status,
             error_type,
             message: message.into(),
+            retry_after: None,
         }
+    }
+
+    /// Add a `Retry-After: <secs>` header to the rendered response.
+    pub fn with_retry_after(mut self, secs: u32) -> Self {
+        self.retry_after = Some(secs);
+        self
     }
 
     /// `400` — a malformed request (bad JSON, a missing/invalid `model`).
@@ -101,9 +112,10 @@ impl EndpointError {
     }
 
     /// `503` — a pool for the model exists but cannot serve right now: every
-    /// one is on a mesh peer that is unreachable (asleep or offline). Distinct
-    /// from a `404` on purpose — clients retry a 5xx and never a 404, and this
-    /// clears on its own once the peer reconnects.
+    /// one is on a mesh peer that is unreachable (asleep or offline), or on a
+    /// backend that is known but down (future/0194). Distinct from a `404` on
+    /// purpose — clients retry a 5xx and never a 404, and this clears on its
+    /// own once the peer reconnects or the backend answers its probe again.
     pub fn service_unavailable(flavor: ApiFlavor, message: impl Into<String>) -> Self {
         Self::new(
             flavor,
@@ -148,11 +160,21 @@ impl EndpointError {
     pub fn status(&self) -> StatusCode {
         self.status
     }
+
+    /// The `Retry-After` seconds this error renders with, if any.
+    pub fn retry_after(&self) -> Option<u32> {
+        self.retry_after
+    }
 }
 
 impl IntoResponse for EndpointError {
     fn into_response(self) -> Response {
-        (self.status, Json(self.body())).into_response()
+        let mut resp = (self.status, Json(self.body())).into_response();
+        if let Some(secs) = self.retry_after {
+            resp.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from(secs));
+        }
+        resp
     }
 }
 
