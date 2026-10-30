@@ -4460,9 +4460,10 @@ mod tests {
     /// A live AVF rig for the future/0155 pins: the real guest image, an egress
     /// proxy, and a session holding the lifecycle pass and a `NetworkPolicy`
     /// grant for [`dns_allow_list`]. `refuse_created` puts [`RefusesCreated`]
-    /// under the backend only. `None` = skipped (said on stderr): opt-in
-    /// behind `PROXENOS_LIVE_AVF_TESTS`, and it needs a non-empty embedded
-    /// image.
+    /// under the backend only. `None` = skipped (said on stderr), only when
+    /// `PROXENOS_LIVE_AVF_TESTS` is unset: once it is set, a pin that cannot
+    /// run (an empty embedded image, an unsigned binary) fails instead, so a
+    /// splice control can never read a skip as a pass.
     struct LiveRig {
         _tmp: TempDir,
         backend: Arc<NativeMacOsVmBackend>,
@@ -4487,10 +4488,10 @@ mod tests {
         }
         let tmp = TempDir::new().unwrap();
         let unpack = crate::macos_guest_image::unpack_if_needed(tmp.path()).unwrap();
-        if matches!(unpack, crate::UnpackOutcome::NotApplicable) {
-            eprintln!("skipping {test}: the embedded macOS guest image is empty");
-            return None;
-        }
+        assert!(
+            !matches!(unpack, crate::UnpackOutcome::NotApplicable),
+            "{test}: PROXENOS_LIVE_AVF_TESTS is set but the embedded macOS guest image is empty"
+        );
         let paths = crate::macos_guest_image::guest_image_paths(tmp.path());
         let store = Store::open(tmp.path()).await.unwrap();
         let pool = store.pool().clone();
@@ -4689,16 +4690,17 @@ mod tests {
         }
     }
 
-    /// `create`'s skip for a binary without the virtualization entitlement.
-    fn unsigned(test: &str, result: &Result<Sandbox, SandboxError>) -> bool {
-        let unsigned = matches!(
-            result,
-            Err(SandboxError::Backend(msg)) if msg.contains("com.apple.security.virtualization")
+    /// A live pin run on a binary without the virtualization entitlement
+    /// fails rather than skips (see [`live_rig`]).
+    fn assert_signed(test: &str, result: &Result<Sandbox, SandboxError>) {
+        assert!(
+            !matches!(
+                result,
+                Err(SandboxError::Backend(msg)) if msg.contains("com.apple.security.virtualization")
+            ),
+            "{test}: PROXENOS_LIVE_AVF_TESTS is set but the test binary lacks the \
+             virtualization entitlement (sign it: scripts/codesign-proxd-macos.sh)"
         );
-        if unsigned {
-            eprintln!("skipping {test}: the test binary lacks the virtualization entitlement");
-        }
-        unsigned
     }
 
     /// future/0155, live: a create whose `sandbox.created` append fails after
@@ -4715,9 +4717,7 @@ mod tests {
             return;
         };
         let result = rig.create().await;
-        if unsigned(test, &result) {
-            return;
-        }
+        assert_signed(test, &result);
         let err = result.expect_err("the sandbox.created append was refused");
         assert_eq!(
             err.to_string(),
@@ -4746,9 +4746,7 @@ mod tests {
             return;
         };
         let result = rig.create().await;
-        if unsigned(test, &result) {
-            return;
-        }
+        assert_signed(test, &result);
         let id = result.expect("create").id;
         rig.seed_pending(id).await;
 
@@ -4789,9 +4787,7 @@ mod tests {
             return;
         };
         let result = rig.create().await;
-        if unsigned(test, &result) {
-            return;
-        }
+        assert_signed(test, &result);
         let id = result.expect("create").id;
         rig.seed_pending(id).await;
 
