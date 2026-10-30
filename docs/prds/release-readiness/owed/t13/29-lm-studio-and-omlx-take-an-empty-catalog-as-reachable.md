@@ -15,10 +15,16 @@ Both adapters parse their model list with `#[serde(default)]`:
 
 So ANY 200 JSON body (`{}`, or `{"models":[]}`) parses to a reachable probe with zero pools.
 `reconcile_one_backend`'s reachable path then removes every pool the probe did not name, which
-here is all of them. invariants.md's destructive-empty rule (the bullet at `:2333`) says the
-guard lives in the adapter. vLLM and llama.cpp `Err` on an empty list; these two do not.
-`:2370` says LM Studio honours the rule, but only a non-success status or an unparseable body
-errs.
+here is all of them. invariants.md's destructive-empty rule (§Sandboxing, the bullet "The
+destructive-empty rule binds the HOSTED adapters too, and a PARTIAL catalog is the same fault")
+says the guard lives in the adapter. vLLM and llama.cpp `Err` on an empty list; these two do not.
+
+Three texts claim more than the code does. Each says "never reachable-with-no-pools", while only
+a non-success status or an unparseable body errs:
+- invariants.md's LM Studio adapter bullet (same section);
+- the v1.0/phase-9 PRD's probe design (`docs/prds/v1.0/phase-9-lmstudio-backend.md`, the
+  "The probe's empty result is destructive" decision, closed in 0.9.0);
+- CLAUDE.md's headline "Destructive-empty binds EVERY adapter".
 
 Why it matters for future/0194: the fix there answers 503 + `Retry-After` while a backend's
 rows survive a down probe. If either engine answers 200-empty while it restarts or warms up, the
@@ -41,4 +47,5 @@ really answers empty during a restart is UNMEASURED**; the gap is read from the 
   the operator's call (option (a) in ruling rr-endpoint-503-4).
 - Or make the reconcile tell a clean down from a FAULT, and let the endpoint's backend-down
   check skip a faulted backend. That is a registry and schema change.
-- Whichever lands, correct invariants.md `:2370`'s LM Studio claim to the code.
+- Whichever lands, correct the three texts above to the code. A closed PRD's decision gets a
+  dated note, never a rewrite.

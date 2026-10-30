@@ -57,7 +57,7 @@
 
 <!-- owed/release-readiness/t13/27: unfiled -->
 
-<!-- owed/release-readiness/t13/28: unfiled -->
+**[28](./28-the-backend-down-warn-is-per-request.md)** the backend-down WARN fires on every refused request — Owed · hardening · fix-optimization.
 
 **[29](./29-lm-studio-and-omlx-take-an-empty-catalog-as-reachable.md)** LM Studio and oMLX take an empty catalog as a reachable probe with no pools — Owed · defect · moderate · cost.
 
