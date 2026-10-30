@@ -3395,6 +3395,110 @@ verifier (not the author), panoptest 0.5.0 on mac-dev and on odin.)*
       `20261030-063508Z-3458127-000000` MET, 1 selected / 1 failed; control
       `20261030-063552Z-3485490-000000` VIOLATED
 
+*Close texts (2026-10-30, release-readiness/T13h — the referenced form, as
+T9's block above: the item below is indexed by `results/T13h.jsonl`,
+registered in `results/evidence-registry.json`. Branch
+`release-readiness/egress-attribution`. This is the line T13e's block said
+would follow. The item's fate is recorded in its own header; this block records
+what shipped and the evidence. Splices were authored and run by an independent
+verifier (not the author), predictions written first, panoptest 0.5.0 on
+mac-dev; the patches, predictions and transcripts are under
+`results/transcripts/T13h/`.)*
+
+- **future/0150 — an egress grant verdict names the requesting sandbox, and a
+  stale seat's window is per sandbox**
+  - **What shipped.** d0b6fe20: `EgressOp` gains `requester:
+    Option<SandboxId>`; the axum path passes the ingress's sandbox, the mesh
+    serve's door passes `None`, and `GrantEgressAuthorizer::record` stamps it as
+    `actor_sandbox` on `grant.allowed` and `grant.denied`, on every path that
+    records. fa3450ad: `GrantPlane::should_audit_stale_denial` keys on (class,
+    requesting sandbox) within the window, so a stamped stale row cannot name
+    only the first sandbox refused; a new window clears the keys. No audit kind,
+    payload field, reason string, hash format, migration, wire tag, IPC code or
+    config key changes.
+  - **Rulings.**
+    - rr-audit-attribution-13 (b), the operator: the requester rides on the op,
+      for the audit row only; the trait is unchanged.
+    - W1 (rr-audit-attribution-8) and the dated ledger clause
+      (rr-audit-attribution-24 (b)), the operator: invariants.md's grant-plane
+      verdict bullet and audit-kind ledger.
+    - rr-audit-attribution-25 (c), the operator: the per-sandbox window at
+      egress and signing, with ssh admission passing `None`; W3a, W3b and W3c as
+      drafted (invariants.md, ADR 0029, the arming runbook); and the restart
+      clause corrected.
+    - rr-audit-attribution-27, the arbiter: the two residuals below are stated,
+      not pinned.
+  - **Deviation.** Signing's rows change knowingly: stamped since gortyn/5.3
+    P5-4 under the class-keyed window, its stale rows named the first sandbox;
+    a stale seat now writes more of them, never fewer.
+  - **Pinned by** (at fa3450ad unless marked; each discriminate MET, with the
+    named pin red):
+    - the channel rule, `the_egress_op_carries_the_ingress_sandbox`: splices E1
+      (`2cc703b089175ae5`) `20261030-231409Z-8876-000000` 1 selected / 1 failed,
+      E1b (`638c2054938dae3a`) `20261030-231414Z-9232-000000` 1 / 1, E2
+      (`952b116a7eca4729`) `20261030-231421Z-9743-000000` 101 / 1;
+    - the mesh door's `None`, `the_egress_op_describes_the_resolved_candidate`:
+      X3 (`966feeb6efd9e0f6`) `20261030-232105Z-66278-000000` 1 / 1;
+    - the stamp on both rows, `RecordingAudit::sole`: E3 (`e6c634ed0921a077`)
+      `20261030-231530Z-22328-000000` 14 / 4, E4 (`06b032a298ffd48a`)
+      `20261030-231539Z-22863-000000` 14 / 3, E7 (`ef64805cdc9fea4a`)
+      `20261030-231757Z-47704-000000` 14 / 7;
+    - the verdict ignoring the requester in the plain cases: X1
+      (`23d38c81e239a067`, `a_host_loopback_verdict_row_names_no_sandbox`)
+      `20261030-231937Z-53665-000000` 14 / 2, X2a (`a81398007b64fb89`, the
+      covering-grant tests) `20261030-231947Z-54170-000000` 14 / 4;
+    - the limiter,
+      `a_stale_denial_audits_once_per_sandbox_and_a_new_window_clears_the_keys`:
+      L1 (`4d7a4a8a87d39014`, also the egress and signing pins)
+      `20261030-231805Z-48203-000000` 8 / 8, L2 (`8e60a6d3e675d721`)
+      `20261030-231814Z-48674-000000` 1 / 1, L2b (`bacf47eeba64b6aa`, the keys
+      never pruned: only the size assert goes red)
+      `20261030-231823Z-49212-000000` 1 / 1; and
+      `a_stale_denial_audits_once_per_class_per_window`: L5
+      (`907cc862e538a327`) `20261030-231856Z-50807-000000` 1 / 1;
+    - each point's window, `a_stale_set_records_one_row_per_requesting_sandbox`:
+      L3 (`11205d73e72fa6c0`) `20261030-231835Z-49749-000000` 1 / 1;
+      `a_stale_set_records_one_signing_row_per_requesting_sandbox`: L4
+      (`6ea76109e2571746`) `20261030-231848Z-50393-000000` 3 / 3;
+    - the S5 pin, re-proved after its edit,
+      `a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval`:
+      S5R (`9d2230fab51f9a49`) `20261030-231906Z-51273-000000` 3 / 3, S5U
+      (`e6d3f3b3b5893bae`) `20261030-231922Z-52481-000000` 3 / 3, S5V
+      (`03a238a6b4c0cf82`, reaching `finite=false`)
+      `20261030-232331Z-80168-000000` 3 / 3;
+    - the first batch's survivors, pinned in 14b2812a and re-run there:
+      `channel_request_dispatches_with_sandbox_attribution` E2b
+      (`f5ec9379b5e2f961`) `20261030-233117Z-15992-000000` 1 / 1,
+      `a_panicked_verdict_task_denies_and_names_the_sandbox` E5
+      (`5fcbd74d0de251e2`) `20261030-233122Z-16360-000000` 1 / 1 and P1
+      (`ddb13a8878cc777f`, the arm answering another reason)
+      `20261030-233147Z-17650-000000` 1 / 1,
+      `a_host_less_url_denial_names_the_sandbox` E6 (`4f846dd3c54d4515`)
+      `20261030-233131Z-16804-000000` 1 / 1,
+      `stale_admissions_share_the_class_row` X4 (`fbd67c6e651126fd`)
+      `20261030-233139Z-17232-000000` 1 / 1;
+    - controls, VIOLATED with nothing failed: at fa3450ad
+      `20261030-231242Z-93393-000000` (8), `20261030-231310Z-95517-000000` (840)
+      and `20261030-231408Z-8649-000000` (14); at 14b2812a
+      `20261030-233112Z-15633-000000` (4).
+  - **Survivors at fa3450ad.** E2b, E5, E6 and X4 (each VIOLATED, 840 selected /
+    0 failed), pinned above. X2b (`fdf82f534cf6a4b0`, a verdict tailored to
+    refuse some sandbox ids) `20261030-232000Z-54707-000000` 840 / 0 is not
+    pinned; see the residuals.
+  - **Residuals, stated in the as-built.**
+    - "Never matched" holds by structure: `ClassOperation` has no requester
+      field and `requester` reaches only `record`.
+    - No test puts a stamped verdict row through the store's `actor_sandbox`
+      foreign key. `route.decided` meets the same key with the same id at the
+      same ingress (asserted through real SQLite), and signing's stamped rows
+      were seen live (gortyn/5.4). If that is wrong, the row is lost and an
+      ERROR is logged.
+    - One stale row and one limiter key per distinct sandbox refused during the
+      window (the ceiling, 90 days by default), destroyed sandboxes included,
+      cleared at the window change, only while the seat is stale. A seat running
+      many sandboxes while stale is unmeasured, with no cap, by the operator's
+      ruling.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record
@@ -3449,7 +3553,7 @@ Resolved 2026-10-21: T7a fixed the native-Linux arm, the macOS and Windows arms
 followed; the Windows helper timeout went to 0090, the pidfd residual is an
 accepted risk) · 0129
 (a moved door leaves a dead `IdentityAgent` line) · 0150 (verdict rows lack
-`actor_sandbox`) · 0155 (a failed create leaves a running sandbox — T7a
+`actor_sandbox` — Resolved 2026-10-30, T13h) · 0155 (a failed create leaves a running sandbox — T7a
 fixed the native-Linux and Firecracker arms; the AVF and HCS arms Resolved
 2026-10-29, T13e) · 0156 (an unattributed capability revoke — Resolved
 2026-10-29, T13e) · 0158 (no resolved-IP deny floor

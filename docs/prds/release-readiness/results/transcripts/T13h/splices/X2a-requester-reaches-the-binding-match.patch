@@ -1,0 +1,15 @@
+diff --git a/crates/proxenos-daemon/src/grants/egress.rs b/crates/proxenos-daemon/src/grants/egress.rs
+index 0449bd71..25baca0d 100644
+--- a/crates/proxenos-daemon/src/grants/egress.rs
++++ b/crates/proxenos-daemon/src/grants/egress.rs
+@@ -182,7 +182,9 @@ impl EgressAuthorizer for GrantEgressAuthorizer {
+                 requester: op.requester,
+                 provider: op.provider.clone(),
+                 endpoint_host,
+-                model: op.model.clone(),
++                model: op
++                    .requester
++                    .map_or_else(|| op.model.clone(), |s| format!("{}@{}", op.model, s.0)),
+                 request_class: op.request_class.clone(),
+             },
+             advisory,
