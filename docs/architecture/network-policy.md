@@ -347,7 +347,9 @@ host, which never resolves.
   the stored row (`recipe allow-private`) whatever the row type. An update
   judges the destinations it
   adds or changes; a stored row it leaves unchanged is kept, still lists, and
-  is refused at dial. The literal test reads only
+  is refused at dial. The address rule judges what an update adds or changes;
+  the mesh-shape rule still judges the whole policy at update
+  (`owed/release-readiness/t13/32`). The literal test reads only
   the strict dotted quad; a numeric spelling the system resolver also reads
   (`2130706433`, `0x7f.1`) passes the door and is refused at dial.
 - **Reaching a host service.** After this, a sandbox reaches a host service only

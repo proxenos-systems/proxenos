@@ -925,7 +925,7 @@ pub fn https_policy(host: &str, port: u16) -> (NetworkPolicy, cap_proto::Network
 
 /// [`https_policy`] with the destination's private-address opt-in set
 /// (future/0158): the policy for an upstream bound on
-/// [`primary_non_loopback_ipv4`], which is a private address on a LAN host
+/// [`primary_dialable_ipv4`], which is a private address on a LAN host
 /// (on a host whose address is public the opt-in is inert).
 pub fn lan_https_policy(host: &str, port: u16) -> (NetworkPolicy, cap_proto::NetworkPolicyProto) {
     let (mut policy, _) = https_policy(host, port);
@@ -945,7 +945,7 @@ pub fn lan_https_policy(host: &str, port: u16) -> (NetworkPolicy, cap_proto::Net
 /// address the floor forbids (link-local APIPA, `0/8`, loopback) is `None`
 /// too: the proxy would refuse it, so such a host skips rather than failing
 /// as if the product were broken.
-pub fn primary_non_loopback_ipv4() -> Option<std::net::Ipv4Addr> {
+pub fn primary_dialable_ipv4() -> Option<std::net::Ipv4Addr> {
     use proxenos_capabilities::address::{AddressClass, classify};
     let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
     socket.connect(("192.0.2.1", 9)).ok()?;
@@ -975,7 +975,7 @@ pub async fn issue_network_policy(
 /// proxy `connect`s here host-side (the sandbox's empty netns / NIC-less
 /// guest cannot reach it directly), so it is a reachable, deterministic
 /// in-policy destination on both backends. Used by the allow-path E2E, on
-/// [`primary_non_loopback_ipv4`]: the egress proxy refuses a loopback
+/// [`primary_dialable_ipv4`]: the egress proxy refuses a loopback
 /// upstream (future/0158).
 pub async fn spawn_echo_server(ip: std::net::Ipv4Addr) -> u16 {
     let listener = tokio::net::TcpListener::bind((ip, 0)).await.unwrap();

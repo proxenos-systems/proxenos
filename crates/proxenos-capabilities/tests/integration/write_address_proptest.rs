@@ -82,48 +82,74 @@ proptest! {
         );
     }
 
-    /// The update rule (rr-egress-hardening-16 F2): the update door refuses
-    /// exactly when some destination it adds or changes (absent, identical,
-    /// from the stored row) fails the write rule.
+    /// The update rule (rr-egress-hardening-16 F2), with an oracle that never
+    /// asks the rule's own question: `next` is built from explicit partitions
+    /// of `stored` — rows kept as they are, rows changed (the opt-in flipped)
+    /// and rows added — and the update must be refused exactly when some
+    /// changed or added row names a host the write rule refuses. Hosts are
+    /// distinct, so no changed or added row can coincide with a stored one.
     #[test]
     fn an_update_is_refused_iff_a_row_it_adds_or_changes_fails(
-        stored in prop::collection::vec(row(), 1..4),
-        next in prop::collection::vec(row(), 1..4),
+        plan in prop::collection::vec((0usize..6, any::<bool>(), 0u8..3), 1..6),
     ) {
+        let mut stored = Vec::new();
+        let mut next = Vec::new();
+        let mut judged_hosts = Vec::new();
+        let mut used = std::collections::BTreeSet::new();
+        for (host, opt_in, fate) in plan {
+            if !used.insert(host) {
+                continue;
+            }
+            let base = host_row(HOSTS[host], opt_in);
+            match fate {
+                // Kept: in both, identical, never judged.
+                0 => {
+                    stored.push(base.clone());
+                    next.push(base);
+                }
+                // Changed: the stored row with its opt-in flipped.
+                1 => {
+                    stored.push(base.clone());
+                    next.push(base.with_private_addresses(!opt_in));
+                    judged_hosts.push(HOSTS[host]);
+                }
+                // Added: in `next` only.
+                _ => {
+                    next.push(base);
+                    judged_hosts.push(HOSTS[host]);
+                }
+            }
+        }
+        prop_assume!(!stored.is_empty() && !next.is_empty());
         let policy = |d: Vec<AllowedDestination>| {
             proxenos_capabilities::NetworkPolicy::new(d, false, false, None).unwrap()
         };
-        let (stored, next) = (policy(stored), policy(next));
-        let want = next
-            .allowed_destinations
-            .iter()
-            .filter(|d| !stored.allowed_destinations.contains(d))
-            .all(|d| d.check_write_address().is_ok());
-        prop_assert_eq!(next.check_write_addresses_beside(&stored).is_ok(), want);
+        let want = judged_hosts.iter().all(|h| !REFUSED.contains(h));
+        prop_assert_eq!(
+            policy(next).check_write_addresses_beside(&policy(stored)).is_ok(),
+            want
+        );
     }
 }
 
-/// A destination over a small host set mixing refused and admitted names,
-/// with a random opt-in, so stored and next rows often coincide.
-fn row() -> impl Strategy<Value = AllowedDestination> {
-    (
-        prop::sample::select(vec![
-            "localhost",
-            "app.localhost",
-            "127.0.0.1",
-            "api.github.com",
-            "nas.lan.example",
-            "mylocalhost",
-        ]),
-        any::<bool>(),
+/// A small host set, and the ones the write rule refuses, named here
+/// independently of the rule.
+const HOSTS: [&str; 6] = [
+    "localhost",
+    "app.localhost",
+    "127.0.0.1",
+    "api.github.com",
+    "nas.lan.example",
+    "mylocalhost",
+];
+const REFUSED: [&str; 3] = ["localhost", "app.localhost", "127.0.0.1"];
+
+fn host_row(host: &str, opt_in: bool) -> AllowedDestination {
+    AllowedDestination::new(
+        DnsHostPattern::parse(host).unwrap(),
+        vec![443],
+        vec![Protocol::Https],
     )
-        .prop_map(|(host, opt_in)| {
-            AllowedDestination::new(
-                DnsHostPattern::parse(host).unwrap(),
-                vec![443],
-                vec![Protocol::Https],
-            )
-            .unwrap()
-            .with_private_addresses(opt_in)
-        })
+    .unwrap()
+    .with_private_addresses(opt_in)
 }

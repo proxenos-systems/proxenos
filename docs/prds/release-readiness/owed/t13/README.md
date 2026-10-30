@@ -65,7 +65,7 @@
 
 <!-- owed/release-readiness/t13/31: unfiled -->
 
-<!-- owed/release-readiness/t13/32: unfiled -->
+**[32](./32-the-mesh-shape-rule-judges-the-whole-policy-at-update.md)** the mesh-shape rule still judges the whole policy at a recipe update — Owed · limitation · later-phase.
 
 <!-- owed/release-readiness/t13/33: unfiled -->
 
@@ -82,5 +82,25 @@
 <!-- owed/release-readiness/t13/39: unfiled -->
 
 <!-- owed/release-readiness/t13/40: unfiled -->
+
+<!-- owed/release-readiness/t13/41: unfiled -->
+
+<!-- owed/release-readiness/t13/42: unfiled -->
+
+<!-- owed/release-readiness/t13/43: unfiled -->
+
+<!-- owed/release-readiness/t13/44: unfiled -->
+
+<!-- owed/release-readiness/t13/45: unfiled -->
+
+<!-- owed/release-readiness/t13/46: unfiled -->
+
+<!-- owed/release-readiness/t13/47: unfiled -->
+
+<!-- owed/release-readiness/t13/48: unfiled -->
+
+<!-- owed/release-readiness/t13/49: unfiled -->
+
+<!-- owed/release-readiness/t13/50: unfiled -->
 
 <!-- tracker:index:end -->

@@ -735,7 +735,7 @@ pub(super) async fn spawn_live_sshd(dir: &Path, extra_config: &str) -> Result<Li
 /// [`spawn_live_sshd`] listening on `listen`. The G1 rig's sshd is reached
 /// THROUGH the egress proxy, which refuses a loopback upstream
 /// (future/0158), so it listens on the host's non-loopback address
-/// (`common::primary_non_loopback_ipv4`).
+/// (`common::primary_dialable_ipv4`).
 pub(super) async fn spawn_live_sshd_on(
     dir: &Path,
     extra_config: &str,

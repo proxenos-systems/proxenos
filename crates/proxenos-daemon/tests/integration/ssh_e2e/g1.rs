@@ -64,7 +64,7 @@ use super::rig::{
 };
 #[cfg(target_os = "linux")]
 use crate::common::kernel_skip_reason;
-use crate::common::primary_non_loopback_ipv4;
+use crate::common::primary_dialable_ipv4;
 #[cfg(target_os = "linux")]
 use crate::common::serial_guard;
 use crate::common::{
@@ -541,13 +541,15 @@ impl G1Rig {
         // The destination: a real sshd on this host's non-loopback address
         // (future/0158: the egress proxy refuses a loopback upstream); its
         // host key is the operator-side trust the daemon will derive from.
-        let Some(lan) = primary_non_loopback_ipv4() else {
+        let Some(lan) = primary_dialable_ipv4() else {
             assert!(
                 std::env::var_os("PROXENOS_REQUIRE_SSH_TOOLS").is_none(),
-                "PROXENOS_REQUIRE_SSH_TOOLS is set, but this host has no non-loopback IPv4 \
+                "PROXENOS_REQUIRE_SSH_TOOLS is set, but this host has no non-loopback IPv4 the egress proxy would dial (none, or link-local or 0/8 only) \
                  for the rig's sshd"
             );
-            eprintln!("skip: {test_name}: this host has no non-loopback IPv4 for the rig's sshd");
+            eprintln!(
+                "skip: {test_name}: this host has no non-loopback IPv4 the egress proxy would dial (none, or link-local or 0/8 only) for the rig's sshd"
+            );
             return Ok(None);
         };
         let host = lan.to_string();

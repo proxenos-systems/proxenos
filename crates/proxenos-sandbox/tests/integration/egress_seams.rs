@@ -5,9 +5,9 @@
 //! production source USES `with_loopback_upstream_for_tests` (which lets a
 //! loopback address past the resolved-address floor) or
 //! `with_resolver_for_tests` — a method call, a path call or a function value
-//! alike; only test code does. The egress module's own `fn` definitions and
-//! comments are the one exception. A production caller would be the floor's
-//! bypass.
+//! alike; only test code does. Comment-only lines and the seam's own `fn`
+//! definition line are the one exception; a trailing comment on a code line
+//! counts. A production caller would be the floor's bypass.
 
 use std::path::{Path, PathBuf};
 
@@ -80,13 +80,17 @@ fn no_production_source_names_an_egress_test_seam() {
 
 /// `true` iff `text` names `seam` on any line that is not a comment line
 /// (its code starts with `//`: `//`, `///`, `//!`) or the seam's own `fn`
-/// definition. Inline comments are deliberately NOT stripped: a `//` inside a
+/// definition (a line that STARTS `fn <seam>` or `pub fn <seam>`). Inline comments are deliberately NOT stripped: a `//` inside a
 /// string literal (a URL) would hide the rest of the line, so a trailing
 /// comment naming a seam is an offence too, which costs nothing.
 fn uses_seam(text: &str, seam: &str) -> bool {
-    let definition = format!("fn {seam}");
     text.lines().any(|line| {
-        !line.trim_start().starts_with("//") && line.contains(seam) && !line.contains(&definition)
+        let code = line.trim_start();
+        let definition = code
+            .strip_prefix("pub ")
+            .unwrap_or(code)
+            .starts_with(&format!("fn {seam}"));
+        !code.starts_with("//") && code.contains(seam) && !definition
     })
 }
 
@@ -99,6 +103,7 @@ fn the_seam_guard_sees_every_use_and_passes_definitions_and_docs() {
         format!("    .map(EgressProxy::{seam})"),
         format!("let base = \"http://x\"; let p = p.{seam}();"),
         format!("let x = 1; // calls {seam} in a test"),
+        format!("let p = p.{seam}(r); // see fn {seam}"),
     ] {
         assert!(uses_seam(&used, seam), "{used}");
     }

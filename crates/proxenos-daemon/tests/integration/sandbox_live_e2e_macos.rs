@@ -972,9 +972,9 @@ async fn live_macos_dns_allow_list_egress_allows() -> Result<()> {
     // future/0158: the egress proxy refuses a loopback upstream, so the
     // echo listens on this host's own non-loopback address and the policy
     // opts in to private addresses.
-    let Some(lan) = primary_non_loopback_ipv4() else {
+    let Some(lan) = primary_dialable_ipv4() else {
         eprintln!(
-            "skipping live_macos_dns_allow_list_egress_allows: this host has no non-loopback IPv4"
+            "skipping live_macos_dns_allow_list_egress_allows: this host has no non-loopback IPv4 the egress proxy would dial (none, or link-local or 0/8 only)"
         );
         return Ok(());
     };
