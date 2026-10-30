@@ -3128,40 +3128,45 @@ independent verifiers (not the author), panoptest 0.5.0 on mac-dev.)*
     cases), and `a2a_two_seat_end_to_end`'s real pull of a down view
     (`crates/proxenos-daemon/src/a2a.rs`). Each was proved to discriminate:
     fresh verifiers ran each splice with panoptest `discriminate` at
-    8b4f0476. All run ids are `20261030-…-000000`, each MET:
-    - S1 the local down check removed: 193145Z-6508, 5/5;
-    - S2 the mesh half skipped: 193301Z-8326, 2/2;
-    - S3 the carry ignores reachability: 194036Z-44258, 3/3;
-    - S4 a2a projects reachable views only: 193313Z-8952, 1/1;
-    - S5 no `Retry-After` header: 193335Z-9801, 4/4;
-    - S6b no Local-sovereignty gate: 193347Z-10328, 2/2;
-    - S7 no flavor gate: 193355Z-10770, 2/2;
-    - S8 no presence deferral: 193405Z-11286, 1/1;
-    - S9 the NoEligible arm skips the down check: 194131Z-46501, 3/3;
-    - S12 no merge-survival filter: 193416Z-11859, 2/2;
-    - S13 the old 404-only gate on NoEligible: 194202Z-48150, 2/1;
+    8b4f0476, each MET:
+    - S1 the local down check removed: `20261030-193145Z-6508-000000`, 5/5;
+    - S2 the mesh half skipped: `20261030-193301Z-8326-000000`, 2/2;
+    - S3 the carry ignores reachability: `20261030-194036Z-44258-000000`, 3/3;
+    - S4 a2a projects reachable views only: `20261030-193313Z-8952-000000`, 1/1;
+    - S5 no `Retry-After` header: `20261030-193335Z-9801-000000`, 4/4;
+    - S6b no Local-sovereignty gate: `20261030-193347Z-10328-000000`, 2/2;
+    - S7 no flavor gate: `20261030-193355Z-10770-000000`, 2/2;
+    - S8 no presence deferral: `20261030-193405Z-11286-000000`, 1/1;
+    - S9 the NoEligible arm skips the down check:
+      `20261030-194131Z-46501-000000`, 3/3;
+    - S12 no merge-survival filter: `20261030-193416Z-11859-000000`, 2/2;
+    - S13 the old 404-only gate on NoEligible:
+      `20261030-194202Z-48150-000000`, 2/1;
     - S14 any down backend wins the peer-unreachable 503:
-      194216Z-48737, 2/2;
+      `20261030-194216Z-48737-000000`, 2/2;
     - S15 a present peer's down backend hides the asleep peer:
-      194225Z-49192, 2/1;
-    - S16 the message without the credential case: 193425Z-12487, 2/2;
-    - S17 the `Any` arm removed: 194239Z-50009, 8/3 (the two `Any`-503
-      pins and the `Any` flavor pin's OpenAI 503 red; the class,
-      nothing-down and other `Any` 404 pins green);
-    - S19 `Any` keeps absent peers' entries: 193448Z-13799, 2/1;
+      `20261030-194225Z-49192-000000`, 2/1;
+    - S16 the message without the credential case:
+      `20261030-193425Z-12487-000000`, 2/2;
+    - S17 the `Any` arm removed:
+      `20261030-194239Z-50009-000000`, 8/3 (the two `Any`-503 pins and
+      the `Any` flavor pin's OpenAI 503 red; the class, nothing-down and
+      other `Any` 404 pins green);
+    - S19 `Any` keeps absent peers' entries:
+      `20261030-193448Z-13799-000000`, 2/1;
     - S23 a down entry copies the wrong `model_variant_id`:
-      193456Z-14288, 18/2;
+      `20261030-193456Z-14288-000000`, 18/2;
     - S25 the no-backend-qualifies early return made unconditional:
-      193541Z-20056, 7/7.
+      `20261030-193541Z-20056-000000`, 7/7.
 
-    The control is 194306Z-50985 (41/41 pass). The hermetic repro on the
-    pre-fix source (39812f5f): 7 of the 12 first pins red, so the local
-    case was real before the fix.
+    The control is `20261030-194306Z-50985-000000` (41/41 pass). The
+    hermetic repro on the pre-fix source (39812f5f): 7 of the 12 first
+    pins red, so the local case was real before the fix.
   - **Not discriminated.** S18 (the per-entry fleet-use scope filter
-    deleted): 193437Z-13210, VIOLATED, 14/0. `fleet_use_patterns` has no
-    production writer: `RegistrySnapshot::new` sets `None`, and only the
-    routing crate's tests set it otherwise, so the filter cannot drop an
-    entry in a running daemon today
+    deleted): `20261030-193437Z-13210-000000`, VIOLATED, 14/0.
+    `fleet_use_patterns` has no production writer: `RegistrySnapshot::new`
+    sets `None`, and only the routing crate's tests set it otherwise, so
+    the filter cannot drop an entry in a running daemon today
     (`owed/release-readiness/t13/34`).
   - **Gates.**
     - odin's full gate (`tools/fleet/remote-gate`, under fleet-lock) at
