@@ -1,0 +1,59 @@
+size=29052508 created=2026-10-08T00:06:17.0564479Z
+proxd.log 29052508 2026-10-30T04:03:03.6570164Z
+lines=0
+=== Select-String, 2026-10-22T22:15:40..22:16:30Z
+matches=35
+L82844 2026-10-22T22:15:45.979461Z  INFO approval: runtime approval: no factor on this platform posture="off" timeout_secs=30
+L82845 2026-10-22T22:15:45.996906Z  INFO proxd: resolved node identity node=mjolnir
+L82846 2026-10-22T22:15:46.799110Z  INFO proxd: Windows guest image unpacked hash=663ec894769bbdf3382b16cc140ed92fc5b94d6f1e93adc51a7aa23dba77b5e5
+L82847 2026-10-22T22:15:46.799368Z  INFO proxd: verifying the full audit chain at startup; every entry is re-hashed, so this takes longer as the log grows
+L82848 2026-10-22T22:15:46.804498Z  INFO proxd: audit chain verified entries_checked=1527 fast_start=false
+L82849 2026-10-22T22:15:46.805225Z  INFO proxd: capability templates seeded templates_inserted=0
+L82850 2026-10-22T22:15:46.809484Z  INFO proxd: backend doctor probe ok backend_kind="keyring"
+L82851 2026-10-22T22:15:46.809625Z  INFO proxd: credential reconcile complete probed=0 orphaned_revoked=0
+L82852 2026-10-22T22:15:46.816200Z  INFO grants: grant plane resolved posture="off" seat="" subject="c6bd488e-cae0-498b-a060-69678c3f204c" staleness_ceiling_secs=7776000 set_path=C:\Users\dustin\proxenos-sea
+L82853 2026-10-22T22:15:46.816833Z  INFO agent: upstream agent socket source="configured (config.toml)" path=\\.\pipe\openssh-ssh-agent probe="ok"
+L82854 2026-10-22T22:15:46.817163Z  INFO proxd: Windows sandbox backend reconcile complete probed=0 orphaned_terminated=0
+L82855 2026-10-22T22:15:46.823133Z  WARN grants: serve_agent is set but NO grant set is installed: the requester rows this seat is about to serve are unknown. Review them once the set lands.
+L82856 2026-10-22T22:15:46.828552Z  INFO mesh: capability key loaded capability_pub=96c45af0bd08eb3b71d82ad30bec4f3f6e4b48a2f6b9775df234eeda07301c09 key_binding_words=ink-alanine-nineteen-angel-hamper-earth-
+L82857 2026-10-22T22:15:46.833085Z  INFO mesh: snapshot_installed epoch=31 members=5 source=file
+L82858 2026-10-22T22:15:46.894207Z  INFO mesh: mesh_started policy=Production epoch=31 members=5 endpoint_id=dbff293cd8125e2d15872016207b22d34d89d800ea3c0cdd6cb6cb8d32254e10
+L82859 2026-10-22T22:15:46.894226Z  INFO swarm_discovery::sender: no addresses for peer, not announcing
+L82860 2026-10-22T22:15:46.894296Z  INFO swarm_discovery::sender: no addresses for peer, not announcing
+L82861 2026-10-22T22:15:46.894410Z  WARN agent: the host agent door is OPEN: every process of this account, in any session, can ask the named seat to sign, under the owner's capabilities, and its requests ar
+L82862 2026-10-22T22:15:46.894421Z  INFO proxd: ready state_dir=C:\Users\dustin\proxenos-seat\state socket=\\.\pipe\proxenos version="0.29.0"
+L82863 2026-10-22T22:15:46.911590Z  WARN grants: serve_agent: this ssh-signing record names a PEER requester - within its validity window, any principal on that seat can ask for these keys grant_id=ssh-signi
+L82864 2026-10-22T22:15:46.911714Z  INFO grants: grant_set_installed seq=13 issued_at=1792699929 records=11 dropped_unverifiable=0 dropped_duplicate_ids=0 revoked=0 seat="605462cd-ae0f-474f-8e31-a2f4e9b9c8c2
+L82865 2026-10-22T22:15:46.912220Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=13 age_secs=7417 effective_ceiling_secs=777
+L82866 2026-10-22T22:15:47.385476Z  INFO mesh: relay voucher refreshed
+L82867 2026-10-22T22:15:47.385506Z  INFO mesh: relay credential updated; cycling managed relays relays=1 credential=true
+L82868 2026-10-22T22:15:47.494156Z  INFO mesh: coordinator_connected coordinator=9103e06101a8e9ac40c90eaf2b9f735752b29ce303344edd605c62e4f669a119
+L82869 2026-10-22T22:15:49.897215Z  INFO endpoint{id=dbff293cd8}:relay-actor: iroh::socket::transports::relay::actor: home is now relay https://fsn1.relay.proxenos.systems/, was None
+L82870 2026-10-22T22:15:49.897413Z  INFO swarm_discovery::sender: no addresses for peer, not announcing
+L82871 2026-10-22T22:15:52.201692Z  INFO mesh: conn_registered peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 direction=we_dialed
+L82872 2026-10-22T22:15:52.201804Z  INFO mesh: presence_changed peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 from=gone to=up reason=connected rtt_ms="-"
+L82873 2026-10-22T22:15:52.201936Z  INFO mesh: conn_registered peer=718e2d6d8671741f4e756a1cdc0fba938e9643832ca7871b790939a9c8f597b8 direction=we_dialed
+L82874 2026-10-22T22:15:52.201982Z  INFO mesh: presence_changed peer=718e2d6d8671741f4e756a1cdc0fba938e9643832ca7871b790939a9c8f597b8 from=gone to=up reason=connected rtt_ms="-"
+L82875 2026-10-22T22:15:57.304321Z  INFO mesh: conn_registered peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 direction=they_dialed
+L82876 2026-10-22T22:15:57.305792Z  INFO mesh: conn_closed peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 direction=they_dialed reason=peer_closed(code=0, reason="a2a-done")
+L82877 2026-10-22T22:16:12.190532Z  INFO mesh: conn_registered peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 direction=they_dialed
+L82878 2026-10-22T22:16:12.191620Z  INFO mesh: conn_closed peer=7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f47a1d2b7e32 direction=they_dialed reason=peer_closed(code=0, reason="a2a-done")
+=== Select-String, the old runners' relaunch windows
+=== window 2026-10-08T05:4[3-4]
+  lines: 36
+  2026-10-08T05:44:09.993652Z  INFO proxd: resolved node identity node=mjolnir
+  2026-10-08T05:44:10.157636Z  INFO mesh: mesh_started policy=Production epoch=29 members=5 endpoint_id=dbff293cd8125e2d15872016207b22d34d89d800ea3c0cdd6cb6cb8d32
+  2026-10-08T05:44:10.157799Z  INFO proxd: ready state_dir=C:\Users\dustin\proxenos-seat\state socket=\\.\pipe\proxenos version="0.29.0"
+  2026-10-08T05:44:29.752288Z  WARN proxenos_ipc::listener: failed to read named-pipe client pid; closing error=peer credential check failed: Unable to impersonat
+=== window 2026-10-14T06:2[1-3]
+  lines: 32
+  2026-10-14T06:23:34.676705Z  INFO proxd: resolved node identity node=mjolnir
+  2026-10-14T06:23:34.853556Z  INFO mesh: mesh_started policy=Production epoch=29 members=5 endpoint_id=dbff293cd8125e2d15872016207b22d34d89d800ea3c0cdd6cb6cb8d32
+  2026-10-14T06:23:34.853915Z  INFO proxd: ready state_dir=C:\Users\dustin\proxenos-seat\state socket=\\.\pipe\proxenos version="0.29.0"
+=== window 2026-10-15T05:49:[2-5]|2026-10-15T05:5[0-2]
+  lines: 0
+=== window 2026-10-21T00:2[0-1]
+  lines: 36
+  2026-10-21T00:20:50.646528Z  INFO proxd: resolved node identity node=mjolnir
+  2026-10-21T00:20:50.848595Z  INFO mesh: mesh_started policy=Production epoch=30 members=5 endpoint_id=dbff293cd8125e2d15872016207b22d34d89d800ea3c0cdd6cb6cb8d32
+  2026-10-21T00:20:50.848752Z  INFO proxd: ready state_dir=C:\Users\dustin\proxenos-seat\state socket=\\.\pipe\proxenos version="0.29.0"

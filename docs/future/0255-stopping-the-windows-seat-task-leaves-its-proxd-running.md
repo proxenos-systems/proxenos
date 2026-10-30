@@ -57,12 +57,19 @@ mjolnir: stop the task, and no `proxd.exe` from the seat directory survives.
 
 Measured on mjolnir's live seat (`docs/prds/release-readiness/results/transcripts/T1-02/`).
 The task stop ends only the conhost. The PowerShell runner `run-seat.ps1`, its
-`cmd.exe` and proxd all survive. The runner loops, starting proxd again 10 s
-after it exits, so a `Stop-Process` on proxd alone is not a remedy: the
-runner restarts proxd 10 s later (seen at gortyn/8.5 L3's stop on
-2026-10-22, the same log). A following `Start-ScheduledTask` starts a second
-runner beside the first. That runner retried proxd every 10 s, and each try
-exited 1 while the survivor held the seat. The manual stop is now: the task,
-then the runner (by its command line), then proxd (re-root runbook §3). The
-attended check in the outline above should also find no runner from the
-seat directory.
+`cmd.exe` and proxd all survive it. A `Start-ScheduledTask` while that chain
+lives starts a second runner beside the first; it retried proxd every 10 s,
+each try exiting 1, while the survivor held the seat.
+
+After a `Stop-Process` on proxd, the surviving runner's last line is one
+relaunch 10 s later in all 7 such stops in `seat-starts.log`. proxd.log, read
+for 5 of them (3 with the state lock free), shows no proxd from it, so in
+practice the kill has been the remedy. Why the orphaned runner dies there is
+unverified, so the manual stop now ends it explicitly: the task, then the
+runner (by its command line), then proxd (re-root runbook §3).
+
+For the outline above: a kill-on-close job object fires only when its last
+handle closes. If the runner holds it, the task stop (which leaves the runner
+alive) does not close it, so that option needs the job held by the process the
+task stop actually ends, or proxd as the task's own action. The attended
+check should also find no runner from the seat directory.
