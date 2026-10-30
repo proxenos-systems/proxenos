@@ -1,6 +1,9 @@
 # future/0156 — A direct capability revoke is unattributed and can land without its row
 
-> **Status:** Open
+> **Status:** Resolved
+> **Resolved:** release-readiness T13e (2026-10-29) — attribution fixed; the atomicity half an accepted
+> residual (rr-audit-attribution-7, confirmed by the operator); docs/prds/release-readiness/README.md,
+> the T13e close texts.
 > **Kind:** defect
 > **Severity:** minor
 > **Blocking:** **Gate RELEASE** of the release-readiness PRD

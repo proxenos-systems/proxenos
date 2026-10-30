@@ -2507,8 +2507,10 @@ See also `docs/architecture/sandboxing.md`,
   built. `recipe.launched` is emitted ONLY on a fully-provisioned launch. A failed create
   REVOKES every pre-issue before the error returns — best effort: a revocation that
   fails is logged and the rest still run, and session close is the backstop (the
-  gortyn/5.3 security review's U2, the operator's ruling; the rows are unattributed,
-  `future/0156`) — while a failure before the create leaves the pre-issues to cascade at
+  gortyn/5.3 security review's U2, the operator's ruling; each row names the
+  capability's owner and the launching session; a revocation is unrecorded only
+  under an audit-store fault, which the ERROR log names, `future/0156`) — while a
+  failure before the create leaves the pre-issues to cascade at
   session close. A failed setup leaves the created sandbox + an error carrying its id —
   evidence over tidiness.
   (`proxenos-kernel/src/recipe_launch.rs`; pinned by the `recipe_launch` kernel tests,

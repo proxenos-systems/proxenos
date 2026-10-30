@@ -3030,10 +3030,12 @@ records what shipped and the evidence.)*
   - **Residuals.** A revocation is unrecorded only under an audit-store
     fault, and the ERROR log names it; no repair path re-appends it. A
     session close's failed walk moves the revocation generation before the
-    mark, by t13/04's pinned order: a spurious re-check, never a missed one. Not yet
-    landed: the invariants.md:2510 / harness-recipes.md:313 rewording ("the
-    rows are unattributed"), which waits on the operator's words (W2).
-    Status stays Open until then.
+    mark, by t13/04's pinned order: a spurious re-check, never a missed one.
+  - **Normative text.** invariants.md's recipe-launch bullet and
+    harness-recipes.md's failure-record list said the failed create's rows
+    "are unattributed". Reworded by the operator's approval
+    (rr-audit-attribution-8, 2026-10-29) to name the owner and the launching
+    session, with the audit-store-fault residual. future/0156 is Resolved.
 - **owed/release-readiness/t13/15 — a session close revokes every root past
   a failed one** (folded in by rr-audit-attribution-5; the item stays Owed)
   - **What shipped** (8ea57b2e, pinned in full by 7879c629). Every root is
