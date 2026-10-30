@@ -19,16 +19,16 @@ here is all of them. invariants.md's destructive-empty rule (§Sandboxing, the b
 destructive-empty rule binds the HOSTED adapters too, and a PARTIAL catalog is the same fault")
 says the guard lives in the adapter. vLLM and llama.cpp `Err` on an empty list; these two do not.
 
-Two texts claim more than the code does, while only a non-success status or an unparseable body
-errs:
-- invariants.md's LM Studio adapter bullet (same section) says "never reachable-with-no-pools";
-- CLAUDE.md's headline says "Destructive-empty binds EVERY adapter".
+Two texts scope the `Err` to a failed answer and then state the rule's purpose as "never
+reachable-with-no-pools", which a 200 body that parses as empty contradicts:
+- invariants.md's LM Studio adapter bullet (same section): "a non-success status or unparseable
+  body → `Err` (the destructive-empty rule — never reachable-with-no-pools)";
+- the closed v1.0/phase-9 PRD's probe decision ("The probe's empty result is destructive",
+  `docs/prds/v1.0/phase-9-lmstudio-backend.md`, closed in 0.9.0): "an unreadable/failed
+  `/api/v1/models` is `Err`, never reachable-with-no-pools".
 
-The v1.0/phase-9 PRD's probe decision ("The probe's empty result is destructive",
-`docs/prds/v1.0/phase-9-lmstudio-backend.md`, closed in 0.9.0) is scoped to "an
-unreadable/failed `/api/v1/models`", and the code does `Err` on exactly that. The gap is a 200
-body that parses as empty, which that decision does not address; the closed record needs no
-note.
+CLAUDE.md's headline "Destructive-empty binds EVERY adapter" is the third. Each is accurate
+about the inputs it names; none covers the 200-empty body.
 
 Why it matters for future/0194: the fix there answers 503 + `Retry-After` while a backend's
 rows survive a down probe. If either engine answers 200-empty while it restarts or warms up, the
@@ -51,4 +51,5 @@ really answers empty during a restart is UNMEASURED**; the gap is read from the 
   the operator's call (option (a) in ruling rr-endpoint-503-4).
 - Or make the reconcile tell a clean down from a FAULT, and let the endpoint's backend-down
   check skip a faulted backend. That is a registry and schema change.
-- Whichever lands, correct the two texts above to the code.
+- Whichever lands, correct invariants.md and CLAUDE.md to the code. Whether the closed PRD gets
+  a dated note is the close triage's call.

@@ -589,5 +589,6 @@ async fn a_present_peers_down_backend_does_not_hide_the_asleep_peer() {
         "names A, whose pool resolved it: {msg}"
     );
     assert!(!msg.contains("(b20d7c55)"), "does not swap in B: {msg}");
+    assert_eq!(outcomes(&h).await, ["no_eligible"]);
     s.stop().await;
 }

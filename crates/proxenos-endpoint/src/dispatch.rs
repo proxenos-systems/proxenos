@@ -204,6 +204,7 @@ async fn dispatch_inner(
                 return Err(err);
             };
             if err.status() == StatusCode::NOT_FOUND {
+                // The 404: any known-but-down backend (local, or a peer's) replaces it.
                 if let Some(down) =
                     backend_down_error(state, flavor, &model, &target, &snapshot).await?
                 {
