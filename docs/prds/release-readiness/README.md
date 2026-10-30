@@ -750,9 +750,12 @@ still needed (§The re-root). Verify **both signed artifacts offline before inst
 on an enforced seat**; the grant subjects and targets use the new ids.
 Seat-by-seat at the console, mac-dev first: stop with the service manager's
 verb (`tools/selfhost/selfhost stop` on the selfhost seats; on mjolnir the
-task stop and then a kill of the seat's own `proxd.exe` (under its `bin\`;
-never a host-wide kill by name, the re-root runbook §3) — a leftover holds
-the state lock and the old root in memory; never a bare kill of a selfhost
+task stop, then a kill of the seat's runner (the `powershell.exe` running
+its `run-seat.ps1`, which the task stop does not end and which would start
+proxd again 10 s after it exits; measured, `owed/release-readiness/t1/02`),
+then of the seat's own `proxd.exe` (under its `bin\`; never a host-wide
+kill by name, the re-root runbook §3) — a leftover holds the state lock and
+the old root in memory; never a bare kill of a selfhost
 seat — the `KeepAlive` agent would relaunch mid-swap, boot with the OLD
 cached voucher, and `selfhost start` would answer "already running"),
 confirm nothing holds the state dir → install the new root,

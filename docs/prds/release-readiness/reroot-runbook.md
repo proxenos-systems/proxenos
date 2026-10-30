@@ -137,7 +137,7 @@ never from memory.
 |---|---|---|---|
 | mac-dev | Thor console | selfhost launchd: `tools/selfhost/selfhost stop` / `start` | the selfhost state dir |
 | odin-dev | Odin console | selfhost systemd --user: `tools/selfhost/selfhost stop` / `start` | the selfhost state dir |
-| mjolnir | Mjolnir console | task `proxenos-seat`: `Stop-ScheduledTask -TaskName proxenos-seat`, then `Stop-Process -Force` each `proxd.exe` whose `ExecutablePath` is under the seat's `bin\`, and confirm none remains / `Start-ScheduledTask -TaskName proxenos-seat`. The stop is seat-only, never a host-wide kill by name (`Stop-Process -Name proxd`); it is gortyn/8.5's as-built stop (`../gortyn/results/transcripts/M8.5/scripts/l3-install.ps1`). The task's chain is conhost → powershell `run-seat.ps1` → cmd → proxd (`../gortyn/results/transcripts/M8.4-mjolnir.txt`), and `run-seat.ps1` is a loop that starts proxd again 10 s after it exits (`../gortyn/phase-8-code-security-review.md` §Measurements, W14). Only `proxd.exe` is measured outliving the task stop (`future/0255`); whether the runner survives it, and so relaunches proxd, is UNMEASURED (`owed/release-readiness/t1/02`). The kits refuse while `daemon.lock` is held (§8 step 2) | `C:\Users\dustin\proxenos-seat\state` (the same script; its log is `C:\Users\dustin\proxenos-seat\proxd.log`) |
+| mjolnir | Mjolnir console | task `proxenos-seat`: `Stop-ScheduledTask -TaskName proxenos-seat`; then `Stop-Process -Force` the seat's runner, each `powershell.exe` whose `CommandLine` names `C:\Users\dustin\proxenos-seat\run-seat.ps1`; then `Stop-Process -Force` each `proxd.exe` whose `ExecutablePath` is under the seat's `bin\`; confirm that no runner and no proxd remains / `Start-ScheduledTask -TaskName proxenos-seat`, then confirm ONE runner with ONE proxd under it. The stop is seat-only, never a host-wide kill by name (`Stop-Process -Name proxd`, or every powershell). The task's chain is conhost → powershell `run-seat.ps1` → cmd → proxd (`../gortyn/results/transcripts/M8.4-mjolnir.txt`), and `run-seat.ps1` is a loop that starts proxd again 10 s after it exits. **The task stop ends only the conhost** (measured 2026-10-29, `results/transcripts/T1-02/`, `owed/release-readiness/t1/02`): the runner, its cmd and proxd all survive it, and a later `Start-ScheduledTask` adds a second runner beside the first. So the runner goes BEFORE proxd: once proxd is killed, a surviving runner starts it again on the OLD root 10 s later. gortyn/8.5's as-built stop (`../gortyn/results/transcripts/M8.5/scripts/l3-install.ps1`) lacked this step, and its old runner did exactly that, 10 s after the kill (`T1-02/05-log.txt`). The kits refuse while `daemon.lock` is held (§8 step 2) | `C:\Users\dustin\proxenos-seat\state` (the same script; its log is `C:\Users\dustin\proxenos-seat\proxd.log`) |
 | agora | fsn1 | `systemctl restart proxenos-agora` — §10 only | `/etc/proxenos-agora/` |
 | pub | Thor | none (`coord-publish` CLI) — §11 only | `~/m24-artifacts/` |
 
@@ -404,9 +404,13 @@ While mac-dev is down, watch from odin-dev. Per seat, at its console:
 2. **Stop with the service manager's verb** (§3's table). Never a bare kill
    of a selfhost seat: the `KeepAlive` agent relaunches mid-switch, boots
    the OLD cached voucher, and a later `selfhost start` answers "already
-   running". On mjolnir, after the task stop, end the seat's own `proxd.exe`
-   (the one under its `bin\`, §3's row), never a host-wide kill by name — a
-   leftover holds the state lock and the old root in memory.
+   running". On mjolnir the task stop ends only its conhost (§3's row,
+   measured): after it, end the seat's runner (the `powershell.exe` whose command line names
+   the seat's `run-seat.ps1`) FIRST, then the seat's own `proxd.exe` (the
+   one under its `bin\`), and confirm neither remains. Never a host-wide
+   kill by name. A leftover proxd holds the state lock and the old root in
+   memory; a leftover runner starts proxd again on the old root 10 s after
+   it exits, and `Start-ScheduledTask` then adds a second runner.
    The kits never find, stop or kill a process: they refuse until
    `<state>/daemon.lock` is free, which is the evidence the daemon is gone,
    and then HOLD that lock until they exit, so a service manager that

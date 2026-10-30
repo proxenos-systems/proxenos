@@ -52,3 +52,17 @@ Make stopping the seat stop its daemon:
 
 Pin it with a seat-level test on the Windows lane, or an attended check on
 mjolnir: stop the task, and no `proxd.exe` from the seat directory survives.
+
+## 2026-10-29: the wrapper outlives the stop too (owed t1/02)
+
+Measured on mjolnir's live seat (`docs/prds/release-readiness/results/transcripts/T1-02/`).
+The task stop ends only the conhost. The PowerShell runner `run-seat.ps1`, its
+`cmd.exe` and proxd all survive. The runner loops, starting proxd again 10 s
+after it exits, so a `Stop-Process` on proxd alone is not a remedy: the
+runner restarts proxd 10 s later (seen at gortyn/8.5 L3's stop on
+2026-10-22, the same log). A following `Start-ScheduledTask` starts a second
+runner beside the first. That runner retried proxd every 10 s, and each try
+exited 1 while the survivor held the seat. The manual stop is now: the task,
+then the runner (by its command line), then proxd (re-root runbook §3). The
+attended check in the outline above should also find no runner from the
+seat directory.
