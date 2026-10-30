@@ -1047,7 +1047,13 @@ mod tests {
                 |p, _| p.format_version = VOUCHER_FORMAT_VERSION + 1,
                 VoucherError::UnsupportedVersion,
             ),
-            ("unknown tier", |p, _| p.tier = 2, VoucherError::UnknownTier),
+            // BASIC at the PREMIUM verifier: the deliberate pin that a BASIC
+            // voucher never passes `verify_voucher` (binding rule 13).
+            (
+                "BASIC tier",
+                |p, _| p.tier = VOUCHER_TIER_BASIC,
+                VoucherError::UnknownTier,
+            ),
             // The proto3-default tier: an omitted field decodes as 0, and the
             // refusal rests on a single `!=` no generated mutant can regress
             // into an ordering — pinned deterministically here.
@@ -1215,13 +1221,13 @@ mod tests {
 
     #[test]
     fn ordering_tier_gate_precedes_expiry() {
-        // An expired AND unknown-tier voucher returns UnknownTier (tier is
-        // checked before the expiry window).
+        // An expired BASIC voucher at the PREMIUM verifier returns
+        // UnknownTier (tier is checked before the expiry window).
         let k = issuer();
         let mut p = valid_payload();
         p.format_version = VOUCHER_FORMAT_VERSION;
         p.issuer_key_id = k.issuer_key_id().to_vec();
-        p.tier = 2;
+        p.tier = VOUCHER_TIER_BASIC;
         p.issued_at_unix = NOW - 7200;
         p.expires_at_unix = NOW - 3600; // expired
         let voucher = sign_raw_voucher(&k, &p);

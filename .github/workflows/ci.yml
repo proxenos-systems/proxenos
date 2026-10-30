@@ -3025,9 +3025,9 @@ jobs:
     # them). gate.sh never runs this — a second toolchain and an ASan build —
     # so this job is where a re-recording without a re-extraction, a stale
     # fuzz lock, or a seed that now crashes turns red. panoptest's
-    # `fuzz-replay` gate wraps the broker's three replays locally (its suites
-    # predate the mesh-cert targets and are unchanged); panoptest is a
-    # private-repo tool, so CI calls
+    # `fuzz-replay` gate wraps the broker's three replays locally (its replay
+    # suites predate the mesh-cert targets; its preflight member checks both
+    # packages' locks); panoptest is a private-repo tool, so CI calls
     # scripts/fuzz.sh directly — the script's one `INSTRUMENT:` line + exit 3
     # is the instrument verdict either way, and a libFuzzer artifact path in
     # the output is a real finding.
@@ -3089,8 +3089,8 @@ jobs:
           echo "nightly=$nightly" >>"$GITHUB_OUTPUT"
           echo "cargo_fuzz=$cargo_fuzz" >>"$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
-        # The fuzz package is workspace-excluded and builds into its own
-        # target/ (nightly + ASan): cache THAT, keyed on BOTH pins, never the
+        # Each fuzz package is workspace-excluded and builds into its own
+        # target/ (nightly + ASan): cache THOSE, keyed on BOTH pins, never the
         # workspace's. cargo-fuzz rides in ~/.cargo/bin, which the action
         # caches too — the key carries the cargo-fuzz pin so a bump misses,
         # and the install below checks the VERSION, not the binary's presence.

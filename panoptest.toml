@@ -291,7 +291,7 @@ cmd = ["scripts/fuzz.sh", "preflight"]
 parser = "generic"
 expect = "pass"
 timeout = "5m"
-description = "the fuzz lane's instrument check: the pinned nightly, the PINNED cargo-fuzz version, the committed fuzz/Cargo.lock under `cargo metadata --locked`, and the manifest's libfuzzer-sys license comment quoting what the lock declares — an INSTRUMENT: line + exit 3 on any miss"
+description = "the fuzz lane's instrument check: the pinned nightly, the PINNED cargo-fuzz version, and for BOTH fuzz packages (the broker's and mesh-cert's) the committed fuzz/Cargo.lock under `cargo metadata --locked` and the manifest's libfuzzer-sys license comment quoting what the lock declares — an INSTRUMENT: line + exit 3 on any miss"
 
 [suite.fuzz-replay-framing]
 cmd = ["scripts/fuzz.sh", "replay", "framing"]

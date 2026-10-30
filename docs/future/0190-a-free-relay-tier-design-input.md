@@ -390,7 +390,7 @@ carries the options for the ruling.*
 ## 5. The tier gate, the FREE tier value, and the connect token
 
 **The tier gate stays in the library (M3).**
-- Widening `verify_voucher` (`crates/proxenos-mesh-cert/src/voucher.rs:492`)
+- Widening `verify_voucher` (`crates/proxenos-mesh-cert/src/voucher.rs:513`)
   to accept FREE would move the tier check into every caller. A miss in the
   paid gate's admission path would then let a FREE voucher create a slot and
   warm on a PAID box.

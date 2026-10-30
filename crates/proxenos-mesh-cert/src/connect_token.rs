@@ -204,7 +204,11 @@ mod tests {
     /// widest voucher plus a cert with every fixed-width field at its widest
     /// encoding is the FIXED part of any token; what the cap leaves is the
     /// budget for the cert's three free-length fields (`user_id`, `role`,
-    /// `allowed_routes`), which no verifier bounds today.
+    /// `allowed_routes`), which no verifier bounds today. The budget is in
+    /// ENCODED bytes, shared by the three: each non-empty field, and each
+    /// route entry, spends its own tag and length bytes from it, so
+    /// `user_id` alone gets 2602 content bytes of the 2605, and many short
+    /// routes get less content than few long ones.
     #[test]
     fn connect_token_cap_derivation() {
         let v = widest_voucher();
@@ -217,15 +221,35 @@ mod tests {
         let fixed = encode_connect_token(&v, &cert_with("", "", &[])).unwrap();
         assert_eq!(fixed.len(), 623, "the fixed part, in base64url characters");
 
-        // The free-length budget at the cap: one more byte is refused.
-        let budget = 2602;
-        let at = cert_with(&"u".repeat(budget), "", &[]);
-        assert!(encode_connect_token(&v, &at).unwrap().len() <= CONNECT_TOKEN_MAX_LEN);
-        let over = cert_with(&"u".repeat(budget + 1), "", &[]);
-        assert_eq!(
-            encode_connect_token(&v, &over).unwrap_err(),
-            ConnectTokenError::TooLong
-        );
+        // The encoded budget the three fields share at the cap, measured over
+        // two splits: one field alone, and all three with 68 routes. Each
+        // fits at the budget and is refused one byte over it.
+        let budget = 2605;
+        let route = "r".repeat(20);
+        let routes = vec![route.as_str(); 68];
+        let role = "m".repeat(100);
+        let splits: [(&str, &str, &[&str]); 2] =
+            [("user_id alone", "", &[]), ("all three", &role, &routes)];
+        let fixed_cert = cert_with("", "", &[]).encode_to_vec().len();
+        for (name, role, routes) in splits {
+            let with_user = |n: usize| cert_with(&"u".repeat(n), role, routes);
+            // The user_id length that puts this split's encoding at `budget`.
+            let mut n = 0;
+            while with_user(n + 1).encode_to_vec().len() - fixed_cert <= budget {
+                n += 1;
+            }
+            let at = with_user(n);
+            assert_eq!(at.encode_to_vec().len() - fixed_cert, budget, "{name}");
+            assert!(encode_connect_token(&v, &at).is_ok(), "{name}");
+            assert_eq!(
+                encode_connect_token(&v, &with_user(n + 1)).unwrap_err(),
+                ConnectTokenError::TooLong,
+                "{name}"
+            );
+            if routes.is_empty() {
+                assert_eq!(n, 2602, "user_id's content bytes when it is alone");
+            }
+        }
     }
 
     #[test]

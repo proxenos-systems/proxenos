@@ -473,8 +473,8 @@ mod tests {
     use super::*;
     use prost::Message;
     use proxenos_mesh_cert::{
-        CertPayload, MeshRoot, RelayVoucherPayload, VOUCHER_TIER_PREMIUM, VerifierPolicy,
-        VoucherIssuerKey, encode_token, mint_voucher,
+        CertPayload, MeshRoot, RelayVoucherPayload, VOUCHER_TIER_BASIC, VOUCHER_TIER_PREMIUM,
+        VerifierPolicy, VoucherIssuerKey, encode_token, mint_voucher,
     };
 
     const NOW: u64 = 1_800_000_000;
@@ -688,10 +688,11 @@ mod tests {
 
     /// ADR 0028 binding rule 1: a tier mismatch is refused with the same
     /// string as an unknown issuer, byte for byte. The voucher is signed by
-    /// the PINNED issuer, so only its tier can refuse it. Tier 0 stands in
-    /// for any non-PREMIUM value, BASIC (2) included: `verify_voucher`'s tier
-    /// gate refuses both the same way (binding rules 13 and 14), and
-    /// `mint_voucher` refuses tier 0, so it is signed by hand here.
+    /// the PINNED issuer, so only its tier can refuse it. Two tiers: a real
+    /// BASIC voucher (`mint_voucher` builds one), and tier 0 for any value no
+    /// tier names (`mint_voucher` refuses it, so it is signed by hand). The
+    /// refusal must not tell them apart, nor either from an unknown issuer
+    /// (binding rules 1, 13 and 14).
     #[tokio::test]
     async fn a_tier_mismatch_is_refused_as_an_unknown_issuer() {
         let iss = issuer();
@@ -731,6 +732,28 @@ mod tests {
         );
         assert_eq!(refused, "entitlement: invalid voucher (unknown_issuer)");
         assert!(!refused.contains("tier"), "{refused}");
+
+        // A real BASIC voucher from the same pinned issuer: the same string.
+        let basic = mint_voucher(
+            &iss,
+            RelayVoucherPayload {
+                format_version: 0, // stamped by mint
+                root_pub_sec1: MeshRoot::generate().root_public_sec1(),
+                tier: VOUCHER_TIER_BASIC,
+                issued_at_unix: now - 60,
+                expires_at_unix: now + 3_600,
+                issuer_key_id: vec![], // stamped by mint
+            },
+        )
+        .expect("mint BASIC");
+        let refused_basic = deny_reason(
+            gate.on_connect(&request_with_token(
+                test_ids(1)[0],
+                Some(&encode_token(&basic)),
+            ))
+            .await,
+        );
+        assert_eq!(refused_basic, refused);
     }
 
     /// Why `run_loop::load_issuer_pins` bails rather than warns (P15): a pin

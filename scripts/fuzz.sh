@@ -21,8 +21,8 @@
 # defaults (the sanitizer, the sancov flags, debug assertions) shape the
 # build the same way, so preflight refuses any other version rather than
 # noting it. Both YAMLs read the pins from here (`sed -n 's/^NIGHTLY=//p'`).
-# Bump a pin here; a nightly bump regenerates the fuzz package's Cargo.lock
-# in the same commit.
+# Bump a pin here; a nightly bump regenerates BOTH fuzz packages' Cargo.lock
+# in the same commit (preflight checks both).
 #
 # Exit codes: 0 the run passed · 2 usage · 3 INSTRUMENT (the instrument could
 # not measure — the nightly or the pinned cargo-fuzz missing, the lock

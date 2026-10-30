@@ -1146,7 +1146,7 @@ is saturated.
 | N5 | per-endpoint cap: 1 active + 1 inactive | ruled (rule 7) |
 | N6 | per-box live-connection cap | derived from T8.2's RAM per connection |
 | N7 | per-box byte budget | derived from fsn1's real monthly egress (T8.2) and the operator's spend |
-| N8 | connect-token length cap | ruled 2026-10-30: 4096 base64url characters (`CONNECT_TOKEN_MAX_LEN`), computed in T8.4 from the encoding's maximum sizes (fixed part 623 characters; 2602 bytes left for the cert's variable fields; S2 suggested 2–4 KiB: hypothesis H1) |
+| N8 | connect-token length cap | ruled 2026-10-30: 4096 base64url characters (`CONNECT_TOKEN_MAX_LEN`), computed in T8.4 from the encoding's maximum sizes (fixed part 623 characters; the cert's three free-length fields share 2605 encoded bytes, each non-empty field and each route entry spending its own tag and length bytes, so `user_id` alone gets 2602; S2 suggested 2–4 KiB: hypothesis H1) |
 | N9 | FREE voucher validity | hypothesis H2, ≤ `VOUCHER_MAX_VALIDITY_SECS`; the operator confirms |
 | N10 | row expiry rounding | ruled bound (≥ a week, preferably a month); the value is the operator's |
 | N11 | sweep tick | hypothesis H3; bounded by how late an expiry may be enforced |

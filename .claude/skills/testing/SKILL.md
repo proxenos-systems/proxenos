@@ -314,17 +314,19 @@ Never hand-edit `criteria[]`, and never re-serialize a record through
 
 ## Fuzz lane (cargo-fuzz, author-side)
 
-`crates/proxenos-ssh-agent-broker/fuzz/` is the one cargo-fuzz package
-(workspace-excluded; nightly + libFuzzer + ASan). Everything goes through
+Two cargo-fuzz packages, both workspace-excluded (nightly + libFuzzer +
+ASan): `crates/proxenos-ssh-agent-broker/fuzz/` (framing, tbs,
+session_bind) and `crates/proxenos-mesh-cert/fuzz/` (voucher_decode,
+verify_voucher, verify_basic_voucher). Everything goes through
 `scripts/fuzz.sh` — the ONE home of the pinned nightly date, so this skill
 does not repeat it — and its panoptest registrations:
 
 ```
-scripts/fuzz.sh preflight                       # nightly, the PINNED cargo-fuzz, the committed fuzz/Cargo.lock
+scripts/fuzz.sh preflight                       # nightly, the PINNED cargo-fuzz, both committed fuzz/Cargo.lock files
 scripts/fuzz.sh replay <target>                 # every committed seed once (-runs=0)
 scripts/fuzz.sh explore <target> <seconds>      # libFuzzer from the corpus
 scripts/fuzz-sh-table.sh                        # the script's own table, against a fake cargo
-panoptest check fuzz-replay                     # table + preflight + the three replays, one gate record
+panoptest check fuzz-replay                     # table + preflight + the broker's three replays, one gate record
 panoptest run fuzz-explore --param target=tbs --param time=600
 ```
 

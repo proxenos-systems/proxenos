@@ -60,6 +60,24 @@ Command per lock: `cargo deny --manifest-path <dir>/Cargo.toml check
 --config <minimal.toml> advisories`. The `--config` flag belongs to the
 `check` subcommand; placed before it, cargo-deny refuses the argument.
 
+## Update (2026-10-30): twelve lockfiles
+
+The trigger "a new tracked `Cargo.lock`" fired three times since filing, so
+twelve are tracked and ten get no cargo-deny run. The three new ones:
+
+- `spikes/piv-approval` (gortyn/7.0, 2026-10-13), a spike;
+- `macos/proxenos-factor-ffi` (gortyn/7.2b, 2026-10-14), a C-interface shim
+  with its own workspace;
+- `crates/proxenos-mesh-cert/fuzz` (release-readiness T8.4), test-only, in
+  the same Dependabot entry as the broker's fuzz package (grouped security
+  PRs).
+
+One-off check of the mesh-cert fuzz lock (cargo-deny 0.19.8, advisory-db
+`2295466c`, the minimal config above): RUSTSEC-2026-0387 (`crypto-bigint`
+0.5.5, through `p256` → `ecdsa` → `elliptic-curve`). The root lock and the
+broker's fuzz lock carry the same `crypto-bigint` 0.5.5, so this finding is
+the root graph's, not one the fuzz lock adds.
+
 ## What a fix looks like
 
 Add `ios/mesh-cert-ffi` to the lane (it needs the iOS targets in its graph,

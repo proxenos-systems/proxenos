@@ -114,6 +114,12 @@ prefix-free — which is precisely what makes the absence of a length prefix in
 selected from the *signed* class field before the signature check, so a class
 or version swap changes the preimage and fails.
 
+*Reading note (2026-10-30):* 16 was the count at this review. Release-readiness
+T8.4 added a 17th, `RELAY_REGISTRATION_DOMAIN_LABEL`
+(`proxenos-relay-registration-v1\0`), which this review did not cover; it is
+enlisted in `ALL_DOMAIN_LABELS`, whose table pins every label distinct and
+non-prefixing.
+
 **Outer-scope binding (c129323).** The seat identity is proved by a *forward*
 `device_uuid → EndpointId` lookup against the installed snapshot, never from a
 caller-supplied string. `candidates()` is private with exactly two callers,
