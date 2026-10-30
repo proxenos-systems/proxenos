@@ -1,0 +1,30 @@
+diff --git a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+index 30b7f78e..6fae3dda 100644
+--- a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
++++ b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+@@ -1342,13 +1342,10 @@ impl NativeMacOsVmBackend {
+         };
+         let event =
+             proxenos_audit::build_event(payload, Some(owner), Some(by_session), owning_task, None);
+-        if let Err(e) = self.audit.append(event).await {
+-            return Err(self
+-                .roll_back_failed_append(sandbox_id, e, |vm| async move {
+-                    Self::stop_vm_async(&vm).await
+-                })
+-                .await);
+-        }
++        self.audit
++            .append(event)
++            .await
++            .map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
+ 
+         Ok(sandbox)
+     }
+@@ -1634,6 +1631,7 @@ impl NativeMacOsVmBackend {
+     /// agent accept loops stay up until one of them observes it. No terminal
+     /// event is appended: the store just refused one, and there is no
+     /// `sandbox.created` for it to close. Returns the error `create` returns.
++    #[allow(dead_code)]
+     async fn roll_back_failed_append<F, Fut>(
+         &self,
+         sandbox_id: SandboxId,

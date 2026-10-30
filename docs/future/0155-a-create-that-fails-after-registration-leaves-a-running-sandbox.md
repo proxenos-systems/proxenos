@@ -1,13 +1,15 @@
 # future/0155 — A create that fails after registration leaves a running sandbox
 
-> **Status:** Open
+> **Status:** Resolved
+> **Resolved:** release-readiness T13e (2026-10-29) — the AVF and HCS arms, each pin proved
+> to discriminate (docs/prds/release-readiness/README.md, the T13e close texts); native Linux
+> and Firecracker at T7a (2026-10-12).
 > **Kind:** defect
 > **Severity:** minor
 > **Blocking:** **Gate RELEASE** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06). The native-Linux and Firecracker
 > arms are fixed (T7a, 2026-10-12), and the AVF and HCS arms (release-readiness T13,
-> 2026-10-29; HCS's rollback shipped with #701, `8dcdca26`); see the as-builts at the end.
-> Resolved once H1/H2 (and the AVF splices) discriminate; see the proofs commit. Residuals of the fixed arms: a rollback that closes the
+> 2026-10-29; HCS's rollback shipped with #701, `8dcdca26`); see the as-builts at the end. Residuals of the fixed arms: a rollback that closes the
 > row itself leaves no audit trace (no audit change, ruled 2026-10-12; it reopens on
 > future/0087's triggers: the first multi-user seat, or any audit consumer outside the
 > operator's seats), while one the

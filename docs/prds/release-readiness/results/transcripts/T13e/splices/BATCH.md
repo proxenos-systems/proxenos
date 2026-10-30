@@ -1,0 +1,116 @@
+# rr-audit-attribution splice batch
+
+Authored by the independent splice verifier, 2026-10-29. Every patch was made
+against HEAD `3b263c78` (clean tree; nothing staged): edit, `git diff -- <path>
+> <patch>`, `git apply -R`. Each was then re-applied, checked with
+`git diff -- <path> | cmp -s - <patch>` (ok for all 9), hashed while spliced,
+and reversed. No cargo/build/test was run; discrimination is reasoned from the
+pins' assertions and still has to be proved by a run.
+
+Unspliced sha256 at `3b263c78`:
+- `crates/proxenos-capabilities/src/engine.rs` = `193313001911a1cad8b3f3553fb94231ece50c5d3353d583840c2dc8a08f8670`
+- `crates/proxenos-sandbox/src/backend/native_macos_vm.rs` = `a88806750d23044b83efd8586bd291b470e973aef49ff0a507fe09cc35dc9d23` at HEAD `8319ba75`. It was `14493a4063f3b9d9c2886c2747240b036542f3f7c8e84b753a56a4a565db3f48` at `3b263c78`/`7879c629`, the head of mac-dev runs -044257Z-14789 and -044317Z-16198.
+- `crates/proxenos-sandbox/src/backend/native_windows_vm.rs` = `c495c274328f232d2e1ea8e711f0e67e28441f42aea034097d9ddd7d96702510`
+
+Suite: `panoptest run discriminate --root "$PWD" --param filter='<filter>'`
+(MET with >= 1 selected and >= 1 failed). The patches are warning-free in principle:
+dropped calls whose callee would lose its last non-test caller carry
+`#[allow(dead_code)]` (the file already uses that idiom), and an unused
+binding is renamed `_x`.
+
+## S1 — `revoke` rows unattributed (revoke's hunk of 8ea57b2e reverted)
+- patch: `S1-revoke-rows-unattributed.patch`, sha256 `ef6e21eaf25c4803371094bf71fbf9deb99ae104c04142450578b40be813ab42`
+- spliced `crates/proxenos-capabilities/src/engine.rs`: `4803372912f0b021d37a636ce7d8ac13a3135176701373a1dc39944d034cfa2b`
+- unspliced: `193313001911a1cad8b3f3553fb94231ece50c5d3353d583840c2dc8a08f8670`
+- filter: `test(/(^|::)a_revoke_rows_carry_the_owner_and_the_revoking_session$/)`
+- box: mac-dev
+- expected red: `a_revoke_rows_carry_the_owner_and_the_revoking_session`: `assert_eq!(row.1, Some(owner), "actor_user is the owner")` (left `None`).
+
+## S2 — session-close rows drop `actor_user` (helper takes `Option<UserId>`, session close passes `None`)
+- patch: `S2-session-close-rows-drop-actor-user.patch`, sha256 `c9b80cad6768a616650a8f38e4ff5ce168fcaf53bdebde692cc85de91e78035e`
+- spliced `crates/proxenos-capabilities/src/engine.rs`: `278037e1460b617917138c82b26a3434bd9368e6d9b805e02492b656454dbb7a`
+- unspliced: `193313001911a1cad8b3f3553fb94231ece50c5d3353d583840c2dc8a08f8670`
+- filter: `test(/(^|::)a_session_close_rows_carry_the_owner_and_the_session$/)`
+- box: mac-dev
+- expected red: `a_session_close_rows_carry_the_owner_and_the_session`: `assert_eq!(actor_user, Some(user), "{cap}: actor_user is the owner")`. The revoke path still passes `Some(owner)`, so S1's pin stays green.
+
+## S3 — session close stops at the first root's failed rows (append arm back to `?`)
+- patch: `S3-session-close-stops-at-first-root-error.patch`, sha256 `7398e34233cdc96716e2111e1d2b42dec000f2850a28e879a64e7d4de99164ff`
+- spliced `crates/proxenos-capabilities/src/engine.rs`: `85b73ca3086414d6093e5225f590ee5bc318d8c8189327dddc03f98725f6b608`
+- unspliced: `193313001911a1cad8b3f3553fb94231ece50c5d3353d583840c2dc8a08f8670`
+- filter: `test(/(^|::)a_session_close_revokes_every_root_past_a_failed_one$/)`
+- box: mac-dev
+- expected red: `a_session_close_revokes_every_root_past_a_failed_one`: `"every root is revoked"` (the second root in `list_by_session` order is never marked; this holds whichever order comes back).
+- Scope: only the APPEND arm is spliced. The mark arm's `continue` is left as is (`first_err` is still mutated there, so no `unused_mut`). See the doubts below.
+
+## S4 — `append_revoked_rows` stops at the first failed row (`break`)
+- patch: `S4-cascade-stops-at-first-failed-row.patch`, sha256 `e81f6d009d5d00721ece11425790a4781175ab42b2348b4a2e60e2effd0102a1`
+- spliced `crates/proxenos-capabilities/src/engine.rs`: `01bec5e3c16f43e595d128d105d5cb131745cd1ffb79cec2efa80c8bc11a9782`
+- unspliced: `193313001911a1cad8b3f3553fb94231ece50c5d3353d583840c2dc8a08f8670`
+- filter: `test(/(^|::)a_failed_row_does_not_skip_the_rest_of_the_cascade$/)`
+- box: mac-dev
+- expected red: `a_failed_row_does_not_skip_the_rest_of_the_cascade`: `assert_eq!(rows.len(), 1, "only the failed row is missing")` (left 0).
+
+## S5 — revoke's failed append forgets the bump (`std::mem::forget(_bump)` on the Err exit)
+- patch: `S5-failed-append-skips-the-bump.patch`, sha256 `564eed19bdb20528e5eb7d59679340aa30f8e3b147e8442f036750b1f7e40869`
+- spliced `crates/proxenos-capabilities/src/engine.rs`: `dea3d2ef1dfc992902dac051fc17f2e4915a55689f98853671c6844e1a15b49d`
+- unspliced: `193313001911a1cad8b3f3553fb94231ece50c5d3353d583840c2dc8a08f8670`
+- filter: `test(/(^|::)a_failed_revoked_append_still_moves_the_generation$/)`
+- box: mac-dev
+- expected red: `a_failed_revoked_append_still_moves_the_generation`: `assert!(observer.has_changed().unwrap(), "the error exit moves it too")`.
+
+## S6 — session close returns at the first failed WALK (the mark arm's `continue` becomes `return Err(e)`)
+Added 2026-10-29 at HEAD `ba2a7d69`, which changes only the integration test file, so engine.rs is byte-identical. S1–S5 were re-applied there: each passed `cmp` and hashed to its recorded spliced sha above.
+- patch: `S6-session-close-stops-at-first-failed-walk.patch`, sha256 `3a6b0dc936a9800fd3a209749e2f136d267a704e9132dabe0875a9a4842f4302`
+- spliced `crates/proxenos-capabilities/src/engine.rs`: `86910d02eaba838a27e5a6a8b04715e5917153706f1ac87d3be85259132e1da8`
+- unspliced: `193313001911a1cad8b3f3553fb94231ece50c5d3353d583840c2dc8a08f8670`
+- filter: `test(/(^|::)a_session_close_revokes_every_root_past_a_failed_walk$/)`
+- box: mac-dev
+- warning-free: `first_err` is still mutated in the append arm, so there is no `unused_mut`.
+- expected red: `a_session_close_revokes_every_root_past_a_failed_walk`: `assert!(engine.get(other)…revoked_at.is_some(), "the other root is revoked past the failed walk")`.
+- ORDER CAVEAT: the pin goes red ONLY if `list_by_session` returns the refused root FIRST. If the other root came first, it would be revoked and its row written before the refused walk returned, and every assertion would pass under S6. Today the order is the rowid order: the table is a rowid table, and `WHERE bound_to_session = ?` reads `idx_capabilities_session`, where tied keys come back in rowid order, which is insertion order, so the refused root is first. SQLite does not guarantee this order. The pin's discrimination therefore rests on unspecified behaviour, which the pin's own "order-free" design says it should not.
+
+## A1 — AVF `create`'s append back to a bare `?` (pre-fix 4 lines; `#[allow(dead_code)]` on `roll_back_failed_append`, whose only non-test caller is gone)
+- re-authored at HEAD `8319ba75`. The old patch applied with no offset and identical hunks, but its `index` line named the old blobs, so `cmp` failed; the patch was regenerated from `git diff`.
+- patch: `A1-avf-create-append-bare-question-mark.patch`, sha256 `fb582b0b81253f08cb2762cf9b2746d00d54292ca5bd1c9372c002e1bae51029` (at 7879c629 it was `5dff5aab…`)
+- spliced `crates/proxenos-sandbox/src/backend/native_macos_vm.rs`: `5fac9550a89721a43f3a723302d8dffd326d5929048a4cc3254ee3a1ec7e7fd8` (at 7879c629 it was `f16e1330…`)
+- unspliced: `a88806750d23044b83efd8586bd291b470e973aef49ff0a507fe09cc35dc9d23`
+- filter: `test(/(^|::)a_failed_created_append_stops_the_vm_and_releases_its_egress$/)`
+- box: mac-dev, live AVF (`PROXENOS_LIVE_AVF_TESTS=1`, `PROXENOS_PREBUILT_MACOS_GUEST_IMAGE`, signed lib test binary, under `gate.sh avf`'s lock)
+- expected red: `backend::native_macos_vm::tests::a_failed_created_append_stops_the_vm_and_releases_its_egress`. The error-string assert still passes (the message is the same). The red is `row.sandbox.termination_reason == Some(Killed{9})`, "the rollback closes the row on its observed stop" (left `None`). The VM is left running until the test process exits.
+
+## A2 — AVF rollback drops the forfeit (`#[allow(dead_code)]` on `forfeit_pending_handshake`, now uncalled)
+- re-authored at HEAD `8319ba75`, the same way as A1 (only the `index` line changed).
+- patch: `A2-avf-rollback-drops-the-forfeit.patch`, sha256 `1be81c68040543d2eaba0392ec0bfaffdf16ab4288028016f5613388a6145b7a` (at 7879c629 it was `e1c641a1…`)
+- spliced `crates/proxenos-sandbox/src/backend/native_macos_vm.rs`: `6a7d4b242c831cb5ef9e0be913bd2191223654de1b5d1f5fa71191f07cadca0d` (at 7879c629 it was `9acd3726…`)
+- unspliced: `a88806750d23044b83efd8586bd291b470e973aef49ff0a507fe09cc35dc9d23`
+- filter: `test(/(^|::)the_create_rollback_forfeits_the_handshake_before_its_stop$/)`
+- box: mac-dev, live AVF (as A1)
+- expected red: `the_create_rollback_forfeits_the_handshake_before_its_stop`: `assert_eq!(*at_stop..., Some([false; 4]), "the stop must run with ... forfeited")`. The seeded maps are present at the stop; `close_vm_with` clears them only after it.
+- Sibling: `an_unconfirmed_create_rollback_keeps_the_vm_for_its_supervisor` ALSO goes red under A2. The stop fails, so nothing clears the seeded maps, and `assert_eq!(rig.pending(id).await, [false; 4])` fails. It is not in the filter. Add `| test(/(^|::)an_unconfirmed_create_rollback_keeps_the_vm_for_its_supervisor$/)` to observe it.
+
+## H1 — HCS rollback drops `close_uvm` (the let-else and its WARN removed; `close_uvm` is still used by `destroy`)
+- patch: `H1-hcs-rollback-drops-close-uvm.patch`, sha256 `919c7ad0228f67a639c4aff1b1e3d0e8a2cf5cefdd0a8b9e6712f84e143cbee3`
+- spliced `crates/proxenos-sandbox/src/backend/native_windows_vm.rs`: `cd42808efa18382906d19a74ef063eaf969c418b6bcd2b6bcfe652fe1e6c576f` (compare case-insensitively with `Get-FileHash`)
+- unspliced: `c495c274328f232d2e1ea8e711f0e67e28441f42aea034097d9ddd7d96702510`
+- filter: `test(/(^|::)a_confirmed_create_rollback_closes_the_row_and_releases_egress$/)`
+- box: mjolnir
+- expected red: `backend::native_windows_vm::tests::a_confirmed_create_rollback_closes_the_row_and_releases_egress`: `assert_eq!(out.err.to_string(), "backend error: audit append: refused")`. The entry is kept, so the error says "may still be running". The rig waits out its 10 s shutdown timeout first. `an_unconfirmed_..._before_its_shutdown` would also go red (`pending_at_shutdown` is `None`).
+
+## H2 — HCS rollback drops the forfeit (`#[allow(dead_code)]` on `forfeit_pending_handshake`)
+- patch: `H2-hcs-rollback-drops-the-forfeit.patch`, sha256 `30f3bc0818fa925282a3fbb09a938548c97721148a71ce822dbca97551dc4339`
+- spliced `crates/proxenos-sandbox/src/backend/native_windows_vm.rs`: `c67a76bca570684c9aee3d8667491069ad61ae06beb259e763e68e33eab5615f`
+- unspliced: `c495c274328f232d2e1ea8e711f0e67e28441f42aea034097d9ddd7d96702510`
+- filter: `test(/(^|::)an_unconfirmed_create_rollback_forfeits_the_handshake_before_its_shutdown$/)`
+- box: mjolnir
+- expected red: `an_unconfirmed_create_rollback_forfeits_the_handshake_before_its_shutdown`: `assert_eq!(out.pending_at_shutdown, Some((false, false)), ...)` (left `Some((true, true))`). The confirmed sibling stays GREEN under H2: `close_uvm` clears both maps after a confirmed stop, and that pin does not assert the state at the shutdown.
+
+## Controls (unspliced head `3b263c78`; read VIOLATED, every selected test passed)
+- mac-dev: `test(/(^|::)a_revoke_rows_carry_the_owner_and_the_revoking_session$/) | test(/(^|::)a_session_close_rows_carry_the_owner_and_the_session$/) | test(/(^|::)a_session_close_revokes_every_root_past_a_failed_one$/) | test(/(^|::)a_failed_row_does_not_skip_the_rest_of_the_cascade$/) | test(/(^|::)a_failed_revoked_append_still_moves_the_generation$/) | test(/(^|::)a_session_close_revokes_every_root_past_a_failed_walk$/)` (6 selected; on head `ba2a7d69`)
+- mac-dev live AVF: `test(/(^|::)a_failed_created_append_stops_the_vm_and_releases_its_egress$/) | test(/(^|::)the_create_rollback_forfeits_the_handshake_before_its_stop$/)` (2 selected)
+- mjolnir: `test(/(^|::)a_confirmed_create_rollback_closes_the_row_and_releases_egress$/) | test(/(^|::)an_unconfirmed_create_rollback_forfeits_the_handshake_before_its_shutdown$/)` (2 selected)
+
+## Doubts
+1. (Closed by 8319ba75: with `PROXENOS_LIVE_AVF_TESTS` set, an empty image or an unsigned binary now FAILS. Only an UNSET env still skips as a pass; the record does not show env, so the batch script must set it.) AVF control can false-pass. The AVF pins self-skip by RETURNING, so they pass without `PROXENOS_LIVE_AVF_TESTS`, without the image, or without the entitlement (`unsigned(...)`). A skipped control reads VIOLATED with every test passed, the same as a real control. The run must show no `skipping <test>` line on stderr (`--success-output immediate`, or read `panoptest output`). A skipped splice run reads VIOLATED instead, so a skip cannot produce a false MET.
+2. S3 covers only the append arm. The mark arm is now pinned by `a_session_close_revokes_every_root_past_a_failed_walk` (ba2a7d69) and spliced by S6. That pin depends on order (see S6's caveat).
+3. Each A/H filter names only its target. The sibling reds above are expected and not selected.

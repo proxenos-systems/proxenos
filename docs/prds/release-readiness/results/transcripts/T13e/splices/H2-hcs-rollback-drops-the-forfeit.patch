@@ -1,0 +1,20 @@
+diff --git a/crates/proxenos-sandbox/src/backend/native_windows_vm.rs b/crates/proxenos-sandbox/src/backend/native_windows_vm.rs
+index 8ac93f5c..b963f2bb 100644
+--- a/crates/proxenos-sandbox/src/backend/native_windows_vm.rs
++++ b/crates/proxenos-sandbox/src/backend/native_windows_vm.rs
+@@ -1239,7 +1239,6 @@ impl NativeWindowsVmBackend {
+         if let Some(egress) = &self.egress {
+             egress.unregister_sandbox_policy(sandbox_id).await;
+         }
+-        self.forfeit_pending_handshake(sandbox_id).await;
+         let Err(close) = self.close_uvm(sandbox_id).await else {
+             return SandboxError::Backend(format!("audit append: {audit_err}"));
+         };
+@@ -1264,6 +1263,7 @@ impl NativeWindowsVmBackend {
+     /// credentials, so no `CredentialEnv` is sent. A hello that took the
+     /// nonce first keeps its channel. This tier fills only these two of the
+     /// control host's pending maps.
++    #[allow(dead_code)]
+     async fn forfeit_pending_handshake(&self, sandbox_id: SandboxId) {
+         self.control
+             .pending_nonces

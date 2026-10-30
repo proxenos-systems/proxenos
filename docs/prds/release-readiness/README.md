@@ -2929,6 +2929,118 @@ evidence.)*
     (`owed/release-readiness/t13/23`); the wake report's non-blocking send
     is argued, not tested (its test went with a test-only helper).
 
+
+*Close texts (2026-10-29, release-readiness/T13e — the referenced form, as
+T9's block above: the items below are indexed by `results/T13e.jsonl`,
+registered in `results/evidence-registry.json`. Branch
+`release-readiness/audit-attribution`. future/0150's line follows with its
+commit. An owed item's fate is the operator's close triage; this block
+records what shipped and the evidence.)*
+
+- **future/0155 — a create whose `sandbox.created` append fails no longer
+  leaves a running sandbox, on AVF and HCS**
+  - **What shipped.** AVF (0ee988f4): `destroy()`'s gated close became
+    `close_vm_with`, and `create`'s bare `?` became `roll_back_failed_append`:
+    unregister egress, forfeit the pending handshake (all four maps the tier
+    holds: nonce, credentials, client files, notices), then the close; the
+    original audit error is returned and nothing is appended. HCS (3b263c78):
+    #701's arm (`8dcdca26`) was extracted into `roll_back_failed_append` and
+    given the forfeit (nonce and credentials, the two maps HCS fills) before
+    `close_uvm`. On both tiers an unconfirmed stop now says the sandbox may
+    still be running. 8319ba75 makes the live AVF pins fail, not skip, when
+    opted in but unable to run.
+  - **Rulings.** rr-audit-attribution-2 (2026-10-29, the operator's pick):
+    both arms as proposed, #701's HCS arm kept. rr-audit-attribution-11
+    (arbiter): the Resolved status waits for these proofs.
+  - **Pinned by**:
+    - AVF, live in-crate (`PROXENOS_LIVE_AVF_TESTS`, a signed binary):
+      `a_failed_created_append_stops_the_vm_and_releases_its_egress`,
+      `the_create_rollback_forfeits_the_handshake_before_its_stop`,
+      `an_unconfirmed_create_rollback_keeps_the_vm_for_its_supervisor`.
+    - HCS (cfg(windows), hermetic):
+      `a_confirmed_create_rollback_closes_the_row_and_releases_egress`,
+      `an_unconfirmed_create_rollback_forfeits_the_handshake_before_its_shutdown`.
+    - Splices, authored and judged by a non-author verifier; panoptest
+      0.5.0 on both boxes:
+      - splice A1 (`fb582b0b81253f08`) at 8319ba75: discriminate
+        `20261030-045009Z-46082-000000` MET, 1 selected / 1 failed;
+      - splice A2 (`1be81c68040543d2`) at 8319ba75: discriminate
+        `20261030-045031Z-48232-000000` MET, 1 selected / 1 failed;
+      - AVF control `20261030-045052Z-50900-000000` VIOLATED, 2 passed.
+        Earlier AVF runs at 7879c629 are superseded, because a pin could
+        then pass by skipping;
+      - splice H1 (`919c7ad0228f67a6`) at 3b263c78 (mjolnir,
+        `discriminate-package`, proxenos-sandbox): discriminate
+        `20261030-043742Z-33164-000000` MET, 1 selected / 1 failed;
+      - splice H2 (`30f3bc0818fa9252`) at 3b263c78: discriminate
+        `20261030-043808Z-16852-000000` MET, 1 selected / 1 failed;
+      - mjolnir control `20261030-043820Z-7132-000000` VIOLATED, 2 passed.
+        `native_windows_vm.rs` is byte-identical from 3b263c78 to 8319ba75.
+    - A1 drops the rollback, A2 and H2 the forfeit, H1 the `close_uvm`.
+  - **Residuals.** An unconfirmed stop leaves the row and entry ACTIVE, with
+    egress unregistered and the handshake forfeited:
+    - on AVF, until the supervisor, the wall clock or destroy observes it;
+    - on HCS, whose supervisor is wall-clock-only, until the wall clock, a
+      destroy or the next start's reconcile;
+    - on both tiers, the inference and agent accept loops stay up until
+      then.
+
+    The T7a residuals carry over unchanged. HCS `create`'s call into the
+    rollback is unpinned (a hermetic create cannot reach the append), and
+    covered only by reading the code.
+- **future/0156 — a direct capability revoke names its requestor**
+  - **What shipped** (8ea57b2e). Every `capability.revoked` row from
+    `revoke` names the root's owner, read in its existing pre-check outside
+    the seal lock, and the revoking session. `revoke_session_capabilities`
+    adds each root's owner beside its session. A failed row append is logged
+    at ERROR, the cascade's other rows are still appended, and the first
+    error is returned.
+  - **Rulings.** rr-audit-attribution-3 (the operator's pick of the fetch;
+    no signature change). rr-audit-attribution-7 (the arbiter's provisional
+    PROCEED, for the operator's confirmation): revoke wins, so the
+    mark-then-append order stays and the atomicity half is an accepted
+    residual.
+  - **Pinned by**:
+    - `a_revoke_rows_carry_the_owner_and_the_revoking_session` — splice S1
+      (`ef6e21eaf25c4803`) at 7879c629: discriminate
+      `20261030-044035Z-86674-000000` MET, 1 selected / 1 failed;
+    - `a_session_close_rows_carry_the_owner_and_the_session` — splice S2
+      (`c9b80cad6768a616`) at 7879c629: discriminate
+      `20261030-044106Z-93030-000000` MET, 1 selected / 1 failed;
+    - `a_failed_row_does_not_skip_the_rest_of_the_cascade` — splice S4
+      (`e81f6d009d5d0072`) at 7879c629: discriminate
+      `20261030-044148Z-6655-000000` MET, 1 selected / 1 failed;
+    - t13/04's `a_failed_revoked_append_still_moves_the_generation`, re-proved
+      under the rewritten body — splice S5 (`564eed19bdb20528`, the bump
+      forgotten on the failed-append exit) at 7879c629: discriminate
+      `20261030-044203Z-7708-000000` MET, 1 selected / 1 failed;
+    - the hermetic control `20261030-044322Z-16631-000000` VIOLATED, 6
+      passed;
+    - the IPC door's row, in `capability_lifecycle_through_ipc` (daemon e2e;
+      no splice).
+  - **Residuals.** A revocation is unrecorded only under an audit-store
+    fault, and the ERROR log names it; no repair path re-appends it. Not yet
+    landed: the invariants.md:2510 / harness-recipes.md:313 rewording ("the
+    rows are unattributed"), which waits on the operator's words and on
+    their confirmation of -7. Status stays Open until then.
+- **owed/release-readiness/t13/15 — a session close revokes every root past
+  a failed one** (folded in by rr-audit-attribution-5; the item stays Owed)
+  - **What shipped** (8ea57b2e, pinned in full by 7879c629). Every root is
+    tried, and the first error is returned after the last. A root whose walk
+    fails is logged and skipped. A root whose rows fail stays revoked, with
+    its bump.
+  - **Pinned by**:
+    - `a_session_close_revokes_every_root_past_a_failed_one` — splice S3
+      (`7398e34233cdc967`) at 7879c629: discriminate
+      `20261030-044128Z-2412-000000` MET, 1 selected / 1 failed;
+    - `a_session_close_revokes_every_root_past_a_failed_walk` (a trigger
+      refuses the first-listed root's walk) — splice S6
+      (`3a6b0dc936a9800f`) at 7879c629: discriminate
+      `20261030-044221Z-10777-000000` MET, 1 selected / 1 failed;
+    - the control is the hermetic one above.
+  - **Residual.** A failing `list_by_session` snapshot still returns before
+    any root.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record
