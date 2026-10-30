@@ -205,7 +205,9 @@ touched`), and a splice re-verification cites a run id.
   applies the patch to the unspliced head, and the file's sha256 after `git
   apply` must equal the local one, compared case-insensitively (`Get-FileHash`
   prints uppercase hex: mjolnir's `C1FC6DA5…` was the local `c1fc6da5…`,
-  2026-10-29), else stop. Never re-splice with
+  2026-10-29), else stop. On the box too, reverse it (`git apply -R`) before
+  the next splice or the control, and check the file's sha256 is the
+  unspliced one again: one splice in the tree at a time. Never re-splice with
   `perl -0pi`, `sed` or `str.replace`: on a moved anchor they leave the file
   unchanged and exit 0 (`docs/future/0072` (a)). Reverse the patch on every
   exit path (a `trap`).
@@ -222,20 +224,18 @@ touched`), and a splice re-verification cites a run id.
   `--tool-config-file` from it and nextest refuses a relative one, so every
   nextest suite reads `instrument_error (unparseable_output)`.
 - **Linux-only pins run on odin** (the privileged sandbox tests cfg out on macOS
-  and false-pass there). Sync the worktree to your own tree
-  `~/fleet/proxenos-<tab>` (`tools/fleet/remote-gate`'s rsync flags) and copy
-  the patch over separately (the flags' `.gitignore` filter drops `.claude/`),
-  then apply it there and run odin's panoptest (a user-area `cargo install`,
-  kept at mac-dev's version) inside `tools/fleet/fleet-lock.sh`.
-  `remote-gate` cannot carry a filterset: it runs `gate.sh` tiers only. Record
-  `panoptest --version` from both boxes in the PR body.
-- **Windows-only pins run on mjolnir** (its panoptest is a user-area install
-  too), under the mjolnir token, inside the session's one folder: ship the
-  tree with `git archive` + `tar -xf` and the patch by `scp` (no rsync there;
-  `git apply` works outside a repo), and give every remote batch its own
-  deadline (a local timeout leaves the remote run going). Measured 2026-10-29 with
-  `discriminate-package` on a `proxenos-store` custody pin: control VIOLATED,
-  splice MET, zero-selected `instrument_error`, the same as odin.
+  and false-pass there), with odin's panoptest (a user-area `cargo install`,
+  kept at mac-dev's version) inside `tools/fleet/fleet-lock.sh`, in your own
+  `~/fleet/proxenos-<tab>` tree. **Windows-only pins run on mjolnir** (its
+  panoptest is a user-area install too), under the mjolnir token, in the
+  session's one folder, each remote batch with its own deadline. On either box,
+  stage the tree exactly as `tools/fleet/remote-gate` does (sync, touch every
+  source file skipping `target/`, then apply), with the patch copied over
+  separately; the step-by-step is owed (`owed/release-readiness/t9/25`).
+  `remote-gate` itself cannot carry a filterset: it runs `gate.sh` tiers only.
+  Record `panoptest --version` from both boxes in the PR body. Measured
+  2026-10-29 on both boxes: control VIOLATED, splice MET, zero-selected
+  `instrument_error`.
 - **A generator's mutant** (one `cargo mutants --list` emits) runs as that one
   mutant through `mutants-one-workspace`, not as a file sweep: `integrity-file`
   sweeps every mutant in the file and can outrun its suite's timeout (134 in
@@ -244,9 +244,9 @@ touched`), and a splice re-verification cites a run id.
   hex>`) at <head sha8>: discriminate `<run id>` MET, <n> selected / <n>
   failed; control `<run id>` VIOLATED``. `tools/evidence`'s `--scrape-splices`
   collects the backticked run ids. A `Re-verified: <record> <pin> — splice …`
-  line names the run id too (its grammar, `tools/evidence/README.md`, permits
-  one). When panoptest applies splices itself, the patch stays the input and
-  the run id the output; only the script goes.
+  line names the run id too (its grammar, `tools/evidence/README.md`,
+  requires one). When panoptest applies splices itself, the patch stays the
+  input and the run id the output; only the script goes.
 - **Keep the cited runs.** A run id resolves only in the store where it ran, and
   `[retention] runs = 100` prunes the oldest at every new run. At close, copy
   each cited run dir (minus `artifacts/`) into your worktree's `.claude/runs/`,

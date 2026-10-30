@@ -52,7 +52,7 @@
 
 <!-- owed/release-readiness/t9/24: unfiled -->
 
-<!-- owed/release-readiness/t9/25: unfiled -->
+**[25](./25-the-box-side-splice-staging-is-a-pointer-not-a-procedure.md)** the box-side splice staging for odin and mjolnir is a pointer, not a procedure — Owed · hardening · fix-optimization.
 
 <!-- owed/release-readiness/t9/26: unfiled -->
 
