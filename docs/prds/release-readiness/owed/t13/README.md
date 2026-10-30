@@ -67,7 +67,7 @@
 
 <!-- owed/release-readiness/t13/32: unfiled -->
 
-<!-- owed/release-readiness/t13/33: unfiled -->
+**[33](./33-a-class-alias-to-a-down-backend-answers-404.md)** a class alias whose only pool is on a down backend still answers 404 — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t13/34: unfiled -->
 
