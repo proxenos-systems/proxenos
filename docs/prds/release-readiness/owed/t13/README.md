@@ -51,7 +51,7 @@
 
 <!-- owed/release-readiness/t13/24: unfiled -->
 
-<!-- owed/release-readiness/t13/25: unfiled -->
+**[25](./25-a-failed-pre-issue-leaves-the-earlier-ones-live.md)** a failed pre-issue mid-launch leaves the earlier pre-issues live until the session closes — Owed · defect · low · second-opinion.
 
 <!-- owed/release-readiness/t13/26: unfiled -->
 

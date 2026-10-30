@@ -3039,8 +3039,9 @@ async fn an_unreadable_image_holder_is_a_conflict() {
 
 /// owed/release-readiness/t13/22: a launch whose caller is already gone
 /// (its stop fired) mints nothing and creates nothing, and the stop records
-/// that it ended the launch. Without the check before the pre-issues it
-/// would mint them and only the check before the create would stop it.
+/// that it ended the launch. It pins the check just before the first
+/// pre-issue: without it the launch would mint them and only the check
+/// before the create would stop it.
 #[tokio::test]
 async fn a_launch_whose_caller_is_already_gone_mints_nothing() {
     let fake = Arc::new(FakeSandboxRegistry::new(0));

@@ -229,13 +229,13 @@ pub enum RecipeLaunchError {
 
     /// The launch's caller went away (its client disconnected, or the daemon
     /// began shutting down) before the launch minted its pre-issues or before
-    /// it began the create (`owed/release-readiness/t13/22`). A stop before
-    /// the pre-issues reserved, prepared and minted nothing. A stop before the
-    /// create revoked the pre-issues first, but leaves what a create refusal
-    /// leaves: a prepared harness folder or image directory stays on disk,
-    /// and any credential handle rows stay, disarmed because each use
-    /// re-validates its revoked capability. A create already under way is
-    /// never interrupted; it runs to its end.
+    /// it began the create (`owed/release-readiness/t13/22`). Either stop
+    /// leaves what a create refusal leaves: a prepared harness folder or image
+    /// directory stays on disk. A stop before the pre-issues minted nothing; a
+    /// stop before the create revoked the pre-issues first, and any credential
+    /// handle rows stay, disarmed because each use re-validates its revoked
+    /// capability. A create already under way is never interrupted; it runs to
+    /// its end.
     #[error("recipe launch stopped: its caller is gone")]
     Stopped,
 
@@ -272,11 +272,12 @@ pub async fn recipe_launch(
 /// setup command ([`SandboxRegistry::exec_in_until`]; one
 /// `sandbox.exec_failed` names the cause) or the wait for the sandbox to
 /// become ready (no row: no command started, so there is no
-/// `sandbox.exec_started` to close). A stop already fired before the
-/// pre-issues, or before the create, ends the launch there with
-/// [`RecipeLaunchError::Stopped`] (`owed/release-readiness/t13/22`; the
-/// pre-issues revoked first in the second case). It never interrupts the
-/// create, which runs to its end either way.
+/// `sandbox.exec_started` to close). The stop is checked at two more points,
+/// just before the first pre-issue and just before the create; a stop fired
+/// by then ends the launch there with [`RecipeLaunchError::Stopped`]
+/// (`owed/release-readiness/t13/22`; the pre-issues revoked first in the
+/// second case). It never interrupts the create, which runs to its end
+/// either way.
 pub async fn recipe_launch_until(
     kernel: &Kernel,
     user_id: UserId,
@@ -345,14 +346,6 @@ pub async fn recipe_launch_until(
             .chain(kernel.harness_collection_canonical.get().cloned())
             .collect();
         harness_folder::check_supplied_paths(&spellings, &own, &params.host_paths)?;
-    }
-    // A caller already gone gets nothing minted (t13/22), and no folder
-    // reserved or prepared on disk for it either. The stop marks itself as
-    // what ended the launch, as the ready wait's does, so the sync door's
-    // shutdown arm answers it.
-    if stop.is_stopped() {
-        stop.mark_ended();
-        return Err(RecipeLaunchError::Stopped);
     }
     let managed = managed_harness(kernel, sandboxes, &recipe, harness_binds, &mut params).await?;
     let image = managed_image(
@@ -448,9 +441,10 @@ pub async fn recipe_launch_until(
             }
         )
     });
-    // And a caller gone during the folder work above still gets nothing
-    // minted (#782's review): the prepared folder stays, as a create
-    // refusal leaves it.
+    // A caller already gone gets nothing minted (t13/22). Any harness folder
+    // or image directory prepared above stays, as a create refusal leaves
+    // it. The stop marks itself as what ended the launch, as the ready wait's
+    // does, so the sync door's shutdown arm answers it.
     if stop.is_stopped() {
         stop.mark_ended();
         return Err(RecipeLaunchError::Stopped);
