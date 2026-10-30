@@ -69,7 +69,7 @@
 
 **[33](./33-a-class-alias-to-a-down-backend-answers-404.md)** a class alias whose only pool is on a down backend still answers 404 — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t13/34: unfiled -->
+**[34](./34-the-per-entry-fleet-use-scope-filter-is-unpinned.md)** the backend-down 503's per-entry fleet-use scope filter is unpinned: `fleet_use_patterns` has no production writer — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t13/35: unfiled -->
 
