@@ -209,7 +209,9 @@ async fn a_down_pool_the_flavor_gate_would_refuse_answers_404() {
 }
 
 #[tokio::test]
-async fn a_down_hosted_pool_answers_404_unless_an_alias_allows_hosted() {
+async fn a_down_hosted_pool_answers_404_even_through_an_allow_hosted_alias() {
+    // A hosted backend reads Unreachable on a credential failure too (a
+    // revoked key), which a retry never clears — so it is never "restarting".
     let h = Harness::new().await;
     let b = h
         .register_backend_custom(
@@ -226,16 +228,11 @@ async fn a_down_hosted_pool_answers_404_unless_an_alias_allows_hosted() {
     mark_down(&h, &b).await;
     h.set_model_alias_with_hosted("hosted-ok", MODEL, true)
         .await;
-    h.set_model_alias("hosted-gated", MODEL).await;
     let s = Served::new(h.state(PolicyPreset::PreferCheapest)).await;
-    // The hosted gate refuses it up, so it is not "restarting" down.
     let (status, retry_after, _) = s.ask(false, MODEL).await;
     assert_eq!((status, retry_after), (404, None));
-    let (status, retry_after, _) = s.ask(false, "hosted-gated").await;
-    assert_eq!((status, retry_after), (404, None));
-    // An alias that widens the gate would route to it up: 503 down.
     let (status, retry_after, _) = s.ask(false, "hosted-ok").await;
-    assert_eq!((status, retry_after.as_deref()), (503, Some("60")));
+    assert_eq!((status, retry_after), (404, None));
     s.stop().await;
 }
 
@@ -309,7 +306,13 @@ impl Peer {
     }
 
     async fn pull_into(&self, fleet: &FleetView) {
-        let views = self
+        self.pull_into_as(fleet, None).await;
+    }
+
+    /// [`Self::pull_into`], optionally claiming `as_id` for the backend — a
+    /// cloned `state.db`'s id collision.
+    async fn pull_into_as(&self, fleet: &FleetView, as_id: Option<BackendInstanceId>) {
+        let mut views: Vec<_> = self
             .h
             .pools
             .list_backends()
@@ -318,12 +321,16 @@ impl Peer {
             .into_iter()
             .filter_map(|b| b.cross_node_view())
             .collect();
-        let pools = self
+        let mut pools = self
             .h
             .pools
             .list_routable_pools(PoolFilter::default())
             .await
             .unwrap();
+        if let Some(id) = as_id {
+            views.iter_mut().for_each(|v| v.id = id);
+            pools.iter_mut().for_each(|p| p.backend_instance = id);
+        }
         fleet.ingest(PEER, views, pools, Some(5), time::OffsetDateTime::now_utc());
     }
 }
@@ -423,6 +430,39 @@ async fn a_down_backend_on_an_absent_peer_answers_the_peer_unreachable_503() {
             "model `{MODEL}` is served only by mesh peer {node} (6f1c2a9e), unreachable right \
              now (asleep or offline); retry once it reconnects"
         )
+    );
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn a_down_peer_view_the_merge_refuses_answers_404() {
+    // A peer view whose backend id collides with a LOCAL backend (a cloned
+    // state.db) is refused by the merge: its model is 404 while up, so it
+    // must stay 404 while down.
+    let h = Harness::new().await;
+    let local = h
+        .register_backend(NOWHERE, BackendKind::Vllm, "other-model", (0.0, 0.0))
+        .await;
+    let peer = Peer::new().await;
+    let fleet = Arc::new(FleetView::new(POLL));
+    peer.pull_into_as(&fleet, Some(local)).await;
+    let s = Served::new(h.state_with_fleet(PolicyPreset::PreferCheapest, fleet.clone())).await;
+    let (status, retry_after, _) = s.ask(true, MODEL).await;
+    assert_eq!((status, retry_after), (404, None), "refused while up");
+    mark_down(&peer.h, &peer.backend).await;
+    peer.pull_into_as(&fleet, Some(local)).await;
+    assert_eq!(
+        fleet
+            .down_backends_for(MODEL, time::OffsetDateTime::now_utc())
+            .len(),
+        1,
+        "the down set holds it; the merge is what refuses it"
+    );
+    let (status, retry_after, _) = s.ask(true, MODEL).await;
+    assert_eq!(
+        (status, retry_after),
+        (404, None),
+        "and so refused while down"
     );
     s.stop().await;
 }

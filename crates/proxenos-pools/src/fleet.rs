@@ -70,6 +70,10 @@ pub struct PeerFleetSlice {
 pub struct DownEntry {
     /// The origin peer's device UUID.
     pub device_uuid: String,
+    /// The down backend's id, from its view — what a caller checks against
+    /// the merged snapshot, so a view the merge refuses (a backend-id
+    /// collision) yields no `503` for a model that would be `404` while up.
+    pub backend: BackendInstanceId,
     /// The down backend's owning node (display-only, from its view).
     pub node: NodeId,
     /// The down backend's engine, from its view — what the flavor gate reads.
@@ -333,6 +337,7 @@ impl FleetView {
                     .filter(|d| d.model_variant_id == model)
                     .map(move |d| DownEntry {
                         device_uuid: uuid.clone(),
+                        backend: d.backend,
                         node: d.node.clone(),
                         kind: d.kind,
                         peer_present,

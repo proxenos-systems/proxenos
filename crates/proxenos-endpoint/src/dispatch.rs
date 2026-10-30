@@ -201,31 +201,16 @@ async fn dispatch_inner(
             // A model that still resolves (an alias to it, or one of its pools
             // is routable but filtered out) can have its servable pool down.
             if err.status() == StatusCode::NOT_FOUND
-                && let Some((target, alias_allow_hosted)) = exact_target(n, &snapshot)
-                && let Some(down) = backend_down_error(
-                    state,
-                    flavor,
-                    &model,
-                    &target,
-                    route_request.allow_hosted || alias_allow_hosted,
-                    &snapshot,
-                )
-                .await?
+                && let Some(target) = exact_target(n, &snapshot)
+                && let Some(down) =
+                    backend_down_error(state, flavor, &model, &target, &snapshot).await?
             {
                 return Err(down);
             }
             return Err(err);
         }
         RouteOutcome::Unresolved => {
-            if let Some(down) = backend_down_error(
-                state,
-                flavor,
-                &model,
-                &model,
-                route_request.allow_hosted,
-                &snapshot,
-            )
-            .await?
+            if let Some(down) = backend_down_error(state, flavor, &model, &model, &snapshot).await?
             {
                 return Err(down);
             }
@@ -558,15 +543,15 @@ async fn emit_route_decided(
 pub const BACKEND_DOWN_RETRY_AFTER_SECS: u32 = 60;
 
 /// The exact model a [`NoEligiblePool`] resolved to — the requested id, or an
-/// alias's `AliasTarget::Model` — with the alias's `allow_hosted`. A class or
+/// alias's `AliasTarget::Model`. A class or
 /// `Any` alias names no single model, so it has none.
-fn exact_target(n: &NoEligiblePool, snapshot: &RegistrySnapshot) -> Option<(String, bool)> {
+fn exact_target(n: &NoEligiblePool, snapshot: &RegistrySnapshot) -> Option<String> {
     match &n.resolution {
-        ResolvedKind::ExactModel(id) => Some((id.clone(), false)),
+        ResolvedKind::ExactModel(id) => Some(id.clone()),
         ResolvedKind::Alias(name) => {
             let alias = snapshot.aliases.get(name)?;
             match &alias.target {
-                AliasTarget::Model(id) => Some((id.clone(), alias.allow_hosted)),
+                AliasTarget::Model(id) => Some(id.clone()),
                 _ => None,
             }
         }
@@ -576,19 +561,25 @@ fn exact_target(n: &NoEligiblePool, snapshot: &RegistrySnapshot) -> Option<(Stri
 /// future/0194: `target` resolved to nothing servable, but a backend that
 /// served it is KNOWN and DOWN — answer `503` + `Retry-After`, not `404`, so a
 /// client that retries 5xx rides out a restart. Known-but-down is an enabled
-/// local pool on an `Unreachable` backend (rows survive a down probe), or a
-/// model a peer last advertised on a backend whose view now reads `Unreachable`
-/// (the fleet view's down set). Either must pass the gates it would face when
-/// up — flavor, the hosted gate, the fleet-use scope — so a model that is `404`
-/// while up is never `503` while down. A down backend on an absent peer is the
-/// peer's outage first: today's peer-unreachable `503`, no `Retry-After`.
+/// pool on a `Local` backend that reads `Unreachable` (rows survive a down
+/// probe), or a model a peer last advertised on a backend whose view now reads
+/// `Unreachable` and survived this snapshot's merge (the fleet view's down set;
+/// peer views are `Local` by construction). Hosted backends never count: a
+/// hosted provider is never a restart case. `Unreachable` is also what a failed
+/// credential records, on a keyed local backend too, so such a backend answers
+/// `503` until its credential is fixed (reconcile WARNs "marking unreachable
+/// (credential)" every pass) — the same class as a backend stopped for good.
+/// Each must pass the gates it would face when up — flavor, the fleet-use
+/// scope, a view the merge kept — so a model that is `404` while up is never
+/// `503` while down (a peer POOL refused for an id collision is not caught: its
+/// view survives). A down backend on an absent peer is the peer's outage
+/// first: today's peer-unreachable `503`, no `Retry-After`.
 /// Pre-forward by construction: `RouterState` is never entered.
 async fn backend_down_error(
     state: &EndpointState,
     flavor: ApiFlavor,
     requested: &str,
     target: &str,
-    allow_hosted: bool,
     snapshot: &RegistrySnapshot,
 ) -> Result<Option<EndpointError>, EndpointError> {
     let pools = state.pool_registry.list_pools(false).await.map_err(|e| {
@@ -600,7 +591,7 @@ async fn backend_down_error(
             && snapshot.backends.get(&p.backend_instance).is_some_and(|b| {
                 b.reachability == Reachability::Unreachable
                     && flavor_admits_kind(flavor, b.kind)
-                    && (allow_hosted || b.sovereignty_default == SovereigntyClass::Local)
+                    && b.sovereignty_default == SovereigntyClass::Local
             })
     });
     if local_down {
@@ -637,6 +628,15 @@ async fn backend_down_error(
         .down_backends_for(target, time::OffsetDateTime::now_utc())
         .into_iter()
         .filter(|e| flavor_admits_kind(flavor, e.kind))
+        // The view must have survived THIS snapshot's merge as the same peer's:
+        // a refused VIEW (a backend-id collision) hides the model while up, so
+        // it must not surface it as down either.
+        .filter(|e| {
+            snapshot
+                .remote_backends
+                .get(&e.backend)
+                .is_some_and(|r| r.origin_device_uuid == e.device_uuid)
+        })
         .collect();
     let present: BTreeSet<(String, String)> = entries
         .iter()
