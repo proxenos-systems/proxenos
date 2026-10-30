@@ -303,6 +303,23 @@ impl Harness {
     /// widening surface for a hosted candidate (the request-level flag is
     /// hard-`false` over HTTP), so the gortyn/1.1 egress-gate tests need it to
     /// get a hosted pool into a real `forward_chain` walk.
+    /// Register `name` as an alias with an arbitrary target (an `Any` or class
+    /// alias, as the seeded `proxenos/default` and `proxenos/mid` are).
+    pub async fn set_alias_target(&self, name: &str, target: AliasTarget) {
+        self.aliases
+            .set_alias(
+                RouteAlias {
+                    name: name.to_string(),
+                    target,
+                    policy: None,
+                    allow_hosted: false,
+                },
+                self.actor,
+            )
+            .await
+            .unwrap();
+    }
+
     pub async fn set_model_alias_with_hosted(&self, name: &str, model: &str, allow_hosted: bool) {
         self.aliases
             .set_alias(

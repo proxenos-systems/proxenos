@@ -200,7 +200,7 @@ async fn dispatch_inner(
             let err = no_eligible_error(flavor, &model, n, &snapshot);
             // A model that still resolves (an alias to it, or one of its pools
             // is routable but filtered out) can have its servable pool down.
-            let Some(target) = exact_target(n, &snapshot) else {
+            let Some(target) = down_target(n, &snapshot) else {
                 return Err(err);
             };
             if err.status() == StatusCode::NOT_FOUND {
@@ -221,7 +221,9 @@ async fn dispatch_inner(
             return Err(err);
         }
         RouteOutcome::Unresolved => {
-            if let Some(down) = backend_down_error(state, flavor, &model, &model, &snapshot).await?
+            let target = DownTarget::Model(model.clone());
+            if let Some(down) =
+                backend_down_error(state, flavor, &model, &target, &snapshot).await?
             {
                 return Err(down);
             }
@@ -553,19 +555,45 @@ async fn emit_route_decided(
 /// also the longest wait the common SDKs honour.
 pub const BACKEND_DOWN_RETRY_AFTER_SECS: u32 = 60;
 
-/// The exact model a [`NoEligiblePool`] resolved to — the requested id, or an
-/// alias's `AliasTarget::Model`. A class or
-/// `Any` alias names no single model, so it has none.
-fn exact_target(n: &NoEligiblePool, snapshot: &RegistrySnapshot) -> Option<String> {
-    match &n.resolution {
-        ResolvedKind::ExactModel(id) => Some(id.clone()),
-        ResolvedKind::Alias(name) => {
-            let alias = snapshot.aliases.get(name)?;
-            match &alias.target {
-                AliasTarget::Model(id) => Some(id.clone()),
-                _ => None,
-            }
+/// What a refusal's down check looks for.
+enum DownTarget {
+    /// One exact model: the requested id, or an alias's `AliasTarget::Model`.
+    Model(String),
+    /// Any model: an `AliasTarget::Any` alias (every seeded brokered recipe's
+    /// `proxenos/default`) declares no floor, so any servable down pool is the
+    /// one it would have used.
+    Any,
+}
+
+impl DownTarget {
+    fn admits(&self, model: &str) -> bool {
+        match self {
+            Self::Model(m) => m == model,
+            Self::Any => true,
         }
+    }
+}
+
+impl std::fmt::Display for DownTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Model(m) => f.write_str(m),
+            Self::Any => f.write_str("<any model>"),
+        }
+    }
+}
+
+/// What a [`NoEligiblePool`]'s down check looks for. A class alias has none:
+/// telling whether a down model meets the floor needs its class, which the
+/// peer down set does not carry (owed/release-readiness/t13/33).
+fn down_target(n: &NoEligiblePool, snapshot: &RegistrySnapshot) -> Option<DownTarget> {
+    match &n.resolution {
+        ResolvedKind::ExactModel(id) => Some(DownTarget::Model(id.clone())),
+        ResolvedKind::Alias(name) => match &snapshot.aliases.get(name)?.target {
+            AliasTarget::Model(id) => Some(DownTarget::Model(id.clone())),
+            AliasTarget::Any => Some(DownTarget::Any),
+            AliasTarget::Class(_) => None,
+        },
     }
 }
 
@@ -594,7 +622,7 @@ async fn backend_down_error(
     state: &EndpointState,
     flavor: ApiFlavor,
     requested: &str,
-    target: &str,
+    target: &DownTarget,
     snapshot: &RegistrySnapshot,
 ) -> Result<Option<EndpointError>, EndpointError> {
     if let Some(down) = local_down_error(state, flavor, requested, target, snapshot).await? {
@@ -609,7 +637,7 @@ async fn local_down_error(
     state: &EndpointState,
     flavor: ApiFlavor,
     requested: &str,
-    target: &str,
+    target: &DownTarget,
     snapshot: &RegistrySnapshot,
 ) -> Result<Option<EndpointError>, EndpointError> {
     // A failed read is a 500, as `build_snapshot`'s own read failure is: it
@@ -620,7 +648,7 @@ async fn local_down_error(
         EndpointError::internal(flavor, "registry read failed")
     })?;
     let local_down = pools.iter().any(|p| {
-        p.model_variant_id == target
+        target.admits(&p.model_variant_id)
             && snapshot.backends.get(&p.backend_instance).is_some_and(|b| {
                 b.reachability == Reachability::Unreachable
                     && flavor_admits_kind(flavor, b.kind)
@@ -656,22 +684,25 @@ fn peer_down_error(
     state: &EndpointState,
     flavor: ApiFlavor,
     requested: &str,
-    target: &str,
+    target: &DownTarget,
     snapshot: &RegistrySnapshot,
 ) -> Option<EndpointError> {
     let Some(fleet) = &state.fleet_view else {
         return None;
     };
-    let in_scope = snapshot
-        .fleet_use_patterns
-        .as_ref()
-        .is_none_or(|ps| ps.iter().any(|p| target.starts_with(p.as_str())));
-    if !in_scope {
-        return None;
-    }
-    let entries: Vec<_> = fleet
-        .down_backends_for(target, time::OffsetDateTime::now_utc())
+    let now = time::OffsetDateTime::now_utc();
+    let candidates = match target {
+        DownTarget::Model(m) => fleet.down_backends_for(m, now),
+        DownTarget::Any => fleet.down_backends_any(now),
+    };
+    let entries: Vec<_> = candidates
         .into_iter()
+        .filter(|e| {
+            snapshot.fleet_use_patterns.as_ref().is_none_or(|ps| {
+                ps.iter()
+                    .any(|p| e.model_variant_id.starts_with(p.as_str()))
+            })
+        })
         .filter(|e| flavor_admits_kind(flavor, e.kind))
         // The view must have survived THIS snapshot's merge as the same peer's:
         // a refused VIEW (a backend-id collision) hides the model while up, so

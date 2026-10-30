@@ -16,7 +16,7 @@ use proxenos_pools::{
     BackendInstanceId, BackendKind, FleetView, PoolFilter, PoolRegistry, Residency,
     SovereigntyClass,
 };
-use proxenos_routing::PolicyPreset;
+use proxenos_routing::{AliasTarget, CapabilityClass, PolicyPreset};
 use tokio_util::sync::CancellationToken;
 
 use crate::common::Harness;
@@ -592,5 +592,88 @@ async fn a_present_peers_down_backend_does_not_hide_the_asleep_peer() {
     );
     assert!(!msg.contains("(b20d7c55)"), "does not swap in B: {msg}");
     assert_eq!(outcomes(&h).await, ["no_eligible"]);
+    s.stop().await;
+}
+
+// --- Any and class aliases ----------------------------------------------------
+
+#[tokio::test]
+async fn an_any_alias_whose_only_pool_is_down_answers_503() {
+    // Every seeded brokered recipe sends `proxenos/default`, an Any alias: a
+    // restart of the seat's only servable backend must not read as a 404.
+    let h = Harness::new().await;
+    let b = h
+        .register_backend(NOWHERE, BackendKind::Vllm, MODEL, (0.0, 0.0))
+        .await;
+    mark_down(&h, &b).await;
+    h.set_alias_target("proxenos/default", AliasTarget::Any)
+        .await;
+    let s = Served::new(h.state(PolicyPreset::PreferCheapest)).await;
+    for anthropic in [true, false] {
+        let (status, retry_after, body) = s.ask(anthropic, "proxenos/default").await;
+        assert_eq!(
+            (status, retry_after.as_deref()),
+            (503, Some("60")),
+            "{body}"
+        );
+        assert!(
+            message(anthropic, &body)
+                .starts_with("model `proxenos/default` is served by a backend on this seat"),
+            "{body}"
+        );
+    }
+    assert_eq!(outcomes(&h).await, ["no_eligible", "no_eligible"]);
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn an_any_alias_whose_only_pool_is_a_peers_down_backend_answers_503() {
+    let peer = Peer::new().await;
+    let fleet = Arc::new(FleetView::new(POLL));
+    peer.pull_into(&fleet).await;
+    mark_down(&peer.h, &peer.backend).await;
+    peer.pull_into(&fleet).await;
+
+    let h = Harness::new().await;
+    h.set_alias_target("proxenos/default", AliasTarget::Any)
+        .await;
+    let s = Served::new(h.state_with_fleet(PolicyPreset::PreferCheapest, fleet)).await;
+    let (status, retry_after, body) = s.ask(true, "proxenos/default").await;
+    assert_eq!(
+        (status, retry_after.as_deref()),
+        (503, Some("60")),
+        "{body}"
+    );
+    assert!(message(true, &body).contains("(6f1c2a9e)"), "{body}");
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn an_any_alias_with_nothing_down_still_answers_404() {
+    // Nothing registered at all: the Any alias resolves to no pool, and no
+    // backend is known-down, so the 404 stands.
+    let h = Harness::new().await;
+    h.set_alias_target("proxenos/default", AliasTarget::Any)
+        .await;
+    let s = Served::new(h.state(PolicyPreset::PreferCheapest)).await;
+    let (status, retry_after, _) = s.ask(true, "proxenos/default").await;
+    assert_eq!((status, retry_after), (404, None));
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn a_class_alias_whose_only_pool_is_down_still_answers_404() {
+    // The stated carve-out: a class floor needs the down model's class, which
+    // the peer down set does not carry, so class aliases keep the 404.
+    let h = Harness::new().await;
+    let b = h
+        .register_backend(NOWHERE, BackendKind::Vllm, MODEL, (0.0, 0.0))
+        .await;
+    mark_down(&h, &b).await;
+    h.set_alias_target("proxenos/mid", AliasTarget::Class(CapabilityClass::Mid))
+        .await;
+    let s = Served::new(h.state(PolicyPreset::PreferCheapest)).await;
+    let (status, retry_after, _) = s.ask(true, "proxenos/mid").await;
+    assert_eq!((status, retry_after), (404, None));
     s.stop().await;
 }

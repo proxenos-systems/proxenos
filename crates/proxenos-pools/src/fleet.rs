@@ -70,6 +70,8 @@ pub struct PeerFleetSlice {
 pub struct DownEntry {
     /// The origin peer's device UUID.
     pub device_uuid: String,
+    /// The model the peer advertised on the down backend.
+    pub model_variant_id: String,
     /// The down backend's id, from its view — what a caller checks against
     /// the merged snapshot, so a view the merge refuses (a backend-id
     /// collision) yields no `503` for a model that would be `404` while up.
@@ -331,6 +333,16 @@ impl FleetView {
     /// sorted by `device_uuid`. Empty when none did. Each entry's
     /// `peer_present` folds freshness in exactly as [`Self::read`] does.
     pub fn down_backends_for(&self, model: &str, now: OffsetDateTime) -> Vec<DownEntry> {
+        self.down_entries(|m| m == model, now)
+    }
+
+    /// Every peer model on a backend now known down, whatever the model —
+    /// what an `Any` alias that resolved to nothing servable asks.
+    pub fn down_backends_any(&self, now: OffsetDateTime) -> Vec<DownEntry> {
+        self.down_entries(|_| true, now)
+    }
+
+    fn down_entries(&self, wanted: impl Fn(&str) -> bool, now: OffsetDateTime) -> Vec<DownEntry> {
         let inner = self.inner.read().unwrap_or_else(PoisonError::into_inner);
         let mut entries: Vec<DownEntry> = inner
             .iter()
@@ -338,9 +350,10 @@ impl FleetView {
                 let peer_present = self.reads_present(&e.slice, now);
                 e.down
                     .iter()
-                    .filter(|d| d.model_variant_id == model)
+                    .filter(|d| wanted(&d.model_variant_id))
                     .map(move |d| DownEntry {
                         device_uuid: uuid.clone(),
+                        model_variant_id: d.model_variant_id.clone(),
                         backend: d.backend,
                         node: d.node.clone(),
                         kind: d.kind,
