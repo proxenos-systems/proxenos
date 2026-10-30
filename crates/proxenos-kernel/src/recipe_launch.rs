@@ -1024,10 +1024,12 @@ const REVOKE_REASON_CALLER_GONE: &str = "recipe_launch: its caller is gone";
 /// failed create (the gortyn/5.3 security review's U2; the module docs), or a
 /// stop before the create (t13/22). `reason` says which. Best effort: a
 /// revocation that fails is logged and the rest still run, and the launch's
-/// own error is what the caller gets. The engine commits a revocation before
-/// it appends `capability.revoked`, so a failed call may have revoked the
-/// capability without its row; one it did not revoke is still session-bound,
-/// and session close revokes it.
+/// own error is what the caller gets. Each `capability.revoked` row names the
+/// capability's owner (this launch's user) and `session_id`. The engine
+/// commits a revocation before its rows, so a revoke always takes effect and a
+/// failed call may have revoked the capability without its row (`future/0156`,
+/// an audit-store fault); one it did not revoke is still session-bound, and
+/// session close revokes it.
 async fn revoke_after_failed_create(
     kernel: &Kernel,
     preissued: &[CapabilityId],

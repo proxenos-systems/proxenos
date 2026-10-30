@@ -3579,6 +3579,7 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
             agent_forward,
             agent_approval,
             ssh,
+            ssh_private,
         } => {
             recipe_register(
                 conn,
@@ -3593,6 +3594,7 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
                 agent_forward.as_deref(),
                 *agent_approval,
                 ssh,
+                ssh_private,
             )
             .await
         }
@@ -3600,6 +3602,11 @@ async fn recipe_dispatch(conn: &mut Connection, cmd: &cli::RecipeCommand) -> any
         cli::RecipeCommand::List { include_disabled } => recipe_list(conn, *include_disabled).await,
         cli::RecipeCommand::Get { recipe_id } => recipe_get(conn, recipe_id).await,
         cli::RecipeCommand::Policy { recipe_id } => recipe_policy(conn, recipe_id).await,
+        cli::RecipeCommand::AllowPrivate {
+            recipe_id,
+            host,
+            off,
+        } => recipe_allow_private(conn, recipe_id, host, !*off).await,
         cli::RecipeCommand::Launch {
             recipe_id,
             workspace,
@@ -3640,6 +3647,7 @@ async fn recipe_register(
     agent_forward: Option<&str>,
     agent_approval: cli::AgentApprovalArg,
     ssh: &[String],
+    ssh_private: &[String],
 ) -> anyhow::Result<Value> {
     let capability_id = recipe_manage_cap(conn).await?;
     let recipe = build_registered_recipe(
@@ -3654,6 +3662,7 @@ async fn recipe_register(
         agent_forward,
         agent_approval,
         ssh,
+        ssh_private,
     )?;
     register_built_recipe(conn, &capability_id, &recipe).await
 }
@@ -3673,6 +3682,7 @@ fn build_registered_recipe(
     agent_forward: Option<&str>,
     agent_approval: cli::AgentApprovalArg,
     ssh: &[String],
+    ssh_private: &[String],
 ) -> anyhow::Result<proxenos_recipes::HarnessRecipe> {
     // `--interactive --tier virtualized` is accepted since 2026-09-24: the
     // operator widened the subscription runbook to the VM tier
@@ -3795,7 +3805,12 @@ fn build_registered_recipe(
     recipe
         .network_policy
         .allowed_destinations
-        .extend(ssh_destinations(ssh)?);
+        .extend(ssh_destinations("--ssh", ssh)?);
+    recipe.network_policy.allowed_destinations.extend(
+        ssh_destinations("--ssh-private", ssh_private)?
+            .into_iter()
+            .map(|d| d.with_private_addresses(true)),
+    );
     recipe.validate()?;
     Ok(recipe)
 }
@@ -3806,7 +3821,10 @@ fn build_registered_recipe(
 /// LAST colon and a host still holding one is refused: an IPv6 literal
 /// would parse as host `::1` port `2222` or `::` port `1`, and neither is
 /// what was typed.
-fn ssh_destinations(specs: &[String]) -> anyhow::Result<Vec<proxenos_recipes::AllowedDestination>> {
+fn ssh_destinations(
+    flag: &str,
+    specs: &[String],
+) -> anyhow::Result<Vec<proxenos_recipes::AllowedDestination>> {
     specs
         .iter()
         .map(|spec| {
@@ -3814,24 +3832,24 @@ fn ssh_destinations(specs: &[String]) -> anyhow::Result<Vec<proxenos_recipes::Al
                 Some((host, port)) => {
                     let port: u16 = port
                         .parse()
-                        .map_err(|e| anyhow!("--ssh {spec}: port {port:?} is not a u16: {e}"))?;
+                        .map_err(|e| anyhow!("{flag} {spec}: port {port:?} is not a u16: {e}"))?;
                     (host, vec![port])
                 }
                 None => (spec.as_str(), vec![]),
             };
             if host.contains(':') {
                 return Err(anyhow!(
-                    "--ssh {spec}: IPv6 literals are not accepted — use a hostname"
+                    "{flag} {spec}: IPv6 literals are not accepted — use a hostname"
                 ));
             }
             let pattern = proxenos_recipes::DnsHostPattern::parse(host)
-                .map_err(|e| anyhow!("--ssh {spec}: {e}"))?;
+                .map_err(|e| anyhow!("{flag} {spec}: {e}"))?;
             proxenos_recipes::AllowedDestination::new(
                 pattern,
                 ports,
                 vec![proxenos_recipes::Protocol::Ssh],
             )
-            .map_err(|e| anyhow!("--ssh {spec}: {e}"))
+            .map_err(|e| anyhow!("{flag} {spec}: {e}"))
         })
         .collect()
 }
@@ -3968,6 +3986,75 @@ async fn recipe_policy(conn: &mut Connection, recipe_id: &str) -> anyhow::Result
             .as_ref()
             .map(network_policy_json)
             .unwrap_or(Value::Null))
+    )
+}
+
+/// `recipe allow-private` (future/0158): load the recipe, set the opt-in on
+/// every destination whose host pattern is exactly `host` (parsed, so the
+/// spelling normalizes as stored patterns do), and write it back in place
+/// with `UpdateRecipe`, compare-and-swap on the loaded descriptor's hash —
+/// the recipe keeps its id, and the update passes the store's write doors.
+async fn recipe_allow_private(
+    conn: &mut Connection,
+    recipe_id: &str,
+    host: &str,
+    allow: bool,
+) -> anyhow::Result<Value> {
+    let capability_id = recipe_manage_cap(conn).await?;
+    let pattern =
+        proxenos_recipes::DnsHostPattern::parse(host).map_err(|e| anyhow!("host {host:?}: {e}"))?;
+    let frame = proto::ClientFrame {
+        request_id: 83,
+        body: Some(proto::client_frame::Body::GetRecipe(
+            proto::GetRecipeRequest {
+                capability_id: capability_id.clone(),
+                recipe_id: recipe_id.to_string(),
+            },
+        )),
+    };
+    let loaded = send_and_match!(
+        conn,
+        frame,
+        "GetRecipe",
+        proto::server_frame::Body::GetRecipe,
+        r => r.recipe.ok_or_else(|| anyhow!("GetRecipe returned no descriptor"))
+    )?;
+    let mut recipe = proxenos_recipes::codec::proto_to_recipe(loaded)?;
+    let expected = proxenos_recipes::content_hash(&recipe)?;
+    let mut changed = 0usize;
+    for destination in &mut recipe.network_policy.allowed_destinations {
+        if destination.host_pattern == pattern {
+            destination.allow_private_addresses = allow;
+            changed += 1;
+        }
+    }
+    if changed == 0 {
+        return Err(anyhow!(
+            "recipe {recipe_id} has no destination whose host pattern is {host:?}"
+        ));
+    }
+    let frame = proto::ClientFrame {
+        request_id: 104,
+        body: Some(proto::client_frame::Body::UpdateRecipe(
+            proto::UpdateRecipeRequest {
+                capability_id,
+                recipe: Some(proxenos_recipes::codec::recipe_to_proto(&recipe)),
+                expected_content_hash: expected,
+            },
+        )),
+    };
+    send_and_match!(
+        conn,
+        frame,
+        "UpdateRecipe",
+        proto::server_frame::Body::UpdateRecipe,
+        r => Ok(json!({
+            "recipe_id": recipe_id,
+            "host": host,
+            "allow_private_addresses": allow,
+            "destinations_changed": changed,
+            "recipe_content_hash": r.recipe_content_hash,
+        }))
     )
 }
 
@@ -4406,7 +4493,13 @@ fn network_policy_json(p: &cap_proto::NetworkPolicyProto) -> Value {
                     _ => "unspecified",
                 })
                 .collect();
-            json!({ "host": host, "ports": d.ports, "protocols": protocols })
+            json!({
+                "host": host,
+                "ports": d.ports,
+                "protocols": protocols,
+                // future/0158: absent on the wire means false.
+                "allow_private_addresses": d.allow_private_addresses.unwrap_or(false),
+            })
         })
         .collect::<Vec<_>>();
     json!({
@@ -5008,6 +5101,7 @@ mod register_tier_tests {
             None,
             cli::AgentApprovalArg::Deny,
             &[],
+            &[],
         )
         .unwrap_or_else(|e| panic!("{harness:?} interactive={interactive} {tier:?}: {e}"))
         .kind_requested
@@ -5066,6 +5160,7 @@ mod register_approval_tests {
             brokering,
             forward,
             rung,
+            &[],
             &[],
         )
     }
@@ -5201,11 +5296,14 @@ mod ssh_destination_tests {
 
     #[test]
     fn ssh_destinations_parses_host_and_host_port_and_refuses_bad_specs() {
-        let ok = ssh_destinations(&[
-            "github.com".into(),
-            "localhost:2222".into(),
-            "*.corp.example".into(),
-        ])
+        let ok = ssh_destinations(
+            "--ssh",
+            &[
+                "github.com".into(),
+                "localhost:2222".into(),
+                "*.corp.example".into(),
+            ],
+        )
         .unwrap();
         let rows: Vec<_> = ok.iter().map(row).collect();
         assert_eq!(
@@ -5216,13 +5314,67 @@ mod ssh_destination_tests {
                 ("*.corp.example".to_string(), vec![], vec![Protocol::Ssh]),
             ]
         );
-        assert!(ssh_destinations(&[]).unwrap().is_empty());
+        assert!(ssh_destinations("--ssh", &[]).unwrap().is_empty());
         for bad in ["x:0", "x:abc", "x:1:2", "::1", "[::1]:22", ":22", "x:", ""] {
-            let err = ssh_destinations(&[bad.to_string()])
+            let err = ssh_destinations("--ssh", &[bad.to_string()])
                 .expect_err(bad)
                 .to_string();
             assert!(err.starts_with("--ssh "), "{bad}: {err}");
         }
+    }
+
+    /// `--ssh-private` (future/0158) lands as an `Ssh` row with the
+    /// private-address opt-in set, beside a plain `--ssh` row without it, and
+    /// the JSON view prints the bit for both (absent on the wire = false).
+    #[test]
+    fn ssh_private_rows_carry_the_opt_in_and_the_view_prints_it() {
+        let r = build_registered_recipe(
+            "t",
+            cli::HarnessArg::ClaudeCode,
+            None,
+            None,
+            None,
+            false,
+            cli::TierArg::Container,
+            false,
+            None,
+            cli::AgentApprovalArg::Deny,
+            &["github.com".into()],
+            &["nas.lan.example:2222".into()],
+        )
+        .unwrap();
+        let ssh: Vec<_> = r
+            .network_policy
+            .allowed_destinations
+            .iter()
+            .filter(|d| d.protocols == [Protocol::Ssh])
+            .map(|d| (row(d).0, d.allow_private_addresses))
+            .collect();
+        assert_eq!(
+            ssh,
+            [
+                ("github.com".to_string(), false),
+                ("nas.lan.example".to_string(), true),
+            ]
+        );
+        let wire = proxenos_recipes::codec::recipe_to_proto(&r)
+            .network_policy
+            .expect("a registered recipe carries its policy");
+        let view = network_policy_json(&wire);
+        let printed: Vec<_> = view["allowed_destinations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| (d["host"].clone(), d["allow_private_addresses"].clone()))
+            .collect();
+        assert!(
+            printed.contains(&(json!("nas.lan.example"), json!(true))),
+            "{view}"
+        );
+        assert!(
+            printed.contains(&(json!("github.com"), json!(false))),
+            "{view}"
+        );
     }
 
     /// Nothing else in the tree pins that the recipe hash moves with the
@@ -5235,7 +5387,7 @@ mod ssh_destination_tests {
         with_ssh
             .network_policy
             .allowed_destinations
-            .extend(ssh_destinations(&["localhost:2222".into()]).unwrap());
+            .extend(ssh_destinations("--ssh", &["localhost:2222".into()]).unwrap());
         with_ssh.validate().unwrap();
         assert_ne!(
             proxenos_recipes::content_hash(&plain).unwrap(),

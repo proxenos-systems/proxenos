@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-sandbox/src/backend/native_windows_vm.rs b/crates/proxenos-sandbox/src/backend/native_windows_vm.rs
+index bfe20280..08965bc4 100644
+--- a/crates/proxenos-sandbox/src/backend/native_windows_vm.rs
++++ b/crates/proxenos-sandbox/src/backend/native_windows_vm.rs
+@@ -1242,7 +1242,6 @@ impl NativeWindowsVmBackend {
+         if let Some(egress) = &self.egress {
+             egress.unregister_sandbox_policy(sandbox_id).await;
+         }
+-        self.forfeit_pending_handshake(sandbox_id).await;
+         let Err(close) = self.close_uvm(sandbox_id).await else {
+             return SandboxError::Backend(format!("audit append: {audit_err}"));
+         };

@@ -58,9 +58,14 @@ pub(crate) fn capability_error_wire_code(err: &CapabilityError) -> (&'static str
 /// stays lenient (a stored pre-rule row must keep listing and revoking), so
 /// the rule runs here, before persistence. Attenuation's subset check does
 /// not establish it: a legacy `*.mesh` parent admits `bad.mesh` as a child.
-fn check_grant_mesh_shape(grant: &CapabilityGrant) -> Result<(), CapabilityError> {
+/// future/0158's write-door address rule rides the same two doors for the
+/// same reasons (a legacy `localhost` parent admits a `localhost` child).
+fn check_grant_write_rules(grant: &CapabilityGrant) -> Result<(), CapabilityError> {
     match grant {
-        CapabilityGrant::NetworkPolicy(policy) => policy.check_mesh_shape().map(drop),
+        CapabilityGrant::NetworkPolicy(policy) => {
+            policy.check_mesh_shape()?;
+            policy.check_write_addresses()
+        }
         _ => Ok(()),
     }
 }
@@ -298,7 +303,7 @@ pub(crate) async fn handle_issue_capability(
             return Ok(());
         }
     };
-    if let Err(e) = check_grant_mesh_shape(&grant) {
+    if let Err(e) = check_grant_write_rules(&grant) {
         return map_capability_error_to_wire(conn, request_id, e).await;
     }
 
@@ -428,7 +433,7 @@ pub(crate) async fn handle_attenuate_capability(
             return Ok(());
         }
     };
-    if let Err(e) = check_grant_mesh_shape(&child_grant) {
+    if let Err(e) = check_grant_write_rules(&child_grant) {
         return map_capability_error_to_wire(conn, request_id, e).await;
     }
     let binding = match parse_binding_string(&req.binding, session_id, user_id) {

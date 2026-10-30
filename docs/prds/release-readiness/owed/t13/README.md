@@ -55,17 +55,17 @@
 
 **[26](./26-a-windows-seat-keeps-the-post-sleep-wedge.md)** a Windows seat keeps the post-sleep wedge on its cached ssh and agent connections — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t13/27: unfiled -->
+**[27](./27-the-recipe-editor-cannot-set-the-private-address-opt-in.md)** the recipe editor cannot set a destination's private-address opt-in — Owed · deferred-feature · cost.
 
 **[28](./28-the-backend-down-warn-is-per-request.md)** the backend-down WARN fires on every refused request — Owed · hardening · fix-optimization.
 
 **[29](./29-lm-studio-and-omlx-take-an-empty-catalog-as-reachable.md)** LM Studio and oMLX take an empty catalog as a reachable probe with no pools — Owed · defect · moderate · cost.
 
-<!-- owed/release-readiness/t13/30: unfiled -->
+**[30](./30-hcs-create-call-into-its-append-rollback-is-unpinned.md)** HCS create's call into its append rollback is unpinned — Owed · defect · low · cost.
 
 **[31](./31-a-probe-failure-records-no-cause.md)** a probe failure records no cause, so a refused credential reads as a down backend — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/32: unfiled -->
+**[32](./32-the-mesh-shape-rule-judges-the-whole-policy-at-update.md)** the mesh-shape rule still judges the whole policy at a recipe update — Owed · limitation · later-phase.
 
 **[33](./33-a-class-alias-to-a-down-backend-answers-404.md)** a class alias whose only pool is on a down backend still answers 404 — Owed · defect · low · cost.
 

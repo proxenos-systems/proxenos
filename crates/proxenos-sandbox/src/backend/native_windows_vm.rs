@@ -1073,24 +1073,7 @@ impl NativeWindowsVmBackend {
         let event =
             proxenos_audit::build_event(payload, Some(owner), Some(by_session), owning_task, None);
         if let Err(e) = self.audit.append(event).await {
-            // future/0155, the Firecracker twin's shape: the caller never
-            // learns this id, so a UVM left running here would hold its
-            // harness image until the wall clock. Unregister egress, then
-            // `destroy()`'s own gated close (flush, shutdown, release only on
-            // the helper's confirmation); no terminal event (there is no
-            // `sandbox.created` for it to close).
-            if let Some(egress) = &self.egress {
-                egress.unregister_sandbox_policy(sandbox_id).await;
-            }
-            if let Err(close) = self.close_uvm(sandbox_id).await {
-                tracing::warn!(
-                    sandbox_id = %sandbox_id,
-                    error = %close,
-                    "create: the sandbox.created append failed and the rollback did not close \
-                     the row; egress is unregistered (future/0155)"
-                );
-            }
-            return Err(SandboxError::Backend(format!("audit append: {e}")));
+            return Err(self.roll_back_failed_append(sandbox_id, e).await);
         }
 
         Ok(sandbox)
@@ -1232,6 +1215,72 @@ impl NativeWindowsVmBackend {
         Ok(())
     }
 
+    /// future/0155: `create`'s rollback when its `sandbox.created` append
+    /// fails, after the row, the active entry, the supervisor and the egress
+    /// policy exist (the Firecracker twin's shape, #701). The caller never
+    /// learns this id, so a UVM left running here would hold its harness
+    /// image until the wall clock. First, before any stop: unregister the
+    /// egress policy and forfeit the pending handshake. Then `destroy()`'s
+    /// own gated close (flush, shutdown, release only on the helper's
+    /// confirmation). A shutdown the helper does not confirm claims nothing:
+    /// the row and entry stay ACTIVE until the wall clock closes them, a
+    /// destroy, or the next start's reconcile (this tier's supervisor has no
+    /// spontaneous-exit arm). Unregistering egress refuses only NEW
+    /// connections: a tunnel spliced before the refused append, and the UVM's
+    /// control, egress and inference accept loops, stay up until then.
+    /// A confirmed shutdown whose row write then fails leaves the row ACTIVE
+    /// with no entry until the next start's reconcile, and the caller reads
+    /// the bare audit error (the T7a twins' shape). No terminal event: there is no `sandbox.created` for
+    /// it to close. Returns the error `create` returns.
+    async fn roll_back_failed_append(
+        &self,
+        sandbox_id: SandboxId,
+        audit_err: impl std::fmt::Display,
+    ) -> SandboxError {
+        // Released here, ahead of the stop, on purpose: the close releases
+        // both again on a confirmed stop, and both are idempotent.
+        if let Some(egress) = &self.egress {
+            egress.unregister_sandbox_policy(sandbox_id).await;
+        }
+        self.forfeit_pending_handshake(sandbox_id).await;
+        let Err(close) = self.close_uvm(sandbox_id).await else {
+            return SandboxError::Backend(format!("audit append: {audit_err}"));
+        };
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            error = %close,
+            "create: the sandbox.created append failed and the rollback did not close \
+             the row; egress is unregistered (future/0155)"
+        );
+        // The caller never learns this id; say what may be left.
+        if self.active_vms.read().await.contains_key(&sandbox_id) {
+            return SandboxError::Backend(format!(
+                "audit append: {audit_err}; sandbox {sandbox_id} may still be running; its row \
+                 stays active for its wall clock"
+            ));
+        }
+        SandboxError::Backend(format!("audit append: {audit_err}"))
+    }
+
+    /// Drop a sandbox's pending handshake (a failed create's rollback, before
+    /// its stop, and the close's release, after one; ONE list; the #773
+    /// shape): the nonce, so no hello from then on completes, and the
+    /// credentials, so no `CredentialEnv` is sent. A hello that took the
+    /// nonce first keeps its channel. This tier fills only these two of the
+    /// control host's pending maps.
+    async fn forfeit_pending_handshake(&self, sandbox_id: SandboxId) {
+        self.control
+            .pending_nonces
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
+            .pending_credentials
+            .write()
+            .await
+            .remove(&sandbox_id);
+    }
+
     /// The gated close [`Self::destroy`] runs before its audit, shared with
     /// `create`'s audit-append rollback (future/0155, the Firecracker twin's
     /// `close_vm`). `Ok(true)` = the helper confirmed the stop and the row is
@@ -1274,8 +1323,9 @@ impl NativeWindowsVmBackend {
                 sandbox_id = %sandbox_id,
                 %vm_id,
                 error = %format!("{e:#}"),
-                "destroy: unconfirmed; the sandbox stays ACTIVE with its entry intact — \
-                 retry destroy"
+                "close: the shutdown is unconfirmed; the sandbox stays ACTIVE with its \
+                 entry intact (a destroy can be retried; a create rollback leaves it to the \
+                 wall clock)"
             );
             SandboxError::Backend(format!(
                 "shutdown Windows UVM {vm_id} for sandbox {sandbox_id}: {e:#}"
@@ -1302,16 +1352,7 @@ impl NativeWindowsVmBackend {
         }
 
         self.vm_attribution.write().await.remove(&active.vm_id);
-        self.control
-            .pending_nonces
-            .write()
-            .await
-            .remove(&sandbox_id);
-        self.control
-            .pending_credentials
-            .write()
-            .await
-            .remove(&sandbox_id);
+        self.forfeit_pending_handshake(sandbox_id).await;
         self.control
             .live_control_channels
             .write()
@@ -4298,5 +4339,251 @@ mod tests {
         .execute(pool)
         .await
         .unwrap();
+    }
+
+    /// What `create`'s future/0155 rollback left behind on a seeded live UVM.
+    struct RollbackOutcome {
+        err: SandboxError,
+        /// (pending nonce, pending credentials) when the helper saw the
+        /// shutdown, or `None` if it never did.
+        pending_at_shutdown: Option<(bool, bool)>,
+        entry_kept: bool,
+        row_reason: Option<TerminationReason>,
+        egress_registered: bool,
+        pending_after: (bool, bool),
+        terminal_events: usize,
+    }
+
+    /// Drive `roll_back_failed_append` on a UVM seeded by
+    /// [`register_live_uvm`], with an egress policy registered and a pending
+    /// nonce and credentials, against a helper that parks the shutdown until
+    /// the test has read the pending maps, then answers `shutdown_ok`. A
+    /// hermetic `create` cannot reach the append (its HvSocket bind needs a
+    /// real compute system), so `create`'s call is the live leg's.
+    async fn roll_back_over(shutdown_ok: bool) -> RollbackOutcome {
+        use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
+        use proxenos_ipc::Listener;
+        use proxenos_proto::hcs_helper::{HelperRequest, HelperResponse, helper_request};
+
+        let pipe = format!(
+            r"\\.\pipe\proxenos-create-rollback-{}-{}",
+            std::process::id(),
+            Uuid::new_v4()
+        );
+        let listener = Listener::bind_pipe(pipe.clone()).expect("bind parking helper pipe");
+        let (entered_tx, mut entered_rx) = tokio::sync::mpsc::channel::<()>(1);
+        let release = Arc::new(tokio::sync::Notify::new());
+        let server = {
+            let release = Arc::clone(&release);
+            tokio::spawn(async move {
+                while let Ok((_peer, mut conn)) = listener.accept().await {
+                    let Ok(Some(req)) = conn.recv::<HelperRequest>().await else {
+                        continue;
+                    };
+                    let shutdown = matches!(req.body, Some(helper_request::Body::Shutdown(_)));
+                    if shutdown {
+                        let _ = entered_tx.send(()).await;
+                        release.notified().await;
+                    }
+                    let ok = !shutdown || shutdown_ok;
+                    let _ = conn
+                        .send(&HelperResponse {
+                            request_id: req.request_id,
+                            ok,
+                            error: if ok { String::new() } else { "injected".into() },
+                        })
+                        .await;
+                }
+            })
+        };
+
+        let tmp = TempDir::new().unwrap();
+        let env = test_env_inner(&tmp, Some(HelperClient::new(pipe)), true).await;
+        let egress = env
+            .egress
+            .clone()
+            .expect("the fixture wires an egress proxy");
+        let (user, session) = seed_user_session(&env.pool).await;
+        let policy = NetworkPolicy::new(
+            vec![
+                AllowedDestination::new(
+                    DnsHostPattern::parse("127.0.0.1").unwrap(),
+                    vec![443],
+                    vec![Protocol::Https],
+                )
+                .unwrap(),
+            ],
+            false,
+            false,
+            None,
+        )
+        .unwrap();
+        let cap = env
+            .capabilities
+            .issue(
+                CapabilityGrant::NetworkPolicy(policy.clone()),
+                CapabilityBinding::Session(session),
+                user,
+                session,
+                None,
+                "create-rollback-test".into(),
+            )
+            .await
+            .unwrap();
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let vm_id = Guid::from_bytes(*Uuid::new_v4().as_bytes());
+        register_live_uvm(
+            &env,
+            sandbox_id,
+            vm_id,
+            user,
+            session,
+            &cap.id.0.to_string(),
+        )
+        .await;
+        egress
+            .register_sandbox_policy(
+                sandbox_id,
+                policy,
+                crate::EgressCapabilities {
+                    network_policy: Some(cap.id),
+                    ssh_dial: None,
+                },
+                user,
+                session,
+                None,
+            )
+            .await;
+        let control = &env.backend.control;
+        control
+            .pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, [9u8; 32]);
+        control.pending_credentials.write().await.insert(
+            sandbox_id,
+            PendingCredentials {
+                owning_task: None,
+                entries: vec![],
+            },
+        );
+        let pending = |backend: Arc<NativeWindowsVmBackend>| async move {
+            (
+                backend
+                    .control
+                    .pending_nonces
+                    .read()
+                    .await
+                    .contains_key(&sandbox_id),
+                backend
+                    .control
+                    .pending_credentials
+                    .read()
+                    .await
+                    .contains_key(&sandbox_id),
+            )
+        };
+
+        let rollback = {
+            let backend = Arc::clone(&env.backend);
+            tokio::spawn(
+                async move { backend.roll_back_failed_append(sandbox_id, "refused").await },
+            )
+        };
+        let pending_at_shutdown =
+            match tokio::time::timeout(Duration::from_secs(10), entered_rx.recv()).await {
+                Ok(Some(())) => Some(pending(Arc::clone(&env.backend)).await),
+                _ => None,
+            };
+        release.notify_one();
+        let err = tokio::time::timeout(Duration::from_secs(10), rollback)
+            .await
+            .expect("the rollback returns")
+            .unwrap();
+        server.abort();
+
+        let row_reason = SandboxStore::new(env.pool.clone())
+            .get_sandbox(sandbox_id)
+            .await
+            .unwrap()
+            .expect("the row")
+            .sandbox
+            .termination_reason;
+        let terminal_events = env
+            .backend
+            .audit
+            .query(AuditQuery::default())
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|e| {
+                matches!(
+                    e.event_kind.as_str(),
+                    "sandbox.destroyed" | "sandbox.unexpected_termination"
+                )
+            })
+            .count();
+        RollbackOutcome {
+            err,
+            pending_at_shutdown,
+            entry_kept: env
+                .backend
+                .active_vms
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            row_reason,
+            egress_registered: egress.is_registered(sandbox_id).await,
+            pending_after: pending(Arc::clone(&env.backend)).await,
+            terminal_events,
+        }
+    }
+
+    /// future/0155 (#701's arm): a confirmed shutdown closes the row
+    /// `Killed { 9 }` and drops the entry; egress is released; nothing
+    /// terminal is appended; the caller reads the bare audit error.
+    #[tokio::test]
+    async fn a_confirmed_create_rollback_closes_the_row_and_releases_egress() {
+        let out = roll_back_over(true).await;
+        assert_eq!(out.err.to_string(), "backend error: audit append: refused");
+        assert_eq!(
+            out.row_reason,
+            Some(TerminationReason::Killed { signal: 9 })
+        );
+        assert!(!out.entry_kept);
+        assert!(
+            !out.egress_registered,
+            "a sandbox nobody holds keeps no network"
+        );
+        assert_eq!(out.pending_after, (false, false));
+        assert_eq!(out.terminal_events, 0);
+    }
+
+    /// future/0155 + the #773 shape: a shutdown the helper does not confirm
+    /// claims nothing. The row and entry stay ACTIVE (for the wall clock, a
+    /// destroy or the next start's reconcile), egress is released, and the
+    /// nonce and credentials were already forfeited when the helper was asked
+    /// to stop; the caller is told the sandbox may still be running.
+    #[tokio::test]
+    async fn an_unconfirmed_create_rollback_forfeits_the_handshake_before_its_shutdown() {
+        let out = roll_back_over(false).await;
+        assert_eq!(
+            out.pending_at_shutdown,
+            Some((false, false)),
+            "the shutdown must be asked with the nonce and credentials already forfeited"
+        );
+        assert!(
+            out.err.to_string().contains("may still be running"),
+            "{}",
+            out.err
+        );
+        assert!(
+            out.entry_kept,
+            "the entry stays for the wall clock and destroy"
+        );
+        assert_eq!(out.row_reason, None, "row ACTIVE");
+        assert!(!out.egress_registered);
+        assert_eq!(out.pending_after, (false, false));
+        assert_eq!(out.terminal_events, 0);
     }
 }

@@ -34,6 +34,7 @@
 
 #![deny(missing_docs)]
 
+pub mod address;
 pub mod codec;
 pub mod egress_group;
 pub mod engine;

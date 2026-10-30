@@ -19,11 +19,13 @@
 // macOS/Linux.
 #![cfg_attr(not(unix), allow(dead_code))]
 
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use proxenos_audit::{AuditLogExt, build_event};
+use proxenos_capabilities::address::{AddressClass, classify};
 use proxenos_capabilities::{
     CapabilityError, CapabilityGrant, CheckContext, NetworkPolicy, Protocol, is_mesh_host,
     mesh_seat_of_host,
@@ -325,6 +327,98 @@ pub(super) async fn serve<S>(
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),
     };
+
+    // 6f. future/0158: the resolved-address floor, for a host outside the
+    //     `.mesh` suffix only (a `.mesh` request never resolves). The name is
+    //     resolved ONCE, after every policy and capability row (a refused
+    //     name never reaches DNS) and before `allowed`; every answer is
+    //     judged, and step 8 dials exactly the judged addresses — no second
+    //     resolution, so nothing between the check and the dial.
+    let upstream = if mesh_leg.is_some() {
+        None
+    } else {
+        // Row 5 admitted this host, so a protocol admits it.
+        let admitted_as = admitting.unwrap_or(Protocol::Tcp);
+        let judged =
+            resolve_and_judge(proxy, &reg.policy, &target.host, target.port, admitted_as).await;
+        match judged {
+            Ok(addrs) => Some(addrs),
+            Err(reason) => {
+                emit_denied(
+                    proxy,
+                    sandbox_id,
+                    &reg,
+                    &target.host,
+                    target.port,
+                    protocol,
+                    &event_id,
+                    reason,
+                    started_wall,
+                )
+                .await;
+                // A resolution failure may be transient (a resolver timeout,
+                // SERVFAIL): it answers `502` as a failed upstream did before
+                // future/0158, so a client that retries on 5xx still retries
+                // (the operator's ruling, 2026-10-29). The floor's refusals
+                // are final: `403`.
+                let status: &[u8] = if reason == "dns_resolution_failed" {
+                    b"HTTP/1.1 502 Bad Gateway\r\n\r\n"
+                } else {
+                    b"HTTP/1.1 403 Forbidden\r\n\r\n"
+                };
+                let _ = client.write_all(status).await;
+                return;
+            }
+        }
+    };
+
+    // 6g. A revocation or expiry that landed while the name resolved is
+    //     judged here, before `allowed`, so a slow answer never reads as
+    //     `allowed` followed by a cut. The `splice` re-judge still covers
+    //     the connect.
+    let mut revocations = revocations;
+    if upstream.is_some()
+        && (revocations.has_changed().unwrap_or(true)
+            || expires_at.is_some_and(|at| at <= OffsetDateTime::now_utc()))
+    {
+        revocations.borrow_and_update();
+        if let Err(reason) = network_policy_check(
+            proxy,
+            sandbox_id,
+            &reg,
+            format!(
+                "egress CONNECT {}:{} (after resolution)",
+                target.host, target.port
+            ),
+        )
+        .await
+        {
+            warn_if_revoked(
+                proxy,
+                &reg,
+                sandbox_id,
+                RevokedGrant::NetworkPolicy,
+                reg.capability_id,
+                reason,
+            )
+            .await;
+            emit_denied(
+                proxy,
+                sandbox_id,
+                &reg,
+                &target.host,
+                target.port,
+                protocol,
+                &event_id,
+                reason,
+                started_wall,
+            )
+            .await;
+            let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
+            return;
+        }
+    }
+
     let judge = Rejudge {
         seat: seat.as_deref(),
         revocations,
@@ -378,7 +472,7 @@ pub(super) async fn serve<S>(
                 }
             }
         }
-        None => match TcpStream::connect((target.host.as_str(), target.port)).await {
+        None => match TcpStream::connect(upstream.as_deref().unwrap_or_default()).await {
             Ok(upstream) => {
                 splice(
                     proxy, sandbox_id, &reg, &event_id, client, upstream, started, None, judge,
@@ -442,6 +536,91 @@ fn mesh_local_rungs(
         seat: seat.to_owned(),
         slot,
     })
+}
+
+/// Row 6f (future/0158): resolve `host` ONCE and judge every answer; `Ok`
+/// is the addresses step 8 dials, in resolver order, and `Err` the appended
+/// denial reason:
+///
+/// - no answer, or a resolver error: `dns_resolution_failed`;
+/// - ANY address the floor forbids: `destination_address_forbidden` — one
+///   bad answer refuses the whole name (rr-egress-hardening-4: a mixed
+///   answer for an admitted name is itself the rebinding signal);
+/// - ANY private address while no destination admitting the request under
+///   `protocol` opts in (`NetworkPolicy::admits_private`):
+///   `destination_address_private`.
+async fn resolve_and_judge(
+    proxy: &EgressProxy,
+    policy: &NetworkPolicy,
+    host: &str,
+    port: u16,
+    protocol: Protocol,
+) -> Result<Vec<SocketAddr>, &'static str> {
+    let answer = match &proxy.resolver {
+        Some(resolve) => resolve(host.to_owned(), port).await,
+        None => tokio::net::lookup_host((host, port))
+            .await
+            .map(|addrs| addrs.collect::<Vec<_>>()),
+    };
+    let addrs = match answer {
+        Ok(addrs) if !addrs.is_empty() => addrs,
+        Ok(_) => {
+            tracing::warn!(host, port, "egress name resolved to no address; refused");
+            return Err("dns_resolution_failed");
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, host, port, "egress name did not resolve; refused");
+            return Err("dns_resolution_failed");
+        }
+    };
+    let mut private = None;
+    for addr in &addrs {
+        match floor_class(proxy, addr.ip()) {
+            AddressClass::Forbidden => {
+                tracing::warn!(
+                    host,
+                    port,
+                    address = %addr.ip(),
+                    "egress name resolved to an address the floor forbids; refused"
+                );
+                return Err("destination_address_forbidden");
+            }
+            AddressClass::Private => private = private.or(Some(addr.ip())),
+            AddressClass::Public => {}
+        }
+    }
+    if let Some(address) = private
+        && !policy.admits_private(host, port, protocol)
+    {
+        tracing::warn!(
+            host,
+            port,
+            %address,
+            "egress name resolved to a private address and no admitting destination \
+             sets allow_private_addresses; refused"
+        );
+        return Err("destination_address_private");
+    }
+    Ok(addrs)
+}
+
+/// [`classify`], except that a proxy built
+/// [`with_loopback_upstream_for_tests`](EgressProxy::with_loopback_upstream_for_tests)
+/// treats a loopback address (`127/8`, `::1`, or their IPv4-mapped forms) as
+/// public. No production proxy sets that.
+fn floor_class(proxy: &EgressProxy, ip: IpAddr) -> AddressClass {
+    let class = classify(ip);
+    let loopback = match ip {
+        IpAddr::V4(v4) => v4.is_loopback(),
+        IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
+    };
+    if class == AddressClass::Forbidden && proxy.loopback_upstream && loopback {
+        AddressClass::Public
+    } else {
+        class
+    }
 }
 
 /// Step 8's failure shape, one for both upstreams: a `502` after the

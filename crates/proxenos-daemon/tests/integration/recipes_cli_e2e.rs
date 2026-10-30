@@ -106,7 +106,7 @@ async fn recipe_management_through_cli() -> Result<()> {
             "--ssh",
             "github.com",
             "--ssh",
-            "localhost:2222",
+            "git.example.com:2222",
         ],
     ));
     assert_eq!(ssh["agent_brokering"], true, "{ssh}");
@@ -121,7 +121,7 @@ async fn recipe_management_through_cli() -> Result<()> {
         })
     };
     assert!(has("github.com", &[], "ssh"), "{ssh}");
-    assert!(has("localhost", &[2222], "ssh"), "{ssh}");
+    assert!(has("git.example.com", &[2222], "ssh"), "{ssh}");
     assert!(
         has("github.com", &[443], "https"),
         "the seeded row stays: {ssh}"
@@ -131,6 +131,85 @@ async fn recipe_management_through_cli() -> Result<()> {
         &state_dir,
         &["recipe", "remove", ssh["id"].as_str().unwrap()],
     ));
+
+    // --- future/0158 (rr-egress-hardening-5/-8): a `localhost` destination
+    //     is refused at the write door, typed, through the real daemon —
+    //     the egress proxy would never dial what it resolves to.
+    let refused = cli_err(&run_cli(
+        &state_dir,
+        &[
+            "recipe",
+            "register",
+            "--name",
+            "cli-test-localhost",
+            "--ssh",
+            "localhost:2222",
+        ],
+    ));
+    assert!(
+        refused.contains("bad_request") && refused.contains("localhost"),
+        "a localhost destination is refused typed: {refused}"
+    );
+
+    // --- future/0158 (rr-egress-hardening-6/-13 (ii)): a stored recipe gets
+    //     the private-address opt-in IN PLACE, keeping its id, and `--off`
+    //     clears it; `--ssh-private` registers a row that already carries it.
+    let lan = cli_ok(&run_cli(
+        &state_dir,
+        &[
+            "recipe",
+            "register",
+            "--name",
+            "cli-test-lan",
+            "--ssh",
+            "nas.lan.example:2222",
+            "--ssh-private",
+            "git.lan.example",
+        ],
+    ));
+    let lan_id = lan["id"].as_str().unwrap().to_owned();
+    let opt_in = |recipe: &serde_json::Value, host: &str| {
+        recipe["network_policy"]["allowed_destinations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["host"] == host)
+            .map(|d| d["allow_private_addresses"].clone())
+    };
+    assert_eq!(
+        opt_in(&lan, "nas.lan.example"),
+        Some(serde_json::json!(false)),
+        "{lan}"
+    );
+    assert_eq!(
+        opt_in(&lan, "git.lan.example"),
+        Some(serde_json::json!(true)),
+        "{lan}"
+    );
+    for (args, want) in [(vec![], true), (vec!["--off"], false)] {
+        let mut argv = vec![
+            "recipe",
+            "allow-private",
+            lan_id.as_str(),
+            "nas.lan.example",
+        ];
+        argv.extend(args);
+        let set = cli_ok(&run_cli(&state_dir, &argv));
+        assert_eq!(set["destinations_changed"], 1, "{set}");
+        let got = cli_ok(&run_cli(&state_dir, &["recipe", "get", lan_id.as_str()]));
+        assert_eq!(got["id"], lan_id.as_str(), "the id is kept: {got}");
+        assert_eq!(
+            opt_in(&got, "nas.lan.example"),
+            Some(serde_json::json!(want)),
+            "{got}"
+        );
+    }
+    let none = cli_err(&run_cli(
+        &state_dir,
+        &["recipe", "allow-private", lan_id.as_str(), "other.example"],
+    ));
+    assert!(none.contains("no destination"), "{none}");
+    cli_ok(&run_cli(&state_dir, &["recipe", "remove", lan_id.as_str()]));
 
     // --- gortyn/4.3 (P4-47): `--agent-forward DEVICE_UUID` rides the same
     //     register verb and survives the round trip through the store's

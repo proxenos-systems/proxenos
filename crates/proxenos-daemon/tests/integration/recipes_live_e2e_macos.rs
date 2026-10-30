@@ -26,7 +26,6 @@
 
 use crate::common::*;
 use anyhow::Result;
-use proxenos_proto::ipc as proto;
 
 /// Skip unless on Apple Silicon AND opted-in via `PROXENOS_LIVE_AVF_TESTS`: these
 /// boot real microVMs, so the default `nextest`/`gate.sh` run skips them for a fast
@@ -185,20 +184,17 @@ async fn live_macos_recipe_launch_opencode_broker_flagship() -> Result<()> {
     drive_live_opencode_broker_flagship("native_macos_vm", test_name).await
 }
 
-/// The 4.7 "Claude Code against a live oMLX" validation (the phase's
-/// empirical risk, goal-with-fallback): launch a variant of the seeded
-/// recipe with `model_override` set to a model the operator's oMLX serves,
-/// then run a non-interactive `claude -p` in-guest — Claude Code talks to
-/// oMLX through the egress proxy and the reply proves the whole
-/// recipe → sandbox → harness → local-inference path.
-///
-/// Triple-gated (all operator-supplied; layered on the platform/backend
-/// skips): `PROXENOS_LIVE_INTERNET_TESTS` (the setup npm-installs the
-/// harness), `PROXENOS_LIVE_OMLX_TESTS` (an oMLX must be serving at the
-/// seeded default `http://127.0.0.1:8000`), and `PROXENOS_LIVE_OMLX_MODEL`
-/// (a model id that oMLX serves — oMLX 404s unknown model names, the
-/// documented local-model-name friction; prefer an already-loaded model so
-/// the test doesn't fault one in).
+/// The DIRECT-path probe of `docs/future/0016` (the v1.0/4.7 "Claude Code
+/// against a live oMLX" validation), retargeted by future/0158 (2026-10-29):
+/// a direct recipe whose base URL is a host-LOOPBACK model server is now
+/// refused at registration, typed, because the variant derives its egress
+/// destination from the base URL and the write doors refuse a loopback one
+/// (a name that resolves to loopback, the old `127-0-0-1.nip.io` workaround,
+/// registers and is refused at dial by the address floor). The supported
+/// routes are the broker (`live_macos_recipe_launch_claude_code_broker_flagship`)
+/// or a model server bound on the host's LAN address with the destination's
+/// private-address opt-in. No inference is attempted, so the oMLX and
+/// internet opt-ins this test once needed are gone; the AVF suite's gate stays.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_macos_recipe_launch_claude_code_against_omlx() -> Result<()> {
     let _serial = serial_guard().await;
@@ -207,172 +203,31 @@ async fn live_macos_recipe_launch_claude_code_against_omlx() -> Result<()> {
         eprintln!("skipping {test_name}: {reason}");
         return Ok(());
     }
-    if let Some(reason) = real_internet_skip_reason() {
-        eprintln!("skipping {test_name}: {reason}");
-        return Ok(());
-    }
-    if std::env::var("PROXENOS_LIVE_OMLX_TESTS").is_err() {
-        eprintln!("skipping {test_name}: PROXENOS_LIVE_OMLX_TESTS not set (opt-in oMLX test)");
-        return Ok(());
-    }
-    let Ok(model) = std::env::var("PROXENOS_LIVE_OMLX_MODEL") else {
-        eprintln!(
-            "skipping {test_name}: PROXENOS_LIVE_OMLX_MODEL not set (a model id the local \
-             oMLX serves; check /v1/models/status)"
-        );
-        return Ok(());
-    };
-
-    let project = tempfile::tempdir()?;
-    let work = tempfile::tempdir()?;
-
     let mut d = LiveDaemon::spawn().await?;
     let open = open_session(&mut d).await?;
     anyhow::ensure!(open.bindings[0].role_id == "owner", "expected owner role");
     let caps = list_capabilities(&mut d, "session").await?;
     let cap = find_cap(&caps, "recipe_manage")?;
 
-    // A DIRECT oMLX variant with the operator's served model: the ONE knob a
-    // real deployment must set. The base URL defaults to oMLX's loopback
-    // default and is overridable (`PROXENOS_LIVE_OMLX_BASE_URL`) because an
-    // IN-SANDBOX harness cannot use the loopback default directly — proxy-aware
-    // HTTP clients bypass the egress relay for loopback targets and dial the
-    // GUEST's 127.0.0.1 (live-proven: claude attempted no egress at all). The
-    // runbook's fix is a hostname that resolves to 127.0.0.1 on the HOST, where
-    // the daemon-side proxy dials — e.g. `http://127-0-0-1.nip.io:8000`.
-    // `claude_code_variant` derives the matching policy destination from the
-    // explicit URL. (An explicit base is REQUIRED — a `None` base now means the
-    // broker, not a direct backend; this is the future/0016 DIRECT-path probe.)
-    let base = std::env::var("PROXENOS_LIVE_OMLX_BASE_URL")
-        .unwrap_or_else(|_| "http://127.0.0.1:8000".to_string());
+    // oMLX's loopback default, the base URL this probe used to launch with.
     let recipe = proxenos_recipes::claude_code_variant(
         "claude-code-omlx-live",
-        Some(&base),
-        Some(&model),
+        Some("http://127.0.0.1:8000"),
+        None,
         None,
     )
-    .expect("the oMLX live variant must build");
-    let recipe_id = recipe_register(
+    .expect("the direct variant builds; the refusal is the store's write door");
+    let refused = recipe_register(
         &mut d,
         &cap,
         proxenos_recipes::codec::recipe_to_proto(&recipe),
     )
-    .await?;
-
-    let Some(launched) = recipe_launch_or_skip(
-        &mut d,
-        &cap,
-        &recipe_id,
-        project.path(),
-        work.path(),
-        test_name,
-    )
-    .await?
-    else {
-        return Ok(());
-    };
-    let setup = <proxenos_proto::sandbox::ExecutionReportProto as prost::Message>::decode(
-        &launched.setup_report_payload[..],
-    )?;
+    .await
+    .expect_err("a direct recipe to a host-loopback model server must not register");
+    let refused = format!("{refused:#}");
     anyhow::ensure!(
-        setup.has_exit_code && setup.exit_code == 0,
-        "harness install failed: {}",
-        String::from_utf8_lossy(&setup.stderr)
+        refused.contains("bad_request") && refused.contains("loopback"),
+        "the refusal is typed and names the reason: {refused}"
     );
-
-    // Non-interactive prompt through the launch-returned exec capability.
-    // Generous wall: local-model time-to-first-token + a short completion.
-    // Claude swallows some failures into a silent zero-exit, so the
-    // in-guest debug log tail + the daemon-side egress decisions are
-    // captured alongside the streams for the failure message.
-    let report = sandbox_exec_when_ready(
-        &mut d,
-        &launched.sandbox_id,
-        &recipe_sh(
-            "claude --debug -p 'Reply with exactly the single word: proxenos' \
-             --output-format text 2>/harness/claude-stderr.txt; rc=$?; \
-             cat /harness/claude-stderr.txt >&2; \
-             tail -8 \"$(ls -t /harness/.claude/debug/*.txt 2>/dev/null | head -1)\" >&2 || true; \
-             exit $rc",
-            180_000,
-        ),
-        &launched.exec_capability_id,
-    )
-    .await?;
-    let stdout = String::from_utf8_lossy(&report.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
-    let events = {
-        let id = d.req_id();
-        let body = round_trip(
-            &mut d.conn,
-            id,
-            proto::client_frame::Body::ListRecentNetworkEvents(
-                proto::ListRecentNetworkEventsRequest {
-                    sandbox_id: launched.sandbox_id.clone(),
-                    limit: 8,
-                    after_event_id: String::new(),
-                },
-            ),
-        )
-        .await?;
-        expect_ok(body, |b| match b {
-            proto::server_frame::Body::ListRecentNetworkEvents(r) => Some(r),
-            _ => None,
-        })?
-    };
-    let egress: Vec<String> = events
-        .events
-        .iter()
-        .map(|e| {
-            format!(
-                "{} {}:{} {}",
-                e.decision, e.destination_host, e.destination_port, e.reason
-            )
-        })
-        .collect();
-    // The DOCUMENTED v1.0 limitation (docs/future/0016): the egress proxy is
-    // HTTPS-CONNECT-only, and claude proxies a plain-`http://` inference
-    // base URL in absolute form, which the proxy answers with a bodyless
-    // 400. Everything up to that hop is proven (install through the proxy,
-    // claude runs with the recipe env, the model call is attempted);
-    // carrying plain-http inference is v1.x `allow_http` / the phase-7
-    // brokered endpoint. Recognize that exact outcome as a loud skip so
-    // this test auto-promotes to a full assertion when the limitation
-    // lifts.
-    if stdout.contains("API Error: 400") {
-        eprintln!(
-            "{test_name}: REACHED the documented v1.0 limitation — claude attempted the \
-             inference call but the CONNECT-only egress cannot carry a plain-http base URL \
-             (docs/future/0016). Egress trail: {egress:?}"
-        );
-        sandbox_destroy(
-            &mut d,
-            &launched.sandbox_id,
-            &launched.lifecycle_capability_id,
-        )
-        .await?;
-        return Ok(());
-    }
-    anyhow::ensure!(
-        report.has_exit_code && report.exit_code == 0,
-        "claude -p against oMLX failed (exit {}): stderr: {stderr}; stdout: {stdout}; \
-         egress: {egress:?}",
-        report.exit_code
-    );
-    anyhow::ensure!(
-        !stdout.trim().is_empty(),
-        "claude -p printed nothing; stderr: {stderr}; egress: {egress:?}"
-    );
-    eprintln!(
-        "{test_name}: claude-against-oMLX replied: {}",
-        stdout.trim()
-    );
-
-    sandbox_destroy(
-        &mut d,
-        &launched.sandbox_id,
-        &launched.lifecycle_capability_id,
-    )
-    .await?;
     Ok(())
 }

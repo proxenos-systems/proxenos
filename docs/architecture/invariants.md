@@ -1845,8 +1845,31 @@ See also `docs/architecture/sandboxing.md`,
   tests (gortyn/5.3); evaluated live on the AVF and Linux container tiers
   (`results/M5.4-real-fleet.md`).
   **Allow-listing is enforced at the proxy, by hostname** — it parses `CONNECT host:port`,
-  matches `host` via `NetworkPolicy::permits` (`proxenos-capabilities/src/policy.rs`), then
-  resolves daemon-side. **No daemon-side or in-guest DNS resolver, and no nftables, ship in
+  matches `host` via `NetworkPolicy::permits` (`proxenos-capabilities/src/policy.rs`; the
+  host grammar of `DnsHostPattern::parse` applies to the matched name: a name with an empty
+  label or a character outside `[a-z0-9.-]` matches nothing), then — after the capability
+  rows and before `allowed` — resolves it ONCE daemon-side, judges every address (any
+  always-deny address ⇒ `destination_address_forbidden`; any private address with no
+  admitting destination's `allow_private_addresses` ⇒ `destination_address_private`; no
+  answer ⇒ `dns_resolution_failed`), and dials only the judged addresses. `.mesh` names
+  never resolve. **The resolved-address floor (future/0158, 2026-10-29).** The
+  always-deny set has no override: loopback, all of `0/8`, link-local, multicast,
+  broadcast, their IPv6 counterparts, and the IPv4-mapped, IPv4-compatible and NAT64
+  well-known forms of any of them (`proxenos-capabilities/src/address.rs`, the ONE set,
+  read at dial and at the write doors). One forbidden address anywhere in an answer
+  refuses the whole name. `allow_private_addresses` is the wider value: a child
+  destination may carry it only when its subsuming parent does. A destination naming
+  `localhost` (label-anchored) or a literal always-deny address is refused at the write
+  doors, never at decode; an update judges the destinations it adds or changes; a stored
+  row it leaves unchanged is kept, still lists, and is refused at dial. A revocation or expiry that
+  lands during resolution is judged before `allowed`; the pre-`200` re-judge still
+  covers the connect. Pinned by
+  `a_name_resolving_to_the_metadata_address_is_refused_before_allowed`,
+  `a_mixed_answer_is_refused_whole_in_either_order`,
+  `a_revocation_during_resolution_is_refused_before_allowed`,
+  `an_admitted_seat_never_reaches_the_resolver`, and `address_floor_table`,
+  `write_address_table` and `host_grammar_table` with their property twins. Full treatment:
+  `network-policy.md` §"The resolved-address floor". **No daemon-side or in-guest DNS resolver, and no nftables, ship in
   v1.0.** DNS is closed by the no-route posture: a proxy-aware client never resolves
   in-guest (it sends `CONNECT host` and the daemon resolves); a non-proxy-aware client's
   resolution attempts fail immediately (ENETUNREACH/ECONNREFUSED — no route off-box), so
@@ -2019,9 +2042,11 @@ See also `docs/architecture/sandboxing.md`,
   (`destination_not_in_policy`, `protocol_not_allowed`, `capability_revoked`,
   `capability_expired`, `policy_disagrees_with_capability`, `mitm_with_brokered_credentials`,
   `bandwidth_exceeded` (reserved — v1.0 doesn't enforce it), `dns_resolution_failed`,
-  `destination_unreachable`, `internal`, and the `.mesh` branch's four: `mesh_unavailable`
+  `destination_unreachable`, `internal`, the `.mesh` branch's four: `mesh_unavailable`
   (gortyn/5.1), `mesh_self_target`, `mesh_seat_unpinned`, `mesh_stream_limit`
-  (gortyn/5.3)). Renaming or removing either a kind or a reason is
+  (gortyn/5.3), and the resolved-address floor's two: `destination_address_forbidden`,
+  `destination_address_private` (future/0158, appended 2026-10-29; the same change first
+  emits `dns_resolution_failed`). Renaming or removing either a kind or a reason is
   forbidden; new ones may be appended. `network_denial_reason_strings_round_trip` is the
   tripwire, and these four kinds are the network-policy slice of the audit-kind total counted
   above. The full subsystem treatment is `docs/architecture/network-policy.md`.
@@ -2507,8 +2532,10 @@ See also `docs/architecture/sandboxing.md`,
   built. `recipe.launched` is emitted ONLY on a fully-provisioned launch. A failed create
   REVOKES every pre-issue before the error returns — best effort: a revocation that
   fails is logged and the rest still run, and session close is the backstop (the
-  gortyn/5.3 security review's U2, the operator's ruling; the rows are unattributed,
-  `future/0156`) — while a failure before the create leaves the pre-issues to cascade at
+  gortyn/5.3 security review's U2, the operator's ruling; each row names the
+  capability's owner and the launching session; a revocation is unrecorded only
+  under an audit-store fault, which the ERROR log names, `future/0156`) — while a
+  failure before the create leaves the pre-issues to cascade at
   session close. A failed setup leaves the created sandbox + an error carrying its id —
   evidence over tidiness.
   (`proxenos-kernel/src/recipe_launch.rs`; pinned by the `recipe_launch` kernel tests,
