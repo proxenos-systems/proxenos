@@ -612,7 +612,8 @@ fn down_target(n: &NoEligiblePool, snapshot: &RegistrySnapshot) -> Option<DownTa
 /// scope, a view the merge kept — so a model that is `404` while up is never
 /// `503` while down (a peer POOL refused for an id collision is not caught: its
 /// view survives). A down backend on an absent peer is the peer's outage
-/// first: today's peer-unreachable `503`, no `Retry-After`.
+/// first: today's peer-unreachable `503`, no `Retry-After` — except for an
+/// `Any` target, which ignores it (below).
 /// Pre-forward by construction: `RouterState` is never entered.
 ///
 /// For the 404 and `Unresolved` paths only: when the engine already answered
@@ -647,19 +648,27 @@ async fn local_down_error(
         tracing::warn!(error = %e, "endpoint dispatch: registry pool read failed");
         EndpointError::internal(flavor, "registry read failed")
     })?;
-    let local_down = pools.iter().any(|p| {
-        target.admits(&p.model_variant_id)
-            && snapshot.backends.get(&p.backend_instance).is_some_and(|b| {
-                b.reachability == Reachability::Unreachable
-                    && flavor_admits_kind(flavor, b.kind)
-                    && b.sovereignty_default == SovereigntyClass::Local
-            })
-    });
-    if local_down {
+    let local_down: Vec<String> = pools
+        .iter()
+        .filter(|p| {
+            target.admits(&p.model_variant_id)
+                && snapshot.backends.get(&p.backend_instance).is_some_and(|b| {
+                    b.reachability == Reachability::Unreachable
+                        && flavor_admits_kind(flavor, b.kind)
+                        && b.sovereignty_default == SovereigntyClass::Local
+                })
+        })
+        .map(|p| format!("{}/{}", p.backend_instance, p.model_variant_id))
+        .collect();
+    if !local_down.is_empty() {
+        // `down` names each backend and model: under an `Any` target the
+        // requested name says neither, and a backend down for good is found
+        // only from here.
         tracing::warn!(
             model = %requested,
             target = %target,
-            backend = "local",
+            seat = "local",
+            down = %local_down.join(", "),
             last_probe = "unreachable",
             "endpoint dispatch: refused a model whose backend is known but down (503)"
         );
@@ -726,10 +735,16 @@ fn peer_down_error(
             ("mesh peers", "whose backends are")
         };
         let peers = peer_list(&present);
+        let down: Vec<String> = entries
+            .iter()
+            .filter(|e| e.peer_present)
+            .map(|e| format!("{}/{}", e.backend, e.model_variant_id))
+            .collect();
         tracing::warn!(
             model = %requested,
             target = %target,
             peers = %peers,
+            down = %down.join(", "),
             last_probe = "unreachable",
             "endpoint dispatch: refused a model whose peer backend is known but down (503)"
         );
@@ -744,6 +759,12 @@ fn peer_down_error(
             )
             .with_retry_after(BACKEND_DOWN_RETRY_AFTER_SECS),
         );
+    }
+    // An `Any` target ignores absent peers' entries: nothing deletes an absent
+    // peer's down set until this seat restarts, and under `Any` one such entry
+    // would answer for every request nothing else can serve.
+    if matches!(target, DownTarget::Any) {
+        return None;
     }
     let absent: BTreeSet<(String, String)> = entries
         .iter()

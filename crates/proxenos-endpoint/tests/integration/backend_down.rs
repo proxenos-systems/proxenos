@@ -606,7 +606,7 @@ async fn an_any_alias_whose_only_pool_is_down_answers_503() {
         .register_backend(NOWHERE, BackendKind::Vllm, MODEL, (0.0, 0.0))
         .await;
     mark_down(&h, &b).await;
-    h.set_alias_target("proxenos/default", AliasTarget::Any)
+    h.set_alias_target("proxenos/default", AliasTarget::Any, false)
         .await;
     let s = Served::new(h.state(PolicyPreset::PreferCheapest)).await;
     for anthropic in [true, false] {
@@ -635,7 +635,7 @@ async fn an_any_alias_whose_only_pool_is_a_peers_down_backend_answers_503() {
     peer.pull_into(&fleet).await;
 
     let h = Harness::new().await;
-    h.set_alias_target("proxenos/default", AliasTarget::Any)
+    h.set_alias_target("proxenos/default", AliasTarget::Any, false)
         .await;
     let s = Served::new(h.state_with_fleet(PolicyPreset::PreferCheapest, fleet)).await;
     let (status, retry_after, body) = s.ask(true, "proxenos/default").await;
@@ -649,11 +649,108 @@ async fn an_any_alias_whose_only_pool_is_a_peers_down_backend_answers_503() {
 }
 
 #[tokio::test]
+async fn an_any_alias_ignores_a_down_backend_on_an_absent_peer() {
+    // Nothing deletes an absent peer's down set until this seat restarts, so
+    // under Any one such entry would answer every request nothing else can
+    // serve. An exact model still gets the peer-unreachable 503 (above).
+    let peer = Peer::new().await;
+    let fleet = Arc::new(FleetView::new(POLL));
+    peer.pull_into(&fleet).await;
+    mark_down(&peer.h, &peer.backend).await;
+    peer.pull_into(&fleet).await;
+    fleet.sync_presence(&HashMap::new());
+
+    let h = Harness::new().await;
+    h.set_alias_target("proxenos/default", AliasTarget::Any, false)
+        .await;
+    let s = Served::new(h.state_with_fleet(PolicyPreset::PreferCheapest, fleet)).await;
+    let (status, retry_after, body) = s.ask(true, "proxenos/default").await;
+    assert_eq!((status, retry_after), (404, None), "{body}");
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn an_any_alias_over_a_down_pool_the_flavor_gate_would_refuse_answers_404() {
+    let h = Harness::new().await;
+    let b = h
+        .register_backend(NOWHERE, BackendKind::OpenAiCompatible, MODEL, (0.0, 0.0))
+        .await;
+    mark_down(&h, &b).await;
+    h.set_alias_target("proxenos/default", AliasTarget::Any, false)
+        .await;
+    let s = Served::new(h.state(PolicyPreset::PreferCheapest)).await;
+    let (status, retry_after, _) = s.ask(true, "proxenos/default").await;
+    assert_eq!((status, retry_after), (404, None));
+    let (status, retry_after, _) = s.ask(false, "proxenos/default").await;
+    assert_eq!((status, retry_after.as_deref()), (503, Some("60")));
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn an_any_alias_over_a_down_hosted_pool_answers_404_even_when_it_allows_hosted() {
+    let h = Harness::new().await;
+    let b = h
+        .register_backend_custom(
+            NOWHERE,
+            BackendKind::OpenAi,
+            MODEL,
+            (1.0, 1.0),
+            Residency::Resident,
+            4,
+            SovereigntyClass::HostedTrusted,
+            None,
+        )
+        .await;
+    mark_down(&h, &b).await;
+    h.set_alias_target("proxenos/default", AliasTarget::Any, true)
+        .await;
+    let s = Served::new(h.state(PolicyPreset::PreferCheapest)).await;
+    let (status, retry_after, _) = s.ask(false, "proxenos/default").await;
+    assert_eq!((status, retry_after), (404, None));
+    s.stop().await;
+}
+
+#[tokio::test]
+async fn an_any_alias_over_a_down_peer_view_the_merge_refuses_answers_404() {
+    // A peer view whose backend id collides with a LOCAL backend is refused by
+    // the merge, as in the exact-model pin above.
+    let h = Harness::new().await;
+    let local = h
+        .register_backend(NOWHERE, BackendKind::Vllm, "other-model", (0.0, 0.0))
+        .await;
+    // Its pool disabled, so the Any alias has nothing up to route to: only the
+    // collision's down peer view is left for the down check to refuse.
+    let pool = h.pools.list_pools(false).await.unwrap()[0].id;
+    h.pools
+        .set_pool_enablement(&pool, false, h.actor)
+        .await
+        .unwrap();
+    h.set_alias_target("proxenos/default", AliasTarget::Any, false)
+        .await;
+    let peer = Peer::new().await;
+    let fleet = Arc::new(FleetView::new(POLL));
+    peer.pull_into_as(&fleet, Some(local)).await;
+    mark_down(&peer.h, &peer.backend).await;
+    peer.pull_into_as(&fleet, Some(local)).await;
+    assert_eq!(
+        fleet
+            .down_backends_any(time::OffsetDateTime::now_utc())
+            .len(),
+        1,
+        "the down set holds it; the merge is what refuses it"
+    );
+    let s = Served::new(h.state_with_fleet(PolicyPreset::PreferCheapest, fleet)).await;
+    let (status, retry_after, body) = s.ask(true, "proxenos/default").await;
+    assert_eq!((status, retry_after), (404, None), "{body}");
+    s.stop().await;
+}
+
+#[tokio::test]
 async fn an_any_alias_with_nothing_down_still_answers_404() {
     // Nothing registered at all: the Any alias resolves to no pool, and no
     // backend is known-down, so the 404 stands.
     let h = Harness::new().await;
-    h.set_alias_target("proxenos/default", AliasTarget::Any)
+    h.set_alias_target("proxenos/default", AliasTarget::Any, false)
         .await;
     let s = Served::new(h.state(PolicyPreset::PreferCheapest)).await;
     let (status, retry_after, _) = s.ask(true, "proxenos/default").await;
@@ -670,8 +767,12 @@ async fn a_class_alias_whose_only_pool_is_down_still_answers_404() {
         .register_backend(NOWHERE, BackendKind::Vllm, MODEL, (0.0, 0.0))
         .await;
     mark_down(&h, &b).await;
-    h.set_alias_target("proxenos/mid", AliasTarget::Class(CapabilityClass::Mid))
-        .await;
+    h.set_alias_target(
+        "proxenos/mid",
+        AliasTarget::Class(CapabilityClass::Mid),
+        false,
+    )
+    .await;
     let s = Served::new(h.state(PolicyPreset::PreferCheapest)).await;
     let (status, retry_after, _) = s.ask(true, "proxenos/mid").await;
     assert_eq!((status, retry_after), (404, None));

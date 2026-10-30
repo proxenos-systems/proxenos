@@ -301,14 +301,14 @@ impl Harness {
 
     /// Register `name` as an alias with an arbitrary target (an `Any` or class
     /// alias, as the seeded `proxenos/default` and `proxenos/mid` are).
-    pub async fn set_alias_target(&self, name: &str, target: AliasTarget) {
+    pub async fn set_alias_target(&self, name: &str, target: AliasTarget, allow_hosted: bool) {
         self.aliases
             .set_alias(
                 RouteAlias {
                     name: name.to_string(),
                     target,
                     policy: None,
-                    allow_hosted: false,
+                    allow_hosted,
                 },
                 self.actor,
             )
@@ -321,18 +321,8 @@ impl Harness {
     /// hard-`false` over HTTP), so the gortyn/1.1 egress-gate tests need it to
     /// get a hosted pool into a real `forward_chain` walk.
     pub async fn set_model_alias_with_hosted(&self, name: &str, model: &str, allow_hosted: bool) {
-        self.aliases
-            .set_alias(
-                RouteAlias {
-                    name: name.to_string(),
-                    target: AliasTarget::Model(model.to_string()),
-                    policy: None,
-                    allow_hosted,
-                },
-                self.actor,
-            )
-            .await
-            .unwrap();
+        self.set_alias_target(name, AliasTarget::Model(model.to_string()), allow_hosted)
+            .await;
     }
 
     /// Build an `EndpointState` over the harness registries + resolver, with the

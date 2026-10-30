@@ -64,8 +64,9 @@ impl EndpointError {
     }
 
     /// `404` — the requested model/alias is unknown, or resolved to no pool
-    /// that could ever serve it here (a pool only on an unreachable peer is
-    /// [`Self::service_unavailable`] instead).
+    /// that could ever serve it here (a pool only on an unreachable peer, or on
+    /// a known-but-down backend (future/0194), is [`Self::service_unavailable`]
+    /// instead).
     pub fn not_found(flavor: ApiFlavor, message: impl Into<String>) -> Self {
         Self::new(flavor, StatusCode::NOT_FOUND, "not_found_error", message)
     }
