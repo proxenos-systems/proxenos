@@ -35,6 +35,13 @@ So no wedge was produced. The likely reasons:
 - with Wi-Fi down, our own idle timer runs during the awake slices and closes the connection
   locally.
 
+**The wake source, identified 2026-10-29.** Arm 3d, with Bluetooth OFF, slept 184 s with no
+DarkWake. The operator then identified the likely cause of the storm: a Bluetooth mouse paired at
+home. A6, the original wedge, came from a trip without the mouse, so that was one long sleep.
+
+That suggests the fragmented shape mostly keeps cached connections ALIVE, because the dark wakes
+carry keepalives. The corpse comes from long, quiet sleeps, which the single-gap rule retires.
+
 The captures and `pmset` excerpts are in the t13-12 builder's worktree (`pmset-arm3-3b.log`,
 `pmset-arm3c.log`).
 

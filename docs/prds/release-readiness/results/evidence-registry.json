@@ -48,6 +48,10 @@
       "id_pattern": "t13/\\d{2}",
       "anchor": "*Close texts (2026-10-20, release-readiness/T13c — "
     },
+    "T13d": {
+      "id_pattern": "t13/\\d{2}",
+      "anchor": "*Close texts (2026-10-29, release-readiness/T13d — "
+    },
     "T7i": {
       "anchor": "*Close texts (2026-10-21, release-readiness/T7i — "
     },
