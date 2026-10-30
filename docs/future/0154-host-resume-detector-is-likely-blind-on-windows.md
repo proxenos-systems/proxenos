@@ -8,9 +8,10 @@
 > deferred, and the gortyn/phase-8 close leaves it open. It cost only log
 > attribution, on a Windows seat that sleeps, until 2026-10-29: since #779
 > (owed/release-readiness/t13/12) the mesh supervisor also retires the cached
-> ssh connections on this signal after a sleep past the QUIC idle timeout, so
-> a Windows laptop seat keeps that post-sleep ssh wedge (about 30 s after the
-> wake) with only the dial leg's silence test, which a real sleep defeats. proxd's `host_resumed` line
+> ssh and agent connections on this signal after a sleep past the QUIC idle
+> timeout, so a Windows laptop seat keeps that post-sleep wedge (about 30 s
+> after the wake) with only the dial leg's silence test, which a real sleep
+> defeats; owed as `owed/release-readiness/t13/26`. proxd's `host_resumed` line
 > (`crates/proxenos-daemon/src/host_clock.rs`) detects a suspend as wall-clock
 > time the monotonic clock did not see. std's `Instant` is `CLOCK_UPTIME_RAW` on
 > Apple and `CLOCK_MONOTONIC` on Linux, and neither counts sleep. On Windows it
@@ -20,7 +21,8 @@
 > **Trigger:** a Windows laptop seat, or a Windows seat whose resets need
 > attributing.
 > **Related:** `tools/selfhost/README.md` §A laptop seat and sleep,
-> `docs/architecture/endpoint.md` (the unreachable-peer `503`).
+> `docs/architecture/endpoint.md` (the unreachable-peer `503`),
+> `docs/prds/release-readiness/owed/t13/26-a-windows-seat-keeps-the-post-sleep-ssh-wedge.md`.
 
 ## What is known
 

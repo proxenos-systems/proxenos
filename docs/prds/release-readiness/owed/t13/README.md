@@ -53,7 +53,7 @@
 
 **[25](./25-a-failed-pre-issue-leaves-the-earlier-ones-live.md)** a failed pre-issue mid-launch leaves the earlier pre-issues live until the session closes — Owed · defect · low · second-opinion.
 
-<!-- owed/release-readiness/t13/26: unfiled -->
+**[26](./26-a-windows-seat-keeps-the-post-sleep-ssh-wedge.md)** a Windows seat keeps the post-sleep ssh wedge — Owed · limitation · later-phase.
 
 <!-- owed/release-readiness/t13/27: unfiled -->
 
