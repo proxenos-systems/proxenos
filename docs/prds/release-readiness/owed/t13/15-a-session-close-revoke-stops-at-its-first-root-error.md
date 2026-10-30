@@ -6,6 +6,19 @@
 > **Owed-because:** cost
 > **Filed:** 2026-10-25 — the adversarial read of owed/release-readiness/t13/04's fix (finding F7, pre-existing); filed on the arbiter's ruling rr-t13-04-7 the same day
 
+## Shipped (the item stays Owed)
+
+The release-readiness audit-attribution branch (`release-readiness/audit-attribution`,
+2026-10-29, with future/0156; the operator's ruling rr-audit-attribution-5 folded it in)
+fixes the first candidate. `revoke_session_capabilities` tries every root, keeps the
+first error and returns it after the last root. A root whose walk fails is logged at
+ERROR and skipped. A root whose rows fail stays revoked: its bump fires and its other
+rows are still appended (future/0156's revoke-wins order). Pinned by
+`a_session_close_revokes_every_root_past_a_failed_one`. Residual, unfixed: a failing
+`list_by_session` snapshot still returns before any root (§Bounds, second bullet). The
+kernel's WARN-and-close and the "refuse to report the session closed" candidate are
+unchanged.
+
 ## The gap
 
 `CapabilityEngineImpl::revoke_session_capabilities`

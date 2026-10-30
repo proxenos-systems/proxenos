@@ -8,9 +8,11 @@
 //! or touch the other user's capabilities.
 
 use anyhow::{Context, Result, anyhow};
+use prost::Message;
 use proxenos_audit::{AuditLog, AuditQuery, SqliteAuditLog};
 use proxenos_capabilities::{CapabilityGrant, PathGlob, encode_grant, grant_kind_str};
 use proxenos_ipc::Connection;
+use proxenos_proto::audit as audit_proto;
 use proxenos_proto::ipc as proto;
 use proxenos_store::Store;
 use proxenos_types::CapabilityId;
@@ -301,6 +303,27 @@ async fn run_lifecycle(state_dir: &Path, child: &mut Child, pid: u32) -> Result<
             "missing {required} in audit kinds: {kinds:?}"
         );
     }
+
+    // future/0156: the RevokeCapability door's row names the caller, the
+    // owner it checked, and the session it came in on.
+    let revoked = entries
+        .iter()
+        .find(|e| {
+            e.event_kind == "capability.revoked"
+                && audit_proto::CapabilityRevokedPayload::decode(e.payload.as_slice())
+                    .is_ok_and(|p| p.capability_id == sysmeta.id && p.reason == "test_revoke")
+        })
+        .context("no capability.revoked row for the IPC revoke")?;
+    assert_eq!(
+        revoked.actor_user.map(|u| u.0.to_string()),
+        Some(open_resp.user_id.clone()),
+        "actor_user is the caller (the owner)"
+    );
+    assert_eq!(
+        revoked.actor_session.map(|s| s.0.to_string()),
+        Some(open_resp.session_id.clone()),
+        "actor_session is the caller's session"
+    );
     store.close().await;
     Ok(())
 }
