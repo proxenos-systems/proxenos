@@ -78,13 +78,15 @@ fn no_production_source_names_an_egress_test_seam() {
     );
 }
 
-/// `true` iff `text` names `seam` in code: on a line's code part (before any
-/// `//`), other than as its own `fn` definition.
+/// `true` iff `text` names `seam` on any line that is not a comment line
+/// (its code starts with `//`: `//`, `///`, `//!`) or the seam's own `fn`
+/// definition. Inline comments are deliberately NOT stripped: a `//` inside a
+/// string literal (a URL) would hide the rest of the line, so a trailing
+/// comment naming a seam is an offence too, which costs nothing.
 fn uses_seam(text: &str, seam: &str) -> bool {
     let definition = format!("fn {seam}");
     text.lines().any(|line| {
-        let code = line.split("//").next().unwrap_or("");
-        code.contains(seam) && !code.contains(&definition)
+        !line.trim_start().starts_with("//") && line.contains(seam) && !line.contains(&definition)
     })
 }
 
@@ -95,13 +97,15 @@ fn the_seam_guard_sees_every_use_and_passes_definitions_and_docs() {
         format!("let p = p.{seam}();"),
         format!("EgressProxy::{seam}(p)"),
         format!("    .map(EgressProxy::{seam})"),
+        format!("let base = \"http://x\"; let p = p.{seam}();"),
+        format!("let x = 1; // calls {seam} in a test"),
     ] {
         assert!(uses_seam(&used, seam), "{used}");
     }
     for passed in [
         format!("    pub fn {seam}(mut self) -> Self {{"),
         format!("/// [`{seam}`](Self::{seam})"),
-        format!("let x = 1; // calls {seam} in a test"),
+        format!("    // a plain comment naming {seam}"),
     ] {
         assert!(!uses_seam(&passed, seam), "{passed}");
     }

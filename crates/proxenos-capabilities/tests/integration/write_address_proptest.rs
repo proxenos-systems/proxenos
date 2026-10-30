@@ -3,9 +3,12 @@
 
 //! Property twin of `write_address_table.rs` (future/0158): the write-door
 //! `localhost` rule is exactly "the last label is `localhost`", for exact
-//! hosts and glob apexes, whatever the other labels, case or trailing dot.
+//! hosts and glob apexes, whatever the other labels, case or trailing dot;
+//! and a strict dotted-quad literal passes iff the floor does not forbid it
+//! (a private literal passes either way and is judged at dial).
 
 use proptest::prelude::*;
+use proxenos_capabilities::address::{AddressClass, classify};
 use proxenos_capabilities::{AllowedDestination, DnsHostPattern, Protocol};
 
 /// See `attenuation_proptest.rs`; `PROPTEST_CASES` overrides.
@@ -55,4 +58,72 @@ proptest! {
             text
         );
     }
+
+    #[test]
+    fn a_literal_passes_iff_the_floor_does_not_forbid_it(
+        octets in any::<[u8; 4]>(),
+        opt_in in any::<bool>(),
+    ) {
+        let addr = std::net::Ipv4Addr::from(octets);
+        let destination = AllowedDestination::new(
+            DnsHostPattern::parse(&addr.to_string()).unwrap(),
+            vec![443],
+            vec![Protocol::Https],
+        )
+        .unwrap()
+        .with_private_addresses(opt_in);
+        let not_forbidden = classify(addr.into()) != AddressClass::Forbidden;
+        prop_assert_eq!(
+            destination.check_write_address().is_ok(),
+            not_forbidden,
+            "{} opt-in {}",
+            addr,
+            opt_in
+        );
+    }
+
+    /// The update rule (rr-egress-hardening-16 F2): the update door refuses
+    /// exactly when some destination it adds or changes (absent, identical,
+    /// from the stored row) fails the write rule.
+    #[test]
+    fn an_update_is_refused_iff_a_row_it_adds_or_changes_fails(
+        stored in prop::collection::vec(row(), 1..4),
+        next in prop::collection::vec(row(), 1..4),
+    ) {
+        let policy = |d: Vec<AllowedDestination>| {
+            proxenos_capabilities::NetworkPolicy::new(d, false, false, None).unwrap()
+        };
+        let (stored, next) = (policy(stored), policy(next));
+        let want = next
+            .allowed_destinations
+            .iter()
+            .filter(|d| !stored.allowed_destinations.contains(d))
+            .all(|d| d.check_write_address().is_ok());
+        prop_assert_eq!(next.check_write_addresses_beside(&stored).is_ok(), want);
+    }
+}
+
+/// A destination over a small host set mixing refused and admitted names,
+/// with a random opt-in, so stored and next rows often coincide.
+fn row() -> impl Strategy<Value = AllowedDestination> {
+    (
+        prop::sample::select(vec![
+            "localhost",
+            "app.localhost",
+            "127.0.0.1",
+            "api.github.com",
+            "nas.lan.example",
+            "mylocalhost",
+        ]),
+        any::<bool>(),
+    )
+        .prop_map(|(host, opt_in)| {
+            AllowedDestination::new(
+                DnsHostPattern::parse(host).unwrap(),
+                vec![443],
+                vec![Protocol::Https],
+            )
+            .unwrap()
+            .with_private_addresses(opt_in)
+        })
 }

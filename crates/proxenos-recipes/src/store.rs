@@ -124,7 +124,9 @@ impl RecipeStore {
     /// The writer door for the same rules [`Self::insert_recipe`] runs
     /// (gortyn/5.1 P5-1a's fleet-seat shape, future/0158's write-door address
     /// rule, the guest-path rules and the base URL's no-userinfo rule), so an
-    /// update is never a way around them.
+    /// update is never a way around them. The address rule judges the
+    /// destinations the update adds or changes; a stored row it leaves
+    /// unchanged is kept, still lists, and is refused at dial.
     /// A rename onto, or a re-enable beside, another enabled recipe's name is
     /// [`RecipeError::Conflict`];
     /// a lost race is [`RecipeError::Stale`]; a row gone meanwhile is
@@ -135,7 +137,11 @@ impl RecipeStore {
         expected: &[u8],
     ) -> Result<String, RecipeError> {
         r.network_policy.check_mesh_shape()?;
-        r.network_policy.check_write_addresses()?;
+        // future/0158: judge the destinations this update adds or changes;
+        // a legacy row it leaves unchanged is kept (refused at dial).
+        let stored = decode_recipe(expected)?;
+        r.network_policy
+            .check_write_addresses_beside(&stored.network_policy)?;
         r.check_guest_mount_paths()?;
         r.check_base_url_userinfo()?;
         let blob = encode_recipe(r)?;

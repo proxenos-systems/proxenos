@@ -504,6 +504,28 @@ async fn registration_and_update_refuse_localhost_and_forbidden_literals() {
     assert_eq!(reg.get_recipe(&stored.id).await.unwrap().unwrap(), stored);
 }
 
+/// An in-place update of a recipe that already holds a legacy `localhost`
+/// row (registered before future/0158) keeps that row: an edit elsewhere
+/// succeeds, and the row still lists (the floor refuses it at dial). An update
+/// that would ADD such a row is refused (above).
+#[tokio::test]
+async fn an_update_keeps_a_legacy_localhost_row_it_does_not_touch() {
+    let (_tmp, store, _audit, reg, actor) = open_registry().await;
+    let legacy = HarnessRecipe {
+        id: RecipeId(Uuid::new_v4()),
+        ..recipe_with_ssh("legacy-localhost", "localhost", vec![2222])
+    };
+    insert_pre_rule_row(&store, &legacy).await;
+    let stored = reg.get_recipe(&legacy.id).await.unwrap().unwrap();
+    let stored_hash = proxenos_recipes::content_hash(&stored).unwrap();
+    let mut next = stored.clone();
+    next.name = "legacy-localhost-renamed".into();
+    reg.update_recipe(next.clone(), &stored_hash, actor)
+        .await
+        .expect("an edit elsewhere keeps the untouched legacy row");
+    assert_eq!(reg.get_recipe(&legacy.id).await.unwrap(), Some(next));
+}
+
 // =============================================================================
 // The guest-path rules (HIGH-1/HIGH-2 of the #459 `/tmp`-lens review)
 // =============================================================================

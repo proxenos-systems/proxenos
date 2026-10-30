@@ -1639,7 +1639,14 @@ fn answering(
 
 /// The CONNECT was refused with `reason` and never reached `allowed`.
 async fn assert_denied_before_allowed(h: &Harness, status: &str, reason: &str) {
-    assert!(status.contains("403"), "expected 403, got {status:?}");
+    // A resolution failure answers 502 (it may be transient, and clients
+    // retry a 5xx); every other floor refusal is a final 403.
+    let want = if reason == "dns_resolution_failed" {
+        "502"
+    } else {
+        "403"
+    };
+    assert!(status.contains(want), "expected {want}, got {status:?}");
     let denied = wait_for_kind(&h.audit, "network.connection_denied").await;
     let payload =
         audit_proto::NetworkConnectionDeniedPayload::decode(denied[0].payload.as_slice()).unwrap();
@@ -1736,8 +1743,9 @@ async fn a_private_answer_needs_the_destinations_opt_in() {
 }
 
 /// A name with no answer, or a resolver error, is refused
-/// `dns_resolution_failed` before `allowed` (it was a `502` after `allowed`
-/// before future/0158).
+/// `dns_resolution_failed` before `allowed` (it was recorded after `allowed`
+/// before future/0158), and answers `502` as it did then, so a client that
+/// retries on 5xx still retries a transient resolver failure.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unresolvable_name_is_refused_before_allowed() {
     for empty in [true, false] {

@@ -178,7 +178,9 @@ Every connection runs the same sequence; the audit log records the whole arc:
    judges every answer: no answer is `dns_resolution_failed`, an always-deny
    address anywhere in it is `destination_address_forbidden`, and a private
    address with no admitting destination's opt-in is
-   `destination_address_private`, each a `403` before step 7. **6g**
+   `destination_address_private`, each refused before step 7: a `502` for
+   `dns_resolution_failed` (it may be transient, and a client retries a 5xx,
+   as before future/0158), a `403` for the floor's own refusals. **6g**
    re-checks row 6 if a revocation or expiry landed while the name resolved,
    so a slow answer never reads as `allowed` followed by a cut.
 7. **`network.connection_allowed`** — records the authorizing
@@ -193,7 +195,8 @@ Every connection runs the same sequence; the audit log records the whole arc:
      with `verify_only`, which never writes one.
    - An upstream failure is `502 Bad Gateway` after the `allowed` row, with
      an unclean zero-byte close: a connect error to a judged address (an
-     unresolvable name is row 6f's `403` since future/0158), a failed dial, or a seat
+     unresolvable name is row 6f's `502`, audited before `allowed`, since
+     future/0158), a failed dial, or a seat
      host key that does not verify (a mismatch, a pin removed since the
      pre-check, a store fault). The admitted seat stream is dropped before
      the splice.
@@ -211,8 +214,9 @@ Every connection runs the same sequence; the audit log records the whole arc:
      nothing upstream. A refusal after the `200` cuts the live tunnel, its
      close recording zero bytes (`owed/release-readiness/t13/13`).
 9. **`network.connection_closed`** — bytes uploaded/downloaded, duration, and a
-   `clean_close` flag, at teardown (including the 502 path, the post-`allowed`
-   403 and a cut).
+   `clean_close` flag, at teardown (including step 8's post-`allowed` 502, the
+   post-`allowed` 403 and a cut). A refusal before step 7, row 6f's 502
+   included, writes `network.connection_denied` and no `closed` row.
 
 ## The policy type and its lattice
 
@@ -338,7 +342,12 @@ host, which never resolves.
   `mylocalhost` passes) or a literal always-deny IPv4 address is refused
   typed at the recipe store's insert and update and at `IssueCapability` /
   `AttenuateCapability`'s child, never at decode: a stored row still lists
-  and revokes, and the floor refuses it at dial. The literal test reads only
+  and revokes, and the floor refuses it at dial. A private address, literal or
+  resolved from a name, is judged at dial, not at write: the opt-in is set on
+  the stored row (`recipe allow-private`) whatever the row type. An update
+  judges the destinations it
+  adds or changes; a stored row it leaves unchanged is kept, still lists, and
+  is refused at dial. The literal test reads only
   the strict dotted quad; a numeric spelling the system resolver also reads
   (`2130706433`, `0x7f.1`) passes the door and is refused at dial.
 - **Reaching a host service.** After this, a sandbox reaches a host service only

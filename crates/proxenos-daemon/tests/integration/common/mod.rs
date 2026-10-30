@@ -941,12 +941,16 @@ pub fn lan_https_policy(host: &str, port: u16) -> (NetworkPolicy, cap_proto::Net
 /// override, so a daemon-tier test whose sandbox must reach a host-side
 /// upstream binds it here instead, with the destination's private-address
 /// opt-in. Found as the source address the kernel picks for a route to a
-/// documentation address (RFC 5737): a UDP `connect` sends nothing.
+/// documentation address (RFC 5737): a UDP `connect` sends nothing. An
+/// address the floor forbids (link-local APIPA, `0/8`, loopback) is `None`
+/// too: the proxy would refuse it, so such a host skips rather than failing
+/// as if the product were broken.
 pub fn primary_non_loopback_ipv4() -> Option<std::net::Ipv4Addr> {
+    use proxenos_capabilities::address::{AddressClass, classify};
     let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
     socket.connect(("192.0.2.1", 9)).ok()?;
     match socket.local_addr().ok()?.ip() {
-        std::net::IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_unspecified() => Some(v4),
+        std::net::IpAddr::V4(v4) if classify(v4.into()) != AddressClass::Forbidden => Some(v4),
         _ => None,
     }
 }

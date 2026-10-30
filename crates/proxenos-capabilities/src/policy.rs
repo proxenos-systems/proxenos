@@ -330,7 +330,10 @@ impl AllowedDestination {
     /// Deliberately NOT part of [`AllowedDestination::new`], for the reason
     /// [`Self::check_mesh_shape`] gives: a stored row that violates it still
     /// decodes, lists and revokes, and the proxy's floor refuses it at dial.
-    /// The literal test reads only the strict dotted-quad form; a numeric
+    /// A PRIVATE literal (RFC 1918, CGNAT) passes here with or without the
+    /// opt-in: the floor judges it at dial, and `recipe allow-private` can set
+    /// the opt-in on the stored row (the operator's ruling, 2026-10-29). The
+    /// literal test reads only the strict dotted-quad form; a numeric
     /// spelling the system resolver also accepts (`2130706433`, `0x7f.1`)
     /// passes here and is refused at dial.
     pub fn check_write_address(&self) -> Result<(), CapabilityError> {
@@ -357,11 +360,27 @@ impl AllowedDestination {
 impl NetworkPolicy {
     /// The write-door address rule (future/0158): every destination passes
     /// [`AllowedDestination::check_write_address`]. Called at the doors that
-    /// WRITE a policy row — the recipe store's insert and update, and
+    /// WRITE a new policy row — the recipe store's insert, and
     /// `IssueCapability` / `AttenuateCapability`'s child — never at decode.
+    /// The recipe store's update runs [`Self::check_write_addresses_beside`].
     pub fn check_write_addresses(&self) -> Result<(), CapabilityError> {
         self.allowed_destinations
             .iter()
+            .try_for_each(AllowedDestination::check_write_address)
+    }
+
+    /// [`Self::check_write_addresses`] for an UPDATE of `stored`: it judges
+    /// only the destinations this policy adds or changes. A row `stored`
+    /// already holds, identical, is kept: it still lists and is refused at
+    /// dial, so an edit elsewhere in a recipe that carries a legacy row is
+    /// never refused for it.
+    pub fn check_write_addresses_beside(
+        &self,
+        stored: &NetworkPolicy,
+    ) -> Result<(), CapabilityError> {
+        self.allowed_destinations
+            .iter()
+            .filter(|d| !stored.allowed_destinations.contains(d))
             .try_for_each(AllowedDestination::check_write_address)
     }
 

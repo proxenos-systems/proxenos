@@ -356,7 +356,17 @@ pub(super) async fn serve<S>(
                     started_wall,
                 )
                 .await;
-                let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
+                // A resolution failure may be transient (a resolver timeout,
+                // SERVFAIL): it answers `502` as a failed upstream did before
+                // future/0158, so a client that retries on 5xx still retries
+                // (the operator's ruling, 2026-10-29). The floor's refusals
+                // are final: `403`.
+                let status: &[u8] = if reason == "dns_resolution_failed" {
+                    b"HTTP/1.1 502 Bad Gateway\r\n\r\n"
+                } else {
+                    b"HTTP/1.1 403 Forbidden\r\n\r\n"
+                };
+                let _ = client.write_all(status).await;
                 return;
             }
         }

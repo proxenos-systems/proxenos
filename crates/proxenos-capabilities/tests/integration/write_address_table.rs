@@ -53,7 +53,6 @@ fn the_label_anchor_and_the_dialable_literals_pass() {
         "*.mylocalhost",
         "api.github.com",
         "8.8.8.8",
-        "10.0.0.1", // private-address: fixture
         "192.0.2.1",
         // The stated limit: a numeric spelling the resolver also reads is
         // not a strict dotted quad, so it passes here and the floor refuses
@@ -62,6 +61,55 @@ fn the_label_anchor_and_the_dialable_literals_pass() {
     ] {
         assert!(dest(host).check_write_address().is_ok(), "{host:?}");
     }
+}
+
+/// A literal PRIVATE address passes the write door with or without the
+/// opt-in: the floor judges it at dial, and `recipe allow-private` sets the
+/// opt-in on the stored row of any row type (the operator's ruling,
+/// 2026-10-29, after a write-time refusal was found to block that route).
+#[test]
+fn a_private_literal_passes_the_write_door_and_is_judged_at_dial() {
+    for host in [
+        "10.0.0.1",     // private-address: fixture
+        "192.168.1.20", // private-address: fixture
+        "100.64.0.1",   // private-address: fixture
+    ] {
+        for opt_in in [false, true] {
+            assert!(
+                dest(host)
+                    .with_private_addresses(opt_in)
+                    .check_write_address()
+                    .is_ok(),
+                "{host:?} opt-in {opt_in}"
+            );
+        }
+    }
+}
+
+/// An UPDATE judges only the destinations it adds or changes: an unchanged
+/// legacy row is kept (rr-egress-hardening-16), a new or changed one is not.
+#[test]
+fn an_update_judges_only_the_rows_it_adds_or_changes() {
+    let policy =
+        |dests: Vec<AllowedDestination>| NetworkPolicy::new(dests, false, false, None).unwrap();
+    let stored = policy(vec![dest("api.github.com"), dest("localhost")]);
+    let kept = policy(vec![
+        dest("api.github.com"),
+        dest("localhost"),
+        dest("x.example"),
+    ]);
+    assert!(kept.check_write_addresses_beside(&stored).is_ok());
+    assert!(
+        kept.check_write_addresses().is_err(),
+        "the whole-policy check still names it"
+    );
+    let added = policy(vec![dest("api.github.com"), dest("app.localhost")]);
+    assert!(added.check_write_addresses_beside(&stored).is_err());
+    let changed = policy(vec![
+        dest("api.github.com"),
+        dest("localhost").with_private_addresses(true),
+    ]);
+    assert!(changed.check_write_addresses_beside(&stored).is_err());
 }
 
 /// The rule runs at the write doors, never at decode: a stored policy

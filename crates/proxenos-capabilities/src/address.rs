@@ -3,8 +3,9 @@
 
 //! The resolved-address floor (future/0158): what the egress proxy does
 //! with an address an admitted name resolved to. One deny set, read by the
-//! proxy at dial time and by [`crate::NetworkPolicy::check_write_addresses`]
-//! at the doors that write a policy.
+//! proxy at dial time and by the write doors
+//! ([`crate::NetworkPolicy::check_write_addresses`] at an insert or a grant,
+//! [`crate::NetworkPolicy::check_write_addresses_beside`] at a recipe update).
 //!
 //! The allow-list is judged on the NAME; this module judges the ADDRESS the
 //! name produced, so an admitted name cannot carry a sandbox to the host's
