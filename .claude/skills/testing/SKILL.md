@@ -187,25 +187,34 @@ fails like a real red, and only the run record tells them apart
 `instrument_error (zero_selected)`, exit 4 (measured 2026-10-29 on the mac-dev
 junit path, odin's junit path and an ssh wrapper's Summary-line path). The rule
 applies to proofs made from 2026-10-29 on. Earlier close texts stand as
-recorded; a later diff that touches one of their pins needs a `Re-verified:`
-trailer (`evidence.mjs touched`), and a splice re-verification cites a run id.
+recorded, with their recorded deviations (W46, M8.x-pins); a later diff that
+touches one of their pins needs a `Re-verified:` trailer (`evidence.mjs
+touched`), and a splice re-verification cites a run id.
 
 - **A splice is a patch file**, `.claude/splices/<id>-<slug>.patch` in your
   worktree: make the edit, `git diff -- <path> > <patch>`, restore with
-  `git apply -R <patch>`. Re-apply it with `git apply -v`, which refuses a
-  patch whose context no longer matches, but applies at an OFFSET when the
-  context matches elsewhere ("Hunk #1 succeeded at 8 (offset 3 lines)",
-  measured 2026-10-29): an offset means remake the patch against the head,
-  never trust it. Never re-splice with `perl -0pi`, `sed` or `str.replace`: on
-  a moved anchor they leave the file unchanged and exit 0 (`docs/future/0072`
-  (a)). Reverse the patch on every exit path (a `trap`).
+  `git apply -R <patch>`. Re-apply it with `git apply` IN THE WORKTREE (at
+  the head under proof), then check it landed as made: `git diff -- <path> |
+  cmp -s - <patch>`, and stop if it differs. `git apply` refuses a patch whose
+  context no longer matches, but applies at an OFFSET when the context
+  matches elsewhere, exit 0; the `cmp` fails on that (measured 2026-10-29:
+  "Hunk #1 succeeded at 8 (offset 3 lines)", and the index line and hunk
+  header differed) and on any patch not made against the current file. Note
+  the spliced file's sha256 there, then `git apply -R` before syncing: on odin
+  or mjolnir, whose trees have no `.git` (so `git diff` cannot run), the box
+  applies the patch to the unspliced head, and the file's sha256 after `git
+  apply` must equal the local one, compared case-insensitively (`Get-FileHash`
+  prints uppercase hex: mjolnir's `C1FC6DA5…` was the local `c1fc6da5…`,
+  2026-10-29), else stop. Never re-splice with
+  `perl -0pi`, `sed` or `str.replace`: on a moved anchor they leave the file
+  unchanged and exit 0 (`docs/future/0072` (a)). Reverse the patch on every
+  exit path (a `trap`).
 - **One `discriminate` run per splice:** `panoptest run discriminate --root
   "$PWD" --param filter='<filterset>'`, read MET with ≥ 1 selected and ≥ 1
   failed. Name the pin by an anchored regex (`test(/(^|::)<name>$/)`; a bare
   `<name>$` also selects a `…_<name>` sibling, whose failure would read MET) or
-  by its full path (`test(=<module>::tests::<name>)`); a bare `test(=<name>)`
-  selects nothing. A
-  feature-gated crate's pin takes `discriminate-package`. Name the failing test
+  by its full path (`test(=<module>::tests::<name>)`). A feature-gated
+  crate's pin takes `discriminate-package`. Name the failing test
   from `panoptest output`, not `verdict.violations`.
 - **One control per batch:** the union of the batch's filters on the unspliced
   head, read VIOLATED with every selected test passed.

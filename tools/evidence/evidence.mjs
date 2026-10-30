@@ -436,7 +436,7 @@ export function resolveCriterion({ repo = REPO, scopes = SCOPES, record, id }) {
 // three forms (operator ruling
 // 2026-10-17: a CI run proves nothing about a pin weakened with its code):
 //
-//   Re-verified: <record> <pin> — splice [<label> ]<panoptest run id> at <sha>
+//   Re-verified: <record> <pin> — splice <text naming a panoptest run id> at <sha>
 //   Re-verified: <record> <pin> — mechanical: <why the assertions are unchanged>
 //   Re-verified: <record> [<pin>] — operator ruling <YYYY-MM-DD>[ …]
 //
@@ -456,7 +456,7 @@ const PATHISH = /`([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\/?)`/g;
 const TEST_ATTR = /^\s*#\[[a-z_:]*test\b/;
 const FN_LINE = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([a-z_][a-z0-9_]*)/;
 const TRAILER = /^Re-verified: (\S+)(?: (\S+))? — (\S.*)$/;
-const HOW = { splice: /^splice (?:[A-Za-z0-9_.-]+ )?(?:`\d{8}-\d{6}Z-\d+-\d{6}`|\d{8}-\d{6}Z-\d+-\d{6}) at [0-9a-f]{7,40}$/, mechanical: /^mechanical: \S/, ruling: /^operator ruling \d{4}-\d{2}-\d{2}\b/ };
+const HOW = { splice: /^splice (?=.*(?<![0-9])\d{8}-\d{6}Z-\d+-\d{6}(?![0-9])).* at [0-9a-f]{7,40}$/, mechanical: /^mechanical: \S/, ruling: /^operator ruling \d{4}-\d{2}-\d{2}\b/ };
 
 // The attribute and doc block above the fn on 1-based line `start`: its first
 // line, and whether a `#[…test]` attribute is in it. A multi-line attribute
@@ -584,7 +584,7 @@ export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
     // A trailer covers pins only in a form the rule admits; the reason otherwise.
     .map((t) => {
       if (t.problem || HOW.ruling.test(t.how)) return t;
-      if (!HOW.splice.test(t.how) && !HOW.mechanical.test(t.how)) return { ...t, problem: "the how must be `splice [<label> ]<panoptest run id> at <sha>`, `mechanical: <why the assertions are unchanged>` or `operator ruling <date>`" };
+      if (!HOW.splice.test(t.how) && !HOW.mechanical.test(t.how)) return { ...t, problem: "the how must be `splice <text naming a panoptest run id> at <sha>`, `mechanical: <why the assertions are unchanged>` or `operator ruling <date>`" };
       if (t.pin === null) return { ...t, problem: "only an operator ruling may cover a whole record; name the pin" };
       return t;
     });
@@ -621,7 +621,7 @@ function printTouched(t) {
   for (const h of t.hits) {
     const where = `${h.file}:${h.start}-${h.end}`;
     if (h.cover) console.log(`  ok    ${h.record} \`${h.pin}\` (${where}) — Re-verified: ${h.cover.how}`);
-    else console.log(`  FAIL  ${h.record} \`${h.pin}\` (${where}) — ${h.why}; add \`Re-verified: ${h.record} ${h.pin} — <splice [<label> ]<panoptest run id> at <sha> | mechanical: <why> | operator ruling <date>>\` to a commit in the range`);
+    else console.log(`  FAIL  ${h.record} \`${h.pin}\` (${where}) — ${h.why}; add \`Re-verified: ${h.record} ${h.pin} — <splice <text naming a panoptest run id> at <sha> | mechanical: <why> | operator ruling <date>>\` to a commit in the range`);
   }
   for (const r of t.refused) console.log(`  refused trailer: ${r.line} — ${r.problem}`);
   if (t.advisory.length) {
@@ -959,8 +959,9 @@ ${extra}`;
     expect("a splice with a label and a backticked run id", weaken, "weaken\n\nRe-verified: T1.1 the_pinned_case — splice S3 `20261017-120000Z-1-000001` at abc1234", { failed: "", covered: "the_pinned_case" });
     expect("a run id with no sha is refused", weaken, "weaken\n\nRe-verified: T1.1 the_pinned_case — splice 20261017-120000Z-1-000001", { failed: "the_pinned_case", refused: "1" });
     expect("an uppercase sha is refused", weaken, "weaken\n\nRe-verified: T1.1 the_pinned_case — splice 20261017-120000Z-1-000001 at ABC1234", { failed: "the_pinned_case", refused: "1" });
-    expect("a prose label before the run id is refused", weaken, "weaken\n\nRe-verified: T1.1 the_pinned_case — splice CI run 20261017-120000Z-1-000001 at abc1234", { failed: "the_pinned_case", refused: "1" });
-    expect("a lone backtick is refused", weaken, "weaken\n\nRe-verified: T1.1 the_pinned_case — splice `20261017-120000Z-1-000001 at abc1234", { failed: "the_pinned_case", refused: "1" });
+    expect("a run id followed by a note", weaken, "weaken\n\nRe-verified: T1.1 the_pinned_case — splice 20261017-120000Z-1-000001 (s1, the guard dropped → red) at abc1234", { failed: "", covered: "the_pinned_case" });
+    expect("a nextest run id is not a panoptest one", weaken, "weaken\n\nRe-verified: T1.1 the_pinned_case — splice bb02ef7c-97a2-44c2-a126-e280e4ad80f8 at abc1234", { failed: "the_pinned_case", refused: "1" });
+    expect("a run id glued into a longer number is not one", weaken, "weaken\n\nRe-verified: T1.1 the_pinned_case — splice 920261017-120000Z-1-0000019 at abc1234", { failed: "the_pinned_case", refused: "1" });
     expect("a prose splice with a sha is refused", weaken, "weaken\n\nRe-verified: T1.1 the_pinned_case — splice S3 red on odin at abc1234", { failed: "the_pinned_case", refused: "1" });
     expect("a trailer naming another pin", weaken, "weaken\n\nRe-verified: T1.1 an_uncited_case — splice 20261017-120000Z-1-000001 at abc1234", { failed: "the_pinned_case", refused: "0" });
     expect("a trailer naming another record", weaken, "weaken\n\nRe-verified: T9.9 — operator ruling 2026-10-17", { failed: "the_pinned_case" });
