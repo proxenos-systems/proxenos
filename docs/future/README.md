@@ -677,9 +677,9 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0322](./0322-windows-ssh-exe-never-exits-when-its-stdout-is-a-pipe.md)** a Windows `ssh.exe` (Win32-OpenSSH) never exits after its session ends when its stdout is a pipe; first seen through `proxenos-ssh dial` — Open · defect · moderate. Not blocking. Observed: a Windows script that runs a short (11-byte) command over a `.mesh` alias, or straight to an sshd, hangs when ssh.exe's stdout is a pipe, and outputs of 256 KiB and more stall even to a file. The hang happens without proxenos (no dial, no ProxyCommand); a part for the dial on the ProxyCommand path is not excluded, and the envelope is incomplete (see the bounds). Stdout to a file avoided it for short outputs in the runs measured.
 
-<!-- future/0323: unfiled -->
+**[0323](./0323-proxd-leaks-three-descriptors-and-a-thread-per-avf-sandbox.md)** proxd leaks three descriptors and a thread per AVF sandbox lifecycle (the vendored arcbox-vz console pipe ends never close) — Open · defect · moderate. Not blocking a release by itself: the leak is 3 descriptors + 1 thread per AVF sandbox CREATE for the daemon's life, under the soft limit proxd raises to `OPEN_MAX` (10,240) at startup, so a seat reaches it after roughly 3,400 AVF creates without a restart. The operator chose (2026-10-30) to file it AND fix the vendor now, ahead of the binding port (`future/0324`).
 
-<!-- future/0324: unfiled -->
+**[0324](./0324-avf-binding-after-arcbox-vz-0-1-6-option-d.md)** the AVF binding after arcbox-vz 0.1.6: option D (objc2-virtualization + our wrapper), the measured decision and the port's shape — Open · design-input. Not blocking: the vendored `arcbox-vz` 0.1.6 + patch works today (with the leak `future/0323` records). This item is the WARRANT and the shape for the port that replaces the vendor — a later milestone with its own plan and a security review (the `arcbox-vz` pin bullet in invariants.md names its replacement a security review). `future/0244` (the pre-release dependency refresh) lists the `arcbox-vz` row this decision resolves: upstream 0.10.x is not the target.
 
 <!-- future/0325: unfiled -->
 
