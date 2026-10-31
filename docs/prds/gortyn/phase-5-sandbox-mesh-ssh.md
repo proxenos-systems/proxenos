@@ -1385,9 +1385,10 @@ ids as in 5.1's block: panoptest `discriminate` runs on the code head
     at `daemon/src/grants/signing.rs` carry `actor_sandbox`, threaded
     `SigningRequest` → `Attribution` → both `build_event` calls;
     `AgentScope.sandbox` is at the call site.
-  - **0150's egress-grant half stays open** (dated note, 2026-10-30:
-    resolved by release-readiness/T13h). `EgressOp` has no sandbox, and
+  - **0150's egress-grant half stays open.** `EgressOp` has no sandbox, and
     all-None is pinned there by a test. `future/0150` is amended accordingly.
+    *(Dated note, 2026-10-30: release-readiness/T13h resolved the egress half and
+    replaced that pin; see `future/0150`.)*
   - *Pin:*
     - the flow row's `actor_sandbox` equals the sandbox, proved against the
       `None` splice;

@@ -17,13 +17,12 @@ use futures_util::stream::{self, BoxStream};
 use proxenos_endpoint::{
     Attribution, ByteStreamError, EgressAuthorizer, EgressOp, EgressVerdict, EndpointState,
     MeshDialError, MeshInferenceDialer, MeshInferenceRequest, MeshInferenceResponse, ServeBody,
-    ServeConsumer, ServeError, resolve_serve_target, serve_connections, serve_target,
-    serve_target_as,
+    ServeError, resolve_serve_target, serve_connections, serve_target,
 };
 use proxenos_pools::{
     Acceleration, BackendInstance, BackendInstanceId, BackendKind, BackendManagement,
     BatchBehavior, ConcurrencyProfile, CostVector, FleetView, Modality, ModelFacts, NodeId,
-    PagingPolicy, Pool, PoolFilter, PoolId, PoolRegistry, Reachability, Residency,
+    PagingPolicy, Pool, PoolFilter, PoolId, PoolRegistry, ProbedPool, Reachability, Residency,
     SovereigntyClass, TrustClassIsolation,
 };
 use proxenos_routing::{ApiFlavor, PolicyPreset};
@@ -514,20 +513,9 @@ async fn consumer_discriminant_threads_to_credential_resolved() {
     .await
     .unwrap();
     assert_eq!(reply.status, 200);
-    let p = pool_id_of(&h, &b_local).await;
-    let target = resolve_serve_target(&state, &p).await.unwrap();
-    let reply = serve_target_as(
-        &state,
-        &target,
-        ApiFlavor::OpenAiCompatible,
-        false,
-        &HeaderMap::new(),
-        &body_bytes("m-local-keyed", false),
-        ServeConsumer::EndpointDispatch { requester: None },
-    )
-    .await
-    .unwrap();
-    assert_eq!(reply.status, 200);
+    // The other consumer is the axum path's, through its real door.
+    let (status, _) = post_once(state, "/v1/chat/completions", "m-local-keyed").await;
+    assert_eq!(status, 200);
 
     // Decode every credential.resolved payload: one per consumer, each
     // carrying its own backend id as context.
@@ -1331,6 +1319,48 @@ impl EgressAuthorizer for FixedAuthorizer {
     }
 }
 
+/// One hosted backend serving `model` behind `hosted-alias`, the only widening
+/// surface for a hosted candidate, for a request over the real axum path.
+async fn register_hosted(
+    h: &Harness,
+    url: &str,
+    model: &str,
+    credential: Option<proxenos_types::CredentialId>,
+) -> BackendInstanceId {
+    let backend = h
+        .register_backend_custom(
+            url,
+            BackendKind::Anthropic,
+            model,
+            (1.0, 1.0),
+            Residency::Resident,
+            4,
+            SovereigntyClass::HostedTrusted,
+            credential,
+        )
+        .await;
+    h.set_model_alias_with_hosted("hosted-alias", model, true)
+        .await;
+    backend
+}
+
+/// POST one request naming `model` to `path` on the host listener: the path
+/// production's endpoint arm takes. Returns the status and the body.
+async fn post_once(state: EndpointState, path: &str, model: &str) -> (u16, String) {
+    let (base, shutdown, handle) = serve(state).await;
+    let resp = reqwest::Client::new()
+        .post(format!("{base}{path}"))
+        .json(&json!({"model": model, "messages": []}))
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status().as_u16();
+    let body = resp.text().await.unwrap();
+    shutdown.cancel();
+    let _ = handle.await;
+    (status, body)
+}
+
 /// A hosted `ServeTarget` over `url` serving `model`, built by hand: the gate
 /// lives in `serve_resolved`, and `resolve_serve_target` fast-rejects a hosted
 /// pool `hosted_excluded` before it could ever get there.
@@ -1366,22 +1396,15 @@ async fn hosted_target(
 async fn hosted_dispatch_is_unchanged_without_an_egress_authorizer() {
     let h = Harness::new().await;
     let server = mock_backend().await;
-    let target = hosted_target(&h, &format!("{}/v1", server.uri()), "m-hosted", None).await;
+    register_hosted(&h, &format!("{}/v1", server.uri()), "m-hosted", None).await;
     let state = h.state(PolicyPreset::PreferLocal);
     assert!(state.egress_authorizer.is_none());
 
-    let reply = serve_target_as(
-        &state,
-        &target,
-        ApiFlavor::Anthropic,
-        false,
-        &HeaderMap::new(),
-        &body_bytes("m-hosted", false),
-        ServeConsumer::EndpointDispatch { requester: None },
-    )
-    .await
-    .expect("hosted dispatch serves with no authorizer installed");
-    assert_eq!(reply.status, 200);
+    let (status, _) = post_once(state, "/v1/messages", "hosted-alias").await;
+    assert_eq!(
+        status, 200,
+        "hosted dispatch serves with no authorizer installed"
+    );
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
 }
 
@@ -1395,31 +1418,24 @@ async fn an_egress_denial_refuses_before_the_credential_resolve() {
     let h = Harness::new().await;
     let server = mock_backend().await;
     let cred = h.enroll_test_credential(b"sk-hosted-secret").await;
-    let target = hosted_target(&h, &format!("{}/v1", server.uri()), "m-keyed", Some(cred)).await;
+    let backend = register_hosted(&h, &format!("{}/v1", server.uri()), "m-keyed", Some(cred)).await;
     let authorizer = FixedAuthorizer::deny("no_grant_set");
     let state = h
         .state(PolicyPreset::PreferLocal)
         .with_egress_authorizer(authorizer.clone() as Arc<dyn EgressAuthorizer>);
 
-    let Err(err) = serve_target_as(
-        &state,
-        &target,
-        ApiFlavor::Anthropic,
-        false,
-        &HeaderMap::new(),
-        &body_bytes("m-keyed", false),
-        ServeConsumer::EndpointDispatch { requester: None },
-    )
-    .await
-    else {
-        panic!("the denying authorizer must refuse the attempt");
-    };
-    assert!(
-        matches!(&err, ServeError::EgressDenied(r) if r == "no_grant_set"),
-        "got {err:?}"
+    let (status, body) = post_once(state, "/v1/messages", "hosted-alias").await;
+    assert_eq!(
+        status, 403,
+        "the denying authorizer must refuse the attempt"
     );
-    assert!(err.failover_eligible(), "a denial refuses the CANDIDATE");
-    assert!(!err.audit_as_denied(), "the daemon authorizer owns the row");
+    assert!(body.contains("no_grant_set"), "got {body}");
+    let denied = ServeError::EgressDenied("no_grant_set".to_string());
+    assert!(denied.failover_eligible(), "a denial refuses the CANDIDATE");
+    assert!(
+        !denied.audit_as_denied(),
+        "the daemon authorizer owns the row"
+    );
 
     assert_eq!(
         server.received_requests().await.unwrap().len(),
@@ -1427,7 +1443,7 @@ async fn an_egress_denial_refuses_before_the_credential_resolve() {
         "nothing was forwarded"
     );
     assert_eq!(
-        h.router_state.in_flight(&target.backend.id),
+        h.router_state.in_flight(&backend),
         0,
         "the in-flight counter was never raised"
     );
@@ -1483,36 +1499,20 @@ async fn the_egress_gate_is_endpoint_dispatch_only() {
 async fn the_egress_gate_skips_local_sovereignty() {
     let h = Harness::new().await;
     let server = mock_backend().await;
-    let backend = h
-        .register_backend(
-            &format!("{}/v1", server.uri()),
-            BackendKind::Mlx,
-            "m-local",
-            (0.0, 0.0),
-        )
-        .await;
-    let pool_id = pool_id_of(&h, &backend).await;
-    let target = proxenos_endpoint::ServeTarget {
-        pool: h.pools.get_pool(&pool_id).await.unwrap().unwrap(),
-        backend: h.pools.get_backend(&backend).await.unwrap().unwrap(),
-    };
+    h.register_backend(
+        &format!("{}/v1", server.uri()),
+        BackendKind::Mlx,
+        "m-local",
+        (0.0, 0.0),
+    )
+    .await;
     let authorizer = FixedAuthorizer::deny("no_grant_set");
     let state = h
         .state(PolicyPreset::PreferLocal)
         .with_egress_authorizer(authorizer.clone() as Arc<dyn EgressAuthorizer>);
 
-    let reply = serve_target_as(
-        &state,
-        &target,
-        ApiFlavor::OpenAiCompatible,
-        false,
-        &HeaderMap::new(),
-        &body_bytes("m-local", false),
-        ServeConsumer::EndpointDispatch { requester: None },
-    )
-    .await
-    .expect("a local pool is not egress");
-    assert_eq!(reply.status, 200);
+    let (status, _) = post_once(state, "/v1/chat/completions", "m-local").await;
+    assert_eq!(status, 200, "a local pool is not egress");
     assert!(
         authorizer.seen().is_empty(),
         "a Local-sovereignty candidate must not reach the authorizer"
@@ -1528,7 +1528,7 @@ async fn the_egress_op_describes_the_resolved_candidate() {
     let h = Harness::new().await;
     let server = mock_backend().await;
     let url = format!("{}/v1", server.uri());
-    let target = hosted_target(&h, &url, "claude-real-variant", None).await;
+    let backend = register_hosted(&h, &url, "claude-real-variant", None).await;
     // A class OVERRIDE (the live read the gate performs) — the fixture's
     // 8B `total_params` would otherwise derive `small`.
     h.pools
@@ -1544,22 +1544,17 @@ async fn the_egress_op_describes_the_resolved_candidate() {
         .state(PolicyPreset::PreferLocal)
         .with_egress_authorizer(authorizer.clone() as Arc<dyn EgressAuthorizer>);
 
-    serve_target_as(
-        &state,
-        &target,
-        ApiFlavor::Anthropic,
-        false,
-        &HeaderMap::new(),
-        // The CLIENT's model string is an alias name the rewrite replaces —
-        // the op must describe the resolved pool, not this.
-        &body_bytes("some-alias", false),
-        ServeConsumer::EndpointDispatch { requester: None },
-    )
-    .await
-    .expect("the allowing authorizer lets the attempt through");
+    // The CLIENT's model string is an alias name the rewrite replaces — the op
+    // must describe the resolved pool, not this.
+    let (status, _) = post_once(state, "/v1/messages", "hosted-alias").await;
+    assert_eq!(
+        status, 200,
+        "the allowing authorizer lets the attempt through"
+    );
 
     let seen = authorizer.seen();
     assert_eq!(seen.len(), 1, "one ask per attempt");
+    let registered = h.pools.get_backend(&backend).await.unwrap().unwrap();
     assert_eq!(
         seen[0],
         EgressOp {
@@ -1567,7 +1562,7 @@ async fn the_egress_op_describes_the_resolved_candidate() {
             provider: "anthropic".to_string(),
             // Normalized at registration, then carried through untouched —
             // never a host, never a re-derived string.
-            endpoint_url: target.backend.endpoint_url.clone(),
+            endpoint_url: registered.endpoint_url,
             model: "claude-real-variant".to_string(),
             request_class: Some("frontier".to_string()),
         }
@@ -1584,26 +1579,38 @@ async fn the_egress_op_describes_the_resolved_candidate() {
 async fn an_unclassified_model_carries_no_request_class() {
     let h = Harness::new().await;
     let server = mock_backend().await;
-    let mut target = hosted_target(&h, &format!("{}/v1", server.uri()), "m-unknown", None).await;
+    let backend = register_hosted(&h, &format!("{}/v1", server.uri()), "m-unknown", None).await;
     // No override, no params — the "never upgraded from absent information"
     // arm of `derive_class`.
-    target.pool.model_facts.total_params = None;
+    let pool = h
+        .pools
+        .get_pool(&pool_id_of(&h, &backend).await)
+        .await
+        .unwrap()
+        .unwrap();
+    h.pools
+        .upsert_pool_from_probe(ProbedPool {
+            backend_instance: backend,
+            model_variant_id: pool.model_variant_id,
+            serving_variant: pool.serving_variant,
+            model_facts: ModelFacts {
+                total_params: None,
+                ..pool.model_facts
+            },
+            acceleration: pool.acceleration,
+            cost_vector: pool.cost_vector,
+            residency: pool.residency,
+            effective_throughput: pool.effective_throughput,
+        })
+        .await
+        .unwrap();
     let authorizer = FixedAuthorizer::allow();
     let state = h
         .state(PolicyPreset::PreferLocal)
         .with_egress_authorizer(authorizer.clone() as Arc<dyn EgressAuthorizer>);
 
-    serve_target_as(
-        &state,
-        &target,
-        ApiFlavor::Anthropic,
-        false,
-        &HeaderMap::new(),
-        &body_bytes("m-unknown", false),
-        ServeConsumer::EndpointDispatch { requester: None },
-    )
-    .await
-    .unwrap();
+    let (status, _) = post_once(state, "/v1/messages", "hosted-alias").await;
+    assert_eq!(status, 200);
     assert_eq!(authorizer.seen()[0].request_class, None);
 }
 

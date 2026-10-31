@@ -245,7 +245,7 @@ impl Harness {
     /// Enroll a real credential through the broker (over the in-memory
     /// backend) so a keyed backend's bind-time resolve succeeds — the
     /// serve-core consumer-threading tests assert the `credential.resolved`
-    /// discriminant per [`proxenos_endpoint::ServeConsumer`].
+    /// discriminant per consumer.
     pub async fn enroll_test_credential(&self, secret: &[u8]) -> proxenos_types::CredentialId {
         let cap = self
             .capabilities

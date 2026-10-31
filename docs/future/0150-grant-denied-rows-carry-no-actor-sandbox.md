@@ -91,13 +91,13 @@ the trait is unchanged.
 - `ServeConsumer::EndpointDispatch` carries the requester. The axum path
   (`forward_chain`) sets it from the ingress's `Attribution::sandbox()`: the
   per-sandbox channel's sandbox, or `None` from the host listener, which authenticates
-  no caller BY DESIGN (`future/0021`). `serve_target`, the one mesh door, hard-codes
-  `ServeConsumer::MeshDispatch`, which has no such field; a splice of that variant goes
-  red (the T13h close text). `serve_target_as`, `#[doc(hidden)]`, is the integration
-  tests' way to reach the endpoint arm over a hand-built target. Review's delta caught
-  that an earlier form of this text overstated the guarantee: while the door took a
-  consumer from its caller, the daemon's literal could name a sandbox and relabel
-  `credential.resolved`, and no test saw it.
+  no caller BY DESIGN (`future/0021`). `ServeConsumer` and `serve_resolved` are
+  `pub(crate)`, and `serve_target`, the one mesh door, passes `MeshDispatch` itself, so
+  no other crate can choose a consumer: naming one from the daemon does not compile.
+  The endpoint-arm tests go through the real HTTP path. Review twice caught an
+  overstatement on the way here: while the door took a consumer from its caller, the
+  daemon's literal could name a sandbox and relabel `credential.resolved` with every test
+  green, and a `pub` test-only door guarded by a source scan left dodges open.
 - `GrantEgressAuthorizer::record` stamps the requester as `actor_sandbox` on both
   `grant.allowed` and `grant.denied`, on every path that records: the spawned verdict,
   the panicked-task denial and the host-less URL denial. `actor_user`,
@@ -114,8 +114,8 @@ limiter was keyed on class alone, so a stamped row would name whichever sandbox 
 first, and a per-sandbox read of the chain would show the others as never refused.
 `GrantPlane::should_audit_stale_denial` now keys on (class, requesting sandbox) within
 the window; egress and signing pass the requester, and ssh admission passes `None`. A
-request with no local sandbox shares its class's one row. A new window clears that
-class's keys, so a clock step one class sees leaves the others' alone.
+request with no local sandbox shares its class's one row. A denial in a new window clears
+that class's keys, so a clock step one class sees leaves the others' alone.
 
 - **Signing's rows change knowingly.** Signing has stamped `actor_sandbox` since P5-4
   under the class-keyed window, so its stale rows named the first sandbox. Since this
@@ -136,7 +136,9 @@ class's keys, so a clock step one class sees leaves the others' alone.
 
 **Pins.**
 - Endpoint: `the_egress_op_carries_the_ingress_sandbox` (the channel's sandbox, and
-  none from the host listener, through the full axum path).
+  none from the host listener, through the full axum path);
+  `the_egress_gate_is_endpoint_dispatch_only` and
+  `consumer_discriminant_threads_to_credential_resolved` (the mesh door's consumer).
 - Daemon: every verdict test's row goes through `RecordingAudit::sole`, which now
   asserts `actor_sandbox == Some(SANDBOX)` (the channel rule) in place of the
   all-`None` pin, and `a_host_loopback_verdict_row_names_no_sandbox` covers the
@@ -157,12 +159,6 @@ class's keys, so a clock step one class sees leaves the others' alone.
 - *"Never matched" holds by structure.* `ClassOperation` has no requester field, and
   `requester` reaches only `record`. A splice tailored to refuse some sandbox ids
   (X2b) survives every test; a test could only catch that tailored mutant.
-- *The mesh door's variant is fixed at `serve_target`, not by the type system.*
-  `serve_target_as` is `pub` for the integration tests.
-  `nothing_outside_the_endpoint_names_the_consumer_choosing_serve_door` catches a caller
-  that names it. Four dodges survive that scan, each of which has to be written on purpose:
-  a file outside `crates/`, the identifier assembled by a macro or a build script, an
-  alias added in the endpoint crate, a file in a directory named `target`.
 - *No test puts a stamped verdict row through the store's `actor_sandbox` foreign key
   to `sandboxes(id)`*: the verdict tests use a recording double. Standing in for it:
   `route.decided` meets the same key with the same id at the same ingress, asserted

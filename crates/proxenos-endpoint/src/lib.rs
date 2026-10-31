@@ -55,8 +55,8 @@ pub use models::models_list_body;
 // surface the daemon's mesh serving handler drives; the axum handlers wrap
 // the same engine internally.
 pub use serve::{
-    ByteStreamError, GuardedByteStream, ServeBody, ServeConsumer, ServeError, ServeReply,
-    ServeTarget, resolve_serve_target, serve_target, serve_target_as,
+    ByteStreamError, GuardedByteStream, ServeBody, ServeError, ServeReply, ServeTarget,
+    resolve_serve_target, serve_target,
 };
 pub use state::{EndpointState, dispatch_client};
 // The wire flavor lives in the routing crate (the filter owner); re-exported here

@@ -963,62 +963,6 @@ mod tests {
         spans
     }
 
-    /// Every file under `dir`, for the scans below. A `target` directory is a
-    /// build's, not source (a fuzz crate has its own).
-    fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
-        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            for entry in std::fs::read_dir(dir).expect("read source dir") {
-                let path = entry.expect("dir entry").path();
-                if !path.is_dir() {
-                    out.push(path);
-                } else if path.file_name().is_none_or(|name| name != "target") {
-                    walk(&path, out);
-                }
-            }
-        }
-        let mut files = Vec::new();
-        walk(dir, &mut files);
-        files
-    }
-
-    /// The mesh door's consumer is fixed at `serve_target`. Its sibling that
-    /// takes a chosen consumer is `pub` for the endpoint crate's integration
-    /// tests, and a daemon caller could fire this seat's gate on a peer's
-    /// request, name a sandbox on its row and relabel `credential.resolved`
-    /// (future/0150), with every behaviour test green. So the source is the
-    /// assertion: outside the endpoint crate, no file under `crates/` names it
-    /// at all, in any form. Raw bytes rather than `code_only`, so a comment, an
-    /// `include!`d file or a re-export in another crate cannot hide one. The
-    /// needle is split so this file does not name it either.
-    #[test]
-    fn nothing_outside_the_endpoint_names_the_consumer_choosing_serve_door() {
-        let needle = concat!("serve_target", "_as").as_bytes();
-        let crates = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
-        let endpoint = crates.join("proxenos-endpoint");
-        let files = files_under(crates);
-        assert!(
-            files
-                .iter()
-                .any(|path| path.ends_with("proxenos-daemon/src/inference.rs"))
-                && include_str!("../inference.rs").contains("match serve_target("),
-            "the mesh door's own call was not read"
-        );
-        let offenders: Vec<_> = files
-            .iter()
-            .filter(|path| !path.starts_with(&endpoint))
-            .filter(|path| {
-                std::fs::read(path)
-                    .expect("read source")
-                    .windows(needle.len())
-                    .any(|window| window == needle)
-            })
-            .collect();
-        assert!(
-            offenders.is_empty(),
-            "names the test-only door: {offenders:?}"
-        );
-    }
-
     /// A STRUCTURAL tripwire, not a behavioral one: a grant verdict is not
     /// cancellation-safe past the ledger await — `proxenos_grants::verify`
     /// commits a spend inside `try_spend` — so no daemon call site may run a
@@ -1064,11 +1008,19 @@ mod tests {
              awaits the ledger, so each is a spending entry: add it to SPENDING_CALLS."
         );
 
+        fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("read daemon src") {
+                let path = entry.expect("dir entry").path();
+                if path.is_dir() {
+                    rs_files(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
         let src = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
-        let files: Vec<_> = files_under(src)
-            .into_iter()
-            .filter(|path| path.extension().is_some_and(|e| e == "rs"))
-            .collect();
+        let mut files = Vec::new();
+        rs_files(src, &mut files);
         assert!(!files.is_empty(), "scanned zero daemon sources");
         let (mut calls, mut offenders) = (std::collections::BTreeMap::new(), Vec::new());
         for path in &files {

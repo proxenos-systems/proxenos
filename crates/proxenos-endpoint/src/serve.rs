@@ -52,7 +52,7 @@ pub type ByteStreamError = Box<dyn std::error::Error + Send + Sync>;
 /// key died at ingress on every path), and, on the axum path, who the egress
 /// gate's audit row names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ServeConsumer {
+pub(crate) enum ServeConsumer {
     /// The axum dispatch path — `"endpoint_dispatch"`.
     EndpointDispatch {
         /// The sandbox whose per-sandbox channel carried the request, or `None`
@@ -346,34 +346,6 @@ pub async fn serve_target(
     headers: &HeaderMap,
     body: &Bytes,
 ) -> Result<ServeReply, ServeError> {
-    // The ONE consumer of this door. A caller choosing it could fire this
-    // seat's egress gate on a peer's request, name a sandbox on its row and
-    // relabel `credential.resolved` (`docs/future/0150`).
-    serve_target_as(
-        state,
-        target,
-        flavor,
-        stream,
-        headers,
-        body,
-        ServeConsumer::MeshDispatch,
-    )
-    .await
-}
-
-/// [`serve_target`] under a chosen consumer: the integration tests' way to
-/// drive the endpoint arm over a hand-built target. Production's axum path
-/// enters at `serve_resolved`, and its mesh path at [`serve_target`].
-#[doc(hidden)]
-pub async fn serve_target_as(
-    state: &EndpointState,
-    target: &ServeTarget,
-    flavor: ApiFlavor,
-    stream: bool,
-    headers: &HeaderMap,
-    body: &Bytes,
-    consumer: ServeConsumer,
-) -> Result<ServeReply, ServeError> {
     // The fast-reject reads the SAME counter the serve raises (`enter`
     // below) — mesh serves feed the serving seat's own headroom. budget == 0
     // is unbounded and never fast-rejects (the contract). The LOCAL axum
@@ -403,7 +375,10 @@ pub async fn serve_target_as(
         stream,
         headers,
         &parsed,
-        consumer,
+        // The ONE consumer of this door, and not the caller's to choose: another
+        // could fire this seat's egress gate on a peer's request, name a sandbox
+        // on its row and relabel `credential.resolved` (`docs/future/0150`).
+        ServeConsumer::MeshDispatch,
     )
     .await
 }

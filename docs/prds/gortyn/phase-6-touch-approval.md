@@ -4547,14 +4547,14 @@ factor value sets, both peer-reason relays, the stale window's exception
     same snapshot.**, in the tenant's bullet); the tenant's two-read rule
     stays unchanged;
   - the stale window (**A `grant_set_stale` denial is audited once per class
-    per window; every other reason is unsuppressed.**; dated note, 2026-10-30:
-    since release-readiness/T13h that bullet opens "audited once per class, and
-    per requesting sandbox within the class, per window"), a new clause (6.4b's
+    per window; every other reason is unsuppressed.**), a new clause (6.4b's
     call E; the security review's S5): the window never withholds a row that
     records a spend (`counted` true, or absent after a ledger error) or a
     human's approval (`approved`); every other stale row, an ask's included,
     keeps the one window. Pinned by
     `a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval`.
+    *(Dated note, 2026-10-30: since release-readiness/T13h that bullet opens "audited
+    once per class, and per requesting sandbox within the class, per window".)*
 - **§Sandboxing**:
   - `SandboxControlFrame` tag 18, the refusal notice (VM tiers); the
     container tier's notice rides the read-only control dir;
@@ -4575,14 +4575,15 @@ factor value sets, both peer-reason relays, the stale window's exception
   the chain records spends with Q01's lower-bound qualification, never a
   remaining balance (R2-Q08). Also (S11):
   - the verdict-kinds bullet (**The three verdict kinds are append-only and
-    carry ALL-None actors**; dated note, 2026-10-30: since release-readiness/T13h
-    that bullet opens "The three verdict kinds are append-only") lists the four closed factor value sets beside
+    carry ALL-None actors**) lists the four closed factor value sets beside
     `GRANT_DENIAL_REASONS`, `GRANT_ENFORCEMENT_POINTS` and `ceiling_source`:
     `factor_kind`, `factor_policy`, `factor_registration` and
     `factor_failure`, append-only, one mapping each
     (`proxenos_grants::approval`'s `FactorKind`, `FactorPolicy`,
     `FactorRegistration`, `FactorFailure`; pinned by
     `the_factor_vocabularies_are_append_only`);
+    *(Dated note, 2026-10-30: since release-readiness/T13h that bullet opens "The
+    three verdict kinds are append-only".)*
   - `proto/audit_events.proto`: `GrantDeniedPayload.grant_id`'s comment
     ("The allowance an approval-path refusal spent, or tried to spend")
     becomes "the record an approval-path refusal spent or tried to spend:
