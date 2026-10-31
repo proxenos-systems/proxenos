@@ -37,7 +37,7 @@
 //! is what makes removing a seat revoke its own local spending as well as its
 //! inbound access.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -173,12 +173,12 @@ pub struct GrantSetAgingReport {
 /// [`GrantPlane::on_first_subject`]'s hook.
 type SubjectHook = Box<dyn Fn(&GrantPlane) + Send + Sync>;
 
-/// [`GrantPlane::should_audit_stale_denial`]'s state: the current window's
-/// index, and who has had its `grant_set_stale` row in that window.
+/// [`GrantPlane::should_audit_stale_denial`]'s state for one class: the current
+/// window's index, and who has had its `grant_set_stale` row in that window.
 #[derive(Default)]
 struct StaleDenialWindow {
     index: u64,
-    keys: HashSet<(GrantClass, Option<SandboxId>)>,
+    keys: HashSet<Option<SandboxId>>,
 }
 
 /// The seat's grant-plane state: the installed set, the ledger, and the
@@ -220,13 +220,14 @@ pub struct GrantPlane {
     /// without the latch the poller would append one `grant.set_aging` row per
     /// tick, forever, from the moment a set crossed half its ceiling.
     aging_latched: AtomicBool,
-    /// The current window's index and who has had its `grant_set_stale` row
-    /// in it — see [`Self::should_audit_stale_denial`]. A new window clears
-    /// the set, so it never holds more than one window's keys. A
+    /// Per class, the current window's index and who has had its
+    /// `grant_set_stale` row in it — see [`Self::should_audit_stale_denial`]. A
+    /// new window clears that class's keys, so none holds more than one
+    /// window's, and a clock step one class sees leaves the others' alone. A
     /// `std::sync::Mutex` and not the async one: every holder does a hash
     /// lookup and drops it, with no await inside, and an async mutex here
     /// would put a suspension point on the audit path of every denial.
-    stale_denial_window: Mutex<StaleDenialWindow>,
+    stale_denial_windows: Mutex<HashMap<GrantClass, StaleDenialWindow>>,
     /// Run once, when [`Self::observe_subject`] latches the FIRST subject —
     /// see [`Self::on_first_subject`].
     on_first_subject: std::sync::OnceLock<SubjectHook>,
@@ -258,7 +259,7 @@ impl GrantPlane {
             max_set_staleness_secs,
             posture,
             aging_latched: AtomicBool::new(false),
-            stale_denial_window: Mutex::new(StaleDenialWindow::default()),
+            stale_denial_windows: Mutex::new(HashMap::new()),
             on_first_subject: std::sync::OnceLock::new(),
         }
     }
@@ -549,17 +550,18 @@ impl GrantPlane {
             })
             .max(1);
         let window = now_unix / ceiling;
-        let mut seen = self
-            .stale_denial_window
+        let mut windows = self
+            .stale_denial_windows
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let seen = windows.entry(class).or_default();
         if seen.index != window {
             *seen = StaleDenialWindow {
                 index: window,
                 keys: HashSet::new(),
             };
         }
-        seen.keys.insert((class, sandbox))
+        seen.keys.insert(sandbox)
     }
 
     /// Decide whether `op` is authorized on this seat, spending a counted
@@ -1891,17 +1893,27 @@ mod tests {
             !plane.should_audit_stale_denial(class, None, t + 2),
             "the no-sandbox requests share one row"
         );
-        assert_eq!(plane.stale_denial_window.lock().unwrap().keys.len(), 3);
+        let keys = |class| {
+            plane.stale_denial_windows.lock().unwrap()[&class]
+                .keys
+                .len()
+        };
+        assert_eq!(keys(class), 3);
+        assert!(plane.should_audit_stale_denial(GrantClass::SshSigning, a, t));
 
         assert!(
             plane.should_audit_stale_denial(class, a, t + CEILING),
             "the next window says it again"
         );
         assert_eq!(
-            plane.stale_denial_window.lock().unwrap().keys.len(),
+            keys(class),
             1,
             "the last window's keys are gone: a long-lived daemon does not \
              accumulate every sandbox it ever refused"
+        );
+        assert!(
+            !plane.should_audit_stale_denial(GrantClass::SshSigning, a, t),
+            "a clock step one class sees leaves the other classes' keys alone"
         );
     }
 

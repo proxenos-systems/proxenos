@@ -356,6 +356,14 @@ mod tests {
         }
 
         fn sole<P: proxenos_audit::AuditPayload + Default>(&self) -> P {
+            self.sole_as(Some(SANDBOX))
+        }
+
+        /// [`Self::sole`] for a row whose `actor_sandbox` is `sandbox`.
+        fn sole_as<P: proxenos_audit::AuditPayload + Default>(
+            &self,
+            sandbox: Option<SandboxId>,
+        ) -> P {
             let events = self.0.lock().unwrap();
             let [event] = events.as_slice() else {
                 // From the guard we hold: `self.kinds()` would deadlock on this
@@ -371,8 +379,7 @@ mod tests {
                 "no session on this seat drove the request; attribution is in-payload"
             );
             assert_eq!(
-                event.actor_sandbox,
-                Some(SANDBOX),
+                event.actor_sandbox, sandbox,
                 "the channel rule: a verdict row names the sandbox whose channel \
                  carried the request (future/0150)"
             );
@@ -640,18 +647,13 @@ mod tests {
     #[tokio::test]
     async fn a_host_loopback_verdict_row_names_no_sandbox() {
         let denied = Rig::new(EnforcePosture::On, Arc::new(BudgetLedger::default()));
+        denied.ask_as(None).await;
+        let _: audit_proto::GrantDeniedPayload = denied.audit.sole_as(None);
+
         let allowed = Rig::new(EnforcePosture::On, Arc::new(BudgetLedger::default()));
         allowed.grant(None);
-        for (rig, want) in [(&denied, "grant.denied"), (&allowed, "grant.allowed")] {
-            rig.ask_as(None).await;
-            let kinds = rig.audit.kinds();
-            let events = rig.audit.0.lock().unwrap();
-            let [event] = events.as_slice() else {
-                panic!("expected exactly one audit row, got {kinds:?}");
-            };
-            assert_eq!(event.kind, want);
-            assert_eq!(event.actor_sandbox, None, "{want}");
-        }
+        allowed.ask_as(None).await;
+        let _: audit_proto::GrantAllowedPayload = allowed.audit.sole_as(None);
     }
 
     #[tokio::test]

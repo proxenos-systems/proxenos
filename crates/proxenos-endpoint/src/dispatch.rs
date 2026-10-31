@@ -324,8 +324,9 @@ async fn forward_chain(
             stream,
             forward_headers,
             parsed,
-            ServeConsumer::EndpointDispatch,
-            attribution.sandbox(),
+            ServeConsumer::EndpointDispatch {
+                requester: attribution.sandbox(),
+            },
         )
         .await
         {

@@ -88,11 +88,11 @@ the trait is unchanged.
   only: no binding names a sandbox and the verdict never reads it, so the attribution
   can never become an authority. `SandboxId` is `proxenos-types`, already an endpoint
   dependency; the endpoint stays free of `proxenos-grants`.
-- `serve_resolved` takes the requester. The axum path (`forward_chain`) passes the
-  ingress's `Attribution::sandbox()`: the per-sandbox channel's sandbox, or `None`
-  from the host listener, which authenticates no caller BY DESIGN (`future/0021`).
-  `serve_target`, the mesh serve's door, passes `None`; the gate does not fire there
-  anyway (`ServeConsumer::MeshDispatch`).
+- `ServeConsumer::EndpointDispatch` carries the requester. The axum path
+  (`forward_chain`) sets it from the ingress's `Attribution::sandbox()`: the
+  per-sandbox channel's sandbox, or `None` from the host listener, which authenticates
+  no caller BY DESIGN (`future/0021`). `ServeConsumer::MeshDispatch` has no such field,
+  so a mesh serve cannot name a local sandbox.
 - `GrantEgressAuthorizer::record` stamps the requester as `actor_sandbox` on both
   `grant.allowed` and `grant.denied`, on every path that records: the spawned verdict,
   the panicked-task denial and the host-less URL denial. `actor_user`,
@@ -109,7 +109,8 @@ limiter was keyed on class alone, so a stamped row would name whichever sandbox 
 first, and a per-sandbox read of the chain would show the others as never refused.
 `GrantPlane::should_audit_stale_denial` now keys on (class, requesting sandbox) within
 the window; egress and signing pass the requester, and ssh admission passes `None`. A
-request with no local sandbox shares its class's one row. A new window clears the keys.
+request with no local sandbox shares its class's one row. A new window clears that
+class's keys, so a clock step one class sees leaves the others' alone.
 
 - **Signing's rows change knowingly.** Signing has stamped `actor_sandbox` since P5-4
   under the class-keyed window, so its stale rows named the first sandbox. Since this
@@ -127,9 +128,7 @@ request with no local sandbox shares its class's one row. A new window clears th
 
 **Pins.**
 - Endpoint: `the_egress_op_carries_the_ingress_sandbox` (the channel's sandbox, and
-  none from the host listener, through the full axum path) and
-  `the_egress_op_describes_the_resolved_candidate` (`requester: None` from
-  `serve_target`).
+  none from the host listener, through the full axum path).
 - Daemon: every verdict test's row goes through `RecordingAudit::sole`, which now
   asserts `actor_sandbox == Some(SANDBOX)` (the channel rule) in place of the
   all-`None` pin, and `a_host_loopback_verdict_row_names_no_sandbox` covers the

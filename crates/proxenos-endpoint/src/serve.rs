@@ -53,7 +53,13 @@ pub type ByteStreamError = Box<dyn std::error::Error + Send + Sync>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServeConsumer {
     /// The axum dispatch path — `"endpoint_dispatch"`.
-    EndpointDispatch,
+    EndpointDispatch {
+        /// The sandbox whose per-sandbox channel carried the request, or `None`
+        /// from the host listener; handed to the egress gate as
+        /// [`crate::egress_grant::EgressOp::requester`]. A mesh serve has no
+        /// such field: no local sandbox drew a peer's request.
+        requester: Option<SandboxId>,
+    },
     /// The mesh serving handler — `"mesh_dispatch"` (byzantion/4.3).
     MeshDispatch,
 }
@@ -370,8 +376,6 @@ pub async fn serve_target(
         headers,
         &parsed,
         consumer,
-        // A mesh serve is a peer's request: no local sandbox drew it.
-        None,
     )
     .await
 }
@@ -433,7 +437,6 @@ pub(crate) async fn serve_resolved(
     headers: &HeaderMap,
     body: &Value,
     consumer: ServeConsumer,
-    requester: Option<SandboxId>,
 ) -> Result<ServeReply, ServeError> {
     // ---- The hosted-egress grant gate (gortyn/1.1, ADR 0029) ----
     //
@@ -453,7 +456,7 @@ pub(crate) async fn serve_resolved(
     //    armed seat unable to serve from its own GPU.
     //  * an installed authorizer — `[grants]` absent or `off` leaves the
     //    whole gate structurally dead (the `mesh_dialer` discipline).
-    if consumer == ServeConsumer::EndpointDispatch
+    if let ServeConsumer::EndpointDispatch { requester } = consumer
         && backend.sovereignty_default != SovereigntyClass::Local
         && let Some(authorizer) = &state.egress_authorizer
     {
@@ -490,7 +493,7 @@ pub(crate) async fn serve_resolved(
     let secret = match &backend.credential {
         Some(cid) => {
             let resolve_consumer = match consumer {
-                ServeConsumer::EndpointDispatch => ResolveConsumer::EndpointDispatch {
+                ServeConsumer::EndpointDispatch { .. } => ResolveConsumer::EndpointDispatch {
                     backend_id: backend.id.0.to_string(),
                 },
                 ServeConsumer::MeshDispatch => ResolveConsumer::MeshDispatch {

@@ -505,7 +505,11 @@ async fn consumer_discriminant_threads_to_credential_resolved() {
 
     for (pool_backend, model, consumer) in [
         (&b_mesh, "m-mesh-keyed", ServeConsumer::MeshDispatch),
-        (&b_local, "m-local-keyed", ServeConsumer::EndpointDispatch),
+        (
+            &b_local,
+            "m-local-keyed",
+            ServeConsumer::EndpointDispatch { requester: None },
+        ),
     ] {
         let p = pool_id_of(&h, pool_backend).await;
         let target = resolve_serve_target(&state, &p).await.unwrap();
@@ -1374,7 +1378,7 @@ async fn hosted_dispatch_is_unchanged_without_an_egress_authorizer() {
         false,
         &HeaderMap::new(),
         &body_bytes("m-hosted", false),
-        ServeConsumer::EndpointDispatch,
+        ServeConsumer::EndpointDispatch { requester: None },
     )
     .await
     .expect("hosted dispatch serves with no authorizer installed");
@@ -1405,7 +1409,7 @@ async fn an_egress_denial_refuses_before_the_credential_resolve() {
         false,
         &HeaderMap::new(),
         &body_bytes("m-keyed", false),
-        ServeConsumer::EndpointDispatch,
+        ServeConsumer::EndpointDispatch { requester: None },
     )
     .await
     else {
@@ -1506,7 +1510,7 @@ async fn the_egress_gate_skips_local_sovereignty() {
         false,
         &HeaderMap::new(),
         &body_bytes("m-local", false),
-        ServeConsumer::EndpointDispatch,
+        ServeConsumer::EndpointDispatch { requester: None },
     )
     .await
     .expect("a local pool is not egress");
@@ -1551,7 +1555,7 @@ async fn the_egress_op_describes_the_resolved_candidate() {
         // The CLIENT's model string is an alias name the rewrite replaces —
         // the op must describe the resolved pool, not this.
         &body_bytes("some-alias", false),
-        ServeConsumer::EndpointDispatch,
+        ServeConsumer::EndpointDispatch { requester: None },
     )
     .await
     .expect("the allowing authorizer lets the attempt through");
@@ -1561,7 +1565,6 @@ async fn the_egress_op_describes_the_resolved_candidate() {
     assert_eq!(
         seen[0],
         EgressOp {
-            // `serve_target` is the mesh serve's door: no local sandbox drew it.
             requester: None,
             provider: "anthropic".to_string(),
             // Normalized at registration, then carried through untouched —
@@ -1599,7 +1602,7 @@ async fn an_unclassified_model_carries_no_request_class() {
         false,
         &HeaderMap::new(),
         &body_bytes("m-unknown", false),
-        ServeConsumer::EndpointDispatch,
+        ServeConsumer::EndpointDispatch { requester: None },
     )
     .await
     .unwrap();
