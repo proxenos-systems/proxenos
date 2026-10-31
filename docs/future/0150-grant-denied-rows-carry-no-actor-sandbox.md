@@ -157,6 +157,12 @@ class's keys, so a clock step one class sees leaves the others' alone.
 - *"Never matched" holds by structure.* `ClassOperation` has no requester field, and
   `requester` reaches only `record`. A splice tailored to refuse some sandbox ids
   (X2b) survives every test; a test could only catch that tailored mutant.
+- *The mesh door's variant is fixed at `serve_target`, not by the type system.*
+  `serve_target_as` is `pub` for the integration tests.
+  `nothing_outside_the_endpoint_names_the_consumer_choosing_serve_door` catches a caller
+  that names it. Four dodges survive that scan, each of which has to be written on purpose:
+  a file outside `crates/`, the identifier assembled by a macro or a build script, an
+  alias added in the endpoint crate, a file in a directory named `target`.
 - *No test puts a stamped verdict row through the store's `actor_sandbox` foreign key
   to `sandboxes(id)`*: the verdict tests use a recording double. Standing in for it:
   `route.decided` meets the same key with the same id at the same ingress, asserted

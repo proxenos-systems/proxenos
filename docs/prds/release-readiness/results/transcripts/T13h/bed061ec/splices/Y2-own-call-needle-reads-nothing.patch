@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-daemon/src/grants/egress.rs b/crates/proxenos-daemon/src/grants/egress.rs
+index 21b46334..40a68979 100644
+--- a/crates/proxenos-daemon/src/grants/egress.rs
++++ b/crates/proxenos-daemon/src/grants/egress.rs
+@@ -1000,7 +1000,7 @@ mod tests {
+         assert!(
+             sources
+                 .iter()
+-                .any(|(_, code)| code.contains("serve_target(")),
++                .any(|(_, code)| code.contains("serve_target_zz(")),
+             "the mesh door's own call was not read"
+         );
+         let offenders: Vec<_> = sources

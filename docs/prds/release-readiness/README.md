@@ -3408,8 +3408,10 @@ mac-dev; the patches, predictions and transcripts are under
 - **future/0150 — an egress grant verdict names the requesting sandbox, and a
   stale seat's window is per sandbox**
   - **What shipped.** `EgressOp` gains `requester: Option<SandboxId>` (d0b6fe20).
-    `ServeConsumer::EndpointDispatch` carries it, set from the ingress's sandbox;
-    `MeshDispatch` has no such field (b142b188).
+    `ServeConsumer::EndpointDispatch` carries it, set from the ingress's sandbox
+    (b142b188). `serve_target`, the one mesh door, hard-codes `MeshDispatch`, and
+    `#[doc(hidden)] serve_target_as` keeps a chosen consumer for the integration
+    tests (0c2afa3e); a source scan pins that nothing else names it (03b2672b).
     `GrantEgressAuthorizer::record` stamps it as `actor_sandbox` on `grant.allowed`
     and `grant.denied`, on every path that records. `GrantPlane::should_audit_stale_denial`
     keys on the requesting sandbox within each class's window (fa3450ad, per class
@@ -3423,29 +3425,54 @@ mac-dev; the patches, predictions and transcripts are under
       (rr-audit-attribution-24 (b)), the operator: invariants.md's grant-plane
       verdict bullet and audit-kind ledger. The clause was re-affirmed after review
       (rr-audit-attribution-29).
+    - The delta's MAJOR, the operator: fix + one scoped delta. It supersedes the
+      arbiter's stated residual for X3b (rr-audit-attribution-30, -31).
     - rr-audit-attribution-25 (c), the operator: the per-sandbox window at
       egress and signing, with ssh admission passing `None`; W3a, W3b and W3c as
       drafted (invariants.md, ADR 0029, the arming runbook); and the restart
       clause corrected.
     - rr-audit-attribution-27, the arbiter: the residuals below are stated, not
       pinned.
+    - rr-audit-attribution-31 (a), the operator: the limiter's memory bound,
+      wording only.
   - **Deviation.** Signing's rows change knowingly: stamped since gortyn/5.3
     P5-4 under the class-keyed window, its stale rows named the first sandbox;
     a stale seat now writes more of them, never fewer.
-  - **Pinned by** (all at b142b188, each discriminate MET with the named pin red;
-    counts are selected / failed):
+  - **Pinned by** (at b142b188 unless marked, each discriminate MET with the named
+    pin red; counts are selected / failed):
     - the channel rule, `the_egress_op_carries_the_ingress_sandbox`: E1
       (`7a78f4ebde4cc0d9`) `20261031-004817Z-41076-000000` 1 / 1, E1b
-      (`88d4a2ac183d8f99`) `20261031-004823Z-41482-000000` 1 / 1, E2
-      (`952b116a7eca4729`) `20261031-004830Z-41964-000000` 58 / 1, and the same
+      at 0c2afa3e (`bc280e617f2c372c`) `20261031-013124Z-1843-000000` 1 / 1, E2
+      (`952b116a7eca4729`) `20261031-004830Z-41964-000000` 101 / 1 (58 run), and the same
       patch re-observed (E2t) because that package filter stopped under fail-fast
       before E2's second pin, `channel_request_dispatches_with_sandbox_attribution`:
       `20261031-005559Z-86044-000000` 2 / 2;
     - `route.decided`'s envelope, through real SQLite,
       `channel_request_dispatches_with_sandbox_attribution`: E2b
       (`673c08cecafddce0`) `20261031-004837Z-42454-000000` 1 / 1;
-    - the mesh gate, `the_egress_gate_is_endpoint_dispatch_only`: G1
-      (`271b539591c9e9c2`) `20261031-005501Z-83707-000000` 1 / 1;
+    - the mesh door, at 0c2afa3e, `the_egress_gate_is_endpoint_dispatch_only` and
+      `consumer_discriminant_threads_to_credential_resolved`: the door hard-coding
+      the endpoint variant, X3c (`a42ffddfebb69343`)
+      `20261031-012754Z-58768-000000` and with a sandbox, X3d (`85fa806753dcce4c`)
+      `20261031-012859Z-72413-000000`, each 2 / 2; the hidden door ignoring its
+      consumer, X3e (`863c60cff533bf42`) `20261031-013113Z-448-000000` 3 / 3; and
+      the gate alone, G1 (`303cf2f7ab876928`) `20261031-013132Z-2383-000000` 1 / 1;
+    - the door's other callers, at 03b2672b,
+      `nothing_outside_the_endpoint_names_the_consumer_choosing_serve_door`, each
+      1 / 1: the daemon's mesh handler calling it, X3b2 (`5705ecfc0c561115`)
+      `20261031-015644Z-4219-000000`, red on the own-call assert because that patch
+      replaces the call, and through a wrapper that keeps it, X3b2o
+      (`d2dc6ce3409783bd`) `20261031-015653Z-4709-000000`, red on the offenders
+      assert; through an alias, A1 (`f6405870ec76d926`)
+      `20261031-015702Z-5272-000000`; in an `include!`d file, D1 (`d6150b9cb2b2e9ef`)
+      `20261031-015711Z-7802-000000`; outside the daemon's `src/`, D2
+      (`b87594746c6f72be`) `20261031-015720Z-8326-000000`; a re-export in another
+      crate, D3 (`813ebb7753b58a28`) `20261031-015727Z-8706-000000`; behind a raw C
+      string, D4 (`6e5b287bd06624c2`) `20261031-015738Z-9202-000000`; the scan's
+      endpoint exclusion, Y4 (`54ade1e64c9c85a7`) `20261031-020347Z-78265-000000`; and
+      the own-call assert's two halves, Y2 (`495c93ce29f10525`)
+      `20261031-020333Z-77245-000000` and Y2b (`0a163d648452c20e`)
+      `20261031-020342Z-77918-000000`;
     - the stamp, through `RecordingAudit::sole`: E3 (`71088cbc112ec8bf`)
       `20261031-004843Z-43085-000000` 16 / 6, E4 (`194c52932c3e8033`)
       `20261031-004852Z-43565-000000` 16 / 3, E7 (`056ffd1e93ac64ed`)
@@ -3468,15 +3495,15 @@ mac-dev; the patches, predictions and transcripts are under
       (`6f01307669b5b712`) `20261031-005146Z-55498-000000` 16 / 5;
     - the limiter,
       `a_stale_denial_audits_once_per_sandbox_and_a_new_window_clears_the_keys`:
-      L1 (`fc393c72ed57055e`, also the egress and signing pins)
-      `20261031-004924Z-45481-000000` 8 / 8, L2 (`d65113289fbc167a`)
-      `20261031-004935Z-46142-000000` 1 / 1, L2b (`8de5d355539014c5`, the keys never
-      pruned: only the size assert goes red) `20261031-004945Z-46604-000000` 1 / 1,
-      L5 (`fddcf67ab4351218`, one entry for every class, also
+      all at 0c2afa3e: L1 (`c40bc3b04cd2d989`, also the egress and signing pins)
+      `20261031-013140Z-3112-000000` 8 / 8, L2 (`7c0ace26f70d994c`)
+      `20261031-013152Z-3870-000000` 1 / 1, L2b (`a49b476143d7bc43`, the keys never
+      pruned: only the size assert goes red) `20261031-013202Z-4485-000000` 1 / 1,
+      L5 (`c1d5799c766924fd`, one entry for every class, also
       `a_stale_denial_audits_once_per_class_per_window`)
-      `20261031-005021Z-48509-000000` 2 / 2, L6 (`7a476dffe58e0ff0`, one index
+      `20261031-013216Z-5667-000000` 2 / 2, L6 (`33ce65bdc59e9f45`, one index
       across classes: a clock step one class sees clears the others)
-      `20261031-005031Z-49032-000000` 1 / 1;
+      `20261031-013232Z-8565-000000` 1 / 1;
     - each point's window, `a_stale_set_records_one_row_per_requesting_sandbox`: L3
       (`c4ba0fa29141e10e`) `20261031-004958Z-47258-000000` 1 / 1;
       `a_stale_set_records_one_signing_row_per_requesting_sandbox`: L4
@@ -3486,37 +3513,56 @@ mac-dev; the patches, predictions and transcripts are under
     - the S5 pin, re-proved after its edit,
       `a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval`: S5R
       (`9d2230fab51f9a49`) `20261031-005042Z-49702-000000`, S5U
-      (`c01cdbdbcaa4423f`) `20261031-005059Z-51315-000000`, S5V
+      at 0c2afa3e (`317f52f2dd9b9781`) `20261031-013245Z-9256-000000`, S5V
       (`03a238a6b4c0cf82`, reaching `finite=false`)
       `20261031-005115Z-52906-000000`, each 3 / 3;
     - controls, VIOLATED with nothing failed:
       `20261031-004649Z-25663-000000` (16), `20261031-004717Z-28105-000000` (843),
-      `20261031-004816Z-40841-000000` (16).
+      `20261031-004816Z-40841-000000` (16); at 0c2afa3e
+      `20261031-012637Z-41855-000000` (14), `20261031-012656Z-45963-000000` (843);
+      at 03b2672b `20261031-015538Z-90564-000000` (1),
+      `20261031-015546Z-91102-000000` (844).
   - **History.** The first batch at fa3450ad left E2b, E5, E6 and X4 surviving; they
-    were pinned in 14b2812a and are cited above at their current head. That batch's
-    splice X3, a mesh serve naming a sandbox, has no equivalent now: `MeshDispatch`
-    has no requester field, so that splice's code is unrepresentable. Its records
-    stay under `results/transcripts/T13h/`.
-  - **Survivors at b142b188** (each VIOLATED, 843 selected / 0 failed, stated below):
-    X2b (`7ae108489a6e2e96`, a verdict tailored to refuse some sandbox ids)
-    `20261031-005200Z-56125-000000`; X3b (`d38d00b1dbc0318c`, the daemon's mesh door
-    picking the endpoint variant) `20261031-005305Z-68658-000000`.
+    were pinned in 14b2812a and are cited above at their current head. Review round 1
+    moved the requester into the variant (b142b188), which removed the code splice X3
+    spliced. The delta then caught that this close text overstated it as
+    "unrepresentable": `serve_target` still took its consumer from the caller, and at
+    b142b188 the daemon's literal could pass `EndpointDispatch { requester: Some(..) }`
+    with every test passing (X3b, `d38d00b1dbc0318c`,
+    `20261031-005305Z-68658-000000`, 843 / 0). 0c2afa3e closes that door; X3c and X3d
+    replace X3. There the daemon could still call the hidden door (X3b2,
+    `67d4a459ac374ee1`, `20261031-013005Z-87061-000000`, 843 / 0), so bed061ec pinned
+    it with a scan of the daemon's blanked sources. Four deliberate dodges got past
+    that scan (`results/transcripts/T13h/bed061ec/`), and 03b2672b replaced it with a
+    raw-byte read. Earlier batches' records stay under `results/transcripts/T13h/`.
+  - **Survivors** (each VIOLATED, stated below): X2b (`7ae108489a6e2e96`, a verdict
+    tailored to refuse some sandbox ids) `20261031-005200Z-56125-000000` at b142b188,
+    843 selected / 0 failed; and at 03b2672b, each 844 / 0, the scan's deliberate
+    dodges: a file outside `crates/`, D5 (`48210177a1bd0b99`)
+    `20261031-015858Z-25841-000000`; the identifier assembled by a macro, D6
+    (`5722294034df8f15`) `20261031-020006Z-38726-000000`, or by a build script, D6b
+    (`50d6aebc068bab50`) `20261031-020124Z-51405-000000`; an alias added in the endpoint
+    crate, D3e (`97d6499edf765378`) `20261031-015749Z-9822-000000`; a file in a directory
+    named `target`, D7 (`3708f7a32bd3da04`) `20261031-020229Z-64298-000000`.
   - **Residuals, stated in the as-built.**
     - "Never matched" holds by structure: `ClassOperation` has no requester
       field and `requester` reaches only `record`.
-    - The `MeshDispatch` literal at the daemon's mesh door has no test, as before
-      this item. By reading, that choice cannot put a sandbox on a row: the door has
-      none to pass, and `resolve_serve_target` refuses a hosted target before the gate.
+    - The mesh door's variant is fixed at `serve_target`, not by the type system:
+      `serve_target_as` is `pub` for the integration tests. The source scan catches a
+      caller that names it; the dodges above each have to be written on purpose.
+    - `code_only`, which the older source scan still uses, misses raw C strings:
+      `owed/release-readiness/t13/38`.
     - No test puts a stamped verdict row through the store's `actor_sandbox`
       foreign key. `route.decided` meets the same key with the same id at the
       same ingress (asserted through real SQLite), and signing's stamped rows
       were seen live (gortyn/5.4). If that is wrong, the row is lost and an
       ERROR is logged.
     - One stale row and one limiter key per distinct sandbox refused during the
-      window (the ceiling, 90 days by default), destroyed sandboxes included,
-      cleared at the window change, only while the seat is stale. A seat running
-      many sandboxes while stale is unmeasured, with no cap, by the operator's
-      ruling.
+      window (the ceiling, 90 days by default), destroyed sandboxes included. Rows
+      are written only while the seat is stale. The keys persist until that class's
+      next stale denial in a later window, or a restart, bounded to one window's
+      worth per class. A seat running many sandboxes while stale is unmeasured, with
+      no cap, by the operator's ruling.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

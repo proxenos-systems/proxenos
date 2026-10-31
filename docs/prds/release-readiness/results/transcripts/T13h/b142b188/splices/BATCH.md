@@ -1,5 +1,8 @@
 # T13h (future/0150) splice batch at `b142b188`
 
+> **Committed copy.** The `.claude/` paths below are the author's worktree, as run; they are not in this tree. Here, the patches sit beside this file, the transcripts are in `../macdev/`, and the earlier heads' record is `../../splices/BATCH.md`. The
+> batch script is a record of what ran, not a harness to re-run from a clean checkout.
+
 Authored by the independent splice verifier, 2026-10-30, at HEAD `b142b188f27b4806a02a176a457f39ab986e84d1`.
 Every patch re-authored here (`author.py`): exact unique-match edit, `git diff -- <path> > <patch>`,
 `git apply -R`, re-applied and checked with `git diff -- <path> | cmp -s - <patch>`, hashed spliced, reversed,
@@ -275,7 +278,7 @@ Wide filter: `package(proxenos-daemon) | package(proxenos-endpoint)`. Module fil
 | CONTROL | `20261031-004816Z-40841-000000` | 16 | 0 | VIOLATED |
 | E1 | `20261031-004817Z-41076-000000` | 1 | 1 | MET |
 | E1b | `20261031-004823Z-41482-000000` | 1 | 1 | MET |
-| E2 | `20261031-004830Z-41964-000000` | 58 | 1 | MET |
+| E2 | `20261031-004830Z-41964-000000` | 101 (58 run; fail-fast cancelled 43) | 1 | MET |
 | E2b | `20261031-004837Z-42454-000000` | 1 | 1 | MET |
 | E3 | `20261031-004843Z-43085-000000` | 16 | 6 | MET |
 | E4 | `20261031-004852Z-43565-000000` | 16 | 3 | MET |
@@ -305,7 +308,7 @@ Wide filter: `package(proxenos-daemon) | package(proxenos-endpoint)`. Module fil
 | G1 | `20261031-005501Z-83707-000000` | 1 | 1 | MET |
 | P1 | `20261031-005511Z-84246-000000` | 1 | 1 | MET |
 
-## E2t (added after the first run: E2's package filter stopped at 58 selected by fail-fast, so its second pin went unobserved; prediction written before this run)
+## E2t (added after the first run: E2's package filter stopped after 58 of 101 selected, by fail-fast, so its second pin went unobserved; prediction written before this run)
 - patch: `E2-attribution-sandbox-returns-none.patch` (the same patch)
 - filter: `test(/(^|::)the_egress_op_carries_the_ingress_sandbox$/) | test(/(^|::)channel_request_dispatches_with_sandbox_attribution$/)`
 - expected: 2/2. `the_egress_op_carries_the_ingress_sandbox`: `seen[0].requester` left None. `channel_request_dispatches_with_sandbox_attribution`: `decided[0].actor_sandbox` left None.

@@ -77,7 +77,7 @@
 
 **[37](./37-the-user-guide-omits-the-backend-down-503.md)** the local-endpoint user guide omits the backend-down 503 and its `Retry-After` — Owed · deferred-refinement · later-phase.
 
-<!-- owed/release-readiness/t13/38: unfiled -->
+**[38](./38-the-source-scan-blanking-helper-misses-raw-c-strings.md)** The source-scan blanking helper misses raw C strings — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t13/39: unfiled -->
 
