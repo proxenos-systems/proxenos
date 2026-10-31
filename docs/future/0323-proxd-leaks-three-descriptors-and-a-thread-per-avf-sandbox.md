@@ -3,13 +3,16 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** moderate
-> **Blocking:** Not blocking a release by itself: the leak is 3 descriptors + 1 thread per AVF
-> sandbox CREATE for the daemon's life, under the soft limit proxd raises to `OPEN_MAX` (10,240) at
-> startup, so a seat reaches it after roughly 3,400 AVF creates without a restart. The operator chose
-> (2026-10-30) to file it AND fix the vendor now, ahead of the binding port (`future/0324`).
-> **Trigger:** the vendored-patch fix session — a separate small session with its own kickoff, which the
-> release-readiness coordinator is writing (the fix route the operator chose) — or the binding port,
-> whichever lands first; a seat whose `lsof -p <proxd> | grep -c PIPE` grows by three per AVF sandbox.
+> **Blocking:** Not blocking a release by itself: the leak is 3 descriptors + 1 thread per SUCCESSFUL
+> AVF sandbox create (2 descriptors per create that fails once the console exists) for the daemon's
+> life, under a soft limit proxd raises toward `OPEN_MAX` (10,240) at startup, so a seat hits `EMFILE`
+> within at most about 3,400 successful creates without a restart, fewer on a busy seat. The
+> operator first chose (2026-10-30) to file it AND fix the vendor now; re-asked at the corrected cost
+> (the fix is a retain-balancing change, not one line — #793's review), the operator TABLED the
+> vendored-crate fix until the binding replacement is decided: the fix is deferred to the option-D
+> port (`future/0324`) by the operator's decision of 2026-10-30.
+> **Trigger:** the option-D port (`future/0324`), which closes this by construction; or a decision to
+> un-table the vendored-patch fix (the corrected shape below) if the port slips; a seat whose `lsof -p <proxd> | grep -c PIPE` grows by three per AVF sandbox.
 > **Related:** `third_party/arcbox-vz-queue-affinity.patch` (the one patch file the drift check admits
 > per vendored crate; the fix rides there); `crates/proxenos-sandbox/src/backend/native_macos_vm.rs`
 > (`own_console_endpoints`, the `proxenos-vm-console-{cid}` drainer); `docs/architecture/invariants.md`
@@ -18,9 +21,12 @@
 
 Filed 2026-10-30 (PDT) by the release-readiness AVF binding spike (session rr-avf-binding-spike,
 Fable 5.1; ruled under arbiter entry rr-avf-binding-spike-2, Q6 (c)). The spike's report and run
-logs are in the coordinator's archive (`.claude/rr-archive/rr-avf-binding-spike/`:
-`rr-avf-binding-spike-report.md` §6.6; runs `spike-b/r1`, `spike-b/r2`, `spike-b/r3`, stamped in
-UTC `2026-10-31T01:5xZ`, which is 2026-10-30 18:5x PDT — the same evening as the filing).
+logs are in the release-readiness coordinator's LOCAL archive (a gitignored `.claude/rr-archive/`
+folder on the operator's primary checkout, not in the tree): `rr-avf-binding-spike-report.md` §6.6;
+runs `spike-b/r1`, `spike-b/r2`, `spike-b/r3`, stamped in UTC `2026-10-31T01:5xZ`, which is
+2026-10-30 18:5x PDT — the same evening as the filing. The spike's code (the binaries that took the
+measurements) is in the tree's history on the KEEP branch `release-readiness/avf-binding-spike` at
+bfe653bb; rerunning `spikes/avf-binding/run.sh run spike-b r2 --iterations 20` reproduces the +3 per VM.
 
 ## The gap
 
@@ -65,58 +71,56 @@ counter was not observed; a long-running dogfood seat will show it as `PIPE` des
 
 ## Bounds
 
-- Per SUCCESSFUL AVF sandbox create: 3 descriptors + 1 thread (the drainer is spawned after
-  `StartDisposition::Keep`, native_macos_vm.rs ~1069-1077). A create that fails AFTER
-  `build_vm_config` (a share or validate error, a start error or timeout) drops `console_output`, so
-  the host read end closes (pinned by `console_endpoints_close_before_failed_setup_returns`): 2
-  descriptors, 0 threads. A create that fails BEFORE `build_vm_config` (the plan's gates, the
-  cmdline bound, the mount validation) leaks nothing. The Linux, Firecracker and HCS backends do not
-  use this code.
-- The soft `NOFILE` limit proxd sets at startup (`MACOS_NOFILE_TARGET` = `OPEN_MAX` = 10,240,
-  `proxenos-daemon/src/main.rs`) bounds the damage at about 3,400 successful creates per daemon life
-  (about 5,100 if every create failed after the build); the thread count grows without a comparable
-  bound (each drainer thread is parked in a blocking `read`).
+- By where a create stops (native_macos_vm.rs; the console is built at :682-685, inside
+  `build_vm_config`): a failure BEFORE the console (the plan's gates, the cmdline bound, the mount
+  validation, and inside `build_vm_config` the config/platform/boot/disk/socket/entropy steps) leaks
+  nothing; a failure INSIDE `virtio_console()` on its attachment path (serial.rs ~:60, the `?` after
+  the handles exist) leaks all 4 pipe ends; a failure AFTER the console exists — inside
+  `build_vm_config` (a share or validate error, :696-714) or after it (a start error or timeout) —
+  drops `console_output`, so the host read end closes (pinned by
+  `console_endpoints_close_before_failed_setup_returns`): 2 descriptors, 0 threads; a SUCCESSFUL
+  create (the drainer spawns after `StartDisposition::Keep`, :1069-1077): 3 descriptors + 1 thread.
+  The Linux, Firecracker and HCS backends do not use this code.
+- The ceiling is an UPPER bound: proxd raises its soft `RLIMIT_NOFILE` at startup only TOWARD
+  `MACOS_NOFILE_TARGET` (= `OPEN_MAX` = 10,240; best effort, a lower hard limit caps it,
+  `proxenos-daemon/src/main.rs` ~:2380-2420), and the daemon's baseline descriptors (store, IPC and
+  per-VM listeners, egress tunnels, live sandboxes) come off the same budget, so `EMFILE` arrives
+  before 10,240 ÷ 3 ≈ 3,400 successful creates per daemon life — how much before depends on the
+  seat. The thread count grows without a comparable bound (each drainer thread is parked in a
+  blocking `read`).
 - The leaked pipe ends carry no data after the VM dies; this is a resource leak, not a data exposure.
 
 ## Relation to the gortyn/3.3 record
 
 Commit `7316ada6` (`fix(avf): own exported console descriptors across create`, gortyn/3.3's codex
 re-review) and the review record `docs/prds/gortyn/phase-3-code-security-review.md` (~:860-866)
-settled the ownership of the two HOST endpoints: the unused input writer is closed at once and the
-output reader is carried as a `File` into the drainer thread, pinned by
-`console_endpoints_close_before_failed_setup_returns`, which proves the FAILED-setup path (both
-host ends closed when create fails after the build). That claim stands. The record even notes that
-"the vendored serial configuration never closes either" of its own ends. What this item adds, and the
-record does not say, is the consequence on every SUCCESSFUL create: the two guest-facing ends never
-close, so the adopted output reader never reaches EOF and the drainer thread and its descriptor live
-for the daemon's life. The record is not edited by this item (a closed phase record); the fix PR
-carries the `Re-verified:` note for the cited pin if it touches it, and may annotate the record then.
+settled the ownership of the two HOST endpoints: the unused input writer is closed at once (the record
+at :862 notes the vendor "never closes" that host writer "either") and the output reader is carried
+as a `File` into the drainer thread, pinned by `console_endpoints_close_before_failed_setup_returns`,
+which proves the FAILED-setup path (both host ends closed when create fails after the console
+exists). That claim stands. The record ALSO already scopes this item's subject out, as a limit the
+maintainer kept (:891-892): "the vendored serial port's opposite, guest-facing endpoints are outside
+the console fix's scope". So the gortyn/3.3 review did not miss the guest-facing ends; it named them
+and left them. What this item adds is the measured consequence of that limit on every SUCCESSFUL
+create: the two guest-facing ends never close, so the adopted output reader never reaches EOF and the
+drainer thread and its descriptor live for the daemon's life. The record is not edited by this item (a closed phase record); the port's PR carries the
+`Re-verified:` note for the cited pin when it rewrites it, and may annotate the record then.
 
-## Candidate fixes
+## The fix: cost class and status
 
-1. **In the vendored patch (the operator's choice, a separate small session).** Flipping
-   `closeOnDealloc` alone closes NOTHING, because the vendor never releases the handles (above): the
-   fix has to balance the retains AND make the handles close on dealloc. Shape: (a) a serial-specific
-   handle constructor with `closeOnDealloc: true` — `file_handle_for_fd` is shared with
-   `device/network.rs:32`, whose descriptor is the caller's, so the shared helper keeps `false`;
-   (b) release the two handles once the attachment holds them, release the attachment once
-   `setAttachment:` holds it, and release each device object once the configuration's setter has
-   retained it (`apply_devices`), so the VZ configuration/VM graph is the LAST owner and its dealloc
-   closes the two guest-facing ends; (c) the never-applied path (`SerialPortConfiguration::drop`
-   without `into_ptr`) then closes them too. The drainer's `read` sees EOF when the VM goes away and
-   the thread exits, releasing the third descriptor; the product side needs no change beyond,
-   possibly, a comment at `own_console_endpoints`. The change moves
-   `third_party/arcbox-vz-queue-affinity.patch` (its header gains a fourth section) and is a
-   security review by the vendored-crate rule; the drift check (`scripts/check-third-party-drift.sh`)
-   must still see exactly one patch file. Verify, not assume: that `VZVirtualMachine` releases its
-   configuration copy on dealloc (Apple copies the configuration at init) — the live pin below is
-   the proof.
-   **Pins:** (live, `PROXENOS_LIVE_AVF_TESTS`) create and destroy an AVF sandbox and assert the
-   process descriptor count and the `proxenos-vm-console-*` thread count return to their pre-create
-   values; (VM-free) build `virtio_console()`, read its two guest-facing descriptors, DROP the
-   configuration unapplied, and assert both answer `EBADF` to `fcntl(F_GETFD)` — red today (the
-   handles leak), green only once (b) and (c) hold.
-2. **By the binding port (`future/0324`):** the option-D wrapper owns the console pipe and passes
-   `closeOnDealloc: true`; measured to return to baseline in every spike run. Lands with the port.
+The fix is NOT a one-line `closeOnDealloc` flip. The vendored crate never releases the ObjC
+objects that hold the two guest-facing pipe ends — the handles (+1 from `alloc`/`init`), the
+attachment (+1, kept after `setAttachment:`) and the serial-port device (+1 from `new`) — on
+EITHER path: the built path (`into_ptr` forgets the port configuration; `apply_devices` hands the
+pointers to the VZ configuration without releasing the crate's own retains) and the never-built
+path (a `VirtualMachineConfiguration` dropped before `build()`, as on a share or validate error,
+releases only its own object, vm_config.rs:283-288, so every pushed device pointer leaks with its
+handles). A correct fix balances those retains across handle, attachment and device on BOTH paths,
+makes the serial handles close on dealloc (the shared `file_handle_for_fd` also serves
+`device/network.rs:32`, whose descriptor is the caller's), and lets the drainer see EOF. Any pin that
+observes the guest-facing ends needs a mechanism the fix adds (the crate exposes only the host ends,
+`read_fd`/`write_fd`); a guessed descriptor number is not one.
 
-Both were chosen (Q6 (c)): fix 1 now, fix 2 removes the vendor later.
+**Status (operator, 2026-10-30, re-asked at this corrected cost): TABLED — the vendored-crate fix is
+deferred to the option-D port (`future/0324`), whose wrapper owns the console pipe and returned to
+the process baseline in every spike run. The port's plan designs the fix and its pins.**

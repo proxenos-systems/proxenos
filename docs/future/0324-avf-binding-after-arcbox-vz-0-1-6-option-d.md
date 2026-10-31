@@ -8,9 +8,9 @@
 > inference from the kickoff's rule, not the invariant's text: the `arcbox-vz` pin bullet in
 > invariants.md says "Treat each bump as a security-sensitive review" and, NORMATIVELY, "TEMPORARY —
 > drop the vendor and bump to the fixed upstream release when it ships", which this recommendation
-> contradicts (upstream no longer ships the feature). The bullet's amendment is the OPERATOR's word,
-> raised as a question at this filing (arbiter entry rr-avf-binding-spike-4) and owed by the port's
-> plan; until it is amended the bullet stands as written. `future/0244` (the pre-release dependency
+> contradicts (upstream no longer ships the feature). The bullet's amendment is the OPERATOR's word:
+> asked at this filing (arbiter entry rr-avf-binding-spike-4) and ruled — the bullet stands as
+> written until the port's plan rewrites it; no normative text changes with this filing. `future/0244` (the pre-release dependency
 > refresh) lists the `arcbox-vz` row this recommendation bears on: upstream 0.10.x is not a target.
 > **Trigger:** the port's plan (an Opus 5.5 session per the spike's kickoff); or an `objc2-virtualization`
 > release past 0.3.2 (the `frameworks v0.4.0` milestone carries a breaking `define_class!` ivars
@@ -28,9 +28,12 @@
 Filed 2026-10-30 by the release-readiness AVF binding spike (session rr-avf-binding-spike, Fable 5.1;
 kickoff `.claude/kickoff-rr-avf-binding-spike.md`; arbiter entries rr-avf-binding-spike-1, -1a, -2).
 The full report (survey with a URL and read-date per fact, the run logs, the pristine control's crash
-report) is in the coordinator's archive: `rr-avf-binding-spike-report.md`, `landscape-web-survey.md`,
-`runs/`. The prototype is the spike folder `spikes/avf-binding/` on the local branch
-`release-readiness/avf-binding-spike` (commit bfe653bb, not merged: spike code, never lifted as-is).
+report) is in the release-readiness coordinator's LOCAL archive (a gitignored `.claude/rr-archive/` folder on
+the operator's primary checkout, not in the tree): `rr-avf-binding-spike-report.md`,
+`landscape-web-survey.md`, `runs/`, with a `git bundle` of the prototype's commit. The prototype is the spike folder
+`spikes/avf-binding/` on the KEEP branch `release-readiness/avf-binding-spike` at **bfe653bb**, pushed
+bare to origin (no PR; never merge `main` into it; a bundle of the same commit is in the archive):
+spike code, never lifted as-is, the port's starting point.
 
 ## The decision
 
@@ -57,7 +60,7 @@ Why not the others (the eight-point contract of the kickoff plus point 9, per-VM
   used by proxd, and 0.1.6 binds selectors at runtime — zero SDK-driven changes would have been needed.
 - **C — upstream 0.10.5 plus a contributed listener:** imports `swiftc` and the Xcode Command Line
   Tools into every proxd build (`build.rs` asserts it; SwiftPM's deprecated `--build-system native`),
-  rewrites the 26 sites onto a renamed API, and depends on a contribution upstream has shown no
+  rewrites the 28 `arcbox_vz` lines onto a renamed API, and depends on a contribution upstream has shown no
   appetite for. Fails contract point 6.
 - **E — our own Swift shim:** the fewest Rust `unsafe` lines, but the same `swiftc` prerequisite as C
   and a second language in the daemon build and its security review. Not prototyped; its design
@@ -69,6 +72,20 @@ Why not the others (the eight-point contract of the kickoff plus point 9, per-VM
 - **G — `libkrun` (Hypervisor.framework):** a different stack (entitlement
   `com.apple.security.hypervisor`, a dylib runtime dependency, guest ports bridged to host unix
   sockets); wider than a binding swap. Screened, not prototyped.
+- **H — `microsoft/openvmm` (Hypervisor.framework; screened at the operator's request, not
+  prototyped):** MIT, Microsoft-maintained, pushed 2026-10-31 (read 2026-10-30 PDT); platforms per
+  `Guide/src/user_guide/openvmm.md`: Windows WHP, Linux KVM/MSHV, macOS Aarch64 via
+  Hypervisor.framework (`build_support/macos/entitlements.xml` carries
+  `com.apple.security.hypervisor`, not the virtualization entitlement); devices
+  `vm/devices/virtio/virtio_vsock`, `support/hybrid_vsock` (Firecracker-style vsock over Unix
+  sockets), `vm/devices/virtio/virtiofs` with `vm/devices/support/fs/fuse`; Linux direct boot with `--kernel` and
+  `--cmdline`. Not on crates.io (a monorepo of internal crates behind the VMM binary), so the
+  integration would be out-of-process like the Firecracker backend, with a git or vendored-build pin.
+  Same class as G: it replaces Virtualization.framework and changes the entitlement, the device model
+  and the integration shape, and macOS is its least-used platform; fails contract 8 as a non-crates.io
+  dependency; wider than this spike's warrant. The measurable next step, if the operator widens the
+  warrant: boot our guest image under its HVF backend with virtio-fs and a vsock listener on this Mac,
+  timed against AVF.
 - **Other Rust crates (30 screened on crates.io, 2026-10-30):** the only binding crate with a listener
   is `objc2-virtualization`; the four wrappers over it that implement the delegate (vfrust, vmette,
   firkin-vmm, boma) are one application's internal crate each, one maintainer, one release (boma is
