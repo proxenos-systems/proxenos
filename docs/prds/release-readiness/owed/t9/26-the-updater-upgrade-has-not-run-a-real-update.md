@@ -1,0 +1,55 @@
+# owed/release-readiness/t9/26 — the upgraded updater has not run a real update
+> **Status:** Owed
+> **Kind:** hardening
+> **Owed-because:** cost
+> **Filed:** 2026-10-30 — rr-zip-advisory, #791, by operator ruling rr-zip-advisory-82-1
+
+## The gap
+
+#791 moved `tauri-plugin-updater` from 2.10.1 to 2.14.1 to clear GHSA-m665-v7pm-7grj, which also moved
+the desktop runtime (`tauri` 2.12, `wry`, `tao`) and the signature verifier (`minisign-verify` 0.3). The
+gates compile this code and run its tests. Nobody has opened the upgraded app or installed an update
+with it.
+
+A bug in the new updater would not affect the update that delivers it, only the one after. Users on that
+release would then have to reinstall by hand.
+
+## What was measured without running the app
+
+All of it on 2.14.1, the version that ships:
+- **Verify order:** `download` verifies at `updater.rs:891`, and `install` verifies again at `:923`, both
+  before the zip parse at `:1145`. Zip is a Windows-only dependency (`Cargo.toml:198`).
+- **The new signed-version check doesn't apply to our signatures:** a signature that records a version
+  must match the version `latest.json` announces (`updater.rs:1925-1960`). One that records none passes
+  unless `requireSignedVersion` is set; it defaults to false and we don't set it. Both of our signing paths
+  omit `--app-version` (`release.yml:280`, `scripts/build-app-appimage-linux.sh:237`).
+- **The verifier accepts our signer:** `minisign-verify` 0.3.0 accepts a signature from our locked
+  tauri-cli 2.12.3 and rejects the same file with one byte added. This used a throwaway key in a scratch
+  program, directly against the crate and not through the plugin.
+- **The real feed has nothing to test:** on 2026-10-30, `gh release list` was empty and the feed URL
+  returned 404.
+
+## What is untested
+
+- Download → install → relaunch on the 2.14.1 updater.
+- First launch on `tauri` 2.12, `wry` and `tao`.
+
+## The test
+
+Acceptance #7 (`docs/build/clean-machine-acceptance.md`): install vN on a clean Tart VM, serve vN+1 from a
+local manifest, update from the app's Settings, and confirm the bundled `proxd` version changed and the
+daemon reconnected. It costs two notarized builds and an estimated hour at the VM, and a person has to
+click the update. Its last recorded run, 0.7.0→0.7.1 (`docs/prds/v1.0/phase-8.6-close-checklist.md:8`), predates
+this updater.
+
+## Bounds
+
+- **No exposure today:** no releases exist, so no installed app can take an update from the feed. Beta
+  updates are manual (`docs/prds/release-readiness/README.md:289`).
+- **The installed side is what counts:** vN must carry 2.14.1 or newer, because the installed app's updater
+  performs the update. A run starting from an older vN would test the old updater.
+
+## Done when
+
+Acceptance #7 passes on the 2.14.1 updater or newer, before the first release that turns in-app updates on,
+with the run recorded by an after-action entry rather than a status line.
