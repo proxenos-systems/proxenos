@@ -1015,23 +1015,27 @@ links here rather than carrying the detail inline.
   up without running the probe (a failed build included) fails there
   instead of skipping green. For the root: Dependabot, plain `cargo update`
   and a targeted `cargo update -p` all re-roll wide-range lock edges (one z3
-  bump re-pointed 23, 14 of them windows-sys, 2026-10-08; #791's updater bump
-  flipped 14, and its `nix` bump `prctl`'s `nix` edge). While the graph held two
+  bump re-pointed 23, 14 of them windows-sys, 2026-10-08; #791's updater and
+  `nix` bumps left 15 flipped). While the graph held two
   windows-crate generations, that re-rolled wmi's `windows-core` edge into a
   Windows-lane-only cold-cache compile break (PR #187 was the exhibit). So root
-  remediation stays a reviewed `cargo update` with each flipped edge
-  hand-rebound, found by diffing each package's dependency list (a
-  name-and-version diff can't see a flip), and guarded by proxenos-audit's
+  remediation stays a reviewed `cargo update`, with flips found by diffing each
+  package's dependency list (a name-and-version diff can't see one). Which flips
+  get hand-rebound (operator ruling on #791, 2026-10-30; it replaces rebinding
+  every flip): accept the resolver's `windows-sys` generation choices, and
+  rebind `windows` / `windows-core` pairs and any edge with a real hazard, each
+  with its reason, guarded for the pairs by proxenos-audit's
   `cargo_lock_windows_family_edges_are_consistent` tripwire. Since #791 the
   graph holds one `windows` / `windows-core` family, 0.62, because `tauri` 2.12
-  left 0.61, so the tripwire checks nothing until a dependency brings a second
-  family back. The lock carries 15 hand-rebinds since 2026-10-30 (#791):
-  `prctl` (`nix` 0.31.3, because `zip` 9.0.5 needs ^0.31.3), `prost-build`
-  (`heck` 0.4.1), `num_enum_derive` (`proc-macro-crate` 1.3.1), `winapi-util`
-  (`windows-sys` 0.48), `anstyle-query`, `anstyle-wincon`, `socket2` and
-  `uds_windows` (`windows-sys` 0.60), and `dirs-sys`, `errno`, `nu-ansi-term`,
-  `rustix`, `rustls-platform-verifier`, `seize` and `tempfile` (`windows-sys`
-  0.59). They point at their pre-update targets, and the next `cargo update`
+  left 0.61, so wmi's pair agrees until a dependency brings a second version of
+  either crate back. The lock carries five hand-rebinds since 2026-10-30:
+  `prctl` to `nix` 0.31.3, on the `libcontainer` path (the resolver picks 0.29;
+  main's 0.31.2 can't remain, because `zip` 9.0.5 needs ^0.31.3), `prost-build`
+  to `heck` 0.4.1 (proto codegen's identifier casing goes through it), and three
+  that would otherwise change a build-time parser's generation: `tauri-utils` to
+  `toml` 1.1.2 (Tauri's config and ACL files), `num_enum_derive` to
+  `proc-macro-crate` 1.3.1 (`toml_edit` 0.19, not 0.25), and
+  `data-encoding-macro-internal` to `syn` 1. The next `cargo update`
   re-rolls them again. `generator`, `iana-time-zone` and `wmi`, hand-rebound
   on 2026-10-12, moved to 0.62 with #791 because their old targets left the
   lock. That tripwire
