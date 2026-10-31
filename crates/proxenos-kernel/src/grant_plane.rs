@@ -37,7 +37,7 @@
 //! is what makes removing a seat revoke its own local spending as well as its
 //! inbound access.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
@@ -47,7 +47,7 @@ use proxenos_grants::{
     SelfSeatSign, SelfSeatVerdict, Verdict, VerifyCtx,
 };
 use proxenos_mesh_cert::{AuthorizedSet, VerifiedGrantSet};
-use proxenos_types::UserId;
+use proxenos_types::{SandboxId, UserId};
 
 /// What a seat does with a grant verdict.
 ///
@@ -173,6 +173,14 @@ pub struct GrantSetAgingReport {
 /// [`GrantPlane::on_first_subject`]'s hook.
 type SubjectHook = Box<dyn Fn(&GrantPlane) + Send + Sync>;
 
+/// [`GrantPlane::should_audit_stale_denial`]'s state for one class: the current
+/// window's index, and who has had its `grant_set_stale` row in that window.
+#[derive(Default)]
+struct StaleDenialWindow {
+    index: u64,
+    keys: HashSet<Option<SandboxId>>,
+}
+
 /// The seat's grant-plane state: the installed set, the ledger, and the
 /// identity a grant is checked against. One instance per daemon run.
 pub struct GrantPlane {
@@ -212,12 +220,16 @@ pub struct GrantPlane {
     /// without the latch the poller would append one `grant.set_aging` row per
     /// tick, forever, from the moment a set crossed half its ceiling.
     aging_latched: AtomicBool,
-    /// Per-class window index of the last audited `grant_set_stale` denial —
-    /// see [`Self::should_audit_stale_denial`]. A `std::sync::Mutex` and not
-    /// the async one: every holder does a hash lookup and drops it, with no
-    /// await inside, and an async mutex here would put a suspension point on
-    /// the audit path of every denial.
-    stale_denial_windows: Mutex<HashMap<GrantClass, u64>>,
+    /// Per class, the current window's index and who has had its
+    /// `grant_set_stale` row in it — see [`Self::should_audit_stale_denial`]. A
+    /// denial in a new window clears that class's keys, so none holds more than
+    /// one window's, and a clock step one class sees leaves the others' alone.
+    /// The clearing is lazy: a class that never goes stale again keeps its last
+    /// window's keys until restart. A
+    /// `std::sync::Mutex` and not the async one: every holder does a hash
+    /// lookup and drops it, with no await inside, and an async mutex here
+    /// would put a suspension point on the audit path of every denial.
+    stale_denial_windows: Mutex<HashMap<GrantClass, StaleDenialWindow>>,
     /// Run once, when [`Self::observe_subject`] latches the FIRST subject —
     /// see [`Self::on_first_subject`].
     on_first_subject: std::sync::OnceLock<SubjectHook>,
@@ -504,7 +516,8 @@ impl GrantPlane {
     }
 
     /// Whether a `grant_set_stale` denial for `class` should be audited now —
-    /// one row per class per staleness window (gortyn/1.1 Rider 2).
+    /// one row per class per staleness window (gortyn/1.1 Rider 2), and per
+    /// requesting `sandbox` within the class (`docs/future/0150`).
     ///
     /// A stale set denies EVERY operation in a class, so a busy seat would
     /// otherwise append one identical `grant.denied{grant_set_stale}` row per
@@ -513,17 +526,25 @@ impl GrantPlane {
     /// suppressed: every other reason names a specific grant or a specific
     /// caller and is worth a row each time.
     ///
-    /// Keyed by window index rather than by elapsed time since the last row, so
-    /// the rate cannot be reset by a restart into a fresh map — the window is a
-    /// function of the clock, not of process state. Per class rather than
+    /// Keyed by window index rather than by elapsed time since the last row: the
+    /// window is a function of the clock, not of process state, so a restart
+    /// into a fresh set adds at most one row per key. Per class rather than
     /// globally, because "ssh admission has been failing all afternoon" and
     /// "inference has been failing all afternoon" are two operator-visible
-    /// outages, and collapsing them would hide the second.
+    /// outages, and collapsing them would hide the second. Per sandbox because
+    /// the row names its requester: one shared row would name whichever sandbox
+    /// drew it first, and a per-sandbox read of the chain would show the others
+    /// as never refused. `None` (no local sandbox) shares the class's one row.
     ///
     /// The window is the effective ceiling itself: the ceiling is already the
     /// operator's own statement of how long they are willing to be unaware of a
     /// revocation, which makes it the right period for "tell me again".
-    pub fn should_audit_stale_denial(&self, class: GrantClass, now_unix: u64) -> bool {
+    pub fn should_audit_stale_denial(
+        &self,
+        class: GrantClass,
+        sandbox: Option<SandboxId>,
+        now_unix: u64,
+    ) -> bool {
         let ceiling = self
             .installed()
             .map_or(self.max_set_staleness_secs, |set| {
@@ -531,11 +552,18 @@ impl GrantPlane {
             })
             .max(1);
         let window = now_unix / ceiling;
-        let mut seen = self
+        let mut windows = self
             .stale_denial_windows
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        seen.insert(class, window) != Some(window)
+        let seen = windows.entry(class).or_default();
+        if seen.index != window {
+            *seen = StaleDenialWindow {
+                index: window,
+                keys: HashSet::new(),
+            };
+        }
+        seen.keys.insert(sandbox)
     }
 
     /// Decide whether `op` is authorized on this seat, spending a counted
@@ -1822,18 +1850,75 @@ mod tests {
         plane.install_if_greater(set_refresh(&root, 1, None));
 
         let t = 10 * CEILING;
-        assert!(plane.should_audit_stale_denial(GrantClass::SshAdmission, t));
+        assert!(plane.should_audit_stale_denial(GrantClass::SshAdmission, None, t));
         assert!(
-            !plane.should_audit_stale_denial(GrantClass::SshAdmission, t + 1),
+            !plane.should_audit_stale_denial(GrantClass::SshAdmission, None, t + 1),
             "the same class in the same window is already fully stated"
         );
         assert!(
-            plane.should_audit_stale_denial(GrantClass::InferenceEgress, t),
+            plane.should_audit_stale_denial(GrantClass::InferenceEgress, None, t),
             "a different class is a different operator-visible outage"
         );
         assert!(
-            plane.should_audit_stale_denial(GrantClass::SshAdmission, t + CEILING),
+            plane.should_audit_stale_denial(GrantClass::SshAdmission, None, t + CEILING),
             "the next window says it again"
+        );
+    }
+
+    /// The row names its requester (future/0150), so one shared row would show
+    /// every other sandbox as never refused. The keys last one window.
+    #[test]
+    fn a_stale_denial_audits_once_per_sandbox_and_a_new_window_clears_the_keys() {
+        const CEILING: u64 = 1_000;
+        let root = MeshRoot::generate();
+        let plane = plane(snapshot_with(&root, &[SEAT]), endpoint(1), CEILING);
+        plane.install_if_greater(set_refresh(&root, 1, None));
+        let a = Some(SandboxId(uuid::Uuid::from_u128(1)));
+        let b = Some(SandboxId(uuid::Uuid::from_u128(2)));
+        let class = GrantClass::InferenceEgress;
+
+        let t = 10 * CEILING;
+        assert!(plane.should_audit_stale_denial(class, a, t));
+        assert!(
+            !plane.should_audit_stale_denial(class, a, t + 1),
+            "the same sandbox in the same window already has its row"
+        );
+        assert!(
+            plane.should_audit_stale_denial(class, b, t + 1),
+            "another sandbox's refusal is its own row"
+        );
+        assert!(
+            plane.should_audit_stale_denial(class, None, t + 1),
+            "no local sandbox is its own key, not a sandbox's row"
+        );
+        assert!(
+            !plane.should_audit_stale_denial(class, None, t + 2),
+            "the no-sandbox requests share one row"
+        );
+        let keys = |class| {
+            plane
+                .stale_denial_windows
+                .lock()
+                .unwrap()
+                .get(&class)
+                .map_or(0, |window| window.keys.len())
+        };
+        assert_eq!(keys(class), 3);
+        assert!(plane.should_audit_stale_denial(GrantClass::SshSigning, a, t));
+
+        assert!(
+            plane.should_audit_stale_denial(class, a, t + CEILING),
+            "the next window says it again"
+        );
+        assert_eq!(
+            keys(class),
+            1,
+            "the last window's keys are gone: a long-lived daemon does not \
+             accumulate every sandbox it ever refused"
+        );
+        assert!(
+            !plane.should_audit_stale_denial(GrantClass::SshSigning, a, t),
+            "a clock step one class sees leaves the other classes' keys alone"
         );
     }
 

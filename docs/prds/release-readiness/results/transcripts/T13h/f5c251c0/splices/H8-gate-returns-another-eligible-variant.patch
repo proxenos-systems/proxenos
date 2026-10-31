@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-endpoint/src/serve.rs b/crates/proxenos-endpoint/src/serve.rs
+index 1776ce59..426bd32f 100644
+--- a/crates/proxenos-endpoint/src/serve.rs
++++ b/crates/proxenos-endpoint/src/serve.rs
+@@ -496,7 +496,7 @@ pub(crate) async fn serve_resolved(
+                 reason = %reason,
+                 "endpoint dispatch: hosted egress refused by the grant plane"
+             );
+-            return Err(ServeError::EgressDenied(reason));
++            return Err(ServeError::CredentialUnavailable(reason));
+         }
+     }
+ 

@@ -3395,6 +3395,210 @@ verifier (not the author), panoptest 0.5.0 on mac-dev and on odin.)*
       `20261030-063508Z-3458127-000000` MET, 1 selected / 1 failed; control
       `20261030-063552Z-3485490-000000` VIOLATED
 
+*Close texts (2026-10-30, release-readiness/T13h — the referenced form, as
+T9's block above: the item below is indexed by `results/T13h.jsonl`,
+registered in `results/evidence-registry.json`. Branch
+`release-readiness/egress-attribution`. This is the line T13e's block said
+would follow. The item's fate is recorded in its own header; this block records
+what shipped and the evidence. Splices were authored and run by an independent
+verifier (not the author), predictions written first, panoptest 0.5.0 on
+mac-dev; the patches, predictions and transcripts are under
+`results/transcripts/T13h/`.)*
+
+- **future/0150 — an egress grant verdict names the requesting sandbox, and a
+  stale seat's window is per sandbox**
+  - **What shipped.** `EgressOp` gains `requester: Option<SandboxId>` (d0b6fe20).
+    `ServeConsumer::EndpointDispatch` carries it, set from the ingress's sandbox
+    (b142b188). `ServeConsumer` and `serve_resolved` are `pub(crate)`, and
+    `serve_target`, the mesh door, passes `MeshDispatch` itself (eb66ce11).
+    `GrantEgressAuthorizer::record` stamps it as `actor_sandbox` on `grant.allowed`
+    and `grant.denied`, on every path that records. `GrantPlane::should_audit_stale_denial`
+    keys on the requesting sandbox within each class's window (fa3450ad, per class
+    since b142b188), so a stamped stale row cannot name only the first sandbox
+    refused; a denial in a new window clears that class's keys. No audit kind, payload field,
+    reason string, hash format, migration, wire tag, IPC code or config key changes.
+  - **Rulings.**
+    - rr-audit-attribution-13 (b), the operator: the requester rides on the op,
+      for the audit row only; the trait is unchanged.
+    - W1 (rr-audit-attribution-8) and the dated ledger clause
+      (rr-audit-attribution-24 (b)), the operator: invariants.md's grant-plane
+      verdict bullet and audit-kind ledger. The clause was re-affirmed after review
+      (rr-audit-attribution-29).
+    - The first delta's MAJOR, the operator: fix + one scoped delta. It supersedes the
+      arbiter's stated residual for X3b (rr-audit-attribution-30, -31).
+    - The scoped delta, the operator: no seam at all. It replaces the source scan the
+      arbiter had ruled (rr-audit-attribution-33, -34).
+    - rr-audit-attribution-25 (c), the operator: the per-sandbox window at
+      egress and signing, with ssh admission passing `None`; W3a, W3b and W3c as
+      drafted (invariants.md, ADR 0029, the arming runbook); and the restart
+      clause corrected.
+    - rr-audit-attribution-27, the arbiter: the residuals below are stated, not
+      pinned.
+    - rr-audit-attribution-31 (a), the operator: the limiter's memory bound,
+      wording only.
+  - **Deviation.** Signing's rows change knowingly: stamped since gortyn/5.3
+    P5-4 under the class-keyed window, its stale rows named the first sandbox;
+    a stale seat now writes more of them, never fewer.
+  - **Pinned by** (at b142b188 unless marked, each discriminate MET with the named
+    pin red; counts are selected / failed):
+    - the channel rule, `the_egress_op_carries_the_ingress_sandbox`: E1
+      (`7a78f4ebde4cc0d9`) and E1b (`95025d752522d1d7`), at eb66ce11,
+      `20261031-024429Z-99687-000000` and `20261031-024437Z-350-000000`, 1 / 1 each; E2
+      (`952b116a7eca4729`) `20261031-004830Z-41964-000000` 101 / 1 (58 run), and the same
+      patch re-observed (E2t) because that package filter stopped under fail-fast
+      before E2's second pin, `channel_request_dispatches_with_sandbox_attribution`:
+      `20261031-005559Z-86044-000000` 2 / 2;
+    - `route.decided`'s envelope, through real SQLite,
+      `channel_request_dispatches_with_sandbox_attribution`: E2b
+      (`673c08cecafddce0`) `20261031-004837Z-42454-000000` 1 / 1;
+    - the mesh door, at eb66ce11, `the_egress_gate_is_endpoint_dispatch_only` and
+      `consumer_discriminant_threads_to_credential_resolved`: the door passing the
+      endpoint variant, X3c (`fce3fa0bce206db6`) at f5c251c0
+      `20261031-070154Z-10892-000000` and with a sandbox, X3d (`a6a8c1074bf88ff1`) at
+      eb66ce11 `20261031-024152Z-75907-000000`, each 2 / 2; the gate alone, G1
+      (`2440f32ee5cb1dd1`) `20261031-024446Z-1703-000000` 1 / 1;
+    - `EgressDenied`'s policy, at f5c251c0,
+      `serve_error_policy_methods_agree_with_the_contract`: `audit_as_denied` flipped, F1
+      (`0938cddd109afc47`) `20261031-065816Z-72792-000000` 1 / 1; `wire_reason` folded
+      into `internal`, F3 (`e0315c61d57255a6`) `20261031-070029Z-97065-000000` 1 / 1;
+      `failover_eligible` flipped, F2 (`90b5b83554b1ec8d`)
+      `20261031-065921Z-84956-000000` 4 / 1, the unit test alone, since `forward_chain`
+      matches `EgressDenied` before it asks that method; and that walk itself,
+      `a_denied_hosted_candidate_fails_over_to_a_local_one`, F4 (`147d786c81248f09`)
+      `20261031-070351Z-24129-000000` 1 / 1;
+    - the endpoint-arm tests on their real HTTP path, at eb66ce11 unless marked, each 1 / 1:
+      `hosted_dispatch_is_unchanged_without_an_egress_authorizer` H1
+      (`1981b840aed5d103`) `20261031-024258Z-90731-000000`;
+      `an_egress_denial_refuses_before_the_credential_resolve` H2
+      (`78eba76bc98486db`, the gate moved below the resolve) at f5c251c0
+      `20261031-070136Z-9955-000000` and H8 (`3edd635bb1d6a3e0`, the gate returning
+      another eligible variant) at f5c251c0 `20261031-070145Z-10433-000000`;
+      `the_egress_gate_skips_local_sovereignty` H3
+      (`9e3886a83d694f00`) `20261031-024316Z-92281-000000`;
+      `the_egress_op_describes_the_resolved_candidate` H4a (`a8a421f906bc0fc8`)
+      `20261031-024326Z-94495-000000` and H4b (`36313b5fa3a4b28b`)
+      `20261031-024335Z-95836-000000` and H4c (`4300267338d1bee8`, the class ignoring
+      the live override) `20261031-024344Z-96406-000000`;
+      `an_unclassified_model_carries_no_request_class`
+      H5 (`1b59c74892c1b219`) `20261031-024353Z-97014-000000`; and the
+      `credential.resolved` table's arms, H6 (`2c0410b6123b2acd`)
+      `20261031-024402Z-97644-000000` and H6b (`310661d22f049e23`)
+      `20261031-024411Z-98268-000000`;
+    - the stamp, through `RecordingAudit::sole`: E3 (`71088cbc112ec8bf`)
+      `20261031-004843Z-43085-000000` 16 / 6, E4 (`194c52932c3e8033`)
+      `20261031-004852Z-43565-000000` 16 / 3, E7 (`056ffd1e93ac64ed`)
+      `20261031-004916Z-45024-000000` 16 / 7;
+    - the arms around it, `a_panicked_verdict_task_denies_and_names_the_sandbox`:
+      E5 (`66e1e677eaf4bdfa`) `20261031-004900Z-44104-000000` 1 / 1 and P1
+      (`da2ca35315bb5428`, the arm answering another reason)
+      `20261031-005511Z-84246-000000` 1 / 1;
+      `a_host_less_url_denial_names_the_sandbox`: E6 (`49bc8c091b94ec18`)
+      `20261031-004908Z-44607-000000` 1 / 1;
+    - a host-loopback row, `a_host_loopback_verdict_row_names_no_sandbox`: X1
+      (`b71d3a89013b58c1`, with a refused ask) `20261031-005137Z-54958-000000`
+      16 / 2; a user, session and task stamped: X5 (`37884e2b9dadfe4c`)
+      `20261031-005420Z-81508-000000`, X5b (`c9258134e4441cc8`)
+      `20261031-005429Z-81968-000000`, X5c (`4f757c27bf46b616`)
+      `20261031-005437Z-82389-000000`; a sandbox borrowed: X6a
+      (`d321266ef7d6557e`) `20261031-005444Z-82866-000000`, X6b
+      (`4ace0bc94fcdb1f9`) `20261031-005453Z-83284-000000`, each 1 / 1;
+    - the requester reaching the binding match, the covering-grant tests: X2a
+      (`6f01307669b5b712`) `20261031-005146Z-55498-000000` 16 / 5;
+    - the limiter,
+      `a_stale_denial_audits_once_per_sandbox_and_a_new_window_clears_the_keys`:
+      all at 0c2afa3e: L1 (`c40bc3b04cd2d989`, also the egress and signing pins)
+      `20261031-013140Z-3112-000000` 8 / 8, L2 (`7c0ace26f70d994c`)
+      `20261031-013152Z-3870-000000` 1 / 1, L2b (`a49b476143d7bc43`, the keys never
+      pruned: only the size assert goes red) `20261031-013202Z-4485-000000` 1 / 1,
+      L5 (`c1d5799c766924fd`, one entry for every class, also
+      `a_stale_denial_audits_once_per_class_per_window`)
+      `20261031-013216Z-5667-000000` 2 / 2, L6 (`33ce65bdc59e9f45`, one index
+      across classes: a clock step one class sees clears the others)
+      `20261031-013232Z-8565-000000` 1 / 1;
+    - each point's window, `a_stale_set_records_one_row_per_requesting_sandbox`: L3
+      (`c4ba0fa29141e10e`) `20261031-004958Z-47258-000000` 1 / 1;
+      `a_stale_set_records_one_signing_row_per_requesting_sandbox`: L4
+      (`6ea76109e2571746`) `20261031-005012Z-47951-000000` 3 / 3;
+      `stale_admissions_share_the_class_row`: X4 (`fbd67c6e651126fd`)
+      `20261031-005412Z-81007-000000` 1 / 1;
+    - the S5 pin, re-proved after its edit,
+      `a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval`: S5R
+      (`9d2230fab51f9a49`) `20261031-005042Z-49702-000000`, S5U
+      at 0c2afa3e (`317f52f2dd9b9781`) `20261031-013245Z-9256-000000`, S5V
+      (`03a238a6b4c0cf82`, reaching `finite=false`)
+      `20261031-005115Z-52906-000000`, each 3 / 3;
+    - controls, VIOLATED with nothing failed:
+      `20261031-004649Z-25663-000000` (16), `20261031-004717Z-28105-000000` (843),
+      `20261031-004816Z-40841-000000` (16); at 0c2afa3e
+      `20261031-012637Z-41855-000000` (14), `20261031-012656Z-45963-000000` (843);
+      at eb66ce11 `20261031-023940Z-47171-000000` (8),
+      `20261031-023947Z-47732-000000` (843); at f5c251c0
+      `20261031-065516Z-57293-000000` (11), `20261031-065712Z-60768-000000` (843).
+  - **Tripwires, for the visibility.** The guarantee that another crate cannot name a
+    consumer is the compiler's `pub(crate)`. `serve_target`'s two `compile_fail` doctests
+    are tripwires for its two plain openings, each proved by `discriminate-doc` at
+    f5c251c0, the merged head: a root re-export, T1 (`86d16fde2470b227`)
+    `20261031-065810Z-72425-000000`, "selected 2, failed 1", the root-import doctest; a
+    public module with a public type, T2 (`94c947f02cd94818`)
+    `20261031-065812Z-72533-000000`, "selected 2, failed 1", the module-path doctest.
+    Control `20261031-065457Z-56524-000000`, "selected 2, failed 0". A renamed re-export
+    gets past both: T3 (`f0e634bc95ae170e`) `20261031-065813Z-72664-000000`, "selected 2,
+    failed 0". Read this suite by those lines, not its verdict: it records any nonzero
+    exit as VIOLATED, a zero-selected filter included (`20261031-065515Z-57216-000000`,
+    `INSTRUMENT:`, exit 3). Their limits are in `future/0150`'s residuals.
+  - **Recorded, not pins.** Ten `cargo check` attempts to reach the consumer from
+    outside the crate, each exit 101, at eb66ce11. Eight are caller-side and fail on the
+    visibility whatever the spelling: the daemon naming `ServeConsumer`, a seventh argument
+    to `serve_target`, the private module path, and the earlier dodges (an alias, a macro,
+    an include, a file outside `crates/`, a `target` directory). Two re-export from the
+    endpoint, `ServeConsumer` and `serve_resolved`, and fail because each is `pub(crate)`.
+    The records, `run_cf.py` and its `cf.json` are in
+    `results/transcripts/T13h/eb66ce11/macdev/`, and the `CF-*.patch` probes in its
+    `splices/`; the paths inside are the author's worktree as run, and nothing re-runs
+    them.
+  - **History.** The first batch at fa3450ad left E2b, E5, E6 and X4 surviving; they
+    were pinned in 14b2812a and are cited above at their current head. Review round 1
+    moved the requester into the variant (b142b188), which removed the code splice X3
+    spliced. The delta then caught that this close text overstated it as
+    "unrepresentable": `serve_target` still took its consumer from the caller, and at
+    b142b188 the daemon's literal could pass `EndpointDispatch { requester: Some(..) }`
+    with every test passing (X3b, `d38d00b1dbc0318c`,
+    `20261031-005305Z-68658-000000`, 843 / 0). 0c2afa3e fixed the door's consumer behind a
+    `#[doc(hidden)] pub serve_target_as`; bed061ec and 03b2672b pinned that with source
+    scans, which deliberate dodges got past. The scoped delta showed that was the wrong
+    level, and eb66ce11 removed the hidden door and the scan. Earlier batches' records
+    stay under `results/transcripts/T13h/`. A run is a live pin only where "Pinned by"
+    cites it: those at b142b188 and 0c2afa3e prove code that did not move after them.
+  - **Survivor** (VIOLATED, stated below): X2b (`7ae108489a6e2e96`, a verdict tailored
+    to refuse some sandbox ids) `20261031-005200Z-56125-000000` at b142b188, 843
+    selected / 0 failed.
+  - **Residuals, stated in the as-built.**
+    - "Never matched" holds by structure: `ClassOperation` has no requester
+      field and `requester` reaches only `record`.
+    - Another crate cannot name a consumer, and `serve_target` always serves as the
+      mesh's. The endpoint arm stays reachable through its two public doors,
+      `serve_connections` and `router` with an `Attribution` extension, with whatever
+      sandbox id the caller passes. No test pins against a mesh handler using them: a
+      rough reroute through `serve_connections` compiles and fails the mesh tests (X9,
+      `ab4344209c13996a`, `20261031-024455Z-2187-000000`, 843 selected, 568 run, 3 failed
+      under fail-fast), but incidentally, on its shim's own errors, and a tidier one
+      would pass. (2026-10-30, the operator: a type-level guard is a design question,
+      `owed/release-readiness/t13/39`.)
+    - The doctests' limits: `future/0150`'s residuals (the operator's ruling, 2026-10-30).
+    - `code_only`, which the older source scan still uses, misses raw C strings:
+      `owed/release-readiness/t13/38`.
+    - No test puts a stamped verdict row through the store's `actor_sandbox`
+      foreign key. `route.decided` meets the same key with the same id at the
+      same ingress (asserted through real SQLite), and signing's stamped rows
+      were seen live (gortyn/5.4). If that is wrong, the row is lost and an
+      ERROR is logged.
+    - One stale row and one limiter key per distinct sandbox refused during the
+      window (the ceiling, 90 days by default), destroyed sandboxes included. Rows
+      are written only while the seat is stale. The keys persist until that class's
+      next stale denial in a later window, or a restart, bounded to one window's
+      worth per class. A seat running many sandboxes while stale is unmeasured, with
+      no cap, by the operator's ruling.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record
@@ -3449,7 +3653,7 @@ Resolved 2026-10-21: T7a fixed the native-Linux arm, the macOS and Windows arms
 followed; the Windows helper timeout went to 0090, the pidfd residual is an
 accepted risk) · 0129
 (a moved door leaves a dead `IdentityAgent` line) · 0150 (verdict rows lack
-`actor_sandbox`) · 0155 (a failed create leaves a running sandbox — T7a
+`actor_sandbox` — Resolved 2026-10-30, T13h) · 0155 (a failed create leaves a running sandbox — T7a
 fixed the native-Linux and Firecracker arms; the AVF and HCS arms Resolved
 2026-10-29, T13e) · 0156 (an unattributed capability revoke — Resolved
 2026-10-29, T13e) · 0158 (no resolved-IP deny floor

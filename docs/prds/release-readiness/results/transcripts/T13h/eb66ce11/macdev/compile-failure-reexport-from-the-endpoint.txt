@@ -1,0 +1,24 @@
+patch: .claude/splices-t13h/eb66ce11/CF-reexport-from-the-endpoint.patch
+command: cargo check -p proxenos-endpoint
+exit code: 101
+
+    Checking proxenos-endpoint v0.31.0 (/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/crates/proxenos-endpoint)
+error[E0365]: `ServeConsumer` is only public within the crate, and cannot be re-exported outside
+  --> crates/proxenos-endpoint/src/lib.rs:61:9
+   |
+61 | pub use serve::ServeConsumer as EndpointConsumer;
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ re-export of crate public `ServeConsumer`
+   |
+   = note: consider declaring type or module `ServeConsumer` with `pub`
+
+warning: unused import: `serve::ServeConsumer as EndpointConsumer`
+  --> crates/proxenos-endpoint/src/lib.rs:61:9
+   |
+61 | pub use serve::ServeConsumer as EndpointConsumer;
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+For more information about this error, try `rustc --explain E0365`.
+warning: `proxenos-endpoint` (lib) generated 1 warning
+error: could not compile `proxenos-endpoint` (lib) due to 1 previous error; 1 warning emitted

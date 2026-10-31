@@ -1,0 +1,14 @@
+diff --git a/crates/proxenos-kernel/src/grant_plane.rs b/crates/proxenos-kernel/src/grant_plane.rs
+index dcb6a2f5..01ae34bd 100644
+--- a/crates/proxenos-kernel/src/grant_plane.rs
++++ b/crates/proxenos-kernel/src/grant_plane.rs
+@@ -556,7 +556,8 @@ impl GrantPlane {
+             .stale_denial_windows
+             .lock()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+-        let seen = windows.entry(class).or_default();
++        let _x = class;
++        let seen = windows.entry(GrantClass::SshAdmission).or_default();
+         if seen.index != window {
+             *seen = StaleDenialWindow {
+                 index: window,

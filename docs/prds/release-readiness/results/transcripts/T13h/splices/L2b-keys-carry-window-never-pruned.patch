@@ -1,0 +1,30 @@
+diff --git a/crates/proxenos-kernel/src/grant_plane.rs b/crates/proxenos-kernel/src/grant_plane.rs
+index 0a00f56b..29aa582e 100644
+--- a/crates/proxenos-kernel/src/grant_plane.rs
++++ b/crates/proxenos-kernel/src/grant_plane.rs
+@@ -177,8 +177,9 @@ type SubjectHook = Box<dyn Fn(&GrantPlane) + Send + Sync>;
+ /// index, and who has had its `grant_set_stale` row in that window.
+ #[derive(Default)]
+ struct StaleDenialWindow {
++    #[allow(dead_code)]
+     index: u64,
+-    keys: HashSet<(GrantClass, Option<SandboxId>)>,
++    keys: HashSet<(u64, GrantClass, Option<SandboxId>)>,
+ }
+ 
+ /// The seat's grant-plane state: the installed set, the ledger, and the
+@@ -553,13 +554,7 @@ impl GrantPlane {
+             .stale_denial_window
+             .lock()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+-        if seen.index != window {
+-            *seen = StaleDenialWindow {
+-                index: window,
+-                keys: HashSet::new(),
+-            };
+-        }
+-        seen.keys.insert((class, sandbox))
++        seen.keys.insert((window, class, sandbox))
+     }
+ 
+     /// Decide whether `op` is authorized on this seat, spending a counted

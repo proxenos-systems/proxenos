@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-endpoint/src/serve.rs b/crates/proxenos-endpoint/src/serve.rs
+index a31a13a1..e79ec5b1 100644
+--- a/crates/proxenos-endpoint/src/serve.rs
++++ b/crates/proxenos-endpoint/src/serve.rs
+@@ -419,6 +419,7 @@ async fn request_class_of(state: &EndpointState, pool: &Pool) -> Option<String>
+     };
+     proxenos_routing::derive_class(override_class, &pool.model_facts)
+         .map(|c| proxenos_pools::types::capability_class_str(c).to_string())
++        .or(Some("small".to_string()))
+ }
+ 
+ /// The shared serving engine over an already-resolved `(pool, backend)`

@@ -1,0 +1,24 @@
+diff --git a/crates/proxenos-endpoint/src/dispatch.rs b/crates/proxenos-endpoint/src/dispatch.rs
+index 554715a7..c74b6b7a 100644
+--- a/crates/proxenos-endpoint/src/dispatch.rs
++++ b/crates/proxenos-endpoint/src/dispatch.rs
+@@ -263,7 +263,7 @@ async fn forward_chain(
+     forward_headers: &HeaderMap,
+     body_bytes: &Bytes,
+     parsed: &Value,
+-    attribution: &Attribution,
++    _x: &Attribution,
+ ) -> Result<Response, EndpointError> {
+     let mut last_err: Option<LastFailure> = None;
+     for candidate in chain {
+@@ -324,9 +324,7 @@ async fn forward_chain(
+             stream,
+             forward_headers,
+             parsed,
+-            ServeConsumer::EndpointDispatch {
+-                requester: attribution.sandbox(),
+-            },
++            ServeConsumer::MeshDispatch,
+         )
+         .await
+         {

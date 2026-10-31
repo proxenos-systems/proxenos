@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-daemon/src/grants/egress.rs b/crates/proxenos-daemon/src/grants/egress.rs
+index 0449bd71..970518a0 100644
+--- a/crates/proxenos-daemon/src/grants/egress.rs
++++ b/crates/proxenos-daemon/src/grants/egress.rs
+@@ -122,7 +122,7 @@ impl GrantEgressAuthorizer {
+                 )
+                 .await;
+             authorizer
+-                .record(verdict, spent, advisory, op.requester)
++                .record(verdict, spent, advisory, None)
+                 .await
+         })
+         .await

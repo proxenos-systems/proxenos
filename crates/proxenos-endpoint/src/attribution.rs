@@ -29,6 +29,16 @@ impl Attribution {
             Attribution::Sandbox(id) => format!("sandbox:{}", id.0),
         }
     }
+
+    /// The envelope's `actor_sandbox`: the channel's sandbox, or `None` for
+    /// the host listener, which authenticates no caller. Shared by
+    /// `route.decided` and the egress verdict rows (`docs/future/0150`).
+    pub fn sandbox(&self) -> Option<SandboxId> {
+        match self {
+            Attribution::Sandbox(id) => Some(*id),
+            Attribution::HostLoopback => None,
+        }
+    }
 }
 
 #[cfg(test)]

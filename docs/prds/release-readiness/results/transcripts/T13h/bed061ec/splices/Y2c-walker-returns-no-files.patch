@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-daemon/src/grants/egress.rs b/crates/proxenos-daemon/src/grants/egress.rs
+index 21b46334..fbc9a035 100644
+--- a/crates/proxenos-daemon/src/grants/egress.rs
++++ b/crates/proxenos-daemon/src/grants/egress.rs
+@@ -980,6 +980,7 @@ mod tests {
+             std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")),
+             &mut files,
+         );
++        files.clear();
+         files
+     }
+ 

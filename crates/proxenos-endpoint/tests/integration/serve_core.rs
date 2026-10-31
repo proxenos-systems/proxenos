@@ -17,12 +17,12 @@ use futures_util::stream::{self, BoxStream};
 use proxenos_endpoint::{
     Attribution, ByteStreamError, EgressAuthorizer, EgressOp, EgressVerdict, EndpointState,
     MeshDialError, MeshInferenceDialer, MeshInferenceRequest, MeshInferenceResponse, ServeBody,
-    ServeConsumer, ServeError, resolve_serve_target, serve_connections, serve_target,
+    ServeError, resolve_serve_target, serve_connections, serve_target,
 };
 use proxenos_pools::{
     Acceleration, BackendInstance, BackendInstanceId, BackendKind, BackendManagement,
     BatchBehavior, ConcurrencyProfile, CostVector, FleetView, Modality, ModelFacts, NodeId,
-    PagingPolicy, Pool, PoolFilter, PoolId, PoolRegistry, Reachability, Residency,
+    PagingPolicy, Pool, PoolFilter, PoolId, PoolRegistry, ProbedPool, Reachability, Residency,
     SovereigntyClass, TrustClassIsolation,
 };
 use proxenos_routing::{ApiFlavor, PolicyPreset};
@@ -47,12 +47,25 @@ async fn serve(
     CancellationToken,
     tokio::task::JoinHandle<std::io::Result<()>>,
 ) {
+    serve_as(state, Attribution::HostLoopback).await
+}
+
+/// [`serve`] under a chosen ingress attribution: a TCP listener stands in for
+/// the per-sandbox channel's byte stream, which reaches the same router.
+async fn serve_as(
+    state: EndpointState,
+    attribution: Attribution,
+) -> (
+    String,
+    CancellationToken,
+    tokio::task::JoinHandle<std::io::Result<()>>,
+) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let shutdown = CancellationToken::new();
     let handle = tokio::spawn(serve_connections(
         listener,
-        Attribution::HostLoopback,
+        attribution,
         state,
         shutdown.clone(),
     ));
@@ -291,7 +304,6 @@ async fn saturated_fast_rejects_but_budget_zero_never_does() {
         false,
         &HeaderMap::new(),
         &body_bytes("m-budget1", false),
-        ServeConsumer::MeshDispatch,
     )
     .await;
     assert!(matches!(got, Err(ServeError::Saturated)));
@@ -321,7 +333,6 @@ async fn saturated_fast_rejects_but_budget_zero_never_does() {
         false,
         &HeaderMap::new(),
         &body_bytes("m-budget0", false),
-        ServeConsumer::MeshDispatch,
     )
     .await
     .unwrap();
@@ -379,7 +390,6 @@ async fn malformed_body_rejects_without_touching_the_backend() {
             false,
             &HeaderMap::new(),
             &axum::body::Bytes::copy_from_slice(body),
-            ServeConsumer::MeshDispatch,
         )
         .await;
         assert!(
@@ -423,7 +433,6 @@ async fn serve_core_restrips_peer_auth_and_rewrites_model() {
         false,
         &peer_headers(),
         &body_bytes("whatever-the-peer-sent", false),
-        ServeConsumer::MeshDispatch,
     )
     .await
     .unwrap();
@@ -490,25 +499,23 @@ async fn consumer_discriminant_threads_to_credential_resolved() {
         .await;
     let state = h.state(PolicyPreset::PreferLocal);
 
-    for (pool_backend, model, consumer) in [
-        (&b_mesh, "m-mesh-keyed", ServeConsumer::MeshDispatch),
-        (&b_local, "m-local-keyed", ServeConsumer::EndpointDispatch),
-    ] {
-        let p = pool_id_of(&h, pool_backend).await;
-        let target = resolve_serve_target(&state, &p).await.unwrap();
-        let reply = serve_target(
-            &state,
-            &target,
-            ApiFlavor::OpenAiCompatible,
-            false,
-            &HeaderMap::new(),
-            &body_bytes(model, false),
-            consumer,
-        )
-        .await
-        .unwrap();
-        assert_eq!(reply.status, 200);
-    }
+    // The mesh door names its own consumer: a caller cannot relabel the row.
+    let p = pool_id_of(&h, &b_mesh).await;
+    let target = resolve_serve_target(&state, &p).await.unwrap();
+    let reply = serve_target(
+        &state,
+        &target,
+        ApiFlavor::OpenAiCompatible,
+        false,
+        &HeaderMap::new(),
+        &body_bytes("m-mesh-keyed", false),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reply.status, 200);
+    // The other consumer is the axum path's, through its real door.
+    let (status, _) = post_once(state, "/v1/chat/completions", "m-local-keyed").await;
+    assert_eq!(status, 200);
 
     // Decode every credential.resolved payload: one per consumer, each
     // carrying its own backend id as context.
@@ -611,7 +618,6 @@ async fn cold_pool_serves_through_ensure_loaded() {
         false,
         &HeaderMap::new(),
         &body_bytes("m-cold", false),
-        ServeConsumer::MeshDispatch,
     )
     .await
     .unwrap();
@@ -642,7 +648,6 @@ async fn connect_failure_is_failover_eligible_and_balances() {
         false,
         &HeaderMap::new(),
         &body_bytes("m-conn", false),
-        ServeConsumer::MeshDispatch,
     )
     .await;
     let Err(e) = got else {
@@ -671,7 +676,6 @@ async fn streamed_reply_drop_balances_the_counter() {
         true,
         &HeaderMap::new(),
         &body_bytes("m-stream", true),
-        ServeConsumer::MeshDispatch,
     )
     .await
     .unwrap();
@@ -1315,15 +1319,14 @@ impl EgressAuthorizer for FixedAuthorizer {
     }
 }
 
-/// A hosted `ServeTarget` over `url` serving `model`, built by hand: the gate
-/// lives in `serve_resolved`, and `resolve_serve_target` fast-rejects a hosted
-/// pool `hosted_excluded` before it could ever get there.
-async fn hosted_target(
+/// One hosted backend serving `model` behind `hosted-alias`, the only widening
+/// surface for a hosted candidate, for a request over the real axum path.
+async fn register_hosted(
     h: &Harness,
     url: &str,
     model: &str,
     credential: Option<proxenos_types::CredentialId>,
-) -> proxenos_endpoint::ServeTarget {
+) -> BackendInstanceId {
     let backend = h
         .register_backend_custom(
             url,
@@ -1336,6 +1339,38 @@ async fn hosted_target(
             credential,
         )
         .await;
+    h.set_model_alias_with_hosted("hosted-alias", model, true)
+        .await;
+    backend
+}
+
+/// POST one request naming `model` to `path` on the host listener: the path
+/// production's endpoint arm takes. Returns the status and the body.
+async fn post_once(state: EndpointState, path: &str, model: &str) -> (u16, String) {
+    let (base, shutdown, handle) = serve(state).await;
+    let resp = reqwest::Client::new()
+        .post(format!("{base}{path}"))
+        .json(&json!({"model": model, "messages": []}))
+        .send()
+        .await
+        .unwrap();
+    let status = resp.status().as_u16();
+    let body = resp.text().await.unwrap();
+    shutdown.cancel();
+    let _ = handle.await;
+    (status, body)
+}
+
+/// A hosted `ServeTarget` over `url` serving `model`, built by hand: the gate
+/// lives in `serve_resolved`, and `resolve_serve_target` fast-rejects a hosted
+/// pool `hosted_excluded` before it could ever get there.
+async fn hosted_target(
+    h: &Harness,
+    url: &str,
+    model: &str,
+    credential: Option<proxenos_types::CredentialId>,
+) -> proxenos_endpoint::ServeTarget {
+    let backend = register_hosted(h, url, model, credential).await;
     let pool_id = pool_id_of(h, &backend).await;
     proxenos_endpoint::ServeTarget {
         pool: h.pools.get_pool(&pool_id).await.unwrap().unwrap(),
@@ -1350,22 +1385,15 @@ async fn hosted_target(
 async fn hosted_dispatch_is_unchanged_without_an_egress_authorizer() {
     let h = Harness::new().await;
     let server = mock_backend().await;
-    let target = hosted_target(&h, &format!("{}/v1", server.uri()), "m-hosted", None).await;
+    register_hosted(&h, &format!("{}/v1", server.uri()), "m-hosted", None).await;
     let state = h.state(PolicyPreset::PreferLocal);
     assert!(state.egress_authorizer.is_none());
 
-    let reply = serve_target(
-        &state,
-        &target,
-        ApiFlavor::Anthropic,
-        false,
-        &HeaderMap::new(),
-        &body_bytes("m-hosted", false),
-        ServeConsumer::EndpointDispatch,
-    )
-    .await
-    .expect("hosted dispatch serves with no authorizer installed");
-    assert_eq!(reply.status, 200);
+    let (status, _) = post_once(state, "/v1/messages", "hosted-alias").await;
+    assert_eq!(
+        status, 200,
+        "hosted dispatch serves with no authorizer installed"
+    );
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
 }
 
@@ -1379,31 +1407,18 @@ async fn an_egress_denial_refuses_before_the_credential_resolve() {
     let h = Harness::new().await;
     let server = mock_backend().await;
     let cred = h.enroll_test_credential(b"sk-hosted-secret").await;
-    let target = hosted_target(&h, &format!("{}/v1", server.uri()), "m-keyed", Some(cred)).await;
+    let backend = register_hosted(&h, &format!("{}/v1", server.uri()), "m-keyed", Some(cred)).await;
     let authorizer = FixedAuthorizer::deny("no_grant_set");
     let state = h
         .state(PolicyPreset::PreferLocal)
         .with_egress_authorizer(authorizer.clone() as Arc<dyn EgressAuthorizer>);
 
-    let Err(err) = serve_target(
-        &state,
-        &target,
-        ApiFlavor::Anthropic,
-        false,
-        &HeaderMap::new(),
-        &body_bytes("m-keyed", false),
-        ServeConsumer::EndpointDispatch,
-    )
-    .await
-    else {
-        panic!("the denying authorizer must refuse the attempt");
-    };
-    assert!(
-        matches!(&err, ServeError::EgressDenied(r) if r == "no_grant_set"),
-        "got {err:?}"
+    let (status, body) = post_once(state, "/v1/messages", "hosted-alias").await;
+    assert_eq!(
+        status, 403,
+        "the denying authorizer must refuse the attempt"
     );
-    assert!(err.failover_eligible(), "a denial refuses the CANDIDATE");
-    assert!(!err.audit_as_denied(), "the daemon authorizer owns the row");
+    assert!(body.contains("no_grant_set"), "got {body}");
 
     assert_eq!(
         server.received_requests().await.unwrap().len(),
@@ -1411,7 +1426,7 @@ async fn an_egress_denial_refuses_before_the_credential_resolve() {
         "nothing was forwarded"
     );
     assert_eq!(
-        h.router_state.in_flight(&target.backend.id),
+        h.router_state.in_flight(&backend),
         0,
         "the in-flight counter was never raised"
     );
@@ -1451,7 +1466,6 @@ async fn the_egress_gate_is_endpoint_dispatch_only() {
         false,
         &HeaderMap::new(),
         &body_bytes("m-mesh", false),
-        ServeConsumer::MeshDispatch,
     )
     .await
     .expect("the mesh consumer is not gated by this seat's egress grants");
@@ -1468,36 +1482,20 @@ async fn the_egress_gate_is_endpoint_dispatch_only() {
 async fn the_egress_gate_skips_local_sovereignty() {
     let h = Harness::new().await;
     let server = mock_backend().await;
-    let backend = h
-        .register_backend(
-            &format!("{}/v1", server.uri()),
-            BackendKind::Mlx,
-            "m-local",
-            (0.0, 0.0),
-        )
-        .await;
-    let pool_id = pool_id_of(&h, &backend).await;
-    let target = proxenos_endpoint::ServeTarget {
-        pool: h.pools.get_pool(&pool_id).await.unwrap().unwrap(),
-        backend: h.pools.get_backend(&backend).await.unwrap().unwrap(),
-    };
+    h.register_backend(
+        &format!("{}/v1", server.uri()),
+        BackendKind::Mlx,
+        "m-local",
+        (0.0, 0.0),
+    )
+    .await;
     let authorizer = FixedAuthorizer::deny("no_grant_set");
     let state = h
         .state(PolicyPreset::PreferLocal)
         .with_egress_authorizer(authorizer.clone() as Arc<dyn EgressAuthorizer>);
 
-    let reply = serve_target(
-        &state,
-        &target,
-        ApiFlavor::OpenAiCompatible,
-        false,
-        &HeaderMap::new(),
-        &body_bytes("m-local", false),
-        ServeConsumer::EndpointDispatch,
-    )
-    .await
-    .expect("a local pool is not egress");
-    assert_eq!(reply.status, 200);
+    let (status, _) = post_once(state, "/v1/chat/completions", "m-local").await;
+    assert_eq!(status, 200, "a local pool is not egress");
     assert!(
         authorizer.seen().is_empty(),
         "a Local-sovereignty candidate must not reach the authorizer"
@@ -1513,9 +1511,9 @@ async fn the_egress_op_describes_the_resolved_candidate() {
     let h = Harness::new().await;
     let server = mock_backend().await;
     let url = format!("{}/v1", server.uri());
-    let target = hosted_target(&h, &url, "claude-real-variant", None).await;
+    let backend = register_hosted(&h, &url, "claude-real-variant", None).await;
     // A class OVERRIDE (the live read the gate performs) — the fixture's
-    // 8B `total_params` would otherwise derive `small`.
+    // 8B `total_params` would otherwise derive `mid`.
     h.pools
         .set_class_override(
             "claude-real-variant",
@@ -1529,29 +1527,25 @@ async fn the_egress_op_describes_the_resolved_candidate() {
         .state(PolicyPreset::PreferLocal)
         .with_egress_authorizer(authorizer.clone() as Arc<dyn EgressAuthorizer>);
 
-    serve_target(
-        &state,
-        &target,
-        ApiFlavor::Anthropic,
-        false,
-        &HeaderMap::new(),
-        // The CLIENT's model string is an alias name the rewrite replaces —
-        // the op must describe the resolved pool, not this.
-        &body_bytes("some-alias", false),
-        ServeConsumer::EndpointDispatch,
-    )
-    .await
-    .expect("the allowing authorizer lets the attempt through");
+    // The CLIENT's model string is an alias name the rewrite replaces — the op
+    // must describe the resolved pool, not this.
+    let (status, _) = post_once(state, "/v1/messages", "hosted-alias").await;
+    assert_eq!(
+        status, 200,
+        "the allowing authorizer lets the attempt through"
+    );
 
     let seen = authorizer.seen();
     assert_eq!(seen.len(), 1, "one ask per attempt");
+    let registered = h.pools.get_backend(&backend).await.unwrap().unwrap();
     assert_eq!(
         seen[0],
         EgressOp {
+            requester: None,
             provider: "anthropic".to_string(),
             // Normalized at registration, then carried through untouched —
             // never a host, never a re-derived string.
-            endpoint_url: target.backend.endpoint_url.clone(),
+            endpoint_url: registered.endpoint_url,
             model: "claude-real-variant".to_string(),
             request_class: Some("frontier".to_string()),
         }
@@ -1568,26 +1562,38 @@ async fn the_egress_op_describes_the_resolved_candidate() {
 async fn an_unclassified_model_carries_no_request_class() {
     let h = Harness::new().await;
     let server = mock_backend().await;
-    let mut target = hosted_target(&h, &format!("{}/v1", server.uri()), "m-unknown", None).await;
+    let backend = register_hosted(&h, &format!("{}/v1", server.uri()), "m-unknown", None).await;
     // No override, no params — the "never upgraded from absent information"
     // arm of `derive_class`.
-    target.pool.model_facts.total_params = None;
+    let pool = h
+        .pools
+        .get_pool(&pool_id_of(&h, &backend).await)
+        .await
+        .unwrap()
+        .unwrap();
+    h.pools
+        .upsert_pool_from_probe(ProbedPool {
+            backend_instance: backend,
+            model_variant_id: pool.model_variant_id,
+            serving_variant: pool.serving_variant,
+            model_facts: ModelFacts {
+                total_params: None,
+                ..pool.model_facts
+            },
+            acceleration: pool.acceleration,
+            cost_vector: pool.cost_vector,
+            residency: pool.residency,
+            effective_throughput: pool.effective_throughput,
+        })
+        .await
+        .unwrap();
     let authorizer = FixedAuthorizer::allow();
     let state = h
         .state(PolicyPreset::PreferLocal)
         .with_egress_authorizer(authorizer.clone() as Arc<dyn EgressAuthorizer>);
 
-    serve_target(
-        &state,
-        &target,
-        ApiFlavor::Anthropic,
-        false,
-        &HeaderMap::new(),
-        &body_bytes("m-unknown", false),
-        ServeConsumer::EndpointDispatch,
-    )
-    .await
-    .unwrap();
+    let (status, _) = post_once(state, "/v1/messages", "hosted-alias").await;
+    assert_eq!(status, 200);
     assert_eq!(authorizer.seen()[0].request_class, None);
 }
 
@@ -1641,6 +1647,54 @@ async fn a_grant_denied_chain_exhausts_as_a_403_naming_the_reason() {
 
     shutdown.cancel();
     let _ = handle.await;
+}
+
+/// The requester the axum path hands the authorizer is the INGRESS's: the
+/// per-sandbox channel's sandbox, and none from the host listener, which
+/// authenticates no caller BY DESIGN (future/0021). The daemon stamps it as the
+/// verdict row's `actor_sandbox` (future/0150).
+#[tokio::test]
+async fn the_egress_op_carries_the_ingress_sandbox() {
+    let h = Harness::new().await;
+    let server = mock_backend().await;
+    h.register_backend_custom(
+        &format!("{}/v1", server.uri()),
+        BackendKind::Anthropic,
+        "hosted-model",
+        (1.0, 1.0),
+        Residency::Resident,
+        4,
+        SovereigntyClass::HostedTrusted,
+        None,
+    )
+    .await;
+    h.set_model_alias_with_hosted("hosted-alias", "hosted-model", true)
+        .await;
+    // A real sandboxes row: `route.decided`'s `actor_sandbox` has an FK to it.
+    let sandbox = h.seed_sandbox().await;
+
+    for (attribution, want) in [
+        (Attribution::Sandbox(sandbox), Some(sandbox)),
+        (Attribution::HostLoopback, None),
+    ] {
+        let authorizer = FixedAuthorizer::allow();
+        let state = h
+            .state(PolicyPreset::PreferLocal)
+            .with_egress_authorizer(authorizer.clone() as Arc<dyn EgressAuthorizer>);
+        let (base, shutdown, handle) = serve_as(state, attribution.clone()).await;
+        let resp = reqwest::Client::new()
+            .post(format!("{base}/v1/messages"))
+            .json(&json!({"model": "hosted-alias", "messages": []}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status().as_u16(), 200, "{attribution:?}");
+        let seen = authorizer.seen();
+        assert_eq!(seen.len(), 1, "one ask per attempt: {attribution:?}");
+        assert_eq!(seen[0].requester, want, "{attribution:?}");
+        shutdown.cancel();
+        let _ = handle.await;
+    }
 }
 
 /// The failover half: a denied HOSTED candidate walks the chain on, so a seat

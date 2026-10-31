@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-daemon/src/inference.rs b/crates/proxenos-daemon/src/inference.rs
+index 0caa2861..a4dd348f 100644
+--- a/crates/proxenos-daemon/src/inference.rs
++++ b/crates/proxenos-daemon/src/inference.rs
+@@ -39,6 +39,8 @@ use proxenos_endpoint::{
+     ApiFlavor, EndpointState, MeshDialError, MeshInferenceDialer, MeshInferenceRequest,
+     MeshInferenceResponse, ServeBody, resolve_serve_target, serve_target,
+ };
++#[allow(unused_imports)]
++use proxenos_endpoint::ServeConsumer;
+ use proxenos_ipc::MeshId;
+ use proxenos_kernel::a2a::encode_delegated_grant;
+ use proxenos_mesh::a2a::A2aCallError;

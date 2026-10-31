@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-daemon/src/grants/egress.rs b/crates/proxenos-daemon/src/grants/egress.rs
+index 56e0e310..26be951f 100644
+--- a/crates/proxenos-daemon/src/grants/egress.rs
++++ b/crates/proxenos-daemon/src/grants/egress.rs
+@@ -248,7 +248,7 @@ impl GrantEgressAuthorizer {
+                         None,
+                         None,
+                         None,
+-                        requester,
++                        requester.or(Some(SandboxId(uuid::Uuid::nil()))),
+                     ))
+                     .await;
+                 EgressVerdict::Allow

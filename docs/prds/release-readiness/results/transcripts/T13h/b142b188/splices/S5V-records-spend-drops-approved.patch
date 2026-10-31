@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-daemon/src/grants/signing.rs b/crates/proxenos-daemon/src/grants/signing.rs
+index 44426be4..f592898c 100644
+--- a/crates/proxenos-daemon/src/grants/signing.rs
++++ b/crates/proxenos-daemon/src/grants/signing.rs
+@@ -643,7 +643,7 @@ async fn record_signing(
+ ) -> SigningDecision {
+     let records_spend = approval
+         .as_ref()
+-        .is_some_and(|fields| fields.counted != Some(false) || fields.approved == Some(true));
++        .is_some_and(|fields| fields.counted != Some(false));
+     let fields = approval.unwrap_or_default();
+     let [
+         factor_kind,

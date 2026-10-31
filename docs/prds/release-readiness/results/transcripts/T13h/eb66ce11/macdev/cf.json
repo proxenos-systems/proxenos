@@ -1,0 +1,68 @@
+[
+ {
+  "slug": "use-of-serve-consumer",
+  "patch": ".claude/splices-t13h/eb66ce11/CF-use-of-serve-consumer.patch",
+  "pkg": "proxenos-daemon",
+  "new": []
+ },
+ {
+  "slug": "seventh-argument",
+  "patch": ".claude/splices-t13h/eb66ce11/CF-seventh-argument.patch",
+  "pkg": "proxenos-daemon",
+  "new": []
+ },
+ {
+  "slug": "alias-of-the-deleted-door",
+  "patch": ".claude/splices-t13h/eb66ce11/CF-alias-of-the-deleted-door.patch",
+  "pkg": "proxenos-daemon",
+  "new": []
+ },
+ {
+  "slug": "private-module-path",
+  "patch": ".claude/splices-t13h/eb66ce11/CF-private-module-path.patch",
+  "pkg": "proxenos-daemon",
+  "new": []
+ },
+ {
+  "slug": "include-non-rs",
+  "patch": ".claude/splices-t13h/eb66ce11/CF-include-non-rs.patch",
+  "pkg": "proxenos-daemon",
+  "new": [
+   "crates/proxenos-daemon/src/mesh_door.inc"
+  ]
+ },
+ {
+  "slug": "target-dir",
+  "patch": ".claude/splices-t13h/eb66ce11/CF-target-dir.patch",
+  "pkg": "proxenos-daemon",
+  "new": [
+   "crates/proxenos-daemon/src/target/door.rs"
+  ]
+ },
+ {
+  "slug": "outside-crates",
+  "patch": ".claude/splices-t13h/eb66ce11/CF-outside-crates.patch",
+  "pkg": "proxenos-daemon",
+  "new": [
+   "mesh_door_outside.rs"
+  ]
+ },
+ {
+  "slug": "macro-assembled",
+  "patch": ".claude/splices-t13h/eb66ce11/CF-macro-assembled.patch",
+  "pkg": "proxenos-daemon",
+  "new": []
+ },
+ {
+  "slug": "reexport-from-the-endpoint",
+  "patch": ".claude/splices-t13h/eb66ce11/CF-reexport-from-the-endpoint.patch",
+  "pkg": "proxenos-endpoint",
+  "new": []
+ },
+ {
+  "slug": "reexport-of-serve-resolved",
+  "patch": ".claude/splices-t13h/eb66ce11/CF-reexport-of-serve-resolved.patch",
+  "pkg": "proxenos-endpoint",
+  "new": []
+ }
+]

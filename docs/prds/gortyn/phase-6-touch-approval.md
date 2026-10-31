@@ -4553,6 +4553,8 @@ factor value sets, both peer-reason relays, the stale window's exception
     human's approval (`approved`); every other stale row, an ask's included,
     keeps the one window. Pinned by
     `a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval`.
+    *(Dated note, 2026-10-30: since release-readiness/T13h that bullet opens "audited
+    once per class, and per requesting sandbox within the class, per window".)*
 - **§Sandboxing**:
   - `SandboxControlFrame` tag 18, the refusal notice (VM tiers); the
     container tier's notice rides the read-only control dir;
@@ -4580,6 +4582,8 @@ factor value sets, both peer-reason relays, the stale window's exception
     (`proxenos_grants::approval`'s `FactorKind`, `FactorPolicy`,
     `FactorRegistration`, `FactorFailure`; pinned by
     `the_factor_vocabularies_are_append_only`);
+    *(Dated note, 2026-10-30: since release-readiness/T13h that bullet opens "The
+    three verdict kinds are append-only".)*
   - `proto/audit_events.proto`: `GrantDeniedPayload.grant_id`'s comment
     ("The allowance an approval-path refusal spent, or tried to spend")
     becomes "the record an approval-path refusal spent or tried to spend:

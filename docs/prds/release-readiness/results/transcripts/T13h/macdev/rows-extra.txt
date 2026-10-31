@@ -1,0 +1,1 @@
+S5V~.claude/splices-t13h/S5V-records-spend-drops-approved.patch~crates/proxenos-daemon/src/grants/signing.rs~462e7eb70090f850e8246c25272778796702407ceef48503b19e93195a147763~test(/(^|::)a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval$/)~hermetic

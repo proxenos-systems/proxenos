@@ -135,7 +135,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   plane's VERDICT kinds, all-`None` actors with attribution IN-PAYLOAD (the
   `mesh.inference_denied` discipline: two of the three enforcement points act
   for a foreign principal the actor columns cannot express, and the third sits
-  on a listener with no caller auth by design); `enforcement_point`
+  on a listener with no caller auth by design) (since gortyn/5.3 P5-4 and
+  `future/0150`, a verdict a local sandbox's request drew carries that sandbox
+  in `actor_sandbox`; see §grant plane); `enforcement_point`
   (`inference_egress` | `ssh_admission` | `ssh_signing`) is ONE append-only
   field rather than three kinds — the verdict is the event, the point is where
   it happened; `grant.denied`'s `reason` is exactly the
@@ -6095,9 +6097,12 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   the qualified sense of the `agent.*` bullet: a bind can expose the runtime
   directory (`docs/future/0125`). The slot is recorded and never authorizes
   (P4-30).
-- **The three verdict kinds are append-only and carry ALL-None actors**
-  (`grant.allowed`, `grant.denied`, `grant.set_aging`) — attribution is
-  in-payload, the `mesh.inference_denied` discipline. `GRANT_DENIAL_REASONS`
+- **The three verdict kinds are append-only** (`grant.allowed`,
+  `grant.denied`, `grant.set_aging`); their user, session and task actors are
+  None — attribution is in-payload, the `mesh.inference_denied` discipline —
+  and a verdict a LOCAL sandbox's request drew carries that sandbox in
+  `actor_sandbox` (signing since gortyn/5.3 P5-4, inference egress since
+  `future/0150`). `GRANT_DENIAL_REASONS`
   (16 strings: gortyn/1.1's twelve, then gortyn/phase-6's four local-only
   approval outcomes, `LOCAL_ONLY_REASONS`) and `GRANT_ENFORCEMENT_POINTS`
   (`inference_egress` | `ssh_admission` | `ssh_signing`) are append-only from
@@ -6110,9 +6115,10 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   requester uuid (empty for `Requester::SelfSeat`) and, on the MESH path only,
   the presenting endpoint (`GrantDeniedPayload.presenting_endpoint_id`, hex) —
   the local path still carries none, because that seam receives none, and on
-  an unresolvable peer the endpoint is the ONLY identity the row can carry; egress carries neither, because the host listener has
-  no caller auth BY DESIGN and `route.decided` records `actor_sandbox` one row
-  away on the same chain. gortyn/phase-6 appended fields and no kind:
+  an unresolvable peer the endpoint is the ONLY identity the row can carry; egress carries neither in-payload; a per-sandbox
+  channel's request carries its `actor_sandbox` on the envelope, and a
+  host-loopback request carries no actor, because the host listener has no
+  caller auth BY DESIGN. gortyn/phase-6 appended fields and no kind:
   `grant.allowed` 7–13 and `grant.denied` 8–19 (`human_in_loop`, the factor's
   `factor_kind` / `factor_policy` / `factor_key_fp` / `factor_registration`,
   `approval_wait_ms`, `approval_timeout_secs`, and on the denial `grant_id`,
@@ -6131,16 +6137,23 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   mapping each (`proxenos_grants::approval`'s `FactorKind`, `FactorPolicy`,
   `FactorRegistration`, `FactorFailure`), pinned by
   `the_factor_vocabularies_are_append_only`.
-- **A `grant_set_stale` denial is audited once per class per window; every
-  other reason is unsuppressed.** `GrantPlane::should_audit_stale_denial` keys
-  on `now / max(effective_ceiling, 1)` — on the CLOCK, so a restart cannot reset
-  the rate — and all three audit-writing points call it. A stale set denies
-  every operation in its class, so one identical row per request would bury the
-  chain under a fact its first occurrence already states. **Suppression governs
+- **A `grant_set_stale` denial is audited once per class, and per requesting
+  sandbox within the class, per window; every other reason is unsuppressed.**
+  `GrantPlane::should_audit_stale_denial` keys on (class, requesting sandbox)
+  within `now / max(effective_ceiling, 1)` — on the CLOCK, so a restart adds at
+  most one row per key — and all three audit-writing points call it; a request
+  with no local sandbox (ssh admission, a host-loopback or host-door request)
+  shares its class's one row. A stale set denies every operation in its class,
+  so one identical row per request would bury the chain under a fact its first
+  occurrence already states; the sandbox key keeps a per-sandbox read of the
+  chain truthful, since every sandbox refused in the window has its row
+  (`future/0150`). The keys persist until that class's next stale denial in a
+  later window, or a restart, bounded to one window's worth per class.
+  **Suppression governs
   the CHAIN only**: the refusal still happens every time. Since gortyn/phase-6
   the window never withholds a row that records a spend (`counted` true, or
   absent after a ledger error) or a human's approval (`approved`); every other
-  stale row, an ask's included, keeps the one window (6.4b's call E, the
+  stale row, an ask's included, keeps its one window (6.4b's call E, the
   security review's S5), pinned by
   `a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval`.
 - **On the `proxenos/agent/1` tenant a REMOTE party sets the refusal rate, so

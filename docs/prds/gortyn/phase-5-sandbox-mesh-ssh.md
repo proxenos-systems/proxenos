@@ -1387,6 +1387,8 @@ ids as in 5.1's block: panoptest `discriminate` runs on the code head
     `AgentScope.sandbox` is at the call site.
   - **0150's egress-grant half stays open.** `EgressOp` has no sandbox, and
     all-None is pinned there by a test. `future/0150` is amended accordingly.
+    *(Dated note, 2026-10-30: release-readiness/T13h resolved the egress half and
+    replaced that pin; see `future/0150`.)*
   - *Pin:*
     - the flow row's `actor_sandbox` equals the sandbox, proved against the
       `None` splice;

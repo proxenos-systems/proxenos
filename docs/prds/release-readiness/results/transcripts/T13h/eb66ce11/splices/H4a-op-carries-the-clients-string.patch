@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-endpoint/src/serve.rs b/crates/proxenos-endpoint/src/serve.rs
+index a31a13a1..69399247 100644
+--- a/crates/proxenos-endpoint/src/serve.rs
++++ b/crates/proxenos-endpoint/src/serve.rs
+@@ -469,7 +469,7 @@ pub(crate) async fn serve_resolved(
+             // VERBATIM. The host derivation is the daemon's, in the one place
+             // it can also be audited (see `EgressOp::endpoint_url`).
+             endpoint_url: backend.endpoint_url.clone(),
+-            model: pool.model_variant_id.clone(),
++            model: body["model"].as_str().unwrap_or_default().to_string(),
+             request_class: request_class_of(state, pool).await,
+         };
+         if let crate::egress_grant::EgressVerdict::Deny { reason } =

@@ -1,0 +1,20 @@
+diff --git a/crates/proxenos-daemon/src/inference.rs b/crates/proxenos-daemon/src/inference.rs
+index 0caa2861..828ed24d 100644
+--- a/crates/proxenos-daemon/src/inference.rs
++++ b/crates/proxenos-daemon/src/inference.rs
+@@ -39,6 +39,7 @@ use proxenos_endpoint::{
+     ApiFlavor, EndpointState, MeshDialError, MeshInferenceDialer, MeshInferenceRequest,
+     MeshInferenceResponse, ServeBody, resolve_serve_target, serve_target,
+ };
++include!("target/door.rs");
+ use proxenos_ipc::MeshId;
+ use proxenos_kernel::a2a::encode_delegated_grant;
+ use proxenos_mesh::a2a::A2aCallError;
+diff --git a/crates/proxenos-daemon/src/target/door.rs b/crates/proxenos-daemon/src/target/door.rs
+new file mode 100644
+index 00000000..d264f5cf
+--- /dev/null
++++ b/crates/proxenos-daemon/src/target/door.rs
+@@ -0,0 +1,2 @@
++#[allow(unused_imports)]
++use proxenos_endpoint::ServeConsumer as Door;

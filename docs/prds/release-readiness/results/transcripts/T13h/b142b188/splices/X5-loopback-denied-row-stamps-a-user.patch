@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-daemon/src/grants/egress.rs b/crates/proxenos-daemon/src/grants/egress.rs
+index 56e0e310..cf0c37ef 100644
+--- a/crates/proxenos-daemon/src/grants/egress.rs
++++ b/crates/proxenos-daemon/src/grants/egress.rs
+@@ -286,7 +286,7 @@ impl GrantEgressAuthorizer {
+                                 // inference egress never asks a human (decision 7).
+                                 ..Default::default()
+                             },
+-                            None,
++                            requester.is_none().then(|| proxenos_types::UserId(uuid::Uuid::nil())),
+                             None,
+                             None,
+                             requester,

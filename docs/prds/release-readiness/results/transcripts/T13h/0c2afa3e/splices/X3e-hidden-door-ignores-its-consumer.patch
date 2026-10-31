@@ -1,0 +1,16 @@
+diff --git a/crates/proxenos-endpoint/src/serve.rs b/crates/proxenos-endpoint/src/serve.rs
+index 92565fef..c2fae8af 100644
+--- a/crates/proxenos-endpoint/src/serve.rs
++++ b/crates/proxenos-endpoint/src/serve.rs
+@@ -403,7 +403,10 @@ pub async fn serve_target_as(
+         stream,
+         headers,
+         &parsed,
+-        consumer,
++        {
++            let _x = consumer;
++            ServeConsumer::MeshDispatch
++        },
+     )
+     .await
+ }

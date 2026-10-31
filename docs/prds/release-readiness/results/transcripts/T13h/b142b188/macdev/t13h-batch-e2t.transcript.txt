@@ -1,0 +1,13 @@
+2026-10-30T17:55:59-0700 start head b142b188f27b4806a02a176a457f39ab986e84d1
+2026-10-30T17:55:59-0700 E2t apply .claude/splices-t13h/b142b188/E2-attribution-sandbox-returns-none.patch sha256 952b116a7eca47292b42c0c9af7ef390d14a8c533ce63de58b3924704ef3b690
+2026-10-30T17:55:59-0700 E2t spliced sha256 61a3bce3c22f4316211b4d25f075ee7d1e9eb445ccd80447d920fd6cc2f0856c
+20261031-005559Z-86044-000000
+suite discriminate: MET (strong evidence, 9.1s, tool exit 100)
+tests: 2 run, 0 passed, 2 failed, 0 skipped
+run 20261031-005559Z-86044-000000
+full output: .panoptest/runs/20261031-005559Z-86044-000000/
+2026-10-30T17:56:09-0700 E2t copied run 20261031-005559Z-86044-000000
+2026-10-30T17:56:09-0700 E2t panoptest exit=0 run=20261031-005559Z-86044-000000 filter=test(/(^|::)the_egress_op_carries_the_ingress_sandbox$/) | test(/(^|::)channel_request_dispatches_with_sandbox_attribution$/)
+2026-10-30T17:56:09-0700 E2t reversed sha256 b98037d985fb377387af7d9912af6e66abb82e77e38e50adf59f886d42385811
+2026-10-30T17:56:09-0700 crates byte-identical to HEAD
+2026-10-30T17:56:09-0700 end

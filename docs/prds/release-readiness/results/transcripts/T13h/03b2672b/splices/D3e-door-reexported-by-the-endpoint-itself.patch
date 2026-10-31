@@ -1,0 +1,38 @@
+diff --git a/crates/proxenos-daemon/src/inference.rs b/crates/proxenos-daemon/src/inference.rs
+index 0caa2861..bea99357 100644
+--- a/crates/proxenos-daemon/src/inference.rs
++++ b/crates/proxenos-daemon/src/inference.rs
+@@ -37,8 +37,20 @@ use proxenos_audit::AuditLog;
+ use proxenos_capabilities::CapabilityGrant;
+ use proxenos_endpoint::{
+     ApiFlavor, EndpointState, MeshDialError, MeshInferenceDialer, MeshInferenceRequest,
+-    MeshInferenceResponse, ServeBody, resolve_serve_target, serve_target,
++    MeshInferenceResponse, ServeBody, resolve_serve_target,
+ };
++async fn serve_target(
++    state: &EndpointState,
++    target: &proxenos_endpoint::ServeTarget,
++    flavor: ApiFlavor,
++    stream: bool,
++    headers: &HeaderMap,
++    body: &Bytes,
++) -> Result<proxenos_endpoint::ServeReply, proxenos_endpoint::ServeError> {
++    proxenos_endpoint::mesh_door(state, target, flavor, stream, headers, body, proxenos_endpoint::ServeConsumer::EndpointDispatch {
++            requester: Some(proxenos_types::SandboxId(uuid::Uuid::nil())),
++        }).await
++}
+ use proxenos_ipc::MeshId;
+ use proxenos_kernel::a2a::encode_delegated_grant;
+ use proxenos_mesh::a2a::A2aCallError;
+diff --git a/crates/proxenos-endpoint/src/lib.rs b/crates/proxenos-endpoint/src/lib.rs
+index 48fe1e83..79ed374d 100644
+--- a/crates/proxenos-endpoint/src/lib.rs
++++ b/crates/proxenos-endpoint/src/lib.rs
+@@ -57,6 +57,7 @@ pub use models::models_list_body;
+ pub use serve::{
+     ByteStreamError, GuardedByteStream, ServeBody, ServeConsumer, ServeError, ServeReply,
+     ServeTarget, resolve_serve_target, serve_target, serve_target_as,
++    serve_target_as as mesh_door,
+ };
+ pub use state::{EndpointState, dispatch_client};
+ // The wire flavor lives in the routing crate (the filter owner); re-exported here
