@@ -23,6 +23,7 @@ exclude = [
     "third_party/arcbox-vz",
     "third_party/iroh",
     "third_party/p9",
+    "crates/proxenos-mesh-cert/fuzz",
     "crates/proxenos-ssh-agent-broker/fuzz",
 ]
 
@@ -171,8 +172,8 @@ idna_adapter = "=1.1.0"
 # byte pass-through (the dispatch forward streams the backend body verbatim).
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 proptest = "1"
-# Structured fuzz/proptest inputs (one generator set, two engines). Already in
-# the lock transitively (via zip); a direct edge is graph-neutral.
+# Structured fuzz/proptest inputs (one generator set, two engines). This direct
+# edge is `arbitrary`'s only path into the lock; `zip` 9 no longer brings it.
 arbitrary = { version = "1.4", features = ["derive"] }
 # N7 follow-through (threat-review main findings, dev-only): compile-time
 # negative-impl assertions (`assert_not_impl_any!`) beside the `compile_fail`

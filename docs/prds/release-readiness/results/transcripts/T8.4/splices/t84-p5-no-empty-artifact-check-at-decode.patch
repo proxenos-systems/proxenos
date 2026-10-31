@@ -1,0 +1,14 @@
+diff --git a/crates/proxenos-mesh-cert/src/connect_token.rs b/crates/proxenos-mesh-cert/src/connect_token.rs
+index 9d3da5f8..4601bcb1 100644
+--- a/crates/proxenos-mesh-cert/src/connect_token.rs
++++ b/crates/proxenos-mesh-cert/src/connect_token.rs
+@@ -148,9 +148,6 @@ pub fn decode_connect_token(token: &str) -> Result<(RelayVoucher, DeviceCert), C
+         .map_err(|_| ConnectTokenError::Malformed)?;
+     let cert = DeviceCert::decode(container.device_cert.as_slice())
+         .map_err(|_| ConnectTokenError::Malformed)?;
+-    if !artifacts_present(&voucher, &cert) {
+-        return Err(ConnectTokenError::Malformed);
+-    }
+     Ok((voucher, cert))
+ }
+ 

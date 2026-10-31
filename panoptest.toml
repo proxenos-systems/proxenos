@@ -185,6 +185,23 @@ expect = "fail"
 timeout = "30m"
 description = "the `discriminate` twin for a FEATURE-GATED crate, whose tests a workspace run cannot see at all (proxenos-app keeps every GUI module behind `desktop`, proxenos-mesh everything behind `mesh`): the plain suite would select zero tests and instrument-error, which is honest but proves nothing. Same contract — expect = fail, zero-selected is an instrument error"
 
+[suite.discriminate-doc]
+cmd = ["sh", "-c", '''
+out="$(cargo test --doc -p "$1" -- "$2" 2>&1)"; printf '%s\n' "$out"
+line="$(printf '%s\n' "$out" | grep -E '^test result:' | tail -1)"
+if [ -z "$line" ]; then echo "INSTRUMENT: no libtest result line (the doctest build failed?)"; exit 3; fi
+passed="$(printf '%s\n' "$line" | sed -nE 's/.* ([0-9]+) passed.*/\1/p')"
+failed="$(printf '%s\n' "$line" | sed -nE 's/.* ([0-9]+) failed.*/\1/p')"
+if [ $((passed + failed)) -eq 0 ]; then echo "INSTRUMENT: filter '$2' selected zero doctests"; exit 3; fi
+echo "discriminate-doc: selected $((passed + failed)), failed $failed"
+[ "$failed" -gt 0 ]
+''', "discriminate-doc", "{package}", "{filter}"]
+params = ["package", "filter"]
+parser = "generic"
+expect = "pass"
+timeout = "30m"
+description = "the `discriminate` twin for a DOCTEST pin (a `compile_fail` guard), which nextest cannot run, so neither nextest suite can select one. `cargo test --doc -p {package} -- {filter}`, {filter} being libtest's substring over the doctest names (`<path> - <item> (line N) - compile fail`). The generic parser sees only an exit code, so the check is in the command: it exits 0 (MET: the splice was caught) only when libtest selected at least one doctest and at least one FAILED; zero selected, or no `test result:` line (a build that broke), prints an `INSTRUMENT:` line and exits 3. The control reads VIOLATED with its `discriminate-doc: selected N, failed 0` line; cite that line for every run"
+
 # --- mutation sweeps --------------------------------------------------------
 
 [suite.mutants-crate]
@@ -273,8 +290,9 @@ description = "every mutant of the ssh-agent protocol core (framing, allow-list,
 # The ssh-agent protocol core's cargo-fuzz targets, driven through
 # scripts/fuzz.sh (the ONE home of the pinned nightly date). Generic parser:
 # exit 0 Met, nonzero Violated. The script's own instrument faults (nightly
-# or cargo-fuzz missing, the fuzz lock missing/stale, an empty corpus, the
-# seed count not reported) print one `INSTRUMENT: …` line and exit 3, which
+# or cargo-fuzz missing, the fuzz lock missing/stale, an empty corpus, a seed
+# archive that is corrupt, empty or has nowhere to extract to, the seed count
+# not reported) print one `INSTRUMENT: …` line and exit 3, which
 # panoptest 0.4.2 records as an ordinary VIOLATED — never instrument_error
 # (docs/future/0108). In the `fuzz-replay` gate the failing MEMBER's name is
 # what tells them apart: `fuzz-preflight` fails first, before any target runs.
@@ -284,14 +302,14 @@ cmd = ["scripts/fuzz-sh-table.sh"]
 parser = "generic"
 expect = "pass"
 timeout = "2m"
-description = "the table over scripts/fuzz.sh's own logic against a fake cargo on PATH: the exit status judged before the seed-count line, libFuzzer's seed-count rules (symlinks in, zero-length and dot-directories out), the cargo-fuzz pin, the libfuzzer-sys license quote, the explore time bounds 1..1500"
+description = "the table over scripts/fuzz.sh's own logic against a fake cargo on PATH: the exit status judged before the seed-count line, libFuzzer's seed-count rules (symlinks in, zero-length and dot-directories out), the cargo-fuzz pin, the libfuzzer-sys license quote, the explore time bounds 1..1500, and a target's seed archive (fuzz.sh's extraction, count and cleanup; scripts/fuzz-seed-archive.py and the committed zips)"
 
 [suite.fuzz-preflight]
 cmd = ["scripts/fuzz.sh", "preflight"]
 parser = "generic"
 expect = "pass"
 timeout = "5m"
-description = "the fuzz lane's instrument check: the pinned nightly, the PINNED cargo-fuzz version, the committed fuzz/Cargo.lock under `cargo metadata --locked`, and the manifest's libfuzzer-sys license comment quoting what the lock declares — an INSTRUMENT: line + exit 3 on any miss"
+description = "the fuzz lane's instrument check: the pinned nightly, the PINNED cargo-fuzz version, and for BOTH fuzz packages (the broker's and mesh-cert's) the committed fuzz/Cargo.lock under `cargo metadata --locked` and the manifest's libfuzzer-sys license comment quoting what the lock declares — an INSTRUMENT: line + exit 3 on any miss"
 
 [suite.fuzz-replay-framing]
 cmd = ["scripts/fuzz.sh", "replay", "framing"]
@@ -320,7 +338,7 @@ params = ["target", "time"]
 parser = "generic"
 expect = "pass"
 timeout = "30m"
-description = "libFuzzer on one target ({target} ∈ framing|tbs|session_bind) for {time} seconds (1..1500) from the committed corpus; a finding lands in fuzz/artifacts/<target>/ (gitignored) — minimize it into corpus/ with a twin case. Explore runs WRITE new inputs into fuzz/corpus/<target>/: run after staging and drop what they wrote"
+description = "libFuzzer on one target ({target} ∈ framing|tbs|session_bind, the broker's, or voucher_decode|verify_voucher|verify_basic_voucher, mesh-cert's) for {time} seconds (1..1500) from the committed corpus and the target's seed archive, if it has one; a finding lands in fuzz/artifacts/<target>/ (gitignored) — minimize it into corpus/ with a twin case. Explore runs WRITE new inputs into fuzz/corpus/<target>/: run after staging and drop what they wrote"
 
 # --- evidence records -------------------------------------------------------
 # The gortyn milestone records (docs/prds/gortyn/results/M*.jsonl) are prose

@@ -56,7 +56,11 @@ tauri = { workspace = true, optional = true }
 # The production endpoint + pinned pubkey config (plugins.updater in
 # tauri.conf.json) + the signed manifest are the founder's keygen-bound
 # release step — see docs/build/updater.md.
-tauri-plugin-updater = { version = "2", optional = true }
+# The floor: 2.14.1 is the first updater on `zip` ^9 (GHSA-m665-v7pm-7grj; the
+# `zip` floor itself is the Windows table below). `system-proxy`, on by default
+# from upstream, stays off so update downloads treat proxies as they did before
+# this bump; following OS proxy settings is its own later decision, not refused.
+tauri-plugin-updater = { version = "2.14.1", optional = true, default-features = false, features = ["rustls-tls", "zip"] }
 tauri-plugin-process = { version = "2", optional = true }
 # `process` + `io-util`: the dev-only critic pane (critic.rs) spawns
 # `offload stage --json` and drains its stdout/stderr while writing stdin
@@ -142,6 +146,13 @@ tauri-plugin-dialog = { version = "2", optional = true, default-features = false
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 tauri-plugin-dialog = { version = "2", optional = true }
 
+# A floor only; no code here names it. tauri-plugin-updater 2.14.1 requires `zip`
+# ^9, which admits 9.0.0–9.0.4 (GHSA-m665-v7pm-7grj; 9.0.5 is the first patched
+# release), and the updater parses zip only on Windows. Remove this once the
+# updater itself requires >= 9.0.5.
+[target.'cfg(target_os = "windows")'.dependencies]
+zip = { version = "9.0.5", optional = true, default-features = false }
+
 [features]
 default = []
 # The Tauri desktop runtime + daemon IPC client half. Turning this on pulls
@@ -152,6 +163,7 @@ desktop = [
     "dep:tauri",
     "dep:tauri-plugin-dialog",
     "dep:tauri-plugin-updater",
+    "dep:zip",
     "dep:tauri-plugin-process",
     "dep:tokio",
     "dep:serde_json",

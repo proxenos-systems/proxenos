@@ -54,11 +54,11 @@
 
 **[25](./25-the-box-side-splice-staging-is-a-pointer-not-a-procedure.md)** the box-side splice staging for odin and mjolnir is a pointer, not a procedure — Owed · hardening · fix-optimization.
 
-<!-- owed/release-readiness/t9/26: unfiled -->
+**[26](./26-the-updater-upgrade-has-not-run-a-real-update.md)** the upgraded updater has not run a real update — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/27: unfiled -->
+**[27](./27-tauri-builds-version-check-compares-nothing-without-npm.md)** `tauri build`'s version check compares nothing without npm, so CI can't see a mismatch — Owed · hardening · fix-optimization.
 
-<!-- owed/release-readiness/t9/28: unfiled -->
+**[28](./28-the-windows-family-tripwire-checks-two-crates-by-0-minor.md)** the windows-family tripwire checks only two crates, and only by 0.MINOR — Owed · hardening · fix-optimization.
 
 <!-- owed/release-readiness/t9/29: unfiled -->
 

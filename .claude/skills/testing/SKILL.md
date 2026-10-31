@@ -100,7 +100,8 @@ CI before. Run the full crate or `cargo nextest run --workspace`.
 ## Doctests are not run by nextest
 The executable `compile_fail` structural-defense doctests
 (`proxenos-credentials/src/secret.rs`, `proxenos-capabilities/src/pass.rs`) only
-run under `cargo test --doc`. The gate runs it separately — keep it.
+run under `cargo test --doc`. The gate runs it separately — keep it. Their
+discrimination proof is panoptest's `discriminate-doc` suite (below).
 
 ## Integrity gates & mutation runs (panoptest)
 
@@ -218,6 +219,14 @@ touched`), and a splice re-verification cites a run id.
   by its full path (`test(=<module>::tests::<name>)`). A feature-gated
   crate's pin takes `discriminate-package`. Name the failing test
   from `panoptest output`, not `verdict.violations`.
+- **A doctest pin** (a `compile_fail` guard; nextest runs no doctests) takes
+  `discriminate-doc --param package=<crate> --param filter=<substring of the
+  doctest name>`. Its parser is generic (exit code only), so the command
+  checks selection itself: MET means at least one selected doctest FAILED;
+  zero selected or a broken build prints `INSTRUMENT:` and exits 3. Cite its
+  `discriminate-doc: selected N, failed M` line for every run, the control
+  included. A splice that breaks the crate's build (a `missing_docs` field,
+  say) proves nothing: it reads as that instrument line.
 - **One control per batch:** the union of the batch's filters on the unspliced
   head, read VIOLATED with every selected test passed.
 - **`--root` is an absolute path.** panoptest 0.5.0 builds nextest's
@@ -314,17 +323,19 @@ Never hand-edit `criteria[]`, and never re-serialize a record through
 
 ## Fuzz lane (cargo-fuzz, author-side)
 
-`crates/proxenos-ssh-agent-broker/fuzz/` is the one cargo-fuzz package
-(workspace-excluded; nightly + libFuzzer + ASan). Everything goes through
+Two cargo-fuzz packages, both workspace-excluded (nightly + libFuzzer +
+ASan): `crates/proxenos-ssh-agent-broker/fuzz/` (framing, tbs,
+session_bind) and `crates/proxenos-mesh-cert/fuzz/` (voucher_decode,
+verify_voucher, verify_basic_voucher). Everything goes through
 `scripts/fuzz.sh` — the ONE home of the pinned nightly date, so this skill
 does not repeat it — and its panoptest registrations:
 
 ```
-scripts/fuzz.sh preflight                       # nightly, the PINNED cargo-fuzz, the committed fuzz/Cargo.lock
+scripts/fuzz.sh preflight                       # nightly, the PINNED cargo-fuzz, both committed fuzz/Cargo.lock files
 scripts/fuzz.sh replay <target>                 # every committed seed once (-runs=0)
 scripts/fuzz.sh explore <target> <seconds>      # libFuzzer from the corpus
 scripts/fuzz-sh-table.sh                        # the script's own table, against a fake cargo
-panoptest check fuzz-replay                     # table + preflight + the three replays, one gate record
+panoptest check fuzz-replay                     # table + preflight + the broker's three replays, one gate record
 panoptest run fuzz-explore --param target=tbs --param time=600
 ```
 

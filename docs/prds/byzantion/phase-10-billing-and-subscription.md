@@ -719,6 +719,13 @@ zero new root-workspace deps (base64url handling reuses a
 workspace-registered dep if present, else lives minimal in-crate —
 executor flags either way in the PR).
 
+*Reading note (2026-10-30, release-readiness T8.4):* the text above is as of
+the byzantion/10.1 close. Since then `VOUCHER_TIER_PAID` is
+`VOUCHER_TIER_PREMIUM` (the same value, 1), and tier 2 is BASIC: `mint_voucher`
+builds it, `verify_basic_voucher` admits it, and `verify_voucher` still refuses
+it (ADR 0028 as amended). The "unknown tier" rows now use values no tier
+names: 3 at mint, and 3 and `u32::MAX` at verify (`verify_refusal_matrix`).
+
 **byzantion/10.2 — the relay gate + the slot registry
 (`proxenos-agora` + the ipc admission seam).** *What lands where:*
 `config.rs` — `EntitlementSection { issuer_pubs: Vec<PathBuf>,

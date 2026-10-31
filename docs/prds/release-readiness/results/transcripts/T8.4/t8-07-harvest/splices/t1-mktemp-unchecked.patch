@@ -1,0 +1,13 @@
+diff --git a/scripts/fuzz.sh b/scripts/fuzz.sh
+index 51172c29..47159dde 100755
+--- a/scripts/fuzz.sh
++++ b/scripts/fuzz.sh
+@@ -111,8 +111,6 @@ extract_seed_archive() {
+   # the repo root, and the run would then read as a clean replay of the named
+   # seeds alone.
+   SEED_ARCHIVE_DIR="$(mktemp -d)"
+-  [ -d "$SEED_ARCHIVE_DIR" ] \
+-    || instrument "could not make a temp dir for $zip" "check TMPDIR and its free space"
+   python3 -m zipfile -e "$zip" "$SEED_ARCHIVE_DIR" >/dev/null 2>&1 \
+     || instrument "could not extract $zip" "restore it (git checkout -- $zip); python3 on PATH"
+ }

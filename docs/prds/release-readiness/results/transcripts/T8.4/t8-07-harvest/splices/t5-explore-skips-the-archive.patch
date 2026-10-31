@@ -1,0 +1,12 @@
+diff --git a/scripts/fuzz.sh b/scripts/fuzz.sh
+index 51172c29..0473a949 100755
+--- a/scripts/fuzz.sh
++++ b/scripts/fuzz.sh
+@@ -226,7 +226,6 @@ explore() {
+   preflight "$FUZZ_DIR"
+   extract_seed_archive "$FUZZ_DIR" "$target"
+   local corpora=()
+-  [ -z "$SEED_ARCHIVE_DIR" ] || corpora=("$FUZZ_DIR/corpus/$target" "$SEED_ARCHIVE_DIR")
+   # -timeout=60: a hang becomes a timeout artifact rather than the suite cap.
+   cargo "+$NIGHTLY" fuzz run --fuzz-dir "$FUZZ_DIR" "$target" ${corpora[@]+"${corpora[@]}"} -- -max_total_time="$seconds" -timeout=60
+ }

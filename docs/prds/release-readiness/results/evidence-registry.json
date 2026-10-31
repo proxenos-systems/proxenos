@@ -72,6 +72,11 @@
     },
     "T13g": {
       "anchor": "*Close texts (2026-10-29, release-readiness/T13g — "
+    },
+    "T8.4": {
+      "file": "docs/prds/release-readiness/t8-free-relay-tier.md",
+      "id_pattern": "T8-\\d+[a-z]?|REL-6|\\d{4}",
+      "anchor": "*Close texts (2026-10-30, release-readiness/T8.4 — "
     }
   }
 }

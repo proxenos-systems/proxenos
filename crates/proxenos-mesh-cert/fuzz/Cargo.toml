@@ -1,0 +1,58 @@
+# The cargo-fuzz package for proxenos-mesh-cert's relay formats
+# (release-readiness T8.4): the voucher token, the connect token, and both
+# voucher verifiers. Workspace-EXCLUDED (root Cargo.toml `exclude`) and run
+# through scripts/fuzz.sh exactly like the ssh-agent-broker package beside it
+# (its manifest has the reasons for each choice below). Its Cargo.lock is
+# COMMITTED; regenerate it on a dep-graph change or the phase-close version
+# bump (`cargo +<nightly> generate-lockfile --manifest-path
+# crates/proxenos-mesh-cert/fuzz/Cargo.toml`).
+[package]
+name = "proxenos-mesh-cert-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "AGPL-3.0-only"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Its own (single-package) workspace: see the broker fuzz manifest.
+[workspace]
+
+[dependencies]
+# Declared license: (MIT OR Apache-2.0) AND NCSA — the NCSA term is
+# conjunctive (the bundled `libfuzzer/` runtime; its source files carry
+# LLVM's Apache-2.0 WITH LLVM-exception headers). Developer tooling that
+# never ships — outside deny.toml's scope, which covers the workspace graph
+# only. scripts/fuzz.sh preflight checks this comment quotes the expression
+# the locked crate declares.
+libfuzzer-sys = "=0.4.13"
+arbitrary = { version = "1.4", features = ["derive"] }
+# Already in proxenos-mesh-cert's graph: the structured halves sign their own
+# vouchers (any tier, which the mint refuses to build).
+p256 = "0.13"
+prost = "0.13"
+
+[dependencies.proxenos-mesh-cert]
+path = ".."
+
+[[bin]]
+name = "voucher_decode"
+path = "fuzz_targets/voucher_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "verify_voucher"
+path = "fuzz_targets/verify_voucher.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "verify_basic_voucher"
+path = "fuzz_targets/verify_basic_voucher.rs"
+test = false
+doc = false
+bench = false

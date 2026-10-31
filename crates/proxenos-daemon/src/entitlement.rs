@@ -1007,7 +1007,7 @@ mod tests {
                 proxenos_mesh_cert::RelayVoucherPayload {
                     format_version: 0, // stamped by mint
                     root_pub_sec1: root_pub_sec1.to_vec(),
-                    tier: proxenos_mesh_cert::VOUCHER_TIER_PAID,
+                    tier: proxenos_mesh_cert::VOUCHER_TIER_PREMIUM,
                     issued_at_unix: 1_000,
                     expires_at_unix: 2_000,
                     issuer_key_id: vec![], // stamped by mint
