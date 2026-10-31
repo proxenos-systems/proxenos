@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-endpoint/src/attribution.rs b/crates/proxenos-endpoint/src/attribution.rs
+index a85c2db1..e458e6de 100644
+--- a/crates/proxenos-endpoint/src/attribution.rs
++++ b/crates/proxenos-endpoint/src/attribution.rs
+@@ -35,7 +35,7 @@ impl Attribution {
+     /// `route.decided` and the egress verdict rows (`docs/future/0150`).
+     pub fn sandbox(&self) -> Option<SandboxId> {
+         match self {
+-            Attribution::Sandbox(id) => Some(*id),
++            Attribution::Sandbox(_x) => None,
+             Attribution::HostLoopback => None,
+         }
+     }

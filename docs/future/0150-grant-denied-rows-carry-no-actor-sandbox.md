@@ -149,6 +149,10 @@ class's keys, so a clock step one class sees leaves the others' alone.
 - *"Never matched" holds by structure.* `ClassOperation` has no requester field, and
   `requester` reaches only `record`. A splice tailored to refuse some sandbox ids
   (X2b) survives every test; a test could only catch that tailored mutant.
+- *The `MeshDispatch` literal at the daemon's mesh door (`inference.rs`) has no test*,
+  as before this item: a splice picking the endpoint variant there (X3b) survives. By
+  reading, that choice cannot put a sandbox on a row: the door has none to pass, and
+  `resolve_serve_target` refuses a hosted target before the gate.
 - *No test puts a stamped verdict row through the store's `actor_sandbox` foreign key
   to `sandboxes(id)`*: the verdict tests use a recording double. Standing in for it:
   `route.decided` meets the same key with the same id at the same ingress, asserted

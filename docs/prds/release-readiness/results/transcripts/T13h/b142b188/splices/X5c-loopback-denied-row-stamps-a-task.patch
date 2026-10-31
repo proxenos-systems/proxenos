@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-daemon/src/grants/egress.rs b/crates/proxenos-daemon/src/grants/egress.rs
+index 56e0e310..1d9caa3f 100644
+--- a/crates/proxenos-daemon/src/grants/egress.rs
++++ b/crates/proxenos-daemon/src/grants/egress.rs
+@@ -288,7 +288,7 @@ impl GrantEgressAuthorizer {
+                             },
+                             None,
+                             None,
+-                            None,
++                            requester.is_none().then(|| proxenos_types::TaskId(uuid::Uuid::nil())),
+                             requester,
+                         ))
+                         .await;

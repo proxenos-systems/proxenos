@@ -49,7 +49,8 @@ pub type ByteStreamError = Box<dyn std::error::Error + Send + Sync>;
 
 /// Which daemon-internal consumer the serve attaches the backend's bind-time
 /// credential under (the `credential.resolved` discriminant — the client's
-/// key died at ingress on every path).
+/// key died at ingress on every path), and, on the axum path, who the egress
+/// gate's audit row names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ServeConsumer {
     /// The axum dispatch path — `"endpoint_dispatch"`.

@@ -1,0 +1,20 @@
+diff --git a/crates/proxenos-kernel/src/grant_plane.rs b/crates/proxenos-kernel/src/grant_plane.rs
+index 6ddf0942..5a32cbeb 100644
+--- a/crates/proxenos-kernel/src/grant_plane.rs
++++ b/crates/proxenos-kernel/src/grant_plane.rs
+@@ -554,7 +554,14 @@ impl GrantPlane {
+             .stale_denial_windows
+             .lock()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+-        let seen = windows.entry(class).or_default();
++        // One shared index across the classes: the review's finding, restored.
++        if windows.values().next().is_some_and(|w| w.index != window) {
++            windows.clear();
++        }
++        let seen = windows.entry(class).or_insert_with(|| StaleDenialWindow {
++            index: window,
++            keys: HashSet::new(),
++        });
+         if seen.index != window {
+             *seen = StaleDenialWindow {
+                 index: window,

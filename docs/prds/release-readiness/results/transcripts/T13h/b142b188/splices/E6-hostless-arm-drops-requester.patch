@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-daemon/src/grants/egress.rs b/crates/proxenos-daemon/src/grants/egress.rs
+index 56e0e310..ba5e649d 100644
+--- a/crates/proxenos-daemon/src/grants/egress.rs
++++ b/crates/proxenos-daemon/src/grants/egress.rs
+@@ -173,7 +173,7 @@ impl EgressAuthorizer for GrantEgressAuthorizer {
+                     Verdict::Deny(DenyReason::NoMatchingGrant),
+                     false,
+                     advisory,
+-                    op.requester,
++                    None,
+                 )
+                 .await;
+         };

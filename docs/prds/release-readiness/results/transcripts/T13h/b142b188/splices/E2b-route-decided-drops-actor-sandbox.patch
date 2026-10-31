@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-endpoint/src/dispatch.rs b/crates/proxenos-endpoint/src/dispatch.rs
+index 554715a7..72e7d9e0 100644
+--- a/crates/proxenos-endpoint/src/dispatch.rs
++++ b/crates/proxenos-endpoint/src/dispatch.rs
+@@ -538,7 +538,7 @@ async fn emit_route_decided(
+             None,
+             None,
+             None,
+-            attribution.sandbox(),
++            None,
+         ))
+         .await
+     {
