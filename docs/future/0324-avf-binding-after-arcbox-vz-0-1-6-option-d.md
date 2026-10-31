@@ -4,16 +4,22 @@
 > **Kind:** design-input
 > **Blocking:** Not blocking: the vendored `arcbox-vz` 0.1.6 + patch works today (with the leak
 > `future/0323` records). This item is the WARRANT and the shape for the port that replaces the vendor
-> — a later milestone with its own plan and a security review (the `arcbox-vz` pin bullet in
-> invariants.md names its replacement a security review). `future/0244` (the pre-release dependency
-> refresh) lists the `arcbox-vz` row this decision resolves: upstream 0.10.x is not the target.
+> — a later milestone with its own plan and a security review. The security review is this note's
+> inference from the kickoff's rule, not the invariant's text: the `arcbox-vz` pin bullet in
+> invariants.md says "Treat each bump as a security-sensitive review" and, NORMATIVELY, "TEMPORARY —
+> drop the vendor and bump to the fixed upstream release when it ships", which this recommendation
+> contradicts (upstream no longer ships the feature). The bullet's amendment is the OPERATOR's word,
+> raised as a question at this filing (arbiter entry rr-avf-binding-spike-4) and owed by the port's
+> plan; until it is amended the bullet stands as written. `future/0244` (the pre-release dependency
+> refresh) lists the `arcbox-vz` row this recommendation bears on: upstream 0.10.x is not a target.
 > **Trigger:** the port's plan (an Opus 5.5 session per the spike's kickoff); or an `objc2-virtualization`
 > release past 0.3.2 (the `frameworks v0.4.0` milestone carries a breaking `define_class!` ivars
 > change — one site in the wrapper); or a change in the vendor's status quo (an advisory, an SDK that
 > breaks a runtime-bound selector).
 > **Related:** `third_party/arcbox-vz` + `third_party/arcbox-vz-queue-affinity.patch` (what the port
 > removes); `crates/proxenos-sandbox/src/backend/native_macos_vm.rs`, `vm_supervisor_task.rs`,
-> `windows_uvm_supervisor_task.rs` (the 26 `arcbox_vz` sites); `docs/architecture/invariants.md`
+> `windows_uvm_supervisor_task.rs` (the 28 `arcbox_vz` lines: 25 + 2 + 1 at 7db94a6c, the test
+> module's included); `docs/architecture/invariants.md`
 > §Sandboxing (the AVF bullets: the vsock port split, every accept loop's bound, the supervisor's
 > observation rule, the pin review); `future/0172` (vendored crates are invisible to advisories — D
 > ends that for this crate); `future/0323` (the leak D fixes by construction); CLAUDE.md "Code
@@ -108,12 +114,16 @@ prototype); the review of each `objc2-virtualization` bump is the selector/type 
   (built on the vendor's `IncomingConnection`); `SendFuture`, `start_vm_async`, `stop_vm_classified`
   (the `VZError::Timeout ⇒ sent` rule becomes the wrapper's error enum: a refusal before dispatch = not
   sent, a framework error after dispatch = sent, the outer 12 s timeout = sent);
-  `build_vm_config_validates_with_minimal_inputs` (live); the supervisor's `polled.state()` closure
+  `build_vm_config_validates_with_minimal_inputs` (live);
+  `console_endpoints_close_before_failed_setup_returns` (:2195, calls the vendor's
+  `SerialPortConfiguration::virtio_console()` directly and is a pin the gortyn/3.3 record cites —
+  `evidence.mjs touched` will name it; rewritten over the wrapper's console, keeping its claim that
+  both host ends close when create fails after the build); the supervisor's `polled.state()` closure
   (`vm_supervisor_task.rs`) becomes the on-queue read at the same 100 ms cadence;
   `windows_uvm_supervisor_task.rs:16` is a doc comment. `node tools/evidence/evidence.mjs touched` on
   the port PR names any record pin among them.
 - **Q8 for the plan:** R23's serialized starts (`spawn_serialized_start` and its pin
-  `the_timed_out_callback_still_owns_the_process_global_start_slot`) lose their cause once completions
+  `timed_out_start_holds_slot_through_completion_and_rollback`, native_macos_vm.rs:2303) lose their cause once completions
   are per-VM: keep serialization as a stated resource policy, or retire the shim.
 - **Unchanged:** the create plan, cmdline assembly and mount tokens, the listener-set table, the
   egress/inference/agent accept loops (they consume descriptors after accept), the audit kinds, the
