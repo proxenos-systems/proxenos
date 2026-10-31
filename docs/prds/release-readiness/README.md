@@ -3457,7 +3457,6 @@ mac-dev; the patches, predictions and transcripts are under
       `20261031-070154Z-10892-000000` and with a sandbox, X3d (`a6a8c1074bf88ff1`) at
       eb66ce11 `20261031-024152Z-75907-000000`, each 2 / 2; the gate alone, G1
       (`2440f32ee5cb1dd1`) `20261031-024446Z-1703-000000` 1 / 1;
-      1 / 1;
     - `EgressDenied`'s policy, at f5c251c0,
       `serve_error_policy_methods_agree_with_the_contract`: `audit_as_denied` flipped, F1
       (`0938cddd109afc47`) `20261031-065816Z-72792-000000` 1 / 1; `wire_reason` folded
