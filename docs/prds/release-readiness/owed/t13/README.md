@@ -79,7 +79,7 @@
 
 **[38](./38-the-source-scan-blanking-helper-misses-raw-c-strings.md)** The source-scan blanking helper misses raw C strings — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t13/39: unfiled -->
+**[39](./39-a-mesh-serve-can-still-reach-the-endpoint-arm-through-its-http-door.md)** A mesh serve can still reach the endpoint arm through its HTTP door — Owed · design-input · later-phase.
 
 <!-- owed/release-readiness/t13/40: unfiled -->
 

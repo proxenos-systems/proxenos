@@ -93,8 +93,9 @@ the trait is unchanged.
   per-sandbox channel's sandbox, or `None` from the host listener, which authenticates
   no caller BY DESIGN (`future/0021`). `ServeConsumer` and `serve_resolved` are
   `pub(crate)`, and `serve_target`, the mesh door, passes `MeshDispatch` itself. Naming a
-  consumer from another crate does not compile. The endpoint arm stays reachable only
-  through `serve_connections`, its real door, with the `Attribution` the caller passes.
+  consumer from another crate does not compile, pinned by `serve_target`'s `compile_fail`
+  doctest. The endpoint arm stays reachable through its two public doors (the residual
+  below).
   The endpoint-arm tests go through the real HTTP path. Review twice caught an
   overstatement on the way here: while the door took a consumer from its caller, the
   daemon's literal could name a sandbox and relabel `credential.resolved` with every test
@@ -156,7 +157,12 @@ that class's keys, so a clock step one class sees leaves the others' alone.
   (`route.decided`'s envelope, through real SQLite).
 - Discrimination: splices by a non-author verifier; run ids in the T13h close text.
 
-**Residuals, stated, not pinned (rr-audit-attribution-27).**
+**Residuals, stated, not pinned (rr-audit-attribution-27, -37, -38).**
+- *The endpoint arm is reachable through its public doors,* `serve_connections` and
+  `router` with an `Attribution` extension, with whatever sandbox id the caller passes. No
+  test pins against a mesh handler using them: a rough reroute (X9) compiles and fails the
+  mesh tests only incidentally, and a tidier one would pass. (2026-10-30, the operator: a
+  type-level guard is a design question, `owed/release-readiness/t13/39`.)
 - *"Never matched" holds by structure.* `ClassOperation` has no requester field, and
   `requester` reaches only `record`. A splice tailored to refuse some sandbox ids
   (X2b) survives every test; a test could only catch that tailored mutant.

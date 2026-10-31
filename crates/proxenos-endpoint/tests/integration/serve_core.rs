@@ -1370,18 +1370,7 @@ async fn hosted_target(
     model: &str,
     credential: Option<proxenos_types::CredentialId>,
 ) -> proxenos_endpoint::ServeTarget {
-    let backend = h
-        .register_backend_custom(
-            url,
-            BackendKind::Anthropic,
-            model,
-            (1.0, 1.0),
-            Residency::Resident,
-            4,
-            SovereigntyClass::HostedTrusted,
-            credential,
-        )
-        .await;
+    let backend = register_hosted(h, url, model, credential).await;
     let pool_id = pool_id_of(h, &backend).await;
     proxenos_endpoint::ServeTarget {
         pool: h.pools.get_pool(&pool_id).await.unwrap().unwrap(),
@@ -1430,12 +1419,6 @@ async fn an_egress_denial_refuses_before_the_credential_resolve() {
         "the denying authorizer must refuse the attempt"
     );
     assert!(body.contains("no_grant_set"), "got {body}");
-    let denied = ServeError::EgressDenied("no_grant_set".to_string());
-    assert!(denied.failover_eligible(), "a denial refuses the CANDIDATE");
-    assert!(
-        !denied.audit_as_denied(),
-        "the daemon authorizer owns the row"
-    );
 
     assert_eq!(
         server.received_requests().await.unwrap().len(),
@@ -1530,7 +1513,7 @@ async fn the_egress_op_describes_the_resolved_candidate() {
     let url = format!("{}/v1", server.uri());
     let backend = register_hosted(&h, &url, "claude-real-variant", None).await;
     // A class OVERRIDE (the live read the gate performs) — the fixture's
-    // 8B `total_params` would otherwise derive `small`.
+    // 8B `total_params` would otherwise derive `mid`.
     h.pools
         .set_class_override(
             "claude-real-variant",

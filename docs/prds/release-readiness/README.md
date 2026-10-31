@@ -3475,15 +3475,9 @@ mac-dev; the patches, predictions and transcripts are under
       `credential.resolved` table's arms, H6 (`2c0410b6123b2acd`)
       `20261031-024402Z-97644-000000` and H6b (`310661d22f049e23`)
       `20261031-024411Z-98268-000000`;
-    - the whole mesh handler rerouted through `serve_connections`, at eb66ce11, the mesh
-      tests: X9 (`ab4344209c13996a`) `20261031-024455Z-2187-000000` 843 selected, 568
-      run, 3 failed under fail-fast;
-    - naming a consumer from another crate does not compile: ten attempts, each exit
-      101, in `results/transcripts/T13h/eb66ce11/macdev/compile-failure-*.txt`: the
-      daemon naming `ServeConsumer`, a seventh argument to `serve_target`, the private
-      module path, re-exporting `ServeConsumer` or `serve_resolved`, and the earlier
-      dodges (an alias, a macro, an include, a file outside `crates/`, a `target`
-      directory);
+    - the consumer not nameable outside the crate, `serve_target`'s `compile_fail`
+      doctest: a splice making `ServeConsumer` `pub` and exporting it turns it red;
+      `discriminate-doc` run at the merged head: @@DOC_RUN@@;
     - the stamp, through `RecordingAudit::sole`: E3 (`71088cbc112ec8bf`)
       `20261031-004843Z-43085-000000` 16 / 6, E4 (`194c52932c3e8033`)
       `20261031-004852Z-43565-000000` 16 / 3, E7 (`056ffd1e93ac64ed`)
@@ -3533,6 +3527,12 @@ mac-dev; the patches, predictions and transcripts are under
       `20261031-012637Z-41855-000000` (14), `20261031-012656Z-45963-000000` (843);
       at eb66ce11 `20261031-023940Z-47171-000000` (8),
       `20261031-023947Z-47732-000000` (843).
+  - **Recorded, not pins.** Ten `cargo check` attempts to reach the consumer from
+    outside the crate, each exit 101, at eb66ce11: the daemon naming `ServeConsumer`, a
+    seventh argument to `serve_target`, the private module path, re-exporting
+    `ServeConsumer` or `serve_resolved`, and the earlier dodges (an alias, a macro, an
+    include, a file outside `crates/`, a `target` directory). The records and `run_cf.py`
+    are in `results/transcripts/T13h/eb66ce11/macdev/`; nothing re-runs them.
   - **History.** The first batch at fa3450ad left E2b, E5, E6 and X4 surviving; they
     were pinned in 14b2812a and are cited above at their current head. Review round 1
     moved the requester into the variant (b142b188), which removed the code splice X3
@@ -3544,8 +3544,8 @@ mac-dev; the patches, predictions and transcripts are under
     `#[doc(hidden)] pub serve_target_as`; bed061ec and 03b2672b pinned that with source
     scans, which deliberate dodges got past. The scoped delta showed that was the wrong
     level, and eb66ce11 removed the hidden door and the scan. Earlier batches' records
-    stay under `results/transcripts/T13h/`, and their runs are cited only as this
-    history.
+    stay under `results/transcripts/T13h/`. A run is a live pin only where "Pinned by"
+    cites it: those at b142b188 and 0c2afa3e prove code that did not move after them.
   - **Survivor** (VIOLATED, stated below): X2b (`7ae108489a6e2e96`, a verdict tailored
     to refuse some sandbox ids) `20261031-005200Z-56125-000000` at b142b188, 843
     selected / 0 failed.
@@ -3553,9 +3553,14 @@ mac-dev; the patches, predictions and transcripts are under
     - "Never matched" holds by structure: `ClassOperation` has no requester
       field and `requester` reaches only `record`.
     - Another crate cannot name a consumer, and `serve_target` always serves as the
-      mesh's. The endpoint arm is still reachable through `serve_connections`, its
-      real door, with whatever `Attribution` the caller passes. Rerouting the whole mesh
-      handler through it fails the mesh tests (X9); no test pins a partial reroute.
+      mesh's. The endpoint arm stays reachable through its two public doors,
+      `serve_connections` and `router` with an `Attribution` extension, with whatever
+      sandbox id the caller passes. No test pins against a mesh handler using them: a
+      rough reroute through `serve_connections` compiles and fails the mesh tests (X9,
+      `ab4344209c13996a`, `20261031-024455Z-2187-000000`, 843 selected, 568 run, 3 failed
+      under fail-fast), but incidentally, on its shim's own errors, and a tidier one
+      would pass. (2026-10-30, the operator: a type-level guard is a design question,
+      `owed/release-readiness/t13/39`.)
     - `code_only`, which the older source scan still uses, misses raw C strings:
       `owed/release-readiness/t13/38`.
     - No test puts a stamped verdict row through the store's `actor_sandbox`

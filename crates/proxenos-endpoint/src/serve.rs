@@ -338,6 +338,15 @@ pub async fn resolve_serve_target(
 /// on a budget-1 seat refuses), parses the body (`malformed`), then the
 /// shared engine (`serve_resolved`). A cold pool serves THROUGH
 /// `ensure_loaded` — residency never rejects on any path.
+///
+/// The door passes its own consumer, and the type is not nameable outside this
+/// crate: a caller choosing the endpoint arm could fire this seat's egress gate on
+/// a peer's request, name a sandbox on its row and relabel `credential.resolved`
+/// (`docs/future/0150`). If this doctest ever compiles, that guarantee is gone.
+///
+/// ```compile_fail,E0432
+/// use proxenos_endpoint::ServeConsumer;
+/// ```
 pub async fn serve_target(
     state: &EndpointState,
     target: &ServeTarget,
