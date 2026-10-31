@@ -56,7 +56,7 @@ pub use models::models_list_body;
 // the same engine internally.
 pub use serve::{
     ByteStreamError, GuardedByteStream, ServeBody, ServeConsumer, ServeError, ServeReply,
-    ServeTarget, resolve_serve_target, serve_target,
+    ServeTarget, resolve_serve_target, serve_target, serve_target_as,
 };
 pub use state::{EndpointState, dispatch_client};
 // The wire flavor lives in the routing crate (the filter owner); re-exported here

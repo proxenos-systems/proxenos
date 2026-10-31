@@ -222,8 +222,10 @@ pub struct GrantPlane {
     aging_latched: AtomicBool,
     /// Per class, the current window's index and who has had its
     /// `grant_set_stale` row in it — see [`Self::should_audit_stale_denial`]. A
-    /// new window clears that class's keys, so none holds more than one
-    /// window's, and a clock step one class sees leaves the others' alone. A
+    /// denial in a new window clears that class's keys, so none holds more than
+    /// one window's, and a clock step one class sees leaves the others' alone.
+    /// The clearing is lazy: a class that never goes stale again keeps its last
+    /// window's keys until restart. A
     /// `std::sync::Mutex` and not the async one: every holder does a hash
     /// lookup and drops it, with no await inside, and an async mutex here
     /// would put a suspension point on the audit path of every denial.
@@ -1894,9 +1896,12 @@ mod tests {
             "the no-sandbox requests share one row"
         );
         let keys = |class| {
-            plane.stale_denial_windows.lock().unwrap()[&class]
-                .keys
-                .len()
+            plane
+                .stale_denial_windows
+                .lock()
+                .unwrap()
+                .get(&class)
+                .map_or(0, |window| window.keys.len())
         };
         assert_eq!(keys(class), 3);
         assert!(plane.should_audit_stale_denial(GrantClass::SshSigning, a, t));

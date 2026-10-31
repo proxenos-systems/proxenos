@@ -6147,7 +6147,9 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   so one identical row per request would bury the chain under a fact its first
   occurrence already states; the sandbox key keeps a per-sandbox read of the
   chain truthful, since every sandbox refused in the window has its row
-  (`future/0150`). **Suppression governs
+  (`future/0150`). The keys persist until that class's next stale denial in a
+  later window, or a restart, bounded to one window's worth per class.
+  **Suppression governs
   the CHAIN only**: the refusal still happens every time. Since gortyn/phase-6
   the window never withholds a row that records a spend (`counted` true, or
   absent after a ledger error) or a human's approval (`approved`); every other

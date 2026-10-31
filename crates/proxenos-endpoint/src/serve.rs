@@ -57,8 +57,8 @@ pub enum ServeConsumer {
     EndpointDispatch {
         /// The sandbox whose per-sandbox channel carried the request, or `None`
         /// from the host listener; handed to the egress gate as
-        /// [`crate::egress_grant::EgressOp::requester`]. A mesh serve has no
-        /// such field: no local sandbox drew a peer's request.
+        /// [`crate::egress_grant::EgressOp::requester`]. [`serve_target`], the
+        /// mesh door, never takes this arm: no local sandbox drew a peer's request.
         requester: Option<SandboxId>,
     },
     /// The mesh serving handler — `"mesh_dispatch"` (byzantion/4.3).
@@ -339,6 +339,33 @@ pub async fn resolve_serve_target(
 /// shared engine (`serve_resolved`). A cold pool serves THROUGH
 /// `ensure_loaded` — residency never rejects on any path.
 pub async fn serve_target(
+    state: &EndpointState,
+    target: &ServeTarget,
+    flavor: ApiFlavor,
+    stream: bool,
+    headers: &HeaderMap,
+    body: &Bytes,
+) -> Result<ServeReply, ServeError> {
+    // The ONE consumer of this door. A caller choosing it could fire this
+    // seat's egress gate on a peer's request, name a sandbox on its row and
+    // relabel `credential.resolved` (`docs/future/0150`).
+    serve_target_as(
+        state,
+        target,
+        flavor,
+        stream,
+        headers,
+        body,
+        ServeConsumer::MeshDispatch,
+    )
+    .await
+}
+
+/// [`serve_target`] under a chosen consumer: the integration tests' way to
+/// drive the endpoint arm over a hand-built target. Production's axum path
+/// enters at `serve_resolved`, and its mesh path at [`serve_target`].
+#[doc(hidden)]
+pub async fn serve_target_as(
     state: &EndpointState,
     target: &ServeTarget,
     flavor: ApiFlavor,

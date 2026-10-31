@@ -91,8 +91,13 @@ the trait is unchanged.
 - `ServeConsumer::EndpointDispatch` carries the requester. The axum path
   (`forward_chain`) sets it from the ingress's `Attribution::sandbox()`: the
   per-sandbox channel's sandbox, or `None` from the host listener, which authenticates
-  no caller BY DESIGN (`future/0021`). `ServeConsumer::MeshDispatch` has no such field,
-  so a mesh serve cannot name a local sandbox.
+  no caller BY DESIGN (`future/0021`). `serve_target`, the one mesh door, hard-codes
+  `ServeConsumer::MeshDispatch`, which has no such field; a splice of that variant goes
+  red (the T13h close text). `serve_target_as`, `#[doc(hidden)]`, is the integration
+  tests' way to reach the endpoint arm over a hand-built target. Review's delta caught
+  that an earlier form of this text overstated the guarantee: while the door took a
+  consumer from its caller, the daemon's literal could name a sandbox and relabel
+  `credential.resolved`, and no test saw it.
 - `GrantEgressAuthorizer::record` stamps the requester as `actor_sandbox` on both
   `grant.allowed` and `grant.denied`, on every path that records: the spawned verdict,
   the panicked-task denial and the host-less URL denial. `actor_user`,
@@ -117,8 +122,11 @@ class's keys, so a clock step one class sees leaves the others' alone.
   change a stale seat writes more signing rows, one per sandbox, and never fewer.
 - **The bound.** One row and one limiter key per distinct sandbox refused during the
   window, destroyed sandboxes included, only while the seat is stale. The window is the
-  effective ceiling (90 days by default), and the keys are cleared at the window
-  change. A guest cannot inflate it: the id is structural, so more rows take more
+  effective ceiling (90 days by default). Rows are written only while the seat is
+  stale. The keys persist until that class's next stale denial in a later window, or
+  a restart, bounded to one window's worth per class (the operator's wording,
+  rr-audit-attribution-31; no code change, the rate rule unchanged). A guest cannot
+  inflate it: the id is structural, so more rows take more
   sandboxes. A seat that runs many sandboxes while stale is an unmeasured residual:
   no cap and no measurement item, by the operator's ruling.
 - **A restart.** The docs said a restart cannot reset the rate. The limiter is RAM-only,
@@ -149,10 +157,6 @@ class's keys, so a clock step one class sees leaves the others' alone.
 - *"Never matched" holds by structure.* `ClassOperation` has no requester field, and
   `requester` reaches only `record`. A splice tailored to refuse some sandbox ids
   (X2b) survives every test; a test could only catch that tailored mutant.
-- *The `MeshDispatch` literal at the daemon's mesh door (`inference.rs`) has no test*,
-  as before this item: a splice picking the endpoint variant there (X3b) survives. By
-  reading, that choice cannot put a sandbox on a row: the door has none to pass, and
-  `resolve_serve_target` refuses a hosted target before the gate.
 - *No test puts a stamped verdict row through the store's `actor_sandbox` foreign key
   to `sandboxes(id)`*: the verdict tests use a recording double. Standing in for it:
   `route.decided` meets the same key with the same id at the same ingress, asserted

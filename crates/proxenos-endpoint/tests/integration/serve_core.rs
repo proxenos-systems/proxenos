@@ -18,6 +18,7 @@ use proxenos_endpoint::{
     Attribution, ByteStreamError, EgressAuthorizer, EgressOp, EgressVerdict, EndpointState,
     MeshDialError, MeshInferenceDialer, MeshInferenceRequest, MeshInferenceResponse, ServeBody,
     ServeConsumer, ServeError, resolve_serve_target, serve_connections, serve_target,
+    serve_target_as,
 };
 use proxenos_pools::{
     Acceleration, BackendInstance, BackendInstanceId, BackendKind, BackendManagement,
@@ -304,7 +305,6 @@ async fn saturated_fast_rejects_but_budget_zero_never_does() {
         false,
         &HeaderMap::new(),
         &body_bytes("m-budget1", false),
-        ServeConsumer::MeshDispatch,
     )
     .await;
     assert!(matches!(got, Err(ServeError::Saturated)));
@@ -334,7 +334,6 @@ async fn saturated_fast_rejects_but_budget_zero_never_does() {
         false,
         &HeaderMap::new(),
         &body_bytes("m-budget0", false),
-        ServeConsumer::MeshDispatch,
     )
     .await
     .unwrap();
@@ -392,7 +391,6 @@ async fn malformed_body_rejects_without_touching_the_backend() {
             false,
             &HeaderMap::new(),
             &axum::body::Bytes::copy_from_slice(body),
-            ServeConsumer::MeshDispatch,
         )
         .await;
         assert!(
@@ -436,7 +434,6 @@ async fn serve_core_restrips_peer_auth_and_rewrites_model() {
         false,
         &peer_headers(),
         &body_bytes("whatever-the-peer-sent", false),
-        ServeConsumer::MeshDispatch,
     )
     .await
     .unwrap();
@@ -503,29 +500,34 @@ async fn consumer_discriminant_threads_to_credential_resolved() {
         .await;
     let state = h.state(PolicyPreset::PreferLocal);
 
-    for (pool_backend, model, consumer) in [
-        (&b_mesh, "m-mesh-keyed", ServeConsumer::MeshDispatch),
-        (
-            &b_local,
-            "m-local-keyed",
-            ServeConsumer::EndpointDispatch { requester: None },
-        ),
-    ] {
-        let p = pool_id_of(&h, pool_backend).await;
-        let target = resolve_serve_target(&state, &p).await.unwrap();
-        let reply = serve_target(
-            &state,
-            &target,
-            ApiFlavor::OpenAiCompatible,
-            false,
-            &HeaderMap::new(),
-            &body_bytes(model, false),
-            consumer,
-        )
-        .await
-        .unwrap();
-        assert_eq!(reply.status, 200);
-    }
+    // The mesh door names its own consumer: a caller cannot relabel the row.
+    let p = pool_id_of(&h, &b_mesh).await;
+    let target = resolve_serve_target(&state, &p).await.unwrap();
+    let reply = serve_target(
+        &state,
+        &target,
+        ApiFlavor::OpenAiCompatible,
+        false,
+        &HeaderMap::new(),
+        &body_bytes("m-mesh-keyed", false),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reply.status, 200);
+    let p = pool_id_of(&h, &b_local).await;
+    let target = resolve_serve_target(&state, &p).await.unwrap();
+    let reply = serve_target_as(
+        &state,
+        &target,
+        ApiFlavor::OpenAiCompatible,
+        false,
+        &HeaderMap::new(),
+        &body_bytes("m-local-keyed", false),
+        ServeConsumer::EndpointDispatch { requester: None },
+    )
+    .await
+    .unwrap();
+    assert_eq!(reply.status, 200);
 
     // Decode every credential.resolved payload: one per consumer, each
     // carrying its own backend id as context.
@@ -628,7 +630,6 @@ async fn cold_pool_serves_through_ensure_loaded() {
         false,
         &HeaderMap::new(),
         &body_bytes("m-cold", false),
-        ServeConsumer::MeshDispatch,
     )
     .await
     .unwrap();
@@ -659,7 +660,6 @@ async fn connect_failure_is_failover_eligible_and_balances() {
         false,
         &HeaderMap::new(),
         &body_bytes("m-conn", false),
-        ServeConsumer::MeshDispatch,
     )
     .await;
     let Err(e) = got else {
@@ -688,7 +688,6 @@ async fn streamed_reply_drop_balances_the_counter() {
         true,
         &HeaderMap::new(),
         &body_bytes("m-stream", true),
-        ServeConsumer::MeshDispatch,
     )
     .await
     .unwrap();
@@ -1371,7 +1370,7 @@ async fn hosted_dispatch_is_unchanged_without_an_egress_authorizer() {
     let state = h.state(PolicyPreset::PreferLocal);
     assert!(state.egress_authorizer.is_none());
 
-    let reply = serve_target(
+    let reply = serve_target_as(
         &state,
         &target,
         ApiFlavor::Anthropic,
@@ -1402,7 +1401,7 @@ async fn an_egress_denial_refuses_before_the_credential_resolve() {
         .state(PolicyPreset::PreferLocal)
         .with_egress_authorizer(authorizer.clone() as Arc<dyn EgressAuthorizer>);
 
-    let Err(err) = serve_target(
+    let Err(err) = serve_target_as(
         &state,
         &target,
         ApiFlavor::Anthropic,
@@ -1468,7 +1467,6 @@ async fn the_egress_gate_is_endpoint_dispatch_only() {
         false,
         &HeaderMap::new(),
         &body_bytes("m-mesh", false),
-        ServeConsumer::MeshDispatch,
     )
     .await
     .expect("the mesh consumer is not gated by this seat's egress grants");
@@ -1503,7 +1501,7 @@ async fn the_egress_gate_skips_local_sovereignty() {
         .state(PolicyPreset::PreferLocal)
         .with_egress_authorizer(authorizer.clone() as Arc<dyn EgressAuthorizer>);
 
-    let reply = serve_target(
+    let reply = serve_target_as(
         &state,
         &target,
         ApiFlavor::OpenAiCompatible,
@@ -1546,7 +1544,7 @@ async fn the_egress_op_describes_the_resolved_candidate() {
         .state(PolicyPreset::PreferLocal)
         .with_egress_authorizer(authorizer.clone() as Arc<dyn EgressAuthorizer>);
 
-    serve_target(
+    serve_target_as(
         &state,
         &target,
         ApiFlavor::Anthropic,
@@ -1595,7 +1593,7 @@ async fn an_unclassified_model_carries_no_request_class() {
         .state(PolicyPreset::PreferLocal)
         .with_egress_authorizer(authorizer.clone() as Arc<dyn EgressAuthorizer>);
 
-    serve_target(
+    serve_target_as(
         &state,
         &target,
         ApiFlavor::Anthropic,
