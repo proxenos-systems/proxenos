@@ -2,7 +2,7 @@
 
 > **Status:** Owed
 > **Kind:** design-input
-> **Owed-because:** later-phase
+> **Owed-because:** cost
 > **Filed:** 2026-10-30 — the operator's ruling on rr-audit-attribution-38, after T13h's verifier found splice X9; number reserved by proxenos-cf
 
 ## The gap

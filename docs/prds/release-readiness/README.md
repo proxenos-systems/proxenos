@@ -3475,9 +3475,10 @@ mac-dev; the patches, predictions and transcripts are under
       `credential.resolved` table's arms, H6 (`2c0410b6123b2acd`)
       `20261031-024402Z-97644-000000` and H6b (`310661d22f049e23`)
       `20261031-024411Z-98268-000000`;
-    - the consumer not nameable outside the crate, `serve_target`'s `compile_fail`
-      doctest: a splice making `ServeConsumer` `pub` and exporting it turns it red;
-      `discriminate-doc` run at the merged head: @@DOC_RUN@@;
+    - the consumer not nameable outside the crate. The guarantee is the visibility;
+      `serve_target`'s two `compile_fail` doctests are its tripwires, for its two plain
+      openings. At the merged head, by `discriminate-doc`: a root re-export, @@DOC_RUN_1@@;
+      a public module with a public type, @@DOC_RUN_2@@;
     - the stamp, through `RecordingAudit::sole`: E3 (`71088cbc112ec8bf`)
       `20261031-004843Z-43085-000000` 16 / 6, E4 (`194c52932c3e8033`)
       `20261031-004852Z-43565-000000` 16 / 3, E7 (`056ffd1e93ac64ed`)
@@ -3528,11 +3529,14 @@ mac-dev; the patches, predictions and transcripts are under
       at eb66ce11 `20261031-023940Z-47171-000000` (8),
       `20261031-023947Z-47732-000000` (843).
   - **Recorded, not pins.** Ten `cargo check` attempts to reach the consumer from
-    outside the crate, each exit 101, at eb66ce11: the daemon naming `ServeConsumer`, a
-    seventh argument to `serve_target`, the private module path, re-exporting
-    `ServeConsumer` or `serve_resolved`, and the earlier dodges (an alias, a macro, an
-    include, a file outside `crates/`, a `target` directory). The records and `run_cf.py`
-    are in `results/transcripts/T13h/eb66ce11/macdev/`; nothing re-runs them.
+    outside the crate, each exit 101, at eb66ce11. Eight are caller-side and fail on the
+    visibility whatever the spelling: the daemon naming `ServeConsumer`, a seventh argument
+    to `serve_target`, the private module path, and the earlier dodges (an alias, a macro,
+    an include, a file outside `crates/`, a `target` directory). Two re-export from the
+    endpoint, `ServeConsumer` and `serve_resolved`, and fail because each is `pub(crate)`.
+    The records, `run_cf.py` and its `cf.json` are in
+    `results/transcripts/T13h/eb66ce11/macdev/`; their paths are the author's worktree
+    as run, and nothing re-runs them.
   - **History.** The first batch at fa3450ad left E2b, E5, E6 and X4 surviving; they
     were pinned in 14b2812a and are cited above at their current head. Review round 1
     moved the requester into the variant (b142b188), which removed the code splice X3
@@ -3561,6 +3565,9 @@ mac-dev; the patches, predictions and transcripts are under
       under fail-fast), but incidentally, on its shim's own errors, and a tidier one
       would pass. (2026-10-30, the operator: a type-level guard is a design question,
       `owed/release-readiness/t13/39`.)
+    - The doctests are tripwires, not the guarantee. A renamed re-export gets past both,
+      and stable rustdoc does not check their error codes, so any compile error passes
+      them (the operator's ruling, 2026-10-30).
     - `code_only`, which the older source scan still uses, misses raw C strings:
       `owed/release-readiness/t13/38`.
     - No test puts a stamped verdict row through the store's `actor_sandbox`

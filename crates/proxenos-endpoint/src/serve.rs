@@ -342,10 +342,16 @@ pub async fn resolve_serve_target(
 /// The door passes its own consumer, and the type is not nameable outside this
 /// crate: a caller choosing the endpoint arm could fire this seat's egress gate on
 /// a peer's request, name a sandbox on its row and relabel `credential.resolved`
-/// (`docs/future/0150`). If this doctest ever compiles, that guarantee is gone.
+/// (`docs/future/0150`). The guarantee is the visibility; these two doctests are
+/// tripwires for its two plain openings, a root re-export and a public module. A
+/// renamed re-export gets past both, and stable rustdoc does not check the code.
 ///
 /// ```compile_fail,E0432
 /// use proxenos_endpoint::ServeConsumer;
+/// ```
+///
+/// ```compile_fail,E0603
+/// use proxenos_endpoint::serve::ServeConsumer;
 /// ```
 pub async fn serve_target(
     state: &EndpointState,
@@ -796,6 +802,7 @@ mod tests {
         // failover_eligible: exactly the pre-first-byte forward failures.
         assert!(ServeError::CredentialUnavailable("x".into()).failover_eligible());
         assert!(ServeError::ConnectFailed("x".into()).failover_eligible());
+        assert!(ServeError::EgressDenied("x".into()).failover_eligible());
         for e in [
             ServeError::UnknownPool,
             ServeError::NotRoutable,
@@ -820,6 +827,7 @@ mod tests {
             assert!(e.audit_as_denied(), "{e:?} must audit as denied");
         }
         for e in [
+            ServeError::EgressDenied("x".into()),
             ServeError::CredentialUnavailable("x".into()),
             ServeError::ConnectFailed("x".into()),
             ServeError::UpstreamBodyRead("x".into()),
