@@ -1,0 +1,13 @@
+diff --git a/scripts/fuzz-seed-archive.py b/scripts/fuzz-seed-archive.py
+index c8a61f04..7407ed0b 100755
+--- a/scripts/fuzz-seed-archive.py
++++ b/scripts/fuzz-seed-archive.py
+@@ -27,7 +27,7 @@ def main():
+         (path.name, path.read_bytes())
+         for path in sorted(p for p in merged.iterdir() if p.is_file())
+     ]
+-    entries = [(name, data) for name, data in entries if data not in seeds]
++    entries = [(name, data) for name, data in entries if data is not None]
+     # Refused before the output is opened: a wrong path must not truncate a
+     # committed archive.
+     if not entries:

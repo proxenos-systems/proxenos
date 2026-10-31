@@ -3,7 +3,7 @@
 > **Kind:** hardening
 > **Owed-because:** cost
 > **Filed:** 2026-10-30 — T8.4 (B3), the odin fuzz run at 0aa6f0c5 (the operator, after the run)
-> **Fixed:** PR #792 (2026-10-30) — the merged corpus ships as one reproducible `<target>_seed_corpus.zip` per target beside the named seeds, and a replay of them reproduces the run's final cov/ft on its own build (`results/transcripts/T8.4/t8-07-harvest/odin-harvest.txt`)
+> **Fixed:** PR #792 (2026-10-30) — shipped: the merged corpus as one reproducible `<target>_seed_corpus.zip` per target beside the named seeds, whose replay reproduces the run's final cov/ft on its own build (`results/transcripts/T8.4/t8-07-harvest/odin-harvest.txt`); deviation: `-merge=1` over `cargo fuzz cmin`, archives over loose files (the operator), the seed-pin test unchanged; pins: `fuzz-sh-table`'s archive lines, proved by 11 splices and the filter row by a twelfth at `e3ba32ed`, each VIOLATED, controls `20261031-012328Z-97794-000000` and `20261031-012332Z-99618-000000` MET (`table-splices.jsonl` there)
 
 The committed seed corpora for the mesh-cert fuzz targets
 (`crates/proxenos-mesh-cert/fuzz/corpus/<target>/`) are the vector-derived
@@ -47,5 +47,17 @@ Measured on odin with the run's own build, at mesh-cert's code as of `0aa6f0c5`
 | `verify_voucher` | 1148 | 432 | 1059 / 2554 | 1059 / 2554 |
 | `verify_basic_voucher` | 868 | 418 | 1080 / 2524 | 1080 / 2524 |
 
+The corpus was throwaway for T8.4's purposes, as T8.4's record says: nothing there
+depended on keeping it. The operator asked to keep it after the run. It sat
+untouched on odin until the harvest, and it still has: all 2,919 files' names
+equal the SHA-1 of their contents, and the newest was written at 21:53:51Z, before
+the run ended at 21:54:03Z (measured 2026-10-31T01:16:57Z). The harvest script's
+own "run corpus unchanged" line compares file names only; this measurement covers
+the contents.
+
 The log lines and the procedure are in
-`results/transcripts/T8.4/t8-07-harvest/`.
+`results/transcripts/T8.4/t8-07-harvest/`: `odin-harvest.txt` is assembled from
+logs and says so, with the head, host and toolchain. The discrimination proof is
+`table-splices.jsonl`, with its patches and `table-splices.py`. panoptest grades
+those runs "weak" by construction (the tables use its exit-code parser), so each
+row names the lines that failed.
