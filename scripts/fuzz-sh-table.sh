@@ -4,9 +4,11 @@
 # seed-count rules, the cargo-fuzz pin, the libfuzzer-sys license quote and
 # the explore time bounds — each a row that discriminates the pre-fix script
 # (the C24 crash-on-probe row read INSTRUMENT; the C25 corpus row counted
-# five where libFuzzer counts three; the bound rows admitted 0 and 1800).
+# five where libFuzzer counts three; the bound rows admitted 0 and 1800) — plus
+# a target's seed archive (owed t8/07): fuzz.sh's extraction and
+# scripts/fuzz-seed-archive.py, the committed zips included.
 #
-# No toolchain is touched: a fake `cargo` and `rustup` on PATH answer the
+# No toolchain is touched: a fake `cargo`, `rustup` and `mktemp -d` on PATH answer the
 # script's calls from FAKE_* variables, and FUZZ_ROOT points the script at a
 # scratch tree holding both stub packages (manifest, lock, corpus); the fake
 # cargo checks each call names the package its target belongs to. One line per row,
@@ -18,6 +20,8 @@ cd "$(dirname "$0")/.."
 
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
+FAKE_REAL_MKTEMP="$(command -v mktemp)"
+export FAKE_REAL_MKTEMP
 B="$T/crates/proxenos-ssh-agent-broker/fuzz"
 M="$T/crates/proxenos-mesh-cert/fuzz"
 mkdir -p "$T/bin" "$B" "$M"
@@ -59,7 +63,14 @@ case "${1:-} ${2:-}" in
     printf '{"packages":[{"name":"libfuzzer-sys","license":"%s"}]}\n' "${FAKE_LICENSE:-(MIT OR Apache-2.0) AND NCSA}" ;;
   "fuzz run")
     [ "$toolchain" = "+$FAKE_EXPECT_NIGHTLY" ] || bad_call
-    expected=(fuzz run --fuzz-dir "$FAKE_EXPECT_DIR" "$FAKE_EXPECT_TARGET" --)
+    expected=(fuzz run --fuzz-dir "$FAKE_EXPECT_DIR" "$FAKE_EXPECT_TARGET")
+    # A target with a seed archive: its corpus dir, then the extraction, which
+    # must hold the archive's entry while the run lasts.
+    if [ -n "${FAKE_EXPECT_ENTRY:-}" ]; then
+      [ -f "${7:-}/$FAKE_EXPECT_ENTRY" ] || bad_call
+      expected+=("$FAKE_EXPECT_DIR/corpus/$FAKE_EXPECT_TARGET" "$7")
+    fi
+    expected+=(--)
     case "$FAKE_EXPECT_MODE" in
       replay) expected+=(-runs=0 -timeout=30) ;;
       explore) expected+=("-max_total_time=$FAKE_EXPECT_SECONDS" -timeout=60) ;;
@@ -71,7 +82,18 @@ case "${1:-} ${2:-}" in
   *) echo "fake cargo: unexpected call: $*" >&2; exit 99 ;;
 esac
 EOF
-chmod +x "$T/bin/rustup" "$T/bin/cargo"
+# `mktemp -d`, fuzz.sh's extraction dir alone: records the path, so a row can
+# check it is gone on any exit path, or fails on request.
+cat >"$T/bin/mktemp" <<'EOF'
+#!/usr/bin/env bash
+[ "${1:-}" = -d ] || exec "$FAKE_REAL_MKTEMP" "$@"
+[ -z "${FAKE_MKTEMP_D_FAILS:-}" ] || exit 1
+[ -z "${FAKE_MKTEMP_D_PRINTS_NOTHING:-}" ] || exit 0
+dir="$("$FAKE_REAL_MKTEMP" -d)" || exit 1
+printf '%s\n' "$dir" >"$FAKE_EXTRACTION_RECORD"
+printf '%s\n' "$dir"
+EOF
+chmod +x "$T/bin/rustup" "$T/bin/cargo" "$T/bin/mktemp"
 
 # The stub package: the manifest quotes the declared license; the lock exists.
 manifest() {
@@ -111,7 +133,7 @@ row() {
     FAKE_EXPECT_DIR="${FAKE_EXPECT_DIR:-$B}" \
     FAKE_EXPECT_NIGHTLY="$nightly" FAKE_EXPECT_MODE="${1:-}" \
     FAKE_EXPECT_TARGET="${2:-}" FAKE_EXPECT_SECONDS="${3:-}" \
-    scripts/fuzz.sh "$@" 2>&1)"
+    "${FUZZ_SH:-scripts/fuzz.sh}" "$@" 2>&1)"
   got=$?
   local verdict=PASS
   [ "$got" = "$want" ] || verdict="FAIL (exit $got, want $want)"
@@ -143,6 +165,134 @@ for target in voucher_decode verify_voucher verify_basic_voucher; do
     row "replay-runs-$target-in-mesh-cert" 0 "^replay: $target — 1 seed\(s\) replayed clean" 'INSTRUMENT' -- replay "$target"
   FAKE_EXPECT_DIR="$M" \
     row "explore-runs-$target-in-mesh-cert" 0 '' 'usage:|INSTRUMENT' -- explore "$target" 60
+done
+
+# A target's seed archive: extracted beside the named seeds, counted with them,
+# passed as the second corpus dir, and gone afterwards on every exit path.
+ARCHIVE="$M/corpus/verify_voucher_seed_corpus.zip"
+export FAKE_EXTRACTION_RECORD="$T/extraction"
+# Through the producer, so the archive fuzz.sh reads here is the shape it ships.
+make_archive() { # the entries' names, each holding its own name
+  local merged="$T/merged" named="$T/named" name
+  rm -rf "$merged" "$named"
+  mkdir -p "$merged" "$named"
+  for name in "$@"; do printf '%s' "$name" >"$merged/$name"; done
+  python3 scripts/fuzz-seed-archive.py "$merged" "$named" "$ARCHIVE" >/dev/null
+}
+# The one thing the producer refuses to build: a valid zip with no entries.
+empty_archive() {
+  python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1], "w").close()' "$ARCHIVE"
+}
+extraction_is_gone() {
+  local verdict=PASS
+  if [ ! -s "$FAKE_EXTRACTION_RECORD" ] || [ -e "$(cat "$FAKE_EXTRACTION_RECORD")" ]; then
+    verdict="FAIL (extraction not recorded, or still there)"
+    fails=$((fails + 1))
+  fi
+  echo "$verdict  $1-removes-the-extraction"
+  : >"$FAKE_EXTRACTION_RECORD"
+}
+make_archive table-entry-1 table-entry-2
+FAKE_EXPECT_DIR="$M" FAKE_EXPECT_ENTRY=table-entry-1 FAKE_TRANSCRIPT='INFO: seed corpus: files: 3 min: 2b max: 5b total: 9b rss: 40Mb' \
+  row replay-counts-the-archive-with-the-named-seeds 0 '^replay: verify_voucher — 3 seed\(s\) replayed clean' 'INSTRUMENT' -- replay verify_voucher
+extraction_is_gone replay
+FAKE_EXPECT_DIR="$M" FAKE_EXPECT_ENTRY=table-entry-1 FAKE_TRANSCRIPT='INFO: seed corpus: files: 1 min: 5b max: 5b total: 5b rss: 40Mb' \
+  row replay-refuses-a-run-that-skipped-the-archive 3 "^INSTRUMENT: libFuzzer did not report 'seed corpus: files: 3'" '' -- replay verify_voucher
+extraction_is_gone replay-instrument
+FAKE_EXPECT_DIR="$M" FAKE_EXPECT_ENTRY=table-entry-1 FAKE_EXIT=77 \
+  row replay-crash-with-an-archive-keeps-its-status 77 '^replay: verify_voucher — exited 77' 'INSTRUMENT' -- replay verify_voucher
+extraction_is_gone replay-crash
+FAKE_EXPECT_DIR="$M" FAKE_EXPECT_ENTRY=table-entry-2 \
+  row explore-passes-the-archive-second 0 '' 'usage:|INSTRUMENT' -- explore verify_voucher 60
+extraction_is_gone explore
+# No temp dir, whether mktemp fails or prints nothing: refused, and nothing
+# extracted where fuzz.sh runs, its own repo root; the run must not read as a
+# clean replay of the named seeds alone. These rows run a COPY of fuzz.sh under
+# the scratch tree, so a regression lands its files there, never in the real repo.
+mkdir -p "$T/scripts"
+cp scripts/fuzz.sh "$T/scripts/fuzz.sh"
+no_extraction_in_the_repo_root() {
+  local verdict=PASS entry
+  for entry in table-entry-1 table-entry-2; do
+    if [ -e "$T/$entry" ]; then
+      verdict="FAIL (extracted $entry into the repo root)"
+      rm -f "$T/$entry"
+    fi
+  done
+  [ "$verdict" = PASS ] || fails=$((fails + 1))
+  echo "$verdict  $1-extracts-nothing-into-the-repo-root"
+}
+for mode in "replay verify_voucher" "explore verify_voucher 60"; do
+  # shellcheck disable=SC2086
+  FUZZ_SH="$T/scripts/fuzz.sh" FAKE_EXPECT_DIR="$M" FAKE_MKTEMP_D_FAILS=1 \
+    row "${mode%% *}-refuses-when-mktemp-fails" 3 '^INSTRUMENT: could not make a temp dir' 'replayed clean' -- $mode
+  no_extraction_in_the_repo_root "${mode%% *}-mktemp-fails"
+  # shellcheck disable=SC2086
+  FUZZ_SH="$T/scripts/fuzz.sh" FAKE_EXPECT_DIR="$M" FAKE_MKTEMP_D_PRINTS_NOTHING=1 \
+    row "${mode%% *}-refuses-when-mktemp-prints-nothing" 3 '^INSTRUMENT: could not make a temp dir' 'replayed clean' -- $mode
+  no_extraction_in_the_repo_root "${mode%% *}-mktemp-prints-nothing"
+done
+empty_archive
+FAKE_EXPECT_DIR="$M" \
+  row replay-refuses-an-empty-archive 3 '^INSTRUMENT: empty seed archive for verify_voucher' '' -- replay verify_voucher
+extraction_is_gone replay-empty-archive
+printf 'not a zip' >"$ARCHIVE"
+FAKE_EXPECT_DIR="$M" \
+  row replay-refuses-a-corrupt-archive 3 '^INSTRUMENT: could not extract .*verify_voucher_seed_corpus\.zip' '' -- replay verify_voucher
+extraction_is_gone replay-corrupt-archive
+FAKE_EXPECT_DIR="$M" \
+  row explore-refuses-a-corrupt-archive 3 '^INSTRUMENT: could not extract ' '' -- explore verify_voucher 60
+extraction_is_gone explore-corrupt-archive
+rm -f "$ARCHIVE"
+
+# scripts/fuzz-seed-archive.py: the reproducibility the zips' sha256s rest on.
+check() { # <name> <command...>
+  local name="$1"
+  shift
+  if "$@" >/dev/null 2>&1; then
+    echo "PASS  $name"
+  else
+    echo "FAIL  $name"
+    fails=$((fails + 1))
+  fi
+}
+A="$T/archive"
+mkdir -p "$A/named" "$A/merged" "$A/only-named"
+printf 'seed' >"$A/named/pinned"
+printf 'seed' >"$A/merged/hash-of-the-seed"
+printf 'seed' >"$A/only-named/hash-of-the-seed"
+printf 'two' >"$A/merged/b"
+printf 'one' >"$A/merged/a"
+touch -t 202001010000 "$A/merged/a"
+produce() { python3 scripts/fuzz-seed-archive.py "$A/merged" "$A/named" "$1"; }
+produce "$A/first.zip" >/dev/null
+touch "$A/merged/a"
+produce "$A/second.zip" >/dev/null
+check producer-same-bytes-twice cmp "$A/first.zip" "$A/second.zip"
+check producer-entry-shape python3 -c '
+import stat, sys, zipfile
+infos = zipfile.ZipFile(sys.argv[1]).infolist()
+assert [i.filename for i in infos] == ["a", "b"], "sorted, the named seed left out by content"
+for i in infos:
+    assert i.compress_type == zipfile.ZIP_STORED
+    assert i.date_time == (1980, 1, 1, 0, 0, 0)
+    assert stat.S_IMODE(i.external_attr >> 16) == 0o644
+    assert i.extra == b""
+' "$A/first.zip"
+cp "$A/first.zip" "$A/kept.zip"
+if python3 scripts/fuzz-seed-archive.py "$A/only-named" "$A/named" "$A/kept.zip" >/dev/null 2>&1; then
+  echo "FAIL  producer-refuses-nothing-beyond-the-named-seeds"; fails=$((fails + 1))
+else
+  echo "PASS  producer-refuses-nothing-beyond-the-named-seeds"
+fi
+check producer-refusal-keeps-the-existing-archive cmp "$A/first.zip" "$A/kept.zip"
+# Each committed zip is exactly what the producer builds from its own entries.
+for target in voucher_decode verify_voucher verify_basic_voucher; do
+  zip="crates/proxenos-mesh-cert/fuzz/corpus/${target}_seed_corpus.zip"
+  mkdir -p "$A/$target"
+  python3 -m zipfile -e "$zip" "$A/$target" >/dev/null
+  python3 scripts/fuzz-seed-archive.py "$A/$target" "crates/proxenos-mesh-cert/fuzz/corpus/$target" "$A/$target.zip" >/dev/null
+  check "committed-$target-archive-is-the-producers-output" cmp "$zip" "$A/$target.zip"
 done
 
 # replay: libFuzzer's count rules (C25), then the status before the count (C24)

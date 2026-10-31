@@ -26,7 +26,8 @@
 #
 # Exit codes: 0 the run passed · 2 usage · 3 INSTRUMENT (the instrument could
 # not measure — the nightly or the pinned cargo-fuzz missing, the lock
-# missing or stale, an empty corpus, libFuzzer not reporting the seed count)
+# missing or stale, an empty corpus, a seed archive that is corrupt, empty or
+# has nowhere to extract to, libFuzzer not reporting the seed count)
 # · anything else is libFuzzer's own (a crash or timeout, its artifact path
 # in the output; a build error, cargo's). The exit status is judged BEFORE
 # the seed-count line is looked for: libFuzzer prints that line only after
@@ -44,6 +45,12 @@
 # kept). Symlinks are terminal entries, including links to directories;
 # stat follows the link for its size, without traversing its children.
 # Count entries rather than newline-delimited names.
+#
+# A target may also carry `corpus/<target>_seed_corpus.zip`, its harvested
+# seeds (scripts/fuzz-seed-archive.py). Each run extracts it to a temp dir,
+# passed as a SECOND corpus dir: libFuzzer reads both and writes new inputs only
+# to the first, so an explore never touches the extraction, and the temp dir goes
+# on every exit path. A target without an archive runs exactly as before.
 #
 # FUZZ_ROOT (the directory the package paths are relative to) is
 # overridable from the environment for scripts/fuzz-sh-table.sh (the table
@@ -90,6 +97,24 @@ fuzz_dir_of() {
     voucher_decode|verify_voucher|verify_basic_voucher) echo "$MESH_CERT_FUZZ" ;;
     *) return 1 ;;
   esac
+}
+
+SEED_ARCHIVE_DIR=""
+trap '[ -z "$SEED_ARCHIVE_DIR" ] || rm -rf "$SEED_ARCHIVE_DIR"' EXIT
+
+# Extract $2's seed archive in package $1, if it has one, into SEED_ARCHIVE_DIR.
+# A global, not printed: the EXIT trap has to see it from this shell.
+extract_seed_archive() {
+  local zip="$1/corpus/$2_seed_corpus.zip"
+  [ -e "$zip" ] || return 0
+  # The directory itself, not mktemp's status: an empty name would extract into
+  # the repo root, and the run would then read as a clean replay of the named
+  # seeds alone.
+  SEED_ARCHIVE_DIR="$(mktemp -d)"
+  [ -d "$SEED_ARCHIVE_DIR" ] \
+    || instrument "could not make a temp dir for $zip" "check TMPDIR and its free space"
+  python3 -m zipfile -e "$zip" "$SEED_ARCHIVE_DIR" >/dev/null 2>&1 \
+    || instrument "could not extract $zip" "restore it (git checkout -- $zip); python3 on PATH"
 }
 
 # libFuzzer's count of a corpus directory (see the header).
@@ -159,12 +184,22 @@ replay() {
   n=$(seed_count "$dir") \
     || instrument "could not enumerate corpus $dir" "check the directory and python3 on PATH"
   [ "$n" -gt 0 ] || instrument "empty corpus $dir" "the seed corpus is committed; restore it (git checkout -- $dir)"
+  extract_seed_archive "$FUZZ_DIR" "$target"
+  local corpora=()
+  if [ -n "$SEED_ARCHIVE_DIR" ]; then
+    corpora=("$dir" "$SEED_ARCHIVE_DIR")
+    local harvested
+    harvested=$(seed_count "$SEED_ARCHIVE_DIR") \
+      || instrument "could not enumerate the extracted seed archive of $target" "check python3 on PATH"
+    [ "$harvested" -gt 0 ] || instrument "empty seed archive for $target" "rebuild it (scripts/fuzz-seed-archive.py) or restore it"
+    n=$((n + harvested))
+  fi
   local log
   log="$(mktemp)"
   # -runs=0: each seed once, then exit. -timeout=30: libFuzzer's default
   # per-unit timeout is 1200 s, which would hit the suite cap first and read
   # as panoptest's instrument_error(timeout) with no artifact written.
-  cargo "+$NIGHTLY" fuzz run --fuzz-dir "$FUZZ_DIR" "$target" -- -runs=0 -timeout=30 2>&1 | tee "$log"
+  cargo "+$NIGHTLY" fuzz run --fuzz-dir "$FUZZ_DIR" "$target" ${corpora[@]+"${corpora[@]}"} -- -runs=0 -timeout=30 2>&1 | tee "$log"
   local status=${PIPESTATUS[0]}
   if [ "$status" -ne 0 ]; then
     rm -f "$log"
@@ -177,7 +212,7 @@ replay() {
   fi
   if ! grep -qE "^INFO: seed corpus: files: $n " "$log"; then
     rm -f "$log"
-    instrument "libFuzzer did not report 'seed corpus: files: $n' for $target" "the seeds were not all read; check $dir and the output above"
+    instrument "libFuzzer did not report 'seed corpus: files: $n' for $target" "the seeds were not all read; check $dir${SEED_ARCHIVE_DIR:+, its seed archive} and the output above"
   fi
   rm -f "$log"
   echo "replay: $target — $n seed(s) replayed clean"
@@ -189,8 +224,11 @@ explore() {
   local FUZZ_DIR
   FUZZ_DIR="$(fuzz_dir_of "$target")" || usage
   preflight "$FUZZ_DIR"
+  extract_seed_archive "$FUZZ_DIR" "$target"
+  local corpora=()
+  [ -z "$SEED_ARCHIVE_DIR" ] || corpora=("$FUZZ_DIR/corpus/$target" "$SEED_ARCHIVE_DIR")
   # -timeout=60: a hang becomes a timeout artifact rather than the suite cap.
-  cargo "+$NIGHTLY" fuzz run --fuzz-dir "$FUZZ_DIR" "$target" -- -max_total_time="$seconds" -timeout=60
+  cargo "+$NIGHTLY" fuzz run --fuzz-dir "$FUZZ_DIR" "$target" ${corpora[@]+"${corpora[@]}"} -- -max_total_time="$seconds" -timeout=60
 }
 
 cmd="${1:-}"

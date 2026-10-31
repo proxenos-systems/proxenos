@@ -290,8 +290,9 @@ description = "every mutant of the ssh-agent protocol core (framing, allow-list,
 # The ssh-agent protocol core's cargo-fuzz targets, driven through
 # scripts/fuzz.sh (the ONE home of the pinned nightly date). Generic parser:
 # exit 0 Met, nonzero Violated. The script's own instrument faults (nightly
-# or cargo-fuzz missing, the fuzz lock missing/stale, an empty corpus, the
-# seed count not reported) print one `INSTRUMENT: …` line and exit 3, which
+# or cargo-fuzz missing, the fuzz lock missing/stale, an empty corpus, a seed
+# archive that is corrupt, empty or has nowhere to extract to, the seed count
+# not reported) print one `INSTRUMENT: …` line and exit 3, which
 # panoptest 0.4.2 records as an ordinary VIOLATED — never instrument_error
 # (docs/future/0108). In the `fuzz-replay` gate the failing MEMBER's name is
 # what tells them apart: `fuzz-preflight` fails first, before any target runs.
@@ -301,7 +302,7 @@ cmd = ["scripts/fuzz-sh-table.sh"]
 parser = "generic"
 expect = "pass"
 timeout = "2m"
-description = "the table over scripts/fuzz.sh's own logic against a fake cargo on PATH: the exit status judged before the seed-count line, libFuzzer's seed-count rules (symlinks in, zero-length and dot-directories out), the cargo-fuzz pin, the libfuzzer-sys license quote, the explore time bounds 1..1500"
+description = "the table over scripts/fuzz.sh's own logic against a fake cargo on PATH: the exit status judged before the seed-count line, libFuzzer's seed-count rules (symlinks in, zero-length and dot-directories out), the cargo-fuzz pin, the libfuzzer-sys license quote, the explore time bounds 1..1500, and a target's seed archive (fuzz.sh's extraction, count and cleanup; scripts/fuzz-seed-archive.py and the committed zips)"
 
 [suite.fuzz-preflight]
 cmd = ["scripts/fuzz.sh", "preflight"]
@@ -337,7 +338,7 @@ params = ["target", "time"]
 parser = "generic"
 expect = "pass"
 timeout = "30m"
-description = "libFuzzer on one target ({target} ∈ framing|tbs|session_bind, the broker's, or voucher_decode|verify_voucher|verify_basic_voucher, mesh-cert's) for {time} seconds (1..1500) from the committed corpus; a finding lands in fuzz/artifacts/<target>/ (gitignored) — minimize it into corpus/ with a twin case. Explore runs WRITE new inputs into fuzz/corpus/<target>/: run after staging and drop what they wrote"
+description = "libFuzzer on one target ({target} ∈ framing|tbs|session_bind, the broker's, or voucher_decode|verify_voucher|verify_basic_voucher, mesh-cert's) for {time} seconds (1..1500) from the committed corpus and the target's seed archive, if it has one; a finding lands in fuzz/artifacts/<target>/ (gitignored) — minimize it into corpus/ with a twin case. Explore runs WRITE new inputs into fuzz/corpus/<target>/: run after staging and drop what they wrote"
 
 # --- evidence records -------------------------------------------------------
 # The gortyn milestone records (docs/prds/gortyn/results/M*.jsonl) are prose

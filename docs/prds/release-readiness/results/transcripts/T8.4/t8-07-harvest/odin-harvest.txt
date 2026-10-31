@@ -1,0 +1,75 @@
+# Owed t8/07's harvest and archive replay proof.
+#
+# ASSEMBLED FROM LOGS after the runs, not the raw output of one script:
+# - section 1 is odin-harvest.sh's own stdout, as it printed;
+# - section 2 greps the logs that script and odin-proof.sh left on odin
+#   (~/fleet/rr-t8-07-merge/), by the patterns the section's lines show;
+# - section 3 is a read-only measurement taken afterwards.
+#
+# Head:      the kept tree ~/fleet/proxenos-rr-t8-b3, synced at 0aa6f0c5 for T8.4's
+#            fuzz run. mesh-cert's src, manifest and fuzz package are unchanged
+#            from 0aa6f0c5 to 7db94a6c, this PR's base. For the proof, only
+#            scripts/fuzz.sh and the three zips were copied in, at ff1ebc9c's
+#            content. No target rebuilt (no "Compiling proxenos-mesh-cert" line).
+# Host:      odin-dev (Aurora 44, Linux 7.2.12 x86_64, 32 threads).
+# Toolchain: nightly-2026-09-01 (rustc 1.100.0-nightly 0dfb098f3), cargo-fuzz
+#            0.13.2, ASan: the T8.4 run's own build.
+# Times:     merges and replays 2026-10-31 ~00:13Z, proof ~00:28Z, each under
+#            tools/fleet/fleet-lock.sh. Later fuzz.sh changes (b0190a47, e3ba32ed)
+#            touch only the refusal paths and a hint, and were not re-run on odin.
+# Archives:  scripts/fuzz-seed-archive.py <out-<t>> <corpus/<t>> <t>_seed_corpus.zip,
+#            on mac-dev (twice) and odin (once), with identical sha256s.
+
+## 1. odin-harvest.sh's stdout
+voucher_decode: seeds 4, merged files 452, bytes 117064, largest 3092; merge exit 0, replay exit 0; run corpus unchanged; artifacts 0
+MERGE-OUTER: 448 new files with 2078 new features added; 339 new coverage edges
+#453	DONE   cov: 813 ft: 2761 corp: 434/109Kb lim: 3092 exec/s: 0 rss: 52Mb
+verify_voucher: seeds 1, merged files 432, bytes 69721, largest 3094; merge exit 0, replay exit 0; run corpus unchanged; artifacts 0
+MERGE-OUTER: 431 new files with 2228 new features added; 679 new coverage edges
+#433	DONE   cov: 1059 ft: 2554 corp: 420/67Kb lim: 3094 exec/s: 0 rss: 53Mb
+verify_basic_voucher: seeds 1, merged files 418, bytes 59097, largest 3218; merge exit 0, replay exit 0; run corpus unchanged; artifacts 0
+MERGE-OUTER: 417 new files with 2173 new features added; 675 new coverage edges
+#419	DONE   cov: 1080 ft: 2524 corp: 399/56Kb lim: 3218 exec/s: 0 rss: 53Mb
+# "run corpus unchanged" there compares the sorted file NAMES only; section 3
+# measures the contents.
+
+## 2. From the logs: the merges, their replays, then the proof
+== voucher_decode merge (run corpus 903 files, out 452 files, 117064 bytes)
+MERGE-OUTER: 907 files, 4 in the initial corpus, 0 processed earlier
+MERGE-OUTER: 448 new files with 2078 new features added; 339 new coverage edges
+INFO: seed corpus: files: 452 min: 1b max: 3092b total: 117064b rss: 38Mb
+#453	DONE   cov: 813 ft: 2761 corp: 434/109Kb lim: 3092 exec/s: 0 rss: 52Mb
+== voucher_decode proof: scripts/fuzz.sh replay, archive + named seeds
+INFO: seed corpus: files: 452 min: 1b max: 3092b total: 117064b rss: 39Mb
+#453	DONE   cov: 813 ft: 2761 corp: 435/109Kb lim: 3092 exec/s: 0 rss: 52Mb
+replay: voucher_decode — 452 seed(s) replayed clean
+== verify_voucher merge (run corpus 1148 files, out 432 files, 69721 bytes)
+MERGE-OUTER: 1149 files, 1 in the initial corpus, 0 processed earlier
+MERGE-OUTER: 431 new files with 2228 new features added; 679 new coverage edges
+INFO: seed corpus: files: 432 min: 1b max: 3094b total: 69721b rss: 38Mb
+#433	DONE   cov: 1059 ft: 2554 corp: 420/67Kb lim: 3094 exec/s: 0 rss: 53Mb
+== verify_voucher proof: scripts/fuzz.sh replay, archive + named seeds
+INFO: seed corpus: files: 432 min: 1b max: 3094b total: 69721b rss: 38Mb
+#433	DONE   cov: 1059 ft: 2554 corp: 414/66Kb lim: 3094 exec/s: 0 rss: 53Mb
+replay: verify_voucher — 432 seed(s) replayed clean
+== verify_basic_voucher merge (run corpus 868 files, out 418 files, 59097 bytes)
+MERGE-OUTER: 869 files, 1 in the initial corpus, 0 processed earlier
+MERGE-OUTER: 417 new files with 2173 new features added; 675 new coverage edges
+INFO: seed corpus: files: 418 min: 1b max: 3218b total: 59097b rss: 38Mb
+#419	DONE   cov: 1080 ft: 2524 corp: 399/56Kb lim: 3218 exec/s: 0 rss: 53Mb
+== verify_basic_voucher proof: scripts/fuzz.sh replay, archive + named seeds
+INFO: seed corpus: files: 418 min: 1b max: 3218b total: 59097b rss: 38Mb
+#419	DONE   cov: 1080 ft: 2524 corp: 398/55Kb lim: 3218 exec/s: 0 rss: 53Mb
+replay: verify_basic_voucher — 418 seed(s) replayed clean
+== archives on odin
+d817f8a847c5be40251a171bb4ca0b695f4909f5dcc1ce1decce50a048ac8619 verify_basic_voucher_seed_corpus.zip
+0d74932a219767588b09c57f50c59d407b9103b194aefb5f186befb276e7680a verify_voucher_seed_corpus.zip
+6ca964958248c15f77db285a5fef6fa25663e81f1b558f0ae9f1b186a230ea48 voucher_decode_seed_corpus.zip
+
+## 3. The kept run corpus, measured 2026-10-31T01:16:57Z (read-only)
+# libFuzzer names a corpus file by the SHA-1 of its contents, so a file whose name
+# still equals sha1(content) has not been rewritten.
+voucher_decode: files 903, name != sha1(content): 0
+verify_voucher: files 1148, name != sha1(content): 0
+verify_basic_voucher: files 868, name != sha1(content): 0
+newest mtime across all three: 2026-10-30T21:53:51Z (the run ended 21:54:03Z)

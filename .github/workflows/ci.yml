@@ -3066,7 +3066,7 @@ jobs:
           # machinery.
           paths=(crates/proxenos-ssh-agent-broker crates/proxenos-grants crates/proxenos-mesh-cert
                  Cargo.toml Cargo.lock rust-toolchain.toml .cargo
-                 scripts/fuzz.sh scripts/fuzz-sh-table.sh scripts/ci-change-filter.sh panoptest.toml
+                 scripts/fuzz.sh scripts/fuzz-sh-table.sh scripts/fuzz-seed-archive.py scripts/ci-change-filter.sh panoptest.toml
                  .github/workflows/ci.yml .github/workflows/fuzz-explore.yml)
           scripts/ci-change-filter.sh "${paths[@]}"
       - name: Rust toolchain (rust-toolchain.toml)
