@@ -16,11 +16,12 @@ release would then have to reinstall by hand.
 
 ## What was measured without running the app
 
-All of it on 2.14.1, the version that ships:
-- **Verify order:** `download` verifies at `updater.rs:891`, and `install` verifies again at `:923`, both
+All of it on the registry source of `tauri-plugin-updater-2.14.1`, the version that ships, whose files the
+bare `src/updater.rs` and `Cargo.toml` anchors below name:
+- **Verify order:** `download` verifies at `src/updater.rs:891`, and `install` verifies again at `:923`, both
   before the zip parse at `:1145`. Zip is a Windows-only dependency (`Cargo.toml:198`).
 - **The new signed-version check doesn't apply to our signatures:** a signature that records a version
-  must match the version `latest.json` announces (`updater.rs:1925-1960`). One that records none passes
+  must match the version `latest.json` announces (`src/updater.rs:1925-1959`). One that records none passes
   unless `requireSignedVersion` is set; it defaults to false and we don't set it. Both of our signing paths
   omit `--app-version` (`release.yml:280`, `scripts/build-app-appimage-linux.sh:237`).
 - **The verifier accepts our signer:** `minisign-verify` 0.3.0 accepts a signature from our locked
@@ -51,5 +52,7 @@ this updater.
 
 ## Done when
 
-Acceptance #7 passes on the 2.14.1 updater or newer, before the first release that turns in-app updates on,
-with the run recorded by an after-action entry rather than a status line.
+Acceptance #7 passes on the 2.14.1 updater or newer, before the first public release (Gate RELEASE), with the
+run recorded by an after-action entry rather than a status line. That is the date ruling
+rr-zip-advisory-82-1 named as "the first release that turns in-app updates on": no in-app-update switch
+exists, beta updates are manual, and the endpoint and key already ship in `app/src-tauri/tauri.conf.json`.

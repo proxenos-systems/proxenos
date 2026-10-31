@@ -56,7 +56,7 @@
 
 **[26](./26-the-updater-upgrade-has-not-run-a-real-update.md)** the upgraded updater has not run a real update — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/27: unfiled -->
+**[27](./27-tauri-builds-version-check-compares-nothing-without-npm.md)** `tauri build`'s version check compares nothing without npm, so CI can't see a mismatch — Owed · hardening · fix-optimization.
 
 <!-- owed/release-readiness/t9/28: unfiled -->
 

@@ -60,7 +60,7 @@ The app's relationship to oMLX is governed by **four normative tenets** (design-
 5. **The terminal pane**: xterm.js wired to the PTY frames via a Tauri stream channel — the one-click "Claude Code in a sandbox, attached" experience.
 6. **The oMLX tenets implemented**: deep-link affordances (oMLX.app detection), onboarding's register-a-running-oMLX flow and coexistence framing, no engine-management UI anywhere, the calibrate consequence dialog.
 7. **Credential surface** including the `sk-ant-oat` refusal surfaced with the subscription-mount-pattern pointer.
-8. **Distribution**: DMG signed + notarized in CI (`notarytool`), the daemon as launchd helper in the bundle, `tauri-plugin-updater` with pinned pubkey + static signed manifest, Homebrew Cask, update path verified end-to-end (install vN → update vN+1, daemon helper updated alongside).
+8. **Distribution**: DMG signed + notarized in CI (`notarytool`), the daemon as launchd helper in the bundle, `tauri-plugin-updater` with pinned pubkey + static signed manifest, Homebrew Cask, update path verified end-to-end (install vN → update vN+1, daemon helper updated alongside). *(Note, 2026-10-30: verified on the updater of its day; the re-run on 2.14.1 is `owed/release-readiness/t9/26`.)*
 9. **Onboarding under 10 minutes** for a user with oMLX already installed (the sketch's goal, kept as acceptance).
 10. The landscape entry (oMLX integrations pane; the 0017 foil; the revisit rule); docs; **`0.8.0`** + the as-built pass.
 
