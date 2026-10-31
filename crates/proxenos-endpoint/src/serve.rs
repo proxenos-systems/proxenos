@@ -343,8 +343,8 @@ pub async fn resolve_serve_target(
 /// crate: a caller choosing the endpoint arm could fire this seat's egress gate on
 /// a peer's request, name a sandbox on its row and relabel `credential.resolved`
 /// (`docs/future/0150`). The guarantee is the visibility; these two doctests are
-/// tripwires for its two plain openings, a root re-export and a public module. A
-/// renamed re-export gets past both, and stable rustdoc does not check the code.
+/// tripwires for its two plain openings, a root re-export and a public module. Their
+/// limits are in that item's residuals.
 ///
 /// ```compile_fail,E0432
 /// use proxenos_endpoint::ServeConsumer;
@@ -790,6 +790,10 @@ mod tests {
         assert_eq!(ServeError::HostedExcluded.wire_reason(), "hosted_excluded");
         assert_eq!(ServeError::Saturated.wire_reason(), "saturated");
         assert_eq!(ServeError::MalformedBody.wire_reason(), "malformed");
+        assert_eq!(
+            ServeError::EgressDenied("x".into()).wire_reason(),
+            "grant_denied"
+        );
         for e in [
             ServeError::CredentialUnavailable("x".into()),
             ServeError::ConnectFailed("x".into()),
