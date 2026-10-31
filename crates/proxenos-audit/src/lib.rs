@@ -2047,6 +2047,49 @@ mod tests {
         }
     }
 
+    /// The `windows` and `windows-core` 0.MINOR mismatches a lock's stanzas
+    /// bind. A dependency-list entry carries a version only while the graph
+    /// holds several versions of that crate; a bare entry names its sole one,
+    /// so a second version of just one of the two crates still gets compared.
+    fn windows_family_mismatches(lock: &str) -> Vec<String> {
+        let stanzas: Vec<&str> = lock.split("[[package]]").skip(1).collect();
+        let field = |stanza: &str, key: &str| {
+            stanza
+                .lines()
+                .find_map(|l| l.strip_prefix(key))
+                .map(|v| v.trim_matches('"').to_string())
+        };
+        let sole_version = |dep: &str| {
+            let mut versions = stanzas
+                .iter()
+                .filter(|s| field(s, "name = ").as_deref() == Some(dep))
+                .filter_map(|s| field(s, "version = "));
+            let first = versions.next()?;
+            versions.next().is_none().then_some(first)
+        };
+        let dep_ver = |stanza: &str, dep: &str| {
+            stanza.lines().find_map(|l| {
+                let entry = l.trim().trim_end_matches(',').trim_matches('"');
+                if entry == dep {
+                    return sole_version(dep);
+                }
+                entry.strip_prefix(&format!("{dep} ")).map(str::to_string)
+            })
+        };
+        let minor = |v: &str| v.split('.').nth(1).map(str::to_string);
+        let mut bad = Vec::new();
+        for stanza in &stanzas {
+            let name = field(stanza, "name = ").unwrap_or_else(|| "?".to_string());
+            if let (Some(w), Some(wc)) =
+                (dep_ver(stanza, "windows"), dep_ver(stanza, "windows-core"))
+                && minor(&w) != minor(&wc)
+            {
+                bad.push(format!("{name}: windows {w} vs windows-core {wc}"));
+            }
+        }
+        bad
+    }
+
     /// Cargo.lock is meta-stable whenever it holds two `windows`-crate
     /// generations: `wmi`'s over-wide `>=0.59, <0.63` reqs let ANY
     /// re-resolution — plain `cargo update` and Dependabot's resolver alike
@@ -2058,42 +2101,14 @@ mod tests {
     /// both a `windows` and a `windows-core` dependency keeps them in one
     /// 0.MINOR family, so a re-rolled edge fails every lane immediately.
     /// Since #791 the graph holds one family (`tauri` 2.12 joined netwatch on
-    /// 0.62), so this checks nothing until a dependency brings a second back;
-    /// it stays for that day.
+    /// 0.62), so this holds until a dependency brings a second version of
+    /// either crate back.
     /// To unstick a failure: hand-rebind the flipped edge in the stanza's
     /// dependency list (both versions remain in the graph; the req admits
     /// both).
     #[test]
     fn cargo_lock_windows_family_edges_are_consistent() {
-        let lock = read_workspace_doc("Cargo.lock");
-        let dep_ver = |stanza: &str, dep: &str| {
-            stanza.lines().find_map(|l| {
-                l.trim()
-                    .trim_end_matches(',')
-                    .trim_matches('"')
-                    .strip_prefix(&format!("{dep} "))
-                    .map(str::to_string)
-            })
-        };
-        let minor = |v: &str| v.split('.').nth(1).map(str::to_string);
-        let mut bad = Vec::new();
-        for stanza in lock.split("[[package]]").skip(1) {
-            let name = stanza
-                .lines()
-                .find_map(|l| l.strip_prefix("name = "))
-                .unwrap_or("?")
-                .trim_matches('"');
-            // Dependency-list entries carry a version only while the graph
-            // holds several versions of that crate — exactly the ambiguous
-            // case this test exists for. Unversioned entries mean one family
-            // remains, and the test is then vacuous by design.
-            if let (Some(w), Some(wc)) =
-                (dep_ver(stanza, "windows"), dep_ver(stanza, "windows-core"))
-                && minor(&w) != minor(&wc)
-            {
-                bad.push(format!("{name}: windows {w} vs windows-core {wc}"));
-            }
-        }
+        let bad = windows_family_mismatches(&read_workspace_doc("Cargo.lock"));
         assert!(
             bad.is_empty(),
             "Cargo.lock binds these packages' `windows` and `windows-core` edges to \
@@ -2101,5 +2116,25 @@ mod tests {
              (see this test's doc comment for the mechanism and the unstick recipe): \
              {bad:?}"
         );
+    }
+
+    /// One `windows` version, two `windows-core` versions: wmi's `windows`
+    /// entry is bare, and the mismatch must still show.
+    #[test]
+    fn windows_family_mismatch_sees_a_half_return() {
+        let lock = |core_edge: &str| {
+            format!(
+                "[[package]]\nname = \"windows\"\nversion = \"0.62.2\"\n\n\
+                 [[package]]\nname = \"windows-core\"\nversion = \"0.61.2\"\n\n\
+                 [[package]]\nname = \"windows-core\"\nversion = \"0.62.2\"\n\n\
+                 [[package]]\nname = \"wmi\"\nversion = \"0.18.4\"\n\
+                 dependencies = [\n \"windows\",\n \"{core_edge}\",\n]\n"
+            )
+        };
+        assert_eq!(
+            windows_family_mismatches(&lock("windows-core 0.61.2")),
+            ["wmi: windows 0.62.2 vs windows-core 0.61.2"]
+        );
+        assert!(windows_family_mismatches(&lock("windows-core 0.62.2")).is_empty());
     }
 }
