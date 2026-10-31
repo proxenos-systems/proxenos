@@ -8041,7 +8041,7 @@ mod tests {
             proxenos_mesh_cert::RelayVoucherPayload {
                 format_version: 0, // stamped by mint
                 root_pub_sec1: root.root_public_sec1(),
-                tier: proxenos_mesh_cert::VOUCHER_TIER_PAID,
+                tier: proxenos_mesh_cert::VOUCHER_TIER_PREMIUM,
                 issued_at_unix: 1_000,
                 expires_at_unix: 2_000,
                 issuer_key_id: vec![], // stamped by mint
@@ -8054,7 +8054,7 @@ mod tests {
         sup.core
             .sample_relay_health(vec![(managed.clone(), true, None)], 1_500);
         let h = &sup.core.relay_health[&managed];
-        assert_eq!(h.tier, proxenos_mesh_cert::VOUCHER_TIER_PAID);
+        assert_eq!(h.tier, proxenos_mesh_cert::VOUCHER_TIER_PREMIUM);
         assert!(
             h.tier_expiry.starts_with("1970-01-01T00:33:20"),
             "expiry rendered, got {}",
@@ -8093,7 +8093,7 @@ mod tests {
                     proxenos_mesh_cert::RelayVoucherPayload {
                         format_version: 0, // stamped by mint
                         root_pub_sec1: r.root_public_sec1(),
-                        tier: proxenos_mesh_cert::VOUCHER_TIER_PAID,
+                        tier: proxenos_mesh_cert::VOUCHER_TIER_PREMIUM,
                         issued_at_unix: 1_000,
                         expires_at_unix: 2_000,
                         issuer_key_id: vec![], // stamped by mint

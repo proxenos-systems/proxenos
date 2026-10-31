@@ -1342,10 +1342,13 @@ impl NativeMacOsVmBackend {
         };
         let event =
             proxenos_audit::build_event(payload, Some(owner), Some(by_session), owning_task, None);
-        self.audit
-            .append(event)
-            .await
-            .map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
+        if let Err(e) = self.audit.append(event).await {
+            return Err(self
+                .roll_back_failed_append(sandbox_id, e, |vm| async move {
+                    Self::stop_vm_async(&vm).await
+                })
+                .await);
+        }
 
         Ok(sandbox)
     }
@@ -1448,6 +1451,51 @@ impl NativeMacOsVmBackend {
         sandbox_id: SandboxId,
         reason: String,
     ) -> Result<(), SandboxError> {
+        let closed = self
+            .close_vm_with(
+                sandbox_id,
+                |vm| async move { Self::stop_vm_async(&vm).await },
+            )
+            .await?;
+        if !closed {
+            return Ok(());
+        }
+
+        let owner = self
+            .store
+            .get_sandbox(sandbox_id)
+            .await?
+            .map(|r| r.sandbox.owner_user)
+            .ok_or(SandboxError::NotFound)?;
+        let payload =
+            super::destroyed_payload(sandbox_id, &reason, &pass.capability_id().to_string());
+        let event = proxenos_audit::build_event(payload, Some(owner), None, None, None);
+        self.audit
+            .append(event)
+            .await
+            .map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
+
+        Ok(())
+    }
+
+    /// The gated close [`Self::destroy`] runs before its audit, shared with
+    /// `create`'s rollback (future/0155). `Ok(true)` = this call stopped the
+    /// VM, released its host-side state and closed the row `Killed { 9 }`;
+    /// `Ok(false)` = no entry (already gone, or another close won the gate).
+    /// `Err` is Unconfirmed: `stop` failed or timed out, which is not an
+    /// observation, so nothing is claimed and the entry and supervisor stay
+    /// (a retry is the ordinary call), or the row write failed after the
+    /// stop. `stop` is injectable for the rollback's ordering pin; production
+    /// passes [`Self::stop_vm_async`].
+    async fn close_vm_with<F, Fut>(
+        &self,
+        sandbox_id: SandboxId,
+        stop: F,
+    ) -> Result<bool, SandboxError>
+    where
+        F: FnOnce(Arc<arcbox_vz::VirtualMachine>) -> Fut,
+        Fut: std::future::Future<Output = Result<(), SandboxError>>,
+    {
         let gate = match self
             .active_vms
             .read()
@@ -1468,29 +1516,30 @@ impl NativeMacOsVmBackend {
                 if let Some(egress) = &self.egress {
                     egress.unregister_sandbox_policy(sandbox_id).await;
                 }
-                return Ok(());
+                return Ok(false);
             }
         };
         let _cleanup_guard = gate.cleanup_in_progress.lock().await;
         let vm = {
             let active_vms = self.active_vms.read().await;
             let Some(current) = active_vms.get(&sandbox_id) else {
-                return Ok(());
+                return Ok(false);
             };
             if !Arc::ptr_eq(&current.gate, &gate) {
-                return Ok(());
+                return Ok(false);
             }
             Arc::clone(&current.vm)
         };
 
         // Stop and OBSERVE with the entry intact; the supervisor stays
         // alive across a failed stop (it is the only observer).
-        Self::stop_vm_async(&vm).await.map_err(|e| {
+        stop(vm).await.map_err(|e| {
             tracing::warn!(
                 sandbox_id = %sandbox_id,
                 error = %e,
-                "destroy: unconfirmed; the sandbox stays ACTIVE with its entry intact — \
-                 retry destroy"
+                "close: the stop is unconfirmed; the sandbox stays ACTIVE with its entry \
+                 intact (a destroy can be retried; a create rollback leaves it to the \
+                 supervisor and the wall clock)"
             );
             SandboxError::Backend(format!("destroy unconfirmed for sandbox {sandbox_id}: {e}"))
         })?;
@@ -1512,6 +1561,28 @@ impl NativeMacOsVmBackend {
         }
 
         self.attribution.unregister_vsock(active.cid).await;
+        self.forfeit_pending_handshake(sandbox_id).await;
+        self.control
+            .live_control_channels
+            .write()
+            .await
+            .remove(&sandbox_id);
+
+        let when = OffsetDateTime::now_utc();
+        self.store
+            .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Killed { signal: 9 })
+            .await?;
+        Ok(true)
+    }
+
+    /// Drop a sandbox's pending handshake (a failed create's rollback, before
+    /// its stop, and the close's release, after one; ONE list, so a new
+    /// pending map is added once): the nonce, so
+    /// no hello from then on completes, and the three post-hello deliveries
+    /// (credentials, client files, notices), so none is sent (the #773
+    /// shape; this tier holds all four, where the container tier holds the
+    /// first two). A hello that took the nonce first keeps its channel.
+    async fn forfeit_pending_handshake(&self, sandbox_id: SandboxId) {
         self.control
             .pending_nonces
             .write()
@@ -1532,32 +1603,57 @@ impl NativeMacOsVmBackend {
             .write()
             .await
             .remove(&sandbox_id);
-        self.control
-            .live_control_channels
-            .write()
-            .await
-            .remove(&sandbox_id);
+    }
 
-        let when = OffsetDateTime::now_utc();
-        self.store
-            .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Killed { signal: 9 })
-            .await?;
-
-        let owner = self
-            .store
-            .get_sandbox(sandbox_id)
-            .await?
-            .map(|r| r.sandbox.owner_user)
-            .ok_or(SandboxError::NotFound)?;
-        let payload =
-            super::destroyed_payload(sandbox_id, &reason, &pass.capability_id().to_string());
-        let event = proxenos_audit::build_event(payload, Some(owner), None, None, None);
-        self.audit
-            .append(event)
-            .await
-            .map_err(|e| SandboxError::Backend(format!("audit append: {e}")))?;
-
-        Ok(())
+    /// future/0155: `create`'s rollback when its `sandbox.created` append
+    /// fails, after the row, the active entry, the supervisor and the egress
+    /// policy exist. The caller never learns this id, so a VM left running
+    /// here is unlisted to it. First, before any stop: unregister the egress
+    /// policy (a sandbox nobody holds must not keep its network) and forfeit
+    /// the pending handshake. Then `destroy()`'s own gated close. An
+    /// Unconfirmed stop claims nothing: the row and entry stay ACTIVE for the
+    /// supervisor, the wall clock and destroy. Unregistering egress refuses
+    /// only NEW connections: a tunnel spliced in the window before the
+    /// refused append, and the VM's control, egress, inference and agent
+    /// accept loops, stay up until one of them observes the stop. A confirmed
+    /// stop whose row write then fails leaves the row ACTIVE with no entry
+    /// (the close released it) until the next start's reconcile, and the
+    /// caller reads the bare audit error (the T7a twins' shape). No terminal
+    /// event is appended: the store just refused one, and there is no
+    /// `sandbox.created` for it to close. Returns the error `create` returns.
+    async fn roll_back_failed_append<F, Fut>(
+        &self,
+        sandbox_id: SandboxId,
+        audit_err: impl std::fmt::Display,
+        stop: F,
+    ) -> SandboxError
+    where
+        F: FnOnce(Arc<arcbox_vz::VirtualMachine>) -> Fut,
+        Fut: std::future::Future<Output = Result<(), SandboxError>>,
+    {
+        // Released here, ahead of the stop, on purpose: the close releases
+        // both again on a confirmed stop, and both are idempotent.
+        if let Some(egress) = &self.egress {
+            egress.unregister_sandbox_policy(sandbox_id).await;
+        }
+        self.forfeit_pending_handshake(sandbox_id).await;
+        let Err(close) = self.close_vm_with(sandbox_id, stop).await else {
+            return SandboxError::Backend(format!("audit append: {audit_err}"));
+        };
+        tracing::warn!(
+            sandbox_id = %sandbox_id,
+            error = %close,
+            "create: the sandbox.created append failed and the rollback did not close \
+             the row; egress is unregistered (future/0155)"
+        );
+        // The caller never learns this id; say what may be left.
+        if self.active_vms.read().await.contains_key(&sandbox_id) {
+            return SandboxError::Backend(format!(
+                "audit append: {audit_err}; sandbox {sandbox_id} may still be running; its row \
+                 stays active for its supervisor and wall clock"
+            ));
+        }
+        SandboxError::Backend(format!("audit append: {audit_err}"))
     }
 
     /// Reconcile macOS-VM sandboxes at daemon startup (4.5c).
@@ -4315,5 +4411,398 @@ mod tests {
             "vm entered paused state unexpectedly".into(),
         ))
         .await;
+    }
+
+    /// future/0155's fault: refuses exactly the `sandbox.created` append and
+    /// delegates everything else (the integration suite's `RefusesCreated`).
+    struct RefusesCreated(Arc<dyn AuditLog>);
+
+    #[async_trait::async_trait]
+    impl AuditLog for RefusesCreated {
+        async fn append(
+            &self,
+            event: proxenos_audit::AuditEvent,
+        ) -> Result<proxenos_audit::AuditEntry, proxenos_audit::AuditError> {
+            if event.kind == "sandbox.created" {
+                return Err(proxenos_audit::AuditError::ChainBroken(0));
+            }
+            self.0.append(event).await
+        }
+
+        async fn query(
+            &self,
+            filter: proxenos_audit::AuditQuery,
+        ) -> Result<Vec<proxenos_audit::AuditEntry>, proxenos_audit::AuditError> {
+            self.0.query(filter).await
+        }
+
+        async fn verify_chain(
+            &self,
+            fast: bool,
+        ) -> Result<proxenos_audit::ChainVerification, proxenos_audit::AuditError> {
+            self.0.verify_chain(fast).await
+        }
+    }
+
+    /// A live AVF rig for the future/0155 pins: the real guest image, an egress
+    /// proxy, and a session holding the lifecycle pass and a `NetworkPolicy`
+    /// grant for [`dns_allow_list`]. `refuse_created` puts [`RefusesCreated`]
+    /// under the backend only. `None` = skipped (said on stderr), only when
+    /// `PROXENOS_LIVE_AVF_TESTS` is unset: once it is set, a pin that cannot
+    /// run (an empty embedded image, an unsigned binary) fails instead, so a
+    /// splice control can never read a skip as a pass.
+    struct LiveRig {
+        _tmp: TempDir,
+        backend: Arc<NativeMacOsVmBackend>,
+        egress: Arc<EgressProxy>,
+        audit: Arc<dyn AuditLog>,
+        store: Arc<SandboxStore>,
+        user: UserId,
+        session: SessionId,
+        pass: CapabilityCheckPass,
+        network_policy: CapabilityId,
+    }
+
+    async fn live_rig(test: &str, refuse_created: bool) -> Option<LiveRig> {
+        use proxenos_capabilities::{CapabilityBinding, CapabilityGrant, CheckContext};
+        use proxenos_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentityStore};
+
+        if std::env::var_os("PROXENOS_LIVE_AVF_TESTS").is_none() {
+            eprintln!(
+                "skipping {test}: opt-in, set PROXENOS_LIVE_AVF_TESTS=1 (boots a real AVF VM)"
+            );
+            return None;
+        }
+        let tmp = TempDir::new().unwrap();
+        let unpack = crate::macos_guest_image::unpack_if_needed(tmp.path()).unwrap();
+        assert!(
+            !matches!(unpack, crate::UnpackOutcome::NotApplicable),
+            "{test}: PROXENOS_LIVE_AVF_TESTS is set but the embedded macOS guest image is empty"
+        );
+        let paths = crate::macos_guest_image::guest_image_paths(tmp.path());
+        let store = Store::open(tmp.path()).await.unwrap();
+        let pool = store.pool().clone();
+        let audit: Arc<dyn AuditLog> = Arc::new(SqliteAuditLog::open(pool.clone()).await.unwrap());
+        let capabilities: Arc<dyn CapabilityEngine> =
+            Arc::new(CapabilityEngineImpl::new(pool.clone(), audit.clone()));
+        let identity = SqliteIdentityStore::new(pool.clone(), audit.clone());
+        let broker = Arc::new(BrokerImpl::new(
+            pool.clone(),
+            Box::new(MemoryBackend::new()),
+            capabilities.clone(),
+            audit.clone(),
+        ));
+        let sandbox_store = Arc::new(SandboxStore::new(pool));
+        let attribution = Arc::new(Attribution::new());
+        let egress = Arc::new(EgressProxy::new(
+            capabilities.clone(),
+            audit.clone(),
+            attribution.clone(),
+            sandbox_store.clone(),
+        ));
+        let backend_audit: Arc<dyn AuditLog> = if refuse_created {
+            Arc::new(RefusesCreated(audit.clone()))
+        } else {
+            audit.clone()
+        };
+        let backend = Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
+            state_dir: tmp.path().to_path_buf(),
+            store: sandbox_store.clone(),
+            audit: backend_audit,
+            attribution,
+            broker,
+            guest_kernel: paths.kernel,
+            guest_initrd: paths.initrd,
+            guest_rootdisk: paths.rootdisk,
+            egress: Some(egress.clone()),
+            inference: None,
+            agent: None,
+            operator_known_hosts: Vec::new(),
+            seat_pins: None,
+        }));
+
+        let user = identity
+            .get_or_create_local_user(OsUserInfo {
+                uid_or_sid: rustix::process::getuid().as_raw().to_string(),
+                username: "test-user".into(),
+                display_name: "Test User".into(),
+            })
+            .await
+            .unwrap();
+        let session = identity
+            .open_session(
+                &user,
+                ClientInfo {
+                    name: "native-macos-vm-0155".into(),
+                    version: "0".into(),
+                    host: "localhost".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let expires = Some(OffsetDateTime::now_utc() + time::Duration::hours(1));
+        let lifecycle = capabilities
+            .issue(
+                CapabilityGrant::sandbox_lifecycle_all(),
+                CapabilityBinding::Session(session.id),
+                user.id,
+                session.id,
+                expires,
+                "test.sandbox_lifecycle".into(),
+            )
+            .await
+            .unwrap();
+        let pass = capabilities
+            .check(
+                lifecycle.id,
+                &CapabilityGrant::sandbox_lifecycle_all(),
+                CheckContext {
+                    calling_task: None,
+                    calling_session: Some(session.id),
+                    calling_sandbox: None,
+                    operation_summary: "test.create".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let NetworkingMode::DnsAllowList(policy) = dns_allow_list() else {
+            unreachable!()
+        };
+        let network_policy = capabilities
+            .issue(
+                CapabilityGrant::NetworkPolicy(policy),
+                CapabilityBinding::Session(session.id),
+                user.id,
+                session.id,
+                expires,
+                "test.network_policy".into(),
+            )
+            .await
+            .unwrap()
+            .id;
+        Some(LiveRig {
+            _tmp: tmp,
+            backend,
+            egress,
+            audit,
+            store: sandbox_store,
+            user: user.id,
+            session: session.id,
+            pass,
+            network_policy,
+        })
+    }
+
+    impl LiveRig {
+        async fn create(&self) -> Result<Sandbox, SandboxError> {
+            self.backend
+                .create(
+                    self.pass.clone(),
+                    plan_spec(Vec::new(), dns_allow_list(), Vec::new()),
+                    self.user,
+                    None,
+                    self.session,
+                    crate::EgressCapabilities {
+                        network_policy: Some(self.network_policy),
+                        ssh_dial: None,
+                    },
+                )
+                .await
+        }
+
+        /// The one row this rig created (the create may have failed).
+        async fn only_row(&self) -> SandboxRecord {
+            let rows = self.store.list_sandboxes(self.user, true).await.unwrap();
+            let [row] = rows.as_slice() else {
+                panic!("expected one sandbox row, got {}", rows.len());
+            };
+            row.clone()
+        }
+
+        async fn terminal_events(&self) -> Vec<String> {
+            self.audit
+                .query(proxenos_audit::AuditQuery::default())
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|e| e.event_kind)
+                .filter(|k| {
+                    matches!(
+                        k.as_str(),
+                        "sandbox.destroyed" | "sandbox.unexpected_termination"
+                    )
+                })
+                .collect()
+        }
+
+        /// Seed all four pending maps for `id`, as a create that has not yet
+        /// seen its hello holds them.
+        async fn seed_pending(&self, id: SandboxId) {
+            let control = &self.backend.control;
+            control.pending_nonces.write().await.insert(id, [7u8; 32]);
+            control.pending_credentials.write().await.insert(
+                id,
+                PendingCredentials {
+                    owning_task: None,
+                    entries: vec![],
+                },
+            );
+            control.pending_client_files.write().await.insert(
+                id,
+                PendingClientFiles::bounded(crate::ssh_plumbing::Plumbing {
+                    ssh_config: "Host *\n".into(),
+                    known_hosts: "github.com ssh-ed25519 AAAA\n".into(),
+                    ordinary: 1,
+                    pins: 0,
+                    skipped: vec![],
+                })
+                .unwrap(),
+            );
+            control
+                .pending_notices
+                .write()
+                .await
+                .insert(id, tokio::sync::watch::channel(None).1);
+        }
+
+        /// Which of the four pending maps still hold `id`.
+        async fn pending(&self, id: SandboxId) -> [bool; 4] {
+            let snap = self.backend.teardown_snapshot(id).await;
+            [
+                snap.pending_nonce,
+                snap.pending_credentials,
+                snap.pending_client_files,
+                snap.pending_notices,
+            ]
+        }
+    }
+
+    /// A live pin run on a binary without the virtualization entitlement
+    /// fails rather than skips (see [`live_rig`]).
+    fn assert_signed(test: &str, result: &Result<Sandbox, SandboxError>) {
+        assert!(
+            !matches!(
+                result,
+                Err(SandboxError::Backend(msg)) if msg.contains("com.apple.security.virtualization")
+            ),
+            "{test}: PROXENOS_LIVE_AVF_TESTS is set but the test binary lacks the \
+             virtualization entitlement (sign it: scripts/codesign-proxd-macos.sh)"
+        );
+    }
+
+    /// future/0155, live: a create whose `sandbox.created` append fails after
+    /// the VM runs, its row and entry exist, its supervisor is spawned and
+    /// its egress policy is registered tears it down. The caller gets the
+    /// bare audit error; the row closes `Killed { 9 }` on the observed stop;
+    /// the entry, the egress policy and every pending map are gone; nothing
+    /// terminal is appended. Pre-fix (a bare `?`) the VM kept running, the
+    /// row and entry stayed ACTIVE and the policy stayed registered.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_failed_created_append_stops_the_vm_and_releases_its_egress() {
+        let test = "a_failed_created_append_stops_the_vm_and_releases_its_egress";
+        let Some(rig) = live_rig(test, true).await else {
+            return;
+        };
+        let result = rig.create().await;
+        assert_signed(test, &result);
+        let err = result.expect_err("the sandbox.created append was refused");
+        assert_eq!(
+            err.to_string(),
+            "backend error: audit append: chain integrity violation at sequence 0"
+        );
+        let row = rig.only_row().await;
+        let id = row.sandbox.id;
+        assert_eq!(
+            row.sandbox.termination_reason,
+            Some(TerminationReason::Killed { signal: 9 }),
+            "the rollback closes the row on its observed stop"
+        );
+        assert!(!rig.backend.active_vms.read().await.contains_key(&id));
+        assert!(!rig.egress.is_registered(id).await, "egress released");
+        assert_eq!(rig.pending(id).await, [false; 4]);
+        assert!(rig.terminal_events().await.is_empty());
+    }
+
+    /// future/0155 + the #773 shape, live: the rollback forfeits all four
+    /// pending maps BEFORE its stop, so a hello racing the stop completes
+    /// nothing and is sent nothing.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_create_rollback_forfeits_the_handshake_before_its_stop() {
+        let test = "the_create_rollback_forfeits_the_handshake_before_its_stop";
+        let Some(rig) = live_rig(test, false).await else {
+            return;
+        };
+        let result = rig.create().await;
+        assert_signed(test, &result);
+        let id = result.expect("create").id;
+        rig.seed_pending(id).await;
+
+        let at_stop = Arc::new(std::sync::Mutex::new(None));
+        let seen = Arc::clone(&at_stop);
+        let rig_ref = &rig;
+        let err = rig
+            .backend
+            .roll_back_failed_append(id, "refused", move |vm| async move {
+                *seen.lock().unwrap() = Some(rig_ref.pending(id).await);
+                NativeMacOsVmBackend::stop_vm_async(&vm).await
+            })
+            .await;
+
+        assert_eq!(err.to_string(), "backend error: audit append: refused");
+        assert_eq!(
+            *at_stop.lock().unwrap(),
+            Some([false; 4]),
+            "the stop must run with the nonce, credentials, client files and notices forfeited"
+        );
+        assert_eq!(
+            rig.only_row().await.sandbox.termination_reason,
+            Some(TerminationReason::Killed { signal: 9 })
+        );
+        assert!(!rig.egress.is_registered(id).await);
+        assert!(rig.terminal_events().await.is_empty());
+    }
+
+    /// future/0155, live: an Unconfirmed rollback stop (a failed or timed-out
+    /// `stop()` is no observation) claims nothing. The row and entry stay
+    /// ACTIVE for the supervisor, the wall clock and destroy; egress is
+    /// released and the handshake forfeited all the same; the caller is told
+    /// the sandbox may still be running.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn an_unconfirmed_create_rollback_keeps_the_vm_for_its_supervisor() {
+        let test = "an_unconfirmed_create_rollback_keeps_the_vm_for_its_supervisor";
+        let Some(rig) = live_rig(test, false).await else {
+            return;
+        };
+        let result = rig.create().await;
+        assert_signed(test, &result);
+        let id = result.expect("create").id;
+        rig.seed_pending(id).await;
+
+        let err = rig
+            .backend
+            .roll_back_failed_append(id, "refused", |_vm| async {
+                Err(SandboxError::Backend("stop timed out".into()))
+            })
+            .await;
+
+        assert!(
+            err.to_string()
+                .contains(&format!("sandbox {id} may still be running")),
+            "{err}"
+        );
+        assert!(rig.backend.active_vms.read().await.contains_key(&id));
+        assert_eq!(
+            rig.only_row().await.sandbox.termination_reason,
+            None,
+            "row ACTIVE"
+        );
+        assert!(!rig.egress.is_registered(id).await, "egress released");
+        assert_eq!(rig.pending(id).await, [false; 4]);
+        assert!(rig.terminal_events().await.is_empty());
+
+        rig.backend
+            .destroy(rig.pass.clone(), id, "test cleanup".into())
+            .await
+            .expect("destroy still reaches the kept VM");
     }
 }

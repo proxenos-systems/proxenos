@@ -1,0 +1,49 @@
+diff --git a/crates/proxenos-capabilities/src/engine.rs b/crates/proxenos-capabilities/src/engine.rs
+index 68fd0137..241d665e 100644
+--- a/crates/proxenos-capabilities/src/engine.rs
++++ b/crates/proxenos-capabilities/src/engine.rs
+@@ -431,7 +431,7 @@ impl CapabilityEngine for CapabilityEngineImpl {
+             .store
+             .mark_descendants_revoked(id, now, &reason)
+             .await?;
+-        self.append_revoked_rows(&revoked, &reason, root.owner_user, actor_session)
++        self.append_revoked_rows(&revoked, &reason, Some(root.owner_user), actor_session)
+             .await?;
+         Ok(revoked.len() as u32)
+     }
+@@ -626,7 +626,7 @@ impl CapabilityEngine for CapabilityEngineImpl {
+         let now = OffsetDateTime::now_utc();
+         let mut total: u32 = 0;
+         let mut first_err: Option<CapabilityError> = None;
+-        for (root, owner) in roots {
++        for (root, _owner) in roots {
+             // One move per root, after that root's rows: a tunnel under an
+             // early root is cut without waiting for the rest of the cascade.
+             let _bump = self.revocation_bump();
+@@ -647,7 +647,7 @@ impl CapabilityEngine for CapabilityEngineImpl {
+             };
+             total += revoked.len() as u32;
+             if let Err(e) = self
+-                .append_revoked_rows(&revoked, reason, owner, session)
++                .append_revoked_rows(&revoked, reason, None, session)
+                 .await
+             {
+                 first_err.get_or_insert(e);
+@@ -687,7 +687,7 @@ impl CapabilityEngineImpl {
+         &self,
+         revoked: &[CapabilityId],
+         reason: &str,
+-        actor_user: UserId,
++        actor_user: Option<UserId>,
+         actor_session: SessionId,
+     ) -> Result<(), CapabilityError> {
+         let cascade_count = revoked.len() as u32;
+@@ -698,7 +698,7 @@ impl CapabilityEngineImpl {
+                 reason: reason.to_string(),
+                 cascade_count: if idx == 0 { cascade_count } else { 0 },
+             };
+-            let event = build_event(payload, Some(actor_user), Some(actor_session), None, None);
++            let event = build_event(payload, actor_user, Some(actor_session), None, None);
+             if let Err(e) = self.audit.append(event).await {
+                 tracing::error!(
+                     capability_id = %id.0,

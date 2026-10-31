@@ -2929,6 +2929,472 @@ evidence.)*
     (`owed/release-readiness/t13/23`); the wake report's non-blocking send
     is argued, not tested (its test went with a test-only helper).
 
+
+*Close texts (2026-10-29, release-readiness/T13e — the referenced form, as
+T9's block above: the items below are indexed by `results/T13e.jsonl`,
+registered in `results/evidence-registry.json`. Branch
+`release-readiness/audit-attribution`. future/0150's line follows with its
+commit. An owed item's fate is the operator's close triage; this block
+records what shipped and the evidence.)*
+
+- **future/0155 — a create whose `sandbox.created` append fails no longer
+  leaves a running sandbox, on AVF and HCS**
+  - **What shipped.** AVF (0ee988f4): `destroy()`'s gated close became
+    `close_vm_with`, and `create`'s bare `?` became `roll_back_failed_append`:
+    unregister egress, forfeit the pending handshake (all four maps the tier
+    holds: nonce, credentials, client files, notices), then the close; the
+    original audit error is returned and nothing is appended. HCS (3b263c78):
+    #701's arm (`8dcdca26`) was extracted into `roll_back_failed_append` and
+    given the forfeit (nonce and credentials, the two maps HCS fills) before
+    `close_uvm`. On both tiers an unconfirmed stop now says the sandbox may
+    still be running. 8319ba75 makes the live AVF pins fail, not skip, when
+    opted in but unable to run. 5b750ef4 (the pre-push review round)
+    narrows AVF destroy's unconfirmed WARN to the stop's own error.
+    07e22049 (#788's review round) makes both closes release the pending
+    maps through `forfeit_pending_handshake` (one list) and rewords their
+    unconfirmed WARN for the rollback caller.
+  - **Rulings.** rr-audit-attribution-2 (2026-10-29, the operator's pick):
+    both arms as proposed, #701's HCS arm kept. rr-audit-attribution-11
+    (arbiter): the Resolved status waits for these proofs.
+  - **Pinned by**:
+    - AVF, live in-crate (`PROXENOS_LIVE_AVF_TESTS`, a signed binary):
+      `a_failed_created_append_stops_the_vm_and_releases_its_egress`,
+      `the_create_rollback_forfeits_the_handshake_before_its_stop`,
+      `an_unconfirmed_create_rollback_keeps_the_vm_for_its_supervisor`.
+    - HCS (cfg(windows), hermetic):
+      `a_confirmed_create_rollback_closes_the_row_and_releases_egress`,
+      `an_unconfirmed_create_rollback_forfeits_the_handshake_before_its_shutdown`.
+    - Splices, authored and judged by a non-author verifier; panoptest
+      0.5.0 on both boxes:
+      - splice A1 (`e0744083cf59f4e3`) at 07e22049: discriminate
+        `20261030-053927Z-47857-000000` MET, 1 selected / 1 failed;
+      - splice A2 (`9d11387cdf177bb8`) at 07e22049: discriminate
+        `20261030-054005Z-51122-000000` MET, 1 selected / 1 failed;
+      - AVF control `20261030-054031Z-52821-000000` VIOLATED, 2 passed;
+      - splice H1 (`ed4001d9943a5730`) at 07e22049 (mjolnir,
+        `discriminate-package`, proxenos-sandbox): discriminate
+        `20261030-053717Z-30980-000000` MET, 1 selected / 1 failed;
+      - splice H2 (`9b85456bd423311c`) at 07e22049: discriminate
+        `20261030-053743Z-22152-000000` MET, 1 selected / 1 failed;
+      - mjolnir control `20261030-053756Z-8620-000000` VIOLATED, 2 passed.
+      - Superseded, because the proved code changed after them: the AVF
+        runs at 7879c629 (a pin could then pass by skipping), 8319ba75 and
+        5b750ef4, and the HCS runs at 3b263c78 (07e22049 changed both
+        closes).
+    - A1 drops the rollback, A2 and H2 the forfeit, H1 the `close_uvm`.
+  - **Residuals.** An unconfirmed stop leaves the row and entry ACTIVE, with
+    egress unregistered and the handshake forfeited:
+    - on AVF, until the supervisor, the wall clock or destroy observes it;
+    - on HCS, whose supervisor is wall-clock-only, until the wall clock, a
+      destroy or the next start's reconcile;
+    - on both tiers, unregistering egress refuses only NEW connections: an
+      egress tunnel spliced before the refused append stays open, and so do
+      the accept loops the entry holds (AVF: control, egress, inference,
+      agent; HCS: control, egress, inference), until the stop is observed.
+
+    An observed stop whose row write then fails leaves the row ACTIVE with
+    no entry until the next start's reconcile, and the caller reads the bare
+    audit error (the T7a twins' shape, on both tiers). The T7a residuals
+    carry over unchanged. HCS `create`'s call into the rollback is unpinned:
+    a hermetic create cannot reach the append (`owed/release-readiness/t13/30`).
+- **future/0156 — a direct capability revoke names its requestor**
+  - **What shipped** (8ea57b2e). Every `capability.revoked` row from
+    `revoke` names the root's owner, read in its existing pre-check outside
+    the seal lock, and the revoking session. `revoke_session_capabilities`
+    adds each root's owner beside its session. A failed row append is logged
+    at ERROR, the cascade's other rows are still appended, and the first
+    error is returned.
+  - **Rulings.** rr-audit-attribution-3 (the operator's pick of the fetch;
+    no signature change). rr-audit-attribution-7 (the arbiter's PROCEED
+    while the operator was away, confirmed by the operator on 2026-10-29):
+    revoke wins, so the mark-then-append order stays and the atomicity half
+    is an accepted residual.
+  - **Pinned by**:
+    - `a_revoke_rows_carry_the_owner_and_the_revoking_session` — splice S1
+      (`ef6e21eaf25c4803`) at 7879c629: discriminate
+      `20261030-044035Z-86674-000000` MET, 1 selected / 1 failed;
+    - `a_session_close_rows_carry_the_owner_and_the_session` — splice S2
+      (`c9b80cad6768a616`) at 7879c629: discriminate
+      `20261030-044106Z-93030-000000` MET, 1 selected / 1 failed;
+    - `a_failed_row_does_not_skip_the_rest_of_the_cascade` — splice S4
+      (`e81f6d009d5d0072`) at 7879c629: discriminate
+      `20261030-044148Z-6655-000000` MET, 1 selected / 1 failed;
+    - t13/04's `a_failed_revoked_append_still_moves_the_generation`, re-proved
+      under the rewritten body — splice S5 (`564eed19bdb20528`, the bump
+      forgotten on the failed-append exit) at 7879c629: discriminate
+      `20261030-044203Z-7708-000000` MET, 1 selected / 1 failed;
+    - the hermetic control `20261030-044322Z-16631-000000` VIOLATED, 6
+      passed;
+    - the IPC door's row, in `capability_lifecycle_through_ipc` (daemon e2e;
+      no splice).
+  - **Residuals.** A revocation is unrecorded only under an audit-store
+    fault, and the ERROR log names it; no repair path re-appends it. A
+    session close's failed walk moves the revocation generation before the
+    mark, by t13/04's pinned order: a spurious re-check, never a missed one.
+  - **Normative text.** invariants.md's recipe-launch bullet and
+    harness-recipes.md's failure-record list said the failed create's rows
+    "are unattributed". Reworded by the operator's approval
+    (rr-audit-attribution-8, 2026-10-29) to name the owner and the launching
+    session, with the audit-store-fault residual. future/0156 is Resolved.
+- **owed/release-readiness/t13/15 — a session close revokes every root past
+  a failed one** (folded in by rr-audit-attribution-5; the item stays Owed)
+  - **What shipped** (8ea57b2e, pinned in full by 7879c629). Every root is
+    tried, and the first error is returned after the last. A root whose walk
+    fails is logged and skipped. A root whose rows fail stays revoked, with
+    its bump.
+  - **Pinned by**:
+    - `a_session_close_revokes_every_root_past_a_failed_one` — splice S3
+      (`7398e34233cdc967`) at 7879c629: discriminate
+      `20261030-044128Z-2412-000000` MET, 1 selected / 1 failed;
+    - `a_session_close_revokes_every_root_past_a_failed_walk` (a trigger
+      refuses one root's walk, each root in turn, so the refused root is
+      walked first in one of the two runs whatever the store's order) —
+      splice S6 (`3a6b0dc936a9800f`) at 07e22049: discriminate
+      `20261030-053838Z-45055-000000` MET, 1 selected / 1 failed (run 0);
+      hermetic control at 07e22049 `20261030-054012Z-51709-000000`
+      VIOLATED, 6 passed. S6's run at 7879c629 is superseded (07e22049
+      reworked the pin); S1–S5 stand at 7879c629, since engine.rs is
+      byte-identical through 07e22049.
+  - **Residual.** A failing `list_by_session` snapshot still returns before
+    any root.
+
+*Close texts (2026-10-30, release-readiness/T13f — the referenced form, as
+T9's block above: the item below is indexed by `results/T13f.jsonl`,
+registered in `results/evidence-registry.json`. PR #786. The item's fate is
+recorded in its own header; this block records what shipped and the
+evidence. The splices ran on the PR's final code head 8b4f0476, by
+independent verifiers (not the author), panoptest 0.5.0 on mac-dev.)*
+
+- **0194 — a model whose backend is known but down answers 503 +
+  `Retry-After`, not 404, on the local seat and across the mesh
+  (`docs/future/0194`, Gate RELEASE, REL-9)**
+  - **What shipped.** A request that resolves to nothing servable, while a
+    backend that serves its model is known-down, answers 503 +
+    `Retry-After: 60` naming the backend's seat. The two cases:
+    - a Local backend on this seat whose probe fails;
+    - a present mesh peer's backend whose cross-node view is `Unreachable`.
+    It covers an exact model id, a `Model` alias and an `Any` alias (every
+    seeded brokered recipe's `proxenos/default`). The mesh half is a
+    requester-side, RAM-only down set in `FleetView`
+    (`crates/proxenos-pools/src/fleet.rs`), carried across pulls from the
+    peer's previous slice while its view stays present and `Unreachable`.
+    No wire change: the a2a projection already sends every Local view with
+    its reachability, so a 0.31.0 server feeds it unchanged. Every entry
+    passes the same gates the engine would apply with the backend up:
+    - the flavor gate;
+    - Local sovereignty (a hosted backend never counts);
+    - the operator's fleet-use scope, per entry;
+    - the view's survival of this snapshot's merge.
+    An `Any` alias ignores a down backend on an absent peer: nothing clears
+    an absent peer's down set until this seat restarts, and under `Any` one
+    such entry would answer every request nothing else can serve; an exact
+    model keeps the peer-unreachable 503 there. A removed, deleted or
+    never-registered model, a disabled pool, and a class alias keep the
+    404. `route.decided` still records
+    `unresolved` / `no_eligible`, with no append to `ROUTE_OUTCOMES` or
+    `FilterStageProto`. Every such refusal logs a WARN naming each down
+    backend and its model.
+    `EndpointError` gains an optional `Retry-After`.
+  - **Rulings.** E1–E5 as a set (the operator, 2026-10-29):
+    - local and mesh;
+    - the backend-view discriminator plus the WARN, its costs accepted
+      knowingly (a backend stopped for good but never removed answers 503
+      until the operator removes it; no timed ceiling, since no measured
+      number exists);
+    - a constant 60 s `Retry-After`, read against Hermes's retry budget at
+      v2026.9.21 (at least 360 s; by reading, not measured);
+    - `route.decided` unchanged;
+    - the messages; on return, the operator widened the message to name a
+      refused credential.
+
+    Also: an alias to a down exact model is included (the arbiter,
+    provisional, then kept). On the peer-unreachable 503 path, only a LOCAL
+    down backend replaces the 503: an asleep peer's 503 is never hidden by
+    another peer's "retry shortly" (the operator, precedence (i)). A failed
+    pool read is a 500 on the 404 path; on the peer-unreachable path it
+    keeps the 503 in hand, unpinned for want of a fault seam, owed rather
+    than accepted (the operator, 2026-10-30). A 404 skips the read when no
+    backend in the snapshot could qualify. `Any` aliases are covered and
+    class aliases carved out (the operator, 2026-10-30, after the final
+    pre-check found the
+    seeded `proxenos/default` still answered 404). The review then found
+    that a backend down for good on an absent peer would answer every `Any`
+    request nothing else could serve; the operator narrowed `Any` to ignore
+    absent peers' entries (2026-10-30). The empty-catalog guard
+    (C4) was dropped, since it turned a deleted model into a 503.
+  - **Pinned by** `crates/proxenos-endpoint/tests/integration/backend_down.rs`
+    (25 tests), the pools table and proptest
+    (`crates/proxenos-pools/tests/integration/fleet_down/`, 17 rows, 512
+    cases), and `a2a_two_seat_end_to_end`'s real pull of a down view
+    (`crates/proxenos-daemon/src/a2a.rs`). Each was proved to discriminate:
+    fresh verifiers ran each splice with panoptest `discriminate` at
+    8b4f0476, each MET:
+    - S1 the local down check removed: `20261030-193145Z-6508-000000`, 5/5;
+    - S2 the mesh half skipped: `20261030-193301Z-8326-000000`, 2/2;
+    - S3 the carry ignores reachability: `20261030-194036Z-44258-000000`, 3/3;
+    - S4 a2a projects reachable views only: `20261030-193313Z-8952-000000`, 1/1;
+    - S5 no `Retry-After` header: `20261030-193335Z-9801-000000`, 4/4;
+    - S6b no Local-sovereignty gate: `20261030-193347Z-10328-000000`, 2/2;
+    - S7 no flavor gate: `20261030-193355Z-10770-000000`, 2/2;
+    - S8 no presence deferral: `20261030-193405Z-11286-000000`, 1/1;
+    - S9 the NoEligible arm skips the down check:
+      `20261030-194131Z-46501-000000`, 3/3;
+    - S12 no merge-survival filter: `20261030-193416Z-11859-000000`, 2/2;
+    - S13 the old 404-only gate on NoEligible:
+      `20261030-194202Z-48150-000000`, 2/1;
+    - S14 any down backend wins the peer-unreachable 503:
+      `20261030-194216Z-48737-000000`, 2/2;
+    - S15 a present peer's down backend hides the asleep peer:
+      `20261030-194225Z-49192-000000`, 2/1;
+    - S16 the message without the credential case:
+      `20261030-193425Z-12487-000000`, 2/2;
+    - S17 the `Any` arm removed:
+      `20261030-194239Z-50009-000000`, 8/3 (the two `Any`-503 pins and
+      the `Any` flavor pin's OpenAI 503 red; the class, nothing-down and
+      other `Any` 404 pins green);
+    - S19 `Any` keeps absent peers' entries:
+      `20261030-193448Z-13799-000000`, 2/1;
+    - S23 a down entry copies the wrong `model_variant_id`:
+      `20261030-193456Z-14288-000000`, 18/2;
+    - S25 the no-backend-qualifies early return made unconditional:
+      `20261030-193541Z-20056-000000`, 7/7.
+
+    The control is `20261030-194306Z-50985-000000` (41/41 pass). The
+    hermetic repro on the pre-fix source (39812f5f): 7 of the 12 first
+    pins red, so the local case was real before the fix.
+  - **Not discriminated.** S18 (the per-entry fleet-use scope filter
+    deleted): `20261030-193437Z-13210-000000`, VIOLATED, 14/0.
+    `fleet_use_patterns` has no production writer: `RegistrySnapshot::new`
+    sets `None`, and only the routing crate's tests set it otherwise, so
+    the filter cannot drop an entry in a running daemon today
+    (`owed/release-readiness/t13/34`).
+  - **Gates.**
+    - odin's full gate (`tools/fleet/remote-gate`, under fleet-lock) at
+      the final code head 8b4f0476, 2026-10-30 19:45–19:53Z: PASSED, 0
+      DEFERRED (the app-frontend lane skipped on odin for want of
+      `app/node_modules`; CI's app job runs it).
+    - mac-dev `gate.sh fast` at every round's head, PASSED at 8b4f0476's
+      code; `gate.sh win` (the pre-push hook) at every push.
+    - CI, including its linux lane, accepted the final head (the record
+      cites the run).
+  - **Prose sweep** (the corrected fact: "a down backend's model is a 404 /
+    not a known model"; `scripts/prose-grep.sh` over `crates/` and `docs/`
+    for `not a known alias`, `list_routable_pools`, `Unresolved`, `404`,
+    `503`, `Retry-After`), every hit classified at 72797269: `not a known
+    alias` 9 (1 updated, 1 still true, 7 historical); `list_routable_pools`
+    53 (1 updated, 1 historical, 51 unrelated); `Unresolved` 147 (5
+    updated, 58 still true, 10 historical, 74 unrelated); `404` 2015 (60
+    updated, 2 stale, 9 still true, 22 historical, 1922 unrelated); `503`
+    1718 (81 updated, 6 still true, 17 historical, 1614 unrelated);
+    `Retry-After` 32 (21 updated, 8 historical, 3 unrelated). The two
+    stale hits were fixed in 4aee9c95: the `not_found` doc in
+    `crates/proxenos-endpoint/src/error.rs`, and the host-listener guard
+    test's list of dispatch codes, whose "never a 403" was also stale
+    since gortyn/1.1's grant-plane refusal. Not stale but uncovered:
+    `docs/user/local-endpoint.md` does not mention the backend-down 503
+    (owed t13/37).
+  - **Residuals.** Every item below is owed under
+    `owed/release-readiness/t13/`:
+    - the WARN is not rate-limited (t13/28);
+    - an LM Studio or oMLX catalog that answers 200 empty is not a fault
+      (t13/29);
+    - a probe failure records no cause, so a refused credential answers the
+      same "retry shortly" 503 (t13/31);
+    - a class alias over a down backend answers 404 (t13/33);
+    - the unpinned scope filter (t13/34);
+    - the read-failure branch on the peer-unreachable path is unpinned, for
+      want of a pool-registry fault seam (t13/35, the operator's ruling of
+      2026-10-30);
+    - a peer that leaves the mesh keeps answering the peer-unreachable 503
+      for its models until this seat restarts, since no fleet slice is ever
+      deleted (t13/36);
+    - the user guide (`docs/user/local-endpoint.md`) does not describe the
+      backend-down 503 or `Retry-After` (t13/37).
+
+    The WARNs are log-only and unpinned: the tests do not capture tracing,
+    so no splice proves a refusal logs one.
+
+    A requester that restarts, or first pulls a peer, while that peer's
+    backend is already down has no previous slice to carry, so that outage
+    answers 404 (the requester-side design the operator chose, E1–E5).
+
+    Not measured live: the fix was proved
+    hermetically, not re-run against a real backend restart.
+
+*Close texts (2026-10-29, release-readiness/T13g — the referenced form, as
+T9's block above: the items below are indexed by `results/T13g.jsonl`,
+registered in `results/evidence-registry.json`. PR #787. Each future's fate
+is recorded in its own header; this block records what shipped and the
+evidence. The splices ran on the PR's final head 14792db2, by an independent
+verifier (not the author), panoptest 0.5.0 on mac-dev and on odin.)*
+
+- **0112 — the egress proxy admits exactly the policy's own host grammar**
+  - **What shipped.** `DnsHostPattern::matches` holds the connection target to
+    the body grammar `DnsHostPattern::parse` holds a pattern to (one helper,
+    `host_grammar_error`): after the same normalization, a host with an
+    empty label, a leading or trailing dot, or a character outside
+    `[a-z0-9.-]` matches nothing, so `.github.com` and `x..github.com` no
+    longer match `*.github.com`; such a CONNECT is an audited `403
+    destination_not_in_policy` at row 5. The `.mesh` claim (`is_mesh_host`)
+    is untouched, so no spelling can leave it for the resolver.
+  - **Rulings** (the operator, 2026-10-29): the grammar applies in the
+    MATCHER, not the CONNECT parser, so a refused name keeps its audit row —
+    a deviation from the future's "the parser and the matcher", stated;
+    today's grammar only (no LDH label rules, and no owed item: once both
+    sides speak one grammar no admitted name gains reach from LDH); the
+    gortyn/3.2 known_hosts derivation is unchanged, a superset of the
+    language the proxy now admits (it can keep a line for a refused name,
+    never drop one for an admitted name).
+  - **Pinned by** (each red under its splice):
+    - the grammar check removed from `matches`:
+      `host_grammar_table::matched_hosts_obey_the_policy_grammar_and_the_mesh_claim_does_not_narrow`
+      and
+      `host_grammar_proptest::every_matched_host_is_an_exact_pattern_the_matcher_subsumes`
+      red; splice S1 (`590ede05e3d38a5f`) at 14792db2: discriminate
+      `20261030-062340Z-64911-000000` MET, 4 selected / 2 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+
+- **0158 — egress judges the address an admitted name resolves to**
+  - **What shipped.** The proxy resolves a non-`.mesh` name ONCE, after the
+    policy and capability rows and before `allowed` (row 6f), judges every
+    answer against ONE deny set (`proxenos-capabilities/src/address.rs`),
+    and dials only the judged addresses (no second resolution). Always
+    forbidden, no override: loopback, all of `0/8`, link-local (cloud
+    metadata), multicast, broadcast, `::`, and the IPv4-mapped,
+    IPv4-compatible and NAT64 forms of any of them →
+    `destination_address_forbidden`, and one bad answer refuses the whole
+    name. Private (RFC 1918, CGNAT, unique-local) is refused unless an
+    admitting destination carries the new `allow_private_addresses` opt-in
+    (proto field 5, `optional`, written only when true, so stored rows keep
+    their bytes; the wider value in the attenuation order) →
+    `destination_address_private`. No answer → `dns_resolution_failed`,
+    refused before `allowed` but answering `502` (it may be transient). A
+    revocation or expiry during resolution is judged before `allowed` (row
+    6g). The write doors (recipe insert and update, IssueCapability,
+    AttenuateCapability's child) refuse `localhost` (label-anchored) and
+    forbidden literals, never at decode; an update judges only the
+    destinations it adds or changes. `proxenos-test-client` gains
+    `--ssh-private` and `recipe allow-private` (in place, same id); the app
+    carries the bit through (its control is owed t13/27). Two
+    `NETWORK_DENIAL_REASONS` strings appended.
+  - **Rulings and deviations** (the operator, 2026-10-29, through the arbiter
+    session unless noted): the deny set and the any-address rule; the whole
+    of `0/8`; the per-destination private opt-in, absent = deny; the floor
+    before `allowed` and its two reasons; the write doors and the whole
+    `.localhost` tree, label-anchored; test seams only for in-process tests,
+    daemon-tier tests on a LAN-bound upstream with the opt-in; a NAT64
+    address embedding a private IPv4 is Private; a resolution failure
+    answers `502` (ruled in the builder's tab after a side agent's retry
+    concern); a write-time refusal of un-opted LAN literals was built and
+    REVERTED (it blocked the only route to HTTPS and base-URL LAN
+    destinations), so LAN literals are judged at dial. The arbiter's
+    provisional rulings: the `recipe allow-private` edit path; the re-check
+    during resolution; a direct recipe can no longer reach a model server on
+    the host's loopback (future/0016's `nip.io` workaround ends; the broker
+    or a LAN bind with the opt-in remain) (the third confirmed by the
+    operator, 2026-10-29). Census (operator-run, 2026-10-29): no private rows on the fleet; one forbidden row (a
+    `localhost:2222` destination on thor) is refused at dial after the
+    merge.
+  - **Residuals.** 6to4, Teredo, the local-use NAT64 prefix, `fec0/10` and
+    `240/4` are not judged as embedded or forbidden; a numeric spelling the
+    resolver reads (`2130706433`) passes the write door and is refused at
+    dial; resolution has no deadline of its own and runs under the
+    connection's `MAX_INFLIGHT_EGRESS` permit, as the connect did before;
+    the mesh-shape rule still judges the whole policy at an update (owed
+    t13/32); which clients retry a CONNECT 502 is unmeasured. Not run for
+    this PR: the Firecracker live arms, the AVF live egress arm (only the
+    registration-refusal probe ran) and the HCS arm.
+  - **Pinned by** (each red under its splice):
+    - the forbidden check removed from `resolve_and_judge`:
+      `a_name_resolving_to_the_metadata_address_is_refused_before_allowed` and
+      `localhost_is_refused_by_the_floor_and_never_dialed` red; splice S3
+      (`83b4cf9c23c7e55f`) at 14792db2: discriminate
+      `20261030-062618Z-71713-000000` MET, 2 selected / 2 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - only the first answer judged:
+      `a_mixed_answer_is_refused_whole_in_either_order` red; splice S4
+      (`35cf3e8e5d2d0bc2`) at 14792db2: discriminate
+      `20261030-062751Z-74396-000000` MET, 1 selected / 1 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - the mapped / compatible / NAT64 canonicalization dropped: the
+      `address_floor` table and proptest red; splice S5 (`b99a71a81ec22255`)
+      at 14792db2: discriminate `20261030-062447Z-67216-000000` MET, 5
+      selected / 3 failed; control `20261030-063003Z-80119-000000` VIOLATED
+    - the revocation subscription moved below the resolution:
+      `a_revocation_during_resolution_is_refused_before_allowed` red; splice
+      S6a (`ec2202f82fb65fea`) at 14792db2: discriminate
+      `20261030-062806Z-74978-000000` MET, 1 selected / 1 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - row 6g deleted: the same pin red; splice S6b (`b05cff0ef24d10eb`) at
+      14792db2: discriminate `20261030-062820Z-75516-000000` MET, 1 selected /
+      1 failed; control `20261030-063003Z-80119-000000` VIOLATED
+    - a resolution failure answering 403:
+      `an_unresolvable_name_is_refused_before_allowed` red; splice S7
+      (`cd99791be680c5e2`) at 14792db2: discriminate
+      `20261030-062837Z-76159-000000` MET, 1 selected / 1 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - a `.mesh` host resolved: `an_admitted_seat_never_reaches_the_resolver`
+      red; splice S9 (`9a7d5c0fabf0a4ae`) at 14792db2: discriminate
+      `20261030-062852Z-76905-000000` MET, 1 selected / 1 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - the diff's fifth `private` member dropped:
+      `a_private_address_opt_in_flip_is_a_visible_member_change` red; splice
+      S10 (`06bcdf78c8920e55`) at 14792db2: discriminate
+      `20261030-062919Z-78011-000000` MET, 1 selected / 1 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - the lattice implication dropped: the `private_opt_in` table and proptest
+      red; splice S12 (`088654c31bba2b41`) at 14792db2: discriminate
+      `20261030-062500Z-67867-000000` MET, 6 selected / 2 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - `Some(false)` encoded for a row without the opt-in:
+      `the_opt_in_is_written_only_when_true_and_absent_decodes_as_deny` red;
+      splice S13 (`7c45eb0bd445e32c`) at 14792db2: discriminate
+      `20261030-062513Z-68540-000000` MET, 1 selected / 1 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - `admits_private` ignoring the opt-in:
+      `the_proxy_read_asks_the_destinations_that_admit_under_the_admitting_protocol`
+      and `a_private_answer_needs_the_destinations_opt_in` red (the
+      `private_opt_in` proptests cannot see this splice, by construction);
+      splice S14 (`87fa5ea11b7ef3c7`) at 14792db2: discriminate
+      `20261030-062529Z-69471-000000` MET, 7 selected / 2 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - the `localhost` test made a lexical suffix test: the `write_address`
+      table and proptest red; splice S15 (`e55cf0da30266606`) at 14792db2:
+      discriminate `20261030-062545Z-70257-000000` MET, 8 selected / 3 failed;
+      control `20261030-063003Z-80119-000000` VIOLATED
+    - the address rule dropped at the recipe store's insert:
+      `registration_and_update_refuse_localhost_and_forbidden_literals` red;
+      splice S16 (`e83a59eba43e6990`) at 14792db2: discriminate
+      `20261030-062930Z-78452-000000` MET, 1 selected / 1 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - the address rule dropped at `check_grant_write_rules`:
+      `the_grant_writers_refuse_a_localhost_destination` red; splice S16b
+      (`f30405cde0f1b8ce`) at 14792db2: discriminate
+      `20261030-062954Z-79567-000000` MET, 1 selected / 1 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - `check_write_addresses_beside` judging the whole policy:
+      `an_update_keeps_a_legacy_localhost_row_it_does_not_touch` and
+      `an_update_is_refused_iff_a_row_it_adds_or_changes_fails` red; splice
+      S17 (`557d89637967c663`) at 14792db2: discriminate
+      `20261030-062600Z-70945-000000` MET, 2 selected / 2 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - the update DOOR judging the whole policy:
+      `an_update_keeps_a_legacy_localhost_row_it_does_not_touch` alone red
+      (the door's one pin); splice S17d (`8927e0482b47e5a7`) at 14792db2:
+      discriminate `20261030-062942Z-78904-000000` MET, 2 selected / 1 failed;
+      control `20261030-063003Z-80119-000000` VIOLATED
+    - the seam guard passing a line that merely contains `fn <seam>`:
+      `the_seam_guard_sees_every_use_and_passes_definitions_and_docs` red;
+      splice S18 (`4fc64d484866e753`) at 14792db2: discriminate
+      `20261030-062905Z-77461-000000` MET, 1 selected / 1 failed; control
+      `20261030-063003Z-80119-000000` VIOLATED
+    - Linux, on odin under fleet-lock: `admits_private` always false:
+      `sandbox_live_e2e::live_dns_allow_list_egress_allows` red (the proxy
+      refused the LAN echo as private; curl got a 403); splice L1
+      (`66e2b3cb8ef80f84`) at 14792db2: discriminate
+      `20261030-063508Z-3458127-000000` MET, 1 selected / 1 failed; control
+      `20261030-063552Z-3485490-000000` VIOLATED
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record
@@ -2978,16 +3444,19 @@ F1) · 0197 (the app keeps a dead daemon session — F2).
 boot-file refresh) · 0073 (a CLI-launched sandbox loses egress when its
 launcher exits — accepted risk 2026-10-18; the CLI now ends an orphan
 from any owner session, T13) · 0102 (coordinator carriage of grant sets) ·
-0112 (noncanonical host names) · 0118 (a stop failure retires a live sandbox —
+0112 (noncanonical host names — Resolved 2026-10-29, T13g) · 0118 (a stop failure retires a live sandbox —
 Resolved 2026-10-21: T7a fixed the native-Linux arm, the macOS and Windows arms
 followed; the Windows helper timeout went to 0090, the pidfd residual is an
 accepted risk) · 0129
 (a moved door leaves a dead `IdentityAgent` line) · 0150 (verdict rows lack
 `actor_sandbox`) · 0155 (a failed create leaves a running sandbox — T7a
-fixed the native-Linux and Firecracker arms; the AVF and HCS arms are open)
-· 0156 (an unattributed capability revoke) · 0158 (no resolved-IP deny floor
-on egress) · 0159 (`clone` namespace flags unfiltered) · 0194 (a
-restarting backend answers 404, not 503) · 0214 (an agent learns a
+fixed the native-Linux and Firecracker arms; the AVF and HCS arms Resolved
+2026-10-29, T13e) · 0156 (an unattributed capability revoke — Resolved
+2026-10-29, T13e) · 0158 (no resolved-IP deny floor
+on egress — Resolved 2026-10-29, T13g) · 0159 (`clone` namespace flags unfiltered) · 0194 (a
+restarting backend answers 404, not 503 — Resolved 2026-10-30: T13f, #786, a known-but-down
+backend answers 503 + `Retry-After`, local and mesh; a class alias keeps the 404, owed
+t13/33) · 0214 (an agent learns a
 refusal's reason only when its repository says where to look) · 0277 (rootless
 sandboxes share one rootfs whose metadata any of them can change — filed by
 T7d, T7 batch (e)) · 0278 (no AppArmor profile grants proxd `userns` on

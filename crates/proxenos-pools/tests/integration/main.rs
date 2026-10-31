@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! Consolidated integration-test binary: one binary instead of 2, so macOS
+//! performs its first-exec security assessment on a single freshly-linked
+//! artifact. Each former `tests/<name>` is a module below (see
+//! docs/future/0024 for why test-binary count is the macOS dev-loop bottleneck).
+
+mod fleet_down;
+mod registry;

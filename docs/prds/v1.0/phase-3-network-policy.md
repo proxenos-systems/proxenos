@@ -195,6 +195,13 @@ pub struct AllowedDestination {
     /// services (e.g., git over ssh+tcp); proxy passes through
     /// unchanged. **Constructor rejects empty.**
     pub protocols: Vec<Protocol>,
+
+    /// **(as built, 2026-10-29, future/0158)** The opt-in to a PRIVATE
+    /// resolved address (RFC 1918, CGNAT, unique-local) for this
+    /// destination. `false` from the constructor; proto field 5,
+    /// `optional`, absent = false. A child carries it only when its
+    /// subsuming parent does.
+    pub allow_private_addresses: bool,
 }
 
 /// **(as shipped, 3.1)** A hostname-pattern, normalized at
@@ -206,6 +213,12 @@ pub struct AllowedDestination {
 /// patterns. Rejects empty strings, double dots, leading `.`, and
 /// any character outside `[a-z0-9.-]` after normalization (plus
 /// the `*.` leading marker).
+///
+/// **(as built, 2026-10-29, future/0112)** `matches` holds the
+/// connection target to the same body grammar after the same
+/// normalization: a host with an empty label, a leading or trailing
+/// dot, or a character outside `[a-z0-9.-]` matches nothing, so
+/// `.github.com` and `x..github.com` are not under `*.github.com`.
 ///
 /// Subsumption rules (also in `Attenuable for CapabilityGrant`):
 /// - `Exact(a) ≤ Exact(b)` iff `a == b`.

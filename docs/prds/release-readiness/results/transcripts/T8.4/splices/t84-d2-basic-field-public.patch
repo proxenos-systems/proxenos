@@ -1,0 +1,14 @@
+diff --git a/crates/proxenos-mesh-cert/src/voucher.rs b/crates/proxenos-mesh-cert/src/voucher.rs
+index bb2386a9..535a99a7 100644
+--- a/crates/proxenos-mesh-cert/src/voucher.rs
++++ b/crates/proxenos-mesh-cert/src/voucher.rs
+@@ -545,7 +545,8 @@ pub fn verify_voucher(
+ /// ```
+ #[derive(Debug)]
+ pub struct VerifiedBasicVoucher {
+-    payload: RelayVoucherPayload,
++    /// SPLICE
++    pub payload: RelayVoucherPayload,
+ }
+ 
+ impl VerifiedBasicVoucher {

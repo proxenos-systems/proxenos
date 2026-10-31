@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-capabilities/src/engine.rs b/crates/proxenos-capabilities/src/engine.rs
+index 68fd0137..498c90a2 100644
+--- a/crates/proxenos-capabilities/src/engine.rs
++++ b/crates/proxenos-capabilities/src/engine.rs
+@@ -707,6 +707,7 @@ impl CapabilityEngineImpl {
+                     "audit append FAILED; the capability is revoked, its record lost"
+                 );
+                 first_err.get_or_insert(e.into());
++                break;
+             }
+         }
+         match first_err {

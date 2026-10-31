@@ -283,10 +283,10 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   CONNECTION's on the `proxenos/agent/1` tenant, never a byte or a peer
   credential (VM guest relay adds no authority, absent ⇒ fail-closed; client
   files ride tag 17; HCS refuses typed); no idle deadline by decision.
-- Egress is the only off-box BYTE STREAM (except the spec-declared, tag-29-gated
-  message-typed agent-forward door): **CONNECT-passthrough only**, host+port
-  enforced, labels declared (ADR 0037), MITM refused (`future/0013`); a seat
-  `<uuid>.mesh` rides it by membership, never DNS, `SshDial`-gated.
+- Egress is the only off-box BYTE STREAM (bar the tag-29 agent-forward door):
+  **CONNECT-passthrough only**, host+port enforced, labels declared (ADR 0037),
+  MITM refused (`future/0013`); `<uuid>.mesh` by membership, `SshDial`-gated; a
+  name resolves ONCE before `allowed`, a floored answer refused (`future/0158`).
 - Egress is bounded twice: `HEAD_READ_DEADLINE` on the CONNECT head, and one
   daemon-wide `MAX_INFLIGHT_EGRESS` semaphore taken in every accept loop
   (all four backends), held for the connection's whole life; a `.mesh`
@@ -355,6 +355,10 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   append-only.
 - ONE inference body cap (`proxenos_types::MAX_REQUEST_BODY_BYTES`) across all
   three planes, request AND response; the over-cap refusal is flavor-shaped.
+- A known-but-down backend answers 503, never 404 (`future/0194`): a Local
+  backend reading `Unreachable` here or on a present peer, gated as if up,
+  with `Retry-After`; on an absent peer, the peer-unreachable 503 (not for
+  `Any`); a class alias keeps the 404 (t13/33).
 
 ## Workflow conventions
 
@@ -375,9 +379,10 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   line** (what shipped, the deviation, the pinning test *proved to
   discriminate*); a named test alone is not proof. A measured correction of a
   fact classifies EVERY prose-sweep hit (`docs/plan-template.md` §Evidence).
-- Mutant-shaped discrimination proofs run via `panoptest check integrity-file`;
-  semantic mutations no generator emits stay hand-spliced, observed through
-  the `discriminate` suite.
+- A discrimination proof is a panoptest run, cited by run id and counts: a hand
+  splice is a patch `git apply`'d, then `discriminate` (Linux-only pins: on odin);
+  a generator's mutant runs via `mutants-one-workspace`. A prose "red" proves
+  nothing: zero-selected must read as an instrument error (`testing` skill).
 - **Show the commit message for review before running `git commit`**; bodies
   are verbose (what changed, tests, deps, deviations).
 - **Draft commit messages on a local model by default**: the `local-draft`

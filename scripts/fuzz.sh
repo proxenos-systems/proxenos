@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 # The cargo-fuzz lane for the ssh-agent protocol core (gortyn/3.1, P3-8):
 # crates/proxenos-ssh-agent-broker/fuzz — three libFuzzer targets (framing,
-# tbs, session_bind), a committed seed corpus, an author-side instrument like
-# the panoptest mutation sweeps (never in gate.sh). CI: ci.yml's `fuzz` job
-# replays the seeds behind the lane's own path filter; fuzz-explore.yml runs
-# the explores weekly and on dispatch — both through this script.
+# tbs, session_bind) — and for the relay formats (release-readiness T8.4):
+# crates/proxenos-mesh-cert/fuzz — three more (voucher_decode,
+# verify_voucher, verify_basic_voucher). Target names are unique across the
+# two packages, and each name maps to its package (fuzz_dir_of). A committed
+# seed corpus per target, an author-side instrument like the panoptest
+# mutation sweeps (never in gate.sh). CI: ci.yml's `fuzz` job
+# replays every target's seeds behind the lane's own path filter;
+# fuzz-explore.yml runs all six explores weekly and on dispatch — both
+# through this script.
 #
-#   scripts/fuzz.sh preflight              the toolchain, cargo-fuzz, the lock
+#   scripts/fuzz.sh preflight              the toolchain, cargo-fuzz, both locks
 #   scripts/fuzz.sh replay <target>        every committed seed once (-runs=0)
 #   scripts/fuzz.sh explore <target> <s>   libFuzzer for <s> seconds, 1..1500
 #
@@ -16,8 +21,8 @@
 # defaults (the sanitizer, the sancov flags, debug assertions) shape the
 # build the same way, so preflight refuses any other version rather than
 # noting it. Both YAMLs read the pins from here (`sed -n 's/^NIGHTLY=//p'`).
-# Bump a pin here; a nightly bump regenerates the fuzz package's Cargo.lock
-# in the same commit.
+# Bump a pin here; a nightly bump regenerates BOTH fuzz packages' Cargo.lock
+# in the same commit (preflight checks both).
 #
 # Exit codes: 0 the run passed · 2 usage · 3 INSTRUMENT (the instrument could
 # not measure — the nightly or the pinned cargo-fuzz missing, the lock
@@ -40,16 +45,19 @@
 # stat follows the link for its size, without traversing its children.
 # Count entries rather than newline-delimited names.
 #
-# FUZZ_DIR is overridable from the environment for scripts/fuzz-sh-table.sh
-# (the table over this script's own logic, driven by a fake cargo on PATH);
-# nothing else sets it.
+# FUZZ_ROOT (the directory the package paths are relative to) is
+# overridable from the environment for scripts/fuzz-sh-table.sh (the table
+# over this script's own logic, driven by a fake cargo on PATH); nothing else
+# sets it.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
 NIGHTLY=nightly-2026-09-01
 CARGO_FUZZ=0.13.2
-FUZZ_DIR="${FUZZ_DIR:-crates/proxenos-ssh-agent-broker/fuzz}"
-TARGETS="framing tbs session_bind"
+FUZZ_ROOT="${FUZZ_ROOT:-}"
+BROKER_FUZZ="${FUZZ_ROOT:+$FUZZ_ROOT/}crates/proxenos-ssh-agent-broker/fuzz"
+MESH_CERT_FUZZ="${FUZZ_ROOT:+$FUZZ_ROOT/}crates/proxenos-mesh-cert/fuzz"
+TARGETS="framing tbs session_bind voucher_decode verify_voucher verify_basic_voucher"
 # The explore ceiling: panoptest's fuzz-explore suite caps at 30 min and the
 # CI explore job at 60 min including a cold ASan build; 1500 s leaves the
 # build and libFuzzer's seed replay their five minutes under the local cap.
@@ -71,6 +79,16 @@ check_target() {
   case " $TARGETS " in
     *" $1 "*) ;;
     *) usage ;;
+  esac
+}
+
+# The package a (checked) target lives in. Every target is named: a target
+# added to TARGETS but not here is a usage error, never a silent default.
+fuzz_dir_of() {
+  case "$1" in
+    framing|tbs|session_bind) echo "$BROKER_FUZZ" ;;
+    voucher_decode|verify_voucher|verify_basic_voucher) echo "$MESH_CERT_FUZZ" ;;
+    *) return 1 ;;
   esac
 }
 
@@ -102,7 +120,9 @@ print(count)
 PY
 }
 
+# The toolchain and cargo-fuzz pins, then $1's lock and license quote.
 preflight() {
+  local FUZZ_DIR="$1"
   rustup run "$NIGHTLY" rustc -V >/dev/null 2>&1 \
     || instrument "$NIGHTLY is not installed" "rustup toolchain install $NIGHTLY --profile minimal"
   local have
@@ -131,7 +151,9 @@ preflight() {
 
 replay() {
   local target="$1"
-  preflight
+  local FUZZ_DIR
+  FUZZ_DIR="$(fuzz_dir_of "$target")" || usage
+  preflight "$FUZZ_DIR"
   local dir="$FUZZ_DIR/corpus/$target"
   local n
   n=$(seed_count "$dir") \
@@ -164,14 +186,16 @@ replay() {
 
 explore() {
   local target="$1" seconds="$2"
-  preflight
+  local FUZZ_DIR
+  FUZZ_DIR="$(fuzz_dir_of "$target")" || usage
+  preflight "$FUZZ_DIR"
   # -timeout=60: a hang becomes a timeout artifact rather than the suite cap.
   cargo "+$NIGHTLY" fuzz run --fuzz-dir "$FUZZ_DIR" "$target" -- -max_total_time="$seconds" -timeout=60
 }
 
 cmd="${1:-}"
 case "$cmd" in
-  preflight) [ $# -eq 1 ] || usage; preflight ;;
+  preflight) [ $# -eq 1 ] || usage; preflight "$BROKER_FUZZ"; preflight "$MESH_CERT_FUZZ" ;;
   replay)    [ $# -eq 2 ] || usage; check_target "$2"; replay "$2" ;;
   explore)
     [ $# -eq 3 ] || usage

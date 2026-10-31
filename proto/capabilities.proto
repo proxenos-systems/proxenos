@@ -296,6 +296,16 @@ message AllowedDestinationProto {
   // 22 SSH). Non-empty must be an explicit list; no ranges in v1.0.
   repeated uint32 ports = 3;
   repeated ProtocolProto protocols = 4;
+  // future/0158 (2026-10-29, rr-egress-hardening-6): the egress proxy
+  // dials a PRIVATE resolved address (RFC 1918, 100.64/10, fc00/7, and
+  // their mapped and NAT64 forms) for this destination only when this is
+  // true. Explicit presence: ABSENT means false (deny), so every row
+  // written before the field keeps its bytes and is denied private
+  // addresses; the encoder writes the field only when it is true. The
+  // always-deny set (loopback, link-local, 0/8, multicast, broadcast) has
+  // no opt-in. Attenuation: a child destination may carry it only when its
+  // subsuming parent does.
+  optional bool allow_private_addresses = 5;
 }
 
 enum ProtocolProto {

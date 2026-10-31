@@ -592,6 +592,9 @@ invariants text now says "every request", which is what the code did.
 Deferred to S9 beside the Q2 optionals: the state-dir-bind WARN gap and
 the agent-socket backpressure observability (the S8 adversarial pass).
 
+*As-built note (2026-10-29, future/0158):* the G1 rig's destination moved off
+loopback; see the note under P3-17 below.
+
 *S9 (2026-09-08, the fix round before the door review, PR #308 still
 draft):* the two S8 findings closed, the two S7 optionals settled, the
 as-built re-read done. **C1** the N12 net's third hook: a writable `Bind`
@@ -1169,6 +1172,15 @@ per-gate rulings close this list.
   single-threaded `ssh` at KEX until `LoginGraceTime` — fixed at `8e33735`
   with a read/write pump and a real-pipe unit test red under the old pump
   (`29387225`).
+  *As-built note (2026-10-29, future/0158):* the rig's sshd now listens on the
+  host's non-loopback address, and the recipe declares that address with
+  `allow_private_addresses`: the egress proxy refuses a loopback answer, and
+  the write doors refuse `localhost`. The steps and assertions are otherwise
+  unchanged. The rig re-ran green on odin on 2026-10-29
+  (`g1_container_clone_push_refusal_and_revocation`, with
+  `PROXENOS_REQUIRE_SSH_TOOLS=1`); the discrimination splices above predate
+  the move and were not re-run against it. The results record is not
+  rewritten.
 - **P3-18 — the G3 baseline.** Shipped:
   `g3_brokered_sign_latency_vs_direct_upstream` — the same raw client and
   SSHSIG request N = 30 times through `agent.sock` and through the relay to
@@ -1359,6 +1371,12 @@ place, no number moved):*
   `dest_ok`**. The audit line carries the host-key fingerprint as the
   2026-09-04 correction required; the seat-name half is decided against
   (P3-16).
+  *As-built note (2026-10-29, future/0158):* G4 stands as the 2026-09
+  observation and is not re-verifiable as written: a recipe declaring
+  `localhost` is refused at registration, and a name that resolves to
+  loopback is refused at the egress proxy (`destination_address_forbidden`)
+  before any userauth. An equivalent repro would target a throwaway sshd on
+  the host's LAN address with the destination's opt-in; none was run.
 
 **For the `0.26.0` release notes.** Consolidated at the 3.4 close
 (2026-09-15) from the S5 disclosure block, the 3.3 additions and the plan's

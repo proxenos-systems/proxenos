@@ -1962,7 +1962,7 @@ mod tests {
         assert_eq!(slices[0].pools[0].model_variant_id, "odin-model");
         // A second pass re-pulls but audits NOTHING new: mesh.a2a_requested
         // {op=query_pools} is coalesced per (peer, boot), all-None actors.
-        puller.pass_over(vec![b_status]).await;
+        puller.pass_over(vec![b_status.clone()]).await;
         let a_requested: Vec<_> = full_chain(&a.kernel)
             .await
             .into_iter()
@@ -1982,6 +1982,52 @@ mod tests {
             a_requested[0].actor_user.is_none() && a_requested[0].actor_session.is_none(),
             "the kernel-initiated puller rides all-None actors BY DESIGN"
         );
+
+        // future/0194: B's backend goes down. The REAL projection still sends
+        // its view, now `Unreachable`, but no pool (routable-only), and the
+        // REAL pull's ingest turns that into a down-set entry — the
+        // discriminator the endpoint's 503 reads. Then B recovers.
+        {
+            let registry = b.kernel.pool_registry.as_ref().unwrap();
+            let local_backend = registry
+                .list_backends()
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|b| b.sovereignty_default == proxenos_pools::SovereigntyClass::Local)
+                .unwrap()
+                .id;
+            registry
+                .record_backend_probe(&local_backend, false, None, None)
+                .await
+                .unwrap();
+            puller.pass_over(vec![b_status.clone()]).await;
+            let slices = fleet_view.read(time::OffsetDateTime::now_utc());
+            assert_eq!(
+                slices[0].views.len(),
+                1,
+                "a down backend's view still crosses"
+            );
+            assert_eq!(
+                slices[0].views[0].reachability,
+                proxenos_pools::Reachability::Unreachable
+            );
+            assert!(slices[0].pools.is_empty(), "a down backend's pool does not");
+            let down = fleet_view.down_backends_for("odin-model", time::OffsetDateTime::now_utc());
+            assert_eq!(down.len(), 1);
+            assert_eq!(down[0].device_uuid, "00000000-0000-4000-8000-0000000000db");
+            assert!(down[0].peer_present);
+            registry
+                .record_backend_probe(&local_backend, true, None, None)
+                .await
+                .unwrap();
+            puller.pass_over(vec![b_status.clone()]).await;
+            assert!(
+                fleet_view
+                    .down_backends_for("odin-model", time::OffsetDateTime::now_utc())
+                    .is_empty()
+            );
+        }
         // The merged snapshot routes the remote-only model.
         let route_request = RouteRequest {
             target: "odin-model".to_string(),

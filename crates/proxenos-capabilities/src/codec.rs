@@ -633,6 +633,9 @@ fn allowed_destination_to_proto(d: &AllowedDestination) -> proto::AllowedDestina
             .iter()
             .map(|p| protocol_to_proto(*p) as i32)
             .collect(),
+        // Written only when true: a row without the opt-in encodes exactly
+        // as it did before the field existed (future/0158).
+        allow_private_addresses: d.allow_private_addresses.then_some(true),
     }
 }
 
@@ -663,7 +666,9 @@ fn proto_to_allowed_destination(
         .into_iter()
         .map(proto_to_protocol)
         .collect::<Result<Vec<_>, _>>()?;
-    AllowedDestination::new(host_pattern, ports, protocols)
+    // Absent and an explicit `false` both decode as the deny default.
+    Ok(AllowedDestination::new(host_pattern, ports, protocols)?
+        .with_private_addresses(p.allow_private_addresses.unwrap_or(false)))
 }
 
 fn protocol_to_proto(p: Protocol) -> proto::ProtocolProto {

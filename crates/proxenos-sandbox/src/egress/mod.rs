@@ -42,6 +42,10 @@ pub use mesh::{
 };
 pub use policy_registry::{PolicyRegistry, RegisteredPolicy};
 
+use std::future::Future;
+use std::net::SocketAddr;
+use std::pin::Pin;
+
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 // `Path`/`JoinHandle` are used only by the Unix-only `bind_uds` accept loop.
@@ -183,7 +187,24 @@ pub struct EgressProxy {
     /// detached per-connection tasks nothing else stops, so without this an
     /// open ssh session from a sandbox would hold proxd's exit forever.
     pub(super) mesh_shutdown: CancellationToken,
+    /// Lets a resolved LOOPBACK address past the address floor
+    /// (future/0158) — and nothing else the floor forbids. `false` in every
+    /// production proxy; only [`with_loopback_upstream_for_tests`](Self::with_loopback_upstream_for_tests)
+    /// sets it, so an in-process test can tunnel to a `127.0.0.1` echo.
+    pub(super) loopback_upstream: bool,
+    /// Replaces the system resolver for this proxy; `None` in every
+    /// production proxy (see
+    /// [`with_resolver_for_tests`](Self::with_resolver_for_tests)).
+    pub(super) resolver: Option<TestResolver>,
 }
+
+/// A test's stand-in for the system resolver: the addresses `(host, port)`
+/// resolves to, or the resolution error.
+pub(super) type TestResolver = Arc<
+    dyn Fn(String, u16) -> Pin<Box<dyn Future<Output = std::io::Result<Vec<SocketAddr>>> + Send>>
+        + Send
+        + Sync,
+>;
 
 impl std::fmt::Debug for EgressProxy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -215,6 +236,8 @@ impl EgressProxy {
             inflight: Arc::new(Semaphore::new(MAX_INFLIGHT_EGRESS)),
             mesh_dial: MeshDialSlot::default(),
             mesh_shutdown: CancellationToken::new(),
+            loopback_upstream: false,
+            resolver: None,
         }
     }
 
@@ -242,6 +265,36 @@ impl EgressProxy {
     pub fn with_limits_for_tests(mut self, head_read_deadline: Duration, inflight: usize) -> Self {
         self.head_read_deadline = head_read_deadline;
         self.inflight = Arc::new(Semaphore::new(inflight));
+        self
+    }
+
+    /// Let a resolved loopback address (`127/8`, `::1`, and their mapped
+    /// forms) past the address floor for this proxy, so an in-process test
+    /// can tunnel to an echo server on `127.0.0.1`.
+    ///
+    /// The `with_limits_for_tests` shape: a deliberate test seam, never
+    /// configuration — no environment variable, file or flag reaches it, and
+    /// no production path calls it (a source-grep test pins that). Every other
+    /// forbidden address stays forbidden, and a test that pins the floor
+    /// itself never calls it. Call immediately after [`new`](Self::new).
+    #[doc(hidden)]
+    pub fn with_loopback_upstream_for_tests(mut self) -> Self {
+        self.loopback_upstream = true;
+        self
+    }
+
+    /// Replace the system resolver for this proxy with `resolve`, so a test
+    /// can make an admitted name answer with any address (the floor's
+    /// metadata-address pin) or fail (NXDOMAIN), or hold the answer while it
+    /// revokes. Same shape and rules as
+    /// [`with_loopback_upstream_for_tests`](Self::with_loopback_upstream_for_tests).
+    #[doc(hidden)]
+    pub fn with_resolver_for_tests<F, Fut>(mut self, resolve: F) -> Self
+    where
+        F: Fn(String, u16) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = std::io::Result<Vec<SocketAddr>>> + Send + 'static,
+    {
+        self.resolver = Some(Arc::new(move |host, port| Box::pin(resolve(host, port))));
         self
     }
 

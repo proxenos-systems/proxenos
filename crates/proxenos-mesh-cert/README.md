@@ -116,3 +116,23 @@ the consolidated rules in `docs/architecture/invariants.md` "Mesh coordinator
   the signed blobs, but `AuthorizedSet::from_snapshot` re-verifies everything
   against the pinned root under an explicitly-chosen policy, and callers
   enforce epoch monotonicity across snapshots.
+
+## Fuzzing
+
+`fuzz/` is the crate's cargo-fuzz package (release-readiness T8.4;
+workspace-excluded; nightly + libFuzzer + ASan; its own committed
+`Cargo.lock`), for the relay formats an attacker hands a relay:
+`voucher_decode` (a Bearer token through both decoders a relay runs before any
+signature: never both a voucher and a connect token, the cap first, a decoded
+connect token re-encodes to the same artifacts), and `verify_voucher` /
+`verify_basic_voucher` (one shared input through BOTH verifiers: raw, an
+encoded voucher against the vector issuer; structured, a payload of ANY tier
+signed by one of two keys under any pinned set; a voucher never passes both,
+each passes only its own tier, and away from the tier gate they refuse alike).
+The seeds under `fuzz/corpus/<target>/` are extracted from `tests/vectors/`
+and pinned by `fuzz_seeds_are_the_committed_vectors`;
+`voucher_decode/regression-*` are fuzzer finds kept as seeds. The pins and the
+commands are the broker package's (`scripts/fuzz.sh`, see
+`crates/proxenos-ssh-agent-broker/README.md` §Fuzzing), and so is CI: ci.yml's
+`fuzz` job replays the three seed corpora, and `fuzz-explore.yml` explores
+each target weekly beside the broker's.

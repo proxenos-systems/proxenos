@@ -76,9 +76,10 @@ in-guest relay  (proxenos-agent-entrypoint, binds 127.0.0.2:3128)
    │  Linux: bind-mounted Unix socket   macOS: vsock port 52001
    ▼
 daemon egress proxy  (EgressProxy, proxenos-sandbox/src/egress)
-   │  CONNECT host:port  →  policy match  →  capability re-check  →  audit
+   │  CONNECT host:port  →  policy match  →  capability re-check  →
+   │  resolve once + judge the address (future/0158)  →  audit
    ▼
-real destination  (daemon-side TcpStream::connect; daemon resolves DNS)
+real destination  (daemon-side TcpStream::connect to the judged addresses)
    — or, for a declared fleet seat `<uuid>.mesh` (gortyn/phase-5): the mesh
      dialer, by MEMBERSHIP, never DNS → the seat's sshd over `proxenos/ssh/1`
 ```
@@ -171,17 +172,31 @@ Every connection runs the same sequence; the audit log records the whole arc:
      store cannot be read (`internal`);
    - **6e**, the per-sandbox stream cap is reached (`mesh_stream_limit`,
      `MESH_STREAM_LIMIT = 4`), never queued.
+
+   **Rows 6f–6g, for every host outside `.mesh`** (future/0158, 2026-10-29;
+   §"The resolved-address floor" below). **6f** resolves the name ONCE and
+   judges every answer: no answer is `dns_resolution_failed`, an always-deny
+   address anywhere in it is `destination_address_forbidden`, and a private
+   address with no admitting destination's opt-in is
+   `destination_address_private`, each refused before step 7: a `502` for
+   `dns_resolution_failed` (it may be transient, and a client retries a 5xx,
+   as before future/0158), a `403` for the floor's own refusals. **6g**
+   re-checks row 6 if a revocation or expiry landed while the name resolved,
+   so a slow answer never reads as `allowed` followed by a cut.
 7. **`network.connection_allowed`** — records the authorizing
    `policy_capability_id`.
 8. **Splice** — open the upstream, reply `200 Connection established`, and
    `copy_bidirectional` the two streams.
-   - An ordinary destination gets a daemon-side `TcpStream` (the daemon
-     resolves DNS here).
+   - An ordinary destination gets a daemon-side `TcpStream` to exactly the
+     addresses row 6f judged, in resolver order: no second resolution, so
+     nothing changes between the check and the dial.
    - A `.mesh` seat is dialed through the mesh dialer (membership, never
      DNS). Its served host keys are then verified against the host's pins
      with `verify_only`, which never writes one.
    - An upstream failure is `502 Bad Gateway` after the `allowed` row, with
-     an unclean zero-byte close: a connect error, a failed dial, or a seat
+     an unclean zero-byte close: a connect error to a judged address (an
+     unresolvable name is row 6f's `502`, audited before `allowed`, since
+     future/0158), a failed dial, or a seat
      host key that does not verify (a mismatch, a pin removed since the
      pre-check, a store fault). The admitted seat stream is dropped before
      the splice.
@@ -199,8 +214,9 @@ Every connection runs the same sequence; the audit log records the whole arc:
      nothing upstream. A refusal after the `200` cuts the live tunnel, its
      close recording zero bytes (`owed/release-readiness/t13/13`).
 9. **`network.connection_closed`** — bytes uploaded/downloaded, duration, and a
-   `clean_close` flag, at teardown (including the 502 path, the post-`allowed`
-   403 and a cut).
+   `clean_close` flag, at teardown (including step 8's post-`allowed` 502, the
+   post-`allowed` 403 and a cut). A refusal before step 7, row 6f's 502
+   included, writes `network.connection_denied` and no `closed` row.
 
 ## The policy type and its lattice
 
@@ -218,9 +234,13 @@ parts:
 - **`Protocol`** — `Https` (default 443), `Http` (80, gated by `allow_http`),
   `Ssh` (22), `Tcp` (no scheme default — requires explicit ports).
   `#[non_exhaustive]`.
-- **`AllowedDestination { host_pattern, ports, protocols }`** — empty `ports`
-  means "the protocol's scheme default"; a non-empty list is exact ports (no
-  ranges in v1.0). The constructor rejects an empty protocol set and port `0`.
+- **`AllowedDestination { host_pattern, ports, protocols, allow_private_addresses }`**
+  — empty `ports` means "the protocol's scheme default"; a non-empty list is
+  exact ports (no ranges in v1.0). The constructor rejects an empty protocol
+  set and port `0`. `allow_private_addresses` (future/0158; proto field 5,
+  `optional`, ABSENT = false and written only when true, so a row from before
+  the field keeps its bytes) is the destination's opt-in to a private resolved
+  address; `new` leaves it false.
 - **`NetworkPolicy { allowed_destinations, allow_http, mitm_enabled, bandwidth_cap_bps }`**
   — the constructor rejects an empty allow list (a "block everything" policy is
   just `NetworkingMode::None`) and `bandwidth_cap_bps = Some(0)` (the canonical
@@ -233,7 +253,9 @@ Two methods carry the weight:
   `Http` connection additionally requires `allow_http`.
 - **`is_subset_of(parent)`** is the [`Attenuable`](capabilities.md#the-lattice)
   lattice rule: every child destination is subsumed by some parent destination;
-  `allow_http` and `mitm_enabled` may only go `false → true` toward the parent;
+  `allow_http`, `mitm_enabled` and each destination's `allow_private_addresses`
+  may only go `false → true` toward the parent (a child destination carries the
+  opt-in only when its subsuming parent does);
   `bandwidth_cap_bps` is `child ≤ parent` (a `None` parent is unlimited and
   subsumes any child; a `None` child is the widest setting and is only a subset
   of a `None` parent). The lattice has proptest + table coverage
@@ -286,6 +308,72 @@ and, at the proxy, by `ssh_destination_is_admitted_and_audited_as_ssh` and
 `bandwidth_cap_bps` field is modeled but not enforced (the reserved
 `bandwidth_exceeded` denial reason marks where enforcement will attach).
 
+## The resolved-address floor
+
+future/0158 (2026-10-29). The allow-list judges the NAME; the floor judges the
+ADDRESS that name resolves to, so an admitted name cannot carry a sandbox to
+this host's own loopback services, the
+link-local cloud-metadata address, or the LAN. It runs at row 6f, after every
+policy and capability row (a refused name never reaches DNS) and before
+`allowed`, on every backend (`serve` is the one site), and never for a `.mesh`
+host, which never resolves.
+
+- **Always forbidden, no override:** loopback (`127/8`, `::1`), "this network"
+  (all of `0/8`: Linux connects `0.0.0.0` to the local host, and the rest of
+  the block is source-only), link-local (`169.254/16`, `fe80/10`), multicast
+  (`224/4`, `ff00/8`), broadcast, `::`. An IPv6 address that embeds an IPv4
+  one — IPv4-mapped, IPv4-compatible, or NAT64 well-known (`/96`) — is judged
+  as its embedded address. Refused as `destination_address_forbidden`.
+- **Private, refused unless a destination opts in:** RFC 1918, CGNAT
+  (`100.64/10`), IPv6 unique-local (`fc00/7`), in the same embedded forms.
+  Refused as `destination_address_private` unless some destination that
+  admits the request under the protocol that admitted it carries
+  `allow_private_addresses` (an opted-in glob covers an exact row that does not
+  opt in; an opt-in under another protocol on the same port lends nothing).
+  The choice is per destination, not per policy (the operator's ruling of
+  2026-10-29), so a homelab recipe names exactly the LAN hosts it reaches.
+- **One bad answer refuses the whole name.** A mixed answer for an admitted
+  name is itself the rebinding signal, so the proxy never "dials the
+  survivors".
+- **The set is ONE**, `proxenos-capabilities/src/address.rs`, read at dial
+  and at the write doors.
+- **Write doors.** A destination naming `localhost` or any name whose last
+  label is `localhost` (exact or a glob's apex; label-anchored, so
+  `mylocalhost` passes) or a literal always-deny IPv4 address is refused
+  typed at the recipe store's insert and update and at `IssueCapability` /
+  `AttenuateCapability`'s child, never at decode: a stored row still lists
+  and revokes, and the floor refuses it at dial. A private address, literal or
+  resolved from a name, is judged at dial, not at write: the opt-in is set on
+  the stored row (`recipe allow-private`) whatever the row type. An update
+  judges the destinations it
+  adds or changes; a stored row it leaves unchanged is kept, still lists, and
+  is refused at dial. The address rule judges what an update adds or changes;
+  the mesh-shape rule still judges the whole policy at update
+  (`owed/release-readiness/t13/32`). The literal test reads only
+  the strict dotted quad; a numeric spelling the system resolver also reads
+  (`2130706433`, `0x7f.1`) passes the door and is refused at dial.
+- **Reaching a host service.** After this, a sandbox reaches a host service only
+  through a bind on the host's LAN address with the destination's opt-in, which
+  exposes that service to the LAN while it runs. The daemon-tier tests do
+  exactly that; the in-process tests use `with_loopback_upstream_for_tests`, a
+  test seam no production source names (pinned by a source-grep test).
+- **Residuals, stated.** 6to4 (`2002/16`) and Teredo embeddings, the local-use
+  NAT64 prefix (`/48`), deprecated site-local (`fec0/10`) and `240/4` are not
+  judged as embedded or forbidden: each reaches a relay or nothing, not this
+  host. The hosted adapters' own dials (inference, never egress) are outside
+  the proxy and outside this floor.
+
+The matcher speaks the policy's own grammar (future/0112, 2026-10-29):
+`DnsHostPattern::matches` refuses a connection target with an empty label, a
+leading or trailing dot past the one it strips, or a character outside
+`[a-z0-9.-]`, so `.github.com` and `x..github.com` no longer match
+`*.github.com`. The CONNECT parser stays loose on purpose: such a request is an
+audited `403 destination_not_in_policy`, not an unaudited `400`. The `.mesh`
+claim keeps its looser language, so no spelling can leave it for the resolver.
+The gortyn/3.2 known_hosts derivation keeps the OpenSSH-glob language, a
+superset of what the proxy now admits: it can keep a line for a name the proxy
+refuses (unreachable) but never drops one for a name it admits.
+
 ## Capability gating
 
 A `DnsAllowList` create is authorized twice over, by two different checks:
@@ -313,7 +401,8 @@ v1.0.** DNS is closed by the no-route posture, two ways:
 
 - A **proxy-aware** client (anything honoring `HTTPS_PROXY`) never resolves
   in-guest — it sends `CONNECT host:port` and the *daemon* resolves the name,
-  host-side, only after the policy match passes.
+  host-side, only after the policy and capability rows pass, then judges the
+  address (§"The resolved-address floor").
 - A **non-proxy-aware** client's resolver attempts fail immediately
   (`ENETUNREACH` / `ECONNREFUSED`) because the sandbox has no route off-box — so
   the DNS-exfiltration channel that the original design's NXDOMAIN resolver was
@@ -375,7 +464,10 @@ The **denial-reason strings** are an append-only set (`NETWORK_DENIAL_REASONS`):
 `mitm_with_brokered_credentials`, `bandwidth_exceeded` (reserved),
 `dns_resolution_failed`, `destination_unreachable`, `internal`, and the `.mesh`
 branch's four — `mesh_unavailable` (gortyn/5.1), `mesh_self_target`,
-`mesh_seat_unpinned`, `mesh_stream_limit` (gortyn/5.3). A round-trip
+`mesh_seat_unpinned`, `mesh_stream_limit` (gortyn/5.3) — and the
+resolved-address floor's two, `destination_address_forbidden` and
+`destination_address_private` (future/0158, 2026-10-29; the same change is
+the first emitter of `dns_resolution_failed`). A round-trip
 test (`network_denial_reason_strings_round_trip`) is the tripwire against silent
 renames. `protocol_not_allowed` is likewise reserved with no producer: under ADR
 0037 a declared host+port is admitted under its declared protocol
