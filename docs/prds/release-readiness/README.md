@@ -3453,17 +3453,27 @@ mac-dev; the patches, predictions and transcripts are under
       (`673c08cecafddce0`) `20261031-004837Z-42454-000000` 1 / 1;
     - the mesh door, at eb66ce11, `the_egress_gate_is_endpoint_dispatch_only` and
       `consumer_discriminant_threads_to_credential_resolved`: the door passing the
-      endpoint variant, X3c (`1c050b3ce2423a9b`) `20261031-024045Z-60163-000000` and
-      with a sandbox, X3d (`a6a8c1074bf88ff1`) `20261031-024152Z-75907-000000`, each
-      2 / 2; the gate alone, G1 (`2440f32ee5cb1dd1`) `20261031-024446Z-1703-000000`
+      endpoint variant, X3c (`fce3fa0bce206db6`) at f5c251c0
+      `20261031-070154Z-10892-000000` and with a sandbox, X3d (`a6a8c1074bf88ff1`) at
+      eb66ce11 `20261031-024152Z-75907-000000`, each 2 / 2; the gate alone, G1
+      (`2440f32ee5cb1dd1`) `20261031-024446Z-1703-000000` 1 / 1;
       1 / 1;
-    - the endpoint-arm tests on their real HTTP path, at eb66ce11, each 1 / 1:
+    - `EgressDenied`'s policy, at f5c251c0,
+      `serve_error_policy_methods_agree_with_the_contract`: `audit_as_denied` flipped, F1
+      (`0938cddd109afc47`) `20261031-065816Z-72792-000000` 1 / 1; `wire_reason` folded
+      into `internal`, F3 (`e0315c61d57255a6`) `20261031-070029Z-97065-000000` 1 / 1;
+      `failover_eligible` flipped, F2 (`90b5b83554b1ec8d`)
+      `20261031-065921Z-84956-000000` 4 / 1, the unit test alone, since `forward_chain`
+      matches `EgressDenied` before it asks that method; and that walk itself,
+      `a_denied_hosted_candidate_fails_over_to_a_local_one`, F4 (`147d786c81248f09`)
+      `20261031-070351Z-24129-000000` 1 / 1;
+    - the endpoint-arm tests on their real HTTP path, at eb66ce11 unless marked, each 1 / 1:
       `hosted_dispatch_is_unchanged_without_an_egress_authorizer` H1
       (`1981b840aed5d103`) `20261031-024258Z-90731-000000`;
       `an_egress_denial_refuses_before_the_credential_resolve` H2
-      (`fb8a95344d4d4763`, the gate moved below the resolve)
-      `20261031-024307Z-91781-000000` and H8 (`97fc52e68993e5f7`, the gate returning
-      another eligible variant) `20261031-024420Z-98975-000000`;
+      (`78eba76bc98486db`, the gate moved below the resolve) at f5c251c0
+      `20261031-070136Z-9955-000000` and H8 (`3edd635bb1d6a3e0`, the gate returning
+      another eligible variant) at f5c251c0 `20261031-070145Z-10433-000000`;
       `the_egress_gate_skips_local_sovereignty` H3
       (`9e3886a83d694f00`) `20261031-024316Z-92281-000000`;
       `the_egress_op_describes_the_resolved_candidate` H4a (`a8a421f906bc0fc8`)
@@ -3523,12 +3533,20 @@ mac-dev; the patches, predictions and transcripts are under
       `20261031-004816Z-40841-000000` (16); at 0c2afa3e
       `20261031-012637Z-41855-000000` (14), `20261031-012656Z-45963-000000` (843);
       at eb66ce11 `20261031-023940Z-47171-000000` (8),
-      `20261031-023947Z-47732-000000` (843).
+      `20261031-023947Z-47732-000000` (843); at f5c251c0
+      `20261031-065516Z-57293-000000` (11), `20261031-065712Z-60768-000000` (843).
   - **Tripwires, for the visibility.** The guarantee that another crate cannot name a
     consumer is the compiler's `pub(crate)`. `serve_target`'s two `compile_fail` doctests
-    are tripwires for its two plain openings, each proved by `discriminate-doc` at the
-    merged head: a root re-export, @@DOC_RUN_1@@; a public module with a public type,
-    @@DOC_RUN_2@@. Their limits are in `future/0150`'s residuals.
+    are tripwires for its two plain openings, each proved by `discriminate-doc` at
+    f5c251c0, the merged head: a root re-export, T1 (`86d16fde2470b227`)
+    `20261031-065810Z-72425-000000`, "selected 2, failed 1", the root-import doctest; a
+    public module with a public type, T2 (`94c947f02cd94818`)
+    `20261031-065812Z-72533-000000`, "selected 2, failed 1", the module-path doctest.
+    Control `20261031-065457Z-56524-000000`, "selected 2, failed 0". A renamed re-export
+    gets past both: T3 (`f0e634bc95ae170e`) `20261031-065813Z-72664-000000`, "selected 2,
+    failed 0". Read this suite by those lines, not its verdict: it records any nonzero
+    exit as VIOLATED, a zero-selected filter included (`20261031-065515Z-57216-000000`,
+    `INSTRUMENT:`, exit 3). Their limits are in `future/0150`'s residuals.
   - **Recorded, not pins.** Ten `cargo check` attempts to reach the consumer from
     outside the crate, each exit 101, at eb66ce11. Eight are caller-side and fail on the
     visibility whatever the spelling: the daemon naming `ServeConsumer`, a seventh argument

@@ -1,0 +1,21 @@
+diff --git a/crates/proxenos-endpoint/src/serve.rs b/crates/proxenos-endpoint/src/serve.rs
+index 1776ce59..350360a5 100644
+--- a/crates/proxenos-endpoint/src/serve.rs
++++ b/crates/proxenos-endpoint/src/serve.rs
+@@ -262,13 +262,13 @@ impl ServeError {
+             | ServeError::NotRoutable
+             | ServeError::HostedExcluded
+             | ServeError::Saturated
+-            | ServeError::MalformedBody => true,
++            | ServeError::MalformedBody
++            | ServeError::EgressDenied(_) => true,
+             // The DAEMON authorizer writes `grant.allowed`/`grant.denied` — it
+             // is where the posture, the grant id and the enforcement point
+             // are. A second row here would double-count, and this variant
+             // cannot reach the mesh handler in any case.
+-            ServeError::EgressDenied(_)
+-            | ServeError::CredentialUnavailable(_)
++            ServeError::CredentialUnavailable(_)
+             | ServeError::ConnectFailed(_)
+             | ServeError::UpstreamBodyRead(_)
+             | ServeError::Internal(_) => false,

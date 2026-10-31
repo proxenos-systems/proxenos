@@ -1,0 +1,15 @@
+diff --git a/crates/proxenos-endpoint/src/serve.rs b/crates/proxenos-endpoint/src/serve.rs
+index 1776ce59..90985eb2 100644
+--- a/crates/proxenos-endpoint/src/serve.rs
++++ b/crates/proxenos-endpoint/src/serve.rs
+@@ -213,8 +213,8 @@ impl ServeError {
+             // fast-rejects it `hosted_excluded` first. `audit_as_denied` is
+             // false, so this string can never enter the
+             // `mesh.inference_denied` vocabulary either.
+-            ServeError::EgressDenied(_) => "grant_denied",
+-            ServeError::CredentialUnavailable(_)
++            ServeError::EgressDenied(_)
++            | ServeError::CredentialUnavailable(_)
+             | ServeError::ConnectFailed(_)
+             | ServeError::UpstreamBodyRead(_)
+             | ServeError::Internal(_) => "internal",

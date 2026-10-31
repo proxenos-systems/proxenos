@@ -1,6 +1,6 @@
 # T13h (future/0150) splice batch
 
-> **Committed copy.** The `.claude/` paths below are the author's worktree, as run; they are not in this tree. Here, the patches sit beside this file, the transcripts are in `../macdev/`, and the later batches are in `../b142b188/`, `../0c2afa3e/`, `../bed061ec/`, `../03b2672b/` and `../eb66ce11/`. The
+> **Committed copy.** The `.claude/` paths below are the author's worktree, as run; they are not in this tree. Here, the patches sit beside this file, the transcripts are in `../macdev/`, and the later batches are in `../b142b188/`, `../0c2afa3e/`, `../bed061ec/`, `../03b2672b/`, `../eb66ce11/` and `../f5c251c0/`. The
 > batch script is a record of what ran, not a harness to re-run from a clean checkout.
 
 Authored by the independent splice verifier, 2026-10-30, at HEAD
