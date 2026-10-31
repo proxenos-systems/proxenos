@@ -1,8 +1,9 @@
 # owed/release-readiness/t8/07 — The mesh-cert fuzz seeds predate the odin run's coverage
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** cost
 > **Filed:** 2026-10-30 — T8.4 (B3), the odin fuzz run at 0aa6f0c5 (the operator, after the run)
+> **Fixed:** release-readiness/t8-07-fuzz-seeds (2026-10-30) — the merged corpus ships as one reproducible `<target>_seed_corpus.zip` per target beside the named seeds, and a replay of them reproduces the run's final cov/ft on its own build
 
 The committed seed corpora for the mesh-cert fuzz targets
 (`crates/proxenos-mesh-cert/fuzz/corpus/<target>/`) are the vector-derived

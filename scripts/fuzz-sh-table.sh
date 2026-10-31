@@ -59,7 +59,15 @@ case "${1:-} ${2:-}" in
     printf '{"packages":[{"name":"libfuzzer-sys","license":"%s"}]}\n' "${FAKE_LICENSE:-(MIT OR Apache-2.0) AND NCSA}" ;;
   "fuzz run")
     [ "$toolchain" = "+$FAKE_EXPECT_NIGHTLY" ] || bad_call
-    expected=(fuzz run --fuzz-dir "$FAKE_EXPECT_DIR" "$FAKE_EXPECT_TARGET" --)
+    expected=(fuzz run --fuzz-dir "$FAKE_EXPECT_DIR" "$FAKE_EXPECT_TARGET")
+    # A target with a seed archive: its corpus dir, then the extraction, which
+    # must hold the archive's entry while the run lasts.
+    if [ -n "${FAKE_EXPECT_ENTRY:-}" ]; then
+      [ -f "${7:-}/$FAKE_EXPECT_ENTRY" ] || bad_call
+      printf '%s\n' "$7" >"$FAKE_EXTRACTION_RECORD"
+      expected+=("$FAKE_EXPECT_DIR/corpus/$FAKE_EXPECT_TARGET" "$7")
+    fi
+    expected+=(--)
     case "$FAKE_EXPECT_MODE" in
       replay) expected+=(-runs=0 -timeout=30) ;;
       explore) expected+=("-max_total_time=$FAKE_EXPECT_SECONDS" -timeout=60) ;;
@@ -144,6 +152,48 @@ for target in voucher_decode verify_voucher verify_basic_voucher; do
   FAKE_EXPECT_DIR="$M" \
     row "explore-runs-$target-in-mesh-cert" 0 '' 'usage:|INSTRUMENT' -- explore "$target" 60
 done
+
+# A target's seed archive: extracted beside the named seeds, counted with them,
+# passed as the second corpus dir, and gone afterwards on every exit path.
+ARCHIVE="$M/corpus/verify_voucher_seed_corpus.zip"
+export FAKE_EXTRACTION_RECORD="$T/extraction"
+make_archive() { # the entries' names, each holding its own name
+  python3 -c 'import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    for name in sys.argv[2:]:
+        z.writestr(name, name)' "$ARCHIVE" "$@"
+}
+extraction_is_gone() {
+  local verdict=PASS
+  if [ ! -s "$FAKE_EXTRACTION_RECORD" ] || [ -e "$(cat "$FAKE_EXTRACTION_RECORD")" ]; then
+    verdict="FAIL (extraction not recorded, or still there)"
+    fails=$((fails + 1))
+  fi
+  echo "$verdict  $1-removes-the-extraction"
+  : >"$FAKE_EXTRACTION_RECORD"
+}
+make_archive h1 h2
+FAKE_EXPECT_DIR="$M" FAKE_EXPECT_ENTRY=h1 FAKE_TRANSCRIPT='INFO: seed corpus: files: 3 min: 2b max: 5b total: 9b rss: 40Mb' \
+  row replay-counts-the-archive-with-the-named-seeds 0 '^replay: verify_voucher — 3 seed\(s\) replayed clean' 'INSTRUMENT' -- replay verify_voucher
+extraction_is_gone replay
+FAKE_EXPECT_DIR="$M" FAKE_EXPECT_ENTRY=h1 FAKE_TRANSCRIPT='INFO: seed corpus: files: 1 min: 5b max: 5b total: 5b rss: 40Mb' \
+  row replay-refuses-a-run-that-skipped-the-archive 3 "^INSTRUMENT: libFuzzer did not report 'seed corpus: files: 3'" '' -- replay verify_voucher
+extraction_is_gone replay-instrument
+FAKE_EXPECT_DIR="$M" FAKE_EXPECT_ENTRY=h1 FAKE_EXIT=77 \
+  row replay-crash-with-an-archive-keeps-its-status 77 '^replay: verify_voucher — exited 77' 'INSTRUMENT' -- replay verify_voucher
+extraction_is_gone replay-crash
+FAKE_EXPECT_DIR="$M" FAKE_EXPECT_ENTRY=h2 \
+  row explore-passes-the-archive-second 0 '' 'usage:|INSTRUMENT' -- explore verify_voucher 60
+extraction_is_gone explore
+make_archive
+FAKE_EXPECT_DIR="$M" \
+  row replay-refuses-an-empty-archive 3 '^INSTRUMENT: empty seed archive for verify_voucher' '' -- replay verify_voucher
+printf 'not a zip' >"$ARCHIVE"
+FAKE_EXPECT_DIR="$M" \
+  row replay-refuses-a-corrupt-archive 3 '^INSTRUMENT: could not extract .*verify_voucher_seed_corpus\.zip' '' -- replay verify_voucher
+FAKE_EXPECT_DIR="$M" \
+  row explore-refuses-a-corrupt-archive 3 '^INSTRUMENT: could not extract ' '' -- explore verify_voucher 60
+rm -f "$ARCHIVE"
 
 # replay: libFuzzer's count rules (C25), then the status before the count (C24)
 FAKE_TRANSCRIPT="$SEED_LINE" \

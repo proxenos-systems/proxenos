@@ -131,7 +131,12 @@ signed by one of two keys under any pinned set; a voucher never passes both,
 each passes only its own tier, and away from the tier gate they refuse alike).
 The seeds under `fuzz/corpus/<target>/` are extracted from `tests/vectors/`
 and pinned by `fuzz_seeds_are_the_committed_vectors`;
-`voucher_decode/regression-*` are fuzzer finds kept as seeds. The pins and the
+`voucher_decode/regression-*` are fuzzer finds kept as seeds.
+`fuzz/corpus/<target>_seed_corpus.zip` holds the harvested rest, so a replay
+starts from T8.4's odin run's full coverage: that run's corpus merged
+(`-merge=1`, which `cargo fuzz cmin` wraps) into a fresh directory holding the
+named seeds, then built by `scripts/fuzz-seed-archive.py`, which gives the same
+bytes on any host. `scripts/fuzz.sh` extracts it for each run. The pins and the
 commands are the broker package's (`scripts/fuzz.sh`, see
 `crates/proxenos-ssh-agent-broker/README.md` §Fuzzing), and so is CI: ci.yml's
 `fuzz` job replays the three seed corpora, and `fuzz-explore.yml` explores
