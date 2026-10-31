@@ -1,0 +1,31 @@
+== voucher_decode merge (run corpus 903 files, out 452 files, 117064 bytes)
+MERGE-OUTER: 907 files, 4 in the initial corpus, 0 processed earlier
+MERGE-OUTER: 448 new files with 2078 new features added; 339 new coverage edges
+INFO: seed corpus: files: 452 min: 1b max: 3092b total: 117064b rss: 38Mb
+#453	DONE   cov: 813 ft: 2761 corp: 434/109Kb lim: 3092 exec/s: 0 rss: 52Mb
+== voucher_decode proof: scripts/fuzz.sh replay, archive + named seeds
+INFO: seed corpus: files: 452 min: 1b max: 3092b total: 117064b rss: 39Mb
+#453	DONE   cov: 813 ft: 2761 corp: 435/109Kb lim: 3092 exec/s: 0 rss: 52Mb
+replay: voucher_decode — 452 seed(s) replayed clean
+== verify_voucher merge (run corpus 1148 files, out 432 files, 69721 bytes)
+MERGE-OUTER: 1149 files, 1 in the initial corpus, 0 processed earlier
+MERGE-OUTER: 431 new files with 2228 new features added; 679 new coverage edges
+INFO: seed corpus: files: 432 min: 1b max: 3094b total: 69721b rss: 38Mb
+#433	DONE   cov: 1059 ft: 2554 corp: 420/67Kb lim: 3094 exec/s: 0 rss: 53Mb
+== verify_voucher proof: scripts/fuzz.sh replay, archive + named seeds
+INFO: seed corpus: files: 432 min: 1b max: 3094b total: 69721b rss: 38Mb
+#433	DONE   cov: 1059 ft: 2554 corp: 414/66Kb lim: 3094 exec/s: 0 rss: 53Mb
+replay: verify_voucher — 432 seed(s) replayed clean
+== verify_basic_voucher merge (run corpus 868 files, out 418 files, 59097 bytes)
+MERGE-OUTER: 869 files, 1 in the initial corpus, 0 processed earlier
+MERGE-OUTER: 417 new files with 2173 new features added; 675 new coverage edges
+INFO: seed corpus: files: 418 min: 1b max: 3218b total: 59097b rss: 38Mb
+#419	DONE   cov: 1080 ft: 2524 corp: 399/56Kb lim: 3218 exec/s: 0 rss: 53Mb
+== verify_basic_voucher proof: scripts/fuzz.sh replay, archive + named seeds
+INFO: seed corpus: files: 418 min: 1b max: 3218b total: 59097b rss: 38Mb
+#419	DONE   cov: 1080 ft: 2524 corp: 398/55Kb lim: 3218 exec/s: 0 rss: 53Mb
+replay: verify_basic_voucher — 418 seed(s) replayed clean
+== archives on odin
+d817f8a847c5be40251a171bb4ca0b695f4909f5dcc1ce1decce50a048ac8619 verify_basic_voucher_seed_corpus.zip
+0d74932a219767588b09c57f50c59d407b9103b194aefb5f186befb276e7680a verify_voucher_seed_corpus.zip
+6ca964958248c15f77db285a5fef6fa25663e81f1b558f0ae9f1b186a230ea48 voucher_decode_seed_corpus.zip

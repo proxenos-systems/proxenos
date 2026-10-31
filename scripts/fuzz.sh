@@ -26,7 +26,8 @@
 #
 # Exit codes: 0 the run passed · 2 usage · 3 INSTRUMENT (the instrument could
 # not measure — the nightly or the pinned cargo-fuzz missing, the lock
-# missing or stale, an empty corpus, libFuzzer not reporting the seed count)
+# missing or stale, an empty corpus, a seed archive that is corrupt, empty or
+# has nowhere to extract to, libFuzzer not reporting the seed count)
 # · anything else is libFuzzer's own (a crash or timeout, its artifact path
 # in the output; a build error, cargo's). The exit status is judged BEFORE
 # the seed-count line is looked for: libFuzzer prints that line only after
@@ -106,7 +107,10 @@ trap '[ -z "$SEED_ARCHIVE_DIR" ] || rm -rf "$SEED_ARCHIVE_DIR"' EXIT
 extract_seed_archive() {
   local zip="$1/corpus/$2_seed_corpus.zip"
   [ -e "$zip" ] || return 0
-  SEED_ARCHIVE_DIR="$(mktemp -d)"
+  # Checked: an empty directory would extract into the repo root, and the run
+  # would then read as a clean replay of the named seeds alone.
+  SEED_ARCHIVE_DIR="$(mktemp -d)" \
+    || instrument "could not make a temp dir for $zip" "check TMPDIR and its free space"
   python3 -m zipfile -e "$zip" "$SEED_ARCHIVE_DIR" >/dev/null 2>&1 \
     || instrument "could not extract $zip" "restore it (git checkout -- $zip); python3 on PATH"
 }
@@ -206,7 +210,7 @@ replay() {
   fi
   if ! grep -qE "^INFO: seed corpus: files: $n " "$log"; then
     rm -f "$log"
-    instrument "libFuzzer did not report 'seed corpus: files: $n' for $target" "the seeds were not all read; check $dir and the output above"
+    instrument "libFuzzer did not report 'seed corpus: files: $n' for $target" "the seeds were not all read; check $dir${SEED_ARCHIVE_DIR:+, its seed archive} and the output above"
   fi
   rm -f "$log"
   echo "replay: $target — $n seed(s) replayed clean"

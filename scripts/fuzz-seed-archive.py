@@ -23,20 +23,22 @@ def main():
         sys.exit(__doc__)
     merged, named, output = map(pathlib.Path, sys.argv[1:])
     seeds = {p.read_bytes() for p in named.iterdir() if p.is_file()}
-    entries = 0
+    entries = [
+        (path.name, path.read_bytes())
+        for path in sorted(p for p in merged.iterdir() if p.is_file())
+    ]
+    entries = [(name, data) for name, data in entries if data not in seeds]
+    # Refused before the output is opened: a wrong path must not truncate a
+    # committed archive.
+    if not entries:
+        sys.exit(f"{merged}: nothing beyond the named seeds")
     with zipfile.ZipFile(output, "w", zipfile.ZIP_STORED) as archive:
-        for path in sorted(p for p in merged.iterdir() if p.is_file()):
-            data = path.read_bytes()
-            if data in seeds:
-                continue
-            info = zipfile.ZipInfo(path.name, date_time=(1980, 1, 1, 0, 0, 0))
+        for name, data in entries:
+            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
             info.create_system = 3
             info.external_attr = 0o100644 << 16
             archive.writestr(info, data)
-            entries += 1
-    if entries == 0:
-        sys.exit(f"{merged}: nothing beyond the named seeds")
-    print(f"{output}: {entries} entries, {output.stat().st_size} bytes")
+    print(f"{output}: {len(entries)} entries, {output.stat().st_size} bytes")
 
 
 main()

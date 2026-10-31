@@ -15,7 +15,7 @@
 
 **[06](./06-the-paid-relays-voucher-token-has-no-length-cap-before-decode.md)** The paid relay's voucher token has no length cap before decode — Owed · hardening · second-opinion.
 
-**[07](./07-the-mesh-cert-fuzz-seeds-predate-the-odin-run.md)** The mesh-cert fuzz seeds predate the odin run's coverage — Fixed · hardening · cost. Fixed: release-readiness/t8-07-fuzz-seeds (2026-10-30) — the merged corpus ships as one reproducible `<target>_seed_corpus.zip` per target beside the named seeds, and a replay of them reproduces the run's final cov/ft on its own build
+**[07](./07-the-mesh-cert-fuzz-seeds-predate-the-odin-run.md)** The mesh-cert fuzz seeds predate the odin run's coverage — Fixed · hardening · cost. Fixed: PR #792 (2026-10-30) — the merged corpus ships as one reproducible `<target>_seed_corpus.zip` per target beside the named seeds, and a replay of them reproduces the run's final cov/ft on its own build (`results/transcripts/T8.4/t8-07-harvest/odin-harvest.txt`)
 
 <!-- owed/release-readiness/t8/08: unfiled -->
 
