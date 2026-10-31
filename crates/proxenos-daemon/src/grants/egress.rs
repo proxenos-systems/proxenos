@@ -963,6 +963,57 @@ mod tests {
         spans
     }
 
+    /// Every daemon source file, for the scans below.
+    fn daemon_sources() -> Vec<std::path::PathBuf> {
+        fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).expect("read daemon src") {
+                let path = entry.expect("dir entry").path();
+                if path.is_dir() {
+                    rs_files(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        rs_files(
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")),
+            &mut files,
+        );
+        files
+    }
+
+    /// The mesh door's consumer is fixed at `serve_target`. `serve_target_as`
+    /// is `pub` for the endpoint's integration tests, and a daemon caller could
+    /// fire this seat's gate on a peer's request, name a sandbox on its row and
+    /// relabel `credential.resolved` (future/0150), with every behaviour test
+    /// green. So the source is the assertion. Comments and literals are blanked.
+    #[test]
+    fn no_daemon_source_calls_the_consumer_choosing_serve_door() {
+        let sources: Vec<_> = daemon_sources()
+            .into_iter()
+            .map(|path| {
+                let code = code_only(&std::fs::read_to_string(&path).expect("read source"));
+                (path, code)
+            })
+            .collect();
+        assert!(
+            sources
+                .iter()
+                .any(|(_, code)| code.contains("serve_target(")),
+            "the mesh door's own call was not read"
+        );
+        let offenders: Vec<_> = sources
+            .iter()
+            .filter(|(_, code)| code.contains("serve_target_as"))
+            .map(|(path, _)| path)
+            .collect();
+        assert!(
+            offenders.is_empty(),
+            "calls the test-only door: {offenders:?}"
+        );
+    }
+
     /// A STRUCTURAL tripwire, not a behavioral one: a grant verdict is not
     /// cancellation-safe past the ledger await — `proxenos_grants::verify`
     /// commits a spend inside `try_spend` — so no daemon call site may run a
@@ -1008,19 +1059,8 @@ mod tests {
              awaits the ledger, so each is a spending entry: add it to SPENDING_CALLS."
         );
 
-        fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            for entry in std::fs::read_dir(dir).expect("read daemon src") {
-                let path = entry.expect("dir entry").path();
-                if path.is_dir() {
-                    rs_files(&path, out);
-                } else if path.extension().is_some_and(|e| e == "rs") {
-                    out.push(path);
-                }
-            }
-        }
         let src = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
-        let mut files = Vec::new();
-        rs_files(src, &mut files);
+        let files = daemon_sources();
         assert!(!files.is_empty(), "scanned zero daemon sources");
         let (mut calls, mut offenders) = (std::collections::BTreeMap::new(), Vec::new());
         for path in &files {
