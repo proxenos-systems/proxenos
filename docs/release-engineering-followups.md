@@ -1013,20 +1013,28 @@ links here rather than carrying the detail inline.
   fixture get grouped security PRs. The fixture qualifies because CI's
   linux job sets `PROXENOS_REQUIRE_SECCOMP_PROBE`: a probe test that gives
   up without running the probe (a failed build included) fails there
-  instead of skipping green. For the root: the two coexisting windows-crate
-  generations (Tauri's 0.61 vs netwatch's 0.62) make wide-range lock edges
-  meta-stable — Dependabot and plain `cargo update` alike re-roll wmi's
-  `windows-core` edge into a Windows-lane-only cold-cache compile break
-  (PR #187 was the exhibit), and a targeted `cargo update -p` re-rolls
-  wide-range edges too (one z3 bump re-pointed 23, 14 of them windows-sys,
-  2026-10-08) — so root
+  instead of skipping green. For the root: Dependabot, plain `cargo update`
+  and a targeted `cargo update -p` all re-roll wide-range lock edges (one z3
+  bump re-pointed 23, 14 of them windows-sys, 2026-10-08; #791's updater bump
+  flipped 14, and its `nix` bump `prctl`'s `nix` edge). While the graph held two
+  windows-crate generations, that re-rolled wmi's `windows-core` edge into a
+  Windows-lane-only cold-cache compile break (PR #187 was the exhibit). So root
   remediation stays a reviewed `cargo update` with each flipped edge
-  hand-rebound, guarded by proxenos-audit's
-  `cargo_lock_windows_family_edges_are_consistent` tripwire. The lock
-  carries four such hand-rebinds since 2026-10-12 (T9's `tauri-utils`
-  update): `generator`, `iana-time-zone`, `winapi-util` and `wmi` point at
-  their pre-update windows-family targets, and the next `cargo update`
-  re-rolls them again. That tripwire
+  hand-rebound, found by diffing each package's dependency list (a
+  name-and-version diff can't see a flip), and guarded by proxenos-audit's
+  `cargo_lock_windows_family_edges_are_consistent` tripwire. Since #791 the
+  graph holds one `windows` / `windows-core` family, 0.62, because `tauri` 2.12
+  left 0.61, so the tripwire checks nothing until a dependency brings a second
+  family back. The lock carries 15 hand-rebinds since 2026-10-30 (#791):
+  `prctl` (`nix` 0.31.3, because `zip` 9.0.5 needs ^0.31.3), `prost-build`
+  (`heck` 0.4.1), `num_enum_derive` (`proc-macro-crate` 1.3.1), `winapi-util`
+  (`windows-sys` 0.48), `anstyle-query`, `anstyle-wincon`, `socket2` and
+  `uds_windows` (`windows-sys` 0.60), and `dirs-sys`, `errno`, `nu-ansi-term`,
+  `rustix`, `rustls-platform-verifier`, `seize` and `tempfile` (`windows-sys`
+  0.59). They point at their pre-update targets, and the next `cargo update`
+  re-rolls them again. `generator`, `iana-time-zone` and `wmi`, hand-rebound
+  on 2026-10-12, moved to 0.62 with #791 because their old targets left the
+  lock. That tripwire
   reads the root `Cargo.lock` only. `ee/`'s lock has none of the
   `windows` / `windows-core` / `wmi` crates behind #187; it does carry
   `windows-sys`, whose edges can re-roll, but nothing builds `ee/` for

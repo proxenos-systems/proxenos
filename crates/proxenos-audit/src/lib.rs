@@ -2047,9 +2047,8 @@ mod tests {
         }
     }
 
-    /// Cargo.lock is meta-stable around the two coexisting `windows`-crate
-    /// generations (the Tauri stack pins the 0.61 family, iroh's netwatch the
-    /// 0.62 one): `wmi`'s over-wide `>=0.59, <0.63` reqs let ANY
+    /// Cargo.lock is meta-stable whenever it holds two `windows`-crate
+    /// generations: `wmi`'s over-wide `>=0.59, <0.63` reqs let ANY
     /// re-resolution — plain `cargo update` and Dependabot's resolver alike
     /// (both observed, 2026-08-08) — rebind its `windows-core` edge to a
     /// different family than its `windows` edge. That mismatch only fails to
@@ -2058,9 +2057,12 @@ mod tests {
     /// as a baffling red on an unrelated PR. Assert every lock stanza naming
     /// both a `windows` and a `windows-core` dependency keeps them in one
     /// 0.MINOR family, so a re-rolled edge fails every lane immediately.
+    /// Since #791 the graph holds one family (`tauri` 2.12 joined netwatch on
+    /// 0.62), so this checks nothing until a dependency brings a second back;
+    /// it stays for that day.
     /// To unstick a failure: hand-rebind the flipped edge in the stanza's
     /// dependency list (both versions remain in the graph; the req admits
-    /// both) — or drop this test if the graph unifies on one family for good.
+    /// both).
     #[test]
     fn cargo_lock_windows_family_edges_are_consistent() {
         let lock = read_workspace_doc("Cargo.lock");
