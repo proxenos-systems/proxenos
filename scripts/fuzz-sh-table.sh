@@ -20,6 +20,8 @@ cd "$(dirname "$0")/.."
 
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
+FAKE_REAL_MKTEMP="$(command -v mktemp)"
+export FAKE_REAL_MKTEMP
 B="$T/crates/proxenos-ssh-agent-broker/fuzz"
 M="$T/crates/proxenos-mesh-cert/fuzz"
 mkdir -p "$T/bin" "$B" "$M"
@@ -84,9 +86,10 @@ EOF
 # check it is gone on any exit path, or fails on request.
 cat >"$T/bin/mktemp" <<'EOF'
 #!/usr/bin/env bash
-[ "${1:-}" = -d ] || exec /usr/bin/mktemp "$@"
+[ "${1:-}" = -d ] || exec "$FAKE_REAL_MKTEMP" "$@"
 [ -z "${FAKE_MKTEMP_D_FAILS:-}" ] || exit 1
-dir="$(/usr/bin/mktemp -d)" || exit 1
+[ -z "${FAKE_MKTEMP_D_PRINTS_NOTHING:-}" ] || exit 0
+dir="$("$FAKE_REAL_MKTEMP" -d)" || exit 1
 printf '%s\n' "$dir" >"$FAKE_EXTRACTION_RECORD"
 printf '%s\n' "$dir"
 EOF
@@ -130,7 +133,7 @@ row() {
     FAKE_EXPECT_DIR="${FAKE_EXPECT_DIR:-$B}" \
     FAKE_EXPECT_NIGHTLY="$nightly" FAKE_EXPECT_MODE="${1:-}" \
     FAKE_EXPECT_TARGET="${2:-}" FAKE_EXPECT_SECONDS="${3:-}" \
-    scripts/fuzz.sh "$@" 2>&1)"
+    "${FUZZ_SH:-scripts/fuzz.sh}" "$@" 2>&1)"
   got=$?
   local verdict=PASS
   [ "$got" = "$want" ] || verdict="FAIL (exit $got, want $want)"
@@ -189,26 +192,45 @@ extraction_is_gone() {
   echo "$verdict  $1-removes-the-extraction"
   : >"$FAKE_EXTRACTION_RECORD"
 }
-make_archive h1 h2
-FAKE_EXPECT_DIR="$M" FAKE_EXPECT_ENTRY=h1 FAKE_TRANSCRIPT='INFO: seed corpus: files: 3 min: 2b max: 5b total: 9b rss: 40Mb' \
+make_archive table-entry-1 table-entry-2
+FAKE_EXPECT_DIR="$M" FAKE_EXPECT_ENTRY=table-entry-1 FAKE_TRANSCRIPT='INFO: seed corpus: files: 3 min: 2b max: 5b total: 9b rss: 40Mb' \
   row replay-counts-the-archive-with-the-named-seeds 0 '^replay: verify_voucher — 3 seed\(s\) replayed clean' 'INSTRUMENT' -- replay verify_voucher
 extraction_is_gone replay
-FAKE_EXPECT_DIR="$M" FAKE_EXPECT_ENTRY=h1 FAKE_TRANSCRIPT='INFO: seed corpus: files: 1 min: 5b max: 5b total: 5b rss: 40Mb' \
+FAKE_EXPECT_DIR="$M" FAKE_EXPECT_ENTRY=table-entry-1 FAKE_TRANSCRIPT='INFO: seed corpus: files: 1 min: 5b max: 5b total: 5b rss: 40Mb' \
   row replay-refuses-a-run-that-skipped-the-archive 3 "^INSTRUMENT: libFuzzer did not report 'seed corpus: files: 3'" '' -- replay verify_voucher
 extraction_is_gone replay-instrument
-FAKE_EXPECT_DIR="$M" FAKE_EXPECT_ENTRY=h1 FAKE_EXIT=77 \
+FAKE_EXPECT_DIR="$M" FAKE_EXPECT_ENTRY=table-entry-1 FAKE_EXIT=77 \
   row replay-crash-with-an-archive-keeps-its-status 77 '^replay: verify_voucher — exited 77' 'INSTRUMENT' -- replay verify_voucher
 extraction_is_gone replay-crash
-FAKE_EXPECT_DIR="$M" FAKE_EXPECT_ENTRY=h2 \
+FAKE_EXPECT_DIR="$M" FAKE_EXPECT_ENTRY=table-entry-2 \
   row explore-passes-the-archive-second 0 '' 'usage:|INSTRUMENT' -- explore verify_voucher 60
 extraction_is_gone explore
-# No temp dir: refused, and nothing extracted into the repo root (h1 would land
-# there); the run must not read as a clean replay of the named seeds alone.
+# No temp dir, whether mktemp fails or prints nothing: refused, and nothing
+# extracted where fuzz.sh runs, its own repo root; the run must not read as a
+# clean replay of the named seeds alone. These rows run a COPY of fuzz.sh under
+# the scratch tree, so a regression lands its files there, never in the real repo.
+mkdir -p "$T/scripts"
+cp scripts/fuzz.sh "$T/scripts/fuzz.sh"
+no_extraction_in_the_repo_root() {
+  local verdict=PASS entry
+  for entry in table-entry-1 table-entry-2; do
+    if [ -e "$T/$entry" ]; then
+      verdict="FAIL (extracted $entry into the repo root)"
+      rm -f "$T/$entry"
+    fi
+  done
+  [ "$verdict" = PASS ] || fails=$((fails + 1))
+  echo "$verdict  $1-extracts-nothing-into-the-repo-root"
+}
 for mode in "replay verify_voucher" "explore verify_voucher 60"; do
   # shellcheck disable=SC2086
-  FAKE_EXPECT_DIR="$M" FAKE_MKTEMP_D_FAILS=1 \
-    row "${mode%% *}-refuses-without-a-temp-dir" 3 '^INSTRUMENT: could not make a temp dir' 'replayed clean' -- $mode
-  if [ -e h1 ]; then echo "FAIL  ${mode%% *}-extracted-into-the-repo-root"; fails=$((fails + 1)); fi
+  FUZZ_SH="$T/scripts/fuzz.sh" FAKE_EXPECT_DIR="$M" FAKE_MKTEMP_D_FAILS=1 \
+    row "${mode%% *}-refuses-when-mktemp-fails" 3 '^INSTRUMENT: could not make a temp dir' 'replayed clean' -- $mode
+  no_extraction_in_the_repo_root "${mode%% *}-mktemp-fails"
+  # shellcheck disable=SC2086
+  FUZZ_SH="$T/scripts/fuzz.sh" FAKE_EXPECT_DIR="$M" FAKE_MKTEMP_D_PRINTS_NOTHING=1 \
+    row "${mode%% *}-refuses-when-mktemp-prints-nothing" 3 '^INSTRUMENT: could not make a temp dir' 'replayed clean' -- $mode
+  no_extraction_in_the_repo_root "${mode%% *}-mktemp-prints-nothing"
 done
 empty_archive
 FAKE_EXPECT_DIR="$M" \

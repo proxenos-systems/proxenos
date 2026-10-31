@@ -107,9 +107,11 @@ trap '[ -z "$SEED_ARCHIVE_DIR" ] || rm -rf "$SEED_ARCHIVE_DIR"' EXIT
 extract_seed_archive() {
   local zip="$1/corpus/$2_seed_corpus.zip"
   [ -e "$zip" ] || return 0
-  # Checked: an empty directory would extract into the repo root, and the run
-  # would then read as a clean replay of the named seeds alone.
-  SEED_ARCHIVE_DIR="$(mktemp -d)" \
+  # The directory itself, not mktemp's status: an empty name would extract into
+  # the repo root, and the run would then read as a clean replay of the named
+  # seeds alone.
+  SEED_ARCHIVE_DIR="$(mktemp -d)"
+  [ -d "$SEED_ARCHIVE_DIR" ] \
     || instrument "could not make a temp dir for $zip" "check TMPDIR and its free space"
   python3 -m zipfile -e "$zip" "$SEED_ARCHIVE_DIR" >/dev/null 2>&1 \
     || instrument "could not extract $zip" "restore it (git checkout -- $zip); python3 on PATH"

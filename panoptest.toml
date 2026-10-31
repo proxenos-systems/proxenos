@@ -290,8 +290,9 @@ description = "every mutant of the ssh-agent protocol core (framing, allow-list,
 # The ssh-agent protocol core's cargo-fuzz targets, driven through
 # scripts/fuzz.sh (the ONE home of the pinned nightly date). Generic parser:
 # exit 0 Met, nonzero Violated. The script's own instrument faults (nightly
-# or cargo-fuzz missing, the fuzz lock missing/stale, an empty corpus, the
-# seed count not reported) print one `INSTRUMENT: …` line and exit 3, which
+# or cargo-fuzz missing, the fuzz lock missing/stale, an empty corpus, a seed
+# archive that is corrupt, empty or has nowhere to extract to, the seed count
+# not reported) print one `INSTRUMENT: …` line and exit 3, which
 # panoptest 0.4.2 records as an ordinary VIOLATED — never instrument_error
 # (docs/future/0108). In the `fuzz-replay` gate the failing MEMBER's name is
 # what tells them apart: `fuzz-preflight` fails first, before any target runs.

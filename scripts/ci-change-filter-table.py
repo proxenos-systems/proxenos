@@ -29,7 +29,7 @@ LANES = {
     "fuzz": ["crates/proxenos-ssh-agent-broker/src/tbs.rs", "crates/proxenos-grants/src/lib.rs",
              "crates/proxenos-mesh-cert/src/lib.rs", "Cargo.toml", "Cargo.lock",
              "rust-toolchain.toml", ".cargo/config.toml", "scripts/fuzz.sh",
-             "scripts/fuzz-sh-table.sh", "scripts/ci-change-filter.sh", "panoptest.toml",
+             "scripts/fuzz-sh-table.sh", "scripts/fuzz-seed-archive.py", "scripts/ci-change-filter.sh", "panoptest.toml",
              ".github/workflows/ci.yml", ".github/workflows/fuzz-explore.yml"],
     "review-probe": [".github/workflows/claude-code-review.yml", "tools/review/probe-permissions.py",
                      ".claude/settings.json", ".claude/skills/testing/SKILL.md", ".mcp.json"],
