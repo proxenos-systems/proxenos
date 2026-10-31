@@ -2102,7 +2102,9 @@ mod tests {
     /// 0.MINOR family, so a re-rolled edge fails every lane immediately.
     /// Since #791 the graph holds one family (`tauri` 2.12 joined netwatch on
     /// 0.62), so this holds until a dependency brings a second version of
-    /// either crate back.
+    /// either crate back. It compares only these two crates, and by 0.MINOR:
+    /// `windows-result` and its siblings go unchecked, and a 1.x release of
+    /// either crate needs this rewritten (`owed/release-readiness/t9/28`).
     /// To unstick a failure: hand-rebind the flipped edge in the stanza's
     /// dependency list (both versions remain in the graph; the req admits
     /// both).

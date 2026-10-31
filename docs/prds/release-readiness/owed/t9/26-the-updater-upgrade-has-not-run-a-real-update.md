@@ -32,8 +32,9 @@ bare `src/updater.rs` and `Cargo.toml` anchors below name:
 
 ## What is untested
 
-- Download → install → relaunch on the 2.14.1 updater.
-- First launch on `tauri` 2.12, `wry` and `tao`.
+- Download → install on the 2.14.1 updater, and the relaunch on `tauri-plugin-process` 2.4.0, which #791 also
+  moved (`app/src/lib/panes/SettingsPane.svelte:184`).
+- First launch on `tauri` 2.12, `wry` and `tao`, and `tauri-plugin-dialog` 2.8.3's file picker.
 
 ## The test
 
@@ -47,8 +48,9 @@ this updater.
 
 - **No exposure today:** no releases exist, so no installed app can take an update from the feed. Beta
   updates are manual (`docs/prds/release-readiness/README.md:289`).
-- **The installed side is what counts:** vN must carry 2.14.1 or newer, because the installed app's updater
-  performs the update. A run starting from an older vN would test the old updater.
+- **The installed side is what counts:** vN must be built from #791's merge or later, because the installed
+  app's updater and process plugin perform the update. A run starting from an older vN, or from an earlier
+  commit on #791's branch, would test other code.
 
 ## Done when
 
@@ -56,3 +58,6 @@ Acceptance #7 passes on the 2.14.1 updater or newer, before the first public rel
 run recorded by an after-action entry rather than a status line. That is the date ruling
 rr-zip-advisory-82-1 named as "the first release that turns in-app updates on": no in-app-update switch
 exists, beta updates are manual, and the endpoint and key already ship in `app/src-tauri/tauri.conf.json`.
+Precisely, it means before the first tag: `release.yml`'s `updater-manifest` job is tag-gated, so neither a
+dispatch nor the public flip gives the feed anything to serve, and the first tag gives every installed build
+its first update.

@@ -31,7 +31,8 @@ nine days later, and #791 took the four pairs to none.
 ## Bounds
 
 - **Builds only:** it stops a build, not an installed app.
-- **Not fixed by #791's move:** the next `cargo update` or bun re-resolve can open a mismatch again.
+- **Not fixed by #791's move:** it moved lock entries, and the manifests still float (`"2"` in Cargo, `^2` in
+  `package.json`), so the next `cargo update` or bun re-resolve can open a mismatch again.
 - **The check itself is fast:** it reports before any compile.
 
 ## Done when
