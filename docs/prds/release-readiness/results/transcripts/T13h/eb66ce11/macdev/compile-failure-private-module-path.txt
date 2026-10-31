@@ -1,0 +1,20 @@
+patch: .claude/splices-t13h/eb66ce11/CF-private-module-path.patch
+command: cargo check -p proxenos-daemon
+exit code: 101
+
+    Checking proxenos-endpoint v0.31.0 (/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/crates/proxenos-endpoint)
+    Checking proxenos-daemon v0.31.0 (/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/crates/proxenos-daemon)
+error[E0603]: module `serve` is private
+  --> crates/proxenos-daemon/src/inference.rs:43:24
+   |
+43 | use proxenos_endpoint::serve::serve_resolved as door;
+   |                        ^^^^^ private module
+   |
+note: the module `serve` is defined here
+  --> crates/proxenos-endpoint/src/lib.rs:29:1
+   |
+29 | mod serve;
+   | ^^^^^^^^^
+
+For more information about this error, try `rustc --explain E0603`.
+error: could not compile `proxenos-daemon` (bin "proxd") due to 1 previous error

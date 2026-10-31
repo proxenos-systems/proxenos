@@ -1,0 +1,15 @@
+diff --git a/crates/proxenos-endpoint/src/serve.rs b/crates/proxenos-endpoint/src/serve.rs
+index a31a13a1..36d1561b 100644
+--- a/crates/proxenos-endpoint/src/serve.rs
++++ b/crates/proxenos-endpoint/src/serve.rs
+@@ -378,7 +378,9 @@ pub async fn serve_target(
+         // The ONE consumer of this door, and not the caller's to choose: another
+         // could fire this seat's egress gate on a peer's request, name a sandbox
+         // on its row and relabel `credential.resolved` (`docs/future/0150`).
+-        ServeConsumer::MeshDispatch,
++        ServeConsumer::EndpointDispatch {
++            requester: Some(SandboxId(uuid::Uuid::nil())),
++        },
+     )
+     .await
+ }

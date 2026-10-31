@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-endpoint/src/serve.rs b/crates/proxenos-endpoint/src/serve.rs
+index a31a13a1..095f0175 100644
+--- a/crates/proxenos-endpoint/src/serve.rs
++++ b/crates/proxenos-endpoint/src/serve.rs
+@@ -468,7 +468,7 @@ pub(crate) async fn serve_resolved(
+             provider: proxenos_pools::types::backend_kind_str(backend.kind).to_string(),
+             // VERBATIM. The host derivation is the daemon's, in the one place
+             // it can also be audited (see `EgressOp::endpoint_url`).
+-            endpoint_url: backend.endpoint_url.clone(),
++            endpoint_url: backend.endpoint_url.trim_end_matches("/v1").to_string(),
+             model: pool.model_variant_id.clone(),
+             request_class: request_class_of(state, pool).await,
+         };

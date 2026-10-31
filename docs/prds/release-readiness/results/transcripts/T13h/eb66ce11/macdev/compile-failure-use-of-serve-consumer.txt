@@ -1,0 +1,44 @@
+patch: .claude/splices-t13h/eb66ce11/CF-use-of-serve-consumer.patch
+command: cargo check -p proxenos-daemon
+exit code: 101
+
+    Checking hyper v1.10.1
+    Checking n0-future v0.3.2
+    Checking backon v1.6.0
+    Checking num-bigint-dig v0.8.6
+    Checking tracing-subscriber v0.3.23
+    Checking rsa v0.9.10
+    Checking hyper-util v0.1.20
+    Checking n0-watcher v1.0.0
+    Checking ssh-key v0.6.7
+    Checking netwatch v0.19.3
+    Checking hyper-rustls v0.27.9
+    Checking igd-next v0.17.1
+    Checking axum v0.8.9
+    Checking proxenos-ssh-agent-broker v0.31.0 (/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/crates/proxenos-ssh-agent-broker)
+    Checking reqwest v0.13.4
+    Checking reqwest v0.12.28
+    Checking portmapper v0.19.3
+    Checking n0-dns-resolver v0.1.0
+    Checking proxenos-backends v0.31.0 (/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/crates/proxenos-backends)
+    Checking iroh-dns v1.3.0
+    Checking iroh-relay v1.2.0
+    Checking proxenos-endpoint v0.31.0 (/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/crates/proxenos-endpoint)
+    Checking iroh v1.2.0 (/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/third_party/iroh)
+    Checking iroh-mdns-address-lookup v0.4.0
+    Checking proxenos-ipc v0.31.0 (/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/crates/proxenos-ipc)
+    Checking proxenos-sandbox v0.31.0 (/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/crates/proxenos-sandbox)
+    Checking proxenos-mesh v0.31.0 (/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/crates/proxenos-mesh)
+    Checking proxenos-recipes v0.31.0 (/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/crates/proxenos-recipes)
+    Checking proxenos-kernel v0.31.0 (/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/crates/proxenos-kernel)
+    Checking proxenos-daemon v0.31.0 (/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/crates/proxenos-daemon)
+error[E0432]: unresolved import `proxenos_endpoint::ServeConsumer`
+  --> crates/proxenos-daemon/src/inference.rs:43:5
+   |
+43 | use proxenos_endpoint::ServeConsumer;
+   |     ^^^^^^^^^^^^^^^^^^^-------------
+   |                        |
+   |                        no `ServeConsumer` in the root
+
+For more information about this error, try `rustc --explain E0432`.
+error: could not compile `proxenos-daemon` (bin "proxd") due to 1 previous error

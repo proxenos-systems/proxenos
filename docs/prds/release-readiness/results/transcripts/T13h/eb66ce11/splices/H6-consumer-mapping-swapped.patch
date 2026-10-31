@@ -1,0 +1,17 @@
+diff --git a/crates/proxenos-endpoint/src/serve.rs b/crates/proxenos-endpoint/src/serve.rs
+index a31a13a1..296211b1 100644
+--- a/crates/proxenos-endpoint/src/serve.rs
++++ b/crates/proxenos-endpoint/src/serve.rs
+@@ -496,10 +496,10 @@ pub(crate) async fn serve_resolved(
+     let secret = match &backend.credential {
+         Some(cid) => {
+             let resolve_consumer = match consumer {
+-                ServeConsumer::EndpointDispatch { .. } => ResolveConsumer::EndpointDispatch {
++                ServeConsumer::EndpointDispatch { .. } => ResolveConsumer::MeshDispatch {
+                     backend_id: backend.id.0.to_string(),
+                 },
+-                ServeConsumer::MeshDispatch => ResolveConsumer::MeshDispatch {
++                ServeConsumer::MeshDispatch => ResolveConsumer::EndpointDispatch {
+                     backend_id: backend.id.0.to_string(),
+                 },
+             };

@@ -92,8 +92,9 @@ the trait is unchanged.
   (`forward_chain`) sets it from the ingress's `Attribution::sandbox()`: the
   per-sandbox channel's sandbox, or `None` from the host listener, which authenticates
   no caller BY DESIGN (`future/0021`). `ServeConsumer` and `serve_resolved` are
-  `pub(crate)`, and `serve_target`, the one mesh door, passes `MeshDispatch` itself, so
-  no other crate can choose a consumer: naming one from the daemon does not compile.
+  `pub(crate)`, and `serve_target`, the mesh door, passes `MeshDispatch` itself. Naming a
+  consumer from another crate does not compile. The endpoint arm stays reachable only
+  through `serve_connections`, its real door, with the `Attribution` the caller passes.
   The endpoint-arm tests go through the real HTTP path. Review twice caught an
   overstatement on the way here: while the door took a consumer from its caller, the
   daemon's literal could name a sandbox and relabel `credential.resolved` with every test

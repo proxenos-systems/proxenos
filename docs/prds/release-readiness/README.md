@@ -3409,14 +3409,13 @@ mac-dev; the patches, predictions and transcripts are under
   stale seat's window is per sandbox**
   - **What shipped.** `EgressOp` gains `requester: Option<SandboxId>` (d0b6fe20).
     `ServeConsumer::EndpointDispatch` carries it, set from the ingress's sandbox
-    (b142b188). `serve_target`, the one mesh door, hard-codes `MeshDispatch`, and
-    `#[doc(hidden)] serve_target_as` keeps a chosen consumer for the integration
-    tests (0c2afa3e); a source scan pins that nothing else names it (03b2672b).
+    (b142b188). `ServeConsumer` and `serve_resolved` are `pub(crate)`, and
+    `serve_target`, the mesh door, passes `MeshDispatch` itself (eb66ce11).
     `GrantEgressAuthorizer::record` stamps it as `actor_sandbox` on `grant.allowed`
     and `grant.denied`, on every path that records. `GrantPlane::should_audit_stale_denial`
     keys on the requesting sandbox within each class's window (fa3450ad, per class
     since b142b188), so a stamped stale row cannot name only the first sandbox
-    refused; a new window clears that class's keys. No audit kind, payload field,
+    refused; a denial in a new window clears that class's keys. No audit kind, payload field,
     reason string, hash format, migration, wire tag, IPC code or config key changes.
   - **Rulings.**
     - rr-audit-attribution-13 (b), the operator: the requester rides on the op,
@@ -3425,8 +3424,10 @@ mac-dev; the patches, predictions and transcripts are under
       (rr-audit-attribution-24 (b)), the operator: invariants.md's grant-plane
       verdict bullet and audit-kind ledger. The clause was re-affirmed after review
       (rr-audit-attribution-29).
-    - The delta's MAJOR, the operator: fix + one scoped delta. It supersedes the
+    - The first delta's MAJOR, the operator: fix + one scoped delta. It supersedes the
       arbiter's stated residual for X3b (rr-audit-attribution-30, -31).
+    - The scoped delta, the operator: no seam at all. It replaces the source scan the
+      arbiter had ruled (rr-audit-attribution-33, -34).
     - rr-audit-attribution-25 (c), the operator: the per-sandbox window at
       egress and signing, with ssh admission passing `None`; W3a, W3b and W3c as
       drafted (invariants.md, ADR 0029, the arming runbook); and the restart
@@ -3441,8 +3442,8 @@ mac-dev; the patches, predictions and transcripts are under
   - **Pinned by** (at b142b188 unless marked, each discriminate MET with the named
     pin red; counts are selected / failed):
     - the channel rule, `the_egress_op_carries_the_ingress_sandbox`: E1
-      (`7a78f4ebde4cc0d9`) `20261031-004817Z-41076-000000` 1 / 1, E1b
-      at 0c2afa3e (`bc280e617f2c372c`) `20261031-013124Z-1843-000000` 1 / 1, E2
+      (`7a78f4ebde4cc0d9`) and E1b (`95025d752522d1d7`), at eb66ce11,
+      `20261031-024429Z-99687-000000` and `20261031-024437Z-350-000000`, 1 / 1 each; E2
       (`952b116a7eca4729`) `20261031-004830Z-41964-000000` 101 / 1 (58 run), and the same
       patch re-observed (E2t) because that package filter stopped under fail-fast
       before E2's second pin, `channel_request_dispatches_with_sandbox_attribution`:
@@ -3450,29 +3451,39 @@ mac-dev; the patches, predictions and transcripts are under
     - `route.decided`'s envelope, through real SQLite,
       `channel_request_dispatches_with_sandbox_attribution`: E2b
       (`673c08cecafddce0`) `20261031-004837Z-42454-000000` 1 / 1;
-    - the mesh door, at 0c2afa3e, `the_egress_gate_is_endpoint_dispatch_only` and
-      `consumer_discriminant_threads_to_credential_resolved`: the door hard-coding
-      the endpoint variant, X3c (`a42ffddfebb69343`)
-      `20261031-012754Z-58768-000000` and with a sandbox, X3d (`85fa806753dcce4c`)
-      `20261031-012859Z-72413-000000`, each 2 / 2; the hidden door ignoring its
-      consumer, X3e (`863c60cff533bf42`) `20261031-013113Z-448-000000` 3 / 3; and
-      the gate alone, G1 (`303cf2f7ab876928`) `20261031-013132Z-2383-000000` 1 / 1;
-    - the door's other callers, at 03b2672b,
-      `nothing_outside_the_endpoint_names_the_consumer_choosing_serve_door`, each
-      1 / 1: the daemon's mesh handler calling it, X3b2 (`5705ecfc0c561115`)
-      `20261031-015644Z-4219-000000`, red on the own-call assert because that patch
-      replaces the call, and through a wrapper that keeps it, X3b2o
-      (`d2dc6ce3409783bd`) `20261031-015653Z-4709-000000`, red on the offenders
-      assert; through an alias, A1 (`f6405870ec76d926`)
-      `20261031-015702Z-5272-000000`; in an `include!`d file, D1 (`d6150b9cb2b2e9ef`)
-      `20261031-015711Z-7802-000000`; outside the daemon's `src/`, D2
-      (`b87594746c6f72be`) `20261031-015720Z-8326-000000`; a re-export in another
-      crate, D3 (`813ebb7753b58a28`) `20261031-015727Z-8706-000000`; behind a raw C
-      string, D4 (`6e5b287bd06624c2`) `20261031-015738Z-9202-000000`; the scan's
-      endpoint exclusion, Y4 (`54ade1e64c9c85a7`) `20261031-020347Z-78265-000000`; and
-      the own-call assert's two halves, Y2 (`495c93ce29f10525`)
-      `20261031-020333Z-77245-000000` and Y2b (`0a163d648452c20e`)
-      `20261031-020342Z-77918-000000`;
+    - the mesh door, at eb66ce11, `the_egress_gate_is_endpoint_dispatch_only` and
+      `consumer_discriminant_threads_to_credential_resolved`: the door passing the
+      endpoint variant, X3c (`1c050b3ce2423a9b`) `20261031-024045Z-60163-000000` and
+      with a sandbox, X3d (`a6a8c1074bf88ff1`) `20261031-024152Z-75907-000000`, each
+      2 / 2; the gate alone, G1 (`2440f32ee5cb1dd1`) `20261031-024446Z-1703-000000`
+      1 / 1;
+    - the endpoint-arm tests on their real HTTP path, at eb66ce11, each 1 / 1:
+      `hosted_dispatch_is_unchanged_without_an_egress_authorizer` H1
+      (`1981b840aed5d103`) `20261031-024258Z-90731-000000`;
+      `an_egress_denial_refuses_before_the_credential_resolve` H2
+      (`fb8a95344d4d4763`, the gate moved below the resolve)
+      `20261031-024307Z-91781-000000` and H8 (`97fc52e68993e5f7`, the gate returning
+      another eligible variant) `20261031-024420Z-98975-000000`;
+      `the_egress_gate_skips_local_sovereignty` H3
+      (`9e3886a83d694f00`) `20261031-024316Z-92281-000000`;
+      `the_egress_op_describes_the_resolved_candidate` H4a (`a8a421f906bc0fc8`)
+      `20261031-024326Z-94495-000000` and H4b (`36313b5fa3a4b28b`)
+      `20261031-024335Z-95836-000000` and H4c (`4300267338d1bee8`, the class ignoring
+      the live override) `20261031-024344Z-96406-000000`;
+      `an_unclassified_model_carries_no_request_class`
+      H5 (`1b59c74892c1b219`) `20261031-024353Z-97014-000000`; and the
+      `credential.resolved` table's arms, H6 (`2c0410b6123b2acd`)
+      `20261031-024402Z-97644-000000` and H6b (`310661d22f049e23`)
+      `20261031-024411Z-98268-000000`;
+    - the whole mesh handler rerouted through `serve_connections`, at eb66ce11, the mesh
+      tests: X9 (`ab4344209c13996a`) `20261031-024455Z-2187-000000` 843 selected, 568
+      run, 3 failed under fail-fast;
+    - naming a consumer from another crate does not compile: ten attempts, each exit
+      101, in `results/transcripts/T13h/eb66ce11/macdev/compile-failure-*.txt`: the
+      daemon naming `ServeConsumer`, a seventh argument to `serve_target`, the private
+      module path, re-exporting `ServeConsumer` or `serve_resolved`, and the earlier
+      dodges (an alias, a macro, an include, a file outside `crates/`, a `target`
+      directory);
     - the stamp, through `RecordingAudit::sole`: E3 (`71088cbc112ec8bf`)
       `20261031-004843Z-43085-000000` 16 / 6, E4 (`194c52932c3e8033`)
       `20261031-004852Z-43565-000000` 16 / 3, E7 (`056ffd1e93ac64ed`)
@@ -3520,8 +3531,8 @@ mac-dev; the patches, predictions and transcripts are under
       `20261031-004649Z-25663-000000` (16), `20261031-004717Z-28105-000000` (843),
       `20261031-004816Z-40841-000000` (16); at 0c2afa3e
       `20261031-012637Z-41855-000000` (14), `20261031-012656Z-45963-000000` (843);
-      at 03b2672b `20261031-015538Z-90564-000000` (1),
-      `20261031-015546Z-91102-000000` (844).
+      at eb66ce11 `20261031-023940Z-47171-000000` (8),
+      `20261031-023947Z-47732-000000` (843).
   - **History.** The first batch at fa3450ad left E2b, E5, E6 and X4 surviving; they
     were pinned in 14b2812a and are cited above at their current head. Review round 1
     moved the requester into the variant (b142b188), which removed the code splice X3
@@ -3529,27 +3540,22 @@ mac-dev; the patches, predictions and transcripts are under
     "unrepresentable": `serve_target` still took its consumer from the caller, and at
     b142b188 the daemon's literal could pass `EndpointDispatch { requester: Some(..) }`
     with every test passing (X3b, `d38d00b1dbc0318c`,
-    `20261031-005305Z-68658-000000`, 843 / 0). 0c2afa3e closes that door; X3c and X3d
-    replace X3. There the daemon could still call the hidden door (X3b2,
-    `67d4a459ac374ee1`, `20261031-013005Z-87061-000000`, 843 / 0), so bed061ec pinned
-    it with a scan of the daemon's blanked sources. Four deliberate dodges got past
-    that scan (`results/transcripts/T13h/bed061ec/`), and 03b2672b replaced it with a
-    raw-byte read. Earlier batches' records stay under `results/transcripts/T13h/`.
-  - **Survivors** (each VIOLATED, stated below): X2b (`7ae108489a6e2e96`, a verdict
-    tailored to refuse some sandbox ids) `20261031-005200Z-56125-000000` at b142b188,
-    843 selected / 0 failed; and at 03b2672b, each 844 / 0, the scan's deliberate
-    dodges: a file outside `crates/`, D5 (`48210177a1bd0b99`)
-    `20261031-015858Z-25841-000000`; the identifier assembled by a macro, D6
-    (`5722294034df8f15`) `20261031-020006Z-38726-000000`, or by a build script, D6b
-    (`50d6aebc068bab50`) `20261031-020124Z-51405-000000`; an alias added in the endpoint
-    crate, D3e (`97d6499edf765378`) `20261031-015749Z-9822-000000`; a file in a directory
-    named `target`, D7 (`3708f7a32bd3da04`) `20261031-020229Z-64298-000000`.
+    `20261031-005305Z-68658-000000`, 843 / 0). 0c2afa3e fixed the door's consumer behind a
+    `#[doc(hidden)] pub serve_target_as`; bed061ec and 03b2672b pinned that with source
+    scans, which deliberate dodges got past. The scoped delta showed that was the wrong
+    level, and eb66ce11 removed the hidden door and the scan. Earlier batches' records
+    stay under `results/transcripts/T13h/`, and their runs are cited only as this
+    history.
+  - **Survivor** (VIOLATED, stated below): X2b (`7ae108489a6e2e96`, a verdict tailored
+    to refuse some sandbox ids) `20261031-005200Z-56125-000000` at b142b188, 843
+    selected / 0 failed.
   - **Residuals, stated in the as-built.**
     - "Never matched" holds by structure: `ClassOperation` has no requester
       field and `requester` reaches only `record`.
-    - The mesh door's variant is fixed at `serve_target`, not by the type system:
-      `serve_target_as` is `pub` for the integration tests. The source scan catches a
-      caller that names it; the dodges above each have to be written on purpose.
+    - Another crate cannot name a consumer, and `serve_target` always serves as the
+      mesh's. The endpoint arm is still reachable through `serve_connections`, its
+      real door, with whatever `Attribution` the caller passes. Rerouting the whole mesh
+      handler through it fails the mesh tests (X9); no test pins a partial reroute.
     - `code_only`, which the older source scan still uses, misses raw C strings:
       `owed/release-readiness/t13/38`.
     - No test puts a stamped verdict row through the store's `actor_sandbox`

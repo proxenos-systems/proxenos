@@ -1,0 +1,14 @@
+diff --git a/crates/proxenos-endpoint/src/serve.rs b/crates/proxenos-endpoint/src/serve.rs
+index a31a13a1..6340b57d 100644
+--- a/crates/proxenos-endpoint/src/serve.rs
++++ b/crates/proxenos-endpoint/src/serve.rs
+@@ -417,7 +417,8 @@ async fn request_class_of(state: &EndpointState, pool: &Pool) -> Option<String>
+             None
+         }
+     };
+-    proxenos_routing::derive_class(override_class, &pool.model_facts)
++    let _x = override_class;
++    proxenos_routing::derive_class(None, &pool.model_facts)
+         .map(|c| proxenos_pools::types::capability_class_str(c).to_string())
+ }
+ 
