@@ -47,7 +47,7 @@ objc2-virtualization = { workspace = true, features = [
     "VZSharedDirectory",
     "VZSingleDirectoryShare",
 ] }
-# `exception`: `Vm::stop` catches an NSException from `stopWithCompletionHandler:` rather
+# `exception`: `Vm::request_stop` catches an NSException from `stopWithCompletionHandler:` rather
 # than let it abort the daemon.
 objc2 = { workspace = true, features = ["exception"] }
 objc2-foundation = { workspace = true, features = [
@@ -62,7 +62,7 @@ block2.workspace = true
 dispatch2.workspace = true
 thiserror.workspace = true
 # `sync`: the completion oneshots and the listener's bounded channel. Nothing here
-# needs a runtime; `Listener::accept` and `Vm::{start,stop}` only await channels.
+# needs a runtime; `Listener::accept`, `Vm::start` and `StopHandle::settled` only await channels.
 tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
 

@@ -148,20 +148,59 @@ pub(crate) async fn settled<F: Future<Output = VmState>>(
 }
 
 /// A stop the framework has been handed: the block of [`Vm::request_stop`] ran. Dropping it
-/// abandons only the wait; the stop is the framework's.
+/// abandons only the wait; the stop is the framework's. It owns a strong reference to its own VM,
+/// so the state it settles on can only be that VM's. It therefore holds back the VM's release, and
+/// with it the console's EOF, until it is settled or dropped, as a `Listener` does.
 #[must_use = "a dispatched stop's outcome is only known through `settled`"]
 pub struct StopHandle {
     answer: oneshot::Receiver<Result<(), AvfError>>,
+    /// `None` once it has moved onto the queue, by `read_state` or by `drop`.
+    vm: Option<OnQueue<Retained<VZVirtualMachine>>>,
+    queue: DispatchRetained<DispatchQueue>,
 }
 
 impl StopHandle {
     /// Waits for this stop's completion handler. `Ok` means the VM is stopped, the guest
     /// having possibly got there first. Nothing here blocks a thread, so a caller's timeout
     /// around it can fire on a hung queue; such a timeout is
-    /// [`AvfError::HandlerTimedOut`]. `vm` must be the VM that made this handle.
-    pub async fn settled(self, vm: &Vm) -> Result<(), AvfError> {
-        let answered = self.answer.await.unwrap_or(Err(AvfError::CompletionLost));
-        settled(answered, || vm.state_without_blocking()).await
+    /// [`AvfError::HandlerTimedOut`].
+    pub async fn settled(mut self) -> Result<(), AvfError> {
+        let answered = (&mut self.answer)
+            .await
+            .unwrap_or(Err(AvfError::CompletionLost));
+        let handle = &mut self;
+        settled(answered, move || Self::read_state(handle)).await
+    }
+
+    /// The state, read on the queue without blocking the caller, for a wait a timeout must be
+    /// able to interrupt. The VM reference goes with the block and is released on the queue. An
+    /// answer the queue can no longer give reads as `Error`.
+    async fn read_state(&mut self) -> VmState {
+        let Some(vm) = self.vm.take() else {
+            return VmState::Error;
+        };
+        let (reply, answer) = oneshot::channel();
+        self.queue.exec_async(move || {
+            // SAFETY: on the VM's queue, on the strong reference this block owns, which is
+            // released on the queue when the block ends.
+            let VZVirtualMachineState(raw) = unsafe { vm.get().state() };
+            // A dropped receiver is a caller that timed out.
+            let _ = reply.send(raw);
+        });
+        answer.await.map_or(VmState::Error, VmState::from_raw)
+    }
+}
+
+impl Drop for StopHandle {
+    /// Releases the VM reference on its queue without waiting: a caller abandoning a wait on a
+    /// hung queue must not block on that queue here.
+    fn drop(&mut self) {
+        if let Some(vm) = self.vm.take() {
+            self.queue.exec_async(move || {
+                // SAFETY: on the VM's queue, and the value is released right here.
+                drop(unsafe { vm.into_inner() });
+            });
+        }
     }
 }
 
@@ -313,22 +352,11 @@ impl Vm {
                 )
             }
         })?;
-        Ok(StopHandle { answer })
-    }
-
-    /// The state, read on the queue without blocking the caller, for a wait a timeout must be
-    /// able to interrupt. An answer the queue can no longer give reads as `Error`.
-    async fn state_without_blocking(&self) -> VmState {
-        let (reply, answer) = oneshot::channel();
-        let vm = self.handle().retained();
-        self.queue.exec_async(move || {
-            // SAFETY: on the VM's queue, on the strong reference this block owns, which is
-            // released on the queue with the block.
-            let VZVirtualMachineState(raw) = unsafe { vm.get().state() };
-            // A dropped receiver is a caller that timed out.
-            let _ = reply.send(raw);
-        });
-        answer.await.map_or(VmState::Error, VmState::from_raw)
+        Ok(StopHandle {
+            answer,
+            vm: Some(self.handle().retained()),
+            queue: self.queue.clone(),
+        })
     }
 
     /// Installs a host-side vsock listener on `port`, on the queue. Dropping the
@@ -345,8 +373,8 @@ impl Vm {
 
 impl Drop for Vm {
     /// Releases the framework objects on their queue, behind every block submitted
-    /// before this one (a serial queue is FIFO), which is what closes the console's
-    /// guest-facing ends.
+    /// before this one (a serial queue is FIFO). That closes the console's guest-facing ends
+    /// once no `Listener` or `StopHandle` of this VM still holds a reference.
     fn drop(&mut self) {
         let vm = self.vm.take();
         let config = self.config.take();

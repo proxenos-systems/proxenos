@@ -11,8 +11,8 @@
 //! its console (`ConsoleOutput`), `Vm::start` boots it, `Vm::listen` installs
 //! a host-side vsock `Listener` per port, `Vm::state` observes it, and
 //! `Vm::request_stop` then `StopHandle::settled` stop it. Dropping the `Vm` releases the framework objects on the
-//! VM's queue and closes the console's guest-facing ends, so the host reader sees
-//! EOF.
+//! VM's queue and, once its `Listener`s and any `StopHandle` have gone too, closes the
+//! console's guest-facing ends, so the host reader sees EOF.
 //!
 //! Compiles to an empty crate off macOS, which is why this page names its items in
 //! plain code spans: an intra-doc link would be broken on every other target.

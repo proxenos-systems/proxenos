@@ -48,7 +48,7 @@ pub struct DirectoryShare<'a> {
     pub read_only: bool,
 }
 
-/// The host's read end of the guest console (`hvc0`). It reaches EOF once the VM
+/// The host's read end of the guest console. It reaches EOF once the VM
 /// is released and the framework's service has exited, which is what ends a
 /// drainer thread; dropping it unread closes the descriptor.
 #[derive(Debug)]

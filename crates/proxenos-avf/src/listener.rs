@@ -39,7 +39,7 @@ impl Backlog {
 }
 
 /// The delegate's half of a listener's channel: where admitted descriptors go, and
-/// whether this listener has already said loudly that its backlog is full.
+/// and which refusal reasons this listener has already said loudly.
 pub(crate) struct Sink {
     tx: mpsc::Sender<OwnedFd>,
     port: u32,
@@ -61,40 +61,34 @@ impl Sink {
         )
     }
 
-    /// A full backlog's diagnostic. The framework runs the delegate per guest connect, so a
-    /// WARN per refusal would let a flooding guest flood the host's log: the first is WARN, the
-    /// rest debug, per listener. The budget is this reason's alone, so it cannot quiet a
-    /// descriptor failure.
-    fn log_backlog_full(&self) {
-        if self.backlog_full_warned.swap(true, Ordering::Relaxed) {
+    /// A refusal's diagnostic. The framework runs the delegate per guest connect, so a WARN per
+    /// refusal would let a flooding guest flood the host's log: the first per reason is WARN, the
+    /// rest debug, per listener. Each reason spends only its own `warned`, so one cannot quiet
+    /// another, and a failed `dup` never comes through here.
+    fn log_once(&self, warned: &AtomicBool, reason: &str) {
+        if warned.swap(true, Ordering::Relaxed) {
             tracing::debug!(
                 port = self.port,
-                "vsock listener refused a connection: backlog full"
+                "vsock listener refused a connection: {reason}"
             );
         } else {
             tracing::warn!(
                 port = self.port,
-                "vsock listener refusing a connection: backlog full (later refusals on this \
-                 listener log at debug)"
+                "vsock listener refused a connection: {reason} (later refusals for this reason on \
+                 this listener log at debug)"
             );
         }
     }
 
-    /// A connection handed over already closed: the same shape of budget as a full backlog's,
-    /// and not shared with it.
+    fn log_backlog_full(&self) {
+        self.log_once(&self.backlog_full_warned, "backlog full");
+    }
+
     fn log_connection_closed(&self) {
-        if self.connection_closed_warned.swap(true, Ordering::Relaxed) {
-            tracing::debug!(
-                port = self.port,
-                "vsock listener refused: the connection is closed"
-            );
-        } else {
-            tracing::warn!(
-                port = self.port,
-                "vsock listener refusing a connection that is already closed (later ones on \
-                 this listener log at debug)"
-            );
-        }
+        self.log_once(
+            &self.connection_closed_warned,
+            "the connection is already closed",
+        );
     }
 }
 

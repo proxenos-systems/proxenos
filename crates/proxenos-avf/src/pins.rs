@@ -191,7 +191,9 @@ proptest! {
     /// holds more than its depth, the consumer gets descriptors in the order they were admitted,
     /// a refused descriptor closes at once, an admitted one stays open until the consumer drops
     /// it, and dropping the receiver closes what is left. Lives here and not in
-    /// `tests/*_proptest.rs` because the crate keeps to one test binary, a ruled macOS gate cost.
+    /// `tests/*_proptest.rs` because the crate keeps to one test binary, a ruled macOS gate cost;
+    /// `admit_table` is its table twin, and a failure's seed lands in
+    /// `crates/proxenos-avf/proptest-regressions/pins.txt`, to be committed.
     #[test]
     fn admit_matches_a_bounded_queue(
         depth in 1usize..=8,

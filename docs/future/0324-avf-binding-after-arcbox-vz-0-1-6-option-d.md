@@ -130,7 +130,9 @@ prototype); the review of each `objc2-virtualization` bump is the selector/type 
 - **Pins that change:** the three above; `avf_control_handshake_future_owns_its_connection_until_polled`
   (built on the vendor's `IncomingConnection`); `SendFuture`, `start_vm_async`, `stop_vm_classified`
   (the `VZError::Timeout ⇒ sent` rule becomes the wrapper's error enum: a refusal before dispatch = not
-  sent, a framework error after dispatch = sent, the outer 12 s timeout = sent);
+  sent, a framework error after dispatch = sent, the outer 12 s timeout = sent; as built on #796
+  the stop is two halves and each timeout says which it interrupted, so around the dispatch it is NOT
+  sent and around the wait it is: `AvfError::sent` in `crates/proxenos-avf/src/error.rs`);
   `build_vm_config_validates_with_minimal_inputs` (live);
   `console_endpoints_close_before_failed_setup_returns` (:2195, calls the vendor's
   `SerialPortConfiguration::virtio_console()` directly and is a pin the gortyn/3.3 record cites —
