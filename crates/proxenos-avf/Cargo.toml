@@ -71,6 +71,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 # `fstat` for the console-close pin's EBADF.
 libc.workspace = true
+proptest.workspace = true
 tempfile.workspace = true
 
 [lints]

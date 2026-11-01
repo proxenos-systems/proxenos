@@ -15,7 +15,8 @@ platform and pulls no dependency there.
 
 - **Queue affinity.** Every framework call on a VM runs on that VM's serial dispatch queue,
   `state()` and `canStop` included (`VZVirtualMachine.h`: "Every operation on the virtual
-  machine must be done on that queue"). Any thread may call any method. `request_stop` runs
+  machine must be done on that queue"). Any thread may call any method except the VM's own
+  queue, a delegate callback or a completion block, where `dispatch_sync` would deadlock. `request_stop` runs
   its `canStop` guard and `stopWithCompletionHandler:` in ONE queue block.
 - **Per-call completion.** Each start and stop owns its completion block and its channel;
   nothing is process-global, so starts and stops of different VMs never share a slot.

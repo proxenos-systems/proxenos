@@ -15,7 +15,7 @@ use objc2_virtualization::{
     VZVirtioSocketConnection, VZVirtioSocketDevice, VZVirtioSocketListener,
     VZVirtioSocketListenerDelegate, VZVirtualMachine,
 };
-use std::os::fd::{BorrowedFd, OwnedFd};
+use std::os::fd::{BorrowedFd, OwnedFd, RawFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{Semaphore, mpsc};
@@ -39,11 +39,12 @@ impl Backlog {
 }
 
 /// The delegate's half of a listener's channel: where admitted descriptors go, and
-/// whether this listener has already said loudly that it refuses.
+/// whether this listener has already said loudly that its backlog is full.
 pub(crate) struct Sink {
     tx: mpsc::Sender<OwnedFd>,
     port: u32,
-    refusal_warned: AtomicBool,
+    backlog_full_warned: AtomicBool,
+    connection_closed_warned: AtomicBool,
 }
 
 impl Sink {
@@ -53,26 +54,45 @@ impl Sink {
             Self {
                 tx,
                 port,
-                refusal_warned: AtomicBool::new(false),
+                backlog_full_warned: AtomicBool::new(false),
+                connection_closed_warned: AtomicBool::new(false),
             },
             rx,
         )
     }
 
-    /// One refusal's diagnostic. The framework runs the delegate per guest connect, so a
-    /// WARN per refusal would let a flooding guest flood the host's log: the first
-    /// is WARN, the rest debug, per listener.
-    fn log_refusal(&self, why: &str) {
-        if self.refusal_warned.swap(true, Ordering::Relaxed) {
+    /// A full backlog's diagnostic. The framework runs the delegate per guest connect, so a
+    /// WARN per refusal would let a flooding guest flood the host's log: the first is WARN, the
+    /// rest debug, per listener. The budget is this reason's alone, so it cannot quiet a
+    /// descriptor failure.
+    fn log_backlog_full(&self) {
+        if self.backlog_full_warned.swap(true, Ordering::Relaxed) {
             tracing::debug!(
                 port = self.port,
-                "vsock listener refused a connection: {why}"
+                "vsock listener refused a connection: backlog full"
             );
         } else {
             tracing::warn!(
                 port = self.port,
-                "vsock listener refusing a connection: {why} (later refusals on this listener \
-                 log at debug)"
+                "vsock listener refusing a connection: backlog full (later refusals on this \
+                 listener log at debug)"
+            );
+        }
+    }
+
+    /// A connection handed over already closed: the same shape of budget as a full backlog's,
+    /// and not shared with it.
+    fn log_connection_closed(&self) {
+        if self.connection_closed_warned.swap(true, Ordering::Relaxed) {
+            tracing::debug!(
+                port = self.port,
+                "vsock listener refused: the connection is closed"
+            );
+        } else {
+            tracing::warn!(
+                port = self.port,
+                "vsock listener refusing a connection that is already closed (later ones on \
+                 this listener log at debug)"
             );
         }
     }
@@ -95,13 +115,55 @@ pub(crate) fn admit(sink: &Sink, fd: OwnedFd) -> Admit {
     match sink.tx.try_send(fd) {
         Ok(()) => Admit::Yes,
         Err(TrySendError::Full(_)) => {
-            sink.log_refusal("backlog full");
+            sink.log_backlog_full();
             Admit::Refused
         }
         // The receiver only drops in `Listener`'s own drop, after the framework has lost
         // the listener, so this is a race at teardown and not worth a WARN.
         Err(TrySendError::Closed(_)) => {
             tracing::debug!(port = sink.port, "vsock listener refused: receiver dropped");
+            Admit::Refused
+        }
+    }
+}
+
+/// The delegate's answer for a connection's raw descriptor. -1 "indicates a closed connection"
+/// (`VZVirtioSocketConnection.h`). Whether a guest can cause that by closing at once is not
+/// measured, so it logs once per listener at WARN and not at debug, on a budget of its own.
+///
+/// The connection owns `raw` and closes it when destroyed. The header asks an implementation to
+/// keep the connection object to use its descriptor; this takes a duplicate of it instead, so the
+/// object can go and the socket stays open through the duplicate, whose single close is the
+/// `OwnedFd`'s.
+///
+/// # Safety
+///
+/// `raw` is negative or a descriptor open for the length of this call.
+pub(crate) unsafe fn admit_raw(sink: &Sink, raw: RawFd) -> Admit {
+    if raw < 0 {
+        sink.log_connection_closed();
+        return Admit::Refused;
+    }
+    // SAFETY: the function's contract, and every negative value is excluded above; the borrow
+    // ends in this expression.
+    admit_dup(
+        sink,
+        unsafe { BorrowedFd::borrow_raw(raw) }.try_clone_to_owned(),
+    )
+}
+
+/// The result of duplicating a connection's descriptor. Duplicating a live descriptor fails with
+/// `EMFILE` (`fcntl(2)`: the process's descriptor limit): the process is out of descriptors and
+/// guest connects are refused while that lasts, the fault an operator must see, so it is ERROR
+/// every time, as the vendor's callback logged it, and no refusal budget can quiet it.
+pub(crate) fn admit_dup(sink: &Sink, dup: std::io::Result<OwnedFd>) -> Admit {
+    match dup {
+        Ok(owned) => admit(sink, owned),
+        Err(e) => {
+            tracing::error!(
+                port = sink.port,
+                "vsock listener refused a connection: dup: {e}"
+            );
             Admit::Refused
         }
     }
@@ -129,38 +191,14 @@ define_class!(
             connection: &VZVirtioSocketConnection,
             _device: &VZVirtioSocketDevice,
         ) -> bool {
-            self.should_accept_connection(connection)
+            // SAFETY: `connection` is live for this call, on the queue the framework calls
+            // delegates on, and it owns the descriptor it reports until it is destroyed.
+            unsafe { admit_raw(self.ivars(), connection.fileDescriptor()) == Admit::Yes }
         }
     }
 );
 
 impl ListenerDelegate {
-    /// The delegate's body, outside `define_class!`, which rewrites the method's own
-    /// `bool` returns.
-    fn should_accept_connection(&self, connection: &VZVirtioSocketConnection) -> bool {
-        // SAFETY: `connection` is live for this call, on the queue the framework
-        // calls delegates on.
-        let raw = unsafe { connection.fileDescriptor() };
-        if raw < 0 {
-            self.ivars().log_refusal("the connection has no descriptor");
-            return false;
-        }
-        // The connection owns `raw` and closes it when destroyed. The header asks an
-        // implementation to keep the connection object to use its descriptor; this
-        // takes a duplicate of it instead, so the object can go and the socket stays
-        // open through the duplicate, whose single close is the `OwnedFd`'s.
-        // SAFETY: `raw` is open for the borrow: `connection` is live until this
-        // method returns, and the borrow ends in the next expression.
-        let owned = match unsafe { BorrowedFd::borrow_raw(raw) }.try_clone_to_owned() {
-            Ok(owned) => owned,
-            Err(e) => {
-                self.ivars().log_refusal(&format!("dup: {e}"));
-                return false;
-            }
-        };
-        admit(self.ivars(), owned) == Admit::Yes
-    }
-
     fn new(sink: Sink) -> Retained<Self> {
         let this = Self::alloc().set_ivars(sink);
         // SAFETY: `init` is `NSObject`'s designated initializer, on a fresh allocation

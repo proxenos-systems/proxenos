@@ -3,7 +3,7 @@
 
 //! One virtual machine and the serial queue every call on it runs on.
 
-use crate::config::{ConsoleOutput, VmSpec, build_configuration, describe_error};
+use crate::config::{ConsoleOutput, VmSpec, build_configuration, describe};
 use crate::error::AvfError;
 use crate::listener::{self, Backlog, Listener};
 use block2::RcBlock;
@@ -17,7 +17,6 @@ use objc2_virtualization::{
 };
 use std::cell::Cell;
 use std::future::Future;
-use std::mem::ManuallyDrop;
 use std::panic::AssertUnwindSafe;
 use tokio::sync::oneshot;
 
@@ -184,7 +183,7 @@ fn completion_block(reply: oneshot::Sender<Result<(), AvfError>>) -> RcBlock<dyn
             // SAFETY: a non-null `err` is the live NSError the framework passes to
             // its handler, valid for this call; it is read and not kept. The pool
             // drains what the description's getters autorelease.
-            let detail = autoreleasepool(|_| describe_error(unsafe { &*err }));
+            let detail = autoreleasepool(|_| describe(unsafe { &*err }));
             Err(AvfError::Framework { detail })
         };
         // A dropped receiver is a caller that timed out; the start or stop it asked
@@ -193,8 +192,9 @@ fn completion_block(reply: oneshot::Sender<Result<(), AvfError>>) -> RcBlock<dyn
     })
 }
 
-/// One virtual machine and its serial queue. Every method may be called from any
-/// thread; each runs its framework calls on the queue.
+/// One virtual machine and its serial queue. Every method may be called from any thread except
+/// the VM's own queue (a delegate callback or a completion block); each runs its framework calls
+/// on the queue.
 ///
 /// `state`, `can_stop`, `request_stop`, `listen` and `drop` block the calling thread
 /// for one queue round trip (`dispatch_sync`). A stuck queue therefore stalls the caller,
@@ -202,15 +202,20 @@ fn completion_block(reply: oneshot::Sender<Result<(), AvfError>>) -> RcBlock<dyn
 /// queue itself, and no block submitted to the queue holds a `Vm`, so a `Vm` cannot be
 /// released from its own queue, which would deadlock.
 pub struct Vm {
-    vm: ManuallyDrop<OnQueue<Retained<VZVirtualMachine>>>,
+    /// `None` only inside `drop`, after the handle moved onto the queue.
+    vm: Option<OnQueue<Retained<VZVirtualMachine>>>,
     /// Holds the configuration for the VM's life. `initWithConfiguration:queue:` copies
     /// it, and the copy keeps the console's file handles; both are released together in
     /// [`Vm`]'s `Drop`.
-    config: ManuallyDrop<OnQueue<Retained<VZVirtualMachineConfiguration>>>,
+    config: Option<OnQueue<Retained<VZVirtualMachineConfiguration>>>,
     queue: DispatchRetained<DispatchQueue>,
 }
 
 impl Vm {
+    fn handle(&self) -> &OnQueue<Retained<VZVirtualMachine>> {
+        self.vm.as_ref().expect("only `drop` takes the handle")
+    }
+
     /// Builds and validates the configuration and creates the VM on a fresh serial
     /// queue. The VM does not start. On an error every object and descriptor built so
     /// far is already released.
@@ -232,8 +237,8 @@ impl Vm {
         })?;
         Ok((
             Self {
-                vm: ManuallyDrop::new(vm),
-                config: ManuallyDrop::new(config),
+                vm: Some(vm),
+                config: Some(config),
                 queue,
             },
             console,
@@ -246,7 +251,7 @@ impl Vm {
         VmState::from_raw(sync_on(&self.queue, || {
             // SAFETY: on the VM's queue; `self` keeps the VM alive across this synchronous
             // block.
-            let VZVirtualMachineState(raw) = unsafe { self.vm.get().state() };
+            let VZVirtualMachineState(raw) = unsafe { self.handle().get().state() };
             raw
         }))
     }
@@ -257,14 +262,14 @@ impl Vm {
     pub fn can_stop(&self) -> bool {
         // SAFETY: on the VM's queue; `self` keeps the VM alive across this synchronous
         // block.
-        sync_on(&self.queue, || unsafe { self.vm.get().canStop() })
+        sync_on(&self.queue, || unsafe { self.handle().get().canStop() })
     }
 
     /// Starts the VM and waits for this call's completion handler. Dropping the
     /// future does not cancel the start: the block is already the framework's.
     pub async fn start(&self) -> Result<(), AvfError> {
         let (reply, answer) = oneshot::channel();
-        let vm = self.vm.retained();
+        let vm = self.handle().retained();
         self.queue.exec_async(move || {
             autoreleasepool(|_| {
                 let block = completion_block(reply);
@@ -277,7 +282,8 @@ impl Vm {
         answer.await.map_err(|_| AvfError::CompletionLost)?
     }
 
-    /// Dispatches a stop from any thread and returns once the queue block has run. The
+    /// Dispatches a stop from any thread but the VM's own queue and returns once the queue block
+    /// has run. The
     /// `canStop` guard and `stopWithCompletionHandler:` run in ONE block, so the guard cannot
     /// go stale before the call and a worker thread never touches the framework off-queue.
     /// An `Ok` means the stop was sent, which is why this is apart from the wait: on a hung
@@ -291,7 +297,7 @@ impl Vm {
             // SAFETY: on the VM's queue; `self` keeps the VM alive across this synchronous
             // block. The framework copies the block.
             unsafe {
-                let vm = self.vm.get();
+                let vm = self.handle().get();
                 if !vm.canStop() {
                     let VZVirtualMachineState(raw) = vm.state();
                     return Err(AvfError::Refused {
@@ -314,7 +320,7 @@ impl Vm {
     /// able to interrupt. An answer the queue can no longer give reads as `Error`.
     async fn state_without_blocking(&self) -> VmState {
         let (reply, answer) = oneshot::channel();
-        let vm = self.vm.retained();
+        let vm = self.handle().retained();
         self.queue.exec_async(move || {
             // SAFETY: on the VM's queue, on the strong reference this block owns, which is
             // released on the queue with the block.
@@ -332,7 +338,7 @@ impl Vm {
     pub fn listen(&self, port: u32, backlog: Backlog) -> Result<Listener, AvfError> {
         // SAFETY: on the VM's queue; `self` keeps the VM alive across this synchronous block.
         sync_on(&self.queue, || unsafe {
-            listener::install(&self.vm, port, backlog, &self.queue)
+            listener::install(self.handle(), port, backlog, &self.queue)
         })
     }
 }
@@ -342,19 +348,17 @@ impl Drop for Vm {
     /// before this one (a serial queue is FIFO), which is what closes the console's
     /// guest-facing ends.
     fn drop(&mut self) {
-        // SAFETY: each field is taken once, here, and never read again: `drop` has
-        // `&mut self` and runs at most once, and the compiler drops only `queue` after it.
-        let (vm, config) = unsafe {
-            (
-                ManuallyDrop::take(&mut self.vm),
-                ManuallyDrop::take(&mut self.config),
-            )
-        };
+        let vm = self.vm.take();
+        let config = self.config.take();
         sync_on(&self.queue, move || {
-            // SAFETY: on the VM's queue, and the values are released right here.
-            drop(unsafe { vm.into_inner() });
-            // SAFETY: as above.
-            drop(unsafe { config.into_inner() });
+            if let Some(vm) = vm {
+                // SAFETY: on the VM's queue, and the value is released right here.
+                drop(unsafe { vm.into_inner() });
+            }
+            if let Some(config) = config {
+                // SAFETY: as above.
+                drop(unsafe { config.into_inner() });
+            }
         });
     }
 }

@@ -306,7 +306,8 @@ if command -v cargo-nextest >/dev/null 2>&1; then
     run "doctests"     cargo test --doc "${workspace[@]}"
   fi
 else
-  echo "NOTE  cargo-nextest not found; using cargo test --workspace (doctests included)"
+  echo "NOTE  cargo-nextest not found; using cargo test --workspace (doctests included)."
+  echo "NOTE  The nextest-only pins self-skip here, so this run does not prove them (.config/nextest.toml lists them)."
   run "test"           cargo test "${workspace[@]}"
 fi
 if [ "$tier" = full ]; then

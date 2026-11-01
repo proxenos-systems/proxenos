@@ -71,17 +71,13 @@ pub(crate) struct AttachedConsole {
     pub(crate) guest_fds: [std::os::fd::RawFd; 2],
 }
 
-fn describe(err: &NSError) -> String {
+pub(crate) fn describe(err: &NSError) -> String {
     format!(
         "{} (domain {} code {})",
         err.localizedDescription(),
         err.domain(),
         err.code()
     )
-}
-
-pub(crate) fn describe_error(err: &NSError) -> String {
-    describe(err)
 }
 
 /// A file URL, refusing a path the framework could only receive mangled.
@@ -110,8 +106,8 @@ fn owning_handle(fd: OwnedFd) -> Retained<NSFileHandle> {
 
 /// Builds the virtio console onto `config`: two pipes, whose guest-facing ends the
 /// framework objects own and whose host ends are adopted here, before anything
-/// fallible can run. The unused input writer closes at once, so the guest reads EOF
-/// on `hvc0`; the output reader goes back to the caller as [`ConsoleOutput`].
+/// fallible can run. The unused input writer closes at once, so the guest-facing read
+/// end sees EOF; the output reader goes back to the caller as [`ConsoleOutput`].
 ///
 /// The one limit on those ends: macOS has no `pipe2`, so `std::io::pipe` sets `FD_CLOEXEC`
 /// after `pipe()`, and a child another thread spawns in that gap inherits them for its life.

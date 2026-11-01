@@ -7,10 +7,12 @@
 
 use crate::config::{DirectoryShare, VmSpec, attach_console};
 use crate::error::AvfError;
-use crate::listener::{Admit, Backlog, Sink, admit};
+use crate::listener::{Admit, Backlog, Sink, admit, admit_dup, admit_raw};
 use crate::vm::{Vm, VmState, queue_label, settled};
 use objc2::rc::autoreleasepool;
 use objc2_virtualization::VZVirtualMachineConfiguration;
+use proptest::prelude::*;
+use std::collections::VecDeque;
 use std::io::{ErrorKind, Read as _};
 use std::os::fd::{OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
@@ -89,17 +91,23 @@ fn admit_table() {
     }
 }
 
-/// A flooding guest cannot flood the host's log: the first full-backlog refusal on a
-/// listener is WARN, every later one debug, and a second listener warns for itself.
+/// Records the level of each event this crate logs.
+struct Levels(Arc<Mutex<Vec<tracing::Level>>>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Levels {
+    fn on_event(&self, event: &tracing::Event<'_>, _ctx: LayerContext<'_, S>) {
+        if event.metadata().target().starts_with("proxenos_avf") {
+            self.0.lock().unwrap().push(*event.metadata().level());
+        }
+    }
+}
+
+/// A flooding guest cannot flood the host's log: the first full-backlog refusal on a listener
+/// is WARN, every later one debug, and a second listener warns for itself.
 #[test]
 fn a_refusal_warns_once_per_listener() {
-    struct Levels(Arc<Mutex<Vec<tracing::Level>>>);
-    impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Levels {
-        fn on_event(&self, event: &tracing::Event<'_>, _ctx: LayerContext<'_, S>) {
-            if event.metadata().target().starts_with("proxenos_avf") {
-                self.0.lock().unwrap().push(*event.metadata().level());
-            }
-        }
+    if declines_outside_nextest("a_refusal_warns_once_per_listener") {
+        return;
     }
     let seen = Arc::new(Mutex::new(Vec::new()));
     let subscriber = tracing_subscriber::registry().with(Levels(Arc::clone(&seen)));
@@ -124,6 +132,99 @@ fn a_refusal_warns_once_per_listener() {
             tracing::Level::WARN
         ],
     );
+}
+
+/// The delegate's refusal reasons keep their own budgets, so one cannot quiet another. A failed
+/// `dup` (the fault `future/0323` ends in) is ERROR every time and queues nothing, after the
+/// other two have spent theirs. A connection already closed warns once. The `EMFILE` is passed
+/// in: exhausting real descriptors would lower the process's limit for every sibling test, so
+/// the one line turning `try_clone_to_owned` into this `Result` is not observed here.
+#[test]
+fn a_descriptor_failure_is_error_every_time() {
+    if declines_outside_nextest("a_descriptor_failure_is_error_every_time") {
+        return;
+    }
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let subscriber = tracing_subscriber::registry().with(Levels(Arc::clone(&seen)));
+    let emfile = || Err(std::io::Error::from_raw_os_error(libc::EMFILE));
+
+    tracing::subscriber::with_default(subscriber, || {
+        let (sink, mut rx) = Sink::channel(PORT, Backlog::new(1).unwrap());
+        let (mut peer, connection) = pair();
+        let raw = std::os::fd::AsRawFd::as_raw_fd(&connection);
+
+        // SAFETY: negative, or `connection`, which is open across each call.
+        unsafe {
+            assert_eq!(admit_raw(&sink, -1), Admit::Refused);
+            assert_eq!(admit_raw(&sink, -1), Admit::Refused);
+            assert_eq!(admit_raw(&sink, raw), Admit::Yes);
+            assert_eq!(admit_raw(&sink, raw), Admit::Refused);
+        }
+        drop(rx.try_recv().unwrap());
+        assert_eq!(
+            state(&mut peer),
+            "open",
+            "the connection still owns its descriptor"
+        );
+
+        assert_eq!(admit_dup(&sink, emfile()), Admit::Refused);
+        assert_eq!(admit_dup(&sink, emfile()), Admit::Refused);
+        assert!(rx.try_recv().is_err(), "a failed dup queues nothing");
+    });
+
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            tracing::Level::WARN,
+            tracing::Level::DEBUG,
+            tracing::Level::WARN,
+            tracing::Level::ERROR,
+            tracing::Level::ERROR
+        ],
+    );
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// The accept path against a model, over random admit and drain sequences: a queue never
+    /// holds more than its depth, the consumer gets descriptors in the order they were admitted,
+    /// a refused descriptor closes at once, an admitted one stays open until the consumer drops
+    /// it, and dropping the receiver closes what is left. Lives here and not in
+    /// `tests/*_proptest.rs` because the crate keeps to one test binary, a ruled macOS gate cost.
+    #[test]
+    fn admit_matches_a_bounded_queue(
+        depth in 1usize..=8,
+        admits in proptest::collection::vec(any::<bool>(), 0..64),
+    ) {
+        let (sink, mut rx) = Sink::channel(PORT, Backlog::new(depth).unwrap());
+        let mut queued = VecDeque::new();
+
+        for admit_next in admits {
+            if admit_next {
+                let (mut peer, fd) = pair();
+                if queued.len() < depth {
+                    prop_assert_eq!(admit(&sink, fd), Admit::Yes);
+                    queued.push_back(peer);
+                } else {
+                    prop_assert_eq!(admit(&sink, fd), Admit::Refused);
+                    prop_assert_eq!(state(&mut peer), "closed");
+                }
+            } else if let Some(mut peer) = queued.pop_front() {
+                let fd = rx.try_recv().unwrap();
+                prop_assert_eq!(state(&mut peer), "open");
+                drop(fd);
+                prop_assert_eq!(state(&mut peer), "closed");
+            } else {
+                prop_assert!(rx.try_recv().is_err());
+            }
+        }
+
+        drop(rx);
+        for mut peer in queued {
+            prop_assert_eq!(state(&mut peer), "closed");
+        }
+    }
 }
 
 /// A depth tokio's channel cannot hold is an error, never its panic: on the VM's queue that
@@ -260,6 +361,17 @@ fn a_nul_in_a_label_cannot_panic_the_queue() {
     let _queue = dispatch2::DispatchQueue::new(&label, dispatch2::DispatchQueueAttr::SERIAL);
 }
 
+/// A pin that observes process-wide state, which no in-process guard can make safe: descriptor
+/// numbers and counts, or tracing's per-callsite interest cache, which `with_default` does not
+/// scope, so a sibling thread logging first with no subscriber can silence the pin's event.
+fn declines_outside_nextest(pin: &str) -> bool {
+    let declines = std::env::var_os("NEXTEST").is_none();
+    if declines {
+        eprintln!("skipping {pin}: it needs nextest's one process per test (.config/nextest.toml)");
+    }
+    declines
+}
+
 fn assert_fd_open(fd: RawFd, what: &str) {
     // SAFETY: `fstat` on any integer is defined; a stat buffer of the right type.
     let rc = unsafe { libc::fstat(fd, &mut std::mem::zeroed()) };
@@ -278,11 +390,14 @@ fn assert_fd_closed(fd: RawFd, what: &str) {
 
 /// `future/0323`: the console's guest-facing ends close with the configuration, so the
 /// host reader reaches EOF and a drainer thread ends. No VM: the attachment objects build
-/// unsigned, and only `validateWithError:` needs the entitlement. nextest runs each test
-/// in its own process, so nothing reuses the two descriptor numbers between the drop and
-/// the `fstat`s.
+/// unsigned, and only `validateWithError:` needs the entitlement. It reads descriptor numbers
+/// across a drop, so it needs nextest's one process per test: under plain `cargo test` a
+/// sibling thread could reuse them, and it declines.
 #[test]
 fn console_ends_close_with_the_configuration() {
+    if declines_outside_nextest("console_ends_close_with_the_configuration") {
+        return;
+    }
     let (mut reader, guest_fds) = autoreleasepool(|_| {
         // SAFETY: a fresh configuration, on this thread only, not handed to any VM.
         let config = unsafe { VZVirtualMachineConfiguration::new() };
@@ -314,12 +429,11 @@ fn console_ends_close_with_the_configuration() {
     );
 }
 
-/// The gortyn/3.3 claim, kept from the sandbox pin of this name: the console's two host
-/// ends are settled before anything fallible runs. The unused input writer is closed at
-/// once, so the guest-facing reader sees EOF; the output reader closes when the caller drops
-/// it, whatever the configuration is doing.
+/// The unused input writer is closed before `attach_console` returns, so the guest-facing read
+/// end sees EOF, and it cannot wait on anything later failing. That the host's ends close when a
+/// build fails is `a_failed_build_leaves_no_console_descriptor`'s.
 #[test]
-fn console_endpoints_close_before_failed_setup_returns() {
+fn the_unused_console_input_writer_closes_at_once() {
     autoreleasepool(|_| {
         // SAFETY: a fresh configuration, on this thread only, not handed to any VM.
         let config = unsafe { VZVirtualMachineConfiguration::new() };
@@ -332,22 +446,19 @@ fn console_endpoints_close_before_failed_setup_returns() {
         // SAFETY: a one-byte read into a live byte, on a descriptor `config` keeps open.
         let read = unsafe { libc::read(guest_input, (&raw mut byte).cast(), 1) };
         assert_eq!(read, 0, "the unused input writer must already be closed");
-
-        let reader = console.output.into_file();
-        let raw = std::os::fd::AsRawFd::as_raw_fd(&reader);
-        assert_fd_open(raw, "the host reader");
-        drop(reader);
-        assert_fd_closed(raw, "the dropped host reader");
-        drop(config);
     });
 }
 
-/// `future/0323`'s never-built path: a configuration that fails after its console exists
-/// leaves no descriptor behind. Drives the production door, queue included; the empty tag
+/// `future/0323`'s never-built path, and the gortyn/3.3 claim: a configuration that fails after
+/// its console exists leaves no descriptor behind, neither host end nor guest end. Drives the production door, queue included; the empty tag
 /// fails `validateTag:error:`, the step after the console, before anything needs the
-/// entitlement.
+/// entitlement. It counts the process's descriptors, so it needs nextest's one process per test,
+/// and declines under plain `cargo test`.
 #[test]
 fn a_failed_build_leaves_no_console_descriptor() {
+    if declines_outside_nextest("a_failed_build_leaves_no_console_descriptor") {
+        return;
+    }
     let dir = tempfile::TempDir::new().unwrap();
     let file = dir.path().join("placeholder");
     std::fs::write(&file, b"").unwrap();
