@@ -47,6 +47,32 @@ pub(crate) struct Sink {
     connection_closed_warned: AtomicBool,
 }
 
+/// Why the delegate refused a connection; what its diagnostic says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// The channel holds its depth already.
+    BacklogFull,
+    /// The framework reported the connection closed (-1).
+    ConnectionClosed,
+    /// `dup` failed: the process is out of descriptors (`EMFILE`), the fault
+    /// `future/0323` ends in.
+    DupFailed,
+}
+
+/// The level a refusal's diagnostic is written at, given whether this reason has
+/// already warned on this listener. The framework runs the delegate per guest connect, so
+/// a WARN per refusal would let a flooding guest flood the host's log: the first per reason
+/// is WARN, the rest debug, per listener. A failed `dup` is the operator's fault to see and
+/// is ERROR every time, as the vendor's callback logged it; no refusal budget can quiet it.
+/// Pure, so the table pins it without a subscriber (`refusal_level_table`).
+pub(crate) fn refusal_level(refusal: Refusal, warned_before: bool) -> tracing::Level {
+    match (refusal, warned_before) {
+        (Refusal::DupFailed, _) => tracing::Level::ERROR,
+        (_, false) => tracing::Level::WARN,
+        (_, true) => tracing::Level::DEBUG,
+    }
+}
+
 impl Sink {
     pub(crate) fn channel(port: u32, backlog: Backlog) -> (Self, mpsc::Receiver<OwnedFd>) {
         let (tx, rx) = mpsc::channel(backlog.0);
@@ -61,36 +87,35 @@ impl Sink {
         )
     }
 
-    /// A refusal's diagnostic. The framework runs the delegate per guest connect, so a WARN per
-    /// refusal would let a flooding guest flood the host's log: the first per reason is WARN, the
-    /// rest debug, per listener. Each reason spends only its own `warned`, so one cannot quiet
-    /// another, and a failed `dup` never comes through here.
-    fn log_once(&self, warned: &AtomicBool, reason: &str) {
-        if warned.swap(true, Ordering::Relaxed) {
-            tracing::debug!(
-                port = self.port,
-                reason,
-                "vsock listener refused a connection"
-            );
-        } else {
-            tracing::warn!(
-                port = self.port,
-                reason,
-                "vsock listener refused a connection (later refusals for this reason on this \
-                 listener log at debug)"
-            );
+    /// Spends this listener's once-per-reason WARN budget for `refusal` and says whether it
+    /// was already spent. Each reason has its own flag, so one cannot quiet another; a failed
+    /// `dup` has no budget to spend (it never quiets), so it always reads unspent. Pinned by
+    /// `a_refusal_warns_once_per_listener` and `a_descriptor_failure_is_error_every_time`.
+    pub(crate) fn warned_before(&self, refusal: Refusal) -> bool {
+        match refusal {
+            Refusal::BacklogFull => self.backlog_full_warned.swap(true, Ordering::Relaxed),
+            Refusal::ConnectionClosed => {
+                self.connection_closed_warned.swap(true, Ordering::Relaxed)
+            }
+            Refusal::DupFailed => false,
         }
     }
 
-    fn log_backlog_full(&self) {
-        self.log_once(&self.backlog_full_warned, "backlog full");
-    }
-
-    fn log_connection_closed(&self) {
-        self.log_once(
-            &self.connection_closed_warned,
-            "the connection is already closed",
-        );
+    /// The emit for a refusal: the level is [`refusal_level`]'s decision over
+    /// [`Sink::warned_before`]'s budget, both pinned; the emit itself is not (rule (A) of
+    /// `rr-process-4`: a pin that watched it would need tracing's process-wide callsite
+    /// cache). Three macro calls because tracing's level is a constant per callsite.
+    fn log_refusal(&self, refusal: Refusal, detail: &str) {
+        let level = refusal_level(refusal, self.warned_before(refusal));
+        let message = "vsock listener refused a connection (a reason that warned on this \
+                       listener logs its later refusals at debug; a failed dup is ERROR every time)";
+        if level == tracing::Level::ERROR {
+            tracing::error!(port = self.port, reason = ?refusal, detail, message);
+        } else if level == tracing::Level::WARN {
+            tracing::warn!(port = self.port, reason = ?refusal, detail, message);
+        } else {
+            tracing::debug!(port = self.port, reason = ?refusal, detail, message);
+        }
     }
 }
 
@@ -111,7 +136,7 @@ pub(crate) fn admit(sink: &Sink, fd: OwnedFd) -> Admit {
     match sink.tx.try_send(fd) {
         Ok(()) => Admit::Yes,
         Err(TrySendError::Full(_)) => {
-            sink.log_backlog_full();
+            sink.log_refusal(Refusal::BacklogFull, "backlog full");
             Admit::Refused
         }
         // The receiver only drops in `Listener`'s own drop, after the framework has lost
@@ -137,7 +162,10 @@ pub(crate) fn admit(sink: &Sink, fd: OwnedFd) -> Admit {
 /// `raw` is negative or a descriptor open for the length of this call.
 pub(crate) unsafe fn admit_raw(sink: &Sink, raw: RawFd) -> Admit {
     if raw < 0 {
-        sink.log_connection_closed();
+        sink.log_refusal(
+            Refusal::ConnectionClosed,
+            "the connection is already closed",
+        );
         return Admit::Refused;
     }
     // SAFETY: the function's contract, and every negative value is excluded above; the borrow
@@ -151,15 +179,12 @@ pub(crate) unsafe fn admit_raw(sink: &Sink, raw: RawFd) -> Admit {
 /// The result of duplicating a connection's descriptor. Duplicating a live descriptor fails with
 /// `EMFILE` (`fcntl(2)`: the process's descriptor limit): the process is out of descriptors and
 /// guest connects are refused while that lasts, the fault an operator must see, so it is ERROR
-/// every time, as the vendor's callback logged it, and no refusal budget can quiet it.
+/// every time ([`refusal_level`]), and no refusal budget can quiet it.
 pub(crate) fn admit_dup(sink: &Sink, dup: std::io::Result<OwnedFd>) -> Admit {
     match dup {
         Ok(owned) => admit(sink, owned),
         Err(e) => {
-            tracing::error!(
-                port = sink.port,
-                "vsock listener refused a connection: dup: {e}"
-            );
+            sink.log_refusal(Refusal::DupFailed, &format!("dup: {e}"));
             Admit::Refused
         }
     }

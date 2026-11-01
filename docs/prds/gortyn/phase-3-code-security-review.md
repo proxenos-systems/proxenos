@@ -695,6 +695,8 @@ tree: one production `AgentScope` constructor per backend listener; the
 presence check per frame after `driver.next` and before any effect;
 `capability_denied` at two literal sites.
 
+> **Note (2026-11-01):** `ActiveVm::abort_accept_tasks` retired by the AVF port (#796, `proxenos-avf`); the four loops are owned by `AcceptTasks` (dropping the entry aborts them), and the claim is now pinned by `dropping_the_accept_tasks_aborts_every_loop` in `crates/proxenos-sandbox/src/backend/native_macos_vm.rs`.
+
 | Commit | Correction | Observed discrimination |
 |---|---|---|
 | `10fb6c8b` | The AVF supervisor's cleanup aborts the four accept loops explicitly (`ActiveVm::abort_accept_tasks`, shared with `destroy`): a dropped `JoinHandle` detaches, and arcbox-vz's callback queue keeps its sender until the listener itself drops, so a stopped VM's idle agent loop retained the sandbox's `AgentChannelHandle` | the live wall-clock test (`vm_wall_clock_exit_cancels_agent_listener`, a 5 s wall clock, a recording sink whose cancellation token the listener owns) red without the supervisor's abort — the reviewer's run and the maintainer's fresh splice (12.6 s at the cancellation assertion) |
@@ -708,6 +710,8 @@ presence check per frame after `driver.next` and before any effect;
 | `2e742ad0` | The ordering test parks the REAL handshake at step 5b under the pending-files lock (an exec must be `not_found`), then under the publication lock (the files must arrive before the channel can be exposed), then checks Ready/files/exec on the wire | publication before taking the files: the original test PASSED (`bc71d8fd-…`), the strengthened red at the blocked-handshake assertion (the maintainer's fresh splice too); publication after taking but before sending → red at the arrival assertion |
 | `a9480971` | `TeardownSnapshot.pending_client_files` on all four backends; the AVF serialized-start rollback reuses `rollback_pre_start_registrations`; the fake VMM can refuse `InstanceStart` and record the sandbox id outside the removed directory; Firecracker create-failure, destroy and supervisor tests seed and observe the map | the AVF helper's clear removed → both rollback tests red (the reviewer's and the maintainer's fresh splice); the snapshot hardcoded `false` → both positive controls red; the Firecracker clears removed → all three tests red with `pending_client_files: true` (`fa9c278f-…`) |
 | `a9f4c8be` | Normative ratification: the reservation in invariants.md/sandboxing.md/the PRD; the broker budget scoped to admission; the initial-install ordering and the VM files' guest-root writability stated; ADR 0037 consequence 4 recast per tier | prose; `tracker.mjs lint` clean |
+
+> **Note (2026-11-01):** `ActiveVm::abort_accept_tasks` retired by the AVF port (#796, `proxenos-avf`); the four loops are owned by `AcceptTasks` (dropping the entry aborts them), and the claim is now pinned by `dropping_the_accept_tasks_aborts_every_loop` in `crates/proxenos-sandbox/src/backend/native_macos_vm.rs`.
 
 **The maintainer's follow-on (the same session).** The High was fixed in
 the vendored crate rather than deferred: `third_party/arcbox-vz` (ONE patch
@@ -741,6 +745,8 @@ questions file landed: the daemon door's "wedges its OWN door and nothing
 else" scoped to broker admission (the transport bound in front, the guest's
 threads behind), and the entrypoint's socket-publication comment (0600 at
 the canonical name; the temp name briefly at the umask's mode).
+
+> **Note (2026-11-01):** `avf_listener_backlog_is_bounded_and_queued_descriptors_close` retired by the AVF port (#796, `proxenos-avf`); the claim is now pinned by `admit_table` and `admit_matches_a_bounded_queue` in `crates/proxenos-avf/src/pins.rs` (the depth, the refused descriptor's close, the queue's close) with `avf_listener_backlog_per_port_is_the_consumers_admission_depth` (the per-port depth, unchanged).
 
 **P3-30e — CLOSED.** The refusal/admission table's four pins held on CI's
 Windows lane: run 34398449032 at `c7c1ae1`, job 102624107829 (4m55s;
@@ -851,6 +857,8 @@ errno; unobserved live); the per-port depths are derived from the
 consumers' bounds, not measured against a burst; the `4030`-class checks
 are exact-token, not a grammar of the refusal line.
 
+> **Note (2026-11-01):** `avf_listener_refusal_is_logged_once_and_outside_the_registry_lock` retired by the AVF port (#796, `proxenos-avf`); the once-per-listener budget is now pinned by `a_refusal_warns_once_per_listener` and `refusal_level_table` in `crates/proxenos-avf/src/pins.rs`. The crate's delegate holds no registry lock (the per-listener `Sink` replaced the registry), so the outside-the-lock clause has no object and no pin; its wording is before the operator with the S3 kickoff.
+
 **The second follow-up (the same day; the reviewer fixed what it found).**
 Six questions over the re-review's code and its record paragraph. BLOCK:
 three findings, which the reviewer landed itself under the round's contract
@@ -896,6 +904,8 @@ flag stays unasserted metadata, so G1 does not prove complete
 network-close auditing; `403\b` is a token boundary, not HTTP grammar; a
 synchronous log sink can still stall its own callback, now without the
 registry lock.
+
+> **Note (2026-11-01):** `own_console_endpoints` and `console_endpoints_close_before_failed_setup_returns` retired by the AVF port (#796, `proxenos-avf`); the claim is now pinned by `console_ends_close_with_the_configuration` and `a_failed_build_leaves_no_console_descriptor` in `crates/proxenos-avf/src/pins.rs`.
 
 **The third follow-up (the same day; short).** Three questions over the
 maintainer's corrections, this paragraph's predecessor and the reviewer's

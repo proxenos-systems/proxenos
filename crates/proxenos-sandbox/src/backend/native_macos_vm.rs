@@ -24,9 +24,10 @@
 //!   `LiveControlChannel`. Without 4.5c populating the
 //!   pending-nonces table, every handshake attempt rejects;
 //!   that's correct — there's no sandbox to authorize against.
-//! - **4.5c:** AVF VM lifecycle (create/destroy/supervise) via
-//!   the binding crate selected at execution time (`arcbox-vz`
-//!   evaluation pending; fallback to `objc2-virtualization`).
+//! - **4.5c:** AVF VM lifecycle (create/destroy/supervise) via the
+//!   binding crate: `arcbox-vz` (vendored, patched) until the port of
+//!   `future/0324`, `proxenos-avf` (the daemon's one Virtualization.framework
+//!   edge, over `objc2-virtualization`) since.
 //! - **4.5d:** guest image build + integration tests + CLAUDE.md
 //!   close-out invariants.
 //!
@@ -52,6 +53,7 @@ use crate::store::SandboxStore;
 use crate::supervisor::{SandboxControlHello, SandboxSupervisor};
 use async_trait::async_trait;
 use proxenos_audit::{AuditLog, AuditLogExt};
+use proxenos_avf::{AvfError, Backlog, ConsoleOutput, DirectoryShare, Listener, Vm, VmSpec};
 use proxenos_capabilities::CapabilityCheckPass;
 use proxenos_credentials::Broker;
 use proxenos_ipc::{AsyncVsockStream, Connection, PeerInfo};
@@ -59,55 +61,14 @@ use proxenos_proto::audit::{SandboxCreateFailedPayload, SandboxCreatedPayload};
 use proxenos_types::{SandboxId, SessionId, TaskId, UserId};
 use std::collections::HashMap;
 use std::future::Future;
+use std::os::fd::{IntoRawFd, OwnedFd};
 use std::path::PathBuf;
-use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::task::{Context as TaskContext, Poll};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 use time::OffsetDateTime;
 use tokio::sync::RwLock;
 use uuid::Uuid;
-
-/// Bridges arcbox-vz's `vm.start()` / `vm.stop()` futures into a
-/// `Send` future suitable for [`tokio::spawn`] /
-/// [`tokio::time::timeout`].
-///
-/// `arcbox_vz::VirtualMachine` asserts `unsafe impl Send` on the
-/// struct: the framework's internal dispatch queue serializes
-/// all VM operations regardless of which OS thread invokes them.
-/// (That "every VM op dispatches onto the queue" guarantee holds
-/// only with the vendored arcbox-vz patch — upstream 0.1.6's
-/// `can_*` getters message the ObjC selector un-dispatched, which
-/// made `vm.stop()` SIGTRAP when polled off-queue here. See
-/// `third_party/arcbox-vz-queue-affinity.patch` and the
-/// `[patch.crates-io]` stanza in the workspace `Cargo.toml`.)
-/// However, the async-fn-generated state machine for `vm.start()`
-/// / `vm.stop()` captures a local `*mut AnyObject` (a copy of
-/// `self.inner`), and Rust's compiler does not infer `Send`
-/// across that captured raw pointer — the unsafe impl on the
-/// parent struct doesn't propagate to the future. This thin
-/// `unsafe impl Send` wrapper bridges the gap.
-///
-/// # Safety
-///
-/// The wrapped future must be one whose !Send-ness comes solely
-/// from captures of an arcbox-vz handle whose parent struct is
-/// itself `Send`. Wrapping arbitrary !Send futures is unsound.
-pub(super) struct SendFuture<F>(F);
-
-// SAFETY: see the SendFuture doc comment — callers are
-// responsible for the soundness argument per use site.
-unsafe impl<F> Send for SendFuture<F> {}
-
-impl<F: Future> Future for SendFuture<F> {
-    type Output = F::Output;
-    fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
-        // SAFETY: structural pin projection — we hold the inner
-        // future as the only field and never move it.
-        unsafe { self.map_unchecked_mut(|s| &mut s.0).poll(cx) }
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StartDisposition {
@@ -115,12 +76,15 @@ enum StartDisposition {
     Rollback,
 }
 
-/// Run one start operation under the process-wide slot and keep the slot until
-/// the caller has accepted the result or requested rollback. In particular,
-/// timing out the receiver never cancels `start`: the task retains the future,
-/// the rollback state, and the lock until the real completion arrives.
-fn spawn_serialized_start<T, Start, Rollback>(
-    lock: Arc<tokio::sync::Mutex<()>>,
+/// Run one start to completion in a task of its own and keep its result until
+/// the caller has accepted it or asked for rollback. Timing out the receiver
+/// never cancels `start`: the task retains the future and the rollback until
+/// the real completion arrives, so the rollback runs AFTER the start, never
+/// beside it. The R23 shape without its lock: every start owns its completion
+/// block in `proxenos-avf`, so there is no process-wide slot to serialize on
+/// (ruling rr-avf-binding-spike-9; the live concurrent-create pin is its
+/// witness).
+fn spawn_owned_start<T, Start, Rollback>(
     start: Start,
     rollback: Rollback,
 ) -> (
@@ -135,7 +99,6 @@ where
     let (result_tx, result_rx) = tokio::sync::oneshot::channel();
     let (disposition_tx, disposition_rx) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
-        let _slot = lock.lock_owned().await;
         let result = start.await;
         let _ = result_tx.send(result);
         if !matches!(disposition_rx.await, Ok(StartDisposition::Keep)) {
@@ -155,12 +118,13 @@ where
 /// The fields stay private — only the backend itself constructs
 /// and consumes the struct.
 pub(super) struct ActiveVm {
-    /// The arcbox-vz VM handle. Wrapped in Arc so the supervisor
-    /// task can poll `vm.state()` concurrently with destroy()'s
-    /// `vm.stop()` call. Dropping the last Arc releases the
-    /// Objective-C `VZVirtualMachine` retained reference.
+    /// The VM. Shared with the supervisor task (its state poll and its
+    /// stop) and with the stop `destroy()` dispatches. The last reference
+    /// to go releases the framework's `VZVirtualMachine` on its queue;
+    /// every `Listener` holds one too, which is why the accept loops below
+    /// are owned here.
     #[allow(dead_code)] // consumed inline via the supervisor + listener tasks
-    vm: Arc<arcbox_vz::VirtualMachine>,
+    vm: Arc<Vm>,
     /// Allocated guest CID.
     cid: u32,
     /// Coordinates wall-clock supervisor vs. destroy() cleanup
@@ -168,45 +132,42 @@ pub(super) struct ActiveVm {
     gate: Arc<ExitGate>,
     /// Supervisor task join handle. `destroy()` aborts it after
     /// the cleanup_in_progress mutex is taken so the supervisor
-    /// gets cancelled.
+    /// gets cancelled. Not abort-on-drop: the supervisor's own close
+    /// drops this entry, and aborting itself there would cancel the
+    /// row write that follows.
     supervisor: tokio::task::JoinHandle<()>,
-    /// Per-VM `VZVirtioSocketListener` accept loop join handle.
-    /// Explicitly aborting cancels the loop; the underlying listener +
-    /// delegate are released by arcbox-vz's `Drop` impls.
-    listener_task: tokio::task::JoinHandle<()>,
-    /// Per-VM egress (vsock port 52001) accept loop join handle
-    /// (v1.0/3.5). `Some` only for `DnsAllowList` sandboxes when the
-    /// egress proxy is wired; `None` otherwise. `destroy()` aborts it.
-    egress_task: Option<tokio::task::JoinHandle<()>>,
-    /// Per-VM inference-channel (vsock port 52002) accept loop join
-    /// handle (v1.0/phase-7). `Some` only when the spec carries
-    /// `Mount::InferenceSocket` and the sink is wired. The loop owns the
-    /// sandbox's [`InferenceChannelHandle`]; aborting it (or the VM's
-    /// listener dropping) releases the handle and shuts the daemon-side
-    /// server down. `destroy()` aborts it.
-    inference_task: Option<tokio::task::JoinHandle<()>>,
-    /// Per-VM SSH-agent (vsock port 52007) accept loop join handle
-    /// (gortyn/3.3 P3-30a). `Some` only when the spec carries a resolved
-    /// `Mount::AgentSocket` and the sink is wired. The loop owns the
-    /// sandbox's [`crate::agent::AgentChannelHandle`]; aborting it drops
-    /// the handle, which cancels every accepted agent connection on the
-    /// daemon side too. `destroy()` aborts it.
-    agent_task: Option<tokio::task::JoinHandle<()>>,
+    /// The per-VM accept loops — control (52000) always; egress (52001,
+    /// v1.0/3.5), inference (52002, v1.0/phase-7) and SSH agent (52007,
+    /// gortyn/3.3) iff wired for this sandbox. Each loop owns its
+    /// `Listener` and its daemon-side handle; dropping this entry aborts
+    /// them all.
+    #[allow(dead_code)] // held for its Drop
+    accept: AcceptTasks,
 }
 
-impl ActiveVm {
-    /// A dropped JoinHandle detaches its task. Both cleanup owners must abort
-    /// these loops explicitly: stopping the VM does not close arcbox-vz's
-    /// callback queue, whose sender lives until the listener itself drops.
-    /// Do not abort the supervisor here; it may be the caller doing cleanup.
-    pub(super) fn abort_accept_tasks(&self) {
-        self.listener_task.abort();
-        for task in [&self.egress_task, &self.inference_task, &self.agent_task]
-            .into_iter()
-            .flatten()
-        {
-            task.abort();
-        }
+/// The per-VM accept loops, owned so that no exit path can forget them
+/// (ruling rr-avf-port-s1-6): `Listener::accept` never errors while its
+/// `Listener` lives, and a `Listener` holds a strong reference to its VM,
+/// so a loop left running on any exit path would keep the VM, its console
+/// and the drainer thread alive for the daemon's life — `future/0323` by
+/// another route. Dropping this aborts every loop, which drops its
+/// `Listener`, which removes the framework listener, closes what it queued
+/// and releases its VM reference; the VM's last reference then closes the
+/// console. Built BEFORE the first loop is spawned and moved into the
+/// `ActiveVm`, so a `create` that fails or is cancelled between its spawns
+/// and the insert aborts them too. A `JoinSet` aborts its tasks on drop;
+/// this type names that decision, and the pin
+/// `dropping_the_accept_tasks_aborts_every_loop` drives it.
+pub(super) struct AcceptTasks(tokio::task::JoinSet<()>);
+
+impl AcceptTasks {
+    fn new() -> Self {
+        Self(tokio::task::JoinSet::new())
+    }
+
+    /// Spawn one accept loop under this owner.
+    fn spawn(&mut self, accept_loop: impl Future<Output = ()> + Send + 'static) {
+        self.0.spawn(accept_loop);
     }
 }
 
@@ -387,29 +348,11 @@ pub struct NativeMacOsVmBackend {
     /// Removed by `destroy()` and by the supervisor task when an
     /// unobserved VM exit is detected.
     active_vms: Arc<RwLock<HashMap<SandboxId, ActiveVm>>>,
-    /// Serializes AVF VM STARTS within this daemon process (R23).
-    ///
-    /// `arcbox-vz 0.1.6`'s `VirtualMachine::start` routes every
-    /// invocation's completion through ONE process-global
-    /// `OnceLock<Mutex<Option<oneshot::Sender<..>>>>`
-    /// (`third_party/arcbox-vz/src/vm.rs`), so a second concurrent
-    /// start overwrites the first's sender: start A gets a SPURIOUS
-    /// "Start operation cancelled" for a VM that in fact started, and
-    /// A's real completion is later delivered to B — a spurious
-    /// SUCCESS for a VM whose state was never confirmed. The daemon
-    /// permits exactly that: `SubmitLaunchRecipe` detaches a task per
-    /// submission, so two back-to-back submissions on ONE session
-    /// produce two concurrent `create()` calls in one address space.
-    /// Nothing else serialized them — the `avf-vms` nextest group and
-    /// `PROXENOS_TEST_VM_CONCURRENCY` are test-harness-only, and every
-    /// live macOS test spawns its own `proxd` subprocess, so the suite
-    /// structurally masks the bug.
-    ///
-    /// Starts are seconds-long but rare, and the collision window is
-    /// the whole VM boot. This is the daemon-side MITIGATION with zero
-    /// vendor divergence; the durable fix is a per-call sender in the
-    /// vendored crate.
-    avf_start_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Test seam: the one port whose next listener install `create()`
+    /// reports as failed after it succeeded, so the live suite can drive
+    /// the failed-start exit path with a listener already installed.
+    #[cfg(test)]
+    fail_install: std::sync::Mutex<Option<u32>>,
     /// Monotonically-increasing CID allocator. Starts at 3
     /// (Decision 4: CIDs 0, 1, 2 are reserved). Process-local;
     /// daemon restart resets to 3 — reconcile marks all surviving
@@ -451,12 +394,32 @@ impl NativeMacOsVmBackend {
             operator_known_hosts: deps.operator_known_hosts,
             seat_pins: deps.seat_pins,
             active_vms: Arc::new(RwLock::new(HashMap::new())),
-            avf_start_lock: Arc::new(tokio::sync::Mutex::new(())),
+            #[cfg(test)]
+            fail_install: std::sync::Mutex::new(None),
             // CIDs 0, 1, 2 are reserved (any, loopback, host).
             // Sandboxes start at 3.
             next_cid: Arc::new(AtomicU32::new(3)),
             control: ControlHost::new("native_macos_vm", deps.audit, deps.broker),
         }
+    }
+
+    /// The test seam behind `fail_install`: the installed listener (if any)
+    /// is dropped here, exactly as a listener that failed to install after
+    /// its predecessors would leave them, and `create()` reads a typed
+    /// failure for `port`. Armed once; every other install passes through.
+    #[cfg(test)]
+    fn fail_listener_install_for_tests(
+        &self,
+        port: u32,
+        installed: Result<Result<Listener, AvfError>, tokio::task::JoinError>,
+    ) -> Result<Result<Listener, AvfError>, tokio::task::JoinError> {
+        let mut armed = self.fail_install.lock().unwrap();
+        if *armed == Some(port) {
+            *armed = None;
+            drop(installed);
+            return Ok(Err(AvfError::InvalidBacklog { depth: 0 }));
+        }
+        installed
     }
 
     /// Whether a `LiveControlChannel` has been installed for the
@@ -531,9 +494,9 @@ impl NativeMacOsVmBackend {
     pub const CONTROL_LISTENER_BACKLOG: usize = 1;
 
     /// The AVF transport's accept backlog per port: how many guest
-    /// connections the vendored listener's callback holds for this backend's
-    /// accept loop before answering NO (`arcbox_vz::listener_channel`; the
-    /// guest's connect fails). Each port's depth is chosen from its
+    /// connections the listener delegate holds for this backend's accept
+    /// loop before answering NO (`proxenos_avf::Backlog`; the guest's
+    /// connect fails). Each port's depth is chosen from its
     /// daemon-side consumer's own admission constant, but the two queues
     /// admit INDEPENDENTLY: the backlog bounds pending callbacks, and
     /// neither guarantees equal admission (33 pending agent callbacks refuse
@@ -583,107 +546,31 @@ impl NativeMacOsVmBackend {
         (count, count as u32 * 1000)
     }
 
-    /// Adopt the caller-owned ends of a successfully created console exactly
-    /// once. arcbox-vz keeps raw numbers for these endpoints and never closes
-    /// them. They are distinct from the opposite, guest-facing endpoints
-    /// attached through NSFileHandles.
-    /// Console input is unused, so close its host writer immediately. The
-    /// output reader stays owned across config failures, create cancellation,
-    /// and a failed drainer-thread spawn.
-    fn own_console_endpoints(
-        serial: arcbox_vz::SerialPortConfiguration,
-    ) -> (arcbox_vz::SerialPortConfiguration, Option<std::fs::File>) {
-        use std::os::fd::{FromRawFd, OwnedFd};
-
-        // SAFETY: virtio_console returned these two distinct host endpoints
-        // for its caller to own. The serial configuration never closes them;
-        // this consuming helper adopts each once before any fallible work.
-        let output = serial
-            .read_fd()
-            .map(|fd| unsafe { std::fs::File::from_raw_fd(fd) });
-        let input = serial
-            .write_fd()
-            .map(|fd| unsafe { OwnedFd::from_raw_fd(fd) });
-        drop(input);
-        (serial, output)
-    }
-
-    /// Build a VM configuration from the spec + image paths + the
-    /// per-create kernel-cmdline carry. Validates the config
-    /// before returning. Used by `create()`; isolated so the unit
-    /// test `build_vm_config_validates_with_minimal_inputs` can
-    /// exercise the same path against a fixture spec.
+    /// Build, validate and create the VM for `spec` on its own serial queue —
+    /// `proxenos_avf::Vm::new` over the mapping of the spec, the image paths
+    /// and the per-create kernel-cmdline carry onto a `VmSpec`. The VM does
+    /// not start. Returns the VM, the host end of its console (for the drainer
+    /// thread) and the effective millicores. Isolated so the live test
+    /// `build_vm_config_validates_with_minimal_inputs` can exercise the same
+    /// path against a fixture spec.
     ///
-    /// `cmdline` is fully-formed (sandbox_id + nonce + env carry
-    /// already appended); this helper does not synthesize it.
-    fn build_vm_config(
+    /// `cmdline` is fully-formed (sandbox_id + nonce + env carry already
+    /// appended); this helper does not synthesize it. `label` names the VM's
+    /// dispatch queue in crash reports and `sample` output: the sandbox id.
+    fn build_vm(
+        label: &str,
         spec: &SandboxSpec,
         guest_kernel: &std::path::Path,
         guest_initrd: &std::path::Path,
         guest_rootdisk: &std::path::Path,
         cmdline: &str,
         shares: &[VirtioShare],
-    ) -> Result<
-        (
-            arcbox_vz::VirtualMachineConfiguration,
-            u32,
-            Option<std::fs::File>,
-        ),
-        SandboxError,
-    > {
-        use arcbox_vz::{
-            EntropyDeviceConfiguration, GenericPlatform, LinuxBootLoader, SerialPortConfiguration,
-            SharedDirectory, SingleDirectoryShare, SocketDeviceConfiguration,
-            StorageDeviceConfiguration, VirtioFileSystemDeviceConfiguration,
-            VirtualMachineConfiguration,
-        };
-
-        let mut config = VirtualMachineConfiguration::new()
-            .map_err(|e| SandboxError::Backend(format!("avf vm config: {e}")))?;
-
+    ) -> Result<(Vm, ConsoleOutput, u32), SandboxError> {
         // CPU rounding (Decision 7 / Required-AVF-surface "macOS
         // rounding"): millicores ÷ 1000, rounded up, clamped to at
         // least 1.
         let (cpu_count, effective_cpu_millicores) =
             Self::cpu_count_and_effective(spec.limits.cpu_millicores);
-        config.set_cpu_count(cpu_count);
-
-        config.set_memory_size(spec.limits.memory_bytes);
-
-        let platform = GenericPlatform::new()
-            .map_err(|e| SandboxError::Backend(format!("avf platform: {e}")))?;
-        config.set_platform(platform);
-
-        let mut boot = LinuxBootLoader::new(guest_kernel)
-            .map_err(|e| SandboxError::Backend(format!("avf boot loader: {e}")))?;
-        boot.set_initial_ramdisk(guest_initrd);
-        boot.set_command_line(cmdline);
-        config.set_boot_loader(boot);
-
-        let disk =
-            StorageDeviceConfiguration::disk_image(guest_rootdisk, true /* read_only */)
-                .map_err(|e| SandboxError::Backend(format!("avf disk image: {e}")))?;
-        config.add_storage_device(disk);
-
-        let sock = SocketDeviceConfiguration::new()
-            .map_err(|e| SandboxError::Backend(format!("avf socket device: {e}")))?;
-        config.add_socket_device(sock);
-
-        let entropy = EntropyDeviceConfiguration::new()
-            .map_err(|e| SandboxError::Backend(format!("avf entropy device: {e}")))?;
-        config.add_entropy_device(entropy);
-
-        // VirtIO console (hvc0 in the guest) — captures kernel boot
-        // messages + entrypoint stderr/stdout for observability.
-        // Adopt both host endpoints before share setup or validation can
-        // fail. The output File reaches create's drainer with ownership; the
-        // unused host input writer closes now. The console attachment uses
-        // the separate, opposite endpoints.
-        let serial = SerialPortConfiguration::virtio_console()
-            .map_err(|e| SandboxError::Backend(format!("avf serial port: {e}")))?;
-        let (serial, console_output) = Self::own_console_endpoints(serial);
-        config.add_serial_port(serial);
-
         // Per-bind virtio-fs shares: each `VirtioShare` exposes a host
         // directory to the guest under its tag; the guest entrypoint
         // mounts it at the bind's guest path via the matching
@@ -692,40 +579,40 @@ impl NativeMacOsVmBackend {
         // bind denies writes with EROFS even though the guest has no
         // landlock/seccomp (the VM boundary + virtio-fs RO are the
         // enforcement on AVF).
-        for share in shares {
-            let dir = SharedDirectory::new(&share.host, share.readonly).map_err(|e| {
-                SandboxError::Backend(format!(
-                    "avf shared directory {}: {e}",
-                    share.host.display()
-                ))
-            })?;
-            let single = SingleDirectoryShare::new(dir).map_err(|e| {
-                SandboxError::Backend(format!("avf single-directory share {}: {e}", share.tag))
-            })?;
-            let mut fs = VirtioFileSystemDeviceConfiguration::new(&share.tag).map_err(|e| {
-                SandboxError::Backend(format!("avf virtio-fs device {}: {e}", share.tag))
-            })?;
-            fs.set_share(single);
-            config.add_directory_share(fs);
-        }
-
-        config
-            .validate()
-            .map_err(|e| SandboxError::Backend(format!("avf config validate: {e}")))?;
-
-        Ok((config, effective_cpu_millicores, console_output))
+        let shares: Vec<DirectoryShare<'_>> = shares
+            .iter()
+            .map(|share| DirectoryShare {
+                tag: &share.tag,
+                host: &share.host,
+                read_only: share.readonly,
+            })
+            .collect();
+        // The crate builds the platform, the Linux boot loader + cmdline,
+        // the read-only root disk, the virtio socket device, the entropy
+        // device, the console (hvc0 in the guest — kernel boot messages +
+        // entrypoint stderr/stdout for observability; the guest-facing pipe
+        // ends are the crate's and close with the VM, `future/0323`) and the
+        // shares, then validates. On an error everything built so far,
+        // the console's descriptors included, is already released.
+        let (vm, console) = Vm::new(VmSpec {
+            label,
+            kernel: guest_kernel,
+            initrd: guest_initrd,
+            rootdisk: guest_rootdisk,
+            cmdline,
+            cpus: cpu_count,
+            memory_bytes: spec.limits.memory_bytes,
+            shares: &shares,
+        })
+        .map_err(|e| SandboxError::Backend(format!("avf {e}")))?;
+        Ok((vm, console, effective_cpu_millicores))
     }
 
-    /// Run the actual AVF start callback to completion. The caller-facing
-    /// timeout lives outside this future so timing out cannot drop it and free
-    /// the process-global sender slot before the callback has fired.
-    async fn start_vm_async(vm: &arcbox_vz::VirtualMachine) -> Result<(), SandboxError> {
-        // SAFETY: vm.start()'s !Send-ness comes only from
-        // capturing a copy of `self.inner` (a `*mut AnyObject`).
-        // The owning `VirtualMachine` has `unsafe impl Send` and
-        // the framework's internal dispatch queue makes
-        // cross-thread access safe.
-        SendFuture(vm.start())
+    /// Run the actual AVF start to completion. The caller-facing timeout lives
+    /// outside this future so timing out cannot drop it before the completion
+    /// handler has answered (the task of `spawn_owned_start` owns it).
+    async fn start_vm_async(vm: &Vm) -> Result<(), SandboxError> {
+        vm.start()
             .await
             .map_err(|e| SandboxError::Backend(format!("avf start: {e}")))
     }
@@ -736,25 +623,19 @@ impl NativeMacOsVmBackend {
     ///
     /// Extracted because the arms drifted (R22): the start-failure arm
     /// was the only one of five that never stopped the VM it had just
-    /// started. The start timeout now has a stronger owner: its detached
-    /// start task retains the real callback, registrations, VM, and global
-    /// start slot until completion, then performs rollback under that slot.
-    /// This helper covers every later create failure. The
-    /// `sandboxes` row is inserted ~200 lines LATER, so a VM left
-    /// running here has no row for reconcile to find and no handle
-    /// anyone holds: it survives until proxd exits.
+    /// started. The start timeout has a stronger owner: its detached
+    /// start task retains the real completion, registrations and VM until
+    /// completion, then performs rollback. This helper covers every later
+    /// create failure. The `sandboxes` row is inserted ~200 lines LATER,
+    /// so a VM left running here has no row for reconcile to find and no
+    /// handle anyone holds: it survives until proxd exits.
     ///
-    /// `stop_vm_async` is best-effort with its own 12 s timeout and
-    /// refuses politely (via `can_stop`) for a VM that never reached
+    /// `stop_vm_async` is best-effort with its own 12 s budget and
+    /// refuses politely (`canStop` false) for a VM that never reached
     /// Running, so calling it on every arm is safe.
-    async fn rollback_started_vm(
-        &self,
-        sandbox_id: SandboxId,
-        cid: u32,
-        vm: &arcbox_vz::VirtualMachine,
-    ) {
+    async fn rollback_started_vm(&self, sandbox_id: SandboxId, cid: u32, vm: &Arc<Vm>) {
         self.rollback_pre_start_registrations(sandbox_id, cid).await;
-        let _ = Self::stop_vm_async(vm).await;
+        let _ = Self::stop_vm_async(sandbox_id, vm).await;
     }
 
     /// The VM-free half of [`Self::rollback_started_vm`]: drop the
@@ -786,43 +667,87 @@ impl NativeMacOsVmBackend {
             .remove(&sandbox_id);
     }
 
-    /// Best-effort stop with a 12-second outer timeout (longer
-    /// than arcbox-vz's internal 10s poll-for-Stopped timeout, so
-    /// the inner error path runs preferentially). Used by
-    /// `destroy()` and by the supervisor's wall-clock arm. AVF's
-    /// `stop()` is documented as force-stop (no graceful shutdown
-    /// signal to the guest) — the brief's Decision 7 / 9 accept
-    /// this as the v1 path until 4.5d's entrypoint integration
-    /// adds a vsock-level "shutdown" frame.
-    pub(super) async fn stop_vm_async(vm: &arcbox_vz::VirtualMachine) -> Result<(), SandboxError> {
-        Self::stop_vm_classified(vm)
+    /// The stop's whole budget, dispatch and wait together: the bound
+    /// `destroy` and the supervisor's wall-clock arm have always had.
+    /// AVF's stop is a force-stop (no graceful shutdown signal to the
+    /// guest) — the brief's Decision 7 / 9 accept this as the v1 path.
+    const STOP_BUDGET: Duration = Duration::from_secs(12);
+
+    /// Best-effort stop under [`Self::STOP_BUDGET`]. Used by `destroy()`,
+    /// the create rollbacks and the supervisor's wall-clock arm (through
+    /// [`Self::stop_vm_classified`]). A dispatch that returns after the
+    /// budget is logged and released; no caller here reads whether it was
+    /// ours.
+    pub(super) async fn stop_vm_async(
+        sandbox_id: SandboxId,
+        vm: &Arc<Vm>,
+    ) -> Result<(), SandboxError> {
+        Self::stop_vm_classified(sandbox_id, vm, &Arc::new(AtomicBool::new(false)))
             .await
             .map_err(|failure| SandboxError::Backend(failure.message))
     }
 
     /// [`Self::stop_vm_async`] keeping whether a failed stop was SENT
-    /// (future/0118): the supervisor's later-observation reason reads
-    /// it. arcbox-vz's `stop` returns `InvalidState` before dispatch
-    /// when `can_stop` is false and `Internal` when the dispatch threw
-    /// (nothing reached the VM); a `Timeout` and the outer 12 s timeout
-    /// come after a dispatch that ran. Any other error is counted as
-    /// not sent: only a stop known to have been dispatched may label a
-    /// later `Stopped` as the wall clock's.
+    /// (future/0118): the supervisor's later-observation reason reads it.
+    /// Two halves, each a `proxenos_avf` call, under ONE budget (rulings
+    /// rr-avf-port-s1-1 and s1-5):
+    ///
+    /// 1. `request_stop` — the `canStop` guard and `stopWithCompletionHandler:`
+    ///    in one queue block — blocks its thread for the round trip, so it
+    ///    runs on `spawn_blocking`; a tokio worker never waits on the VM's
+    ///    queue. A `Refused` or `Threw` answer is not sent. If the budget
+    ///    ends first, the block was not SEEN to return: `DispatchTimedOut`,
+    ///    not known to be sent. The blocking task is not dropped: a task of
+    ///    its own awaits it, and if the dispatch later returns `Ok` (the
+    ///    queue un-stuck) it sets `late_sent`, so a VM our late stop in fact
+    ///    stopped is labelled ours; the handle it gets is dropped, releasing
+    ///    the VM reference on the queue.
+    /// 2. `StopHandle::settled` — the completion handler's answer, which
+    ///    blocks nothing — under the rest of the budget. A timeout here is a
+    ///    dispatched stop that has not settled: `HandlerTimedOut`, sent.
+    ///
+    /// The classification is `AvfError::sent`'s: only a stop known to have
+    /// been dispatched may label a later `Stopped` as the wall clock's.
+    ///
+    /// A caller dropped mid-await (a destroy future cancelled during half 1)
+    /// orphans the blocking dispatch: the stop still goes out, nothing records
+    /// it (no `late_upgrade` is spawned), and the handle it returns is dropped
+    /// on the blocking thread, releasing its VM reference on the queue — the
+    /// second path on which a handle may outlive its `Vm`.
     pub(super) async fn stop_vm_classified(
-        vm: &arcbox_vz::VirtualMachine,
+        sandbox_id: SandboxId,
+        vm: &Arc<Vm>,
+        late_sent: &Arc<AtomicBool>,
     ) -> Result<(), super::vm_supervisor_task::StopFailure> {
         use super::vm_supervisor_task::StopFailure;
-        // SAFETY: see start_vm_async — same argument.
-        match tokio::time::timeout(Duration::from_secs(12), SendFuture(vm.stop())).await {
+        let classify = |e: AvfError| StopFailure {
+            sent: e.sent(),
+            message: format!("avf stop: {e}"),
+        };
+        let deadline = tokio::time::Instant::now() + Self::STOP_BUDGET;
+        let mut dispatch = tokio::task::spawn_blocking({
+            let vm = Arc::clone(vm);
+            move || vm.request_stop()
+        });
+        let handle = match tokio::time::timeout_at(deadline, &mut dispatch).await {
+            Ok(Ok(Ok(handle))) => handle,
+            Ok(Ok(Err(e))) => return Err(classify(e)),
+            // The dispatch thread panicked: whether its block ran is not known.
+            Ok(Err(join)) => {
+                return Err(StopFailure {
+                    sent: false,
+                    message: format!("avf stop: the dispatch task failed: {join}"),
+                });
+            }
+            Err(_) => {
+                late_upgrade(sandbox_id, dispatch, Arc::clone(late_sent));
+                return Err(classify(AvfError::DispatchTimedOut));
+            }
+        };
+        match tokio::time::timeout_at(deadline, handle.settled()).await {
             Ok(Ok(())) => Ok(()),
-            Ok(Err(e)) => Err(StopFailure {
-                sent: matches!(e, arcbox_vz::VZError::Timeout(_)),
-                message: format!("avf stop: {e}"),
-            }),
-            Err(_) => Err(StopFailure {
-                sent: true,
-                message: "avf stop: timed out after 12s".into(),
-            }),
+            Ok(Err(e)) => Err(classify(e)),
+            Err(_) => Err(classify(AvfError::HandlerTimedOut)),
         }
     }
 
@@ -963,7 +888,8 @@ impl NativeMacOsVmBackend {
             &plan.mount_tokens,
         )?;
 
-        let (config, effective_cpu_millicores, console_output) = match Self::build_vm_config(
+        let (vm, console, effective_cpu_millicores) = match Self::build_vm(
+            &sandbox_id.to_string(),
             &spec,
             guest_kernel,
             guest_initrd,
@@ -971,23 +897,14 @@ impl NativeMacOsVmBackend {
             &cmdline,
             &plan.shares,
         ) {
-            Ok(c) => c,
+            Ok(built) => built,
             Err(e) => {
                 self.audit_create_failed(&spec, "avf_config_invalid", &e.to_string(), pass)
                     .await;
                 return Err(e);
             }
         };
-
-        let vm = match config.build() {
-            Ok(v) => Arc::new(v),
-            Err(e) => {
-                let err = SandboxError::Backend(format!("avf build: {e}"));
-                self.audit_create_failed(&spec, "avf_config_invalid", &err.to_string(), pass)
-                    .await;
-                return Err(err);
-            }
-        };
+        let vm = Arc::new(vm);
 
         // Pre-start: register the nonce + CID so a fast-handshaking
         // guest can't race the inserts. H.3: also register any
@@ -1033,22 +950,21 @@ impl NativeMacOsVmBackend {
             None
         };
 
-        // R23: the spawned task, not this caller future, owns the start slot
-        // and AVF callback. A 30s caller timeout requests rollback but cannot
-        // release the slot until the real callback arrives and the VM has been
-        // stopped, preventing the vendored process-global sender from being
-        // overwritten by the next create.
+        // The spawned task, not this caller future, owns the start and its
+        // completion. A 30 s caller timeout requests rollback, which runs
+        // after the real completion arrives and stops the VM it started (R22,
+        // R23's ownership half; the lock half retired with the per-call
+        // completion of `proxenos-avf`).
         let start_vm = Arc::clone(&vm);
         let rollback_vm = Arc::clone(&vm);
         let rollback_backend = Arc::clone(self);
-        let (started, disposition) = spawn_serialized_start(
-            Arc::clone(&self.avf_start_lock),
+        let (started, disposition) = spawn_owned_start(
             async move { Self::start_vm_async(&start_vm).await },
             async move {
                 rollback_backend
                     .rollback_pre_start_registrations(sandbox_id, cid)
                     .await;
-                let _ = Self::stop_vm_async(&rollback_vm).await;
+                let _ = Self::stop_vm_async(sandbox_id, &rollback_vm).await;
             },
         );
         let started = match tokio::time::timeout(Duration::from_secs(30), started).await {
@@ -1073,8 +989,11 @@ impl NativeMacOsVmBackend {
         // tagged with sandbox_id. Lets `cargo test` (with
         // `RUST_LOG=info`) and production daemons surface guest
         // kernel + entrypoint output. The thread drains until the
-        // console output pipe reaches EOF.
-        if let Some(file) = console_output {
+        // console output pipe reaches EOF, which the crate's console
+        // guarantees once the VM is released (`future/0323`); the live
+        // leak pin counts these threads back to baseline.
+        {
+            let file = console.into_file();
             let sid = sandbox_id;
             std::thread::Builder::new()
                 .name(format!("proxenos-vm-console-{cid}"))
@@ -1097,81 +1016,67 @@ impl NativeMacOsVmBackend {
                 .ok();
         }
 
-        // VM is running. Install the per-VM
-        // VZVirtioSocketListener and the accept-loop task that
-        // routes inbound guest connections to
-        // `accept_control_handshake`. On macOS this is the only
-        // way host-side vsock works (see main.rs comment).
-        let listener = match vm.socket_devices().first() {
-            Some(dev) => match dev.listen(
-                Self::CONTROL_VSOCK_PORT,
-                Self::listener_backlog(Self::CONTROL_VSOCK_PORT),
-            ) {
-                Ok(l) => l,
-                Err(e) => {
-                    let err = SandboxError::Backend(format!("avf listener install: {e}"));
-                    self.rollback_started_vm(sandbox_id, cid, &vm).await;
-                    self.audit_create_failed(&spec, "avf_listener_install", &err.to_string(), pass)
-                        .await;
-                    return Err(err);
-                }
-            },
-            None => {
-                let err = SandboxError::Backend(
-                    "avf vm has no socket devices after start (config bug)".into(),
-                );
-                self.rollback_started_vm(sandbox_id, cid, &vm).await;
-                self.audit_create_failed(&spec, "avf_listener_install", &err.to_string(), pass)
-                    .await;
-                return Err(err);
-            }
-        };
-
-        // The data-plane listeners, in the plan's order — egress (52001,
-        // v1.0/3.5) iff mediated egress is wired for a `DnsAllowList`
-        // sandbox, inference (52002, v1.0/phase-7) iff the directive + the
-        // sink, agent (52007, gortyn/3.3) iff the resolved directive + the
-        // sink. `CreatePlan::listener_ports` is the ONE authority for the
-        // set (the listener-set table pins it); each shares the VM's single
-        // socket device with the control listener (arcbox-vz multiplexes
-        // ports per device — `listen` takes `&self`), which the control
-        // `listen` above already proved present. A failed install rolls
+        // VM is running. Install the per-VM listeners, in the plan's order —
+        // control (52000) always, then egress (52001, v1.0/3.5) iff mediated
+        // egress is wired for a `DnsAllowList` sandbox, inference (52002,
+        // v1.0/phase-7) iff the directive + the sink, agent (52007,
+        // gortyn/3.3) iff the resolved directive + the sink.
+        // `CreatePlan::listener_ports` is the ONE authority for the set (the
+        // listener-set table pins it); each is a port of the VM's single
+        // socket device. On macOS this is the only way host-side vsock works
+        // (see main.rs comment). Each install is a round trip on the VM's
+        // queue, so it runs on a blocking thread, never a worker (the rule
+        // the supervisor's reads and the stop follow). A failed install rolls
         // the started VM back and audits `sandbox.create_failed` with the
         // port's own reason.
+        let mut control_listener = None;
         let mut egress_listener = None;
         let mut inference_listener = None;
         let mut agent_listener = None;
         for port in plan.listener_ports() {
-            let (label, reason) = match port {
-                Self::CONTROL_VSOCK_PORT => continue, // installed above
-                Self::EGRESS_VSOCK_PORT => ("egress", "avf_egress_listener_install"),
-                Self::INFERENCE_VSOCK_PORT => ("inference", "avf_inference_listener_install"),
-                Self::AGENT_VSOCK_PORT => ("agent", "avf_agent_listener_install"),
+            let (what, reason) = match port {
+                Self::CONTROL_VSOCK_PORT => ("avf listener install", "avf_listener_install"),
+                Self::EGRESS_VSOCK_PORT => {
+                    ("avf egress listener install", "avf_egress_listener_install")
+                }
+                Self::INFERENCE_VSOCK_PORT => (
+                    "avf inference listener install",
+                    "avf_inference_listener_install",
+                ),
+                Self::AGENT_VSOCK_PORT => {
+                    ("avf agent listener install", "avf_agent_listener_install")
+                }
                 other => unreachable!("the create plan names no port {other}"),
             };
-            let result = match vm.socket_devices().first() {
-                Some(dev) => dev
-                    .listen(port, Self::listener_backlog(port))
-                    .map_err(|e| e.to_string()),
-                None => Err(format!("vm has no socket device for {label} listener")),
-            };
-            let listener = match result {
-                Ok(l) => l,
-                Err(detail) => {
-                    let err =
-                        SandboxError::Backend(format!("avf {label} listener install: {detail}"));
-                    self.rollback_started_vm(sandbox_id, cid, &vm).await;
-                    self.audit_create_failed(&spec, reason, &err.to_string(), pass)
-                        .await;
-                    return Err(err);
+            let installed = tokio::task::spawn_blocking({
+                let vm = Arc::clone(&vm);
+                let depth = Self::listener_backlog(port);
+                move || vm.listen(port, Backlog::new(depth)?)
+            })
+            .await;
+            #[cfg(test)]
+            let installed = self.fail_listener_install_for_tests(port, installed);
+            let detail = match installed {
+                Ok(Ok(listener)) => {
+                    match port {
+                        Self::CONTROL_VSOCK_PORT => control_listener = Some(listener),
+                        Self::EGRESS_VSOCK_PORT => egress_listener = Some(listener),
+                        Self::INFERENCE_VSOCK_PORT => inference_listener = Some(listener),
+                        _ => agent_listener = Some(listener),
+                    }
+                    continue;
                 }
+                Ok(Err(e)) => e.to_string(),
+                Err(join) => format!("the install task failed: {join}"),
             };
-            match port {
-                Self::EGRESS_VSOCK_PORT => egress_listener = Some(listener),
-                Self::INFERENCE_VSOCK_PORT => inference_listener = Some(listener),
-                _ => agent_listener = Some(listener),
-            }
+            let err = SandboxError::Backend(format!("{what}: {detail}"));
+            self.rollback_started_vm(sandbox_id, cid, &vm).await;
+            self.audit_create_failed(&spec, reason, &err.to_string(), pass)
+                .await;
+            return Err(err);
         }
+        let control_listener =
+            control_listener.expect("the create plan always lists the control port first");
 
         let now = OffsetDateTime::now_utc();
         let sandbox = Sandbox {
@@ -1204,29 +1109,12 @@ impl NativeMacOsVmBackend {
             return Err(insert_err);
         }
 
-        let gate = Arc::new(ExitGate::default());
-        let supervisor = super::vm_supervisor_task::spawn(
-            super::vm_supervisor_task::Context {
-                sandbox_id,
-                wall_time: spec.limits.wall_time,
-                gate: gate.clone(),
-                store: self.store.clone(),
-                audit: self.audit.clone(),
-                attribution: self.attribution.clone(),
-                actor_user: owner,
-                cid,
-                live_control_channels: self.control.live_control_channels.clone(),
-                pending_nonces: self.control.pending_nonces.clone(),
-                pending_credentials: self.control.pending_credentials.clone(),
-                pending_client_files: self.control.pending_client_files.clone(),
-                pending_notices: self.control.pending_notices.clone(),
-                egress: self.egress.clone(),
-                active_vms: self.active_vms.clone(),
-            },
-            vm.clone(),
-        );
-        let listener_task = tokio::spawn(run_vsock_listener_loop(
-            listener,
+        // The accept loops, under their owner from the first spawn: a `create`
+        // that fails or is cancelled from here on drops `accept`, which aborts
+        // them (`AcceptTasks`).
+        let mut accept = AcceptTasks::new();
+        accept.spawn(run_vsock_listener_loop(
+            control_listener,
             Arc::clone(self),
             sandbox_id,
             cid,
@@ -1255,68 +1143,86 @@ impl NativeMacOsVmBackend {
                 )
                 .await;
         }
-        let egress_task =
-            match (egress_listener, self.egress.clone()) {
-                (Some(egress_listener), Some(egress)) => Some(tokio::spawn(
-                    run_egress_listener_loop(egress_listener, egress, sandbox_id),
-                )),
-                _ => None,
-            };
+        if let (Some(egress_listener), Some(egress)) = (egress_listener, self.egress.clone()) {
+            accept.spawn(run_egress_listener_loop(
+                egress_listener,
+                egress,
+                sandbox_id,
+            ));
+        }
 
         // v1.0/phase-7: open the per-sandbox inference channel and spawn
-        // its accept loop. The loop owns the handle — when it ends (VM
-        // death drops the listener, or destroy aborts the task) the
-        // handle drops and the daemon-side server drains.
-        let inference_task = match (inference_listener, self.inference.clone()) {
-            (Some(inference_listener), Some(sink)) => {
-                let handle = sink.open(sandbox_id);
-                Some(tokio::spawn(run_inference_listener_loop(
-                    inference_listener,
-                    handle,
-                    sandbox_id,
-                )))
-            }
-            _ => None,
-        };
+        // its accept loop. The loop owns the handle — when it ends (destroy
+        // or the supervisor drops the entry, which aborts it) the handle
+        // drops and the daemon-side server drains.
+        if let (Some(inference_listener), Some(sink)) = (inference_listener, self.inference.clone())
+        {
+            let handle = sink.open(sandbox_id);
+            accept.spawn(run_inference_listener_loop(
+                inference_listener,
+                handle,
+                sandbox_id,
+            ));
+        }
 
         // gortyn/3.3 (P3-30a): open the per-sandbox agent channel and spawn
         // its accept loop. The `sandboxes` row exists (inserted above), so
         // every request's audit row can carry its FK; the `AgentScope` is
         // fixed HERE, by this listener — the one production constructor on
         // this tier, never reachable from a guest byte.
-        let agent_task = match (agent_listener, self.agent.as_ref(), plan.agent, notice) {
-            (Some(agent_listener), Some(sink), Some(channel), Some(notice)) => {
-                let handle = channel.open_on(
-                    sink.as_ref(),
-                    crate::agent::AgentScope {
-                        sandbox: sandbox_id,
-                        session: by_session,
-                        capability: channel.capability,
-                    },
-                    notice,
-                );
-                Some(tokio::spawn(run_agent_listener_loop(
-                    agent_listener,
-                    handle,
-                    sandbox_id,
-                )))
-            }
-            _ => None,
-        };
+        if let (Some(agent_listener), Some(sink), Some(channel), Some(notice)) =
+            (agent_listener, self.agent.as_ref(), plan.agent, notice)
+        {
+            let handle = channel.open_on(
+                sink.as_ref(),
+                crate::agent::AgentScope {
+                    sandbox: sandbox_id,
+                    session: by_session,
+                    capability: channel.capability,
+                },
+                notice,
+            );
+            accept.spawn(run_agent_listener_loop(agent_listener, handle, sandbox_id));
+        }
 
-        self.active_vms.write().await.insert(
-            sandbox_id,
-            ActiveVm {
-                vm,
-                cid,
-                gate,
-                supervisor,
-                listener_task,
-                egress_task,
-                inference_task,
-                agent_task,
-            },
-        );
+        // The supervisor is spawned under the map's write lock, with no await
+        // between its spawn and the insert: a `create` cancelled in between
+        // would otherwise leave an observer no entry names (it is not
+        // abort-on-drop, see `ActiveVm::supervisor`).
+        let gate = Arc::new(ExitGate::default());
+        {
+            let mut active_vms = self.active_vms.write().await;
+            let supervisor = super::vm_supervisor_task::spawn(
+                super::vm_supervisor_task::Context {
+                    sandbox_id,
+                    wall_time: spec.limits.wall_time,
+                    gate: gate.clone(),
+                    store: self.store.clone(),
+                    audit: self.audit.clone(),
+                    attribution: self.attribution.clone(),
+                    actor_user: owner,
+                    cid,
+                    live_control_channels: self.control.live_control_channels.clone(),
+                    pending_nonces: self.control.pending_nonces.clone(),
+                    pending_credentials: self.control.pending_credentials.clone(),
+                    pending_client_files: self.control.pending_client_files.clone(),
+                    pending_notices: self.control.pending_notices.clone(),
+                    egress: self.egress.clone(),
+                    active_vms: self.active_vms.clone(),
+                },
+                vm.clone(),
+            );
+            active_vms.insert(
+                sandbox_id,
+                ActiveVm {
+                    vm,
+                    cid,
+                    gate,
+                    supervisor,
+                    accept,
+                },
+            );
+        }
 
         // Only literal env entries are baked into the kernel
         // cmdline now — credentials travel via the post-handshake
@@ -1345,7 +1251,7 @@ impl NativeMacOsVmBackend {
         if let Err(e) = self.audit.append(event).await {
             return Err(self
                 .roll_back_failed_append(sandbox_id, e, |vm| async move {
-                    Self::stop_vm_async(&vm).await
+                    Self::stop_vm_async(sandbox_id, &vm).await
                 })
                 .await);
         }
@@ -1442,9 +1348,11 @@ impl NativeMacOsVmBackend {
     /// or the 12 s timeout) claims nothing, aborts nothing and returns
     /// the error: the row stays ACTIVE, the retry is the ordinary call,
     /// and a later `Stopped` is recorded by the supervisor. No reason
-    /// hint on this tier: after a timed-out `stop()` the daemon does not
-    /// know whether the stop was delivered, so a later `Graceful` is the
-    /// honest observation.
+    /// hint on this tier by choice: `stop_vm_async` drops the
+    /// classification (a `HandlerTimedOut` is a dispatched stop, a
+    /// `DispatchTimedOut` is not known to be one), so a later `Stopped`
+    /// is recorded as the supervisor sees it, `Graceful` unless its own
+    /// wall-clock stop went out.
     pub async fn destroy(
         &self,
         pass: CapabilityCheckPass,
@@ -1452,10 +1360,9 @@ impl NativeMacOsVmBackend {
         reason: String,
     ) -> Result<(), SandboxError> {
         let closed = self
-            .close_vm_with(
-                sandbox_id,
-                |vm| async move { Self::stop_vm_async(&vm).await },
-            )
+            .close_vm_with(sandbox_id, |vm| async move {
+                Self::stop_vm_async(sandbox_id, &vm).await
+            })
             .await?;
         if !closed {
             return Ok(());
@@ -1493,7 +1400,7 @@ impl NativeMacOsVmBackend {
         stop: F,
     ) -> Result<bool, SandboxError>
     where
-        F: FnOnce(Arc<arcbox_vz::VirtualMachine>) -> Fut,
+        F: FnOnce(Arc<Vm>) -> Fut,
         Fut: std::future::Future<Output = Result<(), SandboxError>>,
     {
         let gate = match self
@@ -1552,15 +1459,17 @@ impl NativeMacOsVmBackend {
                 .expect("active entry was rechecked while holding its cleanup gate")
         };
 
-        // Abort the supervisor and listener tasks. Releasing the listener
-        // futures drops their channel handles and cancels accepted clients.
+        // Abort the supervisor; dropping the entry aborts the accept loops,
+        // whose listeners then release the VM and close what they queued
+        // (`AcceptTasks`).
+        let cid = active.cid;
         active.supervisor.abort();
-        active.abort_accept_tasks();
+        drop(active);
         if let Some(egress) = &self.egress {
             egress.unregister_sandbox_policy(sandbox_id).await;
         }
 
-        self.attribution.unregister_vsock(active.cid).await;
+        self.attribution.unregister_vsock(cid).await;
         self.forfeit_pending_handshake(sandbox_id).await;
         self.control
             .live_control_channels
@@ -1628,7 +1537,7 @@ impl NativeMacOsVmBackend {
         stop: F,
     ) -> SandboxError
     where
-        F: FnOnce(Arc<arcbox_vz::VirtualMachine>) -> Fut,
+        F: FnOnce(Arc<Vm>) -> Fut,
         Fut: std::future::Future<Output = Result<(), SandboxError>>,
     {
         // Released here, ahead of the stop, on purpose: the close releases
@@ -1671,6 +1580,47 @@ impl NativeMacOsVmBackend {
         let active = self.store.list_active_native_macos().await?;
         Ok(orphan_active_rows(&self.store, &self.audit, active).await)
     }
+}
+
+/// The dispatch half of a stop that outlived its budget: await it anyway, in a
+/// task of its own, and if the block then ran and the stop went out (the queue
+/// un-stuck), record that in `late_sent` — the supervisor labels a later
+/// `Stopped` as its own (`future/0118`), where the timeout alone could only
+/// say "not known". The handle it returns is dropped: the stop is the
+/// framework's, and the drop releases the handle's VM reference on the queue
+/// without blocking (`StopHandle`'s drop-order rule: this is one of the two
+/// paths on which a handle may outlive its `Vm`; the other is a caller dropped
+/// mid-dispatch, `stop_vm_classified`'s doc). Generic over the handle so the pin
+/// drives it with a blocking stand-in. On a hung queue this task parks until
+/// the queue answers: the `owed/release-readiness/t13/40` residual.
+fn late_upgrade<T: Send + 'static>(
+    sandbox_id: SandboxId,
+    dispatch: tokio::task::JoinHandle<Result<T, AvfError>>,
+    late_sent: Arc<AtomicBool>,
+) {
+    tokio::spawn(async move {
+        match dispatch.await {
+            Ok(Ok(handle)) => {
+                late_sent.store(true, Ordering::Release);
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    "avf stop: a dispatch that timed out has returned Ok — the stop went out \
+                     late, and a later `Stopped` is the daemon's own"
+                );
+                drop(handle);
+            }
+            Ok(Err(e)) => tracing::warn!(
+                sandbox_id = %sandbox_id,
+                error = %e,
+                "avf stop: a dispatch that timed out has returned an error"
+            ),
+            Err(join) => tracing::warn!(
+                sandbox_id = %sandbox_id,
+                error = %join,
+                "avf stop: a dispatch that timed out ended without a result"
+            ),
+        }
+    });
 }
 
 impl super::NativeSandboxBackend for NativeMacOsVmBackend {
@@ -1762,10 +1712,11 @@ impl PeerAttribution for NativeMacOsVmBackend {
 /// removes the row, and a connection that still arrives fails the
 /// handshake at the nonce like any unknown hello.
 ///
-/// On listener accept-error the loop logs + breaks. Drop on the
-/// `JoinHandle` cancels the loop.
+/// The loop ends when its owner aborts it (`AcceptTasks`): `accept` never
+/// errors while the `Listener` lives, so the `Err` arm below is the type's
+/// totality, kept at WARN as future/0089 asks of any accept loop's exit.
 async fn run_vsock_listener_loop(
-    mut listener: arcbox_vz::VirtioSocketListener,
+    mut listener: Listener,
     backend: Arc<NativeMacOsVmBackend>,
     sandbox_id: SandboxId,
     cid: u32,
@@ -1774,16 +1725,17 @@ async fn run_vsock_listener_loop(
         let conn = match listener.accept().await {
             Ok(c) => c,
             Err(e) => {
-                // future/0089: the only error an AVF listener can return is
-                // "listener closed" (its delegate channel is gone — the VM
-                // stopped without a teardown abort), so `break` is right and
-                // there is nothing to classify; the exit is WARN because the
-                // daemon's default level is `info` and a silent loss of a
-                // live VM's vsock plane is exactly what 0089 forbids.
+                // future/0089: `Listener::accept` errs only if its channel
+                // closed under it, which the crate does not do while the
+                // `Listener` lives (the delegate holds the sender), so this
+                // arm is unreachable in practice and there is nothing to
+                // classify; the exit is WARN because the daemon's default
+                // level is `info` and a silent loss of a live VM's vsock
+                // plane is exactly what 0089 forbids.
                 tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
-                    "macOS per-VM vsock listener accept loop closed: the VM's listener channel is gone"
+                    "macOS per-VM vsock listener accept loop closed"
                 );
                 break;
             }
@@ -1807,11 +1759,11 @@ async fn run_vsock_listener_loop(
 ///
 /// The originating sandbox is this listener's own `sandbox_id` — the
 /// listener is per-VM, so no per-connection attribution lookup is needed
-/// (unlike the UDS path's `SO_PEERCRED`). On listener accept-error the
-/// loop logs + breaks (the VM stopped and the underlying listener
-/// dropped). Drop on the `JoinHandle` cancels the loop.
+/// (unlike the UDS path's `SO_PEERCRED`). The loop ends when its owner
+/// aborts it (`AcceptTasks`; the `Err` arm is the type's totality, see
+/// [`run_vsock_listener_loop`]).
 async fn run_egress_listener_loop(
-    mut listener: arcbox_vz::VirtioSocketListener,
+    mut listener: Listener,
     egress: Arc<EgressProxy>,
     sandbox_id: SandboxId,
 ) {
@@ -1819,16 +1771,12 @@ async fn run_egress_listener_loop(
         let conn = match listener.accept().await {
             Ok(c) => c,
             Err(e) => {
-                // future/0089: the only error an AVF listener can return is
-                // "listener closed" (its delegate channel is gone — the VM
-                // stopped without a teardown abort), so `break` is right and
-                // there is nothing to classify; the exit is WARN because the
-                // daemon's default level is `info` and a silent loss of a
-                // live VM's egress plane is exactly what 0089 forbids.
+                // future/0089: unreachable while the `Listener` lives (see
+                // the control loop); WARN so the exit is never silent.
                 tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
-                    "macOS per-VM egress listener accept loop closed: the VM's listener channel is gone"
+                    "macOS per-VM egress listener accept loop closed"
                 );
                 break;
             }
@@ -1838,8 +1786,8 @@ async fn run_egress_listener_loop(
             continue;
         };
         let fd = conn.into_raw_fd();
-        // SAFETY: `fd` came from `VirtioSocketConnection::into_raw_fd`,
-        // which transfers ownership exactly once. `from_owned_raw_fd`
+        // SAFETY: `fd` is the `OwnedFd` `Listener::accept` handed over, whose
+        // `into_raw_fd` transfers ownership exactly once. `from_owned_raw_fd`
         // adopts it; on error it has already closed the fd (the
         // `VsockStream` it built is dropped), so we must NOT close it
         // again here.
@@ -1873,13 +1821,13 @@ async fn run_egress_listener_loop(
 /// attribution. Like egress, no per-connection attribution lookup and
 /// **no handshake**: the per-VM listener is the identity.
 ///
-/// The loop owns the handle; when it ends (VM stopped → listener dropped
-/// → accept error, or destroy aborts the task) the handle drops and the
-/// daemon-side server for this sandbox drains. Push failures mean the
-/// daemon side is gone (shutdown) — the stream is dropped and the guest
-/// sees a closed connection.
+/// The loop owns the handle; when its owner aborts it (`AcceptTasks`, on
+/// destroy or the supervisor's close) the handle drops and the daemon-side
+/// server for this sandbox drains. Push failures mean the daemon side is
+/// gone (shutdown) — the stream is dropped and the guest sees a closed
+/// connection.
 async fn run_inference_listener_loop(
-    mut listener: arcbox_vz::VirtioSocketListener,
+    mut listener: Listener,
     handle: InferenceChannelHandle,
     sandbox_id: SandboxId,
 ) {
@@ -1887,23 +1835,19 @@ async fn run_inference_listener_loop(
         let conn = match listener.accept().await {
             Ok(c) => c,
             Err(e) => {
-                // future/0089: the only error an AVF listener can return is
-                // "listener closed" (its delegate channel is gone — the VM
-                // stopped without a teardown abort), so `break` is right and
-                // there is nothing to classify; the exit is WARN because the
-                // daemon's default level is `info` and a silent loss of a
-                // live VM's inference plane is exactly what 0089 forbids.
+                // future/0089: unreachable while the `Listener` lives (see
+                // the control loop); WARN so the exit is never silent.
                 tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
-                    "macOS per-VM inference listener accept loop closed: the VM's listener channel is gone"
+                    "macOS per-VM inference listener accept loop closed"
                 );
                 break;
             }
         };
         let fd = conn.into_raw_fd();
-        // SAFETY: `fd` came from `VirtioSocketConnection::into_raw_fd`,
-        // which transfers ownership exactly once. `from_owned_raw_fd`
+        // SAFETY: `fd` is the `OwnedFd` `Listener::accept` handed over, whose
+        // `into_raw_fd` transfers ownership exactly once. `from_owned_raw_fd`
         // adopts it; on error it has already closed the fd (the
         // `VsockStream` it built is dropped), so we must NOT close it
         // again here.
@@ -1943,11 +1887,11 @@ async fn run_inference_listener_loop(
 /// EOF at once and its client sees a closed agent. The FIRST refusal per
 /// listener is a WARN naming the sandbox (self-DoS only — no other
 /// sandbox and no other plane is affected), later ones `debug`: the
-/// Linux loop's wording. The loop owns the handle; destroy and the
-/// supervisor explicitly abort the task at termination, dropping the handle
-/// and cancelling every accepted connection.
+/// Linux loop's wording. The loop owns the handle; its owner (`AcceptTasks`)
+/// aborts it when destroy or the supervisor drops the entry, dropping the
+/// handle and cancelling every accepted connection.
 async fn run_agent_listener_loop(
-    mut listener: arcbox_vz::VirtioSocketListener,
+    mut listener: Listener,
     handle: crate::agent::AgentChannelHandle,
     sandbox_id: SandboxId,
 ) {
@@ -1956,23 +1900,19 @@ async fn run_agent_listener_loop(
         let conn = match listener.accept().await {
             Ok(c) => c,
             Err(e) => {
-                // future/0089: the only error an AVF listener can return is
-                // "listener closed" (its delegate channel is gone — the VM
-                // stopped without a teardown abort), so `break` is right and
-                // there is nothing to classify; the exit is WARN because the
-                // daemon's default level is `info` and a silent loss of a
-                // live VM's agent plane is exactly what 0089 forbids.
+                // future/0089: unreachable while the `Listener` lives (see
+                // the control loop); WARN so the exit is never silent.
                 tracing::warn!(
                     sandbox_id = %sandbox_id,
                     error = %e,
-                    "macOS per-VM agent listener accept loop closed: the VM's listener channel is gone"
+                    "macOS per-VM agent listener accept loop closed"
                 );
                 break;
             }
         };
         let fd = conn.into_raw_fd();
-        // SAFETY: `fd` came from `VirtioSocketConnection::into_raw_fd`,
-        // which transfers ownership exactly once. `from_owned_raw_fd`
+        // SAFETY: `fd` is the `OwnedFd` `Listener::accept` handed over, whose
+        // `into_raw_fd` transfers ownership exactly once. `from_owned_raw_fd`
         // adopts it; on error it has already closed the fd (the
         // `VsockStream` it built is dropped), so we must NOT close it
         // again here.
@@ -2016,22 +1956,22 @@ async fn run_agent_listener_loop(
 /// (`peer.cid` = the VM's), the first frame MUST be a `SandboxControlHello`
 /// (else `bad_request` and dropped), and `accept_control_handshake` verifies
 /// nonce + CID and installs the `LiveControlChannel`. Takes the accepted
-/// `VirtioSocketConnection` ITSELF, never its raw descriptor: the future
+/// connection's `OwnedFd` ITSELF, never its raw descriptor: the future
 /// owns a closing handle from the moment it is built, so a future dropped
 /// before its first poll (the runtime shutting down, the accept loop aborted
 /// with a spawn in flight) closes the descriptor exactly once through the
-/// connection's Drop instead of leaking a bare integer; the wrap happens
+/// `OwnedFd`'s Drop instead of leaking a bare integer; the wrap happens
 /// before the first await, and `Connection` closes on Drop from there on.
 /// Pinned by `avf_control_handshake_future_owns_its_connection_until_polled`.
 async fn control_handshake(
     backend: Arc<NativeMacOsVmBackend>,
     sandbox_id: SandboxId,
     cid: u32,
-    conn: arcbox_vz::VirtioSocketConnection,
+    conn: OwnedFd,
 ) {
     let fd = conn.into_raw_fd();
-    // SAFETY: `fd` came from `VirtioSocketConnection::into_raw_fd`, which
-    // transfers ownership exactly once and stops the wrapper's Drop;
+    // SAFETY: `fd` is the `OwnedFd`'s descriptor, whose `into_raw_fd`
+    // transfers ownership exactly once and stops its Drop;
     // `from_owned_vsock_fd` adopts it and, on its own failure, has already
     // closed it (the stream it built is dropped).
     let outcome = match unsafe { Connection::from_owned_vsock_fd(fd, cid) } {
@@ -2066,12 +2006,11 @@ mod tests {
     use proxenos_proto::ipc::{ServerFrame, server_frame};
     use proxenos_store::Store;
     use proxenos_types::CapabilityId;
-    use std::os::fd::IntoRawFd;
     use std::os::unix::net::UnixStream;
     use std::time::Duration as StdDuration;
     use tempfile::TempDir;
 
-    /// `build_vm_config` produces a valid AVF configuration from a
+    /// `build_vm` produces a valid AVF configuration from a
     /// minimal spec + placeholder image paths.
     ///
     /// This test cannot run on the standard `cargo test` binary
@@ -2131,7 +2070,8 @@ mod tests {
             name_hint: "vm-config-test".into(),
         };
         let cmdline = "proxenos.sandbox_id=00000000-0000-0000-0000-000000000000 proxenos.nonce=00 console=hvc0 root=/dev/vda ro init=/sbin/proxenos-agent-entrypoint";
-        match NativeMacOsVmBackend::build_vm_config(
+        match NativeMacOsVmBackend::build_vm(
+            "build_vm_config_validates_with_minimal_inputs",
             &spec,
             &kernel,
             &initrd,
@@ -2139,24 +2079,24 @@ mod tests {
             cmdline,
             &[],
         ) {
-            Ok((config, effective, console_output)) => {
+            Ok((vm, console, effective)) => {
                 use std::os::fd::AsRawFd;
 
                 // 1500 millicores → 2 whole cores → 2000 effective.
                 assert_eq!(effective, 2000);
-                let console_output = console_output.expect("virtio console has an output pipe");
+                let console_output = console.into_file();
                 let fd = console_output.as_raw_fd();
                 assert_fd_open(fd);
                 // create retains this owner while it awaits registration and
                 // start. Dropping such an unpolled future must close it too.
                 let cancelled_create = async move {
                     std::future::pending::<()>().await;
-                    drop((config, console_output));
+                    drop((vm, console_output));
                 };
                 drop(cancelled_create);
                 assert_fd_closed(
                     fd,
-                    "config output must remain owned before create is polled",
+                    "the console output must remain owned before create is polled",
                 );
             }
             Err(SandboxError::Backend(msg))
@@ -2185,30 +2125,6 @@ mod tests {
         assert_eq!(
             std::io::Error::last_os_error().raw_os_error(),
             Some(libc::EBADF)
-        );
-    }
-
-    /// The actual serial constructor yields two caller-owned endpoints.
-    /// Pin their production adoption before any later configuration error,
-    /// including the input endpoint no drainer ever uses.
-    #[test]
-    fn console_endpoints_close_before_failed_setup_returns() {
-        let serial = arcbox_vz::SerialPortConfiguration::virtio_console().unwrap();
-        let output_fd = serial.read_fd().unwrap();
-        let input_fd = serial.write_fd().unwrap();
-        assert_fd_open(output_fd);
-        assert_fd_open(input_fd);
-        let (serial, output) = NativeMacOsVmBackend::own_console_endpoints(serial);
-        assert_fd_closed(
-            input_fd,
-            "unused console input writer must close immediately",
-        );
-        assert_fd_open(output_fd);
-        // A later share/config error drops these locals without a drainer.
-        drop((serial, output));
-        assert_fd_closed(
-            output_fd,
-            "failed setup must close the console output reader",
         );
     }
 
@@ -2296,11 +2212,12 @@ mod tests {
         (daemon, guest)
     }
 
-    /// A caller timeout must not release the AVF start slot. The real callback
-    /// completes later, rollback runs while the slot is still held, and only
-    /// then may a second start install the vendored global sender.
+    /// A caller's timeout does not cancel the start: the start task keeps the
+    /// future, the real completion still arrives, and the rollback runs AFTER
+    /// it, never beside it (R23's ownership half; its lock half retired with
+    /// `proxenos-avf`'s per-call completion, ruling rr-avf-binding-spike-9).
     #[tokio::test]
-    async fn timed_out_start_holds_slot_through_completion_and_rollback() {
+    async fn a_timed_out_start_still_completes_and_rolls_back() {
         let tmp = TempDir::new().unwrap();
         let backend = test_env(&tmp).await;
         let sandbox_id = SandboxId(Uuid::new_v4());
@@ -2323,14 +2240,15 @@ mod tests {
                 .pending_client_files
         );
         let rollback_backend = Arc::clone(&backend);
-        let lock = Arc::new(tokio::sync::Mutex::new(()));
-        let (release_first_tx, release_first_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let completed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let completed_by_start = Arc::clone(&completed);
         let rollback_done = Arc::new(tokio::sync::Notify::new());
         let rollback_signal = Arc::clone(&rollback_done);
-        let (first_result, first_disposition) = spawn_serialized_start(
-            Arc::clone(&lock),
+        let (result, disposition) = spawn_owned_start(
             async move {
-                let _ = release_first_rx.await;
+                let _ = release_rx.await;
+                completed_by_start.store(true, Ordering::SeqCst);
             },
             async move {
                 rollback_backend
@@ -2340,43 +2258,136 @@ mod tests {
             },
         );
         assert!(
-            tokio::time::timeout(Duration::from_millis(20), first_result)
+            tokio::time::timeout(Duration::from_millis(20), result)
                 .await
                 .is_err()
         );
-        first_disposition.send(StartDisposition::Rollback).unwrap();
-
-        let second_started = Arc::new(tokio::sync::Notify::new());
-        let second_signal = Arc::clone(&second_started);
-        let (_second_result, second_disposition) = spawn_serialized_start(
-            Arc::clone(&lock),
-            async move {
-                second_signal.notify_one();
-            },
-            async {},
-        );
+        disposition.send(StartDisposition::Rollback).unwrap();
         assert!(
-            tokio::time::timeout(Duration::from_millis(30), second_started.notified())
+            tokio::time::timeout(Duration::from_millis(30), rollback_done.notified())
                 .await
                 .is_err(),
-            "the timed-out callback still owns the process-global start slot"
+            "the rollback must wait for the start's real completion"
+        );
+        assert!(
+            backend
+                .teardown_snapshot(sandbox_id)
+                .await
+                .pending_client_files,
+            "nothing is rolled back while the start is still running"
         );
 
-        release_first_tx.send(()).unwrap();
+        release_tx.send(()).unwrap();
         tokio::time::timeout(Duration::from_secs(1), rollback_done.notified())
             .await
             .unwrap();
-        tokio::time::timeout(Duration::from_secs(1), second_started.notified())
-            .await
-            .unwrap();
-        second_disposition.send(StartDisposition::Keep).unwrap();
+        assert!(
+            completed.load(Ordering::SeqCst),
+            "the start ran to completion"
+        );
         assert!(
             !backend
                 .teardown_snapshot(sandbox_id)
                 .await
                 .pending_client_files,
-            "serialized-start rollback must discard queued client files"
+            "the rollback after a timed-out start must discard queued client files"
         );
+    }
+
+    /// `ActiveVm`'s construction (ruling rr-avf-port-s1-6): dropping the owner
+    /// of the accept loops aborts every loop, so whatever a loop holds — its
+    /// `Listener`, and through it the VM — is released by the drop alone, on
+    /// every exit path. Each stand-in loop holds one end of a socketpair and
+    /// never returns; the other end reads EOF once the loop is gone. Abort is
+    /// asynchronous (the runtime drops the task at its next poll), so the
+    /// observation is bounded, not immediate.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dropping_the_accept_tasks_aborts_every_loop() {
+        use std::io::{ErrorKind, Read as _};
+
+        let mut peers = Vec::new();
+        let mut accept = AcceptTasks::new();
+        for _ in 0..4 {
+            let (peer, held) = UnixStream::pair().unwrap();
+            peer.set_nonblocking(true).unwrap();
+            accept.spawn(async move {
+                let _held = held;
+                std::future::pending::<()>().await;
+            });
+            peers.push(peer);
+        }
+        tokio::task::yield_now().await;
+        for peer in &mut peers {
+            assert!(
+                matches!(peer.read(&mut [0u8; 1]), Err(e) if e.kind() == ErrorKind::WouldBlock),
+                "a running loop holds its end"
+            );
+        }
+
+        drop(accept);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        for (i, peer) in peers.iter_mut().enumerate() {
+            loop {
+                match peer.read(&mut [0u8; 1]) {
+                    Ok(0) => break,
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                        assert!(
+                            tokio::time::Instant::now() < deadline,
+                            "loop {i} still holds its end after the owner dropped"
+                        );
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                    other => panic!("loop {i}: unexpected peer state: {other:?}"),
+                }
+            }
+        }
+    }
+
+    /// The late half of a stop whose dispatch outlived its budget: the
+    /// dispatch task is awaited on, and `late_sent` is set iff it returns
+    /// `Ok` — a stop that went out late is the daemon's own; one that failed
+    /// or panicked is not. The dispatch is a blocking stand-in released by
+    /// the test.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_late_dispatch_sets_late_sent_only_on_ok() {
+        // `None` is a dispatch that panics once released (a `JoinError`).
+        for (answer, expected) in [
+            (Some(Ok(())), true),
+            (Some(Err(AvfError::DispatchTimedOut)), false),
+            (
+                Some(Err(AvfError::Refused {
+                    state: proxenos_avf::VmState::Stopped,
+                })),
+                false,
+            ),
+            (None, false),
+        ] {
+            let (release, gate) = std::sync::mpsc::channel::<Option<Result<(), AvfError>>>();
+            let dispatch = tokio::task::spawn_blocking(move || {
+                gate.recv()
+                    .unwrap()
+                    .unwrap_or_else(|| panic!("the dispatch panicked (a pin's row)"))
+            });
+            let late_sent = Arc::new(AtomicBool::new(false));
+            late_upgrade(SandboxId(Uuid::new_v4()), dispatch, Arc::clone(&late_sent));
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            assert!(
+                !late_sent.load(Ordering::Acquire),
+                "nothing is sent before the dispatch returns"
+            );
+            release.send(answer).unwrap();
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            while late_sent.load(Ordering::Acquire) != expected {
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "late_sent should read {expected}"
+                );
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            // Give a wrong `true` time to appear on the negative rows.
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            assert_eq!(late_sent.load(Ordering::Acquire), expected);
+        }
     }
 
     /// R22 (repo-correctness hardening), the testable half: the
@@ -3581,94 +3592,6 @@ mod tests {
         }
     }
 
-    /// The per-VM listener's accept-side backpressure (gortyn/3.3, the
-    /// Codex round's High, fixed in the vendored `arcbox-vz`): between the
-    /// framework's accept callback and this backend's accept loop a listener
-    /// holds at most the depth its consumer passed to `listener_channel` —
-    /// the callback REFUSES the next one (the guest's connect fails) instead
-    /// of queueing it without bound — and every queued entry OWNS its
-    /// duplicated host descriptor, so a refused entry and every entry still
-    /// queued when the listener drops are closed, never leaked as bare
-    /// integers. Hermetic: the registry, the bounded channel and
-    /// `admit_connection` (the callback's whole decision once it owns the
-    /// dup()'d descriptor — above it the ObjC body is the dup and two port
-    /// reads, exercised only by a live VM) are the production path minus the
-    /// ObjC glue; each queued descriptor is one end of a socketpair whose
-    /// other end the test reads — `WouldBlock` while the entry lives, EOF
-    /// once it is closed. The depth is a small test-local number: the
-    /// per-port production depths are pinned by
-    /// `avf_listener_backlog_per_port_is_the_consumers_admission_depth`.
-    #[tokio::test]
-    async fn avf_listener_backlog_is_bounded_and_queued_descriptors_close() {
-        use arcbox_vz::{
-            IncomingConnection, admit_connection, listener_channel, register_listener,
-            unregister_listener,
-        };
-        use std::io::{ErrorKind, Read as _};
-
-        const DEPTH: usize = 4;
-        let entry = |fd: std::os::fd::OwnedFd| IncomingConnection {
-            fd,
-            source_port: 1,
-            destination_port: NativeMacOsVmBackend::AGENT_VSOCK_PORT,
-        };
-        let pair = || {
-            let (peer, queued) = UnixStream::pair().unwrap();
-            peer.set_nonblocking(true).unwrap();
-            (peer, std::os::fd::OwnedFd::from(queued))
-        };
-        let state = |peer: &mut UnixStream| match peer.read(&mut [0u8; 1]) {
-            Ok(0) => "closed",
-            Err(e) if e.kind() == ErrorKind::WouldBlock => "open",
-            other => panic!("unexpected peer state: {other:?}"),
-        };
-
-        let (tx, rx) = listener_channel(DEPTH);
-        let handle = register_listener(tx);
-
-        // Fill the backlog: every entry admitted, every descriptor still open.
-        let mut peers = Vec::new();
-        for i in 0..DEPTH {
-            let (peer, queued) = pair();
-            assert!(
-                admit_connection(handle, entry(queued)),
-                "entry {i} admitted"
-            );
-            peers.push(peer);
-        }
-        for (i, peer) in peers.iter_mut().enumerate() {
-            assert_eq!(state(peer), "open", "queued entry {i}");
-        }
-
-        // One past the depth: refused, and its descriptor closed at once.
-        let (mut refused, queued) = pair();
-        assert!(
-            !admit_connection(handle, entry(queued)),
-            "the callback must refuse beyond the listener's depth"
-        );
-        assert_eq!(
-            state(&mut refused),
-            "closed",
-            "a refused entry's descriptor"
-        );
-
-        // The listener goes away with entries still queued: each is closed.
-        drop(rx);
-        unregister_listener(handle);
-        for (i, peer) in peers.iter_mut().enumerate() {
-            assert_eq!(
-                state(peer),
-                "closed",
-                "queued entry {i} after the listener dropped"
-            );
-        }
-
-        // After unregistering, a send is refused and closed the same way.
-        let (mut late, queued) = pair();
-        assert!(!admit_connection(handle, entry(queued)));
-        assert_eq!(state(&mut late), "closed");
-    }
-
     /// The AVF transport's per-port accept backlog is chosen from each
     /// consumer's own admission constant (gortyn/3.3 re-review) — a finite
     /// pending-callback bound per port, not an admission or descriptor-budget
@@ -3710,68 +3633,6 @@ mod tests {
         }
     }
 
-    /// A full-backlog refusal is diagnosed OUTSIDE the listener registry's
-    /// lock, and loudly once (gortyn/3.3 re-review): the framework runs the
-    /// accept callback per guest connect, per VM, on its own queue, and
-    /// proxd's log sink is synchronous — a WARN written under the global
-    /// registry lock would let one VM's blocked sink stall every other VM's
-    /// callbacks, registrations and teardowns; a WARN per refused connect
-    /// would let a flooding guest flood the host's log. Observed from inside
-    /// the event: a layer records each refusal's level and whether the
-    /// registry lock was held at that moment.
-    #[tokio::test]
-    async fn avf_listener_refusal_is_logged_once_and_outside_the_registry_lock() {
-        use arcbox_vz::{
-            IncomingConnection, admit_connection, listener_channel, listener_registry_is_locked,
-            register_listener, unregister_listener,
-        };
-        use std::sync::Mutex;
-        use tracing_subscriber::layer::{Context as LayerContext, SubscriberExt as _};
-
-        struct Refusals(Arc<Mutex<Vec<(tracing::Level, bool)>>>);
-        impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Refusals {
-            fn on_event(&self, event: &tracing::Event<'_>, _ctx: LayerContext<'_, S>) {
-                if event.metadata().target().starts_with("arcbox_vz") {
-                    self.0
-                        .lock()
-                        .unwrap()
-                        .push((*event.metadata().level(), listener_registry_is_locked()));
-                }
-            }
-        }
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let subscriber = tracing_subscriber::registry().with(Refusals(Arc::clone(&seen)));
-
-        let entry = || {
-            let (_peer, queued) = UnixStream::pair().unwrap();
-            IncomingConnection {
-                fd: std::os::fd::OwnedFd::from(queued),
-                source_port: 1,
-                destination_port: NativeMacOsVmBackend::AGENT_VSOCK_PORT,
-            }
-        };
-        let (tx, _rx) = listener_channel(1);
-        let handle = register_listener(tx);
-        tracing::subscriber::with_default(subscriber, || {
-            assert!(admit_connection(handle, entry()), "the one entry admitted");
-            assert!(!admit_connection(handle, entry()), "the second refused");
-            assert!(!admit_connection(handle, entry()), "the third refused");
-        });
-        unregister_listener(handle);
-
-        let seen = seen.lock().unwrap();
-        let levels: Vec<_> = seen.iter().map(|(level, _)| *level).collect();
-        assert_eq!(
-            levels,
-            [tracing::Level::WARN, tracing::Level::DEBUG],
-            "the first refusal WARNs, the next logs at debug: {seen:?}"
-        );
-        assert!(
-            seen.iter().all(|(_, locked)| !locked),
-            "a refusal's diagnostic ran under the registry lock: {seen:?}"
-        );
-    }
-
     /// The control-port handshake future OWNS its accepted connection from
     /// construction (gortyn/3.3 re-review): the accept loop spawns it with
     /// no await in between, so a future dropped before its first poll — the
@@ -3784,20 +3645,15 @@ mod tests {
     /// dropped (`WouldBlock` would be the leak).
     #[tokio::test]
     async fn avf_control_handshake_future_owns_its_connection_until_polled() {
-        use arcbox_vz::{IncomingConnection, VirtioSocketConnection};
         use std::io::{ErrorKind, Read as _};
 
         let tmp = TempDir::new().unwrap();
         let backend = test_env(&tmp).await;
         let (mut guest, accepted) = UnixStream::pair().unwrap();
         guest.set_nonblocking(true).unwrap();
-        // The transport's handoff shape: the queued entry becomes the
-        // accepted connection the loop receives from `accept()`.
-        let conn = VirtioSocketConnection::from(IncomingConnection {
-            fd: std::os::fd::OwnedFd::from(accepted),
-            source_port: 1,
-            destination_port: NativeMacOsVmBackend::CONTROL_VSOCK_PORT,
-        });
+        // The transport's handoff shape: `Listener::accept` yields the
+        // connection's `OwnedFd`, which the loop hands to the handshake.
+        let conn = OwnedFd::from(accepted);
 
         let future = control_handshake(backend, SandboxId(Uuid::new_v4()), 7, conn);
         assert!(
@@ -3824,21 +3680,22 @@ mod tests {
     // the attribution, the pending maps and a real egress policy.
 
     use super::super::vm_supervisor_task::{self as avf_supervisor, StopFailure};
-    use arcbox_vz::VirtualMachineState;
+    use proxenos_avf::VmState;
 
     type StopAnswer = tokio::sync::oneshot::Sender<Result<(), StopFailure>>;
 
     fn not_sent() -> StopFailure {
         StopFailure {
             sent: false,
-            message: "avf stop: invalid state (scripted)".into(),
+            message: "avf stop: can_stop=false (scripted)".into(),
         }
     }
 
     fn sent() -> StopFailure {
         StopFailure {
             sent: true,
-            message: "avf stop: timed out (scripted)".into(),
+            message: "avf stop: timed out waiting for the dispatched stop to settle (scripted)"
+                .into(),
         }
     }
 
@@ -3858,15 +3715,18 @@ mod tests {
         sandbox_id: SandboxId,
         cid: u32,
         gate: Arc<ExitGate>,
-        state: Arc<std::sync::Mutex<VirtualMachineState>>,
+        state: Arc<std::sync::Mutex<VmState>>,
         /// How many times the supervisor read the VM's state.
         state_reads: Arc<std::sync::atomic::AtomicUsize>,
+        /// The supervisor's late-dispatch flag: set by the test to script a
+        /// dispatch that timed out and then returned `Ok`.
+        late_sent: Arc<AtomicBool>,
         stops: tokio::sync::mpsc::UnboundedReceiver<StopAnswer>,
         stops_tx: tokio::sync::mpsc::UnboundedSender<StopAnswer>,
     }
 
     impl AvfWallClockRig {
-        async fn new(initial: VirtualMachineState) -> Self {
+        async fn new(initial: VmState) -> Self {
             use proxenos_capabilities::{
                 AllowedDestination, CapabilityBinding, CapabilityGrant, DnsHostPattern,
                 NetworkPolicy, Protocol,
@@ -4010,12 +3870,13 @@ mod tests {
                 gate: Arc::new(ExitGate::default()),
                 state: Arc::new(std::sync::Mutex::new(initial)),
                 state_reads: Arc::default(),
+                late_sent: Arc::default(),
                 stops,
                 stops_tx,
             }
         }
 
-        fn set_state(&self, state: VirtualMachineState) {
+        fn set_state(&self, state: VmState) {
             *self.state.lock().unwrap() = state;
         }
 
@@ -4035,7 +3896,7 @@ mod tests {
             &self,
             wall_time: StdDuration,
             backoff: fn(u32) -> StdDuration,
-            state: impl Fn() -> VirtualMachineState + Send + Sync + 'static,
+            state: impl Fn() -> VmState + Send + Sync + 'static,
         ) -> tokio::task::JoinHandle<()> {
             let reads = Arc::clone(&self.state_reads);
             let stops = self.stops_tx.clone();
@@ -4070,6 +3931,7 @@ mod tests {
                     }
                 },
                 backoff,
+                Arc::clone(&self.late_sent),
             )
         }
 
@@ -4085,7 +3947,7 @@ mod tests {
         /// Answer the next stop `Ok` the way AVF does: `Stopped` was polled.
         async fn confirm_next_stop(&mut self, what: &str) {
             let answer = self.next_stop(what).await;
-            self.set_state(VirtualMachineState::Stopped);
+            self.set_state(VmState::Stopped);
             let _ = answer.send(Ok(()));
         }
 
@@ -4204,7 +4066,7 @@ mod tests {
     #[tokio::test]
     async fn an_unconfirmed_avf_wall_clock_stop_keeps_the_sandbox_active() {
         for failure in [not_sent, sent] {
-            let mut rig = AvfWallClockRig::new(VirtualMachineState::Running).await;
+            let mut rig = AvfWallClockRig::new(VmState::Running).await;
             let supervisor = rig.spawn_supervisor(StdDuration::from_millis(20), avf_retry_fast);
 
             let first = rig.next_stop("the wall clock's first attempt").await;
@@ -4216,7 +4078,7 @@ mod tests {
                 .await;
             rig.assert_retained(&what).await;
 
-            rig.set_state(VirtualMachineState::Stopped);
+            rig.set_state(VmState::Stopped);
             retry.send(Ok(())).unwrap();
             rig.wait_for_close().await;
             join_supervisor(supervisor).await;
@@ -4230,7 +4092,7 @@ mod tests {
     /// ACTIVE while attempt N awaits its answer after N-1 failures.
     #[tokio::test]
     async fn repeated_avf_wall_clock_attempts_close_the_row_once() {
-        let mut rig = AvfWallClockRig::new(VirtualMachineState::Running).await;
+        let mut rig = AvfWallClockRig::new(VmState::Running).await;
         let supervisor = rig.spawn_supervisor(StdDuration::from_millis(20), avf_retry_fast);
         for attempt in 1..=3 {
             let answer = rig.next_stop(&format!("attempt {attempt}")).await;
@@ -4251,11 +4113,45 @@ mod tests {
     /// sees, and the reason it must record.
     type ObservationCase = (
         &'static str,
-        VirtualMachineState,
+        VmState,
         [fn() -> StopFailure; 2],
-        VirtualMachineState,
+        VmState,
         TerminationReason,
     );
+
+    /// Ruling rr-avf-port-s1-5's late half, over the production loop: a
+    /// wall-clock attempt whose dispatch timed out reads not sent, and a
+    /// `Stopped` polled after it would be the guest's own — unless the
+    /// dispatch then returns `Ok` (the queue un-stuck), which sets `late_sent`,
+    /// and the same `Stopped` is the wall clock's. Both rows run the same
+    /// script; only the flag differs.
+    #[tokio::test]
+    async fn a_dispatch_returning_after_its_timeout_labels_the_stopped_vm_the_wall_clocks() {
+        for (late_ok, expected) in [
+            (false, TerminationReason::Graceful),
+            (true, TerminationReason::WallClockExceeded),
+        ] {
+            let mut rig = AvfWallClockRig::new(VmState::Running).await;
+            let supervisor = rig.spawn_supervisor(StdDuration::from_millis(20), avf_retry_slow);
+
+            let first = rig.next_stop("the wall clock's first attempt").await;
+            let _ = first.send(Err(StopFailure {
+                sent: false,
+                message: "avf stop: timed out before the stop was seen to be dispatched".into(),
+            }));
+            tokio::time::sleep(StdDuration::from_millis(50)).await;
+            rig.assert_retained("after the dispatch timeout").await;
+
+            // The queue un-sticks: the dispatch's own task reports the late
+            // Ok (scripted here), and the VM then reads Stopped.
+            rig.late_sent.store(late_ok, Ordering::Release);
+            rig.set_state(VmState::Stopped);
+            rig.wait_for_close().await;
+            rig.assert_closed(expected.clone()).await;
+            join_supervisor(supervisor).await;
+            rig.assert_no_stop(StdDuration::from_millis(100)).await;
+        }
+    }
 
     /// future/0118, the reason a later OBSERVATION records (ruled 2026-10-21:
     /// Linux's "sent" rule plus one precedence — `Error` state > the Paused
@@ -4268,37 +4164,37 @@ mod tests {
         let cases: [ObservationCase; 5] = [
             (
                 "nothing was ever sent",
-                VirtualMachineState::Running,
+                VmState::Running,
                 [not_sent, not_sent],
-                VirtualMachineState::Stopped,
+                VmState::Stopped,
                 TerminationReason::Graceful,
             ),
             (
                 "the first attempt was sent (sticky)",
-                VirtualMachineState::Running,
+                VmState::Running,
                 [sent, not_sent],
-                VirtualMachineState::Stopped,
+                VmState::Stopped,
                 TerminationReason::WallClockExceeded,
             ),
             (
                 "a Paused VM started the stop",
-                VirtualMachineState::Paused,
+                VmState::Paused,
                 [sent, sent],
-                VirtualMachineState::Stopped,
+                VmState::Stopped,
                 TerminationReason::BackendError("vm entered paused state unexpectedly".into()),
             ),
             (
                 "the VM errored after a sent stop",
-                VirtualMachineState::Running,
+                VmState::Running,
                 [sent, sent],
-                VirtualMachineState::Error,
+                VmState::Error,
                 TerminationReason::BackendError("avf error state".into()),
             ),
             (
                 "a Paused VM errored",
-                VirtualMachineState::Paused,
+                VmState::Paused,
                 [sent, sent],
-                VirtualMachineState::Error,
+                VmState::Error,
                 TerminationReason::BackendError("avf error state".into()),
             ),
         ];
@@ -4329,7 +4225,7 @@ mod tests {
     /// Pre-0118 the failed attempt had already closed the row.
     #[tokio::test]
     async fn a_destroy_claim_between_avf_attempts_owns_the_row() {
-        let mut rig = AvfWallClockRig::new(VirtualMachineState::Running).await;
+        let mut rig = AvfWallClockRig::new(VmState::Running).await;
         let supervisor = rig.spawn_supervisor(StdDuration::from_millis(20), avf_retry_slow);
         let first = rig.next_stop("the wall clock's first attempt").await;
         first.send(Err(sent())).unwrap();
@@ -4360,14 +4256,14 @@ mod tests {
     /// instead would turn that stall into a red gate (review delta, 2026-10-21).
     #[tokio::test]
     async fn a_vm_paused_at_the_wall_clock_records_the_paused_reason() {
-        let mut rig = AvfWallClockRig::new(VirtualMachineState::Running).await;
+        let mut rig = AvfWallClockRig::new(VmState::Running).await;
         let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let supervisor =
             rig.spawn_supervisor_over(StdDuration::from_millis(150), avf_retry_slow, move || {
                 if reads.fetch_add(1, Ordering::SeqCst) + 1 >= 3 {
-                    VirtualMachineState::Paused
+                    VmState::Paused
                 } else {
-                    VirtualMachineState::Running
+                    VmState::Running
                 }
             });
         let stop = rig.next_stop("the stop at the wall clock").await;
@@ -4386,7 +4282,7 @@ mod tests {
     /// the confirmed stop records the Paused reason.
     #[tokio::test]
     async fn a_paused_vm_retries_without_a_tight_loop_and_keeps_its_reason() {
-        let mut rig = AvfWallClockRig::new(VirtualMachineState::Paused).await;
+        let mut rig = AvfWallClockRig::new(VmState::Paused).await;
         let supervisor = rig.spawn_supervisor(StdDuration::from_secs(600), avf_retry_slow);
         let first = rig.next_stop("the Paused VM's stop").await;
         first.send(Err(sent())).unwrap();
@@ -4744,7 +4640,7 @@ mod tests {
             .backend
             .roll_back_failed_append(id, "refused", move |vm| async move {
                 *seen.lock().unwrap() = Some(rig_ref.pending(id).await);
-                NativeMacOsVmBackend::stop_vm_async(&vm).await
+                NativeMacOsVmBackend::stop_vm_async(id, &vm).await
             })
             .await;
 
@@ -4804,5 +4700,512 @@ mod tests {
             .destroy(rig.pass.clone(), id, "test cleanup".into())
             .await
             .expect("destroy still reaches the kept VM");
+    }
+
+    // ---- The port's live leak pins (option D, S2 commit 3) ---------------
+    //
+    // Each boots the real guest and then counts the process back to its
+    // baseline: the descriptors the VM, its console and its listeners held,
+    // the console drainer threads, and the crash reports the binary wrote.
+    // Every bound below is stated in seconds and the measured value is printed
+    // (`--nocapture`), so the first run under the mac-dev lock is the
+    // measurement the commit message cites (ruling rr-avf-port-s2-1 (i)).
+
+    /// The whole-process settle bound, in seconds, for a released VM's
+    /// descriptors and drainer thread to be gone and for the supervisor to
+    /// observe a stop it did not send: its poll sleeps 100 ms between reads,
+    /// each read is one queue round trip, and the console reaches EOF only
+    /// once the framework releases the VM.
+    const LIVE_SETTLE_SECS: u64 = 10;
+
+    /// Open descriptors of this process, less the sqlite pool's (`state.db`,
+    /// its WAL and shm), which the pools open lazily and would otherwise
+    /// move the baseline under the test. Everything a VM holds — the kernel,
+    /// initrd and root disk the framework opens, the console pipe's ends,
+    /// each accepted vsock connection's `dup` — is counted.
+    fn open_descriptors() -> usize {
+        const F_GETPATH: libc::c_int = 50;
+        std::fs::read_dir("/dev/fd")
+            .unwrap()
+            .filter_map(|entry| {
+                entry
+                    .ok()?
+                    .file_name()
+                    .to_str()?
+                    .parse::<libc::c_int>()
+                    .ok()
+            })
+            .filter(|&fd| {
+                let mut path = [0u8; 1024];
+                // SAFETY: `F_GETPATH` writes at most `MAXPATHLEN` (1024) bytes,
+                // NUL-terminated, into the buffer it is handed; `fd` came from
+                // `/dev/fd`, and a descriptor closed meanwhile only makes the
+                // call fail, which counts it (a conservative miss).
+                let rc = unsafe { libc::fcntl(fd, F_GETPATH, path.as_mut_ptr()) };
+                if rc < 0 {
+                    return true;
+                }
+                let end = path.iter().position(|&b| b == 0).unwrap_or(path.len());
+                let path = String::from_utf8_lossy(&path[..end]);
+                !(path.ends_with("/state.db")
+                    || path.ends_with("/state.db-wal")
+                    || path.ends_with("/state.db-shm"))
+            })
+            .count()
+    }
+
+    /// This process's threads named `proxenos-vm-console-*` (the drainers),
+    /// through libproc: `PROC_PIDLISTTHREADS` lists the thread ids and
+    /// `PROC_PIDTHREADID64INFO` reads each one's `proc_threadinfo`. The two
+    /// flavors are `sys/proc_info.h`'s 6 and 15 (not in libc 0.2.191).
+    fn console_threads() -> usize {
+        const PROC_PIDLISTTHREADS: libc::c_int = 6;
+        const PROC_PIDTHREADID64INFO: libc::c_int = 15;
+        let pid = std::process::id() as libc::c_int;
+        let mut ids = vec![0u64; 4096];
+        // SAFETY: the buffer is `ids.len() * 8` bytes of `u64`, which is what
+        // the flavor writes (one 64-bit id per thread); the size passed is
+        // its byte length.
+        let written = unsafe {
+            libc::proc_pidinfo(
+                pid,
+                PROC_PIDLISTTHREADS,
+                0,
+                ids.as_mut_ptr().cast(),
+                (ids.len() * std::mem::size_of::<u64>()) as libc::c_int,
+            )
+        };
+        assert!(written > 0, "proc_pidinfo(PROC_PIDLISTTHREADS) failed");
+        let count = written as usize / std::mem::size_of::<u64>();
+        ids.iter()
+            .take(count)
+            .filter(|&&tid| {
+                // SAFETY: a zeroed `proc_threadinfo` is a valid value; the
+                // flavor writes exactly one of them into the buffer whose
+                // size it is handed, and `pth_name` is NUL-terminated by
+                // the kernel (`MAXTHREADNAMESIZE` bytes).
+                let mut info: libc::proc_threadinfo = unsafe { std::mem::zeroed() };
+                let rc = unsafe {
+                    libc::proc_pidinfo(
+                        pid,
+                        PROC_PIDTHREADID64INFO,
+                        tid,
+                        (&mut info as *mut libc::proc_threadinfo).cast(),
+                        std::mem::size_of::<libc::proc_threadinfo>() as libc::c_int,
+                    )
+                };
+                if rc <= 0 {
+                    return false;
+                }
+                // SAFETY: `pth_name` is a NUL-terminated C string within the
+                // struct (see above).
+                let name = unsafe { std::ffi::CStr::from_ptr(info.pth_name.as_ptr()) };
+                name.to_bytes().starts_with(b"proxenos-vm-console-")
+            })
+            .count()
+    }
+
+    /// Crash reports this binary wrote since `since` (`~/Library/Logs/
+    /// DiagnosticReports/<process name>-*.ips`), by name.
+    fn crash_reports(since: std::time::SystemTime) -> Vec<String> {
+        let exe = std::env::current_exe().unwrap();
+        let process = exe
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(|n| n.split('-').next().unwrap_or(n).to_string())
+            .unwrap();
+        let Some(home) = std::env::var_os("HOME") else {
+            return Vec::new();
+        };
+        let dir = PathBuf::from(home).join("Library/Logs/DiagnosticReports");
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        entries
+            .filter_map(|e| e.ok())
+            .filter(|e| {
+                e.metadata()
+                    .and_then(|m| m.modified())
+                    .map(|m| m >= since)
+                    .unwrap_or(false)
+            })
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(&process))
+            .collect()
+    }
+
+    /// Poll `pred` every 50 ms until it holds or `bound` elapses; the time it
+    /// took, or a panic naming `what` and the bound. The caller prints the
+    /// time: the first live run is the measurement.
+    async fn settle<F, Fut>(what: &str, bound: Duration, mut pred: F) -> Duration
+    where
+        F: FnMut() -> Fut,
+        Fut: Future<Output = bool>,
+    {
+        let started = std::time::Instant::now();
+        loop {
+            if pred().await {
+                return started.elapsed();
+            }
+            assert!(
+                started.elapsed() < bound,
+                "{what}: not settled within {} s",
+                bound.as_secs()
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// The process baseline a live pin returns to.
+    #[derive(Debug, PartialEq, Clone, Copy)]
+    struct Baseline {
+        descriptors: usize,
+        console_threads: usize,
+    }
+
+    fn baseline() -> Baseline {
+        Baseline {
+            descriptors: open_descriptors(),
+            console_threads: console_threads(),
+        }
+    }
+
+    impl LiveRig {
+        /// Wait for the guest's hello (PRD § 4.5's 3 s, with slack for a
+        /// cold framework), then the entry's VM.
+        async fn wait_handshake(&self, test: &str, id: SandboxId) -> Arc<Vm> {
+            let took = settle(
+                &format!("{test}: handshake"),
+                Duration::from_secs(15),
+                || self.backend.has_live_control_channel(id),
+            )
+            .await;
+            eprintln!("{test}: handshake after {} ms", took.as_millis());
+            Arc::clone(&self.backend.active_vms.read().await[&id].vm)
+        }
+
+        /// Settle the process back to `base` and return how long it took.
+        async fn settle_to(&self, what: &str, base: Baseline) -> Duration {
+            settle(what, Duration::from_secs(LIVE_SETTLE_SECS), || {
+                std::future::ready(baseline() == base)
+            })
+            .await
+        }
+
+        /// Wait for `id`'s row to close and return its reason and the wait.
+        async fn wait_row_closed(
+            &self,
+            what: &str,
+            id: SandboxId,
+        ) -> (TerminationReason, Duration) {
+            let took = settle(what, Duration::from_secs(LIVE_SETTLE_SECS), || async {
+                self.row(id).await.sandbox.termination_reason.is_some()
+            })
+            .await;
+            (self.row(id).await.sandbox.termination_reason.unwrap(), took)
+        }
+
+        async fn row(&self, id: SandboxId) -> SandboxRecord {
+            self.store
+                .list_sandboxes(self.user, true)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|r| r.sandbox.id == id)
+                .expect("the row exists")
+        }
+    }
+
+    /// `future/0323` by construction, live: twenty create → handshake →
+    /// destroy cycles leave the process at its baseline — no descriptor, no
+    /// `proxenos-vm-console-*` thread, no crash report — within
+    /// `LIVE_SETTLE_SECS` each. The slowest `Vm::state` round trip of ten per
+    /// cycle is printed (t13/40's measurement) with the longest settle.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn twenty_cycles_leave_no_descriptor_thread_or_crash_report() {
+        let test = "twenty_cycles_leave_no_descriptor_thread_or_crash_report";
+        let Some(rig) = live_rig(test, false).await else {
+            return;
+        };
+        let since = std::time::SystemTime::now();
+        // One warm-up cycle before the baseline, so a first-VM residue (had
+        // the framework kept one for the process's life) would not read as a
+        // leak. The first run measured none: the four other live pins take
+        // their baseline before their first VM and return to it exactly.
+        let warm = rig.create().await;
+        assert_signed(test, &warm);
+        let warm = warm.expect("warm-up create").id;
+        rig.wait_handshake(test, warm).await;
+        rig.backend
+            .destroy(rig.pass.clone(), warm, "warm-up".into())
+            .await
+            .expect("warm-up destroy");
+        settle(
+            &format!("{test}: warm-up"),
+            Duration::from_secs(LIVE_SETTLE_SECS),
+            || std::future::ready(console_threads() == 0),
+        )
+        .await;
+        let base = baseline();
+
+        let mut slowest_state = Duration::ZERO;
+        let mut longest_settle = Duration::ZERO;
+        for cycle in 0..20 {
+            let id = rig.create().await.expect("create").id;
+            let vm = rig.wait_handshake(test, id).await;
+            for _ in 0..10 {
+                let vm = Arc::clone(&vm);
+                let took = tokio::task::spawn_blocking(move || {
+                    let started = std::time::Instant::now();
+                    let state = vm.state();
+                    (state, started.elapsed())
+                })
+                .await
+                .unwrap();
+                assert_eq!(took.0, VmState::Running, "cycle {cycle}");
+                slowest_state = slowest_state.max(took.1);
+            }
+            drop(vm);
+            rig.backend
+                .destroy(rig.pass.clone(), id, "cycle".into())
+                .await
+                .expect("destroy");
+            let took = rig.settle_to(&format!("{test}: cycle {cycle}"), base).await;
+            longest_settle = longest_settle.max(took);
+        }
+        eprintln!(
+            "{test}: slowest Vm::state() {} µs over 200 reads; longest settle {} µs (bound {} s); \
+             baseline {base:?}",
+            slowest_state.as_micros(),
+            longest_settle.as_micros(),
+            LIVE_SETTLE_SECS
+        );
+        assert_eq!(
+            crash_reports(since),
+            Vec::<String>::new(),
+            "no crash report"
+        );
+        assert_eq!(rig.backend.active_vms.read().await.len(), 0);
+    }
+
+    /// R4, live: two creates in flight at once (the start lock retired with
+    /// the per-call completion) both handshake, both destroy, and the
+    /// process returns to baseline.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn two_concurrent_creates_both_handshake_and_release() {
+        let test = "two_concurrent_creates_both_handshake_and_release";
+        let Some(rig) = live_rig(test, false).await else {
+            return;
+        };
+        let since = std::time::SystemTime::now();
+        let base = baseline();
+        let (a, b) = tokio::join!(rig.create(), rig.create());
+        assert_signed(test, &a);
+        assert_signed(test, &b);
+        let (a, b) = (a.expect("create a").id, b.expect("create b").id);
+        assert_ne!(a, b);
+        let (va, vb) = tokio::join!(rig.wait_handshake(test, a), rig.wait_handshake(test, b));
+        drop((va, vb));
+        let (da, db) = tokio::join!(
+            rig.backend.destroy(rig.pass.clone(), a, "test".into()),
+            rig.backend.destroy(rig.pass.clone(), b, "test".into())
+        );
+        da.expect("destroy a");
+        db.expect("destroy b");
+        let took = rig.settle_to(test, base).await;
+        eprintln!("{test}: settled in {} µs", took.as_micros());
+        assert_eq!(crash_reports(since), Vec::<String>::new());
+        let rows = rig.store.list_sandboxes(rig.user, true).await.unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(
+            rows.iter()
+                .all(|r| r.sandbox.termination_reason
+                    == Some(TerminationReason::Killed { signal: 9 }))
+        );
+    }
+
+    /// Exit-path construction, live: an install that fails AFTER the control
+    /// listener is in place (the egress port, armed through the test seam)
+    /// rolls the started VM back and releases everything — the control
+    /// listener dropped on the way out, the VM stopped, the console drained,
+    /// no row, no entry — and the create reports the port's own reason.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_failed_install_after_the_control_listener_releases_everything() {
+        let test = "a_failed_install_after_the_control_listener_releases_everything";
+        let Some(rig) = live_rig(test, false).await else {
+            return;
+        };
+        let since = std::time::SystemTime::now();
+        let base = baseline();
+        *rig.backend.fail_install.lock().unwrap() = Some(NativeMacOsVmBackend::EGRESS_VSOCK_PORT);
+        let result = rig.create().await;
+        assert_signed(test, &result);
+        let err = result.expect_err("the egress install was refused");
+        assert_eq!(
+            err.to_string(),
+            "backend error: avf egress listener install: a listener backlog cannot have a depth of 0"
+        );
+        assert!(
+            rig.backend.fail_install.lock().unwrap().is_none(),
+            "armed once"
+        );
+        let took = rig.settle_to(test, base).await;
+        eprintln!("{test}: settled in {} µs", took.as_micros());
+        assert!(rig.backend.active_vms.read().await.is_empty());
+        assert!(
+            rig.store
+                .list_sandboxes(rig.user, true)
+                .await
+                .unwrap()
+                .is_empty(),
+            "the row is inserted after the installs"
+        );
+        let kinds: Vec<String> = rig
+            .audit
+            .query(proxenos_audit::AuditQuery::default())
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|e| e.event_kind)
+            .filter(|k| k.starts_with("sandbox."))
+            .collect();
+        assert_eq!(kinds, vec!["sandbox.create_failed".to_string()]);
+        assert_eq!(crash_reports(since), Vec::<String>::new());
+    }
+
+    /// #796's second delta, finding 2, live: a stop whose `StopHandle` is
+    /// dropped UNSETTLED (the dispatch returned, the caller gave up before the
+    /// handler answered) is no observation — the row stays ACTIVE with its
+    /// entry — and the supervisor's poll observes the stop the handler then
+    /// performs, closes the row `Graceful` (no stop of its own was sent) and
+    /// releases the entry; the process settles to baseline. The time from the
+    /// drop to the close is the poll bound, measured and printed; the stated
+    /// bound is `LIVE_SETTLE_SECS` (ruling rr-avf-port-s2-1 (i)).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_stop_whose_handle_is_dropped_unsettled_is_observed_and_released() {
+        let test = "a_stop_whose_handle_is_dropped_unsettled_is_observed_and_released";
+        let Some(rig) = live_rig(test, false).await else {
+            return;
+        };
+        let since = std::time::SystemTime::now();
+        let base = baseline();
+        let result = rig.create().await;
+        assert_signed(test, &result);
+        let id = result.expect("create").id;
+        rig.wait_handshake(test, id).await;
+
+        // Observed INSIDE the stop closure, under the cleanup gate: once the
+        // gate is released the supervisor's poll may observe the stop and
+        // close the entry within its 100 ms, so an assertion after the
+        // return would race the behaviour it pins.
+        let dropped_at = Arc::new(std::sync::Mutex::new(None));
+        let mark = Arc::clone(&dropped_at);
+        let rig_ref = &rig;
+        let err = rig
+            .backend
+            .roll_back_failed_append(id, "refused", move |vm| async move {
+                let handle = tokio::task::spawn_blocking(move || vm.request_stop())
+                    .await
+                    .unwrap()
+                    .expect("the stop dispatched");
+                // Unsettled: the handler may not have run yet.
+                drop(handle);
+                *mark.lock().unwrap() = Some(std::time::Instant::now());
+                assert!(
+                    rig_ref.backend.active_vms.read().await.contains_key(&id),
+                    "an unconfirmed stop keeps the entry for the supervisor"
+                );
+                Err(SandboxError::Backend("stop timed out".into()))
+            })
+            .await;
+        // The entry's fate after the return is the supervisor's, so the
+        // message says either "may still be running" or nothing.
+        assert!(
+            err.to_string()
+                .starts_with("backend error: audit append: refused"),
+            "{err}"
+        );
+
+        let (reason, _) = rig.wait_row_closed(&format!("{test}: row"), id).await;
+        let observed_after = dropped_at.lock().unwrap().unwrap().elapsed();
+        assert_eq!(
+            reason,
+            TerminationReason::Graceful,
+            "no stop of the supervisor's was sent"
+        );
+        let took = rig.settle_to(test, base).await;
+        eprintln!(
+            "{test}: the supervisor observed the stop {} ms after the handle was dropped \
+             (bound {} s); settled {} µs later",
+            observed_after.as_millis(),
+            LIVE_SETTLE_SECS,
+            took.as_micros()
+        );
+        assert!(!rig.backend.active_vms.read().await.contains_key(&id));
+        assert!(!rig.egress.is_registered(id).await);
+        assert_eq!(
+            rig.terminal_events().await,
+            vec!["sandbox.unexpected_termination".to_string()]
+        );
+        assert_eq!(crash_reports(since), Vec::<String>::new());
+    }
+
+    /// Live: a guest that powers itself off (sysrq `o` through `exec_in`) is
+    /// observed by the supervisor's poll, which closes the row `Graceful`
+    /// and releases the entry; the process settles to baseline.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_guest_poweroff_is_observed_and_released() {
+        let test = "a_guest_poweroff_is_observed_and_released";
+        let Some(rig) = live_rig(test, false).await else {
+            return;
+        };
+        let since = std::time::SystemTime::now();
+        let base = baseline();
+        let result = rig.create().await;
+        assert_signed(test, &result);
+        let id = result.expect("create").id;
+        rig.wait_handshake(test, id).await;
+
+        let asked = std::time::Instant::now();
+        let report = rig
+            .backend
+            .exec_in(
+                rig.pass.clone(),
+                id,
+                ExecCommand {
+                    argv: vec![
+                        "sh".into(),
+                        "-c".into(),
+                        "echo o > /proc/sysrq-trigger".into(),
+                    ],
+                    env: vec![],
+                    cwd: None,
+                    stdin: None,
+                    capture_stdout: false,
+                    capture_stderr: false,
+                    wall_time: Duration::from_secs(10),
+                },
+            )
+            .await;
+        // The guest dies under the exec: its report, if any, is incidental.
+        eprintln!("{test}: exec returned {report:?}");
+
+        let (reason, _) = rig.wait_row_closed(&format!("{test}: row"), id).await;
+        let closed_after = asked.elapsed();
+        assert_eq!(reason, TerminationReason::Graceful);
+        let settled = rig.settle_to(test, base).await;
+        eprintln!(
+            "{test}: the row closed {} ms after the poweroff was asked (bound {} s); settled {} µs \
+             later",
+            closed_after.as_millis(),
+            LIVE_SETTLE_SECS,
+            settled.as_micros()
+        );
+        assert!(!rig.backend.active_vms.read().await.contains_key(&id));
+        assert_eq!(
+            rig.terminal_events().await,
+            vec!["sandbox.unexpected_termination".to_string()]
+        );
+        assert_eq!(crash_reports(since), Vec::<String>::new());
     }
 }

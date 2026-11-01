@@ -81,9 +81,9 @@
 
 **[39](./39-a-mesh-serve-can-still-reach-the-endpoint-arm-through-its-http-door.md)** A mesh serve can still reach the endpoint arm through its HTTP door — Owed · design-input · cost.
 
-<!-- owed/release-readiness/t13/40: unfiled -->
+**[40](./40-a-hung-avf-queue-parks-a-blocking-thread-undetected.md)** A hung AVF queue parks a blocking thread undetected — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t13/41: unfiled -->
+**[41](./41-a-panic-on-the-delegates-path-unwinds-through-apples-frames.md)** A panic on the delegate's path unwinds through Apple's frames — Owed · defect · low · second-opinion.
 
 <!-- owed/release-readiness/t13/42: unfiled -->
 
@@ -102,5 +102,25 @@
 <!-- owed/release-readiness/t13/49: unfiled -->
 
 <!-- owed/release-readiness/t13/50: unfiled -->
+
+<!-- owed/release-readiness/t13/51: unfiled -->
+
+<!-- owed/release-readiness/t13/52: unfiled -->
+
+<!-- owed/release-readiness/t13/53: unfiled -->
+
+<!-- owed/release-readiness/t13/54: unfiled -->
+
+<!-- owed/release-readiness/t13/55: unfiled -->
+
+<!-- owed/release-readiness/t13/56: unfiled -->
+
+<!-- owed/release-readiness/t13/57: unfiled -->
+
+<!-- owed/release-readiness/t13/58: unfiled -->
+
+<!-- owed/release-readiness/t13/59: unfiled -->
+
+<!-- owed/release-readiness/t13/60: unfiled -->
 
 <!-- tracker:index:end -->

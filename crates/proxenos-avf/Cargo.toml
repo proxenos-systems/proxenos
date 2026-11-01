@@ -67,8 +67,6 @@ tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-# The refusal-log pin observes levels through a layer.
-tracing-subscriber.workspace = true
 # `fstat` for the console-close pin's EBADF.
 libc.workspace = true
 proptest.workspace = true

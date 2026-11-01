@@ -5558,7 +5558,6 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -6049,6 +6048,7 @@ dependencies = [
  "prost",
  "proxenos-agent-entrypoint",
  "proxenos-audit",
+ "proxenos-avf",
  "proxenos-capabilities",
  "proxenos-credentials",
  "proxenos-hcs",

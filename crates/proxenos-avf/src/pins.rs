@@ -7,7 +7,7 @@
 
 use crate::config::{DirectoryShare, VmSpec, attach_console};
 use crate::error::AvfError;
-use crate::listener::{Admit, Backlog, Sink, admit, admit_dup, admit_raw};
+use crate::listener::{Admit, Backlog, Refusal, Sink, admit, admit_dup, admit_raw, refusal_level};
 use crate::vm::{Vm, VmState, queue_label, settled};
 use objc2::rc::autoreleasepool;
 use objc2_virtualization::VZVirtualMachineConfiguration;
@@ -16,8 +16,6 @@ use std::collections::VecDeque;
 use std::io::{ErrorKind, Read as _};
 use std::os::fd::{OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
-use std::sync::{Arc, Mutex};
-use tracing_subscriber::layer::{Context as LayerContext, SubscriberExt as _};
 
 const PORT: u32 = 52007;
 
@@ -91,96 +89,109 @@ fn admit_table() {
     }
 }
 
-/// Records the level of each event this crate logs.
-struct Levels(Arc<Mutex<Vec<tracing::Level>>>);
-
-impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for Levels {
-    fn on_event(&self, event: &tracing::Event<'_>, _ctx: LayerContext<'_, S>) {
-        if event.metadata().target().starts_with("proxenos_avf") {
-            self.0.lock().unwrap().push(*event.metadata().level());
-        }
+/// The diagnostic's level is a pure decision over the refusal and whether its reason has
+/// warned before on the listener (rule (A) of `rr-process-4`): the first full-backlog or
+/// closed-connection refusal on a listener is WARN, every later one debug; a failed `dup` is
+/// ERROR every time. The emit line itself is unobserved here, by design.
+#[test]
+fn refusal_level_table() {
+    use tracing::Level;
+    for (refusal, warned_before, level) in [
+        (Refusal::BacklogFull, false, Level::WARN),
+        (Refusal::BacklogFull, true, Level::DEBUG),
+        (Refusal::ConnectionClosed, false, Level::WARN),
+        (Refusal::ConnectionClosed, true, Level::DEBUG),
+        (Refusal::DupFailed, false, Level::ERROR),
+        (Refusal::DupFailed, true, Level::ERROR),
+    ] {
+        assert_eq!(
+            refusal_level(refusal, warned_before),
+            level,
+            "{refusal:?}, warned before: {warned_before}"
+        );
     }
 }
 
-/// A flooding guest cannot flood the host's log: the first full-backlog refusal on a listener
-/// is WARN, every later one debug, and a second listener warns for itself.
+/// A flooding guest cannot flood the host's log: on one listener the first full-backlog
+/// refusal reads as not warned before (WARN) and every later one as warned before (debug), and a
+/// second listener's budget is its own. `warned_before` is the delegate's own call per refusal,
+/// so the sequence here is the sequence of refusals; the level each selects is
+/// `refusal_level_table`'s, and the emit is unobserved by design.
 #[test]
 fn a_refusal_warns_once_per_listener() {
-    if declines_outside_nextest("a_refusal_warns_once_per_listener") {
-        return;
-    }
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let subscriber = tracing_subscriber::registry().with(Levels(Arc::clone(&seen)));
     let one = || Backlog::new(1).unwrap();
-
-    tracing::subscriber::with_default(subscriber, || {
-        let (first, _rx_first) = Sink::channel(PORT, one());
-        assert_eq!(admit(&first, pair().1), Admit::Yes);
-        assert_eq!(admit(&first, pair().1), Admit::Refused);
-        assert_eq!(admit(&first, pair().1), Admit::Refused);
-
-        let (second, _rx_second) = Sink::channel(PORT, one());
-        assert_eq!(admit(&second, pair().1), Admit::Yes);
-        assert_eq!(admit(&second, pair().1), Admit::Refused);
-    });
-
-    assert_eq!(
-        *seen.lock().unwrap(),
-        [
-            tracing::Level::WARN,
-            tracing::Level::DEBUG,
-            tracing::Level::WARN
-        ],
+    let (first, _rx_first) = Sink::channel(PORT, one());
+    assert!(
+        !first.warned_before(Refusal::BacklogFull),
+        "the first refusal warns"
     );
+    assert!(
+        first.warned_before(Refusal::BacklogFull),
+        "the second does not"
+    );
+    assert!(first.warned_before(Refusal::BacklogFull), "nor the third");
+
+    let (second, _rx_second) = Sink::channel(PORT, one());
+    assert!(
+        !second.warned_before(Refusal::BacklogFull),
+        "a second listener warns for itself"
+    );
+    assert!(second.warned_before(Refusal::BacklogFull));
 }
 
-/// The delegate's refusal reasons keep their own budgets, so one cannot quiet another. A failed
-/// `dup` (the fault `future/0323` ends in) is ERROR every time and queues nothing, after the
-/// other two have spent theirs. A connection already closed warns once. The `EMFILE` is passed
-/// in: exhausting real descriptors would lower the process's limit for every sibling test, so
-/// the one line turning `try_clone_to_owned` into this `Result` is not observed here.
+/// The delegate's refusal reasons keep their own budgets, so one cannot quiet another: a
+/// closed connection warns once on a listener whose full-backlog budget is already spent, and
+/// a failed `dup` (the fault `future/0323` ends in) spends no budget and reads unspent every
+/// time, so it is ERROR every time by `refusal_level_table`. The admit decisions: a -1
+/// descriptor is refused without touching it, a live one is admitted and the connection keeps
+/// its own, and a failed `dup` queues nothing. The `EMFILE` is passed in, so the one line
+/// turning `try_clone_to_owned` into this `Result` is not observed here.
 #[test]
 fn a_descriptor_failure_is_error_every_time() {
-    if declines_outside_nextest("a_descriptor_failure_is_error_every_time") {
-        return;
-    }
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let subscriber = tracing_subscriber::registry().with(Levels(Arc::clone(&seen)));
     let emfile = || Err(std::io::Error::from_raw_os_error(libc::EMFILE));
+    let (sink, mut rx) = Sink::channel(PORT, Backlog::new(1).unwrap());
+    let (mut peer, connection) = pair();
+    let raw = std::os::fd::AsRawFd::as_raw_fd(&connection);
 
-    tracing::subscriber::with_default(subscriber, || {
-        let (sink, mut rx) = Sink::channel(PORT, Backlog::new(1).unwrap());
-        let (mut peer, connection) = pair();
-        let raw = std::os::fd::AsRawFd::as_raw_fd(&connection);
-
-        // SAFETY: negative, or `connection`, which is open across each call.
-        unsafe {
-            assert_eq!(admit_raw(&sink, -1), Admit::Refused);
-            assert_eq!(admit_raw(&sink, -1), Admit::Refused);
-            assert_eq!(admit_raw(&sink, raw), Admit::Yes);
-            assert_eq!(admit_raw(&sink, raw), Admit::Refused);
-        }
-        drop(rx.try_recv().unwrap());
-        assert_eq!(
-            state(&mut peer),
-            "open",
-            "the connection still owns its descriptor"
-        );
-
-        assert_eq!(admit_dup(&sink, emfile()), Admit::Refused);
-        assert_eq!(admit_dup(&sink, emfile()), Admit::Refused);
-        assert!(rx.try_recv().is_err(), "a failed dup queues nothing");
-    });
-
+    // SAFETY: negative, or `connection`, which is open across each call.
+    unsafe {
+        assert_eq!(admit_raw(&sink, -1), Admit::Refused);
+        assert_eq!(admit_raw(&sink, -1), Admit::Refused);
+        assert_eq!(admit_raw(&sink, raw), Admit::Yes);
+        assert_eq!(admit_raw(&sink, raw), Admit::Refused);
+    }
+    drop(rx.try_recv().unwrap());
     assert_eq!(
-        *seen.lock().unwrap(),
-        [
-            tracing::Level::WARN,
-            tracing::Level::DEBUG,
-            tracing::Level::WARN,
-            tracing::Level::ERROR,
-            tracing::Level::ERROR
-        ],
+        state(&mut peer),
+        "open",
+        "the connection still owns its descriptor"
+    );
+    assert!(
+        sink.warned_before(Refusal::ConnectionClosed),
+        "the two closed connections spent their own budget"
+    );
+    assert!(
+        sink.warned_before(Refusal::BacklogFull),
+        "the refusal past the depth spent the backlog's"
+    );
+
+    assert_eq!(admit_dup(&sink, emfile()), Admit::Refused);
+    assert_eq!(admit_dup(&sink, emfile()), Admit::Refused);
+    assert!(rx.try_recv().is_err(), "a failed dup queues nothing");
+    assert!(
+        !sink.warned_before(Refusal::DupFailed),
+        "a failed dup spends no budget, so it never reads as warned before"
+    );
+    assert!(
+        !sink.warned_before(Refusal::DupFailed),
+        "and not after the other budgets are spent either"
+    );
+
+    let (other, _rx_other) = Sink::channel(PORT, Backlog::new(1).unwrap());
+    assert!(!other.warned_before(Refusal::BacklogFull), "spent");
+    assert!(
+        !other.warned_before(Refusal::ConnectionClosed),
+        "a closed connection warns once on a listener whose full-backlog budget is spent"
     );
 }
 
@@ -363,9 +374,9 @@ fn a_nul_in_a_label_cannot_panic_the_queue() {
     let _queue = dispatch2::DispatchQueue::new(&label, dispatch2::DispatchQueueAttr::SERIAL);
 }
 
-/// A pin that observes process-wide state, which no in-process guard can make safe: descriptor
-/// numbers and counts, or tracing's per-callsite interest cache, which `with_default` does not
-/// scope, so a sibling thread logging first with no subscriber can silence the pin's event.
+/// A pin whose CLAIM is a process-wide effect (an Objective-C release seen through the
+/// descriptor table), which no in-process guard can make safe: the stated exception to the
+/// pure-decision rule (`rr-process-4`), nextest-only, listed in `.config/nextest.toml`.
 fn declines_outside_nextest(pin: &str) -> bool {
     let declines = std::env::var_os("NEXTEST").is_none();
     if declines {
