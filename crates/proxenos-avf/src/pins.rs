@@ -172,6 +172,8 @@ fn stop_classification_table() {
             true,
         ),
         (AvfError::CompletionLost, true),
+        (AvfError::DispatchTimedOut, false),
+        (AvfError::HandlerTimedOut, true),
         (
             AvfError::Threw {
                 detail: String::new(),
@@ -191,8 +193,10 @@ fn a_failed_stop_settles_only_on_a_stopped_vm() {
     let framework = || AvfError::Framework {
         detail: String::new(),
     };
-    assert!(settled(Err(framework()), || VmState::Stopped).is_ok());
-    assert!(settled(Err(AvfError::CompletionLost), || VmState::Stopped).is_ok());
+    let on = |state: VmState| move || std::future::ready(state);
+
+    assert!(now(settled(Err(framework()), on(VmState::Stopped))).is_ok());
+    assert!(now(settled(Err(AvfError::CompletionLost), on(VmState::Stopped))).is_ok());
     for state in [
         VmState::Running,
         VmState::Paused,
@@ -206,13 +210,24 @@ fn a_failed_stop_settles_only_on_a_stopped_vm() {
     ] {
         assert!(
             matches!(
-                settled(Err(framework()), || state),
+                now(settled(Err(framework()), on(state))),
                 Err(AvfError::Framework { .. })
             ),
             "{state:?}"
         );
     }
-    assert!(settled(Ok(()), || panic!("a clean stop must not read the state")).is_ok());
+    let unread =
+        || -> std::future::Ready<VmState> { panic!("a clean stop must not read the state") };
+    assert!(now(settled(Ok(()), unread)).is_ok());
+}
+
+/// Polls a future that must already be ready; `settled` over a ready state has no wait in it.
+fn now<F: std::future::Future>(future: F) -> F::Output {
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    match std::pin::pin!(future).poll(&mut context) {
+        std::task::Poll::Ready(output) => output,
+        std::task::Poll::Pending => panic!("the future was not ready"),
+    }
 }
 
 /// Every raw `VZVirtualMachineState` the supervisor can observe, and a value this crate

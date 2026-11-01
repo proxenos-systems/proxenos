@@ -16,6 +16,7 @@ use objc2_virtualization::{
     VZVirtualMachine, VZVirtualMachineConfiguration, VZVirtualMachineState,
 };
 use std::cell::Cell;
+use std::future::Future;
 use std::mem::ManuallyDrop;
 use std::panic::AssertUnwindSafe;
 use tokio::sync::oneshot;
@@ -133,13 +134,35 @@ pub(crate) fn queue_label(label: &str) -> String {
 /// `Stopped` is still a stopped VM: the header says a guest that stops first makes the
 /// handler fail, and `destroy` must not call that unconfirmed. `state` is read only on a
 /// failure, so a clean stop costs no extra queue round trip.
-pub(crate) fn settled(
+pub(crate) async fn settled<F: Future<Output = VmState>>(
     answered: Result<(), AvfError>,
-    state: impl FnOnce() -> VmState,
+    state: impl FnOnce() -> F,
 ) -> Result<(), AvfError> {
-    match answered {
-        Err(_) if state() == VmState::Stopped => Ok(()),
-        other => other,
+    let Err(error) = answered else {
+        return Ok(());
+    };
+    if state().await == VmState::Stopped {
+        Ok(())
+    } else {
+        Err(error)
+    }
+}
+
+/// A stop the framework has been handed: the block of [`Vm::request_stop`] ran. Dropping it
+/// abandons only the wait; the stop is the framework's.
+#[must_use = "a dispatched stop's outcome is only known through `settled`"]
+pub struct StopHandle {
+    answer: oneshot::Receiver<Result<(), AvfError>>,
+}
+
+impl StopHandle {
+    /// Waits for this stop's completion handler. `Ok` means the VM is stopped, the guest
+    /// having possibly got there first. Nothing here blocks a thread, so a caller's timeout
+    /// around it can fire on a hung queue; such a timeout is
+    /// [`AvfError::HandlerTimedOut`]. `vm` must be the VM that made this handle.
+    pub async fn settled(self, vm: &Vm) -> Result<(), AvfError> {
+        let answered = self.answer.await.unwrap_or(Err(AvfError::CompletionLost));
+        settled(answered, || vm.state_without_blocking()).await
     }
 }
 
@@ -173,7 +196,7 @@ fn completion_block(reply: oneshot::Sender<Result<(), AvfError>>) -> RcBlock<dyn
 /// One virtual machine and its serial queue. Every method may be called from any
 /// thread; each runs its framework calls on the queue.
 ///
-/// `state`, `can_stop`, `stop`'s dispatch, `listen` and `drop` block the calling thread
+/// `state`, `can_stop`, `request_stop`, `listen` and `drop` block the calling thread
 /// for one queue round trip (`dispatch_sync`). A stuck queue therefore stalls the caller,
 /// which on a tokio worker is that worker. Nothing inside this crate calls them from the
 /// queue itself, and no block submitted to the queue holds a `Vm`, so a `Vm` cannot be
@@ -228,8 +251,8 @@ impl Vm {
         }))
     }
 
-    /// Whether the VM can be stopped, read on the queue. A later [`Vm::stop`] decides for
-    /// itself; this does not reserve anything.
+    /// Whether the VM can be stopped, read on the queue. A later [`Vm::request_stop`] decides
+    /// for itself; this does not reserve anything.
     #[must_use]
     pub fn can_stop(&self) -> bool {
         // SAFETY: on the VM's queue; `self` keeps the VM alive across this synchronous
@@ -254,13 +277,15 @@ impl Vm {
         answer.await.map_err(|_| AvfError::CompletionLost)?
     }
 
-    /// Stops the VM from any thread. The `canStop` guard and
-    /// `stopWithCompletionHandler:` run in ONE queue block, so the guard cannot go stale
-    /// before the call and a worker thread never touches the framework off-queue.
-    /// Resolves when this call's handler fires. `Ok` means the VM is stopped, the guest
-    /// having possibly got there first; a VM already past stopping answers `Refused`, because
-    /// `canStop` is false. [`AvfError::sent`] classifies a failure.
-    pub async fn stop(&self) -> Result<(), AvfError> {
+    /// Dispatches a stop from any thread and returns once the queue block has run. The
+    /// `canStop` guard and `stopWithCompletionHandler:` run in ONE block, so the guard cannot
+    /// go stale before the call and a worker thread never touches the framework off-queue.
+    /// An `Ok` means the stop was sent, which is why this is apart from the wait: on a hung
+    /// queue it does not return, so a caller running it on a blocking thread can time out and
+    /// know only that the block was not seen to return ([`AvfError::DispatchTimedOut`]). It
+    /// may have run or may still run, so keep the join handle. A VM already past stopping
+    /// answers `Refused`, because `canStop` is false.
+    pub fn request_stop(&self) -> Result<StopHandle, AvfError> {
         let (reply, answer) = oneshot::channel();
         sync_on(&self.queue, || {
             // SAFETY: on the VM's queue; `self` keeps the VM alive across this synchronous
@@ -282,8 +307,22 @@ impl Vm {
                 )
             }
         })?;
-        let answered = answer.await.unwrap_or(Err(AvfError::CompletionLost));
-        settled(answered, || self.state())
+        Ok(StopHandle { answer })
+    }
+
+    /// The state, read on the queue without blocking the caller, for a wait a timeout must be
+    /// able to interrupt. An answer the queue can no longer give reads as `Error`.
+    async fn state_without_blocking(&self) -> VmState {
+        let (reply, answer) = oneshot::channel();
+        let vm = self.vm.retained();
+        self.queue.exec_async(move || {
+            // SAFETY: on the VM's queue, on the strong reference this block owns, which is
+            // released on the queue with the block.
+            let VZVirtualMachineState(raw) = unsafe { vm.get().state() };
+            // A dropped receiver is a caller that timed out.
+            let _ = reply.send(raw);
+        });
+        answer.await.map_or(VmState::Error, VmState::from_raw)
     }
 
     /// Installs a host-side vsock listener on `port`, on the queue. Dropping the

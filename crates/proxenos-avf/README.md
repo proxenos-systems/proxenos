@@ -15,9 +15,9 @@ platform and pulls no dependency there.
 
 - **Queue affinity.** Every framework call on a VM runs on that VM's serial dispatch queue,
   `state()` and `canStop` included (`VZVirtualMachine.h`: "Every operation on the virtual
-  machine must be done on that queue"). Any thread may call any method. `stop()` runs its
-  `canStop` guard and `stopWithCompletionHandler:` in ONE queue block.
-- **Per-call completion.** Each `start`/`stop` owns its completion block and its channel;
+  machine must be done on that queue"). Any thread may call any method. `request_stop` runs
+  its `canStop` guard and `stopWithCompletionHandler:` in ONE queue block.
+- **Per-call completion.** Each start and stop owns its completion block and its channel;
   nothing is process-global, so starts and stops of different VMs never share a slot.
 - **A bounded, owning accept path.** The listener delegate `dup()`s each guest connection
   into an `OwnedFd` and admits it on a channel of the consumer's depth. A full channel
@@ -27,16 +27,20 @@ platform and pulls no dependency there.
   no descriptor or drainer thread outlives a sandbox (`future/0323`). One bounded limit:
   macOS has no `pipe2`, so a child spawned in the gap between `pipe()` and `FD_CLOEXEC` can
   hold these ends until it exits (`attach_console`'s doc).
-- **A stop classification.** `AvfError::sent` says whether a failed stop reached the VM; a
-  refusal before dispatch or a thrown exception did not, a framework error after dispatch did.
-  A dispatched stop whose handler fails on a VM that then reads `Stopped` is `Ok`: a guest
-  that stops first fails the handler, and the VM is stopped either way. A stop refused before
+- **A stop classification.** `AvfError::sent` true means the stop's queue block ran and the
+  call returned; false means not known to have. Dispatch (`request_stop`, which blocks) and the
+  wait (`StopHandle::settled`, which does not) are separate so a caller's timeout says which one
+  it interrupted: around the wait the stop was dispatched; around the dispatch the block may
+  have run or may still run, so the caller keeps the join handle. A
+  dispatched stop whose handler fails on a VM that then reads `Stopped` is `Ok`: a guest that
+  stops first fails the handler, and the VM is stopped either way. A stop refused before
   dispatch stays `Refused`, even on a stopped VM.
 
 ## Layout
 
 - `config.rs`: `VmSpec`, the configuration build, the console (`ConsoleOutput`).
-- `vm.rs`: `Vm` (`new`, `start`, `stop`, `state`, `can_stop`, `listen`), `VmState`.
+- `vm.rs`: `Vm` (`new`, `start`, `request_stop`, `state`, `can_stop`, `listen`), `StopHandle`,
+  `VmState`.
 - `listener.rs`: `Backlog`, `Listener`, the delegate, the VM-free `admit` decision.
 - `error.rs`: `AvfError`.
 - `pins.rs`: the hermetic pins (test-only).
