@@ -1,0 +1,56 @@
+# proxenos-avf
+
+The daemon's one FFI edge to Apple's Virtualization.framework: a wrapper over the
+`objc2-virtualization` bindings that carries the discipline the framework documents and
+the daemon relies on (`future/0324`).
+
+> Defining property: **proxd reaches Virtualization.framework only through this crate.**
+> Every `unsafe` block carries a `// SAFETY:` comment; the generated API is entirely
+> `unsafe fn`, so the crate's job is to make each call's precondition true.
+
+The crate compiles to nothing off macOS, so it is a normal workspace member on every
+platform and pulls no dependency there.
+
+## What it guarantees
+
+- **Queue affinity.** Every framework call on a VM runs on that VM's serial dispatch queue,
+  `state()` and `canStop` included (`VZVirtualMachine.h`: "Every operation on the virtual
+  machine must be done on that queue"). Any thread may call any method. `stop()` runs its
+  `canStop` guard and `stopWithCompletionHandler:` in ONE queue block.
+- **Per-call completion.** Each `start`/`stop` owns its completion block and its channel;
+  nothing is process-global, so starts and stops of different VMs never share a slot.
+- **A bounded, owning accept path.** The listener delegate `dup()`s each guest connection
+  into an `OwnedFd` and admits it on a channel of the consumer's depth. A full channel
+  answers NO (the guest sees `ECONNRESET`); a dropped listener closes what it queued.
+- **A console that closes.** The console pipes' guest-facing ends are owned by the framework
+  objects (`closeOnDealloc: true`) and close with the VM, so the host reader reaches EOF and
+  no descriptor or drainer thread outlives a sandbox (`future/0323`). One bounded limit:
+  macOS has no `pipe2`, so a child spawned in the gap between `pipe()` and `FD_CLOEXEC` can
+  hold these ends until it exits (`attach_console`'s doc).
+- **A stop classification.** `AvfError::sent` says whether a failed stop reached the VM; a
+  refusal before dispatch or a thrown exception did not, a framework error after dispatch did.
+  A dispatched stop whose handler fails on a VM that then reads `Stopped` is `Ok`: a guest
+  that stops first fails the handler, and the VM is stopped either way. A stop refused before
+  dispatch stays `Refused`, even on a stopped VM.
+
+## Layout
+
+- `config.rs`: `VmSpec`, the configuration build, the console (`ConsoleOutput`).
+- `vm.rs`: `Vm` (`new`, `start`, `stop`, `state`, `can_stop`, `listen`), `VmState`.
+- `listener.rs`: `Backlog`, `Listener`, the delegate, the VM-free `admit` decision.
+- `error.rs`: `AvfError`.
+- `pins.rs`: the hermetic pins (test-only).
+
+## Testing
+
+`pins.rs` runs in the normal gate in an unsigned test binary: no VM boots, because the
+framework refuses to validate a configuration without the
+`com.apple.security.virtualization` entitlement. The pins that need a real VM live with the
+backend's live AVF suite in `proxenos-sandbox`, behind `PROXENOS_LIVE_AVF_TESTS`
+(`scripts/gate.sh avf`).
+
+## Bumping `objc2-virtualization`
+
+The pin is exact (`=0.3.2`; the root `Cargo.toml` says why). A bump is a security-sensitive
+review: re-read every generated method this crate calls against the SDK header (selector,
+argument types, ownership), then re-run the live AVF suite and the leak pin.
