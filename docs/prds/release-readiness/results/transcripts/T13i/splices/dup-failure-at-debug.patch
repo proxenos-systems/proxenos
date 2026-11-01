@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-avf/src/listener.rs b/crates/proxenos-avf/src/listener.rs
+index 64840db3..ff27ab20 100644
+--- a/crates/proxenos-avf/src/listener.rs
++++ b/crates/proxenos-avf/src/listener.rs
+@@ -67,7 +67,7 @@ pub(crate) enum Refusal {
+ /// Pure, so the table pins it without a subscriber (`refusal_level_table`).
+ pub(crate) fn refusal_level(refusal: Refusal, warned_before: bool) -> tracing::Level {
+     match (refusal, warned_before) {
+-        (Refusal::DupFailed, _) => tracing::Level::ERROR,
++        (Refusal::DupFailed, _) => tracing::Level::DEBUG,
+         (_, false) => tracing::Level::WARN,
+         (_, true) => tracing::Level::DEBUG,
+     }

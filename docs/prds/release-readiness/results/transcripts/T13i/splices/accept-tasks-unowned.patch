@@ -1,0 +1,14 @@
+diff --git a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+index c49cbd49..a86fdb41 100644
+--- a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
++++ b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+@@ -167,7 +167,8 @@ impl AcceptTasks {
+ 
+     /// Spawn one accept loop under this owner.
+     fn spawn(&mut self, accept_loop: impl Future<Output = ()> + Send + 'static) {
+-        self.0.spawn(accept_loop);
++        let _ = &self.0;
++        drop(tokio::spawn(accept_loop));
+     }
+ }
+ 

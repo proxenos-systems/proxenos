@@ -1,0 +1,16 @@
+diff --git a/crates/proxenos-avf/src/error.rs b/crates/proxenos-avf/src/error.rs
+index a5c3f721..b32d3954 100644
+--- a/crates/proxenos-avf/src/error.rs
++++ b/crates/proxenos-avf/src/error.rs
+@@ -76,8 +76,9 @@ impl AvfError {
+     #[must_use]
+     pub fn sent(&self) -> bool {
+         match self {
+-            Self::Framework { .. } | Self::CompletionLost | Self::HandlerTimedOut => true,
+-            Self::Config { .. }
++            Self::Framework { .. } | Self::CompletionLost => true,
++            Self::HandlerTimedOut
++            | Self::Config { .. }
+             | Self::Refused { .. }
+             | Self::Threw { .. }
+             | Self::DispatchTimedOut

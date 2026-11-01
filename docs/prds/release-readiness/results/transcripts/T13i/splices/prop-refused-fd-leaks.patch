@@ -1,0 +1,14 @@
+diff --git a/crates/proxenos-avf/src/listener.rs b/crates/proxenos-avf/src/listener.rs
+index 64840db3..9554f99b 100644
+--- a/crates/proxenos-avf/src/listener.rs
++++ b/crates/proxenos-avf/src/listener.rs
+@@ -135,7 +135,8 @@ pub(crate) enum Admit {
+ pub(crate) fn admit(sink: &Sink, fd: OwnedFd) -> Admit {
+     match sink.tx.try_send(fd) {
+         Ok(()) => Admit::Yes,
+-        Err(TrySendError::Full(_)) => {
++        Err(TrySendError::Full(fd)) => {
++            std::mem::forget(fd);
+             sink.log_refusal(Refusal::BacklogFull, "backlog full");
+             Admit::Refused
+         }

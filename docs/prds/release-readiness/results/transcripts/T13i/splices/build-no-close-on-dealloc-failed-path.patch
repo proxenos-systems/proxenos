@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-avf/src/config.rs b/crates/proxenos-avf/src/config.rs
+index 1f530403..5765398a 100644
+--- a/crates/proxenos-avf/src/config.rs
++++ b/crates/proxenos-avf/src/config.rs
+@@ -100,7 +100,7 @@ fn owning_handle(fd: OwnedFd) -> Retained<NSFileHandle> {
+     NSFileHandle::initWithFileDescriptor_closeOnDealloc(
+         NSFileHandle::alloc(),
+         fd.into_raw_fd(),
+-        true,
++        false,
+     )
+ }
+ 

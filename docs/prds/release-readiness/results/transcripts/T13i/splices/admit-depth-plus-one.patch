@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-avf/src/listener.rs b/crates/proxenos-avf/src/listener.rs
+index 64840db3..41de6e24 100644
+--- a/crates/proxenos-avf/src/listener.rs
++++ b/crates/proxenos-avf/src/listener.rs
+@@ -75,7 +75,7 @@ pub(crate) fn refusal_level(refusal: Refusal, warned_before: bool) -> tracing::L
+ 
+ impl Sink {
+     pub(crate) fn channel(port: u32, backlog: Backlog) -> (Self, mpsc::Receiver<OwnedFd>) {
+-        let (tx, rx) = mpsc::channel(backlog.0);
++        let (tx, rx) = mpsc::channel(backlog.0 + 1);
+         (
+             Self {
+                 tx,

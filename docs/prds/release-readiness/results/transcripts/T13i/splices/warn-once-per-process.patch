@@ -1,0 +1,17 @@
+diff --git a/crates/proxenos-avf/src/listener.rs b/crates/proxenos-avf/src/listener.rs
+index 64840db3..b260c6c2 100644
+--- a/crates/proxenos-avf/src/listener.rs
++++ b/crates/proxenos-avf/src/listener.rs
+@@ -93,7 +93,11 @@ impl Sink {
+     /// `a_refusal_warns_once_per_listener` and `a_descriptor_failure_is_error_every_time`.
+     pub(crate) fn warned_before(&self, refusal: Refusal) -> bool {
+         match refusal {
+-            Refusal::BacklogFull => self.backlog_full_warned.swap(true, Ordering::Relaxed),
++            Refusal::BacklogFull => {
++                static W: AtomicBool = AtomicBool::new(false);
++                let _ = &self.backlog_full_warned;
++                W.swap(true, Ordering::Relaxed)
++            }
+             Refusal::ConnectionClosed => {
+                 self.connection_closed_warned.swap(true, Ordering::Relaxed)
+             }
