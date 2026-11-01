@@ -151,6 +151,12 @@ pub(crate) async fn settled<F: Future<Output = VmState>>(
 /// abandons only the wait; the stop is the framework's. It owns a strong reference to its own VM,
 /// so the state it settles on can only be that VM's. It therefore holds back the VM's release, and
 /// with it the console's EOF, until it is settled or dropped, as a `Listener` does.
+///
+/// The order of the drops decides which one is synchronous: `Vm`'s drop waits for its release
+/// block, this handle's does not, so settle or drop the handle BEFORE the `Vm` and the `Vm`'s drop
+/// is the last release; a handle outliving its `Vm` releases on the queue asynchronously, and
+/// nothing a caller can await marks that moment. The console's EOF follows the framework's own
+/// teardown either way (`ConsoleOutput`), so a caller that needs it observed polls to a bound.
 #[must_use = "a dispatched stop's outcome is only known through `settled`"]
 pub struct StopHandle {
     answer: oneshot::Receiver<Result<(), AvfError>>,
@@ -168,17 +174,17 @@ impl StopHandle {
         let answered = (&mut self.answer)
             .await
             .unwrap_or(Err(AvfError::CompletionLost));
-        let handle = &mut self;
-        settled(answered, move || Self::read_state(handle)).await
+        settled(answered, || self.read_state()).await
     }
 
     /// The state, read on the queue without blocking the caller, for a wait a timeout must be
     /// able to interrupt. The VM reference goes with the block and is released on the queue. An
     /// answer the queue can no longer give reads as `Error`.
     async fn read_state(&mut self) -> VmState {
-        let Some(vm) = self.vm.take() else {
-            return VmState::Error;
-        };
+        let vm = self
+            .vm
+            .take()
+            .expect("only `settled` reads the state, once, and `drop` runs after it");
         let (reply, answer) = oneshot::channel();
         self.queue.exec_async(move || {
             // SAFETY: on the VM's queue, on the strong reference this block owns, which is
@@ -374,7 +380,8 @@ impl Vm {
 impl Drop for Vm {
     /// Releases the framework objects on their queue, behind every block submitted
     /// before this one (a serial queue is FIFO). That closes the console's guest-facing ends
-    /// once no `Listener` or `StopHandle` of this VM still holds a reference.
+    /// once no `Listener` or `StopHandle` of this VM still holds a reference: this drop returns
+    /// after its own release, which is the last one only if theirs were submitted first.
     fn drop(&mut self) {
         let vm = self.vm.take();
         let config = self.config.take();

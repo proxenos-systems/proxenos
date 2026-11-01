@@ -39,7 +39,7 @@ impl Backlog {
 }
 
 /// The delegate's half of a listener's channel: where admitted descriptors go, and
-/// and which refusal reasons this listener has already said loudly.
+/// which refusal reasons this listener has already said loudly.
 pub(crate) struct Sink {
     tx: mpsc::Sender<OwnedFd>,
     port: u32,
@@ -69,13 +69,15 @@ impl Sink {
         if warned.swap(true, Ordering::Relaxed) {
             tracing::debug!(
                 port = self.port,
-                "vsock listener refused a connection: {reason}"
+                reason,
+                "vsock listener refused a connection"
             );
         } else {
             tracing::warn!(
                 port = self.port,
-                "vsock listener refused a connection: {reason} (later refusals for this reason on \
-                 this listener log at debug)"
+                reason,
+                "vsock listener refused a connection (later refusals for this reason on this \
+                 listener log at debug)"
             );
         }
     }

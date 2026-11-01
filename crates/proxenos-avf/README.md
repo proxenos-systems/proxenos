@@ -25,9 +25,12 @@ platform and pulls no dependency there.
   answers NO (the guest sees `ECONNRESET`); a dropped listener closes what it queued.
 - **A console that closes.** The console pipes' guest-facing ends are owned by the framework
   objects (`closeOnDealloc: true`) and close with the VM, so the host reader reaches EOF and
-  no descriptor or drainer thread outlives a sandbox (`future/0323`). One bounded limit:
-  macOS has no `pipe2`, so a child spawned in the gap between `pipe()` and `FD_CLOEXEC` can
-  hold these ends until it exits (`attach_console`'s doc).
+  no descriptor or drainer thread outlives a sandbox (`future/0323`). The VM is released once
+  the `Vm` AND every `Listener` and `StopHandle` of it have gone (each holds a strong
+  reference), and the EOF follows when the framework's service has exited, so no Rust drop
+  is synchronous with the EOF: a caller that needs it observed polls to a bound. One bounded
+  limit: macOS has no `pipe2`, so a child spawned in the gap between `pipe()` and
+  `FD_CLOEXEC` can hold these ends until it exits (`attach_console`'s doc).
 - **A stop classification.** `AvfError::sent` true means the stop's queue block ran and the
   call returned; false means not known to have. Dispatch (`request_stop`, which blocks) and the
   wait (`StopHandle::settled`, which does not) are separate so a caller's timeout says which one
