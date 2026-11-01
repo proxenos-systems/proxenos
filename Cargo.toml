@@ -10,9 +10,7 @@ members = ["crates/*", "app/src-tauri"]
 # wired in via [patch.crates-io] at the end of this file. Excluded from the
 # workspace so the acceptance gate (clippy -D warnings, test, doc) never
 # lints third-party code. Each carries a sibling .patch file with the diff +
-# rationale: arcbox-vz-queue-affinity.patch (two fixes: the dispatch-queue
-# affinity of the can_* getters, and the listener backlog bound + owned
-# descriptors — gortyn/3.3), p9-server-hardening.patch,
+# rationale: p9-server-hardening.patch,
 # iroh-pending-open-paths-dedup.patch (future/0121 part A).
 # CI asserts vendored tree == pristine tarball + patch:
 # scripts/check-third-party-drift.sh (ci.yml `license` job).
@@ -20,7 +18,6 @@ members = ["crates/*", "app/src-tauri"]
 # P3-8): nightly + libFuzzer + ASan only, driven by scripts/fuzz.sh, with its
 # own COMMITTED Cargo.lock — never part of the stable gate.
 exclude = [
-    "third_party/arcbox-vz",
     "third_party/iroh",
     "third_party/p9",
     "crates/proxenos-mesh-cert/fuzz",
@@ -259,7 +256,7 @@ getrandom = "0.4"
 # `apply_filter`. Linux-only; wired ONLY into the entrypoint's
 # `cfg(target_os = "linux")` deps. License "Apache-2.0 OR BSD-3-Clause"
 # (both deny.toml-allowed); rust-vmm, the Firecracker project's own filter
-# library — a security-review-flagged dep like libcontainer/arcbox-vz.
+# library — a security-review-flagged dep like libcontainer.
 seccompiler = { version = "0.5", default-features = false }
 # byzantion/9.3 (ADR 0026, Firecracker writable host shares): google/rust-p9,
 # crosvm's 9P2000.L server — the daemon serves each writable `Bind` as a 9p
@@ -305,47 +302,10 @@ p9 = "0.3"
 # remains useful for the test-client / out-of-process dial paths,
 # and for forensic clarity at daemon startup.
 vsock = "0.5"
-# Phase 4.5c: native macOS AVF backend. `arcbox-vz` provides safe
-# async wrappers over Apple's Virtualization framework: VM
-# lifecycle, configuration setters, Linux boot loader, virtio
-# block/socket/entropy devices, and (load-bearing for our
-# host-side IPC) `VZVirtioSocketListener` exposed as an async
-# `device.listen(port).accept().await` API yielding a
-# `VirtioSocketConnection` whose `as_raw_fd()` plugs into
-# `tokio::io::unix::AsyncFd`. The crate gates itself on
-# `cfg(target_os = "macos")`; safe to keep unconditional here
-# because Linux crates don't pull it transitively.
-#
-# Pinned to exact `=0.1.6` (4.5d). Pre-1.0 macOS AVF binding; minor
-# bumps may break the `VirtualMachine` Send assertion, the
-# `LinuxBootLoader` API, socket-device construction, or the
-# `VirtualMachineState` enum. Treat each bump as a security-
-# sensitive review — same discipline as libcontainer above.
-#
-# INTERIM VENDORED PATCH: 0.1.6 has a dispatch-queue-affinity bug —
-# `VirtualMachine::stop()` runs an un-dispatched `can_stop()` guard, so
-# calling stop() off the VM's dispatch queue (e.g. from a tokio worker)
-# trips `dispatch_assert_queue` → SIGTRAP at sandbox teardown. Fixed by
-# vendoring the source under `third_party/arcbox-vz` (the four `can_*`
-# getters wrapped in `self.queue.sync`) via the `[patch.crates-io]` stanza
-# at the end of this file. TEMPORARY — drop the vendor and bump to the fixed
-# upstream release once it ships. Upstream master has diverged from 0.1.6
-# (`request_stop` removed in #133), so expect a later/breaking version, not a
-# 0.1.7 patch; proxenos calls only `vm.{start,stop,state}` (not `request_stop`),
-# so #133 doesn't touch our call sites and the eventual bump stays a normal,
-# reviewed migration. See `third_party/arcbox-vz-queue-affinity.patch` for the
-# diff + rationale. The SAME patch file (the drift checker admits one per
-# crate) carries the second local fix (gortyn/3.3): the per-port accept
-# callback queued guest connections without bound and as bare `i32`
-# descriptors — the vendored source bounds the backlog per port at the depth
-# the consumer passes to `listen` (the callback refuses beyond it, and logs
-# the refusal outside its registry lock) and owns each queued descriptor
-# (`OwnedFd`, closed on drop). Both fixes must survive a bump.
-arcbox-vz = { version = "=0.1.6", features = ["macos-14"] }
-# The AVF binding that replaces the vendored `arcbox-vz` above (future/0324, the
-# measured decision: upstream dropped the host-side listener and its ObjC layer).
-# `crates/proxenos-avf` is its ONE consumer and the daemon's only FFI edge to
-# Virtualization.framework; the vendor stays linked until the backend moves over.
+# The AVF binding (future/0324, the measured decision: upstream `arcbox-vz`
+# dropped the host-side listener and its ObjC layer; the vendored `arcbox-vz`
+# 0.1.6 left with #796). `crates/proxenos-avf` is its ONE consumer and the
+# daemon's only FFI edge to Virtualization.framework.
 #
 # Pinned to exact `=0.3.2`: the crate is generated from Apple's SDK headers, its
 # whole API is `unsafe fn`, and a release can change a selector's signature or a
@@ -528,18 +488,10 @@ proxenos-recipes = { path = "crates/proxenos-recipes" }
 proxenos-routing = { path = "crates/proxenos-routing" }
 proxenos-endpoint = { path = "crates/proxenos-endpoint" }
 
-# Interim vendored fixes for arcbox-vz 0.1.6: the dispatch-queue-affinity bug
-# (sandbox-teardown SIGTRAP) and the listener backlog bound + owned
-# descriptors (gortyn/3.3) — see the dep comment above and
-# third_party/arcbox-vz-queue-affinity.patch. The vendored crate keeps
-# version 0.1.6, so the `=0.1.6` requirement above is satisfied by the
-# patched source. Remove this stanza when bumping to a fixed upstream
-# release (see the dep comment above re: upstream divergence from 0.1.6).
 # iroh 1.2.0: the path-open dedup (future/0121 part A) — see the iroh dep
 # comment above; its entry goes with the `=1.2.0` pin at a fixed upstream
 # release.
 [patch.crates-io]
-arcbox-vz = { path = "third_party/arcbox-vz" }
 iroh = { path = "third_party/iroh" }
 p9 = { path = "third_party/p9" }
 

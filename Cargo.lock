@@ -172,17 +172,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "arcbox-vz"
-version = "0.1.6"
-dependencies = [
- "libc",
- "objc2",
- "thiserror 2.0.18",
- "tokio",
- "tracing",
-]
-
-[[package]]
 name = "arrayref"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6032,7 +6021,6 @@ dependencies = [
 name = "proxenos-sandbox"
 version = "0.31.0"
 dependencies = [
- "arcbox-vz",
  "async-trait",
  "base64 0.22.1",
  "getrandom 0.4.2",
