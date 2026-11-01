@@ -342,6 +342,29 @@ vsock = "0.5"
 # the refusal outside its registry lock) and owns each queued descriptor
 # (`OwnedFd`, closed on drop). Both fixes must survive a bump.
 arcbox-vz = { version = "=0.1.6", features = ["macos-14"] }
+# The AVF binding that replaces the vendored `arcbox-vz` above (future/0324, the
+# measured decision: upstream dropped the host-side listener and its ObjC layer).
+# `crates/proxenos-avf` is its ONE consumer and the daemon's only FFI edge to
+# Virtualization.framework; the vendor stays linked until the backend moves over.
+#
+# Pinned to exact `=0.3.2`: the crate is generated from Apple's SDK headers, its
+# whole API is `unsafe fn`, and a release can change a selector's signature or a
+# return's ownership with no compile error at a call site that still type-checks.
+# Treat each bump as a security-sensitive review, same discipline as libcontainer:
+# re-read every generated method proxenos-avf calls against the SDK header (selector,
+# argument types, ownership), re-run the live AVF suite and the leak pin. The `objc2`
+# `frameworks v0.4.0` milestone carries a breaking `define_class!` ivars change (one
+# site, the listener delegate). `default-features = false`: the crate's defaults
+# enable every VZ class, and optionally objc2-app-kit's; proxenos-avf names only the
+# classes it calls, crate-locally.
+objc2-virtualization = { version = "=0.3.2", default-features = false }
+# The objc2 family the binding is typed over. All four already resolve in the root
+# lock through tauri at the versions the pin above needs; the requirements stay
+# minor-loose and the lock holds them, as for every other non-security dep.
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std"] }
+block2 = "0.6"
+dispatch2 = "0.3"
 # v1.0/phase-12 (M12.1): Win32 FFI for the cfg(windows) IPC seam — the
 # named-pipe host listener's client-PID attribution
 # (`GetNamedPipeClientProcessId`). The HCS / HvSocket FFI proper lands in the
@@ -490,6 +513,11 @@ proxenos-sandbox = { path = "crates/proxenos-sandbox" }
 # `[target.'cfg(windows)'.dependencies]` (M12.3); acyclic — it depends only on
 # proxenos-types (+ windows-sys/tokio/serde), never on proxenos-sandbox.
 proxenos-hcs = { path = "crates/proxenos-hcs" }
+# The Virtualization.framework wrapper (future/0324): the macOS twin of the entry
+# above, the same every-platform shape (empty off macOS); wired into proxenos-sandbox
+# under its `[target.'cfg(target_os = "macos")'.dependencies]`. Acyclic — it depends
+# on the objc2 family, tokio, tracing and thiserror, never on proxenos-sandbox.
+proxenos-avf = { path = "crates/proxenos-avf" }
 # v1.0/phase-12 (M12.5b): the privileged HCS-lifecycle helper (binary + client
 # lib). Depends on proxenos-hcs/-ipc/-proto/-types; never on proxenos-sandbox
 # (acyclic — proxenos-sandbox depends on IT for the client).
