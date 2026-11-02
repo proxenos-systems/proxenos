@@ -1,0 +1,19 @@
+diff --git a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+index 801fd817..a9568464 100644
+--- a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
++++ b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+@@ -499,13 +499,7 @@ async fn run<S, SF, F, Fut>(
+             // Paused VM keeps the Paused reason (a paused guest stops nothing
+             // itself); a wall clock's first attempt sent nothing, so the
+             // destroy hint or the guest's own (#796's fourth delta, finding 1).
+-            Ok(StopOutcome::ObservedStopped) => {
+-                return close(
+-                    &ctx,
+-                    observed_reason(false, Some(trigger), sent(), destroy_sent()),
+-                )
+-                .await;
+-            }
++            Ok(StopOutcome::ObservedStopped) => return close(&ctx, trigger.reason()).await,
+             Err(failure) => {
+                 // Nothing recorded, nothing released: the entry, the
+                 // observer, the channels and the egress policy all stay,

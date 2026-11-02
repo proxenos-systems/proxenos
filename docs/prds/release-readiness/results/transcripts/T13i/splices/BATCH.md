@@ -155,3 +155,34 @@ Digests of the eleven patch files (sha256):
 - `late-upgrade-never-stores-on-sent.patch` `f8ae3ec7954c6ad87863ca647293d66b88325d5da9508e1722a03f8e175cf40d`
 - `late-upgrade-always-stores-on-sent.patch` `2fa1598accc63f9eaac385e8183605191088be56b417735f5518c21703e91277`
 - `observed-ignores-late-sent-fix-round.patch` `338b15336f6d6d4b2bcb6b772db0173123836ee3ddbe908861b42902b91cc269`
+
+## The fourth-delta fix round (#796 run 41386698746), at tree `788a831e` (commit `6b68a9a7`)
+
+Five splices over the fourth delta's fix — the observed stop's trigger (finding 1), the late stores under the cleanup
+mutex (finding 2) — made by `run.py make` at that tree and run by `run.py run` with a fresh control
+(`.claude/logs/s2-splices-6b68a9a7.log`, 20:40:18–20:42:40 PST 11-01). Rows 62 (`observed-stopped-with-the-prior-state`)
+and 63 (`late-store-skips-the-mutex`) are new mutations; rows 64, 65 and 66 are rows 49, 58 and 59's mutations
+re-authored over the lines this fix changed (`-trigger`, `-under-gate`).
+Which rows hold at which sha, continued: rows 49, 58 and 59 held at `b7dde919` and no longer apply at `788a831e`;
+rows 64, 65 and 66 are the same semantic mutations proved there; every other row's patch applies at `788a831e` except
+the six already superseded (16, 17, 41 at `de760bb5`; 49, 58, 59 at `b7dde919`). The round's two live pins
+(`an_unconfirmed_create_rollback_keeps_the_vm_for_its_supervisor`, unedited this round;
+`a_destroy_that_finds_the_guest_stopped_hands_the_exit_to_its_supervisor`, rewritten through `destroy`) ran 2/2
+under the mac-dev lock 20:34:29–20:35:06 PST (`.claude/logs/s2-live-fixround4-pins.log`) on the committed file.
+
+| # | splice | file | mutation | filter / pin | run id | verdict |
+|---|---|---|---|---|---|---|
+| 61 | CONTROL (the fourth-delta fix round) | (clean tree) | none | `package(proxenos-avf) | package(proxenos-sandbox)` | `20261102-044018Z-41631-000000` | violated |
+| 62 | `observed-stopped-with-the-prior-state` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the observed case records with the state before this attempt (a Paused VM's stop reads Graceful; the fourth delta's finding 1) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_stop_refused_on_a_stopped_vm_records_the_observation_not_the_attempt)` | `20261102-044103Z-43548-000000` | met |
+| 63 | `late-store-skips-the-mutex` | `crates/proxenos-sandbox/src/backend/native_macos_vm.rs` | a late flag store does not wait for the cleanup mutex | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_late_store_waits_for_the_cleanup_mutex)` | `20261102-044122Z-44073-000000` | met |
+| 64 | `observed-stopped-as-the-attempts-own-trigger` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | a guard that found the VM stopped is recorded as the attempt's own stop (WallClockExceeded on a guest poweroff) (row 49's mutation re-authored over the arm's `Some(trigger)`) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_stop_refused_on_a_stopped_vm_records_the_observation_not_the_attempt)` | `20261102-044042Z-42848-000000` | met |
+| 65 | `late-upgrade-never-stores-under-gate` | `crates/proxenos-sandbox/src/backend/native_macos_vm.rs` | a late Ok dispatch never upgrades the sticky stop_sent (row 58's mutation re-authored over the async `on_sent`) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_late_dispatch_sets_late_sent_only_on_ok)` | `20261102-044142Z-44579-000000` | met |
+| 66 | `late-upgrade-always-stores-under-gate` | `crates/proxenos-sandbox/src/backend/native_macos_vm.rs` | a late Err dispatch upgrades stop_sent too (row 59's mutation re-authored over the async `on_sent`) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_late_dispatch_sets_late_sent_only_on_ok)` | `20261102-044213Z-45403-000000` | met |
+
+Digests of the five patch files (sha256):
+
+- `observed-stopped-with-the-prior-state.patch` `0adb68712c70855dfc6b07d7112815a7e21abe4b4ef8a3891cdeae54752ba448`
+- `late-store-skips-the-mutex.patch` `48a3852f5ebdd30d232eb0aaefc1028c5406f5964784b3d1887277e482f58df9`
+- `observed-stopped-as-the-attempts-own-trigger.patch` `e5f33b81ef26b95804782f5f5ff8388333899329d530f36838296768813dfa0a`
+- `late-upgrade-never-stores-under-gate.patch` `efe02fe9fbe200f6db06f275f053d4e4cd969c8c91beab28a696b3cbc2c0a17d`
+- `late-upgrade-always-stores-under-gate.patch` `fb4275d208f438fa83b4f4c3eb178433b305eda300845dafd618b232a11d890f`
