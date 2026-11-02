@@ -284,3 +284,84 @@ Digests of the eighteen patch files (sha256):
 - `late-sent-not-read.patch` `585491d41798beebfdbabc05aeee1dbef0ece4ff7c2a238aa7b6498459358bc3`
 - `hint-not-read.patch` `7742c8b30e70529bb7f2cfd9a7f3fe0c80b4dd3b7aa55bc9a7cf4ecbd2b2dca2`
 - `stop-sent-not-kept.patch` `eceeee2a291c135ab741f0c021aa0cef792a84a7448523ef776615765520ec1b`
+
+## Item 1's delta (`/review 7ada010c.. high opus`, run 41403226042), at the fix commit `f082987d`
+
+Ruled rr-avf-port-s3-5. The fix changes no production behaviour: a test's input became an enum, `Exit` gained `Hash`.
+Twenty-one splice runs and a fresh control, by `run_s3_fix.py run` at that commit on a clean tree
+(`.claude/logs/s3-splices-f082987d.log`, 23:23:34–23:36 PST 11-01). Control VIOLATED, as designed; every splice MET.
+
+**A correction to the section above.** Its sentence that `evidence.mjs touched 4b40bfa4 7afbb4eb` "reports no record
+pin's body changed" is true, but says nothing about a pin a record names only in prose, and `results/T7i.jsonl` names
+one that way: "the precedence table (5 rows)", "M-S3 sent made non-sticky -> the precedence table red (row 2)". That
+table is `a_polled_stop_after_an_unconfirmed_attempt_records_the_attempts_reason`: `[ObservationCase; 5]` at T7i's rev
+`c85e460f`, row 2 "the first attempt was sent (sticky)". It is not `observed_reason_precedence_table`, which `80699efa`
+added on this branch and `7afbb4eb` removed. Rows 81 and 88 are not T7i's proofs: 88 drops the flag where T7i's
+overwrites it, and 81 reads a different pin.
+
+**T7i's macOS splices at this head (rows 90–101),** each on the pin the T7i record names, re-authored where the code
+they mutated has moved:
+
+- M-S1, finalize-on-error restored (the `Err` arm closes the row), rows 90–94: one mutation and five byte-identical
+  patch files, one per pin (sha256 `eca6ed2a2fade456ff56706b6458609a7ef9c99c83d481a91d34dfaafb9bd79e`).
+- M-S2, the Paused-while-enforcing arm removed, row 95.
+- M-S3, "sent" made non-sticky (`stop_sent = failure.sent`), row 96.
+- The review round's pause-at-the-deadline rule, rows 97–101, one patch run five times (T7i's 5 of 5). The expression
+  T7i spliced, `|| state_now == VirtualMachineState::Paused`, is gone; its successor is the re-read's
+  `Some(VmState::Paused) => paused_seen = true`. T7i's stall residual stands: a runtime stalled past ~200 ms lets the
+  poll see the pause first, and the pin then passes without this line. None of these five runs went green.
+
+`results/T7i.jsonl` stays at its rev. The classification first read these splices at `52a2e899` (control
+`20261102-070704Z-33607-000000`, the deadline row once; `.claude/logs/s3-t7i-reprove-52a2e899.log`); these rows
+are the record.
+
+**Which rows hold at which sha, continued.** Rows 102–108 re-run rows 71–77 and row 109 re-runs row 82, from the
+same patch files, because their pins changed: `exit_reason_table`'s duplicate-row key, and the observed-stop test's
+input. Row 110 is new: a destroy's hint over the Paused reason in `exit_reason`, on the observed-stop pin, so the
+typed hint row is proved to read the hint. Rows 71–77 and 82 held at `7afbb4eb`. Every other row's patch applies at
+`f082987d` except the fourteen already named (39, 40, 41, 50, 52, 53, 54, 58, 59, 60, 62, 63, 64, 68). Checked by
+script, as are the row numbers above. No live pin changed in this round.
+
+| # | splice | file | mutation | filter / pin | run id | verdict |
+|---|---|---|---|---|---|---|
+| 89 | CONTROL (item 1's delta) | (clean tree) | none | `package(proxenos-avf) | package(proxenos-sandbox)` | `20261102-072334Z-75726-000000` | violated |
+| 90 | `t7i-finalize-on-error-1` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the row closes on a failed stop (T7i's M-S1) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::an_unconfirmed_avf_wall_clock_stop_keeps_the_sandbox_active)` | `20261102-072408Z-77350-000000` | met |
+| 91 | `t7i-finalize-on-error-2` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the row closes on a failed stop (T7i's M-S1) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::repeated_avf_wall_clock_attempts_close_the_row_once)` | `20261102-072459Z-78691-000000` | met |
+| 92 | `t7i-finalize-on-error-3` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the row closes on a failed stop (T7i's M-S1) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_polled_stop_after_an_unconfirmed_attempt_records_the_attempts_reason)` | `20261102-072550Z-79868-000000` | met |
+| 93 | `t7i-finalize-on-error-4` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the row closes on a failed stop (T7i's M-S1) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_destroy_claim_between_avf_attempts_owns_the_row)` | `20261102-072639Z-81002-000000` | met |
+| 94 | `t7i-finalize-on-error-5` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the row closes on a failed stop (T7i's M-S1) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_paused_vm_retries_without_a_tight_loop_and_keeps_its_reason)` | `20261102-072708Z-81734-000000` | met |
+| 95 | `t7i-paused-while-enforcing-removed` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | a Paused read is terminal while enforcing (T7i's M-S2) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_paused_vm_retries_without_a_tight_loop_and_keeps_its_reason)` | `20261102-072740Z-82566-000000` | met |
+| 96 | `t7i-sent-non-sticky` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | a later attempt overwrites an earlier attempt's sent (T7i's M-S3) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_polled_stop_after_an_unconfirmed_attempt_records_the_attempts_reason)` | `20261102-072814Z-83371-000000` | met |
+| 97 | `t7i-deadline-read-discarded` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the read under the gate at the deadline discards Paused (T7i's review-round splice, its successor line) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_vm_paused_at_the_wall_clock_records_the_paused_reason)` | `20261102-072848Z-84192-000000` | met |
+| 98 | `t7i-deadline-read-discarded` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the read under the gate at the deadline discards Paused (T7i's review-round splice, its successor line) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_vm_paused_at_the_wall_clock_records_the_paused_reason)` | `20261102-072922Z-85000-000000` | met |
+| 99 | `t7i-deadline-read-discarded` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the read under the gate at the deadline discards Paused (T7i's review-round splice, its successor line) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_vm_paused_at_the_wall_clock_records_the_paused_reason)` | `20261102-072954Z-85799-000000` | met |
+| 100 | `t7i-deadline-read-discarded` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the read under the gate at the deadline discards Paused (T7i's review-round splice, its successor line) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_vm_paused_at_the_wall_clock_records_the_paused_reason)` | `20261102-073026Z-86656-000000` | met |
+| 101 | `t7i-deadline-read-discarded` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the read under the gate at the deadline discards Paused (T7i's review-round splice, its successor line) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_vm_paused_at_the_wall_clock_records_the_paused_reason)` | `20261102-073058Z-87577-000000` | met |
+| 102 | `exit-one-row-wrong` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | one wrong row: a Paused VM with only the hint reads Killed { 9 } (head's C3) | `package(proxenos-sandbox) & test(=backend::vm_supervisor_task::tests::exit_reason_table)` | `20261102-073131Z-88488-000000` | met |
+| 103 | `exit-paused-over-error` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the Paused reason outranks the Error state | `package(proxenos-sandbox) & test(=backend::vm_supervisor_task::tests::exit_reason_table)` | `20261102-073205Z-89323-000000` | met |
+| 104 | `exit-sent-over-paused` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | a sent stop outranks the Paused reason | `package(proxenos-sandbox) & test(=backend::vm_supervisor_task::tests::exit_reason_table)` | `20261102-073239Z-90203-000000` | met |
+| 105 | `exit-hint-over-sent` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the destroy hint outranks a sent wall-clock stop | `package(proxenos-sandbox) & test(=backend::vm_supervisor_task::tests::exit_reason_table)` | `20261102-073313Z-91042-000000` | met |
+| 106 | `exit-answered-not-sent` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | a handler's answer no longer counts as sent | `package(proxenos-sandbox) & test(=backend::vm_supervisor_task::tests::exit_reason_table)` | `20261102-073347Z-91853-000000` | met |
+| 107 | `exit-sent-ignored` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | an earlier attempt's sent stop no longer counts | `package(proxenos-sandbox) & test(=backend::vm_supervisor_task::tests::exit_reason_table)` | `20261102-073422Z-92682-000000` | met |
+| 108 | `exit-hint-ignored` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the destroy hint is ignored | `package(proxenos-sandbox) & test(=backend::vm_supervisor_task::tests::exit_reason_table)` | `20261102-073457Z-93534-000000` | met |
+| 109 | `guard-as-answered` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the guard's observation counts as this attempt's sent stop (a guest poweroff reads WallClockExceeded) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_stop_refused_on_a_stopped_vm_records_the_observation_not_the_attempt)` | `20261102-073531Z-94386-000000` | met |
+| 110 | `exit-hint-over-paused` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | a destroy's hint outranks the Paused reason (the typed hint row's proof; the observed-stop pin) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_stop_refused_on_a_stopped_vm_records_the_observation_not_the_attempt)` | `20261102-073607Z-95257-000000` | met |
+
+Digests of the nine new patch files (sha256):
+
+- `t7i-finalize-on-error-1.patch` `eca6ed2a2fade456ff56706b6458609a7ef9c99c83d481a91d34dfaafb9bd79e`
+- `t7i-finalize-on-error-2.patch` `eca6ed2a2fade456ff56706b6458609a7ef9c99c83d481a91d34dfaafb9bd79e`
+- `t7i-finalize-on-error-3.patch` `eca6ed2a2fade456ff56706b6458609a7ef9c99c83d481a91d34dfaafb9bd79e`
+- `t7i-finalize-on-error-4.patch` `eca6ed2a2fade456ff56706b6458609a7ef9c99c83d481a91d34dfaafb9bd79e`
+- `t7i-finalize-on-error-5.patch` `eca6ed2a2fade456ff56706b6458609a7ef9c99c83d481a91d34dfaafb9bd79e`
+- `t7i-paused-while-enforcing-removed.patch` `102d2f9891ac1670a45548a1f94cba75238d3f387fb8c84f5bc8f77a902e7613`
+- `t7i-sent-non-sticky.patch` `5b629fcd225e91f3a3d46bb77d261c293525c333ade26ba4a011ed5870c14371`
+- `t7i-deadline-read-discarded.patch` `cbfa63199ae9f50f1234f6188b1507ad8521d165148bc73f955e49dadff180e8`
+- `exit-hint-over-paused.patch` `ac6c8c1f764716d8e20461b15f145acf8eb41fb26683ba502de296d6f7f1ebaa`
+
+**The exit-reason table's probe.** `../exit-reason-table.md` stays the copy the operator ruled on: its first 20077
+bytes still hash to `4178418f460563ed960a2f8cf77e14c5eafdfc920bfb8874e751c5b3647ca139`
+(`head -c 20077 ../exit-reason-table.md | shasum -a 256`), and a dated note follows them. The note names the probe,
+now committed beside it: `../exit-reason-probe.patch` as run (sha256 `7355aafed371b0ab0abe1cb3b137fce84fc4daa2549f3537d56af1a9f458e451`), and
+`../exit-reason-probe.log` (sha256 `f24e5e0d52d045e05eb207ea9fbe972d9b9382625f0c1d4140a85f0f9a00a778`), with its two cargo `Compiling` lines dropped
+because they carry a local path. The generator was tidied in `f082987d`; its output is byte-identical.

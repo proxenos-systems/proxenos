@@ -296,3 +296,10 @@ hint, on a cell no option changes.
 3. Each rig row above stays, mapped onto the function's table.
 4. Fable 5.1 pre-check lenses, then the delta over `7ada010c..<item 1's head>` (you call the model), then commit 5,
    whose wording describes the function.
+
+## A note added afterwards (2026-11-01, ruled rr-avf-port-s3-5)
+
+Everything above is the copy the operator ruled on, unchanged. The paths in "The full table" and "What was measured,
+and what was modelled" were the worktree's scratch names. In the tree: the generator is `exit-reason-table-gen.py`,
+the probe's patch `exit-reason-probe.patch` (applies at `4b40bfa4`) and its log `exit-reason-probe.log`, beside this
+file. The log's two cargo `Compiling` lines are dropped because they carry a local path. Digests: `splices/BATCH.md`.

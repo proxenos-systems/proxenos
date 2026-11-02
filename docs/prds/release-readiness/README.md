@@ -2038,7 +2038,9 @@ operator's ruling of 2026-10-21, a dated paraphrase.)*
     `destroy()` call, since an unsigned test builds no AVF VM: the destroy-side
     orderings are pinned at the gate, and the live AVF leg covers the wiring.
 
-    (2026-11-01, appended after the Deviations bullet, no line removed: #796's
+    (2026-11-01, appended after the Deviations bullet, no line of the close text
+    removed; it replaces the branch's own earlier parenthetical in What shipped,
+    which never reached `main`: #796's
     third-delta fix `80699efa`, ruled rr-avf-port-s2-8 (1) by the operator,
     gave the AVF precedence a step between `WallClockExceeded` and `Graceful`
     — `Killed { 9 }` when an unconfirmed `destroy()`'s stop is known to have
@@ -2057,6 +2059,26 @@ operator's ruling of 2026-10-21, a dated paraphrase.)*
     started, or after a failed wall-clock attempt, also records it. That a
     Paused VM can be stopped is assumed, not measured. The close text above is
     verbatim.)
+
+    (2026-11-01, appended, rulings rr-avf-port-s3-1 and rr-avf-port-s3-5: a pause
+    that later resumes still counts, and the change reaches the macOS row's
+    `termination_reason` and `sandbox.unexpected_termination`. "The precedence
+    table" in the Pins bullet below is
+    `a_polled_stop_after_an_unconfirmed_attempt_records_the_attempts_reason`, five
+    rows at the close, row 2 the sticky one; it is not the later
+    `observed_reason_precedence_table`, which this branch added and removed. T7i's
+    macOS splices, re-authored where the code moved, re-ran at `f082987d` on the
+    pins that bullet names (T13i `splices/BATCH.md` rows 90-101): finalize-on-error
+    restored, five red (`20261102-072408Z-77350-000000`, `20261102-072459Z-78691-000000`,
+    `20261102-072550Z-79868-000000`, `20261102-072639Z-81002-000000`,
+    `20261102-072708Z-81734-000000`); the Paused arm removed, the last red
+    (`20261102-072740Z-82566-000000`); "sent" made non-sticky, the table red
+    (`20261102-072814Z-83371-000000`); the deadline read discarded, the expression
+    the close spliced having become the re-read's arm,
+    `a_vm_paused_at_the_wall_clock_records_the_paused_reason` red 5 of 5
+    (`20261102-072848Z-84192-000000`, `20261102-072922Z-85000-000000`,
+    `20261102-072954Z-85799-000000`, `20261102-073026Z-86656-000000`,
+    `20261102-073058Z-87577-000000`). `results/T7i.jsonl` stays at its rev.)
   - **Pins, proved to discriminate.** Windows (mjolnir, a non-author
     verifier): finalize-on-error restored ⇒
     `an_unconfirmed_hcs_wall_clock_stop_keeps_the_sandbox_active`,

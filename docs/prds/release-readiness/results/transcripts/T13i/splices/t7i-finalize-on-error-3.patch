@@ -1,0 +1,15 @@
+diff --git a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+index 5bab194f..438a83c4 100644
+--- a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
++++ b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+@@ -484,6 +484,10 @@ async fn run<S, SF, F, Fut>(
+                 // Nothing recorded, nothing released: the entry, the
+                 // observer, the channels and the egress policy all stay,
+                 // and a destroy() between attempts is the ordinary call.
++                let _ = &failure;
++                if true {
++                    return close(&ctx, TerminationReason::WallClockExceeded).await;
++                }
+                 enforcing = true;
+                 stop_sent |= failure.sent;
+                 failed_attempts = failed_attempts.saturating_add(1);
