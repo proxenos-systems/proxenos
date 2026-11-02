@@ -4002,17 +4002,6 @@ mod tests {
         }
     }
 
-    /// A scripted marker, not a stop answer: the observed-stop rows use it
-    /// to mean "destroy's hint is set before the first attempt".
-    const DESTROY_HINT: &str = "destroy's hint (scripted)";
-
-    fn destroy_hint() -> StopFailure {
-        StopFailure {
-            sent: true,
-            message: DESTROY_HINT.into(),
-        }
-    }
-
     fn avf_retry_fast(_failed_attempts: u32) -> StdDuration {
         StdDuration::from_millis(50)
     }
@@ -4555,23 +4544,28 @@ mod tests {
     /// row.
     #[tokio::test]
     async fn a_stop_refused_on_a_stopped_vm_records_the_observation_not_the_attempt() {
+        enum Earlier {
+            Nothing,
+            SentAttempt,
+            DestroyHint,
+        }
         for (what, initial, earlier, want) in [
             (
                 "nothing had gone out",
                 VmState::Running,
-                None,
+                Earlier::Nothing,
                 TerminationReason::Graceful,
             ),
             (
                 "an earlier attempt sent a stop",
                 VmState::Running,
-                Some(sent as fn() -> StopFailure),
+                Earlier::SentAttempt,
                 TerminationReason::WallClockExceeded,
             ),
             (
                 "a Paused VM started the attempt",
                 VmState::Paused,
-                None,
+                Earlier::Nothing,
                 TerminationReason::BackendError("vm entered paused state unexpectedly".into()),
             ),
             // The ruled precedence on this arm too (rr-avf-port-s2-14 (2)):
@@ -4581,23 +4575,24 @@ mod tests {
             (
                 "a Paused VM started the attempt and a destroy's stop had gone out",
                 VmState::Paused,
-                Some(destroy_hint as fn() -> StopFailure),
+                Earlier::DestroyHint,
                 TerminationReason::BackendError("vm entered paused state unexpectedly".into()),
             ),
         ] {
             let mut rig = AvfWallClockRig::new(initial).await;
             let supervisor = rig.spawn_supervisor(StdDuration::from_millis(20), avf_retry_fast);
             let mut attempt = rig.next_stop(&format!("{what}: the first attempt")).await;
-            if let Some(failure) = earlier {
-                let failure = failure();
-                if failure.message == DESTROY_HINT {
-                    // Not an attempt: destroy's unconfirmed sent stop left
-                    // the hint before this (first) attempt.
-                    rig.gate.destroy_signalled.store(true, Ordering::Release);
-                } else {
-                    attempt.send(Err(failure)).unwrap();
+            match earlier {
+                Earlier::Nothing => {}
+                Earlier::SentAttempt => {
+                    attempt.send(Err(sent())).unwrap();
                     attempt = rig.next_stop(&format!("{what}: the retry")).await;
                     rig.assert_retained(what).await;
+                }
+                // Not an attempt: destroy's unconfirmed sent stop leaves the
+                // hint while this first attempt awaits its answer.
+                Earlier::DestroyHint => {
+                    rig.gate.destroy_signalled.store(true, Ordering::Release);
                 }
             }
             // The guest stops itself between the re-read and the guard.

@@ -74,16 +74,16 @@ def proposed(arm, h, c, s, d):
 
 
 ARMS = [
-    ("polled", "A. The poll read Stopped", "polled", ["no", "wc", "wp", "pa"]),
-    ("polled-error", "B. The poll read Error", "polled-error", ["no", "wc", "wp", "pa"]),
-    ("reread", "C. The re-read under the gate read Stopped", "reread", ["dl", "pp", "wc", "wp", "pa"]),
-    ("reread-error", "D. The re-read under the gate read Error", "reread-error", ["dl", "pp", "wc", "wp", "pa"]),
-    ("guard", "E. The stop's `canStop` guard found the VM Stopped (`ObservedStopped`)", "guard",
+    ("polled", "A. The poll read Stopped", ["no", "wc", "wp", "pa"]),
+    ("polled-error", "B. The poll read Error", ["no", "wc", "wp", "pa"]),
+    ("reread", "C. The re-read under the gate read Stopped", ["dl", "pp", "wc", "wp", "pa"]),
+    ("reread-error", "D. The re-read under the gate read Error", ["dl", "pp", "wc", "wp", "pa"]),
+    ("guard", "E. The stop's `canStop` guard found the VM Stopped (`ObservedStopped`)",
      ["dl", "dp", "pp", "wc", "wp", "pa"]),
-    ("answered", "F. The stop's handler answered (`Ok(Stopped)`)", "answered",
+    ("answered", "F. The stop's handler answered (`Ok(Stopped)`)",
      ["dl", "dp", "pp", "wc", "wp", "pa"]),
 ]
-PREFIX = {"polled": "A", "polled-error": "B", "reread": "C", "reread-error": "D", "guard": "E", "answered": "F"}
+PREFIX = {arm: title[0] for arm, title, _ in ARMS}
 ROWNUM = {"no": "1", "dl": "1", "dp": "2", "pp": "3", "wc": "4", "wp": "5", "pa": "6"}
 
 
@@ -102,7 +102,7 @@ def flag(arm, h, c, s, d, t, p):
 
 counts = dict(cells=0, reachable=0, unreachable=0, differ=0, U1=0, U2=0, U3=0)
 out = []
-for arm, title, _, rows in ARMS:
+for arm, title, rows in ARMS:
     out.append(f"### {title}\n")
     out.append("| Row | What came before this close | Nothing sent, no hint | Nothing sent, destroy hint | Sent, no hint | Sent, destroy hint |")
     out.append("|---|---|---|---|---|---|")

@@ -356,7 +356,7 @@ pub(super) enum StopOutcome {
 
 /// How the close knows the VM is done. A `Stopped` read and the guard's
 /// `ObservedStopped` are one input: the arm that saw it decides nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Exit {
     /// A read (the poll, the re-read under the gate, the `canStop` guard) saw
     /// `Stopped`.
@@ -659,7 +659,7 @@ mod tests {
         let mut inputs = std::collections::HashSet::new();
         for (exit, paused_seen, sent, destroy_sent, want) in rows {
             assert!(
-                inputs.insert((format!("{exit:?}"), paused_seen, sent, destroy_sent)),
+                inputs.insert((exit, paused_seen, sent, destroy_sent)),
                 "row {exit:?} {paused_seen} {sent} {destroy_sent} is listed twice"
             );
             assert_eq!(
