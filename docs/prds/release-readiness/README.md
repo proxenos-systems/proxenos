@@ -2031,6 +2031,13 @@ operator's ruling of 2026-10-21, a dated paraphrase.)*
     later observation records by the operator's precedence: the `Error` state,
     then the Paused reason, then `WallClockExceeded` if any attempt sent the
     stop, else `Graceful`. `Paused` is not terminal while a stop is enforced.
+    (2026-11-01, #796's third-delta fix `80699efa`, ruled rr-avf-port-s2-8 (1)
+    by the operator: the AVF precedence gained a step between
+    `WallClockExceeded` and `Graceful` — `Killed { 9 }` when an unconfirmed
+    `destroy()`'s stop is known to have gone out, `ExitGate.destroy_signalled`,
+    the native-Linux hint this tier had carried no analog of; pinned by
+    `observed_reason_precedence_table`. The four steps above are as written
+    at the close.)
   - **Deviations.** Operator: the Windows helper-call timeout is deferred to
     future/0090 (0118's timeout acceptance descoped); the native-Linux pidfd
     residual is an accepted risk; the HCS observation is only as truthful as

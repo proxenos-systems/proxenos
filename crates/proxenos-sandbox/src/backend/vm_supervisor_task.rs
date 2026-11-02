@@ -177,6 +177,7 @@ pub(super) fn spawn(ctx: Context, vm: Arc<Vm>) -> tokio::task::JoinHandle<()> {
         move || vm.state()
     }));
     let late = Arc::clone(&late_sent);
+    let gate = Arc::clone(&ctx.gate);
     tokio::spawn(run(
         ctx,
         move || {
@@ -186,11 +187,16 @@ pub(super) fn spawn(ctx: Context, vm: Arc<Vm>) -> tokio::task::JoinHandle<()> {
         move || {
             let vm = Arc::clone(&vm);
             let late = Arc::clone(&late);
+            let gate = Arc::clone(&gate);
             async move {
                 super::native_macos_vm::NativeMacOsVmBackend::stop_vm_classified(
                     sandbox_id,
                     &vm,
-                    move || late.store(true, Ordering::Release),
+                    move || {
+                        super::native_macos_vm::store_under_gate(gate, move || {
+                            late.store(true, Ordering::Release);
+                        })
+                    },
                 )
                 .await
             }
@@ -487,12 +493,16 @@ async fn run<S, SF, F, Fut>(
 
         match stop().await {
             Ok(StopOutcome::Stopped) => return close(&ctx, trigger.reason()).await,
-            // The guard observed the VM stopped: not this attempt's stop, so
-            // the reason is the attempts BEFORE it (none: the guest's own).
+            // The guard observed the VM stopped: not this attempt's stop. The
+            // reason is what started this attempt — `trigger` is `enforcing`
+            // when an earlier attempt set it, else this round's cause: a
+            // Paused VM keeps the Paused reason (a paused guest stops nothing
+            // itself); a wall clock's first attempt sent nothing, so the
+            // destroy hint or the guest's own (#796's fourth delta, finding 1).
             Ok(StopOutcome::ObservedStopped) => {
                 return close(
                     &ctx,
-                    observed_reason(false, enforcing, sent(), destroy_sent()),
+                    observed_reason(false, Some(trigger), sent(), destroy_sent()),
                 )
                 .await;
             }
@@ -624,10 +634,6 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
 
-    /// A read that panicked observes nothing: `next` answers `None`, keeps
-    /// nothing in flight, and the poll treats it as non-terminal — the row
-    /// closes on an observation only, so a `None` before a `Stopped` still
-    /// ends in `Stopped`, never `Error`.
     /// The module doc's precedence, every row: `Error` state > the Paused
     /// reason > `WallClockExceeded` (sent) > `Killed { 9 }` (destroy's stop
     /// sent) > `Graceful`. The native-Linux order; the destroy row is
@@ -728,6 +734,10 @@ mod tests {
         }
     }
 
+    /// A read that panicked observes nothing: `next` answers `None`, keeps
+    /// nothing in flight, and the poll treats it as non-terminal — the row
+    /// closes on an observation only, so a `None` before a `Stopped` still
+    /// ends in `Stopped`, never `Error`.
     #[tokio::test]
     async fn a_read_that_observed_nothing_is_not_terminal() {
         let reads = SerialReads::new(|| panic!("the read panicked (a pin's row)"));

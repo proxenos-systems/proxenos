@@ -55,3 +55,27 @@ it (its capability and reason) is lost.
   retry alike and leaves row ownership unchanged.
 - The same shape applies to native Linux's unconfirmed destroy
   (future/0088's hint); check whether it has the gap too.
+
+## The AVF tier (2026-11-01, #796's third-delta fix `80699efa`, named by its fourth delta)
+
+The same gap, on two macOS paths the option-D port's fix round added, by the same rule (the
+Firecracker peek: a destroy never records its own kill over a real exit):
+
+- **The no-claim arm.** `destroy()`'s stop finds the VM already `Stopped` in the guard's own queue
+  block (`AvfError::Refused { state: Stopped }`); `close_vm_with` answers `Closed::ObservedStopped`,
+  claims nothing and destroy returns `Ok` while the row is still ACTIVE for at most one poll (a
+  `get_sandbox` in that window reads ACTIVE); the supervisor then records the exit through
+  `observed_reason` and audits `sandbox.unexpected_termination`. Live pin:
+  `a_destroy_that_finds_the_guest_stopped_hands_the_exit_to_its_supervisor`.
+- **A sent-but-unconfirmed destroy.** The stop was dispatched but its handler did not confirm within
+  the 12 s budget (`HandlerTimedOut`, or a dispatch that timed out and returned `Ok` later);
+  `stop_vm_async` leaves `ExitGate::destroy_signalled` (under the cleanup mutex: the sent failure inside the
+  close's guard, the late store via `store_under_gate`),
+  destroy returns the unconfirmed `Err`, and when the stop lands the supervisor records `Killed { 9 }`
+  from the hint with `sandbox.unexpected_termination`. Pins: `record_destroy_stop_table`,
+  `a_destroys_sent_stop_labels_the_vm_it_then_stops_killed`.
+
+On both, `actor_user` is the sandbox owner, as on Firecracker: the requestor rule holds; the destroy's
+capability id and reason string are what is lost. The candidate fixes above apply unchanged — the hint
+carrying the capability and reason is the AVF shape too (`destroy` has both; `stop_vm_async` would take them
+with the gate). Filed here rather than under t13 because it is one gap with one fix.

@@ -30,8 +30,9 @@ If the framework's queue hangs, nothing detects it:
   (`observed_reason`). The window: the block runs (the queue un-stuck), the VM force-stops, and the poll's
   read behind it on the same queue returns `Stopped`; if the supervisor's load of `late_sent` at that close
   runs before the late task's store (the store follows the block's return through a `JoinHandle` on a
-  tokio task, so it can lose the race), the row closes `Graceful` though the daemon's stop — the wall clock's or
-  destroy's — caused it. Ruled
+  tokio task; since #796's fourth delta it takes the cleanup mutex first, `store_under_gate`, so it is serialized
+  after a close that is already under the mutex rather than racing its load — the window is the same), the row
+  closes `Graceful` though the daemon's stop — the wall clock's or destroy's — caused it. Ruled
   acceptable in s1-7: `sent` means dispatched only. Hermetic pins script the flag, so the wiring from
   `spawn` (one `late_sent` shared by `stop_vm_classified` and the loop) is pinned by no test: it takes a
   hung queue to drive live. The same standing for `stop_vm_classified`'s own arm that routes a real

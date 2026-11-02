@@ -108,6 +108,20 @@ where
     (result_rx, disposition_tx)
 }
 
+/// How a gated close ended without an error (`close_vm_with`): the three
+/// answers a destroy or a rollback must tell apart — the row claimed by this
+/// call; no entry to close (already gone, or another close won the gate); or
+/// the VM found already stopped on its own, handed to its supervisor (the
+/// Firecracker peek rule: nothing claimed, the entry kept, the row still
+/// ACTIVE for at most one poll). A type, not a flag, so the live pin reads
+/// the arm from the answer (#796's fourth delta, finding 7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Closed {
+    Claimed,
+    NoEntry,
+    ObservedStopped,
+}
+
 /// Per-sandbox runtime state held by the backend after a
 /// successful `create()`. Dropped from the map by `destroy()`
 /// after the VM has been stopped, or by the supervisor task when
@@ -353,11 +367,6 @@ pub struct NativeMacOsVmBackend {
     /// the failed-start exit path with a listener already installed.
     #[cfg(test)]
     fail_install: std::sync::Mutex<Option<u32>>,
-    /// Test seam: how many closes found the VM already stopped on its own
-    /// and handed the exit to the supervisor (the Firecracker peek rule), so
-    /// the live pin can tell that arm from a close that found no entry.
-    #[cfg(test)]
-    observed_stops: AtomicU32,
     /// Monotonically-increasing CID allocator. Starts at 3
     /// (Decision 4: CIDs 0, 1, 2 are reserved). Process-local;
     /// daemon restart resets to 3 — reconcile marks all surviving
@@ -401,8 +410,6 @@ impl NativeMacOsVmBackend {
             active_vms: Arc::new(RwLock::new(HashMap::new())),
             #[cfg(test)]
             fail_install: std::sync::Mutex::new(None),
-            #[cfg(test)]
-            observed_stops: AtomicU32::new(0),
             // CIDs 0, 1, 2 are reserved (any, loopback, host).
             // Sandboxes start at 3.
             next_cid: Arc::new(AtomicU32::new(3)),
@@ -703,7 +710,10 @@ impl NativeMacOsVmBackend {
     ) -> Result<bool, SandboxError> {
         let hint = Arc::clone(gate);
         let outcome = Self::stop_vm_classified(sandbox_id, vm, move || {
-            hint.destroy_signalled.store(true, Ordering::Release);
+            let flag = Arc::clone(&hint);
+            store_under_gate(hint, move || {
+                flag.destroy_signalled.store(true, Ordering::Release);
+            })
         })
         .await;
         record_destroy_stop(gate, outcome)
@@ -728,7 +738,8 @@ impl NativeMacOsVmBackend {
     ///    not known to be sent. The blocking task is not dropped: a task of
     ///    its own awaits it, and if the dispatch later returns `Ok` (the
     ///    queue un-stuck) it runs `on_late_sent` — the supervisor's
-    ///    `late_sent`, or destroy's `destroy_signalled` hint — so a VM our
+    ///    `late_sent`, or destroy's `destroy_signalled` hint, each stored
+    ///    under the cleanup mutex (`store_under_gate`) — so a VM our
     ///    late stop in fact stopped is labelled ours; the handle it gets is
     ///    dropped, releasing the VM reference on the queue.
     /// 2. `StopHandle::settled` — the completion handler's answer, which
@@ -744,11 +755,14 @@ impl NativeMacOsVmBackend {
     /// it (no `late_upgrade` is spawned), and the handle it returns is dropped
     /// on the blocking thread, releasing its VM reference on the queue — the
     /// second path on which a handle may outlive its `Vm`.
-    pub(super) async fn stop_vm_classified(
+    pub(super) async fn stop_vm_classified<F, Fut>(
         sandbox_id: SandboxId,
         vm: &Arc<Vm>,
-        on_late_sent: impl FnOnce() + Send + 'static,
+        on_late_sent: F,
     ) -> Result<super::vm_supervisor_task::StopOutcome, super::vm_supervisor_task::StopFailure>
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
     {
         use super::vm_supervisor_task::{StopFailure, StopOutcome};
         let deadline = tokio::time::Instant::now() + Self::STOP_BUDGET;
@@ -1391,7 +1405,11 @@ impl NativeMacOsVmBackend {
     /// — no row, no `sandbox.destroyed`, the supervisor kept — because the
     /// VM had already stopped on its own and the supervisor records the
     /// exit (`Graceful`, or `Killed { 9 }` from an earlier unconfirmed
-    /// destroy's hint, with `sandbox.unexpected_termination` either way):
+    /// destroy's hint, with `sandbox.unexpected_termination` either way;
+    /// this call returns `Ok` while the row is still ACTIVE for at most
+    /// one poll, so a `get_sandbox` in that window reads ACTIVE — the
+    /// Firecracker `Ok(false)` window, and t11/06's gap: the destroy's own
+    /// capability and reason reach no audit event on this path either):
     /// the Firecracker rule for a VMM found exited before the signal
     /// (invariants.md §Firecracker; a destroy must not record its own kill
     /// over a real exit), applied here by #796's third delta (findings 1
@@ -1408,7 +1426,9 @@ impl NativeMacOsVmBackend {
                 Self::stop_vm_async(sandbox_id, &vm, &gate).await
             })
             .await?;
-        if !closed {
+        if closed != Closed::Claimed {
+            // No entry, or the VM had already stopped on its own (logged in
+            // the close): nothing of this call's to audit.
             return Ok(());
         }
 
@@ -1430,12 +1450,13 @@ impl NativeMacOsVmBackend {
     }
 
     /// The gated close [`Self::destroy`] runs before its audit, shared with
-    /// `create`'s rollback (future/0155). `Ok(true)` = this call stopped the
-    /// VM, released its host-side state and closed the row `Killed { 9 }`;
-    /// `Ok(false)` = no entry (already gone, or another close won the gate),
-    /// or the VM had already stopped on its own and the supervisor records
-    /// the exit (the stop answered `Ok(false)`: nothing claimed, nothing
-    /// aborted, the entry kept for the observer).
+    /// `create`'s rollback (future/0155). `Ok(Closed::Claimed)` = this call
+    /// stopped the VM, released its host-side state and closed the row
+    /// `Killed { 9 }`; `Ok(Closed::NoEntry)` = nothing to close (already
+    /// gone, or another close won the gate); `Ok(Closed::ObservedStopped)` =
+    /// the VM had already stopped on its own and the supervisor records the
+    /// exit (the stop answered `Ok(false)`: nothing claimed, nothing aborted,
+    /// the entry kept for the observer).
     /// `Err` is Unconfirmed: `stop` failed or timed out, which is not an
     /// observation, so nothing is claimed and the entry and supervisor stay
     /// (a retry is the ordinary call), or the row write failed after the
@@ -1446,7 +1467,7 @@ impl NativeMacOsVmBackend {
         &self,
         sandbox_id: SandboxId,
         stop: F,
-    ) -> Result<bool, SandboxError>
+    ) -> Result<Closed, SandboxError>
     where
         F: FnOnce(Arc<Vm>, Arc<ExitGate>) -> Fut,
         Fut: std::future::Future<Output = Result<bool, SandboxError>>,
@@ -1471,17 +1492,17 @@ impl NativeMacOsVmBackend {
                 if let Some(egress) = &self.egress {
                     egress.unregister_sandbox_policy(sandbox_id).await;
                 }
-                return Ok(false);
+                return Ok(Closed::NoEntry);
             }
         };
         let _cleanup_guard = gate.cleanup_in_progress.lock().await;
         let vm = {
             let active_vms = self.active_vms.read().await;
             let Some(current) = active_vms.get(&sandbox_id) else {
-                return Ok(false);
+                return Ok(Closed::NoEntry);
             };
             if !Arc::ptr_eq(&current.gate, &gate) {
-                return Ok(false);
+                return Ok(Closed::NoEntry);
             }
             Arc::clone(&current.vm)
         };
@@ -1507,9 +1528,7 @@ impl NativeMacOsVmBackend {
                 sandbox_id = %sandbox_id,
                 "destroy: the VM had already stopped on its own; the supervisor records the exit"
             );
-            #[cfg(test)]
-            self.observed_stops.fetch_add(1, Ordering::Release);
-            return Ok(false);
+            return Ok(Closed::ObservedStopped);
         }
 
         let active = {
@@ -1542,7 +1561,7 @@ impl NativeMacOsVmBackend {
         self.store
             .mark_sandbox_terminated(sandbox_id, when, TerminationReason::Killed { signal: 9 })
             .await?;
-        Ok(true)
+        Ok(Closed::Claimed)
     }
 
     /// Drop a sandbox's pending handshake (a failed create's rollback, before
@@ -1607,23 +1626,33 @@ impl NativeMacOsVmBackend {
             egress.unregister_sandbox_policy(sandbox_id).await;
         }
         self.forfeit_pending_handshake(sandbox_id).await;
-        let Err(close) = self.close_vm_with(sandbox_id, stop).await else {
-            return SandboxError::Backend(format!("audit append: {audit_err}"));
-        };
-        tracing::warn!(
-            sandbox_id = %sandbox_id,
-            error = %close,
-            "create: the sandbox.created append failed and the rollback did not close \
-             the row; egress is unregistered (future/0155)"
-        );
         // The caller never learns this id; say what may be left.
-        if self.active_vms.read().await.contains_key(&sandbox_id) {
-            return SandboxError::Backend(format!(
-                "audit append: {audit_err}; sandbox {sandbox_id} may still be running; its row \
-                 stays active for its supervisor and wall clock"
-            ));
+        match self.close_vm_with(sandbox_id, stop).await {
+            Ok(Closed::Claimed | Closed::NoEntry) => {
+                SandboxError::Backend(format!("audit append: {audit_err}"))
+            }
+            Ok(Closed::ObservedStopped) => SandboxError::Backend(format!(
+                "audit append: {audit_err}; sandbox {sandbox_id} had already stopped; its \
+                 supervisor records the exit"
+            )),
+            Err(close) => {
+                tracing::warn!(
+                    sandbox_id = %sandbox_id,
+                    error = %close,
+                    "create: the sandbox.created append failed and the rollback did not close \
+                     the row; egress is unregistered (future/0155)"
+                );
+                // An unconfirmed stop keeps the entry; a confirmed stop whose
+                // row write failed released it (the T7a twins' shape).
+                if self.active_vms.read().await.contains_key(&sandbox_id) {
+                    return SandboxError::Backend(format!(
+                        "audit append: {audit_err}; sandbox {sandbox_id} may still be running; \
+                         its row stays active for its supervisor and wall clock"
+                    ));
+                }
+                SandboxError::Backend(format!("audit append: {audit_err}"))
+            }
         }
-        SandboxError::Backend(format!("audit append: {audit_err}"))
     }
 
     /// Reconcile macOS-VM sandboxes at daemon startup (4.5c).
@@ -1688,10 +1717,24 @@ fn record_destroy_stop(
     }
 }
 
+/// A late flag store, under the per-sandbox cleanup mutex: the supervisor's
+/// `late_sent` and destroy's `destroy_signalled` are read under
+/// `cleanup_in_progress` at every close, and the invariant (§Sandboxing,
+/// `ExitGate.destroy_signalled`) has them stored under it too, so a store from a
+/// late task waits for the mutex rather than racing the close's load (#796's
+/// fourth delta, finding 2). The store that lands after a close that read false
+/// changes nothing: the t13/40 label window, serialized. Pinned by
+/// `a_late_store_waits_for_the_cleanup_mutex`.
+pub(super) async fn store_under_gate(gate: Arc<ExitGate>, store: impl FnOnce() + Send) {
+    let _guard = gate.cleanup_in_progress.lock().await;
+    store();
+}
+
 /// The dispatch half of a stop that outlived its budget: await it anyway, in a
 /// task of its own, and if the block then ran and the stop went out (the queue
 /// un-stuck), run `on_sent` — the supervisor's `late_sent`, or destroy's
-/// `destroy_signalled` hint — so the later `Stopped` is labelled the daemon's
+/// `destroy_signalled` hint, each stored under the cleanup mutex
+/// (`store_under_gate`) — so the later `Stopped` is labelled the daemon's
 /// own (`future/0118`), where the timeout alone could only say "not known".
 /// The handle it returns is dropped: the stop is the
 /// framework's, and the drop releases the handle's VM reference on the queue
@@ -1700,15 +1743,22 @@ fn record_destroy_stop(
 /// mid-dispatch, `stop_vm_classified`'s doc). Generic over the handle so the pin
 /// drives it with a blocking stand-in. On a hung queue this task parks until
 /// the queue answers: the `owed/release-readiness/t13/40` residual.
-fn late_upgrade<T: Send + 'static>(
+fn late_upgrade<T, F, Fut>(
     sandbox_id: SandboxId,
     dispatch: tokio::task::JoinHandle<Result<T, AvfError>>,
-    on_sent: impl FnOnce() + Send + 'static,
-) {
+    on_sent: F,
+) where
+    T: Send + 'static,
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
     tokio::spawn(async move {
         match dispatch.await {
             Ok(Ok(handle)) => {
-                on_sent();
+                // Release the handle's VM reference on the queue first: the
+                // store below may wait for a close that holds the mutex.
+                drop(handle);
+                on_sent().await;
                 tracing::warn!(
                     sandbox_id = %sandbox_id,
                     "avf stop: a dispatch that timed out has returned Ok — the stop went out \
@@ -1716,7 +1766,6 @@ fn late_upgrade<T: Send + 'static>(
                      daemon's own (the wall clock's, or destroy's `Killed {{ 9 }}`), subject to \
                      the close's precedence and the t13/40 window"
                 );
-                drop(handle);
             }
             Ok(Err(e)) => tracing::warn!(
                 sandbox_id = %sandbox_id,
@@ -2480,7 +2529,7 @@ mod tests {
             let late_sent = Arc::new(std::sync::atomic::AtomicBool::new(false));
             late_upgrade(SandboxId(Uuid::new_v4()), dispatch, {
                 let late_sent = Arc::clone(&late_sent);
-                move || late_sent.store(true, Ordering::Release)
+                move || async move { late_sent.store(true, Ordering::Release) }
             });
             tokio::time::sleep(Duration::from_millis(20)).await;
             assert!(
@@ -2604,6 +2653,33 @@ mod tests {
                 "{what}: the hint decides nothing about ownership"
             );
         }
+    }
+
+    /// #796's fourth delta, finding 2: a late flag store waits for the
+    /// cleanup mutex — while a close holds it, the store has not happened;
+    /// once released, it has. Both late closures (the supervisor's
+    /// `late_sent`, destroy's `destroy_signalled`) go through this helper.
+    #[tokio::test]
+    async fn a_late_store_waits_for_the_cleanup_mutex() {
+        let gate = Arc::new(ExitGate::default());
+        let stored = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let held = gate.cleanup_in_progress.lock().await;
+        let task = tokio::spawn({
+            let gate = Arc::clone(&gate);
+            let stored = Arc::clone(&stored);
+            store_under_gate(gate, move || stored.store(true, Ordering::Release))
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(
+            !stored.load(Ordering::Acquire),
+            "the store waits while a close holds the mutex"
+        );
+        drop(held);
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("the store runs once the mutex is free")
+            .unwrap();
+        assert!(stored.load(Ordering::Acquire));
     }
 
     /// R22 (repo-correctness hardening), the testable half: the
@@ -4435,21 +4511,37 @@ mod tests {
     /// #796's third delta, finding 2, over the production loop: a stop the
     /// guard refuses because the VM already reads `Stopped` is an
     /// observation, not the attempt's own stop — the row records the reason
-    /// of the attempts BEFORE it: the guest's own (`Graceful`) when nothing
-    /// had gone out, the wall clock's when an earlier attempt sent a stop.
-    /// Treating it as `Ok(Stopped)` would label a guest's own poweroff
-    /// `WallClockExceeded` on the first row.
+    /// of what started this attempt or the ones before it: the guest's own
+    /// (`Graceful`) when a wall clock's first attempt sent nothing, the wall
+    /// clock's when an earlier attempt sent a stop, and the Paused reason
+    /// when a Paused VM started the attempt (the fourth delta's finding 1: a
+    /// paused guest stops nothing itself, and recording with the state
+    /// BEFORE the attempt read `Graceful`). Treating it as `Ok(Stopped)`
+    /// would label a guest's own poweroff `WallClockExceeded` on the first
+    /// row.
     #[tokio::test]
     async fn a_stop_refused_on_a_stopped_vm_records_the_observation_not_the_attempt() {
-        for (what, earlier, want) in [
-            ("nothing had gone out", None, TerminationReason::Graceful),
+        for (what, initial, earlier, want) in [
+            (
+                "nothing had gone out",
+                VmState::Running,
+                None,
+                TerminationReason::Graceful,
+            ),
             (
                 "an earlier attempt sent a stop",
+                VmState::Running,
                 Some(sent as fn() -> StopFailure),
                 TerminationReason::WallClockExceeded,
             ),
+            (
+                "a Paused VM started the attempt",
+                VmState::Paused,
+                None,
+                TerminationReason::BackendError("vm entered paused state unexpectedly".into()),
+            ),
         ] {
-            let mut rig = AvfWallClockRig::new(VmState::Running).await;
+            let mut rig = AvfWallClockRig::new(initial).await;
             let supervisor = rig.spawn_supervisor(StdDuration::from_millis(20), avf_retry_fast);
             let mut attempt = rig.next_stop(&format!("{what}: the first attempt")).await;
             if let Some(failure) = earlier {
@@ -5438,14 +5530,21 @@ mod tests {
 
     /// Live, #796's third delta (finding 2, the Firecracker rule): a destroy
     /// that reaches a guest which has just powered itself off — inside the
-    /// supervisor's 100 ms poll gap, which a destroy every few milliseconds
-    /// through the ~5 s poweroff hits — is answered `Refused { Stopped }`,
-    /// claims nothing and returns `Ok`; the supervisor records the exit
-    /// `Graceful` with one `sandbox.unexpected_termination` and no
-    /// `sandbox.destroyed`. Earlier destroys in the loop are refused on a
-    /// `Stopping` VM (unconfirmed, retried by the loop), and a destroy after
-    /// the close finds no entry; the `observed_stops` seam tells the arm
-    /// this pin is about from both.
+    /// supervisor's 100 ms poll gap — is answered `Refused { Stopped }`,
+    /// claims nothing (`Closed::ObservedStopped`) and returns `Ok` with the
+    /// entry still present; the supervisor records the exit `Graceful` with
+    /// one `sandbox.unexpected_termination` and no `sandbox.destroyed`. The
+    /// pin goes through `destroy` itself, so its early return on the no-claim
+    /// answer is what is pinned, and reads the arm one-sidedly: `Ok` with
+    /// the entry still registered is the no-claim arm for certain (`NoEntry`
+    /// needs the entry gone, `Claimed` removes it before returning); `Ok`
+    /// with the entry gone is ambiguous (the poll won, or closed in between)
+    /// and that sandbox is discarded. The window is a race the pin cannot
+    /// force: the destroys start when `exec_in` returns (the control channel
+    /// drops at the guest's death, ~4 s after the sysrq) and repeat every
+    /// 5 ms; a destroy that lands on a still-running VM claims it
+    /// (`sandbox.destroyed`, discarded too). Three sandboxes in all (the
+    /// fourth delta's finding 5); the terminal events are read per attempt.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_destroy_that_finds_the_guest_stopped_hands_the_exit_to_its_supervisor() {
         let test = "a_destroy_that_finds_the_guest_stopped_hands_the_exit_to_its_supervisor";
@@ -5454,78 +5553,106 @@ mod tests {
         };
         let since = std::time::SystemTime::now();
         let base = baseline();
-        let result = rig.create().await;
-        assert_signed(test, &result);
-        let id = result.expect("create").id;
-        rig.wait_handshake(test, id).await;
+        let mut hit = false;
+        for attempt in 1..=3 {
+            let events_before = rig.terminal_events().await.len();
+            let result = rig.create().await;
+            assert_signed(test, &result);
+            let id = result.expect("create").id;
+            rig.wait_handshake(test, id).await;
+            let asked = std::time::Instant::now();
+            let report = rig
+                .backend
+                .exec_in(
+                    rig.pass.clone(),
+                    id,
+                    ExecCommand {
+                        argv: vec![
+                            "sh".into(),
+                            "-c".into(),
+                            "echo o > /proc/sysrq-trigger".into(),
+                        ],
+                        env: vec![],
+                        cwd: None,
+                        stdin: None,
+                        capture_stdout: false,
+                        capture_stderr: false,
+                        wall_time: Duration::from_secs(10),
+                    },
+                )
+                .await;
+            eprintln!("{test}: attempt {attempt}: exec returned {report:?}");
 
-        let asked = std::time::Instant::now();
-        let report = rig
-            .backend
-            .exec_in(
-                rig.pass.clone(),
-                id,
-                ExecCommand {
-                    argv: vec![
-                        "sh".into(),
-                        "-c".into(),
-                        "echo o > /proc/sysrq-trigger".into(),
-                    ],
-                    env: vec![],
-                    cwd: None,
-                    stdin: None,
-                    capture_stdout: false,
-                    capture_stderr: false,
-                    wall_time: Duration::from_secs(10),
-                },
+            // Destroy until one returns Ok: with the entry still registered
+            // it found the VM stopped; with the entry gone, discard.
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(LIVE_SETTLE_SECS);
+            let mut refused = 0u32;
+            let observed = loop {
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "{test}: attempt {attempt}: no destroy answered Ok within {LIVE_SETTLE_SECS} s \
+                     ({refused} refused)"
+                );
+                match rig
+                    .backend
+                    .destroy(rig.pass.clone(), id, "racing the poweroff".into())
+                    .await
+                {
+                    Ok(()) => {
+                        let registered = rig.backend.active_vms.read().await.contains_key(&id);
+                        break registered.then(|| asked.elapsed());
+                    }
+                    Err(_) => refused += 1,
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            };
+            // Whatever won, the row ends and the process returns to baseline.
+            let (reason, _) = rig
+                .wait_row_closed(&format!("{test}: attempt {attempt}: row"), id)
+                .await;
+            let settled = rig.settle_to(test, base).await;
+            assert!(!rig.backend.active_vms.read().await.contains_key(&id));
+            // The supervisor writes the row before it appends its event, and
+            // a claimed destroy appends before it returns: wait for this
+            // attempt's event before reading the tail, on both paths.
+            settle(
+                &format!("{test}: attempt {attempt}: the terminal event"),
+                Duration::from_secs(LIVE_SETTLE_SECS),
+                || async { rig.terminal_events().await.len() > events_before },
             )
             .await;
-        eprintln!("{test}: exec returned {report:?}");
-
-        // Destroy until one finds the VM stopped, or the row closes first.
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(LIVE_SETTLE_SECS);
-        let (mut refused, mut observed_ok) = (0u32, None);
-        while rig.backend.observed_stops.load(Ordering::Acquire) == 0 {
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "{test}: no destroy found the VM stopped within {LIVE_SETTLE_SECS} s \
-                 ({refused} refused)"
+            let events: Vec<String> = rig.terminal_events().await[events_before..].to_vec();
+            let Some(after) = observed else {
+                eprintln!(
+                    "{test}: attempt {attempt}: a destroy returned Ok with the entry gone after \
+                     {refused} refusals (the poll won, or the destroy claimed: {reason:?}, \
+                     {events:?}); retrying with a fresh sandbox"
+                );
+                continue;
+            };
+            eprintln!(
+                "{test}: attempt {attempt}: {refused} destroys refused on the stopping VM; one \
+                 found it stopped {} ms after the poweroff was asked and claimed nothing; the \
+                 supervisor closed the row; settled {} µs later",
+                after.as_millis(),
+                settled.as_micros()
             );
-            assert!(
-                rig.row(id).await.sandbox.terminated_at.is_none(),
-                "{test}: the poll closed the row before a destroy saw the stop ({refused} refused)"
+            assert_eq!(
+                reason,
+                TerminationReason::Graceful,
+                "the exit is the guest's own"
             );
-            match rig
-                .backend
-                .destroy(rig.pass.clone(), id, "racing the poweroff".into())
-                .await
-            {
-                Ok(()) => observed_ok = Some(asked.elapsed()),
-                Err(_) => refused += 1,
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
+            assert_eq!(
+                events,
+                vec!["sandbox.unexpected_termination".to_string()],
+                "the supervisor's event, and no sandbox.destroyed: destroy claimed nothing"
+            );
+            hit = true;
+            break;
         }
-        let observed_ok = observed_ok.expect("the destroy that found the VM stopped returned Ok");
-
-        let (reason, _) = rig.wait_row_closed(&format!("{test}: row"), id).await;
-        assert_eq!(
-            reason,
-            TerminationReason::Graceful,
-            "the exit is the guest's own"
-        );
-        let settled = rig.settle_to(test, base).await;
-        eprintln!(
-            "{test}: {refused} destroys refused on the stopping VM; one found it stopped {} ms \
-             after the poweroff was asked and claimed nothing; the supervisor closed the row; \
-             settled {} µs later",
-            observed_ok.as_millis(),
-            settled.as_micros()
-        );
-        assert!(!rig.backend.active_vms.read().await.contains_key(&id));
-        assert_eq!(
-            rig.terminal_events().await,
-            vec!["sandbox.unexpected_termination".to_string()],
-            "no sandbox.destroyed: destroy claimed nothing"
+        assert!(
+            hit,
+            "{test}: three sandboxes in a row lost the race (the poll won or a destroy claimed)"
         );
         assert_eq!(crash_reports(since), Vec::<String>::new());
     }
