@@ -1,4 +1,4 @@
-# future/0240 — The advisories lane scans two of twelve lockfiles
+# future/0240 — The advisories lane scans two of eleven lockfiles
 
 > **Status:** Open
 > **Kind:** limitation
@@ -16,8 +16,8 @@ Filed by release-readiness T9 (2026-10-12).
 ## The gap
 
 `advisories.yml` runs `cargo deny check advisories` on the root and `ee/`
-workspaces. Nine `Cargo.lock` files were tracked at filing, and twelve are now
-(see the update below). At filing, the other seven got no cargo-deny check
+workspaces. Nine `Cargo.lock` files were tracked at filing, and eleven are now
+(see the updates below). At filing, the other seven got no cargo-deny check
 from any lane:
 
 - `ios/mesh-cert-ffi` ships in the iOS app. It is the one shipped graph the
@@ -89,3 +89,8 @@ test-only locks (both fuzz packages, the seccomp-probe fixture) and the spike
 locks (`spikes/context-delta`, `spikes/iroh-mesh`, `spikes/piv-approval`) are
 worth a check at all, and write the answer next to the lockfile lists, so the
 next tracked lockfile gets a decision instead of silence.
+
+## Update (2026-11-01): eleven lockfiles
+
+`third_party/arcbox-vz/Cargo.lock` left with #796 (`aa0c82f7`): eleven are tracked and nine get no
+cargo-deny run.

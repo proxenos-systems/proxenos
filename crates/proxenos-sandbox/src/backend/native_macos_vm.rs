@@ -823,7 +823,7 @@ impl NativeMacOsVmBackend {
         // H.3 of v1-prelim-housekeeping: credentials are NO LONGER
         // resolved at create-time and NO LONGER baked into the
         // kernel cmdline string. The cmdline is passed through
-        // `LinuxBootLoader::set_command_line` into Apple's
+        // `VZLinuxBootLoader`'s `setCommandLine:` into Apple's
         // Virtualization framework, which copies it into its own
         // Objective-C memory pools — out of Rust's control and
         // unscrubbable. Credentials are now deferred to
@@ -1869,7 +1869,7 @@ impl PeerAttribution for NativeMacOsVmBackend {
 /// instead. For every guest dial-in it spawns one
 /// [`control_handshake`] with the accepted connection ITSELF: no
 /// await stands between the accept and the spawn, the accepted
-/// `VirtioSocketConnection` closes on Drop, and the handshake
+/// `OwnedFd` closes on Drop, and the handshake
 /// future owns it from construction, so this loop aborted at any
 /// point closes a descriptor exactly once (the re-review found the
 /// old loop parked on the `active_vms` read lock holding a bare
@@ -2361,7 +2361,7 @@ mod tests {
     /// A synthetic daemon-side + guest-side [`Connection`] pair over a Unix
     /// socketpair. `from_owned_vsock_fd` is the only macOS constructor that
     /// stamps `PeerInfo.cid`, and it adopts a raw stream-socket fd (the
-    /// production path hands it an AVF `VirtioSocketConnection` fd) — a
+    /// production path hands it the fd `proxenos_avf`'s `Listener::accept` returned) — a
     /// `socketpair(2)` half IS such an fd, so it is the natural synthetic
     /// vehicle (no AVF, no VM, no entitlement; mirrors the Windows backend's
     /// TCP-loopback trick). The daemon side carries `daemon_peer_cid` as its

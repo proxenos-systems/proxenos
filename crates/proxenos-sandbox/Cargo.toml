@@ -102,7 +102,7 @@ getrandom.workspace = true
 libc.workspace = true
 
 # Phase 12 (M12.3): native-Windows HCS backend. `proxenos-hcs` is the HCS /
-# HvSocket VMM binding (the arcbox-vz analog) that the `cfg(target_os = "windows")`
+# HvSocket VMM binding (the `proxenos-avf` analog) that the `cfg(target_os = "windows")`
 # arm in `src/backend/native_windows_vm.rs` wraps — all HCS/WinSock `unsafe` FFI
 # lives there. Gated to Windows; macOS/Linux builds skip the binding and the module.
 #

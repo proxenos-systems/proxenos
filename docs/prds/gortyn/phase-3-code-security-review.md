@@ -857,7 +857,7 @@ errno; unobserved live); the per-port depths are derived from the
 consumers' bounds, not measured against a burst; the `4030`-class checks
 are exact-token, not a grammar of the refusal line.
 
-> **Note (2026-11-01):** `avf_listener_refusal_is_logged_once_and_outside_the_registry_lock` retired by the AVF port (#796, `proxenos-avf`); the once-per-listener budget is now pinned by `a_refusal_warns_once_per_listener` and `refusal_level_table` in `crates/proxenos-avf/src/pins.rs`. The crate's delegate holds no registry lock (the per-listener `Sink` replaced the registry), so the outside-the-lock clause has no object and no pin; its wording is before the operator with the S3 kickoff.
+> **Note (2026-11-01):** `avf_listener_refusal_is_logged_once_and_outside_the_registry_lock` retired by the AVF port (#796, `proxenos-avf`); the once-per-listener budget is now pinned by `a_refusal_warns_once_per_listener` and `refusal_level_table` in `crates/proxenos-avf/src/pins.rs`. The crate's delegate holds no registry lock (the per-listener `Sink` replaced the registry), so the outside-the-lock clause has no object and no pin; its wording is invariants.md's listener-backlog text, as the operator ruled it.
 
 **The second follow-up (the same day; the reviewer fixed what it found).**
 Six questions over the re-review's code and its record paragraph. BLOCK:
@@ -906,6 +906,7 @@ synchronous log sink can still stall its own callback, now without the
 registry lock.
 
 > **Note (2026-11-01):** `own_console_endpoints` and `console_endpoints_close_before_failed_setup_returns` retired by the AVF port (#796, `proxenos-avf`); the claim is now pinned by `console_ends_close_with_the_configuration` and `a_failed_build_leaves_no_console_descriptor` in `crates/proxenos-avf/src/pins.rs`.
+> **Note (2026-11-01):** the input-writer half is pinned by `the_unused_console_input_writer_closes_at_once`, red under the unused writer kept open (T13i `splices/BATCH.md` row 32, run `20261101-081307Z-38099-000000`).
 
 **The third follow-up (the same day; short).** Three questions over the
 maintainer's corrections, this paragraph's predecessor and the reviewer's

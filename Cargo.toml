@@ -330,12 +330,12 @@ dispatch2 = "0.3"
 # (`GetNamedPipeClientProcessId`). The HCS / HvSocket FFI proper lands in the
 # `proxenos-hcs` binding crate (M12.2) and adds the WinSock/HostComputeSystem
 # feature surface there. windows-sys is itself unsafe-but-reviewed FFI bindings;
-# proxenos-ipc is already one of the four allowed-`unsafe` crates. Pinned to a
+# proxenos-ipc is already one of the allowed-`unsafe` crates. Pinned to a
 # version already resolved transitively in the tree (no new version added).
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Pipes"] }
 # v1.0/phase-12 (M12.5b slice D): the Windows Service Control Manager binding for
 # the privileged HCS-lifecycle helper's `ServiceMain` + install/uninstall tooling.
-# `proxenos-hcs-helper` is NOT one of the four allowed-`unsafe` crates, so the SCM
+# `proxenos-hcs-helper` is NOT one of the allowed-`unsafe` crates, so the SCM
 # boilerplate (`StartServiceCtrlDispatcher` / `RegisterServiceCtrlHandlerEx` /
 # `Create/Open/Delete/ControlService`) goes through this crate, which wraps that
 # `unsafe` FFI in a safe API — exactly why it's used here rather than raw
@@ -468,7 +468,7 @@ proxenos-capabilities = { path = "crates/proxenos-capabilities" }
 proxenos-credentials = { path = "crates/proxenos-credentials" }
 proxenos-doctor = { path = "crates/proxenos-doctor" }
 proxenos-sandbox = { path = "crates/proxenos-sandbox" }
-# v1.0/phase-12 (M12.2): the HCS/HvSocket VMM binding crate (the arcbox-vz analog;
+# v1.0/phase-12 (M12.2): the HCS/HvSocket VMM binding crate (the `proxenos-avf` analog;
 # the 4th allowed-`unsafe` crate, ADR 0013). Wired into proxenos-sandbox under
 # `[target.'cfg(windows)'.dependencies]` (M12.3); acyclic — it depends only on
 # proxenos-types (+ windows-sys/tokio/serde), never on proxenos-sandbox.

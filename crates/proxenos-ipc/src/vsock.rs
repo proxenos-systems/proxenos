@@ -107,7 +107,7 @@ impl AsyncVsockStream {
     }
 
     /// Adopt an already-open vsock file descriptor (e.g., one
-    /// produced by `arcbox-vz`'s `VirtioSocketConnection`'s
+    /// produced by `proxenos_avf`'s `Listener::accept`, via `OwnedFd`'s
     /// `into_raw_fd`). Takes ownership: the underlying socket is
     /// closed when the returned stream is dropped.
     ///

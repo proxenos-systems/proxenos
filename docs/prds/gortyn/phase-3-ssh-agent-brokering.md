@@ -62,6 +62,8 @@
 > grammar"), so the dogfood leg pinned `gpt-oss-120b-MXFP4-Q8`; and
 > **Bitwarden's approval gate makes a collection attended** — custody by
 > design, but it shapes any future automated fleet run. Owner: DD.
+> **Note (2026-11-01):** the vendored patch left with #796; `proxenos-avf` bounds the
+> backlog, and upstream dropped the listener, so there is nothing to offer.
 > Increment 2 (mesh agent forwarding, ALPN `proxenos/agent/1`, gates G5–G6)
 > and the joint demo phase 2 assigned to "the agent phase" moved to
 > [gortyn/phase-4](phase-4-mesh-agent-forwarding.md) (PLANNED); gate numbers

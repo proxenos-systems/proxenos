@@ -11,8 +11,9 @@ decides what survives a HOST crash or power loss. Today's attach uses `.full` (`
 safe end. The harness-image measurement (R2's arm D, mac-dev) measured the modes' cost and their
 loss under a VM or proxd kill, but a bench cannot measure what a mode gives up on a host crash
 without crashing the host: no measurement backs any mode other than `.full` against power loss.
-Note: any `arcbox-vz` ≥ 0.6.3 hardcodes `.automatic`/`.fsync`, so a re-vendor can change the mode
-silently.
+Note: the vendor left with #796, so no re-vendor can change the mode; `proxenos-avf`'s only disk
+attachment is the read-only root disk and names no mode (`initWithURL:readOnly:error:`,
+`crates/proxenos-avf/src/config.rs`).
 
 ## Gate
 
