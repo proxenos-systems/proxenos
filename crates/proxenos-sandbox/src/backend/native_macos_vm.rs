@@ -1607,9 +1607,15 @@ impl NativeMacOsVmBackend {
     /// accept loops, stay up until one of them observes the stop. A confirmed
     /// stop whose row write then fails leaves the row ACTIVE with no entry
     /// (the close released it) until the next start's reconcile, and the
-    /// caller reads the bare audit error (the T7a twins' shape). No terminal
-    /// event is appended: the store just refused one, and there is no
-    /// `sandbox.created` for it to close. Returns the error `create` returns.
+    /// caller reads the bare audit error (the T7a twins' shape). This
+    /// function appends no terminal event: the store just refused one, and
+    /// there is no `sandbox.created` for it to close. The supervisor it
+    /// leaves behind does, later, on two arms — an unconfirmed stop (the
+    /// wall clock's or its own observation) and a stop that found the VM
+    /// already stopped (`Closed::ObservedStopped`) — so an auditor sees a
+    /// `sandbox.unexpected_termination` for a sandbox with a row but no
+    /// `sandbox.created`: the orphan terminal event,
+    /// `owed/release-readiness/t13/42`. Returns the error `create` returns.
     async fn roll_back_failed_append<F, Fut>(
         &self,
         sandbox_id: SandboxId,
@@ -1722,8 +1728,11 @@ fn record_destroy_stop(
 /// `cleanup_in_progress` at every close, and the invariant (§Sandboxing,
 /// `ExitGate.destroy_signalled`) has them stored under it too, so a store from a
 /// late task waits for the mutex rather than racing the close's load (#796's
-/// fourth delta, finding 2). The store that lands after a close that read false
-/// changes nothing: the t13/40 label window, serialized. Pinned by
+/// fourth delta, finding 2). The mutex is FIFO, so a store that resolves while
+/// a close is already queued or holding lands AFTER that close's load, where
+/// before it could land during the close ahead of the load: the t13/40 label
+/// window is not closed and is biased toward the close (the fifth delta,
+/// finding 3; hung-queue-only, ruled acceptable under s1-7). Pinned by
 /// `a_late_store_waits_for_the_cleanup_mutex`.
 pub(super) async fn store_under_gate(gate: Arc<ExitGate>, store: impl FnOnce() + Send) {
     let _guard = gate.cleanup_in_progress.lock().await;
@@ -3991,6 +4000,17 @@ mod tests {
         }
     }
 
+    /// A scripted marker, not a stop answer: the observed-stop rows use it
+    /// to mean "destroy's hint is set before the first attempt".
+    const DESTROY_HINT: &str = "destroy's hint (scripted)";
+
+    fn destroy_hint() -> StopFailure {
+        StopFailure {
+            sent: true,
+            message: DESTROY_HINT.into(),
+        }
+    }
+
     fn avf_retry_fast(_failed_attempts: u32) -> StdDuration {
         StdDuration::from_millis(50)
     }
@@ -4540,14 +4560,31 @@ mod tests {
                 None,
                 TerminationReason::BackendError("vm entered paused state unexpectedly".into()),
             ),
+            // The ruled precedence on this arm too (rr-avf-port-s2-14 (2)):
+            // the Paused reason outranks a destroy's hint — the anomaly a
+            // host actor caused is the row's reason; the destroy's own record
+            // is t11/06's gap on every path.
+            (
+                "a Paused VM started the attempt and a destroy's stop had gone out",
+                VmState::Paused,
+                Some(destroy_hint as fn() -> StopFailure),
+                TerminationReason::BackendError("vm entered paused state unexpectedly".into()),
+            ),
         ] {
             let mut rig = AvfWallClockRig::new(initial).await;
             let supervisor = rig.spawn_supervisor(StdDuration::from_millis(20), avf_retry_fast);
             let mut attempt = rig.next_stop(&format!("{what}: the first attempt")).await;
             if let Some(failure) = earlier {
-                attempt.send(Err(failure())).unwrap();
-                attempt = rig.next_stop(&format!("{what}: the retry")).await;
-                rig.assert_retained(what).await;
+                let failure = failure();
+                if failure.message == DESTROY_HINT {
+                    // Not an attempt: destroy's unconfirmed sent stop left
+                    // the hint before this (first) attempt.
+                    rig.gate.destroy_signalled.store(true, Ordering::Release);
+                } else {
+                    attempt.send(Err(failure)).unwrap();
+                    attempt = rig.next_stop(&format!("{what}: the retry")).await;
+                    rig.assert_retained(what).await;
+                }
             }
             // The guest stops itself between the re-read and the guard.
             rig.set_state(VmState::Stopped);

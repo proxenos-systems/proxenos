@@ -85,7 +85,7 @@
 
 **[41](./41-a-panic-on-the-delegates-path-unwinds-through-apples-frames.md)** A panic on the delegate's path unwinds through Apple's frames — Owed · defect · low · second-opinion.
 
-<!-- owed/release-readiness/t13/42: unfiled -->
+**[42](./42-a-rolled-back-create-leaves-an-orphan-terminal-event.md)** A rolled-back create leaves an orphan terminal event — Owed · defect · low · later-phase.
 
 <!-- owed/release-readiness/t13/43: unfiled -->
 

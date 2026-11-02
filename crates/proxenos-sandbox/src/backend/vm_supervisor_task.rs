@@ -67,7 +67,12 @@
 //! the Paused reason > `WallClockExceeded` (sent) > `Killed { 9 }`
 //! (destroy's stop sent) > `Graceful` — the native-Linux order
 //! (`supervisor_task::observed_reason`'s twin), pinned by
-//! `observed_reason_precedence_table`.
+//! `observed_reason_precedence_table`, and the same on all three arms
+//! that record an observed `Stopped` (polled, re-read under the gate,
+//! and the guard's own `ObservedStopped`): a Paused VM that a destroy's
+//! late stop then stopped records the Paused reason, not `Killed { 9 }`
+//! — ruled rr-avf-port-s2-14 (2); the destroy's own record is t11/06's
+//! gap on every path.
 //!
 //! No memory-limit / OOM branch: AVF doesn't expose the guest's
 //! cgroup state to the host. If the guest exhausts its memory,

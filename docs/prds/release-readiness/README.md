@@ -2031,19 +2031,24 @@ operator's ruling of 2026-10-21, a dated paraphrase.)*
     later observation records by the operator's precedence: the `Error` state,
     then the Paused reason, then `WallClockExceeded` if any attempt sent the
     stop, else `Graceful`. `Paused` is not terminal while a stop is enforced.
-    (2026-11-01, #796's third-delta fix `80699efa`, ruled rr-avf-port-s2-8 (1)
-    by the operator: the AVF precedence gained a step between
-    `WallClockExceeded` and `Graceful` — `Killed { 9 }` when an unconfirmed
-    `destroy()`'s stop is known to have gone out, `ExitGate.destroy_signalled`,
-    the native-Linux hint this tier had carried no analog of; pinned by
-    `observed_reason_precedence_table`. The four steps above are as written
-    at the close.)
   - **Deviations.** Operator: the Windows helper-call timeout is deferred to
     future/0090 (0118's timeout acceptance descoped); the native-Linux pidfd
     residual is an accepted risk; the HCS observation is only as truthful as
     the helper (owed/release-readiness/t6/04). There is no hermetic macOS
     `destroy()` call, since an unsigned test builds no AVF VM: the destroy-side
     orderings are pinned at the gate, and the live AVF leg covers the wiring.
+
+    (2026-11-01, appended after the Deviations bullet, no line removed: #796's
+    third-delta fix `80699efa`, ruled rr-avf-port-s2-8 (1) by the operator,
+    gave the AVF precedence a step between `WallClockExceeded` and `Graceful`
+    — `Killed { 9 }` when an unconfirmed `destroy()`'s stop is known to have
+    gone out, `ExitGate.destroy_signalled`, the native-Linux hint this tier
+    had carried no analog of; pinned by `observed_reason_precedence_table`.
+    Its fourth-delta fix `6b68a9a7` made the arm that records a stop the
+    guard found already made use this attempt's trigger, inside the
+    precedence stated above; its fifth-delta ruling, rr-avf-port-s2-14 (2),
+    kept that precedence on every arm — the Paused reason above a destroy's
+    hint — and pinned it. The close text above is verbatim.)
   - **Pins, proved to discriminate.** Windows (mjolnir, a non-author
     verifier): finalize-on-error restored ⇒
     `an_unconfirmed_hcs_wall_clock_stop_keeps_the_sandbox_active`,

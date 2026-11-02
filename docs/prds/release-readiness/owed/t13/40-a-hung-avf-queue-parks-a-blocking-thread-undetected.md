@@ -31,7 +31,9 @@ If the framework's queue hangs, nothing detects it:
   read behind it on the same queue returns `Stopped`; if the supervisor's load of `late_sent` at that close
   runs before the late task's store (the store follows the block's return through a `JoinHandle` on a
   tokio task; since #796's fourth delta it takes the cleanup mutex first, `store_under_gate`, so it is serialized
-  after a close that is already under the mutex rather than racing its load — the window is the same), the row
+  after a close that is already queued or holding — a FIFO mutex — where before it could land during the close
+  ahead of the load: the window is not closed, and the odds shift toward the close, i.e. toward the mislabel; the
+  invariant's "stored under the mutex" is what that buys, at that cost), the row
   closes `Graceful` though the daemon's stop — the wall clock's or destroy's — caused it. Ruled
   acceptable in s1-7: `sent` means dispatched only. Hermetic pins script the flag, so the wiring from
   `spawn` (one `late_sent` shared by `stop_vm_classified` and the loop) is pinned by no test: it takes a

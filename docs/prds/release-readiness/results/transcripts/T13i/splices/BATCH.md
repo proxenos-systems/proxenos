@@ -116,7 +116,7 @@ and `dfc80208` (S1's 35 splices, the same mutations on the earlier pin text) are
 
 Ten splices over the destroy hint and the three-way stop answer, made by `run.py make` at that tree (then commit
 `3f6277f2`, amended twice for its trailers with the tree unchanged — `80699efa` is the same tree) and run by `run.py run`
-with a fresh control (`.claude/logs/s2-splices-3f6277f2.log`, 19:49:50–19:53:18 PST 11-01). Which rows hold at which sha: rows 16, 17
+with a fresh control (`.claude/logs/s2-splices-3f6277f2.log`, 19:49:50–19:53:18 PST 11-01). Which rows hold at which sha: rows 39, 40
 and 41 (`late-upgrade-never-stores`, `late-upgrade-always-stores`, `observed-ignores-late-sent`) were proved at
 `de760bb5` and their patch files no longer apply at `b7dde919` (the fix changed `late_upgrade`'s flag to the `on_sent`
 closure and `observed_reason`'s arity around that line); rows 58, 59 and 60 are the same semantic mutations re-authored at
@@ -161,21 +161,27 @@ Digests of the eleven patch files (sha256):
 Five splices over the fourth delta's fix — the observed stop's trigger (finding 1), the late stores under the cleanup
 mutex (finding 2) — made by `run.py make` at that tree and run by `run.py run` with a fresh control
 (`.claude/logs/s2-splices-6b68a9a7.log`, 20:40:18–20:42:40 PST 11-01). Rows 62 (`observed-stopped-with-the-prior-state`)
-and 63 (`late-store-skips-the-mutex`) are new mutations; rows 64, 65 and 66 are rows 49, 58 and 59's mutations
+and 63 (`late-store-skips-the-mutex`) are new mutations; rows 64, 65 and 66 are rows 50, 58 and 59's mutations
 re-authored over the lines this fix changed (`-trigger`, `-under-gate`).
-Which rows hold at which sha, continued: rows 49, 58 and 59 held at `b7dde919` and no longer apply at `788a831e`;
+Which rows hold at which sha, continued: rows 50, 58 and 59 held at `b7dde919` and no longer apply at `788a831e`
+(corrected by the fifth delta, finding 1: this section's first text named 49 — the control — and the section above
+named 16/17 — the untouched `backlog-*` splices — by mistake; both now name the rows whose patches fail to apply);
 rows 64, 65 and 66 are the same semantic mutations proved there; every other row's patch applies at `788a831e` except
-the six already superseded (16, 17, 41 at `de760bb5`; 49, 58, 59 at `b7dde919`). The round's two live pins
+the six already superseded (39, 40, 41 at `de760bb5`; 50, 58, 59 at `b7dde919`). The round's two live pins
 (`an_unconfirmed_create_rollback_keeps_the_vm_for_its_supervisor`, unedited this round;
 `a_destroy_that_finds_the_guest_stopped_hands_the_exit_to_its_supervisor`, rewritten through `destroy`) ran 2/2
-under the mac-dev lock 20:34:29–20:35:06 PST (`.claude/logs/s2-live-fixround4-pins.log`) on the committed file.
+under the mac-dev lock 20:34:29–20:35:06 PST (`.claude/logs/s2-live-fixround4-pins-6b68a9a7.log`), four minutes before
+the commit, on a working tree whose `native_macos_vm.rs` had sha256
+`ab86fe1d722cbf03…` (the full digest is in the fix's message) — the digest
+`git show 6b68a9a7:crates/proxenos-sandbox/src/backend/native_macos_vm.rs` hashes to as well, so the run was on the
+committed test body (the fifth delta's finding 6 asked for this to be in the record).
 
 | # | splice | file | mutation | filter / pin | run id | verdict |
 |---|---|---|---|---|---|---|
 | 61 | CONTROL (the fourth-delta fix round) | (clean tree) | none | `package(proxenos-avf) | package(proxenos-sandbox)` | `20261102-044018Z-41631-000000` | violated |
 | 62 | `observed-stopped-with-the-prior-state` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the observed case records with the state before this attempt (a Paused VM's stop reads Graceful; the fourth delta's finding 1) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_stop_refused_on_a_stopped_vm_records_the_observation_not_the_attempt)` | `20261102-044103Z-43548-000000` | met |
 | 63 | `late-store-skips-the-mutex` | `crates/proxenos-sandbox/src/backend/native_macos_vm.rs` | a late flag store does not wait for the cleanup mutex | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_late_store_waits_for_the_cleanup_mutex)` | `20261102-044122Z-44073-000000` | met |
-| 64 | `observed-stopped-as-the-attempts-own-trigger` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | a guard that found the VM stopped is recorded as the attempt's own stop (WallClockExceeded on a guest poweroff) (row 49's mutation re-authored over the arm's `Some(trigger)`) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_stop_refused_on_a_stopped_vm_records_the_observation_not_the_attempt)` | `20261102-044042Z-42848-000000` | met |
+| 64 | `observed-stopped-as-the-attempts-own-trigger` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | a guard that found the VM stopped is recorded as the attempt's own stop (WallClockExceeded on a guest poweroff) (row 50's mutation re-authored over the arm's `Some(trigger)`) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_stop_refused_on_a_stopped_vm_records_the_observation_not_the_attempt)` | `20261102-044042Z-42848-000000` | met |
 | 65 | `late-upgrade-never-stores-under-gate` | `crates/proxenos-sandbox/src/backend/native_macos_vm.rs` | a late Ok dispatch never upgrades the sticky stop_sent (row 58's mutation re-authored over the async `on_sent`) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_late_dispatch_sets_late_sent_only_on_ok)` | `20261102-044142Z-44579-000000` | met |
 | 66 | `late-upgrade-always-stores-under-gate` | `crates/proxenos-sandbox/src/backend/native_macos_vm.rs` | a late Err dispatch upgrades stop_sent too (row 59's mutation re-authored over the async `on_sent`) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_late_dispatch_sets_late_sent_only_on_ok)` | `20261102-044213Z-45403-000000` | met |
 
