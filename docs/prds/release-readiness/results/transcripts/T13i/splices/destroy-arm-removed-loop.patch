@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+index 8dd90c67..f0088a05 100644
+--- a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
++++ b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+@@ -377,7 +377,6 @@ fn observed_reason(
+     match enforcing {
+         Some(Trigger::Paused) => paused_reason(),
+         Some(Trigger::WallClock) if stop_sent => TerminationReason::WallClockExceeded,
+-        _ if destroy_sent => TerminationReason::Killed { signal: 9 },
+         _ => TerminationReason::Graceful,
+     }
+ }

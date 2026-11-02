@@ -90,7 +90,8 @@ Added 2026-10-29 at HEAD `ba2a7d69`, which changes only the integration test fil
 - re-authored at HEAD `8319ba75`, the same way as A1 (only the `index` line changed).
 - re-authored again at HEAD `5b750ef4`, because the old patch applied only at a 2-line offset. It is the same edits.
 - re-authored at HEAD `07e22049`: only the rollback's call is removed, and the `#[allow(dead_code)]` is dropped because the close still calls it.
-- patch: `A2-avf-rollback-drops-the-forfeit.patch`, sha256 `9d11387cdf177bb8c4992cc106d9bee77e7c687f31c5582c01d810061679fda5` (at 5b750ef4 `5d862c1c…`; at 8319ba75 `1be81c68…`; at 7879c629 `e1c641a1…`)
+- re-authored at HEAD `3f6277f2` (#796's third-delta fix round; tree `b7dde919`, commit `80699efa` after its trailer amends): the same one-line removal, the old patch applied only at a −30 line offset. Run there through the sibling pin named below, `test(/(^|::)an_unconfirmed_create_rollback_keeps_the_vm_for_its_supervisor$/)`, live under the mac-dev lock: run `20261102-035453Z-94912-000000`, MET (red: `assert_eq!(rig.pending(id).await, [false; 4])`, left `[true; 4]`) — the sibling's `Re-verified:` on `80699efa`, which extended it with the destroy hint's store and read-back.
+- patch: `A2-avf-rollback-drops-the-forfeit.patch`, sha256 `923e85b65f75eeab09d77b24fe4535237e2b8bb0e88df4bc5838f8720bcce834` (at 07e22049 `9d11387c…`; at 5b750ef4 `5d862c1c…`; at 8319ba75 `1be81c68…`; at 7879c629 `e1c641a1…`)
 - spliced `crates/proxenos-sandbox/src/backend/native_macos_vm.rs`: `69e89d7e68a67311812d90a49d5cc56df97239c29ca2904c6e99d40e593c2215`
 - unspliced: `ad54396ef8f9f893bf0265c9fa22cbe3959dd8ed3a848f0bbe48fea90257ee84`
 - filter: `test(/(^|::)the_create_rollback_forfeits_the_handshake_before_its_stop$/)`

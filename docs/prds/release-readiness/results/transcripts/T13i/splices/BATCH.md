@@ -111,3 +111,47 @@ and `dfc80208` (S1's 35 splices, the same mutations on the earlier pin text) are
 - `stophandle-settled-takes-early.patch` `35f2da5713d995f661e101bc16793d15b6b7dffc38defb81c918a18130051052`
 - `warn-every-refusal.patch` `142eeef1311bd741f3c1081b5082dc75cbde6547e9842f144ffb9857feebf8f8`
 - `warn-once-per-process.patch` `429f69af1f3c57a6de3a730911fc4139f3fbf3ae2a40aac711bd2148e35f5fae`
+
+## The fix round for #796's third delta (findings 1 and 2), at tree `b7dde919` (commit `80699efa`)
+
+Ten splices over the destroy hint and the three-way stop answer, made by `run.py make` at that tree (then commit
+`3f6277f2`, amended twice for its trailers with the tree unchanged — `80699efa` is the same tree) and run by `run.py run`
+with a fresh control (`.claude/logs/s2-splices-3f6277f2.log`, 19:49:50–19:53:18 PST 11-01). Which rows hold at which sha: rows 16, 17
+and 41 (`late-upgrade-never-stores`, `late-upgrade-always-stores`, `observed-ignores-late-sent`) were proved at
+`de760bb5` and their patch files no longer apply at `b7dde919` (the fix changed `late_upgrade`'s flag to the `on_sent`
+closure and `observed_reason`'s arity around that line); rows 58, 59 and 60 are the same semantic mutations re-authored at
+`b7dde919` (`-on-sent`, `-fix-round`) and proved there — the `de760bb5` files stay as they were, their digests above.
+Every other row's patch applies at both. The hermetic pins they fire are named in the filter column; the
+live pins of the round (`an_unconfirmed_create_rollback_keeps_the_vm_for_its_supervisor`, extended, and
+`a_destroy_that_finds_the_guest_stopped_hands_the_exit_to_its_supervisor`, new) ran 2/2 under the mac-dev lock
+19:44:37–19:45:02 PST (`.claude/logs/s2-live-fixround3-pins.log`) on the same file; the extended pin's discrimination is
+T13e's live splice A2 re-authored at that head (run `20261102-035453Z-94912-000000`, MET; recorded in T13e's BATCH.md).
+
+| # | splice | file | mutation | filter / pin | run id | verdict |
+|---|---|---|---|---|---|---|
+| 49 | CONTROL (the fix round) | (clean tree) | none | `package(proxenos-avf) | package(proxenos-sandbox)` | `20261102-034952Z-85686-000000` | violated |
+| 50 | `observed-stopped-as-the-attempts-own` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | a guard that found the VM stopped is recorded as the attempt's own stop (WallClockExceeded on a guest poweroff) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_stop_refused_on_a_stopped_vm_records_the_observation_not_the_attempt)` | `20261102-035012Z-86708-000000` | met |
+| 51 | `refused-stopped-unconfirmed` | `crates/proxenos-sandbox/src/backend/native_macos_vm.rs` | Refused{Stopped} stays an unconfirmed stop (the finding's pre-fix shape) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::classify_stop_error_table)` | `20261102-035028Z-87256-000000` | met |
+| 52 | `destroy-arm-removed-table` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | a destroy's sent stop is recorded Graceful (the pre-fix shape), the table | `package(proxenos-sandbox) & test(=backend::vm_supervisor_task::tests::observed_reason_precedence_table)` | `20261102-035044Z-87748-000000` | met |
+| 53 | `destroy-arm-removed-loop` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | a destroy's sent stop is recorded Graceful (the pre-fix shape), the production loop | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_destroys_sent_stop_labels_the_vm_it_then_stops_killed)` | `20261102-035101Z-88325-000000` | met |
+| 54 | `destroy-over-wall-clock` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the destroy hint outranks the wall clock's own sent stop | `package(proxenos-sandbox) & test(=backend::vm_supervisor_task::tests::observed_reason_precedence_table)` | `20261102-035116Z-88758-000000` | met |
+| 55 | `destroy-claims-on-the-observation` | `crates/proxenos-sandbox/src/backend/native_macos_vm.rs` | a destroy that finds the guest stopped claims the row (its kill over the real exit) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::record_destroy_stop_table)` | `20261102-035132Z-89228-000000` | met |
+| 56 | `destroy-hint-never-stored` | `crates/proxenos-sandbox/src/backend/native_macos_vm.rs` | a sent failure leaves no hint | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::record_destroy_stop_table)` | `20261102-035149Z-89729-000000` | met |
+| 57 | `destroy-hint-on-every-failure` | `crates/proxenos-sandbox/src/backend/native_macos_vm.rs` | a refused or thrown stop leaves the hint too (a guest exit after it reads Killed) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::record_destroy_stop_table)` | `20261102-035206Z-90194-000000` | met |
+| 58 | `late-upgrade-never-stores-on-sent` | `crates/proxenos-sandbox/src/backend/native_macos_vm.rs` | a late Ok dispatch never upgrades the sticky stop_sent | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_late_dispatch_sets_late_sent_only_on_ok)` | `20261102-035223Z-90675-000000` | met |
+| 59 | `late-upgrade-always-stores-on-sent` | `crates/proxenos-sandbox/src/backend/native_macos_vm.rs` | a late Err dispatch upgrades stop_sent too | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_late_dispatch_sets_late_sent_only_on_ok)` | `20261102-035253Z-91428-000000` | met |
+| 60 | `observed-ignores-late-sent-fix-round` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | row 41's mutation at `b7dde919`: the close reads `stop_sent` alone, never `late_sent` | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_dispatch_returning_after_its_timeout_labels_the_stopped_vm_the_wall_clocks)` | `20261102-040045Z-14556-000000` | met (its own control `20261102-040023Z-13612-000000` violated; `.claude/logs/s2-splices-80699efa-row41.log`, 20:00:23–20:01:03 PST) |
+
+Digests of the eleven patch files (sha256):
+
+- `observed-stopped-as-the-attempts-own.patch` `b5b499dba7d37202f7f2d2227dea6aa7989a20ffa074689bee9f12d64ef4749e`
+- `refused-stopped-unconfirmed.patch` `fde6d328bd87466c18ac968a79a0190b917ec0c6999c03bdf032efd632b451d1`
+- `destroy-arm-removed-table.patch` `c683f180f1d76d6119dba3a63835100ace91241d51cff526b8d378450aaa9805`
+- `destroy-arm-removed-loop.patch` `c683f180f1d76d6119dba3a63835100ace91241d51cff526b8d378450aaa9805`
+- `destroy-over-wall-clock.patch` `f3f1dc12a60a2bc08d34a4625ee9f523f03fd655bb6cd95b81087610fd69c471`
+- `destroy-claims-on-the-observation.patch` `f69045b683a3a4eaefaaba004fedb6e51a429298bdd5d5ceb764199571af825f`
+- `destroy-hint-never-stored.patch` `362d1dd8222aef2c39e50a0da722203819143364afaf75bd800991d4579adabc`
+- `destroy-hint-on-every-failure.patch` `9c1636b471223d906ed488e7739e300d23d7023a99de8d4613b63e4bd1510cb5`
+- `late-upgrade-never-stores-on-sent.patch` `f8ae3ec7954c6ad87863ca647293d66b88325d5da9508e1722a03f8e175cf40d`
+- `late-upgrade-always-stores-on-sent.patch` `2fa1598accc63f9eaac385e8183605191088be56b417735f5518c21703e91277`
+- `observed-ignores-late-sent-fix-round.patch` `338b15336f6d6d4b2bcb6b772db0173123836ee3ddbe908861b42902b91cc269`
