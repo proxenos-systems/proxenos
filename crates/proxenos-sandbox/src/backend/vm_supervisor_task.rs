@@ -37,42 +37,48 @@
 //! caller: a hung queue parks one blocking thread for that VM, with
 //! no detection (`owed/release-readiness/t13/40`).
 //!
-//! ## Termination-reason decision tree (Decision 7, brief)
+//! ## The termination reason: one function
 //!
-//! - `gate.destroy_owns_cleanup == true` → no audit, exit silently
-//!   (destroy() owns the row).
-//! - Wall-clock arm fired, or the VM entered `Paused` (unexpected —
-//!   we never call `pause`) → stop the VM. Only an OBSERVED stop
-//!   closes the row: `stop()` returned `Ok(Stopped)` (its handler
-//!   answered) → `WallClockExceeded`, or `BackendError { msg: "vm
-//!   entered paused state unexpectedly" }`; `Ok(ObservedStopped)`
-//!   (the `canStop` guard found the VM already `Stopped`, read in the
-//!   same queue block — an observation, not this attempt's doing) →
-//!   recorded like a polled `Stopped`, below. An unconfirmed stop
-//!   records and releases nothing and is retried on the shared backoff
-//!   (future/0118, the native-Linux arm's rule).
-//! - VM state → `Error` → `BackendError { msg: "avf error state" }`.
-//! - VM state → `Stopped` → the reason of what came before it, attempt
-//!   or none: the Paused reason if a Paused VM started the stop, else
-//!   `WallClockExceeded` if any attempt SENT the stop (a dispatched stop
-//!   whose handler did not answer in time, or a dispatch that timed out
-//!   and then returned `Ok` — `late_sent`, set by the attempt's own task
-//!   when the queue un-sticks), else `Killed { signal: 9 }` if an
-//!   unconfirmed `destroy()` SENT its stop (`gate.destroy_signalled`, the
-//!   native-Linux hint: set by destroy on a sent failure, or by its
-//!   late-returning dispatch — no supervisor attempt need have run), else
-//!   `Graceful`.
+//! `gate.destroy_owns_cleanup == true` → no audit, exit silently (destroy()
+//! owns the row). Otherwise the row closes only on an OBSERVED stop or a
+//! terminal state, and `exit_reason` alone decides what it records (the
+//! operator's rulings, 2026-11-01: the structure, relayed by proxenos-cf, and
+//! rr-avf-port-s3-1 for its rows). The arms that close call it and keep no
+//! precedence of their own:
 //!
-//! Precedence for any close the supervisor records: `Error` state >
-//! the Paused reason > `WallClockExceeded` (sent) > `Killed { 9 }`
-//! (destroy's stop sent) > `Graceful` — the native-Linux order
-//! (`supervisor_task::observed_reason`'s twin), pinned by
-//! `observed_reason_precedence_table`, and the same on all three arms
-//! that record an observed `Stopped` (polled, re-read under the gate,
-//! and the guard's own `ObservedStopped`): a Paused VM that a destroy's
-//! late stop then stopped records the Paused reason, not `Killed { 9 }`
-//! — ruled rr-avf-port-s2-14 (2); the destroy's own record is t11/06's
-//! gap on every path.
+//! 1. `BackendError { msg: "avf error state" }` if a read saw `Error`;
+//! 2. else `BackendError { msg: "vm entered paused state unexpectedly" }` if
+//!    any read of this loop saw `Paused` (we never call `pause`): the poll's,
+//!    an enforcing poll's or the re-read under the gate's, and it stays counted;
+//! 3. else `WallClockExceeded` if a supervisor attempt SENT the stop: a
+//!    dispatched stop whose handler did not answer in time, a dispatch that
+//!    timed out and then returned `Ok` (`late_sent`, set by the attempt's own
+//!    task when the queue un-sticks), or the handler answering this attempt;
+//! 4. else `Killed { signal: 9 }` if an unconfirmed `destroy()` SENT its stop
+//!    (`gate.destroy_signalled`, the native-Linux hint: set by destroy on a
+//!    sent failure, or by its late-returning dispatch);
+//! 5. else `Graceful`.
+//!
+//! Which arm closes is not an input, except that the handler's answer
+//! (`Exit::StopAnswered`) means this attempt's stop was sent. A `Stopped` seen
+//! by the poll, by the re-read under the gate or by the stop's `canStop` guard
+//! (`StopOutcome::ObservedStopped`, read in the same queue block) is one
+//! input. A Paused VM stopped by a destroy's late stop records the Paused
+//! reason, not `Killed { 9 }` (ruled rr-avf-port-s2-14 (2)); the destroy's own
+//! record is t11/06's gap on every path. `exit_reason_table` pins every
+//! combination. That a Paused VM can be stopped at all (`canStop` true) is
+//! assumed, not measured: nothing live pauses a VM.
+//!
+//! Two reads inside the stop itself do not reach `paused_seen` (ruled
+//! rr-avf-port-s3-2 (2)): a refusal's `Paused` state, which
+//! `classify_stop_error` drops, and `proxenos_avf`'s read of a failed answer.
+//! A VM only they saw as `Paused` is noted by the next enforcing poll, so the
+//! window is a `Stopped` inside the poll's 100 ms pace.
+//!
+//! The VM entering `Paused` starts a stop, as the wall clock does. An
+//! unconfirmed stop records and releases nothing and is retried on the shared
+//! backoff (future/0118, the native-Linux arm's rule); `Paused` is not
+//! terminal while a stop is enforced, so the poll keeps its pace.
 //!
 //! No memory-limit / OOM branch: AVF doesn't expose the guest's
 //! cgroup state to the host. If the guest exhausts its memory,
@@ -339,8 +345,7 @@ pub(super) struct StopFailure {
 /// the `canStop` guard found the VM already `Stopped`, read in the same
 /// queue block (`AvfError::Refused { state: Stopped }`) — an observation
 /// of a stop that was not this attempt's, recorded as a polled `Stopped`
-/// would be (`observed_reason`): the guest's own, unless an earlier attempt
-/// had sent one. The same observation `StopHandle::settled` makes of a
+/// would be (`exit_reason`). The same observation `StopHandle::settled` makes of a
 /// failed answer on a VM that reads `Stopped`, minus settled's attribution
 /// (its stop was sent; this one was refused) — #796's third delta, finding 2.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -349,47 +354,35 @@ pub(super) enum StopOutcome {
     ObservedStopped,
 }
 
-/// What a supervisor stop is enforcing — the reason an observed stop
-/// records.
-#[derive(Debug, Clone, Copy)]
-enum Trigger {
-    WallClock,
-    Paused,
+/// How the close knows the VM is done. A `Stopped` read and the guard's
+/// `ObservedStopped` are one input: the arm that saw it decides nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Exit {
+    /// A read (the poll, the re-read under the gate, the `canStop` guard) saw
+    /// `Stopped`.
+    Stopped,
+    /// A read saw `Error`. The guard has no such case: a refusal on an errored
+    /// VM is an unconfirmed attempt, and the next read records the `Error`.
+    Error,
+    /// This attempt's stop handler answered: its stop was sent.
+    StopAnswered,
 }
 
-impl Trigger {
-    fn reason(self) -> TerminationReason {
-        match self {
-            Self::WallClock => TerminationReason::WallClockExceeded,
-            Self::Paused => paused_reason(),
-        }
-    }
-}
-
-fn paused_reason() -> TerminationReason {
-    TerminationReason::BackendError("vm entered paused state unexpectedly".into())
-}
-
-/// The reason for a `Stopped` or `Error` state the supervisor
-/// OBSERVED, given the attempts before it (the module doc's
-/// precedence). `destroy_sent` is `gate.destroy_signalled`: an
-/// unconfirmed `destroy()` whose stop is known to have gone out, so a
-/// VM it then stopped is recorded `Killed { 9 }` and never the guest's
-/// own exit (the native-Linux hint; #796's third delta, finding 1).
-fn observed_reason(
-    errored: bool,
-    enforcing: Option<Trigger>,
-    stop_sent: bool,
-    destroy_sent: bool,
-) -> TerminationReason {
-    if errored {
-        return TerminationReason::BackendError("avf error state".into());
-    }
-    match enforcing {
-        Some(Trigger::Paused) => paused_reason(),
-        Some(Trigger::WallClock) if stop_sent => TerminationReason::WallClockExceeded,
-        _ if destroy_sent => TerminationReason::Killed { signal: 9 },
-        _ => TerminationReason::Graceful,
+/// The reason for every close the supervisor records, and the only place that
+/// decides one (the module doc's order). `sent` is any earlier attempt's sent
+/// stop, `destroy_sent` is `gate.destroy_signalled`. Pure; `exit_reason_table`
+/// pins every combination.
+fn exit_reason(exit: Exit, paused_seen: bool, sent: bool, destroy_sent: bool) -> TerminationReason {
+    if exit == Exit::Error {
+        TerminationReason::BackendError("avf error state".into())
+    } else if paused_seen {
+        TerminationReason::BackendError("vm entered paused state unexpectedly".into())
+    } else if sent || exit == Exit::StopAnswered {
+        TerminationReason::WallClockExceeded
+    } else if destroy_sent {
+        TerminationReason::Killed { signal: 9 }
+    } else {
+        TerminationReason::Graceful
     }
 }
 
@@ -413,13 +406,14 @@ async fn run<S, SF, F, Fut>(
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Result<StopOutcome, StopFailure>>,
 {
-    // future/0118: the stop is ENFORCED until it is observed, not
-    // issued once. `enforcing` is set by the first unconfirmed attempt
-    // and keeps its trigger; `stop_sent` is sticky across attempts, and
-    // `late_sent` is set by an attempt whose dispatch timed out and then
-    // returned `Ok` (the queue un-stuck): that VM's stop is ours too.
+    // future/0118: the stop is ENFORCED until it is observed, not issued
+    // once. `enforcing` is set by the first unconfirmed attempt; `stop_sent` is
+    // sticky across attempts, and `late_sent` is set by an attempt whose
+    // dispatch timed out and then returned `Ok` (the queue un-stuck): that VM's
+    // stop is ours too. `paused_seen` is every read's, and sticky.
     let mut deadline = tokio::time::Instant::now() + ctx.wall_time;
-    let mut enforcing: Option<Trigger> = None;
+    let mut enforcing = false;
+    let mut paused_seen = false;
     let mut stop_sent = false;
     let mut failed_attempts: u32 = 0;
     loop {
@@ -427,7 +421,7 @@ async fn run<S, SF, F, Fut>(
         // never stopped again into `Refused` at the deadline.
         let event = tokio::select! {
             biased;
-            observed = state_poll_loop(&state, enforcing.is_some()) => Event::Observed(observed),
+            observed = state_poll_loop(&state, enforcing, &mut paused_seen) => Event::Observed(observed),
             _ = tokio::time::sleep_until(deadline) => Event::Deadline,
         };
         let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
@@ -441,81 +435,56 @@ async fn run<S, SF, F, Fut>(
             return;
         }
 
-        // Read at each close, not once per round: a late dispatch that
-        // returns while this round's read is in flight still labels the
+        // The flags are read at each close, not once per round: a late dispatch
+        // that returns while this round's read is in flight still labels the
         // `Stopped` it caused (the window left is the store racing this load).
         // The destroy hint is read the same way: destroy's own late dispatch
         // stores it from its task.
-        let sent = || stop_sent || late_sent.load(Ordering::Acquire);
-        let destroy_sent = || ctx.gate.destroy_signalled.load(Ordering::Acquire);
-        let polled_pause = match event {
-            Event::Observed(Outcome::Paused) => true,
+        let reason = |exit, paused_seen| {
+            exit_reason(
+                exit,
+                paused_seen,
+                stop_sent || late_sent.load(Ordering::Acquire),
+                ctx.gate.destroy_signalled.load(Ordering::Acquire),
+            )
+        };
+        match event {
             Event::Observed(Outcome::Stopped) => {
-                return close(
-                    &ctx,
-                    observed_reason(false, enforcing, sent(), destroy_sent()),
-                )
-                .await;
+                return close(&ctx, reason(Exit::Stopped, paused_seen)).await;
             }
             Event::Observed(Outcome::Error) => {
-                return close(
-                    &ctx,
-                    observed_reason(true, enforcing, sent(), destroy_sent()),
-                )
-                .await;
+                return close(&ctx, reason(Exit::Error, paused_seen)).await;
             }
-            Event::Deadline => false,
-        };
-        // Read again under the gate: a VM that stopped since the last
-        // poll is an observation, not a stop target. A read that observed
-        // nothing is not one either: the stop attempt goes ahead.
-        let state_now = state().await;
-        match state_now {
+            Event::Observed(Outcome::Paused) | Event::Deadline => {}
+        }
+        // Read again under the gate: a VM that stopped since the last poll is
+        // an observation, not a stop target. A read that observed nothing is
+        // not one either: the stop attempt goes ahead.
+        match state().await {
             Some(VmState::Stopped) => {
-                return close(
-                    &ctx,
-                    observed_reason(false, enforcing, sent(), destroy_sent()),
-                )
-                .await;
+                return close(&ctx, reason(Exit::Stopped, paused_seen)).await;
             }
             Some(VmState::Error) => {
-                return close(
-                    &ctx,
-                    observed_reason(true, enforcing, sent(), destroy_sent()),
-                )
-                .await;
+                return close(&ctx, reason(Exit::Error, paused_seen)).await;
             }
+            Some(VmState::Paused) => paused_seen = true,
             _ => {}
         }
-        // The first attempt's cause decides, and later attempts keep it. A
-        // pause, polled or seen here at the wall clock, outranks the wall
-        // clock (the precedence puts its reason above `WallClockExceeded`).
-        let trigger = enforcing.unwrap_or(if polled_pause || state_now == Some(VmState::Paused) {
-            Trigger::Paused
-        } else {
-            Trigger::WallClock
-        });
 
         match stop().await {
-            Ok(StopOutcome::Stopped) => return close(&ctx, trigger.reason()).await,
-            // The guard observed the VM stopped: not this attempt's stop. The
-            // reason is what started this attempt — `trigger` is `enforcing`
-            // when an earlier attempt set it, else this round's cause: a
-            // Paused VM keeps the Paused reason (a paused guest stops nothing
-            // itself); a wall clock's first attempt sent nothing, so the
-            // destroy hint or the guest's own (#796's fourth delta, finding 1).
+            Ok(StopOutcome::Stopped) => {
+                return close(&ctx, reason(Exit::StopAnswered, paused_seen)).await;
+            }
+            // The guard observed the VM stopped: not this attempt's stop, so
+            // a `Stopped` read like any other (#796's fourth delta, finding 1).
             Ok(StopOutcome::ObservedStopped) => {
-                return close(
-                    &ctx,
-                    observed_reason(false, Some(trigger), sent(), destroy_sent()),
-                )
-                .await;
+                return close(&ctx, reason(Exit::Stopped, paused_seen)).await;
             }
             Err(failure) => {
                 // Nothing recorded, nothing released: the entry, the
                 // observer, the channels and the egress policy all stay,
                 // and a destroy() between attempts is the ordinary call.
-                enforcing = Some(trigger);
+                enforcing = true;
                 stop_sent |= failure.sent;
                 failed_attempts = failed_attempts.saturating_add(1);
                 let retry_in = backoff(failed_attempts);
@@ -523,7 +492,7 @@ async fn run<S, SF, F, Fut>(
                     sandbox_id = %ctx.sandbox_id,
                     attempt = failed_attempts,
                     retry_in_secs = retry_in.as_secs(),
-                    trigger = ?trigger,
+                    paused_seen,
                     stop_sent = failure.sent,
                     error = %failure.message,
                     "supervisor: VM stop unconfirmed; the sandbox stays ACTIVE with its entry, \
@@ -601,11 +570,12 @@ enum Outcome {
 }
 
 /// Poll the VM's state every 100ms (Decision 6). Returns when a
-/// terminal state is observed. While `enforcing` a stop, `Paused` is
-/// not terminal: the poll would otherwise return at once on every
-/// pass, and the retry is the deadline's. Each read is awaited before
-/// the next tick, so the reads of one sandbox are sequential.
-async fn state_poll_loop<S, SF>(state: &S, enforcing: bool) -> Outcome
+/// terminal state is observed. Every `Paused` read is noted in `paused_seen`,
+/// which outlives this future: the `select!` drops it at the deadline. While
+/// `enforcing` a stop, `Paused` is not terminal: the poll would otherwise
+/// return at once on every pass, and the retry is the deadline's. Each read is
+/// awaited before the next tick, so the reads of one sandbox are sequential.
+async fn state_poll_loop<S, SF>(state: &S, enforcing: bool, paused_seen: &mut bool) -> Outcome
 where
     S: Fn() -> SF,
     SF: std::future::Future<Output = Option<VmState>>,
@@ -624,12 +594,15 @@ where
             ) => {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
-            Some(VmState::Paused) if enforcing => {
+            Some(VmState::Paused) => {
+                *paused_seen = true;
+                if !enforcing {
+                    return Outcome::Paused;
+                }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
             Some(VmState::Stopped) => return Outcome::Stopped,
             Some(VmState::Error) => return Outcome::Error,
-            Some(VmState::Paused) => return Outcome::Paused,
         }
     }
 }
@@ -639,104 +612,63 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
 
-    /// The module doc's precedence, every row: `Error` state > the Paused
-    /// reason > `WallClockExceeded` (sent) > `Killed { 9 }` (destroy's stop
-    /// sent) > `Graceful`. The native-Linux order; the destroy row is
-    /// #796's third delta, finding 1.
+    /// Every combination of `exit_reason`'s inputs, written out rather than
+    /// recomputed, in the operator's order: `Error` state > the Paused reason >
+    /// `WallClockExceeded` (sent, or the handler answered) > `Killed { 9 }`
+    /// (destroy's stop sent) > `Graceful` (rr-avf-port-s3-1, option 1). The doc
+    /// table's 120 cells are these 24 rows: the poll, the re-read and the guard
+    /// are `Stopped` or `Error`, and any Paused read is `paused_seen`. The
+    /// production-loop rows in `native_macos_vm`'s rig land here too.
     #[test]
-    fn observed_reason_precedence_table() {
-        let paused = paused_reason();
-        let error = TerminationReason::BackendError("avf error state".into());
-        type Row = (
-            &'static str,
-            bool,
-            Option<Trigger>,
-            bool,
-            bool,
-            TerminationReason,
-        );
-        let cases: [Row; 10] = [
-            (
-                "nothing",
-                false,
-                None,
-                false,
-                false,
-                TerminationReason::Graceful,
-            ),
-            (
-                "destroy sent",
-                false,
-                None,
-                false,
-                true,
-                TerminationReason::Killed { signal: 9 },
-            ),
-            (
-                "wall clock, not sent",
-                false,
-                Some(Trigger::WallClock),
-                false,
-                false,
-                TerminationReason::Graceful,
-            ),
-            (
-                "wall clock, not sent, destroy sent",
-                false,
-                Some(Trigger::WallClock),
-                false,
-                true,
-                TerminationReason::Killed { signal: 9 },
-            ),
-            (
-                "wall clock sent",
-                false,
-                Some(Trigger::WallClock),
-                true,
-                false,
-                TerminationReason::WallClockExceeded,
-            ),
-            (
-                "wall clock sent over destroy sent",
-                false,
-                Some(Trigger::WallClock),
-                true,
-                true,
-                TerminationReason::WallClockExceeded,
-            ),
-            (
-                "paused over everything but error",
-                false,
-                Some(Trigger::Paused),
-                true,
-                true,
-                paused.clone(),
-            ),
-            (
-                "paused, nothing sent",
-                false,
-                Some(Trigger::Paused),
-                false,
-                false,
-                paused,
-            ),
-            (
-                "error over all",
-                true,
-                Some(Trigger::Paused),
-                true,
-                true,
-                error.clone(),
-            ),
-            ("error alone", true, None, false, false, error),
+    fn exit_reason_table() {
+        use Exit::{Error, StopAnswered, Stopped};
+        let paused =
+            || TerminationReason::BackendError("vm entered paused state unexpectedly".into());
+        let error = || TerminationReason::BackendError("avf error state".into());
+        let wall = || TerminationReason::WallClockExceeded;
+        let killed = || TerminationReason::Killed { signal: 9 };
+        let graceful = || TerminationReason::Graceful;
+        #[rustfmt::skip]
+        let rows: [(Exit, bool, bool, bool, TerminationReason); 24] = [
+            // exit, paused_seen, sent, destroy_sent, reason
+            (Stopped,      false, false, false, graceful()),
+            (Stopped,      false, false, true,  killed()),
+            (Stopped,      false, true,  false, wall()),
+            (Stopped,      false, true,  true,  wall()),
+            (Stopped,      true,  false, false, paused()),
+            (Stopped,      true,  false, true,  paused()),
+            (Stopped,      true,  true,  false, paused()),
+            (Stopped,      true,  true,  true,  paused()),
+            (Error,        false, false, false, error()),
+            (Error,        false, false, true,  error()),
+            (Error,        false, true,  false, error()),
+            (Error,        false, true,  true,  error()),
+            (Error,        true,  false, false, error()),
+            (Error,        true,  false, true,  error()),
+            (Error,        true,  true,  false, error()),
+            (Error,        true,  true,  true,  error()),
+            (StopAnswered, false, false, false, wall()),
+            (StopAnswered, false, false, true,  wall()),
+            (StopAnswered, false, true,  false, wall()),
+            (StopAnswered, false, true,  true,  wall()),
+            (StopAnswered, true,  false, false, paused()),
+            (StopAnswered, true,  false, true,  paused()),
+            (StopAnswered, true,  true,  false, paused()),
+            (StopAnswered, true,  true,  true,  paused()),
         ];
-        for (what, errored, enforcing, sent, destroy_sent, want) in cases {
+        let mut inputs = std::collections::HashSet::new();
+        for (exit, paused_seen, sent, destroy_sent, want) in rows {
+            assert!(
+                inputs.insert((format!("{exit:?}"), paused_seen, sent, destroy_sent)),
+                "row {exit:?} {paused_seen} {sent} {destroy_sent} is listed twice"
+            );
             assert_eq!(
-                observed_reason(errored, enforcing, sent, destroy_sent),
+                exit_reason(exit, paused_seen, sent, destroy_sent),
                 want,
-                "{what}"
+                "{exit:?} paused_seen={paused_seen} sent={sent} destroy_sent={destroy_sent}"
             );
         }
+        assert_eq!(inputs.len(), 3 * 2 * 2 * 2, "every combination is a row");
     }
 
     /// A read that panicked observes nothing: `next` answers `None`, keeps
@@ -757,10 +689,12 @@ mod tests {
                 std::future::ready(if n == 0 { None } else { Some(VmState::Stopped) })
             }
         };
+        let mut paused_seen = false;
         assert!(matches!(
-            state_poll_loop(&source, false).await,
+            state_poll_loop(&source, false, &mut paused_seen).await,
             Outcome::Stopped
         ));
+        assert!(!paused_seen, "no read said Paused");
         assert_eq!(calls.load(Ordering::SeqCst), 2, "the None was polled past");
     }
 

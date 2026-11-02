@@ -1464,10 +1464,15 @@ See also `docs/architecture/sandboxing.md`,
   confirmed stop aborts the UVM's accept loops. On AVF a VM that entered `Paused`
   is stopped the same way; while a stop is being enforced, `Paused` is not
   terminal to the state poll. A close the AVF supervisor records follows one
-  precedence: the `Error` state (`BackendError("avf error state")`), then the
-  Paused reason if a Paused VM started the stop, then `WallClockExceeded` if any
-  attempt SENT the stop (a dispatched stop not seen `Stopped` in time; once sent,
-  always sent), else `Graceful`.
+  precedence, decided by one pure function (`vm_supervisor_task::exit_reason`;
+  the arms that close keep no precedence of their own; `exit_reason_table` pins
+  every combination): the `Error` state (`BackendError("avf error state")`), then
+  the Paused reason if any read of the supervisor's loop saw `Paused` (the poll's,
+  the enforcing poll's or the re-read under the gate's; once seen, always seen),
+  then `WallClockExceeded` if a supervisor attempt SENT the stop (a dispatched stop
+  not seen `Stopped` in time; once sent, always sent) or its handler answered, then
+  `Killed { signal: 9 }` if `destroy()`'s stop was sent
+  (`ExitGate.destroy_signalled`), else `Graceful`.
   Accepted residuals:
   - HCS: the observation is only as truthful as the helper. It replies `Ok` when
     both HCS stop calls failed (`owed/release-readiness/t6/04`).

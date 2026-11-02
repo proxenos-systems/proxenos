@@ -65,7 +65,7 @@ Firecracker peek: a destroy never records its own kill over a real exit):
   block (`AvfError::Refused { state: Stopped }`); `close_vm_with` answers `Closed::ObservedStopped`,
   claims nothing and destroy returns `Ok` while the row is still ACTIVE for at most one poll (a
   `get_sandbox` in that window reads ACTIVE); the supervisor then records the exit through
-  `observed_reason` and audits `sandbox.unexpected_termination`. Live pin:
+  `exit_reason` and audits `sandbox.unexpected_termination`. Live pin:
   `a_destroy_that_finds_the_guest_stopped_hands_the_exit_to_its_supervisor`.
 - **A sent-but-unconfirmed destroy.** The stop was dispatched but its handler did not confirm within
   the 12 s budget (`HandlerTimedOut`, or a dispatch that timed out and returned `Ok` later);

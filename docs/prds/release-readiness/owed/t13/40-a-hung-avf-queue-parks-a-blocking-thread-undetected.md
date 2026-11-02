@@ -27,7 +27,7 @@ If the framework's queue hangs, nothing detects it:
   return within the budget is `DispatchTimedOut` (`sent` false). If the block returns `Ok` afterwards,
   `late_upgrade` sets the attempt's flag — the supervisor's `late_sent`, or `destroy()`'s
   `ExitGate::destroy_signalled` hint (#796's third delta, finding 1) — which the supervisor loads at each close
-  (`observed_reason`). The window: the block runs (the queue un-stuck), the VM force-stops, and the poll's
+  (`exit_reason`). The window: the block runs (the queue un-stuck), the VM force-stops, and the poll's
   read behind it on the same queue returns `Stopped`; if the supervisor's load of `late_sent` at that close
   runs before the late task's store (the store follows the block's return through a `JoinHandle` on a
   tokio task; since #796's fourth delta it takes the cleanup mutex first, `store_under_gate`, so it is serialized

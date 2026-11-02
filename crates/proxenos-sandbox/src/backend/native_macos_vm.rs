@@ -1396,7 +1396,7 @@ impl NativeMacOsVmBackend {
     /// not answer in time, or the dispatch timed out and returned `Ok`
     /// later): `stop_vm_async` leaves the native-Linux reason hint,
     /// `ExitGate::destroy_signalled`, which the supervisor reads at its
-    /// close (`observed_reason`); a stop not known to have gone out
+    /// close (`exit_reason`); a stop not known to have gone out
     /// (`Refused`, `Threw`, a dispatch not seen to return, a panicked
     /// dispatch task — `AvfError::sent`'s false arms) leaves no hint,
     /// and the `Stopped` reads as the guest's own. A refusal whose state
@@ -1404,11 +1404,13 @@ impl NativeMacOsVmBackend {
     /// stopped in its own queue block, and the close claims NOTHING on it
     /// — no row, no `sandbox.destroyed`, the supervisor kept — because the
     /// VM had already stopped on its own and the supervisor records the
-    /// exit (`Graceful`, or `Killed { 9 }` from an earlier unconfirmed
-    /// destroy's hint, with `sandbox.unexpected_termination` either way;
-    /// this call returns `Ok` while the row is still ACTIVE for at most
-    /// one poll, so a `get_sandbox` in that window reads ACTIVE — the
-    /// Firecracker `Ok(false)` window, and t11/06's gap: the destroy's own
+    /// exit by `exit_reason`'s order (the Paused reason if a read saw
+    /// `Paused`, the wall clock's if an attempt sent, `Killed { 9 }` from an
+    /// earlier unconfirmed destroy's hint, else `Graceful`), with
+    /// `sandbox.unexpected_termination` either way (this call returns `Ok`
+    /// while the row is still ACTIVE for at most one poll, so a `get_sandbox`
+    /// in that window reads ACTIVE — the Firecracker `Ok(false)` window, and
+    /// t11/06's gap: the destroy's own
     /// capability and reason reach no audit event on this path either):
     /// the Firecracker rule for a VMM found exited before the signal
     /// (invariants.md §Firecracker; a destroy must not record its own kill
@@ -4330,6 +4332,20 @@ mod tests {
             );
         }
 
+        /// Waits for two more state reads. The counter ticks before its read,
+        /// so the second tick proves the first of them finished, on the state
+        /// the caller set before waiting.
+        async fn two_reads_later(&self) {
+            let reads = self.state_reads.load(Ordering::SeqCst);
+            tokio::time::timeout(StdDuration::from_secs(10), async {
+                while self.state_reads.load(Ordering::SeqCst) < reads + 2 {
+                    tokio::time::sleep(StdDuration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("the poll keeps reading while enforcing");
+        }
+
         async fn wait_for_close(&self) -> crate::SandboxRecord {
             for _ in 0..2000 {
                 let row = self.row().await;
@@ -4530,13 +4546,11 @@ mod tests {
 
     /// #796's third delta, finding 2, over the production loop: a stop the
     /// guard refuses because the VM already reads `Stopped` is an
-    /// observation, not the attempt's own stop — the row records the reason
-    /// of what started this attempt or the ones before it: the guest's own
-    /// (`Graceful`) when a wall clock's first attempt sent nothing, the wall
-    /// clock's when an earlier attempt sent a stop, and the Paused reason
-    /// when a Paused VM started the attempt (the fourth delta's finding 1: a
-    /// paused guest stops nothing itself, and recording with the state
-    /// BEFORE the attempt read `Graceful`). Treating it as `Ok(Stopped)`
+    /// observation, not the attempt's own stop — a `Stopped` read like any
+    /// other (`exit_reason`): the guest's own (`Graceful`) when nothing was
+    /// sent, the wall clock's when an earlier attempt sent a stop, and the
+    /// Paused reason when a read saw the VM Paused (the fourth delta's finding
+    /// 1: a paused guest stops nothing itself). Treating it as `Ok(Stopped)`
     /// would label a guest's own poweroff `WallClockExceeded` on the first
     /// row.
     #[tokio::test]
@@ -4711,6 +4725,119 @@ mod tests {
             "vm entered paused state unexpectedly".into(),
         ))
         .await;
+    }
+
+    /// rr-avf-port-s3-1, option 1, U1: the poll saw `Paused` and the re-read
+    /// under the gate then reads `Stopped`, so no attempt ever started. The
+    /// Paused reason still stands, with or without a destroy's hint: destroy
+    /// holds the cleanup mutex through its stop, so that hint can land exactly
+    /// here. Before the ruling this row read `Graceful`, or `Killed { 9 }`. An
+    /// `Error` at that re-read still outranks the pause.
+    #[tokio::test]
+    async fn a_reread_after_a_polled_pause_closes_the_row_by_the_order() {
+        let paused = TerminationReason::BackendError("vm entered paused state unexpectedly".into());
+        let error = TerminationReason::BackendError("avf error state".into());
+        for (hint, reread, want) in [
+            (false, VmState::Stopped, paused.clone()),
+            (true, VmState::Stopped, paused),
+            (true, VmState::Error, error),
+        ] {
+            let mut rig = AvfWallClockRig::new(VmState::Running).await;
+            rig.gate.destroy_signalled.store(hint, Ordering::Release);
+            let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let supervisor =
+                rig.spawn_supervisor_over(StdDuration::from_secs(600), avf_retry_slow, move || {
+                    if reads.fetch_add(1, Ordering::SeqCst) == 0 {
+                        VmState::Paused
+                    } else {
+                        reread
+                    }
+                });
+            rig.wait_for_close().await;
+            join_supervisor(supervisor).await;
+            rig.assert_closed(want).await;
+            rig.assert_no_stop(StdDuration::from_millis(100)).await;
+        }
+    }
+
+    /// rr-avf-port-s3-1, option 1, U2 at the poll: a wall-clock attempt failed,
+    /// the poll then read `Paused` while enforcing (not terminal, the pace
+    /// unchanged) and later `Stopped`. That read counts, and stays counted: a VM
+    /// that reads `Running` again in between keeps the Paused reason.
+    #[tokio::test]
+    async fn a_pause_the_enforcing_poll_saw_outranks_the_wall_clock() {
+        for (failure, resumed) in [
+            (not_sent as fn() -> StopFailure, false),
+            (sent, false),
+            (not_sent, true),
+            (sent, true),
+        ] {
+            let mut rig = AvfWallClockRig::new(VmState::Running).await;
+            let supervisor = rig.spawn_supervisor(StdDuration::from_millis(20), avf_retry_slow);
+            let first = rig.next_stop("the wall clock's first attempt").await;
+            rig.set_state(VmState::Paused);
+            first.send(Err(failure())).unwrap();
+            rig.two_reads_later().await;
+            if resumed {
+                rig.set_state(VmState::Running);
+                rig.two_reads_later().await;
+            }
+            rig.set_state(VmState::Stopped);
+            rig.wait_for_close().await;
+            join_supervisor(supervisor).await;
+            rig.assert_closed(TerminationReason::BackendError(
+                "vm entered paused state unexpectedly".into(),
+            ))
+            .await;
+            rig.assert_no_stop(StdDuration::from_millis(100)).await;
+        }
+    }
+
+    /// rr-avf-port-s3-1, option 1, U2 at the retry: a wall-clock attempt failed
+    /// and ONLY the re-read under the gate saw `Paused`: after the failure the
+    /// poll reads `Running`, sleeps its 100 ms, and the 50 ms retry's deadline
+    /// fires first, so the next read is the re-read. Whether the guard then
+    /// finds the VM `Stopped` or the handler answers, and whether or not the
+    /// first attempt was sent, the row is the Paused reason. Before the ruling
+    /// the guard's unsent row read `Graceful` on a paused VM. The clock is real:
+    /// a runtime stalled past that 100 ms lets the poll see the pause first,
+    /// which records the same reason.
+    #[tokio::test]
+    async fn a_pause_seen_at_the_retrys_reread_outranks_the_wall_clock() {
+        use std::sync::atomic::AtomicUsize;
+        for failure in [not_sent as fn() -> StopFailure, sent] {
+            for answer in [StopOutcome::ObservedStopped, StopOutcome::Stopped] {
+                let mut rig = AvfWallClockRig::new(VmState::Running).await;
+                let reads = Arc::new(AtomicUsize::new(0));
+                let paused_from = Arc::new(AtomicUsize::new(usize::MAX));
+                let supervisor =
+                    rig.spawn_supervisor_over(StdDuration::from_millis(20), avf_retry_fast, {
+                        let reads = Arc::clone(&reads);
+                        let paused_from = Arc::clone(&paused_from);
+                        move || {
+                            let read = reads.fetch_add(1, Ordering::SeqCst) + 1;
+                            if read >= paused_from.load(Ordering::SeqCst) {
+                                VmState::Paused
+                            } else {
+                                VmState::Running
+                            }
+                        }
+                    });
+                let first = rig.next_stop("the wall clock's first attempt").await;
+                // The next read is the poll's; the one after it, the re-read's.
+                paused_from.store(reads.load(Ordering::SeqCst) + 2, Ordering::SeqCst);
+                first.send(Err(failure())).unwrap();
+                let retry = rig.next_stop("the retry").await;
+                retry.send(Ok(answer)).unwrap();
+                rig.wait_for_close().await;
+                join_supervisor(supervisor).await;
+                rig.assert_closed(TerminationReason::BackendError(
+                    "vm entered paused state unexpectedly".into(),
+                ))
+                .await;
+                rig.assert_no_stop(StdDuration::from_millis(100)).await;
+            }
+        }
     }
 
     /// future/0155's fault: refuses exactly the `sandbox.created` append and

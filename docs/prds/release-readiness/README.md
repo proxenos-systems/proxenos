@@ -2043,12 +2043,20 @@ operator's ruling of 2026-10-21, a dated paraphrase.)*
     gave the AVF precedence a step between `WallClockExceeded` and `Graceful`
     — `Killed { 9 }` when an unconfirmed `destroy()`'s stop is known to have
     gone out, `ExitGate.destroy_signalled`, the native-Linux hint this tier
-    had carried no analog of; pinned by `observed_reason_precedence_table`.
-    Its fourth-delta fix `6b68a9a7` made the arm that records a stop the
+    had carried no analog of. Its fourth-delta fix `6b68a9a7` made the arm that records a stop the
     guard found already made use this attempt's trigger, inside the
     precedence stated above; its fifth-delta ruling, rr-avf-port-s2-14 (2),
     kept that precedence on every arm — the Paused reason above a destroy's
-    hint — and pinned it. The close text above is verbatim.)
+    hint — and pinned it. Item 1 of the port's S3, by the operator's rulings of
+    2026-11-01 (the structure, relayed by proxenos-cf; rr-avf-port-s3-1, option
+    1, for the rows), moved the whole order into one pure function,
+    `vm_supervisor_task::exit_reason`, pinned by `exit_reason_table`: any read
+    of the supervisor's loop that saw `Paused` now counts and stays counted,
+    where the Paused reason
+    above was the cause of the first attempt, so a pause seen with no attempt
+    started, or after a failed wall-clock attempt, also records it. That a
+    Paused VM can be stopped is assumed, not measured. The close text above is
+    verbatim.)
   - **Pins, proved to discriminate.** Windows (mjolnir, a non-author
     verifier): finalize-on-error restored ⇒
     `an_unconfirmed_hcs_wall_clock_stop_keeps_the_sandbox_active`,
