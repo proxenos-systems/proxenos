@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+index 4e9d3d1b..98dc5769 100644
+--- a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
++++ b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+@@ -375,6 +375,8 @@ enum Exit {
+ fn exit_reason(exit: Exit, paused_seen: bool, sent: bool, destroy_sent: bool) -> TerminationReason {
+     if exit == Exit::Error {
+         TerminationReason::BackendError("avf error state".into())
++    } else if paused_seen && destroy_sent && !sent && exit == Exit::Stopped {
++        TerminationReason::Killed { signal: 9 }
+     } else if paused_seen {
+         TerminationReason::BackendError("vm entered paused state unexpectedly".into())
+     } else if sent || exit == Exit::StopAnswered {

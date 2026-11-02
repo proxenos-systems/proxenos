@@ -213,3 +213,74 @@ Digests of the two patch files (sha256):
 
 - `destroy-hint-over-paused-on-the-observed-arm.patch` `75931b55e8e03f891a0641d0e48ab0f1d97f960ac089d8030eef1ee322e23d37`
 - `late-store-skips-the-mutex-biased.patch` `b209daa9f54c8d1de32fee38aea8492383c0bb11d92fc7cbce66289fb77a50be`
+
+## Item 1: one pure `exit_reason` (#796), at commit `7afbb4eb`
+
+Eighteen splices, made by `run_s3.py make` (the same runner as `run.py`) at that commit on a clean tree and run by
+`run_s3.py run` with a fresh control (`.claude/logs/s3-splices-7afbb4eb.log`, 22:39:50–22:48 PST 11-01). The first
+seven are wrong rows of the function, read by `exit_reason_table`; `exit-one-row-wrong` is the kickoff's "a wrong row
+goes red". The other eleven are the sites that feed it, read over the production loop. Eighteen patch files, eighteen
+distinct mutations.
+
+Which rows hold at which sha, continued: item 1 removed `observed_reason` and `Trigger`, so seven more patches no longer
+apply at `7afbb4eb`. Each held at its own sha; the same intent is proved at this head by the row named:
+
+- 52 and 53 (`destroy-arm-removed-*`) by 77 (`exit-hint-ignored`) and 87 (`hint-not-read`);
+- 54 (`destroy-over-wall-clock`) by 74 (`exit-hint-over-sent`);
+- 60 (`observed-ignores-late-sent-fix-round`) by 86 (`late-sent-not-read`);
+- 62 (`observed-stopped-with-the-prior-state`) by 78 (`poll-note-removed`): the input it mutated is gone, a Paused
+  read being a note and not the attempt's trigger;
+- 64 (`observed-stopped-as-the-attempts-own-trigger`) by 82 (`guard-as-answered`);
+- 68 (`destroy-hint-over-paused-on-the-observed-arm`) by 71 (`exit-one-row-wrong`).
+
+Every other row's patch applies at `7afbb4eb` except the seven already superseded (39, 40, 41 at `de760bb5`; 50, 58, 59
+at `b7dde919`; 63 at `788a831e`).
+
+The T7i and T13i rig rows' claims at this head: `evidence.mjs touched 4b40bfa4 7afbb4eb` reports no record pin's body
+changed, and the map of the 27 rig rows onto the function's inputs is in `../exit-reason-table.md`, "Existing test rows
+on this table". The generator beside it (`../exit-reason-table-gen.py`) asserts each row against a model of today's arms
+and of the ruled chain. `observed_reason_precedence_table`'s ten rows are in that map; `exit_reason_table` replaced it.
+No live pin changed in this round.
+
+| # | splice | file | mutation | filter / pin | run id | verdict |
+|---|---|---|---|---|---|---|
+| 70 | CONTROL (item 1) | (clean tree) | none | `package(proxenos-avf) | package(proxenos-sandbox)` | `20261102-063950Z-60238-000000` | violated |
+| 71 | `exit-one-row-wrong` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | one wrong row: a Paused VM with only the hint reads Killed { 9 } (head's C3) | `package(proxenos-sandbox) & test(=backend::vm_supervisor_task::tests::exit_reason_table)` | `20261102-064017Z-63059-000000` | met |
+| 72 | `exit-paused-over-error` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the Paused reason outranks the Error state | `package(proxenos-sandbox) & test(=backend::vm_supervisor_task::tests::exit_reason_table)` | `20261102-064045Z-63861-000000` | met |
+| 73 | `exit-sent-over-paused` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | a sent stop outranks the Paused reason | `package(proxenos-sandbox) & test(=backend::vm_supervisor_task::tests::exit_reason_table)` | `20261102-064111Z-64572-000000` | met |
+| 74 | `exit-hint-over-sent` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the destroy hint outranks a sent wall-clock stop | `package(proxenos-sandbox) & test(=backend::vm_supervisor_task::tests::exit_reason_table)` | `20261102-064137Z-65262-000000` | met |
+| 75 | `exit-answered-not-sent` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | a handler's answer no longer counts as sent | `package(proxenos-sandbox) & test(=backend::vm_supervisor_task::tests::exit_reason_table)` | `20261102-064203Z-66003-000000` | met |
+| 76 | `exit-sent-ignored` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | an earlier attempt's sent stop no longer counts | `package(proxenos-sandbox) & test(=backend::vm_supervisor_task::tests::exit_reason_table)` | `20261102-064229Z-66732-000000` | met |
+| 77 | `exit-hint-ignored` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the destroy hint is ignored | `package(proxenos-sandbox) & test(=backend::vm_supervisor_task::tests::exit_reason_table)` | `20261102-064256Z-67447-000000` | met |
+| 78 | `poll-note-removed` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | no poll read notes Paused (head's C3: Graceful, or Killed { 9 }) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_reread_after_a_polled_pause_closes_the_row_by_the_order)` | `20261102-064323Z-68180-000000` | met |
+| 79 | `poll-note-not-while-enforcing` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | an enforcing poll's Paused read is discarded (head's row 5) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_pause_the_enforcing_poll_saw_outranks_the_wall_clock)` | `20261102-064351Z-68904-000000` | met |
+| 80 | `poll-note-cleared-on-a-resume` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the note does not stay counted: a Running read clears it | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_pause_the_enforcing_poll_saw_outranks_the_wall_clock)` | `20261102-064418Z-69617-000000` | met |
+| 81 | `reread-note-removed` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the re-read under the gate discards a Paused read (head's first-cause rule at a retry) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_pause_seen_at_the_retrys_reread_outranks_the_wall_clock)` | `20261102-064447Z-70324-000000` | met |
+| 82 | `guard-as-answered` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the guard's observation counts as this attempt's sent stop (a guest poweroff reads WallClockExceeded) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_stop_refused_on_a_stopped_vm_records_the_observation_not_the_attempt)` | `20261102-064515Z-71027-000000` | met |
+| 83 | `answered-as-a-read` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | a handler's answer reads as a guest's own stop | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::an_unconfirmed_avf_wall_clock_stop_keeps_the_sandbox_active)` | `20261102-064543Z-71731-000000` | met |
+| 84 | `poll-error-as-stopped` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the poll's Error is recorded as a Stopped | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_polled_stop_after_an_unconfirmed_attempt_records_the_attempts_reason)` | `20261102-064611Z-72456-000000` | met |
+| 85 | `reread-error-as-stopped` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the re-read's Error is recorded as a Stopped | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_reread_after_a_polled_pause_closes_the_row_by_the_order)` | `20261102-064641Z-73198-000000` | met |
+| 86 | `late-sent-not-read` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | a late dispatch's flag is not read at the close | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_dispatch_returning_after_its_timeout_labels_the_stopped_vm_the_wall_clocks)` | `20261102-064709Z-73911-000000` | met |
+| 87 | `hint-not-read` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | the destroy hint is not read at the close | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_destroys_sent_stop_labels_the_vm_it_then_stops_killed)` | `20261102-064739Z-74643-000000` | met |
+| 88 | `stop-sent-not-kept` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | an attempt's sent stop is forgotten | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_polled_stop_after_an_unconfirmed_attempt_records_the_attempts_reason)` | `20261102-064808Z-75373-000000` | met |
+
+Digests of the eighteen patch files (sha256):
+
+- `exit-one-row-wrong.patch` `7784904124fc32258d898c242388872c2593a68a536a3aa1640d4169e638055d`
+- `exit-paused-over-error.patch` `2871cf4fe3d183f0ab40563c8f0f43a373b70c6a90af2bf068576f76951e24c2`
+- `exit-sent-over-paused.patch` `18d13f4170853f41442939ec9aca4e761c7eb7fba3b66ed6d416a8ff524ddb48`
+- `exit-hint-over-sent.patch` `90f36048733393c543df67b962aa92ca17651ae7ba547a18b31512efe695fb9b`
+- `exit-answered-not-sent.patch` `948f6cc82dba6d59ba2a52054c5baa7a5fef07e8582cbb7c661e1aa254872c29`
+- `exit-sent-ignored.patch` `c4b2fc1cc0a8cd28dcc2158d339ee53b3b175be510035a59f5c764b5feefeb91`
+- `exit-hint-ignored.patch` `4e4bca2b421db445e07cc94d77d13410cf563c9ae4dc1d2e934a655c6244e3fe`
+- `poll-note-removed.patch` `e1f06d27227999c3f9cac06230eb40c4540af80790e98d7ad857e78fa9f1ab11`
+- `poll-note-not-while-enforcing.patch` `657de988b060785fd1c460895c5dc1410c88f0edbe780e1b220dae7e86206e3d`
+- `poll-note-cleared-on-a-resume.patch` `e6c617febc10760c6de9de75d7cb6fcbc2a91946252a5bfa15b285639a5a3df9`
+- `reread-note-removed.patch` `e286f0179bfb9fff69245bc819523a4889a2c5871589684ef4fd73f9f9248472`
+- `guard-as-answered.patch` `629eaefdbd899fc4d01939e9b87226d2d29870601fc38ab222fa5f5ea5b6dc7c`
+- `answered-as-a-read.patch` `a139d1d2bd559b01b111d6668110e36c153b8859aed9b204eb09c4d6f55b8507`
+- `poll-error-as-stopped.patch` `4baa949d3c8d0e6abcffd28b399a1675f9ee8d07c88c24388dbdac6a50da0fca`
+- `reread-error-as-stopped.patch` `b8ff6b746968da7f3b09e519301e5ee83dc59b140aaffc146cd92fc431103b3f`
+- `late-sent-not-read.patch` `585491d41798beebfdbabc05aeee1dbef0ece4ff7c2a238aa7b6498459358bc3`
+- `hint-not-read.patch` `7742c8b30e70529bb7f2cfd9a7f3fe0c80b4dd3b7aa55bc9a7cf4ecbd2b2dca2`
+- `stop-sent-not-kept.patch` `eceeee2a291c135ab741f0c021aa0cef792a84a7448523ef776615765520ec1b`

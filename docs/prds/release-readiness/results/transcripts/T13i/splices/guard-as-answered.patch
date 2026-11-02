@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+index 4e9d3d1b..260a3990 100644
+--- a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
++++ b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+@@ -478,7 +478,7 @@ async fn run<S, SF, F, Fut>(
+             // The guard observed the VM stopped: not this attempt's stop, so
+             // a `Stopped` read like any other (#796's fourth delta, finding 1).
+             Ok(StopOutcome::ObservedStopped) => {
+-                return close(&ctx, reason(Exit::Stopped, paused_seen)).await;
++                return close(&ctx, reason(Exit::StopAnswered, paused_seen)).await;
+             }
+             Err(failure) => {
+                 // Nothing recorded, nothing released: the entry, the
