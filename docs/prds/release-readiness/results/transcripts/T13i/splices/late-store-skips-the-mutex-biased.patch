@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+index 20982744..1f4fd139 100644
+--- a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
++++ b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+@@ -1735,7 +1735,7 @@ fn record_destroy_stop(
+ /// finding 3; hung-queue-only, ruled acceptable under s1-7). Pinned by
+ /// `a_late_store_waits_for_the_cleanup_mutex`.
+ pub(super) async fn store_under_gate(gate: Arc<ExitGate>, store: impl FnOnce() + Send) {
+-    let _guard = gate.cleanup_in_progress.lock().await;
++    let _ = &gate;
+     store();
+ }
+ 

@@ -1,0 +1,22 @@
+diff --git a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+index 6980addb..dfad47f5 100644
+--- a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
++++ b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+@@ -505,11 +505,12 @@ async fn run<S, SF, F, Fut>(
+             // itself); a wall clock's first attempt sent nothing, so the
+             // destroy hint or the guest's own (#796's fourth delta, finding 1).
+             Ok(StopOutcome::ObservedStopped) => {
+-                return close(
+-                    &ctx,
+-                    observed_reason(false, Some(trigger), sent(), destroy_sent()),
+-                )
+-                .await;
++                let reason = if destroy_sent() {
++                    TerminationReason::Killed { signal: 9 }
++                } else {
++                    observed_reason(false, Some(trigger), sent(), destroy_sent())
++                };
++                return close(&ctx, reason).await;
+             }
+             Err(failure) => {
+                 // Nothing recorded, nothing released: the entry, the

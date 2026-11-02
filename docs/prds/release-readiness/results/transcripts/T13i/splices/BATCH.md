@@ -192,3 +192,24 @@ Digests of the five patch files (sha256):
 - `observed-stopped-as-the-attempts-own-trigger.patch` `e5f33b81ef26b95804782f5f5ff8388333899329d530f36838296768813dfa0a`
 - `late-upgrade-never-stores-under-gate.patch` `efe02fe9fbe200f6db06f275f053d4e4cd969c8c91beab28a696b3cbc2c0a17d`
 - `late-upgrade-always-stores-under-gate.patch` `fb4275d208f438fa83b4f4c3eb178433b305eda300845dafd618b232a11d890f`
+
+## The fifth-delta round (#796 run 41390636265), at tree `61394b9a` (commit `9db0ecff`)
+
+Two splices, made by `run.py make` at that tree and run by `run.py run` with a fresh control
+(`.claude/logs/s2-splices-fixround5.log`, 21:15:57–21:17:06 PST 11-01): row 68 is new — the fifth delta's finding 2
+(option B, the destroy hint outranking the Paused reason on the observed arm) against the fourth rig row the operator's
+option A ruling added; row 69 is row 63's mutation re-authored over `store_under_gate`'s doc, which this round's
+finding 3 rewrote (the FIFO bias), so row 63 held at `788a831e` and no longer applies at `61394b9a`. Every other row's
+patch applies at `61394b9a` except the seven superseded (39, 40, 41 at `de760bb5`; 50, 58, 59 at `b7dde919`; 63 at
+`788a831e`). No live pin changed in this round.
+
+| # | splice | file | mutation | filter / pin | run id | verdict |
+|---|---|---|---|---|---|---|
+| 67 | CONTROL (the fifth-delta round) | (clean tree) | none | `package(proxenos-avf) | package(proxenos-sandbox)` | `20261102-051557Z-29586-000000` | violated |
+| 68 | `destroy-hint-over-paused-on-the-observed-arm` | `crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs` | on the observed arm a destroy's hint outranks the Paused reason (the fifth delta's finding 2, option B) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_stop_refused_on_a_stopped_vm_records_the_observation_not_the_attempt)` | `20261102-051621Z-30646-000000` | met |
+| 69 | `late-store-skips-the-mutex-biased` | `crates/proxenos-sandbox/src/backend/native_macos_vm.rs` | a late flag store does not wait for the cleanup mutex (row 63's mutation re-authored over the helper's doc, which now states the FIFO bias) | `package(proxenos-sandbox) & test(=backend::native_macos_vm::tests::a_late_store_waits_for_the_cleanup_mutex)` | `20261102-051645Z-31252-000000` | met |
+
+Digests of the two patch files (sha256):
+
+- `destroy-hint-over-paused-on-the-observed-arm.patch` `75931b55e8e03f891a0641d0e48ab0f1d97f960ac089d8030eef1ee322e23d37`
+- `late-store-skips-the-mutex-biased.patch` `b209daa9f54c8d1de32fee38aea8492383c0bb11d92fc7cbce66289fb77a50be`
