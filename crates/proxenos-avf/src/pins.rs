@@ -188,7 +188,10 @@ fn a_descriptor_failure_is_error_every_time() {
     );
 
     let (other, _rx_other) = Sink::channel(PORT, Backlog::new(1).unwrap());
-    assert!(!other.warned_before(Refusal::BacklogFull), "spent");
+    assert!(
+        !other.warned_before(Refusal::BacklogFull),
+        "a fresh listener's backlog budget is unspent"
+    );
     assert!(
         !other.warned_before(Refusal::ConnectionClosed),
         "a closed connection warns once on a listener whose full-backlog budget is spent"

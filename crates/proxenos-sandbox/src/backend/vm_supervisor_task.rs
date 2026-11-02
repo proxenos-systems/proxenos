@@ -43,22 +43,31 @@
 //!   (destroy() owns the row).
 //! - Wall-clock arm fired, or the VM entered `Paused` (unexpected —
 //!   we never call `pause`) → stop the VM. Only an OBSERVED stop
-//!   (`stop()` returned `Ok`: it polled `Stopped`) closes the row:
-//!   `WallClockExceeded`, or `BackendError { msg: "vm entered paused
-//!   state unexpectedly" }`. An unconfirmed stop records and
-//!   releases nothing and is retried on the shared backoff
+//!   closes the row: `stop()` returned `Ok(Stopped)` (its handler
+//!   answered) → `WallClockExceeded`, or `BackendError { msg: "vm
+//!   entered paused state unexpectedly" }`; `Ok(ObservedStopped)`
+//!   (the `canStop` guard found the VM already `Stopped`, read in the
+//!   same queue block — an observation, not this attempt's doing) →
+//!   recorded like a polled `Stopped`, below. An unconfirmed stop
+//!   records and releases nothing and is retried on the shared backoff
 //!   (future/0118, the native-Linux arm's rule).
 //! - VM state → `Error` → `BackendError { msg: "avf error state" }`.
-//! - VM state → `Stopped` → after an unconfirmed attempt, the
-//!   attempt's reason: the Paused reason if a Paused VM started the
-//!   stop, else `WallClockExceeded` if any attempt SENT the stop (a
-//!   dispatched stop whose handler did not answer in time, or a
-//!   dispatch that timed out and then returned `Ok` — `late_sent`,
-//!   set by the attempt's own task when the queue un-sticks), else
+//! - VM state → `Stopped` → the reason of what came before it, attempt
+//!   or none: the Paused reason if a Paused VM started the stop, else
+//!   `WallClockExceeded` if any attempt SENT the stop (a dispatched stop
+//!   whose handler did not answer in time, or a dispatch that timed out
+//!   and then returned `Ok` — `late_sent`, set by the attempt's own task
+//!   when the queue un-sticks), else `Killed { signal: 9 }` if an
+//!   unconfirmed `destroy()` SENT its stop (`gate.destroy_signalled`, the
+//!   native-Linux hint: set by destroy on a sent failure, or by its
+//!   late-returning dispatch — no supervisor attempt need have run), else
 //!   `Graceful`.
 //!
 //! Precedence for any close the supervisor records: `Error` state >
-//! the Paused reason > `WallClockExceeded` (sent) > `Graceful`.
+//! the Paused reason > `WallClockExceeded` (sent) > `Killed { 9 }`
+//! (destroy's stop sent) > `Graceful` — the native-Linux order
+//! (`supervisor_task::observed_reason`'s twin), pinned by
+//! `observed_reason_precedence_table`.
 //!
 //! No memory-limit / OOM branch: AVF doesn't expose the guest's
 //! cgroup state to the host. If the guest exhausts its memory,
@@ -179,7 +188,9 @@ pub(super) fn spawn(ctx: Context, vm: Arc<Vm>) -> tokio::task::JoinHandle<()> {
             let late = Arc::clone(&late);
             async move {
                 super::native_macos_vm::NativeMacOsVmBackend::stop_vm_classified(
-                    sandbox_id, &vm, &late,
+                    sandbox_id,
+                    &vm,
+                    move || late.store(true, Ordering::Release),
                 )
                 .await
             }
@@ -206,7 +217,7 @@ pub(super) fn spawn_with<S, F, Fut>(
 where
     S: Fn() -> VmState + Send + Sync + 'static,
     F: FnMut() -> Fut + Send + 'static,
-    Fut: std::future::Future<Output = Result<(), StopFailure>> + Send + 'static,
+    Fut: std::future::Future<Output = Result<StopOutcome, StopFailure>> + Send + 'static,
 {
     tokio::spawn(run(
         ctx,
@@ -301,14 +312,30 @@ impl Drop for KeepInflight<'_> {
 /// it SENT the stop to the VM (future/0118): `proxenos_avf::AvfError::sent`,
 /// read at the two timeouts too. Not sent: `canStop` was false (`Refused`),
 /// the dispatch threw, or the dispatch timed out before its block was seen
-/// to return (`DispatchTimedOut`; a later `Ok` sets the supervisor's
-/// `late_sent`). Sent: the stop was dispatched and its handler failed,
+/// to return (`DispatchTimedOut`; a later `Ok` sets the attempt's flag —
+/// the supervisor's `late_sent`, or destroy's `destroy_signalled`). Sent:
+/// the stop was dispatched and its handler failed,
 /// was lost, or did not answer within the bound (`HandlerTimedOut`), so
 /// the stop may still take effect.
 #[derive(Debug)]
 pub(super) struct StopFailure {
     pub(super) sent: bool,
     pub(super) message: String,
+}
+
+/// How a stop ended without failing. `Stopped`: the stop was sent and its
+/// handler answered, so the VM's stop is this attempt's. `ObservedStopped`:
+/// the `canStop` guard found the VM already `Stopped`, read in the same
+/// queue block (`AvfError::Refused { state: Stopped }`) — an observation
+/// of a stop that was not this attempt's, recorded as a polled `Stopped`
+/// would be (`observed_reason`): the guest's own, unless an earlier attempt
+/// had sent one. The same observation `StopHandle::settled` makes of a
+/// failed answer on a VM that reads `Stopped`, minus settled's attribution
+/// (its stop was sent; this one was refused) — #796's third delta, finding 2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum StopOutcome {
+    Stopped,
+    ObservedStopped,
 }
 
 /// What a supervisor stop is enforcing — the reason an observed stop
@@ -334,11 +361,15 @@ fn paused_reason() -> TerminationReason {
 
 /// The reason for a `Stopped` or `Error` state the supervisor
 /// OBSERVED, given the attempts before it (the module doc's
-/// precedence).
+/// precedence). `destroy_sent` is `gate.destroy_signalled`: an
+/// unconfirmed `destroy()` whose stop is known to have gone out, so a
+/// VM it then stopped is recorded `Killed { 9 }` and never the guest's
+/// own exit (the native-Linux hint; #796's third delta, finding 1).
 fn observed_reason(
     errored: bool,
     enforcing: Option<Trigger>,
     stop_sent: bool,
+    destroy_sent: bool,
 ) -> TerminationReason {
     if errored {
         return TerminationReason::BackendError("avf error state".into());
@@ -346,6 +377,7 @@ fn observed_reason(
     match enforcing {
         Some(Trigger::Paused) => paused_reason(),
         Some(Trigger::WallClock) if stop_sent => TerminationReason::WallClockExceeded,
+        _ if destroy_sent => TerminationReason::Killed { signal: 9 },
         _ => TerminationReason::Graceful,
     }
 }
@@ -368,7 +400,7 @@ async fn run<S, SF, F, Fut>(
     S: Fn() -> SF,
     SF: std::future::Future<Output = Option<VmState>>,
     F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = Result<(), StopFailure>>,
+    Fut: std::future::Future<Output = Result<StopOutcome, StopFailure>>,
 {
     // future/0118: the stop is ENFORCED until it is observed, not
     // issued once. `enforcing` is set by the first unconfirmed attempt
@@ -401,14 +433,25 @@ async fn run<S, SF, F, Fut>(
         // Read at each close, not once per round: a late dispatch that
         // returns while this round's read is in flight still labels the
         // `Stopped` it caused (the window left is the store racing this load).
+        // The destroy hint is read the same way: destroy's own late dispatch
+        // stores it from its task.
         let sent = || stop_sent || late_sent.load(Ordering::Acquire);
+        let destroy_sent = || ctx.gate.destroy_signalled.load(Ordering::Acquire);
         let polled_pause = match event {
             Event::Observed(Outcome::Paused) => true,
             Event::Observed(Outcome::Stopped) => {
-                return close(&ctx, observed_reason(false, enforcing, sent())).await;
+                return close(
+                    &ctx,
+                    observed_reason(false, enforcing, sent(), destroy_sent()),
+                )
+                .await;
             }
             Event::Observed(Outcome::Error) => {
-                return close(&ctx, observed_reason(true, enforcing, sent())).await;
+                return close(
+                    &ctx,
+                    observed_reason(true, enforcing, sent(), destroy_sent()),
+                )
+                .await;
             }
             Event::Deadline => false,
         };
@@ -418,10 +461,18 @@ async fn run<S, SF, F, Fut>(
         let state_now = state().await;
         match state_now {
             Some(VmState::Stopped) => {
-                return close(&ctx, observed_reason(false, enforcing, sent())).await;
+                return close(
+                    &ctx,
+                    observed_reason(false, enforcing, sent(), destroy_sent()),
+                )
+                .await;
             }
             Some(VmState::Error) => {
-                return close(&ctx, observed_reason(true, enforcing, sent())).await;
+                return close(
+                    &ctx,
+                    observed_reason(true, enforcing, sent(), destroy_sent()),
+                )
+                .await;
             }
             _ => {}
         }
@@ -435,7 +486,16 @@ async fn run<S, SF, F, Fut>(
         });
 
         match stop().await {
-            Ok(()) => return close(&ctx, trigger.reason()).await,
+            Ok(StopOutcome::Stopped) => return close(&ctx, trigger.reason()).await,
+            // The guard observed the VM stopped: not this attempt's stop, so
+            // the reason is the attempts BEFORE it (none: the guest's own).
+            Ok(StopOutcome::ObservedStopped) => {
+                return close(
+                    &ctx,
+                    observed_reason(false, enforcing, sent(), destroy_sent()),
+                )
+                .await;
+            }
             Err(failure) => {
                 // Nothing recorded, nothing released: the entry, the
                 // observer, the channels and the egress policy all stay,
@@ -568,6 +628,106 @@ mod tests {
     /// nothing in flight, and the poll treats it as non-terminal — the row
     /// closes on an observation only, so a `None` before a `Stopped` still
     /// ends in `Stopped`, never `Error`.
+    /// The module doc's precedence, every row: `Error` state > the Paused
+    /// reason > `WallClockExceeded` (sent) > `Killed { 9 }` (destroy's stop
+    /// sent) > `Graceful`. The native-Linux order; the destroy row is
+    /// #796's third delta, finding 1.
+    #[test]
+    fn observed_reason_precedence_table() {
+        let paused = paused_reason();
+        let error = TerminationReason::BackendError("avf error state".into());
+        type Row = (
+            &'static str,
+            bool,
+            Option<Trigger>,
+            bool,
+            bool,
+            TerminationReason,
+        );
+        let cases: [Row; 10] = [
+            (
+                "nothing",
+                false,
+                None,
+                false,
+                false,
+                TerminationReason::Graceful,
+            ),
+            (
+                "destroy sent",
+                false,
+                None,
+                false,
+                true,
+                TerminationReason::Killed { signal: 9 },
+            ),
+            (
+                "wall clock, not sent",
+                false,
+                Some(Trigger::WallClock),
+                false,
+                false,
+                TerminationReason::Graceful,
+            ),
+            (
+                "wall clock, not sent, destroy sent",
+                false,
+                Some(Trigger::WallClock),
+                false,
+                true,
+                TerminationReason::Killed { signal: 9 },
+            ),
+            (
+                "wall clock sent",
+                false,
+                Some(Trigger::WallClock),
+                true,
+                false,
+                TerminationReason::WallClockExceeded,
+            ),
+            (
+                "wall clock sent over destroy sent",
+                false,
+                Some(Trigger::WallClock),
+                true,
+                true,
+                TerminationReason::WallClockExceeded,
+            ),
+            (
+                "paused over everything but error",
+                false,
+                Some(Trigger::Paused),
+                true,
+                true,
+                paused.clone(),
+            ),
+            (
+                "paused, nothing sent",
+                false,
+                Some(Trigger::Paused),
+                false,
+                false,
+                paused,
+            ),
+            (
+                "error over all",
+                true,
+                Some(Trigger::Paused),
+                true,
+                true,
+                error.clone(),
+            ),
+            ("error alone", true, None, false, false, error),
+        ];
+        for (what, errored, enforcing, sent, destroy_sent, want) in cases {
+            assert_eq!(
+                observed_reason(errored, enforcing, sent, destroy_sent),
+                want,
+                "{what}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn a_read_that_observed_nothing_is_not_terminal() {
         let reads = SerialReads::new(|| panic!("the read panicked (a pin's row)"));
