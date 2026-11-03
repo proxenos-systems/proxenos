@@ -21,8 +21,6 @@
 #     own git index.
 #   - Per-crate ALLOWED EXTRAS are files the vendoring ADDED that have no
 #     upstream referent; presence is allowed, content is review-owned:
-#       arcbox-vz: LICENSE-APACHE, LICENSE-MIT (the 0.1.6 tarball ships no
-#       license texts; added for redistribution hygiene).
 #       iroh: LICENSE-APACHE, LICENSE-MIT (the 1.2.0 tarball ships only
 #       LICENSE-BSD3; byte-identical copies of the upstream workspace-root
 #       texts at tag v1.2.0, commit 17c0612f — the commit the vendored
@@ -42,7 +40,6 @@ trap 'rm -rf "$tmp"' EXIT
 
 allowed_extras() {
   case "$1" in
-    arcbox-vz) printf '%s\n' LICENSE-APACHE LICENSE-MIT ;;
     iroh) printf '%s\n' LICENSE-APACHE LICENSE-MIT ;;
     *) ;;
   esac

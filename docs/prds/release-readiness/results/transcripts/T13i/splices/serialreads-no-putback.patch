@@ -1,0 +1,18 @@
+diff --git a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+index a48e5ae4..45515b99 100644
+--- a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
++++ b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+@@ -288,12 +288,7 @@ struct KeepInflight<'a> {
+ 
+ impl Drop for KeepInflight<'_> {
+     fn drop(&mut self) {
+-        if let Some(handle) = self.handle.take() {
+-            *self
+-                .slot
+-                .lock()
+-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(handle);
+-        }
++        drop(self.handle.take());
+     }
+ }
+ 

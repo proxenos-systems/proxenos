@@ -30,8 +30,13 @@
 # sibling tests sharing that binary's threads; proxenos-daemon's
 # hard-core-limit-0 warning tests (`approval::declines_outside_nextest`) lower
 # the process's hard core limit, which nothing unprivileged raises again, or
-# spend a once-per-process latch. Each self-skips when `NEXTEST` is unset
-# rather than starving or misleading its siblings.
+# spend a once-per-process latch; proxenos-avf's two `declines_outside_nextest`
+# pins observe process-wide descriptor numbers and counts
+# (`console_ends_close_with_the_configuration`,
+# `a_failed_build_leaves_no_console_descriptor`), which a sibling thread would
+# disturb (its log-level pins read the pure `refusal_level` table instead and
+# run anywhere). Each self-skips when `NEXTEST` is unset rather than starving or
+# misleading its siblings.
 
 [test-groups]
 serial-sandboxes = { max-threads = 1 }

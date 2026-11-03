@@ -1,7 +1,15 @@
 # future/0324 — the AVF binding after arcbox-vz 0.1.6: option D (objc2-virtualization + our wrapper), the measured decision and the port's shape
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** design-input
+> **Resolved:** release-readiness/T13i (2026-11-01) — PR #796 built option D: `proxenos-avf`, the
+> daemon's one FFI edge to Virtualization.framework, over the registry crate `objc2-virtualization`
+> `=0.3.2`. The measured decision below stands: upstream dropped the host-side listener and its ObjC
+> layer, so no upstream release can carry the vendor's fixes. The three local fixes (queue affinity,
+> the bounded owned backlog, the console ownership) are the crate's by construction, and the vendor
+> and its patch left in `aa0c82f7`. By the operator's ruling of 2026-10-31, `proxenos-avf` is the
+> allowed-`unsafe` list's fifth crate (invariants.md, the `objc2-virtualization` bullet; ADR 0013's
+> dated note). The per-item proof is `results/transcripts/T13i/`.
 > **Blocking:** Not blocking: the vendored `arcbox-vz` 0.1.6 + patch works today (with the leak
 > `future/0323` records). This item is the WARRANT and the shape for the port that replaces the vendor
 > — a later milestone with its own plan and a security review. The security review is this note's
@@ -17,7 +25,7 @@
 > change — one site in the wrapper); or a change in the vendor's status quo (an advisory, an SDK that
 > breaks a runtime-bound selector).
 > **Related:** `third_party/arcbox-vz` + `third_party/arcbox-vz-queue-affinity.patch` (what the port
-> removes); `crates/proxenos-sandbox/src/backend/native_macos_vm.rs`, `vm_supervisor_task.rs`,
+> removed, `aa0c82f7`); `crates/proxenos-sandbox/src/backend/native_macos_vm.rs`, `vm_supervisor_task.rs`,
 > `windows_uvm_supervisor_task.rs` (the 28 `arcbox_vz` lines: 25 + 2 + 1 at 7db94a6c, the test
 > module's included); `docs/architecture/invariants.md`
 > §Sandboxing (the AVF bullets: the vsock port split, every accept loop's bound, the supervisor's
@@ -129,8 +137,11 @@ prototype); the review of each `objc2-virtualization` bump is the selector/type 
   registry-lock pin loses its object (no global registry in D) and is restated or retired with a reason.
 - **Pins that change:** the three above; `avf_control_handshake_future_owns_its_connection_until_polled`
   (built on the vendor's `IncomingConnection`); `SendFuture`, `start_vm_async`, `stop_vm_classified`
-  (the `VZError::Timeout ⇒ sent` rule becomes the wrapper's error enum: a refusal before dispatch = not
-  sent, a framework error after dispatch = sent, the outer 12 s timeout = sent);
+  (the `VZError::Timeout ⇒ sent` rule becomes the wrapper's error enum, `AvfError::sent` in
+  `crates/proxenos-avf/src/error.rs`: a refusal before dispatch = not sent, a framework error after
+  dispatch = sent, and the stop is two halves whose timeouts each say which half they interrupted — a
+  timeout around the dispatch (`request_stop`) is not known to be sent (`sent` false; the block may
+  still run, so the caller keeps the join handle), a timeout around the wait (`settled`) is sent);
   `build_vm_config_validates_with_minimal_inputs` (live);
   `console_endpoints_close_before_failed_setup_returns` (:2195, calls the vendor's
   `SerialPortConfiguration::virtio_console()` directly and is a pin the gortyn/3.3 record cites —

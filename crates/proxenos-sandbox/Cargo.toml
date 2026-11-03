@@ -88,18 +88,21 @@ p9.workspace = true
 # `NativeMacOsVmBackend` skeleton without any AVF deps; 4.5b
 # added the vsock listener attempt at daemon startup (which is
 # structurally non-functional on macOS — see main.rs comment);
-# 4.5c wires `arcbox-vz` for the full VM lifecycle. `arcbox-vz`
-# covers every entry in the 4.5c "Required AVF surface" table
-# including `VZVirtioSocketListener` for per-VM host-side
-# control-channel accept. `libc` is needed by the
-# vsock-fd → `AsyncFd` wrapper for `fcntl(F_SETFL, O_NONBLOCK)`.
+# 4.5c wired the vendored `arcbox-vz` for the full VM lifecycle;
+# `proxenos-avf` (future/0324) is the binding since #796: the daemon's
+# one Virtualization.framework edge, covering every entry in the 4.5c
+# "Required AVF surface" table including the host-side vsock
+# `Listener` for per-VM control-channel accept.
+# `libc` is needed by the vsock-fd → `AsyncFd` wrapper for
+# `fcntl(F_SETFL, O_NONBLOCK)` and by the live leak pin's thread
+# listing.
 [target.'cfg(target_os = "macos")'.dependencies]
-arcbox-vz.workspace = true
+proxenos-avf.workspace = true
 getrandom.workspace = true
 libc.workspace = true
 
 # Phase 12 (M12.3): native-Windows HCS backend. `proxenos-hcs` is the HCS /
-# HvSocket VMM binding (the arcbox-vz analog) that the `cfg(target_os = "windows")`
+# HvSocket VMM binding (the `proxenos-avf` analog) that the `cfg(target_os = "windows")`
 # arm in `src/backend/native_windows_vm.rs` wraps — all HCS/WinSock `unsafe` FFI
 # lives there. Gated to Windows; macOS/Linux builds skip the binding and the module.
 #

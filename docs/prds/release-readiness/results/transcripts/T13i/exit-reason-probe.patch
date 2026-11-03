@@ -1,0 +1,63 @@
+diff --git a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+index 20982744..de7b24e3 100644
+--- a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
++++ b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+@@ -4713,6 +4713,58 @@ mod tests {
+         .await;
+     }
+ 
++    #[tokio::test]
++    async fn s3_probe_polled_pause_then_reread_stopped() {
++        for hint in [false, true] {
++            let rig = AvfWallClockRig::new(VmState::Running).await;
++            rig.gate.destroy_signalled.store(hint, Ordering::Release);
++            let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
++            let supervisor =
++                rig.spawn_supervisor_over(StdDuration::from_secs(600), avf_retry_slow, move || {
++                    if reads.fetch_add(1, Ordering::SeqCst) == 0 {
++                        VmState::Paused
++                    } else {
++                        VmState::Stopped
++                    }
++                });
++            let rec = rig.wait_for_close().await;
++            join_supervisor(supervisor).await;
++            eprintln!(
++                "S3PROBE U1 hint={hint} -> {:?} reads={}",
++                rec.sandbox.termination_reason,
++                rig.state_reads.load(Ordering::SeqCst)
++            );
++        }
++    }
++
++    #[tokio::test]
++    async fn s3_probe_wall_clock_then_paused_at_the_retry() {
++        for (first_sent, guard) in [(false, true), (true, true), (false, false), (true, false)] {
++            let mut rig = AvfWallClockRig::new(VmState::Running).await;
++            let supervisor = rig.spawn_supervisor(StdDuration::from_millis(20), avf_retry_fast);
++            let first = rig.next_stop("first").await;
++            rig.set_state(VmState::Paused);
++            first
++                .send(Err(if first_sent { sent() } else { not_sent() }))
++                .unwrap();
++            let retry = rig.next_stop("retry").await;
++            rig.set_state(VmState::Stopped);
++            retry
++                .send(Ok(if guard {
++                    StopOutcome::ObservedStopped
++                } else {
++                    StopOutcome::Stopped
++                }))
++                .unwrap();
++            let rec = rig.wait_for_close().await;
++            join_supervisor(supervisor).await;
++            eprintln!(
++                "S3PROBE U2 first_sent={first_sent} guard={guard} -> {:?}",
++                rec.sandbox.termination_reason
++            );
++        }
++    }
++
+     /// future/0155's fault: refuses exactly the `sandbox.created` append and
+     /// delegates everything else (the integration suite's `RefusesCreated`).
+     struct RefusesCreated(Arc<dyn AuditLog>);

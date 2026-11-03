@@ -241,7 +241,7 @@ advisory-db naming iroh < 1.2.1 flagged the registry iroh 1.2.0 and went
 silent once iroh resolved from `third_party/iroh`. While the vendor stands,
 check each iroh release's advisories BY HAND (the RustSec entries for `iroh`,
 `iroh-relay`, `iroh-base` and `noq*` — only `iroh` is vendored, so the rest
-stay visible to the lane). `arcbox-vz` and `p9` share the blind spot.
+stay visible to the lane). `p9` shares the blind spot.
 
 ### As built: the 0.27.2 rollout (2026-09-28)
 

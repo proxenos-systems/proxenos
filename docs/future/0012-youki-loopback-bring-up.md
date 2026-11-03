@@ -34,7 +34,7 @@ lockdown.
 runc brings `lo` up in its `init` phase, **before** it applies the OCI
 spec's capability set — so the container process never holds
 `CAP_NET_ADMIN` at all. The equivalent for Proxenos is to **vendor +
-patch `libcontainer`** (à la the `arcbox-vz` vendor under `third_party/`
+patch `libcontainer`** (à la the `p9` vendor under `third_party/`
 with a `[patch.crates-io]`) to bring `lo` up in youki's init phase before
 the cap drop. That would let us:
 
@@ -51,8 +51,8 @@ the cap drop. That would let us:
   window running only our own ~10 lines of code, with no harness running.
   The security delta is small.
 - `libcontainer` is a **security-critical** dependency; forking it is a
-  materially bigger maintenance + audit burden than the small `arcbox-vz`
-  queue-affinity patch, and each vendor is "a security review" per
+  materially bigger maintenance + audit burden than the small queue-affinity
+  patch the `arcbox-vz` vendor carried until #796, and each vendor is "a security review" per
   `CLAUDE.md`.
 - Best bundled with the next time we are already touching the youki
   vendor / guest-image-kernel surface, or if upstream youki adds a

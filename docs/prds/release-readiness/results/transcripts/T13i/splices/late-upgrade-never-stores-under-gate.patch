@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+index 61515b37..81a4d23f 100644
+--- a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
++++ b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+@@ -1758,7 +1758,7 @@ fn late_upgrade<T, F, Fut>(
+                 // Release the handle's VM reference on the queue first: the
+                 // store below may wait for a close that holds the mutex.
+                 drop(handle);
+-                on_sent().await;
++                let _ = on_sent;
+                 tracing::warn!(
+                     sandbox_id = %sandbox_id,
+                     "avf stop: a dispatch that timed out has returned Ok — the stop went out \

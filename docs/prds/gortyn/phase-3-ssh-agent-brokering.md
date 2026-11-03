@@ -62,6 +62,8 @@
 > grammar"), so the dogfood leg pinned `gpt-oss-120b-MXFP4-Q8`; and
 > **Bitwarden's approval gate makes a collection attended** — custody by
 > design, but it shapes any future automated fleet run. Owner: DD.
+> **Note (2026-11-01):** the vendored patch left with #796; `proxenos-avf` bounds the
+> backlog, and upstream dropped the listener, so there is nothing to offer.
 > Increment 2 (mesh agent forwarding, ALPN `proxenos/agent/1`, gates G5–G6)
 > and the joint demo phase 2 assigned to "the agent phase" moved to
 > [gortyn/phase-4](phase-4-mesh-agent-forwarding.md) (PLANNED); gate numbers
@@ -960,6 +962,8 @@ PARITY-SKIPped; the lane now signs and surfaces skips), and re-collected
 M3.3 on both hosts at the final code commit. No version bump (3.4 closes
 at `0.26.0`).
 
+> **Note (2026-11-01):** `avf_listener_backlog_is_bounded_and_queued_descriptors_close` retired by the AVF port (#796, `proxenos-avf`); the claim is now pinned by `admit_table` and `admit_matches_a_bounded_queue` in `crates/proxenos-avf/src/pins.rs` (the depth, the refused descriptor's close, the queue's close) with `avf_listener_backlog_per_port_is_the_consumers_admission_depth` (the per-port depth, unchanged).
+
 *Close texts (2026-09-15, gortyn/3.4 — the real fleet at epoch 22 / grant seq
 4 / 9 members: thor as `mac-dev` at `enforce = "on"`, odin as `odin-dev` at
 `off`; evidence `results/M3.4.jsonl` + `results/M3.4-real-fleet.md`,
@@ -1279,6 +1283,9 @@ per-gate rulings close this list.
   `avf_listener_backlog_is_bounded_and_queued_descriptors_close` (red under
   an unbounded depth, a leaked refusal and a never-closing queue) and
   `avf_listener_backlog_per_port_is_the_consumers_admission_depth`.
+
+  > **Note (2026-11-01):** `avf_listener_backlog_is_bounded_and_queued_descriptors_close` retired by the AVF port (#796, `proxenos-avf`); the claim is now pinned by `admit_table` and `admit_matches_a_bounded_queue` in `crates/proxenos-avf/src/pins.rs` (the depth, the refused descriptor's close, the queue's close) with `avf_listener_backlog_per_port_is_the_consumers_admission_depth` (the per-port depth, unchanged).
+
 - **P3-30d/e — the sink and the refusal table.** Shipped: one `agent_sink`
   per Unix host handed to all three backends, and the registry's pre-gate
   narrowed to the Windows-only door carrying the codec's verbatim

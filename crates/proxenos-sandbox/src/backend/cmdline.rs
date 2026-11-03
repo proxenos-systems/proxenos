@@ -425,7 +425,7 @@ pub(crate) fn firecracker_mount_tokens(
     Ok((mount_tokens, p9_shares))
 }
 
-/// A spec [`Mount::Bind`] resolved into an arcbox-vz virtio-fs share:
+/// A spec [`Mount::Bind`] resolved into a `proxenos-avf` virtio-fs share:
 /// the host directory `host` is exposed to the guest under the
 /// virtio-fs `tag`, which the guest entrypoint mounts at the bind's
 /// guest path (`mount -t virtiofs <tag> <guest>`; see

@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-avf/src/listener.rs b/crates/proxenos-avf/src/listener.rs
+index 64840db3..18e36e95 100644
+--- a/crates/proxenos-avf/src/listener.rs
++++ b/crates/proxenos-avf/src/listener.rs
+@@ -161,7 +161,7 @@ pub(crate) fn admit(sink: &Sink, fd: OwnedFd) -> Admit {
+ ///
+ /// `raw` is negative or a descriptor open for the length of this call.
+ pub(crate) unsafe fn admit_raw(sink: &Sink, raw: RawFd) -> Admit {
+-    if raw < 0 {
++    if raw < -1 {
+         sink.log_refusal(
+             Refusal::ConnectionClosed,
+             "the connection is already closed",

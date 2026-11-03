@@ -1,0 +1,20 @@
+diff --git a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+index c49cbd49..f926981a 100644
+--- a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
++++ b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+@@ -99,11 +99,12 @@ where
+     let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+     let (disposition_tx, disposition_rx) = tokio::sync::oneshot::channel();
+     tokio::spawn(async move {
+-        let result = start.await;
+-        let _ = result_tx.send(result);
+-        if !matches!(disposition_rx.await, Ok(StartDisposition::Keep)) {
++        let disposition = disposition_rx.await;
++        if !matches!(disposition, Ok(StartDisposition::Keep)) {
+             rollback.await;
+         }
++        let result = start.await;
++        let _ = result_tx.send(result);
+     });
+     (result_rx, disposition_tx)
+ }

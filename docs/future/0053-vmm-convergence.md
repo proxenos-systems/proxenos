@@ -91,9 +91,9 @@ every-dep-is-a-security-review rule.
 - **Convergence pull:** a candidate reaches pinnable cross-platform support
   — upstream backends for the legs in question, in CI, with releases (the
   bar above). Then a registry-seam spike on ONE platform becomes cheap;
-  macOS is the natural first leg if the `arcbox-vz` vendoring pain recurs
-  (the pinned `=0.1.6` queue-affinity patch is the standing AVF-side
-  irritation).
+  macOS is the natural first leg if the AVF binding's upkeep becomes a pain
+  (the vendored `arcbox-vz` and its queue-affinity patch, the irritation when
+  this was written, left with #796).
 - **Swap push:** a platform leg independently needs its backend replaced —
   the future/0049 9p benchmark firing on Linux; a Windows probe showing a
   candidate on WHP boots our guest **from the per-user token** (which would

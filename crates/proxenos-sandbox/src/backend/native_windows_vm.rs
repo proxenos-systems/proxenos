@@ -7,7 +7,7 @@
 //! swaps, everything above it (the `SandboxControlFrame` protocol, the
 //! `SandboxControlHello` nonce handshake, the in-guest hardening, the frozen
 //! [`SandboxRegistry`](crate::SandboxRegistry) trait) carries over unchanged.
-//! Where AVF wraps `arcbox-vz` over vsock, this wraps [`proxenos_hcs`] over
+//! Where AVF wraps `proxenos_avf` over vsock, this wraps [`proxenos_hcs`] over
 //! HvSocket; all HCS / WinSock `unsafe` FFI is confined to `proxenos-hcs` (the
 //! 4th allowed-`unsafe` crate, ADR 0013) — this module writes no `unsafe`.
 //!
@@ -148,7 +148,7 @@ impl ActiveUvm {
     /// Abort the per-UVM accept loops. Dropping the entry would only detach
     /// them, leaving the control loop parked in its blocking HvSocket
     /// `accept`; both cleanup owners (`close_uvm` and the wall-clock arm) call
-    /// this, the AVF twin's `abort_accept_tasks`.
+    /// this; the AVF twin's `AcceptTasks` aborts its loops on drop.
     pub(super) fn abort_accept_tasks(&self) {
         self.control_accept_task.abort();
         if let Some(egress_task) = &self.egress_task {

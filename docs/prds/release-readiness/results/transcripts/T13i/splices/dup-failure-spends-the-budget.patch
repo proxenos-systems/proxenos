@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-avf/src/listener.rs b/crates/proxenos-avf/src/listener.rs
+index 64840db3..2ccb98c3 100644
+--- a/crates/proxenos-avf/src/listener.rs
++++ b/crates/proxenos-avf/src/listener.rs
+@@ -97,7 +97,7 @@ impl Sink {
+             Refusal::ConnectionClosed => {
+                 self.connection_closed_warned.swap(true, Ordering::Relaxed)
+             }
+-            Refusal::DupFailed => false,
++            Refusal::DupFailed => self.backlog_full_warned.swap(true, Ordering::Relaxed),
+         }
+     }
+ 

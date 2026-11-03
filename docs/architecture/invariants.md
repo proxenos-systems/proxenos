@@ -1464,10 +1464,15 @@ See also `docs/architecture/sandboxing.md`,
   confirmed stop aborts the UVM's accept loops. On AVF a VM that entered `Paused`
   is stopped the same way; while a stop is being enforced, `Paused` is not
   terminal to the state poll. A close the AVF supervisor records follows one
-  precedence: the `Error` state (`BackendError("avf error state")`), then the
-  Paused reason if a Paused VM started the stop, then `WallClockExceeded` if any
-  attempt SENT the stop (a dispatched stop not seen `Stopped` in time; once sent,
-  always sent), else `Graceful`.
+  precedence, decided by one pure function (`vm_supervisor_task::exit_reason`;
+  the arms that close keep no precedence of their own; `exit_reason_table` pins
+  every combination): the `Error` state (`BackendError("avf error state")`), then
+  the Paused reason if any read of the supervisor's loop saw `Paused` (the poll's,
+  the enforcing poll's or the re-read under the gate's; once seen, always seen),
+  then `WallClockExceeded` if a supervisor attempt SENT the stop (a dispatched stop
+  not seen `Stopped` in time; once sent, always sent) or its handler answered, then
+  `Killed { signal: 9 }` if `destroy()`'s stop was sent
+  (`ExitGate.destroy_signalled`), else `Graceful`.
   Accepted residuals:
   - HCS: the observation is only as truthful as the helper. It replies `Ok` when
     both HCS stop calls failed (`owed/release-readiness/t6/04`).
@@ -1521,8 +1526,10 @@ See also `docs/architecture/sandboxing.md`,
   taking the mutex opens a window where both paths can write terminal state, or
   where `destroy()` returns while the supervisor has not actually claimed it.
   `ExitGate.destroy_signalled` is not such a flag: stored under the mutex only
-  after a kill call returned Ok, read under the mutex, and it changes only the
-  REASON the supervisor records, never who records it. The loser rechecks and
+  after a kill call returned Ok, read under the mutex, (on AVF, the stop
+  dispatched — `AvfError::sent` — whether or not its handler answered; a
+  late-returning dispatch stores from its own task, under the same mutex) and it
+  changes only the REASON the supervisor records, never who records it. The loser rechecks and
   becomes an idempotent no-op. **What the winner owns is the ROW, not uniformly the stop or all
   host-state teardown.** Two documented divergences:
   - Native-Linux, pidfd-exit arm: the container already exited, so this arm
@@ -2156,7 +2163,7 @@ See also `docs/architecture/sandboxing.md`,
   connections and queues 32 more per sandbox; a refused push drops the stream.
   This bounds broker admission; the AVF transport's accept callback is bounded
   in front of it at the SAME depth (`AGENT_QUEUE_DEPTH` — each AVF port's
-  backlog is its consumer's own admission depth; the vendored `arcbox-vz`
+  backlog is its consumer's own admission depth; the `objc2-virtualization`
   bullet below) and
   the Firecracker mux is an ordinary `UnixListener` with the IPC descriptor
   reserve; neither bounds the guest threads and dials created before admission —
@@ -2776,65 +2783,89 @@ See also `docs/architecture/sandboxing.md`,
   and is a strict no-op on the Linux container path (which carries no mount
   tokens).
 - **macOS AVF backend requires Apple Silicon (`aarch64-apple-darwin`).**
-  `arcbox-vz` + AVF's Linux boot-loader path are practical only on arm64 macOS; the
+  the AVF binding + its Linux boot-loader path are practical only on arm64 macOS; the
   `linux-image-cloud-arm64` Debian kernel embedded in the guest image (4.5e) only
   boots on arm64 hosts. Intel macs running the daemon emit the W2-stub warning and
   operate with the macOS AVF backend disabled. No code yet enforces a `target_arch
   = "aarch64"` gate at construction; the disable path is image-driven, not
   architecture-driven.
-- **`arcbox-vz` is pinned to exactly `=0.1.6`, vendored in-repo with ONE patch
-  carrying two local fixes (queue affinity; listener backlog + descriptor
-  ownership).** Pre-1.0 macOS AVF binding; minor-version bumps may break
-  the `VirtualMachine` Send assertion (currently load-bearing for the `SendFuture`
-  wrapper around `vm.start()` / `vm.stop()`), the `LinuxBootLoader` API,
-  socket-device construction, or the `VirtualMachineState` discriminants the
-  supervisor task polls. Mirrors the libcontainer pin discipline. Treat each bump as
-  a security-sensitive review. The 0.1.6 source is **vendored under
-  `third_party/arcbox-vz` and wired via `[patch.crates-io]`** because upstream 0.1.6
-  has a dispatch-queue-affinity bug: `VirtualMachine::stop()` runs an un-dispatched
-  `can_stop()` guard, so calling `stop()` off the VM's dispatch queue (e.g. a tokio
-  worker polling the future) trips `dispatch_assert_queue` → SIGTRAP at sandbox
-  teardown. The patch wraps the four `can_*` getters in `self.queue.sync`, mirroring
-  the already-correct `can_request_stop` (see
-  `third_party/arcbox-vz-queue-affinity.patch`). TEMPORARY — drop the vendor and bump
-  to the fixed upstream release when it ships; an upstream PR (against arcbox-vz
-  master) is pending. Master has diverged from 0.1.6 (`request_stop` removed in #133),
-  so the fix will likely ship in a later/breaking release, not a 0.1.7 patch — but
-  proxenos calls only `vm.{start,stop,state}` (not `request_stop`), so #133 doesn't
-  touch our call sites and the eventual bump stays a normal, reviewed migration.
-  The second fix (gortyn/3.3, the independent review's High): upstream's per-port
-  accept callback queued every guest connection on an UNBOUNDED channel as a bare
-  `i32` duplicated descriptor — a guest bursting connects to any per-VM port
-  (52000/52001/52002/52007) could consume host descriptors ahead of the daemon's
-  own admission, and a listener dropped with entries queued leaked them. The
-  vendored source bounds the backlog PER PORT at the depth the consumer passes
-  to `listen` (`NativeMacOsVmBackend::listener_backlog`: each port's backlog is a
-  finite pending-callback backlog chosen from the downstream constant; the
-  queues admit independently — these limits neither guarantee equal admission
-  (33 pending agent callbacks refuse the 33rd while the broker's 32 + 32 slots
-  may all be free) nor a daemon-wide descriptor budget (a fully wired VM can
-  hold 305 pending duplicates, N VMs 256·N on egress before their loops run;
-  the egress semaphore is taken only after dequeue) — control
+- **`objc2-virtualization` is pinned to exactly `=0.3.2` (crates.io, generated from
+  Apple's SDK headers), and proxd reaches Virtualization.framework through ONE
+  crate, `proxenos-avf` — the daemon's only FFI edge to the framework.** The crate
+  carries the discipline the framework documents and the daemon relies on: every
+  framework call on the VM's serial dispatch queue, `state()` and `canStop` included
+  (`VZVirtualMachine.h`: "Every operation on the virtual machine must be done on
+  that queue"); per-VM completion handling, nothing process-global, so starts and
+  stops of different VMs never share a slot; a `VZVirtioSocketListenerDelegate` that
+  `dup()`s each guest connection into an `OwnedFd` and admits it on a bounded
+  channel at the port's consumer depth (`NativeMacOsVmBackend::listener_backlog`; a
+  full channel answers NO and the guest sees `ECONNRESET`; a dropped listener closes
+  what it queued); the console pipe's guest-facing ends owned by the crate and
+  closed with the VM, so the host drainer sees EOF and no descriptor or thread of
+  proxd's outlives a sandbox (`future/0323`) — with one stated limit: macOS has no
+  `pipe2`, so a child proxd spawns in the two-syscall gap between `pipe()` and
+  `FD_CLOEXEC` may inherit a console end and hold the drainer short of EOF until
+  that child exits (the vendor set no `FD_CLOEXEC` at all; the listener's `dup` is
+  atomic); and the stop classification the supervisor reads (`sent` only for a stop
+  that was dispatched). It replaced the vendored `arcbox-vz` 0.1.6 + patch
+  (`future/0324`, the measured decision: upstream dropped the host-side listener and
+  its ObjC layer, so no upstream release can carry the vendor's fixes; the three
+  local fixes — queue affinity, the bounded owned backlog, the console ownership —
+  are the crate's by construction), which ends `future/0172`'s manual advisory check
+  for this crate: `cargo deny` sees the registry dependency. Treat each bump as a
+  security-sensitive review, as the libcontainer pin: re-read every generated method
+  the crate calls against the SDK header (selector, argument types, ownership),
+  re-run the live AVF suite and the leak pin; the `objc2` `frameworks v0.4.0`
+  milestone carries a breaking `define_class!` ivars change (one site). Pinned by
+  `admit_table` (and its property twin `admit_matches_a_bounded_queue`),
+  `stop_classification_table`, `console_ends_close_with_the_configuration` (with
+  `a_failed_build_leaves_no_console_descriptor` and
+  `the_unused_console_input_writer_closes_at_once`),
+  `twenty_cycles_leave_no_descriptor_thread_or_crash_report` (live: the leak pin,
+  its twenty cycles destroying off the VM's queue with crash reports counted),
+  `a_stop_whose_handle_is_dropped_unsettled_is_observed_and_released` (live: a stop
+  dropped unsettled keeps the row active until the poll observes it) and
+  `two_concurrent_creates_both_handshake_and_release` (live).
+- **The AVF listener backlog is bounded per port.** The reason (gortyn/3.3, the
+  independent review's High): upstream's per-port accept callback queued every guest
+  connection on an UNBOUNDED channel as a bare `i32` duplicated descriptor — a guest
+  bursting connects to any per-VM port (52000/52001/52002/52007) could consume host
+  descriptors ahead of the daemon's own admission, and a listener dropped with
+  entries queued leaked them. `proxenos-avf` bounds the backlog PER PORT at the
+  depth the consumer passes to `listen` (`NativeMacOsVmBackend::listener_backlog`:
+  each port's backlog is a finite pending-callback backlog chosen from the
+  downstream constant; the queues admit independently — these limits neither
+  guarantee equal admission (33 pending agent callbacks refuse the 33rd while the
+  broker's 32 + 32 slots may all be free) nor a daemon-wide descriptor budget (a
+  fully wired VM can hold 305 pending duplicates, N VMs 256·N on egress before their
+  loops run; the egress semaphore is taken only after dequeue) — control
   `CONTROL_LISTENER_BACKLOG = 1` (one pending; the guest dials once), egress
   `MAX_INFLIGHT_EGRESS = 256`, inference `INFERENCE_QUEUE_DEPTH = 16`, agent
   `AGENT_QUEUE_DEPTH = 32`; the Unix tiers keep the kernel's `SOMAXCONN`, where a
-  pending connection costs no host descriptor; the callback answers NO beyond
-  the depth, so the guest's connect fails) and owns each queued descriptor
-  (`OwnedFd`: a refused entry and every entry still queued when the listener
-  drops are closed). A refusal is diagnosed OUTSIDE the registry lock, WARN once
-  per listener then debug (a stalled log sink under the lock would stall every
-  VM's callbacks; a flooding guest must not flood the log). Pinned by
-  `avf_listener_backlog_is_bounded_and_queued_descriptors_close` (hermetic; the
-  registry + channel + `admit_connection` — the callback's whole decision once
-  it owns the dup()'d descriptor — are the production path minus the ObjC
-  glue), red under an unbounded depth, a leaked refusal, and a never-closing
-  queue; `avf_listener_backlog_per_port_is_the_consumers_admission_depth` (the
-  table and the reviewed numbers); and
-  `avf_listener_refusal_is_logged_once_and_outside_the_registry_lock` (a layer
-  probes the lock from inside the event). The daemon's per-sandbox budget (32
-  driven + 32 queued) bounds broker admission; this bounds the transport queue
-  in front of it; the guest's own relay threads and dials remain the guest's
-  (one root trust domain).
+  pending connection costs no host descriptor; the callback answers NO beyond the
+  depth, so the guest's connect fails) and owns each queued descriptor (`OwnedFd`: a
+  refused entry and every entry still queued when the listener drops are closed). A
+  refusal is diagnosed under no lock — the delegate decides per listener on a
+  lock-free `Sink` — WARN once per listener for each reason then debug, except a
+  failed `dup`, ERROR every time (the host's own fault, which no budget may quiet),
+  and a receiver already dropped at teardown, always debug (a stalled log sink under
+  a shared lock would stall every VM's callbacks; a flooding guest must not flood
+  the log, short of that ERROR). Pinned by `admit_table` and
+  `admit_matches_a_bounded_queue` (`crates/proxenos-avf/src/pins.rs`, hermetic;
+  `admit` — the delegate's whole decision once it owns the dup()'d descriptor — is
+  the production path minus the ObjC glue), red under an unbounded depth, a leaked
+  refusal and a never-closing queue;
+  `avf_listener_backlog_per_port_is_the_consumers_admission_depth` (the table and
+  the reviewed numbers); and the per-reason budget by
+  `a_refusal_warns_once_per_listener` and `a_descriptor_failure_is_error_every_time`
+  with `refusal_level_table` (the pure decision over `Sink::warned_before`; the emit
+  itself is unobserved, rule (A) of rr-process-4). The registry lock the vendor's
+  delegate held is gone by construction: `proxenos-avf`'s delegate decides per
+  listener on a lock-free `Sink` (two atomics and the bounded channel; no
+  process-wide registry), so no refusal can be diagnosed under a lock and no pin
+  probes one. The daemon's per-sandbox budget (32 driven + 32 queued) bounds broker
+  admission; this bounds the transport queue in front of it; the guest's own relay
+  threads and dials remain the guest's (one root trust domain).
 - **Embedded macOS guest image is hash-validated at unpack.**
   `proxenos-macos-guest.tar.zst` (Debian-trixie arm64 rootfs + vmlinuz +
   initrd.img, ~64MB compressed) embeds via `include_bytes!`.
@@ -3428,7 +3459,7 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   seccomp/Landlock/cgroups are defense-in-depth, and (as on AVF) in-guest hardening
   beyond the VM boundary is a deferred decision. The tier adds **NO audit kind**
   (stays 43), **NO new/reserved IPC `oneof` tag**, no proto/migration; `proxenos-hcs`
-  is the **sole new allowed-`unsafe` crate** (the `proxenos-hcs-helper` SCM/pipe-ACL
+  is the **tier's sole new allowed-`unsafe` crate** (the `proxenos-hcs-helper` SCM/pipe-ACL
   `unsafe` is encapsulated by `windows-service` / lives in `proxenos-ipc`).
 
 - **Three per-UVM HvSocket service ports mirror the AVF vsock split: 52000 control,
@@ -4543,8 +4574,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   run would re-prove an unchanged tree — and is RUN BY HAND at every re-vendor.
   `cargo deny check advisories` does NOT see a path-patched crate (measured
   2026-09-28, cargo-deny 0.19.8: a fixture advisory naming iroh 1.2.0 matched the
-  registry crate and went silent once the path patch resolved it — `arcbox-vz`
-  and `p9` share the blind spot), so each iroh release is checked for advisories
+  registry crate and went silent once the path patch resolved it — `p9`
+  shares the blind spot), so each iroh release is checked for advisories
   BY HAND while the vendor stands. Each re-vendor (a new upstream version, or a
   change to the patch) is a security-sensitive review: re-read the bug site,
   re-roll the patch against pristine source, run the repro both ways. Drop the

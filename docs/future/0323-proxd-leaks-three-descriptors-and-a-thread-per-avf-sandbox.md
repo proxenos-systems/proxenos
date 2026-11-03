@@ -1,8 +1,16 @@
 # future/0323 — proxd leaks three descriptors and a thread per AVF sandbox lifecycle (the vendored arcbox-vz console pipe ends never close)
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** defect
 > **Severity:** moderate
+> **Resolved:** release-readiness/T13i (2026-11-01) — PR #796, the option-D port (`future/0324`), by
+> construction: `proxenos-avf` owns the console's guest-facing ends and closes them with the VM, and
+> dropping `ActiveVm` aborts its accept loops, so no descriptor or thread of proxd's outlives a
+> sandbox. Pinned live by `twenty_cycles_leave_no_descriptor_thread_or_crash_report`, red under a
+> leaked VM reference (run `20261101-083119Z-88584-000000`, control `20261101-083039Z-87533-000000`),
+> and hermetically by `console_ends_close_with_the_configuration`. One stated limit: macOS has no
+> `pipe2`, so a child proxd spawns between `pipe()` and `FD_CLOEXEC` can hold the drainer short of EOF
+> until that child exits (invariants.md, the `objc2-virtualization` bullet).
 > **Blocking:** Not blocking a release by itself: the leak is 3 descriptors + 1 thread per SUCCESSFUL
 > AVF sandbox create (2 descriptors per create that fails once the console exists) for the daemon's
 > life, under a soft limit proxd raises toward `OPEN_MAX` (10,240) at startup, so a seat hits `EMFILE`
@@ -13,10 +21,10 @@
 > port (`future/0324`) by the operator's decision of 2026-10-30.
 > **Trigger:** the option-D port (`future/0324`), which closes this by construction; or a decision to
 > un-table the vendored-patch fix (the corrected shape below) if the port slips; a seat whose `lsof -p <proxd> | grep -c PIPE` grows by three per AVF sandbox.
-> **Related:** `third_party/arcbox-vz-queue-affinity.patch` (the one patch file the drift check admits
-> per vendored crate; the fix rides there); `crates/proxenos-sandbox/src/backend/native_macos_vm.rs`
-> (`own_console_endpoints`, the `proxenos-vm-console-{cid}` drainer); `docs/architecture/invariants.md`
-> §Sandboxing (the `arcbox-vz` pin is a security review); `future/0172` (a vendored crate is invisible
+> **Related:** `third_party/arcbox-vz-queue-affinity.patch` (removed by #796; the one patch file the
+> drift check admitted per vendored crate, where the fix would have ridden); `crates/proxenos-sandbox/src/backend/native_macos_vm.rs`
+> (`own_console_endpoints`, removed by #796; the `proxenos-vm-console-{cid}` drainer); `docs/architecture/invariants.md`
+> §Sandboxing (the `objc2-virtualization` pin is a security review); `future/0172` (a vendored crate is invisible
 > to advisories); `future/0324` (the binding decision, which removes the vendor).
 
 Filed 2026-10-30 (PDT) by the release-readiness AVF binding spike (session rr-avf-binding-spike,

@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+index 0b91938b..8e43545a 100644
+--- a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
++++ b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+@@ -1708,7 +1708,7 @@ fn late_upgrade<T: Send + 'static>(
+     tokio::spawn(async move {
+         match dispatch.await {
+             Ok(Ok(handle)) => {
+-                on_sent();
++                let _ = on_sent;
+                 tracing::warn!(
+                     sandbox_id = %sandbox_id,
+                     "avf stop: a dispatch that timed out has returned Ok — the stop went out \

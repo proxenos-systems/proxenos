@@ -46,7 +46,7 @@
 //! refuses further connects (dropped at accept — the guest reads EOF — and
 //! WARNed once per listener by the backend). That budget bounds BROKER
 //! admission; what sits in front of it is bounded by the transport (the
-//! IPC descriptor reserve on the Unix listeners, the vendored `arcbox-vz`
+//! IPC descriptor reserve on the Unix listeners, the `proxenos-avf`
 //! backlog on the AVF port — gortyn/3.3), and what sits behind the guest's
 //! socket (its relay threads and dials) is the guest's own, one root trust
 //! domain. No idle

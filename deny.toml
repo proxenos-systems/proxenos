@@ -73,7 +73,7 @@ confidence-threshold = 0.9
 # metadata or ships the text in a non-standard place. (Empty today; the
 # overwhelmingly MIT/Apache Rust graph resolves cleanly. The third_party/*
 # vendored crates are workspace-excluded but still enter the graph via
-# [patch.crates-io]; both declare allow-listed licenses — arcbox-vz
+# [patch.crates-io]; both declare allow-listed licenses — iroh
 # "MIT OR Apache-2.0", p9 "BSD-3-Clause".)
 # [[licenses.clarify]]
 
@@ -83,7 +83,7 @@ multiple-versions = "warn"   # informational, not a gate
 [sources]
 # Every dependency resolves from crates.io — no git dependencies, no
 # third-party registries. A git dep would bypass both the registry's
-# immutability and the vendored-third_party review discipline (arcbox-vz and
+# immutability and the vendored-third_party review discipline (iroh and
 # p9 enter as PATH patches via [patch.crates-io], which source checking never
 # flags — path sources are always local). cargo-deny's default registry
 # allow-list is crates.io, so no allow entries are needed; these two knobs

@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-avf/src/vm.rs b/crates/proxenos-avf/src/vm.rs
+index 6107fd6b..79cf8768 100644
+--- a/crates/proxenos-avf/src/vm.rs
++++ b/crates/proxenos-avf/src/vm.rs
+@@ -138,6 +138,7 @@ pub(crate) async fn settled<F: Future<Output = VmState>>(
+     state: impl FnOnce() -> F,
+ ) -> Result<(), AvfError> {
+     let Err(error) = answered else {
++        let _ = state().await;
+         return Ok(());
+     };
+     if state().await == VmState::Stopped {

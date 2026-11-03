@@ -2,13 +2,13 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! Windows Host Compute Service (HCS) + HvSocket binding for the native-Windows
-//! sandbox backend — the `arcbox-vz` analog (v1.0/phase-12 M12.2).
+//! sandbox backend — the `proxenos-avf` analog (v1.0/phase-12 M12.2).
 //!
 //! This crate is the **only** place HCS / WinSock `AF_HYPERV` `unsafe` FFI lives
 //! (the 4th allowed-`unsafe` crate, ratified in ADR 0013). It wraps the Hyper-V
 //! compute-system lifecycle and the HvSocket host-accept path behind a safe Rust
 //! surface that the Windows sandbox backend (M12.3) wraps — exactly as the macOS
-//! AVF backend wraps `arcbox-vz`, with HvSocket replacing vsock.
+//! AVF backend wraps `proxenos-avf`, with HvSocket replacing vsock.
 //!
 //! # What lives here
 //!

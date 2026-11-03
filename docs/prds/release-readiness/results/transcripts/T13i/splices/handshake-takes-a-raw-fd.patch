@@ -1,0 +1,33 @@
+diff --git a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+index c49cbd49..6d0709ae 100644
+--- a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
++++ b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+@@ -1744,7 +1744,7 @@ async fn run_vsock_listener_loop(
+             Arc::clone(&backend),
+             sandbox_id,
+             cid,
+-            conn,
++            conn.into_raw_fd(),
+         ));
+     }
+ }
+@@ -1967,9 +1967,8 @@ async fn control_handshake(
+     backend: Arc<NativeMacOsVmBackend>,
+     sandbox_id: SandboxId,
+     cid: u32,
+-    conn: OwnedFd,
++    fd: std::os::fd::RawFd,
+ ) {
+-    let fd = conn.into_raw_fd();
+     // SAFETY: `fd` is the `OwnedFd`'s descriptor, whose `into_raw_fd`
+     // transfers ownership exactly once and stops its Drop;
+     // `from_owned_vsock_fd` adopts it and, on its own failure, has already
+@@ -3655,7 +3654,7 @@ mod tests {
+         // connection's `OwnedFd`, which the loop hands to the handshake.
+         let conn = OwnedFd::from(accepted);
+ 
+-        let future = control_handshake(backend, SandboxId(Uuid::new_v4()), 7, conn);
++        let future = control_handshake(backend, SandboxId(Uuid::new_v4()), 7, conn.into_raw_fd());
+         assert!(
+             matches!(guest.read(&mut [0u8; 1]), Err(e) if e.kind() == ErrorKind::WouldBlock),
+             "the unpolled future holds the connection open"

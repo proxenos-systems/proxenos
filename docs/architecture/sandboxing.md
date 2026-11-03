@@ -18,7 +18,7 @@ composed behind the [`SandboxRegistry`](capabilities.md) trait
   limits, an allow-list seccomp profile, landlock RO/RW path partitioning, and
   a user namespace that maps the container's `uid 0` to the daemon's host UID
   ("root inside, daemon outside").
-- **macOS** — an Apple Virtualization Framework VM (`arcbox-vz`), reached over
+- **macOS** — an Apple Virtualization Framework VM (`proxenos-avf`), reached over
   a per-VM virtio-vsock listener.
 - **WASM** — a Wasmtime instance (deferred to milestone 4.6).
 
@@ -42,8 +42,8 @@ silent drop; a writable `Bind` is capability-gated, byzantion/9.11):
   The backend also emits `PROXENOS_LANDLOCK_{RO,RW}_PATHS` so the entrypoint's
   landlock pass confines the container to the declared writable paths,
   beneath its read-only rootfs mount (`docs/future/0277`).
-- **macOS (AVF)** — each `Bind` becomes a virtio-fs share (arcbox-vz
-  `VirtioFileSystemDeviceConfiguration`, tag `proxenos_mount_<i>`; the host
+- **macOS (AVF)** — each `Bind` becomes a virtio-fs share
+  (`VZVirtioFileSystemDeviceConfiguration` through `proxenos-avf`, tag `proxenos_mount_<i>`; the host
   directory attached `read_only` for RO binds) and each `Tmpfs` a guest tmpfs.
   The per-sandbox mount plan rides the kernel cmdline
   (`proxenos.mount.<i>=<tag>:<guest>:<ro|rw>`, `proxenos.tmpfs.<i>=<guest>:<size>`)
@@ -314,13 +314,13 @@ runs at most 32 connections and queues 32 more per sandbox; it drops refused
 pushes. That limit does not bound guest relay threads or vsock dials before
 admission, and the guest has no connection cap. The AVF transport's accept
 callback is bounded in front of the broker at the broker's own queue depth
-(the vendored `arcbox-vz` holds at most the depth its consumer passes per
+(`proxenos-avf` holds at most the depth its consumer passes per
 port — each port's backlog is its daemon-side consumer's admission depth:
 1 handshake on control, 256 egress tunnels, 16 inference, 32 agent — and
 refuses beyond it) and each queued entry owns its duplicated descriptor —
 the independent review found upstream's queue unbounded and its entries bare
-integers, leaked at teardown; fixed in the vendored patch (invariants.md, the
-`arcbox-vz` bullet).
+integers, leaked at teardown; fixed then in the vendored patch and by construction
+in `proxenos-avf` since #796 (invariants.md, the `objc2-virtualization` bullet).
 When the daemon-to-client
 copy ends at EOF or an I/O error, the agent relay shuts down both directions
 of the guest socket, so an idle client cannot retain a worker waiting for

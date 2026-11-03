@@ -2,6 +2,7 @@
 paths:
   - "crates/proxenos-sandbox/**"
   - "crates/proxenos-hcs/**"
+  - "crates/proxenos-avf/**"
   - "crates/proxenos-hcs-helper/**"
   - "crates/proxenos-ipc/**"
   - "crates/proxenos-agent-entrypoint/**"
@@ -21,6 +22,10 @@ Headlines only. Full normative text: `docs/architecture/invariants.md` §"Linux
 micro-VM sandbox — Firecracker backend" + §"Windows native sandbox — HCS
 Linux-UVM backend". Maintenance: a new headline for this subtree goes HERE,
 never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
+
+macOS AVF (`crates/proxenos-avf/**`) loads this file for the shared VM-backend
+rules; its existing headlines live in CLAUDE.md's checklist (§Sandboxing: the
+vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
 
 ### Linux micro-VM sandbox — Firecracker
 - The Firecracker backend (ADR 0023) is the fourth backend, third VM twin
@@ -67,7 +72,7 @@ never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
   2026-10-20: gained the sibling `exec_in_until`,
   `owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.);
   three per-UVM HvSocket ports mirror the vsock split; `proxenos-hcs` is the
-  sole NEW allowed-`unsafe` crate (Windows-only).
+  tier's sole NEW allowed-`unsafe` crate (Windows-only).
 - Privilege split: the per-user daemon NEVER runs as SYSTEM/elevated for HCS —
   the narrow `proxenos-hcs-helper` (LocalSystem floor) owns the lifecycle over
   a scoped named pipe it owns (its own token user), which the daemon's

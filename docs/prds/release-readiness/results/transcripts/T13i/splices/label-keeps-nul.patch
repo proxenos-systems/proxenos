@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-avf/src/vm.rs b/crates/proxenos-avf/src/vm.rs
+index 6107fd6b..76b02f8f 100644
+--- a/crates/proxenos-avf/src/vm.rs
++++ b/crates/proxenos-avf/src/vm.rs
+@@ -126,7 +126,7 @@ impl VmState {
+ /// The queue's label, without the NUL that `DispatchQueue::new` panics on: a sandbox
+ /// label reaches here, and no label may take the daemon down.
+ pub(crate) fn queue_label(label: &str) -> String {
+-    format!("systems.proxenos.avf.{}", label.replace('\0', ""))
++    format!("systems.proxenos.avf.{}", label)
+ }
+ 
+ /// A stop's outcome once its handler has answered. A failed answer on a VM that reads
