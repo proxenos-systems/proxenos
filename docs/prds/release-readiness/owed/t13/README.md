@@ -87,9 +87,9 @@
 
 **[42](./42-a-rolled-back-create-leaves-an-orphan-terminal-event.md)** A rolled-back create leaves an orphan terminal event — Owed · defect · low · later-phase.
 
-<!-- owed/release-readiness/t13/43: unfiled -->
+**[43](./43-no-live-test-drives-an-avf-stop-handler-timeout.md)** No live test drives an AVF stop-handler timeout end to end — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/44: unfiled -->
+**[44](./44-the-avf-crates-needs-live-questions-are-unanswered.md)** The AVF crate's `needs live` questions are unanswered — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t13/45: unfiled -->
 

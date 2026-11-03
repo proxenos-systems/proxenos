@@ -1,0 +1,92 @@
+start Sun Nov  1 00:52:57 PDT 2026
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.09s
+codesign-proxd-macos.sh: verified com.apple.security.virtualization entitlement present
+codesign-proxd-macos.sh: verified com.apple.security.virtualization entitlement present
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.24s
+────────────
+ Nextest run ID 5337e68a-e99c-4f3b-af60-22cc0f53239e with nextest profile: default
+    Starting 5 tests across 4 binaries (274 tests and 67 binaries skipped)
+        PASS [   3.480s] (1/5) proxenos-sandbox backend::native_macos_vm::tests::a_failed_install_after_the_control_listener_releases_everything
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::a_failed_install_after_the_control_listener_releases_everything ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 197 filtered out; finished in 3.46s
+
+  stderr ───
+    a_failed_install_after_the_control_listener_releases_everything: settled in 75 µs
+
+        PASS [   4.016s] (2/5) proxenos-sandbox backend::native_macos_vm::tests::a_stop_whose_handle_is_dropped_unsettled_is_observed_and_released
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::a_stop_whose_handle_is_dropped_unsettled_is_observed_and_released ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 197 filtered out; finished in 4.00s
+
+  stderr ───
+    a_stop_whose_handle_is_dropped_unsettled_is_observed_and_released: handshake after 471 ms
+    a_stop_whose_handle_is_dropped_unsettled_is_observed_and_released: the supervisor observed the stop 53 ms after the handle was dropped (bound 10 s); settled 85 µs later
+
+        PASS [   3.206s] (3/5) proxenos-sandbox backend::native_macos_vm::tests::two_concurrent_creates_both_handshake_and_release
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::two_concurrent_creates_both_handshake_and_release ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 197 filtered out; finished in 3.19s
+
+  stderr ───
+    two_concurrent_creates_both_handshake_and_release: handshake after 467 ms
+    two_concurrent_creates_both_handshake_and_release: handshake after 467 ms
+    two_concurrent_creates_both_handshake_and_release: settled in 58 µs
+
+        PASS [   9.071s] (4/5) proxenos-sandbox backend::native_macos_vm::tests::a_guest_poweroff_is_observed_and_released
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::a_guest_poweroff_is_observed_and_released ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 197 filtered out; finished in 9.05s
+
+  stderr ───
+    a_guest_poweroff_is_observed_and_released: handshake after 469 ms
+    a_guest_poweroff_is_observed_and_released: exec returned Err(Backend("control channel closed before exit_frame"))
+    a_guest_poweroff_is_observed_and_released: the row closed 5115 ms after the poweroff was asked (bound 10 s); settled 73 µs later
+
+        PASS [  13.862s] (5/5) proxenos-sandbox backend::native_macos_vm::tests::twenty_cycles_leave_no_descriptor_thread_or_crash_report
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::twenty_cycles_leave_no_descriptor_thread_or_crash_report ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 197 filtered out; finished in 13.85s
+
+  stderr ───
+    twenty_cycles_leave_no_descriptor_thread_or_crash_report: handshake after 417 ms
+    twenty_cycles_leave_no_descriptor_thread_or_crash_report: handshake after 418 ms
+    twenty_cycles_leave_no_descriptor_thread_or_crash_report: handshake after 417 ms
+    twenty_cycles_leave_no_descriptor_thread_or_crash_report: handshake after 464 ms
+    twenty_cycles_leave_no_descriptor_thread_or_crash_report: handshake after 419 ms
+    twenty_cycles_leave_no_descriptor_thread_or_crash_report: handshake after 417 ms
+    twenty_cycles_leave_no_descriptor_thread_or_crash_report: handshake after 418 ms
+    twenty_cycles_leave_no_descriptor_thread_or_crash_report: handshake after 420 ms
+    twenty_cycles_leave_no_descriptor_thread_or_crash_report: handshake after 418 ms
+    twenty_cycles_leave_no_descriptor_thread_or_crash_report: handshake after 418 ms
+    twenty_cycles_leave_no_descriptor_thread_or_crash_report: handshake after 419 ms
+    twenty_cycles_leave_no_descriptor_thread_or_crash_report: handshake after 418 ms
+    twenty_cycles_leave_no_descriptor_thread_or_crash_report: handshake after 420 ms
+    twenty_cycles_leave_no_descriptor_thread_or_crash_report: handshake after 417 ms
+    twenty_cycles_leave_no_descriptor_thread_or_crash_report: handshake after 416 ms
+    twenty_cycles_leave_no_descriptor_thread_or_crash_report: handshake after 420 ms
+    twenty_cycles_leave_no_descriptor_thread_or_crash_report: handshake after 421 ms
+    twenty_cycles_leave_no_descriptor_thread_or_crash_report: handshake after 419 ms
+    twenty_cycles_leave_no_descriptor_thread_or_crash_report: handshake after 417 ms
+    twenty_cycles_leave_no_descriptor_thread_or_crash_report: handshake after 415 ms
+    twenty_cycles_leave_no_descriptor_thread_or_crash_report: handshake after 415 ms
+    twenty_cycles_leave_no_descriptor_thread_or_crash_report: slowest Vm::state() 23 µs over 200 reads; longest settle 91 µs (bound 10 s); baseline Baseline { descriptors: 10, console_threads: 0 }
+
+────────────
+     Summary [  13.864s] 5 tests run: 5 passed, 274 skipped
+end Sun Nov  1 00:53:26 PDT 2026 rc=0

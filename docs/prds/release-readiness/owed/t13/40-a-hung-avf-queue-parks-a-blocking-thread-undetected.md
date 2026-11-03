@@ -50,6 +50,9 @@ If the framework's queue hangs, nothing detects it:
 - **It takes a hung framework queue.** No live run has shown one; every `state()` round trip measured by
   `twenty_cycles_leave_no_descriptor_thread_or_crash_report` (200 reads per run) is milliseconds. The
   slowest read of the first run under the mac-dev lock is the measurement S3's T13i record attaches here.
+  **Note (2026-11-02):** that measurement: slowest `Vm::state()` 23 µs over 200 reads, on a healthy queue
+  (`results/transcripts/T13i/evidence/s2-live-pins-commit3.log`, 2026-11-01 00:52:57–00:53:26 PDT, the T13i record). So
+  microseconds, where the sentence above says milliseconds; it measures no hung queue.
 - **The mislabel needs the stop to dispatch late AND the guest to stop in that window;** the row closes
   either way (an observation is an observation), only its reason differs.
 - **The blocking pool is bounded** (tokio's default 512), so parked threads are a slow exhaustion, not a

@@ -3641,6 +3641,407 @@ mac-dev; the patches, predictions and transcripts are under
       worth per class. A seat running many sandboxes while stale is unmeasured, with
       no cap, by the operator's ruling.
 
+*Close texts (2026-11-02, release-readiness/T13i — the referenced form, as T9's
+block above: the items below are indexed by `results/T13i.jsonl`, registered in
+`results/evidence-registry.json`. Branch `release-readiness/avf-binding-port`, PR
+#796, merge-base `0b40d3a7`, the final code head `f3d7880b`. One item per plan row
+(`C1`–`C5`), plan question (`Q1`, `Q8`), plan clause-1 leg (`Leg-a`–`Leg-d`) and
+ruling that owes a claim. Splices were authored by the building sessions, NOT by an
+independent verifier, and the arbiter re-read their records; patches, digests and
+rows are `results/transcripts/T13i/splices/BATCH.md`, "row N" below. Each run ran
+on the head named with it; rows at an earlier head are live because their patch
+still applies at `f3d7880b` and their pin's body is unchanged since, except as
+stated. A row MET means the named pin failed under the splice, 1 selected / 1
+failed unless marked; a control VIOLATED means every pin passed. Rows 1-21's verdicts left the panoptest store, so the twenty patches re-ran unchanged at `f3d7880b` as rows 111-131, each the original row plus 110; `results/transcripts/T13i/evidence/` holds the record's copy of the verdicts. "No discriminating
+pin" means no splice ever turned the claim's test red, so a green run is all there
+is. No separate delta ran on the item-1 fix round by the operator's ruling (via
+proxenos-cf, about 23:30 PST 2026-11-01); the review after this block runs from
+`52a2e899` and covers it.)*
+
+- **future/0323 — no descriptor or thread of proxd's outlives an AVF sandbox**
+  - **What shipped.** By construction: `proxenos-avf` owns the console's guest-facing
+    ends and closes them with the VM, and dropping `ActiveVm` aborts its accept loops
+    (`rr-avf-port-s1-6` below). Measured on commit 3's text under the mac-dev lock
+    (nextest run `5337e68a-e99c-4f3b-af60-22cc0f53239e`,
+    `results/transcripts/T13i/evidence/s2-live-pins-commit3.log`): baseline 10 descriptors / 0 drainer
+    threads restored after every one of 20 cycles, longest settle 91 µs, no crash
+    report.
+  - **Deviation.** One stated limit, in the operator's amended wording: macOS has no
+    `pipe2`, so a child spawned between `pipe()` and `FD_CLOEXEC` can hold the drainer
+    short of EOF until it exits. The two console pins stay nextest-only, the
+    `rr-process-4` boundary.
+  - **Pinned by.** `twenty_cycles_leave_no_descriptor_thread_or_crash_report`, live,
+    at `aa0c82f7`: the settled path leaking its VM reference, row 48
+    `20261101-083119Z-88584-000000`, control row 47
+    `20261101-083039Z-87533-000000` (2 / 0). `console_ends_close_with_the_configuration`,
+    at `de760bb5`: rows 30 `20261101-081237Z-37053-000000` and 31
+    `20261101-081249Z-37504-000000`. `the_unused_console_input_writer_closes_at_once`:
+    row 32 `20261101-081307Z-38099-000000`. `a_failed_build_leaves_no_console_descriptor`:
+    rows 33 `20261101-081325Z-38726-000000`, 34 `20261101-081342Z-39249-000000` and 35
+    `20261101-081359Z-39824-000000`. Control row 1 `20261101-080710Z-23278-000000`.
+
+- **future/0324 — option D shipped: `proxenos-avf` over the registry crate
+  `objc2-virtualization`, the vendored `arcbox-vz` gone**
+  - **What shipped.** The crate (`C2`), the backend's port (`C3`), the vendor's removal
+    (`C4`). No audit kind, tag, field, key, migration or IPC code changes.
+  - **Deviation.** The plan's module became a crate (`Q1`). Its one-commit crate grew
+    a stop split and a handle owning its VM (`rr-avf-port-s1-5`,
+    `rr-avf-port-s1-13`), and the supervisor's precedence became one function
+    (`rr-avf-port-s3-1`).
+  - **Pinned by.** No discriminating pin: a decision has none. Each mechanism's pin is
+    on its own item.
+
+- **Q1 — the FFI `unsafe` lives in a new crate, `crates/proxenos-avf`, the twin of
+  `proxenos-hcs`**
+  - **What shipped.** Ruled by the operator, `rr-avf-binding-spike-8`. The crate builds
+    empty off macOS. CLAUDE.md's `unsafe` list, `.claude/rules/vm-backends.md`'s
+    `paths`, ADR 0013's dated note and invariants.md's wordings (e) landed in
+    `f3d7880b`.
+  - **Deviation.** None from the ruling; the plan's own recommendation (a module) was
+    overruled.
+  - **Pinned by.** No discriminating pin. `scripts/gate.sh win` PASSED at `f3d7880b`,
+    which builds the empty crate; that is a green run of the shape, not a proof.
+
+- **Q8 — the serialized AVF start retired, the start's detached ownership kept**
+  - **What shipped.** Ruled by the operator, `rr-avf-binding-spike-9` (a).
+    `spawn_owned_start` replaces `spawn_serialized_start`; `avf_start_lock` is gone;
+    R23's dated annotation is in `docs/prds/repo-correctness-hardening.md`.
+  - **Deviation.** Commit 3's hermetic half did not land in S1, because retiring the
+    lock while proxd still linked the vendor's process-global slot would reintroduce
+    R23 for one commit. Boot-time cost of N concurrent starts stays unmeasured.
+  - **Pinned by.** The ownership half, `a_timed_out_start_still_completes_and_rolls_back`:
+    row 42 `20261101-081604Z-43944-000000` at `de760bb5`, control row 1. The lock's
+    absence: no discriminating pin (`Leg-c`).
+
+- **C1 — the `objc2-virtualization` `=0.3.2` pin, the lock moved by hand at edge level**
+  - **What shipped.** The workspace entries in `c8680b2e`. Lock against `0b40d3a7`, by
+    `results/transcripts/T13i/evidence/lock_edges.py`: S1's two stanzas added and nothing removed, zero edge
+    flips; commit 3 adds sandbox→avf and removes avf→tracing-subscriber; commit 4
+    removes the `arcbox-vz` node and sandbox→`arcbox-vz`.
+  - **Deviation.** The plan expected the lock to move at commit 1 and gain one node: it
+    moved at commit 2, two stanzas (`objc2-virtualization`, `proxenos-avf`). Cargo's own
+    resolve flips 19 edges, restored by hand.
+  - **Pinned by.** No discriminating pin. `cargo deny` licenses, bans and sources ok;
+    advisories failed at commit 4 on the scheduled lane's existing set, none in the
+    objc2 family.
+
+- **C2 — the wrapper: the bounded listener, the stop classification, the state map, the
+  console**
+  - **What shipped.** `VmSpec`, `Vm`, `StopHandle`, `Listener`, `Backlog`, `AvfError`,
+    `ConsoleOutput`, each framework call on the VM's queue. A pre-push security pass found
+    no High or Medium, no unsound `unsafe`, and 41 generated methods matching the SDK
+    header; it predates the stop split.
+  - **Deviation.** Commit `b635045e`'s six against the kickoff's shape: `admit` is
+    `pub(crate)`; `DirectoryShare` added; `Listener::accept` returns a `Result` whose
+    error is unreachable while the `Listener` lives; `Vm::new` returns the VM and its
+    `ConsoleOutput`, no config step; two console pipes, not the prototype's one; the
+    listener holds a strong VM reference, because an aborted loop can drop it after the
+    `Vm`.
+  - **Pinned by** (at `de760bb5`, control row 1). `admit_table`: rows 2
+    `20261101-080722Z-24489-000000`, 3 `20261101-080731Z-24801-000000`, 4
+    `20261101-080743Z-25472-000000`, 5 `20261101-080752Z-25900-000000`.
+    `admit_matches_a_bounded_queue`, the same three patches from its side: rows 13
+    `20261101-080913Z-29015-000000`, 14 `20261101-080923Z-29479-000000`, 15
+    `20261101-080936Z-29906-000000`. `backlog_depth_table`: rows 16
+    `20261101-080947Z-30351-000000`, 17 `20261101-081000Z-30861-000000`. `state_table`:
+    rows 27 `20261101-081158Z-35584-000000`, 28 `20261101-081211Z-36116-000000`.
+    `a_nul_in_a_label_cannot_panic_the_queue`: row 29 `20261101-081224Z-36547-000000`.
+    Replayed at `f3d7880b`, control row 111 `20261102-201552Z-79096-000000`: rows 112 `20261102-201607Z-80963-000000`, 113 `20261102-201830Z-85709-000000`, 114 `20261102-201916Z-86744-000000`, 115 `20261102-202003Z-87883-000000`, 123 `20261102-214211Z-245-000000`, 124 `20261102-214300Z-2967-000000`, 125 `20261102-214349Z-4281-000000`, 126 `20261102-214437Z-5530-000000`, 127 `20261102-214529Z-6779-000000`.
+    The stop table is `rr-avf-port-s1-5`, the console pins `future/0323`. The depths
+    themselves, `avf_listener_backlog_per_port_is_the_consumers_admission_depth`: no
+    discriminating pin.
+
+- **C3 — the backend and supervisor on the crate, the handshake owning its descriptor**
+  - **What shipped.** The 28 `arcbox_vz` sites in `de760bb5`; `control_handshake` takes
+    an `OwnedFd`; `.githooks/pre-push`'s `AVF_PATHS` gains the crate path alone (s1-4
+    (a)). Dated notes in the two gortyn phase-3 records (s2-4), no line removed there
+    by commit 3.
+  - **Deviation.** `console_endpoints_close_before_failed_setup_returns` and the two
+    vendor listener pins retired, their claims carried by the crate's pins. The clause
+    "outside the registry lock" has no object any more, by construction, and no pin
+    (s2-4; wording (g) states it).
+  - **Pinned by.** `avf_control_handshake_future_owns_its_connection_until_polled`: row 43
+    `20261101-081628Z-44649-000000` at `de760bb5`, control row 1. The hook line: no
+    discriminating pin.
+
+- **C4 — the vendored `arcbox-vz` and its patch removed**
+  - **What shipped.** `aa0c82f7`: `third_party/arcbox-vz/`, its patch, the
+    `[patch.crates-io]` entry, the `=0.1.6` pin. `future/0172`'s manual check ends for
+    this crate.
+  - **Deviation.** Comments naming the vendor stayed until `f3d7880b`'s sweep.
+  - **Pinned by.** No discriminating pin. `scripts/check-third-party-drift.sh` OK (iroh,
+    p9), `cargo deny` as in `C1`, `scripts/gate.sh win` PASSED.
+
+- **C5 — the operator's wordings (a)–(i), the closes, the classified sweep**
+  - **What shipped.** Wording (i) in `7afbb4eb`, the rest in `f3d7880b`. `future/0323`
+    and `future/0324` Resolved. The sweep: 238 distinct hits, every one classified, 123
+    kept as historical, 20 as accurate, 54 wording, 37 fixed live, 3 closed-record
+    notes, 1 by operator ruling (`results/transcripts/T13i/evidence/s3-commit5-sweep-classified.md`).
+  - **Deviation.** invariants.md held one bullet where the rulings assumed two, split by
+    the operator (s3-9). Wording (g) amended to the per-reason budget after pre-check
+    (s3-12 A1). The two live parentheticals of (a)'s pin list corrected by the arbiter
+    (s3-12 A2, A3). The iroh clause ruled separately (s3-10). (i) landed ahead of the
+    kickoff's order (s3-2 (1)).
+  - **Pinned by.** No discriminating pin: this is text. `tracker.mjs lint` (with `cite`)
+    resolves the names cited; a name resolving says nothing about the sentence's truth.
+
+- **Leg-a — the leak pin, 20 create→handshake→destroy cycles through proxd's own path**
+  - **What shipped.** `twenty_cycles_leave_no_descriptor_thread_or_crash_report`,
+    measured as in `future/0323`; slowest `Vm::state()` 23 µs over 200 reads
+    (`owed/release-readiness/t13/40`'s measurement).
+  - **Deviation.** None.
+  - **Pinned by.** Row 48 `20261101-083119Z-88584-000000`, control row 47
+    `20261101-083039Z-87533-000000`.
+
+- **Leg-b — stop from a tokio worker ×N, no crash report: PARTLY MET, no pin of that shape
+  exists, because the port removes the condition**
+  - **What shipped.** `request_stop` never runs on a worker: `stop_vm_classified` runs it
+    on `spawn_blocking`. What the twenty cycles show is destroys off the VM's queue with
+    crash reports counted, none seen (s3-12 A2).
+  - **Deviation.** The plan's leg names a shape the port made unreachable, so the
+    placeholder's role holds by construction (s3-13). An off-queue release the framework
+    does not trap on stays silent: row 46, `Residuals`.
+  - **Pinned by.** No discriminating pin: no splice puts a stop back on a worker, and none
+    turns the crash-report count red.
+
+- **Leg-c — the R4-shaped pin, two concurrent creates**
+  - **What shipped.** `two_concurrent_creates_both_handshake_and_release`, live: both
+    handshakes 467 ms, settle 58 µs (run `5337e68a-e99c-4f3b-af60-22cc0f53239e`).
+  - **Deviation.** None.
+  - **Pinned by.** No discriminating pin: no splice restores a start lock, and a
+    restored lock could still pass it.
+
+- **Leg-d — the existing live AVF suite, green**
+  - **What shipped.** `scripts/gate.sh avf` PASSED in the pre-push hook of `f3d7880b`
+    (11:52:15–11:54:36 PST 2026-11-02), with eleven opt-in skips named by its log.
+  - **Deviation.** `gate.sh avf` keeps no nextest log, so the measured figures come from
+    the direct nextest run above, on commit 3's text.
+  - **Pinned by.** No discriminating pin: a green suite.
+
+- **rr-avf-port-s1-1 — the poll and the stop dispatch on `spawn_blocking`, sequential per
+  sandbox**
+  - **What shipped.** `SerialReads` keeps one in-flight read per sandbox; a read the poll
+    abandons is the next read's answer.
+  - **Deviation.** None from the ruling. Its stated cost is `t13/40` (`Residuals`).
+  - **Pinned by.** `an_abandoned_state_read_is_the_next_reads_answer`: row 38
+    `20261101-081453Z-41575-000000` at `de760bb5`, control row 1.
+    `a_read_that_observed_nothing_is_not_terminal`: no discriminating pin.
+
+- **rr-avf-port-s1-2 — parity with the vendor on a thrown stop and a guest-won stop race**
+  - **What shipped.** A: `objc2::exception::catch` around the one stop call,
+    `AvfError::Threw`, not sent. B: `settled` turns a failed answer on a VM reading
+    `Stopped` into `Ok`. C: owed `t13/41`. D: the operator's amended console clause.
+  - **Deviation.** `settled` reads the state once; the vendor polled up to 10 s.
+  - **Pinned by.** A's classification, `stop_classification_table`: row 19
+    `20261101-081022Z-31777-000000`, replayed at `f3d7880b` as row 129 `20261102-214714Z-9237-000000`; the catch itself, no discriminating pin (`Residuals`).
+    B, `a_failed_stop_settles_only_on_a_stopped_vm`: rows 22
+    `20261101-081056Z-33248-000000`, 23 `20261101-081108Z-33638-000000`, 24
+    `20261101-081121Z-34166-000000`. All at `de760bb5`, control row 1.
+
+- **rr-avf-port-s1-5 — the stop split, `sent` true only for a stop that was dispatched**
+  - **What shipped.** `request_stop` and `StopHandle::settled`, under one 12 s budget; a
+    dispatch timeout is `DispatchTimedOut`, not sent, and a later `Ok` sets the flag
+    through `late_upgrade`; a handler timeout is `HandlerTimedOut`, sent.
+  - **Deviation.** The ruling's "⇔" was withdrawn by the arbiter (s1-7): `sent` true
+    implies dispatched, and only that direction.
+  - **Pinned by.** `stop_classification_table`, at `de760bb5`, control row 1: rows 18
+    `20261101-081011Z-31310-000000`, 20 `20261101-081033Z-32321-000000`, 21
+    `20261101-081044Z-32696-000000`, 25 `20261101-081134Z-34607-000000`, 26
+    `20261101-081146Z-35201-000000`. Rows 18, 20 and 21 replayed at `f3d7880b`: rows 128 `20261102-214622Z-8004-000000`, 130 `20261102-214807Z-10480-000000`, 131 `20261102-214900Z-11713-000000`. `a_late_dispatch_sets_late_sent_only_on_ok`, at
+    `6b68a9a7`, control row 61 `20261102-044018Z-41631-000000`: rows 65
+    `20261102-044142Z-44579-000000`, 66 `20261102-044213Z-45403-000000`.
+    `a_dispatch_returning_after_its_timeout_labels_the_stopped_vm_the_wall_clocks`, at
+    `7afbb4eb`, control row 70 `20261102-063950Z-60238-000000`: row 86
+    `20261102-064709Z-73911-000000`.
+
+- **rr-avf-port-s1-6 — the accept tasks owned by the per-VM entry, a live leak check per
+  exit path: PARTLY MET, the stop-timeout path fires no timeout**
+  - **What shipped.** `AcceptTasks` (a `JoinSet`) is built before the first loop spawns and
+    moves into `ActiveVm`, so no exit path can forget an abort. The strong reference in
+    `Listener` stays, for the reason in `C2`. Live, one nextest run
+    (`5337e68a-e99c-4f3b-af60-22cc0f53239e`): normal destroy, the twenty cycles; guest
+    exit, `a_guest_poweroff_is_observed_and_released`, row closed 5115 ms after the ask,
+    settle 73 µs; failed start, `a_failed_install_after_the_control_listener_releases_everything`,
+    settle 75 µs; the stop path, `a_stop_whose_handle_is_dropped_unsettled_is_observed_and_released`,
+    observed 53 ms after the drop against a 10 s bound, settle 85 µs.
+  - **Deviation.** The stop path's pin drops a handle unsettled and returns a synthetic
+    `Err`; no timeout fires (s3-12 A3; the operator's s3-13, `Residuals`).
+  - **Pinned by.** `dropping_the_accept_tasks_aborts_every_loop`: row 37
+    `20261101-081432Z-40900-000000` at `de760bb5`, control row 1. The twenty cycles and
+    the dropped handle: `rr-avf-port-s1-13`. The guest-exit and failed-start pins: no
+    discriminating pin. A dropped `Listener` releasing its VM: no hermetic pin and no
+    splice leaks it; the live pins are its only witness, green.
+
+- **rr-avf-port-s1-13 — the stop handle owns its VM**
+  - **What shipped.** `StopHandle` owns a retained VM reference and its queue;
+    `settled(self)` takes no argument; `Drop` releases without blocking. s2-1's condition
+    (i), a live check with a handle dropped unsettled and a measured bound in seconds, is
+    the 53 ms above.
+  - **Deviation.** It supersedes s1-8's accepted `settled(&Vm)`.
+  - **Pinned by.** Live. `a_stop_whose_handle_is_dropped_unsettled_is_observed_and_released`,
+    the dropped handle never releasing: row 45 `20261101-082051Z-52496-000000` at
+    `de760bb5`, control row 44 `20261101-082010Z-51229-000000` (2 / 0); its one later
+    edit is the closure's arity (`|vm, _gate|`). The settled path leaking: row 48
+    `20261101-083119Z-88584-000000`, control row 47 `20261101-083039Z-87533-000000`. The
+    release ON the queue: no discriminating pin, row 46 (`Residuals`).
+
+- **rr-avf-port-s2-8 — destroy's sent stop labels the row, and a destroy that finds the VM
+  stopped claims nothing**
+  - **What shipped.** `ExitGate.destroy_signalled` set from a sent failure
+    (`record_destroy_stop`), read at every close as `Killed { 9 }` above `Graceful`. The
+    three-way `StopOutcome`, with the Firecracker rule: on a VM found stopped destroy
+    returns `Ok(false)` and the supervisor records the exit.
+  - **Deviation.** The builder's native-Linux proposal for finding 2 was corrected by the
+    arbiter and ruled by the operator. The consequence is on `owed/release-readiness/t11/06`:
+    that destroy, or one whose stop lands late, leaves no `sandbox.destroyed`.
+  - **Pinned by.** At tree `b7dde919` (`3f6277f2` in the records, `80699efa` after its
+    trailers), control row 49 `20261102-034952Z-85686-000000`: `classify_stop_error_table`,
+    row 51 `20261102-035028Z-87256-000000`; `record_destroy_stop_table`, rows 55
+    `20261102-035132Z-89228-000000`, 56 `20261102-035149Z-89729-000000`, 57
+    `20261102-035206Z-90194-000000`. `a_destroys_sent_stop_labels_the_vm_it_then_stops_killed`,
+    at `7afbb4eb`, control row 70: row 87 `20261102-064739Z-74643-000000`.
+    `an_unconfirmed_create_rollback_keeps_the_vm_for_its_supervisor`, live, T13e's A2
+    re-authored at `3f6277f2` (T13e's `BATCH.md`; its patch file does not apply at
+    `f3d7880b`, the pin's body is unchanged): `20261102-035453Z-94912-000000`.
+    `a_destroy_that_finds_the_guest_stopped_hands_the_exit_to_its_supervisor`, live: no
+    discriminating pin, green 2 / 2 with that pin
+    (`results/transcripts/T13i/evidence/s2-live-fixround4-pins-6b68a9a7.log`).
+
+- **rr-avf-port-s2-11 — the late flag stores wait for the cleanup mutex**
+  - **What shipped.** `store_under_gate` for both late flags; wording (h). The ruling's
+    other findings were per-arm logic that `rr-avf-port-s3-1` replaced.
+  - **Deviation.** The window is not closed: a FIFO mutex shifts the odds toward the close,
+    and toward the mislabel (`t13/40`).
+  - **Pinned by.** `a_late_store_waits_for_the_cleanup_mutex`: row 69
+    `20261102-051645Z-31252-000000` at `9db0ecff`, control row 67
+    `20261102-051557Z-29586-000000`.
+
+- **rr-avf-port-s3-1 — one pure `exit_reason` decides every supervisor close**
+  - **What shipped.** `exit_reason(exit, paused_seen, sent, destroy_sent)` replaces
+    `observed_reason` and `Trigger`: `Error` above any read of the loop that saw `Paused`
+    (once seen, always seen), above a sent or answered wall-clock stop, above destroy's
+    sent stop, above `Graceful`. The three arms keep no precedence. Wording (i). Option 1,
+    the operator's, carrying s2-14 (2) on every arm.
+  - **Deviation.** A closed behaviour changes by that ruling: 18 reachable cells, so a pause
+    with no attempt started, or after a failed attempt, now records the Paused reason; a
+    pause that later resumes still counts. The change reaches the macOS row's
+    `termination_reason` and `sandbox.unexpected_termination`. That a Paused VM can be
+    stopped is assumed, not measured.
+  - **Pinned by.** `exit_reason_table` at `f082987d`, control row 89
+    `20261102-072334Z-75726-000000`: rows 102 `20261102-073131Z-88488-000000`, 103
+    `20261102-073205Z-89323-000000`, 104 `20261102-073239Z-90203-000000`, 105
+    `20261102-073313Z-91042-000000`, 106 `20261102-073347Z-91853-000000`, 107
+    `20261102-073422Z-92682-000000`, 108 `20261102-073457Z-93534-000000`.
+    `a_stop_refused_on_a_stopped_vm_records_the_observation_not_the_attempt`, at
+    `f082987d`: rows 109 `20261102-073531Z-94386-000000`, 110
+    `20261102-073607Z-95257-000000`. The sites feeding it, at `7afbb4eb`, control row 70:
+    `a_reread_after_a_polled_pause_closes_the_row_by_the_order`, rows 78
+    `20261102-064323Z-68180-000000`, 85 `20261102-064641Z-73198-000000`;
+    `a_pause_the_enforcing_poll_saw_outranks_the_wall_clock`, rows 79
+    `20261102-064351Z-68904-000000`, 80 `20261102-064418Z-69617-000000`;
+    `a_pause_seen_at_the_retrys_reread_outranks_the_wall_clock`, row 81
+    `20261102-064447Z-70324-000000`; `an_unconfirmed_avf_wall_clock_stop_keeps_the_sandbox_active`,
+    row 83 `20261102-064543Z-71731-000000`;
+    `a_polled_stop_after_an_unconfirmed_attempt_records_the_attempts_reason`, rows 84
+    `20261102-064611Z-72456-000000`, 88 `20261102-064808Z-75373-000000`.
+  - **T7i's rows at this head.** The map of the 27 rig rows onto the function's inputs is
+    `results/transcripts/T13i/exit-reason-table.md`, "Existing test rows on this table",
+    generated at `4b40bfa4` and asserted by its generator. It is a model, not a run: it
+    lists `observed_reason_precedence_table`, removed at `7afbb4eb`, and not the three
+    tests item 1 added. The proof that T7i's claims hold here is T7i's own mutations on
+    the pins its record names, re-authored where the code moved, at `f082987d`, control
+    row 89: finalize-on-error restored, rows 90 `20261102-072408Z-77350-000000`, 91
+    `20261102-072459Z-78691-000000`, 92 `20261102-072550Z-79868-000000`, 93
+    `20261102-072639Z-81002-000000`, 94 `20261102-072708Z-81734-000000`; the Paused arm
+    removed, row 95 `20261102-072740Z-82566-000000`; "sent" non-sticky, row 96
+    `20261102-072814Z-83371-000000`; the deadline read discarded, 5 of 5, rows 97
+    `20261102-072848Z-84192-000000`, 98 `20261102-072922Z-85000-000000`, 99
+    `20261102-072954Z-85799-000000`, 100 `20261102-073026Z-86656-000000`, 101
+    `20261102-073058Z-87577-000000`. Those pins' bodies did not change after it.
+    `results/T7i.jsonl` stays at its rev, and T7i's stall residual stands.
+
+- **rr-process-4 — rule (A): a pin whose claim is a decision tests the decision**
+  - **What shipped.** `Refusal` and `refusal_level` over `Sink::warned_before`: a failed
+    `dup` ERROR always, else WARN once per reason, then debug.
+  - **Deviation.** The one real emit line goes unobserved, as the rule says. The two console
+    pins stay nextest-only, the ruled boundary. Rule (C) is its own PR, B23 (`Residuals`).
+  - **Pinned by** (at `de760bb5`, control row 1). `a_refusal_warns_once_per_listener`: rows
+    6 `20261101-080804Z-26389-000000`, 7 `20261101-080813Z-26741-000000`.
+    `a_descriptor_failure_is_error_every_time`: rows 8 `20261101-080823Z-27092-000000`, 9
+    `20261101-080833Z-27544-000000`, 10 `20261101-080842Z-27888-000000`, 12
+    `20261101-080903Z-28675-000000`; its one later edit is an assert's message.
+    `refusal_level_table`: row 11 `20261101-080853Z-28328-000000`.
+    Replayed at `f3d7880b`, control row 111: rows 116 `20261102-202214Z-88932-000000`, 117 `20261102-204803Z-90494-000000`, 118 `20261102-213830Z-91713-000000`, 119 `20261102-213909Z-92646-000000`, 120 `20261102-213953Z-93704-000000`, 121 `20261102-214039Z-95027-000000`, 122 `20261102-214123Z-98634-000000`.
+
+*Residuals, stated as facts (`future/0150`'s form: no ticket unless one is named).*
+
+- **OPERATOR-ACCEPTED:** the release-on-queue rule for a `StopHandle`'s VM reference holds
+  by construction only. The live splice taking the reference before the answer decides
+  stays green, row 46 `20261101-082131Z-53636-000000`, 1 run, 1 passed, no crash report: the
+  framework does not trap on it, so no test observes it. `OnQueue`'s SAFETY argument and its
+  `unsafe` accessors are the guard (the operator's ruling, relayed by proxenos-cf,
+  2026-11-01 ~01:30 PDT; arbiter's record s2-7).
+- **No live end-to-end AVF stop-handler timeout runs** (the operator, rr-avf-port-s3-13: this
+  residual and `owed/release-readiness/t13/43`). The chain is pinned in pieces, each proved
+  separately: `AvfError::HandlerTimedOut` is sent in the crate's `stop_classification_table`
+  (row 21 `20261101-081044Z-32696-000000`, replayed as row 131 `20261102-214900Z-11713-000000`), and `classify_stop_error` keeps that in the
+  sandbox's `classify_stop_error_table`, whose row for it no splice has turned red; a sent
+  failure stores the hint in `record_destroy_stop_table` (row 56
+  `20261102-035149Z-89729-000000`); a set hint closes `Killed { 9 }` in
+  `a_destroys_sent_stop_labels_the_vm_it_then_stops_killed` (row 87
+  `20261102-064739Z-74643-000000`), which scripts the flag; and
+  `a_dispatch_returning_after_its_timeout_labels_the_stopped_vm_the_wall_clocks` (row 86
+  `20261102-064709Z-73911-000000`) pins the DISPATCH timeout's late return, also scripted. The
+  unpinned link is `stop_vm_classified`'s own timer arm, which no test reaches.
+- **Two stop-internal reads do not reach `paused_seen`** (rr-avf-port-s3-2 (2)):
+  `AvfError::Refused { state: Paused }`, whose state `classify_stop_error` drops, and
+  `proxenos_avf::settled`'s read of a failed answer. The rule says "any read of the
+  supervisor's loop". The window is a `Stopped` inside the poll's 100 ms pace, so at most
+  100 ms. `canStop` on a Paused VM is assumed, not measured.
+- A guest's own exit inside the stop race is labelled `WallClockExceeded` when the wall clock
+  triggered the stop: the vendor's behaviour, kept by s1-2 B.
+- The `pipe()`/`FD_CLOEXEC` gap: stated in the crate docs and invariants.md.
+- `Threw` is pinned by its table row only; the catch stays assumed until a live throw is seen.
+- `sync_on`'s autorelease pool is defensive and unpinned: row 36
+  `20261101-081417Z-40428-000000`, a designed VIOLATED.
+- `owed/release-readiness/t13/40`, as filed: a hung queue parks one blocking thread per VM with
+  no detection. The poll parks at most one (`SerialReads`), each wall-clock retry's stop
+  dispatch one more; two round trips still run on tokio workers unbounded (the listener
+  installs in `create`; the `Listener` and `Vm` drops on aborted tasks, create's failure returns
+  and `close_vm_with`'s `drop(active)`). The late-dispatch mislabel window is the late task's
+  store racing the supervisor's load at the close. The `spawn` wiring has no hermetic pin, because
+  the rig scripts the flag, and takes a hung queue live.
+- `owed/release-readiness/t13/41`, as filed: a panic in any queue block aborts at dispatch2's
+  `extern "C"` edge; on the delegate and completion paths it unwinds through Apple's frames
+  first. `catch_unwind` is the candidate.
+- A `StopHandle` may outlive its `Vm` on two paths, both releasing asynchronously and unawaited:
+  the late dispatch (`late_upgrade` drops it on its own task) and a caller dropped mid-dispatch
+  (the orphaned blocking thread drops it; nothing records the stop).
+- **The open design question from s2-1 (ii):** `close_vm_with` could await the aborted accept
+  tasks' `JoinHandle`s, so a destroy's return implies every `Listener` dropped and the VM
+  released. Cost: destroy then waits on worker-side `sync_on` drops, one round trip per
+  listener, and on a hung queue destroy itself would hang where today it returns and the leak is
+  the residual. The live pins measured the asynchronous release under 100 µs after destroy's
+  return on every path, so the synchronous form buys an invariant, not a fix.
+- `TrySendError::Closed`'s refusal in `admit` logs at debug outside `Refusal` and
+  `refusal_level`; pre-existing, and its level is unpinned.
+- A failed `dup` under `EMFILE` logs ERROR per guest connect, by design: invariants.md's backlog
+  bullet exempts it from the budget, as the host's own fault no budget may quiet.
+- The pre-check model: s2-3 put the construction and parity lenses on Fable 5.1 regardless of
+  Opus availability.
+- `owed/release-readiness/t13/42`: a rolled-back create can leave an orphan terminal event.
+- `owed/release-readiness/t4/09` stays Owed: `main` is folder-only on AVF and the test's subject
+  is an unmerged branch (rr-avf-port-s3-14; its dated note).
+- S2's kickoff scope item 8 asked each `needs live` question to be answered or filed. Console EOF
+  after a real stop is answered by the twenty cycles. No record found answers: whether a guest
+  can produce a -1 descriptor, whether stop can throw, whether `settled`'s single read sees
+  `Stopped` in the race, `removeSocketListenerForPort:` after the VM stopped, releasing a
+  still-running VM, a long-lived stream on a dup'd descriptor, `FD_CLOEXEC` on the framework's
+  own connection descriptor, dropping an `Arc<Vm>` on a blocking thread. Filed as
+  `owed/release-readiness/t13/44`.
+- The `main` merge was skipped: B23 (`rr-nextest-only`) has not landed on `origin/main`, still
+  `0b40d3a7` when this was written.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record
