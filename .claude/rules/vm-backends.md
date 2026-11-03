@@ -23,6 +23,10 @@ micro-VM sandbox — Firecracker backend" + §"Windows native sandbox — HCS
 Linux-UVM backend". Maintenance: a new headline for this subtree goes HERE,
 never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
 
+macOS AVF (`crates/proxenos-avf/**`) loads this file for the shared VM-backend
+rules; its existing headlines live in CLAUDE.md's checklist (§Sandboxing: the
+vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
+
 ### Linux micro-VM sandbox — Firecracker
 - The Firecracker backend (ADR 0023) is the fourth backend, third VM twin
   behind the frozen registry — one external micro-VM per sandbox; its

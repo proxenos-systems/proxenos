@@ -28,7 +28,8 @@ onto `proxenos-avf` before it can land.
 ## Gate
 
 RELEASE. Any AVF image sync mode other than today's `.full` waits for this test (operator,
-2026-10-20).
+2026-10-20). As of 2026-11-02 `main` attaches no AVF harness image: "today's `.full`" is the attach
+on `release-readiness/harness-image-build-avf`, and the gate applies when that branch lands.
 
 ## What the test is
 
