@@ -20,6 +20,13 @@ runs = 100
 
 # --- preparation ------------------------------------------------------------
 
+# Metrics: every run is tallied in .git/panoptest/metrics, shared by all
+# worktrees (`panoptest metrics`, MCP `get_metrics`; the `testing` skill).
+# Needs a panoptest build with metrics (`panoptest metrics --help` works):
+# panoptest 0.5.0 refuses this table, and with it every suite here.
+[metrics]
+enabled = true
+
 [suite.warm-macos]
 cmd = ["scripts/warm-macos-test-binaries.sh", "default"]
 parser = "generic"
@@ -274,7 +281,7 @@ params = ["file", "mutant", "jobs"]
 parser = "mutants"
 expect = "all-caught"
 timeout = "2h"
-description = "cross-crate probe for ONE mutant: does some other crate's suite kill it? -F/--re selects by the name shown in --list"
+description = "cross-crate probe for ONE mutant: does some other crate's suite kill it? {mutant} is a regex, not a name: pass ^<name>$ with the name escaped (scripts/mutants-attribution.py prints that form) — a bare name can match no mutant, or many"
 
 [suite.mutants-ssh-agent-broker]
 # The gortyn/3.1 protocol core is the phase's attack surface (PRD gate G2),

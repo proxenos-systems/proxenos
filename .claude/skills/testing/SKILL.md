@@ -173,6 +173,38 @@ suite's: cargo-mutants reads `CARGO_MUTANTS_JOBS`, and each devbox's
 `FLEET_TOOLCHAIN_ENV` sets it to what the box can carry (odin: 8, with
 `TMPDIR` on disk — `tools/fleet/README.md` → "Mutation sweeps on the box").
 
+**Parallel sweeps need an attribution check.** With more than one job (the
+Mac's 2–3, a devbox's 8, the `*-parallel` suites' `{jobs}`), load can fail a
+test for reasons unrelated to the mutant — a timing-sensitive assertion, or
+nextest's slow-timeout killing a test that merely ran slowly — and the mutant
+reads caught. So a parallel sweep's all-caught counts only with:
+
+```
+python3 -I scripts/mutants-attribution.py <run-dir>/artifacts/mutants.out --aimed '<tests for your change>'
+```
+
+(by hand on a devbox: the `mutants.out/` the sweep wrote). Exit 0 means
+nothing flagged. For each flagged mutant it prints a re-run command; run it
+with the suite's own options and NO jobs override — it must report exactly
+one mutant tested, and caught, or the mutant gets an aimed test. `--re` is a
+regex: a bare mutant name can match none ("Found 0 mutants", exit 0) or many,
+so use the printed, escaped form. Quote the script's summary line and each
+re-run's next to the sweep's.
+
+**Metrics: is panoptest helping?** Every run is tallied in
+`.git/panoptest/metrics/` (one history for all worktrees, kept when a
+worktree goes). `panoptest metrics [--since DATE] [--json]` or MCP
+`get_metrics` reports runs by verdict, instrument errors by reason (runs that
+would have read green while measuring nothing), and mutation gaps:
+`gaps.closed` = the same suite and args caught a missed mutant at the same
+line:col after the content changed; `gaps.closed_any_scope` adds catches by
+another suite or at another position. Quote the two together — the strict
+one runs low by design — and remember they measure tests getting stronger,
+not bugs prevented (that is the `Introduced-in:` trailer, CLAUDE.md). After
+upgrading panoptest, check `skipped_lines` reads 0. `PANOPTEST_METRICS=off`
+records nothing for one run. Needs the metrics build on the Mac: devboxes
+sweep by hand, and CI never runs panoptest.
+
 **Worktree footgun:** panoptest walks upward for `panoptest.toml` with no
 `.git` boundary, and this repo keeps worktrees *inside* itself
 (`.claude/worktrees/<name>`). Running `panoptest` from a worktree whose branch
