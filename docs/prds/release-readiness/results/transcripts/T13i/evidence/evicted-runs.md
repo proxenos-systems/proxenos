@@ -2,7 +2,7 @@
 
 `panoptest.toml`'s `[retention]` keeps the last 100 runs, and `panoptest show` answers "no stored run" for these ids. Their run directories survive only on mac-dev, in the building worktree, at `.claude/runs/<run id>/`, a gitignored path on no other host. Each directory's `meta.json` names a `.panoptest/runs` path that no longer holds it. So these lines are what a reader can check here: each run's nextest summary line, copied from its logs.
 
-Rows 1-21 had left the store before this record was written. Rows 22 and 23 left it when the rerun below `BATCH.md`'s last header began, seconds before the snapshot. `verdicts.jsonl` holds every other cited run's stored verdict.
+Rows 1-21 had left the store before this record was written. Rows 22 and 23 left it when the rows 1-21 rerun began, seconds before the snapshot; they were replayed at `63dd0bf4` as BATCH rows 133 and 134, with control row 132, and those verdicts are in `verdicts.jsonl`. `verdicts.jsonl` holds every other cited run's stored verdict.
 
 | row | splice | run id | nextest summary |
 |---|---|---|---|

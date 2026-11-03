@@ -18,11 +18,12 @@ attachment is the read-only root disk and names no mode (`initWithURL:readOnly:e
 **Note (2026-11-02):** the premise above is corrected; the status stays Owed (operator,
 rr-avf-port-s3-14). `main` is folder-only on AVF: the harness role is a virtio-fs folder. This test's
 subject is the unmerged branch `release-readiness/harness-image-build-avf` @ `efe14429`
-(security-review hold, `AVF_HARNESS_IMAGE = false`), which attaches the image read-write with the
-default `.full` sync (its `native_macos_vm.rs:676-680`). The RELEASE gate below applies when that
+(security-review hold, `AVF_HARNESS_IMAGE = false`), which attaches the image read-write naming no
+mode; its comment calls that the default `.full` sync (its `native_macos_vm.rs:676-680`), and the SDK
+header states no default. The RELEASE gate below applies when that
 branch lands.
 That branch's attach is the vendor's `StorageDeviceConfiguration::disk_image`, which #796 removes, so it moves
-onto `proxenos-avf` before it can land. The `.full` is the branch's own comment; the SDK header states no default.
+onto `proxenos-avf` before it can land.
 
 ## Gate
 

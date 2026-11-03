@@ -393,3 +393,13 @@ Ruled rr-avf-port-s3-15. `panoptest.toml`'s `[retention]` keeps the last 100 run
 | 129 | `sent-threw-true` | `crates/proxenos-avf/src/error.rs` | a thrown stop counts as sent | `package(proxenos-avf) & test(=pins::stop_classification_table)` | `20261102-214714Z-9237-000000` | met |
 | 130 | `sent-dispatch-timeout-true` | `crates/proxenos-avf/src/error.rs` | a timeout before the dispatch returned counts as sent (the s1-5 case) | `package(proxenos-avf) & test(=pins::stop_classification_table)` | `20261102-214807Z-10480-000000` | met |
 | 131 | `sent-handler-timeout-false` | `crates/proxenos-avf/src/error.rs` | a timeout on a dispatched stop counts as not sent | `package(proxenos-avf) & test(=pins::stop_classification_table)` | `20261102-214900Z-11713-000000` | met |
+
+## BATCH rows 22-23 again, at `63dd0bf4`
+
+Ruled rr-avf-port-s3-18 (1), from the final review's first finding. Rows 22 and 23 had also left the panoptest store, seconds before the snapshot, so they had no `verdicts.jsonl` line. Their two stored patches ran unchanged, with a fresh control, by `.claude/splices/run_s3_rows2223.py` at `63dd0bf4` (2026-11-02, 19:03:26-19:04:53 PST, the Mac kept awake). `crates/` and the manifests were clean, and the tree was clean. Row 133 replays row 22 and row 134 replays row 23. Control VIOLATED (Summary 302 tests run: 302 passed, 0 skipped), as designed; both splices MET (Summary 1 test run: 0 passed, 1 failed, 12 skipped; Summary 1 test run: 0 passed, 1 failed, 12 skipped). Their verdicts are in `../evidence/verdicts.jsonl`.
+
+| # | splice | file | mutation | filter / pin | run id | verdict |
+|---|---|---|---|---|---|---|
+| 132 | CONTROL | (clean `crates/`) | none | `package(proxenos-avf) \| package(proxenos-sandbox)` | `20261103-030326Z-24706-000000` | violated |
+| 133 | `settle-never` | `crates/proxenos-avf/src/vm.rs` | a guest-won stop race stays an error (destroy reports unconfirmed) | `package(proxenos-avf) & test(=pins::a_failed_stop_settles_only_on_a_stopped_vm)` | `20261103-030331Z-25315-000000` | met |
+| 134 | `settle-any-state` | `crates/proxenos-avf/src/vm.rs` | a failed stop on a running VM reads as stopped | `package(proxenos-avf) & test(=pins::a_failed_stop_settles_only_on_a_stopped_vm)` | `20261103-030415Z-25918-000000` | met |

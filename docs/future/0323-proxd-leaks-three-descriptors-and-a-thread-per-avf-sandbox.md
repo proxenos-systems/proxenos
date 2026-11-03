@@ -23,7 +23,7 @@
 > un-table the vendored-patch fix (the corrected shape below) if the port slips; a seat whose `lsof -p <proxd> | grep -c PIPE` grows by three per AVF sandbox.
 > **Related:** `third_party/arcbox-vz-queue-affinity.patch` (removed by #796; the one patch file the
 > drift check admitted per vendored crate, where the fix would have ridden); `crates/proxenos-sandbox/src/backend/native_macos_vm.rs`
-> (`own_console_endpoints`, the `proxenos-vm-console-{cid}` drainer); `docs/architecture/invariants.md`
+> (`own_console_endpoints`, removed by #796; the `proxenos-vm-console-{cid}` drainer); `docs/architecture/invariants.md`
 > §Sandboxing (the `objc2-virtualization` pin is a security review); `future/0172` (a vendored crate is invisible
 > to advisories); `future/0324` (the binding decision, which removes the vendor).
 
