@@ -77,6 +77,10 @@
       "id_pattern": "future/\\d{4}",
       "anchor": "*Close texts (2026-10-30, release-readiness/T13h — "
     },
+    "T13i": {
+      "id_pattern": "future/\\d{4}|Q[18]|C[1-5]|Leg-[a-d]|rr-avf-port-s[123]-\\d+|rr-process-4",
+      "anchor": "*Close texts (2026-11-02, release-readiness/T13i — "
+    },
     "T8.4": {
       "file": "docs/prds/release-readiness/t8-free-relay-tier.md",
       "id_pattern": "T8-\\d+[a-z]?|REL-6|\\d{4}",
