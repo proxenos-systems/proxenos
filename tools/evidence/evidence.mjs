@@ -776,17 +776,22 @@ const USAGE = `usage: evidence.mjs build --record NAME --rev SHA --base FILE [--
        evidence.mjs verdicts --record NAME [--root DIR] [--from DIR]... [--out FILE]
        evidence.mjs --self-test`;
 
-// `panoptest show <id> --json` against the store under `root`; null when that
-// store has no such run (panoptest's own "no stored run", exit 1). Anything
-// else (no panoptest, another failure) is an instrument gap, never a miss.
+// What one `panoptest show <id> --json` answered. Its exit code is the stored
+// run's VERDICT, not the call's success: 0 met, 2 violated, 4 instrument_error,
+// each with the verdict object on stdout (measured, panoptest 0.6.0-dev
+// 804cc6b, 2026-11-03), so a splice's VIOLATED run exits 2 and must still be
+// collected. Exit 1 with "no stored run" is the store's miss (null, so a
+// `--from` copy is tried); anything else (no panoptest, a `--root` with no
+// registry) is an instrument gap, never a miss.
+export function showOutcome(id, { status, stdout, stderr, error }) {
+  if (error) throw new InstrumentError(`panoptest: ${error.message}`);
+  if ([0, 2, 4].includes(status)) return stdout;
+  if (status === 1 && stderr.includes("no stored run")) return null;
+  throw new InstrumentError(`panoptest show ${id} exited ${status}: ${stderr.trim()}`);
+}
+
 function panoptestShow(root) {
-  return (id) => {
-    const r = spawnSync("panoptest", ["show", id, "--json", "--root", root], { encoding: "utf8", maxBuffer: 1 << 26 });
-    if (r.error) throw new InstrumentError(`panoptest: ${r.error.message}`);
-    if (r.status === 0) return r.stdout;
-    if (r.status === 1 && r.stderr.includes("no stored run")) return null;
-    throw new InstrumentError(`panoptest show ${id} exited ${r.status}: ${r.stderr.trim()}`);
-  };
+  return (id) => showOutcome(id, spawnSync("panoptest", ["show", id, "--json", "--root", root], { encoding: "utf8", maxBuffer: 1 << 26 }));
 }
 
 function main(argv) {
@@ -1180,6 +1185,18 @@ function selfTest() {
     symlinkSync(dirname(entry), alias, process.platform === "win32" ? "junction" : "dir");
     const cli = spawnSync(process.execPath, [join(alias, basename(entry)), "--not-a-command"], { encoding: "utf8", env: GIT_ENV });
     if (cli.status !== 2 || cli.stderr.trim() !== USAGE) throw new Error(`self-test: the symlinked CLI did not run (status ${cli.status}, stderr ${JSON.stringify(cli.stderr)})`);
+
+    // `show`'s exit code is the stored verdict: every arm is collected, the
+    // store's miss falls through to `--from`, and nothing else is a miss.
+    const outcome = (status, stderr, error) => { try { return showOutcome("i", { status, stdout: "{}", stderr, error }); } catch (e) { return e instanceof InstrumentError ? "gap" : "other"; } };
+    const table = [[0, "", undefined, "{}"], [2, "", undefined, "{}"], [4, "", undefined, "{}"],
+      [1, "panoptest: no stored run `i` (see `panoptest runs`)", undefined, null],
+      [1, "panoptest: no panoptest.toml in `/x` (--root names the directory holding it)", undefined, "gap"],
+      [3, "", undefined, "gap"], [null, "", new Error("spawnSync panoptest ENOENT"), "gap"]];
+    for (const [status, stderr, error, want] of table) {
+      if (outcome(status, stderr, error) !== want) throw new Error(`self-test: show exit ${status} (${JSON.stringify(stderr)}) read as ${JSON.stringify(outcome(status, stderr, error))}, not ${JSON.stringify(want)}`);
+      refused += 1;
+    }
 
     // `--out` only creates: an existing file is refused before anything is read.
     const taken = join(root, "taken.jsonl");
