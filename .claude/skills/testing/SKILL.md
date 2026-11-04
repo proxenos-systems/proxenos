@@ -187,17 +187,20 @@ python3 -I scripts/mutants-attribution.py <run-dir>/artifacts/mutants.out --aime
 nothing flagged; exit 2, nothing to attribute (no caught mutant: the wrong
 directory, most likely) or unreadable input. For each flagged mutant it
 prints a re-run: from a panoptest run, the suite's own command (from the
-run's `meta.json`) without its jobs, diff, shard and `--re` filters, so run
-it as printed (on a devbox, run the script from the tree's root, so the
-command has no `cd` prefix, and put `tools/fleet/fleet-lock.sh --name <tab>
---eta <min> --` before it, with `TMPDIR=$HOME/fleet/mutants-tmp`: a re-run
-beside a gate can be load-killed again); from a sweep run by hand, a bare
-`cargo mutants --re`, to
-which you add the sweep's scope options (`-p`, `--file`, `--features`,
-`--test-workspace=true`, `-- -E …`). It must report exactly one mutant
-tested, and caught, or the mutant gets an aimed test. `--re` is a regex: a
-bare mutant name can match none ("Found 0 mutants", exit 0) or many, so use
-the printed, escaped form. Quote the script's summary line and each
+run's `meta.json`) without its jobs, diff, shard and `--re` filters, to run
+as printed; from a sweep run by hand, a bare `cargo mutants --re`, to which
+you add the sweep's scope options (`-p`, `--file`, `--features`,
+`--test-workspace=true`, `-- -E …`). On a devbox, a re-run of either kind is
+a sweep: run the script from the tree's root (so the command has no `cd`
+prefix) and the re-run under `tools/fleet/fleet-lock.sh --name <tab> --eta
+<min> --`, with `TMPDIR=$HOME/fleet/mutants-tmp`, since a re-run beside a
+gate can be load-killed again. On mjolnir, sweep with one job
+(`CARGO_MUTANTS_JOBS` unset or `1`, no `*-parallel` suite), so nothing there
+needs attributing: the printed re-runs are POSIX-shell commands, and Windows
+PowerShell 5.1 (`win-pwsh`) mangles them. A re-run must report exactly one
+mutant tested, and caught, or the mutant gets an aimed test. `--re` is a
+regex: a bare mutant name can match none ("Found 0 mutants", exit 0) or
+many, so use the printed, escaped form. Quote the script's summary line and each
 re-run's next to the sweep's.
 
 **Metrics: is panoptest helping?** Every suite run from a tree whose
@@ -332,9 +335,14 @@ before the first `/review`; operator, standing, 2026-10-29):
    build). In the PR body, map each listed mutant to the pin that kills it, or
    "no pin" (a gap to fix or file as owed).
 2. When the sweep is relevant, `panoptest run mutants-diff --root <abs> --param
-   diff=<diff file>` on odin, wrapped EXPLICITLY in `tools/fleet/fleet-lock.sh
-   --name <tab> --eta <min> --` (neither cargo-mutants nor panoptest takes the
-   lock; it then queues with the gates like any odin job), with
+   diff=<diff file>`. Run it on mac-dev while box runs record no metrics
+   (operator, 2026-11-03): a box tree has no `.git`, so its tally is deleted
+   at the next sync and its catches read `unverified` (the "Metrics" note
+   above). Use odin only for code that builds or runs only on Linux, and
+   mjolnir, under its token, for Windows-only code. On odin, wrap it
+   EXPLICITLY in `tools/fleet/fleet-lock.sh --name <tab> --eta <min> --`
+   (neither cargo-mutants nor panoptest takes the lock; it then queues with
+   the gates like any odin job), with
    `TMPDIR=$HOME/fleet/mutants-tmp`. Set `CARGO_MUTANTS_JOBS=1` EXPLICITLY
    (the box env exports 8) for a diff in any crate that `cargo tree -i
    proxenos-sandbox --workspace --target all` names, or one that owns a
