@@ -4042,42 +4042,75 @@ proxenos-cf, about 23:30 PST 2026-11-01); the review after this block runs from
 - The `main` merge was skipped: B23 (`rr-nextest-only`) has not landed on `origin/main`, still
   `0b40d3a7` when this was written.
 
-*Close texts (2026-11-03, release-readiness/T9v — the referenced form, as T9's
-block above: the item below is indexed by `results/T9v.jsonl`, registered in
+*Close texts (2026-11-03, release-readiness/T9v — the referenced form, as T9's block
+above: the item below is indexed by `results/T9v.jsonl`, registered in
 `results/evidence-registry.json`, and its cited runs' verdicts are
 `results/transcripts/T9v/evidence/verdicts.jsonl`, written by the step this item
 ships. Branch `release-readiness/cited-run-verdicts`, PR #799, base `761fb227`, the
-code head `b25d259b` (after the delta round). The suite's parser is generic, so panoptest grades every run weak (exit code only); each red is read from the run's first failing stderr line, which names the self-test case aimed at its splice, in `results/transcripts/T9v/splices/BATCH.md`. Splices were authored by the
-building session, NOT by an independent verifier. The suite is `evidence-self-test`
-(expect pass), so a splice reads VIOLATED and the control MET; panoptest 0.6.0-dev,
-build `804cc6b`, on mac-dev.)*
+code head `c4de30de` (after the operator's extra review round). Splices were authored
+by the building session, NOT by an independent verifier. The suite is
+`evidence-self-test` (expect pass), so a splice reads VIOLATED and the control MET;
+panoptest 0.6.0-dev, build `804cc6b`, on mac-dev. WEAK BY CONSTRUCTION: the suite runs
+on panoptest's generic parser, which yields no counts (`counts: {}`, `evidence:
+weak`), so this proof is cited by run id and verdict without the counts CLAUDE.md asks
+of a discrimination proof; each red is read instead from the run's first failing
+stderr line as panoptest stored it (`panoptest output <id> --stream stderr`), which
+names the self-test case aimed at its splice, in
+`results/transcripts/T9v/splices/BATCH.md`. A counts-bearing form would need a
+panoptest parser change, the operator's.)*
 
-- **t9/04 — cited test-run records have a durable home: FIXED by route (b).** A
-  record now carries each cited run's verdict object at
+- **t9/04 — cited test-run records have a durable home: FIXED by route (b).** A record
+  now carries each cited run's verdict object at
   `<scope>/transcripts/<record>/evidence/verdicts.jsonl`, one line per run id its
   close texts backtick, in their order: `node tools/evidence/evidence.mjs verdicts
   --record <name>` writes `{"id","show"}` from `panoptest show --json`, or
   `{"id","meta"}` from a copied run directory's `meta.json` (measured: `show --json`
-  is `meta.json` plus `run_dir` and `state`), shortens the run's worktree root and
-  the home at path boundaries, refuses a line that still holds either or any path
-  that starts with another home directory, writes nothing when any cited id is found nowhere, and with
-  `--out` only creates a new file; `panoptest show`'s exit code is the stored verdict (0 / 2 / 4), so every verdict is collected, and an answer without a verdict object is an instrument gap. `evidence.mjs validate` refuses a record
-  registered after this change without the file, with a missing, extra, duplicate,
-  reordered or malformed line, a `run_id` that is not its line's id, or a verdict
-  kind outside panoptest's three; it refuses a record name two scopes register; CI
-  checks presence and shape, never content. Measured: about 1.1 KB per verdict
-  (700-2,883 B over 41 stored runs) against about 100 KB per full run directory;
-  panoptest keeps environment variable names, never values. Deviation: the 53
-  records registered before this change are a frozen `PRE_VERDICTS` set, keyed by
+  is `meta.json` plus `run_dir` and `state`), shortens the run's worktree root and the
+  home where a separator or the string's end follows, refuses a line that still holds
+  either anywhere or any other home directory, writes nothing when any cited id is
+  found nowhere, and with `--out` only creates a new file; `panoptest show`'s exit
+  code is the stored verdict (0 / 2 / 4), so every verdict is collected, and an answer
+  without a verdict object is an instrument gap. `evidence.mjs validate` refuses a
+  record registered after this change without the file, with a missing, extra,
+  duplicate, reordered or malformed line, a `run_id` that is not its line's id, or a
+  verdict kind outside panoptest's three; it refuses a record name two scopes
+  register; CI checks presence and shape, never content. Measured: about 1.1 KB per
+  verdict (700-2,883 B over 41 stored runs) against about 100 KB per full run
+  directory; panoptest keeps environment variable names, never values. Deviation: the
+  53 records registered before this change are a frozen `PRE_VERDICTS` set, keyed by
   scope and name, never held to their close texts (a verdicts file they carry is
-  checked line by line, as is any verdicts file beside an open record's own); of the 594 run ids the 21 splice-scraping ones cite, 216
-  survived as run directories on mac-dev and were salvaged by the operator's ruling
-  (rr-cited-run-verdicts-1 Q1: T13e, T13f, T13h, T8.4, and T13i's
-  `verdicts-salvaged.jsonl`, each with a dated note), and 378 are lost (every gortyn
-  M4.3-M7.3 id, T13g's 21). A `Re-verified:` trailer's run is not covered:
+  checked line by line, as is any verdicts file beside an open record's own); of the
+  594 run ids the 21 splice-scraping ones cite, 216 survived as run directories on
+  mac-dev and were salvaged by the operator's ruling (rr-cited-run-verdicts-1 Q1:
+  T13e, T13f, T13h, T8.4, and T13i's `verdicts-salvaged.jsonl`, each with a dated
+  note), and 378 are lost (every gortyn M4.3-M7.3 id, T13g's 21). A run whose strings
+  hold a sibling of its root or of the home is refused and must be re-run from a
+  differently named tree. A `Re-verified:` trailer's run is not covered:
   `owed/release-readiness/t9/29` (33 ids on `main`). Pinned by the evidence
-  self-test's verdicts cases, proved to discriminate at `b25d259b`: S01 (the collector drops the last cited id's line; the clean fixture then fails `validate`: "has no verdict for") `20261104-074004Z-71205-000000`; S02 (`validate` skips the cited-without-line check) `20261104-074004Z-71440-000000`; S03 (the exemption inverted) `20261104-074007Z-73105-000000`; S04 (a missing file passes) `20261104-074010Z-75117-000000`; S05 (the local-path refusal off, caught at a root outside any home) `20261104-074012Z-76728-000000`; S06 (the home shortened before the worktree root) `20261104-074013Z-76951-000000`; S07 (the exemption falls back to the bare name) `20261104-074013Z-77173-000000`; S08 (the first scope wins on a shared name) `20261104-074016Z-79316-000000`; S09 (shortening ignores path boundaries) `20261104-074020Z-81733-000000`; S10 (the order unchecked) `20261104-074021Z-81952-000000`; S11 (another host's home written) `20261104-074024Z-84007-000000`; S12 (`--out` overwrites) `20261104-074024Z-84210-000000`; S13 (a closed record's salvage unchecked) `20261104-074030Z-87374-000000`; S14 (`validate` allows a shared name) `20261104-074034Z-89899-000000`; S15 (only exit 0 collected, so a VIOLATED run is lost) `20261104-074038Z-92433-000000`; S16 (the boundary only a separator or the string's end) `20261104-074043Z-95279-000000`; S17 (`show`'s output not required to be a verdict object) `20261104-074043Z-95481-000000`; S18 (the home pattern unanchored) `20261104-074049Z-98428-000000`; S19 (an open record's extra verdicts file unchecked) `20261104-074050Z-98643-000000`; S20 (the order check gated on no other problem) `20261104-074055Z-1084-000000`; each VIOLATED; control `20261104-074059Z-3420-000000` MET, on a clean tree MET. Unpinned: the subcommand's "from run
-  directories" count (display only).
+  self-test's verdicts cases, proved to discriminate at `c4de30de`: S01 (the collector
+  drops the last cited id's line; the clean fixture then fails `validate`: "has no
+  verdict for") `20261104-075135Z-54070-000000`; S02 (`validate` skips the
+  cited-without-line check) `20261104-075135Z-54273-000000`; S03 (the exemption
+  inverted) `20261104-075138Z-55912-000000`; S04 (a missing file passes)
+  `20261104-075140Z-57551-000000`; S05 (the local-path refusal off, caught at the root
+  before a colon) `20261104-075143Z-59132-000000`; S06 (the home shortened before the
+  worktree root) `20261104-075143Z-59324-000000`; S07 (the exemption falls back to the
+  bare name) `20261104-075144Z-59519-000000`; S08 (the first scope wins on a shared
+  name) `20261104-075147Z-61641-000000`; S09 (shortening ignores path boundaries)
+  `20261104-075150Z-64026-000000`; S10 (the order unchecked)
+  `20261104-075151Z-64213-000000`; S11 (another host's home written)
+  `20261104-075153Z-66193-000000`; S12 (`--out` overwrites)
+  `20261104-075154Z-66414-000000`; S13 (a closed record's salvage unchecked)
+  `20261104-075158Z-69201-000000`; S14 (`validate` allows a shared name)
+  `20261104-075202Z-71537-000000`; S15 (only exit 0 collected, so a VIOLATED run is
+  lost) `20261104-075205Z-74003-000000`; S16 (the local-path refusal only at a path
+  boundary) `20261104-075209Z-76896-000000`; S17 (`show`'s output not required to be a
+  verdict object) `20261104-075210Z-77102-000000`; S18 (the home pattern anchored to a
+  path's start) `20261104-075214Z-79894-000000`; S19 (an open record's extra verdicts
+  file unchecked) `20261104-075214Z-80139-000000`; S20 (the order check gated on no
+  other problem) `20261104-075217Z-82213-000000`; each VIOLATED; control
+  `20261104-075220Z-84239-000000` MET, on a clean tree. Unpinned: the subcommand's
+  "from run directories" count (display only).
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 
