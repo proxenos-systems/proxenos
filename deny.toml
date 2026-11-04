@@ -6,7 +6,8 @@
 # GPL/AGPL-compatible copyleft. Anything not on the allow-list fails the build.
 # See ADR 0009 and docs/architecture/invariants.md -> "Licensing & contribution".
 #
-# Run:  cargo deny check licenses sources bans  (PR-blocking — ci.yml `license` job)
+# Run:  cargo deny check licenses sources bans  (PR-blocking — ci.yml `license` job;
+#       CI is the only enforcer: scripts/gate.sh runs no cargo-deny step)
 #       cargo deny check advisories         (scheduled, non-blocking — advisories.yml)
 
 [graph]

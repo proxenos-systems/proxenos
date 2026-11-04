@@ -5,7 +5,9 @@
 > **Severity:** minor
 > **Resolved:** v1.0/0.10.5, Item 5 (2026-06-21, `969dbe6`) — rfd's
 > `xdg-portal` backend selected for `tauri-plugin-dialog` on Linux; the one
-> residual is a final GUI glance via the running AppImage.
+> residual is a final GUI glance via the running AppImage. (2026-11-04: rfd
+> 0.17.2, #807, replaced the verified ashpd client; KDE/GNOME unmeasured since,
+> a release-checklist gate: see "Update (2026-11-04)".)
 > **Blocking:** Not blocking; resolved at the v1.0/0.10.5 Linux-app polish pass
 > (the trigger the note named). Was: the Linux folder/file picker rendered the
 > GTK chooser, not the host-native KDE/portal dialog.

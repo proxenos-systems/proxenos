@@ -22,9 +22,12 @@ The root `deny.toml` carries a ruled ignore for it (operator, 2026-11-04), with 
 Because an advisory ignore is keyed by ID and would also silence a NEW route, `deny.toml`'s
 `[bans].deny` pins the 0.13 curve stack to this one route (`wrappers`: p256/p384/p521 0.13 only
 under `ssh-key`, down to crypto-bigint 0.5 only under elliptic-curve), enforced by CI's PR-blocking
-`cargo deny check licenses sources bans` (operator, 2026-11-04). `ee/deny.toml` carries the same
-guard for entitlementd without wrappers (ee has no ssh-key, so nothing there may take the 0.13
-stack), enforced by CI's ee step with `bans` (operator, 2026-11-04, #807's review). The guards
+`cargo deny check licenses sources bans` (operator, 2026-11-04). `ee/deny.toml` carries an
+equivalent guard for entitlementd, without wrappers: five outright bans (p256/p384/p521 0.13,
+elliptic-curve 0.13, crypto-bigint 0.5; ecdsa 0.16 and primeorder 0.13 cannot resolve without the
+banned elliptic-curve 0.13), because ee has no ssh-key. It is enforced by CI's ee step with `bans`
+(operator, 2026-11-04, #807's review). CI is the only enforcer of both guards: `scripts/gate.sh`
+runs no cargo-deny step. The guards
 and the ignore go together and are removed together. It does not catch a new secret-key use of `ssh-key`'s own ECDSA
 signing, which stays under the allowed wrapper; today only the dev/fuzz generators do that.
 
