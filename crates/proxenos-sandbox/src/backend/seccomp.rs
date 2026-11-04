@@ -16,8 +16,14 @@
 //!   well-known sandbox-escape vector.
 //! - `bpf` — eBPF program loading.
 //! - `unshare`, `setns` — namespace manipulation; omitted (denied,
-//!   EPERM) since Proxenos uses a flat allow-list rather than
-//!   clone/unshare namespace-flag filtering.
+//!   EPERM).
+//! - `clone` with any `CLONE_NEW*` flag — the same namespace surface
+//!   through `clone(2)`. `clone` is NOT in the flat allow rule; it has its
+//!   own `ALLOW` rule that matches only when the flags word carries none of
+//!   the seven namespace bits (`(flags & 0x7E020000) == 0`, the mask moby's
+//!   default profile applies to callers without `CAP_SYS_ADMIN`), so a fork
+//!   or a thread passes and a namespace request falls to the `EPERM`
+//!   default, as `unshare` does (future/0159). See [`default_profile`].
 //! - `clone3` — NOT allow-listed (it stays unusable), but given an
 //!   explicit `ENOSYS` rule rather than the default `EPERM`: glibc's
 //!   `pthread_create` (≥2.34) tries `clone3` first and falls back to
@@ -54,13 +60,20 @@
 
 use oci_spec::OciSpecError;
 use oci_spec::runtime::{
-    Arch, LinuxSeccomp, LinuxSeccompAction, LinuxSeccompBuilder, LinuxSyscall, LinuxSyscallBuilder,
+    Arch, LinuxSeccomp, LinuxSeccompAction, LinuxSeccompArgBuilder, LinuxSeccompBuilder,
+    LinuxSeccompOperator, LinuxSyscall, LinuxSyscallBuilder,
 };
 
 /// Architectures the profile applies to. Adding RISC-V or x32
 /// requires reviewing the syscall name list for arch-specific
 /// names that don't exist on the new arch.
 const ARCHITECTURES: &[Arch] = &[Arch::ScmpArchX86_64, Arch::ScmpArchAarch64];
+
+/// The seven `CLONE_NEW*` flags of legacy `clone(2)`. The same value as
+/// `proxenos_agent_entrypoint::CLONE_NAMESPACE_FLAGS`, which the in-guest
+/// filter reads; this crate reaches that one only through a dev edge, so the
+/// tests bind this literal to it.
+const CLONE_NAMESPACE_FLAGS: u64 = 0x7E02_0000;
 
 /// Build the Proxenos default seccomp profile.
 ///
@@ -92,11 +105,38 @@ pub fn default_profile() -> Result<LinuxSeccomp, OciSpecError> {
         .errno_ret(libc::ENOSYS as u32)
         .build()?;
 
+    // `clone` is allowed only when its flags word (argument 0 on x86_64 and
+    // aarch64) has no `CLONE_NEW*` bit; anything else falls to the `EPERM`
+    // default, as `unshare` does. Three things about libcontainer 0.6.0's
+    // loader make this exact shape load-bearing:
+    // - its `MaskedEq` takes the MASK from `valueTwo` and the datum from
+    //   `value` (`seccomp/mod.rs` `translate_op`, libseccomp's
+    //   `ScmpArgCompare::new`), the reverse of moby's and runc's JSON, where
+    //   `value` is the mask. Swapped, the rule would read `(flags & 0) ==
+    //   0x7E020000` and no `clone` would pass;
+    // - it silently DROPS a rule whose action equals the default action, so
+    //   a deny-shaped `ERRNO(EPERM)` rule here would load as nothing; this
+    //   rule is an `ALLOW`;
+    // - it turns each `args` entry into its own rule (ORed, not ANDed as the
+    //   OCI spec says), so the rule has exactly one.
+    let clone_without_namespaces: LinuxSyscall = LinuxSyscallBuilder::default()
+        .names(vec!["clone".to_string()])
+        .action(LinuxSeccompAction::ScmpActAllow)
+        .args(vec![
+            LinuxSeccompArgBuilder::default()
+                .index(0usize)
+                .value(0u64)
+                .value_two(CLONE_NAMESPACE_FLAGS)
+                .op(LinuxSeccompOperator::ScmpCmpMaskedEq)
+                .build()?,
+        ])
+        .build()?;
+
     LinuxSeccompBuilder::default()
         .default_action(LinuxSeccompAction::ScmpActErrno)
         .default_errno_ret(libc::EPERM as u32)
         .architectures(ARCHITECTURES.to_vec())
-        .syscalls(vec![allow_syscall, clone3_enosys])
+        .syscalls(vec![allow_syscall, clone3_enosys, clone_without_namespaces])
         .build()
 }
 
@@ -113,7 +153,8 @@ fn allowed_syscalls() -> &'static [&'static str] {
         "exit_group",
         "fork",
         "vfork",
-        "clone",
+        // `clone` is not here: it has its own conditional rule in
+        // `default_profile` (no `CLONE_NEW*` flag).
         "wait4",
         "waitid",
         "getpid",
@@ -560,5 +601,276 @@ mod tests {
             oci.difference(&in_guest).collect::<Vec<_>>(),
             in_guest.difference(&oci).collect::<Vec<_>>(),
         );
+    }
+    fn clone_rules(profile: &LinuxSeccomp) -> Vec<&LinuxSyscall> {
+        profile
+            .syscalls()
+            .as_ref()
+            .expect("profile has syscalls")
+            .iter()
+            .filter(|r| r.names().iter().any(|n| n == "clone"))
+            .collect()
+    }
+
+    /// `clone` has exactly one rule, in the one shape libcontainer 0.6.0
+    /// loads as written: an `ALLOW` (a rule whose action equals the default
+    /// is dropped at load), one arg (several would be ORed), `MaskedEq` with
+    /// the mask in `valueTwo` and the datum 0 in `value` (libcontainer's
+    /// operand order, the reverse of moby's JSON). Pin (i'),
+    /// `profile_as_loaded_refuses_clone_namespace_flags`, proves the same
+    /// against the loaded filter.
+    #[test]
+    fn default_profile_allows_clone_only_without_namespace_flags() {
+        use oci_spec::runtime::LinuxSeccompOperator;
+        let p = build();
+        assert!(
+            !allowed_syscalls().contains(&"clone"),
+            "clone must not be in the flat allow rule: there it matches with any flags"
+        );
+        let rules = clone_rules(&p);
+        assert_eq!(rules.len(), 1, "exactly one rule names clone");
+        let rule = rules[0];
+        assert_eq!(
+            rule.names(),
+            &vec!["clone".to_string()],
+            "clone's rule names only clone"
+        );
+        assert!(matches!(rule.action(), LinuxSeccompAction::ScmpActAllow));
+        assert_ne!(
+            rule.action(),
+            p.default_action(),
+            "a rule with the default action is dropped by libcontainer at load"
+        );
+        let args = rule.args().as_ref().expect("clone's rule is conditional");
+        assert_eq!(args.len(), 1, "one arg: libcontainer ORs several");
+        let arg = args[0];
+        assert_eq!(
+            arg.index(),
+            0,
+            "clone's flags are argument 0 on x86_64 and aarch64"
+        );
+        assert_eq!(arg.op(), LinuxSeccompOperator::ScmpCmpMaskedEq);
+        assert_eq!(arg.value(), 0, "libcontainer's datum: no namespace bit set");
+        assert_eq!(
+            arg.value_two(),
+            Some(proxenos_agent_entrypoint::CLONE_NAMESPACE_FLAGS),
+            "libcontainer's mask is valueTwo, and it is the in-guest filter's mask"
+        );
+    }
+
+    /// The mask covers each `CLONE_NEW*` flag and none of the flags glibc
+    /// and musl pass for fork, threads and posix_spawn, nor the exit-signal
+    /// byte.
+    #[test]
+    #[allow(clippy::unnecessary_cast)] // the flags are c_int; widen to the u64 mask
+    fn clone_namespace_mask_covers_each_namespace_flag_and_no_process_flag() {
+        for (name, bit) in [
+            ("CLONE_NEWNS", libc::CLONE_NEWNS),
+            ("CLONE_NEWCGROUP", libc::CLONE_NEWCGROUP),
+            ("CLONE_NEWUTS", libc::CLONE_NEWUTS),
+            ("CLONE_NEWIPC", libc::CLONE_NEWIPC),
+            ("CLONE_NEWUSER", libc::CLONE_NEWUSER),
+            ("CLONE_NEWPID", libc::CLONE_NEWPID),
+            ("CLONE_NEWNET", libc::CLONE_NEWNET),
+        ] {
+            assert_ne!(
+                CLONE_NAMESPACE_FLAGS & bit as u32 as u64,
+                0,
+                "{name} outside the mask"
+            );
+        }
+        for (name, bit) in [
+            ("CLONE_VM", libc::CLONE_VM),
+            ("CLONE_FS", libc::CLONE_FS),
+            ("CLONE_FILES", libc::CLONE_FILES),
+            ("CLONE_SIGHAND", libc::CLONE_SIGHAND),
+            ("CLONE_VFORK", libc::CLONE_VFORK),
+            ("CLONE_THREAD", libc::CLONE_THREAD),
+            ("CLONE_SYSVSEM", libc::CLONE_SYSVSEM),
+            ("CLONE_SETTLS", libc::CLONE_SETTLS),
+            ("CLONE_PARENT_SETTID", libc::CLONE_PARENT_SETTID),
+            ("CLONE_CHILD_CLEARTID", libc::CLONE_CHILD_CLEARTID),
+            ("CLONE_CHILD_SETTID", libc::CLONE_CHILD_SETTID),
+            ("CLONE_DETACHED", libc::CLONE_DETACHED),
+            ("CSIGNAL", libc::CSIGNAL),
+        ] {
+            assert_eq!(
+                CLONE_NAMESPACE_FLAGS & bit as u32 as u64,
+                0,
+                "{name} inside the mask"
+            );
+        }
+    }
+
+    /// Pin (i'): the profile AS LOADED by libcontainer refuses `clone` with
+    /// any `CLONE_NEW*` flag and passes fork, thread and posix_spawn flags.
+    /// The shape test above cannot see a rule libcontainer drops or reads
+    /// with swapped operands; this loads the real profile through
+    /// `libcontainer::seccomp::initialize_seccomp`, the production loader, in
+    /// a child re-exec of this test binary (loading jails the caller, and a
+    /// fork of the threaded test process could not allocate safely).
+    ///
+    /// The rows: `CLONE_SIGHAND` without `CLONE_VM` makes the kernel refuse
+    /// `clone` with `EINVAL` in `copy_process`'s first flag checks, before
+    /// any capability or namespace work and with no child created, so
+    /// `clone(CLONE_NEW* | CLONE_SIGHAND)` answers `EPERM` only when the
+    /// filter refuses the bit, whatever the host's userns policy; the
+    /// process flag sets made invalid the same way must answer `EINVAL`
+    /// (they reached the kernel). Then a real fork, a thread, and `clone3`'s
+    /// `ENOSYS`.
+    #[test]
+    fn profile_as_loaded_refuses_clone_namespace_flags() {
+        const CHILD: &str = "PROXENOS_TEST_SECCOMP_LOAD_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            loaded_profile_child();
+        }
+        let exe = std::env::current_exe().expect("test binary path");
+        let out = std::process::Command::new(exe)
+            .args([
+                "backend::seccomp::tests::profile_as_loaded_refuses_clone_namespace_flags",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD, "1")
+            // The profile does not allow `rseq`. A process exec'd under the
+            // filter (every container workload) has glibc's startup `rseq`
+            // registration refused, and glibc then never registers threads.
+            // This child loads the filter AFTER glibc registered its main
+            // thread, so a new thread's registration would be refused and
+            // glibc would abort ("rseq registration failed"). Turning the
+            // registration off restores the production order's behaviour.
+            .env("GLIBC_TUNABLES", "glibc.pthread.rseq=0")
+            .output()
+            .expect("re-exec the test binary");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("loaded-profile: every row as expected"),
+            "the child did not report every row as expected (status {:?}); stderr:\n{stderr}",
+            out.status
+        );
+    }
+
+    /// The re-exec'd child of `profile_as_loaded_refuses_clone_namespace_flags`:
+    /// load the profile on this thread, run the rows, report, exit.
+    #[allow(clippy::unnecessary_cast)] // the flags are c_int; widen to the c_ulong argument
+    fn loaded_profile_child() -> ! {
+        // Production loads with no_new_privileges set (`oci_spec.rs`), and
+        // libcontainer clears libseccomp's own NNP attribute, so an
+        // unprivileged load needs it set first.
+        // SAFETY: prctl(PR_SET_NO_NEW_PRIVS, 1) takes scalar arguments only.
+        assert_eq!(
+            unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) },
+            0
+        );
+        libcontainer::seccomp::initialize_seccomp(&build())
+            .expect("libcontainer loads the profile");
+
+        let sighand = libc::CLONE_SIGHAND as u32 as u64;
+        let thread_set = (libc::CLONE_VM
+            | libc::CLONE_FS
+            | libc::CLONE_FILES
+            | libc::CLONE_THREAD
+            | libc::CLONE_SYSVSEM
+            | libc::CLONE_SETTLS
+            | libc::CLONE_PARENT_SETTID
+            | libc::CLONE_CHILD_CLEARTID
+            | libc::CLONE_DETACHED) as u32 as u64;
+        let rows: [(&str, u64, i32); 11] = [
+            (
+                "CLONE_NEWNS",
+                libc::CLONE_NEWNS as u32 as u64 | sighand,
+                libc::EPERM,
+            ),
+            (
+                "CLONE_NEWCGROUP",
+                libc::CLONE_NEWCGROUP as u32 as u64 | sighand,
+                libc::EPERM,
+            ),
+            (
+                "CLONE_NEWUTS",
+                libc::CLONE_NEWUTS as u32 as u64 | sighand,
+                libc::EPERM,
+            ),
+            (
+                "CLONE_NEWIPC",
+                libc::CLONE_NEWIPC as u32 as u64 | sighand,
+                libc::EPERM,
+            ),
+            (
+                "CLONE_NEWUSER",
+                libc::CLONE_NEWUSER as u32 as u64 | sighand,
+                libc::EPERM,
+            ),
+            (
+                "CLONE_NEWPID",
+                libc::CLONE_NEWPID as u32 as u64 | sighand,
+                libc::EPERM,
+            ),
+            (
+                "CLONE_NEWNET",
+                libc::CLONE_NEWNET as u32 as u64 | sighand,
+                libc::EPERM,
+            ),
+            ("CLONE_SIGHAND alone", sighand, libc::EINVAL),
+            ("thread set without SIGHAND", thread_set, libc::EINVAL),
+            (
+                "posix_spawn set with THREAD",
+                (libc::CLONE_VM | libc::CLONE_VFORK | libc::CLONE_THREAD | libc::SIGCHLD) as u32
+                    as u64,
+                libc::EINVAL,
+            ),
+            (
+                "fork set with SIGHAND",
+                (libc::CLONE_CHILD_SETTID | libc::CLONE_CHILD_CLEARTID | libc::SIGCHLD) as u32
+                    as u64
+                    | sighand,
+                libc::EINVAL,
+            ),
+        ];
+        let mut ok = true;
+        for (label, flags, want) in rows {
+            // SAFETY: legacy clone with a null stack; every row is refused
+            // (EINVAL by the kernel or EPERM by the filter), so no child is
+            // created; were one created anyway, it `_exit`s at once.
+            let rc = unsafe { libc::syscall(libc::SYS_clone, flags, 0usize, 0usize) };
+            if rc == 0 {
+                // SAFETY: async-signal-safe exit of an unexpected child.
+                unsafe { libc::_exit(0) };
+            }
+            let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+            let good = rc == -1 && errno == want;
+            ok &= good;
+            eprintln!("loaded-profile: {label}: rc={rc} errno={errno} want={want} ok={good}");
+        }
+        // SAFETY: fork-like clone (no CLONE_VM, null stack); the child only
+        // `_exit`s.
+        let pid = unsafe { libc::syscall(libc::SYS_clone, libc::SIGCHLD as u64, 0usize, 0usize) };
+        if pid == 0 {
+            // SAFETY: async-signal-safe exit of the forked child.
+            unsafe { libc::_exit(0) };
+        }
+        let mut status = 0;
+        // SAFETY: waitpid on our own child with a valid status pointer.
+        let reaped = pid > 0
+            && unsafe { libc::waitpid(pid as libc::pid_t, &mut status, 0) } == pid as libc::pid_t;
+        ok &= reaped;
+        eprintln!("loaded-profile: fork: pid={pid} reaped={reaped}");
+        let thread = std::thread::spawn(|| 7).join();
+        ok &= matches!(thread, Ok(7));
+        eprintln!("loaded-profile: thread: {}", matches!(thread, Ok(7)));
+        // SAFETY: clone3 with a null args pointer and size 0: the kernel
+        // would refuse it with EINVAL before creating anything.
+        let rc = unsafe { libc::syscall(libc::SYS_clone3, 0usize, 0usize) };
+        let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+        ok &= rc == -1 && errno == libc::ENOSYS;
+        eprintln!(
+            "loaded-profile: clone3: rc={rc} errno={errno} want={}",
+            libc::ENOSYS
+        );
+        if ok {
+            eprintln!("loaded-profile: every row as expected");
+        }
+        std::process::exit(if ok { 0 } else { 1 });
     }
 }

@@ -38,6 +38,16 @@
 //! given a number or explicitly classified absent. x86_64 only (the
 //! Firecracker guest is x86_64; aarch64-linux is `future/0051`).
 //!
+//! **`clone` namespace flags.** `clone` is in neither flat allow-list.
+//! Filter A allows it only when its flags word has no `CLONE_NEW*` bit
+//! ([`crate::CLONE_NAMESPACE_FLAGS`]), so a fork or a thread passes and a
+//! namespace request gets Filter A's `EPERM`, as `unshare` and `setns` do; the
+//! container tier's OCI profile carries the same rule (future/0159). It
+//! matters more here than there: a Firecracker exec is guest root with
+//! every capability (`future/0182`), so without it every `CLONE_NEW*` works.
+//! `clone_with_a_namespace_flag_returns_eperm_after_arming` proves it
+//! behaviorally.
+//!
 //! **Terminal ioctls.** The allow-list names `ioctl` with any arguments on
 //! both tiers, but a Firecracker exec is guest root with every capability
 //! (`future/0182`), where a container exec has none. A third stacked filter
@@ -78,8 +88,10 @@ macro_rules! sys_table {
 }
 
 /// The allow-list as `(SYS_-prefixed name, x86_64 syscall number)` pairs —
-/// the 262 members of [`crate::SECCOMP_ALLOWLIST`] that have an x86_64
+/// the 261 members of [`crate::SECCOMP_ALLOWLIST`] that have an x86_64
 /// `libc::SYS_*` constant. The remaining 22 names are `ABSENT_ON_X86_64`.
+/// `clone` is in neither: Filter A gives it its own conditional rule (see
+/// [`build_allowlist_program`]).
 ///
 /// `set_thread_area` / `get_thread_area` / `epoll_ctl_old` / `epoll_wait_old`
 /// reserve x86_64 syscall numbers that resolve to `sys_ni_syscall`
@@ -92,7 +104,6 @@ const PRESENT_SYSCALLS: &[(&str, i64)] = sys_table!(
     SYS_exit_group,
     SYS_fork,
     SYS_vfork,
-    SYS_clone,
     SYS_wait4,
     SYS_waitid,
     SYS_getpid,
@@ -415,8 +426,10 @@ pub fn set_no_new_privs() -> Result<(), String> {
 /// Build and install the in-guest seccomp jail on the calling (PID-1,
 /// single-threaded) process. After this returns, every syscall in
 /// [`PRESENT_SYSCALLS`] is allowed with any arguments except `ioctl` with a
-/// request in [`DENIED_TTY_IOCTLS`], `clone3` returns `ENOSYS`, and every
-/// other syscall (and those three ioctls) returns `EPERM`.
+/// request in [`DENIED_TTY_IOCTLS`], `clone` is allowed without a
+/// `CLONE_NEW*` flag, `clone3` returns `ENOSYS`, and every other syscall
+/// (and those three ioctls, and `clone` with a namespace flag) returns
+/// `EPERM`.
 ///
 /// **Why two stacked filters.** `seccompiler` is a strict two-action model
 /// (one match + one mismatch action per filter), but the container tier —
@@ -433,7 +446,9 @@ pub fn set_no_new_privs() -> Result<(), String> {
 /// reverse install order — most-recent first — and for an equal-precedence
 /// tie the first-seen filter's data wins):
 /// 1. the ALLOW-LIST filter first — `clone3` is NOT allow-listed, so it hits
-///    that filter's `EPERM` default (fails safe if step 2 aborts);
+///    that filter's `EPERM` default (fails safe if step 2 aborts). `clone`
+///    with a `CLONE_NEW*` flag also gets `EPERM` here, and ties with nothing:
+///    the other two filters return `Allow` for every `clone`;
 /// 2. the CLONE3 override after it — installed later ⇒ evaluated earlier ⇒
 ///    for `clone3`'s `ERRNO`-vs-`ERRNO` tie its `ENOSYS` is what the kernel
 ///    returns. Its `Allow` default can never re-permit anything the allow-list
@@ -467,10 +482,12 @@ pub fn apply_allowlist() -> Result<(), String> {
     Ok(())
 }
 
-/// Filter A — the allow-list. Allow-listed syscalls → `Allow`; everything
-/// else (INCLUDING `clone3`, deliberately not allow-listed) → `Errno(EPERM)`.
-/// Split out so a unit test can validate assembly WITHOUT installing the
-/// filter (installing it would jail the test runner).
+/// Filter A — the allow-list. Allow-listed syscalls, and `clone` without a
+/// `CLONE_NEW*` flag → `Allow`; everything else (INCLUDING `clone3`,
+/// deliberately not allow-listed, and `clone` with a namespace flag) →
+/// `Errno(EPERM)`. Split out so a unit test can validate assembly WITHOUT
+/// installing the filter (installing it would jail the test runner).
+#[allow(clippy::unnecessary_cast)] // SYS_clone is c_long == i64 on x86_64; cast stays arch-agnostic
 fn build_allowlist_program() -> Result<BpfProgram, String> {
     // An empty rule vec for a syscall number means "matches regardless of
     // arguments" -> the filter's match action (Allow). Everything not in
@@ -479,6 +496,24 @@ fn build_allowlist_program() -> Result<BpfProgram, String> {
     for (_, nr) in PRESENT_SYSCALLS {
         rules.insert(*nr, Vec::new());
     }
+    // `clone` matches (Allow) only when its flags word has no `CLONE_NEW*`
+    // bit; otherwise it takes the mismatch action (EPERM). A 32-bit compare,
+    // because the kernel reads only the low half of legacy `clone`'s flags
+    // (`lower_32_bits(clone_flags)` in `kernel/fork.c`) and the mask lies
+    // there. Operand order matters: seccompiler masks the VALUE first, so
+    // `MaskedEq(0)` with the mask as the value would read `(flags & 0) == 0`
+    // and allow every `clone`.
+    let no_namespace_flag = SeccompCondition::new(
+        0,
+        SeccompCmpArgLen::Dword,
+        SeccompCmpOp::MaskedEq(crate::CLONE_NAMESPACE_FLAGS),
+        0,
+    )
+    .map_err(|e| format!("clone condition: {e}"))?;
+    rules.insert(
+        libc::SYS_clone as i64,
+        vec![SeccompRule::new(vec![no_namespace_flag]).map_err(|e| format!("clone rule: {e}"))?],
+    );
 
     // SeccompFilter::new arg order is (rules, MISMATCH action, MATCH action,
     // arch) — the default/mismatch action comes first. It returns the
@@ -795,6 +830,141 @@ mod tests {
                     "clone3 must return ENOSYS after arming \
                      (child exit {code}: 0=ENOSYS ok, 71=EPERM/order-bug, \
                      72=EINVAL/not-filtered, 73=other, 70=arming-failed)"
+                );
+            }
+        }
+    }
+    /// The all-targets literal is exactly the seven `CLONE_NEW*` flags of
+    /// legacy `clone`, and keeps `CLONE_NEWTIME` and the exit-signal byte out.
+    #[test]
+    #[allow(clippy::unnecessary_cast)] // the flags are c_int; cast to the u64 mask
+    fn clone_namespace_flags_are_the_seven_clone_new_bits() {
+        let bits = [
+            libc::CLONE_NEWNS,
+            libc::CLONE_NEWCGROUP,
+            libc::CLONE_NEWUTS,
+            libc::CLONE_NEWIPC,
+            libc::CLONE_NEWUSER,
+            libc::CLONE_NEWPID,
+            libc::CLONE_NEWNET,
+        ];
+        let or = bits.iter().fold(0u64, |acc, b| acc | *b as u32 as u64);
+        assert_eq!(crate::CLONE_NAMESPACE_FLAGS, or);
+        assert_eq!(or.count_ones(), 7, "the seven flags are distinct bits");
+        assert_eq!(
+            crate::CLONE_NAMESPACE_FLAGS & (libc::CSIGNAL as u64 | libc::CLONE_NEWTIME as u64),
+            0,
+            "the exit-signal byte (and CLONE_NEWTIME inside it) stays outside the mask"
+        );
+    }
+
+    /// After arming the full stack, `clone` with any `CLONE_NEW*` flag
+    /// returns `EPERM`, while the flag sets glibc and musl use for fork,
+    /// threads and posix_spawn still reach the kernel and a real fork works.
+    /// Host-independent: `CLONE_SIGHAND` without `CLONE_VM` makes the kernel
+    /// refuse the call with `EINVAL` in `copy_process`'s first flag checks,
+    /// before any capability or namespace work and without creating a child,
+    /// so `EPERM` can only come from the filter, whatever this process's
+    /// capabilities (a Firecracker exec holds all of them) or the host's userns
+    /// policy. Forked and alloc-free after the fork, like
+    /// `clone3_returns_enosys_after_arming`.
+    #[test]
+    #[allow(clippy::unnecessary_cast)] // the flags are c_int; widen to the c_ulong argument
+    fn clone_with_a_namespace_flag_returns_eperm_after_arming() {
+        let allowlist = build_allowlist_program().expect("allow-list assembles");
+        let clone3 = build_clone3_enosys_program().expect("clone3 filter assembles");
+        let tty_ioctls = build_tty_ioctl_deny_program().expect("terminal-ioctl filter assembles");
+        let sighand = libc::CLONE_SIGHAND as u32 as u64;
+        let thread_set = (libc::CLONE_VM
+            | libc::CLONE_FS
+            | libc::CLONE_FILES
+            | libc::CLONE_THREAD
+            | libc::CLONE_SYSVSEM
+            | libc::CLONE_SETTLS
+            | libc::CLONE_PARENT_SETTID
+            | libc::CLONE_CHILD_CLEARTID
+            | libc::CLONE_DETACHED) as u32 as u64;
+        let spawn_set =
+            (libc::CLONE_VM | libc::CLONE_VFORK | libc::CLONE_THREAD | libc::SIGCHLD) as u32 as u64;
+        let fork_set = (libc::CLONE_CHILD_SETTID | libc::CLONE_CHILD_CLEARTID | libc::SIGCHLD)
+            as u32 as u64
+            | sighand;
+        // (flags, the errno the armed stack must return); rows 0-6 are the
+        // namespace bits, 7-10 the non-namespace sets.
+        let rows: [(u64, i32); 11] = [
+            (libc::CLONE_NEWNS as u32 as u64 | sighand, libc::EPERM),
+            (libc::CLONE_NEWCGROUP as u32 as u64 | sighand, libc::EPERM),
+            (libc::CLONE_NEWUTS as u32 as u64 | sighand, libc::EPERM),
+            (libc::CLONE_NEWIPC as u32 as u64 | sighand, libc::EPERM),
+            (libc::CLONE_NEWUSER as u32 as u64 | sighand, libc::EPERM),
+            (libc::CLONE_NEWPID as u32 as u64 | sighand, libc::EPERM),
+            (libc::CLONE_NEWNET as u32 as u64 | sighand, libc::EPERM),
+            (sighand, libc::EINVAL),
+            (thread_set, libc::EINVAL),
+            (spawn_set, libc::EINVAL),
+            (fork_set, libc::EINVAL),
+        ];
+
+        // SAFETY: fork() in a test process; the child performs only
+        // async-signal-safe operations (seccomp/prctl via apply_filter over
+        // pre-built programs, raw clone/wait syscalls on a stack array, errno
+        // reads, _exit) and never returns to the test harness.
+        match unsafe { libc::fork() } {
+            0 => {
+                let armed = seccompiler::apply_filter(&allowlist).is_ok()
+                    && seccompiler::apply_filter(&clone3).is_ok()
+                    && seccompiler::apply_filter(&tty_ioctls).is_ok();
+                if !armed {
+                    // SAFETY: async-signal-safe process exit.
+                    unsafe { libc::_exit(70) };
+                }
+                for (i, (flags, want)) in rows.iter().enumerate() {
+                    // SAFETY: legacy clone with a null stack; every row is a
+                    // flag set the kernel refuses (EINVAL) or the filter
+                    // refuses (EPERM), so no child is created. Were one
+                    // created anyway, it would `_exit` at once below.
+                    let rc = unsafe { libc::syscall(libc::SYS_clone, *flags, 0usize, 0usize) };
+                    if rc == 0 {
+                        // SAFETY: async-signal-safe exit of an unexpected child.
+                        unsafe { libc::_exit(0) };
+                    }
+                    let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+                    if rc != -1 || errno != *want {
+                        // SAFETY: async-signal-safe process exit.
+                        unsafe { libc::_exit(10 + i as libc::c_int) };
+                    }
+                }
+                // A real fork through legacy clone still works under the jail.
+                // SAFETY: fork-like clone (no CLONE_VM, null stack); the child
+                // only `_exit`s.
+                let pid =
+                    unsafe { libc::syscall(libc::SYS_clone, libc::SIGCHLD as u64, 0usize, 0usize) };
+                if pid == 0 {
+                    // SAFETY: async-signal-safe exit of the forked child.
+                    unsafe { libc::_exit(0) };
+                }
+                if pid < 0 {
+                    // SAFETY: async-signal-safe process exit.
+                    unsafe { libc::_exit(30) };
+                }
+                let mut status = 0;
+                // SAFETY: waitpid on our own child with a valid status pointer.
+                unsafe { libc::waitpid(pid as libc::pid_t, &mut status, 0) };
+                // SAFETY: async-signal-safe process exit.
+                unsafe { libc::_exit(0) };
+            }
+            -1 => panic!("fork failed: {}", std::io::Error::last_os_error()),
+            pid => {
+                let mut status = 0;
+                // SAFETY: waitpid on our own child with a valid status pointer.
+                unsafe { libc::waitpid(pid, &mut status, 0) };
+                assert!(libc::WIFEXITED(status), "child did not exit normally");
+                let code = libc::WEXITSTATUS(status);
+                assert_eq!(
+                    code, 0,
+                    "child exit {code}: 0=ok, 70=arming failed, 10+i=row i of \
+                     {rows:x?} not its errno (0-6 a namespace bit not EPERM, 7-10 a \
+                     non-namespace set not EINVAL), 30=fork refused"
                 );
             }
         }
