@@ -287,10 +287,12 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   **CONNECT-passthrough only**, host+port enforced, labels declared (ADR 0037),
   MITM refused (`future/0013`); `<uuid>.mesh` by membership, `SshDial`-gated; a
   name resolves ONCE before `allowed`, a floored answer refused (`future/0158`).
-- Egress is bounded twice: `HEAD_READ_DEADLINE` on the CONNECT head, and one
-  daemon-wide `MAX_INFLIGHT_EGRESS` semaphore taken in every accept loop
-  (all four backends), held for the connection's whole life; a `.mesh`
-  CONNECT a third time, per sandbox (`MESH_STREAM_LIMIT = 4`, peak measured 1).
+- Egress is bounded in time before the decision: `HEAD_READ_DEADLINE` on the CONNECT
+  head and `RESOLVE_DEADLINE` on the name's resolution (its lookup keeps the
+  connection's permit until the OS resolver gives up).
+- Egress is bounded in count: one daemon-wide `MAX_INFLIGHT_EGRESS` semaphore taken
+  in every accept loop (all four backends), held for the connection's whole life; a
+  `.mesh` CONNECT also per sandbox (`MESH_STREAM_LIMIT = 4`, peak measured 1).
 - macOS vsock splits control (52000) from data (52001 egress · 52002
   inference · 52007 SSH agent, ONE number shared with Firecracker's mux); a
   further data-plane port needs the same documented justification.
