@@ -29,7 +29,7 @@
 
 <!-- owed/release-readiness/t4/13: unfiled -->
 
-<!-- owed/release-readiness/t4/14: unfiled -->
+**[14](./14-a-reset-hung-avf-vm-keeps-its-row-and-its-harness-image.md)** A reset-hung AVF VM keeps its row ACTIVE and holds the harness image — Owed · defect · minor · later-phase.
 
 <!-- owed/release-readiness/t4/15: unfiled -->
 
