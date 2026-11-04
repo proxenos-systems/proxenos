@@ -21,10 +21,11 @@
 //! before it existed would carry none and pass as adopted, which is the
 //! epoch-17 shape itself.
 //!
-//! Nothing here writes until [`write_minted`], and the composer calls that
-//! only after every other fallible step has passed, so a refused run leaves no
-//! new file behind. [`write_minted`] records every file it creates, and the
-//! composer removes exactly those (and its `--out`) when a later write fails,
+//! Nothing here writes until [`write_minted`] (a `--mint` seat's keys) and
+//! [`write_public`] (an `--adopt` seat's missing public files), and the
+//! composer calls them only after every other fallible step has passed, so a
+//! refused run leaves no new file behind. Both record every file they create,
+//! and the composer removes exactly those (and its `--out`) when a later write fails,
 //! so a failed run leaves none of them either. Only a process killed mid-write
 //! can leave a partial seat (or an empty `--out`); that state is not detected,
 //! and the operator removes it by hand.
@@ -184,32 +185,17 @@ pub struct NewSeatKeys {
     pub backfill: Option<PendingPublic>,
 }
 
-/// An adopted seat's missing public files, derived from its secrets and not
-/// yet written.
-pub struct PendingPublic {
-    name: String,
-    endpoint_hex: String,
-    capability_hex: String,
-}
+/// An adopted seat's public files that were missing when it was judged, each
+/// with the text derived from its secrets, not yet written.
+pub struct PendingPublic(Vec<(PathBuf, String)>);
 
-/// Write an adopted seat's MISSING public files (`create_new`; a file that
-/// appeared meanwhile refuses), each recorded in `created` as soon as it
-/// exists. Called at the composer's post-check write point, as mints are.
-pub fn write_public(
-    dir: &ArtifactsDir,
-    public: &PendingPublic,
-    created: &mut Vec<PathBuf>,
-) -> anyhow::Result<()> {
-    for (path, text) in [
-        (dir.endpoint_id_path(&public.name), &public.endpoint_hex),
-        (
-            dir.capability_pub_path(&public.name),
-            &public.capability_hex,
-        ),
-    ] {
-        if !path.try_exists().unwrap_or(true) {
-            write_new(&path, text.as_bytes(), created)?;
-        }
+/// Write an adopted seat's missing public files, each with `create_new`, so
+/// one that appeared since the seat was judged refuses rather than being
+/// left beside the secrets unchecked. Each is recorded in `created` as soon as
+/// it exists. Called at the composer's post-check write point, as mints are.
+pub fn write_public(public: &PendingPublic, created: &mut Vec<PathBuf>) -> anyhow::Result<()> {
+    for (path, text) in &public.0 {
+        write_new(path, text.as_bytes(), created)?;
     }
     Ok(())
 }
@@ -248,14 +234,13 @@ pub fn prepare_new_seat(
             println!(
                 "{name}: endpoint_id={endpoint_hex} capability_pubkey={capability_hex} (adopted)"
             );
-            let backfill = public_files
+            let missing: Vec<(PathBuf, String)> = public_files
                 .iter()
-                .any(|p| !p.try_exists().unwrap_or(true))
-                .then(|| PendingPublic {
-                    name: name.to_owned(),
-                    endpoint_hex: endpoint_hex.clone(),
-                    capability_hex: capability_hex.clone(),
-                });
+                .zip([&endpoint_hex, &capability_hex])
+                .filter(|(p, _)| !p.try_exists().unwrap_or(true))
+                .map(|(p, text)| (p.clone(), text.clone()))
+                .collect();
+            let backfill = (!missing.is_empty()).then_some(PendingPublic(missing));
             Ok(NewSeatKeys {
                 endpoint_hex,
                 capability_hex,

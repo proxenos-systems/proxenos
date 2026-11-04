@@ -650,9 +650,10 @@ async fn a_voucher_carries_the_publish_through_a_gated_relay() {
     drop(relay);
 }
 
-/// Two stated-intent refusals before any network step, each exit 2 (the
+/// Three stated-intent refusals before any network step, each exit 2 (the
 /// runbook's reading): a `--previous` that is not older than the published
-/// epoch, and a publish-only flag (`--target`) on `fetch`.
+/// epoch, a publish-only flag (`--target`) on `fetch`, and a `--previous` that
+/// is not a snapshot at all.
 #[test]
 fn a_baseline_not_older_and_a_target_on_fetch_both_refuse_with_exit_2() {
     let scratch = Scratch::new("exit2");
@@ -705,9 +706,26 @@ fn a_baseline_not_older_and_a_target_on_fetch_both_refuse_with_exit_2() {
         "--target".into(),
         "hosted".into(),
     ]);
+    let out = run(fetch);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("are publish-only"),
+        "refused for --target, not some other usage path: {stderr}"
+    );
+
+    // A --previous that is not a snapshot at all is the same kind of error.
+    std::fs::write(dir.join("not-a-snapshot.bin"), b"not a snapshot").unwrap();
+    let mut garbled = common("publish");
+    garbled.extend([
+        "--previous".into(),
+        dir.join("not-a-snapshot.bin").display().to_string(),
+    ]);
+    let out = run(garbled);
     assert_eq!(
-        run(fetch).status.code(),
+        out.status.code(),
         Some(2),
-        "--target is publish-only"
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
     );
 }

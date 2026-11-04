@@ -307,10 +307,11 @@ run "spike (ceremony tools)" cargo check --manifest-path spikes/iroh-mesh/Cargo.
 # order, and coord-publish's revocation exit, --target and --previous refusals
 # and no-reload advice (future/0056 items 1 and 5). The check above only
 # compiles them, so without this a later edit could undo one with every lane
-# green (operator ruling grant-plane-17). It runs the lib + the two pin test
-# targets, but an integration test makes cargo build EVERY bin of the package
-# (for CARGO_BIN_EXE_*), so a harness bin that stops compiling reds this step
-# too (#808 review). ~2.2 s warm on mac-dev.
+# green (operator ruling grant-plane-17). An integration test makes cargo
+# build every bin the package declares (for CARGO_BIN_EXE_*), so the 12
+# historical harness and probe bins are `required-features = ["harness"]`
+# (grant-plane-25): this builds only the lib, mesh-root and coord-publish, and
+# a dead experiment bin cannot red the gate. ~2.2 s warm on mac-dev.
 run "spike pins (ceremony tools)" cargo test --manifest-path spikes/iroh-mesh/Cargo.toml \
   --lib --test compose_mint --test coord_publish_hosted
 # macOS only: pre-warm the freshly-built test binaries at bounded concurrency

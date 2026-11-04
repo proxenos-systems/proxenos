@@ -34,9 +34,11 @@ From a member workstation, with the installed snapshot and a member's transport 
       --snapshot <the installed snapshot> --secret <a member's key> --root-pub <root-pub.sec1> \
       --agora-id <fsn1's coordinator id> --claim-epoch <installed epoch> --policy production
 
-Record the `RESULT` line. `fetch` publishes nothing, so the check has no fleet effect: a
-`fetch newer|not_newer|send_me_yours` RESULT proves the voucher admitted the connection; a dial
-timeout with fsn1's `entitlement_deny` in its event stream proves it did not.
+Record the `RESULT` line. `fetch` publishes nothing, so the check has no fleet effect. Any
+fetch RESULT (`fetch newer|not_newer|send_me_yours`, or `fetch refused reason=<r>`) proves the
+voucher admitted the connection: the coordinator answered through the gated relay. A `refused`
+reason is then a separate question about the claim, not about the voucher. A dial timeout with
+fsn1's `entitlement_deny` in its event stream proves the voucher did not.
 
 ## Bounds
 

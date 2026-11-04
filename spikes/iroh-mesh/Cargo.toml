@@ -85,6 +85,14 @@ proxenos-capabilities = { path = "../../crates/proxenos-capabilities" }
 # untouched.
 proxenos-grants = { path = "../../crates/proxenos-grants" }
 
+[features]
+# The historical milestone harnesses and spike probes (every bin except the
+# two live ceremony tools, mesh-root and coord-publish) build only with
+# `--features harness` (operator ruling grant-plane-25, 2026-11-04). The gate's
+# spike-pins step runs integration tests, which make cargo build every bin the
+# package declares; without this, a harness nobody runs could red every PR.
+harness = []
+
 [dev-dependencies]
 # release-readiness grant-plane Part B(ii): `tests/coord_publish_hosted.rs` runs
 # the REAL `coord-publish` binary against agora's own hosted coordinator
@@ -96,6 +104,7 @@ proxenos-agora = { path = "../../crates/proxenos-agora" }
 [[bin]]
 name = "proxd-mesh-probe"
 path = "src/bin/proxd_mesh_probe.rs"
+required-features = ["harness"]
 
 [[bin]]
 name = "mesh-root"
@@ -104,6 +113,7 @@ path = "src/bin/mesh_root.rs"
 [[bin]]
 name = "coord-cache"
 path = "src/bin/coord_cache.rs"
+required-features = ["harness"]
 
 # byzantion/1.3: the M1.3 recorded-live-run harness — spawns real mesh-built
 # `proxd` instances, parses their stable `mesh`-target tracing events (the
@@ -112,6 +122,7 @@ path = "src/bin/coord_cache.rs"
 [[bin]]
 name = "m13"
 path = "src/bin/m13.rs"
+required-features = ["harness"]
 
 # byzantion/1.4: the M1.4 fleet-validation harness — per-node bundle prep,
 # the Mac phase driver (phase stamps, the H3b firewall flip, the WG-guarded
@@ -121,6 +132,7 @@ path = "src/bin/m13.rs"
 [[bin]]
 name = "m14"
 path = "src/bin/m14.rs"
+required-features = ["harness"]
 
 # byzantion/2.2: the Mac-side publisher over `proxenos/coord/1` — the
 # ceremony's distribution leg (2.3's phone output plugs into `publish`
@@ -137,6 +149,7 @@ path = "src/bin/coord_publish.rs"
 [[bin]]
 name = "m22"
 path = "src/bin/m22.rs"
+required-features = ["harness"]
 
 # byzantion/2.4: the capstone recorded-run harness — the durable-root
 # graduation. Prep (six transport keys + BOTH v1 ceremony requests), the
@@ -150,6 +163,7 @@ path = "src/bin/m22.rs"
 [[bin]]
 name = "m24"
 path = "src/bin/m24.rs"
+required-features = ["harness"]
 
 # byzantion/3.4: the capstone recorded-run harness — the recorded cross-node
 # call. Prep (capability-key distribution, the co-located stray seat, the
@@ -164,6 +178,7 @@ path = "src/bin/m24.rs"
 [[bin]]
 name = "m34"
 path = "src/bin/m34.rs"
+required-features = ["harness"]
 
 # byzantion/4.4: the capstone recorded-run harness — the fleet serves the
 # flagship. Prep (throwaway seat staging, odin/frigg delta bundles with the
@@ -180,6 +195,7 @@ path = "src/bin/m34.rs"
 [[bin]]
 name = "m44"
 path = "src/bin/m44.rs"
+required-features = ["harness"]
 
 # byzantion/5.5: the capstone recorded-run harness — the fleet discovers
 # (= the phase close). Prep (the odin/frigg m55 delta bundles + config
@@ -196,6 +212,7 @@ path = "src/bin/m44.rs"
 [[bin]]
 name = "m55"
 path = "src/bin/m55.rs"
+required-features = ["harness"]
 
 # byzantion/6.5 — the m65 capstone runner (the phase close): the operator
 # drives the fleet from the control-plane app on macOS AND Linux; the runner
@@ -207,6 +224,7 @@ path = "src/bin/m55.rs"
 [[bin]]
 name = "m65"
 path = "src/bin/m65.rs"
+required-features = ["harness"]
 
 # byzantion/7.4 — the m74 capstone runner (the phase close): Mjolnir joins
 # the fleet by a phone-signed member-add ceremony (epoch 13 -> 14) and the
@@ -220,6 +238,7 @@ path = "src/bin/m65.rs"
 [[bin]]
 name = "m74"
 path = "src/bin/m74.rs"
+required-features = ["harness"]
 
 # byzantion/7.4 — the one-session brokered-flagship driver for the m74
 # inference arms: a recipe launch pre-issues SESSION-BOUND capabilities, so
@@ -231,3 +250,4 @@ path = "src/bin/m74.rs"
 [[bin]]
 name = "m74-flagship"
 path = "src/bin/m74_flagship.rs"
+required-features = ["harness"]

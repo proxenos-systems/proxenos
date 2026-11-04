@@ -465,10 +465,11 @@ jobs:
         # pins: the composer's --mint/--adopt refusals and write order, and
         # coord-publish's revocation exit, --target and --previous refusals and
         # no-reload advice (future/0056 items 1 and 5; operator ruling
-        # grant-plane-17). It runs the lib + the two pin test targets, but an
-        # integration test makes cargo build EVERY bin of the package (for
-        # CARGO_BIN_EXE_*), so a harness bin that stops compiling reds this
-        # step too (#808 review). Mirrors the step in scripts/gate.sh.
+        # grant-plane-17). An integration test makes cargo build every bin
+        # the package declares (for CARGO_BIN_EXE_*), so the 12 historical
+        # harness and probe bins are `required-features = ["harness"]`
+        # (grant-plane-25): this builds only the lib, mesh-root and
+        # coord-publish. Mirrors the step in scripts/gate.sh.
         run: >-
           cargo test --manifest-path spikes/iroh-mesh/Cargo.toml
           --lib --test compose_mint --test coord_publish_hosted

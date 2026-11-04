@@ -51,7 +51,10 @@
 //!   `RESULT ts_unix_ms=<ms> fetch newer epoch=<n> verified=<bool>`
 //!   `RESULT ts_unix_ms=<ms> fetch not_newer|send_me_yours`
 //!   `RESULT ts_unix_ms=<ms> fetch refused reason=<r>`        (all fetch: exit 0)
-//! Transport/protocol failure exits 1; usage exits 2.
+//! Transport/protocol failure exits 1. Usage, and every stated-intent refusal
+//! (a `--previous` that does not decode as a snapshot or is not older than the
+//! published epoch, a revoking publish with no `--target`, a `--no-previous`
+//! the coordinator contradicts, a publish-only flag on `fetch`), exits 2.
 
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -179,6 +182,7 @@ fn parse_args() -> Args {
     if cmd == "fetch"
         && (previous.is_some() || no_previous || durable_confirmed || target_hosted.is_some())
     {
+        eprintln!("--previous, --no-previous, --durable-confirmed and --target are publish-only");
         usage();
     }
     if voucher.is_some() && relay_url.is_none() {
@@ -325,8 +329,15 @@ async fn main() -> anyhow::Result<()> {
         Some(path) => {
             let previous_bytes =
                 std::fs::read(path).map_err(|e| anyhow::anyhow!("read {}: {e}", path.display()))?;
-            let previous = Membership::decode(&previous_bytes)
-                .map_err(|e| anyhow::anyhow!("--previous {}: {e}", path.display()))?;
+            // Naming the wrong file as --previous is a stated-intent error:
+            // exit 2, like the not-older refusal below, never 1 (transport).
+            let previous = match Membership::decode(&previous_bytes) {
+                Ok(previous) => previous,
+                Err(e) => {
+                    eprintln!("--previous {}: {e}", path.display());
+                    std::process::exit(2);
+                }
+            };
             // A baseline that is not older is a stated-intent error, so it
             // exits 2 like the other refusals, never 1 (the runbook's reading).
             match revocations(&previous, &candidate) {

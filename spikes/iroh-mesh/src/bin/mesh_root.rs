@@ -456,7 +456,7 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
             .and_then(|()| {
                 pending_backfills
                     .iter()
-                    .try_for_each(|public| write_public(&dir, public, &mut created))
+                    .try_for_each(|public| write_public(public, &mut created))
             })
             .and_then(|()| Ok(out.write_all(&request_bytes)?));
         if let Err(e) = minted {
