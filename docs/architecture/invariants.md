@@ -1133,7 +1133,8 @@ See also `docs/architecture/sandboxing.md`,
 - **The Proxenos seccomp profile is allow-list, not deny-list.**
   `default_action = SCMP_ACT_ERRNO(EPERM)`; only the syscalls in
   `crates/proxenos-sandbox/src/backend/seccomp.rs::allowed_syscalls()` are
-  permitted, plus `clone` under one argument rule. Adding a syscall to the allow-list is a security-sensitive change;
+  permitted, plus `clone` under one argument rule. Adding a syscall to the
+  allow-list is a security-sensitive change;
   reviewers must verify the addition does not enable any of the documented denied
   categories (kernel keyring, eBPF, namespace manipulation, debugger attachment,
   kernel-module loading, swap/reboot/kexec, mount-namespace manipulation,

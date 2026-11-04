@@ -1,7 +1,7 @@
 section: Security
 
-- **A Linux sandbox can no longer create namespaces through `clone(2)`.**
-  Both seccomp filters (container and Firecracker tiers) now refuse `clone`
-  with any `CLONE_NEW*` flag with `EPERM`, as they already did `unshare`;
-  fork and threads are unchanged. Tools that nest namespaces (bubblewrap,
-  Chromium's sandbox) fail inside a sandbox.
+- **A sandbox on a Linux host can no longer create namespaces through
+  `clone(2)`.** The container and Firecracker seccomp filters now refuse
+  `clone` with any `CLONE_NEW*` flag with `EPERM`, as they already did
+  `unshare`; fork and threads are unchanged. macOS and Windows guests run
+  no in-guest seccomp and are unchanged.

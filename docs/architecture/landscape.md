@@ -453,7 +453,8 @@ brokering, coordination as the paid layer — remains unoccupied by it.
     path to an attacker host?
 - **Deny-by-default vs block-the-known-bad.** Proxenos's container tier
   runs a seccomp **allow-list** — `SCMP_ACT_ERRNO(EPERM)` as the default
-  action, with 284 named syscalls allowed, so a syscall added by a future
+  action, with 283 named syscalls allowed (plus `clone` without a
+  namespace flag), so a syscall added by a future
   kernel is denied unless someone names it. nono has **no allow-list
   profile at all**: its four installers (`install_seccomp_block_network`,
   `install_seccomp_proxy_filter`, `install_seccomp_af_unix_filter`,
