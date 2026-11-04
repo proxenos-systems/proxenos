@@ -97,7 +97,7 @@
 
 **[47](./47-evidence-verdicts-refuses-an-odin-run-rooted-via-home.md)** `evidence.mjs verdicts` refuses every odin run whose root was given via /home — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t13/48: unfiled -->
+**[48](./48-a-restarted-relay-is-refilled-by-a-revoked-members-retained-snapshot.md)** a restarted relay is refilled by a revoked member's retained snapshot — Owed · defect · moderate · later-phase.
 
 <!-- owed/release-readiness/t13/49: unfiled -->
 

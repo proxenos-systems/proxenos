@@ -1761,6 +1761,208 @@ mod hosted_multitenant {
         let _ = run.await;
         agora.stop().await;
     }
+
+    /// The hosted relay's restart exposure (future/0056 item 5, hypothesis
+    /// H5b; release-readiness grant-plane Part B(i)). MEASURED, not fixed: this
+    /// pins the residual as it stands so a later change has to move it on
+    /// purpose. Already recorded at the gate (`store.rs` `install_gated`, "after
+    /// a relay restart the floors reset and an old validly-signed snapshot
+    /// installs"), at `slots.rs` `clear_epoch_floors` (audit P32), and in
+    /// `future/0058`, which reads a restart as the RECOVERY. Here the restart is
+    /// the trigger.
+    ///
+    /// A restart drops every slot and every epoch floor. R was revoked at E2,
+    /// but R kept its own validly signed E1, which includes R. R needs no member
+    /// voucher of its own: a relay voucher names the ROOT, not an endpoint
+    /// (`slots.rs` `WARMING_MAX_CONCURRENT`'s doc), so `get_or_create` here
+    /// stands for any voucher-holder's admission. Whoever fetches first after
+    /// the restart fills the slot. R-first is the ordering an attacker
+    /// chooses, so it is the arm pinned here; a both-epoch member reaching the
+    /// relay first is the benign ordering and refutes nothing.
+    ///
+    /// What the pin shows, in order:
+    /// - R fills the slot with E1. H3's self-inclusion clause passes, because
+    ///   R is in E1, and the floor is 0.
+    /// - R is admitted again, and N, added only at E2, is NOT: stranded.
+    /// - A seat claiming an older epoch is served E1, a set containing R.
+    /// - The window closes only when B, in both E1 and E2, fetches: its claim is
+    ///   ahead, so the slot asks B to send its own, and B re-feeds E2.
+    /// - R's E1 can no longer reinstall (install-iff-greater).
+    ///
+    /// The window in the field is how long B takes to come back after the
+    /// restart: its coordinator client's redial backoff (`supervisor.rs`
+    /// `backoff_delay`, 1 s doubling to 60 s, plus up to 25% jitter) plus one
+    /// fetch and publish. The fetch and publish are measured here; the backoff
+    /// depends on the downtime and is tabulated in the evidence record, not
+    /// measured by a wall clock. If no member of E1 ∩ E2 is online, the window
+    /// does not close.
+    ///
+    /// Remove B's re-feed and this fails at R's post-window admission check.
+    #[tokio::test]
+    async fn a_restarted_hosted_slot_readmits_a_revoked_member_until_a_both_epoch_member_refeeds() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = MeshRoot::generate();
+        let auth = root.root_public_sec1();
+        let agora = agora_member();
+        let r = *secret(0x71).public().as_bytes();
+        let b = *secret(0x72).public().as_bytes();
+        let n = *secret(0x73).public().as_bytes();
+        let s = *secret(0x74).public().as_bytes();
+        let r_uuid = "00000000-0000-4000-8000-000000000071";
+        let b_uuid = "00000000-0000-4000-8000-000000000072";
+        let n_uuid = "00000000-0000-4000-8000-000000000073";
+        let s_uuid = "00000000-0000-4000-8000-000000000074";
+        // E1: R is a member. E2: R revoked, N added.
+        let e1 = snapshot_bytes(
+            &root,
+            1,
+            &[agora, (r, r_uuid), (b, b_uuid), (s, s_uuid)],
+            &[],
+        );
+        let e2 = snapshot_bytes(
+            &root,
+            2,
+            &[agora, (b, b_uuid), (s, s_uuid), (n, n_uuid)],
+            &[r_uuid],
+        );
+
+        // The restart: a fresh registry, no slots and no floors. The tenant's
+        // slot comes back through the voucher path.
+        let hosted = HostedAgora::start(dir.path()).await;
+        let now = now_unix();
+        hosted.registry.get_or_create(&auth, now);
+
+        // R first: its claim (1) is ahead of the empty slot, so the slot asks
+        // R to send its own, and R's E1 fills it.
+        let (_tr, conn_r) = dial(0x71, set_from(&e1, &auth), &hosted).await;
+        assert!(matches!(
+            request(&conn_r, fetch(&auth, 1)).await.body,
+            Some(coord_response::Body::SendMeYours(_))
+        ));
+        assert!(
+            matches!(
+                request(&conn_r, publish(&e1)).await.body,
+                Some(coord_response::Body::Installed(_))
+            ),
+            "the revoked member's retained self-including E1 fills the restarted slot"
+        );
+        assert!(
+            hosted.registry.any_admits(&r, now),
+            "R, revoked at E2, is admitted again after the restart"
+        );
+        assert!(
+            !hosted.registry.any_admits(&n, now),
+            "N, added at E2, is stranded while the slot holds E1"
+        );
+
+        // A seat claiming an older epoch is served E1, which names R.
+        let (_ts, conn_s) = dial(0x74, set_from(&e1, &auth), &hosted).await;
+        match request(&conn_s, fetch(&auth, 0)).await.body {
+            Some(coord_response::Body::Newer(fresh)) => {
+                assert_eq!(fresh.snapshot, e1, "a seat behind E1 is moved onto E1");
+            }
+            other => panic!("expected Newer(E1), got {other:?}"),
+        }
+
+        // B, a member of both epochs, comes back: its claim (2) is ahead, so
+        // the slot asks for B's own, and B re-feeds E2.
+        let (_tb, conn_b) = dial(0x72, set_from(&e2, &auth), &hosted).await;
+        let refeed = std::time::Instant::now();
+        assert!(matches!(
+            request(&conn_b, fetch(&auth, 2)).await.body,
+            Some(coord_response::Body::SendMeYours(_))
+        ));
+        assert!(matches!(
+            request(&conn_b, publish(&e2)).await.body,
+            Some(coord_response::Body::Installed(_))
+        ));
+        let refeed_us = refeed.elapsed().as_micros();
+        eprintln!("MEASURE h5b refeed_fetch_publish_us={refeed_us}");
+
+        assert!(
+            !hosted.registry.any_admits(&r, now),
+            "once B re-feeds E2, R is out again"
+        );
+        assert!(
+            hosted.registry.any_admits(&n, now),
+            "and N, stranded behind E1, is admitted"
+        );
+        // R's bound session is torn down by the epoch advance, so it cannot
+        // re-publish E1 on it; a fresh dial would be refused at admission.
+        let cause = tokio::time::timeout(PATIENCE, conn_r.closed())
+            .await
+            .expect("R's coord session must close once E2 installs");
+        assert_eq!(
+            cause,
+            CloseCause::Peer {
+                code: u64::from(proxenos_mesh::CLOSE_REVOKED),
+                reason: b"revoked".to_vec(),
+            },
+            "R is torn down as revoked once the window closes"
+        );
+        // And E1 cannot reinstall over E2 without another restart, whoever
+        // carries it (install-iff-greater, on B's still-bound session).
+        assert!(
+            matches!(
+                request(&conn_b, publish(&e1)).await.body,
+                Some(coord_response::Body::PublishRefused(_))
+            ),
+            "E1 cannot reinstall over E2 without another restart"
+        );
+
+        hosted.stop().await;
+    }
+}
+
+/// The self-hosted twin of the hosted restart exposure (future/0056 item 5,
+/// hypothesis H5a; release-readiness grant-plane Part B(i)). MEASURED, not
+/// fixed. A single-mesh agora restarts on its boot file, the service never
+/// writes it (`config.rs` `boot_snapshot`), and an operator who skipped the
+/// refresh after a revocation restarts it onto the epoch that still names the
+/// revoked device. No attacker action is needed: the restart alone admits R
+/// again, until the first member that holds E2 fetches and re-feeds it.
+///
+/// The window in the field is that member's redial backoff after the restart
+/// (`supervisor.rs` `backoff_delay`) plus the fetch and publish measured here;
+/// unbounded if no E2 holder is online. Remove the re-feed and this fails at
+/// the post-window check.
+#[tokio::test]
+async fn a_self_hosted_agora_restarted_on_a_stale_boot_file_readmits_until_a_member_refeeds() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let auth = root.root_public_sec1();
+    let r = *secret(0x61).public().as_bytes();
+    let m = *secret(0x62).public().as_bytes();
+    let r_uuid = "00000000-0000-4000-8000-000000000061";
+    let m_uuid = "00000000-0000-4000-8000-000000000062";
+    let e1 = snapshot_bytes(&root, 1, &[agora_member(), (r, r_uuid), (m, m_uuid)], &[]);
+    let e2 = snapshot_bytes(&root, 2, &[agora_member(), (m, m_uuid)], &[r_uuid]);
+
+    // The restart on the boot file nobody refreshed after E2.
+    let agora = TestAgora::start(dir.path(), &root, &e1).await;
+    assert!(
+        agora.state.is_member(&r),
+        "the stale boot file admits R again at restart"
+    );
+
+    let (_tm, conn) = member_conn(0x62, set_from(&e2, &auth), &agora).await;
+    let refeed = std::time::Instant::now();
+    assert!(matches!(
+        request(&conn, fetch(&auth, 2)).await.body,
+        Some(coord_response::Body::SendMeYours(_))
+    ));
+    assert!(matches!(
+        request(&conn, publish(&e2)).await.body,
+        Some(coord_response::Body::Installed(_))
+    ));
+    let refeed_us = refeed.elapsed().as_micros();
+    eprintln!("MEASURE h5a refeed_fetch_publish_us={refeed_us}");
+
+    assert!(
+        !agora.state.is_member(&r),
+        "once a member re-feeds E2, R is out again"
+    );
+    agora.stop().await;
 }
 
 /// The single-mesh twin of the hosted directory arm: reordering the
