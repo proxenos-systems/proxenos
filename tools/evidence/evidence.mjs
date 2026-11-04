@@ -398,7 +398,10 @@ export function collectVerdicts({ repo = REPO, scopes = SCOPES, record, show, fr
     // it, so a path sharing its spelling (`<root>+2`, `/rootfs` beside a home
     // of `/root`) is never rewritten into another path; any other occurrence
     // (`<root>:`, a sibling) is left in place and refused below, never guessed.
-    const at = (path, after) => new RegExp(path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + after, "g");
+    // Nor where a path character precedes it: `/home/x` inside odin's
+    // physical `/var/home/x` (or `/Users/x` inside `/System/Volumes/Data/Users/x`)
+    // would become `/var~`, which no refusal below sees; left whole, it is refused.
+    const at = (path, after) => new RegExp(String.raw`(?<![\w.~/-])` + path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + after, "g");
     for (const r of [...new Set(roots)].sort((a, b) => b.length - a.length)) text = text.replace(at(JSON.stringify(r).slice(1, -1), String.raw`(?=/|\\|")`), "<worktree>");
     for (const h of homes) text = text.replace(at(JSON.stringify(h).slice(1, -1), String.raw`(?=/|\\|")`), "~");
     // Read back as values, so a path spelled with other escapes is seen too.
@@ -827,7 +830,7 @@ function main(argv) {
     const opts = { from: [], home: [] };
     for (let i = 0; i < rest.length; i += 1) {
       if (rest[i] === "--from" && i + 1 < rest.length) opts.from.push(resolve(rest[++i]));
-      else if (rest[i] === "--home" && i + 1 < rest.length) opts.home.push(rest[++i]);
+      else if (rest[i] === "--home" && i + 1 < rest.length) opts.home.push(rest[++i].replace(/(.)[\\/]+$/, "$1"));
       else if (["--record", "--root", "--out"].includes(rest[i]) && i + 1 < rest.length) opts[rest[i].slice(2)] = rest[++i];
       else { console.error(USAGE); process.exit(2); }
     }
@@ -1090,6 +1093,10 @@ function selfTest() {
     const twoHost = `{"context":{"config_root":"/srv/r/wt","git":{"common_dir":"/Users/someone/repo/.git"}},"run_id":"${r1}","target":{"argv":["panoptest:/home/box/fleet/x"]},"verdict":{"kind":"met"}}`;
     const both = collectVerdicts({ ...opts, record: "T1.1", show: () => twoHost, home: ["/home/box", "/Users/someone"] }).lines[0];
     if (!both.includes('"common_dir":"~/repo/.git"') || !both.includes('"argv":["panoptest:~/fleet/x"]')) throw new Error(`self-test: a two-host line was not shortened: ${both}`);
+    // A named home inside a longer path (odin's physical `/var/home/<x>`) is
+    // not shortened into `/var~`: it is left whole and refused.
+    const physical = twoHost.replace('"config_root":"/srv/r/wt"', '"config_root":"/srv/r/wt","cwd":"/var/home/box/fleet/x"');
+    expectThrow("a named home inside a longer path", "still holds the local path", () => collectVerdicts({ ...opts, record: "T1.1", show: () => physical, home: ["/home/box", "/Users/someone"] }));
     for (const one of ["/home/box", "/Users/someone"]) expectThrow(`a two-host line with one home (${one})`, "holds the home directory", () => collectVerdicts({ ...opts, record: "T1.1", show: () => twoHost, home: one }));
     // A local path that survives shortening (here: a home the record spells
     // with a JSON escape) refuses the line rather than committing it.
