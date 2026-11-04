@@ -4372,8 +4372,9 @@ the items below are indexed by `results/T13k.jsonl`, registered in
 `results/evidence-registry.json`. They are four of the #786 review's findings, fixed or re-proved
 by #801 (`release-readiness/main-findings-786`, merged `fdfcb925`), whose splice verdicts had no
 registered record to carry them; the operator ruled on 2026-11-04 that they get one, reversing
-the disclosed-gap reading of rr-main-findings-9. Each item's full text is the dated note it
-points at; this block records the evidence. Every splice was run by a non-author verifier, all at
+the disclosed-gap reading of rr-main-findings-9. Each item's fuller account is the dated note it
+points at (F7 has none); this block records the evidence, and F6's macOS figure is recorded
+here only. Every splice was run by a non-author verifier, all at
 8de54fb8, under panoptest 0.6.0-dev `804cc6b`, suite `discriminate` (nextest, expect fail), with
 an absolute `--root`: F6, F7 and F10 on mac-dev in one batch (control
 `20261104-060858Z-22282-000000` VIOLATED, 3 passed); F2 on odin against predictions frozen on
@@ -4387,11 +4388,12 @@ predictions are under `results/transcripts/T13k/splices/`; the runs' verdicts ar
 - **F2 — G1's splices re-run against the moved test (gortyn/phase-3 P3-17)** Re-proved, no
   product change. The full text is P3-17's dated notes (2026-11-04) in
   `docs/prds/gortyn/phase-3-ssh-agent-brokering.md`. Pin
-  `g1_container_clone_push_refusal_and_revocation` (`PROXENOS_REQUIRE_SSH_TOOLS=1`): splice S5
+  `g1_container_clone_push_refusal_and_revocation` (`PROXENOS_REQUIRE_SSH_TOOLS=1
+  PROXENOS_REQUIRE_SECCOMP_PROBE=1`): splice B20-S5
   (the proxy's admitted protocol pinned to Https, `d19cca73450d340e`) discriminate
-  `20261104-062528Z-857517-000000` MET, 1 selected / 1 failed; splice S6 (the `IdentityAgent`
+  `20261104-062528Z-857517-000000` MET, 1 selected / 1 failed; splice B20-S6 (the `IdentityAgent`
   line dropped, `5a6ac4676bf045e8`) discriminate `20261104-062543Z-863271-000000` MET, 1 / 1;
-  splice S7 (the presence check once per connection, `51c92ad6ad3a103b`) discriminate
+  splice B20-S7 (the presence check once per connection, `51c92ad6ad3a103b`) discriminate
   `20261104-062557Z-868761-000000` MET, 1 / 1; each failed on its predicted assertion.
 - **F6 — an egress name's resolution has a deadline** Shipped (4d04f520):
   `RESOLVE_DEADLINE` (30 s), and the lookup keeps the connection's `MAX_INFLIGHT_EGRESS` permit.
@@ -4401,11 +4403,11 @@ predictions are under `results/transcripts/T13k/splices/`; the runs' verdicts ar
   B20-S3 (the lookup's permit share dropped, `f9df6b2085e2f308`) discriminate
   `20261104-060754Z-13225-000000` MET, 1 / 1. Measured on macOS 27.2 (build 26B123),
   operator-run on mac-dev at about 00:27 PST on 2026-11-04: two lookups of a name with no answer
-  gave up after 30.03 s and 30.01 s (`gaierror [Errno 8]`); the operator ruled that (B) stands,
-  so the figure changes nothing. Windows is unmeasured. Residual: owed t13/46.
+  gave up after 30.03 s and 30.01 s (`gaierror [Errno 8]`); the operator ruled that
+  rr-main-findings-2's (B) stands, so the figure changes nothing. Windows is unmeasured. Residual: owed t13/46.
 - **F7 — permits and the private read share one admission iterator** Shipped (73fd6fba), a
   refactor with a new pin; no dated note carries it, so this is its record. Pin
-  `the_private_read_and_permits_share_the_allow_http_gate`: splice S4 (the shared iterator drops
+  `the_private_read_and_permits_share_the_allow_http_gate`: splice B20-S4 (the shared iterator drops
   the `allow_http` gate, `1060f691db374eae`) discriminate `20261104-060823Z-16962-000000` MET,
   1 / 1.
 - **F10 — attenuation judges addresses beside its parent** Shipped (9d5893ad). The full text is

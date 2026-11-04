@@ -2,8 +2,8 @@
 
 The seven patches below are the ones the non-author verifiers applied, byte for byte, in the runs
 T13k's close texts cite. Each was applied with `git apply` to a clean tree at 8de54fb8, run once
-under panoptest `discriminate`, and reversed. The superseded author runs of S5–S7 are cited by id
-only, in the close-text block.
+under panoptest `discriminate`, and reversed. The superseded author runs of S5–S7 are named, not
+cited: by full id in P3-17's 2026-11-04 dated note, abbreviated in the close-text block.
 
 | Patch | sha256 | Verifier run (MET) | Host |
 |---|---|---|---|
@@ -18,8 +18,9 @@ only, in the close-text block.
 Controls (no patch, VIOLATED): mac-dev `20261104-060858Z-22282-000000` (S1–S4's three pins, 3
 passed); odin `20261104-062651Z-876257-000000` (G1, 1 passed).
 
-The patches B20-S1, B20-S2 and B20-S3 in the dated notes under T13g's block are the files `S1`,
-`S2` and `S3` here; the B20- prefix there keeps them apart from T13g's own `S*` splices.
+The README's T13k block and the dated notes under T13g's block call these patches B20-S1 to
+B20-S7 (file `S1` is B20-S1, and so on); the B20- prefix keeps them apart from T13g's own `S*`
+splices. P3-17's dated notes, in the gortyn/phase-3 doc, call the odin three S5, S6 and S7.
 
 - `verifier-predictions-odin.md` is the odin batch's predictions, frozen before the verifier's runs:
   sha256 `d8cefb934658c928c86190c12d8c3b40baa160ade32e7003c9bf1682f745415f`, file mtime
