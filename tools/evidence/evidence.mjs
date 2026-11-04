@@ -58,9 +58,11 @@ const verdictsFile = (scope, name) => join(scope, "transcripts", name, "evidence
 const VERDICT_KINDS = ["met", "violated", "instrument_error"];
 // A home directory on any host the fleet runs panoptest on: macOS, Linux,
 // Fedora Atomic's /var/home, Windows.
-// A match starts a path (the string's start, or after a character no path
-// name holds), so `fix/home/page-layout` or `a/users/b` is not a home.
-const HOME_SHAPED = /(?:^|[^A-Za-z0-9._~-])(?:(?:\/var)?\/(?:Users|home)\/[^/\\\s"]+|[A-Za-z]:\\Users\\[^\\\s"]+)/i;
+// Anywhere in a string, so a home under a mount prefix (`/mnt/c/Users/x`,
+// `/System/Volumes/Data/Users/x`, `/run/host/var/home/x`) is caught too; a
+// non-path string holding `/home/<x>` (a branch `fix/home/page`) is refused
+// with it, which fails closed (none in any committed verdict, 2026-11-04).
+const HOME_SHAPED = /\/(?:Users|home)\/[^/\\\s"]+|[A-Za-z]:\\Users\\[^\\\s"]+/i;
 // The records registered before the verdicts file existed. They stay as they
 // were merged (a closed record takes dated notes only), so the check skips
 // them. Frozen: a record registered later is checked, and joining this set
@@ -388,18 +390,18 @@ export function collectVerdicts({ repo = REPO, scopes = SCOPES, record, show, fr
     const parsed = JSON.parse(text);
     if (parsed.run_id !== id) throw new Error(`the ${source} object for ${id} names run ${JSON.stringify(parsed.run_id)}`);
     const roots = [parsed.context?.git?.worktree_root, parsed.context?.config_root].filter((r) => typeof r === "string" && r.length > 1);
-    // A prefix is replaced only where its last path component ends (the next
-    // character is none a path name holds, or the string's end), so a sibling
-    // sharing its spelling (`<root>-wt2`, `/rootfs` beside a home of `/root`)
-    // is never rewritten into another path, and `<root>:` or `<root> ` is.
+    // A prefix is replaced only where a separator or the string's end follows
+    // it, so a path sharing its spelling (`<root>+2`, `/rootfs` beside a home
+    // of `/root`) is never rewritten into another path; any other occurrence
+    // (`<root>:`, a sibling) is left in place and refused below, never guessed.
     const at = (path, after) => new RegExp(path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + after, "g");
-    for (const r of [...new Set(roots)].sort((a, b) => b.length - a.length)) text = text.replace(at(JSON.stringify(r).slice(1, -1), String.raw`(?![A-Za-z0-9._~-])`), "<worktree>");
-    if (home && home.length > 1) text = text.replace(at(JSON.stringify(home).slice(1, -1), String.raw`(?![A-Za-z0-9._~-])`), "~");
+    for (const r of [...new Set(roots)].sort((a, b) => b.length - a.length)) text = text.replace(at(JSON.stringify(r).slice(1, -1), String.raw`(?=/|\\|")`), "<worktree>");
+    if (home && home.length > 1) text = text.replace(at(JSON.stringify(home).slice(1, -1), String.raw`(?=/|\\|")`), "~");
     // Read back as values, so a path spelled with other escapes is seen too.
     const strings = [];
     const walk = (v) => { if (typeof v === "string") strings.push(v); else if (v && typeof v === "object") Object.values(v).forEach(walk); };
     walk(JSON.parse(text));
-    const left = [...roots, ...(home && home.length > 1 ? [home] : [])].find((p) => strings.some((x) => at(p, String.raw`(?![A-Za-z0-9._~-])`).test(x)));
+    const left = [...roots, ...(home && home.length > 1 ? [home] : [])].find((p) => strings.some((x) => x.includes(p)));
     if (left !== undefined) throw new Error(`the ${source} object for ${id} still holds the local path ${JSON.stringify(left)} after shortening — nothing written`);
     // Any other home directory too: a run copied from another host carries
     // that host's paths, which neither shortening knows.
@@ -1055,17 +1057,25 @@ function selfTest() {
     // worktree's `-wt2` neighbour is shortened as a home path, never turned
     // into `<worktree>-wt2`, and `<home>fs` is not the home.
     // Synthetic paths, so the case does not depend on where the temp dir is.
-    // A root or home followed by any character a path name cannot hold (`:`,
-    // a space) is shortened; a branch-like `fix/home/x` is not a home.
-    const siblings = `{"context":{"config_root":"/srv/h/wt"},"run_id":"${r1}","target":{"argv":["/srv/h/wt-wt2/y","/srv/hfs/z","/srv/h/wt","--root=/srv/h/wt:/x","root /srv/h/wt is gone","fix/home/page-layout"]},"verdict":{"kind":"met"}}`;
+    // Shortened only before a separator or the string's end: the root's
+    // `-wt2` sibling is not rewritten into `<worktree>-wt2` (the home, which
+    // a separator follows there, shortens it), nor is the root before `:`.
+    const siblings = `{"context":{"config_root":"/srv/h/wt"},"run_id":"${r1}","target":{"argv":["/srv/h/wt-wt2/y","/srv/h/wt","--root=/srv/h/wt:/x","root /srv/h/wt is gone"]},"verdict":{"kind":"met"}}`;
     const sib = collectVerdicts({ ...opts, record: "T1.1", show: () => siblings, home: "/srv/h" }).lines[0];
-    if (!sib.includes('"argv":["~/wt-wt2/y","/srv/hfs/z","<worktree>","--root=<worktree>:/x","root <worktree> is gone","fix/home/page-layout"]')) throw new Error(`self-test: a sibling path was rewritten: ${sib}`);
+    if (!sib.includes('"argv":["~/wt-wt2/y","<worktree>","--root=~/wt:/x","root ~/wt is gone"]')) throw new Error(`self-test: a sibling path was rewritten: ${sib}`);
+    // Any other occurrence of the root or the home is refused, never guessed
+    // at: the root before `:`, a sibling of the root or of the home, outside
+    // any home-shaped directory.
+    for (const [what, arg] of [["the root before a colon", "--root=/srv/r/wt:/x"], ["a sibling of the root", "/srv/r/wt+2/y"], ["a sibling of the home", "/srv/hfs/z"]]) {
+      const left = `{"context":{"config_root":"/srv/r/wt"},"run_id":"${r1}","target":{"argv":[${JSON.stringify(arg)}]},"verdict":{"kind":"met"}}`;
+      expectThrow(what, "still holds the local path", () => collectVerdicts({ ...opts, record: "T1.1", show: () => left, home: "/srv/h" }));
+    }
     // A root outside any home, left in a spelling the shortening cannot see
     // (JSON's `\/`): only the local-path refusal catches it.
     const hidden = `{"context":{"config_root":"/srv/r/wt"},"run_id":"${r1}","target":{"argv":["\\/srv\\/r\\/wt\\/x"]},"verdict":{"kind":"met"}}`;
     expectThrow("a root outside any home, escaped", 'still holds the local path "/srv/r/wt"', () => collectVerdicts({ ...opts, record: "T1.1", show: () => hidden, home: "/srv/h" }));
     // Another host's home directory, which neither shortening knows.
-    for (const other of ["/home/box/fleet/x", "/var/home/box/fleet/x", "/Users/someone/x", "C:\\Users\\someone\\x"]) {
+    for (const other of ["/home/box/fleet/x", "/var/home/box/fleet/x", "/Users/someone/x", "C:\\Users\\someone\\x", "/mnt/c/Users/someone/x", "/System/Volumes/Data/Users/someone/x", "--root=/home/box/x"]) {
       const boxed = run(r1, "met").replace('"argv": ["cargo", ', `"argv": ["cargo", ${JSON.stringify(other)}, `);
       expectThrow(`another host's home (${other})`, "holds the home directory", () => collectVerdicts({ ...opts, record: "T1.1", show: () => boxed, home }));
     }
