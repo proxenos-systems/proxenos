@@ -62,7 +62,7 @@
 
 **[29](./29-a-re-verified-splice-trailers-run-has-no-durable-verdict.md)** a `Re-verified:` splice trailer's run has no durable verdict — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/30: unfiled -->
+**[30](./30-rustsec-2026-0387-is-ignored-until-ssh-key-0-7.md)** RUSTSEC-2026-0387 is an accepted ignore until ssh-key 0.7 is stable — Owed · limitation · later-phase.
 
 **[31](./31-the-artifact-actions-still-target-node-20.md)** the artifact actions still target Node 20 — Owed · hardening · later-phase.
 

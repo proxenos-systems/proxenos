@@ -94,7 +94,7 @@ struct RawRoot {
 impl RawRoot {
     fn generate() -> Self {
         Self {
-            signing: SigningKey::random(&mut rand_core::OsRng),
+            signing: <SigningKey as p256::elliptic_curve::Generate>::generate(),
         }
     }
 
@@ -477,7 +477,7 @@ fn external_and_mint_payloads_differ_at_exactly_the_provenance_varint() {
 /// the ceiling survives the external path too.
 #[test]
 fn externally_assembled_se_chain_admits_under_production() {
-    let signing = SigningKey::random(&mut rand_core::OsRng);
+    let signing = <SigningKey as p256::elliptic_curve::Generate>::generate();
     let issuer = signing.verifying_key().to_sec1_bytes().to_vec();
     let a = [1u8; 32];
     let b = [2u8; 32];
@@ -2286,7 +2286,7 @@ fn relay_registration_refusal_table() {
     let compressed = SigningKey::from_slice(&VECTOR_VOUCHER_ROOT_SCALAR)
         .unwrap()
         .verifying_key()
-        .to_encoded_point(true)
+        .to_sec1_point(true)
         .as_bytes()
         .to_vec();
     let cases: [(&str, &[u8], &[u8], RelayRegistrationError); 5] = [

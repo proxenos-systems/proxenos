@@ -211,7 +211,7 @@ struct RawRoot {
 impl RawRoot {
     fn generate() -> Self {
         Self {
-            signing: SigningKey::random(&mut rand_core::OsRng),
+            signing: <SigningKey as p256::elliptic_curve::Generate>::generate(),
         }
     }
 

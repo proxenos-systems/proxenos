@@ -176,7 +176,7 @@ impl VoucherIssuerKey {
     /// Generate a fresh software issuer key.
     pub fn generate() -> Self {
         Self {
-            signing: SigningKey::random(&mut rand_core::OsRng),
+            signing: <SigningKey as p256::elliptic_curve::Generate>::generate(),
         }
     }
 
@@ -842,7 +842,7 @@ mod tests {
         let compressed = SigningKey::from_slice(&[0x55u8; 32])
             .unwrap()
             .verifying_key()
-            .to_encoded_point(true)
+            .to_sec1_point(true)
             .as_bytes()
             .to_vec();
         type Mutation = fn(&mut RelayVoucherPayload, &[u8]);
@@ -1031,7 +1031,7 @@ mod tests {
         let compressed = SigningKey::from_slice(&[0x55u8; 32])
             .unwrap()
             .verifying_key()
-            .to_encoded_point(true)
+            .to_sec1_point(true)
             .as_bytes()
             .to_vec();
         assert!(
@@ -1327,7 +1327,7 @@ mod tests {
         // The gate is length, exactly as it is for the root key.
         let compressed = signer
             .verifying_key()
-            .to_encoded_point(true)
+            .to_sec1_point(true)
             .as_bytes()
             .to_vec();
         assert!(

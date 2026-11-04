@@ -433,7 +433,7 @@ mod tests {
 
     #[test]
     fn v2_phone_like_artifacts_pass_at_the_ceremony_epoch() {
-        let signer = SigningKey::random(&mut rand_core::OsRng);
+        let signer = <SigningKey as p256::elliptic_curve::Generate>::generate();
         let members = [
             (DEV_A, [1u8; 32], cap_seed(0x11)),
             (DEV_B, [2u8; 32], cap_seed(0x22)),
@@ -451,7 +451,7 @@ mod tests {
     fn capability_slot_drift_fails_the_slot_claim() {
         // The export carries a DIFFERENT key in b's slot than the request
         // asked for: slots flag AND byte-identity both catch it.
-        let signer = SigningKey::random(&mut rand_core::OsRng);
+        let signer = <SigningKey as p256::elliptic_curve::Generate>::generate();
         let minted = [
             (DEV_A, [1u8; 32], cap_seed(0x11)),
             (DEV_B, [2u8; 32], cap_seed(0x99)),
@@ -471,7 +471,7 @@ mod tests {
         // A pre-3.3-shaped export (empty tag 9) against a v2 request: the
         // slot claim and byte-identity fail; this is exactly the case
         // m15::verify_parts would wrongly bless.
-        let signer = SigningKey::random(&mut rand_core::OsRng);
+        let signer = <SigningKey as p256::elliptic_curve::Generate>::generate();
         let issuer = signer.verifying_key().to_sec1_bytes().to_vec();
         let members = [(DEV_A, [1u8; 32], cap_seed(0x11))];
         let certs: Vec<_> = members
@@ -508,7 +508,7 @@ mod tests {
 
     #[test]
     fn envelope_round_trip_against_the_installed_set() {
-        let signer = SigningKey::random(&mut rand_core::OsRng);
+        let signer = <SigningKey as p256::elliptic_curve::Generate>::generate();
         let members = [
             (DEV_A, [1u8; 32], cap_seed(0x11)),
             (DEV_B, [2u8; 32], cap_seed(0x22)),

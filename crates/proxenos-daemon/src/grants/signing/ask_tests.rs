@@ -359,7 +359,7 @@ impl Rig {
                 "factor_kind": "macos_secure_enclave",
                 "policy": "biometry_current_set",
                 "public_key_sec1_hex": encode_lower_hex(
-                    touch_id_key.verifying_key().to_encoded_point(false).as_bytes()
+                    touch_id_key.verifying_key().to_sec1_point(false).as_bytes()
                 ),
                 "blob_hex": "ab".repeat(569),
                 "domain_state_hash_hex": "59".repeat(32),
@@ -812,7 +812,7 @@ fn token_key() -> SigningKey {
 fn enroll_token_key(factors: &Path, key: &SigningKey) {
     use crate::approval::enrollment::tests::{splice_hex, token_580, v2_name, v2_value};
     let mut token = token_580();
-    let key_hex = encode_lower_hex(key.verifying_key().to_encoded_point(false).as_bytes());
+    let key_hex = encode_lower_hex(key.verifying_key().to_sec1_point(false).as_bytes());
     token.leaf_hex = splice_hex(&token.leaf_hex, &token.key_hex, &key_hex);
     token.key_hex = key_hex;
     let path = factors.join(v2_name(token.serial, "9c"));

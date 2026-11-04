@@ -40,8 +40,7 @@ prost = "0.13"
 
 [dev-dependencies]
 # The shim's round-trip tests play the external signer directly on p256.
-p256 = "0.13"
-rand_core = { version = "0.6", features = ["getrandom"] }
+p256 = { version = "0.14", features = ["getrandom"] }
 
 [profile.release]
 # Linked into the iOS app: no unwinding across the FFI boundary, small code.

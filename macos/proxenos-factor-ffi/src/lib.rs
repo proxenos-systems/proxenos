@@ -251,7 +251,7 @@ pub unsafe extern "C" fn proxenos_factor_signature_low_s(
     let Ok(signature) = Signature::from_der(der) else {
         return PXF_ERR_BAD_SIGNATURE;
     };
-    let low = signature.normalize_s().unwrap_or(signature).to_bytes();
+    let low = signature.normalize_s().to_bytes();
     // SAFETY: `out` is non-NULL (checked above) and valid for 64 bytes of
     // writes per the caller contract; `low` is exactly 64 bytes and cannot
     // overlap a caller buffer (it is this frame's own).
@@ -662,8 +662,9 @@ mod tests {
     #[test]
     fn the_recorded_high_s_token_signature_comes_out_low() {
         let early = Signature::from_der(&unhex(G1_EARLY_DER)).unwrap();
-        assert!(
-            early.normalize_s().is_some(),
+        assert_ne!(
+            early.normalize_s(),
+            early,
             "the recorded signature is high-S"
         );
         let (rc, rs) = low_s(&unhex(G1_EARLY_DER));
@@ -671,7 +672,7 @@ mod tests {
         assert_eq!(&rs[..32], &early.to_bytes()[..32], "r unchanged");
         assert_ne!(&rs[32..], &early.to_bytes()[32..], "s replaced");
         let out = Signature::from_slice(&rs).unwrap();
-        assert!(out.normalize_s().is_none(), "the output is low-S");
+        assert_eq!(out.normalize_s(), out, "the output is low-S");
     }
 
     #[test]
