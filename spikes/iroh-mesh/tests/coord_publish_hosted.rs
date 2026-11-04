@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! `coord-publish publish` against agora's own HOSTED coordinator
+//! (`serve_hosted` + `SlotRegistry`, the agora coord rig's shape; future/0056
+//! item 5, release-readiness grant-plane Part B(ii)).
+//!
+//! Two things only the real binary against the real router can show:
+//! - the publish lands. A hosted relay refuses a publish on a session no fetch
+//!   has bound ("publish before fetch"), so the tool fetches first on the same
+//!   connection. Remove that prefetch and this fails at exit 3.
+//! - a publish that takes a member key away ends with exit 4 and names the
+//!   durable step, until the operator passes `--durable-confirmed`.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::sync::Arc;
+
+use prost::Message as _;
+use proxenos_agora::coord::serve_hosted;
+use proxenos_agora::events::EventLog;
+use proxenos_agora::slots::SlotRegistry;
+use proxenos_ipc::MembershipView;
+use proxenos_mesh::COORD_ALPN;
+use proxenos_mesh_cert::{CertPayload, MeshRoot, VerifierPolicy};
+use tokio_util::sync::CancellationToken;
+
+/// A scratch dir under the OS temp dir, removed on drop.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(tag: &str) -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "coord-publish-{}-{tag}-{}",
+            std::process::id(),
+            now_unix_nanos()
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn now_unix_nanos() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+}
+
+fn now_unix() -> u64 {
+    (now_unix_nanos() / 1_000_000_000) as u64
+}
+
+fn id(seed: u8) -> [u8; 32] {
+    *iroh::SecretKey::from_bytes(&[seed; 32]).public().as_bytes()
+}
+
+fn write_owner_only(path: &Path, bytes: &[u8]) {
+    std::fs::write(path, bytes).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    #[cfg(windows)]
+    proxenos_ipc::set_owner_only_acl(path).unwrap();
+}
+
+fn snapshot(
+    root: &MeshRoot,
+    epoch: u64,
+    members: &[([u8; 32], &str)],
+    revoked: &[&str],
+) -> Vec<u8> {
+    let certs: Vec<_> = members
+        .iter()
+        .map(|(endpoint, device)| {
+            root.mint(CertPayload {
+                endpoint_id: endpoint.to_vec(),
+                device_uuid: (*device).to_owned(),
+                user_id: "u".to_owned(),
+                role: "member".to_owned(),
+                chain_depth: 1,
+                allowed_routes: vec![],
+                not_after_unix: now_unix() + 30 * 86_400,
+                format_version: 0,
+                capability_pubkey: vec![],
+                transport_key_kind: 0,
+                not_before_unix: 0,
+                key_provenance: 0,
+                issuer_key_sec1: vec![],
+            })
+            .unwrap()
+        })
+        .collect();
+    root.sign_snapshot(epoch, &certs, revoked)
+        .unwrap()
+        .encode_to_vec()
+}
+
+fn coord_publish(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_coord-publish"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_revoking_publish_lands_on_a_hosted_relay_and_exits_4_until_confirmed() {
+    let scratch = Scratch::new("hosted");
+    let dir = &scratch.0;
+
+    // The hosted coordinator, after a restart: an empty registry. The tenant's
+    // slot comes back through the voucher path (`get_or_create`).
+    let key_path = dir.join("agora.key");
+    write_owner_only(&key_path, "aa".repeat(32).as_bytes());
+    let key = proxenos_mesh::load_transport_key(&key_path).unwrap();
+    let agora_id = key.endpoint_id();
+    let registry = Arc::new(SlotRegistry::new(
+        VerifierPolicy::AllowDevSoftware,
+        120,
+        86_400,
+        Arc::new(EventLog::new(None)),
+    ));
+    let view: Arc<dyn MembershipView> = registry.clone();
+    let transport = Arc::new(
+        proxenos_mesh::endpoint::bind_endpoint_view(
+            &key,
+            vec![COORD_ALPN.to_vec()],
+            &[],
+            view,
+            true,
+            false,
+        )
+        .await
+        .unwrap(),
+    );
+    let hint = transport.bound_sockets()[0].to_string();
+    let token = CancellationToken::new();
+    let task = tokio::spawn(serve_hosted(
+        registry.clone(),
+        transport,
+        token.child_token(),
+    ));
+
+    let root = MeshRoot::generate();
+    let root_pub = root.root_public_sec1();
+    registry.get_or_create(&root_pub, now_unix());
+
+    // E2 revokes R and is published by B, a member of both.
+    let agora = (agora_id, "00000000-0000-4000-8000-00000000a90a");
+    let b = (id(0x72), "00000000-0000-4000-8000-000000000072");
+    let r = (id(0x71), "00000000-0000-4000-8000-000000000071");
+    let e1 = snapshot(&root, 1, &[agora, b, r], &[]);
+    let e2 = snapshot(&root, 2, &[agora, b], &[r.1]);
+    let paths = |name: &str| dir.join(name);
+    std::fs::write(paths("e1.bin"), &e1).unwrap();
+    std::fs::write(paths("e2.bin"), &e2).unwrap();
+    std::fs::write(paths("root.sec1"), &root_pub).unwrap();
+    write_owner_only(&paths("b.secret"), "72".repeat(32).as_bytes());
+
+    let agora_hex: String = agora_id.iter().map(|x| format!("{x:02x}")).collect();
+    let base: Vec<String> = vec![
+        "publish".into(),
+        "--snapshot".into(),
+        paths("e2.bin").display().to_string(),
+        "--secret".into(),
+        paths("b.secret").display().to_string(),
+        "--root-pub".into(),
+        paths("root.sec1").display().to_string(),
+        "--agora-id".into(),
+        agora_hex,
+        "--hint".into(),
+        hint,
+        "--previous".into(),
+        paths("e1.bin").display().to_string(),
+        "--policy".into(),
+        "allow-dev-software".into(),
+    ];
+    // Off the runtime's threads: the child blocks until it exits.
+    let publish = |extra: &[&str]| {
+        let mut args = base.clone();
+        args.extend(extra.iter().map(|a| (*a).to_owned()));
+        std::thread::spawn(move || {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            coord_publish(&args)
+        })
+        .join()
+        .unwrap()
+    };
+
+    let first = publish(&[]);
+    let stdout = String::from_utf8_lossy(&first.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&first.stderr).into_owned();
+    assert!(
+        stdout.contains("publish installed epoch=2"),
+        "the publish must land on the hosted slot (a bound session):\n{stdout}\n{stderr}"
+    );
+    assert!(
+        stdout.contains("REVOCATION dropped=1 newly_revoked=1 durable=unconfirmed"),
+        "{stdout}"
+    );
+    assert_eq!(
+        first.status.code(),
+        Some(4),
+        "a revoking publish ends at exit 4\n{stderr}"
+    );
+    // No `--voucher` here (the hermetic relay-less dial), so the operator is
+    // told the self-hosted durable step; the hosted text is
+    // `durable_step`'s own table.
+    assert!(stderr.contains("boot_snapshot"), "{stderr}");
+
+    let confirmed = publish(&["--durable-confirmed"]);
+    let stdout = String::from_utf8_lossy(&confirmed.stdout).into_owned();
+    assert!(stdout.contains("durable=confirmed"), "{stdout}");
+    assert_eq!(confirmed.status.code(), Some(0));
+
+    token.cancel();
+    let _ = task.await;
+}

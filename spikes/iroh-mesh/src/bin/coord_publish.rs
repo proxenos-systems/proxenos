@@ -15,10 +15,27 @@
 //! be in the snapshot that admits it — symmetric admission, the join-packet
 //! rule; agora's id must be in that snapshot too, or the DIAL side refuses).
 //!
+//! A publish that REVOKES (future/0056 item 5; release-readiness grant-plane
+//! Part B(ii)) is not durable until the coordinator's boot file is refreshed:
+//! agora keeps membership in RAM and restarts onto that file, so a skipped
+//! refresh admits the revoked device again at the next restart
+//! (`owed/release-readiness/t13/48`). So `publish` states its baseline,
+//! `--previous <snapshot.bin>` (the signed snapshot this one replaces) or
+//! `--no-previous` (the first publish), and when the publish takes a member key
+//! away it ends with exit 4 and names the durable step, unless the operator
+//! passes `--durable-confirmed`. The baseline is the previous FILE, never what
+//! the coordinator serves: members re-feed it within one poll, so it usually
+//! already holds the new epoch. `publish` also fetches first on the same
+//! connection (a hosted relay refuses a publish on an unbound session), and
+//! `--voucher <file>` carries a relay voucher on the relay's FIRST connect
+//! (iroh resolves a relay's auth token once, at bind).
+//!
 //! Output contract (the m22 aggregator parses these lines):
 //!   `publish_sent ts_unix_ms=<ms>`
-//!   `RESULT ts_unix_ms=<ms> publish installed epoch=<n>`     (exit 0)
+//!   `RESULT ts_unix_ms=<ms> publish installed epoch=<n>`     (exit 0, or 4 below)
 //!   `RESULT ts_unix_ms=<ms> publish refused reason=<r>`      (exit 3)
+//!   `REVOCATION dropped=<n> newly_revoked=<n> durable=<unconfirmed|confirmed>`
+//!       after an installed publish that takes a key away     (exit 4 if unconfirmed)
 //!   `RESULT ts_unix_ms=<ms> fetch newer epoch=<n> verified=<bool>`
 //!   `RESULT ts_unix_ms=<ms> fetch not_newer|send_me_yours`
 //!   `RESULT ts_unix_ms=<ms> fetch refused reason=<r>`        (all fetch: exit 0)
@@ -27,6 +44,7 @@
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use iroh_mesh_spike::publish_diff::{Membership, Revocations, durable_step, revocations};
 use iroh_mesh_spike::snapshot::hex_decode32;
 use prost::Message;
 use proxenos_ipc::{AdmissionHook, IrohTransport, MeshConn, MeshTransport};
@@ -45,7 +63,8 @@ fn usage() -> ! {
         "usage:\n\
          coord-publish publish --snapshot <file> --secret <hex-seed-file> \\\n\
          \x20   --root-pub <file> --agora-id <64-hex | file> \\\n\
-         \x20   [--relay-url <url>] [--lan] [--policy production|allow-dev-software]\n\
+         \x20   (--previous <snapshot.bin> | --no-previous) [--durable-confirmed] \\\n\
+         \x20   [--relay-url <url> [--voucher <file>]] [--lan] [--policy production|allow-dev-software]\n\
          coord-publish fetch --claim-epoch <n> --snapshot <file> --secret <f> \\\n\
          \x20   --root-pub <f> --agora-id <id> [--relay-url <url>] [--lan] [--policy <p>]\n\
          \n\
@@ -69,6 +88,12 @@ struct Args {
     hints: Vec<std::net::SocketAddr>,
     claim_epoch: u64,
     policy: VerifierPolicy,
+    /// `publish`: the signed snapshot the published one replaces.
+    previous: Option<std::path::PathBuf>,
+    /// `--durable-confirmed`: the operator has refreshed the durable copy.
+    durable_confirmed: bool,
+    /// A relay voucher, carried on the relay's first connect.
+    voucher: Option<std::path::PathBuf>,
 }
 
 fn parse_args() -> Args {
@@ -83,6 +108,8 @@ fn parse_args() -> Args {
     let mut hints: Vec<std::net::SocketAddr> = Vec::new();
     let mut claim_epoch = 0u64;
     let mut policy = VerifierPolicy::AllowDevSoftware;
+    let (mut previous, mut no_previous, mut durable_confirmed, mut voucher) =
+        (None, false, false, None);
     while let Some(flag) = args.next() {
         let mut value = || args.next().unwrap_or_else(|| usage());
         match flag.as_str() {
@@ -94,6 +121,10 @@ fn parse_args() -> Args {
             "--lan" => lan = true,
             "--hint" => hints.push(value().parse().unwrap_or_else(|_| usage())),
             "--claim-epoch" => claim_epoch = value().parse().unwrap_or_else(|_| usage()),
+            "--previous" => previous = Some(value().into()),
+            "--no-previous" => no_previous = true,
+            "--durable-confirmed" => durable_confirmed = true,
+            "--voucher" => voucher = Some(value().into()),
             "--policy" => {
                 policy = match value().as_str() {
                     "production" => VerifierPolicy::Production,
@@ -113,6 +144,18 @@ fn parse_args() -> Args {
         eprintln!("need --relay-url, --lan, and/or --hint to reach agora");
         usage();
     }
+    // A publish states its baseline, exactly one way; a fetch takes none.
+    if cmd == "publish" && previous.is_some() == no_previous {
+        eprintln!("publish needs exactly one of --previous <snapshot.bin> or --no-previous");
+        usage();
+    }
+    if cmd == "fetch" && (previous.is_some() || no_previous || durable_confirmed) {
+        usage();
+    }
+    if voucher.is_some() && relay_url.is_none() {
+        eprintln!("--voucher rides a relay: give --relay-url");
+        usage();
+    }
     Args {
         cmd,
         snapshot,
@@ -124,6 +167,9 @@ fn parse_args() -> Args {
         hints,
         claim_epoch,
         policy,
+        previous,
+        durable_confirmed,
+        voucher,
     }
 }
 
@@ -178,6 +224,44 @@ async fn round_trip(conn: &Arc<dyn MeshConn>, req: CoordRequest) -> anyhow::Resu
     .map_err(|_| anyhow::anyhow!("coord round-trip timed out ({PATIENCE:?})"))?
 }
 
+/// The fetch arm's name, for the `prefetch` line.
+fn fetch_arm(resp: &CoordResponse) -> &'static str {
+    match resp.body {
+        Some(coord_response::Body::Newer(_)) => "newer",
+        Some(coord_response::Body::NotNewer(_)) => "not_newer",
+        Some(coord_response::Body::SendMeYours(_)) => "send_me_yours",
+        Some(coord_response::Body::FetchRefused(_)) => "refused",
+        _ => "other",
+    }
+}
+
+/// The revocation line, the durable step for this target (`--voucher` means a
+/// hosted relay), and the exit code: 4 until the operator confirms the
+/// durable copy, 0 after.
+fn report_revocation(revoking: &Revocations, confirmed: bool, hosted: bool) -> i32 {
+    println!(
+        "REVOCATION dropped={} newly_revoked={} durable={}",
+        revoking.dropped.len(),
+        revoking.newly_revoked.len(),
+        if confirmed {
+            "confirmed"
+        } else {
+            "unconfirmed"
+        }
+    );
+    for (uuid, endpoint) in &revoking.dropped {
+        println!("  takes away: {uuid} endpoint {endpoint}");
+    }
+    for uuid in &revoking.newly_revoked {
+        println!("  newly revoked: {uuid}");
+    }
+    if confirmed {
+        return 0;
+    }
+    eprintln!("{}", durable_step(hosted));
+    4
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -205,13 +289,38 @@ async fn main() -> anyhow::Result<()> {
         args.policy
     );
 
+    // Judged before any network step: a wrong baseline refuses here.
+    let (claim_for_publish, revoking) = match &args.previous {
+        Some(path) => {
+            let previous_bytes =
+                std::fs::read(path).map_err(|e| anyhow::anyhow!("read {}: {e}", path.display()))?;
+            let previous = Membership::decode(&previous_bytes)
+                .map_err(|e| anyhow::anyhow!("--previous {}: {e}", path.display()))?;
+            let candidate = Membership::decode(&snapshot_bytes)
+                .map_err(|e| anyhow::anyhow!("--snapshot {}: {e}", args.snapshot.display()))?;
+            (previous.epoch, revocations(&previous, &candidate)?)
+        }
+        None => (0, Revocations::default()),
+    };
+
     let secret = load_secret(&args.secret)?;
     let agora_id = resolve_id(&args.agora_id)?;
     let relay = match &args.relay_url {
-        Some(url) => iroh::RelayMode::Custom(
-            iroh::RelayMap::try_from_iter([url.as_str()])
-                .map_err(|e| anyhow::anyhow!("--relay-url {url}: {e}"))?,
-        ),
+        Some(url) => {
+            let parsed: iroh::RelayUrl = url
+                .parse()
+                .map_err(|e| anyhow::anyhow!("--relay-url {url}: {e}"))?;
+            let config = iroh::RelayConfig::from(parsed);
+            let config = match &args.voucher {
+                Some(path) => {
+                    let token = std::fs::read_to_string(path)
+                        .map_err(|e| anyhow::anyhow!("read {}: {e}", path.display()))?;
+                    config.with_auth_token(token.trim())
+                }
+                None => config,
+            };
+            iroh::RelayMode::Custom(iroh::RelayMap::from_iter([config]))
+        }
         None => iroh::RelayMode::Disabled,
     };
 
@@ -246,6 +355,22 @@ async fn main() -> anyhow::Result<()> {
 
     let exit = match args.cmd.as_str() {
         "publish" => {
+            // Bind the session first: a hosted relay refuses a publish on an
+            // unbound one. The answer is advisory; the publish decides.
+            let prefetch = round_trip(
+                &conn,
+                CoordRequest {
+                    body: Some(coord_request::Body::Fetch(FetchRequest {
+                        authority_key_sec1: root_pub.clone(),
+                        installed_epoch: claim_for_publish,
+                    })),
+                },
+            )
+            .await?;
+            println!(
+                "prefetch claim_epoch={claim_for_publish} answer={}",
+                fetch_arm(&prefetch)
+            );
             println!("publish_sent ts_unix_ms={}", now_ms());
             let resp = round_trip(
                 &conn,
@@ -263,7 +388,11 @@ async fn main() -> anyhow::Result<()> {
                         now_ms(),
                         p.epoch
                     );
-                    0
+                    if revoking.any() {
+                        report_revocation(&revoking, args.durable_confirmed, args.voucher.is_some())
+                    } else {
+                        0
+                    }
                 }
                 Some(coord_response::Body::PublishRefused(r)) => {
                     println!(

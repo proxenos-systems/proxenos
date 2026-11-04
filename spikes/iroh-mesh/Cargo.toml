@@ -85,6 +85,14 @@ proxenos-capabilities = { path = "../../crates/proxenos-capabilities" }
 # untouched.
 proxenos-grants = { path = "../../crates/proxenos-grants" }
 
+[dev-dependencies]
+# release-readiness grant-plane Part B(ii): `tests/coord_publish_hosted.rs` runs
+# the REAL `coord-publish` binary against agora's own hosted coordinator
+# (`serve_hosted` + `SlotRegistry`), the only way to pin that a publish binds
+# the session with a fetch first (a hosted relay refuses an unbound publish).
+# Test-only; an in-repo crate (arbiter ruling grant-plane-9, 2026-11-04).
+proxenos-agora = { path = "../../crates/proxenos-agora" }
+
 [[bin]]
 name = "proxd-mesh-probe"
 path = "src/bin/proxd_mesh_probe.rs"

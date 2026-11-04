@@ -28,6 +28,7 @@ pub mod m55;
 pub mod m65;
 pub mod m74;
 pub mod metrics;
+pub mod publish_diff;
 pub mod results;
 pub mod snapshot;
 pub mod transport;
