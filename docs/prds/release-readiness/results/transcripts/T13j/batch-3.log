@@ -1,0 +1,205 @@
+== batch-3 header 2026-11-03 23:16:24 PST
+head d71e615399861ae06c92bc4778aaa86daf24d546
+27e5495790a2c9529dc630e4ecfcf2093057c7796679af1c9018a2caff93fefd  .claude/splices/batch-3/predictions.md  birth=23:13:29 mtime=23:13:29
+943146320e6e022e17a4075e738101605168ace11bc7e87e51c07fdf7f45a08f  .claude/splices/batch-3/S1-container-clone-in-flat-list.patch  birth=23:13:53 mtime=23:13:53
+5a881818b8e030b06d89d9c7d29998a167f41fcbbb22b377203120196b04d605  .claude/splices/batch-3/S10-container-literal-adds-clone-thread.patch  birth=23:14:15 mtime=23:14:15
+e2f84d94756d97f3e9027d9401340b7599b1760f1db2be457b4949d392739986  .claude/splices/batch-3/S11-container-second-arg-ored.patch  birth=23:14:21 mtime=23:14:21
+500b636ff863ff7d92ac6856d22292ce93b48f2729e6977f7e6b83ab30307d99  .claude/splices/batch-3/S12-inguest-mask-adds-clone-parent.patch  birth=23:14:58 mtime=23:14:58
+22e33cdfaae9d3e810e14c612e1cf3d6c5d64ef6e411c23f92d866985c738ea6  .claude/splices/batch-3/S13-inguest-mask-adds-clone-thread-thread-pin.patch  birth=23:14:52 mtime=23:14:52
+3f4245c547b974f0c8f226de9b8077108b6daf6b002a6d5d04021beba0bb45b5  .claude/splices/batch-3/S14-inguest-clone3-override-installed-first.patch  birth=23:15:05 mtime=23:15:05
+3ae83fd6335399324e9121dc04f65f94ac1eec0374ea9200961253c31a2544e9  .claude/splices/batch-3/S2-container-clone-rule-errno.patch  birth=23:13:59 mtime=23:13:59
+598c1d1e4476949a77346b02c2daf67affa2176fa3e3ce24d948e906303a02a0  .claude/splices/batch-3/S3-container-operands-swapped.patch  birth=23:14:05 mtime=23:14:05
+c587b4c41b04a8cba064b07b643ae8113e529743747dfbbd055b05e1a5b9b9ec  .claude/splices/batch-3/S4-container-literal-drops-newnet.patch  birth=23:14:10 mtime=23:14:10
+e5afeb0b3482f657710e20e27b530a2607ee1d1b2e56cdf89b91bdaa9ae5b697  .claude/splices/batch-3/S5-inguest-clone-empty-rule.patch  birth=23:14:27 mtime=23:14:27
+ed77d8be59c779e1cf16d902ce2ad5be39aa08d3b923d3caa3106da4e54165d4  .claude/splices/batch-3/S6-inguest-mask-drops-newnet.patch  birth=23:14:33 mtime=23:14:33
+1752ada62dd1077dcd0459d87a549fdef7f0e36dd444a681a5e8ac6322af98e1  .claude/splices/batch-3/S7-inguest-operands-swapped.patch  birth=23:14:39 mtime=23:14:39
+22e33cdfaae9d3e810e14c612e1cf3d6c5d64ef6e411c23f92d866985c738ea6  .claude/splices/batch-3/S8-inguest-mask-adds-clone-thread.patch  birth=23:14:45 mtime=23:14:45
+dcac4a2dcd27788547dc7c4d651544835fa8dd3e0fb3b26a4f7a9391c482ca42  .claude/splices/batch-3/S9-const-drops-newnet.patch  birth=23:13:44 mtime=23:13:44
+dc1c465a7524d10ca122bb82608a723cd1d64d34d31b492e260b68a97623c4d2  .claude/splices/batch-3/batch.tsv  birth=23:15:25 mtime=23:15:25
+a94dd4f7ac4fdd4d7bdff4672cd7fcf426ecc4745f7c45bba806d48ad4a10c4b  .claude/verifier-report-batch3.md  birth=23:16:03 mtime=23:16:03
+== batch start 2026-11-03 23:16:35 PST head=d71e6153
+== S1 start 23:16:35
+>> local: crates/proxenos-sandbox/src/backend/seccomp.rs unspliced=886cc3e504a3ff68b6faed4dc4d099a8a43ab96f474b323726c467e3afc327ab spliced=cdb42cd886117229078eb3fb94ffd85470ced2b869718119f79c74a4f7059ffb
+fleet-lock: /tmp/proxenos-fleet.lock.d is held; waiting up to 7200s for the box to come free.
+    holder:   gate (dustin@thor)
+    host:     odin
+    user:     dustin
+    pid:      1061359
+    started:  2026-11-04T07:10:46Z
+    eta:      2026-11-04T07:22:46Z  (a 12-minute estimate, not a promise)
+    command:  bash -lc stage="$PWD"; stable="${stage%.upload.*}";
+    cleanup_stage() { rm -rf "$stage"; }
+    trap cleanup_stage EXIT
+    trap 'exit 130' INT TERM HUP
+    mkdir -p "$stable"
+    rsync -a --delete --checksum   --exclude .git --exclude target/ --exclude 'third_party/*/target/'   --exclude app/src-tauri/gen/ "$stage/" "$stable/"
+    cd "$stable"
+    find . -name target -type d -prune -o -type f -print0 | xargs -0 touch
+    export PROXENOS_REQUIRE_LANDLOCK=1;export PROXENOS_REQUIRE_LIVE_SANDBOX=1;export PROXENOS_REQUIRE_SECCOMP_PROBE=1; scripts/gate.sh
+    check it: ps -o pid,ppid,lstart,args -p 1061359
+              pgrep -l -g 1061558   (the wrapped command and its process group)
+    a holder whose client vanished (laptop asleep, VPN dropped, ssh killed -9) keeps the lock
+    until its command ends on its own. Its owner can stop it with kill -TERM 1061359:
+    the wrapper stops the whole group, then releases.
+fleet-lock: still waiting — 60s elapsed, 7140s left
+>> box: head=d71e615399861ae06c92bc4778aaa86daf24d546 panoptest=panoptest 0.6.0-dev
+>> box: spliced sha256 matches local (cdb42cd886117229078eb3fb94ffd85470ced2b869718119f79c74a4f7059ffb)
+suite discriminate: MET (strong evidence, 47.3s, tool exit 100)
+tests: 4 run, 0 passed, 4 failed, 0 skipped
+run 20261104-071752Z-1167777-000000
+full output: .panoptest/runs/20261104-071752Z-1167777-000000/
+>> panoptest exit 0
+>> box: reversed, unspliced sha256 back
+== S1 end 23:18:39 rc=0
+== S2 start 23:18:39
+>> local: crates/proxenos-sandbox/src/backend/seccomp.rs unspliced=886cc3e504a3ff68b6faed4dc4d099a8a43ab96f474b323726c467e3afc327ab spliced=4a6c761b88eb6f5d9b1cbf8c42935532e4ea3cf18244bda558643da9e0875ceb
+>> box: head=d71e615399861ae06c92bc4778aaa86daf24d546 panoptest=panoptest 0.6.0-dev
+>> box: spliced sha256 matches local (4a6c761b88eb6f5d9b1cbf8c42935532e4ea3cf18244bda558643da9e0875ceb)
+suite discriminate: MET (strong evidence, 43.4s, tool exit 100)
+tests: 3 run, 0 passed, 3 failed, 0 skipped
+run 20261104-071841Z-1196802-000000
+full output: .panoptest/runs/20261104-071841Z-1196802-000000/
+>> panoptest exit 0
+>> box: reversed, unspliced sha256 back
+== S2 end 23:19:25 rc=0
+== S3 start 23:19:25
+>> local: crates/proxenos-sandbox/src/backend/seccomp.rs unspliced=886cc3e504a3ff68b6faed4dc4d099a8a43ab96f474b323726c467e3afc327ab spliced=c364104772cebd52f0e0a793dbce8334f7f188d643e49768a1690e9b2fd5b2fc
+>> box: head=d71e615399861ae06c92bc4778aaa86daf24d546 panoptest=panoptest 0.6.0-dev
+>> box: spliced sha256 matches local (c364104772cebd52f0e0a793dbce8334f7f188d643e49768a1690e9b2fd5b2fc)
+suite discriminate: MET (strong evidence, 44.2s, tool exit 100)
+tests: 3 run, 0 passed, 3 failed, 0 skipped
+run 20261104-071927Z-1225213-000000
+full output: .panoptest/runs/20261104-071927Z-1225213-000000/
+>> panoptest exit 0
+>> box: reversed, unspliced sha256 back
+== S3 end 23:20:11 rc=0
+== S4 start 23:20:11
+>> local: crates/proxenos-sandbox/src/backend/seccomp.rs unspliced=886cc3e504a3ff68b6faed4dc4d099a8a43ab96f474b323726c467e3afc327ab spliced=9a74973bc44a56e5ade86406335d49d43d6c5507e7594f0f5da2024dca4ab4f2
+>> box: head=d71e615399861ae06c92bc4778aaa86daf24d546 panoptest=panoptest 0.6.0-dev
+>> box: spliced sha256 matches local (9a74973bc44a56e5ade86406335d49d43d6c5507e7594f0f5da2024dca4ab4f2)
+suite discriminate: MET (strong evidence, 47.1s, tool exit 100)
+tests: 4 run, 0 passed, 4 failed, 0 skipped
+run 20261104-072013Z-1253636-000000
+full output: .panoptest/runs/20261104-072013Z-1253636-000000/
+>> panoptest exit 0
+>> box: reversed, unspliced sha256 back
+== S4 end 23:21:00 rc=0
+== S5 start 23:21:00
+>> local: crates/proxenos-agent-entrypoint/src/seccomp_filter.rs unspliced=bc082f81ed9afa26fc0a22ec0f097c340fd85d46d36a3d14f95819ca76481f5b spliced=879aadf1c5784ccc0ff9ba2d6c39f7bd6e41ce794921d16f58b68c9faed281f8
+>> box: head=d71e615399861ae06c92bc4778aaa86daf24d546 panoptest=panoptest 0.6.0-dev
+>> box: spliced sha256 matches local (879aadf1c5784ccc0ff9ba2d6c39f7bd6e41ce794921d16f58b68c9faed281f8)
+suite discriminate: MET (strong evidence, 40.5s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261104-072102Z-1282134-000000
+full output: .panoptest/runs/20261104-072102Z-1282134-000000/
+>> panoptest exit 0
+>> box: reversed, unspliced sha256 back
+== S5 end 23:21:42 rc=0
+== S6 start 23:21:42
+>> local: crates/proxenos-agent-entrypoint/src/seccomp_filter.rs unspliced=bc082f81ed9afa26fc0a22ec0f097c340fd85d46d36a3d14f95819ca76481f5b spliced=f5e1961f7e175e1735010e3d3f8f1768094b93481e97f5c984f92710fb537284
+>> box: head=d71e615399861ae06c92bc4778aaa86daf24d546 panoptest=panoptest 0.6.0-dev
+>> box: spliced sha256 matches local (f5e1961f7e175e1735010e3d3f8f1768094b93481e97f5c984f92710fb537284)
+suite discriminate: MET (strong evidence, 37.5s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261104-072144Z-1310492-000000
+full output: .panoptest/runs/20261104-072144Z-1310492-000000/
+>> panoptest exit 0
+>> box: reversed, unspliced sha256 back
+== S6 end 23:22:21 rc=0
+== S7 start 23:22:21
+>> local: crates/proxenos-agent-entrypoint/src/seccomp_filter.rs unspliced=bc082f81ed9afa26fc0a22ec0f097c340fd85d46d36a3d14f95819ca76481f5b spliced=7b98051bc11371b94bb6870587b6629a46150626f45ca2e0ca039a939b4f39b2
+>> box: head=d71e615399861ae06c92bc4778aaa86daf24d546 panoptest=panoptest 0.6.0-dev
+>> box: spliced sha256 matches local (7b98051bc11371b94bb6870587b6629a46150626f45ca2e0ca039a939b4f39b2)
+suite discriminate: MET (strong evidence, 38.1s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261104-072223Z-1338311-000000
+full output: .panoptest/runs/20261104-072223Z-1338311-000000/
+>> panoptest exit 0
+>> box: reversed, unspliced sha256 back
+== S7 end 23:23:01 rc=0
+== S8 start 23:23:01
+>> local: crates/proxenos-agent-entrypoint/src/seccomp_filter.rs unspliced=bc082f81ed9afa26fc0a22ec0f097c340fd85d46d36a3d14f95819ca76481f5b spliced=8f6ed5ce48f3e2aaac1653c0a9c047541b438b38e731fabe0b5867b9015d73e2
+>> box: head=d71e615399861ae06c92bc4778aaa86daf24d546 panoptest=panoptest 0.6.0-dev
+>> box: spliced sha256 matches local (8f6ed5ce48f3e2aaac1653c0a9c047541b438b38e731fabe0b5867b9015d73e2)
+suite discriminate: MET (strong evidence, 43.1s, tool exit 100)
+tests: 2 run, 0 passed, 2 failed, 0 skipped
+run 20261104-072303Z-1366613-000000
+full output: .panoptest/runs/20261104-072303Z-1366613-000000/
+>> panoptest exit 0
+>> box: reversed, unspliced sha256 back
+== S8 end 23:23:46 rc=0
+== S9 start 23:23:46
+>> local: crates/proxenos-agent-entrypoint/src/lib.rs unspliced=4c6bca2f9e40d09a93cf8069099aeb75e5dd2675870e8d8fedfa64e05f4b0ecf spliced=513210aa6f54a97710f1ed39f52d0edb79ce7e91035bf155ac8bb1108f73fa52
+>> box: head=d71e615399861ae06c92bc4778aaa86daf24d546 panoptest=panoptest 0.6.0-dev
+>> box: spliced sha256 matches local (513210aa6f54a97710f1ed39f52d0edb79ce7e91035bf155ac8bb1108f73fa52)
+suite discriminate: MET (strong evidence, 43.5s, tool exit 100)
+tests: 3 run, 0 passed, 3 failed, 0 skipped
+run 20261104-072348Z-1395029-000000
+full output: .panoptest/runs/20261104-072348Z-1395029-000000/
+>> panoptest exit 0
+>> box: reversed, unspliced sha256 back
+== S9 end 23:24:32 rc=0
+== S10 start 23:24:32
+>> local: crates/proxenos-sandbox/src/backend/seccomp.rs unspliced=886cc3e504a3ff68b6faed4dc4d099a8a43ab96f474b323726c467e3afc327ab spliced=212a499a37e6047f4ff63aed63e9540f3409d503ce594e3be3930e9f604fdbc0
+>> box: head=d71e615399861ae06c92bc4778aaa86daf24d546 panoptest=panoptest 0.6.0-dev
+>> box: spliced sha256 matches local (212a499a37e6047f4ff63aed63e9540f3409d503ce594e3be3930e9f604fdbc0)
+suite discriminate: MET (strong evidence, 44.2s, tool exit 100)
+tests: 4 run, 0 passed, 4 failed, 0 skipped
+run 20261104-072434Z-1423428-000000
+full output: .panoptest/runs/20261104-072434Z-1423428-000000/
+>> panoptest exit 0
+>> box: reversed, unspliced sha256 back
+== S10 end 23:25:18 rc=0
+== S11 start 23:25:18
+>> local: crates/proxenos-sandbox/src/backend/seccomp.rs unspliced=886cc3e504a3ff68b6faed4dc4d099a8a43ab96f474b323726c467e3afc327ab spliced=ccf971fd7b50fe916fc7123c29a5881634a537e6212f83fe1868c5ce8111a001
+>> box: head=d71e615399861ae06c92bc4778aaa86daf24d546 panoptest=panoptest 0.6.0-dev
+>> box: spliced sha256 matches local (ccf971fd7b50fe916fc7123c29a5881634a537e6212f83fe1868c5ce8111a001)
+suite discriminate: MET (strong evidence, 47.8s, tool exit 100)
+tests: 3 run, 0 passed, 3 failed, 0 skipped
+run 20261104-072520Z-1451868-000000
+full output: .panoptest/runs/20261104-072520Z-1451868-000000/
+>> panoptest exit 0
+>> box: reversed, unspliced sha256 back
+== S11 end 23:26:08 rc=0
+== S12 start 23:26:08
+>> local: crates/proxenos-agent-entrypoint/src/seccomp_filter.rs unspliced=bc082f81ed9afa26fc0a22ec0f097c340fd85d46d36a3d14f95819ca76481f5b spliced=e7c7d267ccd7a1ffada3ee40ef7c6d838fd56523c760fe8bd5ed286c4426358e
+>> box: head=d71e615399861ae06c92bc4778aaa86daf24d546 panoptest=panoptest 0.6.0-dev
+>> box: spliced sha256 matches local (e7c7d267ccd7a1ffada3ee40ef7c6d838fd56523c760fe8bd5ed286c4426358e)
+suite discriminate: MET (strong evidence, 38.6s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261104-072610Z-1480370-000000
+full output: .panoptest/runs/20261104-072610Z-1480370-000000/
+>> panoptest exit 0
+>> box: reversed, unspliced sha256 back
+== S12 end 23:26:48 rc=0
+== S13 start 23:26:48
+>> local: crates/proxenos-agent-entrypoint/src/seccomp_filter.rs unspliced=bc082f81ed9afa26fc0a22ec0f097c340fd85d46d36a3d14f95819ca76481f5b spliced=8f6ed5ce48f3e2aaac1653c0a9c047541b438b38e731fabe0b5867b9015d73e2
+>> box: head=d71e615399861ae06c92bc4778aaa86daf24d546 panoptest=panoptest 0.6.0-dev
+>> box: spliced sha256 matches local (8f6ed5ce48f3e2aaac1653c0a9c047541b438b38e731fabe0b5867b9015d73e2)
+suite discriminate: MET (strong evidence, 37.9s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261104-072650Z-1508688-000000
+full output: .panoptest/runs/20261104-072650Z-1508688-000000/
+>> panoptest exit 0
+>> box: reversed, unspliced sha256 back
+== S13 end 23:27:28 rc=0
+== S14 start 23:27:28
+>> local: crates/proxenos-agent-entrypoint/src/seccomp_filter.rs unspliced=bc082f81ed9afa26fc0a22ec0f097c340fd85d46d36a3d14f95819ca76481f5b spliced=88b974d132b47271ada37239c575d990c55b4f91ccfa6f5f8b8794c83fae45e2
+>> box: head=d71e615399861ae06c92bc4778aaa86daf24d546 panoptest=panoptest 0.6.0-dev
+>> box: spliced sha256 matches local (88b974d132b47271ada37239c575d990c55b4f91ccfa6f5f8b8794c83fae45e2)
+suite discriminate: MET (strong evidence, 42.8s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261104-072730Z-1536487-000000
+full output: .panoptest/runs/20261104-072730Z-1536487-000000/
+>> panoptest exit 0
+>> box: reversed, unspliced sha256 back
+== S14 end 23:28:12 rc=0
+== CONTROL start 23:28:12
+>> box: head=d71e615399861ae06c92bc4778aaa86daf24d546 panoptest=panoptest 0.6.0-dev
+suite discriminate: VIOLATED (strong evidence, 43.5s, tool exit 0)
+tests: 8 run, 8 passed, 0 failed, 0 skipped
+run 20261104-072814Z-1564783-000000
+full output: .panoptest/runs/20261104-072814Z-1564783-000000/
+>> panoptest exit 2
+== CONTROL end 23:28:57 rc=0
+== batch end 2026-11-03 23:28:57 PST

@@ -1133,18 +1133,29 @@ See also `docs/architecture/sandboxing.md`,
 - **The Proxenos seccomp profile is allow-list, not deny-list.**
   `default_action = SCMP_ACT_ERRNO(EPERM)`; only the syscalls in
   `crates/proxenos-sandbox/src/backend/seccomp.rs::allowed_syscalls()` are
-  permitted. Adding a syscall to the allow-list is a security-sensitive change;
+  permitted, plus `clone` under one argument rule. Adding a syscall to the
+  allow-list is a security-sensitive change;
   reviewers must verify the addition does not enable any of the documented denied
   categories (kernel keyring, eBPF, namespace manipulation, debugger attachment,
   kernel-module loading, swap/reboot/kexec, mount-namespace manipulation,
   io_uring). Removing a syscall is always safe. One syscall carries a non-default
   errno: **`clone3` returns `ENOSYS`, not the default `EPERM`** (a dedicated rule in
   `default_profile`). `clone3` is NOT allow-listed and never succeeds, but glibc's
-  `pthread_create` (≥ 2.34) tries `clone3` first and falls back to the allow-listed
-  `clone` ONLY on `ENOSYS`; without this exception a multithreaded glibc tool (e.g.
-  `git`'s sideband demultiplexer) dies with `EPERM`. This mirrors the
-  Docker/containerd/podman default profiles; do not "simplify" it back to the default
-  `EPERM` (CI guard: `default_profile_returns_enosys_for_clone3`).
+  `pthread_create` (≥ 2.34) tries `clone3` first and falls back to `clone` (allowed
+  without a `CLONE_NEW*` flag) ONLY on `ENOSYS`; without this exception a
+  multithreaded glibc tool (e.g. `git`'s sideband demultiplexer) dies with `EPERM`.
+  This mirrors the Docker/containerd/podman default profiles; do not "simplify" it
+  back to the default `EPERM` (CI guard: `default_profile_returns_enosys_for_clone3`). **`clone` is
+  allowed only without a `CLONE_NEW*` flag** (one `ALLOW` rule: arg 0, `MaskedEq`,
+  mask `0x7E020000` in `valueTwo`, datum 0 in `value` — libcontainer 0.6.0's
+  operand order — so a fork or thread passes and a namespace request falls to the
+  `EPERM` default, as `unshare` does; future/0159). The in-guest filter carries the
+  same rule (`CLONE_NAMESPACE_FLAGS`). Do not move `clone` back to the flat list,
+  and do not express this as a deny rule: libcontainer drops a rule whose action
+  equals the default (CI guards:
+  `default_profile_allows_clone_only_without_namespace_flags`,
+  `profile_as_loaded_refuses_clone_namespace_flags`,
+  `seccomp_blocks_clone_namespace_flags`).
 - **Proxenos's cgroup path depends on whether the daemon runs as root.**
   Set in `oci_spec::build_linux` as `linux.cgroups_path` (4.4b; rootless variant
   4.9). A **root** daemon (`host_uid == 0`) uses the absolute cgroupfs path
@@ -3831,7 +3842,11 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
 
 - **Guest MAC + mounts.** The guest applies the in-guest MAC stack at the
   entrypoint (the seccomp allow-list via three stacked seccompiler filters —
-  `clone3`→`ENOSYS`, install order load-bearing, and an `ioctl` override that
+  `clone3`→`ENOSYS`, install order load-bearing, Filter A allowing `clone` only
+  without a `CLONE_NEW*` flag (a 32-bit `MaskedEq(CLONE_NAMESPACE_FLAGS) == 0`
+  rule; anything else `EPERM`, as on the container tier, which matters most here
+  because an exec keeps every capability), pinned by
+  `clone_with_a_namespace_flag_returns_eperm_after_arming`, and an `ioctl` override that
   refuses `DENIED_TTY_IOCTLS` (`TIOCSTI`, `TIOCCONS`, `TIOCLINUX`) with `EPERM`,
   the request compared as a 32-bit word, because a Firecracker exec keeps every
   capability (`docs/future/0182`); the override narrows `ioctl` and adds no
