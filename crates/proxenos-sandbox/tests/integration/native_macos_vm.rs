@@ -1351,3 +1351,138 @@ async fn vm_harness_image_is_raw_whatever_its_first_sector_says() {
             .unwrap();
     }
 }
+
+/// Everything the test process logs, kept as well as printed: the full-file
+/// probe below reads the guest kernel's console line from it.
+#[derive(Clone, Default)]
+struct CapturedLog(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for CapturedLog {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        std::io::stderr().write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        std::io::stderr().flush()
+    }
+}
+
+/// The 512-byte sectors the guest kernel reports for `/dev/vdb`, from its own
+/// console line (`virtio_blk virtio1: [vdb] N 512-byte logical blocks …`), which
+/// the backend drains to INFO.
+fn vdb_sectors(log: &[u8]) -> Option<u64> {
+    let text = String::from_utf8_lossy(log);
+    let at = text.find("[vdb] ")? + "[vdb] ".len();
+    text[at..].split_whitespace().next()?.parse().ok()
+}
+
+/// D3 (b′), the full-file variant (rr-avf-harness-image-3). The sector-0 leg
+/// writes 512 bytes, which is not a complete container: a framework that probed
+/// by content but ignored an INVALID header would read RAW there. Here the image
+/// starts with a COMPLETE, valid ASIF image (`diskutil`, 1 GiB virtual), the
+/// rest zero, at the harness image's own size and mode, so the pre-check adopts
+/// it. No ext4 is left to mount, so the guest never handshakes either way: the
+/// leg judges by the guest kernel's own size line for `/dev/vdb` instead.
+///
+/// Pass criterion, stated before the run: the kernel reports
+/// `HARNESS_IMAGE_BYTES / 512` sectors (RAW). The ASIF's 1 GiB (2097152
+/// sectors) means the framework parsed the guest's container and FAILS; a start
+/// refusal is printed `REFUSED` and goes to the operator like the sector-0 leg's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn vm_harness_image_is_raw_even_as_a_complete_asif_file() {
+    if std::env::var_os("PROXENOS_LIVE_AVF_TESTS").is_none() {
+        crate::lifecycle_parity::parity_skip("native_macos_vm", "live AVF tests are opt-in");
+        return;
+    }
+    // This test's process is its own under nextest, so this subscriber is the
+    // one `build_harness`'s `try_init` then leaves in place.
+    let log = CapturedLog::default();
+    let writer = log.clone();
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::new("info"))
+        .with_writer(move || writer.clone())
+        .try_init();
+    let Some(harness) = build_harness(None).await else {
+        crate::lifecycle_parity::parity_skip("native_macos_vm", "embedded guest image is empty");
+        return;
+    };
+    let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
+    let home = TempDir::new().unwrap();
+    let image = image_in(&home);
+    let asif = home.path().join("probe.asif");
+    let made = std::process::Command::new("diskutil")
+        .args([
+            "image", "create", "blank", "--format", "ASIF", "--size", "1g", "--fs", "none",
+        ])
+        .arg(&asif)
+        .status()
+        .expect("run diskutil");
+    assert!(
+        made.success(),
+        "INSTRUMENT: diskutil could not make an ASIF image"
+    );
+    let container = std::fs::read(&asif).unwrap();
+    assert_eq!(&container[..4], b"shdw", "INSTRUMENT: not an ASIF image");
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&image)
+            .unwrap();
+        f.write_all(&container).unwrap();
+        f.set_len(proxenos_sandbox::HARNESS_IMAGE_BYTES).unwrap();
+        f.sync_all().unwrap();
+    }
+
+    let created = harness
+        .backend
+        .create(
+            pass.clone(),
+            image_spec(&image),
+            user,
+            None,
+            session,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await;
+    let id = match created {
+        Ok(sandbox) => sandbox.id,
+        Err(SandboxError::Backend(text)) if text.contains("com.apple.security.virtualization") => {
+            crate::lifecycle_parity::parity_skip(
+                "native_macos_vm",
+                "test binary lacks virtualization entitlement",
+            );
+            return;
+        }
+        Err(SandboxError::Backend(text)) if text.contains("avf start") => {
+            println!("ASIF full file: REFUSED at start (the framework read the container): {text}");
+            return;
+        }
+        Err(other) => panic!("the launch failed outside the start: {other:?}"),
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let sectors = loop {
+        if let Some(n) = vdb_sectors(&log.0.lock().unwrap()) {
+            break n;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "INSTRUMENT: no `[vdb]` size line from the guest kernel within 20 s"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    let _ = harness
+        .backend
+        .destroy(pass, id, "full-file probe".into())
+        .await;
+    assert_eq!(
+        sectors,
+        proxenos_sandbox::HARNESS_IMAGE_BYTES / 512,
+        "the guest saw /dev/vdb as {sectors} sectors: the framework presented the guest's \
+         container, not the file"
+    );
+    println!("ASIF full file: RAW ({sectors} sectors)");
+}
