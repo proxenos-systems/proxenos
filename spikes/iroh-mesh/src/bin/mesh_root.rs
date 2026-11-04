@@ -445,13 +445,18 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
             Err(e) => anyhow::bail!("create {}: {e}", args.out.display()),
         };
         let dir = ArtifactsDir(args.artifacts.clone().expect("checked at parse"));
+        // Every file this run creates is recorded, so a failure removes
+        // exactly those and nothing an operator put there.
+        let mut created = Vec::new();
         let minted = pending_mints
             .iter()
-            .try_for_each(|mint| write_minted(&dir, mint))
+            .try_for_each(|mint| write_minted(&dir, mint, &mut created))
             .and_then(|()| Ok(out.write_all(&request_bytes)?));
         if let Err(e) = minted {
             drop(out);
-            let _ = std::fs::remove_file(&args.out);
+            for path in created.iter().chain([&args.out]) {
+                let _ = std::fs::remove_file(path);
+            }
             return Err(e);
         }
     } else if !write_new_file(&args.out, &request_bytes)? {

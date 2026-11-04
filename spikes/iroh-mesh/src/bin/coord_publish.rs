@@ -306,6 +306,9 @@ async fn main() -> anyhow::Result<()> {
     );
 
     // Judged before any network step: a wrong baseline refuses here.
+    let candidate_epoch = Membership::decode(&snapshot_bytes)
+        .map_err(|e| anyhow::anyhow!("--snapshot {}: {e}", args.snapshot.display()))?
+        .epoch;
     let (claim_for_publish, revoking) = match &args.previous {
         Some(path) => {
             let previous_bytes =
@@ -399,6 +402,25 @@ async fn main() -> anyhow::Result<()> {
                 "prefetch claim_epoch={claim_for_publish} answer={}",
                 fetch_arm(&prefetch)
             );
+            // A coordinator already serving an epoch between --previous and
+            // this one means --previous is not the snapshot this replaces: a
+            // member that epoch added and this one drops would show in no
+            // diff. Refuse before publishing (structural decode; the epoch is
+            // only compared, never trusted for anything else).
+            if args.previous.is_some()
+                && let Some(coord_response::Body::Newer(n)) = &prefetch.body
+                && let Ok(served) = Membership::decode(&n.snapshot)
+                && served.epoch < candidate_epoch
+            {
+                eprintln!(
+                    "--previous is epoch {claim_for_publish}, but the coordinator already serves \
+                     epoch {}, below the published {candidate_epoch}: --previous is not the \
+                     snapshot this one replaces; pass epoch {}'s snapshot",
+                    served.epoch, served.epoch
+                );
+                conn.close(proxenos_mesh::CLOSE_SHUTDOWN, b"done");
+                std::process::exit(2);
+            }
             println!("publish_sent ts_unix_ms={}", now_ms());
             let resp = round_trip(
                 &conn,

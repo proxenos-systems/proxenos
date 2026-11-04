@@ -111,43 +111,84 @@ fn coord_publish(args: &[&str]) -> Output {
         .unwrap()
 }
 
+/// agora's own hosted coordinator, after a restart: an empty registry. A
+/// tenant's slot comes back through the voucher path (`get_or_create`).
+struct Hosted {
+    registry: Arc<SlotRegistry>,
+    agora_id: [u8; 32],
+    hint: String,
+    token: CancellationToken,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Hosted {
+    async fn start(dir: &Path) -> Self {
+        let key_path = dir.join("agora.key");
+        write_owner_only(&key_path, "aa".repeat(32).as_bytes());
+        let key = proxenos_mesh::load_transport_key(&key_path).unwrap();
+        let registry = Arc::new(SlotRegistry::new(
+            VerifierPolicy::AllowDevSoftware,
+            120,
+            86_400,
+            Arc::new(EventLog::new(None)),
+        ));
+        let view: Arc<dyn MembershipView> = registry.clone();
+        let transport = Arc::new(
+            proxenos_mesh::endpoint::bind_endpoint_view(
+                &key,
+                vec![COORD_ALPN.to_vec()],
+                &[],
+                view,
+                true,
+                false,
+            )
+            .await
+            .unwrap(),
+        );
+        let hint = transport.bound_sockets()[0].to_string();
+        let token = CancellationToken::new();
+        let task = tokio::spawn(serve_hosted(
+            registry.clone(),
+            transport,
+            token.child_token(),
+        ));
+        Self {
+            registry,
+            agora_id: key.endpoint_id(),
+            hint,
+            token,
+            task,
+        }
+    }
+
+    async fn stop(self) {
+        self.token.cancel();
+        let _ = self.task.await;
+    }
+}
+
+/// Run `coord-publish` off the runtime's threads (the child blocks until it
+/// exits).
+async fn coord_publish_async(args: Vec<String>) -> Output {
+    tokio::task::spawn_blocking(move || {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        coord_publish(&args)
+    })
+    .await
+    .unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_revoking_publish_lands_on_a_hosted_relay_and_exits_4_until_confirmed() {
     let scratch = Scratch::new("hosted");
     let dir = &scratch.0;
 
-    // The hosted coordinator, after a restart: an empty registry. The tenant's
-    // slot comes back through the voucher path (`get_or_create`).
-    let key_path = dir.join("agora.key");
-    write_owner_only(&key_path, "aa".repeat(32).as_bytes());
-    let key = proxenos_mesh::load_transport_key(&key_path).unwrap();
-    let agora_id = key.endpoint_id();
-    let registry = Arc::new(SlotRegistry::new(
-        VerifierPolicy::AllowDevSoftware,
-        120,
-        86_400,
-        Arc::new(EventLog::new(None)),
-    ));
-    let view: Arc<dyn MembershipView> = registry.clone();
-    let transport = Arc::new(
-        proxenos_mesh::endpoint::bind_endpoint_view(
-            &key,
-            vec![COORD_ALPN.to_vec()],
-            &[],
-            view,
-            true,
-            false,
-        )
-        .await
-        .unwrap(),
+    let hosted = Hosted::start(dir).await;
+    let (registry, agora_id, hint) = (
+        hosted.registry.clone(),
+        hosted.agora_id,
+        hosted.hint.clone(),
     );
-    let hint = transport.bound_sockets()[0].to_string();
-    let token = CancellationToken::new();
-    let task = tokio::spawn(serve_hosted(
-        registry.clone(),
-        transport,
-        token.child_token(),
-    ));
 
     let root = MeshRoot::generate();
     let root_pub = root.root_public_sec1();
@@ -222,8 +263,7 @@ async fn a_revoking_publish_lands_on_a_hosted_relay_and_exits_4_until_confirmed(
     assert!(stdout.contains("durable=confirmed"), "{stdout}");
     assert_eq!(confirmed.status.code(), Some(0));
 
-    token.cancel();
-    let _ = task.await;
+    hosted.stop().await;
 }
 
 /// A revoking publish that does not STATE its coordinator refuses with usage
@@ -267,4 +307,82 @@ fn a_revoking_publish_without_a_stated_target_refuses_before_dialing() {
     );
     assert!(stderr.contains("--target hosted|self-hosted"), "{stderr}");
     assert!(!String::from_utf8_lossy(&out.stdout).contains("publish_sent"));
+}
+
+/// `--previous` must be the snapshot the published one REPLACES. Here E2 added
+/// X and E3 drops it; passing E1 as `--previous` would show no drop, so the
+/// tool, seeing the coordinator already serve E2 (above E1, below E3), refuses
+/// with usage before publishing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_previous_older_than_the_served_epoch_refuses_before_publishing() {
+    let scratch = Scratch::new("skip");
+    let dir = &scratch.0;
+    let hosted = Hosted::start(dir).await;
+    let root = MeshRoot::generate();
+    let root_pub = root.root_public_sec1();
+    hosted.registry.get_or_create(&root_pub, now_unix());
+    let agora = (hosted.agora_id, "00000000-0000-4000-8000-00000000a90a");
+    let b = (id(0x72), "00000000-0000-4000-8000-000000000072");
+    let x = (id(0x78), "00000000-0000-4000-8000-000000000078");
+    std::fs::write(dir.join("e1.bin"), snapshot(&root, 1, &[agora, b], &[])).unwrap();
+    std::fs::write(dir.join("e2.bin"), snapshot(&root, 2, &[agora, b, x], &[])).unwrap();
+    std::fs::write(dir.join("e3.bin"), snapshot(&root, 3, &[agora, b], &[])).unwrap();
+    std::fs::write(dir.join("root.sec1"), &root_pub).unwrap();
+    write_owner_only(&dir.join("b.secret"), "72".repeat(32).as_bytes());
+    let agora_hex: String = hosted.agora_id.iter().map(|v| format!("{v:02x}")).collect();
+    let publish = |snapshot: &str, previous: &str| -> Vec<String> {
+        [
+            "publish",
+            "--snapshot",
+            dir.join(snapshot).to_str().unwrap(),
+            "--secret",
+            dir.join("b.secret").to_str().unwrap(),
+            "--root-pub",
+            dir.join("root.sec1").to_str().unwrap(),
+            "--agora-id",
+            &agora_hex,
+            "--hint",
+            &hosted.hint,
+            "--previous",
+            dir.join(previous).to_str().unwrap(),
+            "--policy",
+            "allow-dev-software",
+            "--target",
+            "self-hosted",
+        ]
+        .iter()
+        .map(|a| (*a).to_owned())
+        .collect()
+    };
+
+    // E2 adds X over E1: no revocation, it lands.
+    let added = coord_publish_async(publish("e2.bin", "e1.bin")).await;
+    assert_eq!(
+        added.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+
+    // E3 drops X, but names E1 as --previous: refused, nothing published.
+    let skipped = coord_publish_async(publish("e3.bin", "e1.bin")).await;
+    let stderr = String::from_utf8_lossy(&skipped.stderr);
+    assert_eq!(skipped.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("not the snapshot this one replaces"),
+        "{stderr}"
+    );
+    assert!(!String::from_utf8_lossy(&skipped.stdout).contains("publish_sent"));
+    assert_eq!(
+        hosted
+            .registry
+            .resolve_by_authority(&root_pub)
+            .unwrap()
+            .coord_state()
+            .epoch(),
+        2,
+        "E3 was never published"
+    );
+
+    hosted.stop().await;
 }

@@ -23,10 +23,11 @@
 //!
 //! Nothing here writes until [`write_minted`], and the composer calls that
 //! only after every other fallible step has passed, so a refused run leaves no
-//! new file behind. A failure INSIDE [`write_minted`] can still leave part of
-//! a seat's files; the next run then refuses that seat under either flag,
-//! by name, and the operator cleans it up. Nothing is renamed into place:
-//! the stated intent is what makes a partial state loud.
+//! new file behind. [`write_minted`] records every file it creates, and the
+//! composer removes exactly those (and its `--out`) when a later write fails,
+//! so a failed run leaves none of them either. Only a process killed mid-write
+//! can leave a partial seat (or an empty `--out`); that state is not detected,
+//! and the operator removes it by hand.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -261,20 +262,39 @@ pub fn prepare_new_seat(
 /// Write one minted seat's files: the two secrets (0600 on Unix; a Windows
 /// composer gets the directory's inherited ACL), then the two public
 /// convenience files. `create_new` refuses to overwrite anything.
-pub fn write_minted(dir: &ArtifactsDir, mint: &PendingMint) -> anyhow::Result<()> {
+///
+/// Every file it creates is pushed onto `created` as soon as it exists, so a
+/// caller can remove exactly what this run made when a later step fails.
+pub fn write_minted(
+    dir: &ArtifactsDir,
+    mint: &PendingMint,
+    created: &mut Vec<PathBuf>,
+) -> anyhow::Result<()> {
     std::fs::create_dir_all(&dir.0)?;
     let name = &mint.name;
     let (endpoint_hex, capability_hex) = (&mint.endpoint_hex, &mint.capability_hex);
-    write_0600(
-        &dir.secret_path(name),
-        hex_encode(&mint.transport_seed).as_bytes(),
-    )?;
-    write_0600(
-        &dir.capability_secret_path(name),
-        hex_encode(&mint.capability_seed).as_bytes(),
-    )?;
-    write_new(&dir.endpoint_id_path(name), endpoint_hex.as_bytes())?;
-    write_new(&dir.capability_pub_path(name), capability_hex.as_bytes())?;
+    let files: [(PathBuf, String, bool); 4] = [
+        (
+            dir.secret_path(name),
+            hex_encode(&mint.transport_seed),
+            true,
+        ),
+        (
+            dir.capability_secret_path(name),
+            hex_encode(&mint.capability_seed),
+            true,
+        ),
+        (dir.endpoint_id_path(name), endpoint_hex.clone(), false),
+        (dir.capability_pub_path(name), capability_hex.clone(), false),
+    ];
+    for (path, text, secret) in files {
+        if secret {
+            write_0600(&path, text.as_bytes())?;
+        } else {
+            write_new(&path, text.as_bytes())?;
+        }
+        created.push(path);
+    }
     println!("{name}: endpoint_id={endpoint_hex} capability_pubkey={capability_hex} (minted)");
     Ok(())
 }
@@ -407,7 +427,7 @@ mod tests {
         let tmp = Scratch::new("t");
         let dir = ArtifactsDir(tmp.0.clone());
         let first = prepare_new_seat(&dir, "frigg", KeyIntent::Mint).unwrap();
-        write_minted(&dir, first.mint.as_ref().unwrap()).unwrap();
+        write_minted(&dir, first.mint.as_ref().unwrap(), &mut Vec::new()).unwrap();
         let before = listing(&tmp.0);
 
         let again = prepare_new_seat(&dir, "frigg", KeyIntent::Mint)
@@ -443,12 +463,30 @@ mod tests {
         let tmp = Scratch::new("stale-pub");
         let dir = ArtifactsDir(tmp.0.clone());
         let first = prepare_new_seat(&dir, "odin", KeyIntent::Mint).unwrap();
-        write_minted(&dir, first.mint.as_ref().unwrap()).unwrap();
+        write_minted(&dir, first.mint.as_ref().unwrap(), &mut Vec::new()).unwrap();
         std::fs::write(dir.endpoint_id_path("odin"), "00".repeat(32)).unwrap();
         let err = prepare_new_seat(&dir, "odin", KeyIntent::Adopt)
             .err()
             .expect("a contradicting endpoint-id must refuse --adopt");
         assert!(err.to_string().contains("odin.endpoint-id"), "{err}");
+    }
+
+    /// A write that fails partway reports exactly the files it had created, so
+    /// the composer can remove them (and only them). Here the endpoint-id file
+    /// appears between preparing and writing, so the third write fails.
+    #[test]
+    fn a_partial_mint_reports_exactly_the_files_it_created() {
+        let tmp = Scratch::new("partial");
+        let dir = ArtifactsDir(tmp.0.clone());
+        let pending = prepare_new_seat(&dir, "lab", KeyIntent::Mint).unwrap();
+        std::fs::write(dir.endpoint_id_path("lab"), "operator's").unwrap();
+        let mut created = Vec::new();
+        assert!(write_minted(&dir, pending.mint.as_ref().unwrap(), &mut created).is_err());
+        assert_eq!(
+            created,
+            vec![dir.secret_path("lab"), dir.capability_secret_path("lab")],
+            "the two secrets it made, never the file it found"
+        );
     }
 
     /// `prepare_new_seat` with `Mint` generates in memory only.
@@ -458,7 +496,7 @@ mod tests {
         let dir = ArtifactsDir(tmp.0.clone());
         let pending = prepare_new_seat(&dir, "lab", KeyIntent::Mint).unwrap();
         assert!(listing(&tmp.0).is_empty());
-        write_minted(&dir, pending.mint.as_ref().unwrap()).unwrap();
+        write_minted(&dir, pending.mint.as_ref().unwrap(), &mut Vec::new()).unwrap();
         assert_eq!(
             listing(&tmp.0),
             names(&[

@@ -118,22 +118,28 @@ pub fn revocations(previous: &Membership, candidate: &Membership) -> anyhow::Res
 /// A hosted tenant (`--target hosted`) has no boot file and
 /// no durable step: the relay's restart window is the operator's accepted risk
 /// (`owed/release-readiness/t13/48`), and a hosted SIGHUP clears every tenant's
-/// epoch floors, so plain reload advice is never given there.
+/// epoch floors. Neither target is told to reload: the publish already
+/// installed the epoch, so the durable step is the file alone.
 pub fn durable_step(hosted: bool) -> &'static str {
+    // No reload, on either target: a publish answered `Installed` already put
+    // this epoch in the coordinator's RAM, so a SIGHUP would only re-read the
+    // file into the AlreadyCurrent no-op, and on a hosted relay it would also
+    // clear every tenant's epoch floors (agora `clear_epoch_floors`).
     if hosted {
         "This publish revokes, and the hosted relay keeps membership in memory only: \
          after a relay restart, the revoked device can be admitted again until a current \
          member that is also in its old snapshot reconnects \
          (owed/release-readiness/t13/48). There is no durable step for a tenant to take. \
          Only the relay's own operator, whose mesh is its boot-seeded slot, has one: \
-         refresh boot_snapshot, then reload, knowing a hosted SIGHUP also clears every \
-         tenant's epoch floors. Pass --durable-confirmed to acknowledge it."
+         refresh boot_snapshot (owned by the service account). Do not signal or restart \
+         the relay for it: the publish already installed the epoch, and a restart reads \
+         the file. Pass --durable-confirmed to acknowledge it."
     } else {
         "This publish revokes, and it is NOT durable yet: agora keeps membership in memory \
          and restarts onto its boot file, so the revoked device is admitted again at the \
          next restart. Copy this snapshot over agora's boot_snapshot (owned by the service \
-         account), then `systemctl reload` agora (SIGHUP re-reads it; never `restart`). \
-         Then pass --durable-confirmed."
+         account). Nothing else is needed: the publish already installed the epoch, and a \
+         restart reads the file. Then pass --durable-confirmed."
     }
 }
 
@@ -196,20 +202,19 @@ mod tests {
         }
     }
 
-    /// The hosted text never advises a plain reload; the self-hosted one names
-    /// the boot file, the reload and never `restart`.
+    /// Neither target is told to reload: after an `Installed` publish a SIGHUP
+    /// is a no-op for durability, and on a hosted relay it clears every
+    /// tenant's epoch floors. Both name the boot file; the hosted text names
+    /// the restart window.
     #[test]
     fn the_durable_step_fits_the_target() {
         let hosted = durable_step(true);
-        assert!(
-            hosted.contains("t13/48") && hosted.contains("clears every"),
-            "{hosted}"
-        );
-        assert!(!hosted.contains("systemctl reload"), "{hosted}");
+        assert!(hosted.contains("t13/48"), "{hosted}");
         let own = durable_step(false);
-        assert!(
-            own.contains("boot_snapshot") && own.contains("systemctl reload"),
-            "{own}"
-        );
+        for text in [hosted, own] {
+            assert!(text.contains("boot_snapshot"), "{text}");
+            assert!(!text.contains("reload"), "no reload advice: {text}");
+            assert!(!text.contains("SIGHUP"), "no reload advice: {text}");
+        }
     }
 }
