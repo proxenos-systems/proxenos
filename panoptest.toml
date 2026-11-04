@@ -20,8 +20,11 @@ runs = 100
 
 # --- preparation ------------------------------------------------------------
 
-# Metrics: every run is tallied in .git/panoptest/metrics, shared by all
-# worktrees (`panoptest metrics`, MCP `get_metrics`; the `testing` skill).
+# Metrics: every run from a tree with this table is tallied in
+# .git/panoptest/metrics, shared by all worktrees (`panoptest metrics`, MCP
+# `get_metrics`; the `testing` skill). On odin and mjolnir, whose trees have
+# no .git, it goes to the tree's own .panoptest/metrics instead (the skill
+# says what that ledger can and cannot show).
 # Needs panoptest 0.6.0-dev or later on every machine that reads this file
 # (the Mac, odin, mjolnir — tools/fleet/README.md): 0.5.0 refuses this
 # table, and with it every suite here.

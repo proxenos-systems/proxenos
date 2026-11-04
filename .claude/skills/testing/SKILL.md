@@ -191,16 +191,28 @@ regex: a bare mutant name can match none ("Found 0 mutants", exit 0) or many,
 so use the printed, escaped form. Quote the script's summary line and each
 re-run's next to the sweep's.
 
-**Metrics: is panoptest helping?** Every run is tallied in
-`.git/panoptest/metrics/` (one history for all worktrees, kept when a
-worktree goes). `panoptest metrics [--since DATE] [--json]` or MCP
+**Metrics: is panoptest helping?** Every suite run from a tree whose
+`panoptest.toml` has `[metrics] enabled = true` — or anywhere with
+`PANOPTEST_METRICS=on` (a branch cut before that table records nothing,
+silently, until it merges `main`) — is tallied in `.git/panoptest/metrics/`
+(one history for all worktrees, kept when a worktree goes). On odin or
+mjolnir, whose trees have no `.git`, it goes to that tree's
+`.panoptest/metrics/` instead: outside this history, deleted by the next
+`remote-gate` promote (`rsync --delete`) or when `remote-sh` exits, and with
+no git there is no tree fingerprint, so every catch there reads
+`unverified` — quote only runs and instrument errors from a box.
+`panoptest metrics [--since DATE] [--json]` or MCP
 `get_metrics` reports runs by verdict, instrument errors by reason (runs that
 would have read green while measuring nothing), and mutation gaps:
 `gaps.closed` = the same suite and args caught a missed mutant at the same
 line:col after the content changed; `gaps.closed_any_scope` adds catches by
 another suite or at another position. Quote the two together — the strict
 one runs low by design — and remember they measure tests getting stronger,
-not bugs prevented (that is the `Introduced-in:` trailer, CLAUDE.md). After
+not bugs prevented (that is the `Introduced-in:` trailer, CLAUDE.md). Under a
+parallel sweep `closed` can still overcount: `CARGO_MUTANTS_JOBS` is not
+part of the suite's args, so a load-killed test reads as a same-scope catch;
+a closure whose sweep the attribution check flags is no fix until its re-run
+alone reports it caught. After
 upgrading panoptest, check `skipped_lines` reads 0. `PANOPTEST_METRICS=off`
 records nothing for one run. Every machine that reads this registry needs
 panoptest 0.6.0-dev or later — the Mac, odin and mjolnir run it
