@@ -1281,9 +1281,9 @@ async fn vm_harness_image_is_raw_whatever_its_first_sector_says() {
             &pass,
             writer,
             &format!(
-                "printf '{octal}' > /tmp/h && [ \"$(wc -c < /tmp/h)\" = 512 ] && \
-                 dd if=/tmp/h of=/dev/vdb bs=512 count=1 oflag=direct conv=notrunc,fsync \
-                 2>/dev/null && sync"
+                "[ \"$(printf '{octal}' | wc -c)\" = 512 ] && \
+                 printf '{octal}' | dd of=/dev/vdb bs=512 count=1 iflag=fullblock \
+                 oflag=direct conv=notrunc,fsync 2>/dev/null && sync"
             ),
         )
         .await
