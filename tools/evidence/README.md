@@ -164,6 +164,9 @@ block backticks at its rev (the ids `--scrape-splices` collects), in the block's
 The verdict object only: never logs or artifacts (about 1.1 KB per run measured, against about
 100 KB for a full run directory). The bytes are panoptest's, minified; the run's worktree root becomes
 `<worktree>` and the home directory `~`, and a line still holding either, or any other home directory, after that is refused. Both are shortened only where a separator or the string's end follows them; any other occurrence (`<root>:`, a sibling such as `<root>+2`) is refused, not rewritten, so a run whose strings hold one must be re-run from a differently named tree (operator-approved wording, 2026-11-03 (rr-cited-run-verdicts-15)).
+`--home <path>` (repeatable; default the local home) names each home directory to shorten, for a
+record whose cited runs come from more than one host; every other home-shaped string is still
+refused (operator-approved wording, 2026-11-04 (rr-b20-record-5)).
 panoptest records environment variable NAMES only, never values (measured on a real run; the
 self-test keeps that sample). `verdicts` writes nothing when any cited id is found nowhere, and names
 each one.

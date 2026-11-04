@@ -19,7 +19,7 @@
 //   node tools/evidence/evidence.mjs validate              # CI: docs-tracker; the pre-push `evidence` lane
 //   node tools/evidence/evidence.mjs resolve M4.2 SR-1     # print the close text a criterion points at
 //   node tools/evidence/evidence.mjs touched <base> [<head>] # CI: docs-tracker on PRs; a cited pin edited needs `Re-verified:`
-//   node tools/evidence/evidence.mjs verdicts --record T9v [--root <abs worktree>] [--from <dir>]... [--out <file>]
+//   node tools/evidence/evidence.mjs verdicts --record T9v [--root <abs worktree>] [--from <dir>]... [--home <dir>]... [--out <file>]
 //        # each cited run's verdict beside its record; `validate` checks it is there
 //   node tools/evidence/evidence.mjs --self-test           # hermetic
 //
@@ -374,6 +374,10 @@ export function collectVerdicts({ repo = REPO, scopes = SCOPES, record, show, fr
   if (!/^[0-9a-f]{8,40}$/.test(rev ?? "")) throw new Error(`${record}'s criteria_source.rev is ${JSON.stringify(rev)}`);
   const { file, idPattern, end } = sourceOf(reg, record);
   const ids = parseBlock(readAtRev(repo, rev, file), reg.records[record].anchor, idPattern, end).splices;
+  // `home` is one directory or several: a record whose cited runs came from
+  // more than one host names each host's home (`--home`, repeatable), longest
+  // first so a home nested in another is shortened whole.
+  const homes = [home].flat().filter((h) => typeof h === "string" && h.length > 1).sort((a, b) => b.length - a.length);
   const lines = [];
   const sources = [];
   const missing = [];
@@ -396,12 +400,12 @@ export function collectVerdicts({ repo = REPO, scopes = SCOPES, record, show, fr
     // (`<root>:`, a sibling) is left in place and refused below, never guessed.
     const at = (path, after) => new RegExp(path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + after, "g");
     for (const r of [...new Set(roots)].sort((a, b) => b.length - a.length)) text = text.replace(at(JSON.stringify(r).slice(1, -1), String.raw`(?=/|\\|")`), "<worktree>");
-    if (home && home.length > 1) text = text.replace(at(JSON.stringify(home).slice(1, -1), String.raw`(?=/|\\|")`), "~");
+    for (const h of homes) text = text.replace(at(JSON.stringify(h).slice(1, -1), String.raw`(?=/|\\|")`), "~");
     // Read back as values, so a path spelled with other escapes is seen too.
     const strings = [];
     const walk = (v) => { if (typeof v === "string") strings.push(v); else if (v && typeof v === "object") Object.values(v).forEach(walk); };
     walk(JSON.parse(text));
-    const left = [...roots, ...(home && home.length > 1 ? [home] : [])].find((p) => strings.some((x) => x.includes(p)));
+    const left = [...roots, ...homes].find((p) => strings.some((x) => x.includes(p)));
     if (left !== undefined) throw new Error(`the ${source} object for ${id} still holds the local path ${JSON.stringify(left)} after shortening — nothing written`);
     // Any other home directory too: a run copied from another host carries
     // that host's paths, which neither shortening knows.
@@ -779,7 +783,7 @@ const USAGE = `usage: evidence.mjs build --record NAME --rev SHA --base FILE [--
        evidence.mjs validate
        evidence.mjs resolve NAME ID
        evidence.mjs touched BASE [HEAD]
-       evidence.mjs verdicts --record NAME [--root DIR] [--from DIR]... [--out FILE]
+       evidence.mjs verdicts --record NAME [--root DIR] [--from DIR]... [--home DIR]... [--out FILE]
        evidence.mjs --self-test`;
 
 // What one `panoptest show <id> --json` answered. Its exit code is the stored
@@ -820,9 +824,10 @@ function main(argv) {
     return;
   }
   if (cmd === "verdicts") {
-    const opts = { from: [] };
+    const opts = { from: [], home: [] };
     for (let i = 0; i < rest.length; i += 1) {
       if (rest[i] === "--from" && i + 1 < rest.length) opts.from.push(resolve(rest[++i]));
+      else if (rest[i] === "--home" && i + 1 < rest.length) opts.home.push(rest[++i]);
       else if (["--record", "--root", "--out"].includes(rest[i]) && i + 1 < rest.length) opts[rest[i].slice(2)] = rest[++i];
       else { console.error(USAGE); process.exit(2); }
     }
@@ -839,7 +844,7 @@ function main(argv) {
       process.exit(2);
     }
     const root = resolve(opts.root ?? process.cwd());
-    const got = collectVerdicts({ record: opts.record, show: panoptestShow(root), from: opts.from, home: homedir() });
+    const got = collectVerdicts({ record: opts.record, show: panoptestShow(root), from: opts.from, home: opts.home.length ? opts.home : homedir() });
     if (got.missing.length) {
       for (const id of got.missing) console.error(`FAIL: ${id}: no stored run under ${root}, and no ${id}/meta.json under ${opts.from.join(", ") || "any --from"}`);
       console.error(`nothing written: ${got.missing.length} of ${got.ids.length} cited runs were not found`);
@@ -1079,6 +1084,13 @@ function selfTest() {
       const boxed = run(r1, "met").replace('"argv": ["cargo", ', `"argv": ["cargo", ${JSON.stringify(other)}, `);
       expectThrow(`another host's home (${other})`, "holds the home directory", () => collectVerdicts({ ...opts, record: "T1.1", show: () => boxed, home }));
     }
+    // A record whose runs came from two hosts: each host's home is named,
+    // and a line holding both is shortened whole; with either home alone the
+    // other is refused, as it is for any home not named.
+    const twoHost = `{"context":{"config_root":"/srv/r/wt","git":{"common_dir":"/Users/someone/repo/.git"}},"run_id":"${r1}","target":{"argv":["panoptest:/home/box/fleet/x"]},"verdict":{"kind":"met"}}`;
+    const both = collectVerdicts({ ...opts, record: "T1.1", show: () => twoHost, home: ["/home/box", "/Users/someone"] }).lines[0];
+    if (!both.includes('"common_dir":"~/repo/.git"') || !both.includes('"argv":["panoptest:~/fleet/x"]')) throw new Error(`self-test: a two-host line was not shortened: ${both}`);
+    for (const one of ["/home/box", "/Users/someone"]) expectThrow(`a two-host line with one home (${one})`, "holds the home directory", () => collectVerdicts({ ...opts, record: "T1.1", show: () => twoHost, home: one }));
     // A local path that survives shortening (here: a home the record spells
     // with a JSON escape) refuses the line rather than committing it.
     const escaped = run(r1, "met").replace(JSON.stringify(`${home}/repo/.git`), JSON.stringify(`${home}/repo/.git`).replace(/\//g, "\\/"));
