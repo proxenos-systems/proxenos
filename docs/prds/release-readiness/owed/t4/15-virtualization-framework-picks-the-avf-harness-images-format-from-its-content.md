@@ -37,8 +37,9 @@ own next launch; the 1 GB attach is a size confusion.
 ## Bounds
 
 - Nothing ships it today: the AVF attach is OFF behind `proxenos_sandbox::AVF_HARNESS_IMAGE`, and
-  macOS keeps its virtio-fs harness folder. The severity reads as major if the attach ever ships
-  as built (proxenos-cf's read, 2026-11-03). The label is the arbiter's or the operator's to rule.
+  macOS keeps its virtio-fs harness folder. Severity moderate (operator, 2026-11-03), beside
+  proxenos-cf's major-if-shipped read: the severity reads as major if the attach ever ships as
+  built.
 - Measured for ASIF, qcow2 and VHDX only, on one macOS version. Other container formats, and what
   the framework's ASIF parser does with hostile metadata, are not measured.
 - The two legs are an opt-in measurement (`PROXENOS_AVF_FORMAT_PROBE=1`, outside `scripts/gate.sh
