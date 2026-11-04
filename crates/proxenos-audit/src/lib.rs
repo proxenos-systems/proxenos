@@ -1076,6 +1076,154 @@ const _: () = {
     }
 };
 
+/// The fixed gloss each [`NETWORK_DENIAL_REASONS`] member carries into a
+/// sandbox's egress refusal notice (release-readiness refusal legibility,
+/// `future/0214`): the `meaning="…"` field of `/run/proxenos/egress-refusal`,
+/// beside the reason a refused CONNECT also names in its status line. Each
+/// gloss says what happened and who can change it, and never invites a blind
+/// retry where retrying cannot help ("deny text names the actor": the remedy is
+/// your user's, in the recipe editor, never the agent's).
+///
+/// A BIJECTION with [`NETWORK_DENIAL_REASONS`], held at compile time under the
+/// same content rule as [`AGENT_REFUSAL_GLOSSES`] (non-empty, at most
+/// [`NETWORK_DENIAL_GLOSS_MAX_BYTES`] bytes of printable ASCII, no `"` or
+/// `\`), so a reason append cannot land without its gloss. Four reasons are
+/// registered but never emitted by the egress proxy today
+/// (`protocol_not_allowed`, `mitm_with_brokered_credentials`,
+/// `bandwidth_exceeded`, `destination_unreachable`); they carry a gloss for the
+/// bijection.
+///
+/// The words are UI copy, changeable without a version bump (the notice is
+/// versioned by its first token), and every one is the operator's: these are
+/// DRAFTS until the operator rules on the set.
+pub const NETWORK_DENIAL_GLOSSES: &[(&str, &str)] = &[
+    (
+        "destination_not_in_policy",
+        "this sandbox's recipe does not allow this destination; your user can add it, or its host group, in the recipe editor; retrying unchanged fails again",
+    ),
+    (
+        "protocol_not_allowed",
+        "the recipe allows this host but not this protocol or port; your user can change it in the recipe editor; retrying unchanged fails again",
+    ),
+    (
+        "capability_revoked",
+        "this sandbox's network permission was revoked; your user must reissue it or relaunch the sandbox; do not retry until they do",
+    ),
+    (
+        "capability_expired",
+        "this sandbox's network permission expired; your user must reissue it or relaunch the sandbox; do not retry until they do",
+    ),
+    (
+        "policy_disagrees_with_capability",
+        "this sandbox's network policy no longer matches its permission; your user must relaunch the sandbox; retrying unchanged fails again",
+    ),
+    (
+        "mitm_with_brokered_credentials",
+        "egress never inspects or rewrites a connection that would carry brokered credentials; retrying unchanged fails again",
+    ),
+    (
+        "bandwidth_exceeded",
+        "this sandbox used its network allowance; your user can raise it; do not retry until they do",
+    ),
+    (
+        "dns_resolution_failed",
+        "the host could not resolve this name (no answer, or the lookup timed out); it may be temporary, so one later retry is reasonable",
+    ),
+    (
+        "destination_unreachable",
+        "the destination did not answer; it may be down, so one later retry is reasonable",
+    ),
+    (
+        "internal",
+        "Proxenos failed internally while judging this connection; tell your user; one later retry may work",
+    ),
+    (
+        "mesh_unavailable",
+        "this host's fleet mesh is not running, so no fleet seat is reachable; your user can start it; do not retry until they do",
+    ),
+    (
+        "mesh_self_target",
+        "this fleet seat is the machine this sandbox runs on; it is not reachable as a seat; retrying fails again",
+    ),
+    (
+        "mesh_seat_unpinned",
+        "this host holds no host-key pin for that seat; your user must ssh to it once from the host, then relaunch the sandbox",
+    ),
+    (
+        "mesh_stream_limit",
+        "this sandbox already holds its maximum number of fleet connections; close one before opening another",
+    ),
+    (
+        "destination_address_forbidden",
+        "the name resolves to an address egress never allows (loopback, link-local, multicast and similar); retrying fails again",
+    ),
+    (
+        "destination_address_private",
+        "the name resolves to a private address; your user can allow private addresses for this destination in the recipe editor; do not retry until they do",
+    ),
+];
+
+/// The longest gloss [`NETWORK_DENIAL_GLOSSES`] admits, in bytes: the same
+/// sanity bound as [`AGENT_REFUSAL_GLOSS_MAX_BYTES`], for the same reason (a
+/// notice line an agent reads whole). It also sizes the egress notice file's
+/// bound, so raising it grows the VM guest's run-dir budget with it.
+pub const NETWORK_DENIAL_GLOSS_MAX_BYTES: usize = 160;
+
+/// The gloss for a registered network denial reason, or `None` for any other
+/// string. `None` is unreachable for a reason the egress proxy emits — each is
+/// in [`NETWORK_DENIAL_REASONS`], and the table is a compile-time bijection
+/// with it.
+pub fn network_denial_gloss(reason: &str) -> Option<&'static str> {
+    NETWORK_DENIAL_GLOSSES
+        .iter()
+        .find(|(registered, _)| *registered == reason)
+        .map(|(_, gloss)| *gloss)
+}
+
+/// The egress notice's completeness rule, as a build failure:
+/// [`NETWORK_DENIAL_GLOSSES`] is a bijection with [`NETWORK_DENIAL_REASONS`]
+/// and every gloss obeys the content rule.
+const _: () = {
+    assert!(
+        NETWORK_DENIAL_GLOSSES.len() == NETWORK_DENIAL_REASONS.len(),
+        "NETWORK_DENIAL_GLOSSES must hold exactly one gloss per NETWORK_DENIAL_REASONS entry"
+    );
+    let mut r = 0;
+    while r < NETWORK_DENIAL_REASONS.len() {
+        let mut found = 0;
+        let mut g = 0;
+        while g < NETWORK_DENIAL_GLOSSES.len() {
+            if const_str_eq(NETWORK_DENIAL_GLOSSES[g].0, NETWORK_DENIAL_REASONS[r]) {
+                found += 1;
+            }
+            g += 1;
+        }
+        assert!(
+            found == 1,
+            "every NETWORK_DENIAL_REASONS entry needs exactly one NETWORK_DENIAL_GLOSSES entry"
+        );
+        r += 1;
+    }
+    let mut g = 0;
+    while g < NETWORK_DENIAL_GLOSSES.len() {
+        let gloss = NETWORK_DENIAL_GLOSSES[g].1.as_bytes();
+        assert!(
+            !gloss.is_empty() && gloss.len() <= NETWORK_DENIAL_GLOSS_MAX_BYTES,
+            "a network denial gloss must be non-empty and at most NETWORK_DENIAL_GLOSS_MAX_BYTES"
+        );
+        let mut i = 0;
+        while i < gloss.len() {
+            let b = gloss[i];
+            assert!(
+                b >= 0x20 && b <= 0x7e && b != b'"' && b != b'\\',
+                "a network denial gloss must be printable ASCII with no quote or backslash"
+            );
+            i += 1;
+        }
+        g += 1;
+    }
+};
+
 /// Append-only reason-string set for
 /// [`proxenos_proto::audit::PoolRemovedPayload`]. Mirrors the comment block in
 /// `proto/audit_events.proto`. Adding a reason here is permitted; renaming or
@@ -1589,6 +1737,42 @@ mod tests {
             ),
             "the PRD's drafted gloss (§The normative surface), verbatim"
         );
+    }
+
+    /// The runtime twin of the compile-time bijection beside
+    /// [`NETWORK_DENIAL_GLOSSES`] (`future/0214`): every registered network
+    /// denial reason resolves to its gloss and nothing else does, and the
+    /// content rule holds. The `const` block is the build guard; this is the
+    /// pin a splice can red.
+    #[test]
+    fn network_denial_glosses_cover_every_registered_reason() {
+        let reasons: std::collections::BTreeSet<&str> =
+            NETWORK_DENIAL_REASONS.iter().copied().collect();
+        let glossed: std::collections::BTreeSet<&str> =
+            NETWORK_DENIAL_GLOSSES.iter().map(|(r, _)| *r).collect();
+        assert_eq!(
+            glossed.len(),
+            NETWORK_DENIAL_GLOSSES.len(),
+            "a duplicate gloss"
+        );
+        assert_eq!(glossed, reasons);
+        for reason in NETWORK_DENIAL_REASONS {
+            let gloss =
+                network_denial_gloss(reason).unwrap_or_else(|| panic!("{reason} has no gloss"));
+            assert!(
+                !gloss.is_empty() && gloss.len() <= NETWORK_DENIAL_GLOSS_MAX_BYTES,
+                "{reason}: {gloss}"
+            );
+            assert!(
+                gloss
+                    .bytes()
+                    .all(|b| (0x20..=0x7e).contains(&b) && b != b'"' && b != b'\\'),
+                "{reason}: {gloss}"
+            );
+        }
+        for unregistered in ["", "not_a_reason", "DESTINATION_NOT_IN_POLICY", "internal "] {
+            assert_eq!(network_denial_gloss(unregistered), None, "{unregistered:?}");
+        }
     }
 
     /// The operator's ruling on the glosses (2026-10-05, applied by the
