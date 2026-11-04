@@ -2,7 +2,7 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
-> **Filed:** 2026-11-04 — rr-advisories-lane builder (the advisories drill), by the operator ruling of 2026-11-04 (the advisories-lane plan, its question 9)
+> **Filed:** 2026-11-04 — rr-advisories-lane builder (the advisories drill), by the operator ruling of 2026-11-04 (advlane-3 Q9: the advisories-lane plan, its question 9)
 
 ## The gap
 
@@ -33,9 +33,14 @@ What was not found:
 - No later post confirming the removal.
 - No date after which a `node20`-declared action is refused outright.
 
-So there is no hard deadline today. The trigger is either of two, whichever comes first:
-- a GitHub notice that `node20`-declared actions will be refused, or one failing in a lane;
-- the go-public gate.
+**The risk:** GitHub's own removal date has passed, so a refusal can arrive without further
+notice. If it does, all 45 artifact steps fail at once, `release.yml` included, and nothing is
+staged for the bump. So the trigger is the first of three:
+- the next release cut (`release.yml`);
+- the go-public gate;
+- a GitHub notice that `node20`-declared actions will be refused.
+
+A failing lane is the outage this item exists to avoid, not its trigger.
 
 ## Bounds
 
@@ -45,8 +50,11 @@ So there is no hard deadline today. The trigger is either of two, whichever come
   - download-artifact v7.0.0 and later, up to **v8.0.2** (2026-10-07).
 - **Self-hosted runners must be new enough.** The v6/v7 release notes say each "requires a
   minimum Actions Runner version of 2.327.1".
-  - Five self-hosted runners are registered: frigg-1, fulla, hlin-1, saga, syn-1.
-  - Their runner versions were not read; the repo runners API returns none.
+  - The repo runners API (`gh api repos/proxenos-systems/proxenos/actions/runners`, read
+    2026-11-04) lists five self-hosted runners: frigg-1, fulla, hlin-1, saga and syn-1.
+  - All five are online and report runner version 2.338.2, so the floor is met today. frigg-1
+    and fulla are CI runners; the 2026-09-30 trim moved their hosts' mesh seats, not these runner
+    registrations.
 - **The lane is on, with two facts still ASSUMED.**
   - The advisories lane was re-enabled on 2026-11-04, by the operator's ruling of that day. That
     followed a drill that passed the happy path: run 41914402338, whose verify job logged one
@@ -58,7 +66,8 @@ So there is no hard deadline today. The trigger is either of two, whichever come
 - **The test that measures those two facts is an adversarial drill.** It is a never-merged branch
   whose workflow forges a `VERIFIED-SHA256` line in the fix job and uploads a second
   `bun-autofix-verified`.
-  - The operator's ruling of 2026-11-04 (the advisories-lane plan, its question 8) orders it
+  - The operator's ruling of 2026-11-04 (advlane-3 Q8: the advisories-lane plan, its question
+    8, item B7) orders it
     AFTER this item's bump, so it measures the artifact version that ships.
 
 ## Candidate fix
@@ -68,11 +77,14 @@ One repo-wide pin-bump PR, with its own kickoff:
 1. Pin both actions to their newest node24 releases that are at least 3 days old. Nothing in CI
    checks an action SHA's age (`owed/release-readiness/t9/12`), so the PR confirms each release's
    publish date by hand and states it.
-2. Confirm every self-hosted runner reports Actions Runner 2.327.1 or later.
+2. Re-read the runners API and confirm every registered runner still reports Actions Runner
+   2.327.1 or later.
 3. Read each skipped major's release notes for by-name download and `path` behaviour.
-4. Update `scripts/advisories/fetch-verified-lock.sh`'s header, which names
-   `actions/upload-artifact@v4` and "a v4 artifact name" as its trusted platform fact, to the
-   pinned version.
+4. Re-check the two fetch-script properties against the pinned version: the adversarial drill
+   below measures them. Then update every v4 statement in
+   `scripts/advisories/fetch-verified-lock.sh`, both in the trust list ("A v4 artifact name is
+   unique in a run") and in the ASSUMED-facts paragraph (`actions/upload-artifact@v4`). Do not
+   rename the version without re-checking it.
 5. Run every artifact-using lane once (`release.yml` by a dry run or a reasoned skip).
 
 Then run the adversarial drill against the bumped version.
