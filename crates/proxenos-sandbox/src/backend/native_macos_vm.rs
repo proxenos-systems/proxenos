@@ -922,6 +922,11 @@ impl NativeMacOsVmBackend {
         // Reject caller paths before allocating an identity, nonce, or CID.
         // plan_create also validates paths for callers of that planning seam.
         super::validate_guest_mount_paths(&spec.mounts)?;
+        // The SSH-agent gate ahead of the image pre-check below, as Firecracker
+        // runs it ahead of its own: a refused agent channel must not leave a
+        // freshly created harness image behind. `plan_create` runs it again (it
+        // reads the spec and the wired sink only).
+        crate::agent::plan_agent_channel(&spec, self.agent.as_deref(), false)?;
 
         // R5 (the AVF build of the release-readiness harness image): the lock
         // PRE-CHECK. Open (or create), check and `flock` the recipe's image

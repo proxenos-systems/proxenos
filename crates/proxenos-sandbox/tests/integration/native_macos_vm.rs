@@ -1095,7 +1095,7 @@ async fn vm_harness_image_is_flushed_before_the_daemon_exits() {
 /// `sysrq-b` reboot the VM in place with the creation-time cmdline, so a
 /// `new` token re-runs its format branch; D18 (a)'s superblock check must then
 /// skip the format. Measured 2026-10-20 (mac-dev): the guest reboots in
-/// place within ~0.2 s, mounts the same filesystem UUID ("recovering
+/// place within ~0.46 s (00d1c3c5's run on the first AVF branch), mounts the same filesystem UUID ("recovering
 /// journal", no format), and dials a second hello, which the host refuses
 /// ("control handshake rejected: no pending nonce", WARN) — the one
 /// host-side reset signal. The guest's init then exits and its kernel
@@ -1411,8 +1411,11 @@ fn vdb_sectors(log: &[u8]) -> Option<u64> {
 /// leg judges by the guest kernel's own size line for `/dev/vdb` instead.
 ///
 /// Pass criterion, stated before the run: the kernel reports
-/// `HARNESS_IMAGE_BYTES / 512` sectors (RAW). The ASIF's 1 GiB (2097152
-/// sectors) means the framework parsed the guest's container and FAILS; a start
+/// `HARNESS_IMAGE_BYTES / 512` sectors (RAW). Any other count means the
+/// framework parsed the guest's container and FAILS. (The criterion as first
+/// written named the ASIF's size as 1 GiB, 2097152 sectors; `diskutil`'s `1g` is
+/// 10^9 B, 1953125 sectors, which is what was observed. The assertion was
+/// equality with the RAW count throughout.) A start
 /// refusal is printed `REFUSED` and goes to the operator like the sector-0 leg's.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn vm_harness_image_is_raw_even_as_a_complete_asif_file() {
