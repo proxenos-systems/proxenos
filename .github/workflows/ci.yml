@@ -2577,16 +2577,19 @@ jobs:
             echo "::error::a shipped binary's graph enables a test-seams feature (W28)"; exit 1
           fi
           echo "test-seams guard holds: no shipped binary's graph enables test-seams."
-      - name: cargo-deny license + sources gate
+      - name: cargo-deny license + sources + bans gate
         # Every dependency must be redistributable under an AGPL-3.0-only
         # outbound (allow-list in deny.toml), and every dependency must
         # resolve from crates.io ([sources] in deny.toml — no git deps).
+        # `bans` enforces deny.toml's [bans].deny entries: the RUSTSEC-2026-0387
+        # route guard (owed/release-readiness/t9/30); `multiple-versions`
+        # stays a warning.
         # The version is pinned: an unpinned install builds and runs the
         # newest cargo-deny release on every PR, however young (the package-
         # age rule; advisories.yml's install-action pin resolves the same).
         run: |
           cargo install cargo-deny --locked --version 0.20.2
-          cargo deny check licenses sources
+          cargo deny check licenses sources bans
       - name: Cargo.lock package-age table (scripts/check-cargo-lock-age-table.sh)
         run: scripts/check-cargo-lock-age-table.sh
       - name: Cargo.lock package age (crates.io packages a PR adds are at least 3 days old)

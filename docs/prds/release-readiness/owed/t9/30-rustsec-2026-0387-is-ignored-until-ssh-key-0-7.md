@@ -19,6 +19,12 @@ the spikes no longer resolve 0.5.5 at all. One route still does:
   chosen).
 
 The root `deny.toml` carries a ruled ignore for it (operator, 2026-11-04), with the trigger below.
+Because an advisory ignore is keyed by ID and would also silence a NEW route, `deny.toml`'s
+`[bans].deny` pins the 0.13 curve stack to this one route (`wrappers`: p256/p384/p521 0.13 only
+under `ssh-key`, down to crypto-bigint 0.5 only under elliptic-curve), enforced by CI's PR-blocking
+`cargo deny check licenses sources bans` (operator, 2026-11-04). The guard and the ignore go
+together and are removed together. It does not catch a new secret-key use of `ssh-key`'s own ECDSA
+signing, which stays under the allowed wrapper; today only the dev/fuzz generators do that.
 
 ## Bounds
 
@@ -47,7 +53,8 @@ ruled ignore over that decoder on 2026-11-04.
 ## Revisit trigger
 
 `ssh-key` 0.7 published as a stable release. Then move the workspace `ssh-key` to it, drop the
-0.13 curve crates from both locks, remove the ignore and its table row, and confirm `cargo deny
+0.13 curve crates from both locks, remove the ignore, its `[bans]` route guard and its table row,
+and confirm `cargo deny
 check advisories` reports no RUSTSEC-2026-0387. The same release is the revisit trigger of the
 accepted RUSTSEC-2023-0071 (`rsa` Marvin) entry.
 

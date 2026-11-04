@@ -6,7 +6,7 @@
 # GPL/AGPL-compatible copyleft. Anything not on the allow-list fails the build.
 # See ADR 0009 and docs/architecture/invariants.md -> "Licensing & contribution".
 #
-# Run:  cargo deny check licenses sources  (PR-blocking — ci.yml `license` job)
+# Run:  cargo deny check licenses sources bans  (PR-blocking — ci.yml `license` job)
 #       cargo deny check advisories         (scheduled, non-blocking — advisories.yml)
 
 [graph]
@@ -79,6 +79,22 @@ confidence-threshold = 0.9
 
 [bans]
 multiple-versions = "warn"   # informational, not a gate
+# The RUSTSEC-2026-0387 route guard (operator, 2026-11-04,
+# owed/release-readiness/t9/30). The advisory ignore above is keyed by ID, so
+# by itself it would also silence a NEW route to crypto-bigint 0.5.5. These
+# entries allow the 0.13 curve stack only along the one accepted route
+# (ssh-key 0.6.7's verify-only use in the broker): any other crate taking it
+# fails CI's PR-blocking `cargo deny check ... bans`. The guard and the
+# ignore go together and are removed together when ssh-key 0.7 is stable.
+deny = [
+    { crate = "p256@0.13", wrappers = ["ssh-key"], reason = "RUSTSEC-2026-0387 route guard (t9/30)" },
+    { crate = "p384@0.13", wrappers = ["ssh-key"], reason = "RUSTSEC-2026-0387 route guard (t9/30)" },
+    { crate = "p521@0.13", wrappers = ["ssh-key"], reason = "RUSTSEC-2026-0387 route guard (t9/30)" },
+    { crate = "ecdsa@0.16", wrappers = ["p256", "p384", "p521"], reason = "RUSTSEC-2026-0387 route guard (t9/30)" },
+    { crate = "primeorder@0.13", wrappers = ["p256", "p384", "p521"], reason = "RUSTSEC-2026-0387 route guard (t9/30)" },
+    { crate = "elliptic-curve@0.13", wrappers = ["p256", "p384", "p521", "ecdsa", "primeorder"], reason = "RUSTSEC-2026-0387 route guard (t9/30)" },
+    { crate = "crypto-bigint@0.5", wrappers = ["elliptic-curve"], reason = "RUSTSEC-2026-0387 route guard (t9/30)" },
+]
 
 [sources]
 # Every dependency resolves from crates.io — no git dependencies, no
