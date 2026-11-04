@@ -1244,7 +1244,10 @@ fn probe_headers(dir: &std::path::Path) -> Vec<(&'static str, Vec<u8>)> {
 }
 
 /// D3 (b′), the content-probe measurement the operator ruled
-/// (rr-avf-harness-image-1 (ii)). The guest owns every byte of `/dev/vdb`,
+/// (rr-avf-harness-image-1 (ii)). An opt-in MEASUREMENT, outside `scripts/gate.sh
+/// avf`: it runs only with `PROXENOS_AVF_FORMAT_PROBE=1` as well (operator,
+/// rr-avf-harness-image-5). Observed on macOS 27 (mac-dev, 2026-11-03): qcow2 and
+/// VHDX headers read RAW; an ASIF header REFUSES the next start (owed t4/NN). The guest owns every byte of `/dev/vdb`,
 /// sector 0 included, and ext4 leaves sector 0 unused, so a guest can write a
 /// container header there and keep its filesystem. If the framework chose the
 /// image's format from its content, the NEXT launch would parse guest-chosen
@@ -1259,8 +1262,13 @@ fn probe_headers(dir: &std::path::Path) -> Vec<(&'static str, Vec<u8>)> {
 /// read the header, so it goes to the operator through the arbiter with the run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn vm_harness_image_is_raw_whatever_its_first_sector_says() {
-    if std::env::var_os("PROXENOS_LIVE_AVF_TESTS").is_none() {
-        crate::lifecycle_parity::parity_skip("native_macos_vm", "live AVF tests are opt-in");
+    if std::env::var_os("PROXENOS_LIVE_AVF_TESTS").is_none()
+        || std::env::var_os("PROXENOS_AVF_FORMAT_PROBE").is_none()
+    {
+        crate::lifecycle_parity::parity_skip(
+            "native_macos_vm",
+            "the AVF format probe is an opt-in measurement (PROXENOS_AVF_FORMAT_PROBE=1)",
+        );
         return;
     }
     let Some(harness) = build_harness(None).await else {
@@ -1376,7 +1384,11 @@ fn vdb_sectors(log: &[u8]) -> Option<u64> {
     text[at..].split_whitespace().next()?.parse().ok()
 }
 
-/// D3 (b′), the full-file variant (rr-avf-harness-image-3). The sector-0 leg
+/// D3 (b′), the full-file variant (rr-avf-harness-image-3). An opt-in MEASUREMENT
+/// like the sector-0 leg (`PROXENOS_AVF_FORMAT_PROBE=1`). Observed on macOS 27
+/// (mac-dev, 2026-11-03): it FAILS, since the guest sees 1953125 sectors, the ASIF's
+/// 1,000,000,000 B: the framework parses the container (owed t4/NN). So the
+/// attach stays off. The sector-0 leg
 /// writes 512 bytes, which is not a complete container: a framework that probed
 /// by content but ignored an INVALID header would read RAW there. Here the image
 /// starts with a COMPLETE, valid ASIF image (`diskutil`, 1 GiB virtual), the
@@ -1390,8 +1402,13 @@ fn vdb_sectors(log: &[u8]) -> Option<u64> {
 /// refusal is printed `REFUSED` and goes to the operator like the sector-0 leg's.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn vm_harness_image_is_raw_even_as_a_complete_asif_file() {
-    if std::env::var_os("PROXENOS_LIVE_AVF_TESTS").is_none() {
-        crate::lifecycle_parity::parity_skip("native_macos_vm", "live AVF tests are opt-in");
+    if std::env::var_os("PROXENOS_LIVE_AVF_TESTS").is_none()
+        || std::env::var_os("PROXENOS_AVF_FORMAT_PROBE").is_none()
+    {
+        crate::lifecycle_parity::parity_skip(
+            "native_macos_vm",
+            "the AVF format probe is an opt-in measurement (PROXENOS_AVF_FORMAT_PROBE=1)",
+        );
         return;
     }
     // This test's process is its own under nextest, so this subscriber is the
