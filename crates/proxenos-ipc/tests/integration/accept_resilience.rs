@@ -67,8 +67,7 @@ async fn uds_accept_reserves_a_descriptor_and_recovers_the_queued_peer() {
     // whole binary's tests as threads, where the squeeze would starve whatever
     // else happens to be opening a socket. Self-skip rather than flake — the
     // opt-in-live-test idiom; `.config/nextest.toml` lists it among the
-    // courtesy skips for a plain `cargo test` run, which is not a supported
-    // path for the workspace.
+    // `NEXTEST`-gated decliners.
     if std::env::var_os("NEXTEST").is_none() {
         eprintln!(
             "skipping uds_accept_reserves_a_descriptor_and_recovers_the_queued_peer: \

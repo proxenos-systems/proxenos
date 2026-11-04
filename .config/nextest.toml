@@ -35,9 +35,13 @@
 # shims, and `ee/`; none of those carries a `NEXTEST`-gated decliner (`ee/`'s one
 # tracing pin installs a global subscriber for that reason).
 #
-# The decliners, courtesy skips unless marked: proxenos-ipc's
-# `accept_resilience` lowers the PROCESS's `RLIMIT_NOFILE`, which no in-process
-# guard can make safe for the sibling tests sharing that binary's threads;
+# The decliners: proxenos-ipc's `accept_resilience` lowers the PROCESS's
+# `RLIMIT_NOFILE`, which no in-process guard can make safe for the sibling
+# tests sharing that binary's threads — the stated exception: their claim IS
+# the effect (rr-process-4's boundary); proxenos-sandbox's eleven
+# descriptor-exhaustion pins (each lowers the process's `RLIMIT_NOFILE` the
+# same way; they print `needs nextest process isolation`) — the stated
+# exception: their claim IS the effect (rr-process-4's boundary);
 # proxenos-daemon's hard-core-limit-0 warning tests
 # (`approval::declines_outside_nextest`) lower the process's hard core limit,
 # which nothing unprivileged raises again, or spend a once-per-process latch;

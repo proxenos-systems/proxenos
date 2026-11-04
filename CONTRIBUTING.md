@@ -50,7 +50,7 @@ license.
 ## Building and the acceptance gate
 
 See the build prerequisites in [`README.md`](README.md). Every change must leave
-all five checks green (`scripts/gate.sh` runs them all):
+`scripts/gate.sh` green (see its header for every step). Its core checks:
 
 ```
 cargo fmt --all -- --check
