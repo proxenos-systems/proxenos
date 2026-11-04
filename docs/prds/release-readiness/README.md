@@ -4042,6 +4042,50 @@ proxenos-cf, about 23:30 PST 2026-11-01); the review after this block runs from
 - The `main` merge was skipped: B23 (`rr-nextest-only`) has not landed on `origin/main`, still
   `0b40d3a7` when this was written.
 
+*Close texts (2026-11-03, release-readiness/T9v — the referenced form, as T9's
+block above: the item below is indexed by `results/T9v.jsonl`, registered in
+`results/evidence-registry.json`, and its cited runs' verdicts are
+`results/transcripts/T9v/evidence/verdicts.jsonl`, written by the step this item
+ships. Branch `release-readiness/cited-run-verdicts`, PR #799, base `761fb227`, the
+code head `0ffcb6e7`. Splices were authored by the building session, NOT by an
+independent verifier, and the arbiter re-ran two of them and the control. The suite
+is `evidence-self-test` (expect pass), so a splice reads VIOLATED and the control
+MET; panoptest 0.6.0-dev, build `804cc6b`, on mac-dev.)*
+
+- **t9/04 — cited test-run records have a durable home: FIXED by route (b).** A
+  record now carries each cited run's verdict object at
+  `<scope>/transcripts/<record>/evidence/verdicts.jsonl`, one line per run id its
+  close texts backtick: `node tools/evidence/evidence.mjs verdicts --record <name>`
+  writes `{"id","show"}` from `panoptest show --json`, or `{"id","meta"}` from a
+  copied run directory's `meta.json` (measured: `show --json` is `meta.json` plus
+  `run_dir` and `state`), with the worktree root and the home shortened, refuses a
+  line that still holds either, and writes nothing when any cited id is found
+  nowhere. `evidence.mjs validate` refuses a record registered after this change
+  without the file, with a missing, extra, duplicate or malformed line, a `run_id`
+  that is not its line's id, or a verdict kind outside panoptest's three; CI checks
+  presence and shape, never content. A record name two scopes register is refused.
+  Measured: about 1.1 KB per verdict (700-2,883 B over 41 stored runs) against about
+  100 KB per full run directory; panoptest keeps environment variable names, never
+  values. Deviation: the 53 records registered before this change are a frozen
+  `PRE_VERDICTS` set, keyed by scope and name, and are not checked; of the 594 run
+  ids the 21 splice-scraping ones cite, 216 survived as run directories on mac-dev
+  and were salvaged by the operator's ruling (rr-cited-run-verdicts-1 Q1: T13e,
+  T13f, T13h, T8.4, and T13i's `verdicts-salvaged.jsonl`, each with a dated note),
+  and 378 are lost (every gortyn M4.3-M7.3 id, T13g's 21). A `Re-verified:`
+  trailer's run is not covered: `owed/release-readiness/t9/29` (33 ids on `main`).
+  Pinned by the evidence self-test's verdicts cases, proved to discriminate at
+  `0ffcb6e7`: S1 (the collector drops the last cited id's line; the clean fixture
+  then fails `validate`: "has no verdict for") `20261104-054136Z-22976-000000`
+  VIOLATED; S2 (`validate` skips the cited-without-line check)
+  `20261104-054136Z-23163-000000` VIOLATED; S3 (the exemption inverted)
+  `20261104-054139Z-24926-000000` VIOLATED; S4 (a missing file passes)
+  `20261104-054141Z-26593-000000` VIOLATED; S5 (a local path left after shortening
+  is written) `20261104-054144Z-28310-000000` VIOLATED; S6 (the home shortened
+  before the worktree root) `20261104-054144Z-28566-000000` VIOLATED; S7 (the
+  exemption falls back to the bare name) `20261104-054145Z-28760-000000` VIOLATED;
+  S8 (the first scope wins on a shared name) `20261104-054148Z-30686-000000`
+  VIOLATED; control `20261104-054148Z-30837-000000` MET.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record
