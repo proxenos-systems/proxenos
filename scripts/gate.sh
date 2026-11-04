@@ -303,6 +303,14 @@ run "clippy" cargo clippy "${workspace[@]}" --all-targets -- -D warnings
 # cannot red the gate. Measured 13.5 s cold, ~1.4 s warm (its own target/).
 run "spike (ceremony tools)" cargo check --manifest-path spikes/iroh-mesh/Cargo.toml \
   --lib --bin mesh-root --example verify_snapshot --example verify_grant_set --example dump_members
+# The ceremony tools' pins: the composer's --mint/--adopt refusals and write
+# order, and coord-publish's revocation exit, --target and --previous refusals
+# and no-reload advice (future/0056 items 1 and 5). The check above only
+# compiles them, so without this a later edit could undo one with every lane
+# green (operator ruling grant-plane-17). Scoped to the lib + the two pin test
+# targets, so a dead experiment bin cannot red the gate. ~2.2 s warm on mac-dev.
+run "spike pins (ceremony tools)" cargo test --manifest-path spikes/iroh-mesh/Cargo.toml \
+  --lib --test compose_mint --test coord_publish_hosted
 # macOS only: pre-warm the freshly-built test binaries at bounded concurrency
 # so the kernel's first-exec security assessment doesn't thrash syspolicyd
 # under nextest's concurrent `--list` enumeration (a multi-minute wedge

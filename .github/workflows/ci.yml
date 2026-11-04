@@ -460,6 +460,17 @@ jobs:
           cargo check --manifest-path spikes/iroh-mesh/Cargo.toml
           --lib --bin mesh-root --example verify_snapshot
           --example verify_grant_set --example dump_members
+      - name: spike pins (the ceremony tools' tests)
+        # The check above only compiles the ceremony tools; these are their
+        # pins: the composer's --mint/--adopt refusals and write order, and
+        # coord-publish's revocation exit, --target and --previous refusals and
+        # no-reload advice (future/0056 items 1 and 5; operator ruling
+        # grant-plane-17). Scoped to the lib + the two pin test targets, so a
+        # dead experiment bin cannot red a PR. Mirrors the step in
+        # scripts/gate.sh.
+        run: >-
+          cargo test --manifest-path spikes/iroh-mesh/Cargo.toml
+          --lib --test compose_mint --test coord_publish_hosted
       - name: test (nextest, serial-sandboxes enforced)
         # PROXENOS_REQUIRE_LANDLOCK turns every `DEFERRED[landlock-unenforceable]`
         # self-skip into a hard failure. The 9p share-confinement tests are the
