@@ -53,7 +53,10 @@ use crate::store::SandboxStore;
 use crate::supervisor::{SandboxControlHello, SandboxSupervisor};
 use async_trait::async_trait;
 use proxenos_audit::{AuditLog, AuditLogExt};
-use proxenos_avf::{AvfError, Backlog, ConsoleOutput, DirectoryShare, Listener, Vm, VmSpec};
+use proxenos_avf::{
+    AvfError, Backlog, CachingMode, ConsoleOutput, DirectoryShare, DiskImage, Listener, SyncMode,
+    Vm, VmSpec,
+};
 use proxenos_capabilities::CapabilityCheckPass;
 use proxenos_credentials::Broker;
 use proxenos_ipc::{AsyncVsockStream, Connection, PeerInfo};
@@ -157,6 +160,10 @@ pub(super) struct ActiveVm {
     /// them all.
     #[allow(dead_code)] // held for its Drop
     accept: AcceptTasks,
+    /// The spec carries the recipe's harness image (the AVF build, off
+    /// behind [`crate::spec::AVF_HARNESS_IMAGE`]): every stop flushes it
+    /// first — destroy, the wall clock, and the daemon's own exit (D9).
+    harness_image: bool,
 }
 
 /// The per-VM accept loops, owned so that no exit path can forget them
@@ -617,7 +624,17 @@ impl NativeMacOsVmBackend {
             cpus: cpu_count,
             memory_bytes: spec.limits.memory_bytes,
             shares: &shares,
-            harness_image: None,
+            // The recipe's harness image, `/dev/vdb`, read-write. Both modes
+            // are named (the operator's ruling on rr-avf-harness-image-1 (i)):
+            // `Full`, which owed release-readiness/t4/09's gate and the 2 s
+            // flush deadline's measurement assume, and `Automatic`. The
+            // framework opens the file itself, by path (R5 below); its
+            // format is not named, since no initializer takes one (D3).
+            harness_image: harness_image_path(spec).map(|path| DiskImage {
+                path,
+                sync: SyncMode::Full,
+                caching: CachingMode::Automatic,
+            }),
         })
         .map_err(|e| SandboxError::Backend(format!("avf {e}")))?;
         Ok((vm, console, effective_cpu_millicores))
@@ -805,6 +822,7 @@ impl NativeMacOsVmBackend {
         &self,
         sandbox_id: SandboxId,
         spec: &SandboxSpec,
+        image: Option<Option<&super::harness_image::ImageFormat>>,
     ) -> Result<CreatePlan, SandboxError> {
         // Every guest path rides the kernel command line; validated before
         // the run-dir guard folds it.
@@ -856,7 +874,7 @@ impl NativeMacOsVmBackend {
         // (gortyn/3.3: the agent socket is bound there and the client files
         // below land there). The tag↔token pairing must stay in lockstep with
         // `build_vm_config`, which materializes the device for the same tag.
-        let (mount_tokens, shares) = super::cmdline::macos_vm_mount_tokens(&spec.mounts);
+        let (mount_tokens, shares) = super::cmdline::macos_vm_mount_tokens(&spec.mounts, image)?;
 
         // gortyn/3.3 (P3-30c): the per-sandbox SSH client plumbing — the
         // stanza + the derived known_hosts, the container tier's
@@ -905,6 +923,31 @@ impl NativeMacOsVmBackend {
         // plan_create also validates paths for callers of that planning seam.
         super::validate_guest_mount_paths(&spec.mounts)?;
 
+        // R5 (the AVF build of the release-readiness harness image): the lock
+        // PRE-CHECK. Open (or create), check and `flock` the recipe's image
+        // with Firecracker's discipline, so a held or a planted image refuses
+        // before anything exists, and decide the format under the lock. The
+        // lock is RELEASED before the framework opens the file (below): the
+        // attach takes a path, not a descriptor, and the framework's own
+        // exclusive lock then covers the VM's life (measured by the live
+        // leg). A launch that loses the gap between the two meets the
+        // framework's own refusal, passed through as-is (no error-text
+        // mapping).
+        let image_path = harness_image_path(&spec).map(std::path::Path::to_path_buf);
+        let opened_image = match &image_path {
+            // Blocking file calls (open, fstat, flock, ftruncate), off the
+            // async workers as Firecracker's are.
+            Some(path) => {
+                let path = path.clone();
+                Some(
+                    tokio::task::spawn_blocking(move || super::harness_image::open_and_lock(&path))
+                        .await
+                        .map_err(|e| SandboxError::Backend(format!("harness image task: {e}")))??,
+                )
+            }
+            None => None,
+        };
+
         let guest_kernel = self.guest_kernel.as_path();
         let guest_initrd = self.guest_initrd.as_path();
         let guest_rootdisk = self.guest_rootdisk.as_path();
@@ -916,7 +959,11 @@ impl NativeMacOsVmBackend {
         // Everything decided from the spec + the wired deps, before the
         // first AVF call — the gates, the guest env, the mount plan, the
         // listener set (gortyn/3.3 P3-30a, the create-plan seam).
-        let mut plan = self.plan_create(sandbox_id, &spec)?;
+        let mut plan = self.plan_create(
+            sandbox_id,
+            &spec,
+            opened_image.as_ref().map(|o| o.format.as_ref()),
+        )?;
 
         // The kernel cmdline, bounded before the VM exists (R24,
         // `future/0144`). Credentials never ride it: AVF copies the string
@@ -930,6 +977,21 @@ impl NativeMacOsVmBackend {
             &plan.mount_tokens,
         )?;
 
+        // R5: release the pre-check's lock before the framework can open the
+        // image (its attachment is built here and the VM started below), so the
+        // framework's own lock is the one the VM runs under. The descriptor
+        // stays OPEN for the check after the start. `LOCK_UN` rather than a
+        // close, which `OpenedImage` otherwise insists on: the descriptor is
+        // `O_CLOEXEC` and never shared, so no inherited copy loses a lock.
+        let image_check = match opened_image {
+            Some(opened) => {
+                rustix::fs::flock(&opened.fd, rustix::fs::FlockOperation::Unlock).map_err(|e| {
+                    SandboxError::Backend(format!("harness image flock unlock: {e}"))
+                })?;
+                Some(opened.fd)
+            }
+            None => None,
+        };
         let (vm, console, effective_cpu_millicores) = match Self::build_vm(
             &sandbox_id.to_string(),
             &spec,
@@ -1028,6 +1090,41 @@ impl NativeMacOsVmBackend {
             return Err(e);
         }
         let _ = disposition.send(StartDisposition::Keep);
+
+        // R5, verify after start (arbiter ruling on rr-avf-harness-image-1,
+        // Q-a): the framework now holds its lock on the file it opened by path.
+        // The pre-check's descriptor must find that lock held, which proves the
+        // framework opened the very file the pre-check judged. A lock this
+        // descriptor CAN take means the path named another file by the time the
+        // framework opened it (replaced in the gap since the release above), so
+        // the launch is refused and the VM stopped. Any other answer fails
+        // closed the same way.
+        if let Some(fd) = image_check {
+            let refusal = match rustix::fs::flock(
+                &fd,
+                rustix::fs::FlockOperation::NonBlockingLockExclusive,
+            ) {
+                Err(rustix::io::Errno::WOULDBLOCK) => None,
+                Ok(()) => Some(SandboxError::InvalidSpec(format!(
+                    "the harness image {} was replaced while the VM opened it; \
+                     the launch is refused",
+                    image_path
+                        .as_deref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default()
+                ))),
+                Err(e) => Some(SandboxError::Backend(format!(
+                    "harness image lock check after start: {e}"
+                ))),
+            };
+            drop(fd);
+            if let Some(err) = refusal {
+                self.rollback_started_vm(sandbox_id, cid, &vm).await;
+                self.audit_create_failed(&spec, "avf_start", &err.to_string(), pass)
+                    .await;
+                return Err(err);
+            }
+        }
 
         // Spawn a console-drainer thread (4.5e+): pull lines from
         // the virtio_console fd, emit each as `tracing::info!`
@@ -1254,6 +1351,9 @@ impl NativeMacOsVmBackend {
                     pending_notices: self.control.pending_notices.clone(),
                     egress: self.egress.clone(),
                     active_vms: self.active_vms.clone(),
+                    harness_image_flush_ids: image_path
+                        .is_some()
+                        .then(|| Arc::clone(&self.control.next_flush_id)),
                 },
                 vm.clone(),
             );
@@ -1265,6 +1365,7 @@ impl NativeMacOsVmBackend {
                     gate,
                     supervisor,
                     accept,
+                    harness_image: image_path.is_some(),
                 },
             );
         }
@@ -1424,6 +1525,21 @@ impl NativeMacOsVmBackend {
         sandbox_id: SandboxId,
         reason: String,
     ) -> Result<(), SandboxError> {
+        // R1: flush the harness image before the stop, OUTSIDE the gate, so
+        // the bound never holds a concurrent destroy or the supervisor. A VM
+        // that stops meanwhile ends the flush at once (its channel closes).
+        // Here and not in `close_vm_with`, which a create's rollback shares:
+        // a VM rolled back at create never handshook, so it has nothing to
+        // flush and its missing channel would only WARN.
+        let harness_image = self
+            .active_vms
+            .read()
+            .await
+            .get(&sandbox_id)
+            .is_some_and(|active| active.harness_image);
+        if harness_image {
+            self.control.flush_harness_image(sandbox_id).await;
+        }
         let closed = self
             .close_vm_with(sandbox_id, |vm, gate| async move {
                 Self::stop_vm_async(sandbox_id, &vm, &gate).await
@@ -1679,6 +1795,69 @@ impl NativeMacOsVmBackend {
         let active = self.store.list_active_native_macos().await?;
         Ok(orphan_active_rows(&self.store, &self.audit, active).await)
     }
+
+    /// D9 (the AVF build of the release-readiness harness image): flush every
+    /// running VM's harness image before the daemon exits. AVF VMs die with
+    /// proxd, and launchd SIGKILLs a stopping daemon 5 s after its SIGTERM,
+    /// so the daemon calls this FIRST on a shutdown signal. The flushes run
+    /// concurrently, each under the one flush deadline, and the whole set
+    /// under [`Self::EXIT_FLUSH_BOUND`]; a flush that does not complete is
+    /// one WARN (the shared helper's) and the exit goes on. A VM without an
+    /// image is not touched.
+    pub async fn flush_harness_images_before_exit(&self) {
+        let ids: Vec<SandboxId> = self
+            .active_vms
+            .read()
+            .await
+            .iter()
+            .filter(|(_, active)| active.harness_image)
+            .map(|(id, _)| *id)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        let started = std::time::Instant::now();
+        let mut flushes = tokio::task::JoinSet::new();
+        for sandbox_id in ids.iter().copied() {
+            let channels = Arc::clone(&self.control.live_control_channels);
+            let flush_ids = Arc::clone(&self.control.next_flush_id);
+            flushes.spawn(async move {
+                super::control_host::flush_harness_image_on(
+                    &channels,
+                    &flush_ids,
+                    "native_macos_vm",
+                    sandbox_id,
+                )
+                .await;
+            });
+        }
+        let all = async { while flushes.join_next().await.is_some() {} };
+        let completed = tokio::time::timeout(Self::EXIT_FLUSH_BOUND, all)
+            .await
+            .is_ok();
+        let elapsed_ms = started.elapsed().as_millis();
+        if completed {
+            tracing::info!(
+                count = ids.len(),
+                elapsed_ms,
+                "harness images flushed before the daemon exits"
+            );
+        } else {
+            // Dropping the set aborts what is left; the exit goes on.
+            tracing::warn!(
+                count = ids.len(),
+                elapsed_ms,
+                "the harness image flushes before the daemon exits did not all complete; \
+                 exiting anyway (recent harness writes may be lost)"
+            );
+        }
+    }
+
+    /// The bound on [`Self::flush_harness_images_before_exit`]: the one
+    /// flush deadline (2 s, every flush runs concurrently) plus a second for
+    /// the set's scheduling, inside launchd's measured 5 s between a
+    /// stopping daemon's SIGTERM and its SIGKILL.
+    pub const EXIT_FLUSH_BOUND: Duration = Duration::from_secs(3);
 }
 
 /// The stop's answer, classified for its two callers (`stop_vm_classified`): a
@@ -1737,6 +1916,16 @@ fn record_destroy_stop(
 /// window is not closed and is biased toward the close (the fifth delta,
 /// finding 3; hung-queue-only, ruled acceptable under s1-7). Pinned by
 /// `a_late_store_waits_for_the_cleanup_mutex`.
+/// The recipe's harness image a spec names, if any: the ONE reading both the
+/// lock pre-check and the attach take, so the file judged and the file attached
+/// are named by the same path. `plan_create` refuses a second image.
+fn harness_image_path(spec: &SandboxSpec) -> Option<&std::path::Path> {
+    spec.mounts.iter().find_map(|m| match m {
+        Mount::HarnessImage { image, .. } => Some(image.as_path()),
+        _ => None,
+    })
+}
+
 pub(super) async fn store_under_gate(gate: Arc<ExitGate>, store: impl FnOnce() + Send) {
     let _guard = gate.cleanup_in_progress.lock().await;
     store();
@@ -3160,6 +3349,7 @@ mod tests {
                 let result = backend.plan_create(
                     SandboxId(Uuid::new_v4()),
                     &plan_spec(vec![mount], NetworkingMode::None, vec![]),
+                    None,
                 );
                 assert!(
                     matches!(result, Err(SandboxError::InvalidSpec(ref message))
@@ -3179,6 +3369,7 @@ mod tests {
                     NetworkingMode::None,
                     vec![],
                 ),
+                None,
             )
             .expect("a neighboring name does not overlap the reserved directory");
         assert!(plan.mount_tokens[0].starts_with("proxenos.tmpfs.0=/run/proxenos-data:"));
@@ -3284,6 +3475,7 @@ mod tests {
                 .plan_create(
                     SandboxId(Uuid::new_v4()),
                     &plan_spec(mounts, networking, vec![]),
+                    None,
                 )
                 .unwrap_or_else(|e| panic!("{label}: {e}"));
             assert_eq!(plan.listener_ports(), expected, "{label}");
@@ -3335,6 +3527,7 @@ mod tests {
                     dns_allow_list(),
                     vec![("FOO", "bar")],
                 ),
+                None,
             )
             .unwrap();
         assert_eq!(count(&plan.literal_env, "PROXENOS_AGENT_LISTEN"), 1);
@@ -3364,6 +3557,7 @@ mod tests {
                         ("PROXENOS_AGENT_LISTEN", "/tmp/other.sock"),
                     ],
                 ),
+                None,
             )
             .unwrap();
         assert_eq!(count(&plan.literal_env, "PROXENOS_AGENT_LISTEN"), 1);
@@ -3389,6 +3583,7 @@ mod tests {
                     dns_allow_list(),
                     vec![("PROXENOS_AGENT_LISTEN", "/tmp/other.sock")],
                 ),
+                None,
             )
             .unwrap();
         assert_eq!(count(&plan.literal_env, "SSH_AUTH_SOCK"), 0);
@@ -3462,6 +3657,7 @@ mod tests {
                 backend.plan_create(
                     SandboxId(Uuid::new_v4()),
                     &plan_spec(vec![agent_mount(true)], NetworkingMode::None, vec![]),
+                    None,
                 ),
                 label,
                 "set ssh_agent_socket",
@@ -3472,6 +3668,7 @@ mod tests {
                 backend.plan_create(
                     SandboxId(Uuid::new_v4()),
                     &plan_spec(vec![agent_mount(false)], NetworkingMode::None, vec![]),
+                    None,
                 ),
                 &format!("{label}, unresolved"),
                 "set ssh_agent_socket",
@@ -3481,6 +3678,7 @@ mod tests {
             ready.plan_create(
                 SandboxId(Uuid::new_v4()),
                 &plan_spec(vec![agent_mount(false)], NetworkingMode::None, vec![]),
+                None,
             ),
             "ready sink, unresolved capability",
             "presence capability was not resolved",
@@ -3500,6 +3698,7 @@ mod tests {
                     NetworkingMode::None,
                     vec![],
                 ),
+                None,
             )
             .expect("admitted");
         assert_eq!(
@@ -3517,6 +3716,7 @@ mod tests {
                 .plan_create(
                     SandboxId(Uuid::new_v4()),
                     &plan_spec(vec![Mount::DaemonSocket], NetworkingMode::None, vec![]),
+                    None,
                 )
                 .unwrap_or_else(|e| panic!("{label}: {e}"));
             assert_eq!(plan.agent, None, "{label}");
@@ -3532,6 +3732,7 @@ mod tests {
             ready.plan_create(
                 SandboxId(Uuid::new_v4()),
                 &plan_spec(vec![forwarding_agent_mount()], NetworkingMode::None, vec![]),
+                None,
             ),
             "upstream-only seat, forwarding mount",
             "no [mesh] config",
@@ -3564,6 +3765,7 @@ mod tests {
             .plan_create(
                 SandboxId(Uuid::new_v4()),
                 &plan_spec(vec![forwarding.clone()], NetworkingMode::None, vec![]),
+                None,
             )
             .expect("a mesh-configured seat admits a forwarding create");
         assert_eq!(
@@ -3583,6 +3785,7 @@ mod tests {
             meshed.plan_create(
                 SandboxId(Uuid::new_v4()),
                 &plan_spec(vec![agent_mount(true)], NetworkingMode::None, vec![]),
+                None,
             ),
             "mesh-only seat, local mount",
             "set ssh_agent_socket",
@@ -3641,7 +3844,7 @@ mod tests {
 
         // Plain sandbox: the run dir at index 0, no client files.
         let plan = backend
-            .plan_create(id, &plan_spec(vec![], NetworkingMode::None, vec![]))
+            .plan_create(id, &plan_spec(vec![], NetworkingMode::None, vec![]), None)
             .unwrap();
         assert_eq!(run_dir_token(&plan), expected(0));
         assert!(plan.client_files.is_none());
@@ -3658,6 +3861,7 @@ mod tests {
                     NetworkingMode::None,
                     vec![],
                 ),
+                None,
             )
             .unwrap();
         assert_eq!(run_dir_token(&plan), expected(1));
@@ -3666,7 +3870,7 @@ mod tests {
 
         // DnsAllowList without the agent: both files, no IdentityAgent.
         let plan = backend
-            .plan_create(id, &plan_spec(vec![], dns_allow_list(), vec![]))
+            .plan_create(id, &plan_spec(vec![], dns_allow_list(), vec![]), None)
             .unwrap();
         assert_eq!(run_dir_token(&plan), expected(0));
         let files = plan
@@ -3687,6 +3891,7 @@ mod tests {
             .plan_create(
                 id,
                 &plan_spec(vec![agent_mount(true)], dns_allow_list(), vec![]),
+                None,
             )
             .unwrap();
         let files = plan.client_files.as_ref().unwrap();
@@ -3703,6 +3908,7 @@ mod tests {
             .plan_create(
                 id,
                 &plan_spec(vec![agent_mount(true)], NetworkingMode::None, vec![]),
+                None,
             )
             .unwrap();
         assert_eq!(run_dir_token(&plan), expected(0));
@@ -3884,7 +4090,7 @@ mod tests {
             ];
             for mount in mounts {
                 let spec = plan_spec(vec![mount.clone()], NetworkingMode::None, vec![]);
-                match backend.plan_create(id, &spec) {
+                match backend.plan_create(id, &spec, None) {
                     Err(SandboxError::InvalidSpec(message)) if message.contains(rule) => {}
                     Err(other) => panic!("{guest:?} {mount:?}: wrong refusal {other:?}"),
                     Ok(plan) => panic!(
@@ -4221,6 +4427,7 @@ mod tests {
                     pending_notices: self.backend.control.pending_notices.clone(),
                     egress: Some(self.egress.clone()),
                     active_vms: self.backend.active_vms.clone(),
+                    harness_image_flush_ids: None,
                 },
                 move || {
                     reads.fetch_add(1, Ordering::SeqCst);

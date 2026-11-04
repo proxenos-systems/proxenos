@@ -50,7 +50,6 @@ impl ImageFormat {
 /// never probes for one); the guest path carries no `:` (the create doors'
 /// guest-path validation), and a UUID is hex and `-`, so the token is one
 /// kernel-cmdline word.
-#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 pub(crate) fn disk_token(
     index: usize,
     dev: &str,
@@ -99,14 +98,20 @@ impl FirecrackerAttach {
     }
 }
 
+/// The guest device node of AVF's harness image: the second virtio-blk
+/// device, after the read-only root disk's `/dev/vda` (the AVF build, off
+/// behind [`crate::spec::AVF_HARNESS_IMAGE`]).
+pub(crate) const AVF_IMAGE_DEVICE: &str = "/dev/vdb";
+
 /// An opened, checked and locked harness image (Firecracker and AVF).
 #[cfg(unix)]
-#[cfg_attr(target_os = "macos", allow(dead_code))]
 #[derive(Debug)]
 pub(crate) struct OpenedImage {
     /// The descriptor holding the exclusive `flock`. Closing it — never
     /// `LOCK_UN`, which would also drop a copy a child inherited — is the
-    /// only release.
+    /// only release, with one exception: AVF unlocks it so the framework's
+    /// own lock can be taken, then keeps it open to check that lock after
+    /// the start (`O_CLOEXEC`, never shared, so no inherited copy exists).
     pub(crate) fd: std::os::fd::OwnedFd,
     /// `Some` when this launch must format: the file was created now, or
     /// it has no allocated block (a create that crashed before the guest's
@@ -119,7 +124,6 @@ pub(crate) struct OpenedImage {
 /// another proxd"); a file that is not this daemon's image to adopt is
 /// `InvalidSpec`, naming the path and "delete it to reset".
 #[cfg(unix)]
-#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) fn open_and_lock(path: &Path) -> Result<OpenedImage, SandboxError> {
     use rustix::fs::{FileType, FlockOperation, Mode, OFlags};
     let not_adoptable = |why: &str| {
