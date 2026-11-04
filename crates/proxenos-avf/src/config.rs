@@ -46,7 +46,9 @@ pub struct VmSpec<'a> {
 /// at every attach rather than left to the initializer's defaults, so a change of
 /// mode is a visible change at the one call site that builds this.
 pub struct DiskImage<'a> {
-    /// The image file, RAW.
+    /// The image file, attached by path: the framework picks its container format
+    /// from its content (owed release-readiness/t4/15), so this crate cannot
+    /// promise RAW.
     pub path: &'a Path,
     /// What a guest flush reaches on the host.
     pub sync: SyncMode,
@@ -184,6 +186,22 @@ pub(crate) fn disk_attachment(
     })
 }
 
+/// The shared root disk's attach: READ-ONLY, the one fact the guest's isolation from
+/// the digest-pinned rootfs rests on, so it has its own fn and pin
+/// (`the_root_disk_attaches_read_only`) rather than a positional `true` beside the
+/// image's `false`. Its synchronization mode never acts on a read-only disk; it is
+/// named anyway, as the defaults it had (measured), so every attach takes one path.
+pub(crate) fn root_disk_attachment(
+    path: &Path,
+) -> Result<Retained<VZDiskImageStorageDeviceAttachment>, AvfError> {
+    disk_attachment(
+        path,
+        true,
+        CachingMode::Automatic.binding(),
+        SyncMode::Full.binding(),
+    )
+}
+
 /// Builds the virtio console onto `config`: two pipes, whose guest-facing ends the
 /// framework objects own and whose host ends are adopted here, before anything
 /// fallible can run. The unused input writer closes at once, so the guest-facing read
@@ -267,14 +285,7 @@ pub(crate) fn build_configuration(
         boot.setCommandLine(&NSString::from_str(spec.cmdline));
         config.setBootLoader(Some(&boot));
 
-        // The root disk is read-only, so its synchronization mode never acts; it is named
-        // anyway, as the defaults it had (measured), so every attach takes one path.
-        let root = disk_attachment(
-            spec.rootdisk,
-            true,
-            CachingMode::Automatic.binding(),
-            SyncMode::Full.binding(),
-        )?;
+        let root = root_disk_attachment(spec.rootdisk)?;
         let mut disks = vec![Retained::into_super(
             VZVirtioBlockDeviceConfiguration::initWithAttachment(
                 VZVirtioBlockDeviceConfiguration::alloc(),

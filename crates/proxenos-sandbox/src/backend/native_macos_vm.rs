@@ -578,6 +578,10 @@ impl NativeMacOsVmBackend {
     /// `cmdline` is fully-formed (sandbox_id + nonce + env carry already
     /// appended); this helper does not synthesize it. `label` names the VM's
     /// dispatch queue in crash reports and `sample` output: the sandbox id.
+    // One argument over clippy's default, on purpose: the image path is the one
+    // `create` judged under R5's pre-check, passed in rather than re-derived from
+    // the spec, so the file attached and the file judged cannot drift apart.
+    #[allow(clippy::too_many_arguments)]
     fn build_vm(
         label: &str,
         spec: &SandboxSpec,
@@ -586,6 +590,7 @@ impl NativeMacOsVmBackend {
         guest_rootdisk: &std::path::Path,
         cmdline: &str,
         shares: &[VirtioShare],
+        harness_image: Option<&std::path::Path>,
     ) -> Result<(Vm, ConsoleOutput, u32), SandboxError> {
         // CPU rounding (Decision 7 / Required-AVF-surface "macOS
         // rounding"): millicores ÷ 1000, rounded up, clamped to at
@@ -630,7 +635,7 @@ impl NativeMacOsVmBackend {
             // flush deadline's measurement assume, and `Automatic`. The
             // framework opens the file itself, by path (R5 below); its
             // format is not named, since no initializer takes one (D3).
-            harness_image: harness_image_path(spec).map(|path| DiskImage {
+            harness_image: harness_image.map(|path| DiskImage {
                 path,
                 sync: SyncMode::Full,
                 caching: CachingMode::Automatic,
@@ -938,7 +943,12 @@ impl NativeMacOsVmBackend {
         // leg). A launch that loses the gap between the two meets the
         // framework's own refusal, passed through as-is (no error-text
         // mapping).
-        let image_path = harness_image_path(&spec).map(std::path::Path::to_path_buf);
+        // The ONE reading of the image path: the pre-check judges this path, and
+        // `build_vm` attaches this same value.
+        let image_path = spec.mounts.iter().find_map(|m| match m {
+            Mount::HarnessImage { image, .. } => Some(image.clone()),
+            _ => None,
+        });
         let opened_image = match &image_path {
             // Blocking file calls (open, fstat, flock, ftruncate), off the
             // async workers as Firecracker's are.
@@ -997,6 +1007,7 @@ impl NativeMacOsVmBackend {
             guest_rootdisk,
             &cmdline,
             &plan.shares,
+            image_path.as_deref(),
         ) {
             Ok(built) => built,
             Err(e) => {
@@ -1880,16 +1891,6 @@ fn record_destroy_stop(
     }
 }
 
-/// The recipe's harness image a spec names, if any: the ONE reading both the
-/// lock pre-check and the attach take, so the file judged and the file attached
-/// are named by the same path. `plan_create` refuses a second image.
-fn harness_image_path(spec: &SandboxSpec) -> Option<&std::path::Path> {
-    spec.mounts.iter().find_map(|m| match m {
-        Mount::HarnessImage { image, .. } => Some(image.as_path()),
-        _ => None,
-    })
-}
-
 /// A late flag store, under the per-sandbox cleanup mutex: the supervisor's
 /// `late_sent` and destroy's `destroy_signalled` are read under
 /// `cleanup_in_progress` at every close, and the invariant (§Sandboxing,
@@ -2412,6 +2413,7 @@ mod tests {
             &rootdisk,
             cmdline,
             &[],
+            None,
         ) {
             Ok((vm, console, effective)) => {
                 use std::os::fd::AsRawFd;

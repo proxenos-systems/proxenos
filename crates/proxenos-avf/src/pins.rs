@@ -593,3 +593,25 @@ fn the_product_modes_are_full_and_automatic() {
         VZDiskImageCachingMode::Automatic
     );
 }
+
+/// The shared root disk attaches read-only: the guest must never write the
+/// digest-pinned rootfs. Read back from the attachment `build_configuration` uses,
+/// no VM. A splice that hands the root `false` reds here.
+#[test]
+fn the_root_disk_attaches_read_only() {
+    use crate::config::root_disk_attachment;
+    let dir = tempfile::TempDir::new().unwrap();
+    let rootdisk = dir.path().join("rootdisk.raw");
+    std::fs::File::create(&rootdisk)
+        .unwrap()
+        .set_len(64 * 1024 * 1024)
+        .unwrap();
+    autoreleasepool(|_| {
+        let attachment = root_disk_attachment(&rootdisk).unwrap();
+        // SAFETY: a property read on a live attachment this thread built and holds.
+        assert!(
+            unsafe { attachment.isReadOnly() },
+            "the root disk attaches read-only"
+        );
+    });
+}

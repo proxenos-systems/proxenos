@@ -31,17 +31,25 @@ the harness image switched on, the held image is the user-visible consequence.
 - Nothing is lost that the guest synced before the reset. The reset itself is the guest's own act
   (or a guest kernel fault).
 - An explicit destroy, or the sandbox's wall clock, ends it. The wall clock's flush waits the same
-  2 s first.
+  2 s first. The outer bound is the proxd process:
+  - If destroy's force-stop times out (its 12 s budget, `stop_vm_classified`), the row stays
+    ACTIVE and the image's lock stays held for the daemon's life.
+  - Each destroy retry pays the 2 s flush wait again. The wall-clock arm's retries do not
+    re-flush. (The security review of #804, unit 4.)
+- The live leg prints the refused second hello, the live channel, the "in use" relaunch refusal
+  and destroy's 2 s wait rather than asserting them, so a later change could leave the leg green
+  while this record goes stale. Asserting them belongs with the fix.
 - A host-side signal exists: a refused second hello for a sandbox whose control channel is still
-  live. So owed t4/10 ("no reset signal") stays reserved and unfiled, per the operator's
-  reservation rule (2026-10-20, "5: good with the recommendation"), until the AVF security review
-  decides what this finding becomes.
+  live. Owed t4/10 ("no reset signal") was reserved for this subject (the operator,
+  2026-10-20). After #804's security review the operator ruled (2026-11-03) that this item absorbs
+  it: the reset-signal fix is this item's first candidate, and the t4 README's dated note releases
+  t4/10.
 - The HCS and Firecracker analogues differ: HCS stops the UVM on a reset (StopOnReset; t7/16 holds
   its missing exit observation), and a Firecracker reset exits the VMM.
 
 ## Candidate fixes (unverified)
 
-- Treat a refused hello on a live channel as the VM's reset: stop the VM and close the row with an
+- (Absorbs the reserved t4/10.) Treat a refused hello on a live channel as the VM's reset: stop the VM and close the row with an
   observation-based reason (a new reason string is an append-only registered set, so the
   operator's).
 - Or set the framework to stop, not reboot, on a guest reset, if `objc2-virtualization` exposes

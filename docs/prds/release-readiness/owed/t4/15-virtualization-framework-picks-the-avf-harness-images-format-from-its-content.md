@@ -36,12 +36,34 @@ own next launch; the 1 GB attach is a size confusion.
 
 ## Bounds
 
+- **The AVF switch (`proxenos_sandbox::AVF_HARNESS_IMAGE`) does not turn on while this item is
+  Owed.**
 - Nothing ships it today: the AVF attach is OFF behind `proxenos_sandbox::AVF_HARNESS_IMAGE`, and
   macOS keeps its virtio-fs harness folder. Severity moderate (operator, 2026-11-03), beside
   proxenos-cf's major-if-shipped read: the severity reads as major if the attach ever ships as
   built.
 - Measured for ASIF, qcow2 and VHDX only, on one macOS version. Other container formats, and what
-  the framework's ASIF parser does with hostile metadata, are not measured.
+  the framework's ASIF parser does with hostile metadata, are not measured. Two formats Apple's
+  own stack reads are untested: UDIF, whose `koly` trailer sits in the LAST 512 bytes, and the
+  sparseimage header.
+- The image is per RECIPE, not per seat. One seat's guest that writes a container over its device
+  denies service to every seat that launches that recipe.
+- The 8 GiB no-growth bound assumes RAW. An ASIF whose header declares more than 8 GiB might
+  grow the host file (UNVERIFIED).
+- Recovery is not signposted. The framework's error passes through raw (`avf start: …`), not the
+  invariant's "delete it to reset" message. Deleting the image is the reset.
+
+## What settles it (the security review's measurements, #804)
+
+- **U1:** which process parses the container (proxd, the framework's XPC helper, or
+  `diskimagesiod`), via `lsof` and `vmmap` during an attach.
+- **U2:** host-file growth, with an ASIF of `--size 64g` at the image's head.
+- **U3:** whether any accepted format can reference another host file.
+- **U4:** the UDIF trailer and sparseimage probes.
+- **U5:** fuzzing hostile ASIF metadata.
+- **U6:** the 2 s flush bound and `.full` through an ASIF layer.
+
+The severity is re-rated after U1 and U2.
 - The two legs are an opt-in measurement (`PROXENOS_AVF_FORMAT_PROBE=1`, outside `scripts/gate.sh
   avf`; operator, rr-avf-harness-image-5).
 

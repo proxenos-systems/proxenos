@@ -7,7 +7,9 @@
 //! as the guest's second writable block device and formatted/mounted ext4 by
 //! the guest entrypoint. The host creates, checks, locks and attaches the
 //! file and NOTHING else: no host code mounts, parses, fscks or
-//! format-probes its contents. Whether a launch formats it is decided here,
+//! format-probes its contents, except AVF's framework, which picks the
+//! container format from the file's bytes at attach (owed
+//! release-readiness/t4/15; the AVF attach is off). Whether a launch formats it is decided here,
 //! from the host's own facts (it created the file now, or the file has no
 //! allocated block), never from the bytes.
 //!
@@ -216,18 +218,22 @@ impl OpenedImage {
 impl ReleasedImage {
     /// After the start: the framework holds its lock on the file it opened, so
     /// this descriptor must find the lock HELD, which proves the framework
-    /// opened the file the pre-check judged. A lock it CAN take means the path
-    /// named another file when the framework opened it: refused `InvalidSpec`
-    /// (the lock taken drops with the descriptor). Any other answer fails
-    /// closed as `Backend`. Consumes the descriptor either way.
+    /// opened the file the pre-check judged. A lock it CAN take has two readings
+    /// this check cannot tell apart: the path named another file when the
+    /// framework opened it, or the framework took no flock-visible lock on it.
+    /// Both refuse, as `Backend` (not the caller's spec), and the lock taken drops
+    /// with the descriptor. Any other answer fails closed the same way. Consumes
+    /// the descriptor either way. (On macOS 27 the framework's lock is
+    /// flock-visible when the start returns: the live W5 leg passes this check.)
     pub(crate) fn confirm_held_by_attach(self, path: &Path) -> Result<(), SandboxError> {
         match rustix::fs::flock(
             &self.0,
             rustix::fs::FlockOperation::NonBlockingLockExclusive,
         ) {
             Err(rustix::io::Errno::WOULDBLOCK) => Ok(()),
-            Ok(()) => Err(SandboxError::InvalidSpec(format!(
-                "the harness image {} was replaced while the VM opened it; the launch is \
+            Ok(()) => Err(SandboxError::Backend(format!(
+                "the harness image {} is not held by the VM after its start: it was replaced \
+                 while the VM opened it, or the framework took no lock on it; the launch is \
                  refused",
                 path.display()
             ))),
@@ -401,7 +407,7 @@ mod tests {
             let released = open_and_lock(&path).unwrap().release_for_attach().unwrap();
             let err = released.confirm_held_by_attach(&path).unwrap_err();
             assert!(
-                matches!(&err, SandboxError::InvalidSpec(m) if m.contains("was replaced")),
+                matches!(&err, SandboxError::Backend(m) if m.contains("was replaced")),
                 "nobody holds the judged file: {err}"
             );
 
@@ -412,7 +418,7 @@ mod tests {
             let framework = open_and_lock(&path).expect("the replacement is free");
             let err = released.confirm_held_by_attach(&path).unwrap_err();
             assert!(
-                matches!(&err, SandboxError::InvalidSpec(m) if m.contains("was replaced")),
+                matches!(&err, SandboxError::Backend(m) if m.contains("was replaced")),
                 "the holder holds a replacement, not the judged file: {err}"
             );
             drop(framework);
