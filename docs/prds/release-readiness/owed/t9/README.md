@@ -10,7 +10,7 @@
 
 **[03](./03-guest-images-differ-across-hosts.md)** The Linux-built guests differ between an Odin build and a CI build of one commit — Owed · limitation · later-phase.
 
-**[04](./04-cited-test-run-records-have-no-durable-home.md)** cited test-run records have no durable home — Owed · hardening · cost.
+**[04](./04-cited-test-run-records-have-no-durable-home.md)** cited test-run records have no durable home — Fixed · hardening · cost. Fixed: PR #799 (2026-11-03) — a record carries each cited run's verdict object at `<scope>/transcripts/<record>/evidence/verdicts.jsonl`, written by `evidence.mjs verdicts` from the store (`show`) or a copied run directory (`meta`), local paths shortened and refused if left, nothing written on a missing id; `validate` refuses a record registered after the change without a complete, well-formed file; deviation: the 53 earlier records are a frozen, scope-keyed exemption (a verdicts file they carry is checked line by line), 216 of their 594 cited ids salvaged by the operator's ruling and 378 lost, and trailer-cited runs are `owed/release-readiness/t9/29`; pinned by the evidence self-test's verdicts cases, twenty splices VIOLATED and the control MET at `c4de30de` (each red's failing line in `transcripts/T9v/splices/BATCH.md`) (release-readiness README, T9v's close text).
 
 **[05](./05-windows-binaries-are-unsigned.md)** Windows binaries are unsigned, and Defender flags the helper — Owed · hardening · later-phase.
 
@@ -60,7 +60,7 @@
 
 **[28](./28-the-windows-family-tripwire-checks-two-crates-by-0-minor.md)** the windows-family tripwire checks only two crates, and only by 0.MINOR — Owed · hardening · fix-optimization.
 
-<!-- owed/release-readiness/t9/29: unfiled -->
+**[29](./29-a-re-verified-splice-trailers-run-has-no-durable-verdict.md)** a `Re-verified:` splice trailer's run has no durable verdict — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/30: unfiled -->
 

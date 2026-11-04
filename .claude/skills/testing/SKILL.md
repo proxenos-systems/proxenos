@@ -58,9 +58,12 @@ from `RecipesPane.svelte`'s new-recipe literal reds `app (frontend check)`.
   Linux) can't stop cross-binary oversubscription on its own (uncapped, a few
   concurrent VMs crawl to ~117s each). The tests are opt-in (see below), so the
   group is inert in the default gate.
-- Plain `cargo test --workspace` also works without nextest: it runs binaries
-  one-at-a-time and each hazard binary has an in-process guard. Keep those
-  guards — they are the non-nextest correctness path.
+- Plain `cargo test --workspace` is NOT a supported path: nextest is the workspace
+  runner (one process per test), and a shared test binary may skip or fail a pin
+  that observes a process-wide effect. A pin that would need such an effect tests
+  the decision instead (a pure function, table-tested); the pins whose claim IS the
+  effect are listed in `.config/nextest.toml`. Plain `cargo test` stays only where
+  CI uses it: doctests, `proxenos-app --lib`, the C-interface shims, `ee/`.
 - **macOS: the gate warms the test binaries first**
   (`scripts/warm-macos-test-binaries.sh`, invoked by `gate.sh` + the `macos` CI
   job; no-op elsewhere). Without it, nextest's concurrent `--list` of ~40 cold
@@ -257,6 +260,15 @@ unreleased build reports `0.6.0-dev`. The fleet's, `804cc6b`
 cargo subcommand, now `tool_missing` (panoptest's CHANGELOG); check a later
 build the same way before it re-verifies.
 
+- **A pin tests the decision, not a process-wide effect** (rule (A) of
+  rr-process-4). A pin that would need one (an rlimit, the process's
+  descriptor table, a process-global cache such as tracing's callsite
+  interest) lifts the decision into a pure function and table-tests it,
+  modelling descriptor ownership through owned-handle moves; the one real
+  dup/close/emit line goes unobserved by that pin, stated in its doc. The
+  exception is a pin whose CLAIM is a process-wide effect (an Objective-C
+  release seen through the fd table): nextest-only, listed in
+  `.config/nextest.toml`.
 - **A splice is a patch file**, `.claude/splices/<id>-<slug>.patch` in your
   worktree: make the edit, `git diff -- <path> > <patch>`, restore with
   `git apply -R <patch>`. Re-apply it with `git apply` IN THE WORKTREE (at
@@ -285,13 +297,29 @@ build the same way before it re-verifies.
   crate's pin takes `discriminate-package`. Name the failing test
   from `panoptest output`, not `verdict.violations`.
 - **A doctest pin** (a `compile_fail` guard; nextest runs no doctests) takes
-  `discriminate-doc --param package=<crate> --param filter=<substring of the
-  doctest name>`. Its parser is generic (exit code only), so the command
-  checks selection itself: MET means at least one selected doctest FAILED;
-  zero selected or a broken build prints `INSTRUMENT:` and exits 3. Cite its
+  `discriminate-doc --param package=<crate> --param filter=<token>`: ONE
+  non-empty, whitespace-free token, a substring of the doctest name
+  `<path> - <item> (line N)` (the printed ` - compile fail` is display only).
+  The doctest runner splits a filter on whitespace and selects any word's
+  match (`line 232` selects every doctest), and libtest takes a leading `-`
+  for an option, so an empty, multi-word or `-` package or filter is refused
+  as an instrument fault before cargo runs. Its parser is generic
+  (exit code only), so `scripts/discriminate-doc.sh` checks selection
+  itself, summing every `test result:` line (edition 2024 runs merged and
+  standalone doctests as two libtest passes): MET means at least one
+  selected doctest FAILED; VIOLATED means `selected N, failed 0`. Zero
+  selected, a broken build, unparsable counts or a cargo exit status that
+  disagrees with them prints `INSTRUMENT:` and then SIGKILLs itself, which
+  panoptest records as `instrument_error` with reason `tool_error`: the
+  `INSTRUMENT:` line names the fault, and the metrics count it with real tool
+  faults. Unix only (a shell script and a POSIX signal): run doctest proofs,
+  and the table, on the Mac or a Linux box.
+  `scripts/discriminate-doc-table.sh` (the `discriminate-doc-table` suite)
+  pins every ending. Cite the
   `discriminate-doc: selected N, failed M` line for every run, the control
-  included. A splice that breaks the crate's build (a `missing_docs` field,
-  say) proves nothing: it reads as that instrument line.
+  included, and for a MET the failing doctest's name from stdout. A splice
+  that breaks the crate's build (a `missing_docs` field, say) proves nothing:
+  it reads as that instrument line.
 - **One control per batch:** the union of the batch's filters on the unspliced
   head, read VIOLATED with every selected test passed.
 - **`--root` is an absolute path.** Since 0.5.0, panoptest builds nextest's
@@ -322,11 +350,16 @@ build the same way before it re-verifies.
   requires one). When panoptest applies splices itself, the patch stays the
   input and the run id the output; only the script goes.
 - **Keep the cited runs.** A run id resolves only in the store where it ran, and
-  `[retention] runs = 100` prunes the oldest at every new run. At close, copy
-  each cited run dir (minus `artifacts/`) into your worktree's `.claude/runs/`,
-  and keep your odin tree until the PR merges, with the ids in the PR body
-  (ruled 2026-10-29). After the merge a cited id may resolve nowhere: the
-  durable home is owed (`owed/release-readiness/t9/04`).
+  `[retention] runs = 100` prunes the oldest at every new run. As each cited
+  run finishes, copy its dir (minus `artifacts/`) into your worktree's
+  `.claude/runs/` (a box run: at least its `meta.json`), and keep your odin
+  tree until the PR merges, with the ids in the PR body (ruled 2026-10-29).
+  The durable home is the record's `verdicts.jsonl`: `node
+  tools/evidence/evidence.mjs verdicts --record <name> --root "$PWD" --from
+  "$PWD/.claude/runs"` after `build`, before `validate` (`validate` refuses a
+  new record without it; `tools/evidence/README.md` "Cited runs' verdicts",
+  operator-approved wording, 2026-11-03). A `Re-verified:` trailer's run is not covered
+  (`owed/release-readiness/t9/29`).
 
 **The diff-scoped sweep** (run when a mutation gate is relevant to the work,
 before the first `/review`; operator, standing, 2026-10-29):

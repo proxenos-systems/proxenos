@@ -148,8 +148,11 @@ holds:
 3. **Its close cites proofs CI does not re-run** — discriminating splices, a
    locally-run tier, a cross-target check — so the head they ran on must be
    pinned. A splice is cited by its panoptest run id (the `testing` skill,
-   "Discrimination proofs"), never by prose. A close that cites only CI's own
-   verdict needs none: the merge commit is the pin.
+   "Discrimination proofs"), never by prose, and the record carries each cited
+   run's verdict (`evidence.mjs verdicts`, `tools/evidence/README.md` "Cited
+   runs' verdicts"; operator-approved wording, 2026-11-03).
+   A close that cites only CI's own verdict needs none: the merge commit is
+   the pin.
 4. **It leaves no code** — a ceremony, an epoch cut, a grant install — so the
    record is the only artifact.
 
