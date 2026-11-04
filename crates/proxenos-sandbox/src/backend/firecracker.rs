@@ -1739,6 +1739,14 @@ impl FirecrackerBackend {
         }
         // OBSERVE before claiming anything: a pidfd turns readable when its
         // process exits, zombie or reaped. No observation is never death.
+        // tokio 1.53.3 deprecates `with_interest` for the unsafe
+        // `register_with_interest` (RUSTSEC-2026-0386), but this backend's
+        // only `unsafe` is the one `pre_exec` (.claude/rules/vm-backends.md),
+        // so it keeps the safe constructor. The register contract still
+        // holds: the AsyncFd owns an `Arc` clone of the pidfd's `OwnedFd`,
+        // so the fd stays open and names the same file description for the
+        // AsyncFd's whole life.
+        #[allow(deprecated)]
         let observed =
             match tokio::io::unix::AsyncFd::with_interest(pidfd, tokio::io::Interest::READABLE) {
                 Ok(watch) => match tokio::time::timeout(DESTROY_KILL_BOUND, watch.readable()).await
