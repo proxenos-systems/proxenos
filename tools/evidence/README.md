@@ -145,8 +145,8 @@ number (`REL-4`, `BETA-2`, `0157`).
 
 ## Cited runs' verdicts
 
-> **Wording pending the operator** (rr-cited-run-verdicts-1 Q3, 2026-11-03): this section and the
-> `verdicts` clause under "What `validate` refuses" land with the code and are not yet ruled text.
+This section and the `verdicts` clause under "What `validate` refuses" are operator-approved
+wording, 2026-11-03 (rr-cited-run-verdicts-3).
 
 A close text cites a splice by its panoptest run id, but the run lives only in the local, git-ignored
 store it ran in, which loses it when the worktree goes and when `[retention] runs = 100` prunes it

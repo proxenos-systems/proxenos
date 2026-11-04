@@ -330,7 +330,7 @@ build the same way before it re-verifies.
   tools/evidence/evidence.mjs verdicts --record <name> --root "$PWD" --from
   "$PWD/.claude/runs"` after `build`, before `validate` (`validate` refuses a
   new record without it; `tools/evidence/README.md` "Cited runs' verdicts",
-  wording pending the operator). A `Re-verified:` trailer's run is not covered
+  operator-approved wording, 2026-11-03). A `Re-verified:` trailer's run is not covered
   (`owed/release-readiness/t9/29`).
 
 **The diff-scoped sweep** (run when a mutation gate is relevant to the work,

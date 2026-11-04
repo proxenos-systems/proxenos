@@ -150,7 +150,7 @@ holds:
    pinned. A splice is cited by its panoptest run id (the `testing` skill,
    "Discrimination proofs"), never by prose, and the record carries each cited
    run's verdict (`evidence.mjs verdicts`, `tools/evidence/README.md` "Cited
-   runs' verdicts"; wording pending the operator, rr-cited-run-verdicts-1 Q3).
+   runs' verdicts"; operator-approved wording, 2026-11-03).
    A close that cites only CI's own verdict needs none: the merge commit is
    the pin.
 4. **It leaves no code** — a ceremony, an epoch cut, a grant install — so the
