@@ -396,18 +396,20 @@ export function collectVerdicts({ repo = REPO, scopes = SCOPES, record, show, fr
     const roots = [parsed.context?.git?.worktree_root, parsed.context?.config_root].filter((r) => typeof r === "string" && r.length > 1);
     // Shortening works on each string's DECODED value, never on the JSON
     // text: a root or home is replaced only where it is the value's whole
-    // leading path (the value itself, or followed by `/` or `\`), after
+    // leading path (the value itself, or followed by `/`, or by `\` when the
+    // path is itself Windows-shaped: on Unix `\` is a filename character, so
+    // `/home/x\y` is a sibling, not under the home), after
     // nothing, after `panoptest:`, or after one `--flag=`. Anything else (a
     // path inside a longer one such as `/var/home/x` or `C:/home/x`, a sibling
     // such as `<root>+2`, a path after a space or any other text) is left
     // whole and refused below, never rewritten into another path. Only a
     // string that changed is re-encoded; every other byte stays panoptest's.
     const shortenValue = (v) => {
-      const pre = /^(?:panoptest:|--?[A-Za-z0-9][A-Za-z0-9-]*=)?/.exec(v)[0];
+      const pre = /^(?:panoptest:|--[A-Za-z0-9][A-Za-z0-9-]*=)?/.exec(v)[0];
       const rest = v.slice(pre.length);
       for (const [paths, to] of [[[...new Set(roots)].sort((a, b) => b.length - a.length), "<worktree>"], [homes, "~"]]) {
         for (const p of paths) {
-          if (rest === p || rest.startsWith(`${p}/`) || rest.startsWith(`${p}\\`)) return pre + to + rest.slice(p.length);
+          if (rest === p || rest.startsWith(`${p}/`) || (p.includes("\\") && rest.startsWith(`${p}\\`))) return pre + to + rest.slice(p.length);
         }
       }
       return v;
@@ -1126,6 +1128,7 @@ function selfTest() {
       ["a drive letter after `,`", "a,C:/home/box/x"], ["a drive letter after `(`", "(C:/home/box/x"],
       ["a drive letter after a newline", "line\nC:/home/box/x"], ["a verbatim drive path", "\\\\?\\C:/home/box/x"],
       ["a verbatim prefix", "\\\\?\\/home/box/x"], ["a newline", "line\n/home/box/x"], ["a glued flag", "-I/home/box/inc"],
+      ["a single-dash flag", "-D=/home/box/x"], ["a Unix `\\` sibling", "/home/box\\evil/y"],
     ]) {
       const inside = twoHost.replace('"config_root":"/srv/r/wt"', `"config_root":"/srv/r/wt","cwd":${JSON.stringify(cwd)}`);
       expectThrow(`a named home after ${what}`, "still holds the local path", () => collectVerdicts({ ...opts, record: "T1.1", show: () => inside, home: ["/home/box", "/Users/someone"] }));

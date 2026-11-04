@@ -60,8 +60,8 @@ showed can be bypassed: `;C:`, `,C:`, `(C:`, `\nC:` and `\\?\C:/` still became `
 boundary character is legal inside a Unix path. `verdicts` now shortens each string's DECODED value.
 A root or home is replaced only where it is the value's whole leading path (the value itself, or
 followed by `/` or `\`), at the value's start, after `panoptest:`, or after one `--flag=`. Every
-other occurrence is refused. The self-test asserts a refusal for every shape measured in #805: the
-JSON escape, the glued flag, the Windows verbatim path, `/var/home`, a non-ASCII or `+` directory,
+other occurrence is refused. The self-test asserts a refusal for every shape measured in #805: a
+newline (JSON's `\n`) before the path, the glued flag, the Windows verbatim path, `/var/home`, a non-ASCII or `+` directory,
 a space in a directory name, a Unix `:` directory, and `C:` at a value's start and after `;`, `,`,
 `(` and a newline. Two shapes changed relative to #799:
 - a path after a space (prose) is now refused, because a space inside a directory name cannot be
