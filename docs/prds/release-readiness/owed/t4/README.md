@@ -31,7 +31,7 @@
 
 **[14](./14-a-reset-hung-avf-vm-keeps-its-row-and-its-harness-image.md)** A reset-hung AVF VM keeps its row ACTIVE and holds the harness image — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t4/15: unfiled -->
+**[15](./15-virtualization-framework-picks-the-avf-harness-images-format-from-its-content.md)** Virtualization.framework picks the AVF harness image's format from its content — Owed · defect · moderate · later-phase.
 
 <!-- owed/release-readiness/t4/16: unfiled -->
 
