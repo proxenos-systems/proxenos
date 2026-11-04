@@ -137,9 +137,18 @@ fn ec_point_is_uncompressed_and_on_curve(ec: &EcdsaPublicKey) -> bool {
     const UNCOMPRESSED: u8 = 0x04;
     let point = ec.as_sec1_bytes();
     let (coordinate, on_curve) = match ec {
-        EcdsaPublicKey::NistP256(_) => (32, p256::ecdsa::VerifyingKey::try_from(ec).is_ok()),
-        EcdsaPublicKey::NistP384(_) => (48, p384::ecdsa::VerifyingKey::try_from(ec).is_ok()),
-        EcdsaPublicKey::NistP521(_) => (66, p521::ecdsa::VerifyingKey::try_from(ec).is_ok()),
+        EcdsaPublicKey::NistP256(_) => (
+            32,
+            p256::ecdsa::VerifyingKey::from_sec1_bytes(point).is_ok(),
+        ),
+        EcdsaPublicKey::NistP384(_) => (
+            48,
+            p384::ecdsa::VerifyingKey::from_sec1_bytes(point).is_ok(),
+        ),
+        EcdsaPublicKey::NistP521(_) => (
+            66,
+            p521::ecdsa::VerifyingKey::from_sec1_bytes(point).is_ok(),
+        ),
     };
     point.len() == 1 + 2 * coordinate && point[0] == UNCOMPRESSED && on_curve
 }

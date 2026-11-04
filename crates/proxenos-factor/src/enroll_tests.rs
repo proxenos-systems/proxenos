@@ -332,7 +332,7 @@ fn prove_on(
     };
     let public: [u8; 65] = enrolled
         .verifying_key()
-        .to_encoded_point(false)
+        .to_sec1_point(false)
         .as_bytes()
         .try_into()
         .unwrap();

@@ -64,7 +64,7 @@ pub(crate) fn signing_key(seed: u8) -> SigningKey {
 }
 
 pub(crate) fn public_key(key: &SigningKey) -> FactorPublicKey {
-    let point = key.verifying_key().to_encoded_point(false);
+    let point = key.verifying_key().to_sec1_point(false);
     FactorPublicKey::from_sec1(point.as_bytes()).expect("an uncompressed point parses")
 }
 
@@ -306,8 +306,8 @@ fn a_malformed_signature_never_verifies() {
 #[test]
 fn only_an_uncompressed_on_curve_point_is_a_factor_key() {
     let key = signing_key(5);
-    let uncompressed = key.verifying_key().to_encoded_point(false);
-    let compressed = key.verifying_key().to_encoded_point(true);
+    let uncompressed = key.verifying_key().to_sec1_point(false);
+    let compressed = key.verifying_key().to_sec1_point(true);
     assert!(FactorPublicKey::from_sec1(uncompressed.as_bytes()).is_ok());
     assert_eq!(
         FactorPublicKey::from_sec1(compressed.as_bytes()),
@@ -534,14 +534,9 @@ fn a_yubikey_piv_signature_over_the_request_verifies_in_both_s_forms() {
     let der = Signature::from_der(&field("signature_der_hex")).expect("the token's DER");
     assert_eq!(der.to_bytes().as_slice(), low.as_slice());
     let high_sig = Signature::from_slice(&high).expect("a raw r‖s");
-    assert_eq!(
-        high_sig.normalize_s().map(|s| s.to_bytes().to_vec()),
-        Some(low.clone())
-    );
-    assert!(
-        der.normalize_s().is_none(),
-        "the recorded form is already low-S"
-    );
+    assert_ne!(high_sig.normalize_s(), high_sig, "the twin is high-S");
+    assert_eq!(high_sig.normalize_s().to_bytes().to_vec(), low);
+    assert_eq!(der.normalize_s(), der, "the recorded form is already low-S");
 
     let key = FactorPublicKey::from_sec1(&field("public_key_hex")).expect("GET METADATA's key");
     assert!(key.verify(&request, &low), "low-S");

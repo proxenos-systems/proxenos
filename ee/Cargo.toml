@@ -61,7 +61,7 @@ clap = { version = "4", features = ["derive", "env"] }
 # ecdsa/elliptic-curve/primeorder/sha2 subtree already present via mesh-cert.
 # `pem` is for the App Store Connect API key (10.4): a `.p8` is a PKCS#8 P-256
 # private key in PEM, and DecodePrivateKey::from_pkcs8_pem needs it.
-p256 = { version = "0.13", features = ["pem"] }
+p256 = { version = "0.14", features = ["pem", "getrandom"] }
 p384 = "0.13"
 # Dev-only: the byte-indistinguishability test decodes RelayVoucherPayload
 # directly (prost::Message is mesh-cert's own encoding surface).

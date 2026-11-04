@@ -112,18 +112,21 @@ async-trait = "0.1"
 # Mesh graduation (ADR 0015 / v2 mesh front-end): the P-256/ECDSA stack for the
 # phone-rooted DeviceCert (proxenos-mesh-cert). Software roots sign RFC 6979
 # deterministic ECDSA (ADR 0011); default features (arithmetic+ecdsa+pkcs8+std)
-# match the spike that validated the format. rand_core's `getrandom` feature
-# provides `OsRng` for software-root key generation (the phone Secure Enclave
-# replaces it on iOS — H6, deferred).
-p256 = "0.13"
+# match the spike that validated the format. p256's `getrandom` feature
+# provides `Generate::generate()` for software-root key generation (the phone
+# Secure Enclave replaces it on iOS — H6, deferred). 0.14 (RustCrypto
+# elliptic-curve 0.14 on crypto-bigint 0.7.10) clears RUSTSEC-2026-0387 on
+# every secret-key path; ssh-key 0.6.7 still pulls the 0.13 stack for its
+# verify-only use (owed/release-readiness/t9/30).
+p256 = { version = "0.14", features = ["getrandom"] }
 # gortyn/3.1 (review C09): the ssh-agent broker validates an ECDSA host key's
 # point at parse — on the curve, uncompressed — through each curve crate's
-# `VerifyingKey`; all three are already in the graph via ssh-key's `p256` /
-# `p384` / `p521` features, so a direct edge compiles no new code — the
-# feature set is ssh-key's own (`ecdsa`, no `ecdh`), so no package joins the
-# lock.
-p384 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
-p521 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
+# `VerifyingKey`, built from the key's SEC1 bytes. These direct edges are the
+# 0.14 line (RUSTSEC-2026-0387) while ssh-key 0.6.7 keeps its own 0.13 copies,
+# so both lines sit in the lock until ssh-key 0.7 is stable
+# (owed/release-readiness/t9/30); the feature set stays `ecdsa`, no `ecdh`.
+p384 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+p521 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 # byzantion/3.1 (the phase-3 PRD's named dep rider): Ed25519 for the signed
 # capability envelope in proxenos-mesh-cert — the crate is always-built and

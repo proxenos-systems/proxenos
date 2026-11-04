@@ -224,10 +224,8 @@ fn enrolled_key(path: &str) -> (u32, Vec<u8>) {
 fn rs_from_der(der: &[u8]) -> Option<([u8; 64], [u8; 64], bool)> {
     let sig = Signature::from_der(der).ok()?;
     let raw: [u8; 64] = sig.to_bytes().into();
-    let (low, high) = match sig.normalize_s() {
-        Some(n) => (n, true),
-        None => (sig, false),
-    };
+    let low = sig.normalize_s();
+    let high = low != sig;
     Some((raw, low.to_bytes().into(), high))
 }
 
@@ -1075,10 +1073,8 @@ fn cmd_verify(a: &Args) {
     let (low, was_high) = match sig.len() {
         64 => {
             let s = Signature::from_slice(&sig).unwrap_or_else(|_| die("bad r||s"));
-            match s.normalize_s() {
-                Some(n) => (<[u8; 64]>::from(n.to_bytes()), true),
-                None => (<[u8; 64]>::from(s.to_bytes()), false),
-            }
+            let n = s.normalize_s();
+            (<[u8; 64]>::from(n.to_bytes()), n != s)
         }
         _ => rs_from_der(&sig)
             .map(|p| (p.1, p.2))
@@ -1127,11 +1123,7 @@ mod tests {
     #[test]
     fn prehashed_digest_signature_verifies_with_the_workspace_verify() {
         let sk = SigningKey::from_bytes(&[7u8; 32].into()).unwrap();
-        let pubkey = sk
-            .verifying_key()
-            .to_encoded_point(false)
-            .as_bytes()
-            .to_vec();
+        let pubkey = sk.verifying_key().to_sec1_point(false).as_bytes().to_vec();
         let req = request(&G1_NONCE);
         let digest: [u8; 32] = Sha256::digest(req.as_bytes()).into();
         let sig: Signature = sk.sign_prehash(&digest).unwrap();
@@ -1142,12 +1134,8 @@ mod tests {
         // The twin is a different, high-S encoding of the same signature.
         let twin = high_s_twin(&low);
         assert_ne!(twin, low);
-        assert!(
-            Signature::from_slice(&twin)
-                .unwrap()
-                .normalize_s()
-                .is_some()
-        );
+        let twin = Signature::from_slice(&twin).unwrap();
+        assert_ne!(twin.normalize_s(), twin);
     }
 
     #[test]
