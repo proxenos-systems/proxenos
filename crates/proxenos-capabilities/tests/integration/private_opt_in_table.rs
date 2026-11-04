@@ -152,3 +152,29 @@ fn the_proxy_read_asks_the_destinations_that_admit_under_the_admitting_protocol(
     )]);
     assert!(!p.admits_private("nas.lan.example", 22, Protocol::Ssh));
 }
+
+/// The #786 review's F7: `admits_private` and `permits` share ONE admission
+/// rule, gates included. An opted-in `Http` destination lends its opt-in only
+/// while the policy allows plain HTTP, exactly when `permits` admits it.
+#[test]
+fn the_private_read_and_permits_share_the_allow_http_gate() {
+    for allow_http in [false, true] {
+        let p = NetworkPolicy::new(
+            vec![dest("nas.lan.example", &[80], &[Protocol::Http], true)],
+            allow_http,
+            false,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            p.permits("nas.lan.example", 80, Protocol::Http),
+            allow_http,
+            "allow_http = {allow_http}"
+        );
+        assert_eq!(
+            p.admits_private("nas.lan.example", 80, Protocol::Http),
+            allow_http,
+            "allow_http = {allow_http}"
+        );
+    }
+}

@@ -360,16 +360,18 @@ impl AllowedDestination {
 impl NetworkPolicy {
     /// The write-door address rule (future/0158): every destination passes
     /// [`AllowedDestination::check_write_address`]. Called at the doors that
-    /// WRITE a new policy row — the recipe store's insert, and
-    /// `IssueCapability` / `AttenuateCapability`'s child — never at decode.
-    /// The recipe store's update runs [`Self::check_write_addresses_beside`].
+    /// WRITE a new policy row — the recipe store's insert and
+    /// `IssueCapability` — never at decode. The recipe store's update and
+    /// `AttenuateCapability`'s child (beside its parent) run
+    /// [`Self::check_write_addresses_beside`].
     pub fn check_write_addresses(&self) -> Result<(), CapabilityError> {
         self.allowed_destinations
             .iter()
             .try_for_each(AllowedDestination::check_write_address)
     }
 
-    /// [`Self::check_write_addresses`] for an UPDATE of `stored`: it judges
+    /// [`Self::check_write_addresses`] for an UPDATE of `stored` (a recipe
+    /// update, or an attenuation beside its parent): it judges
     /// only the destinations this policy adds or changes. A row `stored`
     /// already holds, identical, is kept: it still lists and is refused at
     /// dial, so an edit elsewhere in a recipe that carries a legacy row is
@@ -722,12 +724,25 @@ impl NetworkPolicy {
     /// parsing a `CONNECT` line; it is the matching counterpart to the
     /// [`Self::is_subset_of`] lattice rule.
     pub fn permits(&self, host: &str, port: u16, protocol: Protocol) -> bool {
-        if protocol == Protocol::Http && !self.allow_http {
-            return false;
-        }
+        self.admitting_destinations(host, port, protocol)
+            .next()
+            .is_some()
+    }
+
+    /// The destinations that admit `(host, port, protocol)` under this
+    /// policy's own gates (`allow_http` for `Http`): THE admission rule,
+    /// shared by [`Self::permits`] and [`Self::admits_private`] so a gate
+    /// added here reaches both (the #786 review's F7).
+    fn admitting_destinations<'a>(
+        &'a self,
+        host: &'a str,
+        port: u16,
+        protocol: Protocol,
+    ) -> impl Iterator<Item = &'a AllowedDestination> + 'a {
+        let gated = protocol == Protocol::Http && !self.allow_http;
         self.allowed_destinations
             .iter()
-            .any(|d| d.admits(host, port, protocol))
+            .filter(move |d| !gated && d.admits(host, port, protocol))
     }
 
     /// The declared protocol under which this policy admits `(host, port)`,
@@ -768,13 +783,8 @@ impl NetworkPolicy {
     /// admitting protocol only, so a destination opting in under another
     /// protocol on the same port lends nothing (the strict reading).
     pub fn admits_private(&self, host: &str, port: u16, protocol: Protocol) -> bool {
-        // `permits` minus its own destination scan: an opted-in destination
-        // that admits the triple is itself the admitting row.
-        (protocol != Protocol::Http || self.allow_http)
-            && self
-                .allowed_destinations
-                .iter()
-                .any(|d| d.allow_private_addresses && d.admits(host, port, protocol))
+        self.admitting_destinations(host, port, protocol)
+            .any(|d| d.allow_private_addresses)
     }
 }
 

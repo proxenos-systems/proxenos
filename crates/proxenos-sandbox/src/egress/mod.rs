@@ -109,6 +109,23 @@ mod relay_addr_tests {
 /// line as soon as it has one.
 const HEAD_READ_DEADLINE: Duration = Duration::from_secs(30);
 
+/// Wall-clock budget for resolving a non-`.mesh` name before `allowed`
+/// (row 6f, future/0158).
+///
+/// The system resolver's own budget is the OS's, not ours, and it varies by
+/// host: measured 2026-11-03 on odin, glibc's `dns` module gives up after
+/// 10 s per query name × the search list (20 s there), systemd-resolved's
+/// nss-resolve client after 120 s. Past this deadline the connection is
+/// refused `dns_resolution_failed` (a `502`, like any resolution failure),
+/// so the DECISION is bounded whatever the host. The lookup itself cannot be
+/// cancelled (`getaddrinfo` blocks a thread): it keeps the connection's
+/// `MAX_INFLIGHT_EGRESS` permit until the OS resolver gives up, so the
+/// lookups in flight never exceed that cap and never fill the runtime's
+/// blocking pool (512 threads, shared with the VM backends). The value is
+/// `HEAD_READ_DEADLINE`'s (the #786 review's F6; the operator's ruling
+/// rr-main-findings-2).
+const RESOLVE_DEADLINE: Duration = Duration::from_secs(30);
+
 /// Upper bound on egress connections served concurrently across every
 /// sandbox on this daemon.
 ///
@@ -172,6 +189,10 @@ pub struct EgressProxy {
     /// rather than a bare constant so a test can drive the elapsed path in
     /// milliseconds; production always gets [`HEAD_READ_DEADLINE`].
     pub(super) head_read_deadline: Duration,
+    /// Wall-clock budget for a name's resolution (row 6f). A field for the
+    /// same reason as `head_read_deadline`; production always gets
+    /// [`RESOLVE_DEADLINE`].
+    pub(super) resolve_deadline: Duration,
     /// Permits for concurrently-served connections (`MAX_INFLIGHT_EGRESS`).
     /// Acquired by each transport immediately after `accept`, before
     /// attribution, stream wrapping, or task spawn, and held through the
@@ -233,6 +254,7 @@ impl EgressProxy {
             registry: PolicyRegistry::new(),
             store,
             head_read_deadline: HEAD_READ_DEADLINE,
+            resolve_deadline: RESOLVE_DEADLINE,
             inflight: Arc::new(Semaphore::new(MAX_INFLIGHT_EGRESS)),
             mesh_dial: MeshDialSlot::default(),
             mesh_shutdown: CancellationToken::new(),
@@ -280,6 +302,15 @@ impl EgressProxy {
     #[doc(hidden)]
     pub fn with_loopback_upstream_for_tests(mut self) -> Self {
         self.loopback_upstream = true;
+        self
+    }
+
+    /// Replace the resolve deadline ([`RESOLVE_DEADLINE`]) with a
+    /// test-sized one. Same shape and rules as
+    /// [`with_limits_for_tests`](Self::with_limits_for_tests).
+    #[doc(hidden)]
+    pub fn with_resolve_deadline_for_tests(mut self, resolve_deadline: Duration) -> Self {
+        self.resolve_deadline = resolve_deadline;
         self
     }
 

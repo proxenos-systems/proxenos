@@ -3346,6 +3346,42 @@ verifier (not the author), panoptest 0.5.0 on mac-dev and on odin.)*
     t13/32); which clients retry a CONNECT 502 is unmeasured. Not run for
     this PR: the Firecracker live arms, the AVF live egress arm (only the
     registration-refusal probe ran) and the HCS arm.
+    *Dated note (2026-11-03, the #786 review's F6,
+    `release-readiness/main-findings-786`):* the resolution residual is
+    closed by `RESOLVE_DEADLINE` (30 s): past it the request is refused
+    `dns_resolution_failed` (`502`), and the lookup keeps the connection's
+    `MAX_INFLIGHT_EGRESS` permit until the OS resolver gives up (the
+    operator's ruling rr-main-findings-2). Measured on odin: glibc gives up
+    after 20 s, systemd-resolved's nss-resolve after 120 s. Pinned by
+    `the_resolve_deadline_refuses_while_the_lookup_keeps_its_permit` (both
+    orderings): splice B20-S2 (the deadline removed, `d703bf8f51c18d14`) at
+    8de54fb8: discriminate `20261104-060718Z-11137-000000` MET, 1 selected /
+    1 failed; splice B20-S3 (the lookup's permit share dropped,
+    `f9df6b2085e2f308`) at 8de54fb8: discriminate
+    `20261104-060754Z-13225-000000` MET, 1 selected / 1 failed; control
+    `20261104-060858Z-22282-000000` VIOLATED. Residual (owed t13/46, which
+    predates #801): nothing watches the client while a name resolves, so a
+    client that gives up (its own connect timeout, or the `502`) and
+    reconnects starts a new lookup while the old one still holds its
+    permit; one stuck name can hold several permits on any host. The
+    `B20-S*` labels are this note's own and distinct from the `S*` splices
+    above. The text above stands as recorded.
+    *Dated note (2026-11-03, the #786 review's F10,
+    `release-readiness/main-findings-786`):* `AttenuateCapability`'s child
+    now judges the address rule beside its parent, as an update does: a
+    legacy `localhost` row the child carries through identical is kept
+    (refused at dial), and an added or changed one is still refused.
+    Deviation from the write-door sentence above, for the attenuate door
+    only, on the operator's ruling rr-main-findings-1 (Q1, the route; Q3,
+    the invariants.md wording). S16b's pin
+    (`the_grant_writers_refuse_a_localhost_destination`) still discriminates
+    under it: its `app.localhost` child is an ADDED row beside the
+    `*.localhost` parent. Pinned by
+    `attenuate_keeps_a_legacy_localhost_row_it_carries_unchanged`: splice
+    B20-S1 (the attenuate arm back to whole-policy, `23798dc96f902830`)
+    at 8de54fb8: discriminate `20261104-060646Z-9740-000000` MET, 1 selected
+    / 1 failed; control `20261104-060858Z-22282-000000` VIOLATED. The text
+    above stands as recorded.
   - **Pinned by** (each red under its splice):
     - the forbidden check removed from `resolve_and_judge`:
       `a_name_resolving_to_the_metadata_address_is_refused_before_allowed` and

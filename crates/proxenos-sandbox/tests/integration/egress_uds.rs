@@ -1769,6 +1769,96 @@ async fn an_unresolvable_name_is_refused_before_allowed() {
     }
 }
 
+/// The #786 review's F6 (the operator's ruling rr-main-findings-2): a name
+/// whose resolver never answers is refused `dns_resolution_failed` (`502`) at
+/// the resolve deadline, and the lookup KEEPS the connection's in-flight
+/// permit until the resolver returns, then releases it. Both orderings, on a
+/// one-permit proxy:
+/// - the deadline first: after the `502` and the connection's close, a second
+///   connection is refused at the cap (the lookup holds the permit); once the
+///   resolver returns, a connection is served again;
+/// - the resolver first (it fails at once): the permit is free as soon as the
+///   connection closes.
+///
+/// The stand-in resolver and the system one share the lookup task that
+/// holds the permit (`resolve_and_judge`); the one line this pin does not
+/// observe is the system branch's own future (`lookup_host`), which needs a
+/// resolver that never answers.
+///
+/// Splices: the deadline removed (the first request never answers, red at
+/// PATIENCE), and the lookup's share of the permit dropped (the second
+/// connection is served while the lookup still runs, red).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_resolve_deadline_refuses_while_the_lookup_keeps_its_permit() {
+    const PATIENCE: Duration = Duration::from_secs(10);
+    for deadline_first in [true, false] {
+        let release = Arc::new(tokio::sync::Notify::new());
+        let on_release = release.clone();
+        let first = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let h = build_harness_inner(Some((Duration::from_secs(5), 1)), move |p| {
+            p.with_resolve_deadline_for_tests(Duration::from_millis(200))
+                .with_resolver_for_tests(move |_host, _port| {
+                    let hold =
+                        deadline_first && first.swap(false, std::sync::atomic::Ordering::SeqCst);
+                    let on_release = on_release.clone();
+                    async move {
+                        if hold {
+                            on_release.notified().await;
+                        }
+                        Err(std::io::Error::other("no answer"))
+                    }
+                })
+        })
+        .await;
+        let (_sandbox, _user, _accept) =
+            arm_sandbox_with_policy(&h, floor_policy(FLOOR_HOST, 443, false)).await;
+
+        let (mut client, status) = tokio::time::timeout(
+            PATIENCE,
+            connect_and_request(&h.socket_path, FLOOR_HOST, 443),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("deadline_first = {deadline_first}: no answer within PATIENCE"));
+        assert_denied_before_allowed(&h, &status, "dns_resolution_failed").await;
+        // The connection itself has ended: whatever holds the permit now is
+        // the lookup.
+        let mut rest = Vec::new();
+        tokio::time::timeout(PATIENCE, client.read_to_end(&mut rest))
+            .await
+            .expect("the refused connection closes")
+            .unwrap();
+        drop(client);
+
+        let next = connect_and_request_tolerant(&h.socket_path, FLOOR_HOST, 443).await;
+        if deadline_first {
+            assert_eq!(
+                next, "",
+                "the lookup the deadline gave up on still holds the only permit"
+            );
+            release.notify_one();
+        } else {
+            assert!(
+                next.contains("502"),
+                "a lookup that ended releases the permit with its connection: {next:?}"
+            );
+            continue;
+        }
+        let mut served_again = false;
+        for _ in 0..100 {
+            let status = connect_and_request_tolerant(&h.socket_path, FLOOR_HOST, 443).await;
+            if status.contains("502") {
+                served_again = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(
+            served_again,
+            "the permit is released once the lingering lookup returns"
+        );
+    }
+}
+
 /// THE ORDER PIN: a revocation that lands while the name resolves is
 /// refused before `allowed` — the revocation receiver is subscribed before
 /// row 6, and the re-check after resolution (row 6g) reads it. Splices: the

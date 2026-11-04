@@ -59,12 +59,26 @@ pub(crate) fn capability_error_wire_code(err: &CapabilityError) -> (&'static str
 /// the rule runs here, before persistence. Attenuation's subset check does
 /// not establish it: a legacy `*.mesh` parent admits `bad.mesh` as a child.
 /// future/0158's write-door address rule rides the same two doors for the
-/// same reasons (a legacy `localhost` parent admits a `localhost` child).
-fn check_grant_write_rules(grant: &CapabilityGrant) -> Result<(), CapabilityError> {
+/// same reasons (a legacy `*.localhost` parent admits an `app.localhost`
+/// child). An attenuation's `parent` is the stored row it narrows: the
+/// address rule then judges only the destinations the child adds or
+/// changes, as the recipe store's update does, so a legacy row carried
+/// through unchanged is kept (refused at dial) and never refuses the
+/// attenuation. The shape rule still judges the whole child
+/// (`owed/release-readiness/t13/32`).
+fn check_grant_write_rules(
+    grant: &CapabilityGrant,
+    parent: Option<&CapabilityGrant>,
+) -> Result<(), CapabilityError> {
     match grant {
         CapabilityGrant::NetworkPolicy(policy) => {
             policy.check_mesh_shape()?;
-            policy.check_write_addresses()
+            match parent {
+                Some(CapabilityGrant::NetworkPolicy(stored)) => {
+                    policy.check_write_addresses_beside(stored)
+                }
+                _ => policy.check_write_addresses(),
+            }
         }
         _ => Ok(()),
     }
@@ -303,7 +317,7 @@ pub(crate) async fn handle_issue_capability(
             return Ok(());
         }
     };
-    if let Err(e) = check_grant_write_rules(&grant) {
+    if let Err(e) = check_grant_write_rules(&grant, None) {
         return map_capability_error_to_wire(conn, request_id, e).await;
     }
 
@@ -407,7 +421,7 @@ pub(crate) async fn handle_attenuate_capability(
         }
     };
     // Ownership check: parent must belong to this user.
-    match kernel.capabilities.get(parent_id).await? {
+    let parent = match kernel.capabilities.get(parent_id).await? {
         Some(parent) if parent.owner_user == user_id => parent,
         Some(_) | None => {
             send_error(
@@ -433,7 +447,7 @@ pub(crate) async fn handle_attenuate_capability(
             return Ok(());
         }
     };
-    if let Err(e) = check_grant_write_rules(&child_grant) {
+    if let Err(e) = check_grant_write_rules(&child_grant, Some(&parent.grant)) {
         return map_capability_error_to_wire(conn, request_id, e).await;
     }
     let binding = match parse_binding_string(&req.binding, session_id, user_id) {

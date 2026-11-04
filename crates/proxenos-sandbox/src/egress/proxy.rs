@@ -106,10 +106,14 @@ pub(super) async fn serve<S>(
     proxy: &EgressProxy,
     sandbox_id: SandboxId,
     mut client: S,
-    _permit: tokio::sync::OwnedSemaphorePermit,
+    permit: tokio::sync::OwnedSemaphorePermit,
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    // Shared with a name's lookup (row 6f), which may outlive this
+    // connection past `RESOLVE_DEADLINE`: the permit is released when both
+    // have ended.
+    let permit = Arc::new(permit);
     // 2. Load the sandbox's registered egress policy.
     let reg = match proxy.registry.get(sandbox_id).await {
         Some(reg) => reg,
@@ -339,8 +343,15 @@ pub(super) async fn serve<S>(
     } else {
         // Row 5 admitted this host, so a protocol admits it.
         let admitted_as = admitting.unwrap_or(Protocol::Tcp);
-        let judged =
-            resolve_and_judge(proxy, &reg.policy, &target.host, target.port, admitted_as).await;
+        let judged = resolve_and_judge(
+            proxy,
+            &reg.policy,
+            &target.host,
+            target.port,
+            admitted_as,
+            &permit,
+        )
+        .await;
         match judged {
             Ok(addrs) => Some(addrs),
             Err(reason) => {
@@ -542,7 +553,8 @@ fn mesh_local_rungs(
 /// is the addresses step 8 dials, in resolver order, and `Err` the appended
 /// denial reason:
 ///
-/// - no answer, or a resolver error: `dns_resolution_failed`;
+/// - no answer, a resolver error, or none within `proxy.resolve_deadline`:
+///   `dns_resolution_failed`;
 /// - ANY address the floor forbids: `destination_address_forbidden` — one
 ///   bad answer refuses the whole name (rr-egress-hardening-4: a mixed
 ///   answer for an admitted name is itself the rebinding signal);
@@ -555,12 +567,49 @@ async fn resolve_and_judge(
     host: &str,
     port: u16,
     protocol: Protocol,
+    permit: &Arc<OwnedSemaphorePermit>,
 ) -> Result<Vec<SocketAddr>, &'static str> {
-    let answer = match &proxy.resolver {
-        Some(resolve) => resolve(host.to_owned(), port).await,
-        None => tokio::net::lookup_host((host, port))
-            .await
-            .map(|addrs| addrs.collect::<Vec<_>>()),
+    // The lookup runs on ONE detached task holding a share of the
+    // connection's permit, whichever resolver answers, so a lookup the
+    // deadline gives up on keeps the permit until the resolver returns:
+    // lookups in flight never exceed `MAX_INFLIGHT_EGRESS` (the operator's
+    // ruling rr-main-findings-2). The system path differs from a test's only
+    // in the future awaited here (`lookup_host` runs `getaddrinfo` on the
+    // blocking pool and this task awaits it to the end).
+    let answer: std::pin::Pin<
+        Box<dyn std::future::Future<Output = std::io::Result<Vec<SocketAddr>>> + Send>,
+    > = match &proxy.resolver {
+        Some(resolve) => resolve(host.to_owned(), port),
+        None => {
+            let host = host.to_owned();
+            Box::pin(async move {
+                tokio::net::lookup_host((host.as_str(), port))
+                    .await
+                    .map(|addrs| addrs.collect::<Vec<_>>())
+            })
+        }
+    };
+    let held = Arc::clone(permit);
+    let lookup = tokio::spawn(async move {
+        let _held = held;
+        answer.await
+    });
+    let answer = match tokio::time::timeout(proxy.resolve_deadline, lookup).await {
+        Ok(Ok(answer)) => answer,
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, host, port, "egress name lookup task failed; refused");
+            return Err("dns_resolution_failed");
+        }
+        Err(_) => {
+            tracing::warn!(
+                host,
+                port,
+                deadline_secs = proxy.resolve_deadline.as_secs_f64(),
+                "egress name did not resolve within the resolve deadline; refused (the lookup \
+                 keeps this connection's in-flight permit until the resolver gives up)"
+            );
+            return Err("dns_resolution_failed");
+        }
     };
     let addrs = match answer {
         Ok(addrs) if !addrs.is_empty() => addrs,
