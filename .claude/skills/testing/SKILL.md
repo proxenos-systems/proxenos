@@ -188,7 +188,11 @@ nothing flagged; exit 2, nothing to attribute (no caught mutant: the wrong
 directory, most likely) or unreadable input. For each flagged mutant it
 prints a re-run: from a panoptest run, the suite's own command (from the
 run's `meta.json`) without its jobs, diff, shard and `--re` filters, so run
-it as printed; from a sweep run by hand, a bare `cargo mutants --re`, to
+it as printed (on a devbox, run the script from the tree's root, so the
+command has no `cd` prefix, and put `tools/fleet/fleet-lock.sh --name <tab>
+--eta <min> --` before it, with `TMPDIR=$HOME/fleet/mutants-tmp`: a re-run
+beside a gate can be load-killed again); from a sweep run by hand, a bare
+`cargo mutants --re`, to
 which you add the sweep's scope options (`-p`, `--file`, `--features`,
 `--test-workspace=true`, `-- -E …`). It must report exactly one mutant
 tested, and caught, or the mutant gets an aimed test. `--re` is a regex: a
@@ -244,9 +248,11 @@ recorded, with their recorded deviations (W46, M8.x-pins); a later diff that
 touches one of their pins needs a `Re-verified:` trailer (`evidence.mjs
 touched`), and a splice re-verification cites a run id. It may run a newer
 panoptest than the record names (0.5.0 cannot load this registry since its
-`[metrics]` table) and names the version it ran; 0.6.0-dev reads every run
-as 0.5.0 did except a missing cargo subcommand, now `tool_missing`
-(panoptest's CHANGELOG).
+`[metrics]` table) and names the build it ran by commit, since every
+unreleased build reports `0.6.0-dev`. The fleet's, `804cc6b`
+(`tools/fleet/README.md`), reads every run as 0.5.0 did except a missing
+cargo subcommand, now `tool_missing` (panoptest's CHANGELOG); check a later
+build the same way before it re-verifies.
 
 - **A splice is a patch file**, `.claude/splices/<id>-<slug>.patch` in your
   worktree: make the edit, `git diff -- <path> > <patch>`, restore with

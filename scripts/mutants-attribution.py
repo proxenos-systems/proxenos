@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright 2026 Proxenos Systems PBC
 # Vendored from proxenos-systems/panoptest scripts/mutants-attribution.py at
-# 1d90c3b (branch feat/metrics-ledger; it changes only scripts and docs
+# b3fa456 (branch feat/metrics-ledger; it changes only scripts and docs
 # after 804cc6b, the panoptest build the Mac, odin and mjolnir run), under
 # panoptest's license: MIT or Apache-2.0, texts in its LICENSE-MIT and
 # LICENSE-APACHE. Its table and real-log fixtures live there: change it
@@ -49,13 +49,15 @@ import sys
 
 # Tests whose pass or fail can depend on timing: heartbeats, timeouts,
 # deadlines, polling, signals, hangs. Each fragment matches anywhere in the
-# test's full path, module names included (`poll` also matches `polling`),
-# so the list keeps to words for timing, signals and hangs; words that often
-# name deterministic state (orphan, budget, cancel, liveness, stale) are
-# left to `--timing`.
+# test's full path, module names included (`poll` also matches `polling`).
+# The list errs toward flagging, as the check does: orphan, budget, cancel,
+# liveness and stale also name deterministic state, but a false flag costs
+# one re-run where a miss lets a load kill count (measured on Proxenos,
+# 2026-11-03: 46 of the 147 tests those five words alone name wait on
+# sleeps, deadlines or timeouts). `--timing` replaces the list.
 DEFAULT_TIMING = (
-    r"heartbeat|timeout|timed_out|prune|poll|deadline|clock|skew|"
-    r"sigint|sigterm|signal|_hangs?_|sleep|interval"
+    r"heartbeat|timeout|timed_out|prune|liveness|budget|poll|deadline|stale|"
+    r"clock|skew|sigint|sigterm|signal|orphan|cancel|_hangs?_|sleep|interval"
 )
 # A failure status that load alone can produce, whatever the test. These
 # always flag, whatever --timing says.
