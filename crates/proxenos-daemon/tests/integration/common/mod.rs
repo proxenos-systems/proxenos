@@ -1630,15 +1630,15 @@ pub async fn reassign_owner(pool: &Pool<Sqlite>, sandbox_id: &str, owner_user: &
 // per-OS suites (`recipes_live_e2e.rs` / `recipes_live_e2e_macos.rs`) are thin
 // wrappers contributing only their platform gate and expected backend kind.
 
+/// The never-contacted endpoint of [`no_internet_launch_recipe_proto`].
+pub const NO_INTERNET_BASE_URL: &str = "http://inference.example:8000";
+
 /// The seeded Claude Code descriptor reshaped into a NO-INTERNET
 /// launch-validation variant: renamed, with `setup_command` swapped to
 /// `node --version` — which doubles as the in-VM proof of the 4.4 Node guest
 /// payload. Everything else (mounts, policy, endpoint env, the npm-prefix
 /// `extra_env`) stays the seeded shape, so the resolution under test is the
 /// shipping one.
-/// The never-contacted endpoint of [`no_internet_launch_recipe_proto`].
-pub const NO_INTERNET_BASE_URL: &str = "http://inference.example:8000";
-
 pub fn no_internet_launch_recipe_proto(name: &str) -> recipes_proto::HarnessRecipeProto {
     // A DIRECT-endpoint variant (not broker-targeted, so no inference-socket
     // mount): a no-internet node-version launch never does inference, and the
