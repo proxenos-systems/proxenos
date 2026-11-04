@@ -97,6 +97,22 @@ proptest! {
         }
     }
 
+    /// `for_target` names a group iff the name, normalized by the one host
+    /// parser, IS one of that group's hosts and the port is 443 — the same
+    /// membership `group_presence` counts, so the egress notice's key and
+    /// the recipe editor's reading of a policy never disagree.
+    #[test]
+    fn for_target_is_exact_membership_on_443(host in host_strategy(), port in prop_oneof![Just(443u16), any::<u16>()]) {
+        let owner = match DnsHostPattern::parse(&host) {
+            Ok(DnsHostPattern::Exact(norm)) => EgressGroup::ALL
+                .into_iter()
+                .find(|g| g.hosts().contains(&norm.as_str())),
+            _ => None,
+        };
+        let want = if port == 443 { owner } else { None };
+        prop_assert_eq!(EgressGroup::for_target(&host, port), want, "{:?}:{}", host, port);
+    }
+
     /// A policy holding any subset of the group hosts (exact, HTTPS:443)
     /// reads as exactly that subset, group by group.
     #[test]
