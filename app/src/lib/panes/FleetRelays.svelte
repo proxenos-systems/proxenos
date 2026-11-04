@@ -247,7 +247,7 @@
   {#if gatedRelays.length > 0}
     <p class="gated-banner">
       <strong>Proxenos relays serve subscribed meshes.</strong>
-      Subscribe on your phone in Proxenos Root, use your own relay, or run
+      Subscribe on your phone in LLM Root, use your own relay, or run
       LAN-only — this mesh keeps working on every path except the
       Proxenos-operated relays.
       <span class="muted">
