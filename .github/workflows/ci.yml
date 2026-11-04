@@ -465,9 +465,10 @@ jobs:
         # pins: the composer's --mint/--adopt refusals and write order, and
         # coord-publish's revocation exit, --target and --previous refusals and
         # no-reload advice (future/0056 items 1 and 5; operator ruling
-        # grant-plane-17). Scoped to the lib + the two pin test targets, so a
-        # dead experiment bin cannot red a PR. Mirrors the step in
-        # scripts/gate.sh.
+        # grant-plane-17). It runs the lib + the two pin test targets, but an
+        # integration test makes cargo build EVERY bin of the package (for
+        # CARGO_BIN_EXE_*), so a harness bin that stops compiling reds this
+        # step too (#808 review). Mirrors the step in scripts/gate.sh.
         run: >-
           cargo test --manifest-path spikes/iroh-mesh/Cargo.toml
           --lib --test compose_mint --test coord_publish_hosted

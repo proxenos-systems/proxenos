@@ -209,3 +209,52 @@ fn a_key_source_flag_without_a_new_seat_refuses_with_usage() {
     assert_eq!(run.status.code(), Some(2), "usage, not a composed request");
     assert!(!scratch.0.join("request.json").exists());
 }
+
+/// `--adopt` from copied secrets alone back-fills the seat's public
+/// convenience files (`<p>.endpoint-id`, `<p>.capability.pub`), as the old
+/// read-or-generate path did; tools such as `coord-publish --agora-id <file>`
+/// read them. The secrets are minted in one dir, and only the two secrets are
+/// copied into a second, the "moving a seat back" shape.
+#[test]
+fn adopting_copied_secrets_back_fills_the_public_files() {
+    let scratch = Scratch::new("backfill");
+    let snapshot = installed(&scratch);
+    let minted = scratch.0.join("minted");
+    let adopted = scratch.0.join("adopted");
+    let compose = |artifacts: &Path, flag: &str, out: &str| {
+        mesh_root(&[
+            "compose-request",
+            "--installed",
+            snapshot.to_str().unwrap(),
+            "--out",
+            scratch.0.join(out).to_str().unwrap(),
+            "--lan-only",
+            "--grants-none",
+            "--new",
+            "lab",
+            flag,
+            "lab",
+            "--artifacts",
+            artifacts.to_str().unwrap(),
+        ])
+    };
+    assert!(compose(&minted, "--mint", "minted.json").status.success());
+    std::fs::create_dir_all(&adopted).unwrap();
+    for file in ["lab.secret", "lab.capability.key"] {
+        std::fs::copy(minted.join(file), adopted.join(file)).unwrap();
+    }
+
+    let run = compose(&adopted, "--adopt", "adopted.json");
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    for file in ["lab.endpoint-id", "lab.capability.pub"] {
+        assert_eq!(
+            std::fs::read_to_string(adopted.join(file)).unwrap(),
+            std::fs::read_to_string(minted.join(file)).unwrap(),
+            "{file} back-filled from the adopted secrets"
+        );
+    }
+}

@@ -226,19 +226,13 @@ async fn a_revoking_publish_lands_on_a_hosted_relay_and_exits_4_until_confirmed(
         "--target".into(),
         "self-hosted".into(),
     ];
-    // Off the runtime's threads: the child blocks until it exits.
     let publish = |extra: &[&str]| {
         let mut args = base.clone();
         args.extend(extra.iter().map(|a| (*a).to_owned()));
-        std::thread::spawn(move || {
-            let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            coord_publish(&args)
-        })
-        .join()
-        .unwrap()
+        coord_publish_async(args)
     };
 
-    let first = publish(&[]);
+    let first = publish(&[]).await;
     let stdout = String::from_utf8_lossy(&first.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&first.stderr).into_owned();
     assert!(
@@ -258,7 +252,7 @@ async fn a_revoking_publish_lands_on_a_hosted_relay_and_exits_4_until_confirmed(
     // text is `durable_step`'s own table.
     assert!(stderr.contains("boot_snapshot"), "{stderr}");
 
-    let confirmed = publish(&["--durable-confirmed"]);
+    let confirmed = publish(&["--durable-confirmed"]).await;
     let stdout = String::from_utf8_lossy(&confirmed.stdout).into_owned();
     assert!(stdout.contains("durable=confirmed"), "{stdout}");
     assert_eq!(confirmed.status.code(), Some(0));
@@ -654,4 +648,66 @@ async fn a_voucher_carries_the_publish_through_a_gated_relay() {
     token.cancel();
     let _ = task.await;
     drop(relay);
+}
+
+/// Two stated-intent refusals before any network step, each exit 2 (the
+/// runbook's reading): a `--previous` that is not older than the published
+/// epoch, and a publish-only flag (`--target`) on `fetch`.
+#[test]
+fn a_baseline_not_older_and_a_target_on_fetch_both_refuse_with_exit_2() {
+    let scratch = Scratch::new("exit2");
+    let dir = &scratch.0;
+    let root = MeshRoot::generate();
+    let agora = (id(0xaa), "00000000-0000-4000-8000-00000000a90a");
+    let b = (id(0x72), "00000000-0000-4000-8000-000000000072");
+    std::fs::write(dir.join("e2.bin"), snapshot(&root, 2, &[agora, b], &[])).unwrap();
+    std::fs::write(dir.join("root.sec1"), root.root_public_sec1()).unwrap();
+    write_owner_only(&dir.join("b.secret"), "72".repeat(32).as_bytes());
+    let common = |cmd: &str| -> Vec<String> {
+        [
+            cmd,
+            "--snapshot",
+            dir.join("e2.bin").to_str().unwrap(),
+            "--secret",
+            dir.join("b.secret").to_str().unwrap(),
+            "--root-pub",
+            dir.join("root.sec1").to_str().unwrap(),
+            "--agora-id",
+            &"aa".repeat(32),
+            "--hint",
+            "127.0.0.1:9",
+            "--policy",
+            "allow-dev-software",
+        ]
+        .iter()
+        .map(|a| (*a).to_owned())
+        .collect()
+    };
+    let run = |args: Vec<String>| {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        coord_publish(&args)
+    };
+
+    let mut not_older = common("publish");
+    not_older.extend([
+        "--previous".into(),
+        dir.join("e2.bin").display().to_string(),
+    ]);
+    let out = run(not_older);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("not older"), "{stderr}");
+
+    let mut fetch = common("fetch");
+    fetch.extend([
+        "--claim-epoch".into(),
+        "1".into(),
+        "--target".into(),
+        "hosted".into(),
+    ]);
+    assert_eq!(
+        run(fetch).status.code(),
+        Some(2),
+        "--target is publish-only"
+    );
 }

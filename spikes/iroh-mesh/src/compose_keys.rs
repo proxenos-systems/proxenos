@@ -177,6 +177,41 @@ pub struct NewSeatKeys {
     pub capability_hex: String,
     /// `Some` iff the intent was `Mint`; written by [`write_minted`].
     pub mint: Option<PendingMint>,
+    /// `Some` iff the intent was `Adopt` and a public convenience file is
+    /// missing; written by [`write_public`] (the old read-or-generate path
+    /// back-filled them, and `coord-publish --agora-id <file>` and the m-bins
+    /// read them).
+    pub backfill: Option<PendingPublic>,
+}
+
+/// An adopted seat's missing public files, derived from its secrets and not
+/// yet written.
+pub struct PendingPublic {
+    name: String,
+    endpoint_hex: String,
+    capability_hex: String,
+}
+
+/// Write an adopted seat's MISSING public files (`create_new`; a file that
+/// appeared meanwhile refuses), each recorded in `created` as soon as it
+/// exists. Called at the composer's post-check write point, as mints are.
+pub fn write_public(
+    dir: &ArtifactsDir,
+    public: &PendingPublic,
+    created: &mut Vec<PathBuf>,
+) -> anyhow::Result<()> {
+    for (path, text) in [
+        (dir.endpoint_id_path(&public.name), &public.endpoint_hex),
+        (
+            dir.capability_pub_path(&public.name),
+            &public.capability_hex,
+        ),
+    ] {
+        if !path.try_exists().unwrap_or(true) {
+            write_new(&path, text.as_bytes(), created)?;
+        }
+    }
+    Ok(())
 }
 
 /// Resolve one `--new` seat's keys WITHOUT writing anything: judge the files
@@ -213,10 +248,19 @@ pub fn prepare_new_seat(
             println!(
                 "{name}: endpoint_id={endpoint_hex} capability_pubkey={capability_hex} (adopted)"
             );
+            let backfill = public_files
+                .iter()
+                .any(|p| !p.try_exists().unwrap_or(true))
+                .then(|| PendingPublic {
+                    name: name.to_owned(),
+                    endpoint_hex: endpoint_hex.clone(),
+                    capability_hex: capability_hex.clone(),
+                });
             Ok(NewSeatKeys {
                 endpoint_hex,
                 capability_hex,
                 mint: None,
+                backfill,
             })
         }
         KeyIntent::Mint => {
@@ -247,6 +291,7 @@ pub fn prepare_new_seat(
             Ok(NewSeatKeys {
                 endpoint_hex: endpoint_hex.clone(),
                 capability_hex: capability_hex.clone(),
+                backfill: None,
                 mint: Some(PendingMint {
                     name: name.to_owned(),
                     transport_seed,
@@ -263,8 +308,9 @@ pub fn prepare_new_seat(
 /// composer gets the directory's inherited ACL), then the two public
 /// convenience files. `create_new` refuses to overwrite anything.
 ///
-/// Every file it creates is pushed onto `created` as soon as it exists, so a
-/// caller can remove exactly what this run made when a later step fails.
+/// Every file it creates is pushed onto `created` as soon as it exists (before
+/// its bytes are written), so a caller can remove exactly what this run made
+/// when a later step fails, a failed write included.
 pub fn write_minted(
     dir: &ArtifactsDir,
     mint: &PendingMint,
@@ -289,11 +335,10 @@ pub fn write_minted(
     ];
     for (path, text, secret) in files {
         if secret {
-            write_0600(&path, text.as_bytes())?;
+            write_0600(&path, text.as_bytes(), created)?;
         } else {
-            write_new(&path, text.as_bytes())?;
+            write_new(&path, text.as_bytes(), created)?;
         }
-        created.push(path);
     }
     println!("{name}: endpoint_id={endpoint_hex} capability_pubkey={capability_hex} (minted)");
     Ok(())
@@ -301,7 +346,10 @@ pub fn write_minted(
 
 /// Write with `create_new` + 0600: key material never lands readable or
 /// silently overwrites an existing artifact.
-fn write_0600(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+///
+/// The path is recorded in `created` as soon as `create_new` made the file, so
+/// a write that fails after that (a full disk) is still cleaned up.
+fn write_0600(path: &Path, bytes: &[u8], created: &mut Vec<PathBuf>) -> anyhow::Result<()> {
     let mut opts = std::fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
@@ -309,17 +357,20 @@ fn write_0600(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     let mut f = opts
         .open(path)
         .map_err(|e| anyhow::anyhow!("create {}: {e}", path.display()))?;
+    created.push(path.to_path_buf());
     std::io::Write::write_all(&mut f, bytes)?;
     Ok(())
 }
 
-/// Write a public convenience file with `create_new`.
-fn write_new(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+/// Write a public convenience file with `create_new`, recorded in `created`
+/// as soon as it exists (as [`write_0600`]).
+fn write_new(path: &Path, bytes: &[u8], created: &mut Vec<PathBuf>) -> anyhow::Result<()> {
     let mut f = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
         .map_err(|e| anyhow::anyhow!("create {}: {e}", path.display()))?;
+    created.push(path.to_path_buf());
     std::io::Write::write_all(&mut f, bytes)?;
     Ok(())
 }

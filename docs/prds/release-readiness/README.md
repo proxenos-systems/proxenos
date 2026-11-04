@@ -4364,8 +4364,15 @@ batch-3's patches, predictions and run records are under `results/transcripts/T1
     no lane runs the entrypoint's tests on a musl target, where `clone3` is never tried). The
     in-guest Firecracker live arm is not run (settled: the forked test pins it).
 
-- **0056 items 1 and 5 — the composer states each new seat's key source; a
-  revoking publish names its durable step (T13l)**
+*Close texts (2026-11-04, release-readiness/T13l — the referenced form, as T9's block above:
+the item below is indexed by `results/T13l.jsonl`, registered in
+`results/evidence-registry.json`. Branch `release-readiness/grant-plane`, PR #808. Only items 1
+and 5 of the future are closed here; its header keeps `Status: Open` for items 2–4 and 6. A
+non-author verifier chose and made every splice and froze its predictions before any run, in
+three fresh batches. panoptest 0.6.0-dev on mac-dev (`804cc6b`).)*
+
+- **future/0056 — items 1 and 5: the composer states each new seat's key source; a revoking
+  publish names its durable step**
   - **What shipped.**
     - Item 1: `mesh-root compose-request --new <p>` takes exactly one of
       `--mint <p>` (no key for `<p>` may exist) or `--adopt <p>` (both secrets
@@ -4524,7 +4531,10 @@ T7d, T7 batch (e)) · 0278 (no AppArmor profile grants proxd `userns` on
 Ubuntu 24.04+ — filed by T7d, built by T7h) · via T8:
 0188, 0189, 0190 · 0268 (per-harness OS names key off a stable recipe id;
 with it, an audit row that says what a recipe change changed and a
-virtualized-only mark — hoisted 2026-10-18).
+virtualized-only mark — hoisted 2026-10-18) · 0327 (coord-publish's
+`--voucher` is unproven against the real fsn1: one attended `coord-publish
+fetch` with the operator's voucher, its RESULT line recorded — filed by T13l,
+2026-11-04).
 
 **Tracks (not gates):** T1+T2: 0041 (§1), 0067, 0215 (R4b) · T3: 0062,
 0131, 0173 (0068 → a later branding pass, ruled 2026-10-12) · T4: 0065, 0141,

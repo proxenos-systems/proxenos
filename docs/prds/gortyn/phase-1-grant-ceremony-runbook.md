@@ -302,7 +302,8 @@ fsn1 (agora): publish the epoch, then make it durable. No grant set on fsn1, by 
    - `--previous` is the file in fsn1's `/etc/proxenos-agora/snapshot.bin` before this ceremony
      (the last epoch you made durable there), not the newest epoch the fleet holds. Members
      re-feed fsn1 on their own, so what it serves can be newer than its boot file.
-   - Exit 0 and no `REVOCATION` line: nothing was taken away; go to step 3.
+   - Exit 0 and no `REVOCATION` line: nothing was taken away; still do step 2 (fsn1 restarts
+     onto its boot file, so it must hold every epoch), then step 3.
    - Exit 4 with `REVOCATION dropped=… newly_revoked=…`: the publish installed, but agora
      holds it in memory only. Until step 2, an fsn1 restart admits the revoked device again
      (`owed/release-readiness/t13/48`).

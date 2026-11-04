@@ -56,7 +56,7 @@ use iroh_mesh_spike::allowance::{
 use iroh_mesh_spike::ceremony::{
     ceremony_request_v5, installed_members, petname_error, resolve_existing, transition_new_entries,
 };
-use iroh_mesh_spike::compose_keys::{plan_new_seats, prepare_new_seat, write_minted};
+use iroh_mesh_spike::compose_keys::{plan_new_seats, prepare_new_seat, write_minted, write_public};
 use iroh_mesh_spike::grants::{
     GrantsBlock, GrantsManifest, check_seats_in_existing, enforce_narrow_only,
     installed_grant_records, parse_grants_manifest,
@@ -319,6 +319,7 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
     );
 
     let mut pending_mints = Vec::new();
+    let mut pending_backfills = Vec::new();
     let (existing, new) = if args.transition {
         let new = transition_new_entries(&installed)?;
         for (endpoint_hex, _, petname) in &new {
@@ -354,6 +355,7 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
                     Some(petname.clone()),
                 ));
                 pending_mints.extend(keys.mint);
+                pending_backfills.extend(keys.backfill);
             }
         }
         (existing, new)
@@ -427,8 +429,8 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
     );
     let request_bytes = serde_json::to_vec_pretty(&request)?;
 
-    if !pending_mints.is_empty() {
-        // Claim --out BEFORE minting: an --out that cannot be created (an
+    if !pending_mints.is_empty() || !pending_backfills.is_empty() {
+        // Claim --out BEFORE writing any key or public file: an --out that cannot be created (an
         // existing, preserved request composed with other keys, or a missing
         // parent dir) must refuse while nothing is written yet.
         let mut out = match OpenOptions::new()
@@ -438,8 +440,8 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
         {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => anyhow::bail!(
-                "{}: exists, so this run would not write a request, and --mint would leave \
-                 keys no request names; move it away to compose fresh",
+                "{}: exists, so this run would not write a request, and the keys or public \
+                 files it writes would belong to no request; move it away to compose fresh",
                 args.out.display()
             ),
             Err(e) => anyhow::bail!("create {}: {e}", args.out.display()),
@@ -451,6 +453,11 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
         let minted = pending_mints
             .iter()
             .try_for_each(|mint| write_minted(&dir, mint, &mut created))
+            .and_then(|()| {
+                pending_backfills
+                    .iter()
+                    .try_for_each(|public| write_public(&dir, public, &mut created))
+            })
             .and_then(|()| Ok(out.write_all(&request_bytes)?));
         if let Err(e) = minted {
             drop(out);

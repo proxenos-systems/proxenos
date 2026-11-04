@@ -685,7 +685,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0326: unfiled -->
 
-<!-- future/0327: unfiled -->
+**[0327](./0327-coord-publish-voucher-unproven-against-fsn1.md)** coord-publish's voucher path is unproven against the real fsn1 — Open · limitation. **Gate RELEASE** of the release-readiness PRD (Appendix B, REL-9): before `coord-publish` is relied on for an fsn1 revocation, one attended operator window proves its `--voucher` rides the real entitlement-gated relay. Until then the ceremony runbook's fsn1 step falls back to the boot-file copy and records the failure. Filed 2026-11-04 by release-readiness T13l (PR #808; number reserved by proxenos-cf, arbiter ruling grant-plane-19 (b)).
 
 <!-- future/0328: unfiled -->
 
@@ -732,6 +732,106 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 <!-- future/0349: unfiled -->
 
 <!-- future/0350: unfiled -->
+
+<!-- future/0351: unfiled -->
+
+<!-- future/0352: unfiled -->
+
+<!-- future/0353: unfiled -->
+
+<!-- future/0354: unfiled -->
+
+<!-- future/0355: unfiled -->
+
+<!-- future/0356: unfiled -->
+
+<!-- future/0357: unfiled -->
+
+<!-- future/0358: unfiled -->
+
+<!-- future/0359: unfiled -->
+
+<!-- future/0360: unfiled -->
+
+<!-- future/0361: unfiled -->
+
+<!-- future/0362: unfiled -->
+
+<!-- future/0363: unfiled -->
+
+<!-- future/0364: unfiled -->
+
+<!-- future/0365: unfiled -->
+
+<!-- future/0366: unfiled -->
+
+<!-- future/0367: unfiled -->
+
+<!-- future/0368: unfiled -->
+
+<!-- future/0369: unfiled -->
+
+<!-- future/0370: unfiled -->
+
+<!-- future/0371: unfiled -->
+
+<!-- future/0372: unfiled -->
+
+<!-- future/0373: unfiled -->
+
+<!-- future/0374: unfiled -->
+
+<!-- future/0375: unfiled -->
+
+<!-- future/0376: unfiled -->
+
+<!-- future/0377: unfiled -->
+
+<!-- future/0378: unfiled -->
+
+<!-- future/0379: unfiled -->
+
+<!-- future/0380: unfiled -->
+
+<!-- future/0381: unfiled -->
+
+<!-- future/0382: unfiled -->
+
+<!-- future/0383: unfiled -->
+
+<!-- future/0384: unfiled -->
+
+<!-- future/0385: unfiled -->
+
+<!-- future/0386: unfiled -->
+
+<!-- future/0387: unfiled -->
+
+<!-- future/0388: unfiled -->
+
+<!-- future/0389: unfiled -->
+
+<!-- future/0390: unfiled -->
+
+<!-- future/0391: unfiled -->
+
+<!-- future/0392: unfiled -->
+
+<!-- future/0393: unfiled -->
+
+<!-- future/0394: unfiled -->
+
+<!-- future/0395: unfiled -->
+
+<!-- future/0396: unfiled -->
+
+<!-- future/0397: unfiled -->
+
+<!-- future/0398: unfiled -->
+
+<!-- future/0399: unfiled -->
+
+<!-- future/0400: unfiled -->
 
 <!-- tracker:index:end -->
 

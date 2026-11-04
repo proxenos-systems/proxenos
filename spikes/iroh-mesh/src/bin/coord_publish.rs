@@ -176,7 +176,9 @@ fn parse_args() -> Args {
         eprintln!("publish needs exactly one of --previous <snapshot.bin> or --no-previous");
         usage();
     }
-    if cmd == "fetch" && (previous.is_some() || no_previous || durable_confirmed) {
+    if cmd == "fetch"
+        && (previous.is_some() || no_previous || durable_confirmed || target_hosted.is_some())
+    {
         usage();
     }
     if voucher.is_some() && relay_url.is_none() {
@@ -325,7 +327,15 @@ async fn main() -> anyhow::Result<()> {
                 std::fs::read(path).map_err(|e| anyhow::anyhow!("read {}: {e}", path.display()))?;
             let previous = Membership::decode(&previous_bytes)
                 .map_err(|e| anyhow::anyhow!("--previous {}: {e}", path.display()))?;
-            (previous.epoch, revocations(&previous, &candidate)?)
+            // A baseline that is not older is a stated-intent error, so it
+            // exits 2 like the other refusals, never 1 (the runbook's reading).
+            match revocations(&previous, &candidate) {
+                Ok(revoking) => (previous.epoch, revoking),
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(2);
+                }
+            }
         }
         None => (0, Revocations::default()),
     };
