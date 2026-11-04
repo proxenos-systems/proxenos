@@ -202,8 +202,10 @@ another suite or at another position. Quote the two together — the strict
 one runs low by design — and remember they measure tests getting stronger,
 not bugs prevented (that is the `Introduced-in:` trailer, CLAUDE.md). After
 upgrading panoptest, check `skipped_lines` reads 0. `PANOPTEST_METRICS=off`
-records nothing for one run. Needs the metrics build on the Mac: devboxes
-sweep by hand, and CI never runs panoptest.
+records nothing for one run. Every machine that reads this registry needs
+panoptest 0.6.0-dev or later — the Mac, odin and mjolnir run it
+(`tools/fleet/README.md`); 0.5.0 refuses the `[metrics]` table and, with it,
+every suite. CI never runs panoptest.
 
 **Worktree footgun:** panoptest walks upward for `panoptest.toml` with no
 `.git` boundary, and this repo keeps worktrees *inside* itself

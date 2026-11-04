@@ -22,8 +22,9 @@ runs = 100
 
 # Metrics: every run is tallied in .git/panoptest/metrics, shared by all
 # worktrees (`panoptest metrics`, MCP `get_metrics`; the `testing` skill).
-# Needs a panoptest build with metrics (`panoptest metrics --help` works):
-# panoptest 0.5.0 refuses this table, and with it every suite here.
+# Needs panoptest 0.6.0-dev or later on every machine that reads this file
+# (the Mac, odin, mjolnir — tools/fleet/README.md): 0.5.0 refuses this
+# table, and with it every suite here.
 [metrics]
 enabled = true
 
