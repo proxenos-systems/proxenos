@@ -31,12 +31,13 @@
 //! operator names, never what the coordinator serves: members re-feed it
 //! within one poll, so it can hold an epoch the boot file never got, and only
 //! the boot file is what agora restarts onto (grant-plane-14, after a
-//! served-epoch heuristic steered the operator away from it). Two prefetch
-//! answers are acted on: `Newer` under `--no-previous` (the coordinator
-//! already holds an epoch, so this is no first publish) refuses with usage,
-//! and `send_me_yours` under `--previous` (the coordinator is BELOW the stated
-//! baseline, so the durable copy is older than stated) makes the publish not
-//! durable: exit 4, like a revocation. `publish` also fetches first on the same
+//! served-epoch heuristic steered the operator away from it). The tool cannot
+//! see the boot file, so `--previous` is the operator's statement and every
+//! verdict here is derived from FILES, which a retry repeats: a verdict taken
+//! from what the coordinator serves would be erased by the run's own install
+//! (grant-plane-15). The one prefetch answer acted on is `Newer` under
+//! `--no-previous`: the coordinator already holds an epoch, so this is no
+//! first publish, and it refuses with usage. `publish` also fetches first on the same
 //! connection (a hosted relay refuses a publish on an unbound session), and
 //! `--voucher <file>` carries a relay voucher on the relay's FIRST connect
 //! (iroh resolves a relay's auth token once, at bind).
@@ -47,9 +48,6 @@
 //!   `RESULT ts_unix_ms=<ms> publish refused reason=<r>`      (exit 3)
 //!   `REVOCATION dropped=<n> newly_revoked=<n> durable=<unconfirmed|confirmed>`
 //!       after an installed publish that takes a key away     (exit 4 if unconfirmed)
-//!   `STALE coordinator_below_previous durable=<unconfirmed|confirmed>`
-//!       after an installed publish whose prefetch said the coordinator is below
-//!       `--previous`                                         (exit 4 if unconfirmed)
 //!   `RESULT ts_unix_ms=<ms> fetch newer epoch=<n> verified=<bool>`
 //!   `RESULT ts_unix_ms=<ms> fetch not_newer|send_me_yours`
 //!   `RESULT ts_unix_ms=<ms> fetch refused reason=<r>`        (all fetch: exit 0)
@@ -291,38 +289,6 @@ fn report_revocation(revoking: &Revocations, confirmed: bool, hosted: bool) -> i
     4
 }
 
-/// The `STALE` line for a publish whose prefetch found the coordinator BELOW
-/// `--previous` (its durable copy is older than stated), and the exit code: 4
-/// until the operator confirms the durable copy, 0 after. The durable step is
-/// the stated target's, or, with no `--target` (nothing was revoked, so none
-/// was required), a request to state it.
-fn report_stale(confirmed: bool, target_hosted: Option<bool>) -> i32 {
-    println!(
-        "STALE coordinator_below_previous durable={}",
-        if confirmed {
-            "confirmed"
-        } else {
-            "unconfirmed"
-        }
-    );
-    if confirmed {
-        return 0;
-    }
-    eprintln!(
-        "The coordinator was BELOW --previous before this publish: its durable copy is older \
-         than the snapshot you named, so what it restarts onto may still admit a device a \
-         later epoch revoked."
-    );
-    match target_hosted {
-        Some(hosted) => eprintln!("{}", durable_step(hosted)),
-        None => eprintln!(
-            "Re-run with --target hosted|self-hosted for its durable step, then pass \
-             --durable-confirmed."
-        ),
-    }
-    4
-}
-
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -444,11 +410,6 @@ async fn main() -> anyhow::Result<()> {
                 "prefetch claim_epoch={claim_for_publish} answer={}",
                 fetch_arm(&prefetch)
             );
-            // With --previous, a coordinator BELOW it means its durable copy
-            // (agora's boot file) is older than the operator stated: this
-            // publish is not durable either, whatever it takes away.
-            let below_previous = args.previous.is_some()
-                && matches!(prefetch.body, Some(coord_response::Body::SendMeYours(_)));
             // `--no-previous` claims a FIRST publish: the coordinator holds
             // nothing, so the claim-0 prefetch is never answered `Newer`. When
             // it is, the claim is false (a self-hosted agora cannot even start
@@ -493,8 +454,6 @@ async fn main() -> anyhow::Result<()> {
                                 "a revoking publish states --target, checked before the dial",
                             ),
                         )
-                    } else if below_previous {
-                        report_stale(args.durable_confirmed, args.target_hosted)
                     } else {
                         0
                     }
