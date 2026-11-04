@@ -309,13 +309,45 @@ fn a_revoking_publish_without_a_stated_target_refuses_before_dialing() {
     assert!(!String::from_utf8_lossy(&out.stdout).contains("publish_sent"));
 }
 
-/// `--previous` must be the snapshot the published one REPLACES. Here E2 added
-/// X and E3 drops it; passing E1 as `--previous` would show no drop, so the
-/// tool, seeing the coordinator already serve E2 (above E1, below E3), refuses
-/// with usage before publishing.
+/// A shared publisher for the boot-file cases below: B publishes `snapshot`
+/// against the boot-file baseline `previous`, to the self-hosted target.
+fn boot_file_publish(dir: &Path, hosted: &Hosted, snapshot: &str, previous: &str) -> Vec<String> {
+    let agora_hex: String = hosted.agora_id.iter().map(|v| format!("{v:02x}")).collect();
+    [
+        "publish",
+        "--snapshot",
+        dir.join(snapshot).to_str().unwrap(),
+        "--secret",
+        dir.join("b.secret").to_str().unwrap(),
+        "--root-pub",
+        dir.join("root.sec1").to_str().unwrap(),
+        "--agora-id",
+        &agora_hex,
+        "--hint",
+        &hosted.hint,
+        "--previous",
+        dir.join(previous).to_str().unwrap(),
+        "--policy",
+        "allow-dev-software",
+        "--target",
+        "self-hosted",
+    ]
+    .iter()
+    .map(|a| (*a).to_owned())
+    .collect()
+}
+
+/// `--previous` is the snapshot the boot file HOLDS, not the one the
+/// coordinator serves (grant-plane-14). Here the boot file holds E1 {B, X};
+/// E2 {B} revoked X and reached the coordinator (re-feed, standing in for an
+/// unrecorded publish) but never the boot file; E3 {B, C} is published with
+/// `--previous E1`. The diff against the boot file contains X, so the tool ends
+/// at exit 4 naming X. An earlier heuristic refused this run and steered the
+/// operator to pass E2, whose diff is empty: exit 0, and the next restart onto
+/// E1 admits X again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_previous_older_than_the_served_epoch_refuses_before_publishing() {
-    let scratch = Scratch::new("skip");
+async fn a_publish_reports_what_it_takes_away_from_the_boot_file_past_a_served_epoch() {
+    let scratch = Scratch::new("bootfile");
     let dir = &scratch.0;
     let hosted = Hosted::start(dir).await;
     let root = MeshRoot::generate();
@@ -324,13 +356,149 @@ async fn a_previous_older_than_the_served_epoch_refuses_before_publishing() {
     let agora = (hosted.agora_id, "00000000-0000-4000-8000-00000000a90a");
     let b = (id(0x72), "00000000-0000-4000-8000-000000000072");
     let x = (id(0x78), "00000000-0000-4000-8000-000000000078");
+    let c = (id(0x7c), "00000000-0000-4000-8000-00000000007c");
+    std::fs::write(dir.join("e1.bin"), snapshot(&root, 1, &[agora, b, x], &[])).unwrap();
+    std::fs::write(dir.join("e2.bin"), snapshot(&root, 2, &[agora, b], &[x.1])).unwrap();
+    std::fs::write(
+        dir.join("e3.bin"),
+        snapshot(&root, 3, &[agora, b, c], &[x.1]),
+    )
+    .unwrap();
+    std::fs::write(dir.join("root.sec1"), &root_pub).unwrap();
+    write_owner_only(&dir.join("b.secret"), "72".repeat(32).as_bytes());
+
+    // E2 reaches the coordinator (a recorded, confirmed publish stands in for
+    // the re-feed); the boot file stays at E1.
+    let mut e2 = boot_file_publish(dir, &hosted, "e2.bin", "e1.bin");
+    e2.push("--durable-confirmed".into());
+    let e2 = coord_publish_async(e2).await;
+    assert_eq!(
+        e2.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&e2.stderr)
+    );
+
+    // E3 against the boot file's E1: X is taken away from what agora restarts onto.
+    let e3 = coord_publish_async(boot_file_publish(dir, &hosted, "e3.bin", "e1.bin")).await;
+    let stdout = String::from_utf8_lossy(&e3.stdout);
+    let stderr = String::from_utf8_lossy(&e3.stderr);
+    assert!(
+        stdout.contains("publish installed epoch=3"),
+        "{stdout}\n{stderr}"
+    );
+    assert!(stdout.contains("REVOCATION dropped=1"), "{stdout}");
+    assert!(
+        stdout.contains(x.1),
+        "the dropped member is named: {stdout}"
+    );
+    assert_eq!(e3.status.code(), Some(4), "{stderr}");
+
+    hosted.stop().await;
+}
+
+/// With `--previous`, a prefetch answered `send_me_yours` means the
+/// coordinator is BELOW the stated boot-file baseline: its durable copy is
+/// older than stated, so the publish is not durable even though it takes
+/// nothing away from `--previous`. Here the coordinator holds E1, the operator
+/// names E2 as the boot file's, and E3 adds a member: exit 4, `STALE`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_coordinator_below_previous_makes_the_publish_not_durable() {
+    let scratch = Scratch::new("stale");
+    let dir = &scratch.0;
+    let hosted = Hosted::start(dir).await;
+    let root = MeshRoot::generate();
+    let root_pub = root.root_public_sec1();
+    hosted.registry.get_or_create(&root_pub, now_unix());
+    let agora = (hosted.agora_id, "00000000-0000-4000-8000-00000000a90a");
+    let b = (id(0x72), "00000000-0000-4000-8000-000000000072");
+    let c = (id(0x7c), "00000000-0000-4000-8000-00000000007c");
     std::fs::write(dir.join("e1.bin"), snapshot(&root, 1, &[agora, b], &[])).unwrap();
-    std::fs::write(dir.join("e2.bin"), snapshot(&root, 2, &[agora, b, x], &[])).unwrap();
-    std::fs::write(dir.join("e3.bin"), snapshot(&root, 3, &[agora, b], &[])).unwrap();
+    std::fs::write(dir.join("e2.bin"), snapshot(&root, 2, &[agora, b], &[])).unwrap();
+    std::fs::write(dir.join("e3.bin"), snapshot(&root, 3, &[agora, b, c], &[])).unwrap();
+    std::fs::write(dir.join("root.sec1"), &root_pub).unwrap();
+    write_owner_only(&dir.join("b.secret"), "72".repeat(32).as_bytes());
+
+    // The coordinator holds E1 only.
+    let e1 = coord_publish_async(first_publish(dir, &hosted, "e1.bin")).await;
+    assert_eq!(
+        e1.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&e1.stderr)
+    );
+
+    let e3 = coord_publish_async(boot_file_publish(dir, &hosted, "e3.bin", "e2.bin")).await;
+    let stdout = String::from_utf8_lossy(&e3.stdout);
+    let stderr = String::from_utf8_lossy(&e3.stderr);
+    assert!(stdout.contains("answer=send_me_yours"), "{stdout}");
+    assert!(
+        stdout.contains("publish installed epoch=3"),
+        "{stdout}\n{stderr}"
+    );
+    assert!(
+        !stdout.contains("REVOCATION"),
+        "nothing is taken away from E2: {stdout}"
+    );
+    assert!(
+        stdout.contains("STALE coordinator_below_previous durable=unconfirmed"),
+        "{stdout}"
+    );
+    assert!(
+        stderr.contains("boot_snapshot"),
+        "the stated target's step: {stderr}"
+    );
+    assert_eq!(e3.status.code(), Some(4), "{stderr}");
+
+    hosted.stop().await;
+}
+
+/// B's first publish to an empty coordinator (`--no-previous`).
+fn first_publish(dir: &Path, hosted: &Hosted, snapshot: &str) -> Vec<String> {
+    let agora_hex: String = hosted.agora_id.iter().map(|v| format!("{v:02x}")).collect();
+    [
+        "publish",
+        "--snapshot",
+        dir.join(snapshot).to_str().unwrap(),
+        "--secret",
+        dir.join("b.secret").to_str().unwrap(),
+        "--root-pub",
+        dir.join("root.sec1").to_str().unwrap(),
+        "--agora-id",
+        &agora_hex,
+        "--hint",
+        &hosted.hint,
+        "--no-previous",
+        "--policy",
+        "allow-dev-software",
+    ]
+    .iter()
+    .map(|a| (*a).to_owned())
+    .collect()
+}
+
+/// `--no-previous` claims a FIRST publish. Against a coordinator that already
+/// serves an epoch the claim is false, and accepting it would let a revoking
+/// publish skip the revocation check, so the tool refuses with usage before
+/// publishing. Here E1 lands first; E2, which drops R, is then sent with
+/// `--no-previous` and refused, and the slot stays at E1.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_no_previous_publish_to_a_coordinator_that_serves_an_epoch_refuses() {
+    let scratch = Scratch::new("no-previous");
+    let dir = &scratch.0;
+    let hosted = Hosted::start(dir).await;
+    let root = MeshRoot::generate();
+    let root_pub = root.root_public_sec1();
+    hosted.registry.get_or_create(&root_pub, now_unix());
+    let agora = (hosted.agora_id, "00000000-0000-4000-8000-00000000a90a");
+    let b = (id(0x72), "00000000-0000-4000-8000-000000000072");
+    let r = (id(0x71), "00000000-0000-4000-8000-000000000071");
+    std::fs::write(dir.join("e1.bin"), snapshot(&root, 1, &[agora, b, r], &[])).unwrap();
+    std::fs::write(dir.join("e2.bin"), snapshot(&root, 2, &[agora, b], &[r.1])).unwrap();
     std::fs::write(dir.join("root.sec1"), &root_pub).unwrap();
     write_owner_only(&dir.join("b.secret"), "72".repeat(32).as_bytes());
     let agora_hex: String = hosted.agora_id.iter().map(|v| format!("{v:02x}")).collect();
-    let publish = |snapshot: &str, previous: &str| -> Vec<String> {
+    let publish = |snapshot: &str| -> Vec<String> {
         [
             "publish",
             "--snapshot",
@@ -343,36 +511,30 @@ async fn a_previous_older_than_the_served_epoch_refuses_before_publishing() {
             &agora_hex,
             "--hint",
             &hosted.hint,
-            "--previous",
-            dir.join(previous).to_str().unwrap(),
+            "--no-previous",
             "--policy",
             "allow-dev-software",
-            "--target",
-            "self-hosted",
         ]
         .iter()
         .map(|a| (*a).to_owned())
         .collect()
     };
 
-    // E2 adds X over E1: no revocation, it lands.
-    let added = coord_publish_async(publish("e2.bin", "e1.bin")).await;
+    // The genuine first publish: the slot holds nothing, so it lands.
+    let first = coord_publish_async(publish("e1.bin")).await;
     assert_eq!(
-        added.status.code(),
+        first.status.code(),
         Some(0),
         "{}",
-        String::from_utf8_lossy(&added.stderr)
+        String::from_utf8_lossy(&first.stderr)
     );
 
-    // E3 drops X, but names E1 as --previous: refused, nothing published.
-    let skipped = coord_publish_async(publish("e3.bin", "e1.bin")).await;
-    let stderr = String::from_utf8_lossy(&skipped.stderr);
-    assert_eq!(skipped.status.code(), Some(2), "{stderr}");
-    assert!(
-        stderr.contains("not the snapshot this one replaces"),
-        "{stderr}"
-    );
-    assert!(!String::from_utf8_lossy(&skipped.stdout).contains("publish_sent"));
+    // E2 revokes R, but claims to be a first publish: refused, not published.
+    let claimed_first = coord_publish_async(publish("e2.bin")).await;
+    let stderr = String::from_utf8_lossy(&claimed_first.stderr);
+    assert_eq!(claimed_first.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("already serves epoch 1"), "{stderr}");
+    assert!(!String::from_utf8_lossy(&claimed_first.stdout).contains("publish_sent"));
     assert_eq!(
         hosted
             .registry
@@ -380,8 +542,8 @@ async fn a_previous_older_than_the_served_epoch_refuses_before_publishing() {
             .unwrap()
             .coord_state()
             .epoch(),
-        2,
-        "E3 was never published"
+        1,
+        "E2 was never published"
     );
 
     hosted.stop().await;

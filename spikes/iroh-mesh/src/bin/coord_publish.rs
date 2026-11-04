@@ -19,15 +19,24 @@
 //! Part B(ii)) is not durable until the coordinator's boot file is refreshed:
 //! agora keeps membership in RAM and restarts onto that file, so a skipped
 //! refresh admits the revoked device again at the next restart
-//! (`owed/release-readiness/t13/48`). So `publish` states its baseline,
-//! `--previous <snapshot.bin>` (the signed snapshot this one replaces) or
-//! `--no-previous` (the first publish), and when the publish takes a member key
-//! away it ends with exit 4 and names the durable step for the coordinator
-//! the operator STATES with `--target hosted|self-hosted` (required then,
-//! refused with usage when absent), unless the operator passes
-//! `--durable-confirmed`. The baseline is the previous FILE, never what
-//! the coordinator serves: members re-feed it within one poll, so it usually
-//! already holds the new epoch. `publish` also fetches first on the same
+//! (`owed/release-readiness/t13/48`). So `publish` states its baseline, the
+//! snapshot that is DURABLE now: `--previous <snapshot.bin>` is the snapshot
+//! agora's boot file holds (self-hosted), or the last snapshot published
+//! (a hosted tenant, which has no boot file); `--no-previous` is the first
+//! publish to a coordinator that holds nothing. When the publish takes a
+//! member key away from that baseline it ends with exit 4 and names the
+//! durable step for the coordinator the operator STATES with `--target
+//! hosted|self-hosted` (required then, refused with usage when absent),
+//! unless the operator passes `--durable-confirmed`. The baseline is a FILE the
+//! operator names, never what the coordinator serves: members re-feed it
+//! within one poll, so it can hold an epoch the boot file never got, and only
+//! the boot file is what agora restarts onto (grant-plane-14, after a
+//! served-epoch heuristic steered the operator away from it). Two prefetch
+//! answers are acted on: `Newer` under `--no-previous` (the coordinator
+//! already holds an epoch, so this is no first publish) refuses with usage,
+//! and `send_me_yours` under `--previous` (the coordinator is BELOW the stated
+//! baseline, so the durable copy is older than stated) makes the publish not
+//! durable: exit 4, like a revocation. `publish` also fetches first on the same
 //! connection (a hosted relay refuses a publish on an unbound session), and
 //! `--voucher <file>` carries a relay voucher on the relay's FIRST connect
 //! (iroh resolves a relay's auth token once, at bind).
@@ -38,6 +47,9 @@
 //!   `RESULT ts_unix_ms=<ms> publish refused reason=<r>`      (exit 3)
 //!   `REVOCATION dropped=<n> newly_revoked=<n> durable=<unconfirmed|confirmed>`
 //!       after an installed publish that takes a key away     (exit 4 if unconfirmed)
+//!   `STALE coordinator_below_previous durable=<unconfirmed|confirmed>`
+//!       after an installed publish whose prefetch said the coordinator is below
+//!       `--previous`                                         (exit 4 if unconfirmed)
 //!   `RESULT ts_unix_ms=<ms> fetch newer epoch=<n> verified=<bool>`
 //!   `RESULT ts_unix_ms=<ms> fetch not_newer|send_me_yours`
 //!   `RESULT ts_unix_ms=<ms> fetch refused reason=<r>`        (all fetch: exit 0)
@@ -67,6 +79,7 @@ fn usage() -> ! {
          \x20   --root-pub <file> --agora-id <64-hex | file> \\\n\
          \x20   (--previous <snapshot.bin> | --no-previous) [--durable-confirmed] \\\n\
          \x20   [--target hosted|self-hosted]  (required when the publish revokes) \\\n\
+         \x20   (--previous = the snapshot agora's boot file holds now; hosted: the last you published)\n\
          \x20   [--relay-url <url> [--voucher <file>]] [--lan] [--policy production|allow-dev-software]\n\
          coord-publish fetch --claim-epoch <n> --snapshot <file> --secret <f> \\\n\
          \x20   --root-pub <f> --agora-id <id> [--relay-url <url>] [--lan] [--policy <p>]\n\
@@ -265,8 +278,8 @@ fn report_revocation(revoking: &Revocations, confirmed: bool, hosted: bool) -> i
             "unconfirmed"
         }
     );
-    for (uuid, endpoint) in &revoking.dropped {
-        println!("  takes away: {uuid} endpoint {endpoint}");
+    for (uuid, endpoint, capability) in &revoking.dropped {
+        println!("  takes away: {uuid} endpoint {endpoint} capability {capability}");
     }
     for uuid in &revoking.newly_revoked {
         println!("  newly revoked: {uuid}");
@@ -275,6 +288,38 @@ fn report_revocation(revoking: &Revocations, confirmed: bool, hosted: bool) -> i
         return 0;
     }
     eprintln!("{}", durable_step(hosted));
+    4
+}
+
+/// The `STALE` line for a publish whose prefetch found the coordinator BELOW
+/// `--previous` (its durable copy is older than stated), and the exit code: 4
+/// until the operator confirms the durable copy, 0 after. The durable step is
+/// the stated target's, or, with no `--target` (nothing was revoked, so none
+/// was required), a request to state it.
+fn report_stale(confirmed: bool, target_hosted: Option<bool>) -> i32 {
+    println!(
+        "STALE coordinator_below_previous durable={}",
+        if confirmed {
+            "confirmed"
+        } else {
+            "unconfirmed"
+        }
+    );
+    if confirmed {
+        return 0;
+    }
+    eprintln!(
+        "The coordinator was BELOW --previous before this publish: its durable copy is older \
+         than the snapshot you named, so what it restarts onto may still admit a device a \
+         later epoch revoked."
+    );
+    match target_hosted {
+        Some(hosted) => eprintln!("{}", durable_step(hosted)),
+        None => eprintln!(
+            "Re-run with --target hosted|self-hosted for its durable step, then pass \
+             --durable-confirmed."
+        ),
+    }
     4
 }
 
@@ -306,17 +351,14 @@ async fn main() -> anyhow::Result<()> {
     );
 
     // Judged before any network step: a wrong baseline refuses here.
-    let candidate_epoch = Membership::decode(&snapshot_bytes)
-        .map_err(|e| anyhow::anyhow!("--snapshot {}: {e}", args.snapshot.display()))?
-        .epoch;
+    let candidate = Membership::decode(&snapshot_bytes)
+        .map_err(|e| anyhow::anyhow!("--snapshot {}: {e}", args.snapshot.display()))?;
     let (claim_for_publish, revoking) = match &args.previous {
         Some(path) => {
             let previous_bytes =
                 std::fs::read(path).map_err(|e| anyhow::anyhow!("read {}: {e}", path.display()))?;
             let previous = Membership::decode(&previous_bytes)
                 .map_err(|e| anyhow::anyhow!("--previous {}: {e}", path.display()))?;
-            let candidate = Membership::decode(&snapshot_bytes)
-                .map_err(|e| anyhow::anyhow!("--snapshot {}: {e}", args.snapshot.display()))?;
             (previous.epoch, revocations(&previous, &candidate)?)
         }
         None => (0, Revocations::default()),
@@ -402,21 +444,26 @@ async fn main() -> anyhow::Result<()> {
                 "prefetch claim_epoch={claim_for_publish} answer={}",
                 fetch_arm(&prefetch)
             );
-            // A coordinator already serving an epoch between --previous and
-            // this one means --previous is not the snapshot this replaces: a
-            // member that epoch added and this one drops would show in no
-            // diff. Refuse before publishing (structural decode; the epoch is
-            // only compared, never trusted for anything else).
-            if args.previous.is_some()
+            // With --previous, a coordinator BELOW it means its durable copy
+            // (agora's boot file) is older than the operator stated: this
+            // publish is not durable either, whatever it takes away.
+            let below_previous = args.previous.is_some()
+                && matches!(prefetch.body, Some(coord_response::Body::SendMeYours(_)));
+            // `--no-previous` claims a FIRST publish: the coordinator holds
+            // nothing, so the claim-0 prefetch is never answered `Newer`. When
+            // it is, the claim is false (a self-hosted agora cannot even start
+            // without a boot snapshot), and accepting it would let a revoking
+            // publish skip the check above. Refuse before publishing.
+            if args.previous.is_none()
                 && let Some(coord_response::Body::Newer(n)) = &prefetch.body
-                && let Ok(served) = Membership::decode(&n.snapshot)
-                && served.epoch < candidate_epoch
             {
+                let served = Membership::decode(&n.snapshot)
+                    .map(|m| m.epoch.to_string())
+                    .unwrap_or_else(|_| "?".to_owned());
                 eprintln!(
-                    "--previous is epoch {claim_for_publish}, but the coordinator already serves \
-                     epoch {}, below the published {candidate_epoch}: --previous is not the \
-                     snapshot this one replaces; pass epoch {}'s snapshot",
-                    served.epoch, served.epoch
+                    "--no-previous claims a first publish, but the coordinator already serves \
+                     epoch {served}: pass the snapshot its boot file holds (self-hosted), or the \
+                     last one you published (hosted), as --previous"
                 );
                 conn.close(proxenos_mesh::CLOSE_SHUTDOWN, b"done");
                 std::process::exit(2);
@@ -446,6 +493,8 @@ async fn main() -> anyhow::Result<()> {
                                 "a revoking publish states --target, checked before the dial",
                             ),
                         )
+                    } else if below_previous {
+                        report_stale(args.durable_confirmed, args.target_hosted)
                     } else {
                         0
                     }

@@ -12,11 +12,12 @@
 //! next restart (`owed/release-readiness/t13/48`). `coord-publish` makes that
 //! step loud when, and only when, the publish revokes.
 //!
-//! The baseline is the previous SIGNED SNAPSHOT FILE, never what the
-//! coordinator serves: members re-feed the coordinator within one poll, so by
-//! the time the operator publishes, the coordinator usually already holds the
-//! new epoch and a diff against it would show nothing (the adversarial plan
-//! read's finding 3).
+//! The baseline is the snapshot that is DURABLE now, a file the operator
+//! names: the one agora's boot file holds (self-hosted), or the last one
+//! published (a hosted tenant). Never what the coordinator serves: members
+//! re-feed the coordinator within one poll, so it can hold an epoch the boot
+//! file never got, and a diff against it would hide exactly what a restart
+//! re-admits (the adversarial plan read's finding 3; grant-plane-14).
 //!
 //! The decode is STRUCTURAL, like the composer's: no signature check and no
 //! lapsed-cert filter. A verifying decode drops lapsed certs, which would hide
@@ -28,19 +29,24 @@ use prost::Message as _;
 use proxenos_mesh_cert::{CertPayload, RevocationPayload, SignedSnapshot, SnapshotPayload};
 
 /// One snapshot, structurally: its epoch, its members as `(device_uuid,
-/// endpoint_id)` pairs, and its revoked device uuids.
+/// endpoint_id, capability_pubkey)` rows, and its revoked device uuids.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Membership {
     /// The snapshot epoch.
     pub epoch: u64,
-    /// `(device_uuid, endpoint_id hex)` per member cert.
-    pub members: BTreeSet<(String, String)>,
+    /// `(device_uuid, endpoint_id hex, capability_pubkey hex)` per member
+    /// cert: a member is carried forward only with BOTH keys unchanged.
+    pub members: BTreeSet<(String, String, String)>,
     /// The revocation list's device uuids.
     pub revoked: BTreeSet<String>,
 }
 
 impl Membership {
     /// Decode a `SignedSnapshot` artifact without verifying it.
+    ///
+    /// Its own decode rather than `ceremony::installed_members`, whose return
+    /// shape differs on the beta-2 branch: reusing it would be a compile-level
+    /// conflict git does not flag (the Fable design review's m3).
     pub fn decode(bytes: &[u8]) -> anyhow::Result<Self> {
         let snap = SignedSnapshot::decode(bytes)
             .map_err(|e| anyhow::anyhow!("snapshot does not decode: {e}"))?;
@@ -52,7 +58,11 @@ impl Membership {
             .map(|cert| {
                 let p = CertPayload::decode(cert.payload.as_slice())
                     .map_err(|e| anyhow::anyhow!("member cert does not decode: {e}"))?;
-                Ok((p.device_uuid, crate::snapshot::hex_encode(&p.endpoint_id)))
+                Ok((
+                    p.device_uuid,
+                    crate::snapshot::hex_encode(&p.endpoint_id),
+                    crate::snapshot::hex_encode(&p.capability_pubkey),
+                ))
             })
             .collect::<anyhow::Result<BTreeSet<_>>>()?;
         let revoked = match payload.revocation {
@@ -74,9 +84,10 @@ impl Membership {
 /// What a candidate takes away relative to the previous snapshot.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Revocations {
-    /// Previous `(uuid, endpoint)` pairs the candidate no longer carries: a
-    /// removed member, or a re-keyed one (its OLD key is what stops working).
-    pub dropped: Vec<(String, String)>,
+    /// Previous `(uuid, endpoint, capability)` rows the candidate no longer
+    /// carries: a removed member, or one re-keyed on either key (its OLD key
+    /// is what stops working).
+    pub dropped: Vec<(String, String, String)>,
     /// Device uuids newly on the candidate's revocation list.
     pub newly_revoked: Vec<String>,
 }
@@ -95,7 +106,7 @@ pub fn revocations(previous: &Membership, candidate: &Membership) -> anyhow::Res
     anyhow::ensure!(
         previous.epoch < candidate.epoch,
         "--previous is epoch {}, not older than the published epoch {}: name the snapshot \
-         this one replaces",
+         agora's boot file holds now (hosted: the last one you published)",
         previous.epoch,
         candidate.epoch
     );
@@ -152,7 +163,7 @@ mod tests {
             epoch,
             members: members
                 .iter()
-                .map(|(u, e)| ((*u).to_owned(), (*e).to_owned()))
+                .map(|(u, e)| ((*u).to_owned(), (*e).to_owned(), "c".to_owned()))
                 .collect(),
             revoked: revoked.iter().map(|u| (*u).to_owned()).collect(),
         }
@@ -172,7 +183,10 @@ mod tests {
 
         let removed = membership(5, &[("a", "e1")], &["b"]);
         let r = revocations(&prev, &removed).unwrap();
-        assert_eq!(r.dropped, vec![("b".to_owned(), "e2".to_owned())]);
+        assert_eq!(
+            r.dropped,
+            vec![("b".to_owned(), "e2".to_owned(), "c".to_owned())]
+        );
         assert_eq!(r.newly_revoked, vec!["b".to_owned()]);
 
         let silently_removed = membership(5, &[("a", "e1")], &[]);
@@ -184,8 +198,22 @@ mod tests {
         let rekeyed = membership(5, &[("a", "e1"), ("b", "e9")], &[]);
         assert_eq!(
             revocations(&prev, &rekeyed).unwrap().dropped,
-            vec![("b".to_owned(), "e2".to_owned())],
+            vec![("b".to_owned(), "e2".to_owned(), "c".to_owned())],
             "a re-key takes the OLD key away"
+        );
+
+        let mut cap_rekeyed = prev.clone();
+        cap_rekeyed.epoch = 5;
+        cap_rekeyed
+            .members
+            .remove(&("b".to_owned(), "e2".to_owned(), "c".to_owned()));
+        cap_rekeyed
+            .members
+            .insert(("b".to_owned(), "e2".to_owned(), "c9".to_owned()));
+        assert_eq!(
+            revocations(&prev, &cap_rekeyed).unwrap().dropped,
+            vec![("b".to_owned(), "e2".to_owned(), "c".to_owned())],
+            "a capability-key re-key takes the OLD capability key away"
         );
 
         let listed_only = membership(5, &[("a", "e1"), ("b", "e2")], &["z"]);
