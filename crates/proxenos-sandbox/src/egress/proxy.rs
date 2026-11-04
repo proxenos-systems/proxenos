@@ -214,7 +214,12 @@ pub(super) async fn serve<S>(
         .await;
         let _ = client
             .write_all(
-                refusal_status_line(Refused::Final, "destination_not_in_policy", true).as_bytes(),
+                refusal_status_line(
+                    Refused::Final,
+                    "destination_not_in_policy",
+                    reg.notice.delivers(),
+                )
+                .as_bytes(),
             )
             .await;
         return;
@@ -260,7 +265,9 @@ pub(super) async fn serve<S>(
             )
             .await;
             let _ = client
-                .write_all(refusal_status_line(Refused::Final, reason, true).as_bytes())
+                .write_all(
+                    refusal_status_line(Refused::Final, reason, reg.notice.delivers()).as_bytes(),
+                )
                 .await;
             return;
         }
@@ -298,7 +305,10 @@ pub(super) async fn serve<S>(
                 )
                 .await;
                 let _ = client
-                    .write_all(refusal_status_line(Refused::Final, reason, true).as_bytes())
+                    .write_all(
+                        refusal_status_line(Refused::Final, reason, reg.notice.delivers())
+                            .as_bytes(),
+                    )
                     .await;
                 return;
             }
@@ -329,7 +339,10 @@ pub(super) async fn serve<S>(
                 )
                 .await;
                 let _ = client
-                    .write_all(refusal_status_line(Refused::Final, reason, true).as_bytes())
+                    .write_all(
+                        refusal_status_line(Refused::Final, reason, reg.notice.delivers())
+                            .as_bytes(),
+                    )
                     .await;
                 return;
             }
@@ -388,7 +401,9 @@ pub(super) async fn serve<S>(
                     Refused::Final
                 };
                 let _ = client
-                    .write_all(refusal_status_line(answer, reason, true).as_bytes())
+                    .write_all(
+                        refusal_status_line(answer, reason, reg.notice.delivers()).as_bytes(),
+                    )
                     .await;
                 return;
             }
@@ -438,7 +453,9 @@ pub(super) async fn serve<S>(
             )
             .await;
             let _ = client
-                .write_all(refusal_status_line(Refused::Final, reason, true).as_bytes())
+                .write_all(
+                    refusal_status_line(Refused::Final, reason, reg.notice.delivers()).as_bytes(),
+                )
                 .await;
             return;
         }
@@ -726,7 +743,9 @@ enum Refused {
 /// pip and `curl -v` print the reason phrase. `reason` is `&'static`: a
 /// registered string or a closed token the daemon owns, never a host or any
 /// byte the sandbox or a peer chose. `points_to_notice` is false where no
-/// notice line is written for the refusal (no denied row).
+/// notice line is written for the refusal (no denied row), or where the
+/// sandbox's guest cannot hold the file (HCS today,
+/// [`super::EgressNotice::delivers`]).
 fn refusal_status_line(answer: Refused, reason: &'static str, points_to_notice: bool) -> String {
     let status = match answer {
         Refused::Final => "403 Forbidden",

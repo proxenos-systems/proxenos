@@ -51,7 +51,9 @@ message SandboxControlFrame {
     FlushRequest flush_request = 19;
     FlushReply flush_reply = 20;
     // release-readiness refusal legibility (future/0214): the sandbox's
-    // egress refusal notice for the VM tiers, daemon -> entrypoint. Its own
+    // egress refusal notice for the AVF and Firecracker tiers, daemon ->
+    // entrypoint (HCS's guest has no writable run dir yet, so none is sent
+    // there: owed/release-readiness/t13/52). Its own
     // tag, never tag 18's: one file per plane, so an egress refusal can never
     // replace the SSH notice. The container tier gets the same file through
     // its read-only control-directory bind.
@@ -289,7 +291,10 @@ message AgentRefusalNotice {
 }
 
 // Daemon -> entrypoint (release-readiness refusal legibility, future/0214):
-// the sandbox's egress refusal notice for the VM tiers, which the entrypoint
+// the sandbox's egress refusal notice for the AVF and Firecracker tiers (not
+// HCS yet: its guest has no writable /run/proxenos, so the daemon sends none
+// and a refusal's status line names no file there;
+// owed/release-readiness/t13/52), which the entrypoint
 // installs as `/run/proxenos/egress-refusal` exactly as tag 18's file (a
 // sibling temp name opened O_EXCL | O_NOFOLLOW, renamed into place, mode
 // 0644). The file is absent until the first egress refusal. Its own file, so

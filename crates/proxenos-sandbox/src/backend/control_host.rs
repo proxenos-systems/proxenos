@@ -126,11 +126,11 @@ pub(crate) struct ControlHost {
     pub(crate) pending_notices: Arc<RwLock<HashMap<SandboxId, crate::agent::NoticeSlot>>>,
     /// The VM tiers' EGRESS refusal-notice slots (`future/0214`), the twin of
     /// `pending_notices`: registered at `create()` for a `DnsAllowList`
-    /// sandbox whose egress is wired — on all three VM tiers, HCS included,
-    /// never gated on the agent door — and handed to its
-    /// `LiveControlChannel` at the handshake (step 4). Cleared wherever
-    /// `pending_notices` is (and on HCS, wherever its pending handshake is
-    /// forfeited); the container tier (a file) never registers one. Daemon
+    /// sandbox whose egress is wired — on AVF and Firecracker, never gated on
+    /// the agent door — and handed to its `LiveControlChannel` at the
+    /// handshake (step 4). Cleared wherever `pending_notices` is. The
+    /// container tier (a file) and HCS (no writable run dir in its guest yet:
+    /// owed/release-readiness/t13/52) never register one. Daemon
     /// restarts forfeit pending entries the same way `pending_nonces` does.
     pub(crate) pending_egress_notices:
         Arc<RwLock<HashMap<SandboxId, crate::egress::EgressNoticeSlot>>>,

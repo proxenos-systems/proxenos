@@ -890,22 +890,14 @@ impl NativeWindowsVmBackend {
                 },
             );
         }
-        // future/0214: the egress refusal-notice slot, gated on egress being
-        // wired (this tier has no agent door, and the egress notice never
-        // depended on one), registered before the start like the tables
-        // above so a refusal before the guest dials in is still delivered at
-        // the handshake. The policy registration (6b) holds the other end.
-        let egress_notice = if egress_wired {
-            let (notice, slot) = crate::egress::EgressNotice::slot();
-            self.control
-                .pending_egress_notices
-                .write()
-                .await
-                .insert(sandbox_id, slot);
-            Some(notice)
-        } else {
-            None
-        };
+        // future/0214: this tier's guest has no writable `/run/proxenos` (a
+        // read-only rootdisk that bakes no run dir, and no run-dir tmpfs on
+        // its command line), so the egress refusal notice is UNDELIVERABLE
+        // here: no tag-21 slot, and a refusal's status line names its reason
+        // but points at no file (the operator's ruling
+        // rr-refusal-legibility-12, 2026-11-04;
+        // owed/release-readiness/t13/52 for parity).
+        let egress_notice = egress_wired.then(crate::egress::EgressNotice::undeliverable);
 
         // 4. Spawn the control accept loop (the listener moved in) BEFORE start, so
         //    the host is already accepting when the guest dials.
@@ -926,11 +918,6 @@ impl NativeWindowsVmBackend {
                 .remove(&sandbox_id);
             self.control
                 .pending_credentials
-                .write()
-                .await
-                .remove(&sandbox_id);
-            self.control
-                .pending_egress_notices
                 .write()
                 .await
                 .remove(&sandbox_id);
@@ -991,11 +978,6 @@ impl NativeWindowsVmBackend {
                 .remove(&sandbox_id);
             self.control
                 .pending_credentials
-                .write()
-                .await
-                .remove(&sandbox_id);
-            self.control
-                .pending_egress_notices
                 .write()
                 .await
                 .remove(&sandbox_id);
@@ -1061,7 +1043,6 @@ impl NativeWindowsVmBackend {
                 live_control_channels: self.control.live_control_channels.clone(),
                 pending_nonces: self.control.pending_nonces.clone(),
                 pending_credentials: self.control.pending_credentials.clone(),
-                pending_egress_notices: self.control.pending_egress_notices.clone(),
                 egress: self.egress.clone(),
                 active_vms: self.active_vms.clone(),
                 harness_image_flush_ids: image_hold
@@ -1293,9 +1274,10 @@ impl NativeWindowsVmBackend {
     /// Drop a sandbox's pending handshake (a failed create's rollback, before
     /// its stop, and the close's release, after one; ONE list; the #773
     /// shape): the nonce, so no hello from then on completes, and the
-    /// credentials, so no `CredentialEnv` is sent, and the egress notice slot
-    /// (`future/0214`). A hello that took the nonce first keeps its channel.
-    /// This tier fills only these three of the control host's pending maps.
+    /// credentials, so no `CredentialEnv` is sent. A hello that took the
+    /// nonce first keeps its channel. This tier fills only these two of the
+    /// control host's pending maps (no egress notice slot: `future/0214`'s
+    /// file is undeliverable here, owed/release-readiness/t13/52).
     async fn forfeit_pending_handshake(&self, sandbox_id: SandboxId) {
         self.control
             .pending_nonces
@@ -1304,11 +1286,6 @@ impl NativeWindowsVmBackend {
             .remove(&sandbox_id);
         self.control
             .pending_credentials
-            .write()
-            .await
-            .remove(&sandbox_id);
-        self.control
-            .pending_egress_notices
             .write()
             .await
             .remove(&sandbox_id);
@@ -3891,7 +3868,6 @@ mod tests {
                     live_control_channels: backend.control.live_control_channels.clone(),
                     pending_nonces: backend.control.pending_nonces.clone(),
                     pending_credentials: backend.control.pending_credentials.clone(),
-                    pending_egress_notices: backend.control.pending_egress_notices.clone(),
                     egress: backend.egress.clone(),
                     active_vms: backend.active_vms.clone(),
                     harness_image_flush_ids: Some(backend.control.next_flush_id.clone()),

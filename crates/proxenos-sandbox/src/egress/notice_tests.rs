@@ -276,3 +276,37 @@ async fn the_slot_reaches_the_guest_as_tag_21_until_unregistered() {
         other => panic!("nothing but the FIFO frame may follow, got {other:?}"),
     }
 }
+
+/// A sandbox whose guest cannot hold the file (HCS today; the operator's
+/// ruling rr-refusal-legibility-12, 2026-11-04) answers every refusal with
+/// its reason and NO `why:` pointer — at row 5 and at row 6b — since a
+/// pointer to a file that never exists sends the agent looking for nothing.
+/// Splice (`delivers()` always true): the pointer comes back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_undeliverable_notice_answers_the_reason_with_no_pointer() {
+    let rig = rig(false).await;
+    let a = armed(&rig, EgressNotice::undeliverable()).await;
+    let (_client, status, task) = connect(&rig, a.sandbox, "evil.example", 443).await;
+    settled(task).await;
+    assert_eq!(
+        status,
+        "HTTP/1.1 403 Forbidden (proxenos: destination_not_in_policy)"
+    );
+    let (_client, status, task) = connect(
+        &rig,
+        a.sandbox,
+        &format!("{}.mesh", super::mesh_tests::SEAT),
+        22,
+    )
+    .await;
+    settled(task).await;
+    assert_eq!(
+        status,
+        "HTTP/1.1 403 Forbidden (proxenos: mesh_unavailable)"
+    );
+    assert_eq!(
+        denial_reasons(&rig, a.sandbox).await,
+        ["destination_not_in_policy", "mesh_unavailable"],
+        "the denied rows are unchanged"
+    );
+}

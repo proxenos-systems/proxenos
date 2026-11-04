@@ -258,27 +258,6 @@ identities and signatures only. Per PRD decisions 2–6
   own WARN. The egress proxy refuses both again at the CONNECT
   (`mesh_seat_unpinned`, `internal`) and verifies the served keys against
   the pins at the dial.
-- **Why an egress connection was refused (`future/0214`).** A refused
-  CONNECT answers `HTTP/1.1 403 Forbidden (proxenos: <reason>; why:
-  /run/proxenos/egress-refusal)` with no body (`502 Bad Gateway` for
-  `dns_resolution_failed`), where `<reason>` is a registered network denial
-  reason, never a host. npm, go, pip and `curl -v` print that reason phrase;
-  curl, git over HTTPS and cargo do not, so the same refusal also writes a
-  line to `/run/proxenos/egress-refusal`: one line per (host group,
-  reason), `proxenos-egress-refusal/1 at=<RFC 3339 Z> group=<group id or
-  unlisted> reason=<registered> meaning="<gloss>"`, in a fixed order, the
-  latest `at` per line. The group is the named egress group the destination
-  belongs to on port 443, or `unlisted`; a host never appears, so a flood to
-  unlisted hosts is one line. A reader trusts a line only if its `at=` is no
-  earlier than its own attempt. It is never the SSH notice's file: a
-  background egress refusal cannot replace `agent-refusal`. The container
-  tier writes it into the read-only control directory; the VM tiers get it as
-  control frame tag 21. A refusal decided after `allowed` (a `.mesh` dial
-  failure: `403 … mesh_target_refused` or `mesh_host_key_unverified`, `502 …
-  mesh_dial_failed`; a revoke during the connect) names its reason in the
-  status line only. On a VM tier any guest process can write `/run/proxenos`,
-  so the files are unforgeable only from outside the guest
-  (`owed/release-readiness/t13/49`).
   An empty derivation is a state: the unmodified
   client fails closed ("Host key verification failed") and the operator's
   remedy is on the host. For an ordinary destination, connect once or
@@ -319,6 +298,31 @@ identities and signatures only. Per PRD decisions 2–6
   vectors), and
   `plan_plumbing_injection_table` (`DnsAllowList` → both files, every
   other mode → none; `IdentityAgent` iff the agent socket).
+- **Why an egress connection was refused (`future/0214`).** A refused
+  CONNECT answers `HTTP/1.1 403 Forbidden (proxenos: <reason>; why:
+  /run/proxenos/egress-refusal)` with no body (`502 Bad Gateway` for
+  `dns_resolution_failed`), where `<reason>` is a registered network denial
+  reason, never a host. npm, go, pip and `curl -v` print that reason phrase;
+  curl, git over HTTPS and cargo do not, so the same refusal also writes a
+  line to `/run/proxenos/egress-refusal`: one line per (host group,
+  reason), `proxenos-egress-refusal/1 at=<RFC 3339 Z> group=<group id or
+  unlisted> reason=<registered> meaning="<gloss>"`, in a fixed order, the
+  latest `at` per line. The group is the named egress group the destination
+  belongs to on port 443, or `unlisted`; a host never appears, so a flood to
+  unlisted hosts is one line. `at=` is the host clock floored to the whole
+  second, so a reader trusts a line only if its `at=` is no earlier than its
+  own attempt floored to the second (a VM guest's clock may also differ from
+  the host's). It is never the SSH notice's file: a
+  background egress refusal cannot replace `agent-refusal`. The container
+  tier writes it into the read-only control directory; AVF and Firecracker get
+  it as control frame tag 21. HCS gets no file yet: its guest has a read-only
+  root and no `/run/proxenos` tmpfs, so there a refusal names its reason with
+  no `why:` pointer (`owed/release-readiness/t13/52`). A refusal decided
+  after `allowed` (a `.mesh` dial failure: `403 … mesh_target_refused` or `mesh_host_key_unverified`, `502 …
+  mesh_dial_failed`; a revoke during the connect) names its reason in the
+  status line only. On a VM tier any guest process can write `/run/proxenos`,
+  so the files are unforgeable only from outside the guest
+  (`owed/release-readiness/t13/49`).
 - **Audit.** `agent.request` (one row per judged request: parsed context,
   posture, grant reference, `client_capability`, timing) and
   `agent.connection_closed`; the `ssh-signing` verdicts land as

@@ -189,6 +189,12 @@ enum Target {
         keys: std::sync::Mutex<Keys>,
         sender: tokio::sync::watch::Sender<Option<Arc<str>>>,
     },
+    /// A tier whose guest has no writable `/run/proxenos` to hold the file:
+    /// HCS today (a read-only rootdisk with no run dir; the operator's
+    /// ruling rr-refusal-legibility-12, 2026-11-04, owed for parity). A
+    /// refusal records nothing, and its status line names the reason but no
+    /// file ([`EgressNotice::delivers`]).
+    Undeliverable,
 }
 
 #[cfg(unix)]
@@ -209,6 +215,20 @@ impl EgressNotice {
             dir,
             state: std::sync::Mutex::new(FileState::default()),
         }))
+    }
+
+    /// A tier with nowhere to put the file (HCS today): refusals record
+    /// nothing and point at no file.
+    pub fn undeliverable() -> Self {
+        Self(Arc::new(Target::Undeliverable))
+    }
+
+    /// Whether this sandbox's guest can read the notice file — what a
+    /// refusal's status line reads to decide whether to point at it. A
+    /// pointer to a file that never exists would send the agent looking for
+    /// nothing.
+    pub fn delivers(&self) -> bool {
+        !matches!(&*self.0, Target::Undeliverable)
     }
 
     /// A VM tier's notice and the slot its control channel drains.
@@ -251,6 +271,7 @@ impl EgressNotice {
             return Ok(None);
         };
         match &*self.0 {
+            Target::Undeliverable => Ok(None),
             Target::Slot { keys, sender } => {
                 let mut keys = keys
                     .lock()
@@ -302,7 +323,7 @@ impl EgressNotice {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner),
             )),
-            Target::Slot { .. } => None,
+            Target::Slot { .. } | Target::Undeliverable => None,
         }
     }
 }
@@ -354,6 +375,7 @@ impl std::fmt::Debug for EgressNotice {
                 .field("dir", dir)
                 .finish_non_exhaustive(),
             Target::Slot { .. } => f.debug_struct("EgressNotice::Slot").finish_non_exhaustive(),
+            Target::Undeliverable => f.write_str("EgressNotice::Undeliverable"),
         }
     }
 }
@@ -663,6 +685,24 @@ mod tests {
             .map(|l| l.split(' ').nth(2).unwrap())
             .collect();
         assert_eq!(groups, ["group=python", "group=rust"], "{content}");
+    }
+
+    /// An undeliverable notice (HCS today) records nothing, and `delivers` is
+    /// false only for it: the status line drops its pointer exactly there.
+    #[tokio::test]
+    async fn an_undeliverable_notice_records_nothing_and_points_nowhere() {
+        let notice = EgressNotice::undeliverable();
+        assert!(!notice.delivers());
+        assert_eq!(
+            notice
+                .refused("pypi.org", 443, "destination_not_in_policy")
+                .await
+                .unwrap(),
+            None
+        );
+        assert!(EgressNotice::slot().0.delivers());
+        #[cfg(unix)]
+        assert!(EgressNotice::control_dir(std::path::PathBuf::from("/nonexistent")).delivers());
     }
 
     /// A reason off the registry writes nothing.

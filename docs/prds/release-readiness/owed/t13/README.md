@@ -105,7 +105,7 @@
 
 <!-- owed/release-readiness/t13/51: unfiled -->
 
-<!-- owed/release-readiness/t13/52: unfiled -->
+**[52](./52-the-hcs-guest-cannot-hold-the-egress-refusal-notice.md)** the HCS guest cannot hold the egress refusal notice — Owed · limitation · later-phase.
 
 <!-- owed/release-readiness/t13/53: unfiled -->
 
@@ -122,5 +122,25 @@
 <!-- owed/release-readiness/t13/59: unfiled -->
 
 <!-- owed/release-readiness/t13/60: unfiled -->
+
+<!-- owed/release-readiness/t13/61: unfiled -->
+
+<!-- owed/release-readiness/t13/62: unfiled -->
+
+<!-- owed/release-readiness/t13/63: unfiled -->
+
+<!-- owed/release-readiness/t13/64: unfiled -->
+
+<!-- owed/release-readiness/t13/65: unfiled -->
+
+<!-- owed/release-readiness/t13/66: unfiled -->
+
+<!-- owed/release-readiness/t13/67: unfiled -->
+
+<!-- owed/release-readiness/t13/68: unfiled -->
+
+<!-- owed/release-readiness/t13/69: unfiled -->
+
+<!-- owed/release-readiness/t13/70: unfiled -->
 
 <!-- tracker:index:end -->

@@ -157,9 +157,10 @@ impl LiveControlChannel {
     ///
     /// `egress_notices` is the egress twin (`future/0214`): the sandbox's
     /// egress refusal notice slot on a VM tier whose egress is wired for a
-    /// `DnsAllowList` sandbox (all three VM tiers, HCS included), sent as
-    /// tag 21 by the same owner task, on the same terms. `None` on the
-    /// container tier (a file) and for a sandbox without egress.
+    /// `DnsAllowList` sandbox (AVF and Firecracker), sent as tag 21 by the
+    /// same owner task, on the same terms. `None` on the container tier (a
+    /// file), on HCS (no writable run dir in its guest yet:
+    /// owed/release-readiness/t13/52) and for a sandbox without egress.
     pub fn spawn(
         sandbox_id: proxenos_types::SandboxId,
         conn: proxenos_ipc::Connection,
