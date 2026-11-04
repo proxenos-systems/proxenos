@@ -350,11 +350,16 @@ build the same way before it re-verifies.
   requires one). When panoptest applies splices itself, the patch stays the
   input and the run id the output; only the script goes.
 - **Keep the cited runs.** A run id resolves only in the store where it ran, and
-  `[retention] runs = 100` prunes the oldest at every new run. At close, copy
-  each cited run dir (minus `artifacts/`) into your worktree's `.claude/runs/`,
-  and keep your odin tree until the PR merges, with the ids in the PR body
-  (ruled 2026-10-29). After the merge a cited id may resolve nowhere: the
-  durable home is owed (`owed/release-readiness/t9/04`).
+  `[retention] runs = 100` prunes the oldest at every new run. As each cited
+  run finishes, copy its dir (minus `artifacts/`) into your worktree's
+  `.claude/runs/` (a box run: at least its `meta.json`), and keep your odin
+  tree until the PR merges, with the ids in the PR body (ruled 2026-10-29).
+  The durable home is the record's `verdicts.jsonl`: `node
+  tools/evidence/evidence.mjs verdicts --record <name> --root "$PWD" --from
+  "$PWD/.claude/runs"` after `build`, before `validate` (`validate` refuses a
+  new record without it; `tools/evidence/README.md` "Cited runs' verdicts",
+  operator-approved wording, 2026-11-03). A `Re-verified:` trailer's run is not covered
+  (`owed/release-readiness/t9/29`).
 
 **The diff-scoped sweep** (run when a mutation gate is relevant to the work,
 before the first `/review`; operator, standing, 2026-10-29):

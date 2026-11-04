@@ -1,8 +1,9 @@
 # owed/release-readiness/t9/04 — cited test-run records have no durable home
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** cost
 > **Filed:** 2026-10-19 — release-readiness coordinator, on the operator's ruling the same day (paraphrased: file it, no gate; keep the local archive meanwhile)
+> **Fixed:** PR #799 (2026-11-03) — a record carries each cited run's verdict object at `<scope>/transcripts/<record>/evidence/verdicts.jsonl`, written by `evidence.mjs verdicts` from the store (`show`) or a copied run directory (`meta`), local paths shortened and refused if left, nothing written on a missing id; `validate` refuses a record registered after the change without a complete, well-formed file; deviation: the 53 earlier records are a frozen, scope-keyed exemption (a verdicts file they carry is checked line by line), 216 of their 594 cited ids salvaged by the operator's ruling and 378 lost, and trailer-cited runs are `owed/release-readiness/t9/29`; pinned by the evidence self-test's verdicts cases, twenty splices VIOLATED and the control MET at `c4de30de` (each red's failing line in `transcripts/T9v/splices/BATCH.md`) (release-readiness README, T9v's close text).
 
 ## The gap
 
