@@ -173,6 +173,65 @@ suite's: cargo-mutants reads `CARGO_MUTANTS_JOBS`, and each devbox's
 `FLEET_TOOLCHAIN_ENV` sets it to what the box can carry (odin: 8, with
 `TMPDIR` on disk — `tools/fleet/README.md` → "Mutation sweeps on the box").
 
+**Parallel sweeps need an attribution check.** With more than one job (the
+Mac's 2–3, a devbox's 8, the `*-parallel` suites' `{jobs}`), load can fail a
+test for reasons unrelated to the mutant — a timing-sensitive assertion, or
+nextest's slow-timeout killing a test that merely ran slowly — and the mutant
+reads caught. So a parallel sweep's all-caught counts only with:
+
+```
+python3 -I scripts/mutants-attribution.py <run-dir>/artifacts/mutants.out --aimed '<tests for your change>'
+```
+
+(by hand on a devbox: the `mutants.out/` the sweep wrote). Exit 0 means
+nothing flagged; exit 2, nothing to attribute (no caught mutant: the wrong
+directory, most likely) or unreadable input. For each flagged mutant it
+prints a re-run: from a panoptest run, the suite's own command (from the
+run's `meta.json`) without its jobs, diff, shard and `--re` filters, to run
+as printed; from a sweep run by hand, a bare `cargo mutants --re`, to which
+you add the sweep's scope options (`-p`, `--file`, `--features`,
+`--test-workspace=true`, `-- -E …`). On a devbox, a re-run of either kind is
+a sweep: run the script from the tree's root (so the command has no `cd`
+prefix) and the re-run under `tools/fleet/fleet-lock.sh --name <tab> --eta
+<min> --`, with `TMPDIR=$HOME/fleet/mutants-tmp`, since a re-run beside a
+gate can be load-killed again. On mjolnir, sweep with one job
+(`CARGO_MUTANTS_JOBS` unset or `1`, no `*-parallel` suite), so nothing there
+needs attributing: the printed re-runs are POSIX-shell commands, and Windows
+PowerShell 5.1 (`win-pwsh`) mangles them. A re-run must report exactly one
+mutant tested, and caught, or the mutant gets an aimed test. `--re` is a
+regex: a bare mutant name can match none ("Found 0 mutants", exit 0) or
+many, so use the printed, escaped form. Quote the script's summary line and each
+re-run's next to the sweep's.
+
+**Metrics: is panoptest helping?** Every suite run from a tree whose
+`panoptest.toml` has `[metrics] enabled = true` — or anywhere with
+`PANOPTEST_METRICS=on` (a branch cut before that table records nothing,
+silently, until it merges `main`) — is tallied in `.git/panoptest/metrics/`
+(one history for all worktrees, kept when a worktree goes). On odin or
+mjolnir, whose trees have no `.git`, it goes to that tree's
+`.panoptest/metrics/` instead: outside this history, deleted by the next
+`remote-gate` promote (`rsync --delete`) or when `remote-sh` exits, and with
+no git there is no tree fingerprint, so every catch there reads
+`unverified` — quote only runs and instrument errors from a box.
+`panoptest metrics [--since DATE] [--json]` or MCP
+`get_metrics` reports runs by verdict, instrument errors by reason (runs that
+would have read green while measuring nothing), and mutation gaps:
+`gaps.closed` = the same suite and args caught a missed mutant at the same
+line:col after the content changed; `gaps.closed_any_scope` adds catches by
+another suite or at another position. Quote the two together — the strict
+one runs low by design — and remember they measure tests getting stronger,
+not bugs prevented (that is the `Introduced-in:` trailer, CLAUDE.md). Any
+sweep with more than one job, by `CARGO_MUTANTS_JOBS` or `--jobs`, can
+overcount `closed`: a load-killed test reads as a same-scope catch, and a
+re-run with the same jobs can be load-killed again. A closure whose sweep
+the attribution check flags is no fix until its re-run alone reports it
+caught. After
+upgrading panoptest, check `skipped_lines` reads 0. `PANOPTEST_METRICS=off`
+records nothing for one run. Every machine that reads this registry needs
+panoptest 0.6.0-dev or later — the Mac, odin and mjolnir run it
+(`tools/fleet/README.md`); 0.5.0 refuses the `[metrics]` table and, with it,
+every suite. CI never runs panoptest.
+
 **Worktree footgun:** panoptest walks upward for `panoptest.toml` with no
 `.git` boundary, and this repo keeps worktrees *inside* itself
 (`.claude/worktrees/<name>`). Running `panoptest` from a worktree whose branch
@@ -190,7 +249,13 @@ junit path, odin's junit path and an ssh wrapper's Summary-line path). The rule
 applies to proofs made from 2026-10-29 on. Earlier close texts stand as
 recorded, with their recorded deviations (W46, M8.x-pins); a later diff that
 touches one of their pins needs a `Re-verified:` trailer (`evidence.mjs
-touched`), and a splice re-verification cites a run id.
+touched`), and a splice re-verification cites a run id. It may run a newer
+panoptest than the record names (0.5.0 cannot load this registry since its
+`[metrics]` table) and names the build it ran by commit, since every
+unreleased build reports `0.6.0-dev`. The fleet's, `804cc6b`
+(`tools/fleet/README.md`), reads every run as 0.5.0 did except a missing
+cargo subcommand, now `tool_missing` (panoptest's CHANGELOG); check a later
+build the same way before it re-verifies.
 
 - **A splice is a patch file**, `.claude/splices/<id>-<slug>.patch` in your
   worktree: make the edit, `git diff -- <path> > <patch>`, restore with
@@ -229,7 +294,7 @@ touched`), and a splice re-verification cites a run id.
   say) proves nothing: it reads as that instrument line.
 - **One control per batch:** the union of the batch's filters on the unspliced
   head, read VIOLATED with every selected test passed.
-- **`--root` is an absolute path.** panoptest 0.5.0 builds nextest's
+- **`--root` is an absolute path.** Since 0.5.0, panoptest builds nextest's
   `--tool-config-file` from it and nextest refuses a relative one, so every
   nextest suite reads `instrument_error (unparseable_output)`.
 - **Linux-only pins run on odin** (the privileged sandbox tests cfg out on macOS

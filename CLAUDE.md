@@ -385,6 +385,10 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   nothing: zero-selected must read as an instrument error (`testing` skill).
 - **Show the commit message for review before running `git commit`**; bodies
   are verbose (what changed, tests, deps, deviations).
+- **A fix for a bug that reached `main` names its origin**: an
+  `Introduced-in: #NNN` trailer (the PR, or a commit when no PR; the scope
+  stays as usual). `git log --grep '^Introduced-in:'` counts escaped bugs,
+  which panoptest's metrics cannot: they measure tests getting stronger.
 - **Draft commit messages on a local model by default**: the `local-draft`
   skill (the user's `/draft-commit`); a kept local draft adds a
   `Draft-Provenance:` trailer; `Co-Authored-By` stays for the code
