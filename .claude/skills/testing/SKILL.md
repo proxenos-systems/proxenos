@@ -58,9 +58,12 @@ from `RecipesPane.svelte`'s new-recipe literal reds `app (frontend check)`.
   Linux) can't stop cross-binary oversubscription on its own (uncapped, a few
   concurrent VMs crawl to ~117s each). The tests are opt-in (see below), so the
   group is inert in the default gate.
-- Plain `cargo test --workspace` also works without nextest: it runs binaries
-  one-at-a-time and each hazard binary has an in-process guard. Keep those
-  guards — they are the non-nextest correctness path.
+- Plain `cargo test --workspace` is NOT a supported path: nextest is the workspace
+  runner (one process per test), and a shared test binary may skip or fail a pin
+  that observes a process-wide effect. A pin that would need such an effect tests
+  the decision instead (a pure function, table-tested); the pins whose claim IS the
+  effect are listed in `.config/nextest.toml`. Plain `cargo test` stays only where
+  CI uses it: doctests, `proxenos-app --lib`, the C-interface shims, `ee/`.
 - **macOS: the gate warms the test binaries first**
   (`scripts/warm-macos-test-binaries.sh`, invoked by `gate.sh` + the `macos` CI
   job; no-op elsewhere). Without it, nextest's concurrent `--list` of ~40 cold
@@ -257,6 +260,15 @@ unreleased build reports `0.6.0-dev`. The fleet's, `804cc6b`
 cargo subcommand, now `tool_missing` (panoptest's CHANGELOG); check a later
 build the same way before it re-verifies.
 
+- **A pin tests the decision, not a process-wide effect** (rule (A) of
+  rr-process-4). A pin that would need one (an rlimit, the process's
+  descriptor table, a process-global cache such as tracing's callsite
+  interest) lifts the decision into a pure function and table-tests it,
+  modelling descriptor ownership through owned-handle moves; the one real
+  dup/close/emit line goes unobserved by that pin, stated in its doc. The
+  exception is a pin whose CLAIM is a process-wide effect (an Objective-C
+  release seen through the fd table): nextest-only, listed in
+  `.config/nextest.toml`.
 - **A splice is a patch file**, `.claude/splices/<id>-<slug>.patch` in your
   worktree: make the edit, `git diff -- <path> > <patch>`, restore with
   `git apply -R <patch>`. Re-apply it with `git apply` IN THE WORKTREE (at
