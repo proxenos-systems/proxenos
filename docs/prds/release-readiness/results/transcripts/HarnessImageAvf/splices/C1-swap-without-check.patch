@@ -1,0 +1,34 @@
+diff --git a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+index e508453c..5a3316b8 100644
+--- a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
++++ b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+@@ -1011,6 +1011,20 @@ impl NativeMacOsVmBackend {
+         let image_check = opened_image
+             .map(super::harness_image::OpenedImage::release_for_attach)
+             .transpose()?;
++        // SPLICE S1: the judged file is replaced in the R5 gap.
++        if let Some(path) = image_path.as_deref() {
++            use std::os::unix::fs::OpenOptionsExt;
++            let other = path.with_extension("swap");
++            let f = std::fs::OpenOptions::new()
++                .write(true)
++                .create_new(true)
++                .mode(0o600)
++                .open(&other)
++                .unwrap();
++            f.set_len(crate::spec::HARNESS_IMAGE_BYTES).unwrap();
++            drop(f);
++            std::fs::rename(&other, path).unwrap();
++        }
+         let (vm, console, effective_cpu_millicores) = match Self::build_vm(
+             &sandbox_id.to_string(),
+             &spec,
+@@ -1117,7 +1131,7 @@ impl NativeMacOsVmBackend {
+         // is held (by the framework, barring a same-uid holder: #804's recorded
+         // residual), and the started VM is rolled back.
+         if let (Some(released), Some(path)) = (image_check, image_path)
+-            && let Err(err) = released.confirm_held_by_attach(path)
++            && let Err(err) = Ok::<(), SandboxError>({ let _ = (released, path); }) // SPLICE C1: check removed
+         {
+             self.rollback_started_vm(sandbox_id, cid, &vm).await;
+             self.audit_create_failed(&spec, "avf_start", &err.to_string(), pass)

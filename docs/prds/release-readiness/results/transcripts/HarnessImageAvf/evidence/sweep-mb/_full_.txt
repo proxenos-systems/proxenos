@@ -1,0 +1,24 @@
+docs/prds/release-readiness/ux/panes.html:350:  .eg.full { background: rgba(0,123,167,.12); }
+crates/proxenos-mesh-cert/tests/grant_vector_reference.rs:588:        &[&admission_stem.full, &signing_stem.full, &egress_stem.full],
+crates/proxenos-mesh-cert/tests/grant_vector_reference.rs:603:            &admission_unknown_stem.full,
+crates/proxenos-mesh-cert/tests/grant_vector_reference.rs:604:            &signing_stem.full,
+crates/proxenos-mesh-cert/tests/grant_vector_reference.rs:605:            &egress_stem.full,
+crates/proxenos-mesh-cert/tests/grant_vector_reference.rs:631:        &[&admission_stem.full, &signing_stem.full, &egress_stem.full],
+crates/proxenos-mesh-cert/tests/grant_vector_reference.rs:640:        &[&admission_stem.full, &version_max_record_stem.full],
+crates/proxenos-mesh-cert/tests/grant_vector_reference.rs:699:        &[&admission_stem.full, &duplicated_tag_record.full],
+crates/proxenos-mesh-cert/tests/grant_vector_reference.rs:717:            &admission_stem.full,
+crates/proxenos-mesh-cert/tests/grant_vector_reference.rs:719:            &signing_stem.full,
+crates/proxenos-mesh-cert/tests/grant_vector_reference.rs:783:            stem.full,
+crates/proxenos-mesh-cert/tests/grant_vector_reference.rs:1197:        std::fs::write(dir.join(format!("{}.bin", stem.name)), &stem.full).unwrap();
+docs/prds/release-readiness/results/transcripts/HarnessImage/hcs/method/ship.sh:12:"$W/tools/fleet/win-pwsh" -c "\$b='C:\Users\Public\proxenos-hi\bin\\$sha'; New-Item -ItemType Directory -Force \$b | Out-Null; Copy-Item C:\Users\Public\proxenos-hi\target\release\proxd.exe,C:\Users\Public\proxenos-hi\target\release\proxenos-test-client.exe \$b; Get-ChildItem \$b | ForEach-Object { \$_.Name + ' ' + (Get-FileHash \$_.FullName).Hash.Substring(0,16) }"
+docs/prds/release-readiness/owed/t4/09-a-host-crash-durability-test-of-the-avf-image-sync-mode.md:10:decides what survives a HOST crash or power loss. Today's attach uses `.full` (`F_FULLFSYNC`), the
+docs/prds/release-readiness/owed/t4/09-a-host-crash-durability-test-of-the-avf-image-sync-mode.md:13:without crashing the host: no measurement backs any mode other than `.full` against power loss.
+docs/prds/release-readiness/owed/t4/09-a-host-crash-durability-test-of-the-avf-image-sync-mode.md:22:mode; its comment calls that the default `.full` sync (its `native_macos_vm.rs:676-680`), and the SDK
+docs/prds/release-readiness/owed/t4/09-a-host-crash-durability-test-of-the-avf-image-sync-mode.md:30:RELEASE. Any AVF image sync mode other than today's `.full` waits for this test (operator,
+docs/prds/release-readiness/owed/t4/09-a-host-crash-durability-test-of-the-avf-image-sync-mode.md:31:2026-10-20). As of 2026-11-02 `main` attaches no AVF harness image: "today's `.full`" is the attach
+docs/prds/gortyn/results/transcripts/M8.5/scripts/l3-install.ps1:52:  if ((Get-FileHash $n.FullName).Hash -ne (Get-FileHash "$base\bin\$($n.Name)").Hash) { Say "ABORT: the copy of $($n.Name) differs"; exit 3 }
+docs/prds/gortyn/results/transcripts/M8.5/scripts/l3-rollback.ps1:11:Get-ChildItem $keep -File | ForEach-Object { Copy-Item $_.FullName "$base\bin\$($_.Name)" -Force }
+docs/prds/gortyn/results/transcripts/M8.5/scripts/preflight.ps1:9:"== .pub read grant (future/0271)"; Get-ChildItem C:\ProgramData\ssh\ssh_host_*_key.pub | ForEach-Object { icacls $_.FullName }
+docs/prds/gortyn/results/transcripts/M8.5/scripts/preflight.ps1:13:"== run-seat"; Get-ChildItem C:\Users\dustin\proxenos-seat\*.ps1 | ForEach-Object { "--- $($_.Name)"; Get-Content $_.FullName }
+docs/prds/gortyn/results/transcripts/M8.5/scripts/defender.ps1:8:  "== $d"; Get-ChildItem $d -File | ForEach-Object { $h = try { (Get-FileHash $_.FullName -ErrorAction Stop).Hash.ToLower().Substring(0,16) } catch { 'UNREADABLE' }; "{0,-30} {1,10} {2}" -f $_.Name, $_.Length, $h } }
+docs/prds/release-readiness/results/transcripts/T13i/evidence/s3-commit5-sweep-classified.md:407:### X5. `owed t4/09:10`'s "Today's attach uses `.full`" could not be verified here

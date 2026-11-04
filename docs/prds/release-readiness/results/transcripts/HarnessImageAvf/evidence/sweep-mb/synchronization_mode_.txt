@@ -1,0 +1,16 @@
+crates/proxenos-avf/src/config.rs:11:    VZDiskImageCachingMode, VZDiskImageStorageDeviceAttachment, VZDiskImageSynchronizationMode,
+crates/proxenos-avf/src/config.rs:57:/// `VZDiskImageSynchronizationMode`, limited to the modes the daemon may attach with.
+crates/proxenos-avf/src/config.rs:68:    pub(crate) fn binding(self) -> VZDiskImageSynchronizationMode {
+crates/proxenos-avf/src/config.rs:70:            Self::Full => VZDiskImageSynchronizationMode::Full,
+crates/proxenos-avf/src/config.rs:167:    sync: VZDiskImageSynchronizationMode,
+crates/proxenos-avf/src/config.rs:173:        VZDiskImageStorageDeviceAttachment::initWithURL_readOnly_cachingMode_synchronizationMode_error(
+crates/proxenos-avf/src/config.rs:270:        // The root disk is read-only, so its synchronization mode never acts; it is named
+crates/proxenos-avf/src/pins.rs:540:    use objc2_virtualization::{VZDiskImageCachingMode, VZDiskImageSynchronizationMode};
+crates/proxenos-avf/src/pins.rs:549:            VZDiskImageSynchronizationMode::Full,
+crates/proxenos-avf/src/pins.rs:553:            VZDiskImageSynchronizationMode::Fsync,
+crates/proxenos-avf/src/pins.rs:557:            VZDiskImageSynchronizationMode::None,
+crates/proxenos-avf/src/pins.rs:566:                    attachment.synchronizationMode(),
+crates/proxenos-avf/src/pins.rs:586:    use objc2_virtualization::{VZDiskImageCachingMode, VZDiskImageSynchronizationMode};
+crates/proxenos-avf/src/pins.rs:589:        VZDiskImageSynchronizationMode::Full
+crates/proxenos-avf/README.md:44:  synchronization mode, and `DiskImage` has no defaults: `SyncMode` and `CachingMode` hold
+docs/prds/release-readiness/owed/t4/09-a-host-crash-durability-test-of-the-avf-image-sync-mode.md:9:On macOS AVF the harness image is a `VZDiskImageStorageDeviceAttachment` whose synchronization mode

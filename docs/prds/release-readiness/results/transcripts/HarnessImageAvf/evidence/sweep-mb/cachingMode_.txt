@@ -1,0 +1,23 @@
+crates/proxenos-sandbox/src/backend/native_macos_vm.rs:57:    AvfError, Backlog, CachingMode, ConsoleOutput, DirectoryShare, DiskImage, Listener, SyncMode,
+crates/proxenos-sandbox/src/backend/native_macos_vm.rs:636:                caching: CachingMode::Automatic,
+crates/proxenos-avf/src/lib.rs:32:pub use config::{CachingMode, ConsoleOutput, DirectoryShare, DiskImage, SyncMode, VmSpec};
+crates/proxenos-avf/src/pins.rs:540:    use objc2_virtualization::{VZDiskImageCachingMode, VZDiskImageSynchronizationMode};
+crates/proxenos-avf/src/pins.rs:550:            VZDiskImageCachingMode::Automatic,
+crates/proxenos-avf/src/pins.rs:554:            VZDiskImageCachingMode::Cached,
+crates/proxenos-avf/src/pins.rs:558:            VZDiskImageCachingMode::Uncached,
+crates/proxenos-avf/src/pins.rs:567:                    attachment.cachingMode(),
+crates/proxenos-avf/src/pins.rs:585:    use crate::config::{CachingMode, SyncMode};
+crates/proxenos-avf/src/pins.rs:586:    use objc2_virtualization::{VZDiskImageCachingMode, VZDiskImageSynchronizationMode};
+crates/proxenos-avf/src/pins.rs:592:        CachingMode::Automatic.binding(),
+crates/proxenos-avf/src/pins.rs:593:        VZDiskImageCachingMode::Automatic
+crates/proxenos-avf/src/config.rs:11:    VZDiskImageCachingMode, VZDiskImageStorageDeviceAttachment, VZDiskImageSynchronizationMode,
+crates/proxenos-avf/src/config.rs:54:    pub caching: CachingMode,
+crates/proxenos-avf/src/config.rs:75:/// `VZDiskImageCachingMode`, limited to the modes the daemon may attach with. No
+crates/proxenos-avf/src/config.rs:78:pub enum CachingMode {
+crates/proxenos-avf/src/config.rs:84:impl CachingMode {
+crates/proxenos-avf/src/config.rs:85:    pub(crate) fn binding(self) -> VZDiskImageCachingMode {
+crates/proxenos-avf/src/config.rs:87:            Self::Automatic => VZDiskImageCachingMode::Automatic,
+crates/proxenos-avf/src/config.rs:166:    caching: VZDiskImageCachingMode,
+crates/proxenos-avf/src/config.rs:173:        VZDiskImageStorageDeviceAttachment::initWithURL_readOnly_cachingMode_synchronizationMode_error(
+crates/proxenos-avf/src/config.rs:275:            CachingMode::Automatic.binding(),
+crates/proxenos-avf/README.md:44:  synchronization mode, and `DiskImage` has no defaults: `SyncMode` and `CachingMode` hold

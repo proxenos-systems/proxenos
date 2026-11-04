@@ -2730,6 +2730,104 @@ reserved) and the merge held for the 0268 switch (D2).*
 operator, after #804's security review). The AVF items above are carried by
 #804, with the switch off.*
 
+*Close texts (2026-11-04, release-readiness/HarnessImageAvf — the referenced
+form, as T9's block above: the items below are indexed by
+`results/HarnessImageAvf.jsonl`, registered in
+`results/evidence-registry.json`. They are the AVF items HarnessImage's block
+left open (R4, R5, D9's AVF half, D18 (b)), carried by #804 with the product
+switch `AVF_HARNESS_IMAGE` OFF (the operator, rr-avf-harness-image-1 (iii)).
+N2 is not closed: the normative wording (iv) is a proposal ruled at the flip.
+"Operator" marks the operator's ruling (a dated paraphrase; the verbatim
+record is private); "arbiter" marks the release-readiness arbiter's ruling.
+Instrument: mac-dev (Darwin 27.2.0, arm64), panoptest 0.6.0-dev build
+804cc6b, suite `discriminate` (nextest, expect fail) with an absolute
+`--root`, at the code head `d6855a91`, on a guest built from that tree; the
+test binaries signed as `scripts/gate.sh avf` signs them,
+`PROXENOS_LIVE_AVF_TESTS=1`. Every splice ran by a non-author verifier, with
+its prediction written before it ran (`transcripts/HarnessImageAvf/splices/`),
+inside proxenos-cf's AVF window of 2026-11-04 01:51–02:05 PST; the mode
+rows (M0–M2) are hermetic, with no VM. The `scripts/gate.sh avf` run in that
+window PASSED, 80 of 80. The run directories are kept (rule 14: the
+worktree's `.claude/runs/` and proxenos-cf's store archive) and their verdicts
+are in the record's `evidence/verdicts.jsonl`.)*
+
+- **R4 — AVF adopts the image through a format-naming attach (design ruling
+  R4)** Shipped with a deviation. `proxenos-avf` attaches the image read-write
+  as `/dev/vdb` through the one initializer that names both modes
+  (`disk_attachment`), `.full` + Automatic caching, stated (the operator,
+  rr-avf-harness-image-1 (i)); the read-only root disk goes through its own
+  `root_disk_attachment`. `SyncMode`/`CachingMode` hold only `Full`/
+  `Automatic` and have no `Default`, so no other mode is representable before
+  t4/09's host-crash test. Deviation: Virtualization.framework has no
+  format-NAMING attach; the attach is by path (the operator, (ii) b′), and the
+  framework picks a container format from the image's bytes, measured with
+  the opt-in probe legs (`PROXENOS_AVF_FORMAT_PROBE=1`, 2026-11-03): a
+  complete ASIF container at the head attaches as 1,000,000,000 B (1953125
+  sectors), an ASIF header in sector 0 refuses the next start, qcow2 and VHDX
+  headers stay RAW. Owed `t4/15` (moderate, operator), gating the flip. Pins:
+  `a_named_mode_reads_back`, RED with the modes dropped (M1, run `20261104-100414Z-16398-000000`);
+  `the_root_disk_attaches_read_only`, RED with the root read-write (M2, run
+  `20261104-100431Z-19788-000000`); control M0 `20261104-100402Z-15943-000000` VIOLATED (both pass);
+  `the_product_modes_are_full_and_automatic` (the enum map; no splice). The
+  `.full` default, assumed on the first AVF branch, is now measured (a
+  readback); the prose sweep classifies every hit
+  (`transcripts/HarnessImageAvf/evidence/sweep-mb/CLASSIFIED.md`), and t4/09
+  carries the dated note (2026-11-03) that follows from it.
+- **R5 — AVF lock shape (design ruling R5)** Shipped, with a check added
+  (the arbiter's Q-a): proxd's pre-check (`open_and_lock`) refuses a held
+  image typed before any identity is allocated, then releases the flock and
+  keeps its descriptor (`release_for_attach`); the framework's own lock covers
+  the run; after the start, `confirm_held_by_attach` refuses the launch
+  (`Backend`, rolled back, audited `avf_start`) unless the judged file is held
+  (by the framework, barring a same-uid holder of its descriptor: a stated
+  residual). Pins: the live leg
+  `vm_harness_image_persists_unsynced_writes_and_holds_its_lock` (W5/W6: the
+  running VM's lock refuses a test flock and a second create, typed);
+  `the_attach_check_passes_only_while_the_judged_file_is_held` and
+  `held_by_attach_table` (hermetic). Splices at the call site: S1 (the file
+  replaced in the release-to-start gap) RED at the first create, "not held by
+  the VM after its start" (run `20261104-095525Z-69660-000000`; its prediction
+  named the class `InvalidSpec`, stale since `0ce2f429` made it `Backend`, the
+  class observed). Controls: C1 (S1's swap with the check removed,
+  `20261104-095556Z-70625-000000`) came back MET, not the predicted VIOLATED:
+  its patch swapped on EVERY create, so the first create went undetected and
+  the second VM failed its boot on a second zero file (`:718`); C1′ (the swap
+  on the first create only, check removed, predicted after C1 and before it
+  ran, `20261104-100058Z-2994-000000`) VIOLATED, the leg passing on the
+  swapped file (the arbiter, rr-avf-harness-image-27). S6 (the pre-check
+  takes no flock, `20261104-095745Z-81128-000000`) RED: the framework refuses
+  the second VM at start ("storage device attachment is invalid", VZErrorDomain
+  code 2), re-measuring the framework-vs-framework exclusion. Unspliced
+  control L0 `20261104-100258Z-13335-000000` VIOLATED. Residuals: VZ's lock outlives destroy (owed
+  `t4/16`, moderate, operator); a hermetic call-site pin would need a
+  create-path seam (stated, PR #804).
+- **D9 — AVF's shutdown flush (D9's AVF half)** Shipped: the image is flushed
+  on destroy, on the wall clock's first stop (outside the `ExitGate`), and by
+  proxd's exit (`flush_harness_images_before_exit`, before
+  `shutdown.cancel()`, bounded by `EXIT_FLUSH_BOUND` = 3 s, then a WARN). Pins:
+  W5/W6's `late` (destroy's flush), RED with destroy's flush removed (S5,
+  `20261104-095708Z-73483-000000`); `vm_harness_image_is_flushed_before_the_daemon_exits`
+  (D9's `late`, within `EXIT_FLUSH_BOUND`), RED with the exit flush returning
+  early (S7, `20261104-095820Z-86668-000000`). D9's discrimination rests on S7:
+  the leg's sub-second bound was withdrawn after R2/P1′ measured AVF `syncfs`
+  at up to 636 ms (the arbiter had approved 500 ms, then 200 ms), since it
+  could only red a loaded host. Unpinned: the wall clock's flush and D9's
+  timeout arm (owed `t4/17`, gating the flip). Unspliced control L0 `20261104-100258Z-13335-000000`
+  VIOLATED.
+- **D18 — on AVF a guest reset reboots in place without a reformat (D18's
+  option (b))** Shipped in the shared entrypoint (HarnessImage's D18);
+  on AVF a reset is an in-place reboot that keeps the image's superblock.
+  Pin: `vm_guest_reset_reboots_in_place_without_a_reformat`, a measurement
+  (run `20261104-100324Z-14451-000000`, VIOLATED: the leg passes unspliced); no splice (the skip is
+  HarnessImage's D18 pin). A reset-hung VM keeps its row ACTIVE and holds the
+  image: owed `t4/14`, which absorbs `t4/10` (the operator).
+
+*Owed items #804 filed, each gating the flip: t4/14, t4/15, t4/16, t4/17.
+Hermetic re-verifications of touched record pins ride `Re-verified:` trailers
+(runs `20261104-060957Z-34492-000000`, `20261104-061012Z-37247-000000`,
+`20261104-061036Z-46923-000000`).
+Not closed here: N2 and the normative wording (iv), the flip.*
+
 *Close texts (2026-10-20, release-readiness/T13c — the referenced form, as
 T9's block above: the item below is indexed by `results/T13c.jsonl`,
 registered in `results/evidence-registry.json`.)*

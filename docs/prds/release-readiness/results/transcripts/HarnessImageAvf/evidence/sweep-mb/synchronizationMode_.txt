@@ -1,0 +1,13 @@
+crates/proxenos-avf/src/config.rs:11:    VZDiskImageCachingMode, VZDiskImageStorageDeviceAttachment, VZDiskImageSynchronizationMode,
+crates/proxenos-avf/src/config.rs:57:/// `VZDiskImageSynchronizationMode`, limited to the modes the daemon may attach with.
+crates/proxenos-avf/src/config.rs:68:    pub(crate) fn binding(self) -> VZDiskImageSynchronizationMode {
+crates/proxenos-avf/src/config.rs:70:            Self::Full => VZDiskImageSynchronizationMode::Full,
+crates/proxenos-avf/src/config.rs:167:    sync: VZDiskImageSynchronizationMode,
+crates/proxenos-avf/src/config.rs:173:        VZDiskImageStorageDeviceAttachment::initWithURL_readOnly_cachingMode_synchronizationMode_error(
+crates/proxenos-avf/src/pins.rs:540:    use objc2_virtualization::{VZDiskImageCachingMode, VZDiskImageSynchronizationMode};
+crates/proxenos-avf/src/pins.rs:549:            VZDiskImageSynchronizationMode::Full,
+crates/proxenos-avf/src/pins.rs:553:            VZDiskImageSynchronizationMode::Fsync,
+crates/proxenos-avf/src/pins.rs:557:            VZDiskImageSynchronizationMode::None,
+crates/proxenos-avf/src/pins.rs:566:                    attachment.synchronizationMode(),
+crates/proxenos-avf/src/pins.rs:586:    use objc2_virtualization::{VZDiskImageCachingMode, VZDiskImageSynchronizationMode};
+crates/proxenos-avf/src/pins.rs:589:        VZDiskImageSynchronizationMode::Full
