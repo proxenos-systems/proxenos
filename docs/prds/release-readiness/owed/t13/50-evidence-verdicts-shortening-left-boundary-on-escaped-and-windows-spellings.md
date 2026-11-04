@@ -53,3 +53,19 @@ Shapes the deny-list shortened that the allow-list now refuses, fail-closed by d
 after `'`, `,`, `(`, `[` or `;` (a single-quoted `cd '/home/<x>'`, a comma-separated list).
 The item stays Owed for the escape case. Candidate (a)'s escape allowance would now go into the
 allow-list.
+
+*Dated note (2026-11-04, #805, rr-b20-record-9 (D)):* #805 implements candidate (b) before it
+merges. The two allow-list notes above describe text-level boundaries that #805's pre-check
+showed can be bypassed: `;C:`, `,C:`, `(C:`, `\nC:` and `\\?\C:/` still became `C:~`, and every
+boundary character is legal inside a Unix path. `verdicts` now shortens each string's DECODED value.
+A root or home is replaced only where it is the value's whole leading path (the value itself, or
+followed by `/` or `\`), at the value's start, after `panoptest:`, or after one `--flag=`. Every
+other occurrence is refused. The self-test asserts a refusal for every shape measured in #805: the
+JSON escape, the glued flag, the Windows verbatim path, `/var/home`, a non-ASCII or `+` directory,
+a space in a directory name, a Unix `:` directory, and `C:` at a value's start and after `;`, `,`,
+`(` and a newline. Two shapes changed relative to #799:
+- a path after a space (prose) is now refused, because a space inside a directory name cannot be
+  told apart from it;
+- a path spelled with JSON's `\/` is now shortened, because it is the same decoded value.
+T13k re-collects byte-identical. The item stays filed at low as the class record (the operator,
+rr-b20-record-9); its fate is the close triage's.

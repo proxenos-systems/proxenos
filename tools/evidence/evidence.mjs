@@ -394,20 +394,35 @@ export function collectVerdicts({ repo = REPO, scopes = SCOPES, record, show, fr
     const parsed = JSON.parse(text);
     if (parsed.run_id !== id) throw new Error(`the ${source} object for ${id} names run ${JSON.stringify(parsed.run_id)}`);
     const roots = [parsed.context?.git?.worktree_root, parsed.context?.config_root].filter((r) => typeof r === "string" && r.length > 1);
-    // A prefix is replaced only where a separator or the string's end follows
-    // it, so a path sharing its spelling (`<root>+2`, `/rootfs` beside a home
-    // of `/root`) is never rewritten into another path; any other occurrence
-    // (`<root>:`, a sibling) is left in place and refused below, never guessed.
-    // And only where the path starts a value: at the string's start (`"`), or
-    // after whitespace, `=` or `:` (`--root=<root>`, `panoptest:<root>`) —
-    // but not after a lone drive letter's `:` (`C:/home/x` -> `C:~`). Anything
-    // else before it means the path sits inside a longer one, which shortening
-    // would rewrite into another path (`/var/home/x` -> `/var~`, `/srv/c++/home/x`
-    // -> `/srv/c++~`) that no refusal below sees; left whole, it is refused.
-    // An allow-list, so no unlisted path character slips through.
-    const at = (path, after) => new RegExp(String.raw`(?<=["\s=]|(?<![\s"=:][A-Za-z]):)` + path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + after, "g");
-    for (const r of [...new Set(roots)].sort((a, b) => b.length - a.length)) text = text.replace(at(JSON.stringify(r).slice(1, -1), String.raw`(?=/|\\|")`), "<worktree>");
-    for (const h of homes) text = text.replace(at(JSON.stringify(h).slice(1, -1), String.raw`(?=/|\\|")`), "~");
+    // Shortening works on each string's DECODED value, never on the JSON
+    // text: a root or home is replaced only where it is the value's whole
+    // leading path (the value itself, or followed by `/` or `\`), after
+    // nothing, after `panoptest:`, or after one `--flag=`. Anything else (a
+    // path inside a longer one such as `/var/home/x` or `C:/home/x`, a sibling
+    // such as `<root>+2`, a path after a space or any other text) is left
+    // whole and refused below, never rewritten into another path. Only a
+    // string that changed is re-encoded; every other byte stays panoptest's.
+    const shortenValue = (v) => {
+      const pre = /^(?:panoptest:|--?[A-Za-z0-9][A-Za-z0-9-]*=)?/.exec(v)[0];
+      const rest = v.slice(pre.length);
+      for (const [paths, to] of [[[...new Set(roots)].sort((a, b) => b.length - a.length), "<worktree>"], [homes, "~"]]) {
+        for (const p of paths) {
+          if (rest === p || rest.startsWith(`${p}/`) || rest.startsWith(`${p}\\`)) return pre + to + rest.slice(p.length);
+        }
+      }
+      return v;
+    };
+    let shortened = "";
+    for (let i = 0; i < text.length; i += 1) {
+      if (text[i] !== '"') { shortened += text[i]; continue; }
+      const end = stringEnd(text, i);
+      const tok = text.slice(i, end);
+      const value = JSON.parse(tok);
+      const out = shortenValue(value);
+      shortened += out === value ? tok : JSON.stringify(out);
+      i = end - 1;
+    }
+    text = shortened;
     // Read back as values, so a path spelled with other escapes is seen too.
     const strings = [];
     const walk = (v) => { if (typeof v === "string") strings.push(v); else if (v && typeof v === "object") Object.values(v).forEach(walk); };
@@ -1069,23 +1084,24 @@ function selfTest() {
     // worktree's `-wt2` neighbour is shortened as a home path, never turned
     // into `<worktree>-wt2`, and `<home>fs` is not the home.
     // Synthetic paths, so the case does not depend on where the temp dir is.
-    // Shortened only before a separator or the string's end: the root's
-    // `-wt2` sibling is not rewritten into `<worktree>-wt2` (the home, which
-    // a separator follows there, shortens it), nor is the root before `:`.
-    const siblings = `{"context":{"config_root":"/srv/h/wt"},"run_id":"${r1}","target":{"argv":["/srv/h/wt-wt2/y","/srv/h/wt","--root=/srv/h/wt:/x","root /srv/h/wt is gone"]},"verdict":{"kind":"met"}}`;
+    // Shortened only as a value's whole leading path: the root's `-wt2`
+    // sibling is not rewritten into `<worktree>-wt2` (the home, which a
+    // separator follows there, shortens it), nor is the root before `:`.
+    const siblings = `{"context":{"config_root":"/srv/h/wt"},"run_id":"${r1}","target":{"argv":["/srv/h/wt-wt2/y","/srv/h/wt","--root=/srv/h/wt:/x"]},"verdict":{"kind":"met"}}`;
     const sib = collectVerdicts({ ...opts, record: "T1.1", show: () => siblings, home: "/srv/h" }).lines[0];
-    if (!sib.includes('"argv":["~/wt-wt2/y","<worktree>","--root=~/wt:/x","root ~/wt is gone"]')) throw new Error(`self-test: a sibling path was rewritten: ${sib}`);
+    if (!sib.includes('"argv":["~/wt-wt2/y","<worktree>","--root=~/wt:/x"]')) throw new Error(`self-test: a sibling path was rewritten: ${sib}`);
     // Any other occurrence of the root or the home is refused, never guessed
     // at: the root before `:`, a sibling of the root or of the home, outside
     // any home-shaped directory.
-    for (const [what, arg] of [["the root before a colon", "--root=/srv/r/wt:/x"], ["a sibling of the root", "/srv/r/wt+2/y"], ["a sibling of the home", "/srv/hfs/z"]]) {
+    for (const [what, arg] of [["the root before a colon", "--root=/srv/r/wt:/x"], ["a sibling of the root", "/srv/r/wt+2/y"], ["a sibling of the home", "/srv/hfs/z"], ["the root after a space", "root /srv/r/wt is gone"]]) {
       const left = `{"context":{"config_root":"/srv/r/wt"},"run_id":"${r1}","target":{"argv":[${JSON.stringify(arg)}]},"verdict":{"kind":"met"}}`;
       expectThrow(what, "still holds the local path", () => collectVerdicts({ ...opts, record: "T1.1", show: () => left, home: "/srv/h" }));
     }
-    // A root outside any home, left in a spelling the shortening cannot see
-    // (JSON's `\/`): only the local-path refusal catches it.
+    // A root spelled with JSON's `\/` escape is the same value once decoded,
+    // so it is shortened; only that string is re-encoded.
     const hidden = `{"context":{"config_root":"/srv/r/wt"},"run_id":"${r1}","target":{"argv":["\\/srv\\/r\\/wt\\/x"]},"verdict":{"kind":"met"}}`;
-    expectThrow("a root outside any home, escaped", 'still holds the local path "/srv/r/wt"', () => collectVerdicts({ ...opts, record: "T1.1", show: () => hidden, home: "/srv/h" }));
+    const unhid = collectVerdicts({ ...opts, record: "T1.1", show: () => hidden, home: "/srv/h" }).lines[0];
+    if (!unhid.includes('"argv":["<worktree>/x"]')) throw new Error(`self-test: an escaped root was not shortened: ${unhid}`);
     // Another host's home directory, which neither shortening knows.
     for (const other of ["/home/box/fleet/x", "/var/home/box/fleet/x", "/Users/someone/x", "C:\\Users\\someone\\x", "/mnt/c/Users/someone/x", "/System/Volumes/Data/Users/someone/x", "--root=/home/box/x"]) {
       const boxed = run(r1, "met").replace('"argv": ["cargo", ', `"argv": ["cargo", ${JSON.stringify(other)}, `);
@@ -1101,18 +1117,29 @@ function selfTest() {
     // not shortened into `/var~`: it is left whole and refused.
     const physical = twoHost.replace('"config_root":"/srv/r/wt"', '"config_root":"/srv/r/wt","cwd":"/var/home/box/fleet/x"');
     expectThrow("a named home inside a longer path", "still holds the local path", () => collectVerdicts({ ...opts, record: "T1.1", show: () => physical, home: ["/home/box", "/Users/someone"] }));
-    // Any other character before it is refused too, not only the ASCII path
-    // characters: a non-ASCII directory name and a `+` in one.
-    // So is a drive letter's `:` and the Windows verbatim prefix's `\`.
-    for (const [what, cwd] of [["a non-ASCII prefix", "/mnt/caf\u00e9/home/box/x"], ["a `+` prefix", "/srv/c++/home/box/x"], ["a drive letter", "C:/home/box/x"], ["a verbatim prefix", "\\\\?\\/home/box/x"]]) {
+    // Every other place a named home can sit inside a value is refused, not
+    // shortened: each shape #805's rounds measured (rr-b20-record-9).
+    for (const [what, cwd] of [
+      ["a non-ASCII prefix", "/mnt/caf\u00e9/home/box/x"], ["a `+` prefix", "/srv/c++/home/box/x"],
+      ["a space in a directory name", "/mnt/my dir/home/box/x"], ["a Unix `:` directory", "/srv/a:/home/box/x"],
+      ["a drive letter", "C:/home/box/x"], ["a drive letter after `;`", "a;C:/home/box/x"],
+      ["a drive letter after `,`", "a,C:/home/box/x"], ["a drive letter after `(`", "(C:/home/box/x"],
+      ["a drive letter after a newline", "line\nC:/home/box/x"], ["a verbatim drive path", "\\\\?\\C:/home/box/x"],
+      ["a verbatim prefix", "\\\\?\\/home/box/x"], ["a newline", "line\n/home/box/x"], ["a glued flag", "-I/home/box/inc"],
+    ]) {
       const inside = twoHost.replace('"config_root":"/srv/r/wt"', `"config_root":"/srv/r/wt","cwd":${JSON.stringify(cwd)}`);
       expectThrow(`a named home after ${what}`, "still holds the local path", () => collectVerdicts({ ...opts, record: "T1.1", show: () => inside, home: ["/home/box", "/Users/someone"] }));
     }
     for (const one of ["/home/box", "/Users/someone"]) expectThrow(`a two-host line with one home (${one})`, "holds the home directory", () => collectVerdicts({ ...opts, record: "T1.1", show: () => twoHost, home: one }));
-    // A local path that survives shortening (here: a home the record spells
-    // with a JSON escape) refuses the line rather than committing it.
+    // A home the record spells with a JSON escape is the same value once
+    // decoded, so it is shortened too.
     const escaped = run(r1, "met").replace(JSON.stringify(`${home}/repo/.git`), JSON.stringify(`${home}/repo/.git`).replace(/\//g, "\\/"));
-    expectThrow("a local path left after shortening", "still holds the local path", () => collectVerdicts({ ...opts, record: "T1.1", show: () => escaped, home }));
+    const unesc = collectVerdicts({ ...opts, record: "T1.1", show: () => escaped, home }).lines[0];
+    if (!unesc.includes('"common_dir":"~/repo/.git"')) throw new Error(`self-test: an escaped home was not shortened: ${unesc}`);
+    // A Windows home followed by `\` is a whole leading path.
+    const win = `{"context":{"config_root":"/srv/r/wt"},"run_id":"${r1}","target":{"cwd":"C:\\\\Users\\\\someone\\\\x"},"verdict":{"kind":"met"}}`;
+    const winLine = collectVerdicts({ ...opts, record: "T1.1", show: () => win, home: "C:\\Users\\someone" }).lines[0];
+    if (!winLine.includes('"cwd":"~\\\\x"')) throw new Error(`self-test: a Windows home was not shortened: ${winLine}`);
     const t11 = load("T1.1"), t12 = load("T1.2"), t21 = load("T2.1");
     if (t21.criteria_source.file !== "prd2.md" || t21.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" ") !== "U-1@5 U-2@6 U-4@7 U-5@8") throw new Error(`self-test: the second PRD's record built ${JSON.stringify(t21)}`);
     const shape = [t11.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" "), t12.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" "), t11.criteria[1].expected, t12.criteria[1].expected].join(" | ");
