@@ -31,3 +31,5 @@ splices. P3-17's dated notes, in the gortyn/phase-3 doc, call the odin three S5,
 - The Mac batch's predictions and its verifier's report (each observed failure recorded as matching
   its prediction) are not checked in; they are kept in the operator's archive with the run
   directories.
+- `home/` holds the splice that pins `verdicts --home` (d106def1), which T13k's record does not
+  cite; its README names the runs.

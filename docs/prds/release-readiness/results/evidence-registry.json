@@ -97,6 +97,10 @@
     "HarnessImageAvf": {
       "id_pattern": "R[45]|D9|D18",
       "anchor": "*Close texts (2026-11-04, release-readiness/HarnessImageAvf — "
+    },
+    "T13k": {
+      "id_pattern": "F(?:2|6|7|10)",
+      "anchor": "*Close texts (2026-11-04, release-readiness/T13k — "
     }
   }
 }
