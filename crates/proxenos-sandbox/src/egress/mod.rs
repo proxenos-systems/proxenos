@@ -32,6 +32,9 @@ pub mod connect_parser;
 pub mod mesh;
 #[cfg(test)]
 mod mesh_tests;
+pub mod notice;
+#[cfg(all(test, unix))]
+mod notice_tests;
 pub mod policy_registry;
 mod proxy;
 
@@ -46,6 +49,7 @@ pub use mesh::{
     MESH_DIAL_PHRASE_TOKENS, MESH_STREAM_LIMIT, MeshDialActor, MeshDialFailure, MeshDialSeam,
     MeshDialSlot, MeshPrecheckRefusal, MeshTunnel,
 };
+pub use notice::{EgressNotice, EgressNoticeSlot};
 pub use policy_registry::{PolicyRegistry, RegisteredPolicy};
 
 use std::future::Future;
@@ -343,13 +347,17 @@ impl EgressProxy {
     /// proxy supplies it to the per-connection capability re-checks so the
     /// binding check passes (and so the connection is denied once that
     /// session closes). `owner` and `egress.ssh_dial` ride along for the
-    /// `.mesh` branch (gortyn/5.1).
+    /// `.mesh` branch (gortyn/5.1). `notice` is where every refusal that
+    /// writes a denied row publishes its notice line (`future/0214`): the
+    /// sandbox's control directory on the container tier, a tag-21 slot on a
+    /// VM tier — built by the backend, the one party that knows the tier.
     ///
     /// # Panics
     ///
     /// When `egress.network_policy` is `None`: the create gate guarantees
     /// `Some` whenever `networking` is `DnsAllowList`, so an absent cap here
     /// is a gate bug, not a runtime condition.
+    #[allow(clippy::too_many_arguments)]
     pub async fn register_sandbox_policy(
         &self,
         sandbox_id: SandboxId,
@@ -358,6 +366,7 @@ impl EgressProxy {
         owner: UserId,
         session: SessionId,
         recipe_id: Option<String>,
+        notice: EgressNotice,
     ) {
         let capability_id = egress
             .network_policy
@@ -375,6 +384,7 @@ impl EgressProxy {
                     mesh_streams: Arc::new(Semaphore::new(MESH_STREAM_LIMIT)),
                     policy_revoked_warned: Arc::default(),
                     ssh_dial_revoked_warned: Arc::default(),
+                    notice,
                 },
             )
             .await;

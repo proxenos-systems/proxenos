@@ -1327,6 +1327,13 @@ async fn emit_allowed(
     .await;
 }
 
+/// The denied row — the audit entry and its `network_connections` mirror —
+/// and then the sandbox's egress refusal notice line (`future/0214`): every
+/// refusal with a denied row writes a notice line, and only those do (the
+/// status line's `points_to_notice`). Returns once the notice is published —
+/// on the container tier, renamed into the control directory — so a refusal
+/// is never answered before its notice is readable. A failed publish is
+/// logged and changes nothing: the notice is legibility, never a control.
 #[allow(clippy::too_many_arguments)]
 async fn emit_denied(
     proxy: &EgressProxy,
@@ -1336,7 +1343,7 @@ async fn emit_denied(
     port: u16,
     protocol: &str,
     event_id: &str,
-    reason: &str,
+    reason: &'static str,
     started_at: OffsetDateTime,
 ) {
     let payload = audit_proto::NetworkConnectionDeniedPayload {
@@ -1366,6 +1373,14 @@ async fn emit_denied(
         started_at,
     )
     .await;
+    if let Err(error) = reg.notice.refused(host, port, reason).await {
+        tracing::warn!(
+            %error,
+            sandbox_id = %sandbox_id.0,
+            reason,
+            "egress refusal notice not published; the refusal stands"
+        );
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -35,8 +35,8 @@ use proxenos_audit::{AuditLog, AuditLogExt};
 use proxenos_proto::audit::{SandboxExecCompletedPayload, SandboxExecFailedPayload};
 use proxenos_proto::sandbox_control::sandbox_control_frame::Body as ScfBody;
 use proxenos_proto::sandbox_control::{
-    AgentRefusalNotice, ExecOutput, ExecRequest, ExitFrame, FlushReply, FlushRequest, PtyOutput,
-    SandboxControlFrame,
+    AgentRefusalNotice, EgressRefusalNotice, ExecOutput, ExecRequest, ExitFrame, FlushReply,
+    FlushRequest, PtyOutput, SandboxControlFrame,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -154,10 +154,17 @@ impl LiveControlChannel {
     /// as a tag-18 frame, beside — never inside — the outgoing FIFO. `None`
     /// on the container tier (its notice is a file) and on HCS (no agent
     /// door): nothing is ever sent.
+    ///
+    /// `egress_notices` is the egress twin (`future/0214`): the sandbox's
+    /// egress refusal notice slot on a VM tier whose egress is wired for a
+    /// `DnsAllowList` sandbox (all three VM tiers, HCS included), sent as
+    /// tag 21 by the same owner task, on the same terms. `None` on the
+    /// container tier (a file) and for a sandbox without egress.
     pub fn spawn(
         sandbox_id: proxenos_types::SandboxId,
         conn: proxenos_ipc::Connection,
         notices: Option<crate::agent::NoticeSlot>,
+        egress_notices: Option<crate::egress::EgressNoticeSlot>,
     ) -> LiveControlChannel {
         let (outgoing_tx, outgoing_rx) = mpsc::channel::<SandboxControlFrame>(OUTGOING_CAPACITY);
         let active_execs: Arc<Mutex<HashMap<i64, ActiveExec>>> =
@@ -172,6 +179,7 @@ impl LiveControlChannel {
             conn,
             outgoing_rx,
             notices,
+            egress_notices,
             active_execs.clone(),
             active_attaches.clone(),
             pending_flushes.clone(),
@@ -422,11 +430,13 @@ async fn next_notice(slot: &mut Option<crate::agent::NoticeSlot>) -> Option<Arc<
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn owner_task(
     sandbox_id: proxenos_types::SandboxId,
     mut conn: proxenos_ipc::Connection,
     mut outgoing_rx: mpsc::Receiver<SandboxControlFrame>,
     mut notices: Option<crate::agent::NoticeSlot>,
+    mut egress_notices: Option<crate::egress::EgressNoticeSlot>,
     active_execs: Arc<Mutex<HashMap<i64, ActiveExec>>>,
     active_attaches: Arc<Mutex<HashMap<i64, ActiveAttach>>>,
     pending_flushes: Arc<Mutex<HashMap<u64, oneshot::Sender<FlushReply>>>>,
@@ -448,6 +458,31 @@ async fn owner_task(
                 let frame = SandboxControlFrame {
                     body: Some(ScfBody::AgentRefusalNotice(AgentRefusalNotice {
                         line: line.as_bytes().to_vec(),
+                    })),
+                };
+                if let Err(e) = conn.send(&frame).await {
+                    tracing::warn!(
+                        sandbox_id = %sandbox_id,
+                        error = %e,
+                        "control-channel owner: send failed; closing"
+                    );
+                    break;
+                }
+            }
+            // future/0214: the egress refusal notice, from its own
+            // latest-value slot on the same terms as tag 18 — no FIFO
+            // capacity, the newest content wins — as tag 21. The slot's
+            // sender lives in the sandbox's egress policy registration, so
+            // `unregister_sandbox_policy` (once no CONNECT holds a clone)
+            // retires this arm.
+            notice = next_notice(&mut egress_notices) => {
+                let Some(content) = notice else {
+                    egress_notices = None;
+                    continue;
+                };
+                let frame = SandboxControlFrame {
+                    body: Some(ScfBody::EgressRefusalNotice(EgressRefusalNotice {
+                        content: content.as_bytes().to_vec(),
                     })),
                 };
                 if let Err(e) = conn.send(&frame).await {

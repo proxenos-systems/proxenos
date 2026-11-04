@@ -421,6 +421,7 @@ async fn arm_sandbox_with_dial(
             user,
             session,
             None,
+            proxenos_sandbox::egress::EgressNotice::slot().0,
         )
         .await;
     let accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
@@ -489,6 +490,7 @@ async fn allowed_connection_tunnels_and_audits() {
             user,
             session,
             None,
+            proxenos_sandbox::egress::EgressNotice::slot().0,
         )
         .await;
     let _accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
@@ -575,6 +577,7 @@ async fn denied_when_destination_not_in_policy() {
             user,
             session,
             None,
+            proxenos_sandbox::egress::EgressNotice::slot().0,
         )
         .await;
     let _accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
@@ -757,6 +760,7 @@ async fn denied_when_capability_revoked() {
             user,
             session,
             None,
+            proxenos_sandbox::egress::EgressNotice::slot().0,
         )
         .await;
     let _accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
@@ -851,6 +855,7 @@ async fn revocation_between_connections_denies_next_and_records_both() {
             user,
             session,
             None,
+            proxenos_sandbox::egress::EgressNotice::slot().0,
         )
         .await;
     let _accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
@@ -1212,6 +1217,7 @@ async fn registration_carries_the_owner_and_the_ssh_dial_id() {
             user,
             session,
             None,
+            proxenos_sandbox::egress::EgressNotice::slot().0,
         )
         .await;
     let entry = h

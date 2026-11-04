@@ -1985,10 +1985,14 @@ async fn create_delivers_the_client_files_after_ready_iff_dns_allow_list() {
     let capture = capture_of(&fx, brokered.id);
     // The frame cap plus four pages: tag 17's two files and the refusal
     // notice with its staging sibling (the gortyn/phase-6 security review's
-    // S8; `GUEST_RUN_DIR_TMPFS_BYTES` is crate-private, so spelled here).
+    // S8), plus the egress refusal notice at its bound with its staging
+    // sibling (`future/0214`; `GUEST_RUN_DIR_TMPFS_BYTES` is crate-private,
+    // so spelled here).
     let run_dir_token = format!(
         "proxenos.tmpfs.1=/run/proxenos:{}",
-        proxenos_ipc::MAX_FRAME_BYTES + 4 * 4096
+        proxenos_ipc::MAX_FRAME_BYTES
+            + 4 * 4096
+            + 2 * proxenos_sandbox::egress::notice::EGRESS_NOTICE_MAX_BYTES.div_ceil(4096) * 4096
     );
     assert_eq!(
         capture.matches(&run_dir_token).count(),

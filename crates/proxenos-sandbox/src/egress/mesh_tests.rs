@@ -39,8 +39,8 @@ use super::{EgressCapabilities, EgressProxy};
 use crate::attribution::Attribution;
 use crate::store::SandboxStore;
 
-const SEAT: &str = "c41d6486-5f89-4b3e-9e51-357baef8e1da";
-const PATIENCE: Duration = Duration::from_secs(5);
+pub(super) const SEAT: &str = "c41d6486-5f89-4b3e-9e51-357baef8e1da";
+pub(super) const PATIENCE: Duration = Duration::from_secs(5);
 
 // =============================================================================
 // The scripted seam
@@ -185,12 +185,12 @@ impl MeshDialSeam for ScriptedSeam {
 // The rig
 // =============================================================================
 
-struct Rig {
+pub(super) struct Rig {
     _tmp: TempDir,
     store: Store,
     audit: Arc<dyn AuditLog>,
     engine: Arc<dyn CapabilityEngine>,
-    proxy: Arc<EgressProxy>,
+    pub(super) proxy: Arc<EgressProxy>,
     seam: Arc<ScriptedSeam>,
     /// The proxy's own slot (a clone): production fills it after the proxy
     /// is built, and a test can do the same.
@@ -200,7 +200,7 @@ struct Rig {
 
 /// A proxy whose seam slot holds the scripted seam (`with_seam`) or stays
 /// empty (row 6b).
-async fn rig(with_seam: bool) -> Rig {
+pub(super) async fn rig(with_seam: bool) -> Rig {
     rig_with(with_seam, |proxy| proxy).await
 }
 
@@ -321,8 +321,8 @@ async fn seed_sandbox_row(
 /// One armed sandbox declaring [`SEAT`] (plus `localhost:<echo>` when
 /// given), with the `NetworkPolicy` and the seat's `SshDial` minted as a
 /// launch mints them.
-struct Armed {
-    sandbox: SandboxId,
+pub(super) struct Armed {
+    pub(super) sandbox: SandboxId,
     user: UserId,
     session: SessionId,
 }
@@ -342,6 +342,25 @@ async fn arm_with(
     echo_port: Option<u16>,
     dial_seats: &[&str],
     expires_at: Option<OffsetDateTime>,
+) -> Armed {
+    arm_noticed(
+        rig,
+        echo_port,
+        dial_seats,
+        expires_at,
+        super::EgressNotice::slot().0,
+    )
+    .await
+}
+
+/// [`arm_with`], registering `notice` as the sandbox's egress refusal
+/// notice (`future/0214`).
+pub(super) async fn arm_noticed(
+    rig: &Rig,
+    echo_port: Option<u16>,
+    dial_seats: &[&str],
+    expires_at: Option<OffsetDateTime>,
+    notice: super::EgressNotice,
 ) -> Armed {
     let mut dests = vec![
         AllowedDestination::new(
@@ -402,6 +421,7 @@ async fn arm_with(
             user,
             session,
             None,
+            notice,
         )
         .await;
     Armed {
@@ -413,7 +433,7 @@ async fn arm_with(
 
 /// One CONNECT from `sandbox`, served on its own task: the client half, the
 /// status line, and the serving task (it ends when the connection does).
-async fn connect(
+pub(super) async fn connect(
     rig: &Rig,
     sandbox: SandboxId,
     host: &str,
@@ -483,7 +503,7 @@ async fn rows(rig: &Rig, kind: &str, sandbox: SandboxId) -> Vec<AuditEntry> {
     rows
 }
 
-async fn denial_reasons(rig: &Rig, sandbox: SandboxId) -> Vec<String> {
+pub(super) async fn denial_reasons(rig: &Rig, sandbox: SandboxId) -> Vec<String> {
     rows(rig, "network.connection_denied", sandbox)
         .await
         .iter()
@@ -503,7 +523,7 @@ async fn closes(rig: &Rig, sandbox: SandboxId) -> Vec<audit_proto::NetworkConnec
         .collect()
 }
 
-async fn settled(task: tokio::task::JoinHandle<()>) {
+pub(super) async fn settled(task: tokio::task::JoinHandle<()>) {
     tokio::time::timeout(PATIENCE, task)
         .await
         .expect("the serving task ends")
@@ -1490,6 +1510,7 @@ async fn revoking_the_parent_of_the_held_capability_cuts_the_tunnel() {
             a.user,
             a.session,
             None,
+            super::EgressNotice::slot().0,
         )
         .await;
     let (mut client, status, task) = connect(&rig, a.sandbox, "localhost", port).await;

@@ -307,16 +307,10 @@ impl std::fmt::Debug for RefusalNotice {
 
 impl NoticeTarget {
     /// The container tier's write: coalesce a byte-identical line, else
-    /// publish `line` as the file's whole content — staged under a fresh
-    /// random sibling name opened `O_CREAT | O_EXCL | O_NOFOLLOW` at 0644
-    /// (and `fchmod`ed, so the daemon's umask is irrelevant), then renamed
-    /// over `agent-refusal`, which replaces whatever entry holds that name
-    /// and never follows it. A failure unlinks the staged name and leaves
-    /// the previous notice whole.
+    /// publish `line` as `agent-refusal`'s whole content through
+    /// [`write_control_dir_file`], all under `last`'s lock.
     #[cfg(unix)]
     fn write_control_dir(&self, line: &str) -> std::io::Result<Published> {
-        use std::io::Write as _;
-        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
         let Self::ControlDir { dir, last } = self else {
             unreachable!("only a ControlDir notice is written to a directory");
         };
@@ -326,29 +320,46 @@ impl NoticeTarget {
         if last.as_deref() == Some(line) {
             return Ok(Published::Coalesced);
         }
-        let staged = dir.join(format!(
-            ".{AGENT_REFUSAL_FILENAME}.{}",
-            uuid::Uuid::new_v4().simple()
-        ));
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o644)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open(&staged)?;
-        let written = file
-            .write_all(line.as_bytes())
-            .and_then(|()| file.set_permissions(std::fs::Permissions::from_mode(0o644)));
-        drop(file);
-        if let Err(error) =
-            written.and_then(|()| std::fs::rename(&staged, dir.join(AGENT_REFUSAL_FILENAME)))
-        {
-            let _ = std::fs::remove_file(&staged);
-            return Err(error);
-        }
+        write_control_dir_file(dir, AGENT_REFUSAL_FILENAME, line)?;
         *last = Some(line.to_owned());
         Ok(Published::Replaced)
     }
+}
+
+/// A control-directory notice file's write, shared by the SSH notice
+/// (`agent-refusal`) and the egress notice
+/// ([`crate::egress::EGRESS_REFUSAL_FILENAME`]): publish `content` as
+/// `dir/filename`'s whole content — staged under a fresh random sibling name
+/// opened `O_CREAT | O_EXCL | O_NOFOLLOW` at 0644 (and `fchmod`ed, so the
+/// daemon's umask is irrelevant), then renamed over `filename`, which
+/// replaces whatever entry holds that name and never follows it. The
+/// directory is never created. A failure unlinks the staged name and leaves
+/// the previous file whole. The caller holds the lock that orders its
+/// writes.
+#[cfg(unix)]
+pub(crate) fn write_control_dir_file(
+    dir: &std::path::Path,
+    filename: &str,
+    content: &str,
+) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+    let staged = dir.join(format!(".{filename}.{}", uuid::Uuid::new_v4().simple()));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o644)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(&staged)?;
+    let written = file
+        .write_all(content.as_bytes())
+        .and_then(|()| file.set_permissions(std::fs::Permissions::from_mode(0o644)));
+    drop(file);
+    if let Err(error) = written.and_then(|()| std::fs::rename(&staged, dir.join(filename))) {
+        let _ = std::fs::remove_file(&staged);
+        return Err(error);
+    }
+    Ok(())
 }
 
 /// The forwarding half of a create's agent gate: the mount's target/id pair,

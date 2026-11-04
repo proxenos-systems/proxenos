@@ -63,7 +63,7 @@ impl EgressGroup {
     /// Append-only once released: a new group adds a string, never renames
     /// one (renames stay free until a release or `future/0214`'s file
     /// exposes them). Never `{:?}` a group into a log line or a wire field.
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             EgressGroup::Node => "node",
             EgressGroup::Github => "github",

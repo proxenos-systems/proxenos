@@ -951,6 +951,10 @@ impl NativeLinuxBackend {
         // now passes (the deny path was already live in 3.4/3.5). The
         // gate guarantees `Some` whenever `networking` is `DnsAllowList`,
         // so an absent cap here is a gate bug, not a runtime condition.
+        //
+        // future/0214: the container tier's egress refusal notice is a file
+        // in this sandbox's control directory beside `agent-refusal`, which
+        // the guest reads through the read-only bind and cannot write.
         if let (Some(egress), NetworkingMode::DnsAllowList(policy)) =
             (&self.egress, &spec.networking)
         {
@@ -962,6 +966,7 @@ impl NativeLinuxBackend {
                     owner,
                     by_session,
                     None,
+                    crate::egress::EgressNotice::control_dir(control_socket_dir.clone()),
                 )
                 .await;
         }
@@ -1763,6 +1768,12 @@ impl super::NativeSandboxBackend for NativeLinuxBackend {
             pending_notices: self
                 .control
                 .pending_notices
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            pending_egress_notices: self
+                .control
+                .pending_egress_notices
                 .read()
                 .await
                 .contains_key(&sandbox_id),
@@ -2903,6 +2914,7 @@ mod tests {
                 owner,
                 session,
                 None,
+                crate::egress::EgressNotice::slot().0,
             )
             .await;
         assert!(

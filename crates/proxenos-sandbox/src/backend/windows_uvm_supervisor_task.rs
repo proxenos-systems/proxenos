@@ -92,6 +92,9 @@ pub(super) struct Context {
     /// (R20) — before this, only `destroy()` cleared them, on any of
     /// the four backends.
     pub pending_credentials: Arc<RwLock<HashMap<SandboxId, PendingCredentials>>>,
+    /// The egress refusal-notice slot (`future/0214`), cleared with the
+    /// credentials so an unobserved exit before the handshake leaves none.
+    pub pending_egress_notices: Arc<RwLock<HashMap<SandboxId, crate::egress::EgressNoticeSlot>>>,
     /// Egress proxy, when wired. The sandbox's policy registration is
     /// removed here so an unobserved exit does not leak it — the three
     /// `unregister_sandbox_policy` call sites used to be in `destroy()`
@@ -238,6 +241,10 @@ async fn enforce_wall_clock(ctx: &Context) -> Enforcement {
         drop(active.take_harness_image());
     }
     ctx.pending_credentials
+        .write()
+        .await
+        .remove(&ctx.sandbox_id);
+    ctx.pending_egress_notices
         .write()
         .await
         .remove(&ctx.sandbox_id);

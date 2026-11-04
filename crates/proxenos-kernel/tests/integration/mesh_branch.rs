@@ -271,6 +271,7 @@ pub(crate) async fn branch_rig(
             user,
             session,
             None,
+            proxenos_sandbox::egress::EgressNotice::slot().0,
         )
         .await;
     let sock_dir = tempfile::tempdir().unwrap();

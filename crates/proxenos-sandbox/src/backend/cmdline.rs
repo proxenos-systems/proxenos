@@ -832,7 +832,14 @@ mod tests {
                 "83e36b1912af6f95ca2d346bca0fcd257e38b0b14b003a270dbf9a7a167572cd",
                 &"ff".repeat(32),
             )
-            .replace("ANTHROPIC_MODEL=proxenos/default", "ANTHROPIC_MODEL=m");
+            .replace("ANTHROPIC_MODEL=proxenos/default", "ANTHROPIC_MODEL=m")
+            // The one field that moved since this boot: the run-dir tmpfs grew
+            // by the egress refusal notice's two page-rounded copies
+            // (`future/0214`: 16,793,600 + 2 × 36,864 B). Spelled as a
+            // LITERAL, never the constant, so a wrong constant still fails
+            // here; no live guest has booted with it yet — a re-capture is
+            // owed in the AVF leg, which replaces this mapping.
+            .replace("/run/proxenos:16793600", "/run/proxenos:16867328");
         let built = guest_kernel_cmdline(
             GuestCmdlineShape::MacOsVm,
             &brokered_claude_code_spec(),
@@ -886,7 +893,7 @@ mod tests {
         assert!(fc.ends_with(&format!(
             "proxenos.mount9p.0=52003:proxenos_share_0:/workspace:rw \
              proxenos.mount9p.1=52004:proxenos_share_1:/harness:rw \
-             proxenos.tmpfs.0=/run/proxenos:16793600 \
+             proxenos.tmpfs.0=/run/proxenos:16867328 \
              proxenos.tmpfs.1=/tmp:{}",
             guest_tmp_tmpfs_bytes(spec.limits.memory_bytes)
         )));
