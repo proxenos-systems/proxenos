@@ -297,13 +297,29 @@ build the same way before it re-verifies.
   crate's pin takes `discriminate-package`. Name the failing test
   from `panoptest output`, not `verdict.violations`.
 - **A doctest pin** (a `compile_fail` guard; nextest runs no doctests) takes
-  `discriminate-doc --param package=<crate> --param filter=<substring of the
-  doctest name>`. Its parser is generic (exit code only), so the command
-  checks selection itself: MET means at least one selected doctest FAILED;
-  zero selected or a broken build prints `INSTRUMENT:` and exits 3. Cite its
+  `discriminate-doc --param package=<crate> --param filter=<token>`: ONE
+  non-empty, whitespace-free token, a substring of the doctest name
+  `<path> - <item> (line N)` (the printed ` - compile fail` is display only).
+  The doctest runner splits a filter on whitespace and selects any word's
+  match (`line 232` selects every doctest), and libtest takes a leading `-`
+  for an option, so an empty, multi-word or `-` package or filter is refused
+  as an instrument fault before cargo runs. Its parser is generic
+  (exit code only), so `scripts/discriminate-doc.sh` checks selection
+  itself, summing every `test result:` line (edition 2024 runs merged and
+  standalone doctests as two libtest passes): MET means at least one
+  selected doctest FAILED; VIOLATED means `selected N, failed 0`. Zero
+  selected, a broken build, unparsable counts or a cargo exit status that
+  disagrees with them prints `INSTRUMENT:` and then SIGKILLs itself, which
+  panoptest records as `instrument_error` with reason `tool_error`: the
+  `INSTRUMENT:` line names the fault, and the metrics count it with real tool
+  faults. Unix only (a shell script and a POSIX signal): run doctest proofs,
+  and the table, on the Mac or a Linux box.
+  `scripts/discriminate-doc-table.sh` (the `discriminate-doc-table` suite)
+  pins every ending. Cite the
   `discriminate-doc: selected N, failed M` line for every run, the control
-  included. A splice that breaks the crate's build (a `missing_docs` field,
-  say) proves nothing: it reads as that instrument line.
+  included, and for a MET the failing doctest's name from stdout. A splice
+  that breaks the crate's build (a `missing_docs` field, say) proves nothing:
+  it reads as that instrument line.
 - **One control per batch:** the union of the batch's filters on the unspliced
   head, read VIOLATED with every selected test passed.
 - **`--root` is an absolute path.** Since 0.5.0, panoptest builds nextest's
