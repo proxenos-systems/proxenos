@@ -433,9 +433,7 @@ async fn revoke_cross_user_capability_reads_not_found_and_changes_nothing() {
 
 const SEAT: &str = "c41d6486-5f89-4b3e-9e51-357baef8e1da";
 
-/// A one-destination ssh policy; the rows below are built with
-/// `DnsHostPattern::parse` + `AllowedDestination::new`, which accept every
-/// shape — the rule under test lives at the doors, not the constructors.
+/// [`policy_of`]'s one-row ssh case.
 fn ssh_policy(host: &str) -> CapabilityGrant {
     policy_of(&[(host, &[], Protocol::Ssh)])
 }
@@ -598,8 +596,9 @@ async fn attenuate_under_a_legacy_parent_refuses_a_malformed_child() {
     h.shutdown().await;
 }
 
-/// A policy of `(host, ports, protocol)` rows, built past every door (the
-/// constructors accept every shape); [`ssh_policy`] is its one-row case.
+/// A policy of `(host, ports, protocol)` rows, built with
+/// `DnsHostPattern::parse` + `AllowedDestination::new`, which accept every
+/// shape: the rule under test lives at the doors, not the constructors.
 fn policy_of(rows: &[(&str, &[u16], Protocol)]) -> CapabilityGrant {
     CapabilityGrant::NetworkPolicy(
         NetworkPolicy::new(

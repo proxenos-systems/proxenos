@@ -93,7 +93,7 @@
 
 <!-- owed/release-readiness/t13/45: unfiled -->
 
-**[46](./46-a-retried-resolve-deadline-502-starts-a-new-lookup-while-the-old-one-lingers.md)** a retried resolve-deadline 502 starts a new lookup while the old one lingers — Owed · limitation · fix-optimization.
+**[46](./46-an-abandoned-resolving-connect-leaves-its-lookup-holding-the-permit.md)** an abandoned resolving CONNECT leaves its lookup holding the permit — Owed · limitation · fix-optimization.
 
 <!-- owed/release-readiness/t13/47: unfiled -->
 
