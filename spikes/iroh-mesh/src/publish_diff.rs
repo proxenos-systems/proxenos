@@ -245,4 +245,52 @@ mod tests {
             assert!(!text.contains("SIGHUP"), "no reload advice: {text}");
         }
     }
+
+    /// The DECODE carries the capability key: two real signed snapshots that
+    /// differ only in a member's capability key diff as taking the old one
+    /// away. The table above builds its rows by hand, so it cannot see a
+    /// decode that drops the column (batch-2 verifier, finding B7b).
+    #[test]
+    fn decode_carries_the_capability_key_into_the_diff() {
+        use proxenos_mesh_cert::{CapabilityKey, MeshRoot};
+        let root = MeshRoot::generate();
+        let endpoint = *iroh::SecretKey::from_bytes(&[0x72; 32]).public().as_bytes();
+        let snapshot = |epoch: u64, capability_seed: u8| {
+            let cert = root
+                .mint(CertPayload {
+                    endpoint_id: endpoint.to_vec(),
+                    device_uuid: "00000000-0000-4000-8000-000000000072".to_owned(),
+                    user_id: "u".to_owned(),
+                    role: "member".to_owned(),
+                    chain_depth: 1,
+                    allowed_routes: vec![],
+                    not_after_unix: 4_000_000_000,
+                    format_version: 0,
+                    capability_pubkey: CapabilityKey::from_seed(&[capability_seed; 32])
+                        .public_bytes()
+                        .to_vec(),
+                    transport_key_kind: 0,
+                    not_before_unix: 0,
+                    key_provenance: 0,
+                    issuer_key_sec1: vec![],
+                })
+                .unwrap();
+            root.sign_snapshot(epoch, &[cert], &[])
+                .unwrap()
+                .encode_to_vec()
+        };
+        let previous = Membership::decode(&snapshot(1, 0x11)).unwrap();
+        let candidate = Membership::decode(&snapshot(2, 0x22)).unwrap();
+        let dropped = revocations(&previous, &candidate).unwrap().dropped;
+        assert_eq!(
+            dropped.len(),
+            1,
+            "a capability-only re-key is a drop: {dropped:?}"
+        );
+        assert_eq!(
+            dropped[0].2,
+            crate::snapshot::hex_encode(&CapabilityKey::from_seed(&[0x11; 32]).public_bytes()),
+            "the OLD capability key is what is taken away"
+        );
+    }
 }

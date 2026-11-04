@@ -186,3 +186,26 @@ fn an_out_that_cannot_be_created_refuses_before_any_key_is_minted() {
         "no key was minted"
     );
 }
+
+/// `--mint`/`--adopt` state a `--new` seat's key source; with no `--new` (here
+/// under `--transition`) they would be silently ignored, so the run refuses
+/// with usage before anything is read or written (batch-2 verifier, B5).
+#[test]
+fn a_key_source_flag_without_a_new_seat_refuses_with_usage() {
+    let scratch = Scratch::new("no-new");
+    let snapshot = installed(&scratch);
+    let run = mesh_root(&[
+        "compose-request",
+        "--installed",
+        snapshot.to_str().unwrap(),
+        "--out",
+        scratch.0.join("request.json").to_str().unwrap(),
+        "--lan-only",
+        "--grants-none",
+        "--transition",
+        "--adopt",
+        "odin",
+    ]);
+    assert_eq!(run.status.code(), Some(2), "usage, not a composed request");
+    assert!(!scratch.0.join("request.json").exists());
+}

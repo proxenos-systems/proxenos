@@ -480,3 +480,178 @@ async fn a_no_previous_publish_to_a_coordinator_that_serves_an_epoch_refuses() {
 
     hosted.stop().await;
 }
+
+/// `--voucher` rides the relay's FIRST connect (grant-plane-19 (a); the
+/// attended twin against the real fsn1 is future/0327). A REAL
+/// entitlement-gated relay (`proxenos_agora::relay::spawn` behind
+/// `MeshAccessControl::with_entitlement`, the agora local twin's shape) fronts
+/// agora's hosted coordinator, whose endpoint the gate self-admits (H2), and
+/// `coord-publish` can reach the coordinator ONLY through that relay (no
+/// `--hint`). Without a voucher the relay records `entitlement_deny` and the
+/// publisher never gets as far as publishing; with one, the publish lands.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_voucher_carries_the_publish_through_a_gated_relay() {
+    use proxenos_agora::access::MeshAccessControl;
+    use proxenos_agora::config::RelaySection;
+    use proxenos_mesh_cert::{
+        RelayVoucherPayload, VOUCHER_TIER_PREMIUM, VoucherIssuerKey, encode_token, mint_voucher,
+    };
+
+    let scratch = Scratch::new("voucher");
+    let dir = &scratch.0;
+    let now = now_unix();
+    let root = MeshRoot::generate();
+    let root_pub = root.root_public_sec1();
+    let coordinator_key_path = dir.join("agora.key");
+    write_owner_only(&coordinator_key_path, "aa".repeat(32).as_bytes());
+    let coordinator_key = proxenos_mesh::load_transport_key(&coordinator_key_path).unwrap();
+    let agora = (
+        coordinator_key.endpoint_id(),
+        "00000000-0000-4000-8000-00000000a90a",
+    );
+    let b = (id(0x72), "00000000-0000-4000-8000-000000000072");
+    let c = (id(0x7c), "00000000-0000-4000-8000-00000000007c");
+    let e1 = snapshot(&root, 1, &[agora, b], &[]);
+    std::fs::write(dir.join("e1.bin"), &e1).unwrap();
+    std::fs::write(dir.join("e2.bin"), snapshot(&root, 2, &[agora, b, c], &[])).unwrap();
+    std::fs::write(dir.join("root.sec1"), &root_pub).unwrap();
+    write_owner_only(&dir.join("b.secret"), "72".repeat(32).as_bytes());
+
+    // The gated relay, with the tenant's slot boot-seeded at E1 (so admission
+    // takes the membership arm, never the warming relaxation).
+    let events_path = dir.join("relay-events.jsonl");
+    let events = Arc::new(EventLog::new(Some(events_path.clone())));
+    let registry = Arc::new(SlotRegistry::new(
+        VerifierPolicy::AllowDevSoftware,
+        120,
+        0,
+        events.clone(),
+    ));
+    registry.seed_boot_slot(&root_pub, &e1, now);
+    let issuer = VoucherIssuerKey::from_seed(&[7u8; 32]).unwrap();
+    let gate = MeshAccessControl::with_entitlement(
+        events,
+        registry.clone(),
+        vec![issuer.public_sec1()],
+        120,
+        coordinator_key.endpoint_id(),
+    );
+    let section = RelaySection {
+        http_bind: "127.0.0.1:0".parse().unwrap(),
+        tls: None,
+        entitlement: None,
+    };
+    let relay = proxenos_agora::relay::spawn(&section, Arc::new(gate))
+        .await
+        .unwrap();
+    let relay_url = format!("http://{}", relay.http_addr().unwrap());
+
+    // agora's hosted coordinator, reachable through that relay.
+    let view: Arc<dyn MembershipView> = registry.clone();
+    let transport = Arc::new(
+        proxenos_mesh::endpoint::bind_endpoint_view(
+            &coordinator_key,
+            vec![COORD_ALPN.to_vec()],
+            std::slice::from_ref(&relay_url),
+            view,
+            true,
+            false,
+        )
+        .await
+        .unwrap(),
+    );
+    let token = CancellationToken::new();
+    let task = tokio::spawn(serve_hosted(
+        registry.clone(),
+        transport,
+        token.child_token(),
+    ));
+
+    let voucher = mint_voucher(
+        &issuer,
+        RelayVoucherPayload {
+            format_version: 0,
+            root_pub_sec1: root_pub.clone(),
+            tier: VOUCHER_TIER_PREMIUM,
+            issued_at_unix: now - 60,
+            expires_at_unix: now + 3600,
+            issuer_key_id: vec![],
+        },
+    )
+    .unwrap();
+    std::fs::write(dir.join("voucher.txt"), encode_token(&voucher)).unwrap();
+    let agora_hex: String = agora.0.iter().map(|v| format!("{v:02x}")).collect();
+    let args = |voucher: bool| -> Vec<String> {
+        let mut a: Vec<String> = [
+            "publish",
+            "--snapshot",
+            dir.join("e2.bin").to_str().unwrap(),
+            "--secret",
+            dir.join("b.secret").to_str().unwrap(),
+            "--root-pub",
+            dir.join("root.sec1").to_str().unwrap(),
+            "--agora-id",
+            &agora_hex,
+            "--relay-url",
+            &relay_url,
+            "--previous",
+            dir.join("e1.bin").to_str().unwrap(),
+            "--policy",
+            "allow-dev-software",
+        ]
+        .iter()
+        .map(|a| (*a).to_owned())
+        .collect();
+        if voucher {
+            a.extend([
+                "--voucher".to_owned(),
+                dir.join("voucher.txt").display().to_string(),
+            ]);
+        }
+        a
+    };
+
+    // Without a voucher: the relay denies it. Wait for the relay's own record,
+    // then stop the publisher rather than sit out its dial timeout.
+    let mut denied = Command::new(env!("CARGO_BIN_EXE_coord-publish"))
+        .args(args(false))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let recorded = loop {
+        let log = std::fs::read_to_string(&events_path).unwrap_or_default();
+        if log.contains("entitlement_deny") && log.contains("missing voucher") {
+            break true;
+        }
+        if std::time::Instant::now() > deadline {
+            break false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    };
+    let _ = denied.kill();
+    let denied = denied.wait_with_output().unwrap();
+    assert!(
+        recorded,
+        "the gated relay must record a missing-voucher denial"
+    );
+    assert!(
+        !String::from_utf8_lossy(&denied.stdout).contains("publish_sent"),
+        "no publish without a voucher"
+    );
+
+    // With the voucher: the publish lands through the relay.
+    let landed = coord_publish_async(args(true)).await;
+    let stdout = String::from_utf8_lossy(&landed.stdout);
+    assert!(
+        stdout.contains("publish installed epoch=2"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&landed.stderr)
+    );
+    assert_eq!(landed.status.code(), Some(0));
+
+    token.cancel();
+    let _ = task.await;
+    drop(relay);
+}
