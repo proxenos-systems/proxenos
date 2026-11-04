@@ -31,6 +31,14 @@ case "$tier" in
   full|fast|avf|win|app) ;;
   *) echo "usage: gate.sh [full|fast|avf|win|app]  (got: $tier)" >&2; exit 2 ;;
 esac
+# nextest is the workspace runner (.config/nextest.toml): refuse before any
+# work rather than after a cold clippy, as the avf tier does for itself.
+if [ "$tier" = full ] || [ "$tier" = fast ]; then
+  command -v cargo-nextest >/dev/null 2>&1 || {
+    echo "gate.sh needs cargo-nextest (the workspace runner): cargo install cargo-nextest --locked" >&2
+    exit 2
+  }
+fi
 
 failed=0
 run() {
@@ -295,19 +303,14 @@ run "clippy" cargo clippy "${workspace[@]}" --all-targets -- -D warnings
 # cannot red the gate. Measured 13.5 s cold, ~1.4 s warm (its own target/).
 run "spike (ceremony tools)" cargo check --manifest-path spikes/iroh-mesh/Cargo.toml \
   --lib --bin mesh-root --example verify_snapshot --example verify_grant_set --example dump_members
-if command -v cargo-nextest >/dev/null 2>&1; then
-  # macOS only: pre-warm the freshly-built test binaries at bounded concurrency
-  # so the kernel's first-exec security assessment doesn't thrash syspolicyd
-  # under nextest's concurrent `--list` enumeration (a multi-minute wedge
-  # otherwise). No-op on every other host. See the script header for the why.
-  scripts/warm-macos-test-binaries.sh default || true
-  run "test (nextest)" cargo nextest run "${workspace[@]}"
-  if [ "$tier" = full ]; then
-    run "doctests"     cargo test --doc "${workspace[@]}"
-  fi
-else
-  echo "gate.sh needs cargo-nextest (the workspace runner): cargo install cargo-nextest --locked" >&2
-  exit 2
+# macOS only: pre-warm the freshly-built test binaries at bounded concurrency
+# so the kernel's first-exec security assessment doesn't thrash syspolicyd
+# under nextest's concurrent `--list` enumeration (a multi-minute wedge
+# otherwise). No-op on every other host. See the script header for the why.
+scripts/warm-macos-test-binaries.sh default || true
+run "test (nextest)" cargo nextest run "${workspace[@]}"
+if [ "$tier" = full ]; then
+  run "doctests"     cargo test --doc "${workspace[@]}"
 fi
 if [ "$tier" = full ]; then
   run "doc" env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps "${workspace[@]}"

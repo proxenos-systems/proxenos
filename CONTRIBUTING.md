@@ -50,12 +50,13 @@ license.
 ## Building and the acceptance gate
 
 See the build prerequisites in [`README.md`](README.md). Every change must leave
-all four checks green:
+all five checks green (`scripts/gate.sh` runs them all):
 
 ```
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo nextest run --workspace
+cargo test --doc --workspace
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace
 ```
 

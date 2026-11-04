@@ -66,9 +66,9 @@ async fn uds_accept_reserves_a_descriptor_and_recovers_the_queued_peer() {
     // it owns the process. nextest gives it one; plain `cargo test` runs the
     // whole binary's tests as threads, where the squeeze would starve whatever
     // else happens to be opening a socket. Self-skip rather than flake — the
-    // opt-in-live-test idiom, and what keeps `.config/nextest.toml`'s
-    // "each hazard test holds the in-process guard" claim true here (this one
-    // does not hold a guard; it declines to run instead).
+    // opt-in-live-test idiom; `.config/nextest.toml` lists it among the
+    // courtesy skips for a plain `cargo test` run, which is not a supported
+    // path for the workspace.
     if std::env::var_os("NEXTEST").is_none() {
         eprintln!(
             "skipping uds_accept_reserves_a_descriptor_and_recovers_the_queued_peer: \

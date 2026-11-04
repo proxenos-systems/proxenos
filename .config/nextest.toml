@@ -32,17 +32,19 @@
 # no decline, unless its claim IS a process-wide effect, in which case it is
 # listed here. Plain `cargo test` remains the runner only where CI uses it:
 # doctests (`--doc`), `proxenos-app --lib`, the two out-of-workspace C-interface
-# shims, and `ee/`; none of those carries a hazard pin.
+# shims, and `ee/`; none of those carries a `NEXTEST`-gated decliner (`ee/`'s one
+# tracing pin installs a global subscriber for that reason).
 #
-# The decliners: proxenos-ipc's `accept_resilience` lowers the PROCESS's
-# `RLIMIT_NOFILE`, which no in-process guard can make safe for the sibling
-# tests sharing that binary's threads; proxenos-daemon's hard-core-limit-0
-# warning tests (`approval::declines_outside_nextest`) lower the process's hard
-# core limit, which nothing unprivileged raises again, or spend a
-# once-per-process latch; proxenos-avf's two `declines_outside_nextest` pins
-# observe process-wide descriptor numbers and counts
-# (`console_ends_close_with_the_configuration`,
-# `a_failed_build_leaves_no_console_descriptor`), which a sibling thread would
+# The decliners, courtesy skips unless marked: proxenos-ipc's
+# `accept_resilience` lowers the PROCESS's `RLIMIT_NOFILE`, which no in-process
+# guard can make safe for the sibling tests sharing that binary's threads;
+# proxenos-daemon's hard-core-limit-0 warning tests
+# (`approval::declines_outside_nextest`) lower the process's hard core limit,
+# which nothing unprivileged raises again, or spend a once-per-process latch;
+# proxenos-avf's two `declines_outside_nextest` pins observe process-wide
+# descriptor numbers and counts (`console_ends_close_with_the_configuration`,
+# `a_failed_build_leaves_no_console_descriptor` — the stated exception: their
+# claim IS the effect (rr-process-4's boundary)), which a sibling thread would
 # disturb (its log-level pins read the pure `refusal_level` table instead and
 # run anywhere). Each self-skips when `NEXTEST` is unset rather than starving or
 # misleading its siblings.
