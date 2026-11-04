@@ -1,5 +1,5 @@
 diff --git a/crates/proxenos-sandbox/src/backend/seccomp.rs b/crates/proxenos-sandbox/src/backend/seccomp.rs
-index 9f47b6e9..18af584f 100644
+index 4196807a..22354424 100644
 --- a/crates/proxenos-sandbox/src/backend/seccomp.rs
 +++ b/crates/proxenos-sandbox/src/backend/seccomp.rs
 @@ -73,7 +73,7 @@ const ARCHITECTURES: &[Arch] = &[Arch::ScmpArchX86_64, Arch::ScmpArchAarch64];

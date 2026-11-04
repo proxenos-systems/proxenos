@@ -1,5 +1,5 @@
 diff --git a/crates/proxenos-sandbox/src/backend/seccomp.rs b/crates/proxenos-sandbox/src/backend/seccomp.rs
-index 9f47b6e9..e826aad5 100644
+index 4196807a..316013c1 100644
 --- a/crates/proxenos-sandbox/src/backend/seccomp.rs
 +++ b/crates/proxenos-sandbox/src/backend/seccomp.rs
 @@ -121,7 +121,7 @@ pub fn default_profile() -> Result<LinuxSeccomp, OciSpecError> {

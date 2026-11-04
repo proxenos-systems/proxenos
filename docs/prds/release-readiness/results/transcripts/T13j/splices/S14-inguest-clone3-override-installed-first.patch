@@ -1,0 +1,15 @@
+diff --git a/crates/proxenos-agent-entrypoint/src/seccomp_filter.rs b/crates/proxenos-agent-entrypoint/src/seccomp_filter.rs
+index e7425eee..334fc895 100644
+--- a/crates/proxenos-agent-entrypoint/src/seccomp_filter.rs
++++ b/crates/proxenos-agent-entrypoint/src/seccomp_filter.rs
+@@ -474,9 +474,9 @@ pub fn apply_allowlist() -> Result<(), String> {
+     // Install order is load-bearing (see the doc comment): allow-list FIRST,
+     // then the clone3 override. `apply_filter` also runs
+     // prctl(PR_SET_NO_NEW_PRIVS, 1) before installing.
++    seccompiler::apply_filter(&clone3).map_err(|e| format!("apply clone3 seccomp filter: {e}"))?;
+     seccompiler::apply_filter(&allowlist)
+         .map_err(|e| format!("apply allow-list seccomp filter: {e}"))?;
+-    seccompiler::apply_filter(&clone3).map_err(|e| format!("apply clone3 seccomp filter: {e}"))?;
+     seccompiler::apply_filter(&tty_ioctls)
+         .map_err(|e| format!("apply terminal-ioctl seccomp filter: {e}"))?;
+     Ok(())

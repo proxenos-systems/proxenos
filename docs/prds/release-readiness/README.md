@@ -4048,8 +4048,8 @@ the item below is indexed by `results/T13j.jsonl`, registered in
 fate is recorded in its own header; this block records what shipped and the evidence. A
 non-author verifier chose and made the splices and froze its predictions before any run; the
 author's session ran them unmodified (the long remote waits stay in the parent session; ruled
-rr-seccomp-9, 2026-11-03). panoptest 0.6.0-dev on odin (the fleet build, `804cc6b` per `tools/fleet/README.md`); the batch-2 patches,
-predictions and run records are under `results/transcripts/T13j/`.)*
+rr-seccomp-9, 2026-11-03). panoptest 0.6.0-dev on odin (the fleet build, `804cc6b` per `tools/fleet/README.md`); the live
+batch-3's patches, predictions and run records are under `results/transcripts/T13j/`.)*
 
 - **future/0159 — `clone` namespace flags in both Linux seccomp filters**
   - **What shipped.** Both Linux seccomp filters allow `clone` only when its flags word has
@@ -4084,6 +4084,9 @@ predictions and run records are under `results/transcripts/T13j/`.)*
     - `clone_with_a_namespace_flag_returns_eperm_after_arming` (in-guest, all three filters
       armed; twelve rows, the last bounding the mask from above) and
       `clone_namespace_flags_are_the_seven_clone_new_bits`;
+    - `a_thread_and_a_spawn_work_under_the_armed_in_guest_stack` (a real thread and a
+      `Command` spawn under the PRODUCTION `apply_allowlist()`, the in-guest observation the
+      byzantion/phase-8 close's live `node --version` made; review round 1's F3);
     - `in_guest_allowlist_matches_the_oci_allowlist` (the name sets, unchanged test).
   - **Measurements** (odin, kernel 7.2.12-200.fc44, unconfined, 2026-11-03): `clone(X |
     CLONE_SIGHAND)` without `CLONE_VM` → `EINVAL`, no child, for each `CLONE_NEW*` bit, the
@@ -4092,30 +4095,45 @@ predictions and run records are under `results/transcripts/T13j/`.)*
     `CLONE_NEWTIME` is unreachable through it (21:19). Batch-1's and batch-2's S1 printed
     `real CLONE_NEWUSER|SIGCHLD: errno=0` inside the container without the rule
     (`results/transcripts/T13j/run-excerpts.md`).
-  - **Splices**, batch-2 at 5ce459d5 (each one file, `git apply`d on the box with the spliced
-    sha256 checked against the local one):
-    splice S1 (`dc1c195a9fc04cd9`) at 5ce459d5: discriminate `20261104-061641Z-542194-000000` MET, 4 selected / 4 failed;
-    splice S2 (`4714322cd63b07cc`) at 5ce459d5: discriminate `20261104-061729Z-571549-000000` MET, 3 selected / 3 failed;
-    splice S3 (`ac59e679f694b02f`) at 5ce459d5: discriminate `20261104-061817Z-600076-000000` MET, 3 selected / 3 failed;
-    splice S4 (`c0e54069aee497db`) at 5ce459d5: discriminate `20261104-061916Z-629184-000000` MET, 4 selected / 4 failed;
-    splice S5 (`bb22c8c86e7410d3`) at 5ce459d5: discriminate `20261104-062004Z-657863-000000` MET, 1 selected / 1 failed;
-    splice S6 (`1d7bec69dc4851ac`) at 5ce459d5: discriminate `20261104-062045Z-685750-000000` MET, 1 selected / 1 failed;
-    splice S7 (`074646ef4aa1a488`) at 5ce459d5: discriminate `20261104-062134Z-714841-000000` MET, 1 selected / 1 failed;
-    splice S8 (`46230866aa9c80ff`) at 5ce459d5: discriminate `20261104-062231Z-743458-000000` MET, 1 selected / 1 failed;
-    splice S9 (`dcac4a2dcd277885`) at 5ce459d5: discriminate `20261104-062311Z-771788-000000` MET, 3 selected / 3 failed;
-    splice S10 (`8fba7499047ac754`) at 5ce459d5: discriminate `20261104-062351Z-799981-000000` MET, 4 selected / 4 failed;
-    splice S11 (`26f2c88d45e9dd5a`) at 5ce459d5: discriminate `20261104-062442Z-829325-000000` MET, 3 selected / 3 failed;
-    splice S12 (`1d650cc32f8d46a6`) at 5ce459d5: discriminate `20261104-062712Z-878379-000000` MET, 1 selected / 1 failed;
-    control `20261104-062759Z-907384-000000` VIOLATED, 7 selected / 0 failed.
-    The child exit codes matched the frozen predictions (S5/S7 10, S6/S9 16, S8 18, S12 21;
-    each run's assertion line is in `results/transcripts/T13j/run-excerpts.md`).
-    Batch-1 (11 splices, the same patches but S12, head ac7dc337, 22:00:23–22:09:34 PST, 11/11
-    MET, control `20261104-060849Z-430320-000000` VIOLATED, its rows in `run-excerpts.md`) is superseded by 5ce459d5 and cited
-    by that head only.
+  - **Splices**, batch-3 at d71e6153 (each one file, `git apply`d on the box with the spliced
+    sha256 checked against the local one; S13 widens Filter A's mask by `CLONE_THREAD` for the
+    armed thread-and-spawn pin alone, S14 installs the `clone3` override before the allow-list):
+    splice S1 (`943146320e6e022e`) at d71e6153: discriminate `20261104-071752Z-1167777-000000` MET, 4 selected / 4 failed;
+    splice S2 (`3ae83fd633539932`) at d71e6153: discriminate `20261104-071841Z-1196802-000000` MET, 3 selected / 3 failed;
+    splice S3 (`598c1d1e4476949a`) at d71e6153: discriminate `20261104-071927Z-1225213-000000` MET, 3 selected / 3 failed;
+    splice S4 (`c587b4c41b04a8cb`) at d71e6153: discriminate `20261104-072013Z-1253636-000000` MET, 4 selected / 4 failed;
+    splice S5 (`e5afeb0b3482f657`) at d71e6153: discriminate `20261104-072102Z-1282134-000000` MET, 1 selected / 1 failed;
+    splice S6 (`ed77d8be59c779e1`) at d71e6153: discriminate `20261104-072144Z-1310492-000000` MET, 1 selected / 1 failed;
+    splice S7 (`1752ada62dd1077d`) at d71e6153: discriminate `20261104-072223Z-1338311-000000` MET, 1 selected / 1 failed;
+    splice S8 (`22e33cdfaae9d3e8`) at d71e6153: discriminate `20261104-072303Z-1366613-000000` MET, 2 selected / 2 failed;
+    splice S9 (`dcac4a2dcd277885`) at d71e6153: discriminate `20261104-072348Z-1395029-000000` MET, 3 selected / 3 failed;
+    splice S10 (`5a881818b8e030b0`) at d71e6153: discriminate `20261104-072434Z-1423428-000000` MET, 4 selected / 4 failed;
+    splice S11 (`e2f84d94756d97f3`) at d71e6153: discriminate `20261104-072520Z-1451868-000000` MET, 3 selected / 3 failed;
+    splice S12 (`500b636ff863ff7d`) at d71e6153: discriminate `20261104-072610Z-1480370-000000` MET, 1 selected / 1 failed;
+    splice S13 (`22e33cdfaae9d3e8`) at d71e6153: discriminate `20261104-072650Z-1508688-000000` MET, 1 selected / 1 failed;
+    splice S14 (`3f4245c547b974f0`) at d71e6153: discriminate `20261104-072730Z-1536487-000000` MET, 1 selected / 1 failed;
+    control `20261104-072814Z-1564783-000000` VIOLATED, 8 selected / 0 failed.
+    Every row matched the frozen predictions, child exit codes included (S5/S7 10, S6/S9 16, S8
+    18, S12 21; S8, S13 and S14 fail the thread spawn with `EPERM`); each run's assertion line is in
+    `results/transcripts/T13j/run-excerpts.md`. Batch-1 (head ac7dc337, 11/11 MET, control
+    `20261104-060849Z-430320-000000` VIOLATED) and batch-2 (head 5ce459d5, 12/12 MET, control
+    `20261104-062759Z-907384-000000` VIOLATED) are superseded by later code and cited by those
+    heads only; batch-2's patches, predictions, report and log stay in history at b2501461's
+    `results/transcripts/T13j/` (cited by that sha).
+  - **A measurement that corrected a stated fact.** Splice S3 (the operands swapped to moby's
+    order) let the namespace rows reach the kernel and a nested `clone(CLONE_NEWUSER)` succeed in
+    every batch: the swap is a silent loosening, not the "no `clone` would pass" eeb96190's
+    comment in `default_profile` said. That comment is corrected; `scripts/prose-grep.sh` over
+    `crates/` and `docs/` for `would pass`, `operand order`, `swapped`, `loudly`, `every clone`,
+    `reversed encoding` and `no clone`: the comment was the only false hit; `seccomp.rs`'s
+    shape-test and loaded-profile docs, `seccomp_filter.rs:503` (seccompiler's swap also allows
+    every `clone`) and this block's operand-order lines are true as written; the rest are
+    unrelated uses of the words.
   - **Gates.** odin full `tools/fleet/remote-gate` PASS at the eeb96190/ac7dc337 tree
     (2026-11-03 21:42:51–21:51:35 PST); a per-test workspace nextest with REQUIRE_* set: 4033/4033
     passed, zero `DEFERRED[seccomp-probe-not-run]` (21:52:08–21:57:11);
-    `live_glibc_fork_pipeline_clone3` PASS. At 5ce459d5 (the in-guest test's twelfth row) the
+    `live_glibc_fork_pipeline_clone3` PASS. At d71e6153, the review-fix head: odin full
+    `tools/fleet/remote-gate` PASS (2026-11-03 23:10:34–23:17:50 PST). At 5ce459d5 (the in-guest test's twelfth row) the
     entrypoint was `cargo clippy --tests --target x86_64-unknown-linux-musl -D warnings` clean and
     its `seccomp_filter::` tests ran 9/9 on odin (22:11:00–22:11:08 PST). macOS `scripts/gate.sh` (full) and `scripts/gate.sh win`
     PASS at 5ce459d5 (2026-11-03 22:16:51–22:29:51 PST; re-run at the docs head before the
@@ -4126,7 +4144,8 @@ predictions and run records are under `results/transcripts/T13j/`.)*
     unseeded hermes recipe do at run time; a user recipe that installs such a tool loses
     nested namespaces (Chromium needs `--no-sandbox`, as under Docker's default profile).
   - **Residuals.** aarch64: the container rule is built for it but no lane executes it.
-    `(iii)` arms the filters through the `build_*` functions, not `apply_allowlist`. The
+    The row test arms through the `build_*` functions; the thread-and-spawn pin and S14 cover
+    `apply_allowlist`'s order. The
     in-guest Firecracker live arm is not run (settled: the forked test pins it).
 
 ## Appendix A — W1 operator checklist (the Apple portal)

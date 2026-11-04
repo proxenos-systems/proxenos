@@ -1,5 +1,5 @@
 diff --git a/crates/proxenos-sandbox/src/backend/seccomp.rs b/crates/proxenos-sandbox/src/backend/seccomp.rs
-index 9f47b6e9..51685060 100644
+index 4196807a..0d34e95f 100644
 --- a/crates/proxenos-sandbox/src/backend/seccomp.rs
 +++ b/crates/proxenos-sandbox/src/backend/seccomp.rs
 @@ -153,6 +153,7 @@ fn allowed_syscalls() -> &'static [&'static str] {

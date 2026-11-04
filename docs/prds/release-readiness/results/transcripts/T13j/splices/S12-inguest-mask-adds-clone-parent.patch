@@ -1,5 +1,5 @@
 diff --git a/crates/proxenos-agent-entrypoint/src/seccomp_filter.rs b/crates/proxenos-agent-entrypoint/src/seccomp_filter.rs
-index 94c772e3..a81a16ee 100644
+index e7425eee..397badb3 100644
 --- a/crates/proxenos-agent-entrypoint/src/seccomp_filter.rs
 +++ b/crates/proxenos-agent-entrypoint/src/seccomp_filter.rs
 @@ -506,7 +506,7 @@ fn build_allowlist_program() -> Result<BpfProgram, String> {
