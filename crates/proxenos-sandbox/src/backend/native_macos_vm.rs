@@ -4464,8 +4464,10 @@ mod tests {
             rig.late_sent.store(late_ok, Ordering::Release);
             rig.set_state(VmState::Stopped);
             rig.wait_for_close().await;
-            rig.assert_closed(expected.clone()).await;
+            // The supervisor writes the row, then appends the audit: join it
+            // before counting the audit, as every other rig test does.
             join_supervisor(supervisor).await;
+            rig.assert_closed(expected.clone()).await;
             rig.assert_no_stop(StdDuration::from_millis(100)).await;
         }
     }

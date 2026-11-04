@@ -91,7 +91,7 @@
 
 **[44](./44-the-avf-crates-needs-live-questions-are-unanswered.md)** The AVF crate's `needs live` questions are unanswered — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/45: unfiled -->
+**[45](./45-fuzz-sh-instrument-faults-read-violated.md)** fuzz.sh's instrument faults still read VIOLATED, not `instrument_error` — Owed · limitation · later-phase.
 
 <!-- owed/release-readiness/t13/46: unfiled -->
 
