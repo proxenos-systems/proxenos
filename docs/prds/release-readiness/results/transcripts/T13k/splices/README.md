@@ -28,6 +28,11 @@ splices. P3-17's dated notes, in the gortyn/phase-3 doc, call the odin three S5,
   the close texts and `../evidence/verdicts.jsonl`. The `~/fleet/…` tree and `~/.fleet-toolchain-env`
   it names are the session's working paths on odin.
 - `odin-hashes.txt` is each odin-spliced file's sha256 at the head and under its splice.
+- `verifier-report-odin.md` is the odin verifier's report, copied from the run archive with its
+  two private LAN addresses (lines 30 and 33) replaced by `<odin-lan-address>` (the original's
+  sha256 is `5befa9b1bf0176f6d04853bc2d039b2ae271bc55016a1b169c22345eb11c5f7e`). It
+  records the batch's environment (`PROXENOS_REQUIRE_SSH_TOOLS=1 PROXENOS_REQUIRE_SECCOMP_PROBE=1`,
+  set in the shell, so panoptest's records carry no environment names) and each run's outcome.
 - The Mac batch's predictions and its verifier's report (each observed failure recorded as matching
   its prediction) are not checked in; they are kept in the operator's archive with the run
   directories.

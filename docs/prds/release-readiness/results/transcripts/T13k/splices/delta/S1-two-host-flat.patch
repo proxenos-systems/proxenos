@@ -1,0 +1,13 @@
+diff --git a/tools/evidence/evidence.mjs b/tools/evidence/evidence.mjs
+index ffbef74e..4b88b8fb 100644
+--- a/tools/evidence/evidence.mjs
++++ b/tools/evidence/evidence.mjs
+@@ -381,7 +381,7 @@ export function collectVerdicts({ repo = REPO, scopes = SCOPES, record, show, fr
+   // host's home never drops this host's (a home that is not home-shaped, such
+   // as `/root`, would otherwise pass every refusal). Longest first, so a home
+   // nested in another is shortened whole.
+-  const homes = [localHome, home].flat().filter((h) => typeof h === "string" && h.length > 1).sort((a, b) => b.length - a.length);
++  const homes = [localHome, home].filter((h) => typeof h === "string" && h.length > 1).sort((a, b) => b.length - a.length);
+   const lines = [];
+   const sources = [];
+   const missing = [];

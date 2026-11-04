@@ -29,3 +29,6 @@ Each splice run read VIOLATED:
 Control `20261104-224720Z-82567-000000` MET. The patches are not checked in. They are cited by
 sha256 in the review round's commit message and kept, with the verifier's report, beside the
 session report.
+*Dated note (2026-11-04, #805's delta round, rr-b20-record-12):* the `8ce9f684` batch above is
+superseded by `delta/` (the patches checked in, full sha256s, each applying to the final head),
+which re-splices the same pins and adds "the local home checked" and "keys walked".

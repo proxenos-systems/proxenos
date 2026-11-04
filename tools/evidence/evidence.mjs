@@ -409,10 +409,12 @@ export function collectVerdicts({ repo = REPO, scopes = SCOPES, record, show, fr
     // such as `<root>+2`, a path after a space or any other text) is left
     // whole and refused below, never rewritten into another path. Only a
     // string that changed is re-encoded; every other byte stays panoptest's.
+    // Roots and homes together, longest first, so a home nested inside a root
+    // (or a root inside a home) is shortened by the more specific path.
     const targets = [
-      ...[...new Set(roots)].sort((a, b) => b.length - a.length).map((p) => [p, "<worktree>"]),
+      ...[...new Set(roots)].map((p) => [p, "<worktree>"]),
       ...homes.map((p) => [p, "~"]),
-    ].map(([p, to]) => ({ p, to, windows: /^(?:[A-Za-z]:\\|\\\\)/.test(p) }));
+    ].sort((a, b) => b[0].length - a[0].length).map(([p, to]) => ({ p, to, windows: /^(?:[A-Za-z]:\\|\\\\)/.test(p) }));
     const shortenValue = (v) => {
       const pre = /^(?:panoptest:|--[A-Za-z0-9][A-Za-z0-9-]*=)?/.exec(v)[0];
       const rest = v.slice(pre.length);
@@ -434,7 +436,9 @@ export function collectVerdicts({ repo = REPO, scopes = SCOPES, record, show, fr
     text = shortened;
     // Read back as values, so a path spelled with other escapes is seen too.
     const strings = [];
-    const walk = (v) => { if (typeof v === "string") strings.push(v); else if (v && typeof v === "object") Object.values(v).forEach(walk); };
+    // Keys too: a path can sit in an object key, and every key is a string
+    // token the shortening above already read.
+    const walk = (v) => { if (typeof v === "string") strings.push(v); else if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === "object") Object.entries(v).forEach(([k, x]) => { strings.push(k); walk(x); }); };
     walk(JSON.parse(text));
     const left = [...roots, ...homes].find((p) => strings.some((x) => x.includes(p)));
     if (left !== undefined) throw new Error(`the ${source} object for ${id} still holds the local path ${JSON.stringify(left)} after shortening — nothing written`);
@@ -973,7 +977,8 @@ function selfTest() {
   // Pretty-printed, with a float and an escape that a parse → stringify round
   // trip would both rewrite.
   const stub = (name) => `{\n  "hypothesis": "${name}", "run_id": "r", "ci_run": "c", "host": "h", "pin": "p",\n  "derivation": { "gates_local": "g \\u2014 \\"q\\"", "elapsed_secs": 75.0, "tests": "t", "splices": {"instrument": "i"} },\n  "verdict": "MET", "notes": "n, with  two spaces"\n}\n`;
-  const opts = { repo: root, scopes: [SCOPE] };
+  // A fixed local home, so no case depends on who runs the suite.
+  const opts = { repo: root, scopes: [SCOPE], localHome: join(root, "localhome") };
   const load = (name) => JSON.parse(readFileSync(join(root, SCOPE, `${name}.jsonl`), "utf8"));
   const save = (name, rec) => w(`${SCOPE}/${name}.jsonl`, JSON.stringify(rec) + "\n");
   let refused = 0;
@@ -1142,6 +1147,13 @@ function selfTest() {
     const local = `{"context":{"config_root":"/srv/r/wt"},"run_id":"${r1}","target":{"cwd":"/srv/localhome/x"},"verdict":{"kind":"met"}}`;
     const localLine = collectVerdicts({ ...opts, record: "T1.1", show: () => local, home: ["/home/box"], localHome: "/srv/localhome" }).lines[0];
     if (!localLine.includes('"cwd":"~/x"')) throw new Error(`self-test: the local home was dropped when another was named: ${localLine}`);
+    // A path in an object key is checked like any value.
+    const keyed = local.replace('"cwd":"/srv/localhome/x"', '"files":{"/srv/localhomefs/z":1}');
+    expectThrow("a local-home sibling in an object key", "still holds the local path", () => collectVerdicts({ ...opts, record: "T1.1", show: () => keyed, home: ["/home/box"], localHome: "/srv/localhome" }));
+    // A home nested inside the root is shortened by the home, the longer path.
+    const nested = `{"context":{"config_root":"/srv"},"run_id":"${r1}","target":{"cwd":"/srv/h/x"},"verdict":{"kind":"met"}}`;
+    const nestedLine = collectVerdicts({ ...opts, record: "T1.1", show: () => nested, home: "/srv/h" }).lines[0];
+    if (!nestedLine.includes('"cwd":"~/x"')) throw new Error(`self-test: a home nested in the root was not shortened as the home: ${nestedLine}`);
     // And checked: a sibling of that local home is refused, though it is not
     // home-shaped.
     const localSib = local.replace("/srv/localhome/x", "/srv/localhomefs/z");

@@ -1219,7 +1219,7 @@ per-gate rulings close this list.
   rr-main-findings-9. The odin path spelling stays owed t13/47. On the runs' environment: the
   note above gives `PROXENOS_REQUIRE_SSH_TOOLS=1`, and T13k's close text gives that plus
   `PROXENOS_REQUIRE_SECCOMP_PROBE=1`. Both come from the verifier, whose report records the two
-  (kept in the operator's archive). The run records carry no environment names, because the
+  (`docs/prds/release-readiness/results/transcripts/T13k/splices/verifier-report-odin.md`). The run records carry no environment names, because the
   variables were set in the verifier's shell rather than through the suite.
 - **P3-18 — the G3 baseline.** Shipped:
   `g3_brokered_sign_latency_vs_direct_upstream` — the same raw client and

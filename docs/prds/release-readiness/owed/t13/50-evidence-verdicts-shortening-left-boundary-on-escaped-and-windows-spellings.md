@@ -69,3 +69,11 @@ a space in a directory name, a Unix `:` directory, and `C:` at a value's start a
 - a path spelled with JSON's `\/` is now shortened, because it is the same decoded value.
 T13k re-collects byte-identical. The item stays filed at low as the class record (the operator,
 rr-b20-record-9); its fate is the close triage's.
+
+*Dated note (2026-11-04, #805's delta round, rr-b20-record-12):* the local home is always among the
+homes, shortened and checked, even when `--home` names others (rr-b20-record-11). The refusal
+behind "checked" is a substring test, so a short or generic local home also refuses unrelated
+strings that contain it: with `HOME=/root`, a cited run holding `/srv/rootfs/x` or
+`/opt/root/...` is refused, and nothing is written. This fails closed. The workaround is to
+collect from a host whose home is distinctive. The arbiter ruled the code and the README's
+wording unchanged (rr-b20-record-12 (a)).

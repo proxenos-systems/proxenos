@@ -4268,9 +4268,17 @@ panoptest parser change, the operator's.)*
   - a path after a space (`root <root> is gone`) is now refused;
   - a root or home spelled with JSON's `\/` is now shortened, being the same decoded
     value.
-  `verdicts --home` (repeatable) was also added. S06, S09 and S16 were proved against
-  the replaced regex; the new mechanism's splice is cited in `4a56fa3c`'s message and
-  in owed t13/50. The tool's README states the current rule. The text above stands
+  `verdicts --home` (repeatable) was also added. The local home is always among the
+  homes, shortened and checked, and `--home` adds to it (`0329622c`). Object keys are
+  checked as well as values. S06, S09 and S16 were proved against the replaced regex.
+  The shipped mechanism's splices are under `results/transcripts/T13k/splices/delta/`:
+  - `20261104-225936Z-88557-000000`, two-host;
+  - `20261104-225951Z-89143-000000`, the Windows `\` gate;
+  - `20261104-230002Z-89771-000000`, verbatim Windows home;
+  - `20261104-230013Z-90420-000000`, the local home checked;
+  - `20261104-230022Z-91133-000000`, keys.
+  Each reads VIOLATED, and the control `20261104-225916Z-81211-000000` reads MET.
+  The sibling pin's splice is `20261104-222738Z-20555-000000`, VIOLATED. The tool's README states the current rule. The text above stands
   as recorded.
 
 *Close texts (2026-11-03, release-readiness/T13j — the referenced form, as T9's block above:
