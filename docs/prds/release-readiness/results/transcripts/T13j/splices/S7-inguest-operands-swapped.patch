@@ -1,0 +1,15 @@
+diff --git a/crates/proxenos-agent-entrypoint/src/seccomp_filter.rs b/crates/proxenos-agent-entrypoint/src/seccomp_filter.rs
+index 94c772e3..7a66f830 100644
+--- a/crates/proxenos-agent-entrypoint/src/seccomp_filter.rs
++++ b/crates/proxenos-agent-entrypoint/src/seccomp_filter.rs
+@@ -506,8 +506,8 @@ fn build_allowlist_program() -> Result<BpfProgram, String> {
+     let no_namespace_flag = SeccompCondition::new(
+         0,
+         SeccompCmpArgLen::Dword,
+-        SeccompCmpOp::MaskedEq(crate::CLONE_NAMESPACE_FLAGS),
+-        0,
++        SeccompCmpOp::MaskedEq(0),
++        crate::CLONE_NAMESPACE_FLAGS,
+     )
+     .map_err(|e| format!("clone condition: {e}"))?;
+     rules.insert(

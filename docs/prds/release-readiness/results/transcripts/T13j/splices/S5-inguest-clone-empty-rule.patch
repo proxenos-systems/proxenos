@@ -1,0 +1,17 @@
+diff --git a/crates/proxenos-agent-entrypoint/src/seccomp_filter.rs b/crates/proxenos-agent-entrypoint/src/seccomp_filter.rs
+index 94c772e3..6897bf86 100644
+--- a/crates/proxenos-agent-entrypoint/src/seccomp_filter.rs
++++ b/crates/proxenos-agent-entrypoint/src/seccomp_filter.rs
+@@ -510,10 +510,8 @@ fn build_allowlist_program() -> Result<BpfProgram, String> {
+         0,
+     )
+     .map_err(|e| format!("clone condition: {e}"))?;
+-    rules.insert(
+-        libc::SYS_clone as i64,
+-        vec![SeccompRule::new(vec![no_namespace_flag]).map_err(|e| format!("clone rule: {e}"))?],
+-    );
++    let _ = no_namespace_flag;
++    rules.insert(libc::SYS_clone as i64, Vec::new());
+ 
+     // SeccompFilter::new arg order is (rules, MISMATCH action, MATCH action,
+     // arch) — the default/mismatch action comes first. It returns the

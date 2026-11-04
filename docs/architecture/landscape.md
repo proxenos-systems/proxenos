@@ -552,9 +552,10 @@ allowed syscall set"). Proxenos's default tier is, if anything, ahead:
   denied unless named. Explicitly denies `io_uring_*`, `clone3`,
   `unshare`, `setns`, `keyctl`/`add_key`/`request_key`, `bpf`, `ptrace`,
   `mount`/`pivot_root`, and kexec/module ops, guarded by a negative test
-  (`default_profile_does_not_allow_keyctl`). One known gap: `clone` is
-  allow-listed without an argument filter, so its namespace flags reach the
-  surface the `unshare` denial closes (`future/0159`). This is the single
+  (`default_profile_does_not_allow_keyctl`). `clone` is allowed only without a
+  `CLONE_NEW*` flag (one argument rule on both Linux tiers, `future/0159`, resolved
+  2026-11-03), so it cannot reach the namespace surface the `unshare` denial
+  closes. This is the single
   highest-leverage primitive and the strongest posture of the three
   (MXC-via-bwrap reads as a denylist, which is fragile against kernel
   evolution; *medium confidence*, inferred from its docs. OpenShell's own
