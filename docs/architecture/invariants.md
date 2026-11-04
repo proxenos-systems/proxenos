@@ -1869,7 +1869,8 @@ See also `docs/architecture/sandboxing.md`,
   refuses the whole name. `allow_private_addresses` is the wider value: a child
   destination may carry it only when its subsuming parent does. A destination naming
   `localhost` (label-anchored) or a literal always-deny address is refused at the write
-  doors, never at decode; an update judges the destinations it adds or changes; a stored
+  doors, never at decode; an update judges the destinations it adds or changes; an
+  attenuation judges the destinations its child adds or changes beside its parent; a stored
   row it leaves unchanged is kept, still lists, and is refused at dial. A revocation or expiry that
   lands during resolution is judged before `allowed`; the pre-`200` re-judge still
   covers the connect. Pinned by
