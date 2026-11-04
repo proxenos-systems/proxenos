@@ -300,12 +300,18 @@ function withSplices(derivation, ids) {
   return set(derivation, "splices", splices, () => splices("{}"));
 }
 
+// A name two scopes register is refused, never resolved to the first: names
+// repeat across tracks (byzantion and gortyn each have an M8.5), and `build`
+// or `verdicts` aimed at the wrong scope's record reads the wrong close texts.
 function scopeOf(repo, scopes, name) {
+  const found = [];
   for (const scope of scopes) {
     const reg = loadRegistry(repo, scope);
-    if (name in reg.records) return { scope, reg };
+    if (name in reg.records) found.push({ scope, reg });
   }
-  throw new Error(`${name} is in no ${REGISTRY} — register its anchor first`);
+  if (found.length > 1) throw new Error(`${name} is registered in ${found.map((f) => f.scope).join(" and ")} — rename the new record`);
+  if (found.length === 0) throw new Error(`${name} is in no ${REGISTRY} — register its anchor first`);
+  return found[0];
 }
 
 export function build({ repo = REPO, scopes = SCOPES, record, rev, base, scrapeSplices = false, note }) {
@@ -972,6 +978,7 @@ function selfTest() {
     }
     const hole = collectVerdicts({ ...opts, record: "T1.2", show, from: [], home });
     if (JSON.stringify(hole.missing) !== JSON.stringify([r2]) || hole.lines.length !== 0) throw new Error(`self-test: a run found nowhere was not reported missing: ${JSON.stringify(hole)}`);
+    expectThrow("a record registered in two scopes", "is registered in results and results", () => collectVerdicts({ ...opts, scopes: [SCOPE, SCOPE], record: "T1.1", show, home }));
     expectThrow("a store answering for another run", "names run", () => collectVerdicts({ ...opts, record: "T1.1", show: () => run(r2, "met"), home }));
     base();
     g("add", "-A"); g("commit", "-qm", "the records; the PRD moved");
