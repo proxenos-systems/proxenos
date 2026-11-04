@@ -58,7 +58,9 @@ const verdictsFile = (scope, name) => join(scope, "transcripts", name, "evidence
 const VERDICT_KINDS = ["met", "violated", "instrument_error"];
 // A home directory on any host the fleet runs panoptest on: macOS, Linux,
 // Fedora Atomic's /var/home, Windows.
-const HOME_SHAPED = /\/(?:Users|home)\/[^/\\\s"]+|[A-Za-z]:\\Users\\[^\\\s"]+/i;
+// A match starts a path (the string's start, or after a character no path
+// name holds), so `fix/home/page-layout` or `a/users/b` is not a home.
+const HOME_SHAPED = /(?:^|[^A-Za-z0-9._~-])(?:(?:\/var)?\/(?:Users|home)\/[^/\\\s"]+|[A-Za-z]:\\Users\\[^\\\s"]+)/i;
 // The records registered before the verdicts file existed. They stay as they
 // were merged (a closed record takes dated notes only), so the check skips
 // them. Frozen: a record registered later is checked, and joining this set
@@ -386,17 +388,18 @@ export function collectVerdicts({ repo = REPO, scopes = SCOPES, record, show, fr
     const parsed = JSON.parse(text);
     if (parsed.run_id !== id) throw new Error(`the ${source} object for ${id} names run ${JSON.stringify(parsed.run_id)}`);
     const roots = [parsed.context?.git?.worktree_root, parsed.context?.config_root].filter((r) => typeof r === "string" && r.length > 1);
-    // A prefix is replaced only where a path component ends (a separator or
-    // the string's end), so a sibling sharing its spelling (`<root>-wt2`,
-    // `/rootfs` beside a home of `/root`) is never rewritten into another path.
+    // A prefix is replaced only where its last path component ends (the next
+    // character is none a path name holds, or the string's end), so a sibling
+    // sharing its spelling (`<root>-wt2`, `/rootfs` beside a home of `/root`)
+    // is never rewritten into another path, and `<root>:` or `<root> ` is.
     const at = (path, after) => new RegExp(path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + after, "g");
-    for (const r of [...new Set(roots)].sort((a, b) => b.length - a.length)) text = text.replace(at(JSON.stringify(r).slice(1, -1), String.raw`(?=/|\\|")`), "<worktree>");
-    if (home && home.length > 1) text = text.replace(at(JSON.stringify(home).slice(1, -1), String.raw`(?=/|\\|")`), "~");
+    for (const r of [...new Set(roots)].sort((a, b) => b.length - a.length)) text = text.replace(at(JSON.stringify(r).slice(1, -1), String.raw`(?![A-Za-z0-9._~-])`), "<worktree>");
+    if (home && home.length > 1) text = text.replace(at(JSON.stringify(home).slice(1, -1), String.raw`(?![A-Za-z0-9._~-])`), "~");
     // Read back as values, so a path spelled with other escapes is seen too.
     const strings = [];
     const walk = (v) => { if (typeof v === "string") strings.push(v); else if (v && typeof v === "object") Object.values(v).forEach(walk); };
     walk(JSON.parse(text));
-    const left = [...roots, ...(home && home.length > 1 ? [home] : [])].find((p) => strings.some((x) => at(p, String.raw`(?=[/\\]|$)`).test(x)));
+    const left = [...roots, ...(home && home.length > 1 ? [home] : [])].find((p) => strings.some((x) => at(p, String.raw`(?![A-Za-z0-9._~-])`).test(x)));
     if (left !== undefined) throw new Error(`the ${source} object for ${id} still holds the local path ${JSON.stringify(left)} after shortening — nothing written`);
     // Any other home directory too: a run copied from another host carries
     // that host's paths, which neither shortening knows.
@@ -438,7 +441,8 @@ function checkVerdicts(repo, scope, name, ids) {
   for (const id of new Set(seen)) if (!ids.includes(id)) problems.push(`${rel} holds ${id}, which the close texts do not cite`);
   // The same ids, once each, can still be out of order: the file is the
   // block's order, as `verdicts` writes it.
-  if (problems.length === 0 && seen.join(",") !== ids.join(",")) problems.push(`${rel}'s lines are not in the close texts' order`);
+  const sameIds = seen.length === ids.length && new Set(seen).size === seen.length && ids.every((id) => seen.includes(id));
+  if (sameIds && seen.join(",") !== ids.join(",")) problems.push(`${rel}'s lines are not in the close texts' order`);
   return problems;
 }
 
@@ -536,15 +540,15 @@ function validateRecord(repo, scope, reg, name, preVerdicts) {
     if (JSON.stringify(cited) !== JSON.stringify(derived.splices)) fail(`derivation.splices.run_ids_in_close_texts disagrees with the ${derived.splices.length} ids in the close texts`);
     if (rec.derivation.splices.count_in_close_texts !== cited.length) fail(`derivation.splices.count_in_close_texts is ${rec.derivation.splices.count_in_close_texts}, the list has ${cited.length}`);
   }
-  if (!preVerdicts.has(`${scope}/${name}`)) for (const p of checkVerdicts(repo, scope, name, derived.splices)) fail(p);
-  else {
-    // A closed record is never held to its close texts, but a verdicts file it
-    // carries (a dated salvage) is still checked line by line, so it cannot rot.
-    const dir = dirname(verdictsFile(scope, name));
-    if (existsSync(join(repo, dir))) {
-      for (const f of readdirSync(join(repo, dir)).sort()) {
-        if (/^verdicts.*\.jsonl$/.test(f)) for (const p of checkVerdictLines(repo, join(dir, f)).problems) fail(p);
-      }
+  const closed = preVerdicts.has(`${scope}/${name}`);
+  if (!closed) for (const p of checkVerdicts(repo, scope, name, derived.splices)) fail(p);
+  // A closed record is never held to its close texts, but every verdicts file
+  // it carries (a dated salvage) is checked line by line, so it cannot rot; so
+  // is any verdicts file beside an open record's own.
+  const dir = dirname(verdictsFile(scope, name));
+  if (existsSync(join(repo, dir))) {
+    for (const f of readdirSync(join(repo, dir)).sort()) {
+      if (/^verdicts.*\.jsonl$/.test(f) && (closed || f !== "verdicts.jsonl")) for (const p of checkVerdictLines(repo, join(dir, f)).problems) fail(p);
     }
   }
   return problems;
@@ -785,7 +789,12 @@ const USAGE = `usage: evidence.mjs build --record NAME --rev SHA --base FILE [--
 // registry) is an instrument gap, never a miss.
 export function showOutcome(id, { status, stdout, stderr, error }) {
   if (error) throw new InstrumentError(`panoptest: ${error.message}`);
-  if ([0, 2, 4].includes(status)) return stdout;
+  if ([0, 2, 4].includes(status)) {
+    let obj;
+    try { obj = JSON.parse(stdout); } catch { obj = null; }
+    if (obj !== null && typeof obj === "object" && typeof obj.run_id === "string") return stdout;
+    throw new InstrumentError(`panoptest show ${id} exited ${status} with no verdict object on stdout: ${stderr.trim()}`);
+  }
   if (status === 1 && stderr.includes("no stored run")) return null;
   throw new InstrumentError(`panoptest show ${id} exited ${status}: ${stderr.trim()}`);
 }
@@ -1024,7 +1033,6 @@ function selfTest() {
     }
     const hole = collectVerdicts({ ...opts, record: "T1.2", show, from: [], home });
     if (JSON.stringify(hole.missing) !== JSON.stringify([r2]) || hole.lines.length !== 0) throw new Error(`self-test: a run found nowhere was not reported missing: ${JSON.stringify(hole)}`);
-    expectThrow("a record registered in two scopes", "is registered in results and results", () => collectVerdicts({ ...opts, scopes: [SCOPE, SCOPE], record: "T1.1", show, home }));
     expectThrow("a store answering for another run", "names run", () => collectVerdicts({ ...opts, record: "T1.1", show: () => run(r2, "met"), home }));
     base();
     g("add", "-A"); g("commit", "-qm", "the records; the PRD moved");
@@ -1047,9 +1055,15 @@ function selfTest() {
     // worktree's `-wt2` neighbour is shortened as a home path, never turned
     // into `<worktree>-wt2`, and `<home>fs` is not the home.
     // Synthetic paths, so the case does not depend on where the temp dir is.
-    const siblings = `{"context":{"config_root":"/srv/h/wt"},"run_id":"${r1}","target":{"argv":["/srv/h/wt-wt2/y","/srv/hfs/z","/srv/h/wt"]},"verdict":{"kind":"met"}}`;
+    // A root or home followed by any character a path name cannot hold (`:`,
+    // a space) is shortened; a branch-like `fix/home/x` is not a home.
+    const siblings = `{"context":{"config_root":"/srv/h/wt"},"run_id":"${r1}","target":{"argv":["/srv/h/wt-wt2/y","/srv/hfs/z","/srv/h/wt","--root=/srv/h/wt:/x","root /srv/h/wt is gone","fix/home/page-layout"]},"verdict":{"kind":"met"}}`;
     const sib = collectVerdicts({ ...opts, record: "T1.1", show: () => siblings, home: "/srv/h" }).lines[0];
-    if (!sib.includes('"argv":["~/wt-wt2/y","/srv/hfs/z","<worktree>"]')) throw new Error(`self-test: a sibling path was rewritten: ${sib}`);
+    if (!sib.includes('"argv":["~/wt-wt2/y","/srv/hfs/z","<worktree>","--root=<worktree>:/x","root <worktree> is gone","fix/home/page-layout"]')) throw new Error(`self-test: a sibling path was rewritten: ${sib}`);
+    // A root outside any home, left in a spelling the shortening cannot see
+    // (JSON's `\/`): only the local-path refusal catches it.
+    const hidden = `{"context":{"config_root":"/srv/r/wt"},"run_id":"${r1}","target":{"argv":["\\/srv\\/r\\/wt\\/x"]},"verdict":{"kind":"met"}}`;
+    expectThrow("a root outside any home, escaped", 'still holds the local path "/srv/r/wt"', () => collectVerdicts({ ...opts, record: "T1.1", show: () => hidden, home: "/srv/h" }));
     // Another host's home directory, which neither shortening knows.
     for (const other of ["/home/box/fleet/x", "/var/home/box/fleet/x", "/Users/someone/x", "C:\\Users\\someone\\x"]) {
       const boxed = run(r1, "met").replace('"argv": ["cargo", ', `"argv": ["cargo", ${JSON.stringify(other)}, `);
@@ -1114,6 +1128,11 @@ function selfTest() {
     withVerdicts(`{"id":"${r1}",`); expectFail("a line that is not JSON", ":1 is not JSON");
     const v21 = verdictsFile(SCOPE, "T2.1");
     base(); w(v21, wantVerdicts[v21].split("\n").filter(Boolean).reverse().join("\n") + "\n"); expectFail("verdicts out of the close texts' order", "not in the close texts' order");
+    // Reordered AND one line malformed: both are reported in one run.
+    base(); w(v21, [line(r4, "show", "met").replace('"kind":"met"', '"kind":"passed"'), line(r3, "show", "instrument_error")].join(""));
+    { const p = validate(opts); if (!p.some((m) => m.includes('verdict.kind is "passed"')) || !p.some((m) => m.includes("not in the close texts' order"))) throw new Error(`self-test: a reordered file with a bad line reported ${JSON.stringify(p)}`); refused += 1; }
+    // A verdicts file beside an open record's own is checked line by line too.
+    base(); w(join(dirname(v11), "verdicts-salvaged.jsonl"), line(r2, "show", "met") + line(r2, "show", "met")); expectFail("an open record's malformed extra verdicts file", "verdicts-salvaged.jsonl: duplicate line for");
     // A record registered before the file existed is skipped, and only that one.
     base(); rmSync(join(root, v11));
     const elsewhere = validate({ ...opts, preVerdicts: new Set(["other/T1.1"]) });
@@ -1134,10 +1153,13 @@ function selfTest() {
     w(join(dirname(v11), "verdicts-salvaged.jsonl"), line(r2, "show", "met") + line(r2, "show", "met"));
     if (!validate(closed).some((m) => m.startsWith("T1.1: ") && m.includes("duplicate line for"))) throw new Error("self-test: a closed record's malformed salvage was not refused");
     refused += 1;
-    // A name two scopes register is refused by validate, as by scopeOf.
-    base();
-    if (!validate({ ...opts, scopes: [SCOPE, SCOPE] }).some((m) => m.includes("registered in results and results"))) throw new Error("self-test: validate passed a name two scopes register");
+    // A name two scopes register is refused by validate, as by scopeOf: a real
+    // second scope whose registry also names T1.1.
+    base(); w(`results2/${REGISTRY}`, JSON.stringify({ ...reg, records: { "T1.1": reg.records["T1.1"] } }));
+    if (!validate({ ...opts, scopes: [SCOPE, "results2"] }).some((m) => m === "T1.1: registered in results and results2 — rename the new record")) throw new Error("self-test: validate passed a name two scopes register");
     refused += 1;
+    expectThrow("a record registered in two scopes", "is registered in results and results2", () => collectVerdicts({ ...opts, scopes: [SCOPE, "results2"], record: "T1.1", show, home }));
+    rmSync(join(root, "results2"), { recursive: true });
 
     base(); w(`${SCOPE}/T1.1.jsonl`, built["T1.1"] + built["T1.1"]); expectFail("two JSON lines", "exactly one JSON line");
     base(); rmSync(join(root, SCOPE, "T1.2.jsonl")); expectFail("a registered record that is gone", "record missing");
@@ -1188,13 +1210,16 @@ function selfTest() {
 
     // `show`'s exit code is the stored verdict: every arm is collected, the
     // store's miss falls through to `--from`, and nothing else is a miss.
-    const outcome = (status, stderr, error) => { try { return showOutcome("i", { status, stdout: "{}", stderr, error }); } catch (e) { return e instanceof InstrumentError ? "gap" : "other"; } };
-    const table = [[0, "", undefined, "{}"], [2, "", undefined, "{}"], [4, "", undefined, "{}"],
-      [1, "panoptest: no stored run `i` (see `panoptest runs`)", undefined, null],
-      [1, "panoptest: no panoptest.toml in `/x` (--root names the directory holding it)", undefined, "gap"],
-      [3, "", undefined, "gap"], [null, "", new Error("spawnSync panoptest ENOENT"), "gap"]];
-    for (const [status, stderr, error, want] of table) {
-      if (outcome(status, stderr, error) !== want) throw new Error(`self-test: show exit ${status} (${JSON.stringify(stderr)}) read as ${JSON.stringify(outcome(status, stderr, error))}, not ${JSON.stringify(want)}`);
+    const obj = '{"run_id":"i"}';
+    const outcome = (status, stdout, stderr, error) => { try { return showOutcome("i", { status, stdout, stderr, error }); } catch (e) { return e instanceof InstrumentError ? "gap" : "other"; } };
+    const table = [[0, obj, "", undefined, obj], [2, obj, "", undefined, obj], [4, obj, "", undefined, obj],
+      [4, "", "panoptest: meta.json is corrupt", undefined, "gap"], [2, "not json", "", undefined, "gap"],
+      [1, "", "panoptest: no stored run `i` (see `panoptest runs`)", undefined, null],
+      [1, "", "panoptest: no panoptest.toml in `/x` (--root names the directory holding it)", undefined, "gap"],
+      [3, "", "", undefined, "gap"], [null, "", "", new Error("spawnSync panoptest ENOENT"), "gap"]];
+    for (const [status, stdout, stderr, error, want] of table) {
+      const got = outcome(status, stdout, stderr, error);
+      if (got !== want) throw new Error(`self-test: show exit ${status} (${JSON.stringify(stdout)}, ${JSON.stringify(stderr)}) read as ${JSON.stringify(got)}, not ${JSON.stringify(want)}`);
       refused += 1;
     }
 
