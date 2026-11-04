@@ -185,9 +185,9 @@ arbitrary = { version = "1.4", features = ["derive"] }
 static_assertions = "1.1"
 # gortyn/3.1 (P3-8): a seedable CSPRNG for deterministic fixture keys in the
 # ssh-agent broker's `generators` feature (test/fuzz only, never a runtime
-# dep). The 0.3 line is the rand_core 0.6 one that ssh-key/ed25519-dalek/p256
-# take an `impl CryptoRngCore` from; 0.9 is a different rand_core. Already
-# transitive in the lock (via rand 0.8); MIT/Apache-2.0.
+# dep). The 0.3 line is the rand_core 0.6 one that ssh-key/ed25519-dalek (and
+# ssh-key's own p256 0.13) take an `impl CryptoRngCore` from; 0.9 is a
+# different rand_core. Already transitive in the lock (via rand 0.8); MIT/Apache-2.0.
 rand_chacha = "0.3"
 # v1.0/phase-2 (2.5, dev-only): an in-process HTTP mock server. The oMLX adapter
 # integration test stands up a wiremock instance serving the committed 0.4.2

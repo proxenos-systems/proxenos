@@ -137,8 +137,8 @@ proxenos-types.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "time", "sync", "process"] }
 # gortyn/6.4b: `OsRng`, the per-ask 32-byte nonce the approval factor signs
 # over. Promoted from dev-dependencies; graph-neutral — rand_core 0.6 is
-# already in the shipped graph through p256 (proxenos-grants, proxenos-kernel,
-# the broker) and proxenos-mesh-cert.
+# already in the shipped graph through ssh-key and rsa (the broker) and
+# proxenos-mesh-cert.
 rand_core.workspace = true
 # gortyn/6.4c: the sheet names a destination by the host key the operator's
 # own known_hosts holds for it (P6-24), decoding each line's key. Promoted

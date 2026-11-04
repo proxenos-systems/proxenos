@@ -201,7 +201,7 @@ where
     // SAFETY: `pidfd` is an `OwnedFd` moved into the AsyncFd, which then
     // solely owns the open fd for its whole life (RUSTSEC-2026-0386's
     // contract for `register`).
-    let async_fd = match unsafe { AsyncFd::register(pidfd) }.map_err(std::io::Error::from) {
+    let async_fd = match unsafe { AsyncFd::register(pidfd) } {
         Ok(fd) => fd,
         Err(e) => {
             tracing::error!(
