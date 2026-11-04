@@ -23,15 +23,24 @@
 # so it too is keyed by the `^native_linux::` test-name prefix below, not the
 # old `binary(native_linux)` filter.
 #
-# Plain `cargo test` (no nextest) stays correct independently: it runs binaries
-# one-at-a-time and each hazard test either holds the in-process guard or
-# declines to run. The decliners: proxenos-ipc's `accept_resilience` lowers the
-# PROCESS's `RLIMIT_NOFILE`, which no in-process guard can make safe for the
-# sibling tests sharing that binary's threads; proxenos-daemon's
-# hard-core-limit-0 warning tests (`approval::declines_outside_nextest`) lower
-# the process's hard core limit, which nothing unprivileged raises again, or
-# spend a once-per-process latch; proxenos-avf's two `declines_outside_nextest`
-# pins observe process-wide descriptor numbers and counts
+# cargo-nextest is the supported runner for the workspace: one process per test.
+# Plain `cargo test` on a workspace crate is NOT a supported path — a shared test
+# binary may skip or fail a pin that observes a process-wide effect (an rlimit,
+# descriptor numbers and counts, tracing's per-callsite interest cache). The
+# `NEXTEST`-gated decliners below stay as courtesy skips for an IDE's "run test";
+# a new pin tests the DECISION instead (a pure function, table-tested) and needs
+# no decline, unless its claim IS a process-wide effect, in which case it is
+# listed here. Plain `cargo test` remains the runner only where CI uses it:
+# doctests (`--doc`), `proxenos-app --lib`, the two out-of-workspace C-interface
+# shims, and `ee/`; none of those carries a hazard pin.
+#
+# The decliners: proxenos-ipc's `accept_resilience` lowers the PROCESS's
+# `RLIMIT_NOFILE`, which no in-process guard can make safe for the sibling
+# tests sharing that binary's threads; proxenos-daemon's hard-core-limit-0
+# warning tests (`approval::declines_outside_nextest`) lower the process's hard
+# core limit, which nothing unprivileged raises again, or spend a
+# once-per-process latch; proxenos-avf's two `declines_outside_nextest` pins
+# observe process-wide descriptor numbers and counts
 # (`console_ends_close_with_the_configuration`,
 # `a_failed_build_leaves_no_console_descriptor`), which a sibling thread would
 # disturb (its log-level pins read the pure `refusal_level` table instead and

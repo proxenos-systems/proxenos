@@ -17,12 +17,12 @@
 #                            checks (~6 s warm; ALSO run by the full tier)
 #
 # `fast` is for quick iteration during a change; the FULL gate is what a commit
-# must pass. The test gate uses cargo-nextest when present (honoring the
-# serial-sandboxes group in .config/nextest.toml). The full tier ALSO runs
-# `cargo test --doc` — nextest does not run doctests, and the workspace's
-# executable doctests are normative compile_fail structural guards. Both tiers
-# fall back to `cargo test --workspace` (doctests included) when nextest is not
-# installed.
+# must pass. The test gate runs cargo-nextest, the workspace runner (honoring
+# the serial-sandboxes group in .config/nextest.toml); without it, full and
+# fast refuse (exit 2) rather than fall back to plain `cargo test`, which is
+# not a supported path for the workspace (.config/nextest.toml). The full tier
+# ALSO runs `cargo test --doc` — nextest does not run doctests, and the
+# workspace's executable doctests are normative compile_fail structural guards.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -306,9 +306,8 @@ if command -v cargo-nextest >/dev/null 2>&1; then
     run "doctests"     cargo test --doc "${workspace[@]}"
   fi
 else
-  echo "NOTE  cargo-nextest not found; using cargo test --workspace (doctests included)."
-  echo "NOTE  The nextest-only pins self-skip here, so this run does not prove them (.config/nextest.toml lists them)."
-  run "test"           cargo test "${workspace[@]}"
+  echo "gate.sh needs cargo-nextest (the workspace runner): cargo install cargo-nextest --locked" >&2
+  exit 2
 fi
 if [ "$tier" = full ]; then
   run "doc" env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps "${workspace[@]}"
