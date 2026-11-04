@@ -1,0 +1,32 @@
+# T13k splices — B20's verifier batches (head 8de54fb8)
+
+The seven patches below are the ones the non-author verifiers applied, byte for byte, in the runs
+T13k's close texts cite. Each was applied with `git apply` to a clean tree at 8de54fb8, run once
+under panoptest `discriminate`, and reversed. The superseded author runs of S5–S7 are cited by id
+only, in the close-text block.
+
+| Patch | sha256 | Verifier run (MET) | Host |
+|---|---|---|---|
+| `S1-f10-attenuate-whole-policy.patch` | `23798dc96f902830da0b44e510babaa1a04e69105e8a8b0c43c1d75ebc945814` | `20261104-060646Z-9740-000000` | mac-dev |
+| `S2-f6-no-resolve-deadline.patch` | `d703bf8f51c18d14c03b28dbc783a503e1fb5cd27ddba9f94206024729a2f9da` | `20261104-060718Z-11137-000000` | mac-dev |
+| `S3-f6-lookup-drops-its-permit.patch` | `f9df6b2085e2f308e5ea4723cd8ad6f1c4f5b48d6e33fb385ef9cb5a06cc4a87` | `20261104-060754Z-13225-000000` | mac-dev |
+| `S4-f7-shared-iterator-drops-the-http-gate.patch` | `1060f691db374eae5e8b51d22af7a2fd00bad97888cb43e3cea3b89db0c451a3` | `20261104-060823Z-16962-000000` | mac-dev |
+| `S5-f2-g1-admitted-protocol-pinned-to-https.patch` | `d19cca73450d340e76efca137fad11f45d396d5b4f2dc94a29ff9ac3976baafb` | `20261104-062528Z-857517-000000` | odin |
+| `S6-f2-g1-identityagent-line-dropped.patch` | `5a6ac4676bf045e836179b1240a2c3721f75e0c4a51e527faaeeff7c64e27255` | `20261104-062543Z-863271-000000` | odin |
+| `S7-f2-g1-presence-checked-once-per-connection.patch` | `51c92ad6ad3a103b703483caf84fc740bc96870a04a870bd418b78c6fc500a61` | `20261104-062557Z-868761-000000` | odin |
+
+Controls (no patch, VIOLATED): mac-dev `20261104-060858Z-22282-000000` (S1–S4's three pins, 3
+passed); odin `20261104-062651Z-876257-000000` (G1, 1 passed).
+
+The patches B20-S1, B20-S2 and B20-S3 in the dated notes under T13g's block are the files `S1`,
+`S2` and `S3` here; the B20- prefix there keeps them apart from T13g's own `S*` splices.
+
+- `verifier-predictions-odin.md` is the odin batch's predictions, frozen before the verifier's runs:
+  sha256 `d8cefb934658c928c86190c12d8c3b40baa160ade32e7003c9bf1682f745415f`, file mtime
+  2026-11-03 22:19:13 PST. Its "Predicted" columns are predictions; the observed verdicts are in
+  the close texts and `../evidence/verdicts.jsonl`. The `~/fleet/…` tree and `~/.fleet-toolchain-env`
+  it names are the session's working paths on odin.
+- `odin-hashes.txt` is each odin-spliced file's sha256 at the head and under its splice.
+- The Mac batch's predictions and its verifier's report (each observed failure recorded as matching
+  its prediction) are not checked in; they are kept in the operator's archive with the run
+  directories.

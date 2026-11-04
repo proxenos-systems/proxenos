@@ -1210,6 +1210,13 @@ per-gate rulings close this list.
   record. This is a disclosed gap, not an exemption (rr-main-findings-9). The odin runs'
   path spelling is owed t13/47. G4 is unchanged: the 2026-10-29 note below stands. The
   text above stands as recorded.
+  *Dated note (2026-11-04, release-readiness/T13k):* the verifier's four runs above now
+  have a registered record, release-readiness T13k (`docs/prds/release-readiness/README.md`,
+  `results/T13k.jsonl`), whose evidence carries their verdicts; the three patches and the
+  frozen predictions are in the repository under
+  `docs/prds/release-readiness/results/transcripts/T13k/splices/`. The operator ruled on
+  2026-11-04 that these runs get a record, which reverses the disclosed-gap reading of
+  rr-main-findings-9. The odin path spelling stays owed t13/47.
 - **P3-18 — the G3 baseline.** Shipped:
   `g3_brokered_sign_latency_vs_direct_upstream` — the same raw client and
   SSHSIG request N = 30 times through `agent.sock` and through the relay to

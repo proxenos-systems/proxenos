@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-sandbox/src/egress/proxy.rs b/crates/proxenos-sandbox/src/egress/proxy.rs
+index 26611c8b..c0a46ec8 100644
+--- a/crates/proxenos-sandbox/src/egress/proxy.rs
++++ b/crates/proxenos-sandbox/src/egress/proxy.rs
+@@ -594,7 +594,7 @@ async fn resolve_and_judge(
+         let _held = held;
+         answer.await
+     });
+-    let answer = match tokio::time::timeout(proxy.resolve_deadline, lookup).await {
++    let answer = match Ok::<_, ()>(lookup.await) {
+         Ok(Ok(answer)) => answer,
+         Ok(Err(e)) => {
+             tracing::warn!(error = %e, host, port, "egress name lookup task failed; refused");
