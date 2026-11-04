@@ -22,7 +22,7 @@ bound would leave every test green. The Windows backend has such a rig.
 - **The AVF switch (`proxenos_sandbox::AVF_HARNESS_IMAGE`) does not turn on while this item is
   Owed.** While it is off, no product sandbox carries an image, and both arms are inert.
 - What is pinned: destroy's flush (W5/W6's `late`) and D9's completing flush (its `late`, now
-  with a < 500 ms bound).
+  with a < 200 ms bound).
 
 ## Candidate fixes (unverified)
 

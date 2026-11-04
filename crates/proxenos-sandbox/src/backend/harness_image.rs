@@ -217,8 +217,10 @@ impl OpenedImage {
 #[cfg(target_os = "macos")]
 impl ReleasedImage {
     /// After the start: the framework holds its lock on the file it opened, so
-    /// this descriptor must find the lock HELD, which proves the framework
-    /// opened the file the pre-check judged. A lock it CAN take has two readings
+    /// this descriptor must find the lock HELD on the file the pre-check judged.
+    /// That shows SOME holder has the judged file, not that the holder is the
+    /// framework: a same-uid process holding the judged inode's descriptor across
+    /// a swap would pass it (a recorded residual of #804's review). A lock it CAN take has two readings
     /// this check cannot tell apart: the path named another file when the
     /// framework opened it, or the framework took no flock-visible lock on it.
     /// Both refuse, as `Backend` (not the caller's spec), and the lock taken drops
