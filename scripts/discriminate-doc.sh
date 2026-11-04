@@ -7,19 +7,22 @@
 #
 #   scripts/discriminate-doc.sh <package> <filter>
 #
-# runs `cargo test --doc -p <package> -- <filter>` and judges libtest's last
-# `test result:` line. Exit 0 (MET) only when at least one doctest was
-# selected and at least one FAILED; `selected N, failed 0` exits 1 (VIOLATED).
+# runs `cargo test --doc -p <package> -- <filter>` and judges the sum over
+# libtest's `test result:` lines. Exit 0 (MET) only when at least one doctest
+# was selected and at least one FAILED; `selected N, failed 0` exits 1
+# (VIOLATED).
 #
 # The suite's parser is generic: panoptest sees only how this process ended.
 # An exit code, any exit code, reads MET or VIOLATED, so an instrument fault
-# (zero doctests selected, or no `test result:` line because the doctest build
-# broke) must not exit at all: it prints its `INSTRUMENT:` line and then
-# SIGKILLs itself, and panoptest records a signal death as `instrument_error`
-# (reason `tool_error`). KILL because no inherited disposition can catch or
-# ignore it. The line is written before the kill, so it is in the run's
-# stdout.log; it is what tells a zero-selected filter from a broken build.
-# Unix only: on a Windows `sh` the self-kill may surface as an exit code.
+# (zero doctests selected, no `test result:` line because the doctest build
+# broke, or a result line whose counts do not parse) must not exit at all: it
+# prints its `INSTRUMENT:` line and then SIGKILLs itself, and panoptest
+# records a signal death as `instrument_error` (reason `tool_error`). KILL
+# because no inherited disposition can catch or ignore it. The line is
+# written before the kill, so it is in the run's stdout.log; it is what tells
+# a zero-selected filter from a broken build.
+# Unix only (a shell script and a POSIX signal): run doctest proofs on the
+# Mac or a Linux box.
 #
 # The table over this logic is scripts/discriminate-doc-table.sh.
 
@@ -30,10 +33,22 @@ instrument() {
 
 out="$(cargo test --doc -p "$1" -- "$2" 2>&1)"
 printf '%s\n' "$out"
-line="$(printf '%s\n' "$out" | grep -E '^test result:' | tail -1)"
-if [ -z "$line" ]; then instrument "no libtest result line (the doctest build failed?)"; fi
-passed="$(printf '%s\n' "$line" | sed -nE 's/.* ([0-9]+) passed.*/\1/p')"
-failed="$(printf '%s\n' "$line" | sed -nE 's/.* ([0-9]+) failed.*/\1/p')"
+lines="$(printf '%s\n' "$out" | grep -E '^test result:')"
+if [ -z "$lines" ]; then instrument "no libtest result line (the doctest build failed?)"; fi
+# Edition 2024 rustdoc runs merged doctests and standalone ones (compile_fail
+# among them) as two libtest passes, each with its own result line: a crate
+# holding both kinds prints two, so every line counts, not the last.
+passed=0 failed=0
+while IFS= read -r line; do
+  p="$(printf '%s\n' "$line" | sed -nE 's/.* ([0-9]+) passed.*/\1/p')"
+  f="$(printf '%s\n' "$line" | sed -nE 's/.* ([0-9]+) failed.*/\1/p')"
+  case "$p:$f" in
+    :* | *: | *[!0-9:]*) instrument "could not read the counts from: $line" ;;
+  esac
+  passed=$((passed + p)) failed=$((failed + f))
+done <<EOF
+$lines
+EOF
 if [ $((passed + failed)) -eq 0 ]; then instrument "filter '$2' selected zero doctests"; fi
 echo "discriminate-doc: selected $((passed + failed)), failed $failed"
 [ "$failed" -gt 0 ]

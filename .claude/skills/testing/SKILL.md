@@ -287,14 +287,16 @@ build the same way before it re-verifies.
 - **A doctest pin** (a `compile_fail` guard; nextest runs no doctests) takes
   `discriminate-doc --param package=<crate> --param filter=<substring of the
   doctest name>`. Its parser is generic (exit code only), so
-  `scripts/discriminate-doc.sh` checks selection itself: MET means at least
-  one selected doctest FAILED; VIOLATED means `selected N, failed 0`. Zero
-  selected or a broken build prints `INSTRUMENT:` and then SIGKILLs itself,
-  which panoptest records as `instrument_error` with reason `tool_error`: the
-  `INSTRUMENT:` line names the fault, and the metrics count it with real tool
-  faults. Unix only (a Windows `sh` self-kill may read VIOLATED): run doctest
-  proofs on the Mac or a Linux box. `scripts/discriminate-doc-table.sh` (the
-  `discriminate-doc-table` suite) pins all four endings. Cite the
+  `scripts/discriminate-doc.sh` checks selection itself, summing every
+  `test result:` line (edition 2024 runs merged and standalone doctests as
+  two libtest passes): MET means at least one selected doctest FAILED;
+  VIOLATED means `selected N, failed 0`. Zero
+  selected, a broken build or unparsable counts prints `INSTRUMENT:` and then
+  SIGKILLs itself, which panoptest records as `instrument_error` with reason
+  `tool_error`: the `INSTRUMENT:` line names the fault, and the metrics count
+  it with real tool faults. Unix only (a shell script and a POSIX signal): run
+  doctest proofs on the Mac or a Linux box. `scripts/discriminate-doc-table.sh` (the
+  `discriminate-doc-table` suite) pins every ending. Cite the
   `discriminate-doc: selected N, failed M` line for every run, the control
   included. A splice that breaks the crate's build (a `missing_docs` field,
   say) proves nothing: it reads as that instrument line.
