@@ -599,12 +599,13 @@ impl NativeMacOsVmBackend {
             Self::cpu_count_and_effective(spec.limits.cpu_millicores);
         // The attached image and the spec's image mount (whose disk token rides
         // `cmdline`) must agree: a guest told to mount a `/dev/vdb` that was never
-        // attached fails its setup.
+        // attached fails its setup, and a different path attaches an unjudged file.
         debug_assert_eq!(
-            harness_image.is_some(),
-            spec.mounts
-                .iter()
-                .any(|m| matches!(m, Mount::HarnessImage { .. })),
+            harness_image,
+            spec.mounts.iter().find_map(|m| match m {
+                Mount::HarnessImage { image, .. } => Some(image.as_path()),
+                _ => None,
+            }),
             "build_vm: the harness image argument and the spec's image mount disagree"
         );
         // Per-bind virtio-fs shares: each `VirtioShare` exposes a host
@@ -1112,8 +1113,9 @@ impl NativeMacOsVmBackend {
 
         // R5, verify after start (arbiter ruling on rr-avf-harness-image-1,
         // Q-a): the framework now holds its lock on the file it opened by path;
-        // `confirm_held_by_attach` refuses unless that is the file the
-        // pre-check judged, and the started VM is rolled back.
+        // `confirm_held_by_attach` refuses unless the file the pre-check judged
+        // is held (by the framework, barring a same-uid holder: #804's recorded
+        // residual), and the started VM is rolled back.
         if let (Some(released), Some(path)) = (image_check, image_path)
             && let Err(err) = released.confirm_held_by_attach(path)
         {

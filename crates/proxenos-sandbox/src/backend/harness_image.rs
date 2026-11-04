@@ -448,7 +448,8 @@ mod tests {
             assert!(super::super::held_by_attach(Err(rustix::io::Errno::WOULDBLOCK), path).is_ok());
             match super::super::held_by_attach(Ok(()), path) {
                 Err(SandboxError::Backend(m)) => {
-                    assert!(m.contains("is not held by the VM after its start"), "{m}")
+                    assert!(m.contains("is not held by the VM after its start"), "{m}");
+                    assert!(m.contains("/c/rid/harness_image"), "{m}");
                 }
                 other => panic!("a lock taken must refuse as not held: {other:?}"),
             }
