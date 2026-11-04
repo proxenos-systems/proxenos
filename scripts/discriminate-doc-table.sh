@@ -10,8 +10,9 @@
 # exited 3 and read VIOLATED, the same verdict as a real control. A caught
 # splice exits 0 (MET), a control exits 1 (VIOLATED), each with its counts
 # line, and the counts sum over every `test result:` line (edition 2024 prints
-# one per libtest pass). An empty filter or one holding whitespace ends the
-# same way before cargo runs (the fake records no call).
+# one per libtest pass). An empty filter, one holding whitespace or one
+# starting with `-` ends the same way before cargo runs (the fake records no
+# call), and so does a cargo exit status that disagrees with the counts.
 #
 # A shell's `$?` reads 137 both for a SIGKILL death and for a plain `exit 137`,
 # and panoptest reads the second as VIOLATED; so each row runs the script
@@ -81,6 +82,15 @@ row "an empty filter: SIGKILL before cargo runs" \
 row "a filter holding whitespace: SIGKILL before cargo runs" \
   $'test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s' 0 \
   "killed by signal 9" "INSTRUMENT: filter 'line 232' holds whitespace; the doctest runner splits it into words and selects any match" "line 232" ""
+row "a filter libtest takes for an option: SIGKILL before cargo runs" \
+  $'test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s' 0 \
+  "killed by signal 9" "INSTRUMENT: filter '--include-ignored' starts with '-'; libtest reads it as an option, not a filter" "--include-ignored" ""
+row "cargo failed but the counts show no failure: SIGKILL" \
+  $'running 1 test\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s' 101 \
+  "killed by signal 9" "INSTRUMENT: cargo exited 101 although no counted doctest failed (a pass that did not report?)"
+row "cargo succeeded but the counts show a failure: SIGKILL" \
+  $'running 2 tests\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s' 0 \
+  "killed by signal 9" "INSTRUMENT: cargo exited 0 although 1 doctest(s) failed"
 row "zero doctests selected: SIGKILL after the INSTRUMENT line" \
   $'running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s' 0 \
   "killed by signal 9" "INSTRUMENT: filter 'some_filter' selected zero doctests"

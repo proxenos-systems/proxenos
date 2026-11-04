@@ -37,14 +37,18 @@ instrument() {
 
 # The doctest runner splits a filter on whitespace and selects a doctest that
 # matches ANY word (`line 232` selects every doctest with `line` in its name),
-# and an empty filter selects every doctest: either way the counts can include
-# doctests the splice never targeted, and the counts line looks normal.
+# and an empty filter selects every doctest, as does one that libtest takes for
+# an option (`--include-ignored`, `-q`): each way the counts can include
+# doctests the splice never targeted, and the counts line looks normal. A
+# doctest name begins with its path, so no real filter starts with `-`.
 case "$2" in
   "") instrument "filter is empty; a doctest proof names its target" ;;
+  -*) instrument "filter '$2' starts with '-'; libtest reads it as an option, not a filter" ;;
   *[[:space:]]*) instrument "filter '$2' holds whitespace; the doctest runner splits it into words and selects any match" ;;
 esac
 
 out="$(cargo test --doc -p "$1" -- "$2" 2>&1)"
+rc=$?
 printf '%s\n' "$out"
 lines="$(printf '%s\n' "$out" | grep -E '^test result:')"
 if [ -z "$lines" ]; then instrument "no libtest result line (the doctest build failed?)"; fi
@@ -63,5 +67,10 @@ done <<EOF
 $lines
 EOF
 if [ $((passed + failed)) -eq 0 ]; then instrument "filter '$2' selected zero doctests"; fi
+# cargo exits nonzero exactly when a doctest failed (101) or the run broke; a
+# disagreement with the counts means some pass did not report, so neither
+# side is trusted.
+if [ "$failed" -eq 0 ] && [ "$rc" -ne 0 ]; then instrument "cargo exited $rc although no counted doctest failed (a pass that did not report?)"; fi
+if [ "$failed" -gt 0 ] && [ "$rc" -eq 0 ]; then instrument "cargo exited 0 although $failed doctest(s) failed"; fi
 echo "discriminate-doc: selected $((passed + failed)), failed $failed"
 [ "$failed" -gt 0 ]
