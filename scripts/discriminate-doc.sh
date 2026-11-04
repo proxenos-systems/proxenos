@@ -44,7 +44,14 @@ instrument() {
 # an option (`--include-ignored`, `-q`): each way the counts can include
 # doctests the splice never targeted, and the counts line looks normal. A
 # doctest name begins with its path, so no real filter starts with `-`.
-[ -n "$1" ] || instrument "package is empty; a doctest proof names its crate"
+# The package is one cargo package name: empty, whitespace or a leading `-`
+# would reach cargo as no package, several, or an option, and be blamed on a
+# broken doctest build.
+case "$1" in
+  "") instrument "package is empty; a doctest proof names its crate" ;;
+  *[[:space:]]*) instrument "package '$1' holds whitespace; a doctest proof names one crate" ;;
+  -*) instrument "package '$1' starts with '-'; cargo reads it as an option" ;;
+esac
 case "$2" in
   "") instrument "filter is empty; a doctest proof names its target" ;;
   -*) instrument "filter '$2' starts with '-'; libtest reads it as an option, not a filter" ;;

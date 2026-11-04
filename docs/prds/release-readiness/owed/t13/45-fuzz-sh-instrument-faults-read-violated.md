@@ -22,9 +22,11 @@ killed" among the generic parser's `instrument_error` sources.
 ## Bounds
 
 - CI calls `scripts/fuzz.sh` directly, not through panoptest, and there any nonzero
-  exit fails the step; a self-kill reads as exit 137 there, which changes nothing for CI.
-- `scripts/fuzz-sh-table.sh` pins `instrument()`'s exit status today; it would need
-  the wait-status reading `scripts/discriminate-doc-table.sh` uses.
+  exit fails the step, so a self-kill (exit 137 to the step) fails it just as exit 3 does.
+- CI's fuzz lane also runs `scripts/fuzz-sh-table.sh` (ci.yml's "fuzz.sh's own table"
+  step), whose instrument rows assert exit status 3 by number: the self-kill turns
+  them red until the table reads the wait status the way
+  `scripts/discriminate-doc-table.sh` does. The fix changes both in one commit.
 
 ## Candidate fixes
 

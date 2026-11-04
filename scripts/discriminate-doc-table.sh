@@ -10,8 +10,8 @@
 # exited 3 and read VIOLATED, the same verdict as a real control. A caught
 # splice exits 0 (MET), a control exits 1 (VIOLATED), each with its counts
 # line, and the counts sum over every `test result:` line (edition 2024 prints
-# one per libtest pass). An empty package, or an empty filter, one holding
-# whitespace or one starting with `-`, ends the same way before cargo runs
+# one per libtest pass). A package or filter that is empty, holds whitespace
+# or starts with `-` ends the same way before cargo runs
 # (the fake records no call), and so does a cargo exit status that disagrees
 # with the counts. Unix only, like the script it pins.
 #
@@ -33,6 +33,7 @@ cd "$(dirname "$0")/.."
 if ! command -v python3 >/dev/null; then
   echo "INSTRUMENT: python3 not on PATH (each row reads the wait status through it)"
   kill -KILL $$
+  exit 3 # reached only if the self-kill failed: an exit code, never MET
 fi
 
 T="$(mktemp -d)"
@@ -59,6 +60,7 @@ print(f"killed by signal {-r.returncode}" if r.returncode < 0 else f"exited {r.r
 }
 
 # row <name> <fake output> <fake exit> <want ending> <want last script line>
+# (a row refused before cargo runs passes an empty fake output: never read)
 #     [<filter> <want cargo args, empty when cargo must not run> [<package>]]
 row() {
   local name="$1" want_status="$4" want_last="$5" out status last args
@@ -80,16 +82,22 @@ row() {
 }
 
 row "an empty package: SIGKILL before cargo runs" \
-  $'test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s' 0 \
+  '' 0 \
   "killed by signal 9" "INSTRUMENT: package is empty; a doctest proof names its crate" some_filter "" ""
+row "a package holding whitespace: SIGKILL before cargo runs" \
+  '' 0 \
+  "killed by signal 9" "INSTRUMENT: package 'a b' holds whitespace; a doctest proof names one crate" some_filter "" "a b"
+row "a package starting with '-': SIGKILL before cargo runs" \
+  '' 0 \
+  "killed by signal 9" "INSTRUMENT: package '-q' starts with '-'; cargo reads it as an option" some_filter "" "-q"
 row "an empty filter: SIGKILL before cargo runs" \
-  $'test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s' 0 \
+  '' 0 \
   "killed by signal 9" "INSTRUMENT: filter is empty; a doctest proof names its target" "" ""
 row "a filter holding whitespace: SIGKILL before cargo runs" \
-  $'test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s' 0 \
+  '' 0 \
   "killed by signal 9" "INSTRUMENT: filter 'line 232' holds whitespace; the doctest runner splits it into words and selects any match" "line 232" ""
 row "a filter libtest takes for an option: SIGKILL before cargo runs" \
-  $'test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s' 0 \
+  '' 0 \
   "killed by signal 9" "INSTRUMENT: filter '--include-ignored' starts with '-'; libtest reads it as an option, not a filter" "--include-ignored" ""
 row "cargo failed but the counts show no failure: SIGKILL" \
   $'running 1 test\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s' 101 \

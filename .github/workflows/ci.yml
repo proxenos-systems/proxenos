@@ -2989,8 +2989,9 @@ jobs:
         run: scripts/test-package-bundle-helpers.sh
       - name: discriminate-doc table (scripts/discriminate-doc-table.sh)
         # The doctest discriminate suite's endings, against a fake cargo: an
-        # instrument fault must die by SIGKILL (panoptest's instrument_error),
-        # never exit. Hermetic: bash, python3 and a temp dir, no toolchain.
+        # instrument fault dies by SIGKILL (panoptest's instrument_error); the
+        # script's exit-code fallback, for a refused self-kill, is not pinned.
+        # Hermetic: bash, python3 and a temp dir, no toolchain.
         run: scripts/discriminate-doc-table.sh
       - name: selfhost layout table (tools/selfhost/test-selfhost-layout.sh)
         # Where selfhost stages a Linux bundle's VMM and approval helper

@@ -290,8 +290,8 @@ build the same way before it re-verifies.
   `<path> - <item> (line N)` (the printed ` - compile fail` is display only).
   The doctest runner splits a filter on whitespace and selects any word's
   match (`line 232` selects every doctest), and libtest takes a leading `-`
-  for an option, so an empty package, or an empty, multi-word or `-` filter,
-  is refused as an instrument fault before cargo runs. Its parser is generic
+  for an option, so an empty, multi-word or `-` package or filter is refused
+  as an instrument fault before cargo runs. Its parser is generic
   (exit code only), so `scripts/discriminate-doc.sh` checks selection
   itself, summing every `test result:` line (edition 2024 runs merged and
   standalone doctests as two libtest passes): MET means at least one
