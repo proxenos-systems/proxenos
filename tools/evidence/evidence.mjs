@@ -60,13 +60,15 @@ const VERDICT_KINDS = ["met", "violated", "instrument_error"];
 // were merged (a closed record takes dated notes only), so the check skips
 // them. Frozen: a record registered later is checked, and joining this set
 // is an edit to this tool that review sees, never a registry field a new
-// record could ship without.
+// record could ship without. Keyed by `<scope>/<name>`: names repeat across
+// tracks (byzantion and gortyn each have an M8.5), so a later scope's record
+// must not inherit an earlier one's exemption.
 const PRE_VERDICTS = new Set([
-  "M4.1", "M4.2", "M4.3", "M4.4", "M4.5", "M4.6", "M5.1", "M5.2", "M5.3", "M5.4", "M6.0", "M6.1", "M6.2",
-  "M6.4a", "M6.4b", "M6.4c", "M6.3", "M6.5", "M7.0", "M7.1", "M7.2a", "M7.2b", "M7.3", "M7.5",
-  "M8.0", "M8.1", "M8.2", "M8.3", "M8.4", "M8.5",
-  "T9", "T4b", "EmudhraGuest", "T7d", "T13", "T8.1", "T9r", "T7e", "T13b", "T7g", "T7f", "HarnessImage",
-  "T13c", "T13d", "T7i", "T8.3", "T7h", "T13e", "T13f", "T13g", "T13h", "T13i", "T8.4",
+  ...["M4.1", "M4.2", "M4.3", "M4.4", "M4.5", "M4.6", "M5.1", "M5.2", "M5.3", "M5.4", "M6.0", "M6.1", "M6.2",
+    "M6.4a", "M6.4b", "M6.4c", "M6.3", "M6.5", "M7.0", "M7.1", "M7.2a", "M7.2b", "M7.3", "M7.5",
+    "M8.0", "M8.1", "M8.2", "M8.3", "M8.4", "M8.5"].map((n) => `docs/prds/gortyn/results/${n}`),
+  ...["T9", "T4b", "EmudhraGuest", "T7d", "T13", "T8.1", "T9r", "T7e", "T13b", "T7g", "T7f", "HarnessImage",
+    "T13c", "T13d", "T7i", "T8.3", "T7h", "T13e", "T13f", "T13g", "T13h", "T13i", "T8.4"].map((n) => `docs/prds/release-readiness/results/${n}`),
 ]);
 
 class InstrumentError extends Error {}
@@ -502,7 +504,7 @@ function validateRecord(repo, scope, reg, name, preVerdicts) {
     if (JSON.stringify(cited) !== JSON.stringify(derived.splices)) fail(`derivation.splices.run_ids_in_close_texts disagrees with the ${derived.splices.length} ids in the close texts`);
     if (rec.derivation.splices.count_in_close_texts !== cited.length) fail(`derivation.splices.count_in_close_texts is ${rec.derivation.splices.count_in_close_texts}, the list has ${cited.length}`);
   }
-  if (!preVerdicts.has(name)) for (const p of checkVerdicts(repo, scope, name, derived.splices)) fail(p);
+  if (!preVerdicts.has(`${scope}/${name}`)) for (const p of checkVerdicts(repo, scope, name, derived.splices)) fail(p);
   return problems;
 }
 
@@ -769,7 +771,7 @@ function main(argv) {
     if (!opts.record) { console.error(USAGE); process.exit(2); }
     // A record merged before the verdicts file existed is closed: its
     // evidence directory takes dated notes, never a file written over it.
-    if (PRE_VERDICTS.has(opts.record) && !opts.out) {
+    if (PRE_VERDICTS.has(`${scopeOf(REPO, SCOPES, opts.record).scope}/${opts.record}`) && !opts.out) {
       console.error(`${opts.record} predates the verdicts file and is closed; write a salvage elsewhere with --out FILE`);
       process.exit(2);
     }
@@ -1047,10 +1049,13 @@ function selfTest() {
     withVerdicts(`{"id":"${r1}",`); expectFail("a line that is not JSON", ":1 is not JSON");
     // A record registered before the file existed is skipped, and only that one.
     base(); rmSync(join(root, v11));
-    const grandfathered = validate({ ...opts, preVerdicts: new Set(["T1.1"]) });
+    const elsewhere = validate({ ...opts, preVerdicts: new Set(["other/T1.1"]) });
+    if (!elsewhere.some((m) => m.startsWith("T1.1: ") && m.includes("is missing"))) throw new Error(`self-test: another scope's T1.1 excused this one: ${JSON.stringify(elsewhere)}`);
+    refused += 1;
+    const grandfathered = validate({ ...opts, preVerdicts: new Set([`${SCOPE}/T1.1`]) });
     if (grandfathered.length) throw new Error(`self-test: a record that predates the verdicts file was checked: ${JSON.stringify(grandfathered)}`);
     rmSync(join(root, verdictsFile(SCOPE, "T1.2")));
-    const others = validate({ ...opts, preVerdicts: new Set(["T1.1"]) });
+    const others = validate({ ...opts, preVerdicts: new Set([`${SCOPE}/T1.1`]) });
     if (!others.some((m) => m.startsWith("T1.2: ") && m.includes("is missing"))) throw new Error(`self-test: the grandfather set excused a record outside it: ${JSON.stringify(others)}`);
     refused += 1;
 
