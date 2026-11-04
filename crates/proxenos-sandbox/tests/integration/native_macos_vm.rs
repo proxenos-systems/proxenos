@@ -1415,14 +1415,24 @@ async fn vm_harness_image_is_raw_even_as_a_complete_asif_file() {
         );
         return;
     }
-    // This test's process is its own under nextest, so this subscriber is the
-    // one `build_harness`'s `try_init` then leaves in place.
+    // A GLOBAL subscriber, not `set_default`: the backend's console drainer logs
+    // from its own thread, which a thread-local guard would not reach. Under
+    // nextest this test has its own process, so this install is the first; a run
+    // where another subscriber got there first cannot see the console, and fails
+    // closed here rather than at the size check (the allow-list in
+    // proxenos-daemon's `no_source_installs_a_global_tracing_subscriber` names
+    // this site).
     let log = CapturedLog::default();
     let writer = log.clone();
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::new("info"))
-        .with_writer(move || writer.clone())
-        .try_init();
+    assert!(
+        tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::new("info"))
+            .with_writer(move || writer.clone())
+            .try_init()
+            .is_ok(),
+        "INSTRUMENT: another global tracing subscriber is installed; run this probe under \
+         nextest (one process per test)"
+    );
     let Some(harness) = build_harness(None).await else {
         crate::lifecycle_parity::parity_skip("native_macos_vm", "embedded guest image is empty");
         return;
