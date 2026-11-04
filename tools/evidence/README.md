@@ -163,7 +163,7 @@ block backticks at its rev (the ids `--scrape-splices` collects), in the block's
 
 The verdict object only: never logs or artifacts (about 1.1 KB per run measured, against about
 100 KB for a full run directory). The bytes are panoptest's, minified; the run's worktree root becomes
-`<worktree>` and the home directory `~`, and a line still holding either after that is refused, or any other home directory.
+`<worktree>` and the home directory `~`, and a line still holding either, or any other home directory, after that is refused.
 panoptest records environment variable NAMES only, never values (measured on a real run; the
 self-test keeps that sample). `verdicts` writes nothing when any cited id is found nowhere, and names
 each one.
