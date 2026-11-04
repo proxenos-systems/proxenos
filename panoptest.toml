@@ -173,6 +173,13 @@ expect = "pass"
 timeout = "2m"
 description = "the CHANGELOG fragment tool, in fixture repos: assemble writes Added/Changed/Fixed/Security in order, newest PR first, links each fragment to the \"Merge pull request #N\" that brought it onto main's first-parent line (a phase-integration PR, a branch that took main) unless it carries its own link, then git-rms the fragments and stages CHANGELOG.md; preview renders the same and touches nothing; and every refusal (no fragments, unknown section or shape, bad slug, an existing, older or malformed version, a bad date, an Unreleased section, a direct or non-PR commit, a branch-only fragment, a dirty tree) writes nothing"
 
+[suite.evidence-self-test]
+cmd = ["node", "tools/evidence/evidence.mjs", "--self-test"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "tools/evidence in a throwaway repo: records build and validate at a rev the working tree moved past, and every mutation of a record, the registry or a cited run's verdicts is refused; the verdicts collector writes one line per cited run id from the store or from a copied run directory, with the worktree root and home shortened, a real show sample keeping env var names only, and refuses a run found nowhere or a local path left after shortening; a record that predates the verdicts file is skipped and only that one; touched decides its cases. CI runs the same command (docs-tracker); this registers it for splice proofs"
+
 [suite.workspace-tests]
 cmd = ["cargo", "nextest", "run", "--workspace"]
 parser = "nextest"

@@ -60,7 +60,7 @@
 
 **[28](./28-the-windows-family-tripwire-checks-two-crates-by-0-minor.md)** the windows-family tripwire checks only two crates, and only by 0.MINOR — Owed · hardening · fix-optimization.
 
-<!-- owed/release-readiness/t9/29: unfiled -->
+**[29](./29-a-re-verified-splice-trailers-run-has-no-durable-verdict.md)** a `Re-verified:` splice trailer's run has no durable verdict — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/30: unfiled -->
 

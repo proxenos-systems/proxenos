@@ -19,6 +19,8 @@
 //   node tools/evidence/evidence.mjs validate              # CI: docs-tracker; the pre-push `evidence` lane
 //   node tools/evidence/evidence.mjs resolve M4.2 SR-1     # print the close text a criterion points at
 //   node tools/evidence/evidence.mjs touched <base> [<head>] # CI: docs-tracker on PRs; a cited pin edited needs `Re-verified:`
+//   node tools/evidence/evidence.mjs verdicts --record T9v [--root <abs worktree>] [--from <dir>]... [--out <file>]
+//        # each cited run's verdict beside its record; `validate` checks it is there
 //   node tools/evidence/evidence.mjs --self-test           # hermetic
 //
 // `build` derives what is MECHANICAL (the criteria, their lines, the splice
@@ -33,7 +35,7 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -47,6 +49,25 @@ const NOTE =
 const CRITERION_KEYS = ["id", "expected", "close_text_line", "pass", "status"];
 const BASE_KEYS = ["hypothesis", "run_id", "ci_run", "host", "pin", "derivation", "verdict", "notes"];
 const BUILT_KEYS = ["criteria_source", "criteria", "criteria_count"];
+
+// A cited run id resolves only in the panoptest store it ran in, and that
+// store loses it two ways: a removed worktree takes it along, and `[retention]`
+// prunes it (owed/release-readiness/t9/04). So a record carries each cited
+// run's verdict object beside it, one line per id, at this path.
+const verdictsFile = (scope, name) => join(scope, "transcripts", name, "evidence", "verdicts.jsonl");
+const VERDICT_KINDS = ["met", "violated", "instrument_error"];
+// The records registered before the verdicts file existed. They stay as they
+// were merged (a closed record takes dated notes only), so the check skips
+// them. Frozen: a record registered later is checked, and joining this set
+// is an edit to this tool that review sees, never a registry field a new
+// record could ship without.
+const PRE_VERDICTS = new Set([
+  "M4.1", "M4.2", "M4.3", "M4.4", "M4.5", "M4.6", "M5.1", "M5.2", "M5.3", "M5.4", "M6.0", "M6.1", "M6.2",
+  "M6.4a", "M6.4b", "M6.4c", "M6.3", "M6.5", "M7.0", "M7.1", "M7.2a", "M7.2b", "M7.3", "M7.5",
+  "M8.0", "M8.1", "M8.2", "M8.3", "M8.4", "M8.5",
+  "T9", "T4b", "EmudhraGuest", "T7d", "T13", "T8.1", "T9r", "T7e", "T13b", "T7g", "T7f", "HarnessImage",
+  "T13c", "T13d", "T7i", "T8.3", "T7h", "T13e", "T13f", "T13g", "T13h", "T13i", "T8.4",
+]);
 
 class InstrumentError extends Error {}
 
@@ -319,8 +340,80 @@ export function build({ repo = REPO, scopes = SCOPES, record, rev, base, scrapeS
   return `{${parts.join(",")}}\n`;
 }
 
+// The verdict line for each run id the record's close texts cite, from the
+// live store (`show(id)`: `panoptest show <id> --json`, or null when the store
+// has no such run) or else from a run directory's `meta.json` under one of
+// `from` (a run copied out before it was pruned, or a box run copied back).
+// `show --json` is `meta.json` plus the derived `run_dir` and `state`, so the
+// two arms differ only in those keys, and each line names its source.
+// The bytes are panoptest's, minified (`minify` keeps every token's bytes);
+// the run's worktree root becomes `<worktree>` and `home` becomes `~`, so no
+// local path is committed. An id found nowhere is returned in `missing` and
+// nothing is written: a record with a hole in it is the failure this exists
+// to prevent.
+export function collectVerdicts({ repo = REPO, scopes = SCOPES, record, show, from = [], home }) {
+  const { scope, reg } = scopeOf(repo, scopes, record);
+  const recPath = join(repo, scope, `${record}.jsonl`);
+  if (!existsSync(recPath)) throw new Error(`${scope}/${record}.jsonl does not exist — build the record first; its rev names the close texts`);
+  const rev = JSON.parse(readFileSync(recPath, "utf8")).criteria_source?.rev;
+  if (!/^[0-9a-f]{8,40}$/.test(rev ?? "")) throw new Error(`${record}'s criteria_source.rev is ${JSON.stringify(rev)}`);
+  const { file, idPattern, end } = sourceOf(reg, record);
+  const ids = parseBlock(readAtRev(repo, rev, file), reg.records[record].anchor, idPattern, end).splices;
+  const lines = [];
+  const missing = [];
+  for (const id of ids) {
+    let source = "show";
+    let raw = show(id);
+    if (raw === null) {
+      source = "meta";
+      const dir = from.find((d) => existsSync(join(d, id, "meta.json")));
+      raw = dir === undefined ? null : readFileSync(join(dir, id, "meta.json"), "utf8");
+    }
+    if (raw === null) { missing.push(id); continue; }
+    let text = minify(raw);
+    const parsed = JSON.parse(text);
+    if (parsed.run_id !== id) throw new Error(`the ${source} object for ${id} names run ${JSON.stringify(parsed.run_id)}`);
+    const roots = [parsed.context?.git?.worktree_root, parsed.context?.config_root].filter((r) => typeof r === "string" && r.length > 1);
+    for (const r of [...new Set(roots)].sort((a, b) => b.length - a.length)) text = text.replaceAll(JSON.stringify(r).slice(1, -1), "<worktree>");
+    if (home && home.length > 1) text = text.replaceAll(JSON.stringify(home).slice(1, -1), "~");
+    // Read back as values, so a path spelled with other escapes is seen too.
+    const strings = [];
+    const walk = (v) => { if (typeof v === "string") strings.push(v); else if (v && typeof v === "object") Object.values(v).forEach(walk); };
+    walk(JSON.parse(text));
+    const left = [...roots, ...(home && home.length > 1 ? [home] : [])].find((p) => strings.some((x) => x.includes(p)));
+    if (left !== undefined) throw new Error(`the ${source} object for ${id} still holds the local path ${JSON.stringify(left)} after shortening — nothing written`);
+    lines.push(`{"id":${JSON.stringify(id)},${JSON.stringify(source)}:${text}}\n`);
+  }
+  return { path: verdictsFile(scope, record), ids, lines, missing };
+}
+
+// The record's verdicts file against the ids its block cites at its rev.
+function checkVerdicts(repo, scope, name, ids) {
+  const rel = verdictsFile(scope, name);
+  const path = join(repo, rel);
+  if (!existsSync(path)) return ids.length ? [`${rel} is missing — its close texts cite ${ids.length} run ids (evidence.mjs verdicts --record ${name})`] : [];
+  const problems = [];
+  const seen = [];
+  const lines = readFileSync(path, "utf8").split("\n").filter((l) => l.trim() !== "");
+  for (const [i, l] of lines.entries()) {
+    let v;
+    try { v = JSON.parse(l); } catch (e) { problems.push(`${rel}:${i + 1} is not JSON: ${e.message}`); continue; }
+    const keys = v !== null && typeof v === "object" && !Array.isArray(v) ? Object.keys(v) : [];
+    const source = keys.find((k) => k === "show" || k === "meta");
+    if (keys.length !== 2 || keys[0] !== "id" || source === undefined) { problems.push(`${rel}:${i + 1} keys are ${keys.join(",")}, not id,show or id,meta`); continue; }
+    const obj = v[source];
+    if (obj?.run_id !== v.id) problems.push(`${rel}:${i + 1}: ${source}.run_id is ${JSON.stringify(obj?.run_id)}, the line is for ${v.id}`);
+    if (!VERDICT_KINDS.includes(obj?.verdict?.kind)) problems.push(`${rel}:${i + 1}: verdict.kind is ${JSON.stringify(obj?.verdict?.kind)}, not one of ${VERDICT_KINDS.join(", ")}`);
+    if (seen.includes(v.id)) problems.push(`${rel}: duplicate line for ${v.id}`);
+    seen.push(v.id);
+  }
+  for (const id of ids) if (!seen.includes(id)) problems.push(`${rel} has no verdict for ${id}, which the close texts cite`);
+  for (const id of new Set(seen)) if (!ids.includes(id)) problems.push(`${rel} holds ${id}, which the close texts do not cite`);
+  return problems;
+}
+
 // Every check pushes a line to `problems`; an empty list is the pass.
-export function validate({ repo = REPO, scopes = SCOPES } = {}) {
+export function validate({ repo = REPO, scopes = SCOPES, preVerdicts = PRE_VERDICTS } = {}) {
   if (git(repo, ["rev-parse", "--is-shallow-repository"]).stdout.trim() === "true") {
     throw new InstrumentError("this is a shallow clone — a record's rev cannot be resolved here (CI: fetch-depth: 0)");
   }
@@ -336,13 +429,13 @@ export function validate({ repo = REPO, scopes = SCOPES } = {}) {
       }
     }
     for (const name of Object.keys(reg.records)) {
-      for (const p of validateRecord(repo, scope, reg, name)) problems.push(`${name}: ${p}`);
+      for (const p of validateRecord(repo, scope, reg, name, preVerdicts)) problems.push(`${name}: ${p}`);
     }
   }
   return problems;
 }
 
-function validateRecord(repo, scope, reg, name) {
+function validateRecord(repo, scope, reg, name, preVerdicts) {
   const problems = [];
   const fail = (m) => problems.push(m);
   const path = join(repo, scope, `${name}.jsonl`);
@@ -409,6 +502,7 @@ function validateRecord(repo, scope, reg, name) {
     if (JSON.stringify(cited) !== JSON.stringify(derived.splices)) fail(`derivation.splices.run_ids_in_close_texts disagrees with the ${derived.splices.length} ids in the close texts`);
     if (rec.derivation.splices.count_in_close_texts !== cited.length) fail(`derivation.splices.count_in_close_texts is ${rec.derivation.splices.count_in_close_texts}, the list has ${cited.length}`);
   }
+  if (!preVerdicts.has(name)) for (const p of checkVerdicts(repo, scope, name, derived.splices)) fail(p);
   return problems;
 }
 
@@ -635,7 +729,21 @@ const USAGE = `usage: evidence.mjs build --record NAME --rev SHA --base FILE [--
        evidence.mjs validate
        evidence.mjs resolve NAME ID
        evidence.mjs touched BASE [HEAD]
+       evidence.mjs verdicts --record NAME [--root DIR] [--from DIR]... [--out FILE]
        evidence.mjs --self-test`;
+
+// `panoptest show <id> --json` against the store under `root`; null when that
+// store has no such run (panoptest's own "no stored run", exit 1). Anything
+// else (no panoptest, another failure) is an instrument gap, never a miss.
+function panoptestShow(root) {
+  return (id) => {
+    const r = spawnSync("panoptest", ["show", id, "--json", "--root", root], { encoding: "utf8", maxBuffer: 1 << 26 });
+    if (r.error) throw new InstrumentError(`panoptest: ${r.error.message}`);
+    if (r.status === 0) return r.stdout;
+    if (r.status === 1 && r.stderr.includes("no stored run")) return null;
+    throw new InstrumentError(`panoptest show ${id} exited ${r.status}: ${r.stderr.trim()}`);
+  };
+}
 
 function main(argv) {
   const [cmd, ...rest] = argv;
@@ -650,6 +758,34 @@ function main(argv) {
   if (cmd === "touched" && (rest.length === 1 || rest.length === 2)) {
     if (!printTouched(touched({ base: rest[0], head: rest[1] ?? "HEAD" }))) process.exit(1);
     return;
+  }
+  if (cmd === "verdicts") {
+    const opts = { from: [] };
+    for (let i = 0; i < rest.length; i += 1) {
+      if (rest[i] === "--from" && i + 1 < rest.length) opts.from.push(resolve(rest[++i]));
+      else if (["--record", "--root", "--out"].includes(rest[i]) && i + 1 < rest.length) opts[rest[i].slice(2)] = rest[++i];
+      else { console.error(USAGE); process.exit(2); }
+    }
+    if (!opts.record) { console.error(USAGE); process.exit(2); }
+    // A record merged before the verdicts file existed is closed: its
+    // evidence directory takes dated notes, never a file written over it.
+    if (PRE_VERDICTS.has(opts.record) && !opts.out) {
+      console.error(`${opts.record} predates the verdicts file and is closed; write a salvage elsewhere with --out FILE`);
+      process.exit(2);
+    }
+    const root = resolve(opts.root ?? process.cwd());
+    const got = collectVerdicts({ record: opts.record, show: panoptestShow(root), from: opts.from, home: homedir() });
+    if (got.missing.length) {
+      for (const id of got.missing) console.error(`FAIL: ${id}: no stored run under ${root}, and no ${id}/meta.json under ${opts.from.join(", ") || "any --from"}`);
+      console.error(`nothing written: ${got.missing.length} of ${got.ids.length} cited runs were not found`);
+      process.exit(1);
+    }
+    if (got.ids.length === 0) return void console.log(`${opts.record}: its close texts cite no run ids; nothing to write`);
+    const out = opts.out ? resolve(opts.out) : join(REPO, got.path);
+    mkdirSync(dirname(out), { recursive: true });
+    writeFileSync(out, got.lines.join(""));
+    const meta = got.lines.filter((l) => l.includes('","meta":{')).length;
+    return void console.log(`${out}: ${got.ids.length} verdicts (${got.ids.length - meta} from the store, ${meta} from run directories)`);
   }
   if (cmd === "build") {
     const opts = {};
@@ -696,7 +832,7 @@ function selfTest() {
 *Close texts (2026-01-02, test/2.1 — evidence \`results/T2.1.jsonl\`).*
 
 - **U-1 — the other phase's item.** Shipped. Splice \`20260102-000000Z-1-000003\`.
-- **U-2 — and its second.** Shipped.
+- **U-2 — and its second.** Shipped. Run \`20261104-052044Z-70297-000000\`.
 - **U-4 — the third: PARTLY MET; the rest is \`future/0001\`.** Shipped in part.
 - **U-5 — the fourth: DESCOPED by the operator's ruling.** Not built.
 
@@ -767,12 +903,95 @@ function selfTest() {
     w("prd.md", prd("a line\nanother\n\n"));
     const built = {};
     for (const name of ["T1.1", "T1.2", "T2.1"]) built[name] = build({ ...opts, record: name, rev, base: stub(name), scrapeSplices: true });
-    const base = () => { for (const f of readdirSync(join(root, SCOPE))) if (f !== REGISTRY) rmSync(join(root, SCOPE, f)); for (const [n, s] of Object.entries(built)) w(`${SCOPE}/${n}.jsonl`, s); w(`${SCOPE}/T1.1-baselines.md`, "a sibling, not a record\n"); };
+    const verdictFiles = {};
+    const base = () => {
+      for (const f of readdirSync(join(root, SCOPE))) if (f !== REGISTRY) rmSync(join(root, SCOPE, f), { recursive: true });
+      for (const [n, s] of Object.entries(built)) w(`${SCOPE}/${n}.jsonl`, s);
+      w(`${SCOPE}/T1.1-baselines.md`, "a sibling, not a record\n");
+      for (const [path, s] of Object.entries(verdictFiles)) w(path, s);
+    };
+    base();
+
+    // The cited runs' verdicts, collected by the real collector: T1.1's and
+    // T2.1's from a stand-in store, T1.2's from a run directory copied out
+    // before the store pruned it. The worktree sits under the home directory,
+    // so a home replaced first would leave `~/wt` where `<worktree>` belongs.
+    const home = join(root, "home");
+    const wt = join(home, "wt");
+    const run = (id, kind) => `{\n  "context": {"config_root": ${JSON.stringify(wt)}, "git": {"common_dir": ${JSON.stringify(`${home}/repo/.git`)}, "worktree_root": ${JSON.stringify(wt)}}},\n  "duration_secs": 13.0,\n  "run_id": "${id}",\n  "target": {"argv": ["cargo", ${JSON.stringify(`panoptest:${wt}/.panoptest/runs/${id}/x.toml`)}]},\n  "verdict": {"kind": "${kind}"}\n}\n`;
+    const [r1, r2, r3] = ["20260101-000000Z-1-000001", "20260101-000000Z-1-000002", "20260102-000000Z-1-000003"];
+    // A real `panoptest show --json` (0.6.0-dev 804cc6b, 2026-11-04, a scratch
+    // registry whose suite sets PROBE_SECRET), byte for byte but its scratch
+    // root: the run record keeps the variable's NAME and never its value
+    // (`probe-value-7f3a`, absent from the run directory too), and a tree
+    // with no git carries no `git` context, so only `config_root` is shortened.
+    const r4 = "20261104-052044Z-70297-000000";
+    const real = `{
+  "context": {
+    "config_root": ${JSON.stringify(wt)},
+    "root_source": "flag"
+  },
+  "duration_secs": 0.1058095,
+  "finished": "2026-11-04T05:20:44.927011Z",
+  "run_dir": ".panoptest/runs/20261104-052044Z-70297-000000",
+  "run_id": "20261104-052044Z-70297-000000",
+  "schema": 1,
+  "started": "2026-11-04T05:20:44.808781Z",
+  "state": "finished",
+  "target": {
+    "argv": [
+      "sh",
+      "-c",
+      "test -n \\"$PROBE_SECRET\\""
+    ],
+    "cwd": ".",
+    "env_names": [
+      "PROBE_SECRET"
+    ],
+    "kind": "suite",
+    "name": "envprobe"
+  },
+  "tool_exit": 0,
+  "verdict": {
+    "counts": {},
+    "evidence": "weak",
+    "kind": "met"
+  }
+}
+`;
+    const store = { [r1]: run(r1, "met"), [r3]: run(r3, "instrument_error"), [r4]: real };
+    const show = (id) => store[id] ?? null;
+    const copied = join(root, "copied-runs");
+    w(`copied-runs/${r2}/meta.json`, run(r2, "violated"));
+    for (const name of ["T1.1", "T1.2", "T2.1"]) {
+      const got = collectVerdicts({ ...opts, record: name, show, from: [join(root, "nowhere"), copied], home });
+      if (got.missing.length) throw new Error(`self-test: ${name}'s verdicts missed ${got.missing.join(", ")}`);
+      verdictFiles[got.path] = got.lines.join("");
+    }
+    const hole = collectVerdicts({ ...opts, record: "T1.2", show, from: [], home });
+    if (JSON.stringify(hole.missing) !== JSON.stringify([r2]) || hole.lines.length !== 0) throw new Error(`self-test: a run found nowhere was not reported missing: ${JSON.stringify(hole)}`);
+    expectThrow("a store answering for another run", "names run", () => collectVerdicts({ ...opts, record: "T1.1", show: () => run(r2, "met"), home }));
     base();
     g("add", "-A"); g("commit", "-qm", "the records; the PRD moved");
 
     const p0 = validate(opts);
     if (p0.length) throw new Error(`self-test: the clean fixture failed: ${JSON.stringify(p0)}`);
+    // Checked AFTER the clean fixture validates: a collector that drops a
+    // line must red the check itself, not only this comparison.
+    const line = (id, source, kind) => `{"id":"${id}","${source}":{"context":{"config_root":"<worktree>","git":{"common_dir":"~/repo/.git","worktree_root":"<worktree>"}},"duration_secs":13.0,"run_id":"${id}","target":{"argv":["cargo","panoptest:<worktree>/.panoptest/runs/${id}/x.toml"]},"verdict":{"kind":"${kind}"}}}\n`;
+    const wantVerdicts = {
+      [verdictsFile(SCOPE, "T1.1")]: line(r1, "show", "met"),
+      [verdictsFile(SCOPE, "T1.2")]: line(r2, "meta", "violated"),
+      [verdictsFile(SCOPE, "T2.1")]: line(r3, "show", "instrument_error") +
+        `{"id":"${r4}","show":{"context":{"config_root":"<worktree>","root_source":"flag"},"duration_secs":0.1058095,"finished":"2026-11-04T05:20:44.927011Z","run_dir":".panoptest/runs/${r4}","run_id":"${r4}","schema":1,"started":"2026-11-04T05:20:44.808781Z","state":"finished","target":{"argv":["sh","-c","test -n \\"$PROBE_SECRET\\""],"cwd":".","env_names":["PROBE_SECRET"],"kind":"suite","name":"envprobe"},"tool_exit":0,"verdict":{"counts":{},"evidence":"weak","kind":"met"}}}\n`,
+    };
+    if (JSON.stringify(verdictFiles) !== JSON.stringify(wantVerdicts)) throw new Error(`self-test: collected ${JSON.stringify(verdictFiles)}, expected ${JSON.stringify(wantVerdicts)}`);
+    const sample = JSON.parse(verdictFiles[verdictsFile(SCOPE, "T2.1")].split("\n")[1]).show.target;
+    if (JSON.stringify(sample.env_names) !== '["PROBE_SECRET"]' || JSON.stringify(sample).includes("probe-value")) throw new Error(`self-test: the real sample's environment is ${JSON.stringify(sample)}`);
+    // A local path that survives shortening (here: a home the record spells
+    // with a JSON escape) refuses the line rather than committing it.
+    const escaped = run(r1, "met").replace(JSON.stringify(`${home}/repo/.git`), JSON.stringify(`${home}/repo/.git`).replace(/\//g, "\\/"));
+    expectThrow("a local path left after shortening", "still holds the local path", () => collectVerdicts({ ...opts, record: "T1.1", show: () => escaped, home }));
     const t11 = load("T1.1"), t12 = load("T1.2"), t21 = load("T2.1");
     if (t21.criteria_source.file !== "prd2.md" || t21.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" ") !== "U-1@5 U-2@6 U-4@7 U-5@8") throw new Error(`self-test: the second PRD's record built ${JSON.stringify(t21)}`);
     const shape = [t11.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" "), t12.criteria.map((c) => `${c.id}@${c.close_text_line}`).join(" "), t11.criteria[1].expected, t12.criteria[1].expected].join(" | ");
@@ -815,6 +1034,26 @@ function selfTest() {
     mutate("T1.1", (r) => { r.hypothesis = "T1.2"; }); expectFail("a record under another name", 'hypothesis is "T1.2"');
     mutate("T1.1", (r) => { r.derivation.splices.run_ids_in_close_texts.push("20260101-000000Z-1-000009"); r.derivation.splices.count_in_close_texts = 2; }); expectFail("an edited splice list", "run_ids_in_close_texts disagrees");
     mutate("T1.1", (r) => { delete r.verdict; }); expectFail("a dropped historical field", "record lacks verdict");
+    // The verdicts file: each way it can disagree with the close texts.
+    const v11 = verdictsFile(SCOPE, "T1.1");
+    const withVerdicts = (text) => { base(); w(v11, text); };
+    base(); rmSync(join(root, v11)); expectFail("a cited record without its verdicts", "is missing");
+    withVerdicts(""); expectFail("a verdict dropped", `has no verdict for ${r1}`);
+    withVerdicts(wantVerdicts[v11] + line(r3, "show", "met")); expectFail("a verdict for a run not cited", `holds ${r3}`);
+    withVerdicts(wantVerdicts[v11] + wantVerdicts[v11]); expectFail("a duplicate verdict", `duplicate line for ${r1}`);
+    withVerdicts(line(r1, "show", "met").replace(`"run_id":"${r1}"`, `"run_id":"${r2}"`)); expectFail("a verdict for another run", `show.run_id is "${r2}"`);
+    withVerdicts(line(r1, "show", "passed")); expectFail("a verdict kind outside panoptest's", 'verdict.kind is "passed"');
+    withVerdicts(line(r1, "copy", "met")); expectFail("a line from neither source", "keys are id,copy");
+    withVerdicts(`{"id":"${r1}",`); expectFail("a line that is not JSON", ":1 is not JSON");
+    // A record registered before the file existed is skipped, and only that one.
+    base(); rmSync(join(root, v11));
+    const grandfathered = validate({ ...opts, preVerdicts: new Set(["T1.1"]) });
+    if (grandfathered.length) throw new Error(`self-test: a record that predates the verdicts file was checked: ${JSON.stringify(grandfathered)}`);
+    rmSync(join(root, verdictsFile(SCOPE, "T1.2")));
+    const others = validate({ ...opts, preVerdicts: new Set(["T1.1"]) });
+    if (!others.some((m) => m.startsWith("T1.2: ") && m.includes("is missing"))) throw new Error(`self-test: the grandfather set excused a record outside it: ${JSON.stringify(others)}`);
+    refused += 1;
+
     base(); w(`${SCOPE}/T1.1.jsonl`, built["T1.1"] + built["T1.1"]); expectFail("two JSON lines", "exactly one JSON line");
     base(); rmSync(join(root, SCOPE, "T1.2.jsonl")); expectFail("a registered record that is gone", "record missing");
     base(); w(`${SCOPE}/T1.3.jsonl`, built["T1.1"]); expectFail("an unregistered record", "T1.3.jsonl: not in");
