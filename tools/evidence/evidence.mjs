@@ -830,7 +830,7 @@ function main(argv) {
     const opts = { from: [], home: [] };
     for (let i = 0; i < rest.length; i += 1) {
       if (rest[i] === "--from" && i + 1 < rest.length) opts.from.push(resolve(rest[++i]));
-      else if (rest[i] === "--home" && i + 1 < rest.length) opts.home.push(rest[++i].replace(/(.)[\\/]+$/, "$1"));
+      else if (rest[i] === "--home" && i + 1 < rest.length) opts.home.push(rest[++i]);
       else if (["--record", "--root", "--out"].includes(rest[i]) && i + 1 < rest.length) opts[rest[i].slice(2)] = rest[++i];
       else { console.error(USAGE); process.exit(2); }
     }
