@@ -2635,7 +2635,8 @@ See also `docs/architecture/sandboxing.md`,
     held).
   - **AVF:** a `try_lock` pre-check, then the framework's own exclusive lock for the VM's life.
     On macOS AVF the pre-check's lock is released before the attach (the framework takes its own
-    for the VM's life; proxd confirms after the start that the framework holds the judged file;
+    for the VM's life; proxd confirms after the start that the judged file is held (by the
+    framework, barring a same-uid holder of its descriptor: #804's recorded residual);
     owed t4/16).
   - **HCS:** proxd holds a read-access handle (sharing read and write, not delete) plus an
     exclusive one-byte `LockFileEx` at `0x7FFFFFFF_FFFFFFFE` from before the attach until the
