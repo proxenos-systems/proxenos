@@ -477,6 +477,160 @@ async fn egress_policy_registered_on_create_unregistered_on_destroy() {
     );
 }
 
+/// future/0214 clause-1 evidence, LIVE on the container tier: a CONNECT the
+/// sandbox's policy refuses writes `/run/proxenos/egress-refusal`, and the
+/// guest reads exactly one notice line through the read-only control-dir
+/// bind — `group=unlisted reason=destination_not_in_policy` with its gloss —
+/// that never names the refused host.
+///
+/// The host is a syntactically valid name outside the policy, so the proxy
+/// refuses it on POLICY (step 5), never on DNS. The guest's curl reaches the
+/// proxy through the `HTTPS_PROXY` the backend injects; curl's own message
+/// drops the status line's phrase (measured), so nothing here reads it.
+///
+/// Prerequisites (each skips with its reason): a host the container tier
+/// admits ([`should_skip`]), a prebuilt rootfs with curl
+/// (`assets/base-image/Containerfile`) and an entrypoint from this tree.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_connect_writes_the_egress_refusal_file_in_the_container() {
+    let _serial = serial_guard().await;
+    use proxenos_sandbox::ExecCommand;
+    if let Some(reason) = should_skip() {
+        eprintln!(
+            "skipping a_refused_connect_writes_the_egress_refusal_file_in_the_container: {reason}"
+        );
+        return;
+    }
+    let Some(harness) = build_egress_harness().await else {
+        eprintln!(
+            "skipping a_refused_connect_writes_the_egress_refusal_file_in_the_container: \
+             no prebuilt rootfs available"
+        );
+        return;
+    };
+    let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
+
+    let mut spec = fixture_spec();
+    spec.networking = NetworkingMode::DnsAllowList(dns_policy());
+    let np_cap = harness
+        .capabilities
+        .issue(
+            CapabilityGrant::NetworkPolicy(dns_policy()),
+            CapabilityBinding::Session(session_id),
+            user_id,
+            session_id,
+            Some(time::OffsetDateTime::now_utc() + time::Duration::hours(1)),
+            "test.network_policy".into(),
+        )
+        .await
+        .unwrap();
+
+    let sandbox = match harness
+        .backend
+        .create(
+            pass,
+            spec,
+            user_id,
+            None,
+            session_id,
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(np_cap.id),
+                ssh_dial: None,
+            },
+        )
+        .await
+    {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!(
+                "skipping a_refused_connect_writes_the_egress_refusal_file_in_the_container: \
+                 backend.create failed: {e}"
+            );
+            return;
+        }
+    };
+
+    let path = format!(
+        "/run/proxenos/{}",
+        proxenos_sandbox::egress::EGRESS_REFUSAL_FILENAME
+    );
+    let backend = harness.backend.clone();
+    let (_u2, _s2, exec_pass) = issue_sandbox_lifecycle(&harness).await;
+    let result = await_handshake_then(&backend, sandbox.id, Duration::from_secs(3), || async {
+        backend
+            .exec_in(
+                exec_pass,
+                sandbox.id,
+                ExecCommand {
+                    argv: vec![
+                        "/bin/sh".into(),
+                        "-c".into(),
+                        "curl -sS --max-time 20 -o /dev/null https://not-in-policy.example/".into(),
+                    ],
+                    env: vec![],
+                    cwd: None,
+                    stdin: None,
+                    capture_stdout: true,
+                    capture_stderr: true,
+                    wall_time: Duration::from_secs(30),
+                },
+            )
+            .await
+    })
+    .await;
+    let Some(result) = result else {
+        eprintln!(
+            "skipping a_refused_connect_writes_the_egress_refusal_file_in_the_container: \
+             handshake timeout"
+        );
+        return;
+    };
+    let report = match result {
+        Ok(report) => report,
+        Err(e) => {
+            eprintln!(
+                "skipping a_refused_connect_writes_the_egress_refusal_file_in_the_container: \
+                 exec_in failed (likely rootfs missing 4.4c-1 entrypoint): {e}"
+            );
+            return;
+        }
+    };
+    // Logged, never asserted: curl's message is not the notice.
+    eprintln!(
+        "egress refusal (container): curl → exit {:?}, stderr {:?}",
+        report.exit_code,
+        String::from_utf8_lossy(report.stderr.as_deref().unwrap_or_default())
+    );
+
+    // The proxy publishes the line before it answers, so it is there now.
+    let (code, notice) = sh_in(&harness, sandbox.id, &format!("cat {path}")).await;
+    assert_eq!(code, Some(0), "the guest reads {path}");
+    assert_eq!(
+        notice.lines().count(),
+        1,
+        "exactly one notice line, got {notice:?}"
+    );
+    assert!(
+        notice.starts_with("proxenos-egress-refusal/1 at="),
+        "notice grammar, got {notice:?}"
+    );
+    assert!(
+        notice.contains(" group=unlisted reason=destination_not_in_policy meaning=\""),
+        "notice names the group and reason, got {notice:?}"
+    );
+    assert!(
+        !notice.contains("not-in-policy"),
+        "the notice must never name the refused host, got {notice:?}"
+    );
+
+    let (_u, _s, pass_destroy) = issue_sandbox_lifecycle(&harness).await;
+    harness
+        .backend
+        .destroy(pass_destroy, sandbox.id, "test cleanup".into())
+        .await
+        .unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn create_destroy_round_trip() {
     let _serial = serial_guard().await;
