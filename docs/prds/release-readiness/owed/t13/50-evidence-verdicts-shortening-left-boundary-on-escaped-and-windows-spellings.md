@@ -38,3 +38,15 @@ decoded strings, and that leaves two edges, plus one shape refused by design:
   re-serialize. This removes the escape edge entirely. It costs the "the bytes are panoptest's,
   minified" property that the README's operator-approved wording states, so it needs that
   wording revisited.
+
+*Dated note (2026-11-04, #805, rr-b20-record-8):* the boundary became an allow-list before #805
+pushed it. A path is shortened only at the string's start or after whitespace, `=` or `:`
+(`(?<=^|["\s=:])`), and refused after anything else. #805's read-only pre-check found that the
+deny-list let `/mnt/café/home/<x>` and `/srv/c++/home/<x>` through as `/mnt/café~` and
+`/srv/c++~`. Measured at the allow-list (node, against its `at()`):
+- **the Windows verbatim path is closed:** `\\?\C:\Users\<x>\y` is left whole and refused, no
+  longer shortened to `\\?\~`;
+- **the escape case is unchanged:** `\n/home/<x>` is still refused, not shortened (fail-closed);
+- **the glued flag is unchanged:** `-I/home/<x>` is still refused, by design.
+The item stays Owed for the escape case. Candidate (a)'s escape allowance would now go into the
+allow-list.

@@ -398,10 +398,13 @@ export function collectVerdicts({ repo = REPO, scopes = SCOPES, record, show, fr
     // it, so a path sharing its spelling (`<root>+2`, `/rootfs` beside a home
     // of `/root`) is never rewritten into another path; any other occurrence
     // (`<root>:`, a sibling) is left in place and refused below, never guessed.
-    // Nor where a path character precedes it: `/home/x` inside odin's
-    // physical `/var/home/x` (or `/Users/x` inside `/System/Volumes/Data/Users/x`)
-    // would become `/var~`, which no refusal below sees; left whole, it is refused.
-    const at = (path, after) => new RegExp(String.raw`(?<![\w.~/-])` + path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + after, "g");
+    // And only where the path starts a value: at the string's start, or after
+    // whitespace, `=` or `:` (`--root=<root>`, `panoptest:<root>`). Anything
+    // else before it means the path sits inside a longer one, which shortening
+    // would rewrite into another path (`/var/home/x` -> `/var~`, `/srv/c++/home/x`
+    // -> `/srv/c++~`) that no refusal below sees; left whole, it is refused.
+    // An allow-list, so no unlisted path character slips through.
+    const at = (path, after) => new RegExp(String.raw`(?<=^|["\s=:])` + path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + after, "g");
     for (const r of [...new Set(roots)].sort((a, b) => b.length - a.length)) text = text.replace(at(JSON.stringify(r).slice(1, -1), String.raw`(?=/|\\|")`), "<worktree>");
     for (const h of homes) text = text.replace(at(JSON.stringify(h).slice(1, -1), String.raw`(?=/|\\|")`), "~");
     // Read back as values, so a path spelled with other escapes is seen too.
@@ -1097,6 +1100,12 @@ function selfTest() {
     // not shortened into `/var~`: it is left whole and refused.
     const physical = twoHost.replace('"config_root":"/srv/r/wt"', '"config_root":"/srv/r/wt","cwd":"/var/home/box/fleet/x"');
     expectThrow("a named home inside a longer path", "still holds the local path", () => collectVerdicts({ ...opts, record: "T1.1", show: () => physical, home: ["/home/box", "/Users/someone"] }));
+    // Any other character before it is refused too, not only the ASCII path
+    // characters: a non-ASCII directory name and a `+` in one.
+    for (const [what, cwd] of [["a non-ASCII prefix", "/mnt/caf\u00e9/home/box/x"], ["a `+` prefix", "/srv/c++/home/box/x"]]) {
+      const inside = twoHost.replace('"config_root":"/srv/r/wt"', `"config_root":"/srv/r/wt","cwd":${JSON.stringify(cwd)}`);
+      expectThrow(`a named home after ${what}`, "still holds the local path", () => collectVerdicts({ ...opts, record: "T1.1", show: () => inside, home: ["/home/box", "/Users/someone"] }));
+    }
     for (const one of ["/home/box", "/Users/someone"]) expectThrow(`a two-host line with one home (${one})`, "holds the home directory", () => collectVerdicts({ ...opts, record: "T1.1", show: () => twoHost, home: one }));
     // A local path that survives shortening (here: a home the record spells
     // with a JSON escape) refuses the line rather than committing it.
