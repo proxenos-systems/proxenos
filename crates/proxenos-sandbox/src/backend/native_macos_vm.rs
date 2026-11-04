@@ -980,18 +980,10 @@ impl NativeMacOsVmBackend {
         // R5: release the pre-check's lock before the framework can open the
         // image (its attachment is built here and the VM started below), so the
         // framework's own lock is the one the VM runs under. The descriptor
-        // stays OPEN for the check after the start. `LOCK_UN` rather than a
-        // close, which `OpenedImage` otherwise insists on: the descriptor is
-        // `O_CLOEXEC` and never shared, so no inherited copy loses a lock.
-        let image_check = match opened_image {
-            Some(opened) => {
-                rustix::fs::flock(&opened.fd, rustix::fs::FlockOperation::Unlock).map_err(|e| {
-                    SandboxError::Backend(format!("harness image flock unlock: {e}"))
-                })?;
-                Some(opened.fd)
-            }
-            None => None,
-        };
+        // stays open for the check after the start.
+        let image_check = opened_image
+            .map(super::harness_image::OpenedImage::release_for_attach)
+            .transpose()?;
         let (vm, console, effective_cpu_millicores) = match Self::build_vm(
             &sandbox_id.to_string(),
             &spec,
@@ -1092,38 +1084,16 @@ impl NativeMacOsVmBackend {
         let _ = disposition.send(StartDisposition::Keep);
 
         // R5, verify after start (arbiter ruling on rr-avf-harness-image-1,
-        // Q-a): the framework now holds its lock on the file it opened by path.
-        // The pre-check's descriptor must find that lock held, which proves the
-        // framework opened the very file the pre-check judged. A lock this
-        // descriptor CAN take means the path named another file by the time the
-        // framework opened it (replaced in the gap since the release above), so
-        // the launch is refused and the VM stopped. Any other answer fails
-        // closed the same way.
-        if let Some(fd) = image_check {
-            let refusal = match rustix::fs::flock(
-                &fd,
-                rustix::fs::FlockOperation::NonBlockingLockExclusive,
-            ) {
-                Err(rustix::io::Errno::WOULDBLOCK) => None,
-                Ok(()) => Some(SandboxError::InvalidSpec(format!(
-                    "the harness image {} was replaced while the VM opened it; \
-                     the launch is refused",
-                    image_path
-                        .as_deref()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_default()
-                ))),
-                Err(e) => Some(SandboxError::Backend(format!(
-                    "harness image lock check after start: {e}"
-                ))),
-            };
-            drop(fd);
-            if let Some(err) = refusal {
-                self.rollback_started_vm(sandbox_id, cid, &vm).await;
-                self.audit_create_failed(&spec, "avf_start", &err.to_string(), pass)
-                    .await;
-                return Err(err);
-            }
+        // Q-a): the framework now holds its lock on the file it opened by path;
+        // `confirm_held_by_attach` refuses unless that is the file the
+        // pre-check judged, and the started VM is rolled back.
+        if let (Some(released), Some(path)) = (image_check, image_path.as_deref())
+            && let Err(err) = released.confirm_held_by_attach(path)
+        {
+            self.rollback_started_vm(sandbox_id, cid, &vm).await;
+            self.audit_create_failed(&spec, "avf_start", &err.to_string(), pass)
+                .await;
+            return Err(err);
         }
 
         // Spawn a console-drainer thread (4.5e+): pull lines from

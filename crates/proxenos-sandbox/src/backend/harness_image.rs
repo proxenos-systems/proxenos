@@ -191,6 +191,53 @@ pub(crate) fn open_and_lock(path: &Path) -> Result<OpenedImage, SandboxError> {
     })
 }
 
+/// AVF's R5, the half after the pre-check: an image whose lock is released so
+/// the framework can take its own, with the descriptor kept to check that the
+/// framework's lock is on THIS file once the VM has started. The framework
+/// attaches by path (no initializer takes a descriptor for a regular file), so
+/// the path could name another file by the time it opens it.
+#[cfg(target_os = "macos")]
+#[derive(Debug)]
+pub(crate) struct ReleasedImage(std::os::fd::OwnedFd);
+
+#[cfg(target_os = "macos")]
+impl OpenedImage {
+    /// Release the lock and keep the descriptor. `LOCK_UN` rather than the
+    /// close the field's doc otherwise insists on: the descriptor is
+    /// `O_CLOEXEC` and never shared, so no inherited copy loses a lock.
+    pub(crate) fn release_for_attach(self) -> Result<ReleasedImage, SandboxError> {
+        rustix::fs::flock(&self.fd, rustix::fs::FlockOperation::Unlock)
+            .map_err(|e| SandboxError::Backend(format!("harness image flock unlock: {e}")))?;
+        Ok(ReleasedImage(self.fd))
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl ReleasedImage {
+    /// After the start: the framework holds its lock on the file it opened, so
+    /// this descriptor must find the lock HELD, which proves the framework
+    /// opened the file the pre-check judged. A lock it CAN take means the path
+    /// named another file when the framework opened it: refused `InvalidSpec`
+    /// (the lock taken drops with the descriptor). Any other answer fails
+    /// closed as `Backend`. Consumes the descriptor either way.
+    pub(crate) fn confirm_held_by_attach(self, path: &Path) -> Result<(), SandboxError> {
+        match rustix::fs::flock(
+            &self.0,
+            rustix::fs::FlockOperation::NonBlockingLockExclusive,
+        ) {
+            Err(rustix::io::Errno::WOULDBLOCK) => Ok(()),
+            Ok(()) => Err(SandboxError::InvalidSpec(format!(
+                "the harness image {} was replaced while the VM opened it; the launch is \
+                 refused",
+                path.display()
+            ))),
+            Err(e) => Err(SandboxError::Backend(format!(
+                "harness image lock check after start: {e}"
+            ))),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -332,6 +379,43 @@ mod tests {
                 matches!(&err, SandboxError::InvalidSpec(m) if m.contains("size")),
                 "{err}"
             );
+        }
+
+        /// AVF's verify-after-start (R5, Q-a). A second open file description
+        /// holding the lock stands in for the framework's: while it holds the
+        /// judged file, the check passes; with no holder, or a holder on a file
+        /// put at the path after the release, the check refuses.
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn the_attach_check_passes_only_while_the_judged_file_is_held() {
+            let tmp = TempDir::new().unwrap();
+            let path = image(&tmp);
+
+            let released = open_and_lock(&path).unwrap().release_for_attach().unwrap();
+            let framework = open_and_lock(&path).expect("the release frees the lock");
+            released
+                .confirm_held_by_attach(&path)
+                .expect("held by the stand-in on the judged file");
+            drop(framework);
+
+            let released = open_and_lock(&path).unwrap().release_for_attach().unwrap();
+            let err = released.confirm_held_by_attach(&path).unwrap_err();
+            assert!(
+                matches!(&err, SandboxError::InvalidSpec(m) if m.contains("was replaced")),
+                "nobody holds the judged file: {err}"
+            );
+
+            let released = open_and_lock(&path).unwrap().release_for_attach().unwrap();
+            let other = tmp.path().join("other");
+            drop(open_and_lock(&other).unwrap());
+            std::fs::rename(&other, &path).unwrap();
+            let framework = open_and_lock(&path).expect("the replacement is free");
+            let err = released.confirm_held_by_attach(&path).unwrap_err();
+            assert!(
+                matches!(&err, SandboxError::InvalidSpec(m) if m.contains("was replaced")),
+                "the holder holds a replacement, not the judged file: {err}"
+            );
+            drop(framework);
         }
     }
 }
