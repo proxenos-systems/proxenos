@@ -397,8 +397,9 @@ export function collectVerdicts({ repo = REPO, scopes = SCOPES, record, show, fr
     // Shortening works on each string's DECODED value, never on the JSON
     // text: a root or home is replaced only where it is the value's whole
     // leading path (the value itself, or followed by `/`, or by `\` when the
-    // path is itself Windows-shaped: on Unix `\` is a filename character, so
-    // `/home/x\y` is a sibling, not under the home), after
+    // path is itself Windows-shaped, a drive (`C:\`) or UNC (`\\`) path: on
+    // Unix `\` is a filename character, so `/home/x\y` is a sibling, not under
+    // the home, even when the home itself holds a `\`), after
     // nothing, after `panoptest:`, or after one `--flag=`. Anything else (a
     // path inside a longer one such as `/var/home/x` or `C:/home/x`, a sibling
     // such as `<root>+2`, a path after a space or any other text) is left
@@ -409,7 +410,7 @@ export function collectVerdicts({ repo = REPO, scopes = SCOPES, record, show, fr
       const rest = v.slice(pre.length);
       for (const [paths, to] of [[[...new Set(roots)].sort((a, b) => b.length - a.length), "<worktree>"], [homes, "~"]]) {
         for (const p of paths) {
-          if (rest === p || rest.startsWith(`${p}/`) || (p.includes("\\") && rest.startsWith(`${p}\\`))) return pre + to + rest.slice(p.length);
+          if (rest === p || rest.startsWith(`${p}/`) || (/^(?:[A-Za-z]:\\|\\\\)/.test(p) && rest.startsWith(`${p}\\`))) return pre + to + rest.slice(p.length);
         }
       }
       return v;
@@ -1139,6 +1140,10 @@ function selfTest() {
     const escaped = run(r1, "met").replace(JSON.stringify(`${home}/repo/.git`), JSON.stringify(`${home}/repo/.git`).replace(/\//g, "\\/"));
     const unesc = collectVerdicts({ ...opts, record: "T1.1", show: () => escaped, home }).lines[0];
     if (!unesc.includes('"common_dir":"~/repo/.git"')) throw new Error(`self-test: an escaped home was not shortened: ${unesc}`);
+    // A Unix home that itself holds a `\` is not Windows-shaped: a value that
+    // continues it with another `\` names a sibling, and is refused.
+    const unixBs = `{"context":{"config_root":"/srv/r/wt"},"run_id":"${r1}","target":{"cwd":"/srv/a\\\\b\\\\c/y"},"verdict":{"kind":"met"}}`;
+    expectThrow("a Unix home containing `\\`", "still holds the local path", () => collectVerdicts({ ...opts, record: "T1.1", show: () => unixBs, home: "/srv/a\\b" }));
     // A Windows home followed by `\` is a whole leading path.
     const win = `{"context":{"config_root":"/srv/r/wt"},"run_id":"${r1}","target":{"cwd":"C:\\\\Users\\\\someone\\\\x"},"verdict":{"kind":"met"}}`;
     const winLine = collectVerdicts({ ...opts, record: "T1.1", show: () => win, home: "C:\\Users\\someone" }).lines[0];
