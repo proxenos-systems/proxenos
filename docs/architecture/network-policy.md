@@ -359,7 +359,10 @@ host, which never resolves.
 - **Reaching a host service.** After this, a sandbox reaches a host service only
   through a bind on the host's LAN address with the destination's opt-in, which
   exposes that service to the LAN while it runs. The daemon-tier tests do
-  exactly that; the in-process tests use `with_loopback_upstream_for_tests`, a
+  exactly that, and since 2026-11-03 (the #786 review's F9) serve only a peer
+  connecting from that address itself (the proxy's own dial): the echo closes
+  any other peer, the G1 sshd admits only `$USER@<address>`; the in-process
+  tests use `with_loopback_upstream_for_tests`, a
   test seam no production source names (pinned by a source-grep test).
 - **Residuals, stated.** 6to4 (`2002/16`) and Teredo embeddings, the local-use
   NAT64 prefix (`/48`), deprecated site-local (`fec0/10`) and `240/4` are not
