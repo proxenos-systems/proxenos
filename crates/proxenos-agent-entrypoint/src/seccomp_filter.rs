@@ -426,10 +426,10 @@ pub fn set_no_new_privs() -> Result<(), String> {
 /// Build and install the in-guest seccomp jail on the calling (PID-1,
 /// single-threaded) process. After this returns, every syscall in
 /// [`PRESENT_SYSCALLS`] is allowed with any arguments except `ioctl` with a
-/// request in [`DENIED_TTY_IOCTLS`], `clone` is allowed without a
-/// `CLONE_NEW*` flag, `clone3` returns `ENOSYS`, and every other syscall
-/// (and those three ioctls, and `clone` with a namespace flag) returns
-/// `EPERM`.
+/// request in [`DENIED_TTY_IOCTLS`]; `clone`, which is not in that table, is
+/// allowed only without a `CLONE_NEW*` flag; `clone3` returns `ENOSYS`; and
+/// every other syscall (and those three ioctls, and `clone` with a
+/// namespace flag) returns `EPERM`.
 ///
 /// **Why two stacked filters.** `seccompiler` is a strict two-action model
 /// (one match + one mismatch action per filter), but the container tier —
@@ -889,9 +889,15 @@ mod tests {
         let fork_set = (libc::CLONE_CHILD_SETTID | libc::CLONE_CHILD_CLEARTID | libc::SIGCHLD)
             as u32 as u64
             | sighand;
+        // Every low-32 flag bit outside the mask except CLONE_VM (SIGHAND
+        // included): bounds the mask from above, since a mask widened by any
+        // of these bits answers EPERM here. A mask widened by CLONE_VM reds
+        // the thread-set row instead.
+        let every_other_flag =
+            0xFFFF_FFFF & !crate::CLONE_NAMESPACE_FLAGS & !(libc::CLONE_VM as u32 as u64);
         // (flags, the errno the armed stack must return); rows 0-6 are the
-        // namespace bits, 7-10 the non-namespace sets.
-        let rows: [(u64, i32); 11] = [
+        // namespace bits, 7-11 the non-namespace sets.
+        let rows: [(u64, i32); 12] = [
             (libc::CLONE_NEWNS as u32 as u64 | sighand, libc::EPERM),
             (libc::CLONE_NEWCGROUP as u32 as u64 | sighand, libc::EPERM),
             (libc::CLONE_NEWUTS as u32 as u64 | sighand, libc::EPERM),
@@ -903,6 +909,7 @@ mod tests {
             (thread_set, libc::EINVAL),
             (spawn_set, libc::EINVAL),
             (fork_set, libc::EINVAL),
+            (every_other_flag, libc::EINVAL),
         ];
 
         // SAFETY: fork() in a test process; the child performs only
@@ -963,7 +970,7 @@ mod tests {
                 assert_eq!(
                     code, 0,
                     "child exit {code}: 0=ok, 70=arming failed, 10+i=row i of \
-                     {rows:x?} not its errno (0-6 a namespace bit not EPERM, 7-10 a \
+                     {rows:x?} not its errno (0-6 a namespace bit not EPERM, 7-11 a \
                      non-namespace set not EINVAL), 30=fork refused"
                 );
             }
