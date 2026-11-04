@@ -1,4 +1,4 @@
-# T13j — run excerpts: batch-1 and batch-2 rows (superseded, cited by heads ac7dc337 and 5ce459d5) and batch-3 rows (the live-cited batch, d71e6153), each section headed by its batch and extraction time
+# T13j — run excerpts: batch-1 and batch-2 rows (superseded, cited by heads ac7dc337 and 5ce459d5) and batch-3 rows (the live-cited batch, d71e6153), each section headed by its batch
 
 Each line below is `grep` output from the run's own `stdout.log`/`stderr.log`, copied verbatim from
 `~/fleet/proxenos-rr-seccomp/.panoptest/runs/<id>/` on odin (panoptest 0.6.0-dev). The first sections were extracted 2026-11-03 22:49:22 PST; later sections carry their own times.
