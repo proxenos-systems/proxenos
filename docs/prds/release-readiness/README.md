@@ -4453,6 +4453,15 @@ three fresh batches. panoptest 0.6.0-dev on mac-dev (`804cc6b`).)*
       `20261104-230040Z-92277-000000`, C4 the exit 4 (`a0eee5a776fbd165`)
       `20261104-230110Z-93480-000000`, MET 1/1 each; control
       `20261104-230121Z-94033-000000` VIOLATED.
+    - at 95e513c1 (the `/review xhigh fable` round's fixes): D1A the
+      not-older `--previous` exits 2 (`69511103f537b1b5`)
+      `20261104-233743Z-56097-000000`, D1B `fetch` refuses `--target`
+      (`8f8194d5fb2daeda`) `20261104-233805Z-57354-000000`, D2 `--adopt`
+      back-fills missing public files (`4636941a142beea4`)
+      `20261104-233848Z-58349-000000`, MET 1/1 each; control
+      `20261104-233905Z-59410-000000` VIOLATED. A write that fails after
+      `create_new` is recorded before its bytes are written: that line is
+      unobserved (a failure there cannot be injected without a race).
     - Batch 1's S3, S7, S8A, S8B and S9 are superseded by B4, B7, B12, C4 and
       B6, because those pins' bodies changed.
 
