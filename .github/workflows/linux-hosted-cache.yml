@@ -113,6 +113,11 @@ jobs:
           cargo check --manifest-path spikes/iroh-mesh/Cargo.toml
           --lib --bin mesh-root --example verify_snapshot
           --example verify_grant_set --example dump_members
+      - name: spike pins build (the ceremony tools' tests, --no-run)
+        if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+        run: >-
+          cargo test --manifest-path spikes/iroh-mesh/Cargo.toml
+          --lib --test compose_mint --test coord_publish_hosted --no-run
       - name: build the tests (nextest --no-run)
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
         run: cargo nextest run --workspace --exclude proxenos-factor --exclude proxenos-piv-card --profile ci --no-run

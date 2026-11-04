@@ -342,11 +342,17 @@ def structure(text, all_jobs):
                         found.append("UNCLASSIFIED " + text)
         return found
     lane, built = hosted_commands(linux), hosted_commands(refresh)
+    # The spike's own tests (`cargo test --manifest-path …`, its own workspace,
+    # which nextest's `--workspace` never builds) are built the same way: the
+    # refresh carries the lane's command with `--no-run`.
+    BUILT_WITH_NO_RUN = ("cargo nextest run", "cargo test --manifest-path ")
     def normal(cmd):
         if cmd.startswith("cargo nextest run"):
-            cmd = re.sub(r" -E '[^']*'| --no-tests=fail", "", cmd).removesuffix(" --no-run")
+            cmd = re.sub(r" -E '[^']*'| --no-tests=fail", "", cmd)
+        if cmd.startswith(BUILT_WITH_NO_RUN):
+            cmd = cmd.removesuffix(" --no-run")
         return cmd
-    no_run = [cmd for cmd in built if cmd.startswith("cargo nextest run")]
+    no_run = [cmd for cmd in built if cmd.startswith(BUILT_WITH_NO_RUN)]
     lane_built = sorted(normal(c) for c in lane if not c.startswith(RUN_ONLY))
     check("linux-cache-refresh-builds-the-lane",
           no_run != [] and all(cmd.endswith(" --no-run") for cmd in no_run)
