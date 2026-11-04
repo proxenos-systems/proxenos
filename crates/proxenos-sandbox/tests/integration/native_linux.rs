@@ -1510,6 +1510,30 @@ async fn seccomp_blocks_keyctl() {
     );
 }
 
+/// The seccomp profile must refuse `clone` with any `CLONE_NEW*` flag
+/// (future/0159) while fork, threads and posix_spawn keep working, AS
+/// LOADED by libcontainer into a real container sandbox. The probe's rows
+/// tell a seccomp refusal (`EPERM`) from the kernel's own (`EINVAL`) without
+/// depending on this host's userns policy; its last row is a real nested
+/// `clone(CLONE_NEWUSER)`, which a rootless container could otherwise make.
+/// This is future/0159's close proof: a profile-shape test alone passes
+/// even when libcontainer drops the rule.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn seccomp_blocks_clone_namespace_flags() {
+    let _serial = serial_guard().await;
+    let Some(report) = exec_probe("clone-ns", |_spec| {}).await else {
+        return;
+    };
+    let stderr = String::from_utf8_lossy(report.stderr.as_deref().unwrap_or(&[])).into_owned();
+    assert_eq!(
+        report.exit_code,
+        Some(0),
+        "expected probe exit 0 (every clone row as expected); stderr: {stderr}"
+    );
+    // The rows, for the record: a pass prints what each clone returned.
+    eprintln!("{stderr}");
+}
+
 /// A write to the rootfs must be denied. Probe expects EROFS (the
 /// read-only rootfs mount, which the kernel checks first) or EACCES (the
 /// landlock rule beneath it) when opening `/etc/passwd` for writing; the

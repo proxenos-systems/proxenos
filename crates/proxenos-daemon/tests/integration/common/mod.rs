@@ -976,15 +976,21 @@ pub async fn issue_network_policy(
 /// guest cannot reach it directly), so it is a reachable, deterministic
 /// in-policy destination on both backends. Used by the allow-path E2E, on
 /// [`primary_dialable_ipv4`]: the egress proxy refuses a loopback
-/// upstream (future/0158).
+/// upstream (future/0158). That address is reachable from the LAN, so the
+/// echo serves only a peer connecting FROM `ip` itself (the #786 review's
+/// F9): the proxy's host-side dial to this host's own address arrives from
+/// it; any other peer is closed unread.
 pub async fn spawn_echo_server(ip: std::net::Ipv4Addr) -> u16 {
     let listener = tokio::net::TcpListener::bind((ip, 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(async move {
         loop {
-            let Ok((mut stream, _)) = listener.accept().await else {
+            let Ok((mut stream, peer)) = listener.accept().await else {
                 return;
             };
+            if peer.ip() != std::net::IpAddr::V4(ip) {
+                continue;
+            }
             tokio::spawn(async move {
                 let (mut r, mut w) = stream.split();
                 let _ = tokio::io::copy(&mut r, &mut w).await;
@@ -1624,15 +1630,15 @@ pub async fn reassign_owner(pool: &Pool<Sqlite>, sandbox_id: &str, owner_user: &
 // per-OS suites (`recipes_live_e2e.rs` / `recipes_live_e2e_macos.rs`) are thin
 // wrappers contributing only their platform gate and expected backend kind.
 
+/// The never-contacted endpoint of [`no_internet_launch_recipe_proto`].
+pub const NO_INTERNET_BASE_URL: &str = "http://inference.example:8000";
+
 /// The seeded Claude Code descriptor reshaped into a NO-INTERNET
 /// launch-validation variant: renamed, with `setup_command` swapped to
 /// `node --version` — which doubles as the in-VM proof of the 4.4 Node guest
 /// payload. Everything else (mounts, policy, endpoint env, the npm-prefix
 /// `extra_env`) stays the seeded shape, so the resolution under test is the
 /// shipping one.
-/// The never-contacted endpoint of [`no_internet_launch_recipe_proto`].
-pub const NO_INTERNET_BASE_URL: &str = "http://inference.example:8000";
-
 pub fn no_internet_launch_recipe_proto(name: &str) -> recipes_proto::HarnessRecipeProto {
     // A DIRECT-endpoint variant (not broker-targeted, so no inference-socket
     // mount): a no-internet node-version launch never does inference, and the

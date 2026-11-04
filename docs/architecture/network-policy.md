@@ -175,7 +175,9 @@ Every connection runs the same sequence; the audit log records the whole arc:
 
    **Rows 6f–6g, for every host outside `.mesh`** (future/0158, 2026-10-29;
    §"The resolved-address floor" below). **6f** resolves the name ONCE and
-   judges every answer: no answer is `dns_resolution_failed`, an always-deny
+   judges every answer: no answer, or none within `RESOLVE_DEADLINE` (30 s;
+   the lookup keeps the connection's in-flight permit until the OS resolver
+   gives up, 2026-11-03), is `dns_resolution_failed`, an always-deny
    address anywhere in it is `destination_address_forbidden`, and a private
    address with no admitting destination's opt-in is
    `destination_address_private`, each refused before step 7: a `502` for
@@ -347,7 +349,9 @@ host, which never resolves.
   the stored row (`recipe allow-private`) whatever the row type. An update
   judges the destinations it
   adds or changes; a stored row it leaves unchanged is kept, still lists, and
-  is refused at dial. The address rule judges what an update adds or changes;
+  is refused at dial. An attenuation judges the same way beside its parent
+  (the #786 review's F10, 2026-11-03): a legacy row the child carries through
+  identical is kept, a changed one is refused. The address rule judges what an update adds or changes;
   the mesh-shape rule still judges the whole policy at update
   (`owed/release-readiness/t13/32`). The literal test reads only
   the strict dotted quad; a numeric spelling the system resolver also reads
@@ -355,7 +359,10 @@ host, which never resolves.
 - **Reaching a host service.** After this, a sandbox reaches a host service only
   through a bind on the host's LAN address with the destination's opt-in, which
   exposes that service to the LAN while it runs. The daemon-tier tests do
-  exactly that; the in-process tests use `with_loopback_upstream_for_tests`, a
+  exactly that, and since 2026-11-03 (the #786 review's F9) serve only a peer
+  connecting from that address itself (the proxy's own dial): the echo closes
+  any other peer, the G1 sshd admits only `$USER@<address>`; the in-process
+  tests use `with_loopback_upstream_for_tests`, a
   test seam no production source names (pinned by a source-grep test).
 - **Residuals, stated.** 6to4 (`2002/16`) and Teredo embeddings, the local-use
   NAT64 prefix (`/48`), deprecated site-local (`fec0/10`) and `240/4` are not

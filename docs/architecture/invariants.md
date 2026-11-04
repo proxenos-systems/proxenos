@@ -1133,18 +1133,29 @@ See also `docs/architecture/sandboxing.md`,
 - **The Proxenos seccomp profile is allow-list, not deny-list.**
   `default_action = SCMP_ACT_ERRNO(EPERM)`; only the syscalls in
   `crates/proxenos-sandbox/src/backend/seccomp.rs::allowed_syscalls()` are
-  permitted. Adding a syscall to the allow-list is a security-sensitive change;
+  permitted, plus `clone` under one argument rule. Adding a syscall to the
+  allow-list is a security-sensitive change;
   reviewers must verify the addition does not enable any of the documented denied
   categories (kernel keyring, eBPF, namespace manipulation, debugger attachment,
   kernel-module loading, swap/reboot/kexec, mount-namespace manipulation,
   io_uring). Removing a syscall is always safe. One syscall carries a non-default
   errno: **`clone3` returns `ENOSYS`, not the default `EPERM`** (a dedicated rule in
   `default_profile`). `clone3` is NOT allow-listed and never succeeds, but glibc's
-  `pthread_create` (≥ 2.34) tries `clone3` first and falls back to the allow-listed
-  `clone` ONLY on `ENOSYS`; without this exception a multithreaded glibc tool (e.g.
-  `git`'s sideband demultiplexer) dies with `EPERM`. This mirrors the
-  Docker/containerd/podman default profiles; do not "simplify" it back to the default
-  `EPERM` (CI guard: `default_profile_returns_enosys_for_clone3`).
+  `pthread_create` (≥ 2.34) tries `clone3` first and falls back to `clone` (allowed
+  without a `CLONE_NEW*` flag) ONLY on `ENOSYS`; without this exception a
+  multithreaded glibc tool (e.g. `git`'s sideband demultiplexer) dies with `EPERM`.
+  This mirrors the Docker/containerd/podman default profiles; do not "simplify" it
+  back to the default `EPERM` (CI guard: `default_profile_returns_enosys_for_clone3`). **`clone` is
+  allowed only without a `CLONE_NEW*` flag** (one `ALLOW` rule: arg 0, `MaskedEq`,
+  mask `0x7E020000` in `valueTwo`, datum 0 in `value` — libcontainer 0.6.0's
+  operand order — so a fork or thread passes and a namespace request falls to the
+  `EPERM` default, as `unshare` does; future/0159). The in-guest filter carries the
+  same rule (`CLONE_NAMESPACE_FLAGS`). Do not move `clone` back to the flat list,
+  and do not express this as a deny rule: libcontainer drops a rule whose action
+  equals the default (CI guards:
+  `default_profile_allows_clone_only_without_namespace_flags`,
+  `profile_as_loaded_refuses_clone_namespace_flags`,
+  `seccomp_blocks_clone_namespace_flags`).
 - **Proxenos's cgroup path depends on whether the daemon runs as root.**
   Set in `oci_spec::build_linux` as `linux.cgroups_path` (4.4b; rootless variant
   4.9). A **root** daemon (`host_uid == 0`) uses the absolute cgroupfs path
@@ -1860,7 +1871,7 @@ See also `docs/architecture/sandboxing.md`,
   rows and before `allowed` — resolves it ONCE daemon-side, judges every address (any
   always-deny address ⇒ `destination_address_forbidden`; any private address with no
   admitting destination's `allow_private_addresses` ⇒ `destination_address_private`; no
-  answer ⇒ `dns_resolution_failed`), and dials only the judged addresses. `.mesh` names
+  answer (or none within `RESOLVE_DEADLINE`) ⇒ `dns_resolution_failed`), and dials only the judged addresses. `.mesh` names
   never resolve. **The resolved-address floor (future/0158, 2026-10-29).** The
   always-deny set has no override: loopback, all of `0/8`, link-local, multicast,
   broadcast, their IPv6 counterparts, and the IPv4-mapped, IPv4-compatible and NAT64
@@ -1869,7 +1880,8 @@ See also `docs/architecture/sandboxing.md`,
   refuses the whole name. `allow_private_addresses` is the wider value: a child
   destination may carry it only when its subsuming parent does. A destination naming
   `localhost` (label-anchored) or a literal always-deny address is refused at the write
-  doors, never at decode; an update judges the destinations it adds or changes; a stored
+  doors, never at decode; an update judges the destinations it adds or changes; an
+  attenuation judges the destinations its child adds or changes beside its parent; a stored
   row it leaves unchanged is kept, still lists, and is refused at dial. A revocation or expiry that
   lands during resolution is judged before `allowed`; the pre-`200` re-judge still
   covers the connect. Pinned by
@@ -1942,7 +1954,14 @@ See also `docs/architecture/sandboxing.md`,
   never reaches — pre-hardening such a client pinned a descriptor and a task for the
   daemon's lifetime, leaving no audit or `network_connections` trace because both are
   written after the parse. Elapsing is a plain drop: the connection never reached a
-  decision, so no audit kind is minted and none is needed. Separately the proxy serves at
+  decision, so no audit kind is minted and none is needed. The resolution a non-`.mesh`
+  request makes before `allowed` (row 6f) carries its own wall-clock budget
+  (`RESOLVE_DEADLINE = 30s`, `egress/mod.rs`), the same value as the head's: the system
+  resolver's budget is the OS's (glibc measured 10 s per query name × the search list on
+  odin, 2026-11-03) and the proxy does not rely on it. Elapsing is
+  `dns_resolution_failed`, answered `502` like any resolution failure. The lookup is not
+  cancelled: it keeps the connection's `MAX_INFLIGHT_EGRESS` permit until the OS resolver
+  gives up, so concurrent lookups never exceed the cap. Separately the proxy serves at
   most `MAX_INFLIGHT_EGRESS = 256` connections concurrently, on ONE daemon-wide semaphore
   acquired synchronously by every transport's accept loop BEFORE attribution, stream
   wrapping, or task spawn (Linux UDS, macOS vsock 52001, Firecracker
@@ -3830,7 +3849,11 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
 
 - **Guest MAC + mounts.** The guest applies the in-guest MAC stack at the
   entrypoint (the seccomp allow-list via three stacked seccompiler filters —
-  `clone3`→`ENOSYS`, install order load-bearing, and an `ioctl` override that
+  `clone3`→`ENOSYS`, install order load-bearing, Filter A allowing `clone` only
+  without a `CLONE_NEW*` flag (a 32-bit `MaskedEq(CLONE_NAMESPACE_FLAGS) == 0`
+  rule; anything else `EPERM`, as on the container tier, which matters most here
+  because an exec keeps every capability), pinned by
+  `clone_with_a_namespace_flag_returns_eperm_after_arming`, and an `ioctl` override that
   refuses `DENIED_TTY_IOCTLS` (`TIOCSTI`, `TIOCCONS`, `TIOCLINUX`) with `EPERM`,
   the request compared as a 32-bit word, because a Firecracker exec keeps every
   capability (`docs/future/0182`); the override narrows `ioctl` and adds no

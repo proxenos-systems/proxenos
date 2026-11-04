@@ -93,9 +93,9 @@
 
 **[45](./45-fuzz-sh-instrument-faults-read-violated.md)** fuzz.sh's instrument faults still read VIOLATED, not `instrument_error` — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t13/46: unfiled -->
+**[46](./46-an-abandoned-resolving-connect-leaves-its-lookup-holding-the-permit.md)** an abandoned resolving CONNECT leaves its lookup holding the permit — Owed · limitation · fix-optimization.
 
-<!-- owed/release-readiness/t13/47: unfiled -->
+**[47](./47-evidence-verdicts-refuses-an-odin-run-rooted-via-home.md)** `evidence.mjs verdicts` refuses every odin run whose root was given via /home — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t13/48: unfiled -->
 

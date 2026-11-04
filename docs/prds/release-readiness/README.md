@@ -3451,6 +3451,42 @@ verifier (not the author), panoptest 0.5.0 on mac-dev and on odin.)*
     t13/32); which clients retry a CONNECT 502 is unmeasured. Not run for
     this PR: the Firecracker live arms, the AVF live egress arm (only the
     registration-refusal probe ran) and the HCS arm.
+    *Dated note (2026-11-03, the #786 review's F6,
+    `release-readiness/main-findings-786`):* the resolution residual is
+    closed by `RESOLVE_DEADLINE` (30 s): past it the request is refused
+    `dns_resolution_failed` (`502`), and the lookup keeps the connection's
+    `MAX_INFLIGHT_EGRESS` permit until the OS resolver gives up (the
+    operator's ruling rr-main-findings-2). Measured on odin: glibc gives up
+    after 20 s, systemd-resolved's nss-resolve after 120 s. Pinned by
+    `the_resolve_deadline_refuses_while_the_lookup_keeps_its_permit` (both
+    orderings): splice B20-S2 (the deadline removed, `d703bf8f51c18d14`) at
+    8de54fb8: discriminate `20261104-060718Z-11137-000000` MET, 1 selected /
+    1 failed; splice B20-S3 (the lookup's permit share dropped,
+    `f9df6b2085e2f308`) at 8de54fb8: discriminate
+    `20261104-060754Z-13225-000000` MET, 1 selected / 1 failed; control
+    `20261104-060858Z-22282-000000` VIOLATED. Residual (owed t13/46, which
+    predates #801): nothing watches the client while a name resolves, so a
+    client that gives up (its own connect timeout, or the `502`) and
+    reconnects starts a new lookup while the old one still holds its
+    permit; one stuck name can hold several permits on any host. The
+    `B20-S*` labels are this note's own and distinct from the `S*` splices
+    above. The text above stands as recorded.
+    *Dated note (2026-11-03, the #786 review's F10,
+    `release-readiness/main-findings-786`):* `AttenuateCapability`'s child
+    now judges the address rule beside its parent, as an update does: a
+    legacy `localhost` row the child carries through identical is kept
+    (refused at dial), and an added or changed one is still refused.
+    Deviation from the write-door sentence above, for the attenuate door
+    only, on the operator's ruling rr-main-findings-1 (Q1, the route; Q3,
+    the invariants.md wording). S16b's pin
+    (`the_grant_writers_refuse_a_localhost_destination`) still discriminates
+    under it: its `app.localhost` child is an ADDED row beside the
+    `*.localhost` parent. Pinned by
+    `attenuate_keeps_a_legacy_localhost_row_it_carries_unchanged`: splice
+    B20-S1 (the attenuate arm back to whole-policy, `23798dc96f902830`)
+    at 8de54fb8: discriminate `20261104-060646Z-9740-000000` MET, 1 selected
+    / 1 failed; control `20261104-060858Z-22282-000000` VIOLATED. The text
+    above stands as recorded.
   - **Pinned by** (each red under its splice):
     - the forbidden check removed from `resolve_and_judge`:
       `a_name_resolving_to_the_metadata_address_is_refused_before_allowed` and
@@ -4220,6 +4256,114 @@ panoptest parser change, the operator's.)*
   `20261104-075220Z-84239-000000` MET, on a clean tree. Unpinned: the subcommand's
   "from run directories" count (display only).
 
+*Close texts (2026-11-03, release-readiness/T13j — the referenced form, as T9's block above:
+the item below is indexed by `results/T13j.jsonl`, registered in
+`results/evidence-registry.json`. Branch `release-readiness/seccomp-clone-flags`. The item's
+fate is recorded in its own header; this block records what shipped and the evidence. A
+non-author verifier chose and made the splices and froze its predictions before any run; the
+author's session ran them unmodified (the long remote waits stay in the parent session; ruled
+rr-seccomp-9, 2026-11-03). panoptest 0.6.0-dev on odin (the fleet build, `804cc6b` per `tools/fleet/README.md`); the live
+batch-3's patches, predictions and run records are under `results/transcripts/T13j/`.)*
+
+- **future/0159 — `clone` namespace flags in both Linux seccomp filters**
+  - **What shipped.** Both Linux seccomp filters allow `clone` only when its flags word has
+    none of the seven `CLONE_NEW*` bits (mask `0x7E02_0000`); anything else gets the `EPERM`
+    default, as `unshare` and `setns` do (eeb96190). Container tier: `clone` left
+    `allowed_syscalls()` and got one `ALLOW` rule with one arg `{index 0, MaskedEq, value 0,
+    valueTwo 0x7E02_0000}`. In-guest (Firecracker): `clone` left `SECCOMP_ALLOWLIST` and
+    `PRESENT_SYSCALLS`; Filter A gives it one `Dword` `MaskedEq(CLONE_NAMESPACE_FLAGS) == 0`
+    rule. The all-targets `CLONE_NAMESPACE_FLAGS` is the in-guest source and the container
+    literal is bound to it by test. `clone3` is unchanged (`ENOSYS`). No syscall added, no audit
+    kind, wire tag, config key or dependency.
+  - **Deviation from the future's shape.** The future proposed "keep `clone` allowed, add an
+    `EPERM` rule for any `CLONE_NEW*` bit". Under libcontainer 0.6.0 that rule's action equals
+    the profile default and the loader drops it silently (`seccomp/mod.rs:192-203`), so the
+    shipped shape is moby's: `clone` out of the flat list, a conditional `ALLOW` with the mask
+    in `valueTwo` (libcontainer's operand order, the reverse of moby's JSON). Operator ruling
+    rr-seccomp-2 (2026-11-03).
+  - **Rulings.** rr-seccomp-2..-5 (the operator, 2026-11-03): moby's shape; one rule on Filter
+    A; `clone` out of both name lists with the shared constant; `EPERM`. rr-seccomp-6: the
+    CLAUDE.md checklist line stands. rr-seccomp-7: a Fable 5.1 diff review before the first push
+    (no MAJOR; its M2, an in-guest mask bounded from above only by the rows, fixed by 5ce459d5,
+    rr-seccomp-10). rr-seccomp-12 (the operator, 2026-11-03): invariants.md's allow-list bullet and the in-guest Guest-MAC bullet name the conditional `clone` rule and its guards (W1, W2 as drafted).
+  - **Pinned by** (each proved to discriminate below):
+    - `default_profile_allows_clone_only_without_namespace_flags` (the rule's exact shape:
+      one `ALLOW`, one arg, operand order, `valueTwo` bound to the in-guest constant);
+    - `clone_namespace_mask_covers_each_namespace_flag_and_no_process_flag`;
+    - `profile_as_loaded_refuses_clone_namespace_flags` (the profile LOADED through
+      `libcontainer::seccomp::initialize_seccomp`: seven `CLONE_NEW* | CLONE_SIGHAND` rows →
+      `EPERM`, four process-flag rows → `EINVAL`, a fork, a thread, `clone3` → `ENOSYS`);
+    - `seccomp_blocks_clone_namespace_flags` (the close's proof: the same rows plus a real
+      nested `clone(CLONE_NEWUSER)` inside a live rootless container sandbox);
+    - `clone_with_a_namespace_flag_returns_eperm_after_arming` (in-guest, all three filters
+      armed; twelve rows, the last bounding the mask from above) and
+      `clone_namespace_flags_are_the_seven_clone_new_bits`;
+    - `a_thread_and_a_spawn_work_under_the_armed_in_guest_stack` (a real thread and a
+      `Command` spawn under the PRODUCTION `apply_allowlist()`, the in-guest observation the
+      byzantion/phase-8 close's live `node --version` made; review round 1's F3);
+    - `in_guest_allowlist_matches_the_oci_allowlist` (the name sets, unchanged test).
+  - **Measurements** (odin, kernel 7.2.12-200.fc44, unconfined, 2026-11-03): `clone(X |
+    CLONE_SIGHAND)` without `CLONE_VM` → `EINVAL`, no child, for each `CLONE_NEW*` bit, the
+    fork/thread/posix_spawn sets and every other low-32 bit (21:26, 22:01 PST); `clone(0x80)` →
+    `EINVAL` and legacy `clone`'s flags are `lower_32_bits(f) & ~CSIGNAL` (v6.12 `fork.c`), so
+    `CLONE_NEWTIME` is unreachable through it (21:19). Batch-1's and batch-2's S1 printed
+    `real CLONE_NEWUSER|SIGCHLD: errno=0` inside the container without the rule
+    (`results/transcripts/T13j/run-excerpts.md`).
+  - **Splices**, batch-3 at d71e6153 (each one file, `git apply`d on the box with the spliced
+    sha256 checked against the local one; S13 widens Filter A's mask by `CLONE_THREAD` for the
+    armed thread-and-spawn pin alone, S14 installs the `clone3` override before the allow-list):
+    splice S1 (`943146320e6e022e`) at d71e6153: discriminate `20261104-071752Z-1167777-000000` MET, 4 selected / 4 failed;
+    splice S2 (`3ae83fd633539932`) at d71e6153: discriminate `20261104-071841Z-1196802-000000` MET, 3 selected / 3 failed;
+    splice S3 (`598c1d1e4476949a`) at d71e6153: discriminate `20261104-071927Z-1225213-000000` MET, 3 selected / 3 failed;
+    splice S4 (`c587b4c41b04a8cb`) at d71e6153: discriminate `20261104-072013Z-1253636-000000` MET, 4 selected / 4 failed;
+    splice S5 (`e5afeb0b3482f657`) at d71e6153: discriminate `20261104-072102Z-1282134-000000` MET, 1 selected / 1 failed;
+    splice S6 (`ed77d8be59c779e1`) at d71e6153: discriminate `20261104-072144Z-1310492-000000` MET, 1 selected / 1 failed;
+    splice S7 (`1752ada62dd1077d`) at d71e6153: discriminate `20261104-072223Z-1338311-000000` MET, 1 selected / 1 failed;
+    splice S8 (`22e33cdfaae9d3e8`) at d71e6153: discriminate `20261104-072303Z-1366613-000000` MET, 2 selected / 2 failed;
+    splice S9 (`dcac4a2dcd277885`) at d71e6153: discriminate `20261104-072348Z-1395029-000000` MET, 3 selected / 3 failed;
+    splice S10 (`5a881818b8e030b0`) at d71e6153: discriminate `20261104-072434Z-1423428-000000` MET, 4 selected / 4 failed;
+    splice S11 (`e2f84d94756d97f3`) at d71e6153: discriminate `20261104-072520Z-1451868-000000` MET, 3 selected / 3 failed;
+    splice S12 (`500b636ff863ff7d`) at d71e6153: discriminate `20261104-072610Z-1480370-000000` MET, 1 selected / 1 failed;
+    splice S13 (`22e33cdfaae9d3e8`) at d71e6153: discriminate `20261104-072650Z-1508688-000000` MET, 1 selected / 1 failed;
+    splice S14 (`3f4245c547b974f0`) at d71e6153: discriminate `20261104-072730Z-1536487-000000` MET, 1 selected / 1 failed;
+    control `20261104-072814Z-1564783-000000` VIOLATED, 8 selected / 0 failed.
+    Every row matched the frozen predictions, child exit codes included (S5/S7 10, S6/S9 16, S8
+    18, S12 21; under S8, S13 and S14 the thread-and-spawn pin's child fails the thread spawn with
+    `EPERM` and exits 101); each run's assertion line is in
+    `results/transcripts/T13j/run-excerpts.md`. Batch-1 (head ac7dc337, 11/11 MET, control
+    `20261104-060849Z-430320-000000` VIOLATED) and batch-2 (head 5ce459d5, 12/12 MET, control
+    `20261104-062759Z-907384-000000` VIOLATED) are superseded by later code and cited by those
+    heads only; batch-2's patches, predictions, report and log stay in history at b2501461's
+    `results/transcripts/T13j/` (cited by that sha).
+  - **A measurement that corrected a stated fact.** Splice S3 (the operands swapped to moby's
+    order) let the namespace rows reach the kernel and a nested `clone(CLONE_NEWUSER)` succeed in
+    every batch: the swap is a silent loosening, not the "no `clone` would pass" eeb96190's
+    comment in `default_profile` said. That comment is corrected; `scripts/prose-grep.sh` over
+    `crates/` and `docs/` for `would pass`, `operand order`, `swapped`, `loudly`, `every clone`,
+    `reversed encoding` and `no clone`: the comment was the only false hit; `seccomp.rs`'s
+    shape-test and loaded-profile docs, `seccomp_filter.rs:503` (seccompiler's swap also allows
+    every `clone`) and this block's operand-order lines are true as written; the rest are
+    unrelated uses of the words.
+  - **Gates.** odin full `tools/fleet/remote-gate` PASS at the eeb96190/ac7dc337 tree
+    (2026-11-03 21:42:51–21:51:35 PST); a per-test workspace nextest with REQUIRE_* set: 4033/4033
+    passed, zero `DEFERRED[seccomp-probe-not-run]` (21:52:08–21:57:11);
+    `live_glibc_fork_pipeline_clone3` PASS. At d71e6153, the review-fix head: odin full
+    `tools/fleet/remote-gate` PASS (2026-11-03 23:10:34–23:17:50 PST). At 5ce459d5 (the in-guest test's twelfth row) the
+    entrypoint was `cargo clippy --tests --target x86_64-unknown-linux-musl -D warnings` clean and
+    its `seccomp_filter::` tests ran 9/9 on odin (22:11:00–22:11:08 PST). macOS `scripts/gate.sh` (full) and `scripts/gate.sh win`
+    PASS at 5ce459d5 (2026-11-03 22:16:51–22:29:51 PST; re-run at the docs head before the
+    push); CI's acceptance is the record's `ci_run`.
+  - **Workloads checked.** The base, Firecracker-guest and macOS-guest images and the seeded
+    recipes (claude-code, pi, opencode) install no namespace-nesting tool (bubblewrap, podman,
+    Chromium). Not checked: what the unpinned Claude Code, opencode's postinstall or the
+    unseeded hermes recipe do at run time; a user recipe that installs such a tool loses
+    nested namespaces (Chromium needs `--no-sandbox`, as under Docker's default profile).
+  - **Residuals.** aarch64: the container rule is built for it but no lane executes it.
+    The row test arms through the `build_*` functions; the thread-and-spawn pin and S14 cover
+    `apply_allowlist`'s order on a glibc ≥ 2.34 test host (CI's Linux lane, and odin at glibc 2.43;
+    no lane runs the entrypoint's tests on a musl target, where `clone3` is never tried). The
+    in-guest Firecracker live arm is not run (settled: the forked test pins it).
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record
@@ -4278,7 +4422,8 @@ accepted risk) · 0129
 fixed the native-Linux and Firecracker arms; the AVF and HCS arms Resolved
 2026-10-29, T13e) · 0156 (an unattributed capability revoke — Resolved
 2026-10-29, T13e) · 0158 (no resolved-IP deny floor
-on egress — Resolved 2026-10-29, T13g) · 0159 (`clone` namespace flags unfiltered) · 0194 (a
+on egress — Resolved 2026-10-29, T13g) · 0159 (`clone` namespace flags unfiltered — Resolved
+2026-11-03, T13j) · 0194 (a
 restarting backend answers 404, not 503 — Resolved 2026-10-30: T13f, #786, a known-but-down
 backend answers 503 + `Retry-After`, local and mesh; a class alias keeps the 404, owed
 t13/33) · 0214 (an agent learns a

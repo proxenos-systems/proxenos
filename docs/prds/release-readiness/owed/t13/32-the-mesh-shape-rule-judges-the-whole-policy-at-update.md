@@ -33,3 +33,15 @@ The operator's ruling on the P5-1a writer-door semantic: align the shape
 rule's update door with the address rule's added-or-changed judgment (one
 mechanism), or record why the two differ. Aligning it changes a gortyn/5.1
 close-text door, so it is the operator's to pick.
+
+## Update (2026-11-03, the #786 review's F10)
+
+The same split now exists at `AttenuateCapability`, the third write door.
+F10 (`release-readiness/main-findings-786`) moved that door's ADDRESS rule to
+the added-or-changed judgment beside the parent
+(`kernel/src/dispatch/capabilities.rs` `check_grant_write_rules`, the
+recipe-update rule, the operator's route ruling rr-main-findings-1). The
+SHAPE rule there still judges the whole child, so a child of a legacy
+malformed `.mesh` parent that carries the row through unchanged is still
+refused. Aligning the shape rule at both doors remains this item's operator
+question; the attenuate door is one more place it applies.

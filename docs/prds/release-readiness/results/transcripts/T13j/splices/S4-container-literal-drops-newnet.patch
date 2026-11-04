@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-sandbox/src/backend/seccomp.rs b/crates/proxenos-sandbox/src/backend/seccomp.rs
+index 4196807a..71a735af 100644
+--- a/crates/proxenos-sandbox/src/backend/seccomp.rs
++++ b/crates/proxenos-sandbox/src/backend/seccomp.rs
+@@ -73,7 +73,7 @@ const ARCHITECTURES: &[Arch] = &[Arch::ScmpArchX86_64, Arch::ScmpArchAarch64];
+ /// `proxenos_agent_entrypoint::CLONE_NAMESPACE_FLAGS`, which the in-guest
+ /// filter reads; this crate reaches that one only through a dev edge, so the
+ /// tests bind this literal to it.
+-const CLONE_NAMESPACE_FLAGS: u64 = 0x7E02_0000;
++const CLONE_NAMESPACE_FLAGS: u64 = 0x3E02_0000;
+ 
+ /// Build the Proxenos default seccomp profile.
+ ///

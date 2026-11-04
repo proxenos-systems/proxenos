@@ -1185,6 +1185,31 @@ per-gate rulings close this list.
   `PROXENOS_REQUIRE_SSH_TOOLS=1`); the discrimination splices above predate
   the move and were not re-run against it. The results record is not
   rewritten.
+  *Dated note (2026-11-04, the #786 review's F2, `release-readiness/main-findings-786`):*
+  the three discrimination splices above were re-run against the moved test. The original
+  splice commits are not in the repository, so each was re-authored from its description
+  here as a patch file. The author ran them first; those runs are superseded, because the
+  author also chose and judged them: `20261104-061409Z-499248-000000`,
+  `20261104-061508Z-526537-000000`, `20261104-061526Z-532039-000000`, control
+  `20261104-061620Z-539584-000000`. A non-author verifier then re-ran them on odin against
+  predictions frozen after the author's runs and before the verifier's
+  (`PROXENOS_REQUIRE_SSH_TOOLS=1`; panoptest 0.6.0-dev `804cc6b`): splice S5 (the proxy's
+  admitted protocol re-pinned to Https, `d19cca73450d340e`) at 8de54fb8: discriminate
+  `20261104-062528Z-857517-000000` MET, 1 selected / 1 failed; splice S6 (the
+  `IdentityAgent` line dropped, `5a6ac4676bf045e8`) at 8de54fb8: discriminate
+  `20261104-062543Z-863271-000000` MET, 1 selected / 1 failed; splice S7 (the presence
+  check once per connection, `51c92ad6ad3a103b`) at 8de54fb8: discriminate
+  `20261104-062557Z-868761-000000` MET, 1 selected / 1 failed; control
+  `20261104-062651Z-876257-000000` VIOLATED. Each failed on its predicted assertion: the
+  in-sandbox clone, "ssh -G printed no identityagent", and the held agent connection
+  outliving the revoke. The verifier's four runs held one odin fleet lock between them, so
+  no other test ran beside them, and the control passed under the same conditions. The
+  runs' verdict objects are not committed (`evidence.mjs verdicts`, #799), for two
+  reasons: gortyn/phase-3 has no registered results record to carry them, and T13g's cited
+  set is frozen at its own rev, so these ids cannot be added without rebuilding a closed
+  record. This is a disclosed gap, not an exemption (rr-main-findings-9). The odin runs'
+  path spelling is owed t13/47. G4 is unchanged: the 2026-10-29 note below stands. The
+  text above stands as recorded.
 - **P3-18 — the G3 baseline.** Shipped:
   `g3_brokered_sign_latency_vs_direct_upstream` — the same raw client and
   SSHSIG request N = 30 times through `agent.sock` and through the relay to

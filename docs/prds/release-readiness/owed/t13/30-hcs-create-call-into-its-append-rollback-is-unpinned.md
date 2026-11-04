@@ -37,3 +37,13 @@ proved by splice A1).
   the "may still be running" message), and egress released. Prove it with the A1-shaped splice.
 - **A seam ahead of the bind,** letting a hermetic `create` reach the append with a fake
   listener. That is a larger change to a backend with no second implementer.
+
+## Update (2026-11-03, the #786 review's F8)
+
+F8 proposed one shared rollback helper (`roll_back_failed_append` /
+`forfeit_pending_handshake`) across AVF and HCS. The operator ruled no change
+(rr-main-findings-1 Q1): the copies diverged on purpose in #796 (AVF's is
+generic over a `stop` closure with a three-way `Closed`; HCS's and
+native-Linux's are not), and each reaches backend-specific state. Whoever fixes
+this item, or `owed/release-readiness/t13/42` on the AVF twin, reconsiders
+sharing then.

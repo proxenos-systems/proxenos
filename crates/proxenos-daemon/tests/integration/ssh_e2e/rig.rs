@@ -736,6 +736,12 @@ pub(super) async fn spawn_live_sshd(dir: &Path, extra_config: &str) -> Result<Li
 /// THROUGH the egress proxy, which refuses a loopback upstream
 /// (future/0158), so it listens on the host's non-loopback address
 /// (`common::primary_dialable_ipv4`).
+/// A non-loopback listener is reachable from the LAN for the test's length
+/// (the #786 review's F9), so it admits only `$USER` connecting FROM `listen`
+/// itself (`AllowUsers $USER@<listen>`): the proxy's host-side dial to this
+/// host's own address arrives from that address, and a LAN peer is refused at
+/// authentication even with the key. The port stays visible to a scan, and
+/// sshd's pre-authentication code stays reachable.
 pub(super) async fn spawn_live_sshd_on(
     dir: &Path,
     extra_config: &str,
@@ -757,6 +763,10 @@ pub(super) async fn spawn_live_sshd_on(
         host_key.display(),
         dir.join("authorized_keys").display()
     );
+    if !listen.is_loopback() {
+        let user = std::env::var("USER").context("USER is unset")?;
+        sshd_config.push_str(&format!("AllowUsers {user}@{listen}\n"));
+    }
     let sftp_server = sftp_server_path();
     if let Some(sftp) = &sftp_server {
         sshd_config.push_str(&format!("Subsystem sftp {}\n", sftp.display()));
