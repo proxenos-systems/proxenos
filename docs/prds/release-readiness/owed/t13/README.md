@@ -99,7 +99,7 @@
 
 <!-- owed/release-readiness/t13/48: unfiled -->
 
-<!-- owed/release-readiness/t13/49: unfiled -->
+**[49](./49-a-vm-sandboxs-workload-can-forge-its-refusal-notices.md)** a VM sandbox's workload can forge its refusal notices — Owed · defect · moderate · later-phase.
 
 <!-- owed/release-readiness/t13/50: unfiled -->
 
