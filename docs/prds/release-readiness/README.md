@@ -4089,8 +4089,9 @@ predictions and run records are under `results/transcripts/T13j/`.)*
     CLONE_SIGHAND)` without `CLONE_VM` → `EINVAL`, no child, for each `CLONE_NEW*` bit, the
     fork/thread/posix_spawn sets and every other low-32 bit (21:26, 22:01 PST); `clone(0x80)` →
     `EINVAL` and legacy `clone`'s flags are `lower_32_bits(f) & ~CSIGNAL` (v6.12 `fork.c`), so
-    `CLONE_NEWTIME` is unreachable through it (21:19). Batch-1's S1 printed `real
-    CLONE_NEWUSER|SIGCHLD: errno=0` inside the container without the rule.
+    `CLONE_NEWTIME` is unreachable through it (21:19). Batch-1's and batch-2's S1 printed
+    `real CLONE_NEWUSER|SIGCHLD: errno=0` inside the container without the rule
+    (`results/transcripts/T13j/run-excerpts.md`).
   - **Splices**, batch-2 at 5ce459d5 (each one file, `git apply`d on the box with the spliced
     sha256 checked against the local one):
     splice S1 (`dc1c195a9fc04cd9`) at 5ce459d5: discriminate `20261104-061641Z-542194-000000` MET, 4 selected / 4 failed;
@@ -4106,9 +4107,10 @@ predictions and run records are under `results/transcripts/T13j/`.)*
     splice S11 (`26f2c88d45e9dd5a`) at 5ce459d5: discriminate `20261104-062442Z-829325-000000` MET, 3 selected / 3 failed;
     splice S12 (`1d650cc32f8d46a6`) at 5ce459d5: discriminate `20261104-062712Z-878379-000000` MET, 1 selected / 1 failed;
     control `20261104-062759Z-907384-000000` VIOLATED, 7 selected / 0 failed.
-    The child exit codes matched the frozen predictions (S5/S7 10, S6/S9 16, S8 18, S12 21).
+    The child exit codes matched the frozen predictions (S5/S7 10, S6/S9 16, S8 18, S12 21;
+    each run's assertion line is in `results/transcripts/T13j/run-excerpts.md`).
     Batch-1 (11 splices, the same patches but S12, head ac7dc337, 22:00:23–22:09:34 PST, 11/11
-    MET, control `20261104-060849Z-430320-000000` VIOLATED) is superseded by 5ce459d5 and cited
+    MET, control `20261104-060849Z-430320-000000` VIOLATED, its rows in `run-excerpts.md`) is superseded by 5ce459d5 and cited
     by that head only.
   - **Gates.** odin full `tools/fleet/remote-gate` PASS at the eeb96190/ac7dc337 tree
     (2026-11-03 21:42:51–21:51:35 PST); a per-test workspace nextest with REQUIRE_* set: 4033/4033
