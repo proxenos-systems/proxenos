@@ -976,4 +976,61 @@ mod tests {
             }
         }
     }
+    /// A real thread and a real spawn work under the PRODUCTION in-guest
+    /// stack (`apply_allowlist`, the call `run` makes on the Firecracker
+    /// tier): glibc ≥ 2.34 tries `clone3`, gets `ENOSYS` from the override,
+    /// and falls back to `clone` with its thread flags (a thread) and with
+    /// `CLONE_VM | CLONE_VFORK` (a spawn), which Filter A's `clone` rule must
+    /// let through. The forked row test above proves the flag arithmetic;
+    /// this observes the fallback itself, as the byzantion/phase-8 close's
+    /// `node --version` in a live guest did. Arming jails the caller and a
+    /// thread needs the allocator, so it runs in a child re-exec of this test
+    /// binary rather than a fork.
+    #[test]
+    fn a_thread_and_a_spawn_work_under_the_armed_in_guest_stack() {
+        const CHILD: &str = "PROXENOS_TEST_IN_GUEST_ARMED_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            armed_thread_and_spawn_child();
+        }
+        let exe = std::env::current_exe().expect("test binary path");
+        let out = std::process::Command::new(exe)
+            .args([
+                "seccomp_filter::tests::a_thread_and_a_spawn_work_under_the_armed_in_guest_stack",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(CHILD, "1")
+            // `rseq` is not on the allow-list. A process exec'd under the
+            // filter (every harness in the guest) has glibc's startup `rseq`
+            // registration refused and never registers threads; this child
+            // arms AFTER glibc registered its main thread, so a new thread's
+            // refused registration would abort glibc. Turning registration
+            // off restores the production order's behaviour.
+            .env("GLIBC_TUNABLES", "glibc.pthread.rseq=0")
+            .output()
+            .expect("re-exec the test binary");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("armed-in-guest: thread and spawn ok"),
+            "the armed child did not report a working thread and spawn (status {:?}); stderr:\n{stderr}",
+            out.status
+        );
+    }
+
+    /// The re-exec'd child of
+    /// `a_thread_and_a_spawn_work_under_the_armed_in_guest_stack`.
+    fn armed_thread_and_spawn_child() -> ! {
+        set_no_new_privs().expect("no_new_privs");
+        apply_allowlist().expect("the production in-guest stack arms");
+        let thread = std::thread::spawn(|| 7).join();
+        eprintln!("armed-in-guest: thread: {thread:?}");
+        let spawn = std::process::Command::new("/bin/true").status();
+        eprintln!("armed-in-guest: spawn /bin/true: {spawn:?}");
+        let ok = matches!(thread, Ok(7)) && matches!(spawn, Ok(status) if status.success());
+        if ok {
+            eprintln!("armed-in-guest: thread and spawn ok");
+        }
+        std::process::exit(if ok { 0 } else { 1 });
+    }
 }

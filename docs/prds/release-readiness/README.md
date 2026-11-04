@@ -4115,7 +4115,9 @@ predictions and run records are under `results/transcripts/T13j/`.)*
   - **Gates.** odin full `tools/fleet/remote-gate` PASS at the eeb96190/ac7dc337 tree
     (2026-11-03 21:42:51–21:51:35 PST); a per-test workspace nextest with REQUIRE_* set: 4033/4033
     passed, zero `DEFERRED[seccomp-probe-not-run]` (21:52:08–21:57:11);
-    `live_glibc_fork_pipeline_clone3` PASS. macOS `scripts/gate.sh` (full) and `scripts/gate.sh win`
+    `live_glibc_fork_pipeline_clone3` PASS. At 5ce459d5 (the in-guest test's twelfth row) the
+    entrypoint was `cargo clippy --tests --target x86_64-unknown-linux-musl -D warnings` clean and
+    its `seccomp_filter::` tests ran 9/9 on odin (22:11:00–22:11:08 PST). macOS `scripts/gate.sh` (full) and `scripts/gate.sh win`
     PASS at 5ce459d5 (2026-11-03 22:16:51–22:29:51 PST; re-run at the docs head before the
     push); CI's acceptance is the record's `ci_run`.
   - **Workloads checked.** The base, Firecracker-guest and macOS-guest images and the seeded

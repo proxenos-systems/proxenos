@@ -1141,11 +1141,11 @@ See also `docs/architecture/sandboxing.md`,
   io_uring). Removing a syscall is always safe. One syscall carries a non-default
   errno: **`clone3` returns `ENOSYS`, not the default `EPERM`** (a dedicated rule in
   `default_profile`). `clone3` is NOT allow-listed and never succeeds, but glibc's
-  `pthread_create` (≥ 2.34) tries `clone3` first and falls back to the allow-listed
-  `clone` ONLY on `ENOSYS`; without this exception a multithreaded glibc tool (e.g.
-  `git`'s sideband demultiplexer) dies with `EPERM`. This mirrors the
-  Docker/containerd/podman default profiles; do not "simplify" it back to the default
-  `EPERM` (CI guard: `default_profile_returns_enosys_for_clone3`). **`clone` is
+  `pthread_create` (≥ 2.34) tries `clone3` first and falls back to `clone` (allowed
+  without a `CLONE_NEW*` flag) ONLY on `ENOSYS`; without this exception a
+  multithreaded glibc tool (e.g. `git`'s sideband demultiplexer) dies with `EPERM`.
+  This mirrors the Docker/containerd/podman default profiles; do not "simplify" it
+  back to the default `EPERM` (CI guard: `default_profile_returns_enosys_for_clone3`). **`clone` is
   allowed only without a `CLONE_NEW*` flag** (one `ALLOW` rule: arg 0, `MaskedEq`,
   mask `0x7E020000` in `valueTwo`, datum 0 in `value` — libcontainer 0.6.0's
   operand order — so a fork or thread passes and a namespace request falls to the

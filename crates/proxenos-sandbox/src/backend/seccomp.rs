@@ -602,15 +602,6 @@ mod tests {
             in_guest.difference(&oci).collect::<Vec<_>>(),
         );
     }
-    fn clone_rules(profile: &LinuxSeccomp) -> Vec<&LinuxSyscall> {
-        profile
-            .syscalls()
-            .as_ref()
-            .expect("profile has syscalls")
-            .iter()
-            .filter(|r| r.names().iter().any(|n| n == "clone"))
-            .collect()
-    }
 
     /// `clone` has exactly one rule, in the one shape libcontainer 0.6.0
     /// loads as written: an `ALLOW` (a rule whose action equals the default
@@ -621,13 +612,18 @@ mod tests {
     /// against the loaded filter.
     #[test]
     fn default_profile_allows_clone_only_without_namespace_flags() {
-        use oci_spec::runtime::LinuxSeccompOperator;
         let p = build();
         assert!(
             !allowed_syscalls().contains(&"clone"),
             "clone must not be in the flat allow rule: there it matches with any flags"
         );
-        let rules = clone_rules(&p);
+        let rules: Vec<&LinuxSyscall> = p
+            .syscalls()
+            .as_ref()
+            .expect("profile has syscalls")
+            .iter()
+            .filter(|r| r.names().iter().any(|n| n == "clone"))
+            .collect();
         assert_eq!(rules.len(), 1, "exactly one rule names clone");
         let rule = rules[0];
         assert_eq!(
