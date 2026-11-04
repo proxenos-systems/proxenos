@@ -22,8 +22,10 @@
 //! (`owed/release-readiness/t13/48`). So `publish` states its baseline,
 //! `--previous <snapshot.bin>` (the signed snapshot this one replaces) or
 //! `--no-previous` (the first publish), and when the publish takes a member key
-//! away it ends with exit 4 and names the durable step, unless the operator
-//! passes `--durable-confirmed`. The baseline is the previous FILE, never what
+//! away it ends with exit 4 and names the durable step for the coordinator
+//! the operator STATES with `--target hosted|self-hosted` (required then,
+//! refused with usage when absent), unless the operator passes
+//! `--durable-confirmed`. The baseline is the previous FILE, never what
 //! the coordinator serves: members re-feed it within one poll, so it usually
 //! already holds the new epoch. `publish` also fetches first on the same
 //! connection (a hosted relay refuses a publish on an unbound session), and
@@ -64,6 +66,7 @@ fn usage() -> ! {
          coord-publish publish --snapshot <file> --secret <hex-seed-file> \\\n\
          \x20   --root-pub <file> --agora-id <64-hex | file> \\\n\
          \x20   (--previous <snapshot.bin> | --no-previous) [--durable-confirmed] \\\n\
+         \x20   [--target hosted|self-hosted]  (required when the publish revokes) \\\n\
          \x20   [--relay-url <url> [--voucher <file>]] [--lan] [--policy production|allow-dev-software]\n\
          coord-publish fetch --claim-epoch <n> --snapshot <file> --secret <f> \\\n\
          \x20   --root-pub <f> --agora-id <id> [--relay-url <url>] [--lan] [--policy <p>]\n\
@@ -94,6 +97,11 @@ struct Args {
     durable_confirmed: bool,
     /// A relay voucher, carried on the relay's first connect.
     voucher: Option<std::path::PathBuf>,
+    /// `--target hosted|self-hosted`: which coordinator this publish reaches,
+    /// so a revoking publish names the right durable step. STATED, never
+    /// guessed: a hosted relay reached by `--hint` carries no voucher, and a
+    /// self-hosted agora behind a managed relay does. `Some(true)` = hosted.
+    target_hosted: Option<bool>,
 }
 
 fn parse_args() -> Args {
@@ -110,6 +118,7 @@ fn parse_args() -> Args {
     let mut policy = VerifierPolicy::AllowDevSoftware;
     let (mut previous, mut no_previous, mut durable_confirmed, mut voucher) =
         (None, false, false, None);
+    let mut target_hosted = None;
     while let Some(flag) = args.next() {
         let mut value = || args.next().unwrap_or_else(|| usage());
         match flag.as_str() {
@@ -125,6 +134,13 @@ fn parse_args() -> Args {
             "--no-previous" => no_previous = true,
             "--durable-confirmed" => durable_confirmed = true,
             "--voucher" => voucher = Some(value().into()),
+            "--target" => {
+                target_hosted = Some(match value().as_str() {
+                    "hosted" => true,
+                    "self-hosted" => false,
+                    _ => usage(),
+                })
+            }
             "--policy" => {
                 policy = match value().as_str() {
                     "production" => VerifierPolicy::Production,
@@ -170,6 +186,7 @@ fn parse_args() -> Args {
         previous,
         durable_confirmed,
         voucher,
+        target_hosted,
     }
 }
 
@@ -235,9 +252,8 @@ fn fetch_arm(resp: &CoordResponse) -> &'static str {
     }
 }
 
-/// The revocation line, the durable step for this target (`--voucher` means a
-/// hosted relay), and the exit code: 4 until the operator confirms the
-/// durable copy, 0 after.
+/// The revocation line, the durable step for the stated `--target`, and the
+/// exit code: 4 until the operator confirms the durable copy, 0 after.
 fn report_revocation(revoking: &Revocations, confirmed: bool, hosted: bool) -> i32 {
     println!(
         "REVOCATION dropped={} newly_revoked={} durable={}",
@@ -302,6 +318,18 @@ async fn main() -> anyhow::Result<()> {
         }
         None => (0, Revocations::default()),
     };
+    // A revoking publish must say which coordinator it reaches, before any
+    // network step: the durable step differs, and the wrong advice on a hosted
+    // relay (a reload) clears every tenant's epoch floors.
+    if revoking.any() && args.target_hosted.is_none() {
+        eprintln!(
+            "this publish revokes ({} key(s) taken away, {} newly revoked): state the \
+             coordinator with --target hosted|self-hosted",
+            revoking.dropped.len(),
+            revoking.newly_revoked.len()
+        );
+        usage();
+    }
 
     let secret = load_secret(&args.secret)?;
     let agora_id = resolve_id(&args.agora_id)?;
@@ -389,7 +417,13 @@ async fn main() -> anyhow::Result<()> {
                         p.epoch
                     );
                     if revoking.any() {
-                        report_revocation(&revoking, args.durable_confirmed, args.voucher.is_some())
+                        report_revocation(
+                            &revoking,
+                            args.durable_confirmed,
+                            args.target_hosted.expect(
+                                "a revoking publish states --target, checked before the dial",
+                            ),
+                        )
                     } else {
                         0
                     }

@@ -155,3 +155,34 @@ fn a_new_seat_without_a_stated_key_source_refuses() {
     );
     assert!(out.exists());
 }
+
+/// `--out` is claimed BEFORE any key is written: an `--out` that cannot be
+/// created (here, its directory does not exist) refuses with `--artifacts`
+/// still empty, never leaving keys no request names.
+#[test]
+fn an_out_that_cannot_be_created_refuses_before_any_key_is_minted() {
+    let scratch = Scratch::new("out");
+    let snapshot = installed(&scratch);
+    let artifacts = scratch.0.join("artifacts");
+    let run = mesh_root(&[
+        "compose-request",
+        "--installed",
+        snapshot.to_str().unwrap(),
+        "--out",
+        scratch.0.join("no-such-dir/request.json").to_str().unwrap(),
+        "--lan-only",
+        "--grants-none",
+        "--new",
+        "lab",
+        "--mint",
+        "lab",
+        "--artifacts",
+        artifacts.to_str().unwrap(),
+    ]);
+    assert!(!run.status.success(), "an uncreatable --out must refuse");
+    assert_eq!(
+        listing(&artifacts),
+        Vec::<String>::new(),
+        "no key was minted"
+    );
+}

@@ -164,6 +164,8 @@ pub struct PendingMint {
     name: String,
     transport_seed: [u8; 32],
     capability_seed: [u8; 32],
+    endpoint_hex: String,
+    capability_hex: String,
 }
 
 /// One `--new` seat's public keys, and the mint to write if it was `--mint`.
@@ -185,6 +187,7 @@ pub fn prepare_new_seat(
     intent: KeyIntent,
 ) -> anyhow::Result<NewSeatKeys> {
     judge_presence(name, intent, &KeyFiles::probe(dir, name)).map_err(anyhow::Error::msg)?;
+    let public_files = [dir.endpoint_id_path(name), dir.capability_pub_path(name)];
     match intent {
         KeyIntent::Adopt => {
             let endpoint_hex = hex_encode(dir.secret(name)?.public().as_bytes());
@@ -194,6 +197,18 @@ pub fn prepare_new_seat(
             let seed = hex_decode32(seed.trim())
                 .ok_or_else(|| anyhow::anyhow!("{}: not 32 hex-encoded bytes", path.display()))?;
             let capability_hex = hex_encode(&CapabilityKey::from_seed(&seed).public_bytes());
+            // A public convenience file left by an earlier mint must not
+            // contradict the secrets adopted here: later tools read it.
+            for (path, want) in public_files.iter().zip([&endpoint_hex, &capability_hex]) {
+                if let Ok(have) = std::fs::read_to_string(path)
+                    && have.trim() != want.as_str()
+                {
+                    anyhow::bail!(
+                        "--adopt {name:?}: {} does not match the adopted secret; move it away",
+                        path.display()
+                    );
+                }
+            }
             println!(
                 "{name}: endpoint_id={endpoint_hex} capability_pubkey={capability_hex} (adopted)"
             );
@@ -204,6 +219,19 @@ pub fn prepare_new_seat(
             })
         }
         KeyIntent::Mint => {
+            // `write_minted` creates these too, with `create_new`: one already
+            // there would fail it halfway, after the secrets landed.
+            let in_way: Vec<String> = public_files
+                .iter()
+                .filter(|p| p.try_exists().unwrap_or(true))
+                .map(|p| p.display().to_string())
+                .collect();
+            if !in_way.is_empty() {
+                anyhow::bail!(
+                    "--mint {name:?}: public key file(s) already exist: {}; move them away first",
+                    in_way.join(", ")
+                );
+            }
             let mut transport_seed = [0u8; 32];
             OsRng.fill_bytes(&mut transport_seed);
             let mut capability_seed = [0u8; 32];
@@ -216,12 +244,14 @@ pub fn prepare_new_seat(
             let capability_hex =
                 hex_encode(&CapabilityKey::from_seed(&capability_seed).public_bytes());
             Ok(NewSeatKeys {
-                endpoint_hex,
-                capability_hex,
+                endpoint_hex: endpoint_hex.clone(),
+                capability_hex: capability_hex.clone(),
                 mint: Some(PendingMint {
                     name: name.to_owned(),
                     transport_seed,
                     capability_seed,
+                    endpoint_hex,
+                    capability_hex,
                 }),
             })
         }
@@ -234,13 +264,7 @@ pub fn prepare_new_seat(
 pub fn write_minted(dir: &ArtifactsDir, mint: &PendingMint) -> anyhow::Result<()> {
     std::fs::create_dir_all(&dir.0)?;
     let name = &mint.name;
-    let endpoint_hex = hex_encode(
-        iroh::SecretKey::from_bytes(&mint.transport_seed)
-            .public()
-            .as_bytes(),
-    );
-    let capability_hex =
-        hex_encode(&CapabilityKey::from_seed(&mint.capability_seed).public_bytes());
+    let (endpoint_hex, capability_hex) = (&mint.endpoint_hex, &mint.capability_hex);
     write_0600(
         &dir.secret_path(name),
         hex_encode(&mint.transport_seed).as_bytes(),
@@ -410,6 +434,21 @@ mod tests {
             .expect("--adopt with no keys must refuse");
         assert!(err.to_string().contains("odin.secret"), "{err}");
         assert!(listing(&tmp.0).is_empty(), "nothing was minted");
+    }
+
+    /// A public convenience file left by an earlier mint that contradicts the
+    /// secrets now adopted refuses `--adopt`: later tools read that file.
+    #[test]
+    fn adopting_over_a_contradicting_public_file_refuses() {
+        let tmp = Scratch::new("stale-pub");
+        let dir = ArtifactsDir(tmp.0.clone());
+        let first = prepare_new_seat(&dir, "odin", KeyIntent::Mint).unwrap();
+        write_minted(&dir, first.mint.as_ref().unwrap()).unwrap();
+        std::fs::write(dir.endpoint_id_path("odin"), "00".repeat(32)).unwrap();
+        let err = prepare_new_seat(&dir, "odin", KeyIntent::Adopt)
+            .err()
+            .expect("a contradicting endpoint-id must refuse --adopt");
+        assert!(err.to_string().contains("odin.endpoint-id"), "{err}");
     }
 
     /// `prepare_new_seat` with `Mint` generates in memory only.

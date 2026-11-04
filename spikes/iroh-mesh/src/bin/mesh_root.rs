@@ -260,6 +260,11 @@ fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
     if !new.is_empty() && artifacts.is_none() {
         usage();
     }
+    // --mint/--adopt state a --new seat's key source; with no --new (or
+    // under --transition) they would be silently ignored.
+    if new.is_empty() && (!mint.is_empty() || !adopt.is_empty()) {
+        usage();
+    }
     // The ceiling must be STATED: relays given, or --lan-only, never both,
     // never neither (a forgotten flag must not compose an empty ceiling).
     if relays.is_empty() != lan_only {
@@ -410,22 +415,6 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
         }
     };
 
-    if !pending_mints.is_empty() {
-        // A preserved --out was composed with other keys: minting now would
-        // leave keys no request names.
-        if args.out.try_exists().unwrap_or(true) {
-            anyhow::bail!(
-                "{}: exists, so this run would not write a request, and --mint would leave \
-                 keys no request names; move it away to compose fresh",
-                args.out.display()
-            );
-        }
-        let dir = ArtifactsDir(args.artifacts.clone().expect("checked at parse"));
-        for mint in &pending_mints {
-            write_minted(&dir, mint)?;
-        }
-    }
-
     let mut id_bytes = [0u8; 16];
     OsRng.fill_bytes(&mut id_bytes);
     let request = ceremony_request_v5(
@@ -437,7 +426,35 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
         &args.relays,
     );
     let request_bytes = serde_json::to_vec_pretty(&request)?;
-    if !write_new_file(&args.out, &request_bytes)? {
+
+    if !pending_mints.is_empty() {
+        // Claim --out BEFORE minting: an --out that cannot be created (an
+        // existing, preserved request composed with other keys, or a missing
+        // parent dir) must refuse while nothing is written yet.
+        let mut out = match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&args.out)
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => anyhow::bail!(
+                "{}: exists, so this run would not write a request, and --mint would leave \
+                 keys no request names; move it away to compose fresh",
+                args.out.display()
+            ),
+            Err(e) => anyhow::bail!("create {}: {e}", args.out.display()),
+        };
+        let dir = ArtifactsDir(args.artifacts.clone().expect("checked at parse"));
+        let minted = pending_mints
+            .iter()
+            .try_for_each(|mint| write_minted(&dir, mint))
+            .and_then(|()| Ok(out.write_all(&request_bytes)?));
+        if let Err(e) = minted {
+            drop(out);
+            let _ = std::fs::remove_file(&args.out);
+            return Err(e);
+        }
+    } else if !write_new_file(&args.out, &request_bytes)? {
         println!(
             "{}: existing — preserved byte-identical (the on-device replay \
              check re-imports that exact artifact; delete it to compose fresh)",

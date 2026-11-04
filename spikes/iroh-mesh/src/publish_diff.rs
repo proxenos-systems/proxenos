@@ -115,7 +115,7 @@ pub fn revocations(previous: &Membership, candidate: &Membership) -> anyhow::Res
 
 /// What the operator must do to make a revoking publish durable, by target.
 ///
-/// A hosted tenant (the publisher carries a relay voucher) has no boot file and
+/// A hosted tenant (`--target hosted`) has no boot file and
 /// no durable step: the relay's restart window is the operator's accepted risk
 /// (`owed/release-readiness/t13/48`), and a hosted SIGHUP clears every tenant's
 /// epoch floors, so plain reload advice is never given there.

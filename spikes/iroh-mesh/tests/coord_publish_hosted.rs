@@ -182,6 +182,8 @@ async fn a_revoking_publish_lands_on_a_hosted_relay_and_exits_4_until_confirmed(
         paths("e1.bin").display().to_string(),
         "--policy".into(),
         "allow-dev-software".into(),
+        "--target".into(),
+        "self-hosted".into(),
     ];
     // Off the runtime's threads: the child blocks until it exits.
     let publish = |extra: &[&str]| {
@@ -211,9 +213,8 @@ async fn a_revoking_publish_lands_on_a_hosted_relay_and_exits_4_until_confirmed(
         Some(4),
         "a revoking publish ends at exit 4\n{stderr}"
     );
-    // No `--voucher` here (the hermetic relay-less dial), so the operator is
-    // told the self-hosted durable step; the hosted text is
-    // `durable_step`'s own table.
+    // `--target self-hosted` here, so the self-hosted durable step; the hosted
+    // text is `durable_step`'s own table.
     assert!(stderr.contains("boot_snapshot"), "{stderr}");
 
     let confirmed = publish(&["--durable-confirmed"]);
@@ -223,4 +224,47 @@ async fn a_revoking_publish_lands_on_a_hosted_relay_and_exits_4_until_confirmed(
 
     token.cancel();
     let _ = task.await;
+}
+
+/// A revoking publish that does not STATE its coordinator refuses with usage
+/// (exit 2) before any network step, so no durable-step advice is guessed. The
+/// dial target is a port nothing listens on: reaching it would mean the refusal
+/// came too late.
+#[test]
+fn a_revoking_publish_without_a_stated_target_refuses_before_dialing() {
+    let scratch = Scratch::new("target");
+    let dir = &scratch.0;
+    let root = MeshRoot::generate();
+    let agora = (id(0xaa), "00000000-0000-4000-8000-00000000a90a");
+    let b = (id(0x72), "00000000-0000-4000-8000-000000000072");
+    let r = (id(0x71), "00000000-0000-4000-8000-000000000071");
+    std::fs::write(dir.join("e1.bin"), snapshot(&root, 1, &[agora, b, r], &[])).unwrap();
+    std::fs::write(dir.join("e2.bin"), snapshot(&root, 2, &[agora, b], &[r.1])).unwrap();
+    std::fs::write(dir.join("root.sec1"), root.root_public_sec1()).unwrap();
+    write_owner_only(&dir.join("b.secret"), "72".repeat(32).as_bytes());
+    let out = coord_publish(&[
+        "publish",
+        "--snapshot",
+        dir.join("e2.bin").to_str().unwrap(),
+        "--secret",
+        dir.join("b.secret").to_str().unwrap(),
+        "--root-pub",
+        dir.join("root.sec1").to_str().unwrap(),
+        "--agora-id",
+        &"aa".repeat(32),
+        "--hint",
+        "127.0.0.1:9",
+        "--previous",
+        dir.join("e1.bin").to_str().unwrap(),
+        "--policy",
+        "allow-dev-software",
+    ]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "usage, not a dial failure: {stderr}"
+    );
+    assert!(stderr.contains("--target hosted|self-hosted"), "{stderr}");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("publish_sent"));
 }
