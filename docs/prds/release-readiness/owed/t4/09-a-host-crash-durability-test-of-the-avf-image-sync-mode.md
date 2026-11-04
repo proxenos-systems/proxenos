@@ -25,6 +25,19 @@ branch lands.
 That branch's attach is the vendor's `StorageDeviceConfiguration::disk_image`, which #796 removes, so it moves
 onto `proxenos-avf` before it can land.
 
+**Note (2026-11-03):** the subject moves to #804 (`release-readiness/avf-harness-image`), which
+re-cuts the attach on `proxenos-avf` and names both modes, `SyncMode::Full` and
+`CachingMode::Automatic` (`crates/proxenos-avf/src/config.rs`, `DiskImage`; operator,
+rr-avf-harness-image-1 (i)). Three things above change:
+- `proxenos-avf` now attaches the harness image too, read-write as `/dev/vdb`.
+- The read-only root disk goes through the same mode-naming initializer, so "names no mode" no
+  longer holds.
+- The no-mode initializer's default is now measured: it reads back `Full`/`Automatic` (mac-dev,
+  macOS 27, 2026-11-03), so the old branch's "default `.full`" was right.
+The product's `SyncMode` holds only `Full`, so no other mode can be attached before this test
+runs. The gate stands as written: it applies when the AVF attach is switched on.
+`AVF_HARNESS_IMAGE` is still false, and t4/15 holds that switch back.
+
 ## Gate
 
 RELEASE. Any AVF image sync mode other than today's `.full` waits for this test (operator,
