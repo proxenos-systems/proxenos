@@ -114,7 +114,10 @@ pub fn default_profile() -> Result<LinuxSeccomp, OciSpecError> {
     //   `ScmpArgCompare::new`), the reverse of moby's and runc's JSON, where
     //   `value` is the mask. Swapped, the loaded rule matches EVERY `clone`, a
     //   silent loosening (measured on odin, 2026-11-03: splice S3 of T13j's
-    //   batches let a nested `clone(CLONE_NEWUSER)` succeed in a container);
+    //   batches let a nested `clone(CLONE_NEWUSER)` succeed in a container).
+    //   Reading `translate_op` alone suggests the opposite (`(flags & 0) ==
+    //   0x7E020000`, never true, so no `clone` passes); the LOADED filter is
+    //   what was measured, so trust the measurement over that reading;
     //   `default_profile_allows_clone_only_without_namespace_flags`,
     //   `profile_as_loaded_refuses_clone_namespace_flags` and
     //   `seccomp_blocks_clone_namespace_flags` catch it;

@@ -985,7 +985,10 @@ mod tests {
     /// this observes the fallback itself, as the byzantion/phase-8 close's
     /// `node --version` in a live guest did. Arming jails the caller and a
     /// thread needs the allocator, so it runs in a child re-exec of this test
-    /// binary rather than a fork.
+    /// binary rather than a fork. It observes glibc's fallback only on a glibc
+    /// ≥ 2.34 test host (CI's Linux lane and odin; no lane runs these tests on a
+    /// musl target, whose `pthread_create` calls `clone` directly and never
+    /// tries `clone3`).
     #[test]
     fn a_thread_and_a_spawn_work_under_the_armed_in_guest_stack() {
         const CHILD: &str = "PROXENOS_TEST_IN_GUEST_ARMED_CHILD";

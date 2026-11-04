@@ -4146,7 +4146,8 @@ batch-3's patches, predictions and run records are under `results/transcripts/T1
     nested namespaces (Chromium needs `--no-sandbox`, as under Docker's default profile).
   - **Residuals.** aarch64: the container rule is built for it but no lane executes it.
     The row test arms through the `build_*` functions; the thread-and-spawn pin and S14 cover
-    `apply_allowlist`'s order. The
+    `apply_allowlist`'s order on a glibc ≥ 2.34 test host (CI's Linux lane and odin, glibc 2.43;
+    no lane runs the entrypoint's tests on a musl target, where `clone3` is never tried). The
     in-guest Firecracker live arm is not run (settled: the forked test pins it).
 
 ## Appendix A — W1 operator checklist (the Apple portal)
