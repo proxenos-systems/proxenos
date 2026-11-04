@@ -89,6 +89,10 @@
     "T9v": {
       "id_pattern": "t9/\\d{2}",
       "anchor": "*Close texts (2026-11-03, release-readiness/T9v — "
+    },
+    "T13j": {
+      "id_pattern": "future/\\d{4}",
+      "anchor": "*Close texts (2026-11-03, release-readiness/T13j — "
     }
   }
 }
