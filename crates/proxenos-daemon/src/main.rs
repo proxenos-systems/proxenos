@@ -1153,6 +1153,11 @@ async fn daemon_main() -> anyhow::Result<()> {
     // Docker Desktop), `unpack_if_needed` returns `NotApplicable`.
     // The daemon still starts — the macOS AVF backend just refuses
     // to handle `SandboxControlHello` until a real image lands.
+    //
+    // `avf_backend` keeps a handle for the shutdown path's harness-image
+    // flush (D9): AVF VMs die with this process.
+    #[cfg(target_os = "macos")]
+    let mut avf_backend: Option<Arc<proxenos_sandbox::backend::NativeMacOsVmBackend>> = None;
     #[cfg(target_os = "macos")]
     let sandbox_registry: Option<Arc<dyn proxenos_sandbox::SandboxRegistry>> = match macos_unpack {
         proxenos_sandbox::UnpackOutcome::NotApplicable => {
@@ -1220,6 +1225,7 @@ async fn daemon_main() -> anyhow::Result<()> {
                 orphaned_terminated = report.orphaned_terminated,
                 "macOS sandbox backend reconcile complete"
             );
+            avf_backend = Some(Arc::clone(&backend));
             // 4.7: compose the registry over the same backend + shared
             // attribution (consumed by the 4.8 sandbox-management RPCs).
             let registry: Arc<dyn SandboxRegistry> = Arc::new(SandboxRegistryImpl::new(
@@ -2229,6 +2235,17 @@ async fn daemon_main() -> anyhow::Result<()> {
                 spawn_accept(res, &kernel, &shutdown, &mut tasks);
             }
         }
+    }
+
+    // D9 (the AVF build of the release-readiness harness image): AVF VMs die
+    // with this process, and launchd SIGKILLs it 5 s after its SIGTERM, so
+    // the harness images are flushed FIRST, bounded, while every control
+    // channel is still up. A no-op when no VM carries an image. Ahead of the
+    // shutdown segment below, which takes no platform gate
+    // (`main_drains_agent_producers_and_writers_before_closing_the_store_on_every_platform`).
+    #[cfg(target_os = "macos")]
+    if let Some(backend) = &avf_backend {
+        backend.flush_harness_images_before_exit().await;
     }
 
     tracing::info!("shutdown requested");

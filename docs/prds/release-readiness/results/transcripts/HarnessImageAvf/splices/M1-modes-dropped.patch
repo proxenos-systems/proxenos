@@ -1,0 +1,27 @@
+diff --git a/crates/proxenos-avf/src/config.rs b/crates/proxenos-avf/src/config.rs
+index b5ab407e..911c5615 100644
+--- a/crates/proxenos-avf/src/config.rs
++++ b/crates/proxenos-avf/src/config.rs
+@@ -172,13 +172,15 @@ pub(crate) fn disk_attachment(
+     // SAFETY: the designated initializer on a fresh allocation, with a live URL and
+     // two values of the framework's own enums.
+     unsafe {
+-        VZDiskImageStorageDeviceAttachment::initWithURL_readOnly_cachingMode_synchronizationMode_error(
+-            VZDiskImageStorageDeviceAttachment::alloc(),
+-            &url,
+-            read_only,
+-            caching,
+-            sync,
+-        )
++        // SPLICE M1: the modes are dropped; the no-mode initializer's defaults apply.
++        {
++            let _ = (caching, sync);
++            VZDiskImageStorageDeviceAttachment::initWithURL_readOnly_error(
++                VZDiskImageStorageDeviceAttachment::alloc(),
++                &url,
++                read_only,
++            )
++        }
+     }
+     .map_err(|e| AvfError::Config {
+         step: "disk image",

@@ -29,13 +29,13 @@
 
 <!-- owed/release-readiness/t4/13: unfiled -->
 
-<!-- owed/release-readiness/t4/14: unfiled -->
+**[14](./14-a-reset-hung-avf-vm-keeps-its-row-and-its-harness-image.md)** A reset-hung AVF VM keeps its row ACTIVE and holds the harness image — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t4/15: unfiled -->
+**[15](./15-virtualization-framework-picks-the-avf-harness-images-format-from-its-content.md)** Virtualization.framework picks the AVF harness image's format from its content — Owed · defect · moderate · later-phase.
 
-<!-- owed/release-readiness/t4/16: unfiled -->
+**[16](./16-avfs-harness-image-lock-outlives-destroy.md)** AVF's harness-image lock outlives destroy: VZ's lock is freed by task teardown, not under the ExitGate claimant — Owed · defect · moderate · later-phase.
 
-<!-- owed/release-readiness/t4/17: unfiled -->
+**[17](./17-no-avf-rig-drives-the-harness-image-flush-arms.md)** No AVF rig drives the harness-image flush arms — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t4/18: unfiled -->
 
@@ -64,3 +64,7 @@
 <!-- owed/release-readiness/t4/30: unfiled -->
 
 <!-- tracker:index:end -->
+
+**Note (2026-11-03):** the reservation of t4/10 (a reset signal for AVF's harness image) is
+released. The operator ruled after #804's security review that t4/14 absorbs its subject: the
+reset-signal fix is t4/14's first candidate. t4/10 stays unfiled.

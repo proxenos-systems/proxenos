@@ -2622,7 +2622,8 @@ See also `docs/architecture/sandboxing.md`,
   **Who touches it.**
   - proxd creates, locks, attaches and deletes it, and nothing else does: no host component
     mounts, parses, fscks or format-probes its FILESYSTEM (on HCS the host's VHDX driver parses
-    the container by necessity; antivirus scanners still read the bytes).
+    the container by necessity; on AVF the framework picks a container format from the image's
+    bytes (owed t4/15); antivirus scanners still read the bytes).
   - The raw create door refuses `Mount::HarnessImage` (`bad_request`), so only `recipe_launch`,
     from the recipe id, can name one.
   - It does not claim `allow_writable_binds`.
@@ -2652,6 +2653,10 @@ See also `docs/architecture/sandboxing.md`,
     which is then the ONLY holder (release = the VMM's death, so an unconfirmed destroy keeps it
     held).
   - **AVF:** a `try_lock` pre-check, then the framework's own exclusive lock for the VM's life.
+    On macOS AVF the pre-check's lock is released before the attach (the framework takes its own
+    for the VM's life; proxd confirms after the start that the judged file is held (by the
+    framework, barring a same-uid holder of its descriptor: #804's recorded residual);
+    owed t4/16).
   - **HCS:** proxd holds a read-access handle (sharing read and write, not delete) plus an
     exclusive one-byte `LockFileEx` at `0x7FFFFFFF_FFFFFFFE` from before the attach until the
     observed UVM stop. proxd itself grants the VM's write ACE (`S-1-5-83-1-<GUID>`, never the
@@ -2666,7 +2671,9 @@ See also `docs/architecture/sandboxing.md`,
   - **Guest exits:** the guest entrypoint `syncfs`es every image mount on every exit of its
     init: a termination signal, a closed control channel (a proxd crash or stop), a shutdown
     request, a normal return.
-  - **A host never releases the image's lock or the VM's ACE before an observed VM stop.**
+  - **A host never releases the image's lock or the VM's ACE before an observed VM stop.** (on AVF,
+    proxd's pre-check lock is released before the attach and the framework's own lock covers the
+    run: the carve-out above; owed t4/16)
   - **The window no sync covers** — a VMM or UVM killed with no flush acknowledged, reconcile of
     an orphan that never saw EOF, a host power loss, and a first-launch format interrupted before
     the handshake — can lose recent writes; the next mount's `e2fsck -p` repairs, and a torn
@@ -3987,9 +3994,10 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   convention (`debian:trixie-slim@sha256:cedb...c5a` — same digest as
   `assets/base-image/`, "same userland in both backends" per PRD line 374). The two
   stages: `rootfs` (production — trixie-slim + `linux-image-cloud-arm64` + the
-  static-pie aarch64-musl `proxenos-agent-entrypoint`) and `builder` (rootfs +
-  e2fsprogs, used only at build time for `mkfs.ext4 -d`; never reaches the packaged
-  image). Pinning by index digest is load-bearing for reproducibility — bumps to a
+  static-pie aarch64-musl `proxenos-agent-entrypoint` + e2fsprogs (the guest
+  entrypoint formats and fscks the recipe's harness image; the Firecracker and Windows
+  guests carry it the same way)) and `builder` (rootfs as the build-time tool image for
+  `mkfs.ext4 -d`). Pinning by index digest is load-bearing for reproducibility — bumps to a
   newer trixie-slim should bump BOTH base-image and macos-guest Containerfiles in
   lockstep.
 

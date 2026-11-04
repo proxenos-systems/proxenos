@@ -1210,10 +1210,16 @@ mod tests {
         /// The live sandbox suites install an env-filtered diagnostic
         /// subscriber for `--nocapture` runs: `try_init` never panics when
         /// one is already installed, and none of them asserts on log
-        /// content, so neither failure the rule exists for can occur.
+        /// content, so neither failure the rule exists for can occur. One
+        /// exception asserts on log content: the macOS suite's opt-in AVF
+        /// format probe (`PROXENOS_AVF_FORMAT_PROBE`) reads the guest kernel's
+        /// console line, which the backend logs from its drainer thread, out of
+        /// a thread-local guard's reach. It fails closed (an `INSTRUMENT:`
+        /// panic) when its `try_init` finds another subscriber installed, so
+        /// the race can refuse the measurement but never pass it.
         const ALLOWED: &[(&str, usize)] = &[
             ("proxenos-sandbox/tests/integration/firecracker.rs", 4),
-            ("proxenos-sandbox/tests/integration/native_macos_vm.rs", 1),
+            ("proxenos-sandbox/tests/integration/native_macos_vm.rs", 2),
             ("proxenos-sandbox/tests/integration/native_windows_vm.rs", 1),
         ];
         fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {

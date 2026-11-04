@@ -165,6 +165,11 @@ pub(super) struct Context {
     /// Active-VM map. Cleared on terminal state so a subsequent
     /// `destroy()` is a no-op (returns Ok(())).
     pub active_vms: Arc<RwLock<HashMap<SandboxId, super::native_macos_vm::ActiveVm>>>,
+    /// The control host's flush id allocator, `Some` iff the spec carries a
+    /// harness image (the AVF build, off behind
+    /// [`crate::spec::AVF_HARNESS_IMAGE`]): the wall-clock arm flushes it
+    /// before its stop (R1).
+    pub harness_image_flush_ids: Option<Arc<std::sync::atomic::AtomicU64>>,
 }
 
 impl std::fmt::Debug for Context {
@@ -424,6 +429,23 @@ async fn run<S, SF, F, Fut>(
             observed = state_poll_loop(&state, enforcing, &mut paused_seen) => Event::Observed(observed),
             _ = tokio::time::sleep_until(deadline) => Event::Deadline,
         };
+        // R1: the wall clock flushes the harness image before its first stop,
+        // outside the gate, so the flush's bound never holds a concurrent
+        // destroy; a destroy that already claimed cleanup flushed on its own
+        // path, and a retry after an unconfirmed stop does not flush again.
+        if matches!(event, Event::Deadline)
+            && !enforcing
+            && let Some(flush_ids) = &ctx.harness_image_flush_ids
+            && !ctx.gate.destroy_owns_cleanup.load(Ordering::Acquire)
+        {
+            super::control_host::flush_harness_image_on(
+                &ctx.live_control_channels,
+                flush_ids,
+                "native_macos_vm",
+                ctx.sandbox_id,
+            )
+            .await;
+        }
         let _cleanup_guard = ctx.gate.cleanup_in_progress.lock().await;
 
         // If destroy() already claimed cleanup, exit silently.

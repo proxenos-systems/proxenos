@@ -152,7 +152,6 @@ pub(crate) const HARNESS_IMAGE_FLUSH_DEADLINE: std::time::Duration =
 /// harness image, and never under the backend's `ExitGate` (the bound would
 /// then hold every concurrent destroy). A free function over the host's maps
 /// so a supervisor task, which holds clones of them, can call it too.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) async fn flush_harness_image_on(
     live_control_channels: &RwLock<HashMap<SandboxId, LiveControlChannel>>,
     next_flush_id: &AtomicU64,
@@ -212,8 +211,6 @@ impl ControlHost {
 
     /// Flush a sandbox's harness image before a stop's kill (R1); see
     /// [`flush_harness_image_on`].
-    // The AVF backend attaches no image until its own build.
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub(crate) async fn flush_harness_image(&self, sandbox_id: SandboxId) {
         flush_harness_image_on(
             &self.live_control_channels,

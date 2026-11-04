@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-avf/src/config.rs b/crates/proxenos-avf/src/config.rs
+index b5ab407e..ff8506b2 100644
+--- a/crates/proxenos-avf/src/config.rs
++++ b/crates/proxenos-avf/src/config.rs
+@@ -196,7 +196,7 @@ pub(crate) fn root_disk_attachment(
+ ) -> Result<Retained<VZDiskImageStorageDeviceAttachment>, AvfError> {
+     disk_attachment(
+         path,
+-        true,
++        false, // SPLICE M2: the root disk attaches read-write
+         CachingMode::Automatic.binding(),
+         SyncMode::Full.binding(),
+     )

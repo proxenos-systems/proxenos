@@ -27,6 +27,13 @@ macOS AVF (`crates/proxenos-avf/**`) loads this file for the shared VM-backend
 rules; its existing headlines live in CLAUDE.md's checklist (§Sandboxing: the
 vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
 
+### macOS AVF
+- AVF (off behind `AVF_HARNESS_IMAGE`): the harness image attaches by path as `/dev/vdb` with
+  named modes (`.full`/Automatic); the pre-check `LOCK_UN`s its descriptor before the attach and
+  proxd confirms after the start that the judged file is held (by the framework, barring a
+  same-uid holder of its descriptor: #804's recorded residual); D9 flushes images before proxd
+  exits.
+
 ### Linux micro-VM sandbox — Firecracker
 - The Firecracker backend (ADR 0023) is the fourth backend, third VM twin
   behind the frozen registry — one external micro-VM per sandbox; its

@@ -1,0 +1,5 @@
+crates/proxenos-avf/src/config.rs:159:/// The no-mode `initWithURL:readOnly:error:` reads back the same `Full`/`Automatic`
+docs/prds/release-readiness/owed/t4/09-a-host-crash-durability-test-of-the-avf-image-sync-mode.md:15:attachment is the read-only root disk and names no mode (`initWithURL:readOnly:error:`,
+docs/prds/release-readiness/results/transcripts/T13i/evidence/s3-commit5-sweep-classified.md:204:- **Tree:** `crates/proxenos-avf/src/config.rs:191` names no mode (`initWithURL:readOnly:error:`), the same initializer the vendor used (`third_party/arcbox-vz/src/device/storage.rs:92` at `aa0c82f7~1`).
+docs/prds/release-readiness/results/transcripts/T13i/evidence/s3-commit5-sweep-classified.md:205:- **Replacement (lines 14-15):** "Note: the vendor left with #796, so no re-vendor can change the mode; `proxenos-avf` names none (`initWithURL:readOnly:error:`, `crates/proxenos-avf/src/config.rs`), so a change to that call can."
+docs/prds/release-readiness/results/transcripts/T13i/evidence/s3-commit5-sweep-classified.md:409:- The SDK header for `initWithURL:readOnly:error:` states no mode, and `proxenos-avf` names none.

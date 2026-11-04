@@ -8,11 +8,12 @@ use objc2::AllocAnyThread;
 use objc2::rc::Retained;
 use objc2_foundation::{NSArray, NSError, NSFileHandle, NSString, NSURL};
 use objc2_virtualization::{
-    VZDiskImageStorageDeviceAttachment, VZFileHandleSerialPortAttachment,
-    VZGenericPlatformConfiguration, VZLinuxBootLoader, VZSharedDirectory, VZSingleDirectoryShare,
-    VZVirtioBlockDeviceConfiguration, VZVirtioConsoleDeviceSerialPortConfiguration,
-    VZVirtioEntropyDeviceConfiguration, VZVirtioFileSystemDeviceConfiguration,
-    VZVirtioSocketDeviceConfiguration, VZVirtualMachineConfiguration,
+    VZDiskImageCachingMode, VZDiskImageStorageDeviceAttachment, VZDiskImageSynchronizationMode,
+    VZFileHandleSerialPortAttachment, VZGenericPlatformConfiguration, VZLinuxBootLoader,
+    VZSharedDirectory, VZSingleDirectoryShare, VZVirtioBlockDeviceConfiguration,
+    VZVirtioConsoleDeviceSerialPortConfiguration, VZVirtioEntropyDeviceConfiguration,
+    VZVirtioFileSystemDeviceConfiguration, VZVirtioSocketDeviceConfiguration,
+    VZVirtualMachineConfiguration,
 };
 use std::fs::File;
 use std::os::fd::{IntoRawFd, OwnedFd};
@@ -36,6 +37,58 @@ pub struct VmSpec<'a> {
     pub memory_bytes: u64,
     /// The virtio-fs shares, one device per entry.
     pub shares: &'a [DirectoryShare<'a>],
+    /// The recipe's harness image, attached read-write as the second virtio-blk
+    /// device (the guest's `/dev/vdb`).
+    pub harness_image: Option<DiskImage<'a>>,
+}
+
+/// A read-write disk image and the modes it is attached with. Both modes are named
+/// at every attach rather than left to the initializer's defaults, so a change of
+/// mode is a visible change at the one call site that builds this.
+pub struct DiskImage<'a> {
+    /// The image file, attached by path: the framework picks its container format
+    /// from its content (owed release-readiness/t4/15), so this crate cannot
+    /// promise RAW.
+    pub path: &'a Path,
+    /// What a guest flush reaches on the host.
+    pub sync: SyncMode,
+    /// Whether the host caches the image's data.
+    pub caching: CachingMode,
+}
+
+/// `VZDiskImageSynchronizationMode`, limited to the modes the daemon may attach with.
+/// Only `Full` (`F_FULLFSYNC` on a guest flush): any other mode waits on owed
+/// `release-readiness/t4/09`'s host-crash durability test. No `Default`, so every
+/// attach names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncMode {
+    /// Synchronized data survives a host panic or power loss (the framework's words).
+    Full,
+}
+
+impl SyncMode {
+    pub(crate) fn binding(self) -> VZDiskImageSynchronizationMode {
+        match self {
+            Self::Full => VZDiskImageSynchronizationMode::Full,
+        }
+    }
+}
+
+/// `VZDiskImageCachingMode`, limited to the modes the daemon may attach with. No
+/// `Default`, so every attach names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CachingMode {
+    /// The framework decides (its default, and the mode R2's AVF flush bound was
+    /// measured under).
+    Automatic,
+}
+
+impl CachingMode {
+    pub(crate) fn binding(self) -> VZDiskImageCachingMode {
+        match self {
+            Self::Automatic => VZDiskImageCachingMode::Automatic,
+        }
+    }
 }
 
 /// One host directory exposed to the guest under a virtio-fs tag.
@@ -101,6 +154,51 @@ fn owning_handle(fd: OwnedFd) -> Retained<NSFileHandle> {
         NSFileHandle::alloc(),
         fd.into_raw_fd(),
         true,
+    )
+}
+
+/// The one disk attach: every image goes through the initializer that names both modes.
+/// The no-mode `initWithURL:readOnly:error:` reads back the same `Full`/`Automatic`
+/// (measured, macOS 27), so a pin of the product's modes alone could not tell the two
+/// initializers apart; `a_named_mode_reads_back` drives this with modes the product
+/// never uses for that.
+pub(crate) fn disk_attachment(
+    path: &Path,
+    read_only: bool,
+    caching: VZDiskImageCachingMode,
+    sync: VZDiskImageSynchronizationMode,
+) -> Result<Retained<VZDiskImageStorageDeviceAttachment>, AvfError> {
+    let url = file_url("disk image", path)?;
+    // SAFETY: the designated initializer on a fresh allocation, with a live URL and
+    // two values of the framework's own enums.
+    unsafe {
+        VZDiskImageStorageDeviceAttachment::initWithURL_readOnly_cachingMode_synchronizationMode_error(
+            VZDiskImageStorageDeviceAttachment::alloc(),
+            &url,
+            read_only,
+            caching,
+            sync,
+        )
+    }
+    .map_err(|e| AvfError::Config {
+        step: "disk image",
+        detail: format!("{}: {}", path.display(), describe(&e)),
+    })
+}
+
+/// The shared root disk's attach: READ-ONLY, the one fact the guest's isolation from
+/// the digest-pinned rootfs rests on, so it has its own fn and pin
+/// (`the_root_disk_attaches_read_only`) rather than a positional `true` beside the
+/// image's `false`. Its synchronization mode never acts on a read-only disk; it is
+/// named anyway, as the defaults it had (measured), so every attach takes one path.
+pub(crate) fn root_disk_attachment(
+    path: &Path,
+) -> Result<Retained<VZDiskImageStorageDeviceAttachment>, AvfError> {
+    disk_attachment(
+        path,
+        true,
+        CachingMode::Automatic.binding(),
+        SyncMode::Full.binding(),
     )
 }
 
@@ -171,7 +269,6 @@ pub(crate) fn build_configuration(
 ) -> Result<(Retained<VZVirtualMachineConfiguration>, ConsoleOutput), AvfError> {
     let kernel = file_url("boot loader", spec.kernel)?;
     let initrd = file_url("boot loader", spec.initrd)?;
-    let rootdisk = file_url("disk image", spec.rootdisk)?;
 
     // SAFETY: documented constructors and setters on objects this function created
     // and has not shared; `Retained` balances each allocation. Each array setter
@@ -188,20 +285,28 @@ pub(crate) fn build_configuration(
         boot.setCommandLine(&NSString::from_str(spec.cmdline));
         config.setBootLoader(Some(&boot));
 
-        let attachment = VZDiskImageStorageDeviceAttachment::initWithURL_readOnly_error(
-            VZDiskImageStorageDeviceAttachment::alloc(),
-            &rootdisk,
-            true,
-        )
-        .map_err(|e| AvfError::Config {
-            step: "disk image",
-            detail: describe(&e),
-        })?;
-        let disk = VZVirtioBlockDeviceConfiguration::initWithAttachment(
-            VZVirtioBlockDeviceConfiguration::alloc(),
-            &attachment,
-        );
-        config.setStorageDevices(&NSArray::from_retained_slice(&[Retained::into_super(disk)]));
+        let root = root_disk_attachment(spec.rootdisk)?;
+        let mut disks = vec![Retained::into_super(
+            VZVirtioBlockDeviceConfiguration::initWithAttachment(
+                VZVirtioBlockDeviceConfiguration::alloc(),
+                &root,
+            ),
+        )];
+        if let Some(image) = &spec.harness_image {
+            let attachment = disk_attachment(
+                image.path,
+                false,
+                image.caching.binding(),
+                image.sync.binding(),
+            )?;
+            disks.push(Retained::into_super(
+                VZVirtioBlockDeviceConfiguration::initWithAttachment(
+                    VZVirtioBlockDeviceConfiguration::alloc(),
+                    &attachment,
+                ),
+            ));
+        }
+        config.setStorageDevices(&NSArray::from_retained_slice(&disks));
 
         let socket = VZVirtioSocketDeviceConfiguration::new();
         config.setSocketDevices(&NSArray::from_retained_slice(&[Retained::into_super(

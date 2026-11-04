@@ -28,8 +28,8 @@
 #      aarch64-unknown-linux-musl (rust-lld; no external
 #      cross-toolchain).
 #   2. Build both Containerfile stages: `rootfs` (production
-#      rootfs + kernel + entrypoint) and `builder` (rootfs +
-#      e2fsprogs, for mkfs.ext4).
+#      rootfs + kernel + entrypoint + e2fsprogs) and `builder`
+#      (rootfs as the tool image, for mkfs.ext4).
 #   3. Create a Docker volume. Run `rootfs` once to seed it
 #      with the trimmed rootfs at `/proxenos-build/rootfs` plus the
 #      kernel + initrd at `/proxenos-build/stage/{vmlinuz,initrd.img}`.
