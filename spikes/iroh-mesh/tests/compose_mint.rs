@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! `compose-request --new` at the binary (future/0056 item 1; release-readiness
+//! grant-plane Part A): the key source is stated per seat, and a run that
+//! refuses for ANY reason leaves no minted key behind. The decision tables live
+//! in `compose_keys`; this pins the composer's ordering, which they cannot see.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+/// A scratch dir under the OS temp dir, removed on drop.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(tag: &str) -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "compose-mint-{}-{tag}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn mesh_root(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_mesh-root"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+/// An installed snapshot to compose against: `provision`'s epoch-1 artifact.
+fn installed(scratch: &Scratch) -> PathBuf {
+    let out = scratch.0.join("provisioned");
+    let run = mesh_root(&[
+        "provision",
+        "--out",
+        out.to_str().unwrap(),
+        "--device",
+        "00000000-0000-4000-8000-0000000000a1",
+    ]);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    out.join("snapshot-1.bin")
+}
+
+fn listing(dir: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut v: Vec<String> = entries
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    v.sort();
+    v
+}
+
+/// The minted seat's keys land only after every other fallible step: a
+/// grants manifest that cannot be read is found AFTER the `--new` loop, and
+/// the run must leave the artifacts dir as it found it (it did not, before:
+/// the loop minted first).
+#[test]
+fn a_mint_refused_by_a_later_check_leaves_no_key_behind() {
+    let scratch = Scratch::new("later");
+    let snapshot = installed(&scratch);
+    let artifacts = scratch.0.join("artifacts");
+    let run = mesh_root(&[
+        "compose-request",
+        "--installed",
+        snapshot.to_str().unwrap(),
+        "--out",
+        scratch.0.join("request.json").to_str().unwrap(),
+        "--lan-only",
+        "--new",
+        "lab",
+        "--mint",
+        "lab",
+        "--artifacts",
+        artifacts.to_str().unwrap(),
+        "--grants",
+        scratch.0.join("no-such-manifest.json").to_str().unwrap(),
+        "--no-installed-grants",
+    ]);
+    assert!(!run.status.success(), "the unreadable manifest must refuse");
+    assert_eq!(
+        listing(&artifacts),
+        Vec::<String>::new(),
+        "no key was minted"
+    );
+    assert!(!scratch.0.join("request.json").exists());
+}
+
+/// A `--new` without a stated source refuses before anything is read or
+/// written; with `--mint` the same run composes and mints.
+#[test]
+fn a_new_seat_without_a_stated_key_source_refuses() {
+    let scratch = Scratch::new("unstated");
+    let snapshot = installed(&scratch);
+    let artifacts = scratch.0.join("artifacts");
+    let out = scratch.0.join("request.json");
+    let compose = |extra: &[&str]| {
+        let mut args = vec![
+            "compose-request",
+            "--installed",
+            snapshot.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+            "--lan-only",
+            "--grants-none",
+            "--new",
+            "lab",
+            "--artifacts",
+            artifacts.to_str().unwrap(),
+        ];
+        args.extend_from_slice(extra);
+        mesh_root(&args)
+    };
+    let refused = compose(&[]);
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("states no key source"),
+        "{}",
+        String::from_utf8_lossy(&refused.stderr)
+    );
+    assert_eq!(listing(&artifacts), Vec::<String>::new());
+
+    let minted = compose(&["--mint", "lab"]);
+    assert!(
+        minted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&minted.stderr)
+    );
+    assert_eq!(
+        listing(&artifacts),
+        vec![
+            "lab.capability.key",
+            "lab.capability.pub",
+            "lab.endpoint-id",
+            "lab.secret"
+        ]
+    );
+    assert!(out.exists());
+}

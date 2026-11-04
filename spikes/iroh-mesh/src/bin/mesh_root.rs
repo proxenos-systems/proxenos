@@ -25,9 +25,11 @@
 //! from that artifact. Members split structurally: `--existing <uuid>`
 //! carries an installed member forward (canonical shape + installed
 //! membership checked compose-side as a convenience; keys verbatim from
-//! the installed cert), `--new <petname>` enrolls a fresh seat (keys
-//! read-or-generated in `--artifacts` — the throwaway-seat path; the
-//! phone allocates the UUID). `--transition` is the one-time flag-day
+//! the installed cert), `--new <petname>` enrolls a fresh seat (the
+//! phone allocates the UUID) whose key source is STATED, `--adopt` the
+//! keys already in `--artifacts` or `--mint` them there for a throwaway
+//! seat, never inferred from what the dir holds (future/0056 item 1,
+//! `compose_keys`). `--transition` is the one-time flag-day
 //! mode (decision 12 step c): EVERY installed member re-enrolls as `new`,
 //! keys verbatim, its retiring name as the proposed petname. The relay
 //! ceiling discipline is unchanged: `--relay 'name=url[|region]'` per
@@ -54,6 +56,7 @@ use iroh_mesh_spike::allowance::{
 use iroh_mesh_spike::ceremony::{
     ceremony_request_v5, installed_members, petname_error, resolve_existing, transition_new_entries,
 };
+use iroh_mesh_spike::compose_keys::{plan_new_seats, prepare_new_seat, write_minted};
 use iroh_mesh_spike::grants::{
     GrantsBlock, GrantsManifest, check_seats_in_existing, enforce_narrow_only,
     installed_grant_records, parse_grants_manifest,
@@ -77,6 +80,7 @@ fn usage() -> ! {
        mesh-root compose-request --installed <snapshot.bin> --out <file>\n\
          (--relay 'name=url[|region]'... | --lan-only)\n\
          (--transition | [--existing <uuid>]... [--new <petname>]... [--artifacts <dir>])\n\
+         [--mint <petname> | --adopt <petname>]...  (exactly one per --new)\n\
          (--grants <grants.json> (--installed-grants <grant-set.bin> | --no-installed-grants)\n\
           | --grants-none)\n\
        mesh-root allowance new --grants <grants.json> --out <file>\n\
@@ -105,8 +109,12 @@ fn usage() -> ! {
          the INSTALLED snapshot, structurally decoded — the phone is the gate.\n\
          --existing carries an installed member forward (uuid must be canonical\n\
          and installed; keys verbatim from its cert). --new enrolls a fresh seat\n\
-         under a proposed petname (keys read-or-generated in --artifacts; the\n\
-         phone allocates the UUID). --transition is the one-time flag-day mode:\n\
+         under a proposed petname (the phone allocates the UUID), and each --new\n\
+         states where its keys come from: --adopt <petname> uses the keys already\n\
+         in --artifacts (all must be there), --mint <petname> generates them\n\
+         there for a throwaway seat (none may exist; written 0600 on Unix, the\n\
+         directory's inherited ACL on Windows). Nothing is minted unless every\n\
+         other check passed. --transition is the one-time flag-day mode:\n\
          every installed member re-enrolls as new, keys verbatim, its retiring\n\
          name as the proposed petname (grants compose only with --grants-none\n\
          there — a transition's seats are all new). The ceiling must be\n\
@@ -180,6 +188,10 @@ struct ComposeArgs {
     installed_grants: Option<std::path::PathBuf>,
     /// The bootstrap ceremony: no set installed anywhere yet, floor 0.
     no_installed_grants: bool,
+    /// `--new` seats whose keys are generated here (none may exist yet).
+    mint: Vec<String>,
+    /// `--new` seats whose keys are already in `--artifacts` (all must).
+    adopt: Vec<String>,
 }
 
 /// One `--relay` value: `name=url[|region]`.
@@ -210,6 +222,8 @@ fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
     let mut grants_none = false;
     let mut installed_grants = None;
     let mut no_installed_grants = false;
+    let mut mint = Vec::new();
+    let mut adopt = Vec::new();
     while let Some(flag) = args.next() {
         let mut value = || args.next().unwrap_or_else(|| usage());
         match flag.as_str() {
@@ -225,6 +239,8 @@ fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
             "--grants-none" => grants_none = true,
             "--installed-grants" => installed_grants = Some(value().into()),
             "--no-installed-grants" => no_installed_grants = true,
+            "--mint" => mint.push(value()),
+            "--adopt" => adopt.push(value()),
             _ => usage(),
         }
     }
@@ -281,87 +297,9 @@ fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
         grants_none,
         installed_grants,
         no_installed_grants,
+        mint,
+        adopt,
     }
-}
-
-/// Write with `create_new` + 0600 — key material never lands readable or
-/// silently overwrites an existing artifact.
-fn write_0600(path: &std::path::Path, bytes: &[u8]) -> anyhow::Result<()> {
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-    let mut f = opts
-        .open(path)
-        .map_err(|e| anyhow::anyhow!("create {}: {e}", path.display()))?;
-    std::io::Write::write_all(&mut f, bytes)?;
-    Ok(())
-}
-
-/// Read-or-generate a seat's transport + capability keypairs in the
-/// artifacts dir under `name` (the throwaway-seat path, kept from the v3
-/// composer): existing secrets are preserved — a live seat's endpoint id
-/// must not change — missing ones are generated. Returns
-/// `(endpoint_hex, capability_hex)`.
-fn read_or_generate_keys(dir: &ArtifactsDir, name: &str) -> anyhow::Result<(String, String)> {
-    let endpoint_hex = if dir.secret_path(name).exists() {
-        let id = *dir.secret(name)?.public().as_bytes();
-        let hex = hex_encode(&id);
-        println!("{name}: endpoint_id={hex} (existing — preserved)");
-        hex
-    } else {
-        let mut seed = [0u8; 32];
-        OsRng.fill_bytes(&mut seed);
-        let secret = iroh::SecretKey::from_bytes(&seed);
-        let hex = hex_encode(secret.public().as_bytes());
-        write_0600(&dir.secret_path(name), hex_encode(&seed).as_bytes())?;
-        println!("{name}: endpoint_id={hex} (generated)");
-        hex
-    };
-    if !dir.endpoint_id_path(name).exists() {
-        std::fs::write(dir.endpoint_id_path(name), &endpoint_hex)?;
-    }
-
-    // Capability keypair: read-or-generate beside the transport artifacts
-    // (the `.key` file copies to a seat's <state_dir>/mesh/capability.key
-    // at distribution time).
-    let capability_hex = if dir.capability_secret_path(name).exists() {
-        let hex = std::fs::read_to_string(dir.capability_secret_path(name))?;
-        let seed: [u8; 32] = {
-            let bytes = (0..hex.trim().len())
-                .step_by(2)
-                .map(|i| u8::from_str_radix(&hex.trim()[i..i + 2], 16))
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|_| {
-                    anyhow::anyhow!("{}: not hex", dir.capability_secret_path(name).display())
-                })?;
-            bytes.try_into().map_err(|_| {
-                anyhow::anyhow!(
-                    "{}: not 32 hex-encoded bytes",
-                    dir.capability_secret_path(name).display()
-                )
-            })?
-        };
-        let hex = hex_encode(&CapabilityKey::from_seed(&seed).public_bytes());
-        println!("{name}: capability_pubkey={hex} (existing — preserved)");
-        hex
-    } else {
-        let mut seed = [0u8; 32];
-        OsRng.fill_bytes(&mut seed);
-        let key = CapabilityKey::from_seed(&seed);
-        let hex = hex_encode(&key.public_bytes());
-        write_0600(
-            &dir.capability_secret_path(name),
-            hex_encode(&seed).as_bytes(),
-        )?;
-        std::fs::write(dir.capability_pub_path(name), &hex)?;
-        println!("{name}: capability_pubkey={hex} (generated)");
-        hex
-    };
-    if !dir.capability_pub_path(name).exists() {
-        std::fs::write(dir.capability_pub_path(name), &capability_hex)?;
-    }
-    Ok((endpoint_hex, capability_hex))
 }
 
 fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
@@ -375,6 +313,7 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
         installed.len()
     );
 
+    let mut pending_mints = Vec::new();
     let (existing, new) = if args.transition {
         let new = transition_new_entries(&installed)?;
         for (endpoint_hex, _, petname) in &new {
@@ -393,14 +332,23 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
         }
         let mut new = Vec::new();
         if !args.new.is_empty() {
+            // Nothing is written here: a --mint seat's keys are generated in
+            // memory and land only after every other fallible step has passed
+            // (future/0056 item 1, `compose_keys`).
             let dir = ArtifactsDir(args.artifacts.clone().expect("checked at parse"));
-            std::fs::create_dir_all(&dir.0)?;
-            for petname in &args.new {
+            let plan =
+                plan_new_seats(&args.new, &args.mint, &args.adopt).map_err(anyhow::Error::msg)?;
+            for (petname, intent) in &plan {
                 if let Some(reason) = petname_error(petname) {
                     anyhow::bail!("--new {petname:?}: {reason}");
                 }
-                let (endpoint_hex, capability_hex) = read_or_generate_keys(&dir, petname)?;
-                new.push((endpoint_hex, capability_hex, Some(petname.clone())));
+                let keys = prepare_new_seat(&dir, petname, *intent)?;
+                new.push((
+                    keys.endpoint_hex,
+                    keys.capability_hex,
+                    Some(petname.clone()),
+                ));
+                pending_mints.extend(keys.mint);
             }
         }
         (existing, new)
@@ -461,6 +409,22 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
             records: manifest.records,
         }
     };
+
+    if !pending_mints.is_empty() {
+        // A preserved --out was composed with other keys: minting now would
+        // leave keys no request names.
+        if args.out.try_exists().unwrap_or(true) {
+            anyhow::bail!(
+                "{}: exists, so this run would not write a request, and --mint would leave \
+                 keys no request names; move it away to compose fresh",
+                args.out.display()
+            );
+        }
+        let dir = ArtifactsDir(args.artifacts.clone().expect("checked at parse"));
+        for mint in &pending_mints {
+            write_minted(&dir, mint)?;
+        }
+    }
 
     let mut id_bytes = [0u8; 16];
     OsRng.fill_bytes(&mut id_bytes);

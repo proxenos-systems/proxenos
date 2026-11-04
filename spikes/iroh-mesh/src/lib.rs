@@ -14,6 +14,7 @@ pub mod admission;
 pub mod allowance;
 pub mod ceremony;
 pub mod cert;
+pub mod compose_keys;
 pub mod coord;
 pub mod grants;
 pub mod m11;
