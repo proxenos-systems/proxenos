@@ -45,6 +45,15 @@ branches already deleted on GitHub.
 - `advisories/bun-autofix`
 - `drill/advisories-2026-10-21c`
 
+*Dated note (2026-11-04, release-readiness/T13k):* `release-readiness/harness-image-build-avf`
+(`efe14429`) was retired on 2026-11-04. It was deleted on GitHub and locally and kept as a bundle in
+the operator's archive; its work was re-authored on a branch cut from `main` and merged as #804
+(`f0f634b4`). The same filter, re-run on 2026-11-04: `release-readiness/beta`,
+`release-readiness/harness-image-build-avf` and `release-readiness/t9-smappservice` no longer exist.
+Of the 8 heads GitHub then listed, `release-readiness/harness-image-r2`,
+`release-readiness/kickoffs-t7cd-t9`, `release-readiness/kickoffs-wave4`, `advisories/bun-autofix`
+and `drill/advisories-2026-10-21c` still lack `519c1dca`; no other head lacks it. The list above stands as recorded.
+
 ## The path that works (until fixed)
 
 1. Merge `main` into the branch locally, as a signed `git merge` (porcelain only, per t9/21).

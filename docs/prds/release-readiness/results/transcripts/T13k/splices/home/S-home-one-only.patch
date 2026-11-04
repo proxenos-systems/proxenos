@@ -1,0 +1,13 @@
+diff --git a/tools/evidence/evidence.mjs b/tools/evidence/evidence.mjs
+index 578897e9..2ed4ec26 100644
+--- a/tools/evidence/evidence.mjs
++++ b/tools/evidence/evidence.mjs
+@@ -400,7 +400,7 @@ export function collectVerdicts({ repo = REPO, scopes = SCOPES, record, show, fr
+     // (`<root>:`, a sibling) is left in place and refused below, never guessed.
+     const at = (path, after) => new RegExp(path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + after, "g");
+     for (const r of [...new Set(roots)].sort((a, b) => b.length - a.length)) text = text.replace(at(JSON.stringify(r).slice(1, -1), String.raw`(?=/|\\|")`), "<worktree>");
+-    for (const h of homes) text = text.replace(at(JSON.stringify(h).slice(1, -1), String.raw`(?=/|\\|")`), "~");
++    for (const h of homes.slice(0, 1)) text = text.replace(at(JSON.stringify(h).slice(1, -1), String.raw`(?=/|\\|")`), "~");
+     // Read back as values, so a path spelled with other escapes is seen too.
+     const strings = [];
+     const walk = (v) => { if (typeof v === "string") strings.push(v); else if (v && typeof v === "object") Object.values(v).forEach(walk); };

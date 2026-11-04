@@ -162,8 +162,22 @@ block backticks at its rev (the ids `--scrape-splices` collects), in the block's
   and `state` (one run diffed, 2026-11-03), so the arms differ only there.
 
 The verdict object only: never logs or artifacts (about 1.1 KB per run measured, against about
-100 KB for a full run directory). The bytes are panoptest's, minified; the run's worktree root becomes
-`<worktree>` and the home directory `~`, and a line still holding either, or any other home directory, after that is refused. Both are shortened only where a separator or the string's end follows them; any other occurrence (`<root>:`, a sibling such as `<root>+2`) is refused, not rewritten, so a run whose strings hold one must be re-run from a differently named tree (operator-approved wording, 2026-11-03 (rr-cited-run-verdicts-15)).
+100 KB for a full run directory). The bytes are panoptest's, minified,
+except the strings that are shortened: each string is read as its decoded value, and the run's
+worktree root becomes `<worktree>` and the home directory `~` only where it is the value's whole
+leading path (the value itself, or followed by `/`, or by `\` when the path is a drive (`C:\`)
+or UNC (`\\`) path), at the value's start, after
+`panoptest:`, or after one `--flag=`; a shortened string is re-encoded, and every other byte is
+left as panoptest wrote it. Any other occurrence (a path inside a longer one such as
+`/var/home/<x>` or `C:/home/<x>`, a sibling such as `<root>+2`, `<root>:`, or a path after a space
+or other text) is refused, not rewritten, and so is a line still holding the root, the home, or
+any other home directory after that; a run whose strings hold one must be re-run from a
+differently named tree (operator-approved wording, 2026-11-03 (rr-cited-run-verdicts-15); revised
+2026-11-04 (rr-b20-record-10); revised 2026-11-04 (rr-b20-record-11)).
+`--home <path>` (repeatable) names each further home directory to shorten, besides the local
+home, which is always shortened and checked, for a record whose cited runs come from more than one
+host; every other home-shaped string is still refused (operator-approved wording, 2026-11-04
+(rr-b20-record-5); revised 2026-11-04 (rr-b20-record-11)).
 panoptest records environment variable NAMES only, never values (measured on a real run; the
 self-test keeps that sample). `verdicts` writes nothing when any cited id is found nowhere, and names
 each one.

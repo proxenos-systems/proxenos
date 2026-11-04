@@ -1,0 +1,54 @@
+diff --git a/crates/proxenos-daemon/src/agent.rs b/crates/proxenos-daemon/src/agent.rs
+index 6940b619..61c49037 100644
+--- a/crates/proxenos-daemon/src/agent.rs
++++ b/crates/proxenos-daemon/src/agent.rs
+@@ -286,6 +286,7 @@ impl RowActor {
+ }
+ 
+ /// The pair one request was judged under, for its row.
++#[derive(Clone, Copy)]
+ pub(crate) struct Checked {
+     pub(crate) presence: CapabilityId,
+     /// `None` on the local door, which crosses nothing.
+@@ -426,6 +427,7 @@ impl AgentBroker {
+         let mut upstream = None;
+         let mut bind_attempt = None;
+         let mut tainted = false;
++        let mut first_pass: Option<Checked> = None;
+         let mut buffer = Zeroizing::new([0u8; 8192]);
+         // gortyn/6.4c: set once the door's EOF watch saw the caller leave (or
+         // its socket fail) while a verdict was pending. From then on the
+@@ -462,16 +464,23 @@ impl AgentBroker {
+                 };
+                 *requests += 1;
+                 let started = Instant::now();
+-                let checked = match self
+-                    .check_request_capabilities(
+-                        &Ask::Local(scope),
+-                        connection,
+-                        &step,
+-                        tainted,
+-                        started,
+-                    )
+-                    .await
+-                {
++                let judged = match first_pass {
++                    Some(pass) => Ok(pass),
++                    None => {
++                        self.check_request_capabilities(
++                            &Ask::Local(scope),
++                            connection,
++                            &step,
++                            tainted,
++                            started,
++                        )
++                        .await
++                    }
++                };
++                if let Ok(pass) = &judged {
++                    first_pass = Some(*pass);
++                }
++                let checked = match judged {
+                     Ok(checked) => checked,
+                     Err(denied) => {
+                         drop(step); // Any unresolved effect poisons the connection; close below.

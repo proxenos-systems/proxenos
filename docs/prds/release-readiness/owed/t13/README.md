@@ -101,7 +101,7 @@
 
 <!-- owed/release-readiness/t13/49: unfiled -->
 
-<!-- owed/release-readiness/t13/50: unfiled -->
+**[50](./50-evidence-verdicts-shortening-left-boundary-on-escaped-and-windows-spellings.md)** `evidence.mjs verdicts`: the shortening's left boundary on escaped and Windows spellings — Owed · defect · low · second-opinion.
 
 <!-- owed/release-readiness/t13/51: unfiled -->
 
@@ -122,5 +122,25 @@
 <!-- owed/release-readiness/t13/59: unfiled -->
 
 <!-- owed/release-readiness/t13/60: unfiled -->
+
+<!-- owed/release-readiness/t13/61: unfiled -->
+
+<!-- owed/release-readiness/t13/62: unfiled -->
+
+<!-- owed/release-readiness/t13/63: unfiled -->
+
+<!-- owed/release-readiness/t13/64: unfiled -->
+
+<!-- owed/release-readiness/t13/65: unfiled -->
+
+<!-- owed/release-readiness/t13/66: unfiled -->
+
+<!-- owed/release-readiness/t13/67: unfiled -->
+
+<!-- owed/release-readiness/t13/68: unfiled -->
+
+<!-- owed/release-readiness/t13/69: unfiled -->
+
+<!-- owed/release-readiness/t13/70: unfiled -->
 
 <!-- tracker:index:end -->
