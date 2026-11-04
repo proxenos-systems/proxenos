@@ -1080,14 +1080,16 @@ async fn vm_harness_image_is_flushed_before_the_daemon_exits() {
                 elapsed_ms < NativeMacOsVmBackend::EXIT_FLUSH_BOUND.as_millis(),
                 "D9: the exit flush stayed inside its bound ({elapsed_ms} ms)"
             );
-            // Well under ext4's `commit=1`, so a flush that only outwaits the
-            // journal's own commit cannot keep `late` and pass: the flush was
-            // measured at 16-17 ms (the first AVF branch, 2026-10-20), and this
-            // bound is ~30x that.
+            // A tight bound on the flush itself: it was measured at 16-17 ms (the
+            // first AVF branch, 2026-10-20), and `late` is already ~0.5 s dirty
+            // when the timer starts, with ext4's `commit=1` and the guest's 1 s
+            // dirty expiry able to land it on their own soon after. So a slow
+            // "flush" that only outwaits them is caught only below ~0.5 s; 200 ms
+            // narrows that window. What proves the flush discriminates is the
+            // record's no-exit-flush splice, not this bound.
             assert!(
-                elapsed_ms < 500,
-                "D9: the exit flush itself saved `late`, well before ext4's 1 s commit \
-                 ({elapsed_ms} ms)"
+                elapsed_ms < 200,
+                "D9: the exit flush completed promptly ({elapsed_ms} ms)"
             );
         } else {
             assert_eq!(

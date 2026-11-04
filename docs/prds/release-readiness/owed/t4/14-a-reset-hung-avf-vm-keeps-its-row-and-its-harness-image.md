@@ -36,9 +36,11 @@ the harness image switched on, the held image is the user-visible consequence.
     ACTIVE and the image's lock stays held for the daemon's life.
   - Each destroy retry pays the 2 s flush wait again. The wall-clock arm's retries do not
     re-flush. (The security review of #804, unit 4.)
-- The live leg prints the refused second hello, the live channel, the "in use" relaunch refusal
-  and destroy's 2 s wait rather than asserting them, so a later change could leave the leg green
-  while this record goes stale. Asserting them belongs with the fix.
+- The live leg `vm_guest_reset_reboots_in_place_without_a_reformat` prints, rather than
+  asserts, the exec across the reset, the row state and the live channel. The "in use"
+  relaunch refusal and destroy's 2 s wait were observed once on the first AVF branch
+  (2026-10-20, rr-hib-28) and have no leg at all. So a later change could leave the leg green
+  while this record goes stale. Instruments for all four belong with the fix.
 - A host-side signal exists: a refused second hello for a sandbox whose control channel is still
   live. Owed t4/10 ("no reset signal") was reserved for this subject (the operator,
   2026-10-20). After #804's security review the operator ruled (2026-11-03) that this item absorbs

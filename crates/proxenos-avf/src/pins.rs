@@ -595,8 +595,10 @@ fn the_product_modes_are_full_and_automatic() {
 }
 
 /// The shared root disk attaches read-only: the guest must never write the
-/// digest-pinned rootfs. Read back from the attachment `build_configuration` uses,
-/// no VM. A splice that hands the root `false` reds here.
+/// digest-pinned rootfs. Read back from `root_disk_attachment`, the one root attach
+/// `build_configuration` calls (no VM). A splice inside that helper reds here; a
+/// call site that bypassed the helper would not (building a full configuration
+/// needs the entitlement, so this pin stays at the helper).
 #[test]
 fn the_root_disk_attaches_read_only() {
     use crate::config::root_disk_attachment;
