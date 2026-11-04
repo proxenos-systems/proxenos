@@ -1875,6 +1875,16 @@ fn record_destroy_stop(
     }
 }
 
+/// The recipe's harness image a spec names, if any: the ONE reading both the
+/// lock pre-check and the attach take, so the file judged and the file attached
+/// are named by the same path. `plan_create` refuses a second image.
+fn harness_image_path(spec: &SandboxSpec) -> Option<&std::path::Path> {
+    spec.mounts.iter().find_map(|m| match m {
+        Mount::HarnessImage { image, .. } => Some(image.as_path()),
+        _ => None,
+    })
+}
+
 /// A late flag store, under the per-sandbox cleanup mutex: the supervisor's
 /// `late_sent` and destroy's `destroy_signalled` are read under
 /// `cleanup_in_progress` at every close, and the invariant (§Sandboxing,
@@ -1886,16 +1896,6 @@ fn record_destroy_stop(
 /// window is not closed and is biased toward the close (the fifth delta,
 /// finding 3; hung-queue-only, ruled acceptable under s1-7). Pinned by
 /// `a_late_store_waits_for_the_cleanup_mutex`.
-/// The recipe's harness image a spec names, if any: the ONE reading both the
-/// lock pre-check and the attach take, so the file judged and the file attached
-/// are named by the same path. `plan_create` refuses a second image.
-fn harness_image_path(spec: &SandboxSpec) -> Option<&std::path::Path> {
-    spec.mounts.iter().find_map(|m| match m {
-        Mount::HarnessImage { image, .. } => Some(image.as_path()),
-        _ => None,
-    })
-}
-
 pub(super) async fn store_under_gate(gate: Arc<ExitGate>, store: impl FnOnce() + Send) {
     let _guard = gate.cleanup_in_progress.lock().await;
     store();

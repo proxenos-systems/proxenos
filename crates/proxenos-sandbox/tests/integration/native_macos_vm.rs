@@ -967,7 +967,17 @@ fn run_d9_child(image: &std::path::Path, state: &std::path::Path, flush: bool) -
         .stdout(std::process::Stdio::piped())
         .spawn()
         .expect("spawn the D9 child");
+    // Killed and reaped on every exit, a panic below included: the child holds
+    // a live VM and the image's lock for its 120 s sleep otherwise.
+    struct KillOnDrop(std::process::Child);
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
     let stdout = child.stdout.take().unwrap();
+    let mut child = KillOnDrop(child);
     let mut elapsed = None;
     for line in std::io::BufReader::new(stdout).lines() {
         let line = line.unwrap();
@@ -980,8 +990,8 @@ fn run_d9_child(image: &std::path::Path, state: &std::path::Path, flush: bool) -
             break;
         }
     }
-    child.kill().expect("SIGKILL the D9 child");
-    let _ = child.wait();
+    child.0.kill().expect("SIGKILL the D9 child");
+    let _ = child.0.wait();
     elapsed.expect("the D9 child reported before it ended")
 }
 
