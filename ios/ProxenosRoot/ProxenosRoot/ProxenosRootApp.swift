@@ -3,7 +3,7 @@
 
 import SwiftUI
 
-/// Proxenos Root — the byzantion/1.5 root-provisioning tool: the phone's
+/// LLM Root — the byzantion/1.5 root-provisioning tool: the phone's
 /// Secure Enclave is the mesh trust root (ADR 0011); this app mints
 /// DeviceCerts + the membership snapshot over the Rust core's external-
 /// signer mint API. Not the fleet UI (byzantion/phase-5), not onboarding /

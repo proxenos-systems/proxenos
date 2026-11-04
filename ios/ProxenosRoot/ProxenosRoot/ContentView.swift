@@ -6,7 +6,7 @@ import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The one screen of Proxenos Root: create the Secure-Enclave root, import
+/// The one screen of LLM Root: create the Secure-Enclave root, import
 /// a ceremony request, review the diff against this phone's OWN baseline,
 /// sign the next epoch, export the artifacts, and display the root public
 /// key as a QR code. A signing ceremony tool and nothing else — not the
@@ -133,7 +133,7 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("Proxenos Root")
+            .navigationTitle("LLM Root")
             .fileImporter(
                 isPresented: $showImporter,
                 allowedContentTypes: [.json]
