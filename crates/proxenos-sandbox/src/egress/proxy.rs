@@ -1505,7 +1505,10 @@ mod refusal_line_tests {
         for (answer, reason, notice, want) in rows {
             assert_eq!(refusal_status_line(*answer, reason, *notice), *want);
         }
-        assert_eq!(EGRESS_NOTICE_PATH, "/run/proxenos/egress-refusal");
+        assert_eq!(
+            EGRESS_NOTICE_PATH,
+            format!("/run/proxenos/{}", super::super::EGRESS_REFUSAL_FILENAME)
+        );
     }
 
     /// Every refusal site answers through [`refusal_status_line`]: no bodiless

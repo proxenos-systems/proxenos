@@ -35,6 +35,12 @@ mod mesh_tests;
 pub mod policy_registry;
 mod proxy;
 
+/// The egress refusal notice's file name inside a sandbox's `/run/proxenos`
+/// (`future/0214`): the container tier's control directory holds it on the
+/// host, bound read-only; a VM guest's entrypoint writes it from a tag-21
+/// frame. Never the SSH notice's [`crate::agent::AGENT_REFUSAL_FILENAME`].
+pub const EGRESS_REFUSAL_FILENAME: &str = "egress-refusal";
+
 pub use connect_parser::{ConnectParseError, ConnectTarget, parse_connect};
 pub use mesh::{
     MESH_DIAL_PHRASE_TOKENS, MESH_STREAM_LIMIT, MeshDialActor, MeshDialFailure, MeshDialSeam,
