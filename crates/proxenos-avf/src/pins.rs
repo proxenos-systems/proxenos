@@ -493,6 +493,7 @@ fn a_failed_build_leaves_no_console_descriptor() {
             cpus: 1,
             memory_bytes: 256 * 1024 * 1024,
             shares: &shares,
+            harness_image: None,
         };
         match Vm::new(spec) {
             Err(AvfError::Config { step, .. }) => assert_eq!(step, "virtio-fs tag"),
@@ -526,4 +527,69 @@ fn set_nonblocking(fd: RawFd) {
         libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK)
     };
     assert_ne!(rc, -1, "set O_NONBLOCK");
+}
+
+/// The attach states its modes: each `(synchronization, caching)` the helper is handed
+/// reads back from the attachment it built. The no-mode initializer reads back
+/// `Full`/`Automatic`, the product's modes, so only the rows the product never uses
+/// can tell a named-mode attach from a defaulted one: they exist here, in a test, and
+/// nowhere in the product enums. No VM: the attachment builds unsigned.
+#[test]
+fn a_named_mode_reads_back() {
+    use crate::config::disk_attachment;
+    use objc2_virtualization::{VZDiskImageCachingMode, VZDiskImageSynchronizationMode};
+    let dir = tempfile::TempDir::new().unwrap();
+    let image = dir.path().join("image.raw");
+    std::fs::File::create(&image)
+        .unwrap()
+        .set_len(64 * 1024 * 1024)
+        .unwrap();
+    for (sync, caching) in [
+        (
+            VZDiskImageSynchronizationMode::Full,
+            VZDiskImageCachingMode::Automatic,
+        ),
+        (
+            VZDiskImageSynchronizationMode::Fsync,
+            VZDiskImageCachingMode::Cached,
+        ),
+        (
+            VZDiskImageSynchronizationMode::None,
+            VZDiskImageCachingMode::Uncached,
+        ),
+    ] {
+        autoreleasepool(|_| {
+            let attachment = disk_attachment(&image, false, caching, sync).unwrap();
+            // SAFETY: property reads on a live attachment this thread built and holds.
+            let (read_sync, read_caching, read_only) = unsafe {
+                (
+                    attachment.synchronizationMode(),
+                    attachment.cachingMode(),
+                    attachment.isReadOnly(),
+                )
+            };
+            assert_eq!(
+                (read_sync, read_caching),
+                (sync, caching),
+                "the modes asked for"
+            );
+            assert!(!read_only, "the image attaches read-write");
+        });
+    }
+}
+
+/// The product's modes are the framework's `Full` and `Automatic`: what owed
+/// `release-readiness/t4/09`'s gate and the 2 s flush deadline's measurement assume.
+#[test]
+fn the_product_modes_are_full_and_automatic() {
+    use crate::config::{CachingMode, SyncMode};
+    use objc2_virtualization::{VZDiskImageCachingMode, VZDiskImageSynchronizationMode};
+    assert_eq!(
+        SyncMode::Full.binding(),
+        VZDiskImageSynchronizationMode::Full
+    );
+    assert_eq!(
+        CachingMode::Automatic.binding(),
+        VZDiskImageCachingMode::Automatic
+    );
 }

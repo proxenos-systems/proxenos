@@ -29,7 +29,7 @@ mod pins;
 mod vm;
 
 #[cfg(target_os = "macos")]
-pub use config::{ConsoleOutput, DirectoryShare, VmSpec};
+pub use config::{CachingMode, ConsoleOutput, DirectoryShare, DiskImage, SyncMode, VmSpec};
 #[cfg(target_os = "macos")]
 pub use error::AvfError;
 #[cfg(target_os = "macos")]

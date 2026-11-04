@@ -617,6 +617,7 @@ impl NativeMacOsVmBackend {
             cpus: cpu_count,
             memory_bytes: spec.limits.memory_bytes,
             shares: &shares,
+            harness_image: None,
         })
         .map_err(|e| SandboxError::Backend(format!("avf {e}")))?;
         Ok((vm, console, effective_cpu_millicores))

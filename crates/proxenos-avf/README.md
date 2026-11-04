@@ -39,10 +39,18 @@ platform and pulls no dependency there.
   dispatched stop whose handler fails on a VM that then reads `Stopped` is `Ok`: a guest that
   stops first fails the handler, and the VM is stopped either way. A stop refused before
   dispatch stays `Refused`, even on a stopped VM.
+- **Named disk modes.** Every disk (the read-only root disk and the read-write harness
+  image) attaches through the one initializer that takes a caching mode and a
+  synchronization mode, and `DiskImage` has no defaults: `SyncMode` and `CachingMode` hold
+  only `Full` and `Automatic`, so a non-`Full` mode cannot be attached until owed
+  `release-readiness/t4/09`'s host-crash test runs. The no-mode initializer reads back the
+  same two values (measured, macOS 27); `a_named_mode_reads_back` uses other modes, so it can
+  tell the two initializers apart.
 
 ## Layout
 
-- `config.rs`: `VmSpec`, the configuration build, the console (`ConsoleOutput`).
+- `config.rs`: `VmSpec`, `DiskImage` and its modes, the configuration build, the console
+  (`ConsoleOutput`).
 - `vm.rs`: `Vm` (`new`, `start`, `request_stop`, `state`, `can_stop`, `listen`), `StopHandle`,
   `VmState`.
 - `listener.rs`: `Backlog`, `Listener`, the delegate, the VM-free `admit` decision.
