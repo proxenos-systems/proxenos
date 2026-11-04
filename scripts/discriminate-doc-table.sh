@@ -10,7 +10,8 @@
 # exited 3 and read VIOLATED, the same verdict as a real control. A caught
 # splice exits 0 (MET), a control exits 1 (VIOLATED), each with its counts
 # line, and the counts sum over every `test result:` line (edition 2024 prints
-# one per libtest pass).
+# one per libtest pass). An empty filter or one holding whitespace ends the
+# same way before cargo runs (the fake records no call).
 #
 # A shell's `$?` reads 137 both for a SIGKILL death and for a plain `exit 137`,
 # and panoptest reads the second as VIOLATED; so each row runs the script
@@ -23,6 +24,14 @@
 # panoptest's `discriminate-doc-table` suite.
 set -uo pipefail
 cd "$(dirname "$0")/.."
+
+# Without python3 every row would FAIL and the suite would read VIOLATED, a
+# verdict on a script it never ran: end the way an instrument fault must.
+# Checked before the tempdir, since a SIGKILL skips the EXIT trap.
+if ! command -v python3 >/dev/null; then
+  echo "INSTRUMENT: python3 not on PATH (each row reads the wait status through it)"
+  kill -KILL $$
+fi
 
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
@@ -37,26 +46,28 @@ chmod +x "$T/bin/cargo"
 export PATH="$T/bin:$PATH" FAKE_ARGS="$T/args"
 
 fails=0 rows=0
-# The script's output, then one line: how it ended.
+# The script's output, then one line: how it ended. $1 is the filter.
 run_script() {
   python3 -I -c '
 import subprocess, sys
 r = subprocess.run(sys.argv[1:])
 print(f"killed by signal {-r.returncode}" if r.returncode < 0 else f"exited {r.returncode}")
-' scripts/discriminate-doc.sh some-crate some_filter
+' scripts/discriminate-doc.sh some-crate "$1"
 }
 
 # row <name> <fake output> <fake exit> <want ending> <want last script line>
+#     [<filter> <want cargo args, empty when cargo must not run>]
 row() {
   local name="$1" want_status="$4" want_last="$5" out status last args
+  local filter="${6-some_filter}" want_args="${7-test --doc -p some-crate -- some_filter}"
   rows=$((rows + 1))
   : >"$FAKE_ARGS"
-  out="$(FAKE_OUT="$2" FAKE_EXIT="$3" run_script)"
+  out="$(FAKE_OUT="$2" FAKE_EXIT="$3" run_script "$filter")"
   status="$(printf '%s\n' "$out" | tail -1)"
   last="$(printf '%s\n' "$out" | tail -2 | head -1)"
   args="$(cat "$FAKE_ARGS")"
   if [ "$status" = "$want_status" ] && [ "$last" = "$want_last" ] \
-    && [ "$args" = "test --doc -p some-crate -- some_filter" ]; then
+    && [ "$args" = "$want_args" ]; then
     echo "PASS $name"
   else
     echo "FAIL $name: status $status (want $want_status), last line '$last' (want '$want_last'), cargo args '$args'"
@@ -64,6 +75,12 @@ row() {
   fi
 }
 
+row "an empty filter: SIGKILL before cargo runs" \
+  $'test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s' 0 \
+  "killed by signal 9" "INSTRUMENT: filter is empty; a doctest proof names its target" "" ""
+row "a filter holding whitespace: SIGKILL before cargo runs" \
+  $'test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s' 0 \
+  "killed by signal 9" "INSTRUMENT: filter 'line 232' holds whitespace; the doctest runner splits it into words and selects any match" "line 232" ""
 row "zero doctests selected: SIGKILL after the INSTRUMENT line" \
   $'running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s' 0 \
   "killed by signal 9" "INSTRUMENT: filter 'some_filter' selected zero doctests"

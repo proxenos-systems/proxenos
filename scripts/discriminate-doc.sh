@@ -12,6 +12,10 @@
 # was selected and at least one FAILED; `selected N, failed 0` exits 1
 # (VIOLATED).
 #
+# <filter> is ONE non-empty, whitespace-free token, matched as a substring of
+# the doctest name `<path> - <item> (line N)`; the ` - compile fail` that
+# libtest prints after a name is display only, not part of it.
+#
 # The suite's parser is generic: panoptest sees only how this process ended.
 # An exit code, any exit code, reads MET or VIOLATED, so an instrument fault
 # (zero doctests selected, no `test result:` line because the doctest build
@@ -31,6 +35,15 @@ instrument() {
   kill -KILL $$
 }
 
+# The doctest runner splits a filter on whitespace and selects a doctest that
+# matches ANY word (`line 232` selects every doctest with `line` in its name),
+# and an empty filter selects every doctest: either way the counts can include
+# doctests the splice never targeted, and the counts line looks normal.
+case "$2" in
+  "") instrument "filter is empty; a doctest proof names its target" ;;
+  *[[:space:]]*) instrument "filter '$2' holds whitespace; the doctest runner splits it into words and selects any match" ;;
+esac
+
 out="$(cargo test --doc -p "$1" -- "$2" 2>&1)"
 printf '%s\n' "$out"
 lines="$(printf '%s\n' "$out" | grep -E '^test result:')"
@@ -43,7 +56,7 @@ while IFS= read -r line; do
   p="$(printf '%s\n' "$line" | sed -nE 's/.* ([0-9]+) passed.*/\1/p')"
   f="$(printf '%s\n' "$line" | sed -nE 's/.* ([0-9]+) failed.*/\1/p')"
   case "$p:$f" in
-    :* | *: | *[!0-9:]*) instrument "could not read the counts from: $line" ;;
+    :* | *:) instrument "could not read the counts from: $line" ;;
   esac
   passed=$((passed + p)) failed=$((failed + f))
 done <<EOF
