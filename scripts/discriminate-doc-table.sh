@@ -10,9 +10,10 @@
 # exited 3 and read VIOLATED, the same verdict as a real control. A caught
 # splice exits 0 (MET), a control exits 1 (VIOLATED), each with its counts
 # line, and the counts sum over every `test result:` line (edition 2024 prints
-# one per libtest pass). An empty filter, one holding whitespace or one
-# starting with `-` ends the same way before cargo runs (the fake records no
-# call), and so does a cargo exit status that disagrees with the counts.
+# one per libtest pass). An empty package, or an empty filter, one holding
+# whitespace or one starting with `-`, ends the same way before cargo runs
+# (the fake records no call), and so does a cargo exit status that disagrees
+# with the counts. Unix only, like the script it pins.
 #
 # A shell's `$?` reads 137 both for a SIGKILL death and for a plain `exit 137`,
 # and panoptest reads the second as VIOLATED; so each row runs the script
@@ -47,23 +48,25 @@ chmod +x "$T/bin/cargo"
 export PATH="$T/bin:$PATH" FAKE_ARGS="$T/args"
 
 fails=0 rows=0
-# The script's output, then one line: how it ended. $1 is the filter.
+# The script's output, then one line: how it ended. $1 is the filter, $2 the
+# package.
 run_script() {
   python3 -I -c '
 import subprocess, sys
 r = subprocess.run(sys.argv[1:])
 print(f"killed by signal {-r.returncode}" if r.returncode < 0 else f"exited {r.returncode}")
-' scripts/discriminate-doc.sh some-crate "$1"
+' scripts/discriminate-doc.sh "$2" "$1"
 }
 
 # row <name> <fake output> <fake exit> <want ending> <want last script line>
-#     [<filter> <want cargo args, empty when cargo must not run>]
+#     [<filter> <want cargo args, empty when cargo must not run> [<package>]]
 row() {
   local name="$1" want_status="$4" want_last="$5" out status last args
   local filter="${6-some_filter}" want_args="${7-test --doc -p some-crate -- some_filter}"
+  local package="${8-some-crate}"
   rows=$((rows + 1))
   : >"$FAKE_ARGS"
-  out="$(FAKE_OUT="$2" FAKE_EXIT="$3" run_script "$filter")"
+  out="$(FAKE_OUT="$2" FAKE_EXIT="$3" run_script "$filter" "$package")"
   status="$(printf '%s\n' "$out" | tail -1)"
   last="$(printf '%s\n' "$out" | tail -2 | head -1)"
   args="$(cat "$FAKE_ARGS")"
@@ -76,6 +79,9 @@ row() {
   fi
 }
 
+row "an empty package: SIGKILL before cargo runs" \
+  $'test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s' 0 \
+  "killed by signal 9" "INSTRUMENT: package is empty; a doctest proof names its crate" some_filter "" ""
 row "an empty filter: SIGKILL before cargo runs" \
   $'test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s' 0 \
   "killed by signal 9" "INSTRUMENT: filter is empty; a doctest proof names its target" "" ""

@@ -3588,6 +3588,9 @@ mac-dev; the patches, predictions and transcripts are under
     failed 0". Read this suite by those lines, not its verdict: it records any nonzero
     exit as VIOLATED, a zero-selected filter included (`20261031-065515Z-57216-000000`,
     `INSTRUMENT:`, exit 3). Their limits are in `future/0150`'s residuals.
+    *(Dated note, 2026-11-03, #800: from #800 the suite ends an instrument fault by
+    SIGKILL, which panoptest records as `instrument_error` (reason `tool_error`); the
+    runs cited here predate that and read as stated above.)*
   - **Recorded, not pins.** Ten `cargo check` attempts to reach the consumer from
     outside the crate, each exit 101, at eb66ce11. Eight are caller-side and fail on the
     visibility whatever the spelling: the daemon naming `ServeConsumer`, a seventh argument

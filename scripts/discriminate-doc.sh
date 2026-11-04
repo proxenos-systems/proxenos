@@ -33,6 +33,9 @@
 instrument() {
   echo "INSTRUMENT: $1"
   kill -KILL $$
+  # Reached only if the self-kill failed: never fall through to a verdict.
+  # An exit code reads VIOLATED, never MET.
+  exit 3
 }
 
 # The doctest runner splits a filter on whitespace and selects a doctest that
@@ -41,6 +44,7 @@ instrument() {
 # an option (`--include-ignored`, `-q`): each way the counts can include
 # doctests the splice never targeted, and the counts line looks normal. A
 # doctest name begins with its path, so no real filter starts with `-`.
+[ -n "$1" ] || instrument "package is empty; a doctest proof names its crate"
 case "$2" in
   "") instrument "filter is empty; a doctest proof names its target" ;;
   -*) instrument "filter '$2' starts with '-'; libtest reads it as an option, not a filter" ;;
