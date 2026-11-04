@@ -3352,8 +3352,29 @@ verifier (not the author), panoptest 0.5.0 on mac-dev and on odin.)*
     `dns_resolution_failed` (`502`), and the lookup keeps the connection's
     `MAX_INFLIGHT_EGRESS` permit until the OS resolver gives up (the
     operator's ruling rr-main-findings-2). Measured on odin: glibc gives up
-    after 20 s, systemd-resolved's nss-resolve after 120 s. The text above
-    stands as recorded.
+    after 20 s, systemd-resolved's nss-resolve after 120 s. Pinned by
+    `the_resolve_deadline_refuses_while_the_lookup_keeps_its_permit` (both
+    orderings): splice S2 (the deadline removed, `d703bf8f51c18d14`) at
+    8de54fb8: discriminate `20261104-060718Z-11137-000000` MET, 1 selected /
+    1 failed; splice S3 (the lookup's permit share dropped,
+    `f9df6b2085e2f308`) at 8de54fb8: discriminate
+    `20261104-060754Z-13225-000000` MET, 1 selected / 1 failed; control
+    `20261104-060858Z-22282-000000` VIOLATED. Residual (owed t13/46): a
+    client that retries the `502` starts a new lookup while the old one
+    lingers, so on a 120 s resolver one stuck name can hold ~4 permits (the
+    cap reached at ~64 stuck names); glibc hosts are unaffected. The text
+    above stands as recorded.
+    *Dated note (2026-11-03, the #786 review's F10,
+    `release-readiness/main-findings-786`):* `AttenuateCapability`'s child
+    now judges the address rule beside its parent, as an update does: a
+    legacy `localhost` row the child carries through identical is kept
+    (refused at dial), and an added or changed one is still refused. The
+    write-door sentence above is narrowed by that for the attenuate door.
+    Pinned by `attenuate_keeps_a_legacy_localhost_row_it_carries_unchanged`:
+    splice S1 (the attenuate arm back to whole-policy, `23798dc96f902830`)
+    at 8de54fb8: discriminate `20261104-060646Z-9740-000000` MET, 1 selected
+    / 1 failed; control `20261104-060858Z-22282-000000` VIOLATED. The text
+    above stands as recorded.
   - **Pinned by** (each red under its splice):
     - the forbidden check removed from `resolve_and_judge`:
       `a_name_resolving_to_the_metadata_address_is_refused_before_allowed` and

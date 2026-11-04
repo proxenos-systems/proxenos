@@ -437,22 +437,7 @@ const SEAT: &str = "c41d6486-5f89-4b3e-9e51-357baef8e1da";
 /// `DnsHostPattern::parse` + `AllowedDestination::new`, which accept every
 /// shape — the rule under test lives at the doors, not the constructors.
 fn ssh_policy(host: &str) -> CapabilityGrant {
-    CapabilityGrant::NetworkPolicy(
-        NetworkPolicy::new(
-            vec![
-                AllowedDestination::new(
-                    DnsHostPattern::parse(host).unwrap(),
-                    vec![],
-                    vec![Protocol::Ssh],
-                )
-                .unwrap(),
-            ],
-            false,
-            false,
-            None,
-        )
-        .unwrap(),
-    )
+    policy_of(&[(host, &[], Protocol::Ssh)])
 }
 
 /// `IssueCapability` refuses a malformed seat policy before persisting — the
@@ -614,7 +599,7 @@ async fn attenuate_under_a_legacy_parent_refuses_a_malformed_child() {
 }
 
 /// A policy of `(host, ports, protocol)` rows, built past every door (the
-/// constructors accept every shape).
+/// constructors accept every shape); [`ssh_policy`] is its one-row case.
 fn policy_of(rows: &[(&str, &[u16], Protocol)]) -> CapabilityGrant {
     CapabilityGrant::NetworkPolicy(
         NetworkPolicy::new(

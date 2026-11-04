@@ -360,16 +360,18 @@ impl AllowedDestination {
 impl NetworkPolicy {
     /// The write-door address rule (future/0158): every destination passes
     /// [`AllowedDestination::check_write_address`]. Called at the doors that
-    /// WRITE a new policy row — the recipe store's insert, and
-    /// `IssueCapability` / `AttenuateCapability`'s child — never at decode.
-    /// The recipe store's update runs [`Self::check_write_addresses_beside`].
+    /// WRITE a new policy row — the recipe store's insert and
+    /// `IssueCapability` — never at decode. The recipe store's update and
+    /// `AttenuateCapability`'s child (beside its parent) run
+    /// [`Self::check_write_addresses_beside`].
     pub fn check_write_addresses(&self) -> Result<(), CapabilityError> {
         self.allowed_destinations
             .iter()
             .try_for_each(AllowedDestination::check_write_address)
     }
 
-    /// [`Self::check_write_addresses`] for an UPDATE of `stored`: it judges
+    /// [`Self::check_write_addresses`] for an UPDATE of `stored` (a recipe
+    /// update, or an attenuation beside its parent): it judges
     /// only the destinations this policy adds or changes. A row `stored`
     /// already holds, identical, is kept: it still lists and is refused at
     /// dial, so an edit elsewhere in a recipe that carries a legacy row is
