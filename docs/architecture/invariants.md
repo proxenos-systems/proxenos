@@ -2651,7 +2651,9 @@ See also `docs/architecture/sandboxing.md`,
   - **Guest exits:** the guest entrypoint `syncfs`es every image mount on every exit of its
     init: a termination signal, a closed control channel (a proxd crash or stop), a shutdown
     request, a normal return.
-  - **A host never releases the image's lock or the VM's ACE before an observed VM stop.**
+  - **A host never releases the image's lock or the VM's ACE before an observed VM stop.** (on AVF,
+    proxd's pre-check lock is released before the attach and the framework's own lock covers the
+    run: the carve-out above; owed t4/16)
   - **The window no sync covers** — a VMM or UVM killed with no flush acknowledged, reconcile of
     an orphan that never saw EOF, a host power loss, and a first-launch format interrupted before
     the handshake — can lose recent writes; the next mount's `e2fsck -p` repairs, and a torn
