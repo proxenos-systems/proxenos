@@ -33,16 +33,19 @@
 use std::str::FromStr as _;
 use std::sync::OnceLock;
 
-use x509_cert::Certificate;
 use x509_cert::builder::{Builder as _, CertificateBuilder, Profile};
 use x509_cert::der::asn1::{Null, UtcTime};
 use x509_cert::der::oid::AssociatedOid;
 use x509_cert::der::{self, Encode as _};
-use x509_cert::ext::{AsExtension, Extension};
+use x509_cert::ext::pkix::{
+    AuthorityKeyIdentifier, BasicConstraints, KeyUsage, KeyUsages, SubjectKeyIdentifier,
+};
+use x509_cert::ext::{Criticality, Extension, ToExtension as _};
 use x509_cert::name::Name;
 use x509_cert::serial_number::SerialNumber;
-use x509_cert::spki::{ObjectIdentifier, SubjectPublicKeyInfoOwned};
+use x509_cert::spki::{ObjectIdentifier, SubjectPublicKeyInfoOwned, SubjectPublicKeyInfoRef};
 use x509_cert::time::{Time, Validity};
+use x509_cert::{Certificate, TbsCertificate};
 
 /// The App Store server signing marker the H6 predicate requires on the leaf.
 const APP_STORE_SERVER_OID: ObjectIdentifier =
@@ -90,30 +93,29 @@ impl TestChain {
         let leaf_name = name("Proxenos Test App Store Signing");
 
         let root = CertificateBuilder::new(
-            Profile::Root,
+            TestProfile::Root {
+                subject: root_name.clone(),
+            },
             SerialNumber::from(1u32),
             validity(),
-            root_name.clone(),
             spki_p384(&root_key),
-            &root_key,
         )
         .expect("root builder")
-        .build::<p384::ecdsa::DerSignature>()
+        .build::<_, p384::ecdsa::DerSignature>(&root_key)
         .expect("root signs");
 
         let intermediate = CertificateBuilder::new(
-            Profile::SubCA {
+            TestProfile::SubCa {
                 issuer: root_name,
+                subject: inter_name.clone(),
                 path_len_constraint: Some(0),
             },
             SerialNumber::from(2u32),
             validity(),
-            inter_name.clone(),
             spki_p384(&inter_key),
-            &root_key,
         )
         .expect("intermediate builder")
-        .build::<p384::ecdsa::DerSignature>()
+        .build::<_, p384::ecdsa::DerSignature>(&root_key)
         .expect("intermediate signs");
 
         // Both leaves: P-256 subject keys signed by the P-384 intermediate —
@@ -142,14 +144,14 @@ impl TestChain {
 
 fn validity() -> Validity {
     use std::time::Duration;
-    Validity {
-        not_before: Time::UtcTime(
+    Validity::new(
+        Time::UtcTime(
             UtcTime::from_unix_duration(Duration::from_secs(NOT_BEFORE_UNIX)).expect("notBefore"),
         ),
-        not_after: Time::UtcTime(
+        Time::UtcTime(
             UtcTime::from_unix_duration(Duration::from_secs(NOT_AFTER_UNIX)).expect("notAfter"),
         ),
-    }
+    )
 }
 
 fn name(cn: &str) -> Name {
@@ -183,16 +185,13 @@ fn leaf_cert(
     with_oid: bool,
 ) -> Certificate {
     let mut builder = CertificateBuilder::new(
-        Profile::Leaf {
+        TestProfile::Leaf {
             issuer: issuer_name.clone(),
-            enable_key_agreement: false,
-            enable_key_encipherment: false,
+            subject: subject.clone(),
         },
         SerialNumber::from(serial),
         validity(),
-        subject.clone(),
         spki_p256(leaf_key),
-        issuer_key,
     )
     .expect("leaf builder");
 
@@ -203,8 +202,91 @@ fn leaf_cert(
     }
 
     builder
-        .build::<p384::ecdsa::DerSignature>()
+        .build::<_, p384::ecdsa::DerSignature>(issuer_key)
         .expect("leaf signs")
+}
+
+/// x509-cert 0.2's `Profile::{Root, SubCA, Leaf}` (with key agreement and key
+/// encipherment off), carried over when 0.3 replaced that enum with the
+/// `Profile` trait. The extension set is 0.2's, so the chain is the one these
+/// tests always minted: a subject key id on every certificate, an authority
+/// key id below the root, basicConstraints (CA with the given path length,
+/// or not a CA), and keyUsage (keyCertSign + cRLSign for a CA,
+/// digitalSignature + nonRepudiation for the leaf).
+enum TestProfile {
+    Root {
+        subject: Name,
+    },
+    SubCa {
+        issuer: Name,
+        subject: Name,
+        path_len_constraint: Option<u8>,
+    },
+    Leaf {
+        issuer: Name,
+        subject: Name,
+    },
+}
+
+impl Profile for TestProfile {
+    fn get_issuer(&self, subject: &Name) -> Name {
+        match self {
+            TestProfile::Root { .. } => subject.clone(),
+            TestProfile::SubCa { issuer, .. } | TestProfile::Leaf { issuer, .. } => issuer.clone(),
+        }
+    }
+
+    fn get_subject(&self) -> Name {
+        match self {
+            TestProfile::Root { subject }
+            | TestProfile::SubCa { subject, .. }
+            | TestProfile::Leaf { subject, .. } => subject.clone(),
+        }
+    }
+
+    fn build_extensions(
+        &self,
+        spk: SubjectPublicKeyInfoRef<'_>,
+        issuer_spk: SubjectPublicKeyInfoRef<'_>,
+        tbs: &TbsCertificate,
+    ) -> x509_cert::builder::Result<Vec<Extension>> {
+        let subject = &tbs.subject();
+        let mut extensions = Vec::new();
+        let ski = SubjectKeyIdentifier::try_from(spk)?;
+        extensions.push((&ski).to_extension(subject, &extensions)?);
+        if !matches!(self, TestProfile::Root { .. }) {
+            let aki = AuthorityKeyIdentifier::try_from(issuer_spk)?;
+            extensions.push((&aki).to_extension(subject, &extensions)?);
+        }
+        let basic = match self {
+            TestProfile::Root { .. } => BasicConstraints {
+                ca: true,
+                path_len_constraint: None,
+            },
+            TestProfile::SubCa {
+                path_len_constraint,
+                ..
+            } => BasicConstraints {
+                ca: true,
+                path_len_constraint: *path_len_constraint,
+            },
+            TestProfile::Leaf { .. } => BasicConstraints {
+                ca: false,
+                path_len_constraint: None,
+            },
+        };
+        extensions.push((&basic).to_extension(subject, &extensions)?);
+        let usage = match self {
+            TestProfile::Root { .. } | TestProfile::SubCa { .. } => {
+                KeyUsage(KeyUsages::KeyCertSign | KeyUsages::CRLSign)
+            }
+            TestProfile::Leaf { .. } => {
+                KeyUsage(KeyUsages::DigitalSignature | KeyUsages::NonRepudiation)
+            }
+        };
+        extensions.push((&usage).to_extension(subject, &extensions)?);
+        Ok(extensions)
+    }
 }
 
 /// A zero-content extension carrying the App-Store-server signing OID. The
@@ -225,8 +307,8 @@ impl der::Encode for AppStoreServerMarker {
     }
 }
 
-impl AsExtension for AppStoreServerMarker {
-    fn critical(&self, _subject: &Name, _extensions: &[Extension]) -> bool {
+impl Criticality for AppStoreServerMarker {
+    fn criticality(&self, _subject: &Name, _extensions: &[Extension]) -> bool {
         false
     }
 }

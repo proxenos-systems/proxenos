@@ -53,9 +53,11 @@ tower.workspace = true
 # they are just "a chain shaped like Apple's", which makes them a natural thing
 # to build at runtime rather than store.
 x509-cert = { workspace = true, features = ["builder"] }
-# `oid` is required only by the builder's signature-algorithm-identifier impl.
-# Declared dev-only so the shipped binary's graph does not carry it.
-sha2 = { workspace = true, features = ["oid"] }
+# `oid` is required only by the builder's signature-algorithm-identifier impl,
+# on the sha2 0.11 that p384 0.14 signs with (the crate's own `sha2` is the
+# 0.10 its anchor pins hash with, hence the rename). Declared dev-only so the
+# shipped binary's graph does not carry it.
+sha2-oid = { package = "sha2", version = "0.11", default-features = false, features = ["oid"] }
 
 [lints]
 workspace = true

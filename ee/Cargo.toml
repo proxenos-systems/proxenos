@@ -62,7 +62,7 @@ clap = { version = "4", features = ["derive", "env"] }
 # `pem` is for the App Store Connect API key (10.4): a `.p8` is a PKCS#8 P-256
 # private key in PEM, and DecodePrivateKey::from_pkcs8_pem needs it.
 p256 = { version = "0.14", features = ["pem", "getrandom"] }
-p384 = "0.13"
+p384 = "0.14"
 # Dev-only: the byte-indistinguishability test decodes RelayVoucherPayload
 # directly (prost::Message is mesh-cert's own encoding surface).
 prost = "0.13"
@@ -95,7 +95,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 # Deliberately NOT a path-validation library — H6 wants exact anchor pinning
 # and a custom OID, not TLS server-auth semantics. Rides der/const-oid/spki,
 # already in this workspace's lock.
-x509-cert = "0.2"
+x509-cert = "0.3"
 # Root registers zeroize with the derive features; this workspace only needs
 # `Zeroizing` (no derives), so the feature list is deliberately narrower.
 zeroize = "1"
