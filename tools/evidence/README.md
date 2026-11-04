@@ -163,16 +163,14 @@ block backticks at its rev (the ids `--scrape-splices` collects), in the block's
 
 The verdict object only: never logs or artifacts (about 1.1 KB per run measured, against about
 100 KB for a full run directory). The bytes are panoptest's, minified; the run's worktree root becomes
-`<worktree>` and the home directory `~`, and a line still holding either after that is refused.
+`<worktree>` and the home directory `~`, and a line still holding either after that is refused, or any other home directory.
 panoptest records environment variable NAMES only, never values (measured on a real run; the
 self-test keeps that sample). `verdicts` writes nothing when any cited id is found nowhere, and names
 each one.
 
 `verdicts` runs in the collect order below, after `build` and before `validate`, and its file is
 committed with the record. Every record registered from this change on carries one; the records
-registered before it (a frozen list in `evidence.mjs`, `PRE_VERDICTS`) are closed and are not
-checked, and `verdicts` will not write over their evidence directories (`--out` writes a salvage
-elsewhere). CI has no store, so it checks the file's presence and shape against the close texts,
+registered before it (a frozen list in `evidence.mjs`, `PRE_VERDICTS`) are closed: a verdicts file they carry is checked line by line, never against their close texts, and `verdicts` will not write over their evidence directories (`--out` writes a salvage only to a new file, as the 2026-11-03 salvage did). CI has no store, so it checks the file's presence and shape against the close texts,
 never that a verdict is true. A `Re-verified:` trailer's run is not covered
 (`owed/release-readiness/t9/29`).
 
@@ -190,7 +188,7 @@ HEAD · a missing, extra or reordered item against the block at `rev` · a
 changed headline · a changed line · **a cited line that does not start its
 item** (read straight from the file at `rev`, without the block parser, so a
 defect `build` and `validate` share cannot pass both) · a splice-id list that
-disagrees with the block · for a record outside `PRE_VERDICTS` whose block cites run ids: a missing
+disagrees with the block · a record name another scope also registers · for a record outside `PRE_VERDICTS` whose block cites run ids: a missing
 `verdicts.jsonl`, a line that is not JSON or not exactly `{id, show}` / `{id, meta}`, a `run_id`
 that is not the line's id, a `verdict.kind` outside `met` / `violated` / `instrument_error`, a
 duplicate id, a cited id with no line, or a line for an id the block does not cite.

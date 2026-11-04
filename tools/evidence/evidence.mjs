@@ -56,6 +56,9 @@ const BUILT_KEYS = ["criteria_source", "criteria", "criteria_count"];
 // run's verdict object beside it, one line per id, at this path.
 const verdictsFile = (scope, name) => join(scope, "transcripts", name, "evidence", "verdicts.jsonl");
 const VERDICT_KINDS = ["met", "violated", "instrument_error"];
+// A home directory on any host the fleet runs panoptest on: macOS, Linux,
+// Fedora Atomic's /var/home, Windows.
+const HOME_SHAPED = /\/(?:Users|home)\/[^/\\\s"]+|[A-Za-z]:\\Users\\[^\\\s"]+/i;
 // The records registered before the verdicts file existed. They stay as they
 // were merged (a closed record takes dated notes only), so the check skips
 // them. Frozen: a record registered later is checked, and joining this set
@@ -368,6 +371,7 @@ export function collectVerdicts({ repo = REPO, scopes = SCOPES, record, show, fr
   const { file, idPattern, end } = sourceOf(reg, record);
   const ids = parseBlock(readAtRev(repo, rev, file), reg.records[record].anchor, idPattern, end).splices;
   const lines = [];
+  const sources = [];
   const missing = [];
   for (const id of ids) {
     let source = "show";
@@ -382,27 +386,34 @@ export function collectVerdicts({ repo = REPO, scopes = SCOPES, record, show, fr
     const parsed = JSON.parse(text);
     if (parsed.run_id !== id) throw new Error(`the ${source} object for ${id} names run ${JSON.stringify(parsed.run_id)}`);
     const roots = [parsed.context?.git?.worktree_root, parsed.context?.config_root].filter((r) => typeof r === "string" && r.length > 1);
-    for (const r of [...new Set(roots)].sort((a, b) => b.length - a.length)) text = text.replaceAll(JSON.stringify(r).slice(1, -1), "<worktree>");
-    if (home && home.length > 1) text = text.replaceAll(JSON.stringify(home).slice(1, -1), "~");
+    // A prefix is replaced only where a path component ends (a separator or
+    // the string's end), so a sibling sharing its spelling (`<root>-wt2`,
+    // `/rootfs` beside a home of `/root`) is never rewritten into another path.
+    const at = (path, after) => new RegExp(path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + after, "g");
+    for (const r of [...new Set(roots)].sort((a, b) => b.length - a.length)) text = text.replace(at(JSON.stringify(r).slice(1, -1), String.raw`(?=/|\\|")`), "<worktree>");
+    if (home && home.length > 1) text = text.replace(at(JSON.stringify(home).slice(1, -1), String.raw`(?=/|\\|")`), "~");
     // Read back as values, so a path spelled with other escapes is seen too.
     const strings = [];
     const walk = (v) => { if (typeof v === "string") strings.push(v); else if (v && typeof v === "object") Object.values(v).forEach(walk); };
     walk(JSON.parse(text));
-    const left = [...roots, ...(home && home.length > 1 ? [home] : [])].find((p) => strings.some((x) => x.includes(p)));
+    const left = [...roots, ...(home && home.length > 1 ? [home] : [])].find((p) => strings.some((x) => at(p, String.raw`(?=[/\\]|$)`).test(x)));
     if (left !== undefined) throw new Error(`the ${source} object for ${id} still holds the local path ${JSON.stringify(left)} after shortening — nothing written`);
+    // Any other home directory too: a run copied from another host carries
+    // that host's paths, which neither shortening knows.
+    const elsewhere = strings.map((x) => HOME_SHAPED.exec(x)?.[0]).find((m) => m !== undefined);
+    if (elsewhere !== undefined) throw new Error(`the ${source} object for ${id} holds the home directory ${JSON.stringify(elsewhere)} after shortening — nothing written`);
     lines.push(`{"id":${JSON.stringify(id)},${JSON.stringify(source)}:${text}}\n`);
+    sources.push(source);
   }
-  return { path: verdictsFile(scope, record), ids, lines, missing };
+  return { path: verdictsFile(scope, record), ids, lines, sources, missing };
 }
 
-// The record's verdicts file against the ids its block cites at its rev.
-function checkVerdicts(repo, scope, name, ids) {
-  const rel = verdictsFile(scope, name);
-  const path = join(repo, rel);
-  if (!existsSync(path)) return ids.length ? [`${rel} is missing — its close texts cite ${ids.length} run ids (evidence.mjs verdicts --record ${name})`] : [];
+// One verdicts file, line by line: each line well-formed and naming its own
+// run, no id twice. `seen` is the ids in file order.
+function checkVerdictLines(repo, rel) {
   const problems = [];
   const seen = [];
-  const lines = readFileSync(path, "utf8").split("\n").filter((l) => l.trim() !== "");
+  const lines = readFileSync(join(repo, rel), "utf8").split("\n").filter((l) => l.trim() !== "");
   for (const [i, l] of lines.entries()) {
     let v;
     try { v = JSON.parse(l); } catch (e) { problems.push(`${rel}:${i + 1} is not JSON: ${e.message}`); continue; }
@@ -415,8 +426,19 @@ function checkVerdicts(repo, scope, name, ids) {
     if (seen.includes(v.id)) problems.push(`${rel}: duplicate line for ${v.id}`);
     seen.push(v.id);
   }
+  return { problems, seen };
+}
+
+// The record's verdicts file against the ids its block cites at its rev.
+function checkVerdicts(repo, scope, name, ids) {
+  const rel = verdictsFile(scope, name);
+  if (!existsSync(join(repo, rel))) return ids.length ? [`${rel} is missing — its close texts cite ${ids.length} run ids (evidence.mjs verdicts --record ${name})`] : [];
+  const { problems, seen } = checkVerdictLines(repo, rel);
   for (const id of ids) if (!seen.includes(id)) problems.push(`${rel} has no verdict for ${id}, which the close texts cite`);
   for (const id of new Set(seen)) if (!ids.includes(id)) problems.push(`${rel} holds ${id}, which the close texts do not cite`);
+  // The same ids, once each, can still be out of order: the file is the
+  // block's order, as `verdicts` writes it.
+  if (problems.length === 0 && seen.join(",") !== ids.join(",")) problems.push(`${rel}'s lines are not in the close texts' order`);
   return problems;
 }
 
@@ -426,9 +448,11 @@ export function validate({ repo = REPO, scopes = SCOPES, preVerdicts = PRE_VERDI
     throw new InstrumentError("this is a shallow clone — a record's rev cannot be resolved here (CI: fetch-depth: 0)");
   }
   const problems = [];
+  const owners = new Map();
   for (const scope of scopes) {
     let reg;
     try { reg = loadRegistry(repo, scope); } catch (e) { problems.push(e.message); continue; }
+    for (const name of Object.keys(reg.records)) owners.set(name, [...(owners.get(name) ?? []), scope]);
     const must = new RegExp(reg.require_registered);
     // A record nobody registered is a record nothing checks.
     for (const f of readdirSync(join(repo, scope)).sort()) {
@@ -440,6 +464,8 @@ export function validate({ repo = REPO, scopes = SCOPES, preVerdicts = PRE_VERDI
       for (const p of validateRecord(repo, scope, reg, name, preVerdicts)) problems.push(`${name}: ${p}`);
     }
   }
+  // `build`, `resolve` and `verdicts` refuse such a name (scopeOf); so does CI.
+  for (const [name, where] of owners) if (where.length > 1) problems.push(`${name}: registered in ${where.join(" and ")} — rename the new record`);
   return problems;
 }
 
@@ -511,6 +537,16 @@ function validateRecord(repo, scope, reg, name, preVerdicts) {
     if (rec.derivation.splices.count_in_close_texts !== cited.length) fail(`derivation.splices.count_in_close_texts is ${rec.derivation.splices.count_in_close_texts}, the list has ${cited.length}`);
   }
   if (!preVerdicts.has(`${scope}/${name}`)) for (const p of checkVerdicts(repo, scope, name, derived.splices)) fail(p);
+  else {
+    // A closed record is never held to its close texts, but a verdicts file it
+    // carries (a dated salvage) is still checked line by line, so it cannot rot.
+    const dir = dirname(verdictsFile(scope, name));
+    if (existsSync(join(repo, dir))) {
+      for (const f of readdirSync(join(repo, dir)).sort()) {
+        if (/^verdicts.*\.jsonl$/.test(f)) for (const p of checkVerdictLines(repo, join(dir, f)).problems) fail(p);
+      }
+    }
+  }
   return problems;
 }
 
@@ -775,6 +811,11 @@ function main(argv) {
       else { console.error(USAGE); process.exit(2); }
     }
     if (!opts.record) { console.error(USAGE); process.exit(2); }
+    // `--out` only ever creates: a salvage never replaces a file already there.
+    if (opts.out && existsSync(resolve(opts.out))) {
+      console.error(`${resolve(opts.out)} already exists; --out writes only a new file`);
+      process.exit(2);
+    }
     // A record merged before the verdicts file existed is closed: its
     // evidence directory takes dated notes, never a file written over it.
     if (PRE_VERDICTS.has(`${scopeOf(REPO, SCOPES, opts.record).scope}/${opts.record}`) && !opts.out) {
@@ -791,8 +832,8 @@ function main(argv) {
     if (got.ids.length === 0) return void console.log(`${opts.record}: its close texts cite no run ids; nothing to write`);
     const out = opts.out ? resolve(opts.out) : join(REPO, got.path);
     mkdirSync(dirname(out), { recursive: true });
-    writeFileSync(out, got.lines.join(""));
-    const meta = got.lines.filter((l) => l.includes('","meta":{')).length;
+    writeFileSync(out, got.lines.join(""), { flag: opts.out ? "wx" : "w" });
+    const meta = got.sources.filter((src) => src === "meta").length;
     return void console.log(`${out}: ${got.ids.length} verdicts (${got.ids.length - meta} from the store, ${meta} from run directories)`);
   }
   if (cmd === "build") {
@@ -997,6 +1038,18 @@ function selfTest() {
     if (JSON.stringify(verdictFiles) !== JSON.stringify(wantVerdicts)) throw new Error(`self-test: collected ${JSON.stringify(verdictFiles)}, expected ${JSON.stringify(wantVerdicts)}`);
     const sample = JSON.parse(verdictFiles[verdictsFile(SCOPE, "T2.1")].split("\n")[1]).show.target;
     if (JSON.stringify(sample.env_names) !== '["PROBE_SECRET"]' || JSON.stringify(sample).includes("probe-value")) throw new Error(`self-test: the real sample's environment is ${JSON.stringify(sample)}`);
+    // A sibling that only shares a prefix keeps its own spelling: the
+    // worktree's `-wt2` neighbour is shortened as a home path, never turned
+    // into `<worktree>-wt2`, and `<home>fs` is not the home.
+    // Synthetic paths, so the case does not depend on where the temp dir is.
+    const siblings = `{"context":{"config_root":"/srv/h/wt"},"run_id":"${r1}","target":{"argv":["/srv/h/wt-wt2/y","/srv/hfs/z","/srv/h/wt"]},"verdict":{"kind":"met"}}`;
+    const sib = collectVerdicts({ ...opts, record: "T1.1", show: () => siblings, home: "/srv/h" }).lines[0];
+    if (!sib.includes('"argv":["~/wt-wt2/y","/srv/hfs/z","<worktree>"]')) throw new Error(`self-test: a sibling path was rewritten: ${sib}`);
+    // Another host's home directory, which neither shortening knows.
+    for (const other of ["/home/box/fleet/x", "/var/home/box/fleet/x", "/Users/someone/x", "C:\\Users\\someone\\x"]) {
+      const boxed = run(r1, "met").replace('"argv": ["cargo", ', `"argv": ["cargo", ${JSON.stringify(other)}, `);
+      expectThrow(`another host's home (${other})`, "holds the home directory", () => collectVerdicts({ ...opts, record: "T1.1", show: () => boxed, home }));
+    }
     // A local path that survives shortening (here: a home the record spells
     // with a JSON escape) refuses the line rather than committing it.
     const escaped = run(r1, "met").replace(JSON.stringify(`${home}/repo/.git`), JSON.stringify(`${home}/repo/.git`).replace(/\//g, "\\/"));
@@ -1054,6 +1107,8 @@ function selfTest() {
     withVerdicts(line(r1, "show", "passed")); expectFail("a verdict kind outside panoptest's", 'verdict.kind is "passed"');
     withVerdicts(line(r1, "copy", "met")); expectFail("a line from neither source", "keys are id,copy");
     withVerdicts(`{"id":"${r1}",`); expectFail("a line that is not JSON", ":1 is not JSON");
+    const v21 = verdictsFile(SCOPE, "T2.1");
+    base(); w(v21, wantVerdicts[v21].split("\n").filter(Boolean).reverse().join("\n") + "\n"); expectFail("verdicts out of the close texts' order", "not in the close texts' order");
     // A record registered before the file existed is skipped, and only that one.
     base(); rmSync(join(root, v11));
     const elsewhere = validate({ ...opts, preVerdicts: new Set(["other/T1.1"]) });
@@ -1064,6 +1119,19 @@ function selfTest() {
     rmSync(join(root, verdictsFile(SCOPE, "T1.2")));
     const others = validate({ ...opts, preVerdicts: new Set([`${SCOPE}/T1.1`]) });
     if (!others.some((m) => m.startsWith("T1.2: ") && m.includes("is missing"))) throw new Error(`self-test: the grandfather set excused a record outside it: ${JSON.stringify(others)}`);
+    refused += 1;
+    // A closed record's verdicts files are checked line by line, never against
+    // its close texts: an uncited id passes, a malformed line does not.
+    const closed = { ...opts, preVerdicts: new Set([`${SCOPE}/T1.1`]) };
+    base(); w(v11, wantVerdicts[v11] + line(r3, "show", "met"));
+    const extra = validate(closed);
+    if (extra.length) throw new Error(`self-test: a closed record's uncited verdict was refused: ${JSON.stringify(extra)}`);
+    w(join(dirname(v11), "verdicts-salvaged.jsonl"), line(r2, "show", "met") + line(r2, "show", "met"));
+    if (!validate(closed).some((m) => m.startsWith("T1.1: ") && m.includes("duplicate line for"))) throw new Error("self-test: a closed record's malformed salvage was not refused");
+    refused += 1;
+    // A name two scopes register is refused by validate, as by scopeOf.
+    base();
+    if (!validate({ ...opts, scopes: [SCOPE, SCOPE] }).some((m) => m.includes("registered in results and results"))) throw new Error("self-test: validate passed a name two scopes register");
     refused += 1;
 
     base(); w(`${SCOPE}/T1.1.jsonl`, built["T1.1"] + built["T1.1"]); expectFail("two JSON lines", "exactly one JSON line");
@@ -1112,6 +1180,13 @@ function selfTest() {
     symlinkSync(dirname(entry), alias, process.platform === "win32" ? "junction" : "dir");
     const cli = spawnSync(process.execPath, [join(alias, basename(entry)), "--not-a-command"], { encoding: "utf8", env: GIT_ENV });
     if (cli.status !== 2 || cli.stderr.trim() !== USAGE) throw new Error(`self-test: the symlinked CLI did not run (status ${cli.status}, stderr ${JSON.stringify(cli.stderr)})`);
+
+    // `--out` only creates: an existing file is refused before anything is read.
+    const taken = join(root, "taken.jsonl");
+    w("taken.jsonl", "kept\n");
+    const over = spawnSync(process.execPath, [entry, "verdicts", "--record", "T1.1", "--out", taken], { encoding: "utf8", env: GIT_ENV });
+    if (over.status !== 2 || !over.stderr.includes("already exists") || readFileSync(taken, "utf8") !== "kept\n") throw new Error(`self-test: --out over an existing file was not refused (status ${over.status}, stderr ${JSON.stringify(over.stderr)})`);
+    refused += 1;
 
     const touchedCases = selfTestTouched(env);
     console.log(`self-test: three records (two PRDs) build and validate at a rev the working tree has moved past, ${refused} mutations are refused, the symlinked CLI runs, and touched decides ${touchedCases} cases`);
