@@ -812,7 +812,8 @@ mod tests {
         }
     }
 
-    /// The AVF line is byte-for-byte the one a live guest booted with: the
+    /// The AVF line is the 2026-10-13 line a live guest booted with, one field
+    /// remapped (the run-dir tmpfs size, below): the
     /// `/proc/cmdline` of the seeded `claude-code` recipe on thor
     /// (2026-10-13, 1,250 bytes with future/0195's `proxenos.pids_max=4096`,
     /// printed by
@@ -837,8 +838,11 @@ mod tests {
             // by the egress refusal notice's two page-rounded copies
             // (`future/0214`: 16,793,600 + 2 × 36,864 B). Spelled as a
             // LITERAL, never the constant, so a wrong constant still fails
-            // here; no live guest has booted with it yet — a re-capture is
-            // owed in the AVF leg, which replaces this mapping.
+            // here. A live AVF guest has booted with this token — the AVF
+            // leg's live egress-file test (`gate.sh avf`, 2026-11-04, the
+            // batch of panoptest run 20261104-235117Z-7283-000000) — but no
+            // full line has been re-captured from it; that re-capture is
+            // owed (owed/release-readiness/t13/55).
             .replace("/run/proxenos:16793600", "/run/proxenos:16867328");
         let built = guest_kernel_cmdline(
             GuestCmdlineShape::MacOsVm,

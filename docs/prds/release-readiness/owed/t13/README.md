@@ -111,7 +111,7 @@
 
 **[54](./54-an-egress-notice-publish-racing-teardown-can-leave-the-control-directory.md)** an egress notice publish racing teardown can leave the control directory — Owed · limitation · fix-optimization.
 
-<!-- owed/release-readiness/t13/55: unfiled -->
+**[55](./55-the-avf-boot-line-pin-holds-one-remapped-field.md)** the AVF boot-line pin holds one remapped field — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t13/56: unfiled -->
 
