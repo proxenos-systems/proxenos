@@ -1860,7 +1860,7 @@ See also `docs/architecture/sandboxing.md`,
   rows and before `allowed` — resolves it ONCE daemon-side, judges every address (any
   always-deny address ⇒ `destination_address_forbidden`; any private address with no
   admitting destination's `allow_private_addresses` ⇒ `destination_address_private`; no
-  answer ⇒ `dns_resolution_failed`), and dials only the judged addresses. `.mesh` names
+  answer (or none within `RESOLVE_DEADLINE`) ⇒ `dns_resolution_failed`), and dials only the judged addresses. `.mesh` names
   never resolve. **The resolved-address floor (future/0158, 2026-10-29).** The
   always-deny set has no override: loopback, all of `0/8`, link-local, multicast,
   broadcast, their IPv6 counterparts, and the IPv4-mapped, IPv4-compatible and NAT64
@@ -1943,7 +1943,14 @@ See also `docs/architecture/sandboxing.md`,
   never reaches — pre-hardening such a client pinned a descriptor and a task for the
   daemon's lifetime, leaving no audit or `network_connections` trace because both are
   written after the parse. Elapsing is a plain drop: the connection never reached a
-  decision, so no audit kind is minted and none is needed. Separately the proxy serves at
+  decision, so no audit kind is minted and none is needed. The resolution a non-`.mesh`
+  request makes before `allowed` (row 6f) carries its own wall-clock budget
+  (`RESOLVE_DEADLINE = 30s`, `egress/mod.rs`), the same value as the head's: the system
+  resolver's budget is the OS's (glibc measured 10 s per query name × the search list on
+  odin, 2026-11-03) and the proxy does not rely on it. Elapsing is
+  `dns_resolution_failed`, answered `502` like any resolution failure. The lookup is not
+  cancelled: it keeps the connection's `MAX_INFLIGHT_EGRESS` permit until the OS resolver
+  gives up, so concurrent lookups never exceed the cap. Separately the proxy serves at
   most `MAX_INFLIGHT_EGRESS = 256` connections concurrently, on ONE daemon-wide semaphore
   acquired synchronously by every transport's accept loop BEFORE attribution, stream
   wrapping, or task spawn (Linux UDS, macOS vsock 52001, Firecracker

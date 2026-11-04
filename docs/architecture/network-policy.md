@@ -175,7 +175,9 @@ Every connection runs the same sequence; the audit log records the whole arc:
 
    **Rows 6f–6g, for every host outside `.mesh`** (future/0158, 2026-10-29;
    §"The resolved-address floor" below). **6f** resolves the name ONCE and
-   judges every answer: no answer is `dns_resolution_failed`, an always-deny
+   judges every answer: no answer, or none within `RESOLVE_DEADLINE` (30 s;
+   the lookup keeps the connection's in-flight permit until the OS resolver
+   gives up, 2026-11-03), is `dns_resolution_failed`, an always-deny
    address anywhere in it is `destination_address_forbidden`, and a private
    address with no admitting destination's opt-in is
    `destination_address_private`, each refused before step 7: a `502` for

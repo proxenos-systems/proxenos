@@ -3346,6 +3346,14 @@ verifier (not the author), panoptest 0.5.0 on mac-dev and on odin.)*
     t13/32); which clients retry a CONNECT 502 is unmeasured. Not run for
     this PR: the Firecracker live arms, the AVF live egress arm (only the
     registration-refusal probe ran) and the HCS arm.
+    *Dated note (2026-11-03, the #786 review's F6,
+    `release-readiness/main-findings-786`):* the resolution residual is
+    closed by `RESOLVE_DEADLINE` (30 s): past it the request is refused
+    `dns_resolution_failed` (`502`), and the lookup keeps the connection's
+    `MAX_INFLIGHT_EGRESS` permit until the OS resolver gives up (the
+    operator's ruling rr-main-findings-2). Measured on odin: glibc gives up
+    after 20 s, systemd-resolved's nss-resolve after 120 s. The text above
+    stands as recorded.
   - **Pinned by** (each red under its splice):
     - the forbidden check removed from `resolve_and_judge`:
       `a_name_resolving_to_the_metadata_address_is_refused_before_allowed` and
