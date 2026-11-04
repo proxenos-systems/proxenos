@@ -942,7 +942,8 @@ impl NativeMacOsVmBackend {
         // exclusive lock then covers the VM's life (measured by the live
         // leg). A launch that loses the gap between the two meets the
         // framework's own refusal, passed through as-is (no error-text
-        // mapping).
+        // mapping); that refusal was measured once, not pinned (owed
+        // release-readiness/t4/16).
         // The ONE reading of the image path: the pre-check judges this path, and
         // `build_vm` attaches this same value.
         let image_path = spec.mounts.iter().find_map(|m| match m {

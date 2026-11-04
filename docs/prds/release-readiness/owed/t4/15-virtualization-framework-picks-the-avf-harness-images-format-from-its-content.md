@@ -52,6 +52,8 @@ own next launch; the 1 GB attach is a size confusion.
   grow the host file (UNVERIFIED).
 - Recovery is not signposted. The framework's error passes through raw (`avf start: …`), not the
   invariant's "delete it to reset" message. Deleting the image is the reset.
+- The two legs are an opt-in measurement (`PROXENOS_AVF_FORMAT_PROBE=1`, outside `scripts/gate.sh
+  avf`; operator, rr-avf-harness-image-5).
 
 ## What settles it (the security review's measurements, #804)
 
@@ -64,8 +66,6 @@ own next launch; the 1 GB attach is a size confusion.
 - **U6:** the 2 s flush bound and `.full` through an ASIF layer.
 
 The severity is re-rated after U1 and U2.
-- The two legs are an opt-in measurement (`PROXENOS_AVF_FORMAT_PROBE=1`, outside `scripts/gate.sh
-  avf`; operator, rr-avf-harness-image-5).
 
 ## Candidate fixes (unverified)
 
