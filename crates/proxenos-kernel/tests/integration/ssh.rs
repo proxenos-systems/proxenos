@@ -36,7 +36,7 @@ pub(crate) const DOWN: &str = "9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d";
 /// `Refused` with a REGISTERED reason.
 pub(crate) const REFUSING: &str = "11111111-1111-4111-8111-111111111111";
 /// `Refused` with a peer-authored, unregistered reason.
-const HOSTILE: &str = "22222222-2222-4222-8222-222222222222";
+pub(crate) const HOSTILE: &str = "22222222-2222-4222-8222-222222222222";
 /// `Protocol` (the empty-host_keys skew refusal).
 pub(crate) const SKEWED: &str = "33333333-3333-4333-8333-333333333333";
 /// A successful dial carrying a peer-authored key outside the documented
@@ -47,7 +47,7 @@ pub(crate) const MALFORMED_KEYS: &str = "55555555-5555-4555-8555-555555555555";
 const BACKPRESSURED: &str = "44444444-4444-4444-8444-444444444444";
 pub(crate) const KEY_A: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKeyA";
 pub(crate) const KEY_B: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKeyB";
-const HOSTILE_REASON: &str = "\u{1b}[31mpwned\u{1b}[0m";
+pub(crate) const HOSTILE_REASON: &str = "\u{1b}[31mpwned\u{1b}[0m";
 const PATIENCE: Duration = Duration::from_secs(5);
 
 pub(crate) type Call = (String, String, SshDialActor);

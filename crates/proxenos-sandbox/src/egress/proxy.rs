@@ -45,7 +45,7 @@ use uuid::Uuid;
 
 use super::EgressProxy;
 use super::connect_parser::parse_connect;
-use super::mesh::{MeshDialActor, MeshDialSeam, MeshPrecheckRefusal};
+use super::mesh::{MeshDialActor, MeshDialFailure, MeshDialSeam, MeshPrecheckRefusal};
 use super::policy_registry::RegisteredPolicy;
 
 /// Upper bound on the `CONNECT` header block we will buffer before
@@ -493,7 +493,17 @@ pub(super) async fn serve<S>(
                         seat = %leg.seat,
                         "egress mesh dial failed"
                     );
-                    upstream_failed(proxy, sandbox_id, &reg, &event_id, client, started).await;
+                    let status = mesh_dial_status_line(&e);
+                    upstream_failed(
+                        proxy,
+                        sandbox_id,
+                        &reg,
+                        &event_id,
+                        client,
+                        started,
+                        status.as_bytes(),
+                    )
+                    .await;
                 }
             }
         }
@@ -511,7 +521,16 @@ pub(super) async fn serve<S>(
                     port = target.port,
                     "egress upstream connect failed"
                 );
-                upstream_failed(proxy, sandbox_id, &reg, &event_id, client, started).await;
+                upstream_failed(
+                    proxy,
+                    sandbox_id,
+                    &reg,
+                    &event_id,
+                    client,
+                    started,
+                    UPSTREAM_CONNECT_FAILED,
+                )
+                .await;
             }
         },
     }
@@ -720,7 +739,25 @@ fn refusal_status_line(answer: Refused, reason: &'static str, points_to_notice: 
     }
 }
 
-/// Step 8's failure shape, one for both upstreams: a `502` after the
+/// A TCP upstream that refused or never answered the connect: an outage,
+/// not a refusal — nothing was refused, so the line names no reason.
+const UPSTREAM_CONNECT_FAILED: &[u8] = b"HTTP/1.1 502 Bad Gateway\r\n\r\n";
+
+/// A `.mesh` dial failure's status line (`future/0214`, the operator's Q3
+/// ruling): `403` for a target's refusal or an unverified host key, `502`
+/// otherwise, each naming its closed token — built from the failure's CLASS
+/// alone, never its message. No notice pointer: the row reads `allowed`, so
+/// no notice line is written.
+fn mesh_dial_status_line(failure: &MeshDialFailure) -> String {
+    let answer = if failure.is_final() {
+        Refused::Final
+    } else {
+        Refused::Transient
+    };
+    refusal_status_line(answer, failure.phrase_token(), false)
+}
+
+/// Step 8's failure shape, one for both upstreams: `status` after the
 /// `allowed` row, then an unclean, zero-byte close. The mirror table has no
 /// clean-close column, so there the row reads allowed, 0 bytes, ended; only
 /// the audit row tells it from an empty tunnel.
@@ -731,10 +768,11 @@ async fn upstream_failed<C>(
     event_id: &str,
     mut client: C,
     started: Instant,
+    status: &[u8],
 ) where
     C: AsyncWrite + Unpin,
 {
-    let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+    let _ = client.write_all(status).await;
     drop(client);
     emit_closed(
         proxy,
@@ -1471,8 +1509,8 @@ mod refusal_line_tests {
     }
 
     /// Every refusal site answers through [`refusal_status_line`]: no bodiless
-    /// `403`/`502` byte literal is left in this file outside the one that
-    /// L4 (the `.mesh` dial outcome) replaces. A site that reverts to a bare
+    /// `403`/`502` byte literal is left in this file but the TCP connect
+    /// failure's, which refuses nothing. A site that reverts to a bare
     /// literal reds here, whatever the test of its own path checks.
     #[test]
     fn no_refusal_site_answers_with_a_bare_status_literal() {
@@ -1493,8 +1531,9 @@ mod refusal_line_tests {
             .collect();
         assert_eq!(
             bare,
-            ["let _ = client.write_all(b\"HTTP/1.1 502 Bad Gateway\\r\\n\\r\\n\").await;"],
-            "a refusal answered with a bare status literal"
+            ["const UPSTREAM_CONNECT_FAILED: &[u8] = b\"HTTP/1.1 502 Bad Gateway\\r\\n\\r\\n\";"],
+            "a refusal answered with a bare status literal (only a TCP connect \
+             failure, an outage, may)"
         );
     }
 }

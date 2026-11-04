@@ -37,8 +37,8 @@ mod proxy;
 
 pub use connect_parser::{ConnectParseError, ConnectTarget, parse_connect};
 pub use mesh::{
-    MESH_STREAM_LIMIT, MeshDialActor, MeshDialFailure, MeshDialSeam, MeshDialSlot,
-    MeshPrecheckRefusal, MeshTunnel,
+    MESH_DIAL_PHRASE_TOKENS, MESH_STREAM_LIMIT, MeshDialActor, MeshDialFailure, MeshDialSeam,
+    MeshDialSlot, MeshPrecheckRefusal, MeshTunnel,
 };
 pub use policy_registry::{PolicyRegistry, RegisteredPolicy};
 
