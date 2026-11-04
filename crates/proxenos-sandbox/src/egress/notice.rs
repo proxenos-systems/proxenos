@@ -152,15 +152,21 @@ fn render(keys: &Keys) -> String {
         .collect()
 }
 
-/// Record a refusal under `key` at `at`: the key keeps only its latest `at`.
+/// Record a refusal under `key` at `at`: the key keeps only its latest `at`
+/// — the later of the two, so a host wall clock stepped backwards never
+/// moves a line's `at` back.
 fn record(keys: &mut Keys, key: NoticeKey, at: OffsetDateTime) {
-    keys.insert(key, at);
+    keys.entry(key)
+        .and_modify(|latest| *latest = (*latest).max(at))
+        .or_insert(at);
 }
 
 /// The VM tiers' receiving end of an egress notice slot: the control
 /// channel's owner task sends each newest content as a tag-21 frame
 /// ([`crate::backend::control_channel::LiveControlChannel::spawn`]).
-pub type EgressNoticeSlot = tokio::sync::watch::Receiver<Option<Arc<str>>>;
+/// The SSH notice's slot type: the owner task drains both through one
+/// `next_notice`.
+pub type EgressNoticeSlot = crate::agent::NoticeSlot;
 
 /// Where the egress proxy publishes ONE sandbox's refusal notice. Built by
 /// the sandbox's backend at create — the one party that knows the tier — and

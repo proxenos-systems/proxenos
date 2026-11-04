@@ -130,8 +130,13 @@ const HEAD_READ_DEADLINE: Duration = Duration::from_secs(30);
 /// so the DECISION is bounded whatever the host. The lookup itself cannot be
 /// cancelled (`getaddrinfo` blocks a thread): it keeps the connection's
 /// `MAX_INFLIGHT_EGRESS` permit until the OS resolver gives up, so the
-/// lookups in flight never exceed that cap and never fill the runtime's
-/// blocking pool (512 threads, shared with the VM backends). The value is
+/// lookups in flight never exceed that cap. They are not the pool's only
+/// tenant on this path: since `future/0214` a container-tier refusal also
+/// takes one blocking thread to publish its notice line while it holds the
+/// same permit, so a flood of stalled names can briefly hold up to
+/// 2 × `MAX_INFLIGHT_EGRESS` = 512 blocking threads — the runtime's whole
+/// pool, shared with the VM backends (owed/release-readiness/t13/53). The
+/// value is
 /// `HEAD_READ_DEADLINE`'s (the #786 review's F6; the operator's ruling
 /// rr-main-findings-2).
 const RESOLVE_DEADLINE: Duration = Duration::from_secs(30);

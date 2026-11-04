@@ -229,10 +229,14 @@ pub enum IdentitiesError {
     },
     /// The filtered answer would not fit in one frame. Reachable from an
     /// answer that itself arrived in one frame: every listed comment is
-    /// rewritten to the 50-byte fingerprint (longer again with the approval
-    /// pointer, P6-7), so an upstream near the ceiling with shorter comments
-    /// re-encodes past it (2048 P-256 keys with empty comments arrive in 229
-    /// KiB and would leave in 324 KiB). A legitimate operator state, refused
+    /// rewritten to the 50-byte fingerprint (longer again with a pointer:
+    /// the approval pointer, P6-7, and since `future/0214` a pointer on every
+    /// key the LOCAL door lists, at every posture, ~90 bytes more each — the
+    /// operator accepted the lower key count, 2026-11-04), so an upstream near
+    /// the ceiling with shorter comments re-encodes past it (2048 P-256 keys
+    /// with empty comments arrive in 229 KiB and would leave in 324 KiB on the
+    /// tenant and forwarding doors, about 506 KiB on the local door with the
+    /// 91-byte pointer each). A legitimate operator state, refused
     /// typed — the sandbox gets FAILURE for the whole list — never a panic.
     #[error("the filtered identities answer exceeds the frame ceiling")]
     AnswerOverCeiling,

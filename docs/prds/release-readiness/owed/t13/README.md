@@ -107,9 +107,9 @@
 
 **[52](./52-the-hcs-guest-cannot-hold-the-egress-refusal-notice.md)** the HCS guest cannot hold the egress refusal notice — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t13/53: unfiled -->
+**[53](./53-an-egress-refusal-flood-can-hold-the-whole-blocking-pool.md)** an egress refusal flood can hold the whole blocking pool — Owed · limitation · fix-optimization.
 
-<!-- owed/release-readiness/t13/54: unfiled -->
+**[54](./54-an-egress-notice-publish-racing-teardown-can-leave-the-control-directory.md)** an egress notice publish racing teardown can leave the control directory — Owed · limitation · fix-optimization.
 
 <!-- owed/release-readiness/t13/55: unfiled -->
 

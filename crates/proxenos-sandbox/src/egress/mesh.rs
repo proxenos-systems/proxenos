@@ -79,9 +79,13 @@ pub enum MeshDialFailure {
     /// host: `403`.
     #[error("seat host key not verified: {0}")]
     HostKey(String),
-    /// The verify could not run: the host's pin store could not be read (a
-    /// local fault, as row 6d's `internal`), or the served key material does
-    /// not parse. May pass: `502`.
+    /// The verify could not run: the host's pin store could not be read, or
+    /// the served key material does not parse. May pass: `502`, as every
+    /// step-8 failure but the two final classes. (The same store fault at
+    /// row 6d, before `allowed`, is a denied row: `403` with the registered
+    /// reason `internal`, like every pre-`allowed` refusal but
+    /// `dns_resolution_failed` — so one fault answers differently before and
+    /// after `allowed`, by the shapes the operator ruled for each.)
     #[error("seat host key not verified: {0}")]
     HostKeyFault(String),
 }

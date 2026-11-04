@@ -315,8 +315,9 @@ identities and signatures only. Per PRD decisions 2–6
   comparing `at=` with a guest-side attempt time is only as reliable as the
   guest's clock sync. It is never the SSH notice's file: a
   background egress refusal cannot replace `agent-refusal`. The container
-  tier writes it into the read-only control directory; AVF and Firecracker get
-  it as control frame tag 21. HCS gets no file yet: its guest has a read-only
+  tier writes it into the read-only control directory before the refusal is
+  answered; AVF and Firecracker get it as control frame tag 21, which may
+  land just after the answer (as tag 18's SSH notice may). HCS gets no file yet: its guest has a read-only
   root and no `/run/proxenos` tmpfs, so there a refusal names its reason with
   no `why:` pointer (`owed/release-readiness/t13/52`). A refusal decided
   after `allowed` (a `.mesh` dial failure: `403 … mesh_target_refused` or `mesh_host_key_unverified`, `502 …

@@ -1349,10 +1349,14 @@ async fn emit_allowed(
 /// The denied row — the audit entry and its `network_connections` mirror —
 /// and then the sandbox's egress refusal notice line (`future/0214`): every
 /// refusal with a denied row writes a notice line, and only those do (the
-/// status line's `points_to_notice`). Returns once the notice is published —
-/// on the container tier, renamed into the control directory — so a refusal
-/// is never answered before its notice is readable. A failed publish is
-/// logged and changes nothing: the notice is legibility, never a control.
+/// status line's `points_to_notice`). Returns once the notice is published.
+/// On the container tier that is the rename into the control directory, so
+/// there a refusal is never answered before its line is readable. On AVF and
+/// Firecracker it is the latest-value slot: the tag-21 frame, and so the
+/// guest's file, may follow the answer (behind a frame already being sent,
+/// or before the guest's handshake), as tag 18's SSH notice does. A failed
+/// publish is logged and changes nothing: the notice is legibility, never a
+/// control.
 #[allow(clippy::too_many_arguments)]
 async fn emit_denied(
     proxy: &EgressProxy,
