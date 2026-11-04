@@ -3964,9 +3964,10 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   convention (`debian:trixie-slim@sha256:cedb...c5a` — same digest as
   `assets/base-image/`, "same userland in both backends" per PRD line 374). The two
   stages: `rootfs` (production — trixie-slim + `linux-image-cloud-arm64` + the
-  static-pie aarch64-musl `proxenos-agent-entrypoint`) and `builder` (rootfs +
-  e2fsprogs, used only at build time for `mkfs.ext4 -d`; never reaches the packaged
-  image). Pinning by index digest is load-bearing for reproducibility — bumps to a
+  static-pie aarch64-musl `proxenos-agent-entrypoint` + e2fsprogs (the guest
+  entrypoint formats and fscks the recipe's harness image; the Firecracker and Windows
+  guests carry it the same way)) and `builder` (rootfs as the build-time tool image for
+  `mkfs.ext4 -d`). Pinning by index digest is load-bearing for reproducibility — bumps to a
   newer trixie-slim should bump BOTH base-image and macos-guest Containerfiles in
   lockstep.
 
