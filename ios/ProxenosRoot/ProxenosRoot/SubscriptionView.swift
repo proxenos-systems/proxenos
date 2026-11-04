@@ -33,7 +33,7 @@ struct SubscriptionView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 RelayPathRow(
-                    title: "Proxenos Relay Subscription",
+                    title: "Relay Subscription",
                     detail: "For the mesh this phone roots, not this phone or an account",
                     hub: "antenna.radiowaves.left.and.right", tint: .blue)
                 RelayPathRow(
@@ -45,7 +45,7 @@ struct SubscriptionView: View {
                 Text(
                     """
                     All three are fully supported; none is degraded. A \
-                    subscription buys Proxenos-run relay transit, nothing else.
+                    subscription buys relay transit run by us, nothing else.
                     """
                 )
                 .font(.footnote)
@@ -97,8 +97,8 @@ struct SubscriptionView: View {
             Section {
                 Text(
                     """
-                    Apple is never told which mesh this is, and Proxenos never \
-                    learns your name, email or Apple ID — your subscription is \
+                    Apple is never told which mesh this is, and we never learn \
+                    your name, email or Apple ID — your subscription is \
                     tied only to this mesh's root public key. The two are \
                     matched only here, on this phone, by a signature from the \
                     mesh root — which is why Face ID is asked for once the \
