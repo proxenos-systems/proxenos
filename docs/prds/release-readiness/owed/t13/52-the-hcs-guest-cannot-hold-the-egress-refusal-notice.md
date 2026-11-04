@@ -27,7 +27,9 @@ phrase (npm, go, pip, `curl -v`); curl, git over HTTPS and cargo show it nothing
 
 - Legibility only: every refusal is decided exactly as on the other tiers.
 - No false pointer: the status line never names a file the guest cannot hold.
-- The HCS tier is mjolnir-only today; the live run for this PR proves "phrase present, no pointer".
+- The HCS tier is mjolnir-only today. The HCS backend's choice of `undeliverable` has no
+  CI-reachable create harness; the live mjolnir run owed by this PR is what proves "phrase present,
+  no pointer" there, and its record cites the run once it exists.
 
 ## The fix (the ruling's option A)
 

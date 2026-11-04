@@ -10,13 +10,15 @@
 
 An agent in a sandbox reads `/run/proxenos/agent-refusal` (the SSH notice, gortyn/6.2) and, since
 future/0214, `/run/proxenos/egress-refusal` to learn why it was refused, and trusts every byte as
-Proxenos speaking: that is the files' whole worth (future/0214 §Bounds). On the VM tiers (AVF,
-Firecracker, HCS) any process in the guest can write those files:
+Proxenos speaking: that is the files' whole worth (future/0214 §Bounds). On the AVF and Firecracker
+tiers any process in the guest can write those files (HCS has no notice file at all yet: its guest
+has no writable `/run/proxenos`, `owed/release-readiness/t13/52`; when that lands, the same gap
+applies there):
 
 - `/run/proxenos` is the guest's own tmpfs and sits in the entrypoint's landlock RW set
   (`crates/proxenos-sandbox/src/backend/cmdline.rs:253`, the reason at `:218-222`: the entrypoint
   binds the agent socket there and writes the delivered files);
-- AVF and HCS run no in-guest landlock at all (`cmdline.rs:226-229`: "The AVF/HCS backends emit
+- AVF (and HCS) run no in-guest landlock at all (`cmdline.rs:226-229`: "The AVF/HCS backends emit
   neither var, keeping their VM-boundary-only posture");
 - every guest process is root ("Inside a VM every guest process is root and the VM is the
   boundary", `crates/proxenos-agent-entrypoint/src/linux.rs:1788`).

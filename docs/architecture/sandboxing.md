@@ -309,10 +309,11 @@ identities and signatures only. Per PRD decisions 2–6
   unlisted> reason=<registered> meaning="<gloss>"`, in a fixed order, the
   latest `at` per line. The group is the named egress group the destination
   belongs to on port 443, or `unlisted`; a host never appears, so a flood to
-  unlisted hosts is one line. `at=` is the host clock floored to the whole
-  second, so a reader trusts a line only if its `at=` is no earlier than its
-  own attempt floored to the second (a VM guest's clock may also differ from
-  the host's). It is never the SSH notice's file: a
+  unlisted hosts is one line. `at=` is the HOST clock floored to the whole
+  second. On the container tier that is the sandbox's own clock; on a VM
+  tier the guest's clock may differ from it by an unmeasured skew, so
+  comparing `at=` with a guest-side attempt time is only as reliable as the
+  guest's clock sync. It is never the SSH notice's file: a
   background egress refusal cannot replace `agent-refusal`. The container
   tier writes it into the read-only control directory; AVF and Firecracker get
   it as control frame tag 21. HCS gets no file yet: its guest has a read-only
