@@ -111,8 +111,12 @@ pub enum MountRealization {
 ///   (Windows HCS, byzantion/9.7) — and falls back to guest tmpfs scratch
 ///   when none is supplied, which is the byzantion/8.3 zero-config launch
 ///   preserved.
-/// - **Every other cell binds**: the Linux container, macOS AVF (until its
-///   own harness-image build), Windows `Native`'s workspace. There an
+/// - **macOS AVF** (both kinds) joins the Harness arm above once
+///   [`proxenos_sandbox::AVF_HARNESS_IMAGE`] is on; it is OFF until the AVF
+///   attach's security review (the operator's D3 ruling, 2026-10-20), so
+///   AVF's harness binds today. Its workspace binds either way.
+/// - **Every other cell binds**: the Linux container, macOS AVF (while its
+///   switch is off), Windows `Native`'s workspace. There an
 ///   omitted harness path realizes as the recipe's managed harness folder
 ///   (release-readiness `future/0141` B-lite, ADR 0026 decision 6 as amended
 ///   2026-10-13) — the kernel's `managed_harness`.
@@ -124,12 +128,40 @@ pub fn launch_realization(
     path_supplied: bool,
     writable_axis: bool,
 ) -> MountRealization {
+    realization_with_avf_image(
+        proxenos_sandbox::AVF_HARNESS_IMAGE,
+        linux,
+        windows,
+        kind,
+        role,
+        path_supplied,
+        writable_axis,
+    )
+}
+
+/// [`launch_realization`] with the AVF switch as an argument, so the macOS
+/// image row is pinned in both positions while the product's switch
+/// ([`proxenos_sandbox::AVF_HARNESS_IMAGE`]) is off.
+fn realization_with_avf_image(
+    avf_image: bool,
+    linux: bool,
+    windows: bool,
+    kind: SandboxKindRequest,
+    role: MountRole,
+    path_supplied: bool,
+    writable_axis: bool,
+) -> MountRealization {
     let vm_kind = matches!(
         kind,
         SandboxKindRequest::Native | SandboxKindRequest::NativeVm
     );
-    // The tiers that attach a harness image: Firecracker and HCS.
-    let image_tier = (linux && kind == SandboxKindRequest::NativeVm) || (windows && vm_kind);
+    let macos = !linux && !windows;
+    // The tiers that attach a harness image: Firecracker, HCS (both kinds)
+    // and, once its switch is on, macOS AVF (both kinds: AVF is the only
+    // native tier there, as HCS is on Windows).
+    let image_tier = (linux && kind == SandboxKindRequest::NativeVm)
+        || (windows && vm_kind)
+        || (macos && avf_image && vm_kind);
     // The read-only-root VM cells whose workspace may be scratch.
     let split_tier = kind == SandboxKindRequest::NativeVm && (linux || windows);
     match role {
@@ -1391,6 +1423,70 @@ mod tests {
                 "linux={linux} windows={windows} kind={kind:?} role={role:?} \
                  path_supplied={supplied} writable_axis={axis}"
             );
+        }
+    }
+
+    /// The macOS AVF image row (release-readiness harness image, the AVF
+    /// build): built, and OFF while the operator's D3 ruling holds (the
+    /// table above pins the shipped switch's rows: AVF binds). With the
+    /// switch on, AVF's harness is the image on both kinds — guest tmpfs
+    /// without the axis, as on Firecracker and HCS — its workspace still
+    /// binds, and no other platform's cell moves.
+    #[test]
+    fn the_avf_image_row_is_built_and_off() {
+        use MountRealization::{GuestImage, GuestTmpfs, HostBind};
+        use MountRole::{Harness, Workspace};
+        use SandboxKindRequest::{Native, NativeVm, Wasm};
+
+        const {
+            assert!(
+                !proxenos_sandbox::AVF_HARNESS_IMAGE,
+                "the AVF harness image stays off until its security review (D3)"
+            )
+        };
+        // (kind, role, path_supplied, writable_axis) → with the switch ON
+        let on = [
+            (NativeVm, Harness, false, true, GuestImage),
+            (NativeVm, Harness, true, true, GuestImage),
+            (NativeVm, Harness, false, false, GuestTmpfs),
+            (Native, Harness, false, true, GuestImage),
+            (Native, Harness, true, false, GuestTmpfs),
+            (NativeVm, Workspace, true, true, HostBind),
+            (NativeVm, Workspace, false, true, HostBind),
+            (Native, Workspace, false, false, HostBind),
+            (Wasm, Harness, false, true, HostBind),
+        ];
+        for (kind, role, supplied, axis, want) in on {
+            assert_eq!(
+                realization_with_avf_image(true, false, false, kind, role, supplied, axis),
+                want,
+                "on: kind={kind:?} role={role:?} supplied={supplied} axis={axis}"
+            );
+            assert_eq!(
+                realization_with_avf_image(false, false, false, kind, role, supplied, axis),
+                HostBind,
+                "off: kind={kind:?} role={role:?} supplied={supplied} axis={axis}"
+            );
+        }
+        // The switch is macOS's alone.
+        for (linux, windows) in [(true, false), (false, true)] {
+            for kind in [Native, NativeVm, Wasm] {
+                for role in [Harness, Workspace] {
+                    for supplied in [false, true] {
+                        for axis in [false, true] {
+                            assert_eq!(
+                                realization_with_avf_image(
+                                    true, linux, windows, kind, role, supplied, axis
+                                ),
+                                realization_with_avf_image(
+                                    false, linux, windows, kind, role, supplied, axis
+                                ),
+                                "linux={linux} windows={windows} {kind:?} {role:?}"
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 }
