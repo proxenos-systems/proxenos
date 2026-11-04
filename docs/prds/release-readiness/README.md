@@ -2634,6 +2634,10 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
   findings, rr-hib-3). So the skip is reached only on AVF, whose branch
   carries option (b) and the reset-signal measurement; owed `t4/10` is
   reserved there, not filed.
+  *Note (2026-11-03): the reservation is released. t4/14 absorbs `t4/10`'s
+  subject by the operator's ruling after #804's security review (the
+  reset-signal fix is t4/14's first candidate; `owed/release-readiness/t4/`
+  README's dated note).*
 - **P1′ — one flush deadline of 2 s on every tier (P1′)** Operator
   (2026-10-20). Shipped: `HARNESS_IMAGE_FLUSH_DEADLINE` = 2 s. Basis (R2,
   the `syncfs` max at up to ~380 MiB dirty, n=8): Firecracker 333 ms, AVF
@@ -2722,6 +2726,9 @@ two test cfgs and doc comments; the entrypoint source is identical.)*
 t6/03, t6/04, t7/11, t7/13, t7/14, t7/15 and t7/16; t7/09 moved to Fixed.
 Not closed here: every AVF item (R4, R5, D9's AVF half, D18 (b), N2; t4/10
 reserved) and the merge held for the 0268 switch (D2).*
+*Note (2026-11-03): t4/10's reservation is released. t4/14 absorbs it (the
+operator, after #804's security review). The AVF items above are carried by
+#804, with the switch off.*
 
 *Close texts (2026-10-20, release-readiness/T13c — the referenced form, as
 T9's block above: the item below is indexed by `results/T13c.jsonl`,

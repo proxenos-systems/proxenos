@@ -33,7 +33,8 @@ the harness image switched on, the held image is the user-visible consequence.
 - An explicit destroy, or the sandbox's wall clock, ends it. The wall clock's flush waits the same
   2 s first. The outer bound is the proxd process:
   - If destroy's force-stop times out (its 12 s budget, `stop_vm_classified`), the row stays
-    ACTIVE and the image's lock stays held for the daemon's life.
+    ACTIVE and the image's lock stays held until a retried destroy or the wall clock's stop is
+    confirmed. Only a permanently stuck queue holds them for the daemon's life.
   - Each destroy retry pays the 2 s flush wait again. The wall-clock arm's retries do not
     re-flush. (The security review of #804, unit 4.)
 - The live leg `vm_guest_reset_reboots_in_place_without_a_reformat` asserts that the row stays

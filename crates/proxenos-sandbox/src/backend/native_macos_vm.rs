@@ -597,6 +597,16 @@ impl NativeMacOsVmBackend {
         // least 1.
         let (cpu_count, effective_cpu_millicores) =
             Self::cpu_count_and_effective(spec.limits.cpu_millicores);
+        // The attached image and the spec's image mount (whose disk token rides
+        // `cmdline`) must agree: a guest told to mount a `/dev/vdb` that was never
+        // attached fails its setup.
+        debug_assert_eq!(
+            harness_image.is_some(),
+            spec.mounts
+                .iter()
+                .any(|m| matches!(m, Mount::HarnessImage { .. })),
+            "build_vm: the harness image argument and the spec's image mount disagree"
+        );
         // Per-bind virtio-fs shares: each `VirtioShare` exposes a host
         // directory to the guest under its tag; the guest entrypoint
         // mounts it at the bind's guest path via the matching
@@ -947,14 +957,14 @@ impl NativeMacOsVmBackend {
         // The ONE reading of the image path: the pre-check judges this path, and
         // `build_vm` attaches this same value.
         let image_path = spec.mounts.iter().find_map(|m| match m {
-            Mount::HarnessImage { image, .. } => Some(image.clone()),
+            Mount::HarnessImage { image, .. } => Some(image.as_path()),
             _ => None,
         });
-        let opened_image = match &image_path {
+        let opened_image = match image_path {
             // Blocking file calls (open, fstat, flock, ftruncate), off the
             // async workers as Firecracker's are.
             Some(path) => {
-                let path = path.clone();
+                let path = path.to_path_buf();
                 Some(
                     tokio::task::spawn_blocking(move || super::harness_image::open_and_lock(&path))
                         .await
@@ -1008,7 +1018,7 @@ impl NativeMacOsVmBackend {
             guest_rootdisk,
             &cmdline,
             &plan.shares,
-            image_path.as_deref(),
+            image_path,
         ) {
             Ok(built) => built,
             Err(e) => {
@@ -1104,7 +1114,7 @@ impl NativeMacOsVmBackend {
         // Q-a): the framework now holds its lock on the file it opened by path;
         // `confirm_held_by_attach` refuses unless that is the file the
         // pre-check judged, and the started VM is rolled back.
-        if let (Some(released), Some(path)) = (image_check, image_path.as_deref())
+        if let (Some(released), Some(path)) = (image_check, image_path)
             && let Err(err) = released.confirm_held_by_attach(path)
         {
             self.rollback_started_vm(sandbox_id, cid, &vm).await;

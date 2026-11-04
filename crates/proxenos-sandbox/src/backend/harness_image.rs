@@ -228,21 +228,33 @@ impl ReleasedImage {
     /// the descriptor either way. (On macOS 27 the framework's lock is
     /// flock-visible when the start returns: the live W5 leg passes this check.)
     pub(crate) fn confirm_held_by_attach(self, path: &Path) -> Result<(), SandboxError> {
-        match rustix::fs::flock(
-            &self.0,
-            rustix::fs::FlockOperation::NonBlockingLockExclusive,
-        ) {
-            Err(rustix::io::Errno::WOULDBLOCK) => Ok(()),
-            Ok(()) => Err(SandboxError::Backend(format!(
-                "the harness image {} is not held by the VM after its start: it was replaced \
-                 while the VM opened it, or the framework took no lock on it; the launch is \
-                 refused",
-                path.display()
-            ))),
-            Err(e) => Err(SandboxError::Backend(format!(
-                "harness image lock check after start: {e}"
-            ))),
-        }
+        held_by_attach(
+            rustix::fs::flock(
+                &self.0,
+                rustix::fs::FlockOperation::NonBlockingLockExclusive,
+            ),
+            path,
+        )
+    }
+}
+
+/// The post-start check's decision over its `flock` answer, lifted so each arm is
+/// table-pinned (`held_by_attach_table`): `EWOULDBLOCK` (the judged file is held)
+/// passes; a lock taken refuses as "not held"; any other errno refuses as the
+/// check's own failure. Both refusals are `Backend` and fail closed.
+#[cfg(target_os = "macos")]
+fn held_by_attach(flock: rustix::io::Result<()>, path: &Path) -> Result<(), SandboxError> {
+    match flock {
+        Err(rustix::io::Errno::WOULDBLOCK) => Ok(()),
+        Ok(()) => Err(SandboxError::Backend(format!(
+            "the harness image {} is not held by the VM after its start: it was replaced \
+             while the VM opened it, or the framework took no lock on it; the launch is \
+             refused",
+            path.display()
+        ))),
+        Err(e) => Err(SandboxError::Backend(format!(
+            "harness image lock check after start: {e}"
+        ))),
     }
 }
 
@@ -424,6 +436,29 @@ mod tests {
                 "the holder holds a replacement, not the judged file: {err}"
             );
             drop(framework);
+        }
+
+        /// Each arm of the post-start decision, by the `flock` answer: held
+        /// passes, a lock taken refuses "not held", any other errno refuses as the
+        /// check's own failure, distinct from "not held".
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn held_by_attach_table() {
+            let path = std::path::Path::new("/c/rid/harness_image");
+            assert!(super::super::held_by_attach(Err(rustix::io::Errno::WOULDBLOCK), path).is_ok());
+            match super::super::held_by_attach(Ok(()), path) {
+                Err(SandboxError::Backend(m)) => {
+                    assert!(m.contains("is not held by the VM after its start"), "{m}")
+                }
+                other => panic!("a lock taken must refuse as not held: {other:?}"),
+            }
+            match super::super::held_by_attach(Err(rustix::io::Errno::BADF), path) {
+                Err(SandboxError::Backend(m)) => {
+                    assert!(m.contains("lock check after start"), "{m}");
+                    assert!(!m.contains("not held"), "{m}");
+                }
+                other => panic!("another errno must refuse as the check's failure: {other:?}"),
+            }
         }
     }
 }

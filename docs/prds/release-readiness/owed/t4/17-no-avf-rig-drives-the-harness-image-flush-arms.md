@@ -21,8 +21,11 @@ bound would leave every test green. The Windows backend has such a rig.
 
 - **The AVF switch (`proxenos_sandbox::AVF_HARNESS_IMAGE`) does not turn on while this item is
   Owed.** While it is off, no product sandbox carries an image, and both arms are inert.
-- What is pinned: destroy's flush (W5/W6's `late`) and D9's completing flush (its `late`, now
-  with a < 200 ms bound).
+- What is pinned: destroy's flush (W5/W6's `late`) and D9's completing flush (its `late`, within
+  `EXIT_FLUSH_BOUND`). The live D9 leg cannot tell a real flush from a slow "flush" that only
+  outwaits ext4's `commit=1` and the guest's 1 s dirty expiry. A wall-clock bound cannot fix
+  that: AVF's `syncfs` measured up to 636 ms (R2, P1′). The record's no-exit-flush splice proves
+  the flush itself.
 
 ## Candidate fixes (unverified)
 
@@ -30,4 +33,5 @@ bound would leave every test green. The Windows backend has such a rig.
   channel. Assert the flush request arrives before the first stop attempt, and that a destroy
   that owns cleanup suppresses it.
 - A D9 rig with a channel that never answers: assert the WARN and that the call returns within
-  `EXIT_FLUSH_BOUND`.
+  `EXIT_FLUSH_BOUND`. A scripted channel that records the flush frame also pins that D9 asks the
+  guest to flush, rather than merely waiting.
