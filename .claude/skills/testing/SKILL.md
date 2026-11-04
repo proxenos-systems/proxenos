@@ -184,11 +184,16 @@ python3 -I scripts/mutants-attribution.py <run-dir>/artifacts/mutants.out --aime
 ```
 
 (by hand on a devbox: the `mutants.out/` the sweep wrote). Exit 0 means
-nothing flagged. For each flagged mutant it prints a re-run command; run it
-with the suite's own options and NO jobs override — it must report exactly
-one mutant tested, and caught, or the mutant gets an aimed test. `--re` is a
-regex: a bare mutant name can match none ("Found 0 mutants", exit 0) or many,
-so use the printed, escaped form. Quote the script's summary line and each
+nothing flagged; exit 2, nothing to attribute (no caught mutant: the wrong
+directory, most likely) or unreadable input. For each flagged mutant it
+prints a re-run: from a panoptest run, the suite's own command (from the
+run's `meta.json`) without its jobs, diff, shard and `--re` filters, so run
+it as printed; from a sweep run by hand, a bare `cargo mutants --re`, to
+which you add the sweep's scope options (`-p`, `--file`, `--features`,
+`--test-workspace=true`, `-- -E …`). It must report exactly one mutant
+tested, and caught, or the mutant gets an aimed test. `--re` is a regex: a
+bare mutant name can match none ("Found 0 mutants", exit 0) or many, so use
+the printed, escaped form. Quote the script's summary line and each
 re-run's next to the sweep's.
 
 **Metrics: is panoptest helping?** Every suite run from a tree whose
@@ -208,11 +213,12 @@ would have read green while measuring nothing), and mutation gaps:
 line:col after the content changed; `gaps.closed_any_scope` adds catches by
 another suite or at another position. Quote the two together — the strict
 one runs low by design — and remember they measure tests getting stronger,
-not bugs prevented (that is the `Introduced-in:` trailer, CLAUDE.md). Under a
-parallel sweep `closed` can still overcount: `CARGO_MUTANTS_JOBS` is not
-part of the suite's args, so a load-killed test reads as a same-scope catch;
-a closure whose sweep the attribution check flags is no fix until its re-run
-alone reports it caught. After
+not bugs prevented (that is the `Introduced-in:` trailer, CLAUDE.md). Any
+sweep with more than one job, by `CARGO_MUTANTS_JOBS` or `--jobs`, can
+overcount `closed`: a load-killed test reads as a same-scope catch, and a
+re-run with the same jobs can be load-killed again. A closure whose sweep
+the attribution check flags is no fix until its re-run alone reports it
+caught. After
 upgrading panoptest, check `skipped_lines` reads 0. `PANOPTEST_METRICS=off`
 records nothing for one run. Every machine that reads this registry needs
 panoptest 0.6.0-dev or later — the Mac, odin and mjolnir run it
@@ -236,7 +242,11 @@ junit path, odin's junit path and an ssh wrapper's Summary-line path). The rule
 applies to proofs made from 2026-10-29 on. Earlier close texts stand as
 recorded, with their recorded deviations (W46, M8.x-pins); a later diff that
 touches one of their pins needs a `Re-verified:` trailer (`evidence.mjs
-touched`), and a splice re-verification cites a run id.
+touched`), and a splice re-verification cites a run id. It may run a newer
+panoptest than the record names (0.5.0 cannot load this registry since its
+`[metrics]` table) and names the version it ran; 0.6.0-dev reads every run
+as 0.5.0 did except a missing cargo subcommand, now `tool_missing`
+(panoptest's CHANGELOG).
 
 - **A splice is a patch file**, `.claude/splices/<id>-<slug>.patch` in your
   worktree: make the edit, `git diff -- <path> > <patch>`, restore with
@@ -275,7 +285,7 @@ touched`), and a splice re-verification cites a run id.
   say) proves nothing: it reads as that instrument line.
 - **One control per batch:** the union of the batch's filters on the unspliced
   head, read VIOLATED with every selected test passed.
-- **`--root` is an absolute path.** panoptest 0.5.0 builds nextest's
+- **`--root` is an absolute path.** Since 0.5.0, panoptest builds nextest's
   `--tool-config-file` from it and nextest refuses a relative one, so every
   nextest suite reads `instrument_error (unparseable_output)`.
 - **Linux-only pins run on odin** (the privileged sandbox tests cfg out on macOS
