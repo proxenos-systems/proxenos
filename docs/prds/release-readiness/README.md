@@ -4258,6 +4258,20 @@ panoptest parser change, the operator's.)*
   other problem) `20261104-075217Z-82213-000000`; each VIOLATED; control
   `20261104-075220Z-84239-000000` MET, on a clean tree. Unpinned: the subcommand's
   "from run directories" count (display only).
+  *Dated note (2026-11-04, #805, release-readiness/T13k):* the shortening described
+  above ("where a separator or the string's end follows") was replaced in #805
+  (`4a56fa3c`, then `4c62063e` and `bdd50a89`). `verdicts` now shortens each string's
+  decoded value, and a root or home is replaced only where it is the value's whole
+  leading path, at its start, after `panoptest:` or after one `--flag=`. Every other
+  occurrence is refused. Relative to the text above, two shapes changed, both
+  accepted by the operator (rr-b20-record-9, rr-b20-record-10):
+  - a path after a space (`root <root> is gone`) is now refused;
+  - a root or home spelled with JSON's `\/` is now shortened, being the same decoded
+    value.
+  `verdicts --home` (repeatable) was also added. S06, S09 and S16 were proved against
+  the replaced regex; the new mechanism's splice is cited in `4a56fa3c`'s message and
+  in owed t13/50. The tool's README states the current rule. The text above stands
+  as recorded.
 
 *Close texts (2026-11-03, release-readiness/T13j — the referenced form, as T9's block above:
 the item below is indexed by `results/T13j.jsonl`, registered in

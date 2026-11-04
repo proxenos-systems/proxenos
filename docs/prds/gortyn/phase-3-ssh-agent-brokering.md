@@ -1216,7 +1216,11 @@ per-gate rulings close this list.
   frozen predictions are in the repository under
   `docs/prds/release-readiness/results/transcripts/T13k/splices/`. The operator ruled on
   2026-11-04 that these runs get a record, which reverses the disclosed-gap reading of
-  rr-main-findings-9. The odin path spelling stays owed t13/47.
+  rr-main-findings-9. The odin path spelling stays owed t13/47. On the runs' environment: the
+  note above gives `PROXENOS_REQUIRE_SSH_TOOLS=1`, and T13k's close text gives that plus
+  `PROXENOS_REQUIRE_SECCOMP_PROBE=1`. Both come from the verifier, whose report records the two
+  (kept in the operator's archive). The run records carry no environment names, because the
+  variables were set in the verifier's shell rather than through the suite.
 - **P3-18 — the G3 baseline.** Shipped:
   `g3_brokered_sign_latency_vs_direct_upstream` — the same raw client and
   SSHSIG request N = 30 times through `agent.sock` and through the relay to
