@@ -335,14 +335,9 @@ before the first `/review`; operator, standing, 2026-10-29):
    build). In the PR body, map each listed mutant to the pin that kills it, or
    "no pin" (a gap to fix or file as owed).
 2. When the sweep is relevant, `panoptest run mutants-diff --root <abs> --param
-   diff=<diff file>`. Run it on mac-dev while box runs record no metrics
-   (operator, 2026-11-03): a box tree has no `.git`, so its tally is deleted
-   at the next sync and its catches read `unverified` (the "Metrics" note
-   above). Use odin only for code that builds or runs only on Linux, and
-   mjolnir, under its token, for Windows-only code. On odin, wrap it
-   EXPLICITLY in `tools/fleet/fleet-lock.sh --name <tab> --eta <min> --`
-   (neither cargo-mutants nor panoptest takes the lock; it then queues with
-   the gates like any odin job), with
+   diff=<diff file>` on odin, wrapped EXPLICITLY in `tools/fleet/fleet-lock.sh
+   --name <tab> --eta <min> --` (neither cargo-mutants nor panoptest takes the
+   lock; it then queues with the gates like any odin job), with
    `TMPDIR=$HOME/fleet/mutants-tmp`. Set `CARGO_MUTANTS_JOBS=1` EXPLICITLY
    (the box env exports 8) for a diff in any crate that `cargo tree -i
    proxenos-sandbox --workspace --target all` names, or one that owns a
