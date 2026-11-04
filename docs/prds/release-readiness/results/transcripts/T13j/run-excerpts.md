@@ -156,3 +156,53 @@ PASS [   5.941s] (8/8) proxenos-sandbox::integration native_linux::seccomp_block
 Summary [   5.950s] 8 tests run: 8 passed, 4049 skipped
 ```
 
+
+# Added 2026-11-03 23:39:31 PST: the rows the close text cites that the sections above lacked
+
+## batch-1 S3 (head ac7dc337; operands swapped) — run `20261104-060206Z-174851-000000`
+
+```
+assertion `left == right` failed: expected probe exit 0 (every clone row as expected); stderr: clone-ns: CLONE_NEWNS|CLONE_SIGHAND: errno=22, expected 1
+clone-ns: CLONE_NEWCGROUP|CLONE_SIGHAND: errno=22, expected 1
+clone-ns: CLONE_NEWIPC|CLONE_SIGHAND: errno=22, expected 1
+clone-ns: CLONE_NEWNET|CLONE_SIGHAND: errno=22, expected 1
+clone-ns: CLONE_NEWPID|CLONE_SIGHAND: errno=22, expected 1
+clone-ns: CLONE_NEWUSER|CLONE_SIGHAND: errno=22, expected 1
+clone-ns: CLONE_NEWUTS|CLONE_SIGHAND: errno=22, expected 1
+clone-ns: real CLONE_NEWUSER|SIGCHLD: errno=0, expected 1
+```
+
+## batch-2 S3 (head 5ce459d5; operands swapped) — run `20261104-061817Z-600076-000000`
+
+```
+assertion `left == right` failed: expected probe exit 0 (every clone row as expected); stderr: clone-ns: CLONE_NEWNS|CLONE_SIGHAND: errno=22, expected 1
+clone-ns: CLONE_NEWCGROUP|CLONE_SIGHAND: errno=22, expected 1
+clone-ns: CLONE_NEWIPC|CLONE_SIGHAND: errno=22, expected 1
+clone-ns: CLONE_NEWNET|CLONE_SIGHAND: errno=22, expected 1
+clone-ns: CLONE_NEWPID|CLONE_SIGHAND: errno=22, expected 1
+clone-ns: CLONE_NEWUSER|CLONE_SIGHAND: errno=22, expected 1
+clone-ns: CLONE_NEWUTS|CLONE_SIGHAND: errno=22, expected 1
+clone-ns: real CLONE_NEWUSER|SIGCHLD: errno=0, expected 1
+```
+
+## batch-3 S8, the thread-and-spawn pin (wait status 25856 = exit 101) — run `20261104-072303Z-1366613-000000`
+
+```
+failed to spawn thread: Os { code: 1, kind: PermissionDenied, message: "Operation not permitted" }
+the armed child did not report a working thread and spawn (status ExitStatus(unix_wait_status(25856))); stderr:
+```
+
+## batch-3 S13, the thread-and-spawn pin (wait status 25856 = exit 101) — run `20261104-072650Z-1508688-000000`
+
+```
+failed to spawn thread: Os { code: 1, kind: PermissionDenied, message: "Operation not permitted" }
+the armed child did not report a working thread and spawn (status ExitStatus(unix_wait_status(25856))); stderr:
+```
+
+## batch-3 S14, the thread-and-spawn pin (wait status 25856 = exit 101) — run `20261104-072730Z-1536487-000000`
+
+```
+failed to spawn thread: Os { code: 1, kind: PermissionDenied, message: "Operation not permitted" }
+the armed child did not report a working thread and spawn (status ExitStatus(unix_wait_status(25856))); stderr:
+```
+

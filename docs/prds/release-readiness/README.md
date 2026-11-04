@@ -4114,7 +4114,8 @@ batch-3's patches, predictions and run records are under `results/transcripts/T1
     splice S14 (`3f4245c547b974f0`) at d71e6153: discriminate `20261104-072730Z-1536487-000000` MET, 1 selected / 1 failed;
     control `20261104-072814Z-1564783-000000` VIOLATED, 8 selected / 0 failed.
     Every row matched the frozen predictions, child exit codes included (S5/S7 10, S6/S9 16, S8
-    18, S12 21; S8, S13 and S14 fail the thread spawn with `EPERM`); each run's assertion line is in
+    18, S12 21; under S8, S13 and S14 the thread-and-spawn pin's child fails the thread spawn with
+    `EPERM` and exits 101); each run's assertion line is in
     `results/transcripts/T13j/run-excerpts.md`. Batch-1 (head ac7dc337, 11/11 MET, control
     `20261104-060849Z-430320-000000` VIOLATED) and batch-2 (head 5ce459d5, 12/12 MET, control
     `20261104-062759Z-907384-000000` VIOLATED) are superseded by later code and cited by those

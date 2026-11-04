@@ -115,8 +115,9 @@ pub fn default_profile() -> Result<LinuxSeccomp, OciSpecError> {
     //   `value` is the mask. Swapped, the loaded rule matches EVERY `clone`, a
     //   silent loosening (measured on odin, 2026-11-03: splice S3 of T13j's
     //   batches let a nested `clone(CLONE_NEWUSER)` succeed in a container);
-    //   `default_profile_allows_clone_only_without_namespace_flags` and
-    //   `profile_as_loaded_refuses_clone_namespace_flags` catch it;
+    //   `default_profile_allows_clone_only_without_namespace_flags`,
+    //   `profile_as_loaded_refuses_clone_namespace_flags` and
+    //   `seccomp_blocks_clone_namespace_flags` catch it;
     // - it silently DROPS a rule whose action equals the default action, so
     //   a deny-shaped `ERRNO(EPERM)` rule here would load as nothing; this
     //   rule is an `ALLOW`;
