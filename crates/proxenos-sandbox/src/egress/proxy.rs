@@ -212,7 +212,11 @@ pub(super) async fn serve<S>(
             started_wall,
         )
         .await;
-        let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
+        let _ = client
+            .write_all(
+                refusal_status_line(Refused::Final, "destination_not_in_policy", true).as_bytes(),
+            )
+            .await;
         return;
     }
 
@@ -255,7 +259,9 @@ pub(super) async fn serve<S>(
                 started_wall,
             )
             .await;
-            let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
+            let _ = client
+                .write_all(refusal_status_line(Refused::Final, reason, true).as_bytes())
+                .await;
             return;
         }
     };
@@ -291,7 +297,9 @@ pub(super) async fn serve<S>(
                     started_wall,
                 )
                 .await;
-                let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
+                let _ = client
+                    .write_all(refusal_status_line(Refused::Final, reason, true).as_bytes())
+                    .await;
                 return;
             }
         },
@@ -320,7 +328,9 @@ pub(super) async fn serve<S>(
                     started_wall,
                 )
                 .await;
-                let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
+                let _ = client
+                    .write_all(refusal_status_line(Refused::Final, reason, true).as_bytes())
+                    .await;
                 return;
             }
         },
@@ -372,12 +382,14 @@ pub(super) async fn serve<S>(
                 // future/0158, so a client that retries on 5xx still retries
                 // (the operator's ruling, 2026-10-29). The floor's refusals
                 // are final: `403`.
-                let status: &[u8] = if reason == "dns_resolution_failed" {
-                    b"HTTP/1.1 502 Bad Gateway\r\n\r\n"
+                let answer = if reason == "dns_resolution_failed" {
+                    Refused::Transient
                 } else {
-                    b"HTTP/1.1 403 Forbidden\r\n\r\n"
+                    Refused::Final
                 };
-                let _ = client.write_all(status).await;
+                let _ = client
+                    .write_all(refusal_status_line(answer, reason, true).as_bytes())
+                    .await;
                 return;
             }
         }
@@ -425,7 +437,9 @@ pub(super) async fn serve<S>(
                 started_wall,
             )
             .await;
-            let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
+            let _ = client
+                .write_all(refusal_status_line(Refused::Final, reason, true).as_bytes())
+                .await;
             return;
         }
     }
@@ -672,6 +686,40 @@ fn floor_class(proxy: &EgressProxy, ip: IpAddr) -> AddressClass {
     }
 }
 
+/// Where a sandbox reads its egress refusal notice (`future/0214`): the path
+/// a refusal's status line points at. The notice holds one line per (host
+/// group, reason) and never a host.
+pub(crate) const EGRESS_NOTICE_PATH: &str = "/run/proxenos/egress-refusal";
+
+/// How a refused CONNECT answers: `403` for a refusal that stands, `502` for
+/// one that may pass (a name that did not resolve: a client that retries on
+/// `5xx` still retries — the operator's ruling, 2026-10-29).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refused {
+    Final,
+    Transient,
+}
+
+/// The ONE status line every egress refusal answers with (`future/0214`,
+/// Layer 1; the operator's Q2 ruling, 2026-11-04):
+/// `HTTP/1.1 403 Forbidden (proxenos: <reason>; why: /run/proxenos/egress-refusal)`
+/// and no body — measured, no client shows a CONNECT body, while npm, go,
+/// pip and `curl -v` print the reason phrase. `reason` is `&'static`: a
+/// registered string or a closed token the daemon owns, never a host or any
+/// byte the sandbox or a peer chose. `points_to_notice` is false where no
+/// notice line is written for the refusal (no denied row).
+fn refusal_status_line(answer: Refused, reason: &'static str, points_to_notice: bool) -> String {
+    let status = match answer {
+        Refused::Final => "403 Forbidden",
+        Refused::Transient => "502 Bad Gateway",
+    };
+    if points_to_notice {
+        format!("HTTP/1.1 {status} (proxenos: {reason}; why: {EGRESS_NOTICE_PATH})\r\n\r\n")
+    } else {
+        format!("HTTP/1.1 {status} (proxenos: {reason})\r\n\r\n")
+    }
+}
+
 /// Step 8's failure shape, one for both upstreams: a `502` after the
 /// `allowed` row, then an unclean, zero-byte close. The mirror table has no
 /// clean-close column, so there the row reads allowed, 0 bytes, ended; only
@@ -738,7 +786,11 @@ async fn splice<C, U>(
         None
     };
     let ending = if let Some(refusal) = early {
-        let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
+        // After `allowed`, so no denied row and no notice line: the phrase
+        // names the reason but points at no file (`future/0214`, Q9).
+        let _ = client
+            .write_all(refusal_status_line(Refused::Final, refusal.reason, false).as_bytes())
+            .await;
         Ending::Cut(refusal)
     } else {
         if client
@@ -1379,6 +1431,70 @@ async fn finish_or_log(
             error = %e,
             event_id,
             "network_connections finish FAILED; row left in-flight (audit chain unaffected)"
+        );
+    }
+}
+
+#[cfg(test)]
+mod refusal_line_tests {
+    use super::{EGRESS_NOTICE_PATH, Refused, refusal_status_line};
+
+    /// The builder's rows (`future/0214`; the operator's Q2): the reason phrase
+    /// is `<status text> (proxenos: <reason>[; why: <notice>])`, CRLF CRLF, no
+    /// body; `502` only for a transient refusal.
+    #[test]
+    fn the_refusal_status_line_names_the_reason_and_the_notice() {
+        let rows: &[(Refused, &str, bool, &str)] = &[
+            (
+                Refused::Final,
+                "destination_not_in_policy",
+                true,
+                "HTTP/1.1 403 Forbidden (proxenos: destination_not_in_policy; why: /run/proxenos/egress-refusal)\r\n\r\n",
+            ),
+            (
+                Refused::Transient,
+                "dns_resolution_failed",
+                true,
+                "HTTP/1.1 502 Bad Gateway (proxenos: dns_resolution_failed; why: /run/proxenos/egress-refusal)\r\n\r\n",
+            ),
+            (
+                Refused::Final,
+                "capability_revoked",
+                false,
+                "HTTP/1.1 403 Forbidden (proxenos: capability_revoked)\r\n\r\n",
+            ),
+        ];
+        for (answer, reason, notice, want) in rows {
+            assert_eq!(refusal_status_line(*answer, reason, *notice), *want);
+        }
+        assert_eq!(EGRESS_NOTICE_PATH, "/run/proxenos/egress-refusal");
+    }
+
+    /// Every refusal site answers through [`refusal_status_line`]: no bodiless
+    /// `403`/`502` byte literal is left in this file outside the one that
+    /// L4 (the `.mesh` dial outcome) replaces. A site that reverts to a bare
+    /// literal reds here, whatever the test of its own path checks.
+    #[test]
+    fn no_refusal_site_answers_with_a_bare_status_literal() {
+        let source = include_str!("proxy.rs");
+        let code = source
+            .split_once("#[cfg(test)]\nmod refusal_line_tests")
+            .map_or(source, |(code, _)| code);
+        let needle = concat!("b\"HTTP", "/1.1 ");
+        let bare: Vec<&str> = code
+            .lines()
+            .filter(|line| {
+                line.find(needle).is_some_and(|at| {
+                    let rest = &line[at + needle.len()..];
+                    rest.starts_with("403") || rest.starts_with("502")
+                })
+            })
+            .map(str::trim)
+            .collect();
+        assert_eq!(
+            bare,
+            ["let _ = client.write_all(b\"HTTP/1.1 502 Bad Gateway\\r\\n\\r\\n\").await;"],
+            "a refusal answered with a bare status literal"
         );
     }
 }
