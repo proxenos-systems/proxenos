@@ -1,0 +1,30 @@
+# T9v: the splice batch the close text cites
+
+Every splice is a patch file against the code head `b25d259b` (`tools/evidence/evidence.mjs`, sha256 `035e29142b95c6cf…` unspliced), applied with `git apply`, checked to land as made (`git diff | cmp`), run once with `panoptest run evidence-self-test --root <abs worktree>` (panoptest 0.6.0-dev, build `804cc6b`, mac-dev), and reversed under a trap. The suite's parser is generic: panoptest grades every run `evidence: weak` with `counts: {}` (exit code only), so a broken harness would read VIOLATED like a real red. Each row therefore gives the first `ERROR` line of the run's stderr (`panoptest output <id> --stream stderr`), which names the self-test case that failed: every one is the case aimed at its splice. S18's line is an uncaught refusal at the sibling-path case, which is that splice's aimed failure (the anchored pattern no longer lets `fix/home/page-layout` through).
+
+| splice | what it breaks | patch sha256 (16) | spliced file sha256 (16) | run id | verdict | first failing line |
+|---|---|---|---|---|---|---|
+| S01 | the collector drops the last cited id's line | `9a7ae401c108c2d5` | `00b6df7e7897a5de` | `20261104-074004Z-71205-000000` | VIOLATED | `ERROR: self-test: the clean fixture failed: ["T1.1: results/transcripts/T1.1/evidence/verdicts.jsonl has no verdict for 20260101-000000Z-1-000001, whi…` |
+| S02 | `validate` skips the cited-without-line check | `fb850428ffdad16c` | `8d51236426254765` | `20261104-074004Z-71440-000000` | VIOLATED | `ERROR: self-test: a verdict dropped was not refused (problems: [])` |
+| S03 | the exemption inverted | `16a6cddfdb801c43` | `77d6100471ed0be2` | `20261104-074007Z-73105-000000` | VIOLATED | `ERROR: self-test: a cited record without its verdicts was not refused (problems: [])` |
+| S04 | a missing file passes | `2326a707fdcf963e` | `f665aebba3a82b95` | `20261104-074010Z-75117-000000` | VIOLATED | `ERROR: self-test: a cited record without its verdicts was not refused (problems: [])` |
+| S05 | the local-path refusal off | `459027a29a859de7` | `0d14bf05342b1764` | `20261104-074012Z-76728-000000` | VIOLATED | `ERROR: self-test: a root outside any home, escaped was not refused` |
+| S06 | the home shortened before the worktree root | `81436cba724793b3` | `ba775b62bff4cb81` | `20261104-074013Z-76951-000000` | VIOLATED | `ERROR: self-test: collected {"results/transcripts/T1.1/evidence/verdicts.jsonl":"{\"id\":\"20260101-000000Z-1-000001\",\"show\":{\"context\":{\"config…` |
+| S07 | the exemption falls back to the bare name | `41a8e213d6699692` | `a74bc204eca554b4` | `20261104-074013Z-77173-000000` | VIOLATED | `ERROR: self-test: another scope's T1.1 excused this one: []` |
+| S08 | the first scope wins on a shared name | `ec6779bd819defac` | `8f4e62c2a959905e` | `20261104-074016Z-79316-000000` | VIOLATED | `ERROR: self-test: a record registered in two scopes was not refused` |
+| S09 | shortening ignores path boundaries | `0fdd0ea9793da10b` | `226c79e3f3adcf47` | `20261104-074020Z-81733-000000` | VIOLATED | `ERROR: self-test: a sibling path was rewritten: {"id":"20260101-000000Z-1-000001","show":{"context":{"config_root":"<worktree>"},"run_id":"20260101-00…` |
+| S10 | the order unchecked | `be85b3ce50c09520` | `ca1cfef9870f848c` | `20261104-074021Z-81952-000000` | VIOLATED | `ERROR: self-test: verdicts out of the close texts' order was not refused (problems: [])` |
+| S11 | another host's home written | `acc9aecb2da90f8f` | `a256874f2f9f157f` | `20261104-074024Z-84007-000000` | VIOLATED | `ERROR: self-test: another host's home (/home/box/fleet/x) was not refused` |
+| S12 | `--out` overwrites | `dbec0f64e5aa1844` | `f1069fa717e480ad` | `20261104-074024Z-84210-000000` | VIOLATED | `ERROR: self-test: --out over an existing file was not refused (status 1, stderr "ERROR: T1.1 is in no evidence-registry.json — register its anchor fir…` |
+| S13 | a closed record's salvage unchecked | `fdb5e85c2ddd8e87` | `566914ec5916c9cd` | `20261104-074030Z-87374-000000` | VIOLATED | `ERROR: self-test: a closed record's malformed salvage was not refused` |
+| S14 | `validate` allows a shared name | `7b3400c7e2b5b91b` | `08da82171968e6d5` | `20261104-074034Z-89899-000000` | VIOLATED | `ERROR: self-test: validate passed a name two scopes register` |
+| S15 | only exit 0 collected (a VIOLATED run is lost) | `89b4dfe221220aea` | `147060ad49ef5e25` | `20261104-074038Z-92433-000000` | VIOLATED | `ERROR: self-test: show exit 2 ("{\"run_id\":\"i\"}", "") read as "gap", not "{\"run_id\":\"i\"}"` |
+| S16 | the boundary is only a separator or the string's end | `8003c208cc08d9cb` | `ebcf9d1980f35867` | `20261104-074043Z-95279-000000` | VIOLATED | `ERROR: self-test: a sibling path was rewritten: {"id":"20260101-000000Z-1-000001","show":{"context":{"config_root":"<worktree>"},"run_id":"20260101-00…` |
+| S17 | `show`'s output not required to be a verdict object | `93cf8f2622feb952` | `ff9df2526e8a6c33` | `20261104-074043Z-95481-000000` | VIOLATED | `ERROR: self-test: show exit 4 ("", "panoptest: meta.json is corrupt") read as "", not "gap"` |
+| S18 | the home pattern unanchored | `c30966750a8959a1` | `52956db28d502606` | `20261104-074049Z-98428-000000` | VIOLATED | `ERROR: the show object for 20260101-000000Z-1-000001 holds the home directory "/home/page-layout" after shortening — nothing written` |
+| S19 | an open record's extra verdicts file unchecked | `d8cb953bff3ceebf` | `d667397e46c78ee3` | `20261104-074050Z-98643-000000` | VIOLATED | `ERROR: self-test: an open record's malformed extra verdicts file was not refused (problems: [])` |
+| S20 | the order check gated on no other problem | `378efdb3b5986bee` | `03dde2cb1a06a702` | `20261104-074055Z-1084-000000` | VIOLATED | `ERROR: self-test: a reordered file with a bad line reported ["T2.1: results/transcripts/T2.1/evidence/verdicts.jsonl:1: verdict.kind is \"passed\", no…` |
+
+Control, the unspliced head on a clean tree (`git.dirty` false): `20261104-074059Z-3420-000000` MET.
+
+Earlier batches (at `e7ae7383`, `f9124dfb`, `7662d15e`, `0ffcb6e7`, `a89a5bdc`, `3130f592` and `f4660ef6`) ran before later fixes and are superseded; they are not cited.
