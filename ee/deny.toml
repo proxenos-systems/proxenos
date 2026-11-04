@@ -4,12 +4,15 @@
 # crates (LicenseRef-Proxenos-Commercial) over the AGPL path-dep subtree, so
 # both sides of the one-way edge must be allowed.
 #
-# Run:  cargo deny --manifest-path ee/Cargo.toml check licenses sources
+# Run:  cargo deny --manifest-path ee/Cargo.toml check licenses sources bans
 
 [graph]
 # Same shipped-target scoping as the root file (see the rationale there);
 # entitlementd deploys on Linux with a macOS dev loop, but the identical list
-# keeps the two files diffable and costs nothing.
+# keeps the two files diffable and costs nothing. all-features matches the
+# root too: the [bans] RUSTSEC-2026-0387 guard below must also see a
+# feature-gated route (today the only ee feature, `storekit-dev`, adds no deps).
+all-features = true
 targets = [
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",
@@ -48,6 +51,18 @@ confidence-threshold = 0.9
 
 [bans]
 multiple-versions = "warn"   # informational, not a gate
+# The RUSTSEC-2026-0387 guard for entitlementd, the one tree that does shipped
+# secret-key P-256 work (operator, 2026-11-04, owed/release-readiness/t9/30).
+# ee has no ssh-key, so nothing here may take the 0.13 curve stack or
+# crypto-bigint 0.5; CI's PR-blocking ee step runs `bans`. It goes with the
+# root deny.toml's route guard: both are removed at ssh-key 0.7.
+deny = [
+    { crate = "p256@0.13", reason = "RUSTSEC-2026-0387 guard (t9/30)" },
+    { crate = "p384@0.13", reason = "RUSTSEC-2026-0387 guard (t9/30)" },
+    { crate = "p521@0.13", reason = "RUSTSEC-2026-0387 guard (t9/30)" },
+    { crate = "elliptic-curve@0.13", reason = "RUSTSEC-2026-0387 guard (t9/30)" },
+    { crate = "crypto-bigint@0.5", reason = "RUSTSEC-2026-0387 guard (t9/30)" },
+]
 
 [sources]
 # Same posture as the root file: crates.io only, git refused. The AGPL

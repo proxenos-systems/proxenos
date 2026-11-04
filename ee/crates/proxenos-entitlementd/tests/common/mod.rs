@@ -250,7 +250,7 @@ impl Profile for TestProfile {
         issuer_spk: SubjectPublicKeyInfoRef<'_>,
         tbs: &TbsCertificate,
     ) -> x509_cert::builder::Result<Vec<Extension>> {
-        let subject = &tbs.subject();
+        let subject = tbs.subject();
         let mut extensions = Vec::new();
         let ski = SubjectKeyIdentifier::try_from(spk)?;
         extensions.push((&ski).to_extension(subject, &extensions)?);

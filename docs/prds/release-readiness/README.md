@@ -1048,7 +1048,10 @@ Batches; each one builder session unless marked:
   withdrawn upstream), 7 fixed (`wayland-scanner` 0.31.11 drops quick-xml
   0.37; on the operator's ruling, `tauri-utils` 2.10.1 drops the five
   rust-unic) and 4 accepted, each ruled by the operator on 2026-10-12
-  (the table in the follow-ups doc's advisory item).
+  (the table in the follow-ups doc's advisory item). (Reading note,
+  2026-11-04: a fifth, RUSTSEC-2026-0387 through ssh-key 0.6.7, was ruled
+  by the operator on 2026-11-04 with a `[bans]` route guard; #807,
+  owed/release-readiness/t9/30.)
 - **Reproducibility** (M–L): 0183 (resolved by T9: Odin's rootdisk varied
   by the SELinux label mkfs copied; CI was stable) and the AVF `--no-cache`
   same-host control; amend `docs/build/base-image.md` either way.
@@ -1560,8 +1563,10 @@ items above keep their own shape.)*
   check advisories` passes at the root and in `ee/` with no
   `advisory-not-detected` warning, so no mask is stale. With the ignore
   list emptied, the root check fails on exactly the four accepted IDs, so
-  each surviving mask is live. Record: `results/T9.jsonl`. The clause
-  covers the root and `ee/` lockfiles only; the other seven tracked
+  each surviving mask is live. (Reading note, 2026-11-04: true at this
+  record's head; #807 added a fifth ruled mask, RUSTSEC-2026-0387, outside
+  this record, owed/release-readiness/t9/30.) Record: `results/T9.jsonl`.
+  The clause covers the root and `ee/` lockfiles only; the other seven tracked
   lockfiles, including `ios/mesh-cert-ffi` (which ships in the iOS app),
   get no cargo-deny run and are `future/0240`. REL-4 itself stays open:
   its patent, trademark and CLA clauses are not closed here.
