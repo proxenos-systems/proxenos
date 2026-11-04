@@ -465,9 +465,12 @@ fn expected_with_comments(entries: &[(&[u8], String)]) -> Vec<u8> {
 /// comment claims a possibility about the KEY). At an enforcing posture the
 /// human-in-loop keys (1 and 2) carry `<fingerprint> <pointer>` — the
 /// askable text exactly where the sandbox can ask — and the standing-only
-/// key its plain fingerprint; at `off`/`audit` (advisory) every comment is
-/// plain. No upstream comment byte ever reaches the answer. Splices:
-/// decorating at advisory, or dropping the decoration, each turn this red.
+/// key `Unavailable`'s text; at `off`/`audit` (advisory) every key carries
+/// `Unavailable`'s text, never the askable one (`future/0214`: the local
+/// door's keys all point at the notice; the operator's Q5 ruling,
+/// 2026-11-04). No upstream comment byte ever reaches the answer. Splices:
+/// the askable pointer at advisory, or dropping either decoration, each turn
+/// this red.
 ///
 /// gortyn/6.4c: 6.2 pinned the enforcing answer in UPSTREAM order while the
 /// order was still P6-22's to decide; it is now the three tiers — standing
@@ -491,7 +494,7 @@ fn the_approval_pointer_decorates_human_in_loop_keys_only_where_the_posture_enfo
                 if decorated {
                     format!("{} {text}", up.fp(i))
                 } else {
-                    up.fp(i).as_str().to_owned()
+                    format!("{} {UNAVAILABLE}", up.fp(i))
                 }
             };
             let enforcing = !advisory;
@@ -602,8 +605,11 @@ fn the_listing_runs_in_three_tiers_only_at_enforcement() {
 }
 
 /// A key no record covers is still withheld at enforcement with the hook
-/// present, and the hook with an EMPTY set is byte-identical to no hook —
-/// the inert default the 6.2 door runs with.
+/// present, and the hook with an EMPTY set lists exactly what no hook lists,
+/// in the same order with the same counts. Only the comment differs: the
+/// hook marks the local door, whose listed keys carry `Unavailable`'s
+/// notice pointer (`future/0214`, the operator's Q5 ruling, 2026-11-04);
+/// without it (the tenant, the forwarding door) the plain fingerprint.
 #[test]
 fn the_approval_hook_changes_nothing_for_keys_it_does_not_name() {
     let up = Upstream::new();
@@ -612,8 +618,12 @@ fn the_approval_hook_changes_nothing_for_keys_it_does_not_name() {
     let plain = enforcing(&standing);
     let a = filter(&up.identities(), &hooked).unwrap();
     let b = filter(&up.identities(), &plain).unwrap();
-    assert_eq!(a, b);
-    assert_eq!(a.frame, expected_answer(&[&up.blobs[0]]));
+    assert_eq!(a.counts, b.counts);
+    assert_eq!(b.frame, expected_answer(&[&up.blobs[0]]));
+    assert_eq!(
+        a.frame,
+        expected_with_comments(&[(&up.blobs[0], format!("{} {UNAVAILABLE}", up.fp(0)))])
+    );
     assert_eq!(a.counts, counts(1, 2, 0, 0));
 }
 
@@ -686,5 +696,29 @@ fn a_key_only_an_allowance_covers_reaches_the_verdict_not_key_not_covered() {
             }
             Step::Identities(_) => panic!("a sign request is not an identities request"),
         }
+    }
+}
+
+/// `future/0214` (pin 16): only the LOCAL door's listing gains the notice
+/// pointer. With no hook — the `proxenos/agent/1` tenant and the forwarding
+/// door, neither of which writes a notice — every listed key's comment is its
+/// plain fingerprint at an enforcing AND an advisory posture, byte-identical
+/// to before. A splice that decorates on `None` turns this red.
+#[test]
+fn without_the_hook_every_comment_stays_the_plain_fingerprint() {
+    let up = Upstream::new();
+    let standing = vec![up.fp(0), up.fp(2)];
+    let on = filter(&up.identities(), &enforcing(&standing)).unwrap();
+    assert_eq!(on.frame, expected_answer(&[&up.blobs[0], &up.blobs[2]]));
+    let off = filter(&up.identities(), &advisory(&standing)).unwrap();
+    assert_eq!(
+        off.frame,
+        expected_answer(&[&up.blobs[0], &up.blobs[1], &up.blobs[2]])
+    );
+    for frame in [&on.frame, &off.frame] {
+        assert!(
+            !frame.windows(b"proxenos:".len()).any(|w| w == b"proxenos:"),
+            "a pointer on a hookless listing"
+        );
     }
 }

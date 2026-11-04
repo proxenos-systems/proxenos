@@ -858,13 +858,18 @@ fn table_records() -> Vec<Rec> {
 /// explicit request naming the allowance-only key.
 ///
 /// - `off`: today's unevaluated listing — every plain upstream key, in
-///   upstream order, fingerprint comments; the request is signed.
-/// - `audit`: the same listing (no tiers, no pointer, Q06); the request is
+///   upstream order, each comment its fingerprint and `Unavailable`'s notice
+///   pointer (`future/0214`: the local door's keys all point at the notice,
+///   at every posture; the operator's Q5 ruling, 2026-11-04); the request is
+///   signed.
+/// - `audit`: the same listing (no tiers, never the askable pointer, Q06);
+///   the request is
 ///   signed, its verdict advisory — the would-be ask where the sandbox could
 ///   ask (P6-23), `prompt_unavailable` otherwise.
 /// - `on`: the three tiers (standing only, mixed, allowance only; Q13), the
 ///   uncovered key withheld, the human-in-loop keys' comment the pointer TRUE
-///   for this sandbox (O6, Q06); the request reaches the verdict (never
+///   for this sandbox (O6, Q06) and the standing-only key's `Unavailable`'s
+///   (`future/0214`); the request reaches the verdict (never
 ///   `key_not_covered`): `prompt_unavailable` with the notice where the
 ///   sandbox cannot ask, an ask (a sheet) where it can.
 ///
@@ -887,16 +892,21 @@ async fn the_coverage_table() {
                 let (mut client, stop, task) = rig.connect();
 
                 let listed = rig.identities(&mut client).await;
-                let plain = |k: usize| (rig.fp(k), rig.fp(k).to_string());
+                let unavailable = |k: usize| (rig.fp(k), format!("{} {UNAVAILABLE}", rig.fp(k)));
                 let pointed = |k: usize| {
                     let pointer = if can_ask { ASKABLE } else { UNAVAILABLE };
                     (rig.fp(k), format!("{} {pointer}", rig.fp(k)))
                 };
                 let want = match posture {
                     EnforcePosture::Off | EnforcePosture::Audit => {
-                        vec![plain(1), plain(2), plain(0), plain(3)]
+                        vec![
+                            unavailable(1),
+                            unavailable(2),
+                            unavailable(0),
+                            unavailable(3),
+                        ]
                     }
-                    EnforcePosture::On => vec![plain(0), pointed(2), pointed(1)],
+                    EnforcePosture::On => vec![unavailable(0), pointed(2), pointed(1)],
                 };
                 assert_eq!(listed, want, "{case}: the listing");
 
