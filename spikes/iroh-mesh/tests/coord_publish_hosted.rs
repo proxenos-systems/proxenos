@@ -449,6 +449,18 @@ async fn a_no_previous_publish_to_a_coordinator_that_serves_an_epoch_refuses() {
         String::from_utf8_lossy(&first.stderr)
     );
 
+    // A retry of that same first publish: the coordinator already holds exactly
+    // E1, so the refusal says so instead of advising a --previous that
+    // `revocations()` would refuse as "not older".
+    let retried = coord_publish_async(publish("e1.bin")).await;
+    let stderr = String::from_utf8_lossy(&retried.stderr);
+    assert_eq!(retried.status.code(), Some(2), "{stderr}");
+    assert!(
+        stderr.contains("already holds exactly this snapshot"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("as --previous"), "{stderr}");
+
     // E2 revokes R, but claims to be a first publish: refused, not published.
     let claimed_first = coord_publish_async(publish("e2.bin")).await;
     let stderr = String::from_utf8_lossy(&claimed_first.stderr);

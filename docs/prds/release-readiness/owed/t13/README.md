@@ -103,7 +103,7 @@
 
 <!-- owed/release-readiness/t13/50: unfiled -->
 
-<!-- owed/release-readiness/t13/51: unfiled -->
+**[51](./51-the-milestone-harnesses-predate-coord-publishs-stated-baseline.md)** the milestone harnesses predate coord-publish's stated baseline — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t13/52: unfiled -->
 
@@ -122,5 +122,25 @@
 <!-- owed/release-readiness/t13/59: unfiled -->
 
 <!-- owed/release-readiness/t13/60: unfiled -->
+
+<!-- owed/release-readiness/t13/61: unfiled -->
+
+<!-- owed/release-readiness/t13/62: unfiled -->
+
+<!-- owed/release-readiness/t13/63: unfiled -->
+
+<!-- owed/release-readiness/t13/64: unfiled -->
+
+<!-- owed/release-readiness/t13/65: unfiled -->
+
+<!-- owed/release-readiness/t13/66: unfiled -->
+
+<!-- owed/release-readiness/t13/67: unfiled -->
+
+<!-- owed/release-readiness/t13/68: unfiled -->
+
+<!-- owed/release-readiness/t13/69: unfiled -->
+
+<!-- owed/release-readiness/t13/70: unfiled -->
 
 <!-- tracker:index:end -->

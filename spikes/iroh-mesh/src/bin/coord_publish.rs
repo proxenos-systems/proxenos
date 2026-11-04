@@ -418,14 +418,24 @@ async fn main() -> anyhow::Result<()> {
             if args.previous.is_none()
                 && let Some(coord_response::Body::Newer(n)) = &prefetch.body
             {
-                let served = Membership::decode(&n.snapshot)
-                    .map(|m| m.epoch.to_string())
-                    .unwrap_or_else(|_| "?".to_owned());
-                eprintln!(
-                    "--no-previous claims a first publish, but the coordinator already serves \
-                     epoch {served}: pass the snapshot its boot file holds (self-hosted), or the \
-                     last one you published (hosted), as --previous"
-                );
+                if n.snapshot == snapshot_bytes {
+                    // A retry of a first publish that already landed: there
+                    // is nothing to publish, and no --previous would help
+                    // (this snapshot is not older than itself).
+                    eprintln!(
+                        "--no-previous: the coordinator already holds exactly this snapshot: \
+                         nothing to publish"
+                    );
+                } else {
+                    let served = Membership::decode(&n.snapshot)
+                        .map(|m| m.epoch.to_string())
+                        .unwrap_or_else(|_| "?".to_owned());
+                    eprintln!(
+                        "--no-previous claims a first publish, but the coordinator already \
+                         serves epoch {served}: pass the snapshot its boot file holds \
+                         (self-hosted), or the last one you published (hosted), as --previous"
+                    );
+                }
                 conn.close(proxenos_mesh::CLOSE_SHUTDOWN, b"done");
                 std::process::exit(2);
             }
