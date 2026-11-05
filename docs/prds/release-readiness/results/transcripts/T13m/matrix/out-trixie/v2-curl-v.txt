@@ -1,0 +1,18 @@
+* Uses proxy env variable https_proxy == 'http://127.0.0.1:3203'
+*   Trying 127.0.0.1:3203...
+* CONNECT tunnel: HTTP/1.1 negotiated
+* allocate connect buffer
+* Establish HTTP proxy tunnel to example.com:443
+> CONNECT example.com:443 HTTP/1.1
+> Host: example.com:443
+> User-Agent: curl/8.14.1
+> Proxy-Connection: Keep-Alive
+> 
+< HTTP/1.1 403 destination_not_in_policy
+< Content-Type: text/plain
+< Content-Length: 119
+< Connection: close
+< 
+* CONNECT tunnel failed, response 403
+* closing connection #0
+curl: (56) CONNECT tunnel failed, response 403
