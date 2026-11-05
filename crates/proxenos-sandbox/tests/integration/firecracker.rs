@@ -1215,6 +1215,110 @@ async fn egress_mux_serves_connect_allow_and_deny() {
         .unwrap();
 }
 
+/// `future/0214` on Firecracker: a `DnsAllowList` create registers a
+/// DELIVERING egress notice (the tag-21 slot), so a CONNECT the proxy
+/// refuses over the per-VM `_52001` mux answers a status line that names
+/// the reason AND points at `/run/proxenos/egress-refusal`. The pointer is
+/// read off the wire whole, so a notice that does not deliver (no pointer)
+/// or a reworded line fails it.
+///
+/// The hermetic half of the Firecracker leg: the fake VMM, no KVM, no
+/// guest. The live leg (a real guest reading the file) is owed as
+/// `owed/release-readiness/t13/56`. Prerequisites: Linux (the file's
+/// `#![cfg(target_os = "linux")]`) and the crate's `fc-fake-vmm` binary.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_connect_on_firecracker_points_at_the_notice_and_fills_its_slot() {
+    let fx = build_wired_fixture().await;
+    let policy = localhost_policy(443);
+    let np_cap = issue_network_policy_cap(&fx, &policy).await;
+    let sandbox = fx
+        .backend
+        .create(
+            fx.mint_pass().await,
+            dns_spec(policy),
+            fx.user,
+            None,
+            fx.session,
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(np_cap),
+                ssh_dial: None,
+            },
+        )
+        .await
+        .unwrap();
+    // The fake guest never handshakes, so the create-registered slot is
+    // still pending: the only public observation of it.
+    assert!(
+        fx.backend
+            .teardown_snapshot(sandbox.id)
+            .await
+            .pending_egress_notices,
+        "a wired DnsAllowList create must register an egress notice slot"
+    );
+
+    let mux = mux_path(&fx, sandbox.id, 52001);
+    let (_denied_client, status) = connect_mux_and_request(&mux, "denied.example", 443).await;
+    assert_eq!(
+        status,
+        "HTTP/1.1 403 Forbidden (proxenos: destination_not_in_policy; \
+         why: /run/proxenos/egress-refusal)",
+        "a refusal on a delivering notice names its reason and the file"
+    );
+
+    // The slot holds the line: the guest's handshake takes it as tag 21,
+    // the frame the entrypoint installs as the file. Bounded reads, so a
+    // missing frame fails at once instead of at the slow-timeout.
+    let mut guest = handshake_as_guest(&fx, sandbox.id).await;
+    // Ready may be followed by the SSH client files, skipped once; any other
+    // frame, a second skip, or no frame within 5 s fails, each by name.
+    let mut skipped = 0;
+    let notice = loop {
+        let frame: proxenos_proto::sandbox_control::SandboxControlFrame =
+            tokio::time::timeout(Duration::from_secs(5), guest.recv())
+                .await
+                .expect("the egress notice frame follows Ready promptly")
+                .unwrap()
+                .unwrap();
+        match frame.body {
+            Some(
+                proxenos_proto::sandbox_control::sandbox_control_frame::Body::EgressRefusalNotice(
+                    n,
+                ),
+            ) => break String::from_utf8(n.content).unwrap(),
+            Some(proxenos_proto::sandbox_control::sandbox_control_frame::Body::SshClientFiles(
+                _,
+            )) if skipped == 0 => {
+                skipped += 1;
+                continue;
+            }
+            other => panic!("expected the tag-21 egress notice, got {other:?}"),
+        }
+    };
+    assert_eq!(
+        notice.lines().count(),
+        1,
+        "exactly one notice line, got {notice:?}"
+    );
+    assert!(
+        notice.starts_with("proxenos-egress-refusal/1 at="),
+        "notice grammar, got {notice:?}"
+    );
+    assert!(
+        notice.contains(" group=unlisted reason=destination_not_in_policy meaning=\""),
+        "notice names the group and reason, got {notice:?}"
+    );
+    assert!(
+        !notice.contains("denied"),
+        "the notice must never name the refused host, got {notice:?}"
+    );
+    drop(guest);
+
+    fx.backend
+        .destroy(fx.mint_pass().await, sandbox.id, "done".into())
+        .await
+        .unwrap();
+}
+
 /// `Mount::InferenceSocket` ⇒ `open` called exactly once for this
 /// sandbox, and a mux dial-in is pushed through the channel handle —
 /// bytes proven both directions.
