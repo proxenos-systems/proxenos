@@ -15,18 +15,51 @@
 //! be in the snapshot that admits it — symmetric admission, the join-packet
 //! rule; agora's id must be in that snapshot too, or the DIAL side refuses).
 //!
+//! A publish that REVOKES (future/0056 item 5; release-readiness grant-plane
+//! Part B(ii)) is not durable until the coordinator's boot file is refreshed:
+//! agora keeps membership in RAM and restarts onto that file, so a skipped
+//! refresh admits the revoked device again at the next restart
+//! (`owed/release-readiness/t13/48`). So `publish` states its baseline, the
+//! snapshot that is DURABLE now: `--previous <snapshot.bin>` is the snapshot
+//! agora's boot file holds (self-hosted), or the last snapshot published
+//! (a hosted tenant, which has no boot file); `--no-previous` is the first
+//! publish to a coordinator that holds nothing. When the publish takes a
+//! member key away from that baseline it ends with exit 4 and names the
+//! durable step for the coordinator the operator STATES with `--target
+//! hosted|self-hosted` (required then, refused with usage when absent),
+//! unless the operator passes `--durable-confirmed`. The baseline is a FILE the
+//! operator names, never what the coordinator serves: members re-feed it
+//! within one poll, so it can hold an epoch the boot file never got, and only
+//! the boot file is what agora restarts onto (grant-plane-14, after a
+//! served-epoch heuristic steered the operator away from it). The tool cannot
+//! see the boot file, so `--previous` is the operator's statement and every
+//! verdict here is derived from FILES, which a retry repeats: a verdict taken
+//! from what the coordinator serves would be erased by the run's own install
+//! (grant-plane-15). The one prefetch answer acted on is `Newer` under
+//! `--no-previous`: the coordinator already holds an epoch, so this is no
+//! first publish, and it refuses with usage. `publish` also fetches first on the same
+//! connection (a hosted relay refuses a publish on an unbound session), and
+//! `--voucher <file>` carries a relay voucher on the relay's FIRST connect
+//! (iroh resolves a relay's auth token once, at bind).
+//!
 //! Output contract (the m22 aggregator parses these lines):
 //!   `publish_sent ts_unix_ms=<ms>`
-//!   `RESULT ts_unix_ms=<ms> publish installed epoch=<n>`     (exit 0)
+//!   `RESULT ts_unix_ms=<ms> publish installed epoch=<n>`     (exit 0, or 4 below)
 //!   `RESULT ts_unix_ms=<ms> publish refused reason=<r>`      (exit 3)
+//!   `REVOCATION dropped=<n> newly_revoked=<n> durable=<unconfirmed|confirmed>`
+//!       after an installed publish that takes a key away     (exit 4 if unconfirmed)
 //!   `RESULT ts_unix_ms=<ms> fetch newer epoch=<n> verified=<bool>`
 //!   `RESULT ts_unix_ms=<ms> fetch not_newer|send_me_yours`
 //!   `RESULT ts_unix_ms=<ms> fetch refused reason=<r>`        (all fetch: exit 0)
-//! Transport/protocol failure exits 1; usage exits 2.
+//! Transport/protocol failure exits 1. Usage, and every stated-intent refusal
+//! (a `--previous` that does not decode as a snapshot or is not older than the
+//! published epoch, a revoking publish with no `--target`, a `--no-previous`
+//! the coordinator contradicts, a publish-only flag on `fetch`), exits 2.
 
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use iroh_mesh_spike::publish_diff::{Membership, Revocations, durable_step, revocations};
 use iroh_mesh_spike::snapshot::hex_decode32;
 use prost::Message;
 use proxenos_ipc::{AdmissionHook, IrohTransport, MeshConn, MeshTransport};
@@ -45,7 +78,10 @@ fn usage() -> ! {
         "usage:\n\
          coord-publish publish --snapshot <file> --secret <hex-seed-file> \\\n\
          \x20   --root-pub <file> --agora-id <64-hex | file> \\\n\
-         \x20   [--relay-url <url>] [--lan] [--policy production|allow-dev-software]\n\
+         \x20   (--previous <snapshot.bin> | --no-previous) [--durable-confirmed] \\\n\
+         \x20   [--target hosted|self-hosted]  (required when the publish revokes) \\\n\
+         \x20   (--previous = the snapshot agora's boot file holds now; hosted: the last you published)\n\
+         \x20   [--relay-url <url> [--voucher <file>]] [--lan] [--policy production|allow-dev-software]\n\
          coord-publish fetch --claim-epoch <n> --snapshot <file> --secret <f> \\\n\
          \x20   --root-pub <f> --agora-id <id> [--relay-url <url>] [--lan] [--policy <p>]\n\
          \n\
@@ -69,6 +105,17 @@ struct Args {
     hints: Vec<std::net::SocketAddr>,
     claim_epoch: u64,
     policy: VerifierPolicy,
+    /// `publish`: the signed snapshot the published one replaces.
+    previous: Option<std::path::PathBuf>,
+    /// `--durable-confirmed`: the operator has refreshed the durable copy.
+    durable_confirmed: bool,
+    /// A relay voucher, carried on the relay's first connect.
+    voucher: Option<std::path::PathBuf>,
+    /// `--target hosted|self-hosted`: which coordinator this publish reaches,
+    /// so a revoking publish names the right durable step. STATED, never
+    /// guessed: a hosted relay reached by `--hint` carries no voucher, and a
+    /// self-hosted agora behind a managed relay does. `Some(true)` = hosted.
+    target_hosted: Option<bool>,
 }
 
 fn parse_args() -> Args {
@@ -83,6 +130,9 @@ fn parse_args() -> Args {
     let mut hints: Vec<std::net::SocketAddr> = Vec::new();
     let mut claim_epoch = 0u64;
     let mut policy = VerifierPolicy::AllowDevSoftware;
+    let (mut previous, mut no_previous, mut durable_confirmed, mut voucher) =
+        (None, false, false, None);
+    let mut target_hosted = None;
     while let Some(flag) = args.next() {
         let mut value = || args.next().unwrap_or_else(|| usage());
         match flag.as_str() {
@@ -94,6 +144,17 @@ fn parse_args() -> Args {
             "--lan" => lan = true,
             "--hint" => hints.push(value().parse().unwrap_or_else(|_| usage())),
             "--claim-epoch" => claim_epoch = value().parse().unwrap_or_else(|_| usage()),
+            "--previous" => previous = Some(value().into()),
+            "--no-previous" => no_previous = true,
+            "--durable-confirmed" => durable_confirmed = true,
+            "--voucher" => voucher = Some(value().into()),
+            "--target" => {
+                target_hosted = Some(match value().as_str() {
+                    "hosted" => true,
+                    "self-hosted" => false,
+                    _ => usage(),
+                })
+            }
             "--policy" => {
                 policy = match value().as_str() {
                     "production" => VerifierPolicy::Production,
@@ -113,6 +174,21 @@ fn parse_args() -> Args {
         eprintln!("need --relay-url, --lan, and/or --hint to reach agora");
         usage();
     }
+    // A publish states its baseline, exactly one way; a fetch takes none.
+    if cmd == "publish" && previous.is_some() == no_previous {
+        eprintln!("publish needs exactly one of --previous <snapshot.bin> or --no-previous");
+        usage();
+    }
+    if cmd == "fetch"
+        && (previous.is_some() || no_previous || durable_confirmed || target_hosted.is_some())
+    {
+        eprintln!("--previous, --no-previous, --durable-confirmed and --target are publish-only");
+        usage();
+    }
+    if voucher.is_some() && relay_url.is_none() {
+        eprintln!("--voucher rides a relay: give --relay-url");
+        usage();
+    }
     Args {
         cmd,
         snapshot,
@@ -124,6 +200,10 @@ fn parse_args() -> Args {
         hints,
         claim_epoch,
         policy,
+        previous,
+        durable_confirmed,
+        voucher,
+        target_hosted,
     }
 }
 
@@ -178,6 +258,43 @@ async fn round_trip(conn: &Arc<dyn MeshConn>, req: CoordRequest) -> anyhow::Resu
     .map_err(|_| anyhow::anyhow!("coord round-trip timed out ({PATIENCE:?})"))?
 }
 
+/// The fetch arm's name, for the `prefetch` line.
+fn fetch_arm(resp: &CoordResponse) -> &'static str {
+    match resp.body {
+        Some(coord_response::Body::Newer(_)) => "newer",
+        Some(coord_response::Body::NotNewer(_)) => "not_newer",
+        Some(coord_response::Body::SendMeYours(_)) => "send_me_yours",
+        Some(coord_response::Body::FetchRefused(_)) => "refused",
+        _ => "other",
+    }
+}
+
+/// The revocation line, the durable step for the stated `--target`, and the
+/// exit code: 4 until the operator confirms the durable copy, 0 after.
+fn report_revocation(revoking: &Revocations, confirmed: bool, hosted: bool) -> i32 {
+    println!(
+        "REVOCATION dropped={} newly_revoked={} durable={}",
+        revoking.dropped.len(),
+        revoking.newly_revoked.len(),
+        if confirmed {
+            "confirmed"
+        } else {
+            "unconfirmed"
+        }
+    );
+    for (uuid, endpoint, capability) in &revoking.dropped {
+        println!("  takes away: {uuid} endpoint {endpoint} capability {capability}");
+    }
+    for uuid in &revoking.newly_revoked {
+        println!("  newly revoked: {uuid}");
+    }
+    if confirmed {
+        return 0;
+    }
+    eprintln!("{}", durable_step(hosted));
+    4
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -205,13 +322,65 @@ async fn main() -> anyhow::Result<()> {
         args.policy
     );
 
+    // Judged before any network step: a wrong baseline refuses here.
+    let candidate = Membership::decode(&snapshot_bytes)
+        .map_err(|e| anyhow::anyhow!("--snapshot {}: {e}", args.snapshot.display()))?;
+    let (claim_for_publish, revoking) = match &args.previous {
+        Some(path) => {
+            let previous_bytes =
+                std::fs::read(path).map_err(|e| anyhow::anyhow!("read {}: {e}", path.display()))?;
+            // Naming the wrong file as --previous is a stated-intent error:
+            // exit 2, like the not-older refusal below, never 1 (transport).
+            let previous = match Membership::decode(&previous_bytes) {
+                Ok(previous) => previous,
+                Err(e) => {
+                    eprintln!("--previous {}: {e}", path.display());
+                    std::process::exit(2);
+                }
+            };
+            // A baseline that is not older is a stated-intent error, so it
+            // exits 2 like the other refusals, never 1 (the runbook's reading).
+            match revocations(&previous, &candidate) {
+                Ok(revoking) => (previous.epoch, revoking),
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(2);
+                }
+            }
+        }
+        None => (0, Revocations::default()),
+    };
+    // A revoking publish must say which coordinator it reaches, before any
+    // network step: the durable step differs, and the wrong advice on a hosted
+    // relay (a reload) clears every tenant's epoch floors.
+    if revoking.any() && args.target_hosted.is_none() {
+        eprintln!(
+            "this publish revokes ({} key(s) taken away, {} newly revoked): state the \
+             coordinator with --target hosted|self-hosted",
+            revoking.dropped.len(),
+            revoking.newly_revoked.len()
+        );
+        usage();
+    }
+
     let secret = load_secret(&args.secret)?;
     let agora_id = resolve_id(&args.agora_id)?;
     let relay = match &args.relay_url {
-        Some(url) => iroh::RelayMode::Custom(
-            iroh::RelayMap::try_from_iter([url.as_str()])
-                .map_err(|e| anyhow::anyhow!("--relay-url {url}: {e}"))?,
-        ),
+        Some(url) => {
+            let parsed: iroh::RelayUrl = url
+                .parse()
+                .map_err(|e| anyhow::anyhow!("--relay-url {url}: {e}"))?;
+            let config = iroh::RelayConfig::from(parsed);
+            let config = match &args.voucher {
+                Some(path) => {
+                    let token = std::fs::read_to_string(path)
+                        .map_err(|e| anyhow::anyhow!("read {}: {e}", path.display()))?;
+                    config.with_auth_token(token.trim())
+                }
+                None => config,
+            };
+            iroh::RelayMode::Custom(iroh::RelayMap::from_iter([config]))
+        }
         None => iroh::RelayMode::Disabled,
     };
 
@@ -246,6 +415,51 @@ async fn main() -> anyhow::Result<()> {
 
     let exit = match args.cmd.as_str() {
         "publish" => {
+            // Bind the session first: a hosted relay refuses a publish on an
+            // unbound one. The answer is advisory; the publish decides.
+            let prefetch = round_trip(
+                &conn,
+                CoordRequest {
+                    body: Some(coord_request::Body::Fetch(FetchRequest {
+                        authority_key_sec1: root_pub.clone(),
+                        installed_epoch: claim_for_publish,
+                    })),
+                },
+            )
+            .await?;
+            println!(
+                "prefetch claim_epoch={claim_for_publish} answer={}",
+                fetch_arm(&prefetch)
+            );
+            // `--no-previous` claims a FIRST publish: the coordinator holds
+            // nothing, so the claim-0 prefetch is never answered `Newer`. When
+            // it is, the claim is false (a self-hosted agora cannot even start
+            // without a boot snapshot), and accepting it would let a revoking
+            // publish skip the check above. Refuse before publishing.
+            if args.previous.is_none()
+                && let Some(coord_response::Body::Newer(n)) = &prefetch.body
+            {
+                if n.snapshot == snapshot_bytes {
+                    // A retry of a first publish that already landed: there
+                    // is nothing to publish, and no --previous would help
+                    // (this snapshot is not older than itself).
+                    eprintln!(
+                        "--no-previous: the coordinator already holds exactly this snapshot: \
+                         nothing to publish"
+                    );
+                } else {
+                    let served = Membership::decode(&n.snapshot)
+                        .map(|m| m.epoch.to_string())
+                        .unwrap_or_else(|_| "?".to_owned());
+                    eprintln!(
+                        "--no-previous claims a first publish, but the coordinator already \
+                         serves epoch {served}: pass the snapshot its boot file holds \
+                         (self-hosted), or the last one you published (hosted), as --previous"
+                    );
+                }
+                conn.close(proxenos_mesh::CLOSE_SHUTDOWN, b"done");
+                std::process::exit(2);
+            }
             println!("publish_sent ts_unix_ms={}", now_ms());
             let resp = round_trip(
                 &conn,
@@ -263,7 +477,17 @@ async fn main() -> anyhow::Result<()> {
                         now_ms(),
                         p.epoch
                     );
-                    0
+                    if revoking.any() {
+                        report_revocation(
+                            &revoking,
+                            args.durable_confirmed,
+                            args.target_hosted.expect(
+                                "a revoking publish states --target, checked before the dial",
+                            ),
+                        )
+                    } else {
+                        0
+                    }
                 }
                 Some(coord_response::Body::PublishRefused(r)) => {
                     println!(

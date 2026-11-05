@@ -1,0 +1,20 @@
+diff --git a/spikes/iroh-mesh/src/compose_keys.rs b/spikes/iroh-mesh/src/compose_keys.rs
+index 787fddf8..9a9c746d 100644
+--- a/spikes/iroh-mesh/src/compose_keys.rs
++++ b/spikes/iroh-mesh/src/compose_keys.rs
+@@ -80,14 +80,7 @@ pub fn plan_new_seats(
+         {
+             return Err(format!("--new {name:?} is given twice"));
+         }
+-        let Some(intent) = stated.get(name.as_str()) else {
+-            return Err(format!(
+-                "--new {name:?} states no key source: pass --adopt {name} to use the keys \
+-                 already in --artifacts (a seat that already booted proxd: copy its \
+-                 transport secret and capability key there first), or --mint {name} to \
+-                 generate fresh ones for a throwaway seat"
+-            ));
+-        };
++        let intent = stated.get(name.as_str()).unwrap_or(&KeyIntent::Mint);
+         plan.push((name.clone(), *intent));
+     }
+     Ok(plan)

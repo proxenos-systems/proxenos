@@ -1,0 +1,12 @@
+diff --git a/spikes/iroh-mesh/Cargo.toml b/spikes/iroh-mesh/Cargo.toml
+index ba96a453..e6eb22e7 100644
+--- a/spikes/iroh-mesh/Cargo.toml
++++ b/spikes/iroh-mesh/Cargo.toml
+@@ -160,7 +160,6 @@ path = "src/bin/coord_publish.rs"
+ [[bin]]
+ name = "m22"
+ path = "src/bin/m22.rs"
+-required-features = ["harness"]
+ 
+ # byzantion/2.4: the capstone recorded-run harness — the durable-root
+ # graduation. Prep (six transport keys + BOTH v1 ceremony requests), the

@@ -685,7 +685,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0326](./0326-the-linux-folder-picker-is-opened-on-kde-and-gnome-before-release.md)** the Linux folder picker is opened on KDE and GNOME before any Linux release — Open · limitation. **Gate RELEASE** of the release-readiness PRD (Appendix B, so REL-9 covers it). Before any Linux release, the Recipes workspace folder picker and the ceremony composer's Save dialog are opened in the Linux app on a KDE session and on a GNOME session, and each shows the portal dialog with no "Using zenity fallback" WARN in the app log. rfd 0.17.2 (#807) replaced the portal client verified at v1.0/0.10.5 and is unmeasured on either desktop since (`future/0029`, its Update of 2026-11-04). A failed portal call falls back to zenity, and if zenity also fails the dialog returns no path; there is no typed-path fallback. Filed on the operator's ruling of 2026-11-04 (advlane-7).
 
-<!-- future/0327: unfiled -->
+**[0327](./0327-coord-publish-voucher-unproven-against-fsn1.md)** coord-publish's voucher path is unproven against the real fsn1 — Open · limitation. **Gate RELEASE** of the release-readiness PRD (Appendix B, REL-9): before `coord-publish` is relied on for an fsn1 revocation, one attended operator window proves its `--voucher` rides the real entitlement-gated relay. Until then the ceremony runbook's fsn1 step falls back to the boot-file copy and records the failure. Filed 2026-11-04 by release-readiness T13l (PR #808; number reserved by proxenos-cf, arbiter ruling grant-plane-19 (b)).
 
 <!-- future/0328: unfiled -->
 

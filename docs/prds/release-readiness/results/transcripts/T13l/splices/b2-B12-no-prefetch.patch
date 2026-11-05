@@ -1,0 +1,22 @@
+diff --git a/spikes/iroh-mesh/src/bin/coord_publish.rs b/spikes/iroh-mesh/src/bin/coord_publish.rs
+index 438698dd..b1d5c4c2 100644
+--- a/spikes/iroh-mesh/src/bin/coord_publish.rs
++++ b/spikes/iroh-mesh/src/bin/coord_publish.rs
+@@ -396,16 +396,7 @@ async fn main() -> anyhow::Result<()> {
+         "publish" => {
+             // Bind the session first: a hosted relay refuses a publish on an
+             // unbound one. The answer is advisory; the publish decides.
+-            let prefetch = round_trip(
+-                &conn,
+-                CoordRequest {
+-                    body: Some(coord_request::Body::Fetch(FetchRequest {
+-                        authority_key_sec1: root_pub.clone(),
+-                        installed_epoch: claim_for_publish,
+-                    })),
+-                },
+-            )
+-            .await?;
++            let prefetch = CoordResponse::default();
+             println!(
+                 "prefetch claim_epoch={claim_for_publish} answer={}",
+                 fetch_arm(&prefetch)

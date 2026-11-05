@@ -1,0 +1,20 @@
+diff --git a/spikes/iroh-mesh/src/bin/coord_publish.rs b/spikes/iroh-mesh/src/bin/coord_publish.rs
+index cc812560..30cb92a9 100644
+--- a/spikes/iroh-mesh/src/bin/coord_publish.rs
++++ b/spikes/iroh-mesh/src/bin/coord_publish.rs
+@@ -331,13 +331,8 @@ async fn main() -> anyhow::Result<()> {
+                 std::fs::read(path).map_err(|e| anyhow::anyhow!("read {}: {e}", path.display()))?;
+             // Naming the wrong file as --previous is a stated-intent error:
+             // exit 2, like the not-older refusal below, never 1 (transport).
+-            let previous = match Membership::decode(&previous_bytes) {
+-                Ok(previous) => previous,
+-                Err(e) => {
+-                    eprintln!("--previous {}: {e}", path.display());
+-                    std::process::exit(2);
+-                }
+-            };
++            let previous = Membership::decode(&previous_bytes)
++                .map_err(|e| anyhow::anyhow!("--previous {}: {e}", path.display()))?;
+             // A baseline that is not older is a stated-intent error, so it
+             // exits 2 like the other refusals, never 1 (the runbook's reading).
+             match revocations(&previous, &candidate) {

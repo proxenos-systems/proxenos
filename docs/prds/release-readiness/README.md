@@ -4452,6 +4452,134 @@ predictions are under `results/transcripts/T13k/splices/`; the runs' verdicts ar
   back to whole-policy, `23798dc96f902830`) discriminate `20261104-060646Z-9740-000000` MET,
   1 / 1.
 
+*Close texts (2026-11-04, release-readiness/T13l — the referenced form, as T9's block above:
+the item below is indexed by `results/T13l.jsonl`, registered in
+`results/evidence-registry.json`. Branch `release-readiness/grant-plane`, PR #808. Only items 1
+and 5 of the future are closed here; its header keeps `Status: Open` for items 2–4 and 6. A
+non-author verifier chose and made every splice and froze its predictions before any run, in
+seven fresh batches. panoptest 0.6.0-dev on mac-dev (`804cc6b`).)*
+
+- **future/0056 — items 1 and 5: the composer states each new seat's key source; a revoking
+  publish names its durable step**
+  - **What shipped.**
+    - Item 1: `mesh-root compose-request --new <p>` takes exactly one of
+      `--mint <p>` (no key for `<p>` may exist) or `--adopt <p>` (both secrets
+      must exist; a public file that contradicts them refuses). It never infers
+      the source from what `--artifacts` holds (`spikes/iroh-mesh/src/compose_keys.rs`).
+      Every fallible step runs before the first key is written. `--out` is
+      claimed before any mint, and a failed run removes exactly the files it
+      created.
+    - Item 5: `coord-publish publish` states its baseline, `--previous` (the
+      snapshot agora's boot file holds; for a hosted tenant, the last one
+      published) or `--no-previous`. A publish that takes a member key away
+      (a (uuid, endpoint, capability) row; a re-key on either key counts)
+      exits 4 and names the stated `--target`'s durable step until
+      `--durable-confirmed`. Neither target's text advises a reload: a hosted
+      SIGHUP clears every tenant's epoch floors. `publish` fetches first on the
+      same connection, and `--voucher` rides the relay's first connect
+      (`src/bin/coord_publish.rs`, `src/publish_diff.rs`).
+    - Gate and CI now run these pins: the "spike pins (ceremony tools)" step.
+      It builds only the lib, `mesh-root` and `coord-publish`: the 13 historical
+      harness and probe bins need `--features harness` (grant-plane-25), and
+      `autobins = false` keeps an undeclared bin from building at all
+      (grant-plane-27).
+  - **Rulings** (the operator and the arbiter, 2026-11-04; grant-plane-2 to -19
+    in the questions file):
+    - item 1 is a stated source per petname (the future's `--member` /
+      `--new-member` split, reshaped as `--mint` / `--adopt`);
+    - item 5 is (b) narrowed: the publisher is loud, and agora's RAM-only state
+      is untouched, so no ZDR change;
+    - `--previous` is DEFINED as the boot file's snapshot, after two
+      network-derived heuristics (a served-epoch refusal, a `STALE` verdict)
+      were found wrong and deleted;
+    - the restart window that remains is an accepted risk for the release
+      (Appendix B), `owed/release-readiness/t13/48`.
+  - **Deviations.**
+    - Items 2-4 and 6 (the `--baseline` diff, a `mesh identity` read,
+      seat-owned capability keys, fan-out) are not built; future/0056 stays
+      Open for them, not release-gating.
+    - The voucher is proven against a LOCAL entitlement-gated relay, not fsn1.
+      The attended fsn1 check is future/0327.
+    - The seven milestone harnesses that drive `coord-publish` predate the
+      stated baseline: `owed/release-readiness/t13/51`.
+    - Residual (grant-plane-28): `autoexamples`, `autotests` and `autobenches`
+      stay on in the spike. Both gate steps name their targets; an unfiltered
+      `cargo test` of the spike would build an undeclared example or test.
+  - **Measured** (mac-dev loopback, one run each). After a relay restart, a
+    revoked member with a retained self-including snapshot is admitted again
+    until a member in both epochs re-feeds. That member's fetch and publish
+    take 3.42 ms hosted and 3.38 ms self-hosted. The field window is DERIVED,
+    not measured: ≤ ~105 s per online such member, and unbounded with none
+    (`crates/proxenos-agora/tests/coord/main.rs`, the two `*readmits*` pins).
+  - **Pinned by** (each red under its splice; `discriminate-spike` unless noted;
+    the non-author verifier's batches at 330cbc45, 0b06b7f1, e85deef4, 95e513c1,
+    e426d72a, 29f168ac and c2ebb0fe):
+    - the restart exposure, hosted and self-hosted (`discriminate`): S1
+      (`2b5c5a12f8252d75`) `20261104-215930Z-63137-000000` and S2
+      (`a3686faf14cadf50`) `20261104-215949Z-65968-000000`, MET 1/1 each at
+      330cbc45; control `20261104-220003Z-67649-000000` VIOLATED.
+    - item 1 at 330cbc45: S4 (`ab16f0c45df02af9`)
+      `20261104-220034Z-73856-000000`, S5 (`17eb645d044e8f45`)
+      `20261104-220043Z-74681-000000` (2/2), S6 (`00099dfaa8179e9b`)
+      `20261104-220054Z-75565-000000`, MET; control
+      `20261104-220142Z-85052-000000` VIOLATED.
+    - item 1 at 0b06b7f1: B1 (`a3d431494544a75d`)
+      `20261104-224838Z-92843-000000`, B2 (`42e600d8255e63c2`)
+      `20261104-224845Z-93654-000000`, B3 (`cf933421d1555f4d`)
+      `20261104-224852Z-95558-000000`, B4 (`4f4f000d9295eb66`)
+      `20261104-224900Z-96996-000000`, MET 1/1.
+    - item 5 at 0b06b7f1: B6 the no-reload texts (`967ae8673e111e4a`)
+      `20261104-224938Z-99259-000000`, B7 the capability column in the diff
+      (`2ad741de55402ccb`) `20261104-224945Z-99893-000000`, B8 `--target`
+      (`77e37b4077ff47f0`) `20261104-225013Z-2121-000000`, B9/B9b
+      `--no-previous` (`4d16571fd59722c8`, `a3349a82757375e4`)
+      `20261104-225052Z-9777-000000` / `20261104-225054Z-11353-000000`,
+      B10/B10b the boot-file baseline past a served epoch (`d5934f27d253ea4e`,
+      `2eddd95cae8d30dd`) `20261104-225057Z-13112-000000` /
+      `20261104-225059Z-14630-000000`, B12 the prefetch (`320d834dae7f14f8`)
+      `20261104-225102Z-16316-000000`, B14 the retry text (`3e23dc9523ea1e3d`)
+      `20261104-225104Z-17636-000000`, MET 1/1 each; control
+      `20261104-225119Z-20134-000000` VIOLATED 116/116.
+    - the gate step: with B6's patch, `scripts/gate.sh fast` read
+      `FAIL  spike pins (ceremony tools)`; unspliced, `PASS`.
+    - at e85deef4: C1 the voucher through the gated relay
+      (`d3637ba63a2586c2`) `20261104-225926Z-87927-000000`, C2 the decode's
+      capability column (`a5588fd11ef2cb83`) `20261104-230024Z-91518-000000`,
+      C3 `--mint`/`--adopt` without `--new` (`f792b885152cad06`)
+      `20261104-230040Z-92277-000000`, C4 the exit 4 (`a0eee5a776fbd165`)
+      `20261104-230110Z-93480-000000`, MET 1/1 each; control
+      `20261104-230121Z-94033-000000` VIOLATED.
+    - at 95e513c1 (the `/review xhigh fable` round's fixes): D1A the
+      not-older `--previous` exits 2 (`69511103f537b1b5`)
+      `20261104-233743Z-56097-000000`, D1B `fetch` refuses `--target`
+      (`8f8194d5fb2daeda`) `20261104-233805Z-57354-000000`, D2 `--adopt`
+      back-fills missing public files (`4636941a142beea4`)
+      `20261104-233848Z-58349-000000`, MET 1/1 each; control
+      `20261104-233905Z-59410-000000` VIOLATED. A write that fails after
+      `create_new` is recorded before its bytes are written: that line is
+      unobserved (a failure there cannot be injected without a race).
+    - at e426d72a (the delta round's fixes): E1A a `--previous` that does not
+      decode exits 2 (`b270467744626eef`) `20261104-235408Z-14008-000000`, E1B
+      the fetch guard names the publish-only flags (`e31e3c26831d382a`)
+      `20261104-235421Z-14367-000000`, MET 1/1 each; control
+      `20261104-235428Z-14671-000000` VIOLATED. E3: with the no-reload splice,
+      `scripts/gate.sh fast` read `FAIL  spike pins (ceremony tools)`;
+      unspliced, `PASS`.
+    - at 29f168ac: G1 m15 behind the harness gate (`2be71164c1e2f285`)
+      `20261105-000307Z-70608-000000`, G2 a public file that appeared after
+      judging refuses the back-fill (`62f9e694afbc8a24`)
+      `20261105-000319Z-71070-000000`, MET 1/1 each; control
+      `20261105-000330Z-71436-000000` VIOLATED.
+    - at c2ebb0fe: H1 `autobins = false` removed (`23c45c33aa7350e7`)
+      `20261105-005548Z-33966-000000`, H2 a harness bin without the feature
+      (`986f622f20a3d485`) `20261105-005559Z-34244-000000`, MET 1/1 each;
+      control `20261105-005610Z-34503-000000` VIOLATED. H3: an undeclared
+      `src/bin/<dir>/main.rs` holding `compile_error!` leaves the spike-pins
+      step green (`ccbb93d327fe1c58`), and the same file with autobins on fails
+      the build (`e7687889ac34388f`).
+    - Batch 1's S3, S7, S8A, S8B and S9 are superseded by B4, B7, B12, C4 and
+      B6, and batch 6's G1 by H2, because those pins' bodies changed.
+
 *Close texts (2026-11-04, release-readiness/T13m — the referenced form, as T13j's block above:
 the item below is indexed by `results/T13m.jsonl`, registered in
 `results/evidence-registry.json`. Branch `release-readiness/refusal-legibility` from main
@@ -4819,7 +4947,13 @@ validity — R4) · 0157 (a seat stays off the mesh after its network returns �
 F1) · 0197 (the app keeps a dead daemon session — F2).
 
 **Gate RELEASE:** 0056 (the composer's silent-mint default; a skipped
-boot-file refresh) · 0073 (a CLI-launched sandbox loses egress when its
+boot-file refresh — items 1 and 5 Resolved 2026-11-04, T13l: `compose-request
+--new` states its key source, and a revoking `coord-publish` exits 4 naming the
+durable step; the restart window that remains is an accepted risk for the
+release, owed/release-readiness/t13/48: after an agora restart a revoked device
+can be admitted again until a member in both its old and the current epoch
+reconnects — measured 3.42 ms for that member's fetch and publish, a window
+derived at ≤ ~105 s per online such member and unbounded with none) · 0073 (a CLI-launched sandbox loses egress when its
 launcher exits — accepted risk 2026-10-18; the CLI now ends an orphan
 from any owner session, T13) · 0102 (coordinator carriage of grant sets) ·
 0112 (noncanonical host names — Resolved 2026-10-29, T13g) · 0118 (a stop failure retires a live sandbox —
@@ -4844,7 +4978,10 @@ keys re-made on new hosts after RUSTSEC-2026-0387) · 0326 (the Linux picker
 opened on KDE and GNOME after rfd 0.17) · via T8:
 0188, 0189, 0190 · 0268 (per-harness OS names key off a stable recipe id;
 with it, an audit row that says what a recipe change changed and a
-virtualized-only mark — hoisted 2026-10-18).
+virtualized-only mark — hoisted 2026-10-18) · 0327 (coord-publish's
+`--voucher` is unproven against the real fsn1: one attended `coord-publish
+fetch` with the operator's voucher, its RESULT line recorded — filed by T13l,
+2026-11-04).
 
 **Tracks (not gates):** T1+T2: 0041 (§1), 0067, 0215 (R4b) · T3: 0062,
 0131, 0173 (0068 → a later branding pass, ruled 2026-10-12) · T4: 0065, 0141,

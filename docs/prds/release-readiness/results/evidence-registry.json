@@ -102,6 +102,10 @@
       "id_pattern": "F(?:2|6|7|10)",
       "anchor": "*Close texts (2026-11-04, release-readiness/T13k — "
     },
+    "T13l": {
+      "id_pattern": "future/\\d{4}",
+      "anchor": "*Close texts (2026-11-04, release-readiness/T13l — "
+    },
     "T13m": {
       "id_pattern": "future/\\d{4}",
       "anchor": "*Close texts (2026-11-04, release-readiness/T13m — "

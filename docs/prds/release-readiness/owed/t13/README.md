@@ -97,13 +97,13 @@
 
 **[47](./47-evidence-verdicts-refuses-an-odin-run-rooted-via-home.md)** `evidence.mjs verdicts` refuses every odin run whose root was given via /home — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t13/48: unfiled -->
+**[48](./48-a-restarted-relay-is-refilled-by-a-revoked-members-retained-snapshot.md)** a restarted relay is refilled by a revoked member's retained snapshot — Owed · defect · moderate · later-phase.
 
 **[49](./49-a-vm-sandboxs-workload-can-forge-its-refusal-notices.md)** a VM sandbox's workload can forge its refusal notices — Owed · defect · moderate · later-phase.
 
 **[50](./50-evidence-verdicts-shortening-left-boundary-on-escaped-and-windows-spellings.md)** `evidence.mjs verdicts`: the shortening's left boundary on escaped and Windows spellings — Owed · defect · low · second-opinion.
 
-<!-- owed/release-readiness/t13/51: unfiled -->
+**[51](./51-the-milestone-harnesses-predate-coord-publishs-stated-baseline.md)** the milestone harnesses predate coord-publish's stated baseline — Owed · limitation · cost.
 
 **[52](./52-the-hcs-guest-cannot-hold-the-egress-refusal-notice.md)** the HCS guest cannot hold the egress refusal notice — Owed · limitation · later-phase.
 
@@ -117,7 +117,7 @@
 
 **[57](./57-no-live-pin-asserts-the-pointer-bearing-refusal-status-line.md)** no live pin asserts the pointer-bearing refusal status line — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t13/58: unfiled -->
+**[58](./58-the-self-hosted-linux-guests-pre-job-floor-is-below-one-linux-jobs-need.md)** the self-hosted linux guests' pre-job floor is below one linux job's need — Owed · limitation · later-phase.
 
 <!-- owed/release-readiness/t13/59: unfiled -->
 

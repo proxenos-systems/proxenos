@@ -68,9 +68,12 @@ jobs:
     steps:
       - name: Free up runner disk
         # As in ci.yml's `linux`: target/ outgrows the runner's root volume.
+        # Both lines, as there: main's refresh ended at 4.0 GiB free (run
+        # 41940886090) before the spike pins' build joined it.
         run: |
           df -h /
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/share/swift /usr/lib/jvm /usr/local/share/powershell /usr/share/miniconda /usr/local/julia* /usr/lib/google-cloud-sdk /opt/microsoft /usr/local/share/chromium /opt/az
           df -h /
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust toolchain (rust-toolchain.toml)
@@ -113,6 +116,13 @@ jobs:
           cargo check --manifest-path spikes/iroh-mesh/Cargo.toml
           --lib --bin mesh-root --example verify_snapshot
           --example verify_grant_set --example dump_members
+      # The spike pins' build: like the lane's step, the lib, mesh-root and
+      # coord-publish (the harness bins need `--features harness`).
+      - name: spike pins build (the ceremony tools' tests, --no-run)
+        if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
+        run: >-
+          cargo test --manifest-path spikes/iroh-mesh/Cargo.toml
+          --lib --test compose_mint --test coord_publish_hosted --no-run
       - name: build the tests (nextest --no-run)
         if: ${{ !cancelled() && steps.cache.outputs.cache-hit != 'true' }}
         run: cargo nextest run --workspace --exclude proxenos-factor --exclude proxenos-piv-card --profile ci --no-run

@@ -255,9 +255,17 @@ jobs:
     steps:
       - name: Free up runner disk
         # The linux job builds + embeds the real ~94 MB base image across every
-        # clippy/test/doc artifact; target/ is borderline on the ~14 GB runner
-        # root volume and the final `doc` step ENOSPC'd. Reclaim the big unused
-        # preinstalled SDKs (~20 GB). df bookends document the headroom in the log.
+        # clippy/test/doc artifact; target/ is borderline on the runner's root
+        # volume (72 GB, ~13 GB free at job start) and the final `doc` step
+        # ENOSPC'd. Reclaim the big unused preinstalled SDKs (~22 GB). df
+        # bookends document the headroom in the log.
+        # The second line (~11 GB: 37G used after this step without it, 26G
+        # with it; runs 42000084266, 42005743048) went in when queue runs
+        # ended at 2.7 GiB free and #808's spike pins (~3.4 GB) left the late
+        # no-mesh step without room. It removes toolchains no step of this job
+        # runs: swift, java, pwsh (/opt/microsoft, with Edge; its modules are
+        # /usr/local/share/powershell), conda, julia, gcloud, chromium, az.
+        # The job's own python3, node and podman are elsewhere and stay.
         #
         # Hosted only: these are Ubuntu-image paths, and `sudo rm -rf` against a
         # persistent host we own is simply wrong.
@@ -265,14 +273,15 @@ jobs:
         run: |
           df -h /
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/share/swift /usr/lib/jvm /usr/local/share/powershell /usr/share/miniconda /usr/local/julia* /usr/lib/google-cloud-sdk /opt/microsoft /usr/local/share/chromium /opt/az
           df -h /
       # `clean` defaults to true, which runs `git clean -ffdx` — and the -x
       # deletes IGNORED files, i.e. target/. On a persistent runner that would
       # discard the warm build cache on every single run, which is the entire
       # reason for moving the job. .gitignore:4 is a bare `target`, matching
-      # `target`, `ee/target` AND
+      # `target`, `ee/target`, `spikes/iroh-mesh/target` AND
       # crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target, so the
-      # reset below drops stale untracked files while preserving all three.
+      # reset below drops stale untracked files while preserving all four.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           clean: ${{ runner.environment == 'github-hosted' }}
@@ -460,6 +469,19 @@ jobs:
           cargo check --manifest-path spikes/iroh-mesh/Cargo.toml
           --lib --bin mesh-root --example verify_snapshot
           --example verify_grant_set --example dump_members
+      - name: spike pins (the ceremony tools' tests)
+        # The check above only compiles the ceremony tools; these are their
+        # pins: the composer's --mint/--adopt refusals and write order, and
+        # coord-publish's revocation exit, --target and --previous refusals and
+        # no-reload advice (future/0056 items 1 and 5; operator ruling
+        # grant-plane-17). An integration test makes cargo build every bin
+        # the package declares (for CARGO_BIN_EXE_*), so the 13 historical
+        # harness and probe bins are `required-features = ["harness"]`
+        # (grant-plane-25): this builds only the lib, mesh-root and
+        # coord-publish. Mirrors the step in scripts/gate.sh.
+        run: >-
+          cargo test --manifest-path spikes/iroh-mesh/Cargo.toml
+          --lib --test compose_mint --test coord_publish_hosted
       - name: test (nextest, serial-sandboxes enforced)
         # PROXENOS_REQUIRE_LANDLOCK turns every `DEFERRED[landlock-unenforceable]`
         # self-skip into a hard failure. The 9p share-confinement tests are the

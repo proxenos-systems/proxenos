@@ -27,10 +27,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-# Low-free-space threshold in GiB. Hosted runners start around 14 GiB free after
-# the SDK purge and this job builds a ~94 MB base image into every artifact, so
-# the default is set where there is still room to react rather than where the
-# build has already failed.
+# Low-free-space threshold in GiB. The hosted `linux` job starts with ~47 GiB
+# free of 72 after the SDK purge, uses ~36 GiB, and builds a ~94 MB base image
+# into every artifact (ci.yml's "Free up runner disk"; run 42005743048 ended at
+# 11 GiB free), so the default is set where there is still room to react rather
+# than where the build has already failed.
 warn_free_gib="${CI_CACHE_WARN_FREE_GIB:-6}"
 
 echo "== filesystem =="
@@ -39,7 +40,7 @@ df -h .
 echo
 echo "== build caches =="
 total_kib=0
-for d in target ee/target crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target ios/mesh-cert-ffi/target macos/proxenos-factor-ffi/target "${CARGO_HOME:-$HOME/.cargo}" "$HOME/ci-app-cache" \
+for d in target ee/target spikes/iroh-mesh/target crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target ios/mesh-cert-ffi/target macos/proxenos-factor-ffi/target "${CARGO_HOME:-$HOME/.cargo}" "$HOME/ci-app-cache" \
          "$HOME/Library/Developer/CoreSimulator" "$HOME/Library/Developer/XCTestDevices" "$HOME/Library/Logs/CoreSimulator"; do
     if [ -d "$d" ]; then
         # -x so a bind-mounted or symlinked CARGO_HOME cannot inflate the total
