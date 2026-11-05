@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Proxenos Systems PBC -->
 
-# `ios/` — Proxenos Root (the phone-held root of trust) and its Rust FFI
+# `ios/` — LLM Root (the phone-held root of trust) and its Rust FFI
 
 Three pieces, one build order:
 
@@ -33,10 +33,11 @@ runtime-settable entitlement origin is a phishing primitive
 
 Beta alone sets `PROXENOS_RING_BETA`. That flag selects the beta arm of the
 one `#if` block in `EntitlementClient.swift` (the origin) and the one in
-`Subscription.swift` (the product id), names the app "Root Beta" on the home
-screen, selects the `AppIconBeta` set, and shows the beta ring banner on every
-screen and sheet, the system file picker excepted (`RingBanner.swift`). The
-icon is a circle in the ring's colour: production blue `#007BA7` (`AppIcon`),
+`Subscription.swift` (the product id), selects the `AppIconBeta` set, and
+shows the beta ring banner on every screen and sheet, the system file picker
+excepted (`RingBanner.swift`). Every configuration names the app "LLM Root"
+on the home screen; the beta is told apart by its icon and the banner. The
+icon is the symbolon mark in the ring's colour: production blue `#007BA7` (`AppIcon`),
 beta purple `#8A5BC7` (`AppIconBeta`), each with the asset catalog's three
 iOS appearances (light on white with no alpha, dark and tinted on a
 transparent background). `ios/tools/make-app-icons.py` writes all six PNGs;
