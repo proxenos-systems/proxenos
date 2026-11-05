@@ -60,9 +60,9 @@ impl EgressGroup {
     ];
 
     /// The group's id — the ONE mapping for any wire, file or display key.
-    /// Append-only once released: a new group adds a string, never renames
-    /// one (renames stay free until a release or `future/0214`'s file
-    /// exposes them). Never `{:?}` a group into a log line or a wire field.
+    /// Append-only: a new group adds a string, never renames one, because
+    /// `/run/proxenos/egress-refusal` exposes the ids to every sandbox
+    /// (`future/0214`). Never `{:?}` a group into a log line or a wire field.
     pub const fn as_str(self) -> &'static str {
         match self {
             EgressGroup::Node => "node",
@@ -88,12 +88,15 @@ impl EgressGroup {
         if port != 443 {
             return None;
         }
-        EgressGroup::ALL.into_iter().find(|group| {
-            group
-                .hosts()
-                .iter()
-                .any(|own| DnsHostPattern::Exact((*own).to_owned()).matches(host))
-        })
+        // Normalized once (the same lowercase, trailing dot and host grammar
+        // `DnsHostPattern::matches` applies); a glob or a malformed host is no
+        // group's.
+        let Ok(DnsHostPattern::Exact(host)) = DnsHostPattern::parse(host) else {
+            return None;
+        };
+        EgressGroup::ALL
+            .into_iter()
+            .find(|group| group.hosts().contains(&host.as_str()))
     }
 
     /// The name a developer recognizes, with the tools it serves.

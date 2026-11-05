@@ -200,28 +200,20 @@ pub(super) async fn serve<S>(
     //    are inside `permits`. A `.mesh` host must ALSO pass the whole-
     //    request, whole-policy check (P5-2a; the Codex review's Q4).
     if admitting.is_none() || (mesh && seat.is_none()) {
-        emit_denied(
+        refuse(
             proxy,
             sandbox_id,
             &reg,
+            &mut client,
             &target.host,
             target.port,
             protocol,
             &event_id,
             "destination_not_in_policy",
+            Refused::Final,
             started_wall,
         )
         .await;
-        let _ = client
-            .write_all(
-                refusal_status_line(
-                    Refused::Final,
-                    "destination_not_in_policy",
-                    reg.notice.delivers(),
-                )
-                .as_bytes(),
-            )
-            .await;
         return;
     }
 
@@ -252,23 +244,20 @@ pub(super) async fn serve<S>(
                 reason,
             )
             .await;
-            emit_denied(
+            refuse(
                 proxy,
                 sandbox_id,
                 &reg,
+                &mut client,
                 &target.host,
                 target.port,
                 protocol,
                 &event_id,
                 reason,
+                Refused::Final,
                 started_wall,
             )
             .await;
-            let _ = client
-                .write_all(
-                    refusal_status_line(Refused::Final, reason, reg.notice.delivers()).as_bytes(),
-                )
-                .await;
             return;
         }
     };
@@ -292,24 +281,20 @@ pub(super) async fn serve<S>(
                     warn_if_revoked(proxy, &reg, sandbox_id, RevokedGrant::SshDial, dial, reason)
                         .await;
                 }
-                emit_denied(
+                refuse(
                     proxy,
                     sandbox_id,
                     &reg,
+                    &mut client,
                     &target.host,
                     target.port,
                     protocol,
                     &event_id,
                     reason,
+                    Refused::Final,
                     started_wall,
                 )
                 .await;
-                let _ = client
-                    .write_all(
-                        refusal_status_line(Refused::Final, reason, reg.notice.delivers())
-                            .as_bytes(),
-                    )
-                    .await;
                 return;
             }
         },
@@ -326,24 +311,20 @@ pub(super) async fn serve<S>(
         Some(seat) => match mesh_local_rungs(proxy, sandbox_id, &reg, seat) {
             Ok(leg) => Some(leg),
             Err(reason) => {
-                emit_denied(
+                refuse(
                     proxy,
                     sandbox_id,
                     &reg,
+                    &mut client,
                     &target.host,
                     target.port,
                     protocol,
                     &event_id,
                     reason,
+                    Refused::Final,
                     started_wall,
                 )
                 .await;
-                let _ = client
-                    .write_all(
-                        refusal_status_line(Refused::Final, reason, reg.notice.delivers())
-                            .as_bytes(),
-                    )
-                    .await;
                 return;
             }
         },
@@ -378,18 +359,6 @@ pub(super) async fn serve<S>(
         match judged {
             Ok(addrs) => Some(addrs),
             Err(reason) => {
-                emit_denied(
-                    proxy,
-                    sandbox_id,
-                    &reg,
-                    &target.host,
-                    target.port,
-                    protocol,
-                    &event_id,
-                    reason,
-                    started_wall,
-                )
-                .await;
                 // A resolution failure may be transient (a resolver timeout,
                 // SERVFAIL): it answers `502` as a failed upstream did before
                 // future/0158, so a client that retries on 5xx still retries
@@ -400,11 +369,20 @@ pub(super) async fn serve<S>(
                 } else {
                     Refused::Final
                 };
-                let _ = client
-                    .write_all(
-                        refusal_status_line(answer, reason, reg.notice.delivers()).as_bytes(),
-                    )
-                    .await;
+                refuse(
+                    proxy,
+                    sandbox_id,
+                    &reg,
+                    &mut client,
+                    &target.host,
+                    target.port,
+                    protocol,
+                    &event_id,
+                    reason,
+                    answer,
+                    started_wall,
+                )
+                .await;
                 return;
             }
         }
@@ -440,23 +418,20 @@ pub(super) async fn serve<S>(
                 reason,
             )
             .await;
-            emit_denied(
+            refuse(
                 proxy,
                 sandbox_id,
                 &reg,
+                &mut client,
                 &target.host,
                 target.port,
                 protocol,
                 &event_id,
                 reason,
+                Refused::Final,
                 started_wall,
             )
             .await;
-            let _ = client
-                .write_all(
-                    refusal_status_line(Refused::Final, reason, reg.notice.delivers()).as_bytes(),
-                )
-                .await;
             return;
         }
     }
@@ -1346,10 +1321,13 @@ async fn emit_allowed(
     .await;
 }
 
-/// The denied row — the audit entry and its `network_connections` mirror —
-/// and then the sandbox's egress refusal notice line (`future/0214`): every
-/// refusal with a denied row writes a notice line, and only those do (the
-/// status line's `points_to_notice`). Returns once the notice is published.
+/// A refusal before `allowed`: the denied row — the audit entry and its
+/// `network_connections` mirror — then the sandbox's egress refusal notice
+/// line (`future/0214`), then the answer. Every refusal with a denied row
+/// writes a notice line, and only those do, so this is the ONE site that
+/// decides whether a status line points at the notice: where the notice is
+/// delivered (`EgressNotice::delivers`, never on HCS). The answer is written
+/// once the notice is published.
 /// On the container tier that is the rename into the control directory, so
 /// there a refusal is never answered before its line is readable. On AVF and
 /// Firecracker it is the latest-value slot: the tag-21 frame, and so the
@@ -1358,17 +1336,21 @@ async fn emit_allowed(
 /// publish is logged and changes nothing: the notice is legibility, never a
 /// control.
 #[allow(clippy::too_many_arguments)]
-async fn emit_denied(
+async fn refuse<S>(
     proxy: &EgressProxy,
     sandbox_id: SandboxId,
     reg: &RegisteredPolicy,
+    client: &mut S,
     host: &str,
     port: u16,
     protocol: &str,
     event_id: &str,
     reason: &'static str,
+    answer: Refused,
     started_at: OffsetDateTime,
-) {
+) where
+    S: AsyncWrite + Unpin,
+{
     let payload = audit_proto::NetworkConnectionDeniedPayload {
         event_id: event_id.to_string(),
         denial_reason: reason.to_string(),
@@ -1404,6 +1386,9 @@ async fn emit_denied(
             "egress refusal notice not published; the refusal stands"
         );
     }
+    let _ = client
+        .write_all(refusal_status_line(answer, reason, reg.notice.delivers()).as_bytes())
+        .await;
 }
 
 #[allow(clippy::too_many_arguments)]
