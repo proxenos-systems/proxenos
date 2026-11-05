@@ -525,6 +525,35 @@ mod tests {
         );
     }
 
+    /// A public file that appears AFTER an `--adopt` seat was judged makes
+    /// `write_public` refuse, untouched and unrecorded, instead of being left
+    /// beside the secrets unchecked. The test orders the steps itself, so the
+    /// window the composer cannot close is driven here without a race (batch-5
+    /// verifier, E2).
+    #[test]
+    fn a_public_file_that_appeared_after_judging_refuses_the_back_fill() {
+        let tmp = Scratch::new("late-pub");
+        let dir = ArtifactsDir(tmp.0.clone());
+        let minted = prepare_new_seat(&dir, "lab", KeyIntent::Mint).unwrap();
+        write_minted(&dir, minted.mint.as_ref().unwrap(), &mut Vec::new()).unwrap();
+        std::fs::remove_file(dir.endpoint_id_path("lab")).unwrap();
+
+        let adopted = prepare_new_seat(&dir, "lab", KeyIntent::Adopt).unwrap();
+        let backfill = adopted
+            .backfill
+            .expect("the missing endpoint-id is back-filled");
+        std::fs::write(dir.endpoint_id_path("lab"), "someone else's").unwrap();
+
+        let mut created = Vec::new();
+        assert!(write_public(&backfill, &mut created).is_err());
+        assert_eq!(
+            std::fs::read_to_string(dir.endpoint_id_path("lab")).unwrap(),
+            "someone else's",
+            "the late file is left as found"
+        );
+        assert!(created.is_empty(), "and is never recorded for cleanup");
+    }
+
     /// `prepare_new_seat` with `Mint` generates in memory only.
     #[test]
     fn preparing_a_mint_writes_nothing_until_write_minted() {

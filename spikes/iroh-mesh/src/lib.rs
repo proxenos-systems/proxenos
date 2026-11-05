@@ -62,3 +62,48 @@ fn _assert_h1_reject_shape() -> iroh::endpoint::AfterHandshakeOutcome {
         reason: b"unauthorized".to_vec(),
     }
 }
+
+/// The gate's spike-pins step runs this package's integration tests, and cargo
+/// builds every bin an integration test could name (CARGO_BIN_EXE_*). So every
+/// file under `src/bin/` must be declared, and every bin but the two live
+/// ceremony tools must sit behind the `harness` feature (operator ruling
+/// grant-plane-25), or a historical harness nobody runs could red every PR. An
+/// undeclared file is auto-discovered with no gate at all: m15 was.
+#[cfg(test)]
+mod gate_scope {
+    #[test]
+    fn every_bin_but_the_ceremony_tools_needs_the_harness_feature() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let manifest: toml::Value =
+            toml::from_str(&std::fs::read_to_string(root.join("Cargo.toml")).unwrap()).unwrap();
+        let bins = manifest["bin"].as_array().unwrap();
+        let mut files: Vec<String> = std::fs::read_dir(root.join("src/bin"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|f| f.ends_with(".rs"))
+            .collect();
+        files.sort();
+        assert!(!files.is_empty());
+        for file in &files {
+            let path = format!("src/bin/{file}");
+            let bin = bins
+                .iter()
+                .find(|b| b["path"].as_str() == Some(&path))
+                .unwrap_or_else(|| panic!("{path} has no [[bin]] entry, so it builds ungated"));
+            let name = bin["name"].as_str().unwrap();
+            let features: Vec<&str> = bin
+                .get("required-features")
+                .and_then(|f| f.as_array())
+                .map(|f| f.iter().filter_map(|v| v.as_str()).collect())
+                .unwrap_or_default();
+            if ["mesh-root", "coord-publish"].contains(&name) {
+                assert!(
+                    features.is_empty(),
+                    "{name} is a live ceremony tool: no gate"
+                );
+            } else {
+                assert_eq!(features, ["harness"], "{name} must need --features harness");
+            }
+        }
+    }
+}

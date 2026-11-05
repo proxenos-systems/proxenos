@@ -129,6 +129,13 @@ required-features = ["harness"]
 # CGNAT-window daemon spawn), and the offline aggregator that windows the five
 # per-box logs by the phase timestamps and computes every criterion into
 # results/M1.4.jsonl. Parsing contract pinned in src/m14.rs.
+# byzantion/1.5 — the first recorded live run under `Production`. It had no
+# entry and was auto-discovered, so it built without the harness gate.
+[[bin]]
+name = "m15"
+path = "src/bin/m15.rs"
+required-features = ["harness"]
+
 [[bin]]
 name = "m14"
 path = "src/bin/m14.rs"

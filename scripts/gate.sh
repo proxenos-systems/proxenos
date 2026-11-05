@@ -308,7 +308,7 @@ run "spike (ceremony tools)" cargo check --manifest-path spikes/iroh-mesh/Cargo.
 # and no-reload advice (future/0056 items 1 and 5). The check above only
 # compiles them, so without this a later edit could undo one with every lane
 # green (operator ruling grant-plane-17). An integration test makes cargo
-# build every bin the package declares (for CARGO_BIN_EXE_*), so the 12
+# build every bin the package declares (for CARGO_BIN_EXE_*), so the 13
 # historical harness and probe bins are `required-features = ["harness"]`
 # (grant-plane-25): this builds only the lib, mesh-root and coord-publish, and
 # a dead experiment bin cannot red the gate. ~2.2 s warm on mac-dev.

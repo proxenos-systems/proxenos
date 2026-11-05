@@ -466,7 +466,7 @@ jobs:
         # coord-publish's revocation exit, --target and --previous refusals and
         # no-reload advice (future/0056 items 1 and 5; operator ruling
         # grant-plane-17). An integration test makes cargo build every bin
-        # the package declares (for CARGO_BIN_EXE_*), so the 12 historical
+        # the package declares (for CARGO_BIN_EXE_*), so the 13 historical
         # harness and probe bins are `required-features = ["harness"]`
         # (grant-plane-25): this builds only the lib, mesh-root and
         # coord-publish. Mirrors the step in scripts/gate.sh.

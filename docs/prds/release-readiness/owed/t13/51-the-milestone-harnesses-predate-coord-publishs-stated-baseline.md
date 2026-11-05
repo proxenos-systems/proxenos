@@ -40,8 +40,8 @@ call's surrounding code and marked unverified where the epoch sequence was not t
 - The harnesses' recorded evidence is pinned to the heads it ran at, and is unaffected.
 - What breaks is only a RE-RUN of a historical harness from a tree at or after the change.
 
-**Dated note (2026-11-04, grant-plane-25):** these seven harnesses, plus `m13`, `m14`,
-`m74-flagship`, `coord-cache` and `proxd-mesh-probe` (twelve bins in all), now build only with `--features harness`
+**Dated note (2026-11-04, grant-plane-25):** these seven harnesses, plus `m13`, `m14`, `m15`,
+`m74-flagship`, `coord-cache` and `proxd-mesh-probe` (thirteen bins in all), now build only with `--features harness`
 (`spikes/iroh-mesh/Cargo.toml`, `required-features`). So re-running one now also needs that
 flag, as well as the baseline flags above.
 
