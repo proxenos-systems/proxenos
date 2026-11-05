@@ -4442,7 +4442,8 @@ T7d, T7 batch (e)) · 0278 (no AppArmor profile grants proxd `userns` on
 Ubuntu 24.04+ — filed by T7d, built by T7h) · via T8:
 0188, 0189, 0190 · 0268 (per-harness OS names key off a stable recipe id;
 with it, an audit row that says what a recipe change changed and a
-virtualized-only mark — hoisted 2026-10-18).
+virtualized-only mark — hoisted 2026-10-18) · 0326 (the Linux picker
+opened on KDE and GNOME after rfd 0.17).
 
 **Tracks (not gates):** T1+T2: 0041 (§1), 0067, 0215 (R4b) · T3: 0062,
 0131, 0173 (0068 → a later branding pass, ruled 2026-10-12) · T4: 0065, 0141,

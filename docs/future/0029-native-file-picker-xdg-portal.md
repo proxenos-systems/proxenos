@@ -67,5 +67,5 @@ The KDE and GNOME behaviour after the bump is UNMEASURED. Operator ruling
 (advlane-7, 2026-11-04): a release-checklist gate, not a merge gate. Before any
 Linux release, open the Recipes workspace picker in the Linux app on KDE and on
 GNOME and confirm the portal dialog with no zenity WARN. The checklist entry is
-filed with the advisories lane's build PR (future/0326, reserved by the
-coordinator).
+`future/0326` (Gate RELEASE), which also covers the ceremony composer's Save
+dialog.

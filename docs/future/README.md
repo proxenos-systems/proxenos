@@ -683,7 +683,7 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 <!-- future/0325: unfiled -->
 
-<!-- future/0326: unfiled -->
+**[0326](./0326-the-linux-folder-picker-is-opened-on-kde-and-gnome-before-release.md)** the Linux folder picker is opened on KDE and GNOME before any Linux release — Open · limitation. **Gate RELEASE** of the release-readiness PRD (Appendix B, so REL-9 covers it). Before any Linux release, the Recipes workspace folder picker and the ceremony composer's Save dialog are opened in the Linux app on a KDE session and on a GNOME session, and each shows the portal dialog with no "Using zenity fallback" WARN in the app log. rfd 0.17.2 (#807) replaced the portal client verified at v1.0/0.10.5 and is unmeasured on either desktop since (`future/0029`, its Update of 2026-11-04). A failed portal call falls back to zenity, and if zenity also fails the dialog returns no path; there is no typed-path fallback. Filed on the operator's ruling of 2026-11-04 (advlane-7).
 
 <!-- future/0327: unfiled -->
 
@@ -732,6 +732,106 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 <!-- future/0349: unfiled -->
 
 <!-- future/0350: unfiled -->
+
+<!-- future/0351: unfiled -->
+
+<!-- future/0352: unfiled -->
+
+<!-- future/0353: unfiled -->
+
+<!-- future/0354: unfiled -->
+
+<!-- future/0355: unfiled -->
+
+<!-- future/0356: unfiled -->
+
+<!-- future/0357: unfiled -->
+
+<!-- future/0358: unfiled -->
+
+<!-- future/0359: unfiled -->
+
+<!-- future/0360: unfiled -->
+
+<!-- future/0361: unfiled -->
+
+<!-- future/0362: unfiled -->
+
+<!-- future/0363: unfiled -->
+
+<!-- future/0364: unfiled -->
+
+<!-- future/0365: unfiled -->
+
+<!-- future/0366: unfiled -->
+
+<!-- future/0367: unfiled -->
+
+<!-- future/0368: unfiled -->
+
+<!-- future/0369: unfiled -->
+
+<!-- future/0370: unfiled -->
+
+<!-- future/0371: unfiled -->
+
+<!-- future/0372: unfiled -->
+
+<!-- future/0373: unfiled -->
+
+<!-- future/0374: unfiled -->
+
+<!-- future/0375: unfiled -->
+
+<!-- future/0376: unfiled -->
+
+<!-- future/0377: unfiled -->
+
+<!-- future/0378: unfiled -->
+
+<!-- future/0379: unfiled -->
+
+<!-- future/0380: unfiled -->
+
+<!-- future/0381: unfiled -->
+
+<!-- future/0382: unfiled -->
+
+<!-- future/0383: unfiled -->
+
+<!-- future/0384: unfiled -->
+
+<!-- future/0385: unfiled -->
+
+<!-- future/0386: unfiled -->
+
+<!-- future/0387: unfiled -->
+
+<!-- future/0388: unfiled -->
+
+<!-- future/0389: unfiled -->
+
+<!-- future/0390: unfiled -->
+
+<!-- future/0391: unfiled -->
+
+<!-- future/0392: unfiled -->
+
+<!-- future/0393: unfiled -->
+
+<!-- future/0394: unfiled -->
+
+<!-- future/0395: unfiled -->
+
+<!-- future/0396: unfiled -->
+
+<!-- future/0397: unfiled -->
+
+<!-- future/0398: unfiled -->
+
+<!-- future/0399: unfiled -->
+
+<!-- future/0400: unfiled -->
 
 <!-- tracker:index:end -->
 
