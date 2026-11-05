@@ -681,9 +681,9 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 
 **[0324](./0324-avf-binding-after-arcbox-vz-0-1-6-option-d.md)** the AVF binding after arcbox-vz 0.1.6: option D (objc2-virtualization + our wrapper), the measured decision and the port's shape — Resolved · design-input. Not blocking: the vendored `arcbox-vz` 0.1.6 + patch works today (with the leak `future/0323` records). This item is the WARRANT and the shape for the port that replaces the vendor — a later milestone with its own plan and a security review. The security review is this note's inference from the kickoff's rule, not the invariant's text: the `arcbox-vz` pin bullet in invariants.md says "Treat each bump as a security-sensitive review" and, NORMATIVELY, "TEMPORARY — drop the vendor and bump to the fixed upstream release when it ships", which this recommendation contradicts (upstream no longer ships the feature). The bullet's amendment is the OPERATOR's word: asked at this filing (arbiter entry rr-avf-binding-spike-4) and ruled — the bullet stands as written until the port's plan rewrites it; no normative text changes with this filing. `future/0244` (the pre-release dependency refresh) lists the `arcbox-vz` row this recommendation bears on: upstream 0.10.x is not a target.
 
-<!-- future/0325: unfiled -->
+**[0325](./0325-entitlementd-is-redeployed-with-new-issuer-keys-before-any-release.md)** entitlementd is redeployed on new hosts with new issuer keys before any release — Open · hardening. **Gate RELEASE** of the release-readiness PRD (Appendix B, so REL-9 covers it). Until entitlementd is rebuilt from #807's merge, its voucher issuer key and its App Store Connect JWT signing run on crypto-bigint 0.5.5 (RUSTSEC-2026-0387), the one shipped component (entitlementd) whose secret-key paths the advisory reaches. Every issuer key that signed on a pre-#807 entitlementd, production or beta, is replaced. Filed on the operator's ruling of 2026-11-04 (paraphrased: redeploy the key; the testing and production rings are expected to run on new hosts). This supersedes the PRD's W2 step "keep the issuer key, so relay pins do not move". Done when, for each ring (`future/0057`): the new entitlementd has run its own `keygen` and the old issuer key file was never copied; that ring's relays pin only the new issuer public key; seats fetch from the new service; `strings` on the new binary shows crypto-bigint 0.7.10 or later and tokio 1.53.3 or later, and no crypto-bigint older than 0.7.10; and, before the old host retires, entitlementd's full log there has been read (mints per day over its whole span, and any source-capacity WARN) and the result recorded with the period it covered. A mint-volume anomaly is a security event.
 
-<!-- future/0326: unfiled -->
+**[0326](./0326-the-linux-folder-picker-is-opened-on-kde-and-gnome-before-release.md)** the Linux folder picker is opened on KDE and GNOME before any Linux release — Open · limitation. **Gate RELEASE** of the release-readiness PRD (Appendix B, so REL-9 covers it). Before any Linux release, the Recipes workspace folder picker and the ceremony composer's Save dialog are opened in the Linux app on a KDE session and on a GNOME session, and each shows the portal dialog with no "Using zenity fallback" WARN in the app log. rfd 0.17.2 (#807) replaced the portal client verified at v1.0/0.10.5 and is unmeasured on either desktop since (`future/0029`, its Update of 2026-11-04). A failed portal call falls back to zenity, and if zenity also fails the dialog returns no path; there is no typed-path fallback. Filed on the operator's ruling of 2026-11-04 (advlane-7).
 
 <!-- future/0327: unfiled -->
 
@@ -732,6 +732,106 @@ PRs filing notes at the same time don't conflict (`tools/tracker/README.md`).
 <!-- future/0349: unfiled -->
 
 <!-- future/0350: unfiled -->
+
+<!-- future/0351: unfiled -->
+
+<!-- future/0352: unfiled -->
+
+<!-- future/0353: unfiled -->
+
+<!-- future/0354: unfiled -->
+
+<!-- future/0355: unfiled -->
+
+<!-- future/0356: unfiled -->
+
+<!-- future/0357: unfiled -->
+
+<!-- future/0358: unfiled -->
+
+<!-- future/0359: unfiled -->
+
+<!-- future/0360: unfiled -->
+
+<!-- future/0361: unfiled -->
+
+<!-- future/0362: unfiled -->
+
+<!-- future/0363: unfiled -->
+
+<!-- future/0364: unfiled -->
+
+<!-- future/0365: unfiled -->
+
+<!-- future/0366: unfiled -->
+
+<!-- future/0367: unfiled -->
+
+<!-- future/0368: unfiled -->
+
+<!-- future/0369: unfiled -->
+
+<!-- future/0370: unfiled -->
+
+<!-- future/0371: unfiled -->
+
+<!-- future/0372: unfiled -->
+
+<!-- future/0373: unfiled -->
+
+<!-- future/0374: unfiled -->
+
+<!-- future/0375: unfiled -->
+
+<!-- future/0376: unfiled -->
+
+<!-- future/0377: unfiled -->
+
+<!-- future/0378: unfiled -->
+
+<!-- future/0379: unfiled -->
+
+<!-- future/0380: unfiled -->
+
+<!-- future/0381: unfiled -->
+
+<!-- future/0382: unfiled -->
+
+<!-- future/0383: unfiled -->
+
+<!-- future/0384: unfiled -->
+
+<!-- future/0385: unfiled -->
+
+<!-- future/0386: unfiled -->
+
+<!-- future/0387: unfiled -->
+
+<!-- future/0388: unfiled -->
+
+<!-- future/0389: unfiled -->
+
+<!-- future/0390: unfiled -->
+
+<!-- future/0391: unfiled -->
+
+<!-- future/0392: unfiled -->
+
+<!-- future/0393: unfiled -->
+
+<!-- future/0394: unfiled -->
+
+<!-- future/0395: unfiled -->
+
+<!-- future/0396: unfiled -->
+
+<!-- future/0397: unfiled -->
+
+<!-- future/0398: unfiled -->
+
+<!-- future/0399: unfiled -->
+
+<!-- future/0400: unfiled -->
 
 <!-- tracker:index:end -->
 

@@ -452,7 +452,8 @@ pinned its issuer.
 
 - **PROD** = {the current issuer key, `entitlement.proxenos.systems`, the
   production relay set (fsn1; R3 confirms whether any other relay is live),
-  the production app}.
+  the production app}. (Reading note, 2026-11-04: "the current issuer key"
+  is superseded by `future/0325`.)
 - **BETA** = {a new issuer key at `/srv/proxenos-beta/issuer.key`;
   `entitlement.beta.proxenos.systems` (`compose.beta.yaml`, compose project
   `entitlementd-beta`, port `127.0.0.1:8651`, its own volume,
@@ -476,7 +477,11 @@ pinned its issuer.
   it is the rehearsal ring. At W2 it becomes **comp-only**: archive and back
   up the DB; drop the `APPSTORE_*` and `ASC_*` variables and the `asc.p8`
   mount; keep the issuer key, so relay pins do not move and no relay
-  restarts.
+  restarts. (Reading note, 2026-11-04: superseded for the issuer key by
+  `future/0325`, the operator's ruling of that day. Every issuer key that
+  signed on an entitlementd built before #807's merge, production or beta,
+  is replaced: each ring's new entitlementd runs its own `keygen`, and its
+  relays pin only the new public key.)
 - Facts this rests on, verified at `106b22ac`: agora gives any root with a
   valid voucher its own slot in hosted mode
   (`crates/proxenos-agora/src/slots.rs:4-40`), so the re-root does not have
@@ -4513,7 +4518,9 @@ t13/33) · 0214 (an agent learns a
 refusal's reason only when its repository says where to look) · 0277 (rootless
 sandboxes share one rootfs whose metadata any of them can change — filed by
 T7d, T7 batch (e)) · 0278 (no AppArmor profile grants proxd `userns` on
-Ubuntu 24.04+ — filed by T7d, built by T7h) · via T8:
+Ubuntu 24.04+ — filed by T7d, built by T7h) · 0325 (entitlementd's issuer
+keys re-made on new hosts after RUSTSEC-2026-0387) · 0326 (the Linux picker
+opened on KDE and GNOME after rfd 0.17) · via T8:
 0188, 0189, 0190 · 0268 (per-harness OS names key off a stable recipe id;
 with it, an audit row that says what a recipe change changed and a
 virtualized-only mark — hoisted 2026-10-18).
