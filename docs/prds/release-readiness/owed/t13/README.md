@@ -113,9 +113,9 @@
 
 **[55](./55-the-avf-boot-line-pin-holds-one-remapped-field.md)** the AVF boot-line pin holds one remapped field — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t13/56: unfiled -->
+**[56](./56-no-live-firecracker-guest-reads-its-egress-refusal-notice.md)** no live Firecracker guest reads its egress refusal notice — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t13/57: unfiled -->
+**[57](./57-no-live-pin-asserts-the-pointer-bearing-refusal-status-line.md)** no live pin asserts the pointer-bearing refusal status line — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t13/58: unfiled -->
 
