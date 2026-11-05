@@ -453,8 +453,7 @@ pinned its issuer.
 - **PROD** = {the current issuer key, `entitlement.proxenos.systems`, the
   production relay set (fsn1; R3 confirms whether any other relay is live),
   the production app}. (Reading note, 2026-11-04: "the current issuer key"
-  is superseded by `future/0325`; the production ring gets a new issuer key
-  on a new host, as in the W2 bullet's note below.)
+  is superseded by `future/0325`.)
 - **BETA** = {a new issuer key at `/srv/proxenos-beta/issuer.key`;
   `entitlement.beta.proxenos.systems` (`compose.beta.yaml`, compose project
   `entitlementd-beta`, port `127.0.0.1:8651`, its own volume,
