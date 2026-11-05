@@ -5,7 +5,9 @@ import StoreKit
 import SwiftUI
 
 /// The subscription pane (byzantion/10.4) — the app's second screen, and the
-/// only one that touches the network.
+/// only one that touches the network. It also hands the two pinned policy
+/// URLs to the system browser, the app's only URL hand-offs
+/// (invariants.md's bounded-egress bullet; assert-bounded-egress.sh check 6).
 ///
 /// The copy is deliberately honest about what is being sold and about the two
 /// ways to not buy it. A mesh that runs its own relay, or that stays on the

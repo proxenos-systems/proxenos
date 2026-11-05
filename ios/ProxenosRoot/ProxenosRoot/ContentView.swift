@@ -20,6 +20,11 @@ import UniformTypeIdentifiers
 /// key + a signed, self-authenticating snapshot — no secrets), so durable
 /// on-device persistence is custody-safe.
 struct ContentView: View {
+    /// The home-screen name, so the title follows the build: "LLM Root",
+    /// or "LLM Root Beta" from the Beta configuration's display name.
+    private static let appName =
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "LLM Root"
+
     @State private var model = CeremonyModel()
     @State private var showImporter = false
     @State private var showRootQR = false
@@ -133,7 +138,7 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("LLM Root")
+            .navigationTitle(Self.appName)
             .fileImporter(
                 isPresented: $showImporter,
                 allowedContentTypes: [.json]

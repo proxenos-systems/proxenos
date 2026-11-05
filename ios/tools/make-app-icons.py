@@ -49,10 +49,10 @@ RINGS = {
 
 ASSETS = Path(__file__).resolve().parents[1] / "ProxenosRoot/ProxenosRoot/Assets.xcassets"
 
-# The symbolon, in its own units. The geometry is written out here; the
-# desktop app's Symbolon.svelte and favicon.svg carry the same two SVG paths
-# (from #814), and the master artwork is kept in the company records,
-# outside this repo. A disc of radius 100 split at x = 0 into two halves
+# The symbolon, in its own units. The geometry is written out here; #814
+# gives the desktop app's Symbolon.svelte and favicon.svg the same two SVG
+# paths, and the master artwork is kept in the company records, outside
+# this repo. A disc of radius 100 split at x = 0 into two halves
 # whose arcs are centred at (-3, 0) and (3, 0), each half bounded on the
 # inside by a seam polyline (y down, as in the SVG). The seam is 10 wide,
 # as in the master artwork since 2026-11-04 (it was 6, the polylines 2
