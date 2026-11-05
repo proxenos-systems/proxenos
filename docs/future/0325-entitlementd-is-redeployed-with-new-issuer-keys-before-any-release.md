@@ -45,21 +45,29 @@ ring that is stood up or carried forward (testing and production):
    to overwrite an existing seed file. The old issuer key file is never copied to the new
    host.
 3. Bring the new service live where seats fetch (`[mesh.entitlement] url`, or the
-   hostname's DNS) BEFORE the relays switch. Keeping `entitlement.proxenos.systems` for the
+   hostname's DNS) BEFORE the relays switch, and run step 4 straight after it, in one
+   window. A seat that fetches between the two holds a new-key voucher that its relay, still
+   pinning the old key, refuses; it is admitted when that relay restarts and it redials, so
+   the gap between steps 3 and 4 is that seat's refusal window. Keeping `entitlement.proxenos.systems` for the
    production ring avoids a phone build: the phone's entitlement origin is a build constant.
 4. Point that ring's relays at the new public key. Agora's `[relay.entitlement] issuer_pubs`
    is a list of key files and accepts several, so the old key's file is REMOVED, not kept
    beside the new one: a relay that still pins the old key still accepts a voucher the old
    key signed. This departs on purpose from the overlap rotation in the entitlementd README
    (§Rotation: pin both, rotate the mint, unpin after 8 days): a possibly exposed key gets no
-   overlap (operator ruling, 2026-11-04). Only the house root's seats hold old-key vouchers.
-   Each is refused from its relay's restart until H7's forced refresh fetches a new-key
-   voucher: minutes as read from the code (`force_entitlement_refresh` in
-   `crates/proxenos-mesh/src/supervisor.rs`, at most once per 10 min per relay), not
-   measured. That holds only because step 3 came first: a seat whose URL still reaches the
+   overlap (operator ruling, 2026-11-04). Only the house root's seats hold old-key vouchers:
+   no other mesh fetches from the old deployment (§The old host's logs), and the beta box is
+   built from #807's merge or later (§The App Store Connect keys). If a ring was ever served
+   by a pre-#807 entitlementd, its seats are in the same check. Each such seat is refused
+   from its relay's restart until H7's forced refresh fetches a new-key voucher: minutes as
+   read from the code (`force_entitlement_refresh` in `crates/proxenos-mesh/src/supervisor.rs`,
+   at most once per 10 min per relay), not measured. H7 fires only for a relay under the
+   seat's `[mesh.entitlement] managed_suffixes`; a seat whose suffixes do not cover its relay
+   waits for its daily fetch (up to 24 h) or a proxd restart. That holds only because step 3 came first: a seat whose URL still reaches the
    old service is refused again at every refresh. mac-dev and odin-dev run enforcement `on`,
-   so they are checked first: their entitlement URL is confirmed to reach the new service
-   before the relay restart, and their re-admission is confirmed after it.
+   so they are checked first: their entitlement URL is confirmed to reach the new service,
+   and their `managed_suffixes` to cover the relay, before the relay restart, and their
+   re-admission is confirmed after it.
 
 The release-readiness PRD's W2 step (§The beta ring and the cutover, Rings) said to keep the
 production issuer key so relay pins do not move. This item supersedes that step; the PRD

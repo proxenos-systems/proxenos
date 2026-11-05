@@ -452,7 +452,9 @@ pinned its issuer.
 
 - **PROD** = {the current issuer key, `entitlement.proxenos.systems`, the
   production relay set (fsn1; R3 confirms whether any other relay is live),
-  the production app}.
+  the production app}. (Reading note, 2026-11-04: "the current issuer key"
+  is superseded by `future/0325`; the production ring gets a new issuer key
+  on a new host, as in the W2 bullet's note below.)
 - **BETA** = {a new issuer key at `/srv/proxenos-beta/issuer.key`;
   `entitlement.beta.proxenos.systems` (`compose.beta.yaml`, compose project
   `entitlementd-beta`, port `127.0.0.1:8651`, its own volume,
@@ -4443,12 +4445,12 @@ t13/33) · 0214 (an agent learns a
 refusal's reason only when its repository says where to look) · 0277 (rootless
 sandboxes share one rootfs whose metadata any of them can change — filed by
 T7d, T7 batch (e)) · 0278 (no AppArmor profile grants proxd `userns` on
-Ubuntu 24.04+ — filed by T7d, built by T7h) · via T8:
+Ubuntu 24.04+ — filed by T7d, built by T7h) · 0325 (entitlementd's issuer
+keys re-made on new hosts after RUSTSEC-2026-0387) · 0326 (the Linux picker
+opened on KDE and GNOME after rfd 0.17) · via T8:
 0188, 0189, 0190 · 0268 (per-harness OS names key off a stable recipe id;
 with it, an audit row that says what a recipe change changed and a
-virtualized-only mark — hoisted 2026-10-18) · 0325 (entitlementd's issuer
-keys re-made on new hosts after RUSTSEC-2026-0387) · 0326 (the Linux picker
-opened on KDE and GNOME after rfd 0.17).
+virtualized-only mark — hoisted 2026-10-18).
 
 **Tracks (not gates):** T1+T2: 0041 (§1), 0067, 0215 (R4b) · T3: 0062,
 0131, 0173 (0068 → a later branding pass, ruled 2026-10-12) · T4: 0065, 0141,
