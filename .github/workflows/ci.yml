@@ -258,6 +258,11 @@ jobs:
         # clippy/test/doc artifact; target/ is borderline on the ~14 GB runner
         # root volume and the final `doc` step ENOSPC'd. Reclaim the big unused
         # preinstalled SDKs (~20 GB). df bookends document the headroom in the log.
+        # The second line (~11.7 GB, du on ubuntu-latest, run 41999797448) went
+        # in when queue runs ended at 2.7 GiB free and one more spike build
+        # step ENOSPC'd (#808): toolchains no step of this job runs (swift,
+        # java, pwsh, conda, julia, gcloud, edge, chromium, az). The job's own
+        # python3, node and podman are elsewhere and stay.
         #
         # Hosted only: these are Ubuntu-image paths, and `sudo rm -rf` against a
         # persistent host we own is simply wrong.
@@ -265,6 +270,7 @@ jobs:
         run: |
           df -h /
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/share/swift /usr/lib/jvm /usr/local/share/powershell /usr/share/miniconda /usr/local/julia* /usr/lib/google-cloud-sdk /opt/microsoft /usr/local/share/chromium /opt/az
           df -h /
       # `clean` defaults to true, which runs `git clean -ffdx` — and the -x
       # deletes IGNORED files, i.e. target/. On a persistent runner that would
