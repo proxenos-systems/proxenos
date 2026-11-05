@@ -12,10 +12,10 @@
 > relay pins do not move". Done when, for each ring (`future/0057`): the new entitlementd has
 > run its own `keygen` and the old issuer key file was never copied; that ring's relays pin
 > only the new issuer public key; seats fetch from the new service; `strings` on the new binary
-> shows crypto-bigint 0.7.10 or later and tokio 1.53.3 or later, and no crypto-bigint 0.5.x;
-> and, before the old host retires, entitlementd's full log there has been read (mints per day
-> over its whole span, and any source-capacity WARN) and the result recorded with the period it
-> covered. A mint-volume anomaly is a security event.
+> shows crypto-bigint 0.7.10 or later and tokio 1.53.3 or later, and no crypto-bigint older
+> than 0.7.10; and, before the old host retires, entitlementd's full log there has been read
+> (mints per day over its whole span, and any source-capacity WARN) and the result recorded with
+> the period it covered. A mint-volume anomaly is a security event.
 
 ## The gap
 
@@ -41,7 +41,7 @@ ring that is stood up or carried forward (testing and production):
 
 1. Build entitlementd from #807's merge or later, and check the binary before it signs:
    `strings` on it shows crypto-bigint 0.7.10 or later and tokio 1.53.3 or later, and no
-   crypto-bigint 0.5.x (#807's verify card prints the exact `crypto-bigint-X.Y.Z` and
+   crypto-bigint older than 0.7.10 (#807's verify card prints the exact `crypto-bigint-X.Y.Z` and
    `tokio-X.Y.Z` strings to compare).
 2. Run `proxenos-entitlementd keygen --out <seed> --pub-out <pub>` on the new host. It refuses
    to overwrite an existing seed file. The old issuer key file is never copied to the new
