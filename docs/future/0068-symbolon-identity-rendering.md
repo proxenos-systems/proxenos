@@ -19,7 +19,8 @@
 > domain label and its vectors wait for that pass.
 
 *2026-11-04: the static symbolon mark is the app logo again everywhere
-(desktop, favicon, Tauri icon, iOS app icons), by the operator's decision,
+(desktop, favicon, Tauri icon, and the iOS app icons on
+release-readiness/beta-2, #813), by the operator's decision,
 its seam 10 units wide, as in the master artwork from this date (it was 6);
 the identity-derived seam below stays deferred.*
 
