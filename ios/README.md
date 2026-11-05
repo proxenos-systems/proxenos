@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Proxenos Systems PBC -->
 
-# `ios/` — Proxenos Root (the phone-held root of trust) and its Rust FFI
+# `ios/` — LLM Root (the phone-held root of trust) and its Rust FFI
 
 Three pieces, one build order:
 
@@ -11,12 +11,15 @@ Three pieces, one build order:
   builds it; CI's `ios` lane does). Its README covers the crate.
 - `ProxenosRoot/` — the Xcode project (app, tests, UI tests). It holds the
   Secure Enclave root key and signs ceremonies; it makes one bounded network
-  call (the entitlement client) and nothing else.
+  call (the entitlement client), and its only system URL hand-offs are the
+  subscription screen's two pinned policy links (Terms of Service, Privacy
+  Policy), which open in Safari.
 - `tools/assert-bounded-egress.sh` — the tripwire for that bound, runbook-
-  invoked before any change under `ios/` (CI does not run it on the real
-  tree; its output belongs in the commit body).
+  invoked before any change under `ios/`; CI's `agent-hooks` job also runs
+  it on the real tree against the change's base. Its output belongs in the
+  commit body.
 - `tools/test-assert-bounded-egress.sh` — the mutation harness proving that
-  tripwire's ring checks (4 and 5) still fire; CI's `agent-hooks` job runs it.
+  tripwire's checks 3 to 6 still fire; CI's `agent-hooks` job runs it.
 - `tools/simulator-tests.sh` — the app's unit tests on an iOS simulator with
   every environment-gated test armed. CI's `ios` lane runs it; so can you.
 
@@ -33,10 +36,12 @@ runtime-settable entitlement origin is a phishing primitive
 
 Beta alone sets `PROXENOS_RING_BETA`. That flag selects the beta arm of the
 one `#if` block in `EntitlementClient.swift` (the origin) and the one in
-`Subscription.swift` (the product id), names the app "Root Beta" on the home
-screen, selects the `AppIconBeta` set, and shows the beta ring banner on every
-screen and sheet, the system file picker excepted (`RingBanner.swift`). The
-icon is a circle in the ring's colour: production blue `#007BA7` (`AppIcon`),
+`Subscription.swift` (the product id), selects the `AppIconBeta` set, and
+shows the beta ring banner on every screen and sheet, the system file picker
+excepted (`RingBanner.swift`). The Beta configuration names the app "LLM
+Root Beta" on the home screen (Debug and Release: "LLM Root"); its icon and
+the banner tell it apart as well. The icon is the symbolon mark in the
+ring's colour: production blue `#007BA7` (`AppIcon`),
 beta purple `#8A5BC7` (`AppIconBeta`), each with the asset catalog's three
 iOS appearances (light on white with no alpha, dark and tinted on a
 transparent background). `ios/tools/make-app-icons.py` writes all six PNGs;
@@ -184,16 +189,18 @@ ios/tools/assert-bounded-egress.sh [base-ref]    # default: main
 It asserts that exactly one Swift file speaks the network, that no App
 Transport Security exception exists, that the ceremony/signing files are
 byte-unchanged against the base, that the entitlement origin is one
-immutable constant per ring (check 4), and that the product ids are pinned
-per ring and agree with the compose files and `Proxenos.storekit` (check 5).
-Paste its output into the commit body.
+immutable constant per ring (check 4), that the product ids are pinned
+per ring and agree with the compose files and `Proxenos.storekit` (check 5),
+and that the app hands a URL to the system only through the two pinned
+policy links in `SubscriptionView.swift` (check 6). Paste its output into
+the commit body.
 
 The base ref is the script's **first argument**. A branch that lands in an
 integration branch passes that branch (`ios/tools/assert-bounded-egress.sh
 origin/release-readiness/beta-2`); an environment variable named `BASE_REF` is
 ignored, and the run silently compares against `main`.
 
-Any edit to checks 4 or 5 runs the harness too:
+Any edit to checks 3 to 6 runs the harness too:
 
 ```
 ios/tools/test-assert-bounded-egress.sh
@@ -203,6 +210,6 @@ It copies the files those checks read into throwaway git repositories and
 runs the full script there: the clean copy must pass, and each injected
 violation (a third origin, a `static var`, the flag on Release, a beta
 product id in the production arm, a missing `compose.beta.yaml`, …) must
-fail with its own reason. It then disables check 4, and then check 5, in
-a copy of the script and requires its own run to fail, which proves the
-harness can catch a check that no longer fires.
+fail with its own reason. It then disables checks 3, 4, 5 and 6 in turn, in
+a copy of the script, and requires its own run to fail each time, which
+proves the harness can catch a check that no longer fires.

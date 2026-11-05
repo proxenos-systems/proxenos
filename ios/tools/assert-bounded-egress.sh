@@ -31,9 +31,15 @@
 #      the flag set by the app target's Beta configuration alone (which
 #      carries the beta bundle id);
 #   5. the product ids are pinned per ring the same way, and agree with each
-#      ring's compose file and with Proxenos.storekit.
+#      ring's compose file and with Proxenos.storekit;
+#   6. the app hands the system EXACTLY two URLs, the pinned policy links
+#      (App Review 3.1.2), and only from SubscriptionView.swift — checked over
+#      EVERY .swift file under the target for the idioms that give a URL to
+#      Safari, a web view or another app: a hand-off opens no app-level
+#      socket, so check 1 cannot see one, yet it is still the app sending the
+#      user somewhere.
 #
-# Checks 3, 4 and 5 are proven to still FAIL on injected violations by
+# Checks 3, 4, 5 and 6 are proven to still FAIL on injected violations by
 # ios/tools/test-assert-bounded-egress.sh (the P23 rule: an edit to a check is
 # not trusted until it is shown to fire).
 #
@@ -51,8 +57,15 @@
 # list. Resisting a deliberate evasion is the reviewer's job on any change to
 # EntitlementClient.swift, Subscription.swift or the pbxproj — including a
 # runtime read routed through a helper in a file that never
-# names the client, which no grep here can see. And CI runs the PR's own copy
-# of this script, so a PR that edits it (a check, SIGNING_FILES or
+# names the client, which no grep here can see. Check 6 is the same kind of
+# tripwire: it lists the hand-off SPELLINGS an honest view would use, and
+# confines the quoted URL literals any of them could be fed, so a `typealias`
+# for Link, a call split across lines, a URL that never appears as one
+# `"…://…"` literal (assembled from pieces, URLComponents, read at run time)
+# handed to a ShareLink or a share sheet (the artifact export path,
+# deliberately not matched), or a hand-off reached through a helper in
+# another module is the reviewer's. And CI runs the PR's
+# own copy of this script, so a PR that edits it (a check, SIGNING_FILES or
 # APPROVED_CHANGES) is judged by its own edit: review of ios/tools/ is the
 # guard (rr-t9-23-12; a GitHub-side guard is owed/release-readiness/t9/24).
 #
@@ -584,10 +597,138 @@ else
   printf '%s' "$why5" | while read -r m; do [ -n "$m" ] && note "$m"; done
 fi
 
+# --- 6. system URL hand-offs: the two policy links, from one file -----------
+# A SwiftUI Link (or openURL, or a Safari view) hands a URL to the system:
+# the app opens no socket, so checks 1 and 4 cannot see it, and without
+# this check any view could start sending the user to a new origin with CI
+# green. The rule: SubscriptionView.swift's two policy links (App Review
+# 3.1.2) are the only hand-offs, and they name exactly the URLs below.
+# Pinned here, not read from the tree, for check 4's reason: a check that
+# learned its expected URLs from the file it checks would accept any URL.
+POLICY_TERMS="https://www.proxenos.systems/terms/"
+POLICY_PRIVACY="https://www.proxenos.systems/privacy/"
+SUBSCRIPTION_VIEW="$APP_DIR/SubscriptionView.swift"
+# Every spelling of a hand-off this check knows, each for its own reason:
+#   Link(…)              SwiftUI's link, also as `SwiftUI.Link(` or with an
+#                        explicit `<Label>`; the leading boundary keeps
+#                        NavigationLink (in-app navigation) and ShareLink
+#                        (the signed-artifact export path, files only) out;
+#   openURL|OpenURLAction the SwiftUI environment action and its type, and the
+#                        deprecated UIApplication/NSWorkspace `openURL(`;
+#                        `onOpenURL` (inbound) and `canOpenURL` (a probe)
+#                        are spelt with a capital O and stay out;
+#   .open(               UIApplication.shared.open(, NSWorkspace.shared.open(,
+#                        an extension context's open(, or any of them through
+#                        a stored reference: no other `.open(` exists in the
+#                        app, so the method name alone is matched (here and
+#                        below, a call allows whitespace before its `(`, as
+#                        Swift does);
+#   SFSafariViewController|SafariServices   the in-app Safari sheet, by type
+#                        or by its module;
+#   ASWebAuthenticationSession             the system web sign-in sheet;
+#   WKWebView|WebKit|WebView(|WebPage      a web view, by UIKit type, by the
+#                        module (which every web view needs), or by the
+#                        SwiftUI WebView / WebPage spellings;
+#   ](scheme: ](<scheme: a Markdown link inside a string: Text and
+#                        AttributedString(markdown:) render it tappable and
+#                        hand it to openURL with no other token on the line
+#                        (a colon followed by space or `)` is a Swift argument
+#                        label after a subscript, `a[0](label: x)`, and stays
+#                        out);
+#   <scheme:             a Markdown autolink, `<https://…>`, rendered the same
+#                        way; a colon followed by space or `>` is a generic
+#                        constraint (`<T: View>`) and stays out;
+#   .link                an attributed string's link attribute, set by hand
+#                        (`.linkColor` and the like stay out);
+#   LPLinkView|LinkPresentation   a rich link preview, tappable, by type or by
+#                        its module;
+#   dataDetectorTypes    a text or web view told to turn URLs in its text into
+#                        tappable links.
+# Comments are matched too, as check 4's URL-literal count does: stripping
+# them is a parser of its own and an evasion surface, and a comment that
+# trips this is reworded rather than the pattern relaxed.
+HANDOFF_SYMBOLS='(^|[^A-Za-z0-9_])Link[[:space:]]*(<[^>]*>)?[[:space:]]*\(|openURL|OpenURLAction|\.open[[:space:]]*\(|SFSafariViewController|SafariServices|ASWebAuthenticationSession|WKWebView|WebKit|WebView[[:space:]]*\(|WebPage|[]]\(<?[A-Za-z][A-Za-z0-9+.-]*:[^[:space:])>]|<[A-Za-z][A-Za-z0-9+.-]*:[^[:space:]>]|\.link([^A-Za-z0-9_]|$)|LPLinkView|LinkPresentation|dataDetectorTypes'
+# The files that may hold a quoted URL literal (`"…://…"`, comments
+# included), as paths relative to $APP_DIR and compared whole, so a
+# same-named file in a subdirectory is not exempt. A literal is a hand-off
+# one edit away, and the one spelling every hand-off above can be fed that
+# this check can see in any file; each entry is safe because another clause
+# already pins its literals:
+#   EntitlementClient.swift  exactly the two ring origins (check 4);
+#   SubscriptionView.swift   exactly the two policy URLs (this check, below);
+#   CeremonyRequest.swift    one interpolated URL the request parser builds
+#                            for display (`"https://\(host…)…"`); it is in
+#                            SIGNING_FILES, so check 3 freezes its bytes.
+# A NEW file holding a literal is a FAIL that a human must justify.
+URL_LITERAL_HOLDERS='EntitlementClient.swift SubscriptionView.swift CeremonyRequest.swift'
+# The one shape a policy-link site may take; the destination is then compared
+# against the pinned pair.
+POLICY_LINK_SHAPE='^[0-9]+:[[:space:]]*Link\("[^"]*", destination: URL\(string: "[^"]*"\)!\)$'
+why6=""
+reason6() { why6="${why6}$*"$'\n'; }
+
+# The premise first, as check 1's: a pattern that matches nothing prints the
+# PASS a correct one does.
+if [ -f "$SUBSCRIPTION_VIEW" ] && grep -qE "$HANDOFF_SYMBOLS" "$SUBSCRIPTION_VIEW" 2>/dev/null; then
+  note "self-test: the hand-off pattern matches $(basename "$SUBSCRIPTION_VIEW")"
+else
+  bad "self-test: the hand-off pattern does NOT match $SUBSCRIPTION_VIEW — either the file moved or the pattern is broken; the counts below cannot be trusted"
+fi
+
+# Every other file: no hand-off at all, and no URL literal outside the
+# holders. Compared by PATH, not basename, so a second SubscriptionView.swift
+# in a subdirectory is not exempt. The path is prefixed by printf, never
+# spliced into a sed program: a `|`, `&` or `\` in a file name would turn
+# the substitution into an error or a rewrite, and the hit would vanish.
+# One note per offending file and clause (its first hit), so a reviewer sees
+# them all.
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  rel="${f#"$APP_DIR"/}"
+  if [ "$f" != "$SUBSCRIPTION_VIEW" ]; then
+    hit="$(grep -nE "$HANDOFF_SYMBOLS" "$f" 2>/dev/null | head -1 || true)"
+    [ -z "$hit" ] \
+      || reason6 "a system URL hand-off outside $(basename "$SUBSCRIPTION_VIEW"): $(printf '%s:%s' "$rel" "$hit" | cut -c1-160)"
+  fi
+  printf '%s\n' "$URL_LITERAL_HOLDERS" | tr ' ' '\n' | grep -qxF -- "$rel" && continue
+  hit="$(grep -nE '"[^"]*://[^"]*"' "$f" 2>/dev/null | head -1 || true)"
+  [ -z "$hit" ] \
+    || reason6 "a quoted URL literal outside the allow-listed URL holders: $(printf '%s:%s' "$rel" "$hit" | cut -c1-160)"
+done <<<"$swift_files"
+
+# SubscriptionView.swift: exactly two sites, each a Link of the one shape to
+# a pinned URL. Counted as matches, not lines, so two hand-offs on one line
+# count twice.
+sv_sites="$(grep -oE "$HANDOFF_SYMBOLS" "$SUBSCRIPTION_VIEW" 2>/dev/null | grep -c . || true)"
+[ "$sv_sites" -eq 2 ] \
+  || reason6 "expected exactly 2 system URL hand-off sites in $(basename "$SUBSCRIPTION_VIEW") (the two policy links), found $sv_sites"
+while IFS= read -r s; do
+  [ -n "$s" ] || continue
+  dest="$(printf '%s\n' "$s" | grep -E "$POLICY_LINK_SHAPE" | grep -oE '"[^"]*://[^"]*"' | tr -d '"' || true)"
+  [ -n "$dest" ] && { [ "$dest" = "$POLICY_TERMS" ] || [ "$dest" = "$POLICY_PRIVACY" ]; } \
+    || reason6 "a hand-off site in $(basename "$SUBSCRIPTION_VIEW") is not a Link to a pinned policy URL ('Link(\"…\", destination: URL(string: \"$POLICY_TERMS\" or \"$POLICY_PRIVACY\")!)'): $(printf '%s' "$s" | cut -c1-160)"
+done <<<"$(grep -nE "$HANDOFF_SYMBOLS" "$SUBSCRIPTION_VIEW" 2>/dev/null || true)"
+
+# Every quoted literal carrying a scheme, comments included, as a sorted
+# list (duplicates kept): exactly the pinned pair, once each. A URL the file
+# holds but never hands off today is one edit from being handed off.
+sv_literals="$(grep -oE '"[^"]*://[^"]*"' "$SUBSCRIPTION_VIEW" 2>/dev/null | tr -d '"' | sort | paste -sd' ' - || true)"
+policy_pair="$(printf '%s\n' "$POLICY_TERMS" "$POLICY_PRIVACY" | sort | paste -sd' ' -)"
+[ "$sv_literals" = "$policy_pair" ] \
+  || reason6 "the quoted URL literals in $(basename "$SUBSCRIPTION_VIEW") are '${sv_literals:-none}', expected exactly the pinned policy URLs '$policy_pair'"
+
+if [ -z "$why6" ]; then
+  pass "system URL hand-offs are exactly the two pinned policy links, both in $(basename "$SUBSCRIPTION_VIEW"); URL literals only in the holders ($URL_LITERAL_HOLDERS)"
+else
+  bad "system URL hand-offs are not confined to the two pinned policy URLs"
+  printf '%s' "$why6" | while read -r m; do [ -n "$m" ] && note "$m"; done
+fi
+
 # Informational: the ONE origin each build may reach, echoed so a reviewer
 # sees the constants rather than trusting that they are still constants.
 printf '\nentitlement origin, production build: %s\n' "${prod_origin:-<none found>}"
 printf 'entitlement origin, Beta build:       %s\n' "${beta_origin:-<none found>}"
 printf 'StoreKit is the second origin — OS-mediated, no app-level socket.\n'
+printf 'handed to the system browser (no app-level socket): %s %s\n' "$POLICY_TERMS" "$POLICY_PRIVACY"
 
 exit "$fail"

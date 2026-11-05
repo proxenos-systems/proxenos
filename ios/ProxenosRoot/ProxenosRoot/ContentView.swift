@@ -6,7 +6,7 @@ import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The one screen of Proxenos Root: create the Secure-Enclave root, import
+/// The one screen of LLM Root: create the Secure-Enclave root, import
 /// a ceremony request, review the diff against this phone's OWN baseline,
 /// sign the next epoch, export the artifacts, and display the root public
 /// key as a QR code. A signing ceremony tool and nothing else — not the
@@ -20,6 +20,16 @@ import UniformTypeIdentifiers
 /// key + a signed, self-authenticating snapshot — no secrets), so durable
 /// on-device persistence is custody-safe.
 struct ContentView: View {
+    /// The title names the ring from the same compile-time flag as the
+    /// origin and the banner (`RingBanner.swift`), so a build cannot title
+    /// itself one ring while talking to the other. It matches each
+    /// configuration's home-screen name.
+    #if PROXENOS_RING_BETA
+    private static let appName = "LLM Root Beta"
+    #else
+    private static let appName = "LLM Root"
+    #endif
+
     @State private var model = CeremonyModel()
     @State private var showImporter = false
     @State private var showRootQR = false
@@ -133,7 +143,7 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("Proxenos Root")
+            .navigationTitle(Self.appName)
             .fileImporter(
                 isPresented: $showImporter,
                 allowedContentTypes: [.json]

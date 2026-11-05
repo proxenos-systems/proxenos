@@ -5,7 +5,7 @@ import Foundation
 
 /// **The only network client in this app** (byzantion/10.4).
 ///
-/// Proxenos Root is a signing-ceremony tool: it holds the mesh's root of trust
+/// LLM Root is a signing-ceremony tool: it holds the mesh's root of trust
 /// in the Secure Enclave, and until this milestone it made no network calls at
 /// all — ceremony requests arrive as files and signed artifacts leave as files.
 /// That bounded egress is a security property, not an accident, so the

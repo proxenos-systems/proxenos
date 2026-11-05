@@ -4347,7 +4347,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   arrive as files and signed artifacts leave as files, and that isolation
   is load-bearing, not incidental. The relay-subscription pane adds
   **exactly two origins**: the entitlement service (the app's own egress)
-  and StoreKit (OS-mediated, no app-level socket). The rules:
+  and StoreKit (OS-mediated, no app-level socket); these are the app's own
+  network origins. Since 2026-11-04 the purchase screen also lets the user
+  open a third host, `www.proxenos.systems`, in Safari: the two pinned
+  policy URLs below. The app opens no socket to it. The rules:
   - **ONE network-bearing source file** in the app target
     (`EntitlementClient.swift`), with the origin a build CONSTANT — never a
     field, a discovered value, or anything a ceremony request can
@@ -4362,6 +4365,15 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
     in the script's `APPROVED_CHANGES`: `CeremonyEngine`, `CeremonyRequest`,
     `RootSigner`, `SecureEnclaveSigner`, `MeshCertFFI`, `RootQR`, `Baseline`,
     `MembershipDiff`, `GrantDiff` (the ninth, joined at gortyn/1.1 M7).
+  - **System URL hand-offs are pinned (2026-11-04, the operator's ruling,
+    #813).** The pane hands exactly two fixed URLs to the system browser:
+    the Terms of Service (`https://www.proxenos.systems/terms/`) and the
+    Privacy Policy (`https://www.proxenos.systems/privacy/`), which App
+    Review 3.1.2 requires in the purchase flow. They are handed off from
+    `SubscriptionView.swift` alone. A hand-off opens no app-level socket and
+    sends no app bytes; the system opens the page. No other file hands a URL
+    to the system (`Link`, `openURL`, `UIApplication.shared.open`, an
+    in-app browser).
   - **Nothing root-signed leaves except the subscribe-bind proof**, which is
     scoped to one server nonce and one Apple transaction and is worthless
     outside that pair.

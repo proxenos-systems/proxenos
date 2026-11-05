@@ -5,7 +5,9 @@ import StoreKit
 import SwiftUI
 
 /// The subscription pane (byzantion/10.4) — the app's second screen, and the
-/// only one that touches the network.
+/// only one that touches the network. It also hands the two pinned policy
+/// URLs to the system browser, the app's only URL hand-offs
+/// (invariants.md's bounded-egress bullet; assert-bounded-egress.sh check 6).
 ///
 /// The copy is deliberately honest about what is being sold and about the two
 /// ways to not buy it. A mesh that runs its own relay, or that stays on the
@@ -33,7 +35,7 @@ struct SubscriptionView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 RelayPathRow(
-                    title: "Proxenos Relay Subscription",
+                    title: "Relay Subscription",
                     detail: "For the mesh this phone roots, not this phone or an account",
                     hub: "antenna.radiowaves.left.and.right", tint: .blue)
                 RelayPathRow(
@@ -45,7 +47,7 @@ struct SubscriptionView: View {
                 Text(
                     """
                     All three are fully supported; none is degraded. A \
-                    subscription buys Proxenos-run relay transit, nothing else.
+                    subscription buys relay transit run by us, nothing else.
                     """
                 )
                 .font(.footnote)
@@ -97,8 +99,8 @@ struct SubscriptionView: View {
             Section {
                 Text(
                     """
-                    Apple is never told which mesh this is, and Proxenos never \
-                    learns your name, email or Apple ID — your subscription is \
+                    Apple is never told which mesh this is, and we never learn \
+                    your name, email or Apple ID — your subscription is \
                     tied only to this mesh's root public key. The two are \
                     matched only here, on this phone, by a signature from the \
                     mesh root — which is why Face ID is asked for once the \
@@ -107,6 +109,21 @@ struct SubscriptionView: View {
                 )
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+            }
+
+            // The purchase flow's policy links (App Review 3.1.2). Link
+            // hands the URL to the system, which opens it in Safari; the
+            // app itself fetches nothing.
+            Section {
+                Text(
+                    "By subscribing you agree to Proxenos Systems PBC's Terms of Service and Privacy Policy."
+                )
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                Link("Terms of Service", destination: URL(string: "https://www.proxenos.systems/terms/")!)
+                    .font(.footnote)
+                Link("Privacy Policy", destination: URL(string: "https://www.proxenos.systems/privacy/")!)
+                    .font(.footnote)
             }
         }
         .navigationTitle("Relay subscription")

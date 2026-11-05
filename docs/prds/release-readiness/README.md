@@ -406,7 +406,7 @@ first epoch of the re-root is an unusual shape.
 | What exactly does the approver see? | The re-root's first epoch and its grant re-issue render as **all-new** rows on a fresh baseline: no removals, no tombstones. 0130 changes `not_after` in the member certs the phone signs; the membership line does not show it today (`ContentView.swift:330-333`, 0131's open item — T3 pass 1 adds it, and W3's phone build carries T3 pass 1, §W3). Grant cards already show their window (`GrantDiff.swift:507-512`). |
 | Can a compromised composer change what is signed without changing what the approver sees? | No more than today: the rendered rows are computed from the signed bytes (`GrantDiff`, `MembershipDiff`, unchanged). |
 | Diff or inventory? | **Inventory**, for the re-root's first epoch only. Acceptable because N is small (≤ 6 members, ~10 grants) and every member's confirmation words are checked at that member's seat before signing; the runbook says so. Every later epoch is a diff again. |
-| Where does naming come from? | Petnames held on the phone, re-entered on the new root. The beta app shows "Root Beta" and a ring banner (not a SIGNING_FILE), so testers do not confuse the apps. A ceremony signed by a beta root does not verify on production seats. |
+| Where does naming come from? | Petnames held on the phone, re-entered on the new root. The beta app shows "Root Beta" and a ring banner (not a SIGNING_FILE), so testers do not confuse the apps. A ceremony signed by a beta root does not verify on production seats. *Superseded 2026-11-04 by the operator: the beta shows "LLM Root Beta" (production "LLM Root"), with its purple icon, TestFlight's dot and the ring banner.* |
 
 ### Disclosure
 
@@ -560,6 +560,8 @@ pinned its issuer.
   "Root Beta" and an `AppIconBeta` set. Shared schemes `ProxenosRoot` and
   `ProxenosRoot Beta` are committed; none are shared today, so a fresh clone
   cannot reproduce an archive.
+  *Superseded 2026-11-04 by the operator: the display name is "LLM Root" in
+  Debug and Release and "LLM Root Beta" in Beta.*
 - **The origin and the product ids are injected at compile time:** one
   `#if PROXENOS_RING_BETA … #else … #endif` block around the single
   `static let defaultBaseURL` (`EntitlementClient.swift:31`), and the same
@@ -612,7 +614,8 @@ checklist. In order: confirm the PBC membership is Active and record its
 Team ID (`T_PBC`) · ⚠ the Paid Applications agreement plus tax and banking
 (the clock starts here; it gates the purchase evidence, not the re-root) ·
 ⚠ register BOTH App IDs on the PBC team, with In-App Purchase, before any
-device build · ⚠ the app records "Proxenos Root" and "Proxenos Root Beta" ·
+device build · ⚠ the app records "Proxenos Root" and "Proxenos Root Beta"
+(*superseded 2026-11-04 by the operator: "LLM Root" and "LLM Root Beta"*) ·
 ⚠ the subscription groups and the yearly products · the App Store Connect
 API key `entitlementd-beta` (key id never in a committed filename) · the PBC
 Developer ID `.p12` and a `notarytool` profile · the internal tester group ·
@@ -819,7 +822,9 @@ Each session ≤ 4 commits; kickoffs in `.claude/kickoff-rr-<id>.md`.
 | **R6 evidence** | assemble producer records, collect remaining proofs and write close texts (coordinate the results registry with the first collector) | Gate audit after W3; retirement close after W4 |
 
 R2 owns `PrivacyInfo.xcprivacy` (UserDefaults reason `CA92.1`),
-brand-color AppIcon/AppIconBeta placeholders until operator art arrives,
+brand-color AppIcon/AppIconBeta placeholders until operator art arrives
+(*2026-11-04: the operator's art is the symbolon mark, blue and purple,
+drawn by `ios/tools/make-app-icons.py`*),
 archive/export and build-number scripting, and 0061: bind only the newest
 unfinished transaction per originalTransactionId and finish the rest.
 H6 gates setting `ITSAppUsesNonExemptEncryption = NO` and uploading, not
@@ -2899,6 +2904,13 @@ every image build) and is no item here. "Operator" marks the operator's ruling
    Beta"; a subscription group in each; the products
    `systems.proxenos.relay.yearly` and `systems.proxenos.beta.relay.yearly`
    with the 14-day introductory offer. Never register a monthly id.
+   *Superseded 2026-11-04 by the operator: the app records are "LLM Root"
+   and "LLM Root Beta", the names each build shows on the home screen.*
+   *Added 2026-11-04 (App Review 3.1.2): both records carry the Privacy
+   Policy URL (`https://www.proxenos.systems/privacy/`) and the Terms:
+   either a custom EULA at `https://www.proxenos.systems/terms/` or
+   Apple's standard EULA with that link in the App Description, the
+   operator's pick at the console. A missing link is a 3.1.2 rejection.*
 6. App Store Connect ▸ Users and Access ▸ Keys: an API key
    `entitlementd-beta` (App Manager). Download the `.p8` once to
    `~/.proxenos/secrets/` (0600). Do not put its key id in any filename that

@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Proxenos Systems PBC
 #
-# The mutation harness for ios/tools/assert-bounded-egress.sh checks 3, 4 and 5
-# (release-readiness R1; check 3's approved transitions, owed/release-readiness/t9/23).
+# The mutation harness for ios/tools/assert-bounded-egress.sh checks 3, 4, 5
+# and 6 (release-readiness R1; check 3's approved transitions,
+# owed/release-readiness/t9/23; check 6, the policy links' system hand-offs).
 #
 # Check 4 was widened from "exactly one origin literal" to "one literal per
 # ring, chosen at compile time", which is the change class behind audit
@@ -24,7 +25,7 @@
 # real tree.
 #
 # Then M0, the instrument's own proof: against a copy of the script whose
-# check 3 (then 4, then 5) can only PASS, EVERY case targeting that check must
+# check 3 (then 4, 5 and 6) can only PASS, EVERY case targeting that check must
 # be reported missed.
 #
 # Usage: ios/tools/test-assert-bounded-egress.sh [--script PATH [--only LINE]]
@@ -70,6 +71,8 @@ BETA_FLAG_LINE='SWIFT_ACTIVE_COMPILATION_CONDITIONS = "PROXENOS_RING_BETA $(inhe
 FAIL4='FAIL  the entitlement origin is not one immutable constant per ring'
 FAIL5='FAIL  the product ids are not pinned per ring'
 FAIL3='FAIL  ceremony/signing files changed outside the approved transitions'
+FAIL6='FAIL  system URL hand-offs are not confined to the two pinned policy URLs'
+PASS6='PASS  system URL hand-offs are exactly the two pinned policy links'
 CE="$APP/CeremonyEngine.swift"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/egress-harness.XXXXXX")"
@@ -213,6 +216,49 @@ m44() { ce_approved "" "" HEAD; }
 m45() { ce_approved "" "" "" "" "trailing-token"; }
 m46() { ce_approved "" "" "" "$APP/RootSigner.swift"; }
 p4() { ce_approved; }
+# Check 6. Each hand-off lands in a file that is in no other check's way
+# (none is a signing file, none names the client).
+m47() { edit "$SV" '{ print } /Link\("Privacy Policy"/ { print "                Link(\"Support\", destination: URL(string: \"https://support.example\")!)" }'; }
+m48() { edit "$SV" '{ sub(/proxenos\.systems\/terms\//, "proxenos.systems/tos/"); print }'; }
+m49() { edit "$APP/ContentView.swift" '{ print } /^struct ContentView: View \{/ && !done { print "    let help = Link(\"Help\", destination: URL(string: \"https://help.example\")!)"; done = 1 }'; }
+# -v processes escapes, so `\\.` arrives as the keypath's `\.`.
+m50() {
+  edit "$APP/GrantCardView.swift" '{ print } /^struct GrantCardView: View \{/ && !done { print line; done = 1 }' \
+    -v line='    @Environment(\\.openURL) private var openURL'
+}
+m51() { edit "$APP/RingBanner.swift" '{ print } /^import SwiftUI/ && !done { print "private func openHelp() { UIApplication.shared.open(URL(string: \"https://help.example\")!) }"; done = 1 }'; }
+m52() { edit "$SV" '{ print } /^import SwiftUI/ && !done { print "private let supportURL = \"https://support.example/help\""; done = 1 }'; }
+m53() { edit "$APP/ContentView.swift" '{ print } /^struct ContentView: View \{/ && !done { print "    private let guide = Text(\"Read the [guide](https://guide.example)\")"; done = 1 }'; }
+m54() { edit "$APP/ApprovalCopy.swift" '{ print } /^import SwiftUI/ && !done { print "import SafariServices"; done = 1 }'; }
+m55() {
+  mkdir -p "$APP/Legacy"
+  printf '%s\n' 'import SwiftUI' 'struct LegacyLinks: View {' \
+    '    var body: some View { Link("Help", destination: URL(string: "https://help.example")!) }' '}' > "$APP/Legacy/SubscriptionView.swift"
+}
+# Insert the line $2 after the first `import` line of $1 (passed through
+# `-v`, so it may hold quotes; it must hold no backslash).
+after_import() { edit "$1" '{ print } /^import / && !done { print line; done = 1 }' -v line="$2"; }
+# A view whose Link takes a URL variable, so only the hand-off clause can
+# name it, in a file called $1: the name carries a character a sed
+# substitution would choke on (`|`) or rewrite (`&`).
+odd_name_link() {
+  printf '%s\n' 'import SwiftUI' 'struct HelpLinks: View {' '    let helpURL: URL' \
+    '    var body: some View { Link("Help", destination: helpURL) }' '}' > "$APP/$1"
+}
+m56() { after_import "$APP/ContentView.swift" 'private let see = Text("see <https://x.example>")'; }
+m57() { after_import "$APP/ContentView.swift" 'private let see = Text("see [x](<https://x.example>)")'; }
+m58() { after_import "$APP/GrantCardView.swift" 'private let docs = "https://example.com"'; }
+m59() { odd_name_link 'Links|Help.swift'; }
+m60() { odd_name_link 'Links&Help.swift'; }
+m61() { after_import "$APP/RingBanner.swift" 'func go(_ u: URL) { UIApplication.shared.open (u) }'; }
+m62() { after_import "$APP/GrantCardView.swift" 'func preview(_ u: URL) -> LPLinkView { LPLinkView(url: u) }'; }
+m63() { after_import "$APP/ApprovalCopy.swift" 'func detect(_ t: UITextView) { t.dataDetectorTypes = .all }'; }
+# Check 6's other direction: spellings next to a hand-off that are not one.
+p5() { after_import "$APP/ContentView.swift" 'private func handle(_ v: some View) -> some View { v.onOpenURL { _ in } }'; }
+p6() { after_import "$APP/RingBanner.swift" 'func probe(_ u: URL) -> Bool { UIApplication.shared.canOpenURL(u) }'; }
+p7() { after_import "$APP/GrantCardView.swift" 'func call(_ handlers: [(String) -> Void], x: String) { handlers[0](label: x) }'; }
+p8() { after_import "$APP/ApprovalCopy.swift" 'let tint = NSColor.linkColor'; }
+p9() { after_import "$APP/GrantCardView.swift" 'func wrap<T: View>(_ t: T) -> some View { t }'; }
 
 p1() { edit "$SUB" '{ print } /^[ \t]*var client = EntitlementClient\(\)/ { print "    /// Never read from Bundle.main, UserDefaults or ProcessInfo: the ring is compiled in." }'; }
 p2() { edit "$SUB" '{ sub(/var client = EntitlementClient\(\)$/, "var client = EntitlementClient() // not from UserDefaults"); print }'; }
@@ -224,6 +270,11 @@ PASS_CASES=(
   "P2|p2|a trailing comment naming UserDefaults"
   "P3|p3|a block comment naming getenv and infoDictionary"
   "P4|p4|a CeremonyEngine.swift edit listed as an approved transition, held by its commit|PASS  approved signing-file transition: $CE "
+  "P5|p5|.onOpenURL (inbound) in ContentView.swift|$PASS6"
+  "P6|p6|UIApplication.shared.canOpenURL (a probe) in RingBanner.swift|$PASS6"
+  "P7|p7|an argument label after a subscript, handlers[0](label: x)|$PASS6"
+  "P8|p8|a .linkColor identifier|$PASS6"
+  "P9|p9|a generic constraint, <T: View>|$PASS6"
 )
 
 # id | mutation | target FAIL line | reason note (a substring) | description
@@ -274,6 +325,23 @@ CASES=(
   "M44|m44|$FAIL3|CeremonyEngine.swift|an approved transition cited by a ref, not a commit id"
   "M45|m45|$FAIL3|CeremonyEngine.swift|an approved transition with a fifth field"
   "M46|m46|$FAIL3|CeremonyEngine.swift|an approved transition listed under another signing file's path"
+  "M47|m47|$FAIL6|hand-off sites in SubscriptionView.swift (the two policy links), found 3|a third Link in SubscriptionView.swift"
+  "M48|m48|$FAIL6|is not a Link to a pinned policy URL|a policy link moved from /terms/ to /tos/"
+  "M49|m49|$FAIL6|outside SubscriptionView.swift: ContentView.swift:|a Link in ContentView.swift"
+  "M50|m50|$FAIL6|outside SubscriptionView.swift: GrantCardView.swift:|the openURL environment action in GrantCardView.swift"
+  "M51|m51|$FAIL6|outside SubscriptionView.swift: RingBanner.swift:|UIApplication.shared.open in RingBanner.swift"
+  "M52|m52|$FAIL6|the quoted URL literals in SubscriptionView.swift are|a URL literal in SubscriptionView.swift that no Link carries"
+  "M53|m53|$FAIL6|[guide](https://guide.example)|a Markdown link inside a Text in ContentView.swift"
+  "M54|m54|$FAIL6|outside SubscriptionView.swift: ApprovalCopy.swift:|import SafariServices in ApprovalCopy.swift"
+  "M55|m55|$FAIL6|outside SubscriptionView.swift: Legacy/SubscriptionView.swift:|a Link in a second SubscriptionView.swift, in a subdirectory"
+  "M56|m56|$FAIL6|hand-off outside SubscriptionView.swift: ContentView.swift:|a Markdown autolink <https://…> in a Text in ContentView.swift"
+  "M57|m57|$FAIL6|hand-off outside SubscriptionView.swift: ContentView.swift:|a Markdown link to an autolink, [x](<https://…>), in ContentView.swift"
+  "M58|m58|$FAIL6|outside the allow-listed URL holders: GrantCardView.swift:|a bare https literal in GrantCardView.swift"
+  "M59|m59|$FAIL6|hand-off outside SubscriptionView.swift: Links|a Link in a file whose name holds a pipe"
+  "M60|m60|$FAIL6|hand-off outside SubscriptionView.swift: Links&Help.swift:|a Link in a file whose name holds an ampersand"
+  "M61|m61|$FAIL6|hand-off outside SubscriptionView.swift: RingBanner.swift:|.open (u), whitespace before the paren, in RingBanner.swift"
+  "M62|m62|$FAIL6|hand-off outside SubscriptionView.swift: GrantCardView.swift:|LPLinkView(url: u) in GrantCardView.swift"
+  "M63|m63|$FAIL6|hand-off outside SubscriptionView.swift: ApprovalCopy.swift:|dataDetectorTypes = .all in ApprovalCopy.swift"
 )
 
 misses=0
@@ -288,7 +356,8 @@ fx="$(make_fixture)"
 rc=0; run_script "$fx" || rc=$?
 if [ "$rc" -eq 0 ] && ! printf '%s\n' "$out" | grep -q '^FAIL' \
   && printf '%s\n' "$out" | grep -q '^PASS  the entitlement origin is one immutable constant per ring' \
-  && printf '%s\n' "$out" | grep -q '^PASS  the product ids are pinned per ring'; then
+  && printf '%s\n' "$out" | grep -q '^PASS  the product ids are pinned per ring' \
+  && printf '%s\n' "$out" | grep -qF "$PASS6"; then
   echo "ok    clean tree: exit 0, every check PASS"
 else
   echo "MISS  clean tree: exit $rc"
@@ -337,7 +406,8 @@ if [ "$RUN_M0" = true ]; then
   # call, and it must hit exactly once.
   for m0 in "3|ceremony/signing files changed outside the approved transitions" \
             "4|the entitlement origin is not one immutable constant per ring" \
-            "5|the product ids are not pinned per ring"; do
+            "5|the product ids are not pinned per ring" \
+            "6|system URL hand-offs are not confined to the two pinned policy URLs"; do
     IFS='|' read -r check text <<<"$m0"
     neutered="$WORK/neutered-$check.sh"
     if ! awk -v from="bad \"$text\"" -v to="pass \"$text\"" '
@@ -365,7 +435,7 @@ if [ "$RUN_M0" = true ]; then
 fi
 
 if [ "$misses" -eq 0 ]; then
-  echo "PASS  assert-bounded-egress.sh checks 3-5: clean tree passes, every mutation is caught for its own reason"
+  echo "PASS  assert-bounded-egress.sh checks 3-6: clean tree passes, every mutation is caught for its own reason"
   exit 0
 fi
 echo "FAIL  $misses harness case(s) missed"

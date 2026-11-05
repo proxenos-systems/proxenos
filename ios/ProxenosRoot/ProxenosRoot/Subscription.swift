@@ -211,7 +211,7 @@ final class SubscriptionStore {
             // Only now: an unfinished transaction is re-delivered, which is
             // exactly the recovery we want if the bind failed.
             await transaction.finish()
-            status = "This mesh is entitled to Proxenos relays."
+            status = "This mesh is entitled to the paid relays."
         } catch {
             status = nil
             recordFailure(presentableDescription(error))

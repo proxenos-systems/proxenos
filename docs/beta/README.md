@@ -12,8 +12,9 @@ The beta runs on its own servers, with its own keys: an entitlement service at
 production mesh. A beta pass doesn't work on a production relay, and a
 production pass doesn't work on a beta relay.
 
-The phone app is **Proxenos Root Beta**, a separate app from Proxenos Root,
-with its own banner so you can tell them apart.
+The phone app is **LLM Root Beta**, a separate app from the production LLM
+Root. Its icon is purple (production's is blue), and it shows a beta banner
+on every screen.
 
 ## It costs nothing
 
