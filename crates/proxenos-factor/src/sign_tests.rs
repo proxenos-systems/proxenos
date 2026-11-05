@@ -189,7 +189,7 @@ fn a_touch_window_expiry_is_re_issued_without_a_second_verify() {
     let lines = rig.run(ok(card), &mut FakeDesktop::entering(PIN), &stdin());
     let rs = lines[2].strip_prefix("ok ").expect("signed");
     let signature = Signature::from_slice(&unhex(rs).unwrap()).unwrap();
-    assert!(signature.normalize_s().is_none(), "low-S");
+    assert_eq!(signature.normalize_s(), signature, "low-S");
     VerifyingKey::from_sec1_bytes(&key)
         .unwrap()
         .verify_prehash(&unhex(G1_DIGEST).unwrap(), &signature)
@@ -238,7 +238,7 @@ fn the_high_s_twin_normalizes_to_the_low_s_vector() {
     let low = Signature::from_slice(&unhex(G1_SIGNATURE).unwrap()).unwrap();
     let (r, s) = low.split_scalars();
     let high = Signature::from_scalars(r, -*s).unwrap();
-    assert!(high.normalize_s().is_some(), "the twin is high-S");
+    assert_ne!(high.normalize_s(), high, "the twin is high-S");
     assert_eq!(hex(&low_s(high.to_der().as_bytes()).unwrap()), G1_SIGNATURE);
     assert_eq!(hex(&low_s(low.to_der().as_bytes()).unwrap()), G1_SIGNATURE);
     assert!(low_s(&[0x30, 0x00]).is_none());

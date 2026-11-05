@@ -115,7 +115,7 @@ impl MeshRoot {
     /// Secure-Enclave P-256 key; the cert bytes are format-identical.)
     pub fn generate() -> Self {
         Self {
-            signing: SigningKey::random(&mut rand_core::OsRng),
+            signing: <SigningKey as p256::elliptic_curve::Generate>::generate(),
         }
     }
 

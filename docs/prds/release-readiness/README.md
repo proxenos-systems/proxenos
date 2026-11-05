@@ -1048,7 +1048,10 @@ Batches; each one builder session unless marked:
   withdrawn upstream), 7 fixed (`wayland-scanner` 0.31.11 drops quick-xml
   0.37; on the operator's ruling, `tauri-utils` 2.10.1 drops the five
   rust-unic) and 4 accepted, each ruled by the operator on 2026-10-12
-  (the table in the follow-ups doc's advisory item).
+  (the table in the follow-ups doc's advisory item). (Reading note,
+  2026-11-04: a fifth, RUSTSEC-2026-0387 through ssh-key 0.6.7, was ruled
+  by the operator on 2026-11-04 with a `[bans]` route guard; #807,
+  owed/release-readiness/t9/30.)
 - **Reproducibility** (M–L): 0183 (resolved by T9: Odin's rootdisk varied
   by the SELinux label mkfs copied; CI was stable) and the AVF `--no-cache`
   same-host control; amend `docs/build/base-image.md` either way.
@@ -1560,8 +1563,14 @@ items above keep their own shape.)*
   check advisories` passes at the root and in `ee/` with no
   `advisory-not-detected` warning, so no mask is stale. With the ignore
   list emptied, the root check fails on exactly the four accepted IDs, so
-  each surviving mask is live. Record: `results/T9.jsonl`. The clause
-  covers the root and `ee/` lockfiles only; the other seven tracked
+  each surviving mask is live. (Reading note, 2026-11-04: true at this
+  record's head; #807 added a fifth ruled mask, RUSTSEC-2026-0387, outside
+  this record, owed/release-readiness/t9/30. Re-measured on #807 at
+  a680f2a5, outside any record, with local cargo-deny 0.19.8 and advisory-db
+  2295466c: the root check reads `advisories ok` with no
+  `advisory-not-detected` warning, and with the ignore list emptied it fails
+  on exactly the five accepted IDs, 0387 included.) Record: `results/T9.jsonl`.
+  The clause covers the root and `ee/` lockfiles only; the other seven tracked
   lockfiles, including `ios/mesh-cert-ffi` (which ships in the iOS app),
   get no cargo-deny run and are `future/0240`. REL-4 itself stays open:
   its patent, trademark and CLA clauses are not closed here.
@@ -3487,6 +3496,9 @@ verifier (not the author), panoptest 0.5.0 on mac-dev and on odin.)*
     at 8de54fb8: discriminate `20261104-060646Z-9740-000000` MET, 1 selected
     / 1 failed; control `20261104-060858Z-22282-000000` VIOLATED. The text
     above stands as recorded.
+    *Dated note (2026-11-04, release-readiness/T13k):* the runs the F6 and
+    F10 notes cite now have a registered record, T13k's block below
+    (`results/T13k.jsonl`), whose evidence carries their verdicts.
   - **Pinned by** (each red under its splice):
     - the forbidden check removed from `resolve_and_judge`:
       `a_name_resolving_to_the_metadata_address_is_refused_before_allowed` and
@@ -4255,6 +4267,28 @@ panoptest parser change, the operator's.)*
   other problem) `20261104-075217Z-82213-000000`; each VIOLATED; control
   `20261104-075220Z-84239-000000` MET, on a clean tree. Unpinned: the subcommand's
   "from run directories" count (display only).
+  *Dated note (2026-11-04, #805, release-readiness/T13k):* the shortening described
+  above ("where a separator or the string's end follows") was replaced in #805
+  (`4a56fa3c`, then `4c62063e` and `bdd50a89`). `verdicts` now shortens each string's
+  decoded value, and a root or home is replaced only where it is the value's whole
+  leading path, at its start, after `panoptest:` or after one `--flag=`. Every other
+  occurrence is refused. Relative to the text above, two shapes changed, both
+  accepted by the operator (rr-b20-record-9, rr-b20-record-10):
+  - a path after a space (`root <root> is gone`) is now refused;
+  - a root or home spelled with JSON's `\/` is now shortened, being the same decoded
+    value.
+  `verdicts --home` (repeatable) was also added. The local home is always among the
+  homes, shortened and checked, and `--home` adds to it (`0329622c`). Object keys are
+  checked as well as values. S06, S09 and S16 were proved against the replaced regex.
+  The shipped mechanism's splices are under `results/transcripts/T13k/splices/delta/`:
+  - `20261104-225936Z-88557-000000`, two-host;
+  - `20261104-225951Z-89143-000000`, the Windows `\` gate;
+  - `20261104-230002Z-89771-000000`, verbatim Windows home;
+  - `20261104-230013Z-90420-000000`, the local home checked;
+  - `20261104-230022Z-91133-000000`, keys.
+  Each reads VIOLATED, and the control `20261104-225916Z-81211-000000` reads MET.
+  The sibling pin's splice is `20261104-222738Z-20555-000000`, VIOLATED. The tool's README states the current rule. The text above stands
+  as recorded.
 
 *Close texts (2026-11-03, release-readiness/T13j — the referenced form, as T9's block above:
 the item below is indexed by `results/T13j.jsonl`, registered in
@@ -4363,6 +4397,55 @@ batch-3's patches, predictions and run records are under `results/transcripts/T1
     `apply_allowlist`'s order on a glibc ≥ 2.34 test host (CI's Linux lane, and odin at glibc 2.43;
     no lane runs the entrypoint's tests on a musl target, where `clone3` is never tried). The
     in-guest Firecracker live arm is not run (settled: the forked test pins it).
+
+*Close texts (2026-11-04, release-readiness/T13k — the referenced form, as T9's block above:
+the items below are indexed by `results/T13k.jsonl`, registered in
+`results/evidence-registry.json`. They are four of the #786 review's findings, fixed or re-proved
+by #801 (`release-readiness/main-findings-786`, merged `fdfcb925`), whose splice verdicts had no
+registered record to carry them; the operator ruled on 2026-11-04 that they get one, reversing
+the disclosed-gap reading of rr-main-findings-9. Each item's fuller account is the dated note it
+points at (F7 has none); this block records the evidence, and F6's macOS figure is recorded
+here only. Every splice was run by a non-author verifier, all at
+8de54fb8, under panoptest 0.6.0-dev `804cc6b`, suite `discriminate` (nextest, expect fail), with
+an absolute `--root`: F6, F7 and F10 on mac-dev in one batch (control
+`20261104-060858Z-22282-000000` VIOLATED, 3 passed); F2 on odin against predictions frozen on
+2026-11-03 at 22:19:13 PST, one fleet lock held across the batch (control
+`20261104-062651Z-876257-000000` VIOLATED, 1 passed). The author's earlier F2 runs
+(`…061409Z-499248…`, `…061508Z-526537…`, `…061526Z-532039…`, control `…061620Z-539584…`) are
+not cited: the arbiter ruled the verifier re-run (rr-main-findings-5). The patches and the odin
+predictions are under `results/transcripts/T13k/splices/`; the runs' verdicts are in
+`results/transcripts/T13k/evidence/verdicts.jsonl`.)*
+
+- **F2 — G1's splices re-run against the moved test (gortyn/phase-3 P3-17)** Re-proved, no
+  product change. The full text is P3-17's dated notes (2026-11-04) in
+  `docs/prds/gortyn/phase-3-ssh-agent-brokering.md`. Pin
+  `g1_container_clone_push_refusal_and_revocation` (`PROXENOS_REQUIRE_SSH_TOOLS=1
+  PROXENOS_REQUIRE_SECCOMP_PROBE=1`): splice B20-S5
+  (the proxy's admitted protocol pinned to Https, `d19cca73450d340e`) discriminate
+  `20261104-062528Z-857517-000000` MET, 1 selected / 1 failed; splice B20-S6 (the `IdentityAgent`
+  line dropped, `5a6ac4676bf045e8`) discriminate `20261104-062543Z-863271-000000` MET, 1 / 1;
+  splice B20-S7 (the presence check once per connection, `51c92ad6ad3a103b`) discriminate
+  `20261104-062557Z-868761-000000` MET, 1 / 1; each failed on its predicted assertion.
+- **F6 — an egress name's resolution has a deadline** Shipped (4d04f520):
+  `RESOLVE_DEADLINE` (30 s), and the lookup keeps the connection's `MAX_INFLIGHT_EGRESS` permit.
+  The full text is the F6 dated note under T13g's block. Pin
+  `the_resolve_deadline_refuses_while_the_lookup_keeps_its_permit`: splice B20-S2 (the deadline
+  removed, `d703bf8f51c18d14`) discriminate `20261104-060718Z-11137-000000` MET, 1 / 1; splice
+  B20-S3 (the lookup's permit share dropped, `f9df6b2085e2f308`) discriminate
+  `20261104-060754Z-13225-000000` MET, 1 / 1. Measured on macOS 27.2 (build 26B123),
+  operator-run on mac-dev at about 00:27 PST on 2026-11-04: two lookups of a name with no answer
+  gave up after 30.03 s and 30.01 s (`gaierror [Errno 8]`); the operator ruled that
+  rr-main-findings-2's (B) stands, so the figure changes nothing. Windows is unmeasured. Residual: owed t13/46.
+- **F7 — permits and the private read share one admission iterator** Shipped (73fd6fba), a
+  refactor with a new pin; no dated note carries it, so this is its record. Pin
+  `the_private_read_and_permits_share_the_allow_http_gate`: splice B20-S4 (the shared iterator drops
+  the `allow_http` gate, `1060f691db374eae`) discriminate `20261104-060823Z-16962-000000` MET,
+  1 / 1.
+- **F10 — attenuation judges addresses beside its parent** Shipped (9d5893ad). The full text is
+  the F10 dated note under T13g's block. Pin
+  `attenuate_keeps_a_legacy_localhost_row_it_carries_unchanged`: splice B20-S1 (the attenuate arm
+  back to whole-policy, `23798dc96f902830`) discriminate `20261104-060646Z-9740-000000` MET,
+  1 / 1.
 
 *Close texts (2026-11-04, release-readiness/T13l — the referenced form, as T9's block above:
 the item below is indexed by `results/T13l.jsonl`, registered in

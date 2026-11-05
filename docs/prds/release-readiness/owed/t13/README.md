@@ -101,7 +101,7 @@
 
 <!-- owed/release-readiness/t13/49: unfiled -->
 
-<!-- owed/release-readiness/t13/50: unfiled -->
+**[50](./50-evidence-verdicts-shortening-left-boundary-on-escaped-and-windows-spellings.md)** `evidence.mjs verdicts`: the shortening's left boundary on escaped and Windows spellings — Owed · defect · low · second-opinion.
 
 **[51](./51-the-milestone-harnesses-predate-coord-publishs-stated-baseline.md)** the milestone harnesses predate coord-publish's stated baseline — Owed · limitation · cost.
 

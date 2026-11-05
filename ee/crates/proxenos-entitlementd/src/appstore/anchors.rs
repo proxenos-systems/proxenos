@@ -184,32 +184,38 @@ mod tests {
         let inter = Certificate::from_der(&anchors.intermediate_der).expect("intermediate parses");
 
         assert!(
-            root.tbs_certificate
-                .subject
+            root.tbs_certificate()
+                .subject()
                 .to_string()
                 .contains("Apple Root CA - G3"),
             "root subject was {}",
-            root.tbs_certificate.subject
+            root.tbs_certificate().subject()
         );
         // The root is self-signed, and it issued the intermediate.
-        assert_eq!(root.tbs_certificate.subject, root.tbs_certificate.issuer);
-        assert_eq!(root.tbs_certificate.subject, inter.tbs_certificate.issuer);
+        assert_eq!(
+            root.tbs_certificate().subject(),
+            root.tbs_certificate().issuer()
+        );
+        assert_eq!(
+            root.tbs_certificate().subject(),
+            inter.tbs_certificate().issuer()
+        );
         assert!(
             inter
-                .tbs_certificate
-                .subject
+                .tbs_certificate()
+                .subject()
                 .to_string()
                 .contains("Apple Worldwide Developer Relations"),
             "intermediate subject was {}",
-            inter.tbs_certificate.subject
+            inter.tbs_certificate().subject()
         );
 
         // secp384r1 SEC1 points are 97 bytes — the load-bearing curve check
         // (a P-256 assumption here would reject every real Apple chain).
         for cert in [&root, &inter] {
             let spki = cert
-                .tbs_certificate
-                .subject_public_key_info
+                .tbs_certificate()
+                .subject_public_key_info()
                 .subject_public_key
                 .as_bytes()
                 .expect("SPKI bit string is byte-aligned");

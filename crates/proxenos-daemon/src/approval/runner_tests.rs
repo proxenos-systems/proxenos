@@ -277,7 +277,7 @@ fn test_key() -> SigningKey {
 }
 
 fn enrolled(key: &SigningKey) -> FactorPublicKey {
-    FactorPublicKey::from_sec1(key.verifying_key().to_encoded_point(false).as_bytes()).unwrap()
+    FactorPublicKey::from_sec1(key.verifying_key().to_sec1_point(false).as_bytes()).unwrap()
 }
 
 fn hex_sig(key: &SigningKey, bytes: &[u8]) -> String {

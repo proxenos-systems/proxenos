@@ -62,9 +62,9 @@
 
 **[29](./29-a-re-verified-splice-trailers-run-has-no-durable-verdict.md)** a `Re-verified:` splice trailer's run has no durable verdict — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/30: unfiled -->
+**[30](./30-rustsec-2026-0387-is-ignored-until-ssh-key-0-7.md)** RUSTSEC-2026-0387 is an accepted ignore until ssh-key 0.7 is stable — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t9/31: unfiled -->
+**[31](./31-the-artifact-actions-still-target-node-20.md)** the artifact actions still target Node 20 — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/32: unfiled -->
 
@@ -83,5 +83,25 @@
 <!-- owed/release-readiness/t9/39: unfiled -->
 
 <!-- owed/release-readiness/t9/40: unfiled -->
+
+<!-- owed/release-readiness/t9/41: unfiled -->
+
+<!-- owed/release-readiness/t9/42: unfiled -->
+
+<!-- owed/release-readiness/t9/43: unfiled -->
+
+<!-- owed/release-readiness/t9/44: unfiled -->
+
+<!-- owed/release-readiness/t9/45: unfiled -->
+
+<!-- owed/release-readiness/t9/46: unfiled -->
+
+<!-- owed/release-readiness/t9/47: unfiled -->
+
+<!-- owed/release-readiness/t9/48: unfiled -->
+
+<!-- owed/release-readiness/t9/49: unfiled -->
+
+<!-- owed/release-readiness/t9/50: unfiled -->
 
 <!-- tracker:index:end -->
