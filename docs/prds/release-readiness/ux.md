@@ -341,6 +341,13 @@ app behavior checks; 0045's live reload remains deferred.
   filled circle `#007BA7` (no split, no diamond) in `Symbolon.svelte`,
   `favicon.svg` and the Tauri icon; iOS the same circle; the symbolon
   artwork stays in `proxenos_branding/`.
+  *Superseded 2026-11-04 by the operator: the logo is the static symbolon
+  mark everywhere (`Symbolon.svelte`, `favicon.svg` and the Tauri icon here;
+  the iOS app icons arrive with #813, blue for production and purple for
+  the beta), its seam 10 units wide, as in the master artwork from this
+  date (it was 6). The master artwork is now kept in the company records,
+  not `proxenos_branding/`. future/0068's identity-derived seam stays
+  deferred.*
 - **D2b, the nav.** Grouped by what the operator does: **Run** (Sandboxes,
   Terminal) · **Models** (Pools, Routing) · **Fleet** (Fleet, Grants,
   Credentials) · **Daemon** (Status, Settings). "Sandbox Recipes" becomes
@@ -752,6 +759,8 @@ Every item is ruled in §Locked decisions; the mockups are the spec:
 - The system: `ux/system.html` (D1 ledes and the About sheet; D2 icons and
   the circle logo; D3 tokens, the literal → token map, the dark scheme; D4
   vocabulary), `ux/nav.html` (D2b, the N1 grouping and the Setup button).
+  *Superseded 2026-11-04 by the operator: the logo is the static symbolon
+  mark, not the circle (D2's note above); D2's icons stand as ruled.*
 - The panes: `ux/panes.html` (D5 the matrix, the badge, the Signing keys
   placement; D6 the launch dialog, the egress list, the callout; D7 Fleet;
   D8 the rail; D9 Settings; D10 the funnel), `ux/warrant.html` (W-A the
