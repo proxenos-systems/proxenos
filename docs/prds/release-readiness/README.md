@@ -4452,7 +4452,7 @@ the item below is indexed by `results/T13l.jsonl`, registered in
 `results/evidence-registry.json`. Branch `release-readiness/grant-plane`, PR #808. Only items 1
 and 5 of the future are closed here; its header keeps `Status: Open` for items 2–4 and 6. A
 non-author verifier chose and made every splice and froze its predictions before any run, in
-three fresh batches. panoptest 0.6.0-dev on mac-dev (`804cc6b`).)*
+seven fresh batches. panoptest 0.6.0-dev on mac-dev (`804cc6b`).)*
 
 - **future/0056 — items 1 and 5: the composer states each new seat's key source; a revoking
   publish names its durable step**
@@ -4474,6 +4474,10 @@ three fresh batches. panoptest 0.6.0-dev on mac-dev (`804cc6b`).)*
       same connection, and `--voucher` rides the relay's first connect
       (`src/bin/coord_publish.rs`, `src/publish_diff.rs`).
     - Gate and CI now run these pins: the "spike pins (ceremony tools)" step.
+      It builds only the lib, `mesh-root` and `coord-publish`: the 13 historical
+      harness and probe bins need `--features harness` (grant-plane-25), and
+      `autobins = false` keeps an undeclared bin from building at all
+      (grant-plane-27).
   - **Rulings** (the operator and the arbiter, 2026-11-04; grant-plane-2 to -19
     in the questions file):
     - item 1 is a stated source per petname (the future's `--member` /
@@ -4493,6 +4497,9 @@ three fresh batches. panoptest 0.6.0-dev on mac-dev (`804cc6b`).)*
       The attended fsn1 check is future/0327.
     - The seven milestone harnesses that drive `coord-publish` predate the
       stated baseline: `owed/release-readiness/t13/51`.
+    - Residual (grant-plane-28): `autoexamples`, `autotests` and `autobenches`
+      stay on in the spike. Both gate steps name their targets; an unfiltered
+      `cargo test` of the spike would build an undeclared example or test.
   - **Measured** (mac-dev loopback, one run each). After a relay restart, a
     revoked member with a retained self-including snapshot is admitted again
     until a member in both epochs re-feeds. That member's fetch and publish
@@ -4500,7 +4507,8 @@ three fresh batches. panoptest 0.6.0-dev on mac-dev (`804cc6b`).)*
     not measured: ≤ ~105 s per online such member, and unbounded with none
     (`crates/proxenos-agora/tests/coord/main.rs`, the two `*readmits*` pins).
   - **Pinned by** (each red under its splice; `discriminate-spike` unless noted;
-    the non-author verifier's batches at 330cbc45, 0b06b7f1 and e85deef4):
+    the non-author verifier's batches at 330cbc45, 0b06b7f1, e85deef4, 95e513c1,
+    e426d72a, 29f168ac and c2ebb0fe):
     - the restart exposure, hosted and self-hosted (`discriminate`): S1
       (`2b5c5a12f8252d75`) `20261104-215930Z-63137-000000` and S2
       (`a3686faf14cadf50`) `20261104-215949Z-65968-000000`, MET 1/1 each at
@@ -4545,8 +4553,27 @@ three fresh batches. panoptest 0.6.0-dev on mac-dev (`804cc6b`).)*
       `20261104-233905Z-59410-000000` VIOLATED. A write that fails after
       `create_new` is recorded before its bytes are written: that line is
       unobserved (a failure there cannot be injected without a race).
+    - at e426d72a (the delta round's fixes): E1A a `--previous` that does not
+      decode exits 2 (`b270467744626eef`) `20261104-235408Z-14008-000000`, E1B
+      the fetch guard names the publish-only flags (`e31e3c26831d382a`)
+      `20261104-235421Z-14367-000000`, MET 1/1 each; control
+      `20261104-235428Z-14671-000000` VIOLATED. E3: with the no-reload splice,
+      `scripts/gate.sh fast` read `FAIL  spike pins (ceremony tools)`;
+      unspliced, `PASS`.
+    - at 29f168ac: G1 m15 behind the harness gate (`2be71164c1e2f285`)
+      `20261105-000307Z-70608-000000`, G2 a public file that appeared after
+      judging refuses the back-fill (`62f9e694afbc8a24`)
+      `20261105-000319Z-71070-000000`, MET 1/1 each; control
+      `20261105-000330Z-71436-000000` VIOLATED.
+    - at c2ebb0fe: H1 `autobins = false` removed (`23c45c33aa7350e7`)
+      `20261105-005548Z-33966-000000`, H2 a harness bin without the feature
+      (`986f622f20a3d485`) `20261105-005559Z-34244-000000`, MET 1/1 each;
+      control `20261105-005610Z-34503-000000` VIOLATED. H3: an undeclared
+      `src/bin/<dir>/main.rs` holding `compile_error!` leaves the spike-pins
+      step green (`ccbb93d327fe1c58`), and the same file with autobins on fails
+      the build (`e7687889ac34388f`).
     - Batch 1's S3, S7, S8A, S8B and S9 are superseded by B4, B7, B12, C4 and
-      B6, because those pins' bodies changed.
+      B6, and batch 6's G1 by H2, because those pins' bodies changed.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 
