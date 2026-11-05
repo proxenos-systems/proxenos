@@ -35,9 +35,10 @@ Beta alone sets `PROXENOS_RING_BETA`. That flag selects the beta arm of the
 one `#if` block in `EntitlementClient.swift` (the origin) and the one in
 `Subscription.swift` (the product id), selects the `AppIconBeta` set, and
 shows the beta ring banner on every screen and sheet, the system file picker
-excepted (`RingBanner.swift`). Every configuration names the app "LLM Root"
-on the home screen; the beta is told apart by its icon and the banner. The
-icon is the symbolon mark in the ring's colour: production blue `#007BA7` (`AppIcon`),
+excepted (`RingBanner.swift`). The Beta configuration names the app "LLM
+Root Beta" on the home screen (Debug and Release: "LLM Root"); its icon and
+the banner tell it apart as well. The icon is the symbolon mark in the
+ring's colour: production blue `#007BA7` (`AppIcon`),
 beta purple `#8A5BC7` (`AppIconBeta`), each with the asset catalog's three
 iOS appearances (light on white with no alpha, dark and tinted on a
 transparent background). `ios/tools/make-app-icons.py` writes all six PNGs;

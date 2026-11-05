@@ -34,8 +34,10 @@ import zlib
 from pathlib import Path
 
 SIZE = 1024
-# The disc's diameter as a fraction of the canvas. The system masks the
-# square to its rounded-rectangle shape, so the disc stays well inside it.
+# The mark's height (each half's arc diameter) as a fraction of the canvas.
+# The halves sit 3 units either side of centre, so the mark is 206/200 as
+# wide: 72.1% of the canvas. The system masks the square to its
+# rounded-rectangle shape, so the mark stays well inside it.
 DIAMETER = 0.70
 # Sub-rows sampled per pixel row; each sub-row's horizontal coverage is exact.
 SUBROWS = 64
@@ -47,16 +49,18 @@ RINGS = {
 
 ASSETS = Path(__file__).resolve().parents[1] / "ProxenosRoot/ProxenosRoot/Assets.xcassets"
 
-# The symbolon (the master artwork, symbolon_solid.svg; the desktop app's
-# Symbolon.svelte), in its own units: a disc of radius 100 split at x = 0
-# into two halves whose arcs are centred at (-3, 0) and (3, 0), each half
-# bounded on the inside by a seam polyline (y down, as in the SVG). The
-# seam is 10 wide, as in the master artwork since 2026-11-04 (it was 6,
-# the polylines 2 units further in on each side). The seams are monotonic
-# in y, so at any height each half is ONE span: the left from its arc to
-# its seam, the right from its seam to its arc (empty within 2 units of
-# each pole). Above and below the central diamond cut-out, a tooth of one
-# half keys into a notch of the other.
+# The symbolon, in its own units. The geometry is written out here; the
+# desktop app's Symbolon.svelte and favicon.svg carry the same two SVG paths
+# (from #814), and the master artwork is kept in the company records,
+# outside this repo. A disc of radius 100 split at x = 0 into two halves
+# whose arcs are centred at (-3, 0) and (3, 0), each half bounded on the
+# inside by a seam polyline (y down, as in the SVG). The seam is 10 wide,
+# as in the master artwork since 2026-11-04 (it was 6, the polylines 2
+# units further in on each side). The seams are monotonic in y, so at any
+# height each half is ONE span: the left from its arc to its seam, the
+# right from its seam to its arc (empty within 2 units of each pole).
+# Above and below the central diamond cut-out, a tooth of one half keys
+# into a notch of the other.
 RADIUS = 100.0
 LEFT_SEAM = [(-5, -100), (-5, -82), (19, -58.5), (-5, -35), (-5, -23), (-28, 0),
              (-5, 23), (-5, 35), (-29, 58.5), (-5, 82), (-5, 100)]

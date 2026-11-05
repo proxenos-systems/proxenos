@@ -108,6 +108,21 @@ struct SubscriptionView: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             }
+
+            // The purchase flow's policy links (App Review 3.1.2). Link
+            // hands the URL to the system, which opens it in Safari; the
+            // app itself fetches nothing.
+            Section {
+                Text(
+                    "By subscribing you agree to Proxenos Systems PBC's Terms of Service and Privacy Policy."
+                )
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                Link("Terms of Service", destination: URL(string: "https://www.proxenos.systems/terms/")!)
+                    .font(.footnote)
+                Link("Privacy Policy", destination: URL(string: "https://www.proxenos.systems/privacy/")!)
+                    .font(.footnote)
+            }
         }
         .navigationTitle("Relay subscription")
         .task {

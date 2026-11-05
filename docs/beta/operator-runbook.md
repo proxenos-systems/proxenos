@@ -15,7 +15,7 @@ ring's pieces:
 | Issuer key | `/srv/proxenos-beta/issuer.key` on the entitlement host | new, beta only |
 | entitlementd | `proxenos-entitlement-1`, compose project `entitlementd-beta` | `https://entitlement.beta.proxenos.systems` |
 | Relay | agora-beta on its own public IP (Part B) | `fsn1.relay.beta.proxenos.systems` |
-| App | Proxenos Root Beta, `systems.proxenos.Root.beta` | sandbox product `systems.proxenos.beta.relay.yearly` |
+| App | LLM Root Beta, `systems.proxenos.Root.beta` | sandbox product `systems.proxenos.beta.relay.yearly` |
 
 The release-readiness PRD's §Rings and its data inventory and custody tables
 are the contract. This runbook must match them.
