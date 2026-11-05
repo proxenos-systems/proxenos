@@ -2504,6 +2504,15 @@ by hand on odin; each of those is named by its nextest run.*
   red (run `20261005-081933Z-86367-000000`); dropping the decoration (run
   `20261005-081943Z-86803-000000`); `covers()` standing-only (run
   `20261005-081955Z-87263-000000`).
+  Superseded in part by release-readiness refusal legibility (`future/0214`,
+  #812), 2026-11-04: every key the LOCAL door lists now carries a pointer at
+  every posture, so at `off` and `audit`, and for a standing-only key, the
+  comment is `<fingerprint>` plus `Unavailable`'s text, not the plain
+  fingerprint (the operator's Q5 ruling: some requests are refused at every
+  posture). The askable text still rides only where the sandbox can ask.
+  Re-verified by splice: the two pins above (runs
+  `20261104-231428Z-2129-000000`, `20261104-231441Z-4035-000000`) and
+  `the_coverage_table` (run `20261104-231447Z-4338-000000`).
 
 - **P6-8 — the notice's content.** Shipped (`8fd9924d` the gloss table,
   `74a5ef3a` the line and the door's publish; the four approval glosses,

@@ -1626,6 +1626,14 @@ each run failed exactly the tests it selected. The splices are scripted in
     DISCRIMINATED: verification through `pin_or_verify` — the removed pin is
     re-pinned (run `20260928-024906Z-6746-000000`); verification skipped (run
     `20260928-024912Z-6923-000000`).
+    Superseded in part by release-readiness refusal legibility (`future/0214`,
+    #812), 2026-11-04: a mismatch and a pin removed after the pre-check are now
+    `403 Forbidden (proxenos: mesh_host_key_unverified)`, and a verify that
+    could not run (the corrupted store, invalid served material) `502 Bad
+    Gateway (proxenos: mesh_dial_failed)` (the operator's Q3c ruling); each
+    still answers after `allowed` with an unclean zero-byte close and writes no
+    pin. The same test pins the split, re-verified by splice (run
+    `20261104-231329Z-98503-000000`).
   - *Row 5 through the dialer (the Codex review's Q4).*
     `row_five_never_reaches_the_dialer`: 5.1's four cases, now with a pinned
     seat and a live seam, each EXACTLY `destination_not_in_policy` with zero

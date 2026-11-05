@@ -249,6 +249,12 @@ fits the amend-in-place convention.
   `// SAFETY:`. The
   writer is re-exported only on Linux and doc-hidden, its only outside use is
   the Linux-only sizing test, and nothing normative widened.
+  Superseded by release-readiness refusal legibility (`future/0214`, #812),
+  2026-11-04: the tmpfs also holds the egress refusal notice and a rewrite of
+  it, so `GUEST_RUN_DIR_TMPFS_BYTES` is `MAX_FRAME_BYTES + 4 * 4096 + 2 *
+  EGRESS_NOTICE_PAGE_BYTES` = 16867328 at that head. The AVF pin's recorded
+  boot line had its token remapped to the new value, not re-captured; the
+  live re-capture is owed (`owed/release-readiness/t13/55`).
 - *S4's lexer:* it blanks nested comments, strings, raw and byte-raw strings,
   escapes and char literals, and keeps lifetimes and labels as code; every
   `pub async fn` in `grant_plane.rs` matches a needle; the ask's four
@@ -399,6 +405,8 @@ the conservative `true` that the replaced reread gave them.
 - **The notice.** The VM tiers' `/run/proxenos` is two pages larger, so
   near the frame cap the newest notice still wins; the AVF guest's cmdline
   token reads `16793600`. Nothing else in the images changes.
+  Superseded by release-readiness refusal legibility (`future/0214`, #812),
+  2026-11-04: the token now reads `16867328` (the S8 line above).
 - **The startup line.** It now states the posture's facts and their
   conditions: at `on` the door asks for a sandbox whose axis is `prompt` when
   a factor is enrolled and the helper is present (the light pass's D2). The
