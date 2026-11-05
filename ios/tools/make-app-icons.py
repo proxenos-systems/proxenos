@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Proxenos Systems PBC
-"""Generate Proxenos Root's app icons: a circle on the system's background.
+"""Generate LLM Root's app icons: the symbolon mark on the system's background.
 
     ios/tools/make-app-icons.py            # rewrite both sets in place
     ios/tools/make-app-icons.py --check    # exit 1 if a committed icon's pixels differ
@@ -12,13 +12,13 @@ each committed PNG and compares its pixel rows and header, not its bytes.
 Nothing runs `--check` in CI: run it before committing an icon change.
 Each set gets the three appearances Xcode's asset catalog offers on iOS:
 
-- Any (light): the ring's circle on white, RGB with NO alpha channel. The
+- Any (light): the mark in the ring's colour on white, RGB with NO alpha channel. The
   App Store refuses a large icon that "can't be transparent nor contain an
   alpha channel" (ITMS-90717).
-- Dark: the same circle on a TRANSPARENT background. Apple: "Provide your
+- Dark: the same mark on a TRANSPARENT background. Apple: "Provide your
   dark app icon with a transparent background so the system-provided
   background can show through."
-- Tinted: the circle in white on transparent, i.e. grayscale. Apple:
+- Tinted: the mark in white on transparent, i.e. grayscale. Apple:
   "Provide your tinted app icon as a grayscale image."
 
 The ring colours are the operator's (2026-10-12): production blue #007BA7
@@ -34,9 +34,11 @@ import zlib
 from pathlib import Path
 
 SIZE = 1024
-# The circle's diameter as a fraction of the canvas. The system masks the
-# square to its rounded-rectangle shape, so the circle stays well inside it.
+# The disc's diameter as a fraction of the canvas. The system masks the
+# square to its rounded-rectangle shape, so the disc stays well inside it.
 DIAMETER = 0.70
+# Sub-rows sampled per pixel row; each sub-row's horizontal coverage is exact.
+SUBROWS = 64
 
 RINGS = {
     "AppIcon": (0x00, 0x7B, 0xA7),
@@ -45,14 +47,67 @@ RINGS = {
 
 ASSETS = Path(__file__).resolve().parents[1] / "ProxenosRoot/ProxenosRoot/Assets.xcassets"
 
+# The symbolon (the master artwork, symbolon_solid.svg; the desktop app's
+# Symbolon.svelte), in its own units: a disc of radius 100 split at x = 0
+# into two halves whose arcs are centred at (-3, 0) and (3, 0), each half
+# bounded on the inside by a seam polyline (y down, as in the SVG). The
+# seam is 10 wide, as in the master artwork since 2026-11-04 (it was 6,
+# the polylines 2 units further in on each side). The seams are monotonic
+# in y, so at any height each half is ONE span: the left from its arc to
+# its seam, the right from its seam to its arc (empty within 2 units of
+# each pole). Above and below the central diamond cut-out, a tooth of one
+# half keys into a notch of the other.
+RADIUS = 100.0
+LEFT_SEAM = [(-5, -100), (-5, -82), (19, -58.5), (-5, -35), (-5, -23), (-28, 0),
+             (-5, 23), (-5, 35), (-29, 58.5), (-5, 82), (-5, 100)]
+RIGHT_SEAM = [(5, -100), (5, -82), (29, -58.5), (5, -35), (5, -23), (28, 0),
+              (5, 23), (5, 35), (-19, 58.5), (5, 82), (5, 100)]
+
+
+def seam_x(seam, y):
+    """The seam polyline's x at height y (|y| < RADIUS)."""
+    for (x0, y0), (x1, y1) in zip(seam, seam[1:]):
+        if y0 <= y <= y1:
+            return x0 + (x1 - x0) * (y - y0) / (y1 - y0)
+    raise ValueError(y)
+
+
+def add_span(acc, a, b, w):
+    """Add weight w times each pixel's overlap with [a, b) to acc (len SIZE + 1)."""
+    a, b = max(a, 0.0), min(b, float(SIZE))
+    if b <= a:
+        return
+    ia, ib = int(a), int(b)
+    if ia == ib:
+        acc[ia][0] += w * (b - a)
+        return
+    acc[ia][0] += w * (ia + 1 - a)
+    acc[ia + 1][1] += w  # whole pixels ia+1 .. ib-1, as a running difference
+    acc[ib][1] -= w
+    acc[ib][0] += w * (b - ib)
+
 
 def coverage():
-    """Per-row circle coverage in [0, 1], anti-aliased over one pixel."""
-    c = (SIZE - 1) / 2
-    r = SIZE * DIAMETER / 2
-    xs = [x - c for x in range(SIZE)]
-    return [[min(1.0, max(0.0, r - math.hypot(dx, y - c) + 0.5)) for dx in xs]
-            for y in range(SIZE)]
+    """Per-row symbolon coverage in [0, 1]: exact across, SUBROWS-sampled down."""
+    scale = SIZE * DIAMETER / (2 * RADIUS)
+    mid = SIZE / 2
+    w = 1.0 / SUBROWS
+    out = []
+    for py in range(SIZE):
+        acc = [[0.0, 0.0] for _ in range(SIZE + 1)]  # [partial, difference]
+        for sub in range(SUBROWS):
+            y = (py + (sub + 0.5) / SUBROWS - mid) / scale
+            if abs(y) >= RADIUS:
+                continue
+            half = math.sqrt(RADIUS * RADIUS - y * y)
+            add_span(acc, mid + (-3 - half) * scale, mid + seam_x(LEFT_SEAM, y) * scale, w)
+            add_span(acc, mid + seam_x(RIGHT_SEAM, y) * scale, mid + (3 + half) * scale, w)
+        row, run = [], 0.0
+        for x in range(SIZE):
+            run += acc[x][1]
+            row.append(min(1.0, max(0.0, run + acc[x][0])))
+        out.append(row)
+    return out
 
 
 def interleave(channels):
