@@ -20,10 +20,15 @@ import UniformTypeIdentifiers
 /// key + a signed, self-authenticating snapshot — no secrets), so durable
 /// on-device persistence is custody-safe.
 struct ContentView: View {
-    /// The home-screen name, so the title follows the build: "LLM Root",
-    /// or "LLM Root Beta" from the Beta configuration's display name.
-    private static let appName =
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "LLM Root"
+    /// The title names the ring from the same compile-time flag as the
+    /// origin and the banner (`RingBanner.swift`), so a build cannot title
+    /// itself one ring while talking to the other. It matches each
+    /// configuration's home-screen name.
+    #if PROXENOS_RING_BETA
+    private static let appName = "LLM Root Beta"
+    #else
+    private static let appName = "LLM Root"
+    #endif
 
     @State private var model = CeremonyModel()
     @State private var showImporter = false

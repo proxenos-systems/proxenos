@@ -58,10 +58,13 @@
 # EntitlementClient.swift, Subscription.swift or the pbxproj — including a
 # runtime read routed through a helper in a file that never
 # names the client, which no grep here can see. Check 6 is the same kind of
-# tripwire: it lists the hand-off SPELLINGS an honest view would use, so a
-# `typealias` for Link, a URL routed into a ShareLink or a share sheet (the
-# artifact export path, deliberately not matched), or a hand-off reached
-# through a helper in another module is the reviewer's. And CI runs the PR's
+# tripwire: it lists the hand-off SPELLINGS an honest view would use, and
+# confines the quoted URL literals any of them could be fed, so a `typealias`
+# for Link, a call split across lines, a URL that never appears as one
+# `"…://…"` literal (assembled from pieces, URLComponents, read at run time)
+# handed to a ShareLink or a share sheet (the artifact export path,
+# deliberately not matched), or a hand-off reached through a helper in
+# another module is the reviewer's. And CI runs the PR's
 # own copy of this script, so a PR that edits it (a check, SIGNING_FILES or
 # APPROVED_CHANGES) is judged by its own edit: review of ios/tools/ is the
 # guard (rr-t9-23-12; a GitHub-side guard is owed/release-readiness/t9/24).
@@ -617,23 +620,47 @@ SUBSCRIPTION_VIEW="$APP_DIR/SubscriptionView.swift"
 #   .open(               UIApplication.shared.open(, NSWorkspace.shared.open(,
 #                        an extension context's open(, or any of them through
 #                        a stored reference: no other `.open(` exists in the
-#                        app, so the method name alone is matched;
+#                        app, so the method name alone is matched (here and
+#                        below, a call allows whitespace before its `(`, as
+#                        Swift does);
 #   SFSafariViewController|SafariServices   the in-app Safari sheet, by type
 #                        or by its module;
 #   ASWebAuthenticationSession             the system web sign-in sheet;
 #   WKWebView|WebKit|WebView(|WebPage      a web view, by UIKit type, by the
 #                        module (which every web view needs), or by the
 #                        SwiftUI WebView / WebPage spellings;
-#   ](scheme:            a Markdown link inside a string: Text and
+#   ](scheme: ](<scheme: a Markdown link inside a string: Text and
 #                        AttributedString(markdown:) render it tappable and
 #                        hand it to openURL with no other token on the line
 #                        (a colon followed by space or `)` is a Swift argument
-#                        label, not a scheme, and stays out);
-#   .link                an attributed string's link attribute, set by hand.
+#                        label after a subscript, `a[0](label: x)`, and stays
+#                        out);
+#   <scheme:             a Markdown autolink, `<https://…>`, rendered the same
+#                        way; a colon followed by space or `>` is a generic
+#                        constraint (`<T: View>`) and stays out;
+#   .link                an attributed string's link attribute, set by hand
+#                        (`.linkColor` and the like stay out);
+#   LPLinkView|LinkPresentation   a rich link preview, tappable, by type or by
+#                        its module;
+#   dataDetectorTypes    a text or web view told to turn URLs in its text into
+#                        tappable links.
 # Comments are matched too, as check 4's URL-literal count does: stripping
 # them is a parser of its own and an evasion surface, and a comment that
 # trips this is reworded rather than the pattern relaxed.
-HANDOFF_SYMBOLS='(^|[^A-Za-z0-9_])Link[[:space:]]*(<[^>]*>)?[[:space:]]*\(|openURL|OpenURLAction|\.open\(|SFSafariViewController|SafariServices|ASWebAuthenticationSession|WKWebView|WebKit|WebView[[:space:]]*\(|WebPage|[]]\([A-Za-z][A-Za-z0-9+.-]*:[^[:space:])]|\.link([^A-Za-z0-9_]|$)'
+HANDOFF_SYMBOLS='(^|[^A-Za-z0-9_])Link[[:space:]]*(<[^>]*>)?[[:space:]]*\(|openURL|OpenURLAction|\.open[[:space:]]*\(|SFSafariViewController|SafariServices|ASWebAuthenticationSession|WKWebView|WebKit|WebView[[:space:]]*\(|WebPage|[]]\(<?[A-Za-z][A-Za-z0-9+.-]*:[^[:space:])>]|<[A-Za-z][A-Za-z0-9+.-]*:[^[:space:]>]|\.link([^A-Za-z0-9_]|$)|LPLinkView|LinkPresentation|dataDetectorTypes'
+# The files that may hold a quoted URL literal (`"…://…"`, comments
+# included), as paths relative to $APP_DIR and compared whole, so a
+# same-named file in a subdirectory is not exempt. A literal is a hand-off
+# one edit away, and the one spelling every hand-off above can be fed that
+# this check can see in any file; each entry is safe because another clause
+# already pins its literals:
+#   EntitlementClient.swift  exactly the two ring origins (check 4);
+#   SubscriptionView.swift   exactly the two policy URLs (this check, below);
+#   CeremonyRequest.swift    one interpolated URL the request parser builds
+#                            for display (`"https://\(host…)…"`); it is in
+#                            SIGNING_FILES, so check 3 freezes its bytes.
+# A NEW file holding a literal is a FAIL that a human must justify.
+URL_LITERAL_HOLDERS='EntitlementClient.swift SubscriptionView.swift CeremonyRequest.swift'
 # The one shape a policy-link site may take; the destination is then compared
 # against the pinned pair.
 POLICY_LINK_SHAPE='^[0-9]+:[[:space:]]*Link\("[^"]*", destination: URL\(string: "[^"]*"\)!\)$'
@@ -648,16 +675,26 @@ else
   bad "self-test: the hand-off pattern does NOT match $SUBSCRIPTION_VIEW — either the file moved or the pattern is broken; the counts below cannot be trusted"
 fi
 
-# Every other file: no hand-off at all. Compared by PATH, not basename, so a
-# second SubscriptionView.swift in a subdirectory is not exempt.
-handoff_elsewhere="$(printf '%s\n' "$swift_files" | while read -r f; do
-  [ -n "$f" ] && [ "$f" != "$SUBSCRIPTION_VIEW" ] || continue
-  grep -nE "$HANDOFF_SYMBOLS" "$f" 2>/dev/null | head -1 | sed "s|^|${f#"$APP_DIR"/}:|"
-done || true)"
-# One note per offending file (its first hit), so a reviewer sees them all.
-while IFS= read -r h; do
-  [ -z "$h" ] || reason6 "a system URL hand-off outside $(basename "$SUBSCRIPTION_VIEW"): $(printf '%s' "$h" | cut -c1-160)"
-done <<<"$handoff_elsewhere"
+# Every other file: no hand-off at all, and no URL literal outside the
+# holders. Compared by PATH, not basename, so a second SubscriptionView.swift
+# in a subdirectory is not exempt. The path is prefixed by printf, never
+# spliced into a sed program: a `|`, `&` or `\` in a file name would turn
+# the substitution into an error or a rewrite, and the hit would vanish.
+# One note per offending file and clause (its first hit), so a reviewer sees
+# them all.
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  rel="${f#"$APP_DIR"/}"
+  if [ "$f" != "$SUBSCRIPTION_VIEW" ]; then
+    hit="$(grep -nE "$HANDOFF_SYMBOLS" "$f" 2>/dev/null | head -1 || true)"
+    [ -z "$hit" ] \
+      || reason6 "a system URL hand-off outside $(basename "$SUBSCRIPTION_VIEW"): $(printf '%s:%s' "$rel" "$hit" | cut -c1-160)"
+  fi
+  printf '%s\n' "$URL_LITERAL_HOLDERS" | tr ' ' '\n' | grep -qxF -- "$rel" && continue
+  hit="$(grep -nE '"[^"]*://[^"]*"' "$f" 2>/dev/null | head -1 || true)"
+  [ -z "$hit" ] \
+    || reason6 "a quoted URL literal outside the allow-listed URL holders: $(printf '%s:%s' "$rel" "$hit" | cut -c1-160)"
+done <<<"$swift_files"
 
 # SubscriptionView.swift: exactly two sites, each a Link of the one shape to
 # a pinned URL. Counted as matches, not lines, so two hand-offs on one line
@@ -681,7 +718,7 @@ policy_pair="$(printf '%s\n' "$POLICY_TERMS" "$POLICY_PRIVACY" | sort | paste -s
   || reason6 "the quoted URL literals in $(basename "$SUBSCRIPTION_VIEW") are '${sv_literals:-none}', expected exactly the pinned policy URLs '$policy_pair'"
 
 if [ -z "$why6" ]; then
-  pass "system URL hand-offs are exactly the two pinned policy links, both in $(basename "$SUBSCRIPTION_VIEW")"
+  pass "system URL hand-offs are exactly the two pinned policy links, both in $(basename "$SUBSCRIPTION_VIEW"); URL literals only in the holders ($URL_LITERAL_HOLDERS)"
 else
   bad "system URL hand-offs are not confined to the two pinned policy URLs"
   printf '%s' "$why6" | while read -r m; do [ -n "$m" ] && note "$m"; done

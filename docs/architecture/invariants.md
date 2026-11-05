@@ -4347,9 +4347,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   arrive as files and signed artifacts leave as files, and that isolation
   is load-bearing, not incidental. The relay-subscription pane adds
   **exactly two origins**: the entitlement service (the app's own egress)
-  and StoreKit (OS-mediated, no app-level socket). It also hands two
-  pinned policy URLs to the system browser (below), which adds no origin
-  the app itself speaks to. The rules:
+  and StoreKit (OS-mediated, no app-level socket); these are the app's own
+  network origins. Since 2026-11-04 the purchase screen also lets the user
+  open a third host, `www.proxenos.systems`, in Safari: the two pinned
+  policy URLs below. The app opens no socket to it. The rules:
   - **ONE network-bearing source file** in the app target
     (`EntitlementClient.swift`), with the origin a build CONSTANT — never a
     field, a discovered value, or anything a ceremony request can

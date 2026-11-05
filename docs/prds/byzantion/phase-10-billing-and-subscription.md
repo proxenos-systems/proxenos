@@ -1528,11 +1528,13 @@ the close commit green on all lanes.
    (10.4).
 8. Root's StoreKit pane respects the bounded-egress exception — exactly
    two origins added, signing/ceremony paths untouched by diff (10.4).
-   *Note 2026-11-04 (the operator's ruling, #813): the pane now also hands
-   two pinned policy URLs to the system browser (App Review 3.1.2). The app
-   opens no socket for them, so the two origins above are unchanged;
-   invariants.md's bounded-egress bullet and `assert-bounded-egress.sh`
-   check 6 pin the hand-offs. This criterion's close is not re-opened.*
+   *Note 2026-11-04 (the operator's ruling, #813): the purchase screen now
+   also lets the user open a third host, `www.proxenos.systems` (the Terms
+   of Service and Privacy Policy, App Review 3.1.2), in Safari. The two
+   origins this criterion counts are the app's own network origins; the
+   app opens no socket to the third host. invariants.md's bounded-egress
+   bullet and `assert-bounded-egress.sh` check 6 pin the two URLs. This
+   criterion's close is not re-opened.*
 9. Zero new wire surface: audit kinds 51 (CI-checked citations
    unchanged until close), IPC tag 99 free, grant 27 free, root
    migrations end at 0006; the tag-98 append decodes old-writer (10.5a).
