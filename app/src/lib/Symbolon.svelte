@@ -1,16 +1,27 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only
      Copyright 2026 Proxenos Systems PBC
 
-     The app logo (PRD ux.md D2, ruled 2026-10-12): a plain filled circle
-     in the brand cerulean — no split, no diamond. The symbolon artwork
-     stays in proxenos_branding/ for the later branding pass (future/0068);
-     the component keeps its name so that pass has one seam to replace. -->
+     The app logo: the Proxenos symbolon mark (the master artwork,
+     symbolon_solid.svg), the split disc whose two halves key together,
+     with the static seam. The seam is 10 units wide, as in the master
+     artwork since 2026-11-04 (it was 6): each seam polyline sits 2 units
+     further out than before and the arcs keep their centres, so each arc
+     starts 0.02 below its pole. The phone app's icons draw the same shape.
+     future/0068's identity-derived seam is a later branding pass. The
+     accessible name is the app's, not the artwork's. -->
 <script lang="ts">
   let { size = 28 }: { size?: number } = $props();
 </script>
 
-<svg width={size} height={size} viewBox="0 0 26 26" role="img" aria-label="Proxenos">
-  <circle class="logo" cx="13" cy="13" r="13" />
+<svg width={size} height={size} viewBox="-108 -108 216 216" role="img" aria-label="Proxenos">
+  <path
+    class="logo"
+    d="M-5 -99.98 A100 100 0 0 0 -5 99.98 L-5 82 L-29 58.5 L-5 35 L-5 23 L-28 0 L-5 -23 L-5 -35 L19 -58.5 L-5 -82 Z"
+  />
+  <path
+    class="logo"
+    d="M5 -99.98 A100 100 0 0 1 5 99.98 L5 82 L-19 58.5 L5 35 L5 23 L28 0 L5 -23 L5 -35 L29 -58.5 L5 -82 Z"
+  />
 </svg>
 
 <style>
