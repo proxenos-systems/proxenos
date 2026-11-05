@@ -10,7 +10,7 @@
 Where the notice is delivered, a refused CONNECT answers
 `HTTP/1.1 403 Forbidden (proxenos: <reason>; why: /run/proxenos/egress-refusal)`: the container tier, AVF and
 Firecracker. One function builds the line (`refusal_status_line`, `crates/proxenos-sandbox/src/egress/proxy.rs`),
-and `refuse` is the one caller that decides the pointer. Unit tests and the source-scrape tripwire
+and `refuse` is the one caller that may point it at the notice. The post-`allowed` answers pass `false`. Unit tests and the source-scrape tripwire
 `no_refusal_site_answers_with_a_bare_status_literal` pin the line.
 
 The container and AVF live pins (`a_refused_connect_writes_the_egress_refusal_file_in_the_container`,

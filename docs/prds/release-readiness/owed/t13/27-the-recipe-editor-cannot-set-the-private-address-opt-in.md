@@ -35,3 +35,12 @@ says. Also a read-only indicator on rows that carry the bit. The frontend
 types already have the optional field; the egress-group presence read
 (`egress_group_presence`) must keep treating a row with the bit set as the
 same row.
+
+## 2026-11-04: the gloss changes with it
+
+Release-readiness refusal legibility (`future/0214`, #812) gives `destination_address_private` a fixed
+gloss in the sandbox's egress refusal notice. The operator ruled its words, and they say the opt-in is "(not
+yet in the app)" (`NETWORK_DENIAL_GLOSSES`, `crates/proxenos-audit/src/lib.rs`). The change that lands the
+editor control also rewrites that gloss: it drops "(not yet in the app)" and names the recipe editor. It also
+updates the verbatim pin `the_network_glosses_are_the_operators_ruled_words` to the new words, which are the
+operator's to rule.

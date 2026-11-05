@@ -216,8 +216,9 @@ Every connection runs the same sequence; the audit log records the whole arc:
      nothing upstream. A refusal after the `200` cuts the live tunnel, its
      close recording zero bytes (`owed/release-readiness/t13/13`).
 9. **`network.connection_closed`** — bytes uploaded/downloaded, duration, and a
-   `clean_close` flag, at teardown (including step 8's post-`allowed` 502, the
-   post-`allowed` 403 and a cut). A refusal before step 7, row 6f's 502
+   `clean_close` flag, at teardown (including step 8's post-`allowed` 403 or
+   502, by failure class (invariants.md §Mesh), the post-`allowed` 403 and a
+   cut). A refusal before step 7, row 6f's 502
    included, writes `network.connection_denied` and no `closed` row.
 
 ## The policy type and its lattice

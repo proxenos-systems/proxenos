@@ -1324,10 +1324,12 @@ async fn emit_allowed(
 /// A refusal before `allowed`: the denied row — the audit entry and its
 /// `network_connections` mirror — then the sandbox's egress refusal notice
 /// line (`future/0214`), then the answer. Every refusal with a denied row
-/// writes a notice line, and only those do, so this is the ONE site that
-/// decides whether a status line points at the notice: where the notice is
-/// delivered (`EgressNotice::delivers`, never on HCS). The answer is written
-/// once the notice is published.
+/// writes a notice line, and only those do, so this is the ONE site that may
+/// point a status line at the notice, and it does so where the notice is
+/// delivered (`EgressNotice::delivers`, never on HCS). Every answer after
+/// `allowed` (`mesh_dial_status_line`, the pre-`200` re-judge in `splice`)
+/// passes `false`: no denied row, so no line to point at. The answer is
+/// written once the notice is published.
 /// On the container tier that is the rename into the control directory, so
 /// there a refusal is never answered before its line is readable. On AVF and
 /// Firecracker it is the latest-value slot: the tag-21 frame, and so the

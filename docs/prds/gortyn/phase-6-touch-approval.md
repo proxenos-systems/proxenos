@@ -2463,6 +2463,12 @@ ask's lifecycle is 6.4b's, and the door went live at 6.4c.*
     everywhere (the constant, that copy, the Firecracker shape's literal
     token), the pin alone went red, `exit 84 … agent-refusal: No space left on
     device (os error 28)`: the second notice's staging sibling, exactly S8.
+    Superseded by release-readiness refusal legibility (`future/0214`, #812),
+    2026-11-04: the tmpfs also holds the egress refusal notice and a rewrite of
+    it, so it is `MAX_FRAME_BYTES + 4 * 4096 + 2 * EGRESS_NOTICE_PAGE_BYTES` =
+    16867328, and the cmdline token reads that. The AVF pin's recorded line had
+    the token remapped, not re-captured; the live re-capture is owed
+    (`owed/release-readiness/t13/55`).
 
 *Close texts (2026-10-05, gortyn/6.2 — legibility. S-a (P6-7, P6-8, P6-9,
 and P6-10's host side and entrypoint) was built unattended 2026-09-30 on
@@ -4573,6 +4579,10 @@ factor value sets, both peer-reason relays, the stale window's exception
   - the guest `/run/proxenos` tmpfs holds tag 17's largest files AND a
     notice rewrite (`MAX_FRAME_BYTES + 4 * 4096`; P6-10 as amended, S8), so
     the frame cap stays the ONE limit an operator meets.
+    Superseded by release-readiness refusal legibility (`future/0214`, #812),
+    2026-11-04: both notices and a rewrite of each,
+    `MAX_FRAME_BYTES + 4 * 4096 + 2 * EGRESS_NOTICE_PAGE_BYTES` (invariants.md
+    §Sandboxing).
 - **§Audit & identity**: the appended `grant.*` fields; kinds stay 60;
   `counted` continues to report a finite-budget spend, and is absent on an
   approval-path `ledger_unavailable` denial: no claim about a spend (Q01).

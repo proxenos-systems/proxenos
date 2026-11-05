@@ -1308,7 +1308,7 @@ async fn a_refused_connect_on_firecracker_points_at_the_notice_and_fills_its_slo
         "notice names the group and reason, got {notice:?}"
     );
     assert!(
-        !notice.contains("denied"),
+        !notice.contains("denied.example"),
         "the notice must never name the refused host, got {notice:?}"
     );
     drop(guest);
