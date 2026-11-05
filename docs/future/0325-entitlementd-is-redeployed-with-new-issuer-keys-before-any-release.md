@@ -8,13 +8,14 @@
 > component (entitlementd) whose secret-key paths the advisory reaches. Every issuer key that
 > signed on a pre-#807 entitlementd, production or beta, is replaced. Filed on the operator's
 > ruling of 2026-11-04 (paraphrased: redeploy the key; the testing and production rings are
-> expected to run on new hosts). This supersedes the PRD's W2 step "keep the issuer key, so relay pins do not move".
-> Done when, for each ring (`future/0057`): the new entitlementd has run its own `keygen` and
-> the old issuer key file was never copied; that ring's relays pin only the new issuer public
-> key; seats fetch from the new service; `strings` on the new binary shows crypto-bigint-0.7.10
-> and tokio-1.53.3 and no 0.5.5; and, before the old host retires, entitlementd's full log
-> there has been read (mints per day over its whole span, and any source-capacity WARN) and the
-> result recorded with the period it covered. A mint-volume anomaly is a security event.
+> expected to run on new hosts). This supersedes the PRD's W2 step "keep the issuer key, so
+> relay pins do not move". Done when, for each ring (`future/0057`): the new entitlementd has
+> run its own `keygen` and the old issuer key file was never copied; that ring's relays pin
+> only the new issuer public key; seats fetch from the new service; `strings` on the new binary
+> shows crypto-bigint 0.7.10 or later and tokio 1.53.3 or later, and no crypto-bigint 0.5.x;
+> and, before the old host retires, entitlementd's full log there has been read (mints per day
+> over its whole span, and any source-capacity WARN) and the result recorded with the period it
+> covered. A mint-volume anomaly is a security event.
 
 ## The gap
 
@@ -39,8 +40,9 @@ A ring is `{issuer keypair, entitlementd, relay set, app build}` (`future/0057`)
 ring that is stood up or carried forward (testing and production):
 
 1. Build entitlementd from #807's merge or later, and check the binary before it signs:
-   `strings` on it shows `crypto-bigint-0.7.10` and `tokio-1.53.3`, and no
-   `crypto-bigint-0.5.5` (#807's verify card).
+   `strings` on it shows crypto-bigint 0.7.10 or later and tokio 1.53.3 or later, and no
+   crypto-bigint 0.5.x (#807's verify card prints the exact `crypto-bigint-X.Y.Z` and
+   `tokio-X.Y.Z` strings to compare).
 2. Run `proxenos-entitlementd keygen --out <seed> --pub-out <pub>` on the new host. It refuses
    to overwrite an existing seed file. The old issuer key file is never copied to the new
    host.
