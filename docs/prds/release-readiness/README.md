@@ -476,7 +476,11 @@ pinned its issuer.
   it is the rehearsal ring. At W2 it becomes **comp-only**: archive and back
   up the DB; drop the `APPSTORE_*` and `ASC_*` variables and the `asc.p8`
   mount; keep the issuer key, so relay pins do not move and no relay
-  restarts.
+  restarts. (Reading note, 2026-11-04: superseded for the issuer key by
+  `future/0325`, the operator's ruling of that day. Every issuer key that
+  signed on an entitlementd built before #807's merge, production or beta,
+  is replaced: each ring's new entitlementd runs its own `keygen`, and its
+  relays pin only the new public key.)
 - Facts this rests on, verified at `106b22ac`: agora gives any root with a
   valid voucher its own slot in hosted mode
   (`crates/proxenos-agora/src/slots.rs:4-40`), so the re-root does not have
@@ -4442,7 +4446,8 @@ T7d, T7 batch (e)) · 0278 (no AppArmor profile grants proxd `userns` on
 Ubuntu 24.04+ — filed by T7d, built by T7h) · via T8:
 0188, 0189, 0190 · 0268 (per-harness OS names key off a stable recipe id;
 with it, an audit row that says what a recipe change changed and a
-virtualized-only mark — hoisted 2026-10-18) · 0326 (the Linux picker
+virtualized-only mark — hoisted 2026-10-18) · 0325 (entitlementd's issuer
+keys re-made on new hosts after RUSTSEC-2026-0387) · 0326 (the Linux picker
 opened on KDE and GNOME after rfd 0.17).
 
 **Tracks (not gates):** T1+T2: 0041 (§1), 0067, 0215 (R4b) · T3: 0062,
