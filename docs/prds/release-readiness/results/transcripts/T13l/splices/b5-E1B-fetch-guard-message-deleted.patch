@@ -1,0 +1,12 @@
+diff --git a/spikes/iroh-mesh/src/bin/coord_publish.rs b/spikes/iroh-mesh/src/bin/coord_publish.rs
+index cc812560..9ae0db58 100644
+--- a/spikes/iroh-mesh/src/bin/coord_publish.rs
++++ b/spikes/iroh-mesh/src/bin/coord_publish.rs
+@@ -182,7 +182,6 @@ fn parse_args() -> Args {
+     if cmd == "fetch"
+         && (previous.is_some() || no_previous || durable_confirmed || target_hosted.is_some())
+     {
+-        eprintln!("--previous, --no-previous, --durable-confirmed and --target are publish-only");
+         usage();
+     }
+     if voucher.is_some() && relay_url.is_none() {

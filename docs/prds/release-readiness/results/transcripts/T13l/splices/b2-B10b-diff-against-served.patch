@@ -1,0 +1,17 @@
+diff --git a/spikes/iroh-mesh/src/bin/coord_publish.rs b/spikes/iroh-mesh/src/bin/coord_publish.rs
+index 438698dd..d9886d66 100644
+--- a/spikes/iroh-mesh/src/bin/coord_publish.rs
++++ b/spikes/iroh-mesh/src/bin/coord_publish.rs
+@@ -410,6 +410,12 @@ async fn main() -> anyhow::Result<()> {
+                 "prefetch claim_epoch={claim_for_publish} answer={}",
+                 fetch_arm(&prefetch)
+             );
++            let revoking = match &prefetch.body {
++                Some(coord_response::Body::Newer(n)) if args.previous.is_some() => {
++                    revocations(&Membership::decode(&n.snapshot)?, &candidate)?
++                }
++                _ => revoking,
++            };
+             // `--no-previous` claims a FIRST publish: the coordinator holds
+             // nothing, so the claim-0 prefetch is never answered `Newer`. When
+             // it is, the claim is false (a self-hosted agora cannot even start

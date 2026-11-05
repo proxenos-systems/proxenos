@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-mesh/src/coord_server.rs b/crates/proxenos-mesh/src/coord_server.rs
+index fac90fd2..87706faf 100644
+--- a/crates/proxenos-mesh/src/coord_server.rs
++++ b/crates/proxenos-mesh/src/coord_server.rs
+@@ -292,7 +292,7 @@ impl CoordServerState {
+             std::cmp::Ordering::Equal => FetchOutcome::NotNewer,
+             // The client is ahead — every member is a re-feeder (the ZDR
+             // stale-restart recovery: ~one poll interval to current).
+-            std::cmp::Ordering::Greater => FetchOutcome::SendMeYours,
++            std::cmp::Ordering::Greater => FetchOutcome::NotNewer,
+         }
+     }
+ 

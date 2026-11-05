@@ -1,0 +1,18 @@
+diff --git a/spikes/iroh-mesh/src/compose_keys.rs b/spikes/iroh-mesh/src/compose_keys.rs
+index 787fddf8..a2bf1dcb 100644
+--- a/spikes/iroh-mesh/src/compose_keys.rs
++++ b/spikes/iroh-mesh/src/compose_keys.rs
+@@ -184,7 +184,12 @@ pub fn prepare_new_seat(
+     name: &str,
+     intent: KeyIntent,
+ ) -> anyhow::Result<NewSeatKeys> {
+-    judge_presence(name, intent, &KeyFiles::probe(dir, name)).map_err(anyhow::Error::msg)?;
++    if let Err(e) = judge_presence(name, intent, &KeyFiles::probe(dir, name)) {
++        if intent == KeyIntent::Adopt {
++            return prepare_new_seat(dir, name, KeyIntent::Mint);
++        }
++        return Err(anyhow::Error::msg(e));
++    }
+     match intent {
+         KeyIntent::Adopt => {
+             let endpoint_hex = hex_encode(dir.secret(name)?.public().as_bytes());

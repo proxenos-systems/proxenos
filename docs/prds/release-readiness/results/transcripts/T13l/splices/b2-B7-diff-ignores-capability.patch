@@ -1,0 +1,14 @@
+diff --git a/spikes/iroh-mesh/src/publish_diff.rs b/spikes/iroh-mesh/src/publish_diff.rs
+index 21c8c5d6..ec1d1935 100644
+--- a/spikes/iroh-mesh/src/publish_diff.rs
++++ b/spikes/iroh-mesh/src/publish_diff.rs
+@@ -113,7 +113,8 @@ pub fn revocations(previous: &Membership, candidate: &Membership) -> anyhow::Res
+     Ok(Revocations {
+         dropped: previous
+             .members
+-            .difference(&candidate.members)
++            .iter()
++            .filter(|(u, e, _)| !candidate.members.iter().any(|(cu, ce, _)| cu == u && ce == e))
+             .cloned()
+             .collect(),
+         newly_revoked: candidate

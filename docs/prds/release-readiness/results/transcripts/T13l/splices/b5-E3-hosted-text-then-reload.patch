@@ -1,0 +1,13 @@
+diff --git a/spikes/iroh-mesh/src/publish_diff.rs b/spikes/iroh-mesh/src/publish_diff.rs
+index 46d79c14..dcbb8273 100644
+--- a/spikes/iroh-mesh/src/publish_diff.rs
++++ b/spikes/iroh-mesh/src/publish_diff.rs
+@@ -142,7 +142,7 @@ pub fn durable_step(hosted: bool) -> &'static str {
+          member that is also in its old snapshot reconnects \
+          (owed/release-readiness/t13/48). There is no durable step for a tenant to take. \
+          Only the relay's own operator, whose mesh is its boot-seeded slot, has one: \
+-         refresh boot_snapshot (owned by the service account). Do not signal or restart \
++         refresh boot_snapshot (owned by the service account), then reload. Do not signal or restart \
+          the relay for it: the publish already installed the epoch, and a restart reads \
+          the file. Pass --durable-confirmed to acknowledge it."
+     } else {

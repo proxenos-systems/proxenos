@@ -1,0 +1,13 @@
+diff --git a/spikes/iroh-mesh/src/publish_diff.rs b/spikes/iroh-mesh/src/publish_diff.rs
+index 46d79c14..3d8a96aa 100644
+--- a/spikes/iroh-mesh/src/publish_diff.rs
++++ b/spikes/iroh-mesh/src/publish_diff.rs
+@@ -61,7 +61,7 @@ impl Membership {
+                 Ok((
+                     p.device_uuid,
+                     crate::snapshot::hex_encode(&p.endpoint_id),
+-                    crate::snapshot::hex_encode(&p.capability_pubkey),
++                    String::new(),
+                 ))
+             })
+             .collect::<anyhow::Result<BTreeSet<_>>>()?;
