@@ -27,10 +27,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-# Low-free-space threshold in GiB. Hosted runners start around 14 GiB free after
-# the SDK purge and this job builds a ~94 MB base image into every artifact, so
-# the default is set where there is still room to react rather than where the
-# build has already failed.
+# Low-free-space threshold in GiB. The hosted `linux` job starts with ~47 GiB
+# free of 72 after the SDK purge, uses ~36 GiB, and builds a ~94 MB base image
+# into every artifact (ci.yml's "Free up runner disk"; run 42005743048 ended at
+# 11 GiB free), so the default is set where there is still room to react rather
+# than where the build has already failed.
 warn_free_gib="${CI_CACHE_WARN_FREE_GIB:-6}"
 
 echo "== filesystem =="

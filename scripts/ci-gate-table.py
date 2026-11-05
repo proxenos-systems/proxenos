@@ -298,6 +298,17 @@ def structure(text, all_jobs):
     check("linux-cache-refresh-saves-main-only",
           "          save-if: ${{ github.ref == 'refs/heads/main' }}\n" in refresh_cache, refresh_cache)
 
+    # The refresh builds what `linux` builds, so it needs the same disk: a path
+    # added to one cleanup and not the other ENOSPCs the refresh, which then
+    # saves a partial entry exact for its key (cache-on-failure). As
+    # app-jobs-share-setup does for the app jobs.
+    def free_disk_lines(block):
+        found = found_step(block, "      - name: Free up runner disk\n") or ""
+        return re.findall(r"^          sudo rm -rf .*$", found, re.M)
+    linux_free, refresh_free = free_disk_lines(linux), free_disk_lines(refresh)
+    check("free-disk-lines-match", linux_free == refresh_free != [],
+          f"ci.yml linux {linux_free!r} vs refresh {refresh_free!r}")
+
     # The refresh builds what the lane builds on hosted, or main's entry lacks
     # what a queue run needs. Every cargo command in the lane's hosted steps
     # is either built by the refresh (nextest with its test filters dropped

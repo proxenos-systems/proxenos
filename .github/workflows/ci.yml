@@ -255,14 +255,17 @@ jobs:
     steps:
       - name: Free up runner disk
         # The linux job builds + embeds the real ~94 MB base image across every
-        # clippy/test/doc artifact; target/ is borderline on the ~14 GB runner
-        # root volume and the final `doc` step ENOSPC'd. Reclaim the big unused
-        # preinstalled SDKs (~20 GB). df bookends document the headroom in the log.
-        # The second line (~11.7 GB, du on ubuntu-latest, run 41999797448) went
-        # in when queue runs ended at 2.7 GiB free and one more spike build
-        # step ENOSPC'd (#808): toolchains no step of this job runs (swift,
-        # java, pwsh, conda, julia, gcloud, edge, chromium, az). The job's own
-        # python3, node and podman are elsewhere and stay.
+        # clippy/test/doc artifact; target/ is borderline on the runner's root
+        # volume (72 GB, ~13 GB free at job start) and the final `doc` step
+        # ENOSPC'd. Reclaim the big unused preinstalled SDKs (~22 GB). df
+        # bookends document the headroom in the log.
+        # The second line (~11 GB: 37G used after this step without it, 26G
+        # with it; runs 42000084266, 42005743048) went in when queue runs
+        # ended at 2.7 GiB free and #808's spike pins (~3.4 GB) left the late
+        # no-mesh step without room. It removes toolchains no step of this job
+        # runs: swift, java, pwsh (/opt/microsoft, with Edge; its modules are
+        # /usr/local/share/powershell), conda, julia, gcloud, chromium, az.
+        # The job's own python3, node and podman are elsewhere and stay.
         #
         # Hosted only: these are Ubuntu-image paths, and `sudo rm -rf` against a
         # persistent host we own is simply wrong.
@@ -276,9 +279,9 @@ jobs:
       # deletes IGNORED files, i.e. target/. On a persistent runner that would
       # discard the warm build cache on every single run, which is the entire
       # reason for moving the job. .gitignore:4 is a bare `target`, matching
-      # `target`, `ee/target` AND
+      # `target`, `ee/target`, `spikes/iroh-mesh/target` AND
       # crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target, so the
-      # reset below drops stale untracked files while preserving all three.
+      # reset below drops stale untracked files while preserving all four.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           clean: ${{ runner.environment == 'github-hosted' }}
