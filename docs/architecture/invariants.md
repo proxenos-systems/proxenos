@@ -1081,12 +1081,20 @@ See also `docs/architecture/sandboxing.md`,
   `flush_reply = 20` (entrypoint → daemon: the same `flush_id` and the outcome;
   a reply whose id is not the pending one is ignored), sent only when the spec
   carries a harness image, before a stop's kill. The guest's error text is
-  length-bounded and logged escaped, never parsed. New variants extend the
-  oneof with new tag numbers from 21+; never renumber.
+  length-bounded and logged escaped, never parsed. Release-readiness refusal
+  legibility (`future/0214`) added `egress_refusal_notice = 21` (daemon →
+  entrypoint; the egress refusal notice's whole content for the AVF and
+  Firecracker tiers, the egress-notice bullet below; HCS is sent none,
+  `owed/release-readiness/t13/52`; tag 18 stays the SSH notice alone — one file
+  per plane; pinned by `egress_refusal_notice_frame_round_trips_and_pins_tag_21`).
+  New variants extend the oneof with new tag numbers from 22+; never renumber.
 - **The refusal notice says why, and nothing else (gortyn/6.2).** The ssh-agent
   protocol's FAILURE carries no text, so a sandbox learns why the local agent
-  door refused it from ONE file, `/run/proxenos/agent-refusal`, on every tier
-  (`the_refusal_notice_has_one_file_name_on_every_tier`). It holds the door's
+  door refused it from ONE file per plane. This plane's is
+  `/run/proxenos/agent-refusal`, on every tier
+  (`the_refusal_notice_has_one_file_name_on_every_tier`); the egress plane's is
+  its own (the egress-notice bullet below), and neither ever replaces the other
+  (`the_egress_notice_never_replaces_the_ssh_notice_in_either_order`). It holds the door's
   LATEST refusal of ANY reason, per sandbox, as one line:
   `proxenos-agent-refusal/1 at=<RFC 3339 Z> reason=<registered> key=<SHA256
   fingerprint or -> timeout_secs=<n or -> meaning="<fixed gloss>"`. Every field
@@ -1104,14 +1112,53 @@ See also `docs/architecture/sandboxing.md`,
   entrypoint writes a sibling temp name opened `O_CREAT | O_EXCL | O_NOFOLLOW`
   at 0644 and renames it into place, and logs and skips an empty line
   (`refusal_notice_frames_install_the_latest_line_and_ignore_an_empty_one`).
-  The guest `/run/proxenos` tmpfs is `GUEST_RUN_DIR_TMPFS_BYTES`
-  (`MAX_FRAME_BYTES + 4 * 4096`), so tag 17's largest files AND a notice
-  rewrite fit and the frame cap stays the ONE limit an operator meets (P6-10 as
-  amended, S8; `the_guest_run_dir_holds_the_largest_client_files_and_a_notice_rewrite`).
+  The guest `/run/proxenos` tmpfs (AVF and Firecracker; HCS has none) is
+  `GUEST_RUN_DIR_TMPFS_BYTES` (`MAX_FRAME_BYTES + 4 * 4096 + 2 *
+  EGRESS_NOTICE_PAGE_BYTES`, the last the egress notice's largest file,
+  `EGRESS_NOTICE_MAX_BYTES`, rounded up to 4 KiB pages; that bound is derived
+  from the line grammar, the reason and group registries and the gloss bound,
+  never a literal), so tag 17's largest files AND a rewrite of EACH notice fit
+  and the frame cap stays the ONE limit an operator meets (P6-10 as amended, S8,
+  `future/0214`;
+  `the_guest_run_dir_holds_the_largest_client_files_and_a_notice_rewrite`).
   A key a human-in-loop record covers names the file in its comment at `on`
-  (the §Factor-signed grant plane tenant bullet). In a VM every guest process
-  is root, so a forged notice misleads only its forger; the container tier's
-  file is guest-unwritable.
+  (the §Factor-signed grant plane tenant bullet). On a VM tier the file is
+  unforgeable only from outside the guest; the processes of one VM share one
+  trust domain, every one of them root, so a package the agent installed can
+  forge a line the agent reads (`owed/release-readiness/t13/49`). The container
+  tier's file is guest-unwritable.
+- **The egress refusal notice says why, and nothing else (`future/0214`).** A
+  refused CONNECT names its reason in its status line (the CONNECT-passthrough
+  bullet below), which curl, git over HTTPS and cargo do not print, so a
+  refusal that writes a `network.connection_denied` row also publishes the
+  sandbox's egress notice, `/run/proxenos/egress-refusal`, before the refusal
+  is answered (`a_refusal_is_answered_only_after_its_notice_is_published`). It
+  holds one line per (host group, reason) the sandbox has been refused under,
+  in a fixed key order, each with that key's latest `at`:
+  `proxenos-egress-refusal/1 at=<RFC 3339 Z, whole seconds> group=<group id or
+  unlisted> reason=<registered> meaning="<fixed gloss>"`. The group is
+  `EgressGroup::for_target(host, port)` (a group host on port 443) or the
+  literal `unlisted`. Proxenos writes no host, port or guest byte; on a VM tier
+  the file is unforgeable only from outside the guest; the processes of one VM
+  share one trust domain (`owed/release-readiness/t13/49`). Delivery: the
+  container tier writes it into the read-only control-dir bind, never
+  following a link or creating the directory
+  (`a_control_dir_egress_notice_never_follows_a_link_or_creates_its_directory`);
+  AVF and Firecracker get tag 21 from a per-sandbox latest-value slot
+  (`the_slot_reaches_the_guest_as_tag_21_until_unregistered`; on Firecracker,
+  `a_refused_connect_on_firecracker_points_at_the_notice_and_fills_its_slot`,
+  hermetic, its live leg owed, `owed/release-readiness/t13/56`), installed as tag
+  18's file is (`egress_notice_frames_install_their_own_file_and_never_the_ssh_notice`);
+  HCS gets no file, and its status line names its reason with no `why:` pointer
+  (`owed/release-readiness/t13/52`). A refusal decided after `allowed` (a
+  `.mesh` dial failure, a revocation during the connect) writes no line and
+  points at no file. `NETWORK_DENIAL_GLOSSES` is a compile-time bijection with
+  `NETWORK_DENIAL_REASONS`, each gloss at most `NETWORK_DENIAL_GLOSS_MAX_BYTES`
+  bytes of printable ASCII with no `"` or `\`
+  (`network_denial_glosses_cover_every_registered_reason`); the words are UI
+  copy, versioned by the line's first token. `EgressGroup::as_str` ids are
+  append-only: the file exposes them
+  (`ids_are_distinct_lowercase_snake_case_and_all_is_complete`).
 - **PTY attach adds no new authority (v1.0/8.1).** `SandboxAttach` (tag 91) is
   gated exactly like `SandboxExec` (tag 45): a `SandboxExec` capability whose
   name patterns cover the target, plus owner opacity, checked BEFORE the
@@ -1855,9 +1902,16 @@ See also `docs/architecture/sandboxing.md`,
   (`mesh_unavailable`), 6c this seat's own device (`mesh_self_target`), 6d no pin
   (`mesh_seat_unpinned`) or a pin-store read fault (`internal`, never an absent pin),
   6e the per-sandbox cap (`mesh_stream_limit`, below). Step 8 dials and then verifies
-  the served host keys with `SshPinStore::verify_only`, which never writes a pin: a
-  mismatch, a pin removed after the pre-check, or a verification fault is a `502` after
-  `allowed` with an unclean zero-byte close, the admitted stream dropped pre-splice.
+  the served host keys with `SshPinStore::verify_only`, which never writes a pin. Every
+  step-8 failure answers after `allowed` with an unclean zero-byte close, the admitted
+  stream dropped pre-splice, and a status line built from the failure's CLASS alone,
+  never its message (`future/0214`): the target seat's refusal is `403 Forbidden
+  (proxenos: mesh_target_refused)`; a mismatch or a pin removed after the pre-check is
+  `403 Forbidden (proxenos: mesh_host_key_unverified)`; a dial failure or a verification
+  fault is `502 Bad Gateway (proxenos: mesh_dial_failed)`. None points at the egress
+  notice: no denied row is written. `MESH_DIAL_PHRASE_TOKENS` is append-only
+  (`every_mesh_dial_class_names_one_closed_token`,
+  `a_mesh_dial_failures_message_never_reaches_the_status_line`).
   Pinned by `row_five_never_reaches_the_dialer`,
   `row_6a_requires_exactly_the_requested_seat`,
   `the_local_rungs_refuse_before_allowed_and_never_dial`,
@@ -2039,7 +2093,14 @@ See also `docs/architecture/sandboxing.md`,
 - **v1.0 egress is CONNECT-passthrough only; MITM deep-audit is deferred to v1.x and
   refused at sandbox-create.** The proxy reads the `CONNECT host:port` line, enforces
   policy by hostname, then splices bytes (`copy_bidirectional`) — it **never terminates
-  TLS**, so it never sees Authorization headers or request/response bodies. This is the
+  TLS**, so it never sees Authorization headers or request/response bodies. A refusal
+  is the proxy's own reply before any splice (`future/0214`): `403 Forbidden` (`502 Bad
+  Gateway` where a later attempt may pass) whose reason phrase is `(proxenos: <reason>)`,
+  plus `; why: /run/proxenos/egress-refusal` where the notice is written and the guest
+  can hold it (never on HCS), and no body, where `<reason>` is a registered network
+  denial reason or a `MESH_DIAL_PHRASE_TOKENS` token and never a host or any byte the
+  sandbox or a peer chose. It reads and writes no tunnelled byte, so it is not MITM
+  (`no_refusal_site_answers_with_a_bare_status_literal`). This is the
   credential-safety posture: brokered credentials and the egress path coexist precisely
   because the proxy cannot read the encrypted stream. `NetworkPolicy.mitm_enabled` (the
   reserved TLS-terminating mode, `NetworkPolicyProto.mitm_enabled = 3`) is **not
@@ -4879,9 +4940,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   *Scoped (gortyn/phase-5, 2026-09-28):* the egress `.mesh` branch never
   writes a pin. It refuses an absent pin at its local pre-check
   (`mesh_seat_unpinned`, before `allowed`, with no mesh contact) and verifies
-  with `verify_only` after the dial; a pin removed after that pre-check, a
-  mismatch, or a verification fault is a step-8 `502`, and a local read fault
-  is the existing `internal`. Both doors share the store's format, its
+  with `verify_only` after the dial; a pin removed after that pre-check or a
+  mismatch is a step-8 `403` (`mesh_host_key_unverified`), a verification
+  fault a step-8 `502` (`mesh_dial_failed`; `future/0214`), and a local read
+  fault is the existing `internal`. Both doors share the store's format, its
   canonical key-set comparison and its served-key bounds (gortyn/5.2 P5-3a;
   `verify_only_answers_every_row_and_never_writes`).
   Every call re-reads the file under one process-wide mutex, so a manual

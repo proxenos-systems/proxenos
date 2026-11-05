@@ -1082,7 +1082,7 @@ const _: () = {
 /// beside the reason a refused CONNECT also names in its status line. Each
 /// gloss says what happened and who can change it, and never invites a blind
 /// retry where retrying cannot help ("deny text names the actor": the remedy is
-/// your user's, in the recipe editor, never the agent's).
+/// your user's, never the agent's).
 ///
 /// A BIJECTION with [`NETWORK_DENIAL_REASONS`], held at compile time under the
 /// same content rule as [`AGENT_REFUSAL_GLOSSES`] (non-empty, at most
@@ -1094,72 +1094,73 @@ const _: () = {
 /// bijection.
 ///
 /// The words are UI copy, changeable without a version bump (the notice is
-/// versioned by its first token), and every one is the operator's: these are
-/// DRAFTS until the operator rules on the set.
+/// versioned by its first token), and every one is the operator's, ruled
+/// 2026-11-04 (the #812 wording brief's Part A) and pinned verbatim by
+/// `the_network_glosses_are_the_operators_ruled_words`.
 pub const NETWORK_DENIAL_GLOSSES: &[(&str, &str)] = &[
     (
         "destination_not_in_policy",
-        "this sandbox's recipe does not allow this destination; your user can add it, or its host group, in the recipe editor; retrying unchanged fails again",
+        "the network rules do not allow this destination; your user can add it, or its host group, in the recipe editor, then relaunch; retrying here will not help",
     ),
     (
         "protocol_not_allowed",
-        "the recipe allows this host but not this protocol or port; your user can change it in the recipe editor; retrying unchanged fails again",
+        "the network rules allow this host but not this protocol or port; your user can change that in the recipe editor, then relaunch; retrying here will not help",
     ),
     (
         "capability_revoked",
-        "this sandbox's network permission was revoked; your user must reissue it or relaunch the sandbox; do not retry until they do",
+        "this sandbox's network permission, or its .mesh permission, was revoked; your user must relaunch it from a session that stays open; retrying here will not help",
     ),
     (
         "capability_expired",
-        "this sandbox's network permission expired; your user must reissue it or relaunch the sandbox; do not retry until they do",
+        "this sandbox's network permission, or its permission to reach .mesh machines, expired; your user must relaunch this sandbox; retrying here will not help",
     ),
     (
         "policy_disagrees_with_capability",
-        "this sandbox's network policy no longer matches its permission; your user must relaunch the sandbox; retrying unchanged fails again",
+        "this sandbox's network rules and its permissions disagree; nothing in the sandbox can fix it; tell your user, who can relaunch it; retrying here will not help",
     ),
     (
         "mitm_with_brokered_credentials",
-        "egress never inspects or rewrites a connection that would carry brokered credentials; retrying unchanged fails again",
+        "Proxenos never intercepts or rewrites a connection that would carry credentials it supplies to this sandbox; tell your user; retrying will not help",
     ),
     (
         "bandwidth_exceeded",
-        "this sandbox used its network allowance; your user can raise it; do not retry until they do",
+        "this connection went over a bandwidth limit set for this sandbox; nothing in the sandbox can change that limit; tell your user before retrying",
     ),
     (
         "dns_resolution_failed",
-        "the host could not resolve this name (no answer, or the lookup timed out); it may be temporary, so one later retry is reasonable",
+        "this host could not look up this name (no answer, or it timed out); it may be temporary: retry once later, and if it fails again, tell your user",
     ),
     (
         "destination_unreachable",
-        "the destination did not answer; it may be down, so one later retry is reasonable",
+        "the destination did not answer; it may be down: retry once later, and if it fails again, tell your user",
     ),
     (
         "internal",
-        "Proxenos failed internally while judging this connection; tell your user; one later retry may work",
+        "a fault inside Proxenos, not caused by this request; nothing in the sandbox can fix it; retry once later, and if it fails again, tell your user",
     ),
     (
         "mesh_unavailable",
-        "this host's fleet mesh is not running, so no fleet seat is reachable; your user can start it; do not retry until they do",
+        "this host's link to your user's other machines (.mesh names) is off; your user must enable it, restart Proxenos, then relaunch; retrying here will not help",
     ),
     (
         "mesh_self_target",
-        "this fleet seat is the machine this sandbox runs on; it is not reachable as a seat; retrying fails again",
+        "this .mesh name is the machine this sandbox runs on, which is never reached this way; tell your user if the recipe names the wrong one; retrying will not help",
     ),
     (
         "mesh_seat_unpinned",
-        "this host holds no host-key pin for that seat; your user must ssh to it once from the host, then relaunch the sandbox",
+        "this host has not yet recorded that machine's SSH host key; your user must ssh to it once from this host, then relaunch; retrying here will not help",
     ),
     (
         "mesh_stream_limit",
-        "this sandbox already holds its maximum number of fleet connections; close one before opening another",
+        "this sandbox already has its maximum number of open .mesh connections; close one, then retry",
     ),
     (
         "destination_address_forbidden",
-        "the name resolves to an address egress never allows (loopback, link-local, multicast and similar); retrying fails again",
+        "this name resolves to an address that is never allowed (loopback, link-local, multicast and similar); no setting changes this; retrying will not help",
     ),
     (
         "destination_address_private",
-        "the name resolves to a private address; your user can allow private addresses for this destination in the recipe editor; do not retry until they do",
+        "this name resolves to a private address; your user can allow it for this name in the recipe (not yet in the app), then relaunch; retrying here will not help",
     ),
 ];
 
@@ -1773,6 +1774,93 @@ mod tests {
         for unregistered in ["", "not_a_reason", "DESTINATION_NOT_IN_POLICY", "internal "] {
             assert_eq!(network_denial_gloss(unregistered), None, "{unregistered:?}");
         }
+    }
+
+    /// The operator's ruled words for the egress notice's glosses (2026-11-04,
+    /// the #812 wording brief's Part A: a technical writer's base, fact-checked
+    /// against the code), verbatim. A reword is the operator's, so it reds here
+    /// first. `destination_address_private`'s "(not yet in the app)" goes
+    /// stale when `owed/release-readiness/t13/27` lands; this pin changes with
+    /// it.
+    #[test]
+    fn the_network_glosses_are_the_operators_ruled_words() {
+        for (reason, ruled) in [
+            (
+                "destination_not_in_policy",
+                "the network rules do not allow this destination; your user can add it, or its host group, in the recipe editor, then relaunch; retrying here will not help",
+            ),
+            (
+                "protocol_not_allowed",
+                "the network rules allow this host but not this protocol or port; your user can change that in the recipe editor, then relaunch; retrying here will not help",
+            ),
+            (
+                "capability_revoked",
+                "this sandbox's network permission, or its .mesh permission, was revoked; your user must relaunch it from a session that stays open; retrying here will not help",
+            ),
+            (
+                "capability_expired",
+                "this sandbox's network permission, or its permission to reach .mesh machines, expired; your user must relaunch this sandbox; retrying here will not help",
+            ),
+            (
+                "policy_disagrees_with_capability",
+                "this sandbox's network rules and its permissions disagree; nothing in the sandbox can fix it; tell your user, who can relaunch it; retrying here will not help",
+            ),
+            (
+                "mitm_with_brokered_credentials",
+                "Proxenos never intercepts or rewrites a connection that would carry credentials it supplies to this sandbox; tell your user; retrying will not help",
+            ),
+            (
+                "bandwidth_exceeded",
+                "this connection went over a bandwidth limit set for this sandbox; nothing in the sandbox can change that limit; tell your user before retrying",
+            ),
+            (
+                "dns_resolution_failed",
+                "this host could not look up this name (no answer, or it timed out); it may be temporary: retry once later, and if it fails again, tell your user",
+            ),
+            (
+                "destination_unreachable",
+                "the destination did not answer; it may be down: retry once later, and if it fails again, tell your user",
+            ),
+            (
+                "internal",
+                "a fault inside Proxenos, not caused by this request; nothing in the sandbox can fix it; retry once later, and if it fails again, tell your user",
+            ),
+            (
+                "mesh_unavailable",
+                "this host's link to your user's other machines (.mesh names) is off; your user must enable it, restart Proxenos, then relaunch; retrying here will not help",
+            ),
+            (
+                "mesh_self_target",
+                "this .mesh name is the machine this sandbox runs on, which is never reached this way; tell your user if the recipe names the wrong one; retrying will not help",
+            ),
+            (
+                "mesh_seat_unpinned",
+                "this host has not yet recorded that machine's SSH host key; your user must ssh to it once from this host, then relaunch; retrying here will not help",
+            ),
+            (
+                "mesh_stream_limit",
+                "this sandbox already has its maximum number of open .mesh connections; close one, then retry",
+            ),
+            (
+                "destination_address_forbidden",
+                "this name resolves to an address that is never allowed (loopback, link-local, multicast and similar); no setting changes this; retrying will not help",
+            ),
+            (
+                "destination_address_private",
+                "this name resolves to a private address; your user can allow it for this name in the recipe (not yet in the app), then relaunch; retrying here will not help",
+            ),
+        ] {
+            assert_eq!(
+                network_denial_gloss(reason),
+                Some(ruled),
+                "{reason}: the operator's ruled words, verbatim"
+            );
+        }
+        assert_eq!(
+            NETWORK_DENIAL_GLOSSES.len(),
+            16,
+            "every reason's ruled words are pinned"
+        );
     }
 
     /// The operator's ruling on the glosses (2026-10-05, applied by the
