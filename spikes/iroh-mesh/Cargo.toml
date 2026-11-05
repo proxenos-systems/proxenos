@@ -31,6 +31,10 @@ name = "iroh-mesh-spike"
 version = "0.0.1"
 edition = "2024"
 publish = false
+# Every bin is declared below: an undeclared src/bin file builds nothing,
+# rather than building outside the `harness` gate (operator ruling
+# grant-plane-27; src/bin/m15.rs was auto-discovered ungated before).
+autobins = false
 
 [dependencies]
 iroh = { version = "1", features = ["unstable-custom-transports"] }

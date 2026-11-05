@@ -64,11 +64,12 @@ fn _assert_h1_reject_shape() -> iroh::endpoint::AfterHandshakeOutcome {
 }
 
 /// The gate's spike-pins step runs this package's integration tests, and cargo
-/// builds every bin an integration test could name (CARGO_BIN_EXE_*). So every
-/// file under `src/bin/` must be declared, and every bin but the two live
-/// ceremony tools must sit behind the `harness` feature (operator ruling
-/// grant-plane-25), or a historical harness nobody runs could red every PR. An
-/// undeclared file is auto-discovered with no gate at all: m15 was.
+/// builds every bin an integration test could name (CARGO_BIN_EXE_*). So the
+/// package sets `autobins = false` (nothing builds unless declared), and every
+/// declared bin but the two live ceremony tools must sit behind the `harness`
+/// feature (operator rulings grant-plane-25 and -27), or a historical harness
+/// nobody runs could red every PR. Before `autobins = false`, an undeclared
+/// file was auto-discovered with no gate at all: m15 was.
 #[cfg(test)]
 mod gate_scope {
     #[test]
@@ -76,20 +77,16 @@ mod gate_scope {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let manifest: toml::Value =
             toml::from_str(&std::fs::read_to_string(root.join("Cargo.toml")).unwrap()).unwrap();
+        assert_eq!(
+            manifest["package"]
+                .get("autobins")
+                .and_then(|v| v.as_bool()),
+            Some(false),
+            "autobins = false: an undeclared bin must not build ungated"
+        );
         let bins = manifest["bin"].as_array().unwrap();
-        let mut files: Vec<String> = std::fs::read_dir(root.join("src/bin"))
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|f| f.ends_with(".rs"))
-            .collect();
-        files.sort();
-        assert!(!files.is_empty());
-        for file in &files {
-            let path = format!("src/bin/{file}");
-            let bin = bins
-                .iter()
-                .find(|b| b["path"].as_str() == Some(&path))
-                .unwrap_or_else(|| panic!("{path} has no [[bin]] entry, so it builds ungated"));
+        assert!(!bins.is_empty());
+        for bin in bins {
             let name = bin["name"].as_str().unwrap();
             let features: Vec<&str> = bin
                 .get("required-features")
