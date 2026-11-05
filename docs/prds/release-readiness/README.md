@@ -4666,8 +4666,17 @@ mac-dev, odin and mjolnir.)*
     control `20261105-061424Z-1073246-000000` VIOLATED, 1 selected / 0 failed.
     Every red is its predicted assertion. After fd86b0df, 4ed38e4a changes only
     `.github/workflows/ci.yml` (the Windows live-gated inventory counts, which the new HCS pin
-    moved) and touches no splice site. The record's rev is the commit that carries this block,
-    which adds only this text and the matrix transcripts over 4ed38e4a.
+    moved) and touches no splice site. The record's rev is this block's final commit, on top of
+    the merge of main 978490e5 and 4ed38e4a. That merge, a90ef6c4, brings main's evidence.mjs,
+    whose repeatable `--home` lets one record's verdicts carry runs from several hosts. Of the
+    files any frozen splice patches, main changes only
+    `crates/proxenos-sandbox/src/backend/firecracker.rs`, in one hunk: `destroy`'s observation
+    gains an `#[allow(deprecated)]` around `AsyncFd::with_interest` (tokio 1.53.3,
+    RUSTSEC-2026-0386). F1–F3 patch the create-time slot registration and
+    `accept_control_handshake`, not that block. Each still applies to the merged tree with its
+    patch sha256 unchanged, and the file's own sha256 moves (814d8f4e… → 9f64ebb1…) by that hunk
+    alone, so their runs stand. Main's tokio 1.53.3 bump is code under test everywhere, the same
+    exposure T13j took with #799's merge.
   - **Acceptance status.**
     - *Acceptance 3, the client matrix: done*, measured 2026-11-04 before Layer 1 was built,
       on trixie (`debian@sha256:a99cfc51…`, a container on mac-dev) and on macOS, through a stub proxy that answers
@@ -4757,7 +4766,8 @@ mac-dev, odin and mjolnir.)*
       and the HCS pin raised them from 8 to 9 (`native_windows_vm`) and from 15 to 16 in all.
       Every build and test step in that job passed. The author had not read CI's result at
       those heads before reporting them. 4ed38e4a moves the counts with the test and changes
-      nothing else. The record's rev is the commit that carries this block, on top of it.
+      nothing else. The record's rev is this block's final commit, on top of the merge of main
+      978490e5 and 4ed38e4a.
     - Reviews: two local rounds (the cap), each with a read-only Opus pre-check; #812's
       `/review` high on Fable at 368f0bfe (run 41960209581) and its one delta over
       368f0bfe..f4ef8487 (run 41969561184). No MAJOR in either PR round, and the review is
