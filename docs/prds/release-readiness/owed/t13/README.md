@@ -99,23 +99,23 @@
 
 **[48](./48-a-restarted-relay-is-refilled-by-a-revoked-members-retained-snapshot.md)** a restarted relay is refilled by a revoked member's retained snapshot — Owed · defect · moderate · later-phase.
 
-<!-- owed/release-readiness/t13/49: unfiled -->
+**[49](./49-a-vm-sandboxs-workload-can-forge-its-refusal-notices.md)** a VM sandbox's workload can forge its refusal notices — Owed · defect · moderate · later-phase.
 
 **[50](./50-evidence-verdicts-shortening-left-boundary-on-escaped-and-windows-spellings.md)** `evidence.mjs verdicts`: the shortening's left boundary on escaped and Windows spellings — Owed · defect · low · second-opinion.
 
 **[51](./51-the-milestone-harnesses-predate-coord-publishs-stated-baseline.md)** the milestone harnesses predate coord-publish's stated baseline — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t13/52: unfiled -->
+**[52](./52-the-hcs-guest-cannot-hold-the-egress-refusal-notice.md)** the HCS guest cannot hold the egress refusal notice — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t13/53: unfiled -->
+**[53](./53-an-egress-refusal-flood-can-hold-the-whole-blocking-pool.md)** an egress refusal flood can hold the whole blocking pool — Owed · limitation · fix-optimization.
 
-<!-- owed/release-readiness/t13/54: unfiled -->
+**[54](./54-an-egress-notice-publish-racing-teardown-can-leave-the-control-directory.md)** an egress notice publish racing teardown can leave the control directory — Owed · limitation · fix-optimization.
 
-<!-- owed/release-readiness/t13/55: unfiled -->
+**[55](./55-the-avf-boot-line-pin-holds-one-remapped-field.md)** the AVF boot-line pin holds one remapped field — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t13/56: unfiled -->
+**[56](./56-no-live-firecracker-guest-reads-its-egress-refusal-notice.md)** no live Firecracker guest reads its egress refusal notice — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t13/57: unfiled -->
+**[57](./57-no-live-pin-asserts-the-pointer-bearing-refusal-status-line.md)** no live pin asserts the pointer-bearing refusal status line — Owed · limitation · cost.
 
 **[58](./58-the-self-hosted-linux-guests-pre-job-floor-is-below-one-linux-jobs-need.md)** the self-hosted linux guests' pre-job floor is below one linux job's need — Owed · limitation · later-phase.
 

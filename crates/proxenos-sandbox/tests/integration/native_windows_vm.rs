@@ -30,7 +30,8 @@
 
 use proxenos_audit::{AuditLog, SqliteAuditLog};
 use proxenos_capabilities::{
-    CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant, CheckContext,
+    AllowedDestination, CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant,
+    CheckContext, DnsHostPattern, NetworkPolicy, Protocol,
 };
 use proxenos_credentials::BrokerImpl;
 use proxenos_credentials::backend::MemoryBackend;
@@ -39,6 +40,7 @@ use proxenos_identity::{ClientInfo, IdentityStore, OsUserInfo, SqliteIdentitySto
 use proxenos_sandbox::attribution::Attribution;
 use proxenos_sandbox::backend::NativeWindowsVmBackend;
 use proxenos_sandbox::backend::native_windows_vm::NativeWindowsVmBackendDeps;
+use proxenos_sandbox::egress::EgressProxy;
 use proxenos_sandbox::spec::{
     Mount, NetworkingMode, ResourceLimits, SandboxKindRequest, SandboxSpec, WasiFeatures,
 };
@@ -61,6 +63,9 @@ struct Harness {
     capabilities: Arc<dyn CapabilityEngine>,
     broker: Arc<proxenos_credentials::BrokerImpl>,
     backend: Arc<NativeWindowsVmBackend>,
+    /// The live [`EgressProxy`] the backend is wired to — `Some` only from
+    /// [`build_egress_harness`].
+    egress: Option<Arc<EgressProxy>>,
     /// The registry composed over `backend` (the Slice 3 wiring). Shares the
     /// backend's `Attribution` + pool, exactly as `proxd`'s `main.rs` composes
     /// it — so `vm_registry_create_exec_destroy_round_trip` proves the
@@ -95,6 +100,18 @@ fn required_guest_path(var: &str) -> PathBuf {
 /// SID is enabled in the token elevated OR per-user), so the shipped scoped
 /// default principals suffice.
 async fn build_harness() -> Harness {
+    build_harness_with(false).await
+}
+
+/// [`build_harness`] with a live [`EgressProxy`] wired, so a `DnsAllowList`
+/// sandbox's guest CONNECTs reach a real proxy over the per-UVM egress HvSocket
+/// port (future/0214's refusal-legibility pin) — the AVF fixture's
+/// `build_egress_harness` twin.
+async fn build_egress_harness() -> Harness {
+    build_harness_with(true).await
+}
+
+async fn build_harness_with(with_egress: bool) -> Harness {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -156,9 +173,18 @@ async fn build_harness() -> Harness {
     // Share one Attribution between the backend and the registry — the
     // production composition (`proxd` main.rs passes the SAME Arc to both).
     let attribution = Arc::new(Attribution::new());
+    let sandbox_store = Arc::new(SandboxStore::new(pool.clone()));
+    let egress = with_egress.then(|| {
+        Arc::new(EgressProxy::new(
+            capabilities.clone(),
+            audit.clone(),
+            attribution.clone(),
+            sandbox_store.clone(),
+        ))
+    });
     let backend = Arc::new(NativeWindowsVmBackend::new(NativeWindowsVmBackendDeps {
         state_dir,
-        store: Arc::new(SandboxStore::new(pool.clone())),
+        store: sandbox_store,
         audit: audit.clone(),
         attribution: attribution.clone(),
         broker: broker.clone(),
@@ -166,7 +192,7 @@ async fn build_harness() -> Harness {
         guest_rootdisk,
         control_service_principals: NativeWindowsVmBackendDeps::DEFAULT_CONTROL_SERVICE_PRINCIPALS
             .to_vec(),
-        egress: None,
+        egress: egress.clone(),
         inference: None,
         helper,
         // The live legs launch no recipe, so no harness image to sweep.
@@ -182,6 +208,7 @@ async fn build_harness() -> Harness {
         capabilities,
         broker,
         backend,
+        egress,
         registry,
         _helper_shutdown: helper_token.drop_guard(),
         _helper_task: helper_task,
@@ -1487,6 +1514,140 @@ async fn live_hcs_exec_caller_stop() {
         },
     )
     .await;
+    harness
+        .backend
+        .destroy(pass, id, "test done".into())
+        .await
+        .expect("destroy");
+}
+
+/// The one destination
+/// [`live_hcs_a_refused_connect_names_its_reason_with_no_pointer_and_no_file`]'s
+/// policy admits; its probe names a host outside it.
+fn loopback_only_policy() -> NetworkPolicy {
+    NetworkPolicy::new(
+        vec![
+            AllowedDestination::new(
+                DnsHostPattern::parse("127.0.0.1").unwrap(),
+                vec![443],
+                vec![Protocol::Https],
+            )
+            .unwrap(),
+        ],
+        false,
+        false,
+        None,
+    )
+    .unwrap()
+}
+
+/// future/0214, the HCS half, LIVE: this tier's guest has no writable
+/// `/run/proxenos`, so the backend registers an UNDELIVERABLE egress notice
+/// (the operator's ruling rr-refusal-legibility-12 (B): "phrase present, no
+/// pointer"). A CONNECT the sandbox's policy refuses must therefore answer
+/// with a status line that names its reason —
+/// `HTTP/1.1 403 Forbidden (proxenos: destination_not_in_policy)` — and
+/// carries NO `; why: …` pointer, and the guest must hold no
+/// `/run/proxenos/egress-refusal` file (the pointer's honesty check: a line
+/// that pointed at a file nobody writes would be a lie).
+///
+/// The host is a syntactically valid name outside the policy, so the proxy
+/// refuses it on POLICY (step 5), never on DNS. The guest's curl reaches the
+/// proxy through the injected `HTTPS_PROXY`, the in-guest relay and the
+/// per-UVM egress HvSocket port; `curl -v` prints the proxy's CONNECT
+/// response line on stderr, which is what this reads.
+///
+/// Opt-in like the rest of the file: PROXENOS_RUN_WINDOWS_HCS_TESTS=1 (an
+/// elevated token), the staged PROXENOS_WINDOWS_GUEST_KERNEL/_ROOTDISK (a
+/// missing var panics), and a guest image built from THIS tree (curl in the
+/// rootfs, `assets/windows-guest/Containerfile`). Serial via the
+/// `serial-sandboxes` nextest group (`.config/nextest.toml`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn live_hcs_a_refused_connect_names_its_reason_with_no_pointer_and_no_file() {
+    if !opt_in() {
+        eprintln!(
+            "skipping live_hcs_a_refused_connect_names_its_reason_with_no_pointer_and_no_file: \
+             opt-in — set PROXENOS_RUN_WINDOWS_HCS_TESTS=1."
+        );
+        return;
+    }
+    let harness = build_egress_harness().await;
+    assert!(harness.egress.is_some(), "the egress harness wires a proxy");
+    let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
+    let np_cap = harness
+        .capabilities
+        .issue(
+            CapabilityGrant::NetworkPolicy(loopback_only_policy()),
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            Some(time::OffsetDateTime::now_utc() + time::Duration::hours(1)),
+            "test.network_policy".into(),
+        )
+        .await
+        .unwrap();
+    let mut spec = minimal_spec();
+    spec.networking = NetworkingMode::DnsAllowList(loopback_only_policy());
+    spec.name_hint = "hcs-egress-refusal".into();
+    let sandbox = harness
+        .backend
+        .create(
+            pass.clone(),
+            spec,
+            user,
+            None,
+            session,
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(np_cap.id),
+                ssh_dial: None,
+            },
+        )
+        .await
+        .expect("create a UVM with a DnsAllowList policy");
+    let id = sandbox.id;
+    wait_for_hvsock_handshake(&harness, id).await;
+
+    let curl = exec_sh(
+        &harness,
+        &pass,
+        id,
+        "curl -sv --max-time 20 -o /dev/null https://not-in-policy.example/",
+        Duration::from_secs(30),
+    )
+    .await;
+    let curl_stderr = err(&curl);
+    eprintln!(
+        "egress refusal (HCS): curl → exit {:?}, stderr {curl_stderr:?}",
+        curl.exit_code
+    );
+    assert!(
+        curl_stderr.contains("HTTP/1.1 403 Forbidden (proxenos: destination_not_in_policy)"),
+        "the refusal's status line names its reason, got {curl_stderr:?}"
+    );
+    assert!(
+        !curl_stderr.contains("why:"),
+        "an undeliverable notice must not be pointed at, got {curl_stderr:?}"
+    );
+
+    let path = format!(
+        "/run/proxenos/{}",
+        proxenos_sandbox::egress::EGRESS_REFUSAL_FILENAME
+    );
+    let probe = exec_sh(
+        &harness,
+        &pass,
+        id,
+        &format!("test -e {path}; echo $?"),
+        Duration::from_secs(15),
+    )
+    .await;
+    assert_eq!(
+        out(&probe).trim(),
+        "1",
+        "{path} must not exist on HCS (no notice is delivered), probe stderr {:?}",
+        err(&probe)
+    );
+
     harness
         .backend
         .destroy(pass, id, "test done".into())

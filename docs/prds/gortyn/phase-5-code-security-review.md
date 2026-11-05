@@ -90,6 +90,11 @@ writes, an early slot free), returned three nits between them.
   precheck and verify is a step-8 502. One recorded exposure was noted and is
   not worse than recorded: under a writable state-dir bind (N12 warns at
   create and names the pin store), a sandbox could pin a declared seat itself.
+  Superseded in part by release-readiness refusal legibility (`future/0214`,
+  #812), 2026-11-04: a pin removed or replaced between precheck and verify is
+  now a step-8 `403 Forbidden (proxenos: mesh_host_key_unverified)`, and a
+  verify that could not run a step-8 `502 … mesh_dial_failed` (the operator's
+  Q3c ruling); the branch still never writes a pin.
 - *Lens 5a:* the owned permit drops on every error path (dial error,
   mismatch, verify fault, a guest disconnect mid-dial, a failed 200, destroy
   mid-stream). `try_acquire_owned` is atomic on the one `Arc<Semaphore>` that

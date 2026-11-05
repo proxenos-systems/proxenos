@@ -1,0 +1,36 @@
+variant	client	exit	connects	reason_shown	body_shown	last_line
+v0	curl	56	1	no	no	curl: (56) CONNECT tunnel failed, response 403
+v0	curl-v	56	1	no	no	curl: (56) CONNECT tunnel failed, response 403
+v0	git	128	1	no	no	fatal: unable to access 'https://github.com/octocat/Hello-World/': CONNECT tunnel failed, response 403
+v0	npm	1	1	no	no	npm ERR!     /tmp/tmp.slfrpzgbjF/npm-cache/_logs/2026-11-04T21_04_36_662Z-debug-0.log
+v0	pip	1	1	no	no	ERROR: No matching distribution found for requests
+v0	cargo	101	1	no	no	  [56] Failure when receiving data from the peer (CONNECT tunnel failed, response 403)
+v0	go	1	1	no	no	go: golang.org/x/text@v0.14.0: Get "https://proxy.golang.org/golang.org/x/text/@v/v0.14.0.info": Forbidden
+v1	curl	56	1	no	no	curl: (56) CONNECT tunnel failed, response 403
+v1	curl-v	56	1	yes	no	curl: (56) CONNECT tunnel failed, response 403
+v1	git	128	1	no	no	fatal: unable to access 'https://github.com/octocat/Hello-World/': CONNECT tunnel failed, response 403
+v1	npm	1	1	yes	no	npm ERR!     /tmp/tmp.slfrpzgbjF/npm-cache/_logs/2026-11-04T21_04_37_526Z-debug-0.log
+v1	pip	1	1	no	no	ERROR: No matching distribution found for requests
+v1	cargo	101	1	no	no	  [56] Failure when receiving data from the peer (CONNECT tunnel failed, response 403)
+v1	go	1	1	yes	no	go: golang.org/x/text@v0.14.0: Get "https://proxy.golang.org/golang.org/x/text/@v/v0.14.0.info": destination_not_in_policy
+v2	curl	56	1	no	no	curl: (56) CONNECT tunnel failed, response 403
+v2	curl-v	56	1	yes	no	curl: (56) CONNECT tunnel failed, response 403
+v2	git	128	1	no	no	fatal: unable to access 'https://github.com/octocat/Hello-World/': CONNECT tunnel failed, response 403
+v2	npm	1	1	yes	no	npm ERR!     /tmp/tmp.slfrpzgbjF/npm-cache/_logs/2026-11-04T21_04_38_401Z-debug-0.log
+v2	pip	1	1	no	no	ERROR: No matching distribution found for requests
+v2	cargo	101	1	no	no	  [56] Failure when receiving data from the peer (CONNECT tunnel failed, response 403)
+v2	go	1	1	yes	no	go: golang.org/x/text@v0.14.0: Get "https://proxy.golang.org/golang.org/x/text/@v/v0.14.0.info": destination_not_in_policy
+v3	curl	56	1	no	no	curl: (56) CONNECT tunnel failed, response 403
+v3	curl-v	56	1	yes	no	curl: (56) CONNECT tunnel failed, response 403
+v3	git	128	1	no	no	fatal: unable to access 'https://github.com/octocat/Hello-World/': CONNECT tunnel failed, response 403
+v3	npm	1	1	yes	no	npm ERR!     /tmp/tmp.slfrpzgbjF/npm-cache/_logs/2026-11-04T21_04_39_377Z-debug-0.log
+v3	pip	1	1	no	no	ERROR: No matching distribution found for requests
+v3	cargo	101	1	no	no	  [56] Failure when receiving data from the peer (CONNECT tunnel failed, response 403)
+v3	go	1	1	yes	no	go: golang.org/x/text@v0.14.0: Get "https://proxy.golang.org/golang.org/x/text/@v/v0.14.0.info": Forbidden (proxenos: destination_not_in_policy)
+v4	curl	56	1	no	no	curl: (56) CONNECT tunnel failed, response 502
+v4	curl-v	56	1	yes	no	curl: (56) CONNECT tunnel failed, response 502
+v4	git	128	1	no	no	fatal: unable to access 'https://github.com/octocat/Hello-World/': CONNECT tunnel failed, response 502
+v4	npm	1	1	yes	no	npm ERR!     /tmp/tmp.slfrpzgbjF/npm-cache/_logs/2026-11-04T21_04_40_425Z-debug-0.log
+v4	pip	1	1	no	no	ERROR: No matching distribution found for requests
+v4	cargo	101	1	no	no	  [56] Failure when receiving data from the peer (CONNECT tunnel failed, response 502)
+v4	go	1	1	yes	no	go: golang.org/x/text@v0.14.0: Get "https://proxy.golang.org/golang.org/x/text/@v/v0.14.0.info": dns_resolution_failed

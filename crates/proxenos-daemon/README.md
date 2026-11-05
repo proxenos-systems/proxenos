@@ -91,8 +91,12 @@ fingerprint (`proxenos: some uses may need human approval; why:
 /run/proxenos/agent-refusal`, or "… may not be available to this sandbox"
 where the sandbox cannot ask); a request only an allowance covers can raise
 a Touch ID sheet on a Mac (the `prompt` approval axis, a factor enrolled),
-each ask spending one use. `off` and `audit` keep plain fingerprints in
-upstream order.
+each ask spending one use. Every other key the sandbox door lists, and every
+key at `off` and `audit` (in upstream order), carries the "… may not be
+available to this sandbox" pointer, because protocol restrictions refuse at
+every posture: OpenSSH prints the comment in its signing-failure line, so the
+agent learns where to look. The forwarding door and the fleet tenant keep
+plain fingerprints.
 Every signature passes the shared signing verifier, with any destination
 established from the hostbound request or a verified session bind.
 Forwarding is refused: `ssh -A` cannot re-export this socket.

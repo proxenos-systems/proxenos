@@ -264,8 +264,9 @@ sign_and_send_pubkey: signing failed for ED25519 "SHA256:9fT2…Qk proxenos: som
 ```
 
 A sandbox that cannot ask sees `proxenos: some uses may not be available to
-this sandbox; why: /run/proxenos/agent-refusal` instead. At `off` and `audit`
-the comments are the plain fingerprints.
+this sandbox; why: /run/proxenos/agent-refusal` instead. Every other key the
+sandbox is shown, and every key at `off` and `audit`, carries that second
+pointer too, because some requests are refused at every posture.
 
 **The notice, for harness authors.** Every refusal leaves one line in
 `/run/proxenos/agent-refusal` inside the sandbox:

@@ -65,7 +65,7 @@ the identity list. No take ran on an unstaged repository.
 
 **Egress.**
 - Each refusal in `crates/proxenos-sandbox/src/egress/proxy.rs` (four sites,
-  each right after `emit_denied` records the typed reason) writes
+  each right after `emit_denied` (`refuse` since #812) records the typed reason) writes
   `HTTP/1.1 403 Forbidden\r\n\r\n`. No egress refusal publishes a notice.
 - A `.mesh` refusal decided after the allowed row (the target seat's
   admission refusal, a host-key pin mismatch) leaves through

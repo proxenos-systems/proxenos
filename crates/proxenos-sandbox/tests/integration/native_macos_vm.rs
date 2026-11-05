@@ -32,7 +32,8 @@
 
 use proxenos_audit::{AuditLog, SqliteAuditLog};
 use proxenos_capabilities::{
-    CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant, CheckContext,
+    AllowedDestination, CapabilityBinding, CapabilityEngine, CapabilityEngineImpl, CapabilityGrant,
+    CheckContext, DnsHostPattern, NetworkPolicy, Protocol,
 };
 use proxenos_credentials::BrokerImpl;
 use proxenos_credentials::backend::MemoryBackend;
@@ -42,6 +43,7 @@ use proxenos_sandbox::agent::{AgentChannelHandle, AgentConnectionSink, AgentScop
 use proxenos_sandbox::attribution::Attribution;
 use proxenos_sandbox::backend::NativeMacOsVmBackend;
 use proxenos_sandbox::backend::native_macos_vm::NativeMacOsVmBackendDeps;
+use proxenos_sandbox::egress::EgressProxy;
 use proxenos_sandbox::error::SandboxError;
 use proxenos_sandbox::spec::{
     Mount, NetworkingMode, ResourceLimits, SandboxKindRequest, SandboxSpec, WasiFeatures,
@@ -63,6 +65,7 @@ struct Harness {
     broker: Arc<proxenos_credentials::BrokerImpl>,
     backend: Arc<NativeMacOsVmBackend>,
     sandbox_store: Arc<SandboxStore>,
+    egress: Option<Arc<EgressProxy>>,
 }
 
 async fn build_harness(agent: Option<Arc<dyn AgentConnectionSink>>) -> Option<Harness> {
@@ -74,6 +77,21 @@ async fn build_harness(agent: Option<Arc<dyn AgentConnectionSink>>) -> Option<Ha
 async fn build_harness_in(
     state_dir: Option<PathBuf>,
     agent: Option<Arc<dyn AgentConnectionSink>>,
+) -> Option<Harness> {
+    build_harness_with(state_dir, agent, false).await
+}
+
+/// [`build_harness`] with a live [`EgressProxy`] wired, so a `DnsAllowList`
+/// sandbox's guest CONNECTs reach a real proxy over the per-VM egress vsock
+/// port (future/0214's refusal-notice pin).
+async fn build_egress_harness() -> Option<Harness> {
+    build_harness_with(None, None, true).await
+}
+
+async fn build_harness_with(
+    state_dir: Option<PathBuf>,
+    agent: Option<Arc<dyn AgentConnectionSink>>,
+    with_egress: bool,
 ) -> Option<Harness> {
     // Initialize tracing once per test process so the backend's
     // guest-console drainer thread's `tracing::info!` events
@@ -132,6 +150,14 @@ async fn build_harness_in(
 
     let sandbox_store = Arc::new(SandboxStore::new(pool));
     let attribution = Arc::new(Attribution::new());
+    let egress = with_egress.then(|| {
+        Arc::new(EgressProxy::new(
+            capabilities.clone(),
+            audit.clone(),
+            attribution.clone(),
+            sandbox_store.clone(),
+        ))
+    });
     let backend = Arc::new(NativeMacOsVmBackend::new(NativeMacOsVmBackendDeps {
         state_dir: state_dir.clone(),
         store: sandbox_store.clone(),
@@ -141,7 +167,7 @@ async fn build_harness_in(
         guest_kernel: kernel,
         guest_initrd: initrd,
         guest_rootdisk: rootdisk,
-        egress: None,
+        egress: egress.clone(),
         inference: None,
         agent,
         operator_known_hosts: Vec::new(),
@@ -157,6 +183,7 @@ async fn build_harness_in(
         broker,
         backend,
         sandbox_store,
+        egress,
     })
 }
 
@@ -566,6 +593,164 @@ async fn vm_per_exec_wall_clock() {
         },
     )
     .await;
+    harness
+        .backend
+        .destroy(pass, id, "test done".into())
+        .await
+        .expect("destroy");
+}
+
+/// The one destination [`a_refused_connect_writes_the_egress_refusal_file_in_the_avf_guest`]'s
+/// policy admits; its probe names a host outside it.
+fn loopback_only_policy() -> NetworkPolicy {
+    NetworkPolicy::new(
+        vec![
+            AllowedDestination::new(
+                DnsHostPattern::parse("127.0.0.1").unwrap(),
+                vec![443],
+                vec![Protocol::Https],
+            )
+            .unwrap(),
+        ],
+        false,
+        false,
+        None,
+    )
+    .unwrap()
+}
+
+/// future/0214 clause-1 evidence, LIVE on the AVF tier: a CONNECT the
+/// sandbox's policy refuses reaches the guest as a tag-21 frame, and the
+/// guest entrypoint writes `/run/proxenos/egress-refusal` — exactly one
+/// notice line, `group=unlisted reason=destination_not_in_policy` with its
+/// gloss, that never names the refused host.
+///
+/// The host is a syntactically valid name outside the policy, so the proxy
+/// refuses it on POLICY, never on DNS; the guest's curl reaches the proxy
+/// through the injected `HTTPS_PROXY` and the per-VM egress vsock port.
+/// Tag 21 may follow the 403, so the read POLLS for up to ~5 s. curl's own
+/// message drops the status line's phrase (measured), so nothing reads it.
+///
+/// Opt-in like the rest of the file: PROXENOS_LIVE_AVF_TESTS=1, an entitled
+/// test binary, and a guest image built from THIS tree (curl in the rootfs,
+/// `assets/macos-guest/Containerfile`, and the entrypoint's tag-21 writer).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refused_connect_writes_the_egress_refusal_file_in_the_avf_guest() {
+    if std::env::var_os("PROXENOS_LIVE_AVF_TESTS").is_none() {
+        crate::lifecycle_parity::parity_skip("native_macos_vm", "live AVF tests are opt-in");
+        return;
+    }
+    let Some(harness) = build_egress_harness().await else {
+        crate::lifecycle_parity::parity_skip("native_macos_vm", "embedded guest image is empty");
+        return;
+    };
+    assert!(harness.egress.is_some(), "the egress harness wires a proxy");
+    let (user, session, pass) = issue_sandbox_lifecycle(&harness).await;
+    let np_cap = harness
+        .capabilities
+        .issue(
+            CapabilityGrant::NetworkPolicy(loopback_only_policy()),
+            CapabilityBinding::Session(session),
+            user,
+            session,
+            Some(time::OffsetDateTime::now_utc() + time::Duration::hours(1)),
+            "test.network_policy".into(),
+        )
+        .await
+        .unwrap();
+    let mut spec = minimal_spec();
+    spec.networking = NetworkingMode::DnsAllowList(loopback_only_policy());
+    spec.name_hint = "avf-egress-refusal".into();
+    let sandbox = match harness
+        .backend
+        .create(
+            pass.clone(),
+            spec,
+            user,
+            None,
+            session,
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(np_cap.id),
+                ssh_dial: None,
+            },
+        )
+        .await
+    {
+        Ok(sandbox) => sandbox,
+        Err(SandboxError::Backend(message))
+            if message.contains("com.apple.security.virtualization") =>
+        {
+            crate::lifecycle_parity::parity_skip(
+                "native_macos_vm",
+                "test binary lacks virtualization entitlement",
+            );
+            return;
+        }
+        Err(error) => panic!("create failed: {error}"),
+    };
+    let id = sandbox.id;
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while !harness.backend.has_live_control_channel(id).await {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no vsock handshake within 15s"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let curl = exec_sh(
+        &harness,
+        &pass,
+        id,
+        "curl -sS --max-time 20 -o /dev/null https://not-in-policy.example/",
+    )
+    .await
+    .expect("exec curl in the guest");
+    // Logged, never asserted: curl's message is not the notice.
+    eprintln!(
+        "egress refusal (AVF): curl → exit {:?}, stderr {:?}",
+        curl.exit_code,
+        err(&curl)
+    );
+
+    let path = format!(
+        "/run/proxenos/{}",
+        proxenos_sandbox::egress::EGRESS_REFUSAL_FILENAME
+    );
+    let poll_until = std::time::Instant::now() + Duration::from_secs(5);
+    let notice = loop {
+        let read = exec_sh(&harness, &pass, id, &format!("cat {path}"))
+            .await
+            .expect("exec cat in the guest");
+        if read.exit_code == Some(0) {
+            break out(&read);
+        }
+        assert!(
+            std::time::Instant::now() < poll_until,
+            "{path} absent 5 s after the refusal (exit {:?}, stderr {:?})",
+            read.exit_code,
+            err(&read)
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    assert_eq!(
+        notice.lines().count(),
+        1,
+        "exactly one notice line, got {notice:?}"
+    );
+    assert!(
+        notice.starts_with("proxenos-egress-refusal/1 at="),
+        "notice grammar, got {notice:?}"
+    );
+    assert!(
+        notice.contains(" group=unlisted reason=destination_not_in_policy meaning=\""),
+        "notice names the group and reason, got {notice:?}"
+    );
+    assert!(
+        !notice.contains("not-in-policy"),
+        "the notice must never name the refused host, got {notice:?}"
+    );
+
     harness
         .backend
         .destroy(pass, id, "test done".into())

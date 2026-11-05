@@ -1019,6 +1019,22 @@ impl FirecrackerBackend {
         } else {
             None
         };
+        // future/0214: a DnsAllowList sandbox whose egress is wired gets an
+        // egress refusal-notice slot, registered before the start like the
+        // tables above (and gated on egress, never on the agent door), so a
+        // refusal before the guest dials in is still delivered at the
+        // handshake. The policy registration below holds the other end.
+        let egress_notice = if egress_wired {
+            let (notice, slot) = crate::egress::EgressNotice::slot();
+            self.control
+                .pending_egress_notices
+                .write()
+                .await
+                .insert(sandbox_id, slot);
+            Some(notice)
+        } else {
+            None
+        };
 
         // Roll back every pre-start registration + kill the VMM group
         // if it was spawned — the HCS "every failure path actively
@@ -1053,6 +1069,12 @@ impl FirecrackerBackend {
                 backend
                     .control
                     .pending_notices
+                    .write()
+                    .await
+                    .remove(&sandbox_id);
+                backend
+                    .control
+                    .pending_egress_notices
                     .write()
                     .await
                     .remove(&sandbox_id);
@@ -1354,6 +1376,7 @@ impl FirecrackerBackend {
             pending_credentials: self.control.pending_credentials.clone(),
             pending_client_files: self.control.pending_client_files.clone(),
             pending_notices: self.control.pending_notices.clone(),
+            pending_egress_notices: self.control.pending_egress_notices.clone(),
             egress: self.egress.clone(),
             active_vms: self.active_vms.clone(),
             sandbox_dir: dir.clone(),
@@ -1377,8 +1400,8 @@ impl FirecrackerBackend {
         // against this spec's requested policy (v1.0/3.7) — the gate
         // guarantees `Some` whenever `networking` is `DnsAllowList`
         // (the AVF wiring, verbatim).
-        if let (Some(egress), NetworkingMode::DnsAllowList(policy)) =
-            (&self.egress, &spec.networking)
+        if let (Some(egress), NetworkingMode::DnsAllowList(policy), Some(notice)) =
+            (&self.egress, &spec.networking, egress_notice)
         {
             egress
                 .register_sandbox_policy(
@@ -1388,6 +1411,7 @@ impl FirecrackerBackend {
                     owner,
                     by_session,
                     None,
+                    notice,
                 )
                 .await;
         }
@@ -1816,6 +1840,11 @@ impl FirecrackerBackend {
             .await
             .remove(&sandbox_id);
         self.control
+            .pending_egress_notices
+            .write()
+            .await
+            .remove(&sandbox_id);
+        self.control
             .live_control_channels
             .write()
             .await
@@ -1916,6 +1945,12 @@ impl super::NativeSandboxBackend for FirecrackerBackend {
             pending_notices: self
                 .control
                 .pending_notices
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            pending_egress_notices: self
+                .control
+                .pending_egress_notices
                 .read()
                 .await
                 .contains_key(&sandbox_id),
@@ -2571,6 +2606,7 @@ mod tests {
                 pending_credentials: backend.control.pending_credentials.clone(),
                 pending_client_files: backend.control.pending_client_files.clone(),
                 pending_notices: backend.control.pending_notices.clone(),
+                pending_egress_notices: backend.control.pending_egress_notices.clone(),
                 egress: None,
                 active_vms: backend.active_vms.clone(),
                 sandbox_dir: dir.clone(),

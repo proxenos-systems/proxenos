@@ -131,9 +131,12 @@ proptest! {
     /// gortyn/6.2 P6-7's twin: with the approval hook present, a key is
     /// listed iff a standing OR a human-in-loop record covers it (or the
     /// posture is advisory); its comment is exactly its fingerprint,
-    /// followed by the pointer iff a human-in-loop record covers it AND the
-    /// posture enforces. So the only text beyond a fingerprint is one of
-    /// the two fixed pointers, and no upstream comment byte survives.
+    /// followed by the sandbox's pointer iff a human-in-loop record covers it
+    /// AND the posture enforces, and by `Unavailable`'s text otherwise — the
+    /// hook marks the local door, every key of which carries a pointer at
+    /// every posture (`future/0214`, the operator's Q5 ruling, 2026-11-04).
+    /// So the only text beyond a fingerprint is one of the two fixed
+    /// pointers, and no upstream comment byte survives.
     ///
     /// gortyn/6.4c (P6-22, Q13): and the ORDER is the three tiers at
     /// enforcement — standing only, mixed, allowance only, each in upstream
@@ -200,7 +203,7 @@ proptest! {
             let want = if !advisory && human_in_loop.contains(&fp) {
                 format!("{fp} {}", pointer.text())
             } else {
-                fp.as_str().to_owned()
+                format!("{fp} {}", ApprovalPointer::Unavailable.text())
             };
             prop_assert_eq!(id.comment, want.as_bytes());
         }

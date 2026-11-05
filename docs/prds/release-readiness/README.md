@@ -452,7 +452,8 @@ pinned its issuer.
 
 - **PROD** = {the current issuer key, `entitlement.proxenos.systems`, the
   production relay set (fsn1; R3 confirms whether any other relay is live),
-  the production app}.
+  the production app}. (Reading note, 2026-11-04: "the current issuer key"
+  is superseded by `future/0325`.)
 - **BETA** = {a new issuer key at `/srv/proxenos-beta/issuer.key`;
   `entitlement.beta.proxenos.systems` (`compose.beta.yaml`, compose project
   `entitlementd-beta`, port `127.0.0.1:8651`, its own volume,
@@ -476,7 +477,11 @@ pinned its issuer.
   it is the rehearsal ring. At W2 it becomes **comp-only**: archive and back
   up the DB; drop the `APPSTORE_*` and `ASC_*` variables and the `asc.p8`
   mount; keep the issuer key, so relay pins do not move and no relay
-  restarts.
+  restarts. (Reading note, 2026-11-04: superseded for the issuer key by
+  `future/0325`, the operator's ruling of that day. Every issuer key that
+  signed on an entitlementd built before #807's merge, production or beta,
+  is replaced: each ring's new entitlementd runs its own `keygen`, and its
+  relays pin only the new public key.)
 - Facts this rests on, verified at `106b22ac`: agora gives any root with a
   valid voucher its own slot in hosted mode
   (`crates/proxenos-agora/src/slots.rs:4-40`), so the re-root does not have
@@ -4575,6 +4580,327 @@ seven fresh batches. panoptest 0.6.0-dev on mac-dev (`804cc6b`).)*
     - Batch 1's S3, S7, S8A, S8B and S9 are superseded by B4, B7, B12, C4 and
       B6, and batch 6's G1 by H2, because those pins' bodies changed.
 
+*Close texts (2026-11-04, release-readiness/T13m — the referenced form, as T13j's block above:
+the item below is indexed by `results/T13m.jsonl`, registered in
+`results/evidence-registry.json`. Branch `release-readiness/refusal-legibility` from main
+f0f634b4; PR #812. The item's fate is recorded in its own header; this block records what
+shipped and the evidence, and future/0214 stays Open (Acceptance 1 below). A fresh non-author
+verifier designed every splice and froze its predictions (sha256 + mtime) before any run; the
+author's session applied each frozen patch unmodified (`git apply`, then `cmp`), ran it, and
+reversed it, one splice in the tree at a time (the rr-seccomp-9 split). panoptest 0.6.0-dev on
+mac-dev, odin and mjolnir.)*
+
+- **future/0214 — a sandboxed agent learns why it was refused without its repository's help (Layer 1): PARTLY MET, Acceptance 1 follows in a later record**
+  - **What shipped** (Layer 1, items 1–4, on every tier with egress):
+    - *The in-band reason* (586e4b78; the `refuse` site since 66e7c1cd). Every refusal that
+      writes a denied row answers `HTTP/1.1 403 Forbidden (proxenos: <reason>; why:
+      /run/proxenos/egress-refusal)` with no body; `dns_resolution_failed` answers 502 in the
+      same form. `<reason>` is a registered `&'static` string, never a host or a sandbox-chosen
+      byte. One builder (`refusal_status_line`), and `refuse` is the one site that may point at
+      the notice. Answers after `allowed` (the `.mesh` dial failure, the pre-`200` re-judge)
+      name their reason with no pointer, because they write no denied row.
+    - *The `.mesh` dial outcome* (aa99d61f). `MeshDialFailure` keeps its class, and the status
+      line names it from the closed, append-only `MESH_DIAL_PHRASE_TOKENS`:
+      `mesh_target_refused` 403, `mesh_host_key_unverified` 403 (a pin mismatch, or a pin
+      removed since the pre-check), `mesh_dial_failed` 502 (a dial fault, or a verify that
+      could not run). It is built from the class alone, never the failure's message. The audit
+      shape is unchanged: `allowed`, then an unclean zero-byte `network.connection_closed`.
+    - *The glosses* (e027e6bf; the operator's ruled words since f4ef8487).
+      `NETWORK_DENIAL_GLOSSES`, 16 rows in a compile-time bijection with
+      `NETWORK_DENIAL_REASONS`, each at most 160 bytes of printable ASCII with no `"` or `\`.
+    - *The egress notice file* `/run/proxenos/egress-refusal` (8e9974c0; the group key
+      b5f99444). Each line reads `proxenos-egress-refusal/1 at=<RFC 3339 Z> group=<group |
+      unlisted> reason=<registered> meaning="<gloss>"`. There is one line per (host group,
+      reason), in a fixed order, and each keeps its latest `at`: the host clock, floored to
+      the second, never moved back (7eb5835f). The group comes from `EgressGroup::for_target`
+      (a group's exact host on port 443, else `unlisted`), so no host, port or guest byte
+      reaches the file. The bound is derived (`EGRESS_NOTICE_MAX_BYTES`, 36,352 B), and one
+      key map sits under one lock across every clone of the registration. It is its own file,
+      never `agent-refusal`. On the container tier it is written into the control directory,
+      read through the read-only bind, before the answer.
+    - *Tag 21* (799997c1, 8e9974c0). `EgressRefusalNotice` carries the file's exact content
+      to the AVF and Firecracker guests from a latest-value slot, on tag 18's terms, and the
+      entrypoint installs it with `publish_run_file`. `GUEST_RUN_DIR_TMPFS_BYTES` grows by two
+      page-rounded copies of the bound: 16,793,600 → 16,867,328 B.
+    - *HCS* (ac5f4391). HCS registers `EgressNotice::undeliverable()`, whose `delivers()` is
+      false: no slot, no tag 21, no file, and its status line drops `; why: …`.
+    - *The SSH pointer* (680c7295). Every key the LOCAL agent door lists carries a pointer at
+      every posture: the human-in-loop pointer where it applies, `ApprovalPointer::Unavailable`'s
+      otherwise. The tenant and forwarding doors are byte-identical.
+    - *Docs and normative text*: `docs/architecture/sandboxing.md`, the daemon README,
+      `docs/user/touch-id-approval.md` and `changelog.d/egress-refusals-say-why.md` (488ac47d);
+      the invariants.md lines B1–B12 and the CLAUDE.md sibling bullet, in the operator's words
+      (f4ef8487).
+    - No new audit kind (the count stays 61), reason string, IPC error code or dependency. One
+      new `SandboxControlFrame.body` tag, 21.
+  - **Deviations from the future's shape.**
+    - *No body.* The future proposed a short body beside the phrase; the client matrix
+      measured that no client shows a CONNECT body in any shape, so the answer is bodiless
+      (Q2).
+    - *`--egress-connect` unchanged.* The future had its stderr line carry the reason, gloss
+      and pointer. It already prints the whole status line (reason and pointer), and ssh and
+      git-over-ssh print that line verbatim (measured on OpenSSH 10.5p1 and Debian 10.0p2), so
+      it gains no gloss (Q2).
+    - *The `.mesh` 403/502 split.* The future asked only that the 502 say which failure
+      happened. A target's refusal and an unverified host key are now 403s with closed tokens;
+      a dial or verify fault stays 502 (Q3).
+    - *HCS: the phrase, no pointer, no file.* The Windows guest's root is read-only and bakes
+      no `/run/proxenos`, and its command line carries no run-dir tmpfs, so a pointer would
+      name a file that never exists (rr-refusal-legibility-12; parity owed as t13/52).
+    - *The SSH pointer on the local door only.* The future says "every key the door lists";
+      the tenant and forwarding doors share `Coverage::comment` but write no notice, so they
+      keep the plain fingerprint (Q5).
+  - **Rulings** (the operator's, paraphrased; the arbiter's where named).
+    - rr-refusal-legibility-1: the arbiter greenlit plan r2 after an Opus adversarial read and
+      a Fable 5.1 xhigh design review (rr-refusal-legibility-0). The operator's three pickers:
+      one PR (Q1); the prefixed phrase with the pointer, no body, a gloss per reason,
+      `--egress-connect` unchanged (Q2); the bare `.mesh` tokens, 403/403/502, with no audit
+      field and no new reason string (Q3); every proxy reason exposed as registered (Q3e); the
+      notice grammar, a new tag 21, `.mesh` refusals keyed `unlisted`, HCS by a backend edit
+      plus a live mjolnir run (Q4); the SSH pointer on every listed key at every posture, local
+      door only (Q5); the post-`allowed` refusals write no file line, an accepted gap (Q9); the
+      VM forgery guarantee reworded now, with an owed item for the fix (Q10; t13/49, its
+      severity moderate by a later picker). Q6 (Layer 2) waits for the cold takes; the arbiter
+      confirmed Q7 (future/0096 piece 2 out of scope) as a scope call.
+    - rr-refusal-legibility-12 (the operator): HCS gets no file and no pointer in this PR,
+      parity owed (option B). The operator accepted the identities-answer ceiling minor.
+    - rr-refusal-legibility-13 (the arbiter): the AVF boot-line re-capture is owed, with the
+      tree made honest (t13/55); the HCS live twin proceeds, its splice aimed at the no-`why:`
+      assertion. Its later notes accept the mjolnir runner fixes and the r2 re-freeze.
+    - rr-refusal-legibility-15 (the arbiter): #812's first review has no MAJOR; closed texts
+      get dated supersession lines, never edits. The operator, relayed by the coordinator:
+      Firecracker gets a hermetic pin with its live leg owed (t13/56), and the pointer-bearing
+      live status line is owed (t13/57).
+    - rr-refusal-legibility-16: the operator ruled the whole wording brief. The 16 glosses are
+      the technical writer's base, fact-checked against the code (row 3 corrected; row 16
+      keeps its not-yet-in-the-app note until t13/27); the normative lines B1–B12 land as
+      proposed; the three host-revealing reasons stay distinct (Q3e's open choice); CLAUDE.md
+      gets a sibling bullet beside the unchanged egress bullet (B13 option A); B4 takes option
+      (a). The arbiter approved the wording commit and the delta-fix commit.
+    - rr-refusal-legibility-17: the arbiter approved the record plan and froze the cold-take
+      design and rubric. The operator ruled that the takes run after #812 merges (Acceptance 1
+      below).
+  - **Pinned by** (each proved to discriminate below):
+    - the status line: `no_refusal_site_answers_with_a_bare_status_literal` (the source-scrape
+      tripwire); `an_undeliverable_notice_answers_the_reason_with_no_pointer` and
+      `an_undeliverable_notice_records_nothing_and_points_nowhere`; on HCS, live,
+      `live_hcs_a_refused_connect_names_its_reason_with_no_pointer_and_no_file`; on
+      Firecracker, hermetic,
+      `a_refused_connect_on_firecracker_points_at_the_notice_and_fills_its_slot`;
+    - the `.mesh` classes: `step_8_refuses_after_the_dial_and_never_writes_a_pin`,
+      `a_dial_error_is_a_502_after_allowed`,
+      `a_failed_mesh_dial_is_a_502_after_allowed_with_an_unclean_zero_byte_close`,
+      `a_mesh_dial_failures_message_never_reaches_the_status_line`,
+      `a_refused_mesh_dial_is_a_403_naming_its_class_after_allowed` and
+      `a_target_refusal_is_a_403_after_allowed_naming_no_reason`;
+    - the glosses: `network_denial_glosses_cover_every_registered_reason`;
+    - the notice file: `the_notice_file_is_one_line_per_key_in_fixed_order_with_the_latest_at`;
+      `a_flood_of_hostile_hosts_is_one_unlisted_line_with_no_host_byte` and
+      `a_refused_host_never_reaches_the_file`; `for_target_is_the_group_on_443_and_nothing_else`
+      and `for_target_is_exact_membership_on_443`; `two_concurrent_refusals_keep_both_lines`
+      and `concurrent_refusals_through_clones_keep_both_lines`;
+      `a_failed_publish_never_changes_the_answer`;
+      `a_refusal_is_answered_only_after_its_notice_is_published`;
+      `a_control_dir_egress_notice_never_follows_a_link_or_creates_its_directory`;
+      `the_egress_notice_never_replaces_the_ssh_notice_in_either_order`; live in the container,
+      `a_refused_connect_writes_the_egress_refusal_file_in_the_container`;
+    - tag 21 and the guest: `egress_refusal_notice_frame_round_trips_and_pins_tag_21`;
+      `the_slot_reaches_the_guest_as_tag_21_until_unregistered` and
+      `an_egress_notice_set_before_the_handshake_is_sent_as_tag_21_after_it`;
+      `egress_notice_frames_install_their_own_file_and_never_the_ssh_notice`;
+      `publish_run_file_replaces_a_symlink_at_the_final_name_never_following_it`;
+      `the_guest_run_dir_holds_the_largest_client_files_and_a_notice_rewrite`; live on AVF,
+      `a_refused_connect_writes_the_egress_refusal_file_in_the_avf_guest`; the rollbacks,
+      `create_rollback_drops_every_pre_start_registration` and, live on AVF,
+      `a_failed_created_append_stops_the_vm_and_releases_its_egress`,
+      `the_create_rollback_forfeits_the_handshake_before_its_stop` and
+      `an_unconfirmed_create_rollback_keeps_the_vm_for_its_supervisor`;
+    - the SSH pointer:
+      `the_approval_pointer_decorates_human_in_loop_keys_only_where_the_posture_enforces`,
+      `the_pointer_rides_exactly_the_human_in_loop_keys_at_enforcement`, `the_coverage_table`
+      and `without_the_hook_every_comment_stays_the_plain_fingerprint`.
+  - **Splices, Mac** at 7eb5835f (PREDICTIONS.md sha256 d00069ba…, mtime 1793833924; 15:13:29–15:22:17 PST):
+    splice S01 (`534b04876f8a7a12`, `is_final` drops `HostKey`): discriminate `20261104-231329Z-98503-000000` MET, 1 selected / 1 failed;
+    splice S02 (`f70069aa1c7a10ed`, `is_final` adds `Dial`): discriminate `20261104-231406Z-99828-000000` MET, 1 selected / 1 failed;
+    splice S03 (`a74a932d92c9dbc4`, `HostKeyFault` named `mesh_host_key_unverified`): discriminate `20261104-231417Z-481-000000` MET, 1 selected / 1 failed;
+    splice S04 (`cd52cbe47857eed7`, the approval pointer at advisory): discriminate `20261104-231428Z-2129-000000` MET, 1 selected / 1 failed;
+    splice S05 (`9340c983405b7994`, no `Unavailable` pointer on the local door): discriminate `20261104-231441Z-4035-000000` MET, 1 selected / 1 failed;
+    splice S06 (`64599677c09d422a`, no hook at advisory): discriminate `20261104-231447Z-4338-000000` MET, 1 selected / 1 failed;
+    splice S07 (`fe0c4a3bd07b6683`, the pre-start rollback keeps the egress slot): discriminate `20261104-231455Z-4803-000000` MET, 1 selected / 1 failed;
+    splice S11 (`e2c07fd744677822`, the egress writer aimed at `agent-refusal`): discriminate `20261104-231509Z-5463-000000` MET, 1 selected / 1 failed;
+    splice S12 (`2e5bf6cb3a21c446`, the refused host rendered): discriminate `20261104-231524Z-6083-000000` MET, 2 selected / 2 failed;
+    splice S13 (`4a0f69c6fc0976ea`, a bare 403 literal at row 5): discriminate `20261104-231541Z-6964-000000` MET, 1 selected / 1 failed (superseded by the re-proof at fd86b0df below);
+    splice S14 (`784fc9f89e146ad3`, the dial message in the phrase): discriminate `20261104-231558Z-8023-000000` MET, 1 selected / 1 failed (superseded by the re-proof at fd86b0df below);
+    splice S15 (`87d0e8aeba1b8e56`, one reason loses its gloss): discriminate `20261104-231612Z-8681-000000` MET, 1 selected / 1 failed (superseded by the re-proof at fd86b0df below);
+    splice S16 (`dce7671714458fed`, a key map per clone): discriminate `20261104-231636Z-9546-000000` MET, 2 selected / 2 failed;
+    splice S17 (`2244959b360344fa`, a failed publish skips the denied row): discriminate `20261104-231713Z-10706-000000` MET, 1 selected / 1 failed (superseded by the re-proof at fd86b0df below);
+    splice S18 (`b59edf7e88304d7a`, the publish spawned, not awaited): discriminate `20261104-231741Z-11825-000000` MET, 1 selected / 1 failed (superseded by the re-proof at fd86b0df below);
+    splice S19 (`5d7916e0815f5471`, the egress notice sent as tag 18): discriminate `20261104-231802Z-12583-000000` MET, 2 selected / 2 failed;
+    splice S20 (`79125047c3025bc3`, tag 21 renumbered 22): discriminate `20261104-231823Z-13543-000000` MET, 1 selected / 1 failed;
+    splice S21 (`39cb93982cf6bd10`, the tenant door decorated): discriminate `20261104-231856Z-14702-000000` MET, 1 selected / 1 failed;
+    splice S22 (`15c7c5798dce7d44`, the writer creates its directory): discriminate `20261104-231930Z-15882-000000` MET, 1 selected / 1 failed;
+    splice S23 (`2d44eb2d71941fb4`, `delivers()` always true): discriminate `20261104-231947Z-16414-000000` MET, 2 selected / 2 failed (superseded by the re-proof at fd86b0df below);
+    splice S24 (`f6fdd0ff6f2160ac`, `for_target` ignores the port): discriminate `20261104-232002Z-17016-000000` MET, 2 selected / 2 failed (superseded by the re-proof at fd86b0df below);
+    splice S25 (`beacb0390536d595`, the file rendered newest first): discriminate `20261104-232110Z-18904-000000` MET, 1 selected / 1 failed;
+    splice S26 (`2456fbd90bd248af`, a target's refusal made transient): discriminate `20261104-232139Z-19899-000000` MET, 2 selected / 2 failed;
+    control `20261104-232200Z-20443-000000` VIOLATED, 29 selected / 0 failed.
+    Every row matched its frozen prediction. S24's spliced proptest persisted a regression
+    seed; it was reversed and never committed, and S24's row was read from `panoptest runs`.
+  - **Splices, odin** at be82d382 (PREDICTIONS-LEGS.md sha256 faeebdc7…, mtime 1793835203; under fleet-lock; Linux-only pins):
+    splice L01 (`858524839cb165a6`, the guest writer follows a link for `egress-refusal`): discriminate `20261104-234236Z-34650-000000` MET, 1 selected / 1 failed;
+    splice L02 (`af815d908d0ca4a4`, tag 21 writes the SSH notice): discriminate `20261104-234312Z-48143-000000` MET, 1 selected / 1 failed;
+    splice L03 (`3e356716a3726e4a`, the run-dir tmpfs loses the egress pages; exit 86 as predicted): discriminate `20261104-234347Z-61946-000000` MET, 1 selected / 1 failed;
+    splice L04 (`54bc8fd43aa48f40`, the refusal publishes nothing; live container): discriminate `20261104-234420Z-75227-000000` MET, 1 selected / 1 failed (superseded by the re-proof at fd86b0df below);
+    control `20261104-234445Z-81018-000000` VIOLATED, 4 selected / 0 failed, the live container pin run with `PROXENOS_REQUIRE_LIVE_SANDBOX=1`.
+  - **Splices, AVF** at be82d382 (the same freeze; live, signed test binaries, the mac-dev lock; 15:46:51–15:52:07 PST, `scripts/gate.sh avf` first):
+    splice S08 (`f61e01b4004e75f6`, the forfeit keeps the egress slot): discriminate `20261104-234952Z-96305-000000` MET, 1 selected / 1 failed;
+    splice S09 (the same patch): discriminate `20261104-235017Z-97548-000000` MET, 1 selected / 1 failed;
+    splice S10 (the same patch): discriminate `20261104-235043Z-98929-000000` MET, 1 selected / 1 failed;
+    splice A01 (`d311c2ba3a2c61ac`, the tag-21 arm sends nothing): discriminate `20261104-235117Z-7283-000000` MET, 1 selected / 1 failed;
+    control `20261104-235156Z-10553-000000` VIOLATED, 4 selected / 0 failed.
+    Each red is its predicted assertion (the `pending` arrays; A01's file absent 5 s after the
+    refusal), not a signing or skip panic.
+  - **Splice, HCS on mjolnir** at bd26c9a6 (PREDICTIONS-HCS-r2.md sha256 688a993e…, mtime 1793847197, the `discriminate-package` suite with `package=proxenos-sandbox`):
+    splice H01 (`1982e1d04dfe1e05`, HCS registers a delivering slot): discriminate-package `20261105-030325Z-22436-000000` MET, 1 selected / 1 failed, quoting curl's `403 Forbidden (proxenos: destination_not_in_policy; why: /run/proxenos/egress-refusal)`;
+    control `20261105-030335Z-7276-000000` VIOLATED, 1 selected / 0 failed; its stored stderr holds the status line with no `why:`, and no test-side skip line.
+  - **Splices, Firecracker on odin** at a9cd6988 plus the test as committed in 55c7141d (PREDICTIONS-FC.md sha256 d29fdfd1…, mtime 1793851366; hermetic, `discriminate-package`):
+    splice F1 (`351b4f476d3e7c68`, an undeliverable notice beside a live slot): discriminate-package `20261105-041147Z-730664-000000` MET, 1 selected / 1 failed, at the status line;
+    splice F2 (`db95ae95f56a1145`, the slot insert dropped): discriminate-package `20261105-041154Z-732453-000000` MET, 1 selected / 1 failed, at the precondition;
+    splice F3 (`a7d43aeb35a8eda3`, FC's handshake drops the slot): discriminate-package `20261105-041203Z-733719-000000` MET, 1 selected / 1 failed, at the tag-21 read;
+    control `20261105-041217Z-735503-000000` VIOLATED, 1 selected / 0 failed.
+    fd86b0df later narrowed that test's no-host check to the refused host itself
+    (`denied.example`); F1–F3 aim at the precondition and assertions (a) and (b), not that
+    check, so their runs stand (the arbiter's amended condition).
+  - **Re-proof at fd86b0df** (arbiter ruling, 2026-11-04). 66e7c1cd moved the status-line write
+    into `refuse` and normalized `for_target`'s host once, and f4ef8487 rewrote the gloss table
+    in `crates/proxenos-audit/src/lib.rs`. Every splice site was diffed between its batch's
+    head and fd86b0df. Eight had changed: S13, S14, S15, S17, S18, S23, S24 and L04. A fresh
+    non-author verifier re-targeted each to the same mutation at fd86b0df, or re-hashed it
+    where it still meant the same thing, and froze the predictions (PREDICTIONS-REPROVE.md,
+    sha256 1b6152d2…, mtime 1793858845). Every other site was unchanged at fd86b0df, so its
+    run stands. Mac, one patch in the tree at a time:
+    splice S13 (`df6ab195e55ce06e`, the row-5 site answers a bare literal): discriminate `20261105-060832Z-27233-000000` MET, 1 selected / 1 failed;
+    splice S14 (`71c9fb3c02937fc3`, the dial message in the phrase): discriminate `20261105-060926Z-30812-000000` MET, 1 selected / 1 failed;
+    splice S15 (`c910d6b5e706de44`, one reason loses its gloss): discriminate `20261105-060951Z-31655-000000` MET, 1 selected / 1 failed;
+    splice S17 (`334df1bfe391a138`, a failed publish skips the denied row): discriminate `20261105-061033Z-32955-000000` MET, 1 selected / 1 failed;
+    splice S18 (`3f9506b98f7ebe02`, the publish spawned, not awaited): discriminate `20261105-061117Z-34345-000000` MET, 1 selected / 1 failed;
+    splice S23 (`2d44eb2d71941fb4`, `delivers()` always true): discriminate `20261105-061146Z-35203-000000` MET, 2 selected / 2 failed;
+    splice S24 (`7a282e8892384a27`, `for_target` ignores the port): discriminate `20261105-061216Z-36101-000000` MET, 2 selected / 2 failed;
+    control `20261105-061253Z-37387-000000` VIOLATED, 9 selected / 0 failed.
+    S24's spliced proptest wrote a regression seed into its tracked file. It was saved and
+    reversed, and never committed. odin, under fleet-lock, after `remote-gate fast` PASSED at
+    fd86b0df:
+    splice L04 (`b2cb3f2675abee8f`, the refusal publishes nothing; live container): discriminate `20261105-061401Z-1067971-000000` MET, 1 selected / 1 failed;
+    control `20261105-061424Z-1073246-000000` VIOLATED, 1 selected / 0 failed.
+    Every red is its predicted assertion. After fd86b0df, 4ed38e4a changes only
+    `.github/workflows/ci.yml` (the Windows live-gated inventory counts, which the new HCS pin
+    moved) and touches no splice site. The record's rev is this block's final commit, on top of
+    the merge of main 978490e5 and 4ed38e4a. That merge, a90ef6c4, brings main's evidence.mjs,
+    whose repeatable `--home` lets one record's verdicts carry runs from several hosts. Of the
+    files any frozen splice patches, main changes only
+    `crates/proxenos-sandbox/src/backend/firecracker.rs`, in one hunk: `destroy`'s observation
+    gains an `#[allow(deprecated)]` around `AsyncFd::with_interest` (tokio 1.53.3,
+    RUSTSEC-2026-0386). F1–F3 patch the create-time slot registration and
+    `accept_control_handshake`, not that block. Each still applies to the merged tree with its
+    patch sha256 unchanged, and the file's own sha256 moves (814d8f4e… → 9f64ebb1…) by that hunk
+    alone, so their runs stand. Main's tokio 1.53.3 bump is code under test everywhere, the same
+    exposure T13j took with #799's merge.
+  - **Acceptance status.**
+    - *Acceptance 3, the client matrix: done*, measured 2026-11-04 before Layer 1 was built,
+      on trixie (`debian@sha256:a99cfc51…`, a container on mac-dev) and on macOS, through a stub proxy that answers
+      every CONNECT with one of six fixed refusal shapes. No client shows a body. `curl -sS`,
+      git over HTTPS and cargo drop the reason phrase; npm, go, `curl -v` and pip (in its
+      retry WARNING only) show it, the pointer intact. Its scripts (`run_matrix.sh`,
+      `stub_proxy.py`), the result table and the raw outputs are in
+      `results/transcripts/T13m/matrix/` (the one home path in its Mac log redacted to
+      `<worktree>`). The trixie half ran in a `debian:trixie-slim` container on mac-dev.
+    - *Acceptance 2, both orderings*: (a) and (b) on the container tier by
+      `the_egress_notice_never_replaces_the_ssh_notice_in_either_order` (S11 reds both
+      halves); on the VM tiers by the separate tag (S19, S20) and the guest writer
+      `egress_notice_frames_install_their_own_file_and_never_the_ssh_notice` (L02: a tag-18
+      frame, then three tag-21 frames, and `agent-refusal` byte-identical), with room for both
+      notices at their bounds in the run-dir tmpfs (L03). The slot twin
+      `the_egress_slot_and_the_ssh_slot_are_separate` has no splice of its own. The takes'
+      startup traffic, the natural noise, is observed with Acceptance 1.
+    - *Acceptance 1, the cold takes: NOT done in this record.* They are designed (one take
+      per seeded harness, Claude Code, Hermes and Pi, live on AVF, attended, on an unstaged
+      repository with no notes about Proxenos) and their rubric is frozen (`RUBRIC.md`,
+      sha256 b21d3501…, rr-refusal-legibility-17), scoring Layer 1 alone; Layer 2 and its
+      second run follow only if a take fails (Q6). The operator ruled that the takes run
+      after #812 merges, separately: #812 merges on Layer 1 alone, and this record does not
+      wait for them. future/0214 and REL-9 stay open until the takes' record, a later record,
+      lands.
+  - **Gates.** macOS `scripts/gate.sh` (full) PASSED at 488ac47d, 368f0bfe, f4ef8487 and
+    fd86b0df (app frontend SKIP: `app/node_modules` absent locally); `scripts/gate.sh win`
+    PASSED at 488ac47d and in the pre-push hook at every push; `scripts/gate.sh avf` PASSED
+    in the AVF leg at be82d382 and in the pre-push hook at 368f0bfe, c4ee9a8d and fd86b0df
+    (one opt-in PARITY-SKIP at 368f0bfe, the AVF format probe; not triggered at f4ef8487).
+    odin `tools/fleet/remote-gate` full with `PROXENOS_REQUIRE_LANDLOCK`, `_SECCOMP_PROBE`
+    and `_LIVE_SANDBOX` = 1 PASSED at be82d382 (15:34:43–15:42:10 PST); `remote-gate fast`
+    PASSED on the 55c7141d tree. mjolnir: the HCS pin passed on the clean bd26c9a6 tree.
+    `remote-gate fast` PASSED again at fd86b0df before the L04 re-proof.
+    `evidence.mjs touched f0f634b4 HEAD`: 20 pins touched, 0 without a `Re-verified:`
+    trailer (6 mechanical in their commits, 14 by splice in 368f0bfe). CI's acceptance is
+    the record's `ci_run`.
+  - **Residuals.** An agent's own `unlisted` line and a background one with the same reason
+    are one line. On a VM tier the tag-21 frame may follow the answer, as tag 18 does; the
+    container tier writes first. `at=` is the host clock, so on a VM tier comparing it with
+    an attempt is only as reliable as the guest's clock sync (unmeasured). The refusals after
+    `allowed` write no file line (Q9), and in the audit a `.mesh` refusal stays `allowed` →
+    `network.connection_closed`, told from an outage only by the WARN line.
+    `--egress-connect` echoes the caller's own `{host}:{port}` back to that caller. The local
+    door's identities answer fits fewer keys under its 256 KiB ceiling (about 1,300 ed25519
+    against about 1,600), accepted. The verbatim gloss pin
+    `the_network_glosses_are_the_operators_ruled_words` and the slot twin above have no
+    splice.
+  - **Owed.**
+    - t13/49 (defect, moderate): on AVF and Firecracker any guest process can forge either
+      notice; HCS gains the gap when t13/52 lands.
+    - t13/52 (limitation): HCS parity, a run dir with the file and the pointer.
+    - t13/53 (limitation): a refusal flood can hold 2 × `MAX_INFLIGHT_EGRESS` = 512 blocking
+      threads, the whole pool; the doc is corrected, the structural cap owed.
+    - t13/54 (limitation): a publish racing teardown can leave the control directory until
+      the next restart's reconcile wipe.
+    - t13/55 (limitation): the AVF boot-line pin holds one remapped field; the full
+      re-capture is owed.
+    - t13/56 (limitation): no live Firecracker guest reads its notice; the pin is hermetic.
+    - t13/57 (limitation): no live pin asserts the pointer-bearing status line; the only live
+      sighting is H01's splice on HCS.
+  - **Disclosures.**
+    - 8e9974c0's message says the L5b diff was "reviewed line by line". That was written
+      after a core-only read; the rest (the agent.rs writer move, every VM cleanup site, the
+      notice tests, the AVF wiring) was read in full before the first push, with no new
+      finding. The arbiter left the message as written.
+    - Local review round 1's fixer ran at high, not the requested medium, and edited
+      invariants.md. That edit was reversed unreviewed; the lines landed later in the
+      operator's words (f4ef8487).
+    - The mjolnir leg took four runner revisions. r1 stopped at its first cargo command
+      (Windows PowerShell 5.1 turned cargo's stderr into a terminating error); no build ran.
+      In r2 the clean-tree pin passed, but the runner's helper `H` is a built-in PowerShell
+      alias, so all three sha guards were silently skipped and H01 never ran; that run's
+      control, on the r1 freeze's workspace `discriminate` suite, read INSTRUMENT ERROR
+      `build_failed`, because `proxenos-prover` cannot link on mjolnir (no `libz3.lib`). That
+      run, 20261105-024831Z-31908-000000, is disclosed, not cited as proof; its directory
+      stays on mjolnir. A fresh verifier re-froze on `discriminate-package` with the same
+      patch, assertion text and validity check. Before the r4 runner ran H01, a guard proof
+      passed a wrong clean sha: it logged the mismatch, exited 3, made no run and left the
+      tree unchanged.
+    - The AVF boot-line pin `the_macos_vm_line_is_the_one_a_live_guest_booted` maps the
+      2026-10-13 recorded line's tmpfs field to 16,867,328 by a literal, not a re-capture. A
+      live AVF guest booted with the new token in A01's batch (6024f030); the full re-capture
+      is owed (t13/55).
+    - CI's `windows` job, and so `ci-gate`, failed at 368f0bfe, f4ef8487 and fd86b0df. Its
+      "Windows test report" step pins the live-gated case counts in `.github/workflows/ci.yml`,
+      and the HCS pin raised them from 8 to 9 (`native_windows_vm`) and from 15 to 16 in all.
+      Every build and test step in that job passed. The author had not read CI's result at
+      those heads before reporting them. 4ed38e4a moves the counts with the test and changes
+      nothing else. The record's rev is this block's final commit, on top of the merge of main
+      978490e5 and 4ed38e4a.
+    - Reviews: two local rounds (the cap), each with a read-only Opus pre-check; #812's
+      `/review` high on Fable at 368f0bfe (run 41960209581) and its one delta over
+      368f0bfe..f4ef8487 (run 41969561184). No MAJOR in either PR round, and the review is
+      closed at the cap.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record
@@ -4647,7 +4973,9 @@ t13/33) · 0214 (an agent learns a
 refusal's reason only when its repository says where to look) · 0277 (rootless
 sandboxes share one rootfs whose metadata any of them can change — filed by
 T7d, T7 batch (e)) · 0278 (no AppArmor profile grants proxd `userns` on
-Ubuntu 24.04+ — filed by T7d, built by T7h) · via T8:
+Ubuntu 24.04+ — filed by T7d, built by T7h) · 0325 (entitlementd's issuer
+keys re-made on new hosts after RUSTSEC-2026-0387) · 0326 (the Linux picker
+opened on KDE and GNOME after rfd 0.17) · via T8:
 0188, 0189, 0190 · 0268 (per-harness OS names key off a stable recipe id;
 with it, an audit row that says what a recipe change changed and a
 virtualized-only mark — hoisted 2026-10-18) · 0327 (coord-publish's

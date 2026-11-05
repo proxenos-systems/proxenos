@@ -377,10 +377,18 @@ async fn real_socket_signatures_obey_posture_and_rewrite_identity_comments() {
                 usize::from(grant)
             }
         );
+        // The local door's keys all point at the notice, at every posture
+        // (`future/0214`, the operator's Q5 ruling, 2026-11-04); no grant
+        // here is human-in-loop, so every pointer is `Unavailable`'s.
         for identity in identities {
             assert_eq!(
                 identity.comment,
-                Fingerprint::of_blob(identity.blob).as_str().as_bytes()
+                format!(
+                    "{} {}",
+                    Fingerprint::of_blob(identity.blob),
+                    ApprovalPointer::Unavailable.text()
+                )
+                .as_bytes()
             );
         }
         for data in [sshsig("git"), userauth(&rig.key, Some(&rig.host), "git")] {

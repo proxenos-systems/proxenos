@@ -1558,8 +1558,9 @@ fn daemon_main() -> Result<(), String> {
 /// (`GlobalKnownHostsFile /run/proxenos/known_hosts`, the agent socket)
 /// are byte-identical on every tier. On a VM this is a tmpfs the backend
 /// mounts through the `proxenos.tmpfs.<i>` prelude token. The refusal
-/// notice (tag 18, gortyn/6.2; [`crate::AGENT_REFUSAL_FILENAME`]) lands
-/// here too.
+/// notice (tag 18, gortyn/6.2; [`crate::AGENT_REFUSAL_FILENAME`]) and the
+/// egress refusal notice (tag 21, `future/0214`;
+/// [`crate::EGRESS_REFUSAL_FILENAME`]) land here too.
 const CLIENT_FILES_DIR: &str = "/run/proxenos";
 
 /// The main inbound loop. Sequential reads from `stream`; per-exec
@@ -1720,6 +1721,26 @@ fn control_loop(
                 ) {
                     eprintln!(
                         "proxenos-agent-entrypoint: refusal notice NOT written under {}: {e}",
+                        client_files_dir.display()
+                    );
+                }
+            }
+            Some(ScfBody::EgressRefusalNotice(notice)) => {
+                // future/0214: the egress refusal notice, as the whole content
+                // of /run/proxenos/egress-refusal — its own file, never the SSH
+                // notice's. The same rules as tag 18: the newest replaces the
+                // file, an empty content is a fault that writes nothing, and a
+                // failure leaves the previous file (legibility, never a
+                // control).
+                if notice.content.is_empty() {
+                    eprintln!("proxenos-agent-entrypoint: empty egress refusal notice ignored");
+                } else if let Err(e) = publish_run_file(
+                    client_files_dir,
+                    crate::EGRESS_REFUSAL_FILENAME,
+                    &notice.content,
+                ) {
+                    eprintln!(
+                        "proxenos-agent-entrypoint: egress refusal notice NOT written under {}: {e}",
                         client_files_dir.display()
                     );
                 }
@@ -4565,12 +4586,18 @@ mod tests {
 
     /// A symlink planted at the FINAL name is replaced by the published
     /// file, never written through: `rename(2)` acts on the entry. Pinned
-    /// for every name the daemon publishes (tag 17's two, tag 18's one).
+    /// for every name the daemon publishes (tag 17's two, tag 18's one, tag
+    /// 21's one).
     /// The splice that replaces the rename with a write to the final path
     /// turns this red (the victim is overwritten).
     #[test]
     fn publish_run_file_replaces_a_symlink_at_the_final_name_never_following_it() {
-        for name in ["agent-refusal", "known_hosts", "ssh_config"] {
+        for name in [
+            "agent-refusal",
+            "egress-refusal",
+            "known_hosts",
+            "ssh_config",
+        ] {
             let (dir, victim) = run_dir_with_victim(&format!("final-{name}"));
             std::os::unix::fs::symlink(&victim, dir.join(name)).unwrap();
             publish_run_file(&dir, name, b"published\n").unwrap();
@@ -4672,6 +4699,45 @@ mod tests {
         assert_loop_still_serves(&mut daemon, loop_thread);
 
         assert_regular_0644(&dir.join(crate::AGENT_REFUSAL_FILENAME), second);
+        assert_eq!(std::fs::read(&victim).unwrap(), b"precious");
+        assert!(dot_names(&dir).is_empty(), "{:?}", dot_names(&dir));
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    fn egress_notice_frame(content: &[u8]) -> proxenos_proto::sandbox_control::SandboxControlFrame {
+        use proxenos_proto::sandbox_control::sandbox_control_frame::Body;
+        proxenos_proto::sandbox_control::SandboxControlFrame {
+            body: Some(Body::EgressRefusalNotice(
+                proxenos_proto::sandbox_control::EgressRefusalNotice {
+                    content: content.to_vec(),
+                },
+            )),
+        }
+    }
+
+    /// `future/0214`, frame → file: a tag-21 frame's bytes land as
+    /// `egress-refusal` at 0644 through the shared writer, a later frame
+    /// replaces them, an EMPTY content writes nothing and leaves the previous
+    /// file, a symlink planted at the name is replaced, never followed — and
+    /// the SSH notice is never touched: an egress frame after a tag-18 one
+    /// leaves `agent-refusal` byte-identical (one file per plane).
+    #[test]
+    fn egress_notice_frames_install_their_own_file_and_never_the_ssh_notice() {
+        let (dir, victim) = run_dir_with_victim("egress");
+        std::os::unix::fs::symlink(&victim, dir.join(crate::EGRESS_REFUSAL_FILENAME)).unwrap();
+        let (mut daemon, loop_thread) = spawn_control_loop(dir.clone());
+        let ssh = b"proxenos-agent-refusal/1 at=2026-11-04T21:00:00Z reason=approval_declined\n";
+        let first = b"proxenos-egress-refusal/1 at=2026-11-04T21:00:01Z group=unlisted reason=a\n";
+        let second = b"proxenos-egress-refusal/1 at=2026-11-04T21:00:01Z group=python reason=a\n\
+                       proxenos-egress-refusal/1 at=2026-11-04T21:00:02Z group=unlisted reason=a\n";
+        send_framed(&mut daemon, &refusal_notice_frame(ssh)).unwrap();
+        send_framed(&mut daemon, &egress_notice_frame(first)).unwrap();
+        send_framed(&mut daemon, &egress_notice_frame(second)).unwrap();
+        send_framed(&mut daemon, &egress_notice_frame(b"")).unwrap();
+        assert_loop_still_serves(&mut daemon, loop_thread);
+
+        assert_regular_0644(&dir.join(crate::EGRESS_REFUSAL_FILENAME), second);
+        assert_regular_0644(&dir.join(crate::AGENT_REFUSAL_FILENAME), ssh);
         assert_eq!(std::fs::read(&victim).unwrap(), b"precious");
         assert!(dot_names(&dir).is_empty(), "{:?}", dot_names(&dir));
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());

@@ -7,7 +7,7 @@
 > `xdg-portal` backend selected for `tauri-plugin-dialog` on Linux; the one
 > residual is a final GUI glance via the running AppImage. (2026-11-04: rfd
 > 0.17.2, #807, replaced the verified ashpd client; KDE/GNOME unmeasured since,
-> a release-checklist gate: see "Update (2026-11-04)".)
+> a release-checklist gate, `future/0326`: see "Update (2026-11-04)".)
 > **Blocking:** Not blocking; resolved at the v1.0/0.10.5 Linux-app polish pass
 > (the trigger the note named). Was: the Linux folder/file picker rendered the
 > GTK chooser, not the host-native KDE/portal dialog.
@@ -67,5 +67,5 @@ The KDE and GNOME behaviour after the bump is UNMEASURED. Operator ruling
 (advlane-7, 2026-11-04): a release-checklist gate, not a merge gate. Before any
 Linux release, open the Recipes workspace picker in the Linux app on KDE and on
 GNOME and confirm the portal dialog with no zenity WARN. The checklist entry is
-filed with the advisories lane's build PR (future/0326, reserved by the
-coordinator).
+`future/0326` (Gate RELEASE), which also covers the ceremony composer's Save
+dialog.

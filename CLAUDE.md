@@ -287,6 +287,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   **CONNECT-passthrough only**, host+port enforced, labels declared (ADR 0037),
   MITM refused (`future/0013`); `<uuid>.mesh` by membership, `SshDial`-gated; a
   name resolves ONCE before `allowed`, a floored answer refused (`future/0158`).
+- An egress refusal is the proxy's own bodiless reply, before any splice: its
+  phrase is `proxenos: <registered reason or .mesh token>`, never a host or a
+  sandbox- or peer-chosen byte; not MITM (`future/0214`).
 - Egress is bounded in time before the decision: `HEAD_READ_DEADLINE` on the CONNECT
   head and `RESOLVE_DEADLINE` on the name's resolution (its lookup keeps the
   connection's permit until the OS resolver gives up).

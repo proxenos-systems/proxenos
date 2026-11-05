@@ -149,6 +149,10 @@ pub struct TeardownSnapshot {
     /// A pre-handshake refusal-notice slot is still retained (gortyn/6.2;
     /// the VM tiers' agent doors register one).
     pub pending_notices: bool,
+    /// A pre-handshake EGRESS refusal-notice slot is still retained
+    /// (`future/0214`; every VM tier registers one for a `DnsAllowList`
+    /// sandbox whose egress is wired).
+    pub pending_egress_notices: bool,
     /// An egress policy is still registered with the proxy. `None` = this
     /// backend has no egress proxy wired.
     pub egress_policy: Option<bool>,
@@ -455,16 +459,22 @@ pub(crate) const GUEST_RUN_DIR: &str = "/run/proxenos";
 /// temp+rename writes one file at a time, so the transient never doubles
 /// a file) — and, beside them, the refusal notice (gortyn/6.2, tag 18):
 /// `agent-refusal` holds a page, and every later notice stages a sibling
-/// page before its rename frees the old one, so the notice needs two. The
-/// socket inodes hold no data blocks. So: the frame cap plus four pages
-/// (the guests' pages are 4 KiB: Firecracker's x86_64 and AVF's arm64
-/// kernels). Sized for tag 17 alone (plus two pages) until the
-/// code-complete security review's S8: near the frame cap a second notice
-/// failed `ENOSPC` and the first stayed for the sandbox's life. Pinned at
-/// exactly this size, with the entrypoint's own writer, by
-/// `control_host`'s
+/// page before its rename frees the old one, so the notice needs two — and
+/// the egress refusal notice (`future/0214`, tag 21) on the same terms at its
+/// own size: `egress-refusal` at its largest (a line for every group-or-
+/// `unlisted` × reason key, [`EGRESS_NOTICE_MAX_BYTES`], derived from the
+/// grammar, the registries and the gloss bound — never a literal) rounded up
+/// to pages, twice. The socket inodes hold no data blocks. So: the frame cap
+/// plus four pages plus twice the egress notice's pages (the guests' pages
+/// are 4 KiB: Firecracker's x86_64 and AVF's arm64 kernels). Sized for tag 17
+/// alone (plus two pages) until the code-complete security review's S8: near
+/// the frame cap a second notice failed `ENOSPC` and the first stayed for the
+/// sandbox's life. Pinned at exactly this size, with the entrypoint's own
+/// writer, by `control_host`'s
 /// `the_guest_run_dir_holds_the_largest_client_files_and_a_notice_rewrite`
 /// (Linux).
+///
+/// [`EGRESS_NOTICE_MAX_BYTES`]: crate::egress::notice::EGRESS_NOTICE_MAX_BYTES
 ///
 /// Measured 2026-09-09 (release build, `derive_known_hosts` over honest
 /// `host,ip <key>` lines against a wildcard `*.corp.example` destination
@@ -486,7 +496,13 @@ pub(crate) const GUEST_RUN_DIR: &str = "/run/proxenos";
 /// third limit below either. Realistic stores (ed25519, exact hosts)
 /// sit two to three orders of magnitude under the ceiling; a tmpfs
 /// `size=` costs nothing until written.
-pub(crate) const GUEST_RUN_DIR_TMPFS_BYTES: u64 = proxenos_ipc::MAX_FRAME_BYTES as u64 + 4 * 4096;
+pub(crate) const GUEST_RUN_DIR_TMPFS_BYTES: u64 =
+    proxenos_ipc::MAX_FRAME_BYTES as u64 + 4 * 4096 + 2 * EGRESS_NOTICE_PAGE_BYTES as u64;
+
+/// The egress refusal notice's largest file, rounded up to the guests' 4 KiB
+/// pages: one copy of `egress-refusal` in the guest run dir.
+pub(crate) const EGRESS_NOTICE_PAGE_BYTES: usize =
+    crate::egress::notice::EGRESS_NOTICE_MAX_BYTES.div_ceil(4096) * 4096;
 
 /// The `proxenos.tmpfs.<index>` prelude token that mounts the guest run
 /// dir — platform plumbing the VM backends synthesize after the spec's
