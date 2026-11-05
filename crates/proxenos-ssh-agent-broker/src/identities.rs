@@ -40,8 +40,12 @@
 //! [`ApprovalPointer`] — the only non-fingerprint text an answer carries,
 //! fixed, and true for the sandbox it is shown to. The hook is
 //! [`Coverage::approval`], which only the seat's own local door fills
-//! (gortyn/6.4c); the forwarding door and the `proxenos/agent/1` tenant pass
-//! `None`, and their answers are byte-identical to before.
+//! (gortyn/6.4c), at every posture; the forwarding door and the
+//! `proxenos/agent/1` tenant pass `None`, and their answers are
+//! byte-identical to before. Since `future/0214` every key the local door
+//! lists carries a pointer, at every posture: [`ApprovalPointer::Unavailable`]'s
+//! text where no human-in-loop pointer applies (the operator's Q5 ruling,
+//! 2026-11-04).
 //!
 //! gortyn/6.4c (P6-22, Q13): with the hook filled at an enforcing posture,
 //! the listed keys come in THREE TIERS — keys only standing records cover,
@@ -80,9 +84,12 @@ pub struct Coverage<'a> {
     /// record covers them — standing coverage notwithstanding (a key standing
     /// for `sshsig` may need an allowance for `userauth`) — and the pointer
     /// their comment carries for THIS sandbox. The local door fills it
-    /// (gortyn/6.4c, P6-22, which also orders the listing in three tiers);
-    /// the forwarding door and the `proxenos/agent/1` tenant keep it `None`
-    /// for good (the tenant withholds human-in-loop keys, P6-19).
+    /// (gortyn/6.4c, P6-22, which also orders the listing in three tiers) at
+    /// EVERY posture — `Some` with no keys where nothing was read — so `Some`
+    /// marks the local door, whose listed keys all carry a notice pointer
+    /// (`future/0214`); the forwarding door and the `proxenos/agent/1` tenant
+    /// keep it `None` for good (the tenant withholds human-in-loop keys,
+    /// P6-19).
     pub approval: Option<ApprovalKeys<'a>>,
 }
 
@@ -112,16 +119,23 @@ impl Coverage<'_> {
         }
     }
 
-    /// The comment a listed key carries: its fingerprint, followed by the
-    /// approval pointer iff a human-in-loop record covers it AND the posture
-    /// enforces. Under `advisory` (`off` / `audit`) nothing is refused for
-    /// approval, so every key keeps its plain fingerprint (decision 6, Q06).
+    /// The comment a listed key carries: its fingerprint, then — on the
+    /// LOCAL door only (the hook filled) — a pointer to the refusal notice.
+    /// A key a human-in-loop record covers at an enforcing posture carries
+    /// this sandbox's [`ApprovalPointer`] (gortyn/6.2, P6-7); every other key,
+    /// at every posture, carries [`ApprovalPointer::Unavailable`]'s text,
+    /// because protocol restrictions refuse at all three postures and
+    /// OpenSSH prints the comment in its sign-failure line when no
+    /// `IdentityFile` names the key (`future/0214`, measured 2026-11-04; the
+    /// operator's Q5 ruling). The forwarding door and the `proxenos/agent/1`
+    /// tenant (`None`) keep the plain fingerprint: neither writes a notice.
     fn comment(&self, fp: &Fingerprint) -> String {
         match self.approval {
             Some(approval) if !self.advisory && approval.keys.contains(fp) => {
                 format!("{fp} {}", approval.pointer.text())
             }
-            _ => fp.as_str().to_owned(),
+            Some(_) => format!("{fp} {}", ApprovalPointer::Unavailable.text()),
+            None => fp.as_str().to_owned(),
         }
     }
 }
@@ -215,10 +229,14 @@ pub enum IdentitiesError {
     },
     /// The filtered answer would not fit in one frame. Reachable from an
     /// answer that itself arrived in one frame: every listed comment is
-    /// rewritten to the 50-byte fingerprint (longer again with the approval
-    /// pointer, P6-7), so an upstream near the ceiling with shorter comments
-    /// re-encodes past it (2048 P-256 keys with empty comments arrive in 229
-    /// KiB and would leave in 324 KiB). A legitimate operator state, refused
+    /// rewritten to the 50-byte fingerprint (longer again with a pointer:
+    /// the approval pointer, P6-7, and since `future/0214` a pointer on every
+    /// key the LOCAL door lists, at every posture, ~90 bytes more each — the
+    /// operator accepted the lower key count, 2026-11-04), so an upstream near
+    /// the ceiling with shorter comments re-encodes past it (2048 P-256 keys
+    /// with empty comments arrive in 229 KiB and would leave in 324 KiB on the
+    /// tenant and forwarding doors, about 506 KiB on the local door with the
+    /// 91-byte pointer each). A legitimate operator state, refused
     /// typed — the sandbox gets FAILURE for the whole list — never a panic.
     #[error("the filtered identities answer exceeds the frame ceiling")]
     AnswerOverCeiling,

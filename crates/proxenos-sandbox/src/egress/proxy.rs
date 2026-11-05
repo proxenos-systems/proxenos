@@ -45,7 +45,7 @@ use uuid::Uuid;
 
 use super::EgressProxy;
 use super::connect_parser::parse_connect;
-use super::mesh::{MeshDialActor, MeshDialSeam, MeshPrecheckRefusal};
+use super::mesh::{MeshDialActor, MeshDialFailure, MeshDialSeam, MeshPrecheckRefusal};
 use super::policy_registry::RegisteredPolicy;
 
 /// Upper bound on the `CONNECT` header block we will buffer before
@@ -200,19 +200,20 @@ pub(super) async fn serve<S>(
     //    are inside `permits`. A `.mesh` host must ALSO pass the whole-
     //    request, whole-policy check (P5-2a; the Codex review's Q4).
     if admitting.is_none() || (mesh && seat.is_none()) {
-        emit_denied(
+        refuse(
             proxy,
             sandbox_id,
             &reg,
+            &mut client,
             &target.host,
             target.port,
             protocol,
             &event_id,
             "destination_not_in_policy",
+            Refused::Final,
             started_wall,
         )
         .await;
-        let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
         return;
     }
 
@@ -243,19 +244,20 @@ pub(super) async fn serve<S>(
                 reason,
             )
             .await;
-            emit_denied(
+            refuse(
                 proxy,
                 sandbox_id,
                 &reg,
+                &mut client,
                 &target.host,
                 target.port,
                 protocol,
                 &event_id,
                 reason,
+                Refused::Final,
                 started_wall,
             )
             .await;
-            let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
             return;
         }
     };
@@ -279,19 +281,20 @@ pub(super) async fn serve<S>(
                     warn_if_revoked(proxy, &reg, sandbox_id, RevokedGrant::SshDial, dial, reason)
                         .await;
                 }
-                emit_denied(
+                refuse(
                     proxy,
                     sandbox_id,
                     &reg,
+                    &mut client,
                     &target.host,
                     target.port,
                     protocol,
                     &event_id,
                     reason,
+                    Refused::Final,
                     started_wall,
                 )
                 .await;
-                let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
                 return;
             }
         },
@@ -308,19 +311,20 @@ pub(super) async fn serve<S>(
         Some(seat) => match mesh_local_rungs(proxy, sandbox_id, &reg, seat) {
             Ok(leg) => Some(leg),
             Err(reason) => {
-                emit_denied(
+                refuse(
                     proxy,
                     sandbox_id,
                     &reg,
+                    &mut client,
                     &target.host,
                     target.port,
                     protocol,
                     &event_id,
                     reason,
+                    Refused::Final,
                     started_wall,
                 )
                 .await;
-                let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
                 return;
             }
         },
@@ -355,29 +359,30 @@ pub(super) async fn serve<S>(
         match judged {
             Ok(addrs) => Some(addrs),
             Err(reason) => {
-                emit_denied(
-                    proxy,
-                    sandbox_id,
-                    &reg,
-                    &target.host,
-                    target.port,
-                    protocol,
-                    &event_id,
-                    reason,
-                    started_wall,
-                )
-                .await;
                 // A resolution failure may be transient (a resolver timeout,
                 // SERVFAIL): it answers `502` as a failed upstream did before
                 // future/0158, so a client that retries on 5xx still retries
                 // (the operator's ruling, 2026-10-29). The floor's refusals
                 // are final: `403`.
-                let status: &[u8] = if reason == "dns_resolution_failed" {
-                    b"HTTP/1.1 502 Bad Gateway\r\n\r\n"
+                let answer = if reason == "dns_resolution_failed" {
+                    Refused::Transient
                 } else {
-                    b"HTTP/1.1 403 Forbidden\r\n\r\n"
+                    Refused::Final
                 };
-                let _ = client.write_all(status).await;
+                refuse(
+                    proxy,
+                    sandbox_id,
+                    &reg,
+                    &mut client,
+                    &target.host,
+                    target.port,
+                    protocol,
+                    &event_id,
+                    reason,
+                    answer,
+                    started_wall,
+                )
+                .await;
                 return;
             }
         }
@@ -413,19 +418,20 @@ pub(super) async fn serve<S>(
                 reason,
             )
             .await;
-            emit_denied(
+            refuse(
                 proxy,
                 sandbox_id,
                 &reg,
+                &mut client,
                 &target.host,
                 target.port,
                 protocol,
                 &event_id,
                 reason,
+                Refused::Final,
                 started_wall,
             )
             .await;
-            let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
             return;
         }
     }
@@ -479,7 +485,17 @@ pub(super) async fn serve<S>(
                         seat = %leg.seat,
                         "egress mesh dial failed"
                     );
-                    upstream_failed(proxy, sandbox_id, &reg, &event_id, client, started).await;
+                    let status = mesh_dial_status_line(&e);
+                    upstream_failed(
+                        proxy,
+                        sandbox_id,
+                        &reg,
+                        &event_id,
+                        client,
+                        started,
+                        status.as_bytes(),
+                    )
+                    .await;
                 }
             }
         }
@@ -497,7 +513,16 @@ pub(super) async fn serve<S>(
                     port = target.port,
                     "egress upstream connect failed"
                 );
-                upstream_failed(proxy, sandbox_id, &reg, &event_id, client, started).await;
+                upstream_failed(
+                    proxy,
+                    sandbox_id,
+                    &reg,
+                    &event_id,
+                    client,
+                    started,
+                    UPSTREAM_CONNECT_FAILED,
+                )
+                .await;
             }
         },
     }
@@ -672,7 +697,61 @@ fn floor_class(proxy: &EgressProxy, ip: IpAddr) -> AddressClass {
     }
 }
 
-/// Step 8's failure shape, one for both upstreams: a `502` after the
+/// Where a sandbox reads its egress refusal notice (`future/0214`): the path
+/// a refusal's status line points at. The notice holds one line per (host
+/// group, reason) and never a host.
+pub(crate) const EGRESS_NOTICE_PATH: &str = "/run/proxenos/egress-refusal";
+
+/// How a refused CONNECT answers: `403` for a refusal that stands, `502` for
+/// one that may pass (a name that did not resolve: a client that retries on
+/// `5xx` still retries — the operator's ruling, 2026-10-29).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refused {
+    Final,
+    Transient,
+}
+
+/// The ONE status line every egress refusal answers with (`future/0214`,
+/// Layer 1; the operator's Q2 ruling, 2026-11-04):
+/// `HTTP/1.1 403 Forbidden (proxenos: <reason>; why: /run/proxenos/egress-refusal)`
+/// and no body — measured, no client shows a CONNECT body, while npm, go,
+/// pip and `curl -v` print the reason phrase. `reason` is `&'static`: a
+/// registered string or a closed token the daemon owns, never a host or any
+/// byte the sandbox or a peer chose. `points_to_notice` is false where no
+/// notice line is written for the refusal (no denied row), or where the
+/// sandbox's guest cannot hold the file (HCS today,
+/// [`super::EgressNotice::delivers`]).
+fn refusal_status_line(answer: Refused, reason: &'static str, points_to_notice: bool) -> String {
+    let status = match answer {
+        Refused::Final => "403 Forbidden",
+        Refused::Transient => "502 Bad Gateway",
+    };
+    if points_to_notice {
+        format!("HTTP/1.1 {status} (proxenos: {reason}; why: {EGRESS_NOTICE_PATH})\r\n\r\n")
+    } else {
+        format!("HTTP/1.1 {status} (proxenos: {reason})\r\n\r\n")
+    }
+}
+
+/// A TCP upstream that refused or never answered the connect: an outage,
+/// not a refusal — nothing was refused, so the line names no reason.
+const UPSTREAM_CONNECT_FAILED: &[u8] = b"HTTP/1.1 502 Bad Gateway\r\n\r\n";
+
+/// A `.mesh` dial failure's status line (`future/0214`, the operator's Q3
+/// ruling): `403` for a target's refusal or an unverified host key, `502`
+/// otherwise, each naming its closed token — built from the failure's CLASS
+/// alone, never its message. No notice pointer: the row reads `allowed`, so
+/// no notice line is written.
+fn mesh_dial_status_line(failure: &MeshDialFailure) -> String {
+    let answer = if failure.is_final() {
+        Refused::Final
+    } else {
+        Refused::Transient
+    };
+    refusal_status_line(answer, failure.phrase_token(), false)
+}
+
+/// Step 8's failure shape, one for both upstreams: `status` after the
 /// `allowed` row, then an unclean, zero-byte close. The mirror table has no
 /// clean-close column, so there the row reads allowed, 0 bytes, ended; only
 /// the audit row tells it from an empty tunnel.
@@ -683,10 +762,11 @@ async fn upstream_failed<C>(
     event_id: &str,
     mut client: C,
     started: Instant,
+    status: &[u8],
 ) where
     C: AsyncWrite + Unpin,
 {
-    let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+    let _ = client.write_all(status).await;
     drop(client);
     emit_closed(
         proxy,
@@ -738,7 +818,11 @@ async fn splice<C, U>(
         None
     };
     let ending = if let Some(refusal) = early {
-        let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
+        // After `allowed`, so no denied row and no notice line: the phrase
+        // names the reason but points at no file (`future/0214`, Q9).
+        let _ = client
+            .write_all(refusal_status_line(Refused::Final, refusal.reason, false).as_bytes())
+            .await;
         Ending::Cut(refusal)
     } else {
         if client
@@ -1237,18 +1321,38 @@ async fn emit_allowed(
     .await;
 }
 
+/// A refusal before `allowed`: the denied row — the audit entry and its
+/// `network_connections` mirror — then the sandbox's egress refusal notice
+/// line (`future/0214`), then the answer. Every refusal with a denied row
+/// writes a notice line, and only those do, so this is the ONE site that may
+/// point a status line at the notice, and it does so where the notice is
+/// delivered (`EgressNotice::delivers`, never on HCS). Every answer after
+/// `allowed` (`mesh_dial_status_line`, the pre-`200` re-judge in `splice`)
+/// passes `false`: no denied row, so no line to point at. The answer is
+/// written once the notice is published.
+/// On the container tier that is the rename into the control directory, so
+/// there a refusal is never answered before its line is readable. On AVF and
+/// Firecracker it is the latest-value slot: the tag-21 frame, and so the
+/// guest's file, may follow the answer (behind a frame already being sent,
+/// or before the guest's handshake), as tag 18's SSH notice does. A failed
+/// publish is logged and changes nothing: the notice is legibility, never a
+/// control.
 #[allow(clippy::too_many_arguments)]
-async fn emit_denied(
+async fn refuse<S>(
     proxy: &EgressProxy,
     sandbox_id: SandboxId,
     reg: &RegisteredPolicy,
+    client: &mut S,
     host: &str,
     port: u16,
     protocol: &str,
     event_id: &str,
-    reason: &str,
+    reason: &'static str,
+    answer: Refused,
     started_at: OffsetDateTime,
-) {
+) where
+    S: AsyncWrite + Unpin,
+{
     let payload = audit_proto::NetworkConnectionDeniedPayload {
         event_id: event_id.to_string(),
         denial_reason: reason.to_string(),
@@ -1276,6 +1380,17 @@ async fn emit_denied(
         started_at,
     )
     .await;
+    if let Err(error) = reg.notice.refused(host, port, reason).await {
+        tracing::warn!(
+            %error,
+            sandbox_id = %sandbox_id.0,
+            reason,
+            "egress refusal notice not published; the refusal stands"
+        );
+    }
+    let _ = client
+        .write_all(refusal_status_line(answer, reason, reg.notice.delivers()).as_bytes())
+        .await;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1379,6 +1494,74 @@ async fn finish_or_log(
             error = %e,
             event_id,
             "network_connections finish FAILED; row left in-flight (audit chain unaffected)"
+        );
+    }
+}
+
+#[cfg(test)]
+mod refusal_line_tests {
+    use super::{EGRESS_NOTICE_PATH, Refused, refusal_status_line};
+
+    /// The builder's rows (`future/0214`; the operator's Q2): the reason phrase
+    /// is `<status text> (proxenos: <reason>[; why: <notice>])`, CRLF CRLF, no
+    /// body; `502` only for a transient refusal.
+    #[test]
+    fn the_refusal_status_line_names_the_reason_and_the_notice() {
+        let rows: &[(Refused, &str, bool, &str)] = &[
+            (
+                Refused::Final,
+                "destination_not_in_policy",
+                true,
+                "HTTP/1.1 403 Forbidden (proxenos: destination_not_in_policy; why: /run/proxenos/egress-refusal)\r\n\r\n",
+            ),
+            (
+                Refused::Transient,
+                "dns_resolution_failed",
+                true,
+                "HTTP/1.1 502 Bad Gateway (proxenos: dns_resolution_failed; why: /run/proxenos/egress-refusal)\r\n\r\n",
+            ),
+            (
+                Refused::Final,
+                "capability_revoked",
+                false,
+                "HTTP/1.1 403 Forbidden (proxenos: capability_revoked)\r\n\r\n",
+            ),
+        ];
+        for (answer, reason, notice, want) in rows {
+            assert_eq!(refusal_status_line(*answer, reason, *notice), *want);
+        }
+        assert_eq!(
+            EGRESS_NOTICE_PATH,
+            format!("/run/proxenos/{}", super::super::EGRESS_REFUSAL_FILENAME)
+        );
+    }
+
+    /// Every refusal site answers through [`refusal_status_line`]: no bodiless
+    /// `403`/`502` byte literal is left in this file but the TCP connect
+    /// failure's, which refuses nothing. A site that reverts to a bare
+    /// literal reds here, whatever the test of its own path checks.
+    #[test]
+    fn no_refusal_site_answers_with_a_bare_status_literal() {
+        let source = include_str!("proxy.rs");
+        let code = source
+            .split_once("#[cfg(test)]\nmod refusal_line_tests")
+            .map_or(source, |(code, _)| code);
+        let needle = concat!("b\"HTTP", "/1.1 ");
+        let bare: Vec<&str> = code
+            .lines()
+            .filter(|line| {
+                line.find(needle).is_some_and(|at| {
+                    let rest = &line[at + needle.len()..];
+                    rest.starts_with("403") || rest.starts_with("502")
+                })
+            })
+            .map(str::trim)
+            .collect();
+        assert_eq!(
+            bare,
+            ["const UPSTREAM_CONNECT_FAILED: &[u8] = b\"HTTP/1.1 502 Bad Gateway\\r\\n\\r\\n\";"],
+            "a refusal answered with a bare status literal (only a TCP connect \
+             failure, an outage, may)"
         );
     }
 }

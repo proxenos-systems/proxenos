@@ -373,6 +373,14 @@ pub const EGRESS_RELAY_ADDR: &str = "127.0.0.2:3128";
 /// the lockstep test there keeps the two from drifting.
 pub const AGENT_REFUSAL_FILENAME: &str = "agent-refusal";
 
+/// The egress refusal notice's file name under the guest's `/run/proxenos`
+/// (`future/0214`): the entrypoint writes it there from a tag-21 frame on the
+/// VM tiers. The container tier's daemon writes the same name into the
+/// sandbox's control directory as
+/// `proxenos_sandbox::egress::EGRESS_REFUSAL_FILENAME`; the lockstep test
+/// there keeps the two from drifting. Never the SSH notice's file.
+pub const EGRESS_REFUSAL_FILENAME: &str = "egress-refusal";
+
 // The production handshake is portable; compile its parser tests on every
 // host without pulling in the Linux-only sandbox dependencies.
 #[cfg(any(target_os = "linux", test))]

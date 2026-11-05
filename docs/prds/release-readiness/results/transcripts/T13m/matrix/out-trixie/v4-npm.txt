@@ -1,0 +1,5 @@
+npm ERR! code E502
+npm ERR! 502 dns_resolution_failed - GET https://registry.npmjs.org/lodash
+
+npm ERR! A complete log of this run can be found in:
+npm ERR!     /tmp/tmp.slfrpzgbjF/npm-cache/_logs/2026-11-04T21_04_40_425Z-debug-0.log

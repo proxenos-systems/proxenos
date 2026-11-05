@@ -28,7 +28,7 @@ use tokio::sync::OwnedSemaphorePermit;
 
 use crate::dispatch::ssh::{pin_fault_message, ssh_dial_error_wire_code};
 use crate::grant_plane::GrantPlane;
-use crate::ssh::{PinCheck, SshDialActor, SshDialer, SshPinStore};
+use crate::ssh::{PinCheck, SshDialActor, SshDialError, SshDialer, SshPinStore};
 
 /// `true` iff `target` is this seat's own device — the self-target rung both
 /// doors share (the host door's P5-15, the branch's row 6c). Own identity is
@@ -120,7 +120,13 @@ impl MeshDialSeam for EgressMeshAdapter {
             .await
             // The door's own message map: a target's refusal reason relays
             // only if registered, so no peer-authored string reaches a log.
-            .map_err(|e| MeshDialFailure::Dial(ssh_dial_error_wire_code(&e, seat).1))?;
+            .map_err(|e| {
+                let message = ssh_dial_error_wire_code(&e, seat).1;
+                match e {
+                    SshDialError::Refused(_) => MeshDialFailure::Refused(message),
+                    _ => MeshDialFailure::Dial(message),
+                }
+            })?;
         // Verify-only against freshly read pins; a refusal drops `dialed` —
         // and with it the stream and its slot — before any splice.
         match self.pins.verify_only(seat, &dialed.host_keys) {
@@ -141,7 +147,7 @@ impl MeshDialSeam for EgressMeshAdapter {
                  the egress branch never pins — dial it once from the host (ssh {seat}.mesh), \
                  then relaunch the sandbox"
             ))),
-            Err(e) => Err(MeshDialFailure::HostKey(pin_fault_message(&e))),
+            Err(e) => Err(MeshDialFailure::HostKeyFault(pin_fault_message(&e))),
         }
     }
 }

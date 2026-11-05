@@ -1,0 +1,4 @@
+npm error code E403
+npm error 403 403 destination_not_in_policy - GET https://registry.npmjs.org/lodash
+npm error 403 In most cases, you or one of your dependencies are requesting a package version that is forbidden by your security policy, or on a server you do not have access to.
+npm error A complete log of this run can be found in: /var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/tmp.pnWkS5BXyI/npm-cache/_logs/2026-11-04T21_04_01_500Z-debug-0.log

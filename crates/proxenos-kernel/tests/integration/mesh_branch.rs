@@ -17,7 +17,9 @@ use crate::handshake::{
     GRANT_LOCAL_SEAT, Harness, enrol_harness_seat, grant_now, issue_capability_frame, open_session,
     recv_frame,
 };
-use crate::ssh::{DOWN, FakeSshDialer, KEY_A, KEY_B, MALFORMED_KEYS, SEAT};
+use crate::ssh::{
+    DOWN, FakeSshDialer, HOSTILE, HOSTILE_REASON, KEY_A, KEY_B, MALFORMED_KEYS, REFUSING, SEAT,
+};
 use prost::Message as _;
 use proxenos_audit::{AuditEntry, AuditQuery};
 use proxenos_capabilities::{
@@ -269,6 +271,7 @@ pub(crate) async fn branch_rig(
             user,
             session,
             None,
+            proxenos_sandbox::egress::EgressNotice::slot().0,
         )
         .await;
     let sock_dir = tempfile::tempdir().unwrap();
@@ -436,8 +439,8 @@ pub(crate) async fn assert_refused_locally(
 
 /// A step-8 refusal: `502` after the `allowed` row, an unclean zero-byte
 /// close, no `denied` row.
-async fn assert_refused_after_dial(rig: &BranchRig, case: &str, status: &str) {
-    assert!(status.contains("502"), "{case}: {status}");
+async fn assert_refused_after_dial(rig: &BranchRig, case: &str, status: &str, want: &str) {
+    assert_eq!(status, want, "{case}");
     assert_eq!(
         rig.rows("network.connection_allowed").await.len(),
         1,
@@ -578,8 +581,10 @@ async fn a_pinned_seat_dials_with_the_sandboxs_principal_and_splices() {
 
 /// Step 8's refusals, each AFTER the dial (the host keys arrive with the
 /// admission): a mismatch, a pin removed or corrupted between the pre-check
-/// and the verify, and invalid served material. Each is a `502` with an
-/// unclean zero-byte close, the admitted stream is DROPPED before any splice
+/// and the verify, and invalid served material. Each answers after `allowed`
+/// with an unclean zero-byte close — `403 … mesh_host_key_unverified` for a
+/// mismatch or a removed pin, `502 … mesh_dial_failed` for a verify that could
+/// not run (`future/0214`, the operator's Q3 ruling, 2026-11-04) — the admitted stream is DROPPED before any splice
 /// (the fake's far end reads EOF), and no pin is ever written — the removed
 /// pin stays removed and the corrupted file stays as it was.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -590,7 +595,13 @@ async fn step_8_refuses_after_the_dial_and_never_writes_a_pin() {
         rig.pin(SEAT, &[KEY_B]);
         let before = rig.pin_file();
         let (_client, status) = rig.connect_seat(SEAT).await;
-        assert_refused_after_dial(&rig, "a mismatch", &status).await;
+        assert_refused_after_dial(
+            &rig,
+            "a mismatch",
+            &status,
+            "HTTP/1.1 403 Forbidden (proxenos: mesh_host_key_unverified)",
+        )
+        .await;
         assert_dropped(&rig).await;
         assert_eq!(rig.pin_file(), before, "a mismatch writes nothing");
         rig.shutdown().await;
@@ -604,7 +615,13 @@ async fn step_8_refuses_after_the_dial_and_never_writes_a_pin() {
         rig.dialer
             .during_next_dial(move || std::fs::remove_file(&path).unwrap());
         let (_client, status) = rig.connect_seat(SEAT).await;
-        assert_refused_after_dial(&rig, "a pin removed mid-dial", &status).await;
+        assert_refused_after_dial(
+            &rig,
+            "a pin removed mid-dial",
+            &status,
+            "HTTP/1.1 403 Forbidden (proxenos: mesh_host_key_unverified)",
+        )
+        .await;
         assert_dropped(&rig).await;
         assert_eq!(rig.pin_file(), None, "the removed pin stays removed");
         rig.shutdown().await;
@@ -617,7 +634,13 @@ async fn step_8_refuses_after_the_dial_and_never_writes_a_pin() {
         rig.dialer
             .during_next_dial(move || std::fs::write(&path, b"garbage\n").unwrap());
         let (_client, status) = rig.connect_seat(SEAT).await;
-        assert_refused_after_dial(&rig, "a store corrupted mid-dial", &status).await;
+        assert_refused_after_dial(
+            &rig,
+            "a store corrupted mid-dial",
+            &status,
+            "HTTP/1.1 502 Bad Gateway (proxenos: mesh_dial_failed)",
+        )
+        .await;
         assert_dropped(&rig).await;
         assert_eq!(rig.pin_file().as_deref(), Some(&b"garbage\n"[..]));
         rig.shutdown().await;
@@ -628,7 +651,13 @@ async fn step_8_refuses_after_the_dial_and_never_writes_a_pin() {
         rig.pin(MALFORMED_KEYS, &[KEY_A]);
         let before = rig.pin_file();
         let (_client, status) = rig.connect_seat(MALFORMED_KEYS).await;
-        assert_refused_after_dial(&rig, "invalid served keys", &status).await;
+        assert_refused_after_dial(
+            &rig,
+            "invalid served keys",
+            &status,
+            "HTTP/1.1 502 Bad Gateway (proxenos: mesh_dial_failed)",
+        )
+        .await;
         assert_dropped(&rig).await;
         assert_eq!(rig.pin_file(), before);
         rig.shutdown().await;
@@ -714,8 +743,37 @@ async fn a_dial_error_is_a_502_after_allowed() {
     let rig = declared(Shape::default(), &[DOWN]).await;
     rig.pin(DOWN, &[KEY_A]);
     let (_client, status) = rig.connect_seat(DOWN).await;
-    assert_refused_after_dial(&rig, "unreachable", &status).await;
+    assert_refused_after_dial(
+        &rig,
+        "unreachable",
+        &status,
+        "HTTP/1.1 502 Bad Gateway (proxenos: mesh_dial_failed)",
+    )
+    .await;
     rig.shutdown().await;
+}
+
+/// A target seat's refusal is step 8's FINAL class: `403 … mesh_target_refused`
+/// after `allowed`, through the real adapter (`SshDialError::Refused` →
+/// `MeshDialFailure::Refused`; `future/0214`, the operator's Q3 ruling,
+/// 2026-11-04). The target's reason — a registered string, or hostile bytes
+/// a lying target sent — never reaches the sandbox's status line.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_target_refusal_is_a_403_after_allowed_naming_no_reason() {
+    for (seat, reason) in [(REFUSING, "no_matching_grant"), (HOSTILE, HOSTILE_REASON)] {
+        let rig = declared(Shape::default(), &[seat]).await;
+        rig.pin(seat, &[KEY_A]);
+        let (_client, status) = rig.connect_seat(seat).await;
+        assert_refused_after_dial(
+            &rig,
+            seat,
+            &status,
+            "HTTP/1.1 403 Forbidden (proxenos: mesh_target_refused)",
+        )
+        .await;
+        assert!(!status.contains(reason), "{seat}: {status}");
+        rig.shutdown().await;
+    }
 }
 
 // =============================================================================
@@ -980,14 +1038,20 @@ async fn two_door_seam_unset() {
 }
 
 /// Dial errors: the host door answers its documented map (here an
-/// unreachable seat, `unavailable`); the branch answers `502` after
-/// `allowed`. Both dialed.
+/// unreachable seat, `unavailable`); the branch answers `502 …
+/// mesh_dial_failed` after `allowed`. Both dialed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_door_dial_errors() {
     let rig = declared(Shape::default(), &[DOWN]).await;
     rig.pin(DOWN, &[KEY_A]);
     let (_client, status) = rig.connect_seat(DOWN).await;
-    assert_refused_after_dial(&rig, "branch: unreachable", &status).await;
+    assert_refused_after_dial(
+        &rig,
+        "branch: unreachable",
+        &status,
+        "HTTP/1.1 502 Bad Gateway (proxenos: mesh_dial_failed)",
+    )
+    .await;
     let (code, message) = refused(host_dial(&rig, DOWN, &[DOWN]).await);
     assert_eq!(code, proxenos_kernel::error_codes::UNAVAILABLE);
     assert_eq!(message, "supervisor stopped");
@@ -996,14 +1060,21 @@ async fn two_door_dial_errors() {
 }
 
 /// A mismatch: the host door answers `permission_denied` with the
-/// `ssh-keygen -R` remedy; the branch answers `502`. Neither writes.
+/// `ssh-keygen -R` remedy; the branch answers `403 … mesh_host_key_unverified`
+/// after `allowed` (`future/0214`). Neither writes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_door_mismatch() {
     let rig = declared(Shape::default(), &[SEAT]).await;
     rig.pin(SEAT, &[KEY_B]);
     let before = rig.pin_file();
     let (_client, status) = rig.connect_seat(SEAT).await;
-    assert_refused_after_dial(&rig, "branch: mismatch", &status).await;
+    assert_refused_after_dial(
+        &rig,
+        "branch: mismatch",
+        &status,
+        "HTTP/1.1 403 Forbidden (proxenos: mesh_host_key_unverified)",
+    )
+    .await;
     let (code, message) = refused(host_dial(&rig, SEAT, &[SEAT]).await);
     assert_eq!(code, proxenos_kernel::error_codes::PERMISSION_DENIED);
     assert!(

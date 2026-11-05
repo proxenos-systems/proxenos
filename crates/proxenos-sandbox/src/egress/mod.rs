@@ -32,14 +32,24 @@ pub mod connect_parser;
 pub mod mesh;
 #[cfg(test)]
 mod mesh_tests;
+pub mod notice;
+#[cfg(all(test, unix))]
+mod notice_tests;
 pub mod policy_registry;
 mod proxy;
 
+/// The egress refusal notice's file name inside a sandbox's `/run/proxenos`
+/// (`future/0214`): the container tier's control directory holds it on the
+/// host, bound read-only; a VM guest's entrypoint writes it from a tag-21
+/// frame. Never the SSH notice's [`crate::agent::AGENT_REFUSAL_FILENAME`].
+pub const EGRESS_REFUSAL_FILENAME: &str = "egress-refusal";
+
 pub use connect_parser::{ConnectParseError, ConnectTarget, parse_connect};
 pub use mesh::{
-    MESH_STREAM_LIMIT, MeshDialActor, MeshDialFailure, MeshDialSeam, MeshDialSlot,
-    MeshPrecheckRefusal, MeshTunnel,
+    MESH_DIAL_PHRASE_TOKENS, MESH_STREAM_LIMIT, MeshDialActor, MeshDialFailure, MeshDialSeam,
+    MeshDialSlot, MeshPrecheckRefusal, MeshTunnel,
 };
+pub use notice::{EgressNotice, EgressNoticeSlot};
 pub use policy_registry::{PolicyRegistry, RegisteredPolicy};
 
 use std::future::Future;
@@ -120,8 +130,13 @@ const HEAD_READ_DEADLINE: Duration = Duration::from_secs(30);
 /// so the DECISION is bounded whatever the host. The lookup itself cannot be
 /// cancelled (`getaddrinfo` blocks a thread): it keeps the connection's
 /// `MAX_INFLIGHT_EGRESS` permit until the OS resolver gives up, so the
-/// lookups in flight never exceed that cap and never fill the runtime's
-/// blocking pool (512 threads, shared with the VM backends). The value is
+/// lookups in flight never exceed that cap. They are not the pool's only
+/// tenant on this path: since `future/0214` a container-tier refusal also
+/// takes one blocking thread to publish its notice line while it holds the
+/// same permit, so a flood of stalled names can briefly hold up to
+/// 2 × `MAX_INFLIGHT_EGRESS` = 512 blocking threads — the runtime's whole
+/// pool, shared with the VM backends (owed/release-readiness/t13/53). The
+/// value is
 /// `HEAD_READ_DEADLINE`'s (the #786 review's F6; the operator's ruling
 /// rr-main-findings-2).
 const RESOLVE_DEADLINE: Duration = Duration::from_secs(30);
@@ -337,13 +352,17 @@ impl EgressProxy {
     /// proxy supplies it to the per-connection capability re-checks so the
     /// binding check passes (and so the connection is denied once that
     /// session closes). `owner` and `egress.ssh_dial` ride along for the
-    /// `.mesh` branch (gortyn/5.1).
+    /// `.mesh` branch (gortyn/5.1). `notice` is where every refusal that
+    /// writes a denied row publishes its notice line (`future/0214`): the
+    /// sandbox's control directory on the container tier, a tag-21 slot on a
+    /// VM tier — built by the backend, the one party that knows the tier.
     ///
     /// # Panics
     ///
     /// When `egress.network_policy` is `None`: the create gate guarantees
     /// `Some` whenever `networking` is `DnsAllowList`, so an absent cap here
     /// is a gate bug, not a runtime condition.
+    #[allow(clippy::too_many_arguments)]
     pub async fn register_sandbox_policy(
         &self,
         sandbox_id: SandboxId,
@@ -352,6 +371,7 @@ impl EgressProxy {
         owner: UserId,
         session: SessionId,
         recipe_id: Option<String>,
+        notice: EgressNotice,
     ) {
         let capability_id = egress
             .network_policy
@@ -369,6 +389,7 @@ impl EgressProxy {
                     mesh_streams: Arc::new(Semaphore::new(MESH_STREAM_LIMIT)),
                     policy_revoked_warned: Arc::default(),
                     ssh_dial_revoked_warned: Arc::default(),
+                    notice,
                 },
             )
             .await;

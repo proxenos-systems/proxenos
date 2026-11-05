@@ -890,6 +890,14 @@ impl NativeWindowsVmBackend {
                 },
             );
         }
+        // future/0214: this tier's guest has no writable `/run/proxenos` (a
+        // read-only rootdisk that bakes no run dir, and no run-dir tmpfs on
+        // its command line), so the egress refusal notice is UNDELIVERABLE
+        // here: no tag-21 slot, and a refusal's status line names its reason
+        // but points at no file (the operator's ruling
+        // rr-refusal-legibility-12, 2026-11-04;
+        // owed/release-readiness/t13/52 for parity).
+        let egress_notice = egress_wired.then(crate::egress::EgressNotice::undeliverable);
 
         // 4. Spawn the control accept loop (the listener moved in) BEFORE start, so
         //    the host is already accepting when the guest dials.
@@ -984,8 +992,8 @@ impl NativeWindowsVmBackend {
         //     pre-bound listeners (step 2b) move into their loops here. The np cap is
         //     the `NetworkPolicy` capability the create-time gate validated (the gate
         //     guarantees `Some` whenever `networking` is `DnsAllowList`).
-        if let (Some(egress), NetworkingMode::DnsAllowList(policy)) =
-            (&self.egress, &spec.networking)
+        if let (Some(egress), NetworkingMode::DnsAllowList(policy), Some(notice)) =
+            (&self.egress, &spec.networking, egress_notice)
         {
             egress
                 .register_sandbox_policy(
@@ -995,6 +1003,7 @@ impl NativeWindowsVmBackend {
                     owner,
                     by_session,
                     None,
+                    notice,
                 )
                 .await;
         }
@@ -1267,7 +1276,8 @@ impl NativeWindowsVmBackend {
     /// shape): the nonce, so no hello from then on completes, and the
     /// credentials, so no `CredentialEnv` is sent. A hello that took the
     /// nonce first keeps its channel. This tier fills only these two of the
-    /// control host's pending maps.
+    /// control host's pending maps (no egress notice slot: `future/0214`'s
+    /// file is undeliverable here, owed/release-readiness/t13/52).
     async fn forfeit_pending_handshake(&self, sandbox_id: SandboxId) {
         self.control
             .pending_nonces
@@ -1759,6 +1769,12 @@ impl super::NativeSandboxBackend for NativeWindowsVmBackend {
             pending_notices: self
                 .control
                 .pending_notices
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            pending_egress_notices: self
+                .control
+                .pending_egress_notices
                 .read()
                 .await
                 .contains_key(&sandbox_id),
@@ -3243,6 +3259,7 @@ mod tests {
                 user,
                 session,
                 None,
+                crate::egress::EgressNotice::slot().0,
             )
             .await;
         assert!(egress.is_registered(sandbox_id).await);
@@ -3806,6 +3823,7 @@ mod tests {
                     user,
                     session,
                     None,
+                    crate::egress::EgressNotice::slot().0,
                 )
                 .await;
             env.backend
@@ -4452,6 +4470,7 @@ mod tests {
                 user,
                 session,
                 None,
+                crate::egress::EgressNotice::slot().0,
             )
             .await;
         let control = &env.backend.control;

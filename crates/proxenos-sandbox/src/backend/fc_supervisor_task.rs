@@ -103,6 +103,9 @@ pub(super) struct Context {
     /// The agent door's refusal-notice slot (gortyn/6.2), cleared with the
     /// client files for the same reason.
     pub pending_notices: Arc<RwLock<HashMap<SandboxId, crate::agent::NoticeSlot>>>,
+    /// The egress refusal-notice slot (`future/0214`), cleared with the
+    /// agent's for the same reason.
+    pub pending_egress_notices: Arc<RwLock<HashMap<SandboxId, crate::egress::EgressNoticeSlot>>>,
     /// Egress proxy, when wired. The sandbox's policy registration is
     /// removed here so an unobserved exit does not leak it — the three
     /// `unregister_sandbox_policy` call sites used to be in `destroy()`
@@ -348,6 +351,10 @@ async fn run(mut ctx: Context) {
         .await
         .remove(&ctx.sandbox_id);
     ctx.pending_notices.write().await.remove(&ctx.sandbox_id);
+    ctx.pending_egress_notices
+        .write()
+        .await
+        .remove(&ctx.sandbox_id);
     if let Some(egress) = &ctx.egress {
         egress.unregister_sandbox_policy(ctx.sandbox_id).await;
     }

@@ -337,6 +337,51 @@ fn agent_refusal_notice_frame_round_trips_and_pins_tag_18() {
     );
 }
 
+/// `future/0214`: `EgressRefusalNotice` is `SandboxControlFrame.body` tag 21
+/// (append-only; 19-20 are the harness image's flush pair). Pins the number
+/// on the wire — tag 21, wire type 2, is the key `0xaa 0x01` — and its one
+/// field, `content = 1` (`bytes`).
+#[test]
+fn egress_refusal_notice_frame_round_trips_and_pins_tag_21() {
+    use prost::Message as _;
+    use proxenos_proto::sandbox_control::sandbox_control_frame::Body as ScfBody;
+    use proxenos_proto::sandbox_control::{EgressRefusalNotice, SandboxControlFrame};
+
+    let content = b"proxenos-egress-refusal/1 at=2026-11-04T21:00:00Z group=python \
+                    reason=destination_not_in_policy meaning=\"a gloss\"\n";
+    let frame = SandboxControlFrame {
+        body: Some(ScfBody::EgressRefusalNotice(EgressRefusalNotice {
+            content: content.to_vec(),
+        })),
+    };
+    let bytes = frame.encode_to_vec();
+    assert_eq!(&bytes[..2], &[0xaa, 0x01], "body tag 21, wire type 2");
+    assert_eq!(SandboxControlFrame::decode(&bytes[..]).unwrap(), frame);
+    let inner = EgressRefusalNotice {
+        content: b"x\n".to_vec(),
+    }
+    .encode_to_vec();
+    assert_eq!(
+        inner,
+        [0x0a, 0x02, b'x', b'\n'],
+        "content = 1, length-delimited"
+    );
+}
+
+/// The egress refusal notice's ONE file name on every tier, and never the SSH
+/// notice's (`future/0214`: one file per plane).
+#[test]
+fn the_egress_refusal_notice_has_one_file_name_on_every_tier() {
+    assert_eq!(
+        proxenos_sandbox::egress::EGRESS_REFUSAL_FILENAME,
+        proxenos_agent_entrypoint::EGRESS_REFUSAL_FILENAME
+    );
+    assert_ne!(
+        proxenos_sandbox::egress::EGRESS_REFUSAL_FILENAME,
+        proxenos_sandbox::agent::AGENT_REFUSAL_FILENAME
+    );
+}
+
 /// The refusal notice's ONE file name on every tier: the daemon's (the
 /// container tier's control directory) and the entrypoint's (a VM guest's
 /// `/run/proxenos`).

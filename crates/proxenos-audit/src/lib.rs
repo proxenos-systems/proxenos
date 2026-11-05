@@ -1076,6 +1076,155 @@ const _: () = {
     }
 };
 
+/// The fixed gloss each [`NETWORK_DENIAL_REASONS`] member carries into a
+/// sandbox's egress refusal notice (release-readiness refusal legibility,
+/// `future/0214`): the `meaning="…"` field of `/run/proxenos/egress-refusal`,
+/// beside the reason a refused CONNECT also names in its status line. Each
+/// gloss says what happened and who can change it, and never invites a blind
+/// retry where retrying cannot help ("deny text names the actor": the remedy is
+/// your user's, never the agent's).
+///
+/// A BIJECTION with [`NETWORK_DENIAL_REASONS`], held at compile time under the
+/// same content rule as [`AGENT_REFUSAL_GLOSSES`] (non-empty, at most
+/// [`NETWORK_DENIAL_GLOSS_MAX_BYTES`] bytes of printable ASCII, no `"` or
+/// `\`), so a reason append cannot land without its gloss. Four reasons are
+/// registered but never emitted by the egress proxy today
+/// (`protocol_not_allowed`, `mitm_with_brokered_credentials`,
+/// `bandwidth_exceeded`, `destination_unreachable`); they carry a gloss for the
+/// bijection.
+///
+/// The words are UI copy, changeable without a version bump (the notice is
+/// versioned by its first token), and every one is the operator's, ruled
+/// 2026-11-04 (the #812 wording brief's Part A) and pinned verbatim by
+/// `the_network_glosses_are_the_operators_ruled_words`.
+pub const NETWORK_DENIAL_GLOSSES: &[(&str, &str)] = &[
+    (
+        "destination_not_in_policy",
+        "the network rules do not allow this destination; your user can add it, or its host group, in the recipe editor, then relaunch; retrying here will not help",
+    ),
+    (
+        "protocol_not_allowed",
+        "the network rules allow this host but not this protocol or port; your user can change that in the recipe editor, then relaunch; retrying here will not help",
+    ),
+    (
+        "capability_revoked",
+        "this sandbox's network permission, or its .mesh permission, was revoked; your user must relaunch it from a session that stays open; retrying here will not help",
+    ),
+    (
+        "capability_expired",
+        "this sandbox's network permission, or its permission to reach .mesh machines, expired; your user must relaunch this sandbox; retrying here will not help",
+    ),
+    (
+        "policy_disagrees_with_capability",
+        "this sandbox's network rules and its permissions disagree; nothing in the sandbox can fix it; tell your user, who can relaunch it; retrying here will not help",
+    ),
+    (
+        "mitm_with_brokered_credentials",
+        "Proxenos never intercepts or rewrites a connection that would carry credentials it supplies to this sandbox; tell your user; retrying will not help",
+    ),
+    (
+        "bandwidth_exceeded",
+        "this connection went over a bandwidth limit set for this sandbox; nothing in the sandbox can change that limit; tell your user before retrying",
+    ),
+    (
+        "dns_resolution_failed",
+        "this host could not look up this name (no answer, or it timed out); it may be temporary: retry once later, and if it fails again, tell your user",
+    ),
+    (
+        "destination_unreachable",
+        "the destination did not answer; it may be down: retry once later, and if it fails again, tell your user",
+    ),
+    (
+        "internal",
+        "a fault inside Proxenos, not caused by this request; nothing in the sandbox can fix it; retry once later, and if it fails again, tell your user",
+    ),
+    (
+        "mesh_unavailable",
+        "this host's link to your user's other machines (.mesh names) is off; your user must enable it, restart Proxenos, then relaunch; retrying here will not help",
+    ),
+    (
+        "mesh_self_target",
+        "this .mesh name is the machine this sandbox runs on, which is never reached this way; tell your user if the recipe names the wrong one; retrying will not help",
+    ),
+    (
+        "mesh_seat_unpinned",
+        "this host has not yet recorded that machine's SSH host key; your user must ssh to it once from this host, then relaunch; retrying here will not help",
+    ),
+    (
+        "mesh_stream_limit",
+        "this sandbox already has its maximum number of open .mesh connections; close one, then retry",
+    ),
+    (
+        "destination_address_forbidden",
+        "this name resolves to an address that is never allowed (loopback, link-local, multicast and similar); no setting changes this; retrying will not help",
+    ),
+    (
+        "destination_address_private",
+        "this name resolves to a private address; your user can allow it for this name in the recipe (not yet in the app), then relaunch; retrying here will not help",
+    ),
+];
+
+/// The longest gloss [`NETWORK_DENIAL_GLOSSES`] admits, in bytes: the same
+/// sanity bound as [`AGENT_REFUSAL_GLOSS_MAX_BYTES`], for the same reason (a
+/// notice line an agent reads whole). It also sizes the egress notice file's
+/// bound, so raising it grows the VM guest's run-dir budget with it.
+pub const NETWORK_DENIAL_GLOSS_MAX_BYTES: usize = 160;
+
+/// The gloss for a registered network denial reason, or `None` for any other
+/// string. `None` is unreachable for a reason the egress proxy emits — each is
+/// in [`NETWORK_DENIAL_REASONS`], and the table is a compile-time bijection
+/// with it.
+pub fn network_denial_gloss(reason: &str) -> Option<&'static str> {
+    NETWORK_DENIAL_GLOSSES
+        .iter()
+        .find(|(registered, _)| *registered == reason)
+        .map(|(_, gloss)| *gloss)
+}
+
+/// The egress notice's completeness rule, as a build failure:
+/// [`NETWORK_DENIAL_GLOSSES`] is a bijection with [`NETWORK_DENIAL_REASONS`]
+/// and every gloss obeys the content rule.
+const _: () = {
+    assert!(
+        NETWORK_DENIAL_GLOSSES.len() == NETWORK_DENIAL_REASONS.len(),
+        "NETWORK_DENIAL_GLOSSES must hold exactly one gloss per NETWORK_DENIAL_REASONS entry"
+    );
+    let mut r = 0;
+    while r < NETWORK_DENIAL_REASONS.len() {
+        let mut found = 0;
+        let mut g = 0;
+        while g < NETWORK_DENIAL_GLOSSES.len() {
+            if const_str_eq(NETWORK_DENIAL_GLOSSES[g].0, NETWORK_DENIAL_REASONS[r]) {
+                found += 1;
+            }
+            g += 1;
+        }
+        assert!(
+            found == 1,
+            "every NETWORK_DENIAL_REASONS entry needs exactly one NETWORK_DENIAL_GLOSSES entry"
+        );
+        r += 1;
+    }
+    let mut g = 0;
+    while g < NETWORK_DENIAL_GLOSSES.len() {
+        let gloss = NETWORK_DENIAL_GLOSSES[g].1.as_bytes();
+        assert!(
+            !gloss.is_empty() && gloss.len() <= NETWORK_DENIAL_GLOSS_MAX_BYTES,
+            "a network denial gloss must be non-empty and at most NETWORK_DENIAL_GLOSS_MAX_BYTES"
+        );
+        let mut i = 0;
+        while i < gloss.len() {
+            let b = gloss[i];
+            assert!(
+                b >= 0x20 && b <= 0x7e && b != b'"' && b != b'\\',
+                "a network denial gloss must be printable ASCII with no quote or backslash"
+            );
+            i += 1;
+        }
+        g += 1;
+    }
+};
+
 /// Append-only reason-string set for
 /// [`proxenos_proto::audit::PoolRemovedPayload`]. Mirrors the comment block in
 /// `proto/audit_events.proto`. Adding a reason here is permitted; renaming or
@@ -1588,6 +1737,129 @@ mod tests {
                 "this sandbox may not ask for approval; the request is outside what was pre-approved"
             ),
             "the PRD's drafted gloss (§The normative surface), verbatim"
+        );
+    }
+
+    /// The runtime twin of the compile-time bijection beside
+    /// [`NETWORK_DENIAL_GLOSSES`] (`future/0214`): every registered network
+    /// denial reason resolves to its gloss and nothing else does, and the
+    /// content rule holds. The `const` block is the build guard; this is the
+    /// pin a splice can red.
+    #[test]
+    fn network_denial_glosses_cover_every_registered_reason() {
+        let reasons: std::collections::BTreeSet<&str> =
+            NETWORK_DENIAL_REASONS.iter().copied().collect();
+        let glossed: std::collections::BTreeSet<&str> =
+            NETWORK_DENIAL_GLOSSES.iter().map(|(r, _)| *r).collect();
+        assert_eq!(
+            glossed.len(),
+            NETWORK_DENIAL_GLOSSES.len(),
+            "a duplicate gloss"
+        );
+        assert_eq!(glossed, reasons);
+        for reason in NETWORK_DENIAL_REASONS {
+            let gloss =
+                network_denial_gloss(reason).unwrap_or_else(|| panic!("{reason} has no gloss"));
+            assert!(
+                !gloss.is_empty() && gloss.len() <= NETWORK_DENIAL_GLOSS_MAX_BYTES,
+                "{reason}: {gloss}"
+            );
+            assert!(
+                gloss
+                    .bytes()
+                    .all(|b| (0x20..=0x7e).contains(&b) && b != b'"' && b != b'\\'),
+                "{reason}: {gloss}"
+            );
+        }
+        for unregistered in ["", "not_a_reason", "DESTINATION_NOT_IN_POLICY", "internal "] {
+            assert_eq!(network_denial_gloss(unregistered), None, "{unregistered:?}");
+        }
+    }
+
+    /// The operator's ruled words for the egress notice's glosses (2026-11-04,
+    /// the #812 wording brief's Part A: a technical writer's base, fact-checked
+    /// against the code), verbatim. A reword is the operator's, so it reds here
+    /// first. `destination_address_private`'s "(not yet in the app)" goes
+    /// stale when `owed/release-readiness/t13/27` lands; this pin changes with
+    /// it.
+    #[test]
+    fn the_network_glosses_are_the_operators_ruled_words() {
+        for (reason, ruled) in [
+            (
+                "destination_not_in_policy",
+                "the network rules do not allow this destination; your user can add it, or its host group, in the recipe editor, then relaunch; retrying here will not help",
+            ),
+            (
+                "protocol_not_allowed",
+                "the network rules allow this host but not this protocol or port; your user can change that in the recipe editor, then relaunch; retrying here will not help",
+            ),
+            (
+                "capability_revoked",
+                "this sandbox's network permission, or its .mesh permission, was revoked; your user must relaunch it from a session that stays open; retrying here will not help",
+            ),
+            (
+                "capability_expired",
+                "this sandbox's network permission, or its permission to reach .mesh machines, expired; your user must relaunch this sandbox; retrying here will not help",
+            ),
+            (
+                "policy_disagrees_with_capability",
+                "this sandbox's network rules and its permissions disagree; nothing in the sandbox can fix it; tell your user, who can relaunch it; retrying here will not help",
+            ),
+            (
+                "mitm_with_brokered_credentials",
+                "Proxenos never intercepts or rewrites a connection that would carry credentials it supplies to this sandbox; tell your user; retrying will not help",
+            ),
+            (
+                "bandwidth_exceeded",
+                "this connection went over a bandwidth limit set for this sandbox; nothing in the sandbox can change that limit; tell your user before retrying",
+            ),
+            (
+                "dns_resolution_failed",
+                "this host could not look up this name (no answer, or it timed out); it may be temporary: retry once later, and if it fails again, tell your user",
+            ),
+            (
+                "destination_unreachable",
+                "the destination did not answer; it may be down: retry once later, and if it fails again, tell your user",
+            ),
+            (
+                "internal",
+                "a fault inside Proxenos, not caused by this request; nothing in the sandbox can fix it; retry once later, and if it fails again, tell your user",
+            ),
+            (
+                "mesh_unavailable",
+                "this host's link to your user's other machines (.mesh names) is off; your user must enable it, restart Proxenos, then relaunch; retrying here will not help",
+            ),
+            (
+                "mesh_self_target",
+                "this .mesh name is the machine this sandbox runs on, which is never reached this way; tell your user if the recipe names the wrong one; retrying will not help",
+            ),
+            (
+                "mesh_seat_unpinned",
+                "this host has not yet recorded that machine's SSH host key; your user must ssh to it once from this host, then relaunch; retrying here will not help",
+            ),
+            (
+                "mesh_stream_limit",
+                "this sandbox already has its maximum number of open .mesh connections; close one, then retry",
+            ),
+            (
+                "destination_address_forbidden",
+                "this name resolves to an address that is never allowed (loopback, link-local, multicast and similar); no setting changes this; retrying will not help",
+            ),
+            (
+                "destination_address_private",
+                "this name resolves to a private address; your user can allow it for this name in the recipe (not yet in the app), then relaunch; retrying here will not help",
+            ),
+        ] {
+            assert_eq!(
+                network_denial_gloss(reason),
+                Some(ruled),
+                "{reason}: the operator's ruled words, verbatim"
+            );
+        }
+        assert_eq!(
+            NETWORK_DENIAL_GLOSSES.len(),
+            16,
+            "every reason's ruled words are pinned"
         );
     }
 

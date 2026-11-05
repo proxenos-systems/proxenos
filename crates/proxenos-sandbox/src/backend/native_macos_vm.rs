@@ -715,6 +715,11 @@ impl NativeMacOsVmBackend {
             .write()
             .await
             .remove(&sandbox_id);
+        self.control
+            .pending_egress_notices
+            .write()
+            .await
+            .remove(&sandbox_id);
     }
 
     /// The stop's whole budget, dispatch and wait together: the bound
@@ -1073,6 +1078,24 @@ impl NativeMacOsVmBackend {
         } else {
             None
         };
+        // future/0214: a DnsAllowList sandbox whose egress is wired gets an
+        // egress refusal-notice slot, registered before the start like the
+        // tables above (and gated on egress, never on the agent door), so a
+        // refusal before the guest dials in is still delivered at the
+        // handshake. The policy registration below holds the other end.
+        let egress_notice = if self.egress.is_some()
+            && matches!(spec.networking, NetworkingMode::DnsAllowList(_))
+        {
+            let (notice, slot) = crate::egress::EgressNotice::slot();
+            self.control
+                .pending_egress_notices
+                .write()
+                .await
+                .insert(sandbox_id, slot);
+            Some(notice)
+        } else {
+            None
+        };
 
         // The spawned task, not this caller future, owns the start and its
         // completion. A 30 s caller timeout requests rollback, which runs
@@ -1270,8 +1293,8 @@ impl NativeMacOsVmBackend {
         // the `SandboxLifecycle` `pass` — mirroring the Linux backend, the
         // proxy's per-connection re-check now passes on the allow path. The
         // gate guarantees `Some` whenever `networking` is `DnsAllowList`.
-        if let (Some(egress), NetworkingMode::DnsAllowList(policy)) =
-            (&self.egress, &spec.networking)
+        if let (Some(egress), NetworkingMode::DnsAllowList(policy), Some(notice)) =
+            (&self.egress, &spec.networking, egress_notice)
         {
             egress
                 .register_sandbox_policy(
@@ -1281,6 +1304,7 @@ impl NativeMacOsVmBackend {
                     owner,
                     by_session,
                     None,
+                    notice,
                 )
                 .await;
         }
@@ -1348,6 +1372,7 @@ impl NativeMacOsVmBackend {
                     pending_credentials: self.control.pending_credentials.clone(),
                     pending_client_files: self.control.pending_client_files.clone(),
                     pending_notices: self.control.pending_notices.clone(),
+                    pending_egress_notices: self.control.pending_egress_notices.clone(),
                     egress: self.egress.clone(),
                     active_vms: self.active_vms.clone(),
                     harness_image_flush_ids: image_path
@@ -1710,6 +1735,11 @@ impl NativeMacOsVmBackend {
             .write()
             .await
             .remove(&sandbox_id);
+        self.control
+            .pending_egress_notices
+            .write()
+            .await
+            .remove(&sandbox_id);
     }
 
     /// future/0155: `create`'s rollback when its `sandbox.created` append
@@ -2001,6 +2031,12 @@ impl super::NativeSandboxBackend for NativeMacOsVmBackend {
             pending_notices: self
                 .control
                 .pending_notices
+                .read()
+                .await
+                .contains_key(&sandbox_id),
+            pending_egress_notices: self
+                .control
+                .pending_egress_notices
                 .read()
                 .await
                 .contains_key(&sandbox_id),
@@ -2929,6 +2965,19 @@ mod tests {
             .await
             .insert(sandbox_id, crate::agent::RefusalNotice::slot().1);
         assert!(backend.teardown_snapshot(sandbox_id).await.pending_notices);
+        // future/0214: so is the egress notice's slot.
+        backend
+            .control
+            .pending_egress_notices
+            .write()
+            .await
+            .insert(sandbox_id, crate::egress::EgressNotice::slot().1);
+        assert!(
+            backend
+                .teardown_snapshot(sandbox_id)
+                .await
+                .pending_egress_notices
+        );
 
         backend
             .rollback_pre_start_registrations(sandbox_id, cid)
@@ -4356,6 +4405,7 @@ mod tests {
                     user.id,
                     session.id,
                     None,
+                    crate::egress::EgressNotice::slot().0,
                 )
                 .await;
 
@@ -4415,6 +4465,7 @@ mod tests {
                     pending_credentials: self.backend.control.pending_credentials.clone(),
                     pending_client_files: self.backend.control.pending_client_files.clone(),
                     pending_notices: self.backend.control.pending_notices.clone(),
+                    pending_egress_notices: self.backend.control.pending_egress_notices.clone(),
                     egress: Some(self.egress.clone()),
                     active_vms: self.backend.active_vms.clone(),
                     harness_image_flush_ids: None,
@@ -5257,7 +5308,7 @@ mod tests {
                 .collect()
         }
 
-        /// Seed all four pending maps for `id`, as a create that has not yet
+        /// Seed all five pending maps for `id`, as a create that has not yet
         /// seen its hello holds them.
         async fn seed_pending(&self, id: SandboxId) {
             let control = &self.backend.control;
@@ -5285,16 +5336,22 @@ mod tests {
                 .write()
                 .await
                 .insert(id, tokio::sync::watch::channel(None).1);
+            control
+                .pending_egress_notices
+                .write()
+                .await
+                .insert(id, tokio::sync::watch::channel(None).1);
         }
 
-        /// Which of the four pending maps still hold `id`.
-        async fn pending(&self, id: SandboxId) -> [bool; 4] {
+        /// Which of the five pending maps still hold `id`.
+        async fn pending(&self, id: SandboxId) -> [bool; 5] {
             let snap = self.backend.teardown_snapshot(id).await;
             [
                 snap.pending_nonce,
                 snap.pending_credentials,
                 snap.pending_client_files,
                 snap.pending_notices,
+                snap.pending_egress_notices,
             ]
         }
     }
@@ -5341,11 +5398,11 @@ mod tests {
         );
         assert!(!rig.backend.active_vms.read().await.contains_key(&id));
         assert!(!rig.egress.is_registered(id).await, "egress released");
-        assert_eq!(rig.pending(id).await, [false; 4]);
+        assert_eq!(rig.pending(id).await, [false; 5]);
         assert!(rig.terminal_events().await.is_empty());
     }
 
-    /// future/0155 + the #773 shape, live: the rollback forfeits all four
+    /// future/0155 + the #773 shape, live: the rollback forfeits all five
     /// pending maps BEFORE its stop, so a hello racing the stop completes
     /// nothing and is sent nothing.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -5373,7 +5430,7 @@ mod tests {
         assert_eq!(err.to_string(), "backend error: audit append: refused");
         assert_eq!(
             *at_stop.lock().unwrap(),
-            Some([false; 4]),
+            Some([false; 5]),
             "the stop must run with the nonce, credentials, client files and notices forfeited"
         );
         assert_eq!(
@@ -5430,7 +5487,7 @@ mod tests {
             "row ACTIVE"
         );
         assert!(!rig.egress.is_registered(id).await, "egress released");
-        assert_eq!(rig.pending(id).await, [false; 4]);
+        assert_eq!(rig.pending(id).await, [false; 5]);
         assert!(rig.terminal_events().await.is_empty());
 
         rig.backend

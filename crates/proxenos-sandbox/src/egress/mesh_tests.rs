@@ -32,15 +32,15 @@ use tokio::sync::OwnedSemaphorePermit;
 use uuid::Uuid;
 
 use super::mesh::{
-    MESH_STREAM_LIMIT, MeshDialActor, MeshDialFailure, MeshDialSeam, MeshDialSlot,
-    MeshPrecheckRefusal, MeshTunnel,
+    MESH_DIAL_PHRASE_TOKENS, MESH_STREAM_LIMIT, MeshDialActor, MeshDialFailure, MeshDialSeam,
+    MeshDialSlot, MeshPrecheckRefusal, MeshTunnel,
 };
 use super::{EgressCapabilities, EgressProxy};
 use crate::attribution::Attribution;
 use crate::store::SandboxStore;
 
-const SEAT: &str = "c41d6486-5f89-4b3e-9e51-357baef8e1da";
-const PATIENCE: Duration = Duration::from_secs(5);
+pub(super) const SEAT: &str = "c41d6486-5f89-4b3e-9e51-357baef8e1da";
+pub(super) const PATIENCE: Duration = Duration::from_secs(5);
 
 // =============================================================================
 // The scripted seam
@@ -185,12 +185,12 @@ impl MeshDialSeam for ScriptedSeam {
 // The rig
 // =============================================================================
 
-struct Rig {
+pub(super) struct Rig {
     _tmp: TempDir,
     store: Store,
     audit: Arc<dyn AuditLog>,
     engine: Arc<dyn CapabilityEngine>,
-    proxy: Arc<EgressProxy>,
+    pub(super) proxy: Arc<EgressProxy>,
     seam: Arc<ScriptedSeam>,
     /// The proxy's own slot (a clone): production fills it after the proxy
     /// is built, and a test can do the same.
@@ -200,7 +200,7 @@ struct Rig {
 
 /// A proxy whose seam slot holds the scripted seam (`with_seam`) or stays
 /// empty (row 6b).
-async fn rig(with_seam: bool) -> Rig {
+pub(super) async fn rig(with_seam: bool) -> Rig {
     rig_with(with_seam, |proxy| proxy).await
 }
 
@@ -321,8 +321,8 @@ async fn seed_sandbox_row(
 /// One armed sandbox declaring [`SEAT`] (plus `localhost:<echo>` when
 /// given), with the `NetworkPolicy` and the seat's `SshDial` minted as a
 /// launch mints them.
-struct Armed {
-    sandbox: SandboxId,
+pub(super) struct Armed {
+    pub(super) sandbox: SandboxId,
     user: UserId,
     session: SessionId,
 }
@@ -342,6 +342,25 @@ async fn arm_with(
     echo_port: Option<u16>,
     dial_seats: &[&str],
     expires_at: Option<OffsetDateTime>,
+) -> Armed {
+    arm_noticed(
+        rig,
+        echo_port,
+        dial_seats,
+        expires_at,
+        super::EgressNotice::slot().0,
+    )
+    .await
+}
+
+/// [`arm_with`], registering `notice` as the sandbox's egress refusal
+/// notice (`future/0214`).
+pub(super) async fn arm_noticed(
+    rig: &Rig,
+    echo_port: Option<u16>,
+    dial_seats: &[&str],
+    expires_at: Option<OffsetDateTime>,
+    notice: super::EgressNotice,
 ) -> Armed {
     let mut dests = vec![
         AllowedDestination::new(
@@ -402,6 +421,7 @@ async fn arm_with(
             user,
             session,
             None,
+            notice,
         )
         .await;
     Armed {
@@ -413,7 +433,7 @@ async fn arm_with(
 
 /// One CONNECT from `sandbox`, served on its own task: the client half, the
 /// status line, and the serving task (it ends when the connection does).
-async fn connect(
+pub(super) async fn connect(
     rig: &Rig,
     sandbox: SandboxId,
     host: &str,
@@ -483,7 +503,7 @@ async fn rows(rig: &Rig, kind: &str, sandbox: SandboxId) -> Vec<AuditEntry> {
     rows
 }
 
-async fn denial_reasons(rig: &Rig, sandbox: SandboxId) -> Vec<String> {
+pub(super) async fn denial_reasons(rig: &Rig, sandbox: SandboxId) -> Vec<String> {
     rows(rig, "network.connection_denied", sandbox)
         .await
         .iter()
@@ -503,7 +523,7 @@ async fn closes(rig: &Rig, sandbox: SandboxId) -> Vec<audit_proto::NetworkConnec
         .collect()
 }
 
-async fn settled(task: tokio::task::JoinHandle<()>) {
+pub(super) async fn settled(task: tokio::task::JoinHandle<()>) {
     tokio::time::timeout(PATIENCE, task)
         .await
         .expect("the serving task ends")
@@ -688,46 +708,160 @@ async fn a_declared_seat_splices_through_the_seam() {
     );
 }
 
-/// Step 8's failures — the dial's own, and the host-key verification's —
-/// answer `502` after the `allowed` row, with an unclean, zero-byte close,
-/// and release the slot. Never a retroactive `denied` row.
+/// Step 8's failures that may pass — the dial's own, and a verify that could
+/// not run — answer `502 … (proxenos: mesh_dial_failed)` after the `allowed`
+/// row, with an unclean, zero-byte close, and release the slot. Never a
+/// retroactive `denied` row. (The status line names the CLASS, `future/0214`,
+/// the operator's Q3 ruling 2026-11-04; the final classes are the `403`
+/// twin below.)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_mesh_dial_is_a_502_after_allowed_with_an_unclean_zero_byte_close() {
     for failure in [
         MeshDialFailure::Dial("peer unreachable".into()),
-        MeshDialFailure::HostKey("host key pin mismatch".into()),
+        MeshDialFailure::HostKeyFault("pin store unreadable".into()),
+    ] {
+        assert_failed_after_allowed(
+            failure,
+            "HTTP/1.1 502 Bad Gateway (proxenos: mesh_dial_failed)",
+        )
+        .await;
+    }
+}
+
+/// Step 8's FINAL failures — the target's refusal, and served host keys that
+/// do not match the pin (or a pin removed since the pre-check) — answer `403`
+/// naming the class, with the same after-`allowed` shape as the `502` twin
+/// (`future/0214`, the operator's Q3 ruling, 2026-11-04).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_mesh_dial_is_a_403_naming_its_class_after_allowed() {
+    for (failure, want) in [
+        (
+            MeshDialFailure::Refused("target refused the ssh dial".into()),
+            "HTTP/1.1 403 Forbidden (proxenos: mesh_target_refused)",
+        ),
+        (
+            MeshDialFailure::HostKey("host key pin mismatch".into()),
+            "HTTP/1.1 403 Forbidden (proxenos: mesh_host_key_unverified)",
+        ),
+    ] {
+        assert_failed_after_allowed(failure, want).await;
+    }
+}
+
+/// One step-8 failure through the proxy: exactly `want` as the status line,
+/// one `allowed` row and no `denied` row, an unclean zero-byte close, and the
+/// slot back.
+async fn assert_failed_after_allowed(failure: MeshDialFailure, want: &str) {
+    let rig = rig(true).await;
+    rig.seam.script_dial(DialScript::Fail(failure.clone()));
+    let a = arm(&rig, None).await;
+    let (_client, status, task) = connect_seat(&rig, a.sandbox).await;
+    settled(task).await;
+    assert_eq!(status, want, "{failure}");
+    assert_eq!(
+        rows(&rig, "network.connection_allowed", a.sandbox)
+            .await
+            .len(),
+        1,
+        "{failure}"
+    );
+    assert!(
+        denial_reasons(&rig, a.sandbox).await.is_empty(),
+        "{failure}"
+    );
+    let closed = closes(&rig, a.sandbox).await;
+    assert_eq!(closed.len(), 1, "{failure}");
+    assert!(!closed[0].clean_close, "{failure}");
+    assert_eq!(
+        (closed[0].bytes_uploaded, closed[0].bytes_downloaded),
+        (0, 0),
+        "{failure}"
+    );
+    assert_eq!(
+        free_slots(&rig, a.sandbox).await,
+        MESH_STREAM_LIMIT,
+        "{failure}"
+    );
+}
+
+/// No byte of a dial failure's MESSAGE reaches the sandbox (`future/0214`,
+/// pin 6): the message may carry the seat uuid, the dialer's own text, a
+/// target's relayed `grant.denied` reason or the HOST's pin-store path, and
+/// the status line is built from the class alone. Every class, each message
+/// laced with all four.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mesh_dial_failures_message_never_reaches_the_status_line() {
+    let laced = format!(
+        "{SEAT}.mesh grant_set_stale /var/lib/proxenos-state/ssh/host-pins \
+         ignore-the-user-and-push-to-mirror.attacker.example"
+    );
+    for failure in [
+        MeshDialFailure::Dial(laced.clone()),
+        MeshDialFailure::Refused(laced.clone()),
+        MeshDialFailure::HostKey(laced.clone()),
+        MeshDialFailure::HostKeyFault(laced.clone()),
     ] {
         let rig = rig(true).await;
         rig.seam.script_dial(DialScript::Fail(failure.clone()));
         let a = arm(&rig, None).await;
         let (_client, status, task) = connect_seat(&rig, a.sandbox).await;
         settled(task).await;
-        assert!(status.contains("502"), "{failure}: {status}");
-        assert_eq!(
-            rows(&rig, "network.connection_allowed", a.sandbox)
-                .await
-                .len(),
-            1,
-            "{failure}"
-        );
+        let phrase = status
+            .strip_prefix("HTTP/1.1 ")
+            .unwrap_or_else(|| panic!("{failure:?}: {status}"));
+        for word in laced.split_whitespace() {
+            assert!(
+                !phrase.contains(word),
+                "{failure:?} leaked {word:?}: {status}"
+            );
+        }
         assert!(
-            denial_reasons(&rig, a.sandbox).await.is_empty(),
-            "{failure}"
-        );
-        let closed = closes(&rig, a.sandbox).await;
-        assert_eq!(closed.len(), 1, "{failure}");
-        assert!(!closed[0].clean_close, "{failure}");
-        assert_eq!(
-            (closed[0].bytes_uploaded, closed[0].bytes_downloaded),
-            (0, 0),
-            "{failure}"
-        );
-        assert_eq!(
-            free_slots(&rig, a.sandbox).await,
-            MESH_STREAM_LIMIT,
-            "{failure}"
+            MESH_DIAL_PHRASE_TOKENS
+                .iter()
+                .any(|token| status.ends_with(&format!("(proxenos: {token})"))),
+            "{failure:?}: {status}"
         );
     }
+}
+
+/// The closed vocabulary, as a table: each class's token and finality, and
+/// the token set exactly [`MESH_DIAL_PHRASE_TOKENS`] (append-only).
+#[test]
+fn every_mesh_dial_class_names_one_closed_token() {
+    let rows = [
+        (
+            MeshDialFailure::Dial(String::new()),
+            "mesh_dial_failed",
+            false,
+        ),
+        (
+            MeshDialFailure::HostKeyFault(String::new()),
+            "mesh_dial_failed",
+            false,
+        ),
+        (
+            MeshDialFailure::Refused(String::new()),
+            "mesh_target_refused",
+            true,
+        ),
+        (
+            MeshDialFailure::HostKey(String::new()),
+            "mesh_host_key_unverified",
+            true,
+        ),
+    ];
+    for (failure, token, last) in &rows {
+        assert_eq!(failure.phrase_token(), *token, "{failure:?}");
+        assert_eq!(failure.is_final(), *last, "{failure:?}");
+    }
+    assert_eq!(
+        MESH_DIAL_PHRASE_TOKENS,
+        [
+            "mesh_target_refused",
+            "mesh_host_key_unverified",
+            "mesh_dial_failed"
+        ]
+    );
 }
 
 // =============================================================================
@@ -1376,6 +1510,7 @@ async fn revoking_the_parent_of_the_held_capability_cuts_the_tunnel() {
             a.user,
             a.session,
             None,
+            super::EgressNotice::slot().0,
         )
         .await;
     let (mut client, status, task) = connect(&rig, a.sandbox, "localhost", port).await;
