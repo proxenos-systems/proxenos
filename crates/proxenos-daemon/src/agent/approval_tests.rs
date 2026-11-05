@@ -301,7 +301,7 @@ impl Rig {
                     "factor_kind": "macos_secure_enclave",
                     "policy": "biometry_current_set",
                     "public_key_sec1_hex": crate::approval::encode_lower_hex(
-                        factor_key.verifying_key().to_encoded_point(false).as_bytes()
+                        factor_key.verifying_key().to_sec1_point(false).as_bytes()
                     ),
                     "blob_hex": "ab".repeat(569),
                     "domain_state_hash_hex": "59".repeat(32),

@@ -1234,7 +1234,7 @@ impl MeshRoot {
     /// Generate a fresh software root.
     pub fn generate() -> Self {
         Self {
-            signing: SigningKey::random(&mut rand_core::OsRng),
+            signing: <SigningKey as p256::elliptic_curve::Generate>::generate(),
         }
     }
 

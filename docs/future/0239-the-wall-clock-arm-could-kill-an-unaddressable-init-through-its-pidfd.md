@@ -27,7 +27,9 @@ The supervisor holds positive identity that `destroy()` lacks:
 
 - **(c) The pidfd is held and valid.** `supervisor_task::run` owns the
   `AsyncFd` wrapping the init's pidfd (`supervisor_task.rs`,
-  `AsyncFd::new(pidfd)`) for the whole loop, and drops it only when the task
+  `AsyncFd::register(pidfd)`; `AsyncFd::new` until #807 moved to tokio
+  1.53.3's unsafe constructor, 2026-11-04, ownership unchanged) for the whole
+  loop, and drops it only when the task
   returns. An Unaddressable attempt is Unconfirmed, so the loop continues
   and the pidfd stays held. A pidfd names the process itself, not a reusable
   pid number. Until it reads ready the init has not exited, so its pid cannot

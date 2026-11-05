@@ -1352,7 +1352,7 @@ mod tests {
 
     #[test]
     fn abi_round_trip_with_relays_verifies_under_production() {
-        let signer = SigningKey::random(&mut rand_core::OsRng);
+        let signer = <SigningKey as p256::elliptic_curve::Generate>::generate();
         let issuer = signer.verifying_key().to_sec1_bytes().to_vec();
         let a = [1u8; 32];
         let b = [2u8; 32];
@@ -1415,7 +1415,7 @@ mod tests {
     fn abi_bytes_match_the_crate_builder_exactly() {
         // Marshaling adds NOTHING: the ABI output is byte-identical to a
         // direct crate call over the same fields.
-        let signer = SigningKey::random(&mut rand_core::OsRng);
+        let signer = <SigningKey as p256::elliptic_curve::Generate>::generate();
         let issuer = signer.verifying_key().to_sec1_bytes().to_vec();
         let via_abi =
             se_signing_bytes_via_abi(&[7u8; 32], DEVICE_X, &fixture_capability_pub(9), &issuer)
@@ -1465,7 +1465,7 @@ mod tests {
 
     #[test]
     fn error_codes_map_the_guards() {
-        let signer = SigningKey::random(&mut rand_core::OsRng);
+        let signer = <SigningKey as p256::elliptic_curve::Generate>::generate();
         let issuer = signer.verifying_key().to_sec1_bytes().to_vec();
         let id = [5u8; 32];
 
@@ -1984,7 +1984,7 @@ mod tests {
 
     #[test]
     fn grant_abi_round_trip_verifies_under_the_production_verifier() {
-        let signer = SigningKey::random(&mut rand_core::OsRng);
+        let signer = <SigningKey as p256::elliptic_curve::Generate>::generate();
         let root_pub = signer.verifying_key().to_sec1_bytes().to_vec();
 
         // One record per class, the exact path the phone drives: build →
@@ -2047,7 +2047,7 @@ mod tests {
 
     #[test]
     fn grant_error_codes_map_the_guards() {
-        let signer = SigningKey::random(&mut rand_core::OsRng);
+        let signer = <SigningKey as p256::elliptic_curve::Generate>::generate();
         let root_pub = signer.verifying_key().to_sec1_bytes().to_vec();
 
         // Record-shape refusals, through the ABI. Each of these should be

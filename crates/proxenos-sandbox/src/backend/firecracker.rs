@@ -1763,16 +1763,25 @@ impl FirecrackerBackend {
         }
         // OBSERVE before claiming anything: a pidfd turns readable when its
         // process exits, zombie or reaped. No observation is never death.
-        let observed =
-            match tokio::io::unix::AsyncFd::with_interest(pidfd, tokio::io::Interest::READABLE) {
-                Ok(watch) => match tokio::time::timeout(DESTROY_KILL_BOUND, watch.readable()).await
-                {
-                    Ok(Ok(_exited)) => Ok(true),
-                    Ok(Err(error)) => Err(error),
-                    Err(_elapsed) => Ok(false),
-                },
-                Err(error) => Err(error),
-            };
+        // tokio 1.53.3 deprecates `with_interest` for the unsafe
+        // `register_with_interest` (RUSTSEC-2026-0386), but this backend's
+        // only `unsafe` is the one `pre_exec` (.claude/rules/vm-backends.md),
+        // so it keeps the safe constructor. The register contract still
+        // holds: the AsyncFd owns an `Arc` clone of the pidfd's `OwnedFd`,
+        // so the fd stays open and names the same file description for the
+        // AsyncFd's whole life. The allow covers this one constructor call
+        // only, so no other deprecation in the observation is silenced.
+        #[allow(deprecated)]
+        let registered =
+            tokio::io::unix::AsyncFd::with_interest(pidfd, tokio::io::Interest::READABLE);
+        let observed = match registered {
+            Ok(watch) => match tokio::time::timeout(DESTROY_KILL_BOUND, watch.readable()).await {
+                Ok(Ok(_exited)) => Ok(true),
+                Ok(Err(error)) => Err(error),
+                Err(_elapsed) => Ok(false),
+            },
+            Err(error) => Err(error),
+        };
         if !observed.map_err(|error| {
             SandboxError::Backend(format!(
                 "destroy unconfirmed for sandbox {sandbox_id}: could not observe VMM death: {error}"

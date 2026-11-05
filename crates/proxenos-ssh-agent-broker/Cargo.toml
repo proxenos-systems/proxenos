@@ -27,8 +27,11 @@ ssh-key.workspace = true
 ed25519-dalek.workspace = true
 # An ECDSA host key's point is validated at parse — on the curve, and the
 # uncompressed SEC1 encoding OpenSSH's `get_ec` alone admits — by building the
-# curve crate's verifying key, which ssh-key defers to signature time. Already
-# in the graph through ssh-key's curve features.
+# curve crate's verifying key, which ssh-key defers to signature time. These
+# direct edges are the 0.14 curve line (RUSTSEC-2026-0387); ssh-key 0.6.7 keeps
+# its own 0.13 copies for the signature verify, so the broker builds both until
+# ssh-key 0.7 is stable (owed/release-readiness/t9/30; the root deny.toml's
+# [bans] wrappers allow the 0.13 line only under ssh-key).
 p256.workspace = true
 p384.workspace = true
 p521.workspace = true

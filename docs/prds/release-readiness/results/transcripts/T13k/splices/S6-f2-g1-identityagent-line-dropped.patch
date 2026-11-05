@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-sandbox/src/ssh_plumbing.rs b/crates/proxenos-sandbox/src/ssh_plumbing.rs
+index cf0d39c3..daa95912 100644
+--- a/crates/proxenos-sandbox/src/ssh_plumbing.rs
++++ b/crates/proxenos-sandbox/src/ssh_plumbing.rs
+@@ -269,7 +269,7 @@ pub(crate) fn render_ssh_config(agent_socket: bool) -> String {
+          \x20   UserKnownHostsFile /dev/null\n\
+          \x20   StrictHostKeyChecking yes\n"
+     );
+-    if agent_socket {
++    if agent_socket && false {
+         stanza.push_str(&format!(
+             "    IdentityAgent {}\n",
+             crate::agent::AGENT_GUEST_SOCKET

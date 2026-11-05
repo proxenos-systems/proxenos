@@ -30,7 +30,7 @@ libfuzzer-sys = "=0.4.13"
 arbitrary = { version = "1.4", features = ["derive"] }
 # Already in proxenos-mesh-cert's graph: the structured halves sign their own
 # vouchers (any tier, which the mint refuses to build).
-p256 = "0.13"
+p256 = { version = "0.14", features = ["getrandom"] }
 prost = "0.13"
 
 [dependencies.proxenos-mesh-cert]

@@ -42,6 +42,14 @@ record's close texts cite at its rev, from the store under `--root` first and `-
 with `HOME` overridden the collecting host's own home is no longer shortened: a Mac run's path
 still trips the refusal (fail-closed).
 
+*Dated note (2026-11-04, release-readiness/T13k, rr-b20-record-5):* `verdicts --home <path>`
+(repeatable; default the local home) replaces the `HOME=` override as the disclosed workaround.
+It names each home to shorten, so a record citing both Mac and odin runs (T13k, the first one)
+is collected in one pass: `--home /Users/dustin --home /home/dustin`. Under the `HOME=` stopgap
+such a record could not be written at all. The gap itself is unchanged: an odin run rooted via
+`/home` still carries both spellings, and the caller must name the logical one. The candidate
+fixes below stand.
+
 ## Candidate fixes (unverified)
 
 - **Start odin runs from the physical path.** Give panoptest `--root /var/home/…` (or `cd` into it

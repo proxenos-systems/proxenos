@@ -101,7 +101,7 @@
 
 **[49](./49-a-vm-sandboxs-workload-can-forge-its-refusal-notices.md)** a VM sandbox's workload can forge its refusal notices — Owed · defect · moderate · later-phase.
 
-<!-- owed/release-readiness/t13/50: unfiled -->
+**[50](./50-evidence-verdicts-shortening-left-boundary-on-escaped-and-windows-spellings.md)** `evidence.mjs verdicts`: the shortening's left boundary on escaped and Windows spellings — Owed · defect · low · second-opinion.
 
 <!-- owed/release-readiness/t13/51: unfiled -->
 

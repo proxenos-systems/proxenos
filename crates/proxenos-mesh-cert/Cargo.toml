@@ -11,8 +11,8 @@ repository.workspace = true
 # byzantion/10.1 (ADR 0028): the relay-entitlement voucher's base64url token
 # codec and its SHA-256 issuer-selector / root-fingerprint. Both are already
 # workspace-registered and graph-neutral to make direct: `base64` is used by
-# proxenos-test-client, and `sha2` is already in this crate's graph transitively
-# via `p256` (ECDSA-over-SHA-256) — a direct dep compiles no new code.
+# proxenos-test-client, and `sha2` 0.10 is the workspace's registered line (p256
+# 0.14 hashes with its own sha2 0.11, so this edge is not shared with it).
 base64.workspace = true
 # byzantion/3.1: Ed25519 signing/verify for the capability envelope (the
 # distinct cert-tag-9 key; ADR 0015's three-keys rule). See the workspace

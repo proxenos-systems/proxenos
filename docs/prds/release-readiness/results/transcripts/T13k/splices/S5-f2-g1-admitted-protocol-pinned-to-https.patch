@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-sandbox/src/egress/proxy.rs b/crates/proxenos-sandbox/src/egress/proxy.rs
+index 26611c8b..81eb3b1b 100644
+--- a/crates/proxenos-sandbox/src/egress/proxy.rs
++++ b/crates/proxenos-sandbox/src/egress/proxy.rs
+@@ -159,7 +159,7 @@ pub(super) async fn serve<S>(
+     // macro that leads the port-affine order (`:22` → `ssh`, `:443` →
+     // `https`, anything else → `tcp`). Computed before the attempt row
+     // because that row is emitted before the decision.
+-    let admitting = reg.policy.admitting_protocol(&target.host, target.port);
++    let admitting = Some(Protocol::Https).filter(|&p| reg.policy.permits(&target.host, target.port, p));
+     let protocol = admitting
+         .unwrap_or(match target.port {
+             22 => Protocol::Ssh,

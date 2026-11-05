@@ -494,7 +494,9 @@ ruled one at a time. The kickoff's question number is in brackets.
      - A strict stdin/stdout line protocol: a version line first, typed
        results from a closed set, one operation per process, no network.
      - proxd verifies with `p256 = "0.13"`, already a workspace dependency,
-       in `proxenos-grants` (pure).
+       in `proxenos-grants` (pure). (Reading note, 2026-11-04: the workspace
+       moved to `p256` 0.14 in #807 for RUSTSEC-2026-0387; the verify path is
+       unchanged.)
    - **The costs.** No new crate and no new `unsafe`. It does add `swiftc` to
      the macOS build (the Command Line Tools suffice, a hypothesis for 6.0)
      and a second signed binary shipped in three channels (selfhost, the

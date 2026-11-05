@@ -198,13 +198,16 @@ where
 
     // Wrap the pidfd in an AsyncFd so tokio's reactor handles
     // edge-triggered readability for us.
-    let async_fd = match AsyncFd::new(pidfd) {
+    // SAFETY: `pidfd` is an `OwnedFd` moved into the AsyncFd, which then
+    // solely owns the open fd for its whole life (RUSTSEC-2026-0386's
+    // contract for `register`).
+    let async_fd = match unsafe { AsyncFd::register(pidfd) } {
         Ok(fd) => fd,
         Err(e) => {
             tracing::error!(
                 sandbox_id = %sandbox_id,
                 error = %e,
-                "supervisor: AsyncFd::new on pidfd failed; cannot watch sandbox"
+                "supervisor: AsyncFd::register on pidfd failed; cannot watch sandbox"
             );
             return;
         }

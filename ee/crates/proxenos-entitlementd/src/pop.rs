@@ -177,11 +177,7 @@ mod tests {
         );
         // A compressed key parses as a point but hashes to a different root —
         // the mesh-cert length rule, surfaced here.
-        let compressed = key
-            .verifying_key()
-            .to_encoded_point(true)
-            .as_bytes()
-            .to_vec();
+        let compressed = key.verifying_key().to_sec1_point(true).as_bytes().to_vec();
         assert_eq!(
             verify_subscribe_bind(&NONCE, JWS, &compressed, &sig),
             Err(PopError::Malformed("bad_root_key"))

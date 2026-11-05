@@ -29,6 +29,6 @@ proxenos-grants = { path = "../../crates/proxenos-grants" }
 pcsc = "2.9"
 # The parser decision 18's crate will use (in the root lock via rcgen).
 x509-parser = "0.18"
-p256 = "0.13"
+p256 = "0.14"
 sha2 = "0.10"
 serde_json = "1"
