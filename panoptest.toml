@@ -211,8 +211,16 @@ expect = "fail"
 timeout = "30m"
 description = "the `discriminate` twin for the ceremony tools in `spikes/iroh-mesh`, their own workspace, which a `--workspace` run never builds, so the plain suite would select zero tests and instrument-error. Same contract: expect = fail, zero-selected is an instrument error"
 
+[suite.discriminate-ignored]
+cmd = ["cargo", "nextest", "run", "-p", "{package}", "--run-ignored", "only", "-E", "{filter}"]
+params = ["package", "filter"]
+parser = "nextest"
+expect = "fail"
+timeout = "30m"
+description = "the `discriminate` twin for an #[ignore]d pin (a by-hand instrument too slow for the gate, such as proxenos-agora's `relay_outage_does_not_spin`, run at every iroh version move): nextest skips an ignored test unless asked, so the plain suite would select zero tests and instrument-error. `--run-ignored only` selects ignored tests alone, so a filter that names a test without #[ignore] still reads zero-selected. Same contract: expect = fail, zero-selected is an instrument error; the unspliced control reads VIOLATED with every selected test passed"
+
 [suite.discriminate-doc]
-cmd = ["scripts/discriminate-doc.sh", "{package}", "{filter}"]
+cmd =["scripts/discriminate-doc.sh", "{package}", "{filter}"]
 params = ["package", "filter"]
 parser = "generic"
 expect = "pass"
