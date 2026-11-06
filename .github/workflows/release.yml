@@ -280,9 +280,14 @@ jobs:
           APP="$(find target -type d -name 'Proxenos.app' -path '*bundle/macos*' | head -1)"
           COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/Proxenos.app.tar.gz" \
             -C "$(dirname "$APP")" Proxenos.app
+          # --app-version binds the signature to this release (the trusted
+          # comment gains `version:`), and requireSignedVersion in
+          # tauri.conf.json makes the app refuse a tarball signed for another
+          # version (owed t13/60). Same source as latest.json's version.
+          VERSION="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
           printf '%s' "$TAURI_SIGNING_PRIVATE_KEY" > "$RUNNER_TEMP/updater.key"
           ( cd app && bun tauri signer sign -f "$RUNNER_TEMP/updater.key" \
-              "$RUNNER_TEMP/Proxenos.app.tar.gz" )
+              --app-version "$VERSION" "$RUNNER_TEMP/Proxenos.app.tar.gz" )
           rm -f "$RUNNER_TEMP/updater.key"
       - name: Upload the macOS updater artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
