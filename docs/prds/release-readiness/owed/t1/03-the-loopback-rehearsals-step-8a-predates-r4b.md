@@ -53,7 +53,20 @@ Stale prose stating the pre-R4b result:
   slot A (8a)".
 - The rehearsal's own step-8 comment.
 
-The R4 commit `99abfde5` and the RR PRD's W3 paragraph also need checking.
+- `../../README.md`'s W3 paragraph (the cached-voucher sentences): "Measured
+  on loopback (R4's rehearsal, step 8): with the entitlement service
+  unreachable, a seat restarted on the new root with the old voucher was
+  admitted in the old root's slot (8a)". It frames the trap as "a proxd
+  without R4b's guard", but the measurement it cites does not reproduce on
+  either tree.
+- The R4 commit `99abfde5`'s body states the same 8a result. That is
+  history, so it is not edited.
+
+No R4 close text or `results/` record cites the step-8 measurement (checked
+2026-11-05 at `78cfe913`). R4 has only its done-when line in the PRD's
+§First milestones, and `results/` holds no R4 record. So no closed claim
+needs a dated note. Whatever cites 8a when R4 closes takes this item's
+re-measurement.
 
 ## Bounds
 
