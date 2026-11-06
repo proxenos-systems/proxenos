@@ -1,7 +1,12 @@
 # future/0112 — noncanonical host names are admitted unnormalized
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** limitation
+> **Resolved:** release-readiness/T13g (2026-10-29) — PR #787:
+> `DnsHostPattern::matches` applies the policy's own host grammar to the
+> connection target, so a malformed name is an audited
+> `destination_not_in_policy`; the close text is in
+> docs/prds/release-readiness/README.md (T13g).
 > **Blocking:** **Gate RELEASE** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06).
 > `DnsHostPattern::matches` (`crates/proxenos-capabilities/src/policy.rs`)

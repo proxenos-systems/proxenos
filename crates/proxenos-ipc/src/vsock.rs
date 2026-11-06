@@ -40,8 +40,12 @@ impl AsyncVsockListener {
     pub fn bind(cid: u32, port: u32) -> io::Result<Self> {
         let listener = VsockListener::bind_with_cid_port(cid, port)?;
         set_nonblocking(listener.as_raw_fd())?;
+        // SAFETY: `listener` is moved into the AsyncFd, which owns it from
+        // here on: its fd is open, nothing else holds it, and
+        // `VsockListener::as_raw_fd` returns that same fd until the AsyncFd
+        // drops it (RUSTSEC-2026-0386's contract for `register`).
         Ok(Self {
-            inner: AsyncFd::new(listener)?,
+            inner: unsafe { AsyncFd::register(listener) }?,
         })
     }
 
@@ -77,7 +81,9 @@ impl AsyncVsockListener {
         set_nonblocking(stream.as_raw_fd())?;
         Ok((
             AsyncVsockStream {
-                inner: AsyncFd::new(stream)?,
+                // SAFETY: the accepted `stream` is moved into the AsyncFd,
+                // which then solely owns its open fd for its whole life.
+                inner: unsafe { AsyncFd::register(stream) }?,
             },
             addr,
         ))
@@ -101,13 +107,15 @@ impl AsyncVsockStream {
     pub fn connect(cid: u32, port: u32) -> io::Result<Self> {
         let stream = VsockStream::connect_with_cid_port(cid, port)?;
         set_nonblocking(stream.as_raw_fd())?;
+        // SAFETY: the connected `stream` is moved into the AsyncFd, which
+        // then solely owns its open fd for its whole life.
         Ok(Self {
-            inner: AsyncFd::new(stream)?,
+            inner: unsafe { AsyncFd::register(stream) }?,
         })
     }
 
     /// Adopt an already-open vsock file descriptor (e.g., one
-    /// produced by `arcbox-vz`'s `VirtioSocketConnection`'s
+    /// produced by `proxenos_avf`'s `Listener::accept`, via `OwnedFd`'s
     /// `into_raw_fd`). Takes ownership: the underlying socket is
     /// closed when the returned stream is dropped.
     ///
@@ -123,8 +131,10 @@ impl AsyncVsockStream {
         // (see method's safety doc).
         let stream = unsafe { VsockStream::from_raw_fd(fd) };
         set_nonblocking(stream.as_raw_fd())?;
+        // SAFETY: `stream` owns `fd` (the caller's contract above) and is
+        // moved into the AsyncFd, which then solely owns it for its whole life.
         Ok(Self {
-            inner: AsyncFd::new(stream)?,
+            inner: unsafe { AsyncFd::register(stream) }?,
         })
     }
 }

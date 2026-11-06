@@ -1,0 +1,4 @@
+npm error code E403
+npm error 403 403 Forbidden (proxenos: destination_not_in_policy; why: /run/proxenos/egress-refusal) - GET https://registry.npmjs.org/lodash
+npm error 403 In most cases, you or one of your dependencies are requesting a package version that is forbidden by your security policy, or on a server you do not have access to.
+npm error A complete log of this run can be found in: /var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/tmp.rcjMyAlLqU/npm-cache/_logs/2026-11-04T21_07_36_197Z-debug-0.log

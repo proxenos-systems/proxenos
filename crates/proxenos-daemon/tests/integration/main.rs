@@ -7,7 +7,7 @@
 //! top-level `tests/*.rs` file, so the workspace links ONE ~165 MB test binary
 //! instead of sixteen. Each of those binaries statically links the whole daemon
 //! (tokio, sqlx + bundled SQLite, rustls/ring, hyper/axum, libcontainer, prost,
-//! arcbox-vz, …), so collapsing them is a three-way win: ~15× less e2e link
+//! proxenos-avf, …), so collapsing them is a three-way win: ~15× less e2e link
 //! work, ~2.5 GB → ~170 MB of test binaries on disk, and — the reason this
 //! exists — ONE cold macOS first-exec `syspolicyd` assessment at `nextest list`
 //! time instead of sixteen, which is what used to thrash the gate

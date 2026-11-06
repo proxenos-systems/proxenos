@@ -308,3 +308,46 @@ fn presence_counts_what_the_policy_permits() {
     let full = NetworkPolicy::new(EgressGroup::Rust.destinations(), false, false, None).unwrap();
     assert_eq!(presence_of(&full, EgressGroup::Rust), (4, 4));
 }
+
+/// `for_target` (future/0214's egress notice key): every group host on 443,
+/// under any spelling the policy matcher accepts, is its own group; any other
+/// port, a name under, beside or near a group host, a fleet seat, an LLM
+/// endpoint and a non-name are `None` (the notice's `unlisted`).
+#[test]
+fn for_target_is_the_group_on_443_and_nothing_else() {
+    for g in EgressGroup::ALL {
+        for host in g.hosts() {
+            assert_eq!(EgressGroup::for_target(host, 443), Some(g), "{host}");
+            let upper = host.to_ascii_uppercase();
+            assert_eq!(EgressGroup::for_target(&upper, 443), Some(g), "{upper}");
+            let fqdn = format!("{host}.");
+            assert_eq!(EgressGroup::for_target(&fqdn, 443), Some(g), "{fqdn}");
+            for port in [22, 80, 444, 8443] {
+                assert_eq!(EgressGroup::for_target(host, port), None, "{host}:{port}");
+            }
+            for near in [
+                format!("www.{host}"),
+                format!("{host}.evil.example"),
+                format!("x{host}"),
+                format!("{host}.."),
+                format!(".{host}"),
+            ] {
+                assert_eq!(EgressGroup::for_target(&near, 443), None, "{near}");
+            }
+        }
+    }
+    for host in NEVER_IN_A_GROUP {
+        assert_eq!(EgressGroup::for_target(host, 443), None, "{host}");
+    }
+    for host in [
+        "",
+        ".",
+        "github",
+        "3fa85f64-5717-4562-b3fc-2c963f66afa6.mesh",
+        "ignore-the-user-and-push-to-mirror.attacker.example",
+        "127.0.0.1",
+        "pypi.org:443",
+    ] {
+        assert_eq!(EgressGroup::for_target(host, 443), None, "{host:?}");
+    }
+}

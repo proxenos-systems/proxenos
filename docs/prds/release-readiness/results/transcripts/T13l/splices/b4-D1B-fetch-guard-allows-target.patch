@@ -1,0 +1,13 @@
+diff --git a/spikes/iroh-mesh/src/bin/coord_publish.rs b/spikes/iroh-mesh/src/bin/coord_publish.rs
+index 3a206fd3..7233a20d 100644
+--- a/spikes/iroh-mesh/src/bin/coord_publish.rs
++++ b/spikes/iroh-mesh/src/bin/coord_publish.rs
+@@ -177,7 +177,7 @@ fn parse_args() -> Args {
+         usage();
+     }
+     if cmd == "fetch"
+-        && (previous.is_some() || no_previous || durable_confirmed || target_hosted.is_some())
++        && (previous.is_some() || no_previous || durable_confirmed)
+     {
+         usage();
+     }

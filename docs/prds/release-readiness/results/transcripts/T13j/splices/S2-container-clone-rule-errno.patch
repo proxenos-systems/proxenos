@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-sandbox/src/backend/seccomp.rs b/crates/proxenos-sandbox/src/backend/seccomp.rs
+index 4196807a..316013c1 100644
+--- a/crates/proxenos-sandbox/src/backend/seccomp.rs
++++ b/crates/proxenos-sandbox/src/backend/seccomp.rs
+@@ -121,7 +121,7 @@ pub fn default_profile() -> Result<LinuxSeccomp, OciSpecError> {
+     //   OCI spec says), so the rule has exactly one.
+     let clone_without_namespaces: LinuxSyscall = LinuxSyscallBuilder::default()
+         .names(vec!["clone".to_string()])
+-        .action(LinuxSeccompAction::ScmpActAllow)
++        .action(LinuxSeccompAction::ScmpActErrno)
+         .args(vec![
+             LinuxSeccompArgBuilder::default()
+                 .index(0usize)

@@ -1,0 +1,13 @@
+2026-10-31T00:03:51-0700 start head f5c251c091745d865d97b2848712f7d7423d5c3d
+2026-10-31T00:03:51-0700 F4 apply .claude/splices-t13h/f5c251c0/F4-dispatch-stops-the-walk-on-a-denial.patch sha256 147d786c81248f09df4edaafcff408eb1cda118ceb91d4a56001d9dea1366be3
+2026-10-31T00:03:51-0700 F4 spliced sha256 8ca4243996f9f2c8189cdd69cdf96d15460d86e6755a2a7f97b392b9ef3fa8a0
+20261031-070351Z-24129-000000
+suite discriminate: MET (strong evidence, 9.3s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261031-070351Z-24129-000000
+full output: .panoptest/runs/20261031-070351Z-24129-000000/
+2026-10-31T00:04:01-0700 F4 copied run 20261031-070351Z-24129-000000
+2026-10-31T00:04:01-0700 F4 panoptest exit=0 run=20261031-070351Z-24129-000000 filter=test(/(^|::)a_denied_hosted_candidate_fails_over_to_a_local_one$/)
+2026-10-31T00:04:01-0700 F4 reversed sha256 f9a4ae282e713594e8721a9931b7f8b3985001b3623ee99a2b8c30ad43000db9
+2026-10-31T00:04:01-0700 crates byte-identical to HEAD
+2026-10-31T00:04:01-0700 end

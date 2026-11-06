@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/store.rs
+index 956dedc9..3f0e7879 100644
+--- a/crates/proxenos-agora/src/store.rs
++++ b/crates/proxenos-agora/src/store.rs
+@@ -435,7 +435,7 @@ impl AgoraState {
+                 .read()
+                 .unwrap_or_else(PoisonError::into_inner)
+                 .is_empty();
+-            if empty && !candidate.contains(&peer) {
++            if empty {
+                 let reason =
+                     "publisher not included in the snapshot filling an empty set".to_string();
+                 // No `peer`: an endpoint id at `warn` reaches the journal under

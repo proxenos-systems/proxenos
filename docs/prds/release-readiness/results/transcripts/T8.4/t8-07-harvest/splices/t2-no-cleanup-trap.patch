@@ -1,0 +1,12 @@
+diff --git a/scripts/fuzz.sh b/scripts/fuzz.sh
+index 51172c29..52478a0a 100755
+--- a/scripts/fuzz.sh
++++ b/scripts/fuzz.sh
+@@ -100,7 +100,6 @@ fuzz_dir_of() {
+ }
+ 
+ SEED_ARCHIVE_DIR=""
+-trap '[ -z "$SEED_ARCHIVE_DIR" ] || rm -rf "$SEED_ARCHIVE_DIR"' EXIT
+ 
+ # Extract $2's seed archive in package $1, if it has one, into SEED_ARCHIVE_DIR.
+ # A global, not printed: the EXIT trap has to see it from this shell.

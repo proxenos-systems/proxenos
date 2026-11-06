@@ -208,7 +208,7 @@ mod tests {
         let compressed = SigningKey::from_slice(&[0x42u8; 32])
             .unwrap()
             .verifying_key()
-            .to_encoded_point(true)
+            .to_sec1_point(true)
             .as_bytes()
             .to_vec();
         assert_eq!(compressed.len(), 33);

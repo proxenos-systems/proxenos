@@ -131,7 +131,8 @@ pub struct ComputeSystem {
 // interior mutability of its own. The owning `NativeWindowsVmBackend` further
 // serializes all access behind an `Arc<RwLock<..>>` (the `active_vms` map). Sending
 // the handle between tokio worker threads and sharing it by reference are therefore
-// sound. This mirrors the arcbox-vz `VirtualMachine` Send/Sync treatment on macOS.
+// sound. The macOS counterpart is `proxenos-avf`'s `OnQueue`, on a different ground:
+// every access is on the VM's serial queue.
 unsafe impl Send for ComputeSystem {}
 // SAFETY: see the `Send` impl above — `&ComputeSystem` exposes only `start`/`shutdown`
 // (HCS calls valid from any thread); no `&`-method mutates the handle, and teardown

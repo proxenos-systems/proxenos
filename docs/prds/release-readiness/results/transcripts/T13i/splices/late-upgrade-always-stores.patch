@@ -1,0 +1,20 @@
+diff --git a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+index c49cbd49..2ef681e4 100644
+--- a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
++++ b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+@@ -1609,11 +1609,10 @@ fn late_upgrade<T: Send + 'static>(
+                 );
+                 drop(handle);
+             }
+-            Ok(Err(e)) => tracing::warn!(
+-                sandbox_id = %sandbox_id,
+-                error = %e,
+-                "avf stop: a dispatch that timed out has returned an error"
+-            ),
++            Ok(Err(e)) => {
++                late_sent.store(true, Ordering::Release);
++                tracing::warn!(sandbox_id = %sandbox_id, error = %e, "late error");
++            }
+             Err(join) => tracing::warn!(
+                 sandbox_id = %sandbox_id,
+                 error = %join,

@@ -1,0 +1,13 @@
+--- a/crates/proxenos-avf/src/vm.rs
++++ b/crates/proxenos-avf/src/vm.rs
+@@ -174,7 +174,9 @@
+         let answered = (&mut self.answer)
+             .await
+             .unwrap_or(Err(AvfError::CompletionLost));
+-        settled(answered, || self.read_state()).await
++        let out = settled(answered, || self.read_state()).await;
++        std::mem::forget(self.vm.take());
++        out
+     }
+ 
+     /// The state, read on the queue without blocking the caller, for a wait a timeout must be

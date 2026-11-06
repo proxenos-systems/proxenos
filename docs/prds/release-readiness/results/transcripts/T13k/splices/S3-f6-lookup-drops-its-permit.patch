@@ -1,0 +1,17 @@
+diff --git a/crates/proxenos-sandbox/src/egress/proxy.rs b/crates/proxenos-sandbox/src/egress/proxy.rs
+index 26611c8b..949638bf 100644
+--- a/crates/proxenos-sandbox/src/egress/proxy.rs
++++ b/crates/proxenos-sandbox/src/egress/proxy.rs
+@@ -590,10 +590,8 @@ async fn resolve_and_judge(
+         }
+     };
+     let held = Arc::clone(permit);
+-    let lookup = tokio::spawn(async move {
+-        let _held = held;
+-        answer.await
+-    });
++    drop(held);
++    let lookup = tokio::spawn(answer);
+     let answer = match tokio::time::timeout(proxy.resolve_deadline, lookup).await {
+         Ok(Ok(answer)) => answer,
+         Ok(Err(e)) => {

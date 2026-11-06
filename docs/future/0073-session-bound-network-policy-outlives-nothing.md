@@ -167,16 +167,17 @@ leaves a sandbox no one is using, and nothing notices. The second, a killed
 client's session waiting on its in-flight exec, is
 `owed/release-readiness/t13/03`.
 
-## Accepted risk (operator, 2026-10-18; wording corrected 2026-10-19)
+## Accepted risk (operator, 2026-10-18; wording corrected 2026-10-19; t13/04 fix, 2026-10-25)
 
 A sandbox's pre-issued grants stay bound to the session that launched it.
 When that session closes, the sandbox runs on: every later egress CONNECT
 and `.mesh` SSH dial is refused `capability_revoked`, and so is a new exec
 with a launch capability. The first such egress refusal of its
 `NetworkPolicy` and of its `SshDial` each WARNs once (option 3, gortyn/5.3
-P5-14). It keeps what is not session-bound: a tunnel already open at the
-close runs until it ends (`owed/release-readiness/t13/04`), its mounts,
-and, for a recipe targeting `proxenos://broker`, its inference channel.
+P5-14). It keeps what is not session-bound: its mounts, and, for a recipe
+targeting `proxenos://broker`, its inference channel; an egress tunnel
+already open at the close is cut when the cascade revokes its grants
+(`owed/release-readiness/t13/04`).
 `sandbox attach` mints its own exec capability. Its lifetime is bounded by
 the recipe's `wall_time` and by any owner session's destroy, which the CLI
 can now reach without a capability id (release-readiness T13). Options 1

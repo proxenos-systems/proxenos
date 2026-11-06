@@ -32,15 +32,29 @@ pub mod connect_parser;
 pub mod mesh;
 #[cfg(test)]
 mod mesh_tests;
+pub mod notice;
+#[cfg(all(test, unix))]
+mod notice_tests;
 pub mod policy_registry;
 mod proxy;
 
+/// The egress refusal notice's file name inside a sandbox's `/run/proxenos`
+/// (`future/0214`): the container tier's control directory holds it on the
+/// host, bound read-only; a VM guest's entrypoint writes it from a tag-21
+/// frame. Never the SSH notice's [`crate::agent::AGENT_REFUSAL_FILENAME`].
+pub const EGRESS_REFUSAL_FILENAME: &str = "egress-refusal";
+
 pub use connect_parser::{ConnectParseError, ConnectTarget, parse_connect};
 pub use mesh::{
-    MESH_STREAM_LIMIT, MeshDialActor, MeshDialFailure, MeshDialSeam, MeshDialSlot,
-    MeshPrecheckRefusal, MeshTunnel,
+    MESH_DIAL_PHRASE_TOKENS, MESH_STREAM_LIMIT, MeshDialActor, MeshDialFailure, MeshDialSeam,
+    MeshDialSlot, MeshPrecheckRefusal, MeshTunnel,
 };
+pub use notice::{EgressNotice, EgressNoticeSlot};
 pub use policy_registry::{PolicyRegistry, RegisteredPolicy};
+
+use std::future::Future;
+use std::net::SocketAddr;
+use std::pin::Pin;
 
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
@@ -105,6 +119,28 @@ mod relay_addr_tests {
 /// line as soon as it has one.
 const HEAD_READ_DEADLINE: Duration = Duration::from_secs(30);
 
+/// Wall-clock budget for resolving a non-`.mesh` name before `allowed`
+/// (row 6f, future/0158).
+///
+/// The system resolver's own budget is the OS's, not ours, and it varies by
+/// host: measured 2026-11-03 on odin, glibc's `dns` module gives up after
+/// 10 s per query name × the search list (20 s there), systemd-resolved's
+/// nss-resolve client after 120 s. Past this deadline the connection is
+/// refused `dns_resolution_failed` (a `502`, like any resolution failure),
+/// so the DECISION is bounded whatever the host. The lookup itself cannot be
+/// cancelled (`getaddrinfo` blocks a thread): it keeps the connection's
+/// `MAX_INFLIGHT_EGRESS` permit until the OS resolver gives up, so the
+/// lookups in flight never exceed that cap. They are not the pool's only
+/// tenant on this path: since `future/0214` a container-tier refusal also
+/// takes one blocking thread to publish its notice line while it holds the
+/// same permit, so a flood of stalled names can briefly hold up to
+/// 2 × `MAX_INFLIGHT_EGRESS` = 512 blocking threads — the runtime's whole
+/// pool, shared with the VM backends (owed/release-readiness/t13/53). The
+/// value is
+/// `HEAD_READ_DEADLINE`'s (the #786 review's F6; the operator's ruling
+/// rr-main-findings-2).
+const RESOLVE_DEADLINE: Duration = Duration::from_secs(30);
+
 /// Upper bound on egress connections served concurrently across every
 /// sandbox on this daemon.
 ///
@@ -168,6 +204,10 @@ pub struct EgressProxy {
     /// rather than a bare constant so a test can drive the elapsed path in
     /// milliseconds; production always gets [`HEAD_READ_DEADLINE`].
     pub(super) head_read_deadline: Duration,
+    /// Wall-clock budget for a name's resolution (row 6f). A field for the
+    /// same reason as `head_read_deadline`; production always gets
+    /// [`RESOLVE_DEADLINE`].
+    pub(super) resolve_deadline: Duration,
     /// Permits for concurrently-served connections (`MAX_INFLIGHT_EGRESS`).
     /// Acquired by each transport immediately after `accept`, before
     /// attribution, stream wrapping, or task spawn, and held through the
@@ -183,7 +223,24 @@ pub struct EgressProxy {
     /// detached per-connection tasks nothing else stops, so without this an
     /// open ssh session from a sandbox would hold proxd's exit forever.
     pub(super) mesh_shutdown: CancellationToken,
+    /// Lets a resolved LOOPBACK address past the address floor
+    /// (future/0158) — and nothing else the floor forbids. `false` in every
+    /// production proxy; only [`with_loopback_upstream_for_tests`](Self::with_loopback_upstream_for_tests)
+    /// sets it, so an in-process test can tunnel to a `127.0.0.1` echo.
+    pub(super) loopback_upstream: bool,
+    /// Replaces the system resolver for this proxy; `None` in every
+    /// production proxy (see
+    /// [`with_resolver_for_tests`](Self::with_resolver_for_tests)).
+    pub(super) resolver: Option<TestResolver>,
 }
+
+/// A test's stand-in for the system resolver: the addresses `(host, port)`
+/// resolves to, or the resolution error.
+pub(super) type TestResolver = Arc<
+    dyn Fn(String, u16) -> Pin<Box<dyn Future<Output = std::io::Result<Vec<SocketAddr>>> + Send>>
+        + Send
+        + Sync,
+>;
 
 impl std::fmt::Debug for EgressProxy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -212,9 +269,12 @@ impl EgressProxy {
             registry: PolicyRegistry::new(),
             store,
             head_read_deadline: HEAD_READ_DEADLINE,
+            resolve_deadline: RESOLVE_DEADLINE,
             inflight: Arc::new(Semaphore::new(MAX_INFLIGHT_EGRESS)),
             mesh_dial: MeshDialSlot::default(),
             mesh_shutdown: CancellationToken::new(),
+            loopback_upstream: false,
+            resolver: None,
         }
     }
 
@@ -245,6 +305,45 @@ impl EgressProxy {
         self
     }
 
+    /// Let a resolved loopback address (`127/8`, `::1`, and their mapped
+    /// forms) past the address floor for this proxy, so an in-process test
+    /// can tunnel to an echo server on `127.0.0.1`.
+    ///
+    /// The `with_limits_for_tests` shape: a deliberate test seam, never
+    /// configuration — no environment variable, file or flag reaches it, and
+    /// no production path calls it (a source-grep test pins that). Every other
+    /// forbidden address stays forbidden, and a test that pins the floor
+    /// itself never calls it. Call immediately after [`new`](Self::new).
+    #[doc(hidden)]
+    pub fn with_loopback_upstream_for_tests(mut self) -> Self {
+        self.loopback_upstream = true;
+        self
+    }
+
+    /// Replace the resolve deadline ([`RESOLVE_DEADLINE`]) with a
+    /// test-sized one. Same shape and rules as
+    /// [`with_limits_for_tests`](Self::with_limits_for_tests).
+    #[doc(hidden)]
+    pub fn with_resolve_deadline_for_tests(mut self, resolve_deadline: Duration) -> Self {
+        self.resolve_deadline = resolve_deadline;
+        self
+    }
+
+    /// Replace the system resolver for this proxy with `resolve`, so a test
+    /// can make an admitted name answer with any address (the floor's
+    /// metadata-address pin) or fail (NXDOMAIN), or hold the answer while it
+    /// revokes. Same shape and rules as
+    /// [`with_loopback_upstream_for_tests`](Self::with_loopback_upstream_for_tests).
+    #[doc(hidden)]
+    pub fn with_resolver_for_tests<F, Fut>(mut self, resolve: F) -> Self
+    where
+        F: Fn(String, u16) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = std::io::Result<Vec<SocketAddr>>> + Send + 'static,
+    {
+        self.resolver = Some(Arc::new(move |host, port| Box::pin(resolve(host, port))));
+        self
+    }
+
     /// Register a sandbox's egress policy.
     ///
     /// Called by every backend's create path when a `DnsAllowList` sandbox
@@ -253,13 +352,17 @@ impl EgressProxy {
     /// proxy supplies it to the per-connection capability re-checks so the
     /// binding check passes (and so the connection is denied once that
     /// session closes). `owner` and `egress.ssh_dial` ride along for the
-    /// `.mesh` branch (gortyn/5.1).
+    /// `.mesh` branch (gortyn/5.1). `notice` is where every refusal that
+    /// writes a denied row publishes its notice line (`future/0214`): the
+    /// sandbox's control directory on the container tier, a tag-21 slot on a
+    /// VM tier — built by the backend, the one party that knows the tier.
     ///
     /// # Panics
     ///
     /// When `egress.network_policy` is `None`: the create gate guarantees
     /// `Some` whenever `networking` is `DnsAllowList`, so an absent cap here
     /// is a gate bug, not a runtime condition.
+    #[allow(clippy::too_many_arguments)]
     pub async fn register_sandbox_policy(
         &self,
         sandbox_id: SandboxId,
@@ -268,6 +371,7 @@ impl EgressProxy {
         owner: UserId,
         session: SessionId,
         recipe_id: Option<String>,
+        notice: EgressNotice,
     ) {
         let capability_id = egress
             .network_policy
@@ -285,6 +389,7 @@ impl EgressProxy {
                     mesh_streams: Arc::new(Semaphore::new(MESH_STREAM_LIMIT)),
                     policy_revoked_warned: Arc::default(),
                     ssh_dial_revoked_warned: Arc::default(),
+                    notice,
                 },
             )
             .await;

@@ -1,0 +1,61 @@
+2026-10-30T16:31:12-0700 start head 14b2812a892b74d906ba6c116523ffd095f38a7a
+2026-10-30T16:31:12-0700 CONTROL (hermetic) on the unspliced head
+20261030-233112Z-15633-000000
+suite discriminate: VIOLATED (strong evidence, 4.9s, tool exit 0)
+tests: 4 run, 4 passed, 0 failed, 0 skipped
+run 20261030-233112Z-15633-000000
+full output: .panoptest/runs/20261030-233112Z-15633-000000/
+2026-10-30T16:31:17-0700 CONTROL copied run 20261030-233112Z-15633-000000
+2026-10-30T16:31:17-0700 CONTROL panoptest exit=2 run=20261030-233112Z-15633-000000 filter=test(/(^|::)channel_request_dispatches_with_sandbox_attribution$/) | test(/(^|::)a_panicked_verdict_task_denies_and_names_the_sandbox$/) | test(/(^|::)a_host_less_url_denial_names_the_sandbox$/) | test(/(^|::)stale_admissions_share_the_class_row$/)
+2026-10-30T16:31:17-0700 E2b apply .claude/splices-t13h/E2b-route-decided-drops-actor-sandbox-14b2812a.patch sha256 f5ec9379b5e2f961e9daf85dec5c9e97a200fb9b846ab8397aaad69965cb89a4
+2026-10-30T16:31:17-0700 E2b spliced sha256 6d194043feb096200fb9f6c8e1fce8cb00913e96fbe7b3dc22ad63b31cb78c60
+20261030-233117Z-15992-000000
+suite discriminate: MET (strong evidence, 5.2s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261030-233117Z-15992-000000
+full output: .panoptest/runs/20261030-233117Z-15992-000000/
+2026-10-30T16:31:22-0700 E2b copied run 20261030-233117Z-15992-000000
+2026-10-30T16:31:22-0700 E2b panoptest exit=0 run=20261030-233117Z-15992-000000 filter=test(/(^|::)channel_request_dispatches_with_sandbox_attribution$/)
+2026-10-30T16:31:22-0700 E2b reversed sha256 c2dff6d94b22b1a139be02c8f46c2205a2329ad422236d697e8887da40cca266
+2026-10-30T16:31:22-0700 E5 apply .claude/splices-t13h/E5-panicked-arm-drops-requester-14b2812a.patch sha256 5fcbd74d0de251e28f966858f5ff1c31b77f75ab0713932fd1f8d4fbad2f6808
+2026-10-30T16:31:22-0700 E5 spliced sha256 7f4398fcba571e2e2f38634ca7075d56a4b4545a42c8d497b0fb2b48c4026345
+20261030-233122Z-16360-000000
+suite discriminate: MET (strong evidence, 8.8s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261030-233122Z-16360-000000
+full output: .panoptest/runs/20261030-233122Z-16360-000000/
+2026-10-30T16:31:31-0700 E5 copied run 20261030-233122Z-16360-000000
+2026-10-30T16:31:31-0700 E5 panoptest exit=0 run=20261030-233122Z-16360-000000 filter=test(/(^|::)a_panicked_verdict_task_denies_and_names_the_sandbox$/)
+2026-10-30T16:31:31-0700 E5 reversed sha256 dc2f20abc126bf7ef0c76c171aa5c2af143211f778e2ea56b99becfc4e0fae68
+2026-10-30T16:31:31-0700 E6 apply .claude/splices-t13h/E6-hostless-arm-drops-requester-14b2812a.patch sha256 4f846dd3c54d451532dd4bfe87288e1254ed5bf8618af5e0769476c49acbccf8
+2026-10-30T16:31:31-0700 E6 spliced sha256 80225b0e203cb0f94f376c5fecabab22696a4d40f3b174e7f30b48a6d479f22e
+20261030-233131Z-16804-000000
+suite discriminate: MET (strong evidence, 7.9s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261030-233131Z-16804-000000
+full output: .panoptest/runs/20261030-233131Z-16804-000000/
+2026-10-30T16:31:39-0700 E6 copied run 20261030-233131Z-16804-000000
+2026-10-30T16:31:39-0700 E6 panoptest exit=0 run=20261030-233131Z-16804-000000 filter=test(/(^|::)a_host_less_url_denial_names_the_sandbox$/)
+2026-10-30T16:31:39-0700 E6 reversed sha256 dc2f20abc126bf7ef0c76c171aa5c2af143211f778e2ea56b99becfc4e0fae68
+2026-10-30T16:31:39-0700 X4 apply .claude/splices-t13h/X4-ssh-limiter-key-per-admission-14b2812a.patch sha256 fbd67c6e651126fddfccb82b8bbbf4717f40ca041a569fc2296082c7a1581bbd
+2026-10-30T16:31:39-0700 X4 spliced sha256 3db90323661d91ae466f3922729c89fa027d763f9d3fcd2920ae5937705aaf1a
+20261030-233139Z-17232-000000
+suite discriminate: MET (strong evidence, 7.8s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261030-233139Z-17232-000000
+full output: .panoptest/runs/20261030-233139Z-17232-000000/
+2026-10-30T16:31:47-0700 X4 copied run 20261030-233139Z-17232-000000
+2026-10-30T16:31:47-0700 X4 panoptest exit=0 run=20261030-233139Z-17232-000000 filter=test(/(^|::)stale_admissions_share_the_class_row$/)
+2026-10-30T16:31:47-0700 X4 reversed sha256 31edb2efb86bbf7ae240eb554f86c8b1729b68d1fe62fb5024b54fec8e7a5aa3
+2026-10-30T16:31:47-0700 P1 apply .claude/splices-t13h/P1-panicked-arm-answers-another-reason-14b2812a.patch sha256 ddb13a8878cc777ffddacc1f119dc26f9c41f4cd50d7c5a8b7e3aaa43c78f547
+2026-10-30T16:31:47-0700 P1 spliced sha256 96deb6d9f4db5a998ca04daacf67b097d746a1e102185eec3405c2c861782adf
+20261030-233147Z-17650-000000
+suite discriminate: MET (strong evidence, 7.5s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261030-233147Z-17650-000000
+full output: .panoptest/runs/20261030-233147Z-17650-000000/
+2026-10-30T16:31:55-0700 P1 copied run 20261030-233147Z-17650-000000
+2026-10-30T16:31:55-0700 P1 panoptest exit=0 run=20261030-233147Z-17650-000000 filter=test(/(^|::)a_panicked_verdict_task_denies_and_names_the_sandbox$/)
+2026-10-30T16:31:55-0700 P1 reversed sha256 dc2f20abc126bf7ef0c76c171aa5c2af143211f778e2ea56b99becfc4e0fae68
+2026-10-30T16:31:55-0700 crates byte-identical to HEAD
+2026-10-30T16:31:55-0700 end

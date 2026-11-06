@@ -1,8 +1,14 @@
 # future/0159 — `clone` namespace flags are unfiltered in both seccomp filters
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** defect
 > **Severity:** minor
+> **Resolved:** release-readiness/T13j (2026-11-03) — both Linux seccomp filters allow `clone`
+> only without a `CLONE_NEW*` flag (mask `0x7E020000`), so a namespace request gets the `EPERM`
+> `unshare` gets; fork and threads are unchanged. Container tier: moby's shape (a conditional
+> `ALLOW`, not the `EPERM` rule proposed below, which libcontainer 0.6.0 would drop at load);
+> in-guest: one rule on Filter A. Proved by a live probe in a container sandbox and splices on
+> odin; the close text is the release-readiness PRD's T13j block.
 > **Blocking:** **Gate RELEASE** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06). The
 > container-tier profile's module doc says `unshare` and `setns` are denied as

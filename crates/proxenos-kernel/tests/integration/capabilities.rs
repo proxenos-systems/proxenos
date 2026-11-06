@@ -433,26 +433,9 @@ async fn revoke_cross_user_capability_reads_not_found_and_changes_nothing() {
 
 const SEAT: &str = "c41d6486-5f89-4b3e-9e51-357baef8e1da";
 
-/// A one-destination ssh policy; the rows below are built with
-/// `DnsHostPattern::parse` + `AllowedDestination::new`, which accept every
-/// shape — the rule under test lives at the doors, not the constructors.
+/// [`policy_of`]'s one-row ssh case.
 fn ssh_policy(host: &str) -> CapabilityGrant {
-    CapabilityGrant::NetworkPolicy(
-        NetworkPolicy::new(
-            vec![
-                AllowedDestination::new(
-                    DnsHostPattern::parse(host).unwrap(),
-                    vec![],
-                    vec![Protocol::Ssh],
-                )
-                .unwrap(),
-            ],
-            false,
-            false,
-            None,
-        )
-        .unwrap(),
-    )
+    policy_of(&[(host, &[], Protocol::Ssh)])
 }
 
 /// `IssueCapability` refuses a malformed seat policy before persisting — the
@@ -483,6 +466,70 @@ async fn issue_refuses_a_malformed_seat_policy_before_persisting() {
 
     wire_issue(&mut conn, 5, &ssh_policy(&format!("{SEAT}.mesh")), "good").await;
     assert_eq!(list_scope(&mut conn, 6, "user").await.len(), before + 1);
+
+    drop(conn);
+    h.shutdown().await;
+}
+
+/// future/0158's write-door address rule at the two grant writers:
+/// `IssueCapability` refuses a `localhost` policy before persisting, and
+/// under a legacy `*.localhost` parent (minted past the door, as before the
+/// rule) the lattice admits an `app.localhost` child that only the rule
+/// refuses; no row is stored either way.
+#[tokio::test]
+async fn the_grant_writers_refuse_a_localhost_destination() {
+    let h = Harness::start().await;
+    let mut conn = h.connect().await;
+    let session = open_session(&mut conn).await;
+    let user = proxenos_types::UserId(Uuid::parse_str(&session.user_id).unwrap());
+    let session_id = proxenos_types::SessionId(Uuid::parse_str(&session.session_id).unwrap());
+    let before = list_scope(&mut conn, 2, "user").await.len();
+
+    conn.send(&issue_capability_frame(
+        3,
+        &ssh_policy("localhost"),
+        "session",
+        "",
+        "bad",
+    ))
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 3, error_codes::BAD_REQUEST).await;
+    assert!(msg.contains("localhost"), "{msg}");
+
+    let parent = h
+        .kernel
+        .capabilities
+        .issue(
+            ssh_policy("*.localhost"),
+            CapabilityBinding::Session(session_id),
+            user,
+            session_id,
+            None,
+            "legacy-parent".into(),
+        )
+        .await
+        .unwrap()
+        .id
+        .0
+        .to_string();
+    let with_parent = list_scope(&mut conn, 4, "user").await.len();
+    assert_eq!(with_parent, before + 1, "only the legacy parent was stored");
+    conn.send(&attenuate_frame(
+        5,
+        &parent,
+        &ssh_policy("app.localhost"),
+        "bad",
+    ))
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 5, error_codes::BAD_REQUEST).await;
+    assert!(msg.contains("localhost"), "{msg}");
+    assert_eq!(
+        list_scope(&mut conn, 6, "user").await.len(),
+        with_parent,
+        "no child row stored"
+    );
 
     drop(conn);
     h.shutdown().await;
@@ -544,6 +591,103 @@ async fn attenuate_under_a_legacy_parent_refuses_a_malformed_child() {
         Some(proto::server_frame::Body::AttenuateCapability(_)) => {}
         other => panic!("a well-formed seat attenuates under the lattice, got {other:?}"),
     }
+
+    drop(conn);
+    h.shutdown().await;
+}
+
+/// A policy of `(host, ports, protocol)` rows, built with
+/// `DnsHostPattern::parse` + `AllowedDestination::new`, which accept every
+/// shape: the rule under test lives at the doors, not the constructors.
+fn policy_of(rows: &[(&str, &[u16], Protocol)]) -> CapabilityGrant {
+    CapabilityGrant::NetworkPolicy(
+        NetworkPolicy::new(
+            rows.iter()
+                .map(|(host, ports, protocol)| {
+                    AllowedDestination::new(
+                        DnsHostPattern::parse(host).unwrap(),
+                        ports.to_vec(),
+                        vec![*protocol],
+                    )
+                    .unwrap()
+                })
+                .collect(),
+            false,
+            false,
+            None,
+        )
+        .unwrap(),
+    )
+}
+
+/// The #786 review's F10: `AttenuateCapability` judges the address rule
+/// beside its PARENT, as the recipe store's update judges beside the stored
+/// recipe. Under a legacy parent holding `localhost` (minted past the door,
+/// as before future/0158), a child that carries the row through IDENTICAL
+/// while narrowing another row attenuates; a child that CHANGES the
+/// `localhost` row (one port of two) is refused, and stores nothing.
+#[tokio::test]
+async fn attenuate_keeps_a_legacy_localhost_row_it_carries_unchanged() {
+    let h = Harness::start().await;
+    let mut conn = h.connect().await;
+    let session = open_session(&mut conn).await;
+    let user = proxenos_types::UserId(Uuid::parse_str(&session.user_id).unwrap());
+    let session_id = proxenos_types::SessionId(Uuid::parse_str(&session.session_id).unwrap());
+
+    let parent = h
+        .kernel
+        .capabilities
+        .issue(
+            policy_of(&[
+                ("*.github.com", &[], Protocol::Https),
+                ("localhost", &[2222, 2223], Protocol::Ssh),
+            ]),
+            CapabilityBinding::Session(session_id),
+            user,
+            session_id,
+            None,
+            "legacy-parent".into(),
+        )
+        .await
+        .unwrap()
+        .id
+        .0
+        .to_string();
+    let before = list_scope(&mut conn, 2, "user").await.len();
+
+    conn.send(&attenuate_frame(
+        3,
+        &parent,
+        &policy_of(&[
+            ("api.github.com", &[], Protocol::Https),
+            ("localhost", &[2222, 2223], Protocol::Ssh),
+        ]),
+        "kept",
+    ))
+    .await
+    .unwrap();
+    match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::AttenuateCapability(_)) => {}
+        other => panic!("an unchanged legacy row must not refuse the attenuation, got {other:?}"),
+    }
+    let with_child = list_scope(&mut conn, 4, "user").await.len();
+    assert_eq!(with_child, before + 1, "the narrowed child was stored");
+
+    conn.send(&attenuate_frame(
+        5,
+        &parent,
+        &policy_of(&[("localhost", &[2222], Protocol::Ssh)]),
+        "changed",
+    ))
+    .await
+    .unwrap();
+    let msg = expect_error(&mut conn, 5, error_codes::BAD_REQUEST).await;
+    assert!(msg.contains("localhost"), "{msg}");
+    assert_eq!(
+        list_scope(&mut conn, 6, "user").await.len(),
+        with_child,
+        "no changed-row child stored"
+    );
 
     drop(conn);
     h.shutdown().await;

@@ -1,0 +1,20 @@
+diff --git a/crates/proxenos-endpoint/src/serve.rs b/crates/proxenos-endpoint/src/serve.rs
+index 1776ce59..fc2c3641 100644
+--- a/crates/proxenos-endpoint/src/serve.rs
++++ b/crates/proxenos-endpoint/src/serve.rs
+@@ -233,13 +233,8 @@ impl ServeError {
+     /// [`ServeError::wire_reason`].
+     pub fn failover_eligible(&self) -> bool {
+         match self {
+-            ServeError::CredentialUnavailable(_)
+-            | ServeError::ConnectFailed(_)
+-            // A grant denial refuses this CANDIDATE. The chain walks on so a
+-            // seat granted local inference and not hosted still serves from a
+-            // local pool ranked below the hosted one; a chain with nothing
+-            // else left answers 403, never a laundered 502.
+-            | ServeError::EgressDenied(_) => true,
++            ServeError::CredentialUnavailable(_) | ServeError::ConnectFailed(_) => true,
++            ServeError::EgressDenied(_) => false,
+             ServeError::UnknownPool
+             | ServeError::NotRoutable
+             | ServeError::HostedExcluded

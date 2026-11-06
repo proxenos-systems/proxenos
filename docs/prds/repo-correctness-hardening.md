@@ -393,6 +393,9 @@ pools · **low**.
 > `init=/bin/sh`. **Deferred, named:** R23's durable half (the `arcbox-vz`
 > per-call start-completion sender) stays OPEN — severed on risk, not effort;
 > the reachable defect is closed by the shipped start-lock mitigation.
+> **Note (2026-11-01):** R23's durable half closed with #796: `proxenos-avf` completes each start
+> per VM, so the start lock is retired (the lock half); the detached start's ownership is kept,
+> pinned by `a_timed_out_start_still_completes_and_rolls_back` (the ownership half).
 
 The largest cluster, spanning all four sandbox backends. Grouped because the fixes
 share shape and should land with a cross-backend test.

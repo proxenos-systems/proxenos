@@ -1,0 +1,14 @@
+diff --git a/crates/proxenos-capabilities/src/engine.rs b/crates/proxenos-capabilities/src/engine.rs
+index 68fd0137..c91a318e 100644
+--- a/crates/proxenos-capabilities/src/engine.rs
++++ b/crates/proxenos-capabilities/src/engine.rs
+@@ -641,8 +641,7 @@ impl CapabilityEngine for CapabilityEngineImpl {
+                         "session close: revoking a root failed; it may still be live, the \
+                          rest are still revoked"
+                     );
+-                    first_err.get_or_insert(e);
+-                    continue;
++                    return Err(e);
+                 }
+             };
+             total += revoked.len() as u32;

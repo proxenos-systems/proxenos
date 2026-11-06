@@ -1,0 +1,19 @@
+diff --git a/crates/proxenos-endpoint/src/serve.rs b/crates/proxenos-endpoint/src/serve.rs
+index 92565fef..18d44f59 100644
+--- a/crates/proxenos-endpoint/src/serve.rs
++++ b/crates/proxenos-endpoint/src/serve.rs
+@@ -484,12 +484,12 @@ pub(crate) async fn serve_resolved(
+     //    armed seat unable to serve from its own GPU.
+     //  * an installed authorizer — `[grants]` absent or `off` leaves the
+     //    whole gate structurally dead (the `mesh_dialer` discipline).
+-    if let ServeConsumer::EndpointDispatch { requester } = consumer
++    if let ServeConsumer::EndpointDispatch { requester: _x } = consumer
+         && backend.sovereignty_default != SovereigntyClass::Local
+         && let Some(authorizer) = &state.egress_authorizer
+     {
+         let op = crate::egress_grant::EgressOp {
+-            requester,
++            requester: None,
+             provider: proxenos_pools::types::backend_kind_str(backend.kind).to_string(),
+             // VERBATIM. The host derivation is the daemon's, in the one place
+             // it can also be audited (see `EgressOp::endpoint_url`).

@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+index 4e9d3d1b..1658d3f3 100644
+--- a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
++++ b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+@@ -465,7 +465,7 @@ async fn run<S, SF, F, Fut>(
+                 return close(&ctx, reason(Exit::Stopped, paused_seen)).await;
+             }
+             Some(VmState::Error) => {
+-                return close(&ctx, reason(Exit::Error, paused_seen)).await;
++                return close(&ctx, reason(Exit::Stopped, paused_seen)).await;
+             }
+             Some(VmState::Paused) => paused_seen = true,
+             _ => {}

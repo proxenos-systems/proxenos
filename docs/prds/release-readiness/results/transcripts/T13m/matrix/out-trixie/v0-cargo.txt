@@ -1,0 +1,11 @@
+    Updating crates.io index
+error: failed to get `serde` as a dependency of package `m v0.1.0 (/tmp/tmp.slfrpzgbjF/cg.2xF6)`
+
+Caused by:
+  download of config.json failed
+
+Caused by:
+  failed to download from `https://index.crates.io/config.json`
+
+Caused by:
+  [56] Failure when receiving data from the peer (CONNECT tunnel failed, response 403)

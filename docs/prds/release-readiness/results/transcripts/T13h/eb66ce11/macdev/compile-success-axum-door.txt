@@ -1,0 +1,7 @@
+patch: .claude/splices-t13h/eb66ce11/X9-mesh-handler-takes-the-axum-door.patch
+command: cargo check -p proxenos-daemon
+exit code: 0
+
+    Checking proxenos-endpoint v0.31.0 (/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/crates/proxenos-endpoint)
+    Checking proxenos-daemon v0.31.0 (/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/crates/proxenos-daemon)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.40s

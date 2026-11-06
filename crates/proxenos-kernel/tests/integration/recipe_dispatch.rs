@@ -11,7 +11,7 @@
 #![cfg(unix)]
 
 use crate::handshake::{
-    Harness, HarnessSeams, expect_error, find_seeded_cap, open_session, recv_frame,
+    Harness, HarnessSeams, IssueHold, expect_error, find_seeded_cap, open_session, recv_frame,
 };
 use crate::recipe_launch::{FakeSandboxRegistry, host_proj, recipe};
 use proxenos_kernel::error_codes;
@@ -917,4 +917,371 @@ async fn a_shutdown_mid_setup_still_answers_a_setup_that_failed() {
         }
         other => panic!("expected the setup's refusal, got {other:?}"),
     }
+}
+
+/// `tag 92` with the workspace mount the fakes accept.
+fn submit_launch_frame(req_id: u64, cap: &str, recipe_id: &str) -> proto::ClientFrame {
+    proto::ClientFrame {
+        request_id: req_id,
+        body: Some(proto::client_frame::Body::SubmitLaunchRecipe(
+            proto::SubmitLaunchRecipeRequest {
+                request: Some(proto::LaunchRecipeRequest {
+                    capability_id: cap.to_owned(),
+                    recipe_id: recipe_id.to_owned(),
+                    mounts: vec![proto::RecipeLaunchMount {
+                        role: mount_role_to_proto(MountRole::Workspace) as i32,
+                        host_path: host_proj().to_string_lossy().into_owned(),
+                    }],
+                }),
+            },
+        )),
+    }
+}
+
+/// Wait (bounded) for the one session row to close; its close reason.
+async fn session_closed(pool: &sqlx::SqlitePool) -> Option<String> {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let (closed, reason) = sqlx::query_as::<_, (Option<String>, Option<String>)>(
+                "SELECT closed_at, close_reason FROM sessions",
+            )
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            if closed.is_some() {
+                return reason;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the session closed")
+}
+
+async fn live_session_caps(pool: &sqlx::SqlitePool) -> i64 {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM capabilities WHERE bound_to_session IS NOT NULL AND revoked_at IS NULL",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// owed/release-readiness/t13/11, the owed item's window: the async launch
+/// door's job has passed its `RecipeManage` check and reached its first
+/// pre-issue when the client goes. The session closes (revoke, then
+/// `session.closed`) while that mint is parked; released, the mint is refused
+/// and the launch stops there: nothing bound to the closed session is live,
+/// and no sandbox is created. Before the fix the mint landed live after the
+/// close, and the launch went on to create the sandbox.
+#[tokio::test]
+async fn an_async_launch_mints_nothing_after_its_client_is_gone() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let hold = IssueHold::default();
+    let h = Harness::start_with_seams(HarnessSeams {
+        hold_first_issue: Some(hold.clone()),
+        ..recipe_seams(Some(fake.clone()))
+    })
+    .await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
+    conn.send(&register_frame(3, &cap, "late-launch"))
+        .await
+        .unwrap();
+    let recipe_id = match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::RegisterRecipe(r)) => r.recipe_id,
+        other => panic!("expected RegisterRecipe, got {other:?}"),
+    };
+    conn.send(&submit_launch_frame(4, &cap, &recipe_id))
+        .await
+        .unwrap();
+    match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::SubmitLaunchRecipe(r)) => assert!(!r.job_id.is_empty()),
+        other => panic!("expected SubmitLaunchRecipe, got {other:?}"),
+    }
+    let wait = std::time::Duration::from_secs(5);
+    tokio::time::timeout(wait, hold.entered.notified())
+        .await
+        .expect("the job reached its first pre-issue");
+
+    drop(conn);
+    let pool = h.store.as_ref().expect("harness keeps its store").pool();
+    assert_eq!(
+        session_closed(pool).await.as_deref(),
+        Some("client_disconnect")
+    );
+
+    hold.release.notify_one();
+    tokio::time::timeout(wait, hold.returned.notified())
+        .await
+        .expect("the parked mint was answered");
+    let outcome = hold.outcome.lock().unwrap().clone();
+    assert_eq!(
+        outcome,
+        Some(Err("NotAuthorized".to_owned())),
+        "the closed session's mint is refused"
+    );
+    assert_eq!(
+        live_session_caps(pool).await,
+        0,
+        "nothing outlives the client"
+    );
+    assert!(
+        fake.creates.lock().unwrap().is_empty(),
+        "the launch stopped at its refused pre-issue"
+    );
+    h.shutdown().await;
+}
+
+/// owed/release-readiness/t13/11, the async door's setup command: a client
+/// gone while it runs stops it with `client_disconnected`, as the sync door's
+/// (t13/03). Unlike the sync door, the session does not wait for the job: it
+/// closes at once, its grants revoked, while the stopped exec winds down.
+#[tokio::test]
+async fn an_async_launch_setup_command_stops_when_its_client_is_gone() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = Harness::start_with_seams(recipe_seams(Some(fake.clone()))).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
+    conn.send(&register_frame(3, &cap, "held-async-launch"))
+        .await
+        .unwrap();
+    let recipe_id = match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::RegisterRecipe(r)) => r.recipe_id,
+        other => panic!("expected RegisterRecipe, got {other:?}"),
+    };
+    let hold = crate::recipe_launch::ExecHold::default();
+    fake.hold_next_exec(hold.clone());
+    conn.send(&submit_launch_frame(4, &cap, &recipe_id))
+        .await
+        .unwrap();
+    let wait = std::time::Duration::from_secs(5);
+    tokio::time::timeout(wait, hold.entered.notified())
+        .await
+        .expect("the setup command started");
+
+    drop(conn);
+    tokio::time::timeout(wait, hold.stopped.notified())
+        .await
+        .expect("the setup command's stop fired");
+    assert_eq!(
+        *hold.cause.lock().unwrap(),
+        Some(proxenos_sandbox::ExecStopCause::ClientDisconnected)
+    );
+    let pool = h.store.as_ref().expect("harness keeps its store").pool();
+    assert_eq!(
+        session_closed(pool).await.as_deref(),
+        Some("client_disconnect")
+    );
+    assert_eq!(
+        live_session_caps(pool).await,
+        0,
+        "no launch grant outlives the client"
+    );
+
+    hold.release.notify_one();
+    tokio::time::timeout(wait, async {
+        while hold.finished.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the stopped exec wound down");
+    assert_eq!(live_session_caps(pool).await, 0);
+    h.shutdown().await;
+}
+
+/// owed/release-readiness/t13/11, a shutdown: the async job's setup command is
+/// stopped with `DaemonShutdown`, the cause the sync door's stop carries,
+/// not as if its client had gone.
+#[tokio::test]
+async fn an_async_launch_setup_command_stops_with_daemon_shutdown_on_shutdown() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let h = Harness::start_with_seams(recipe_seams(Some(fake.clone()))).await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
+    conn.send(&register_frame(3, &cap, "shutdown-async-launch"))
+        .await
+        .unwrap();
+    let recipe_id = match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::RegisterRecipe(r)) => r.recipe_id,
+        other => panic!("expected RegisterRecipe, got {other:?}"),
+    };
+    let hold = crate::recipe_launch::ExecHold::default();
+    fake.hold_next_exec(hold.clone());
+    conn.send(&submit_launch_frame(4, &cap, &recipe_id))
+        .await
+        .unwrap();
+    let wait = std::time::Duration::from_secs(5);
+    tokio::time::timeout(wait, hold.entered.notified())
+        .await
+        .expect("the setup command started");
+
+    h.shutdown.cancel();
+    tokio::time::timeout(wait, hold.stopped.notified())
+        .await
+        .expect("the setup command's stop fired");
+    assert_eq!(
+        *hold.cause.lock().unwrap(),
+        Some(proxenos_sandbox::ExecStopCause::DaemonShutdown)
+    );
+    let pool = h.store.as_ref().expect("harness keeps its store").pool();
+    assert_eq!(
+        session_closed(pool).await.as_deref(),
+        Some("daemon_shutdown")
+    );
+    hold.release.notify_one();
+    drop(conn);
+    h.shutdown().await;
+}
+
+/// The launch's own grants (labelled `recipe_launch.*`): (total, revoked by
+/// the launch itself because its caller went away).
+async fn launch_caps(pool: &sqlx::SqlitePool) -> (i64, i64) {
+    sqlx::query_as(
+        "SELECT COUNT(*), \
+         COALESCE(SUM(revoke_reason = 'recipe_launch: its caller is gone'), 0) \
+         FROM capabilities WHERE label LIKE 'recipe_launch.%'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// owed/release-readiness/t13/22, the sync door (tag 84): a client gone while
+/// its launch mints its pre-issues never gets a create. The launch's check
+/// before the create sees the fired stop, revokes the pre-issues itself and
+/// stops; the session then closes `client_disconnect`. Before, the create ran
+/// and left a sandbox no one held.
+#[tokio::test]
+async fn a_sync_launch_whose_client_goes_during_its_pre_issues_never_creates() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let hold = IssueHold::default();
+    let h = Harness::start_with_seams(HarnessSeams {
+        hold_first_issue: Some(hold.clone()),
+        ..recipe_seams(Some(fake.clone()))
+    })
+    .await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
+    conn.send(&register_frame(3, &cap, "sync-stopped-launch"))
+        .await
+        .unwrap();
+    let recipe_id = match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::RegisterRecipe(r)) => r.recipe_id,
+        other => panic!("expected RegisterRecipe, got {other:?}"),
+    };
+    conn.send(&proto::ClientFrame {
+        request_id: 4,
+        body: Some(proto::client_frame::Body::LaunchRecipe(
+            proto::LaunchRecipeRequest {
+                capability_id: cap,
+                recipe_id,
+                mounts: vec![proto::RecipeLaunchMount {
+                    role: mount_role_to_proto(MountRole::Workspace) as i32,
+                    host_path: host_proj().to_string_lossy().into_owned(),
+                }],
+            },
+        )),
+    })
+    .await
+    .unwrap();
+    let wait = std::time::Duration::from_secs(5);
+    tokio::time::timeout(wait, hold.entered.notified())
+        .await
+        .expect("the launch reached its first pre-issue");
+    drop(conn);
+    // The door's watcher sees the EOF and fires the stop while the launch is
+    // parked; nothing outside the door can observe that, so give the local
+    // socket's EOF a moment to land before releasing.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    hold.release.notify_one();
+
+    let pool = h.store.as_ref().expect("harness keeps its store").pool();
+    assert_eq!(
+        session_closed(pool).await.as_deref(),
+        Some("client_disconnect")
+    );
+    assert!(
+        fake.creates.lock().unwrap().is_empty(),
+        "no create after the client went"
+    );
+    let (total, revoked_by_launch) = launch_caps(pool).await;
+    assert!(total > 0, "the pre-issues were minted");
+    assert_eq!(
+        revoked_by_launch, total,
+        "the launch revoked its own pre-issues"
+    );
+    h.shutdown().await;
+}
+
+/// owed/release-readiness/t13/22, the async door (tag 92), the gap before the
+/// seal: the teardown has fired the job's stop (step 8a) but its revoke has
+/// not sealed the session yet, so the job's pre-issues still mint. The check
+/// before the create sees the stop, revokes them itself and stops: no create,
+/// and nothing of the launch is live even before the close's revoke runs.
+#[tokio::test]
+async fn an_async_launch_minting_before_its_seal_never_creates() {
+    let fake = Arc::new(FakeSandboxRegistry::new(0));
+    let issue_hold = IssueHold::default();
+    let revoke_hold = IssueHold::default();
+    let h = Harness::start_with_seams(HarnessSeams {
+        hold_first_issue: Some(issue_hold.clone()),
+        hold_session_revoke: Some(revoke_hold.clone()),
+        ..recipe_seams(Some(fake.clone()))
+    })
+    .await;
+    let mut conn = h.connect().await;
+    open_session(&mut conn).await;
+    let cap = find_seeded_cap(&mut conn, 2, "recipe_manage").await;
+    conn.send(&register_frame(3, &cap, "async-stopped-launch"))
+        .await
+        .unwrap();
+    let recipe_id = match recv_frame(&mut conn).await.body {
+        Some(proto::server_frame::Body::RegisterRecipe(r)) => r.recipe_id,
+        other => panic!("expected RegisterRecipe, got {other:?}"),
+    };
+    conn.send(&submit_launch_frame(4, &cap, &recipe_id))
+        .await
+        .unwrap();
+    let wait = std::time::Duration::from_secs(5);
+    tokio::time::timeout(wait, issue_hold.entered.notified())
+        .await
+        .expect("the job reached its first pre-issue");
+    drop(conn);
+    tokio::time::timeout(wait, revoke_hold.entered.notified())
+        .await
+        .expect("the teardown fired the stop and reached its revoke");
+
+    issue_hold.release.notify_one();
+    let pool = h.store.as_ref().expect("harness keeps its store").pool();
+    let settled = tokio::time::timeout(wait, async {
+        loop {
+            let (total, revoked_by_launch) = launch_caps(pool).await;
+            if total > 0 && revoked_by_launch == total {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(
+        settled.is_ok(),
+        "the job revoked its own pre-issues before the close's revoke ran"
+    );
+    assert!(
+        fake.creates.lock().unwrap().is_empty(),
+        "no create after the client went"
+    );
+
+    revoke_hold.release.notify_one();
+    assert_eq!(
+        session_closed(pool).await.as_deref(),
+        Some("client_disconnect")
+    );
+    h.shutdown().await;
 }

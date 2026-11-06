@@ -88,7 +88,7 @@ prove nothing. The honest macOS analogue of the Linux landlock-escape test is th
 - **B. Bake the probe into the guest image** — dead: with no in-guest
   seccomp/landlock, there is nothing for the probe to observe.
 - **C. virtio-fs + writable scratch** — **done** (the shipped milestone). The
-  arcbox-vz `0.1.6` vendored crate fully exposes virtio-fs, so no further
+  arcbox-vz `0.1.6` vendored crate fully exposed virtio-fs, so no further
   arcbox-vz patch was needed.
 
 ## Cross-references

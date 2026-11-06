@@ -26,6 +26,12 @@
 //!   for writing / `truncate()` it. `/proc` is a writable mount the
 //!   process owns that file on, so only landlock's read-only rule on `/`
 //!   denies these, with `EACCES` (`WriteFile`; `Truncate`, ABI 3).
+//! - `clone-ns` — `clone(2)` with each `CLONE_NEW*` flag. The seccomp
+//!   profile allows `clone` only without those flags (future/0159), so each
+//!   must fail with `EPERM` while the flag sets glibc and musl use to fork,
+//!   spawn and start threads still reach the kernel; then one real
+//!   `clone(CLONE_NEWUSER)`, which a rootless container could otherwise
+//!   make. Exit 0 only when every row holds. See [`probe_clone_ns`].
 //! - `memhog` — allocate 4 MB chunks in a loop. The sandbox's
 //!   cgroup memory limit (64 MB in the test) should trigger an
 //!   OOM kill before the allocation completes; the binary should
@@ -46,9 +52,10 @@ fn main() {
         "rootfs-xattr" => probe_rootfs_xattr(),
         "proc-write" => probe_proc(false),
         "proc-truncate" => probe_proc(true),
+        "clone-ns" => probe_clone_ns(),
         "memhog" => probe_memhog(),
         _ => {
-            eprintln!("usage: seccomp-probe <keyctl|etc-write|etc-truncate|dev-create|rootfs-xattr|proc-write|proc-truncate|memhog>");
+            eprintln!("usage: seccomp-probe <keyctl|etc-write|etc-truncate|dev-create|rootfs-xattr|proc-write|proc-truncate|clone-ns|memhog>");
             2
         }
     };
@@ -247,4 +254,95 @@ fn probe_memhog() -> i32 {
     }
     eprintln!("memhog: allocated 1 GB without OOM; cgroup memory limit was not enforced");
     1
+}
+
+/// The errno the seccomp profile gives `clone` with a namespace flag.
+const NAMESPACE_ERRNO: i32 = libc::EPERM;
+
+/// Raw `clone(flags, 0, 0, 0, 0)`; returns the errno, or 0 if a child was
+/// created (the child `_exit`s at once and is reaped here).
+fn raw_clone(flags: libc::c_ulong) -> i32 {
+    // SAFETY: legacy clone with a null stack behaves like fork for the flag
+    // sets this probe passes without CLONE_VM; the child does nothing but
+    // `_exit`. The EINVAL rows never create a child (see `probe_clone_ns`).
+    let rc = unsafe { libc::syscall(libc::SYS_clone, flags, 0usize, 0usize, 0usize, 0usize) };
+    if rc == 0 {
+        // SAFETY: async-signal-safe exit of the child.
+        unsafe { libc::_exit(0) };
+    }
+    if rc > 0 {
+        let mut status = 0;
+        // SAFETY: waitpid on our own child; __WALL also reaps a child whose
+        // exit signal is not SIGCHLD.
+        unsafe { libc::waitpid(rc as libc::pid_t, &mut status, libc::__WALL) };
+        return 0;
+    }
+    std::io::Error::last_os_error().raw_os_error().unwrap_or(-1)
+}
+
+/// The `clone` rows. The discriminator: the kernel refuses `CLONE_SIGHAND`
+/// without `CLONE_VM` with `EINVAL` in `copy_process`'s first flag checks,
+/// before any capability or namespace work, and creates no child. So
+/// `clone(CLONE_NEW* | CLONE_SIGHAND)` answers `EPERM` when the seccomp rule
+/// refuses the namespace bit and `EINVAL` when it reaches the kernel,
+/// whatever this process's capabilities or the host's userns policy. The
+/// non-namespace rows (the flag sets glibc and musl pass for fork, threads
+/// and posix_spawn, each made invalid the same way) must still reach the
+/// kernel: they catch a rule that refuses more than the namespace bits.
+/// The last rows are real: a fork, a thread, and a nested user namespace.
+fn probe_clone_ns() -> i32 {
+    let sighand = libc::CLONE_SIGHAND as libc::c_ulong;
+    let namespace_bits: [(&str, libc::c_int); 7] = [
+        ("CLONE_NEWNS", libc::CLONE_NEWNS),
+        ("CLONE_NEWCGROUP", libc::CLONE_NEWCGROUP),
+        ("CLONE_NEWUTS", libc::CLONE_NEWUTS),
+        ("CLONE_NEWIPC", libc::CLONE_NEWIPC),
+        ("CLONE_NEWUSER", libc::CLONE_NEWUSER),
+        ("CLONE_NEWPID", libc::CLONE_NEWPID),
+        ("CLONE_NEWNET", libc::CLONE_NEWNET),
+    ];
+    let thread_set = (libc::CLONE_VM
+        | libc::CLONE_FS
+        | libc::CLONE_FILES
+        | libc::CLONE_THREAD
+        | libc::CLONE_SYSVSEM
+        | libc::CLONE_SETTLS
+        | libc::CLONE_PARENT_SETTID
+        | libc::CLONE_CHILD_CLEARTID
+        | libc::CLONE_DETACHED) as libc::c_ulong; // minus CLONE_SIGHAND: THREAD needs it
+    let spawn_set = (libc::CLONE_VM | libc::CLONE_VFORK | libc::CLONE_THREAD | libc::SIGCHLD)
+        as libc::c_ulong; // posix_spawn's set plus THREAD without SIGHAND
+    let fork_set = (libc::CLONE_CHILD_SETTID | libc::CLONE_CHILD_CLEARTID | libc::SIGCHLD)
+        as libc::c_ulong
+        | sighand; // glibc fork's set plus SIGHAND without VM
+
+    let mut failures = 0;
+    let mut row = |label: &str, got: i32, want: i32| {
+        if got == want {
+            eprintln!("clone-ns: {label}: errno={got} as expected");
+        } else {
+            eprintln!("clone-ns: {label}: errno={got}, expected {want}");
+            failures += 1;
+        }
+    };
+    for (name, bit) in namespace_bits {
+        row(
+            &format!("{name}|CLONE_SIGHAND"),
+            raw_clone(bit as libc::c_ulong | sighand),
+            NAMESPACE_ERRNO,
+        );
+    }
+    row("CLONE_SIGHAND", raw_clone(sighand), libc::EINVAL);
+    row("thread set without SIGHAND", raw_clone(thread_set), libc::EINVAL);
+    row("posix_spawn set with THREAD", raw_clone(spawn_set), libc::EINVAL);
+    row("fork set with SIGHAND", raw_clone(fork_set), libc::EINVAL);
+    row("fork (clone SIGCHLD)", raw_clone(libc::SIGCHLD as libc::c_ulong), 0);
+    let thread = std::thread::spawn(|| 7).join();
+    row("thread spawn", if matches!(thread, Ok(7)) { 0 } else { -1 }, 0);
+    row(
+        "real CLONE_NEWUSER|SIGCHLD",
+        raw_clone((libc::CLONE_NEWUSER | libc::SIGCHLD) as libc::c_ulong),
+        NAMESPACE_ERRNO,
+    );
+    if failures == 0 { 0 } else { 1 }
 }

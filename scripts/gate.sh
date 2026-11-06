@@ -17,12 +17,12 @@
 #                            checks (~6 s warm; ALSO run by the full tier)
 #
 # `fast` is for quick iteration during a change; the FULL gate is what a commit
-# must pass. The test gate uses cargo-nextest when present (honoring the
-# serial-sandboxes group in .config/nextest.toml). The full tier ALSO runs
-# `cargo test --doc` — nextest does not run doctests, and the workspace's
-# executable doctests are normative compile_fail structural guards. Both tiers
-# fall back to `cargo test --workspace` (doctests included) when nextest is not
-# installed.
+# must pass. The test gate runs cargo-nextest, the workspace runner (honoring
+# the serial-sandboxes group in .config/nextest.toml); without it, full and
+# fast refuse (exit 2) rather than fall back to plain `cargo test`, which is
+# not a supported path for the workspace (.config/nextest.toml). The full tier
+# ALSO runs `cargo test --doc` — nextest does not run doctests, and the
+# workspace's executable doctests are normative compile_fail structural guards.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -31,6 +31,14 @@ case "$tier" in
   full|fast|avf|win|app) ;;
   *) echo "usage: gate.sh [full|fast|avf|win|app]  (got: $tier)" >&2; exit 2 ;;
 esac
+# nextest is the workspace runner (.config/nextest.toml): refuse before any
+# work rather than after a cold clippy, as the avf tier does for itself.
+if [ "$tier" = full ] || [ "$tier" = fast ]; then
+  command -v cargo-nextest >/dev/null 2>&1 || {
+    echo "gate.sh needs cargo-nextest (the workspace runner): cargo install cargo-nextest --locked" >&2
+    exit 2
+  }
+fi
 
 failed=0
 run() {
@@ -295,19 +303,25 @@ run "clippy" cargo clippy "${workspace[@]}" --all-targets -- -D warnings
 # cannot red the gate. Measured 13.5 s cold, ~1.4 s warm (its own target/).
 run "spike (ceremony tools)" cargo check --manifest-path spikes/iroh-mesh/Cargo.toml \
   --lib --bin mesh-root --example verify_snapshot --example verify_grant_set --example dump_members
-if command -v cargo-nextest >/dev/null 2>&1; then
-  # macOS only: pre-warm the freshly-built test binaries at bounded concurrency
-  # so the kernel's first-exec security assessment doesn't thrash syspolicyd
-  # under nextest's concurrent `--list` enumeration (a multi-minute wedge
-  # otherwise). No-op on every other host. See the script header for the why.
-  scripts/warm-macos-test-binaries.sh default || true
-  run "test (nextest)" cargo nextest run "${workspace[@]}"
-  if [ "$tier" = full ]; then
-    run "doctests"     cargo test --doc "${workspace[@]}"
-  fi
-else
-  echo "NOTE  cargo-nextest not found; using cargo test --workspace (doctests included)"
-  run "test"           cargo test "${workspace[@]}"
+# The ceremony tools' pins: the composer's --mint/--adopt refusals and write
+# order, and coord-publish's revocation exit, --target and --previous refusals
+# and no-reload advice (future/0056 items 1 and 5). The check above only
+# compiles them, so without this a later edit could undo one with every lane
+# green (operator ruling grant-plane-17). An integration test makes cargo
+# build every bin the package declares (for CARGO_BIN_EXE_*), so the 13
+# historical harness and probe bins are `required-features = ["harness"]`
+# (grant-plane-25): this builds only the lib, mesh-root and coord-publish, and
+# a dead experiment bin cannot red the gate. ~2.2 s warm on mac-dev.
+run "spike pins (ceremony tools)" cargo test --manifest-path spikes/iroh-mesh/Cargo.toml \
+  --lib --test compose_mint --test coord_publish_hosted
+# macOS only: pre-warm the freshly-built test binaries at bounded concurrency
+# so the kernel's first-exec security assessment doesn't thrash syspolicyd
+# under nextest's concurrent `--list` enumeration (a multi-minute wedge
+# otherwise). No-op on every other host. See the script header for the why.
+scripts/warm-macos-test-binaries.sh default || true
+run "test (nextest)" cargo nextest run "${workspace[@]}"
+if [ "$tier" = full ]; then
+  run "doctests"     cargo test --doc "${workspace[@]}"
 fi
 if [ "$tier" = full ]; then
   run "doc" env RUSTDOCFLAGS="-D warnings" cargo doc --no-deps "${workspace[@]}"

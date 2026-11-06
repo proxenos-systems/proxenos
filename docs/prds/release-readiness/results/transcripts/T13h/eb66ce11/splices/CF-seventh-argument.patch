@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-daemon/src/inference.rs b/crates/proxenos-daemon/src/inference.rs
+index 0caa2861..786f8622 100644
+--- a/crates/proxenos-daemon/src/inference.rs
++++ b/crates/proxenos-daemon/src/inference.rs
+@@ -381,6 +381,7 @@ impl InferenceHandler for KernelInferenceHandler {
+             true,
+             &forward_headers,
+             &Bytes::from(body),
++            (),
+         )
+         .await
+         {

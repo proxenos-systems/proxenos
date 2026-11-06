@@ -1,0 +1,43 @@
+diff --git a/crates/proxenos-daemon/src/inference.rs b/crates/proxenos-daemon/src/inference.rs
+index 0caa2861..240d435d 100644
+--- a/crates/proxenos-daemon/src/inference.rs
++++ b/crates/proxenos-daemon/src/inference.rs
+@@ -37,7 +37,7 @@ use proxenos_audit::AuditLog;
+ use proxenos_capabilities::CapabilityGrant;
+ use proxenos_endpoint::{
+     ApiFlavor, EndpointState, MeshDialError, MeshInferenceDialer, MeshInferenceRequest,
+-    MeshInferenceResponse, ServeBody, resolve_serve_target, serve_target,
++    MeshInferenceResponse, ServeBody, resolve_serve_target,
+ };
+ use proxenos_ipc::MeshId;
+ use proxenos_kernel::a2a::encode_delegated_grant;
+@@ -374,13 +374,16 @@ impl InferenceHandler for KernelInferenceHandler {
+         // the backend produces them; the requester's edge buffers for its
+         // own stream=false client), so `stream: true` here regardless of
+         // the client flag; `header.stream` is the AUDITED value.
+-        let reply = match serve_target(
++        let reply = match proxenos_endpoint::mesh_door(
+             &self.endpoint,
+             &target,
+             flavor,
+             true,
+             &forward_headers,
+             &Bytes::from(body),
++            proxenos_endpoint::ServeConsumer::EndpointDispatch {
++                requester: Some(proxenos_types::SandboxId(uuid::Uuid::nil())),
++            },
+         )
+         .await
+         {
+diff --git a/crates/proxenos-endpoint/src/lib.rs b/crates/proxenos-endpoint/src/lib.rs
+index 48fe1e83..79ed374d 100644
+--- a/crates/proxenos-endpoint/src/lib.rs
++++ b/crates/proxenos-endpoint/src/lib.rs
+@@ -57,6 +57,7 @@ pub use models::models_list_body;
+ pub use serve::{
+     ByteStreamError, GuardedByteStream, ServeBody, ServeConsumer, ServeError, ServeReply,
+     ServeTarget, resolve_serve_target, serve_target, serve_target_as,
++    serve_target_as as mesh_door,
+ };
+ pub use state::{EndpointState, dispatch_client};
+ // The wire flavor lives in the routing crate (the filter owner); re-exported here

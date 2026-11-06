@@ -1,0 +1,12 @@
+diff --git a/scripts/fuzz.sh b/scripts/fuzz.sh
+index 51172c29..c520c55d 100755
+--- a/scripts/fuzz.sh
++++ b/scripts/fuzz.sh
+@@ -187,7 +187,6 @@ replay() {
+   extract_seed_archive "$FUZZ_DIR" "$target"
+   local corpora=()
+   if [ -n "$SEED_ARCHIVE_DIR" ]; then
+-    corpora=("$dir" "$SEED_ARCHIVE_DIR")
+     local harvested
+     harvested=$(seed_count "$SEED_ARCHIVE_DIR") \
+       || instrument "could not enumerate the extracted seed archive of $target" "check python3 on PATH"

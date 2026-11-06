@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-avf/src/config.rs b/crates/proxenos-avf/src/config.rs
+index 1f530403..7cf1f0ea 100644
+--- a/crates/proxenos-avf/src/config.rs
++++ b/crates/proxenos-avf/src/config.rs
+@@ -150,6 +150,7 @@ pub(crate) unsafe fn attach_console(
+                 Some(&read_handle),
+                 Some(&write_handle),
+             );
++        std::mem::forget(attachment.clone());
+         let serial = VZVirtioConsoleDeviceSerialPortConfiguration::new();
+         serial.setAttachment(Some(&attachment));
+         config.setSerialPorts(&NSArray::from_retained_slice(&[Retained::into_super(

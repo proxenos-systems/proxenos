@@ -1,7 +1,7 @@
 # proxenos-hcs
 
 Windows Host Compute Service (HCS) + HvSocket binding for the native-Windows
-sandbox backend — the Windows twin of the vendored macOS `arcbox-vz` AVF binding
+sandbox backend — the Windows twin of `proxenos-avf`, the macOS AVF binding
 (v1.0/phase-12 M12.2).
 
 > Defining property: **this crate is the only place HCS / WinSock `AF_HYPERV`

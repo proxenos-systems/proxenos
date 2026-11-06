@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+index 3ce278cf..693b71a6 100644
+--- a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
++++ b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+@@ -1508,7 +1508,7 @@ impl NativeMacOsVmBackend {
+             .get(&sandbox_id)
+             .is_some_and(|active| active.harness_image);
+         if harness_image {
+-            self.control.flush_harness_image(sandbox_id).await;
++            // SPLICE S5: no destroy flush
+         }
+         let closed = self
+             .close_vm_with(sandbox_id, |vm, gate| async move {

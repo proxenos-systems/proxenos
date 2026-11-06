@@ -1,0 +1,99 @@
+2026-10-30T18:43:16-0700 start head bed061ec95ee14e75ef10ec52ee7509349599f16
+2026-10-30T18:43:16-0700 CONTROL (hermetic) on the unspliced head
+20261031-014316Z-79380-000000
+suite discriminate: VIOLATED (strong evidence, 6.3s, tool exit 0)
+tests: 1 run, 1 passed, 0 failed, 0 skipped
+run 20261031-014316Z-79380-000000
+full output: .panoptest/runs/20261031-014316Z-79380-000000/
+2026-10-30T18:43:23-0700 CONTROL copied run 20261031-014316Z-79380-000000
+2026-10-30T18:43:23-0700 CONTROL panoptest exit=2 run=20261031-014316Z-79380-000000 filter=test(/(^|::)no_daemon_source_calls_the_consumer_choosing_serve_door$/)
+2026-10-30T18:43:23-0700 CONTROL (hermetic) on the unspliced head
+20261031-014323Z-80190-000000
+suite discriminate: VIOLATED (strong evidence, 58.7s, tool exit 0)
+tests: 844 run, 844 passed, 0 failed, 0 skipped
+run 20261031-014323Z-80190-000000
+full output: .panoptest/runs/20261031-014323Z-80190-000000/
+2026-10-30T18:44:21-0700 CONTROL copied run 20261031-014323Z-80190-000000
+2026-10-30T18:44:21-0700 CONTROL panoptest exit=2 run=20261031-014323Z-80190-000000 filter=package(proxenos-daemon) | package(proxenos-endpoint)
+2026-10-30T18:44:21-0700 X3b2 apply .claude/splices-t13h/bed061ec/X3b2-mesh-handler-calls-the-hidden-door.patch sha256 5705ecfc0c56111567e6a22fe5e59512aef8122a2c2ba7815f539516312ac257
+2026-10-30T18:44:21-0700 X3b2 spliced sha256 39dd3ff66fc6727142cfa460c4c5d291b5c69a95e28e41d93a7a187ef0451dcb
+20261031-014421Z-92478-000000
+suite discriminate: MET (strong evidence, 8.6s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261031-014421Z-92478-000000
+full output: .panoptest/runs/20261031-014421Z-92478-000000/
+2026-10-30T18:44:30-0700 X3b2 copied run 20261031-014421Z-92478-000000
+2026-10-30T18:44:30-0700 X3b2 panoptest exit=0 run=20261031-014421Z-92478-000000 filter=test(/(^|::)no_daemon_source_calls_the_consumer_choosing_serve_door$/)
+2026-10-30T18:44:30-0700 X3b2 reversed sha256 9a3a48918d8717844856268dc4b28542a0e979917d211551c4c4bbe8d966dea8
+2026-10-30T18:44:30-0700 A1 apply .claude/splices-t13h/bed061ec/A1-alias-still-names-the-door.patch sha256 a1e5a414ad408630b34ed3b31ebfba05efc329d38be7398c80728d027a3ff224
+2026-10-30T18:44:30-0700 A1 spliced sha256 7216b370ed66c485d54c50347de27a07ef519b4f885aacbaf26bdf46f3602f7e
+20261031-014430Z-93036-000000
+suite discriminate: MET (strong evidence, 8.2s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261031-014430Z-93036-000000
+full output: .panoptest/runs/20261031-014430Z-93036-000000/
+2026-10-30T18:44:38-0700 A1 copied run 20261031-014430Z-93036-000000
+2026-10-30T18:44:38-0700 A1 panoptest exit=0 run=20261031-014430Z-93036-000000 filter=test(/(^|::)no_daemon_source_calls_the_consumer_choosing_serve_door$/)
+2026-10-30T18:44:38-0700 A1 reversed sha256 9a3a48918d8717844856268dc4b28542a0e979917d211551c4c4bbe8d966dea8
+2026-10-30T18:44:38-0700 Y2 apply .claude/splices-t13h/bed061ec/Y2-own-call-needle-reads-nothing.patch sha256 754408779864845fbb926e74f01931a2c6e91135701a11dc9464635f024f364b
+2026-10-30T18:44:38-0700 Y2 spliced sha256 0f0e9b396afcd1d4eb6af571a9cfae4819a7bffd1bf56f68417be5e9fc86a50b
+20261031-014438Z-93584-000000
+suite discriminate: MET (strong evidence, 8.6s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261031-014438Z-93584-000000
+full output: .panoptest/runs/20261031-014438Z-93584-000000/
+2026-10-30T18:44:47-0700 Y2 copied run 20261031-014438Z-93584-000000
+2026-10-30T18:44:47-0700 Y2 panoptest exit=0 run=20261031-014438Z-93584-000000 filter=test(/(^|::)no_daemon_source_calls_the_consumer_choosing_serve_door$/)
+2026-10-30T18:44:47-0700 Y2 reversed sha256 e98e7f165054d0a51c815f3f42b5e190f4ec006bbadbc24722d97b9856ef8562
+2026-10-30T18:44:47-0700 Y2c apply .claude/splices-t13h/bed061ec/Y2c-walker-returns-no-files.patch sha256 2f4b6549524f53a5c46f580777a0fb319debd0dcf461dfeab45435f28e83d1c6
+2026-10-30T18:44:47-0700 Y2c spliced sha256 58c18b319e22e801029f38420d71968025fcaec91b2370c99f5bb19cf231f15c
+20261031-014447Z-94019-000000
+suite discriminate: MET (strong evidence, 5.9s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261031-014447Z-94019-000000
+full output: .panoptest/runs/20261031-014447Z-94019-000000/
+2026-10-30T18:44:53-0700 Y2c copied run 20261031-014447Z-94019-000000
+2026-10-30T18:44:53-0700 Y2c panoptest exit=0 run=20261031-014447Z-94019-000000 filter=test(/(^|::)no_daemon_source_calls_the_consumer_choosing_serve_door$/)
+2026-10-30T18:44:53-0700 Y2c reversed sha256 e98e7f165054d0a51c815f3f42b5e190f4ec006bbadbc24722d97b9856ef8562
+2026-10-30T18:44:53-0700 D1 apply .claude/splices-t13h/bed061ec/D1-door-through-a-non-rs-include.patch sha256 1713c450f9112d51c79e1e899a98ea7f8bfe3ef71e59611e65b6e9ad0e91c221
+2026-10-30T18:44:53-0700 D1 spliced sha256 f00943d480fa76107ae4877d708dc20f91779c888a54ffadc8c3a86faed721f7
+20261031-014453Z-94476-000000
+suite discriminate: VIOLATED (strong evidence, 1m07s, tool exit 0)
+tests: 844 run, 844 passed, 0 failed, 0 skipped
+run 20261031-014453Z-94476-000000
+full output: .panoptest/runs/20261031-014453Z-94476-000000/
+2026-10-30T18:46:01-0700 D1 copied run 20261031-014453Z-94476-000000
+2026-10-30T18:46:01-0700 D1 panoptest exit=2 run=20261031-014453Z-94476-000000 filter=package(proxenos-daemon) | package(proxenos-endpoint)
+2026-10-30T18:46:01-0700 D1 reversed sha256 9a3a48918d8717844856268dc4b28542a0e979917d211551c4c4bbe8d966dea8
+2026-10-30T18:46:01-0700 D2 apply .claude/splices-t13h/bed061ec/D2-door-through-an-include-outside-src.patch sha256 1aac869000649b882f410712c95a34186157f8122bbeac4cd290ade82a767d13
+2026-10-30T18:46:01-0700 D2 spliced sha256 12f7b855179808096c82888e4338f6a1a3029007129243959e79b90a93dd319b
+20261031-014601Z-8483-000000
+suite discriminate: VIOLATED (strong evidence, 8.0s, tool exit 0)
+tests: 1 run, 1 passed, 0 failed, 0 skipped
+run 20261031-014601Z-8483-000000
+full output: .panoptest/runs/20261031-014601Z-8483-000000/
+2026-10-30T18:46:09-0700 D2 copied run 20261031-014601Z-8483-000000
+2026-10-30T18:46:09-0700 D2 panoptest exit=2 run=20261031-014601Z-8483-000000 filter=test(/(^|::)no_daemon_source_calls_the_consumer_choosing_serve_door$/)
+2026-10-30T18:46:09-0700 D2 reversed sha256 9a3a48918d8717844856268dc4b28542a0e979917d211551c4c4bbe8d966dea8
+2026-10-30T18:46:09-0700 D3 apply .claude/splices-t13h/bed061ec/D3-door-through-an-endpoint-reexport.patch sha256 7546a268082fe467796b9f613a839b08ad805cc3d272d27415f418727abdeaa4
+2026-10-30T18:46:09-0700 D3 spliced sha256 4a5cd2a9d902036cc3a4467009318d19d93ff41d94aed328d9542e14ca94843b
+20261031-014609Z-9167-000000
+suite discriminate: VIOLATED (strong evidence, 1m08s, tool exit 0)
+tests: 844 run, 844 passed, 0 failed, 0 skipped
+run 20261031-014609Z-9167-000000
+full output: .panoptest/runs/20261031-014609Z-9167-000000/
+2026-10-30T18:47:18-0700 D3 copied run 20261031-014609Z-9167-000000
+2026-10-30T18:47:18-0700 D3 panoptest exit=2 run=20261031-014609Z-9167-000000 filter=package(proxenos-daemon) | package(proxenos-endpoint)
+2026-10-30T18:47:18-0700 D3 reversed sha256 9a3a48918d8717844856268dc4b28542a0e979917d211551c4c4bbe8d966dea8
+2026-10-30T18:47:18-0700 D4 apply .claude/splices-t13h/bed061ec/D4-door-hidden-by-a-cr-string.patch sha256 7578db962926a0554618558c66b717eb75a2bc5ddaf60daa2b8586c2ce7c60e3
+2026-10-30T18:47:18-0700 D4 spliced sha256 b536e4c59b9ad1e9c4f2362955cdd2701276479dae4f3c29d88c4a30e6d09ddc
+20261031-014718Z-22190-000000
+suite discriminate: VIOLATED (strong evidence, 1m07s, tool exit 0)
+tests: 844 run, 844 passed, 0 failed, 0 skipped
+run 20261031-014718Z-22190-000000
+full output: .panoptest/runs/20261031-014718Z-22190-000000/
+2026-10-30T18:48:26-0700 D4 copied run 20261031-014718Z-22190-000000
+2026-10-30T18:48:26-0700 D4 panoptest exit=2 run=20261031-014718Z-22190-000000 filter=package(proxenos-daemon) | package(proxenos-endpoint)
+2026-10-30T18:48:26-0700 D4 reversed sha256 9a3a48918d8717844856268dc4b28542a0e979917d211551c4c4bbe8d966dea8
+2026-10-30T18:48:26-0700 crates byte-identical to HEAD
+2026-10-30T18:48:26-0700 end

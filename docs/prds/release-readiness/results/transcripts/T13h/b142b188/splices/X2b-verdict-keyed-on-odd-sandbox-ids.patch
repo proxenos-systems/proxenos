@@ -1,0 +1,21 @@
+diff --git a/crates/proxenos-daemon/src/grants/egress.rs b/crates/proxenos-daemon/src/grants/egress.rs
+index 56e0e310..63c11053 100644
+--- a/crates/proxenos-daemon/src/grants/egress.rs
++++ b/crates/proxenos-daemon/src/grants/egress.rs
+@@ -159,6 +159,16 @@ struct OwnedEgressOp {
+ impl EgressAuthorizer for GrantEgressAuthorizer {
+     async fn authorize_egress(&self, op: &EgressOp) -> EgressVerdict {
+         let advisory = self.plane.posture() == EnforcePosture::Audit;
++        if op.requester.is_some_and(|s| s.0.as_u128() & 1 == 1) {
++            return self
++                .record(
++                    Verdict::Deny(DenyReason::NoMatchingGrant),
++                    false,
++                    advisory,
++                    op.requester,
++                )
++                .await;
++        }
+         let Some(endpoint_host) = egress_endpoint_host(&op.endpoint_url) else {
+             // Structurally unreachable (see `egress_endpoint_host`); a WARN
+             // rather than a silent deny, because reaching it means the

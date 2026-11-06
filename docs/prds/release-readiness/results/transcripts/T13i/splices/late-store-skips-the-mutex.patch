@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+index 61515b37..14177321 100644
+--- a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
++++ b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+@@ -1726,7 +1726,7 @@ fn record_destroy_stop(
+ /// changes nothing: the t13/40 label window, serialized. Pinned by
+ /// `a_late_store_waits_for_the_cleanup_mutex`.
+ pub(super) async fn store_under_gate(gate: Arc<ExitGate>, store: impl FnOnce() + Send) {
+-    let _guard = gate.cleanup_in_progress.lock().await;
++    let _ = &gate;
+     store();
+ }
+ 

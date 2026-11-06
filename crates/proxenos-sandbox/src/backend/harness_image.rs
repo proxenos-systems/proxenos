@@ -7,7 +7,9 @@
 //! as the guest's second writable block device and formatted/mounted ext4 by
 //! the guest entrypoint. The host creates, checks, locks and attaches the
 //! file and NOTHING else: no host code mounts, parses, fscks or
-//! format-probes its contents. Whether a launch formats it is decided here,
+//! format-probes its contents, except AVF's framework, which picks the
+//! container format from the file's bytes at attach (owed
+//! release-readiness/t4/15; the AVF attach is off). Whether a launch formats it is decided here,
 //! from the host's own facts (it created the file now, or the file has no
 //! allocated block), never from the bytes.
 //!
@@ -50,7 +52,6 @@ impl ImageFormat {
 /// never probes for one); the guest path carries no `:` (the create doors'
 /// guest-path validation), and a UUID is hex and `-`, so the token is one
 /// kernel-cmdline word.
-#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(dead_code))]
 pub(crate) fn disk_token(
     index: usize,
     dev: &str,
@@ -99,14 +100,20 @@ impl FirecrackerAttach {
     }
 }
 
+/// The guest device node of AVF's harness image: the second virtio-blk
+/// device, after the read-only root disk's `/dev/vda` (the AVF build, off
+/// behind [`crate::spec::AVF_HARNESS_IMAGE`]).
+pub(crate) const AVF_IMAGE_DEVICE: &str = "/dev/vdb";
+
 /// An opened, checked and locked harness image (Firecracker and AVF).
 #[cfg(unix)]
-#[cfg_attr(target_os = "macos", allow(dead_code))]
 #[derive(Debug)]
 pub(crate) struct OpenedImage {
     /// The descriptor holding the exclusive `flock`. Closing it — never
     /// `LOCK_UN`, which would also drop a copy a child inherited — is the
-    /// only release.
+    /// only release, with one exception: AVF unlocks it so the framework's
+    /// own lock can be taken, then keeps it open to check that lock after
+    /// the start (`O_CLOEXEC`, never shared, so no inherited copy exists).
     pub(crate) fd: std::os::fd::OwnedFd,
     /// `Some` when this launch must format: the file was created now, or
     /// it has no allocated block (a create that crashed before the guest's
@@ -119,7 +126,6 @@ pub(crate) struct OpenedImage {
 /// another proxd"); a file that is not this daemon's image to adopt is
 /// `InvalidSpec`, naming the path and "delete it to reset".
 #[cfg(unix)]
-#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) fn open_and_lock(path: &Path) -> Result<OpenedImage, SandboxError> {
     use rustix::fs::{FileType, FlockOperation, Mode, OFlags};
     let not_adoptable = |why: &str| {
@@ -185,6 +191,71 @@ pub(crate) fn open_and_lock(path: &Path) -> Result<OpenedImage, SandboxError> {
         fd,
         format: fresh.then(ImageFormat::fresh),
     })
+}
+
+/// AVF's R5, the half after the pre-check: an image whose lock is released so
+/// the framework can take its own, with the descriptor kept to check that the
+/// framework's lock is on THIS file once the VM has started. The framework
+/// attaches by path (no initializer takes a descriptor for a regular file), so
+/// the path could name another file by the time it opens it.
+#[cfg(target_os = "macos")]
+#[derive(Debug)]
+pub(crate) struct ReleasedImage(std::os::fd::OwnedFd);
+
+#[cfg(target_os = "macos")]
+impl OpenedImage {
+    /// Release the lock and keep the descriptor. `LOCK_UN` rather than the
+    /// close the field's doc otherwise insists on: the descriptor is
+    /// `O_CLOEXEC` and never shared, so no inherited copy loses a lock.
+    pub(crate) fn release_for_attach(self) -> Result<ReleasedImage, SandboxError> {
+        rustix::fs::flock(&self.fd, rustix::fs::FlockOperation::Unlock)
+            .map_err(|e| SandboxError::Backend(format!("harness image flock unlock: {e}")))?;
+        Ok(ReleasedImage(self.fd))
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl ReleasedImage {
+    /// After the start: the framework holds its lock on the file it opened, so
+    /// this descriptor must find the lock HELD on the file the pre-check judged.
+    /// That shows SOME holder has the judged file, not that the holder is the
+    /// framework: a same-uid process holding the judged inode's descriptor across
+    /// a swap would pass it (a recorded residual of #804's review). A lock it CAN take has two readings
+    /// this check cannot tell apart: the path named another file when the
+    /// framework opened it, or the framework took no flock-visible lock on it.
+    /// Both refuse, as `Backend` (not the caller's spec), and the lock taken drops
+    /// with the descriptor. Any other answer fails closed the same way. Consumes
+    /// the descriptor either way. (On macOS 27 the framework's lock is
+    /// flock-visible when the start returns: the live W5 leg passes this check.)
+    pub(crate) fn confirm_held_by_attach(self, path: &Path) -> Result<(), SandboxError> {
+        held_by_attach(
+            rustix::fs::flock(
+                &self.0,
+                rustix::fs::FlockOperation::NonBlockingLockExclusive,
+            ),
+            path,
+        )
+    }
+}
+
+/// The post-start check's decision over its `flock` answer, lifted so each arm is
+/// table-pinned (`held_by_attach_table`): `EWOULDBLOCK` (the judged file is held)
+/// passes; a lock taken refuses as "not held"; any other errno refuses as the
+/// check's own failure. Both refusals are `Backend` and fail closed.
+#[cfg(target_os = "macos")]
+fn held_by_attach(flock: rustix::io::Result<()>, path: &Path) -> Result<(), SandboxError> {
+    match flock {
+        Err(rustix::io::Errno::WOULDBLOCK) => Ok(()),
+        Ok(()) => Err(SandboxError::Backend(format!(
+            "the harness image {} is not held by the VM after its start: it was replaced \
+             while the VM opened it, or the framework took no lock on it; the launch is \
+             refused",
+            path.display()
+        ))),
+        Err(e) => Err(SandboxError::Backend(format!(
+            "harness image lock check after start: {e}"
+        ))),
+    }
 }
 
 #[cfg(test)]
@@ -328,6 +399,67 @@ mod tests {
                 matches!(&err, SandboxError::InvalidSpec(m) if m.contains("size")),
                 "{err}"
             );
+        }
+
+        /// AVF's verify-after-start (R5, Q-a). A second open file description
+        /// holding the lock stands in for the framework's: while it holds the
+        /// judged file, the check passes; with no holder, or a holder on a file
+        /// put at the path after the release, the check refuses.
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn the_attach_check_passes_only_while_the_judged_file_is_held() {
+            let tmp = TempDir::new().unwrap();
+            let path = image(&tmp);
+
+            let released = open_and_lock(&path).unwrap().release_for_attach().unwrap();
+            let framework = open_and_lock(&path).expect("the release frees the lock");
+            released
+                .confirm_held_by_attach(&path)
+                .expect("held by the stand-in on the judged file");
+            drop(framework);
+
+            let released = open_and_lock(&path).unwrap().release_for_attach().unwrap();
+            let err = released.confirm_held_by_attach(&path).unwrap_err();
+            assert!(
+                matches!(&err, SandboxError::Backend(m) if m.contains("was replaced")),
+                "nobody holds the judged file: {err}"
+            );
+
+            let released = open_and_lock(&path).unwrap().release_for_attach().unwrap();
+            let other = tmp.path().join("other");
+            drop(open_and_lock(&other).unwrap());
+            std::fs::rename(&other, &path).unwrap();
+            let framework = open_and_lock(&path).expect("the replacement is free");
+            let err = released.confirm_held_by_attach(&path).unwrap_err();
+            assert!(
+                matches!(&err, SandboxError::Backend(m) if m.contains("was replaced")),
+                "the holder holds a replacement, not the judged file: {err}"
+            );
+            drop(framework);
+        }
+
+        /// Each arm of the post-start decision, by the `flock` answer: held
+        /// passes, a lock taken refuses "not held", any other errno refuses as the
+        /// check's own failure, distinct from "not held".
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn held_by_attach_table() {
+            let path = std::path::Path::new("/c/rid/harness_image");
+            assert!(super::super::held_by_attach(Err(rustix::io::Errno::WOULDBLOCK), path).is_ok());
+            match super::super::held_by_attach(Ok(()), path) {
+                Err(SandboxError::Backend(m)) => {
+                    assert!(m.contains("is not held by the VM after its start"), "{m}");
+                    assert!(m.contains("/c/rid/harness_image"), "{m}");
+                }
+                other => panic!("a lock taken must refuse as not held: {other:?}"),
+            }
+            match super::super::held_by_attach(Err(rustix::io::Errno::BADF), path) {
+                Err(SandboxError::Backend(m)) => {
+                    assert!(m.contains("lock check after start"), "{m}");
+                    assert!(!m.contains("not held"), "{m}");
+                }
+                other => panic!("another errno must refuse as the check's failure: {other:?}"),
+            }
         }
     }
 }

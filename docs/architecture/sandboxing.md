@@ -18,7 +18,7 @@ composed behind the [`SandboxRegistry`](capabilities.md) trait
   limits, an allow-list seccomp profile, landlock RO/RW path partitioning, and
   a user namespace that maps the container's `uid 0` to the daemon's host UID
   ("root inside, daemon outside").
-- **macOS** — an Apple Virtualization Framework VM (`arcbox-vz`), reached over
+- **macOS** — an Apple Virtualization Framework VM (`proxenos-avf`), reached over
   a per-VM virtio-vsock listener.
 - **WASM** — a Wasmtime instance (deferred to milestone 4.6).
 
@@ -42,8 +42,8 @@ silent drop; a writable `Bind` is capability-gated, byzantion/9.11):
   The backend also emits `PROXENOS_LANDLOCK_{RO,RW}_PATHS` so the entrypoint's
   landlock pass confines the container to the declared writable paths,
   beneath its read-only rootfs mount (`docs/future/0277`).
-- **macOS (AVF)** — each `Bind` becomes a virtio-fs share (arcbox-vz
-  `VirtioFileSystemDeviceConfiguration`, tag `proxenos_mount_<i>`; the host
+- **macOS (AVF)** — each `Bind` becomes a virtio-fs share
+  (`VZVirtioFileSystemDeviceConfiguration` through `proxenos-avf`, tag `proxenos_mount_<i>`; the host
   directory attached `read_only` for RO binds) and each `Tmpfs` a guest tmpfs.
   The per-sandbox mount plan rides the kernel cmdline
   (`proxenos.mount.<i>=<tag>:<guest>:<ro|rw>`, `proxenos.tmpfs.<i>=<guest>:<size>`)
@@ -169,9 +169,12 @@ identities and signatures only. Per PRD decisions 2–6
   allowance covers carries a fixed pointer after its fingerprint: `proxenos:
   some uses may need human approval; why: /run/proxenos/agent-refusal` for a
   sandbox that may ask, `proxenos: some uses may not be available to this
-  sandbox; why: …` for one that may not. `off` and `audit` keep plain
-  fingerprints in upstream order; the `proxenos/agent/1` tenant and the
-  forwarding door are unchanged. An empty answer is a state, not an error.
+  sandbox; why: …` for one that may not. Since `future/0214` every other key
+  the LOCAL door lists, and every key at `off` and `audit` (upstream order),
+  carries the second pointer: protocol restrictions refuse at every posture,
+  and OpenSSH prints the comment in its signing-failure line when no
+  `IdentityFile` names the key. The `proxenos/agent/1` tenant and the
+  forwarding door keep plain fingerprints. An empty answer is a state, not an error.
   The filter is a courtesy to the client, never the authorization: a
   `SIGN_REQUEST` naming an unlisted key is refused exactly as any uncovered
   request is.
@@ -295,6 +298,33 @@ identities and signatures only. Per PRD decisions 2–6
   vectors), and
   `plan_plumbing_injection_table` (`DnsAllowList` → both files, every
   other mode → none; `IdentityAgent` iff the agent socket).
+- **Why an egress connection was refused (`future/0214`).** A refused
+  CONNECT answers `HTTP/1.1 403 Forbidden (proxenos: <reason>; why:
+  /run/proxenos/egress-refusal)` with no body (`502 Bad Gateway` for
+  `dns_resolution_failed`), where `<reason>` is a registered network denial
+  reason, never a host. npm, go, pip and `curl -v` print that reason phrase;
+  curl, git over HTTPS and cargo do not, so the same refusal also writes a
+  line to `/run/proxenos/egress-refusal`: one line per (host group,
+  reason), `proxenos-egress-refusal/1 at=<RFC 3339 Z> group=<group id or
+  unlisted> reason=<registered> meaning="<gloss>"`, in a fixed order, the
+  latest `at` per line. The group is the named egress group the destination
+  belongs to on port 443, or `unlisted`; a host never appears, so a flood to
+  unlisted hosts is one line. `at=` is the HOST clock floored to the whole
+  second. On the container tier that is the sandbox's own clock; on a VM
+  tier the guest's clock may differ from it by an unmeasured skew, so
+  comparing `at=` with a guest-side attempt time is only as reliable as the
+  guest's clock sync. It is never the SSH notice's file: a
+  background egress refusal cannot replace `agent-refusal`. The container
+  tier writes it into the read-only control directory before the refusal is
+  answered; AVF and Firecracker get it as control frame tag 21, which may
+  land just after the answer (as tag 18's SSH notice may). HCS gets no file yet: its guest has a read-only
+  root and no `/run/proxenos` tmpfs, so there a refusal names its reason with
+  no `why:` pointer (`owed/release-readiness/t13/52`). A refusal decided
+  after `allowed` (a `.mesh` dial failure: `403 … mesh_target_refused` or `mesh_host_key_unverified`, `502 …
+  mesh_dial_failed`; a revoke during the connect) names its reason in the
+  status line only. On a VM tier any guest process can write `/run/proxenos`,
+  so the files are unforgeable only from outside the guest
+  (`owed/release-readiness/t13/49`).
 - **Audit.** `agent.request` (one row per judged request: parsed context,
   posture, grant reference, `client_capability`, timing) and
   `agent.connection_closed`; the `ssh-signing` verdicts land as
@@ -314,13 +344,13 @@ runs at most 32 connections and queues 32 more per sandbox; it drops refused
 pushes. That limit does not bound guest relay threads or vsock dials before
 admission, and the guest has no connection cap. The AVF transport's accept
 callback is bounded in front of the broker at the broker's own queue depth
-(the vendored `arcbox-vz` holds at most the depth its consumer passes per
+(`proxenos-avf` holds at most the depth its consumer passes per
 port — each port's backlog is its daemon-side consumer's admission depth:
 1 handshake on control, 256 egress tunnels, 16 inference, 32 agent — and
 refuses beyond it) and each queued entry owns its duplicated descriptor —
 the independent review found upstream's queue unbounded and its entries bare
-integers, leaked at teardown; fixed in the vendored patch (invariants.md, the
-`arcbox-vz` bullet).
+integers, leaked at teardown; fixed then in the vendored patch and by construction
+in `proxenos-avf` since #796 (invariants.md, the `objc2-virtualization` bullet).
 When the daemon-to-client
 copy ends at EOF or an I/O error, the agent relay shuts down both directions
 of the guest socket, so an idle client cannot retain a worker waiting for

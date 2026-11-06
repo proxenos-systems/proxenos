@@ -218,8 +218,8 @@ pub(crate) const HARNESS_IMAGE_NOT_ATTACHED: &str =
 /// The platform door for [`crate::Mount::HarnessImage`] (release-readiness
 /// harness image): admitted on the tiers that attach one — Linux `NativeVm`
 /// (Firecracker) and Windows HCS, both kinds — and refused typed everywhere
-/// else (the Linux container, macOS AVF until its own build, WASM), so no
-/// backend can drop one silently. Parametrized on the platform so every arm
+/// else (the Linux container, macOS AVF while `AVF_HARNESS_IMAGE` is off,
+/// WASM), so no backend can drop one silently. Parametrized on the platform so every arm
 /// unit-tests on every lane. `recipe_launch` never produces one off those
 /// tiers (`launch_realization`); this is the create core's own answer.
 pub(crate) fn harness_image_refused_by_platform(
@@ -228,12 +228,26 @@ pub(crate) fn harness_image_refused_by_platform(
     windows: bool,
     kind: SandboxKindRequest,
 ) -> Option<SandboxError> {
+    harness_image_door(crate::spec::AVF_HARNESS_IMAGE, mounts, linux, windows, kind)
+}
+
+/// [`harness_image_refused_by_platform`] with the AVF switch as an argument,
+/// so the macOS row is pinned in both positions while the switch is off
+/// (the operator's D3 ruling, 2026-10-20).
+fn harness_image_door(
+    avf_image: bool,
+    mounts: &[crate::Mount],
+    linux: bool,
+    windows: bool,
+    kind: SandboxKindRequest,
+) -> Option<SandboxError> {
     let requested = mounts
         .iter()
         .any(|mount| matches!(mount, crate::Mount::HarnessImage { .. }));
+    let macos_image = avf_image && !linux && !windows;
     let attaches = match kind {
-        SandboxKindRequest::NativeVm => linux || windows,
-        SandboxKindRequest::Native => windows,
+        SandboxKindRequest::NativeVm => linux || windows || macos_image,
+        SandboxKindRequest::Native => windows || macos_image,
         _ => false,
     };
     (requested && !attaches)
@@ -595,6 +609,32 @@ mod tests {
                     .is_none(),
                 "a spec without an image is never this door's business"
             );
+        }
+    }
+
+    /// The AVF arm of the door: refused while the switch is off (the
+    /// operator's D3 ruling), admitted on both macOS kinds once it is on, and
+    /// no other platform's arm moves with it.
+    #[test]
+    fn harness_image_platform_door_admits_avf_only_with_its_switch() {
+        use SandboxKindRequest::{Native, NativeVm, Wasm};
+        let with = [Mount::HarnessImage {
+            image: "/c/rid/harness_image".into(),
+            guest: "/harness".into(),
+        }];
+        for kind in [Native, NativeVm] {
+            assert!(harness_image_door(false, &with, false, false, kind).is_some());
+            assert!(harness_image_door(true, &with, false, false, kind).is_none());
+        }
+        assert!(harness_image_door(true, &with, false, false, Wasm).is_some());
+        for (linux, windows) in [(true, false), (false, true)] {
+            for kind in [Native, NativeVm, Wasm] {
+                assert_eq!(
+                    harness_image_door(true, &with, linux, windows, kind).is_some(),
+                    harness_image_door(false, &with, linux, windows, kind).is_some(),
+                    "linux={linux} windows={windows} {kind:?}"
+                );
+            }
         }
     }
 

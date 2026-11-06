@@ -1,0 +1,20 @@
+diff --git a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+index 61515b37..80d242ff 100644
+--- a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
++++ b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+@@ -1767,11 +1767,10 @@ fn late_upgrade<T, F, Fut>(
+                      the close's precedence and the t13/40 window"
+                 );
+             }
+-            Ok(Err(e)) => tracing::warn!(
+-                sandbox_id = %sandbox_id,
+-                error = %e,
+-                "avf stop: a dispatch that timed out has returned an error"
+-            ),
++            Ok(Err(e)) => {
++                on_sent().await;
++                tracing::warn!(sandbox_id = %sandbox_id, error = %e, "late error");
++            }
+             Err(join) => tracing::warn!(
+                 sandbox_id = %sandbox_id,
+                 error = %join,

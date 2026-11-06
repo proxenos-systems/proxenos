@@ -41,13 +41,15 @@ updates:
   #
   # - "/": the scheduled advisories lane (.github/workflows/advisories.yml) is
   #   its detector, and the fix is a reviewed `cargo update`. Automated
-  #   re-resolution is not safe there: the two coexisting windows-crate
-  #   generations (Tauri's 0.61 vs netwatch's 0.62) make wide-range lock edges
-  #   meta-stable, and Dependabot's resolver re-rolled wmi's windows-core edge
-  #   into a Windows-lane compile break (PR #187). A targeted `cargo update -p`
-  #   re-rolls wide-range edges too (one z3 bump on 2026-10-08 re-pointed 23,
-  #   14 of them windows-sys), so the review is guarded by proxenos-audit's
-  #   cargo_lock_windows_family_edges_are_consistent tripwire.
+  #   re-resolution is not safe there: it re-rolls wide-range lock edges.
+  #   Dependabot's resolver re-rolled wmi's windows-core edge into a
+  #   Windows-lane compile break while the graph held two windows-crate
+  #   generations (PR #187). A targeted `cargo update -p` re-rolls them too (one
+  #   z3 bump on 2026-10-08 re-pointed 23, 14 of them windows-sys; #791's
+  #   updater and nix bumps left 15 flipped), so each flip is reviewed, under the
+  #   rule in docs/release-engineering-followups.md. proxenos-audit's
+  #   cargo_lock_windows_family_edges_are_consistent tripwire guards the pairs
+  #   for when a second generation returns (one remains since #791).
   # - "/ios/mesh-cert-ffi", "/spikes/context-delta" and "/spikes/piv-approval":
   #   CI only checks that they resolve (scripts/check-lockfiles.sh), it never
   #   compiles them, so a PR here would merge unbuilt. mesh-cert-ffi ships in
@@ -56,8 +58,6 @@ updates:
   #   the ceremonies run them on mac-dev, so a bump in the macOS-only stack
   #   (security-framework, core-foundation, system-configuration) would merge
   #   unbuilt for the platform that uses it.
-  # - "/third_party/*": vendored upstream trees that CI asserts are the
-  #   pristine tarball plus our patch; a Dependabot edit would break that.
   - package-ecosystem: "cargo"
     directories:
       - "/"
@@ -65,7 +65,6 @@ updates:
       - "/spikes/context-delta"
       - "/spikes/iroh-mesh"
       - "/spikes/piv-approval"
-      - "/third_party/*"
     schedule:
       interval: "daily"
     open-pull-requests-limit: 0
@@ -83,6 +82,9 @@ updates:
   #   its crate directory. It builds proxenos-grants, so a url/IDNA-stack bump
   #   here stays red (check-lockfiles.sh's IDNA_STACK) until the root lock
   #   takes the same bump by hand; that red is the intended refusal.
+  # - the mesh-cert fuzz package (release-readiness T8.4): the same fuzz
+  #   lane replays its seeds, and its change filter covers
+  #   crates/proxenos-mesh-cert, so a bad bump shows up red on the PR.
   # - the seccomp-probe fixture: the linux job builds it and runs the probe
   #   tests with PROXENOS_REQUIRE_SECCOMP_PROBE set, so a bump that breaks
   #   the build fails the PR instead of turning those tests into skips.
@@ -96,6 +98,7 @@ updates:
   - package-ecosystem: "cargo"
     directories:
       - "/ee"
+      - "/crates/proxenos-mesh-cert/fuzz"
       - "/crates/proxenos-ssh-agent-broker/fuzz"
       - "/crates/proxenos-sandbox/tests/fixtures/seccomp-probe"
       - "/macos/proxenos-factor-ffi"

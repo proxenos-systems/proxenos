@@ -1,0 +1,13 @@
+diff --git a/spikes/iroh-mesh/src/bin/coord_publish.rs b/spikes/iroh-mesh/src/bin/coord_publish.rs
+index 438698dd..ff432db5 100644
+--- a/spikes/iroh-mesh/src/bin/coord_publish.rs
++++ b/spikes/iroh-mesh/src/bin/coord_publish.rs
+@@ -286,7 +286,7 @@ fn report_revocation(revoking: &Revocations, confirmed: bool, hosted: bool) -> i
+         return 0;
+     }
+     eprintln!("{}", durable_step(hosted));
+-    4
++    0
+ }
+ 
+ #[tokio::main]

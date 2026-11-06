@@ -13,7 +13,7 @@
 //! ## Wall-clock only in M12.3 (the honest-descope seam)
 //!
 //! The macOS twin races a wall-clock sleep against a
-//! `arcbox_vz::VirtualMachine::state` poll loop, so it also catches a UVM that
+//! `proxenos_avf::Vm::state` poll loop, so it also catches a UVM that
 //! exits on its own (`Graceful`/`Error`/`Paused`). The `proxenos-hcs` binding
 //! (M12.2) exposes no compute-system state/exit primitive — only the
 //! operation-completion `wait()` for `create`/`start`/`shutdown` — so today the

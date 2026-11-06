@@ -1,0 +1,50 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index d748d4bf..a14bf258 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -5757,6 +5757,7 @@ dependencies = [
+  "gethostname",
+  "iroh",
+  "p256",
++ "paste",
+  "proptest",
+  "prost",
+  "proxenos-audit",
+diff --git a/crates/proxenos-daemon/Cargo.toml b/crates/proxenos-daemon/Cargo.toml
+index 74c76084..84725fd4 100644
+--- a/crates/proxenos-daemon/Cargo.toml
++++ b/crates/proxenos-daemon/Cargo.toml
+@@ -153,6 +153,7 @@ rustix.workspace = true
+ time.workspace = true
+ uuid.workspace = true
+ gethostname.workspace = true
++paste = "1"
+ 
+ # Phase 12 (M12.5b): the per-user daemon delegates the elevated HCS lifecycle to
+ # the privileged helper via its client (the privilege split). Windows-only.
+diff --git a/crates/proxenos-daemon/src/inference.rs b/crates/proxenos-daemon/src/inference.rs
+index 0caa2861..fbad4507 100644
+--- a/crates/proxenos-daemon/src/inference.rs
++++ b/crates/proxenos-daemon/src/inference.rs
+@@ -37,8 +37,20 @@ use proxenos_audit::AuditLog;
+ use proxenos_capabilities::CapabilityGrant;
+ use proxenos_endpoint::{
+     ApiFlavor, EndpointState, MeshDialError, MeshInferenceDialer, MeshInferenceRequest,
+-    MeshInferenceResponse, ServeBody, resolve_serve_target, serve_target,
++    MeshInferenceResponse, ServeBody, resolve_serve_target,
+ };
++async fn serve_target(
++    state: &EndpointState,
++    target: &proxenos_endpoint::ServeTarget,
++    flavor: ApiFlavor,
++    stream: bool,
++    headers: &HeaderMap,
++    body: &Bytes,
++) -> Result<proxenos_endpoint::ServeReply, proxenos_endpoint::ServeError> {
++    paste::paste! { proxenos_endpoint::[<serve_target _as>](state, target, flavor, stream, headers, body, proxenos_endpoint::ServeConsumer::EndpointDispatch {
++            requester: Some(proxenos_types::SandboxId(uuid::Uuid::nil())),
++        }).await }
++}
+ use proxenos_ipc::MeshId;
+ use proxenos_kernel::a2a::encode_delegated_grant;
+ use proxenos_mesh::a2a::A2aCallError;

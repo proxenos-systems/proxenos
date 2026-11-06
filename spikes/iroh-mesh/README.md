@@ -53,7 +53,7 @@ discharges the gate for the code that ships.
 
 ```sh
 M=spikes/iroh-mesh/Cargo.toml
-for s in h1 h5 h9 h8 h4 h3a h3b; do cargo run --manifest-path "$M" --bin proxd-mesh-probe "$s"; done
+for s in h1 h5 h9 h8 h4 h3a h3b; do cargo run --manifest-path "$M" --features harness --bin proxd-mesh-probe "$s"; done
 ```
 
 Each run appends a machine-checkable record to `results/<H>.jsonl` (`pass` computed at
@@ -140,9 +140,9 @@ stays on `ring` — a transitive `aws-lc-rs` complicates a musl static build):
 
 ```sh
 # from the Apple-Silicon Mac (zig as the cross-linker; pins a glibc floor):
-cargo zigbuild --target x86_64-unknown-linux-gnu.2.31 --bin relay-server --bin proxd-mesh-probe
+cargo zigbuild --target x86_64-unknown-linux-gnu.2.31 --features harness --bin relay-server --bin proxd-mesh-probe
 # or fully static, runs on any Linux incl. Alpine:
-cross build --target x86_64-unknown-linux-musl --bin relay-server --bin proxd-mesh-probe
+cross build --target x86_64-unknown-linux-musl --features harness --bin relay-server --bin proxd-mesh-probe
 ```
 
 The relay needs a real DNS name (one A record on a domain the operator controls) —
@@ -192,7 +192,7 @@ attribution). Needs `~/m12-artifacts` (the M1.2 provision) and the relay up.
 ```sh
 cargo build --manifest-path Cargo.toml -p proxenos-daemon --features mesh  # from the repo root
 cd spikes/iroh-mesh
-cargo run --bin m13 -- --proxd ../../target/debug/proxd
+cargo run --features harness --bin m13 -- --proxd ../../target/debug/proxd
 ```
 
 Flags: `--artifacts <dir>` (default `~/m12-artifacts`), `--relay-url` (default

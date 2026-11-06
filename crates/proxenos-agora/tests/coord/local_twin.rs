@@ -81,7 +81,7 @@ use proxenos_agora::store::InstallOutcome;
 use proxenos_ipc::IrohTransport;
 use proxenos_mesh::endpoint::{RelayAuth, bind_endpoint};
 use proxenos_mesh_cert::{
-    AuthorizedSet, MeshRoot, RelayVoucherPayload, VOUCHER_TIER_PAID, VerifierPolicy,
+    AuthorizedSet, MeshRoot, RelayVoucherPayload, VOUCHER_TIER_PREMIUM, VerifierPolicy,
     VoucherIssuerKey, encode_token, mint_voucher,
 };
 
@@ -117,7 +117,7 @@ fn token_between(iss: &VoucherIssuerKey, root: &MeshRoot, issued: u64, expires: 
         RelayVoucherPayload {
             format_version: 0, // stamped by mint
             root_pub_sec1: root.root_public_sec1(),
-            tier: VOUCHER_TIER_PAID,
+            tier: VOUCHER_TIER_PREMIUM,
             issued_at_unix: issued,
             expires_at_unix: expires,
             issuer_key_id: vec![], // stamped by mint

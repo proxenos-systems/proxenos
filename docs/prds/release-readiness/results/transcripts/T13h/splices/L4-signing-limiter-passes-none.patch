@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-daemon/src/grants/signing.rs b/crates/proxenos-daemon/src/grants/signing.rs
+index 44426be4..aa49cf21 100644
+--- a/crates/proxenos-daemon/src/grants/signing.rs
++++ b/crates/proxenos-daemon/src/grants/signing.rs
+@@ -726,7 +726,7 @@ async fn record_signing(
+                     || records_spend
+                     || plane.should_audit_stale_denial(
+                         GrantClass::SshSigning,
+-                        sandbox,
++                        None,
+                         now_unix(),
+                     ) =>
+                 {

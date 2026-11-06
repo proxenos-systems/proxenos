@@ -1,0 +1,16 @@
+diff --git a/spikes/iroh-mesh/src/bin/mesh_root.rs b/spikes/iroh-mesh/src/bin/mesh_root.rs
+index 021e0006..c3b7eb47 100644
+--- a/spikes/iroh-mesh/src/bin/mesh_root.rs
++++ b/spikes/iroh-mesh/src/bin/mesh_root.rs
+@@ -260,11 +260,6 @@ fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
+     if !new.is_empty() && artifacts.is_none() {
+         usage();
+     }
+-    // --mint/--adopt state a --new seat's key source; with no --new (or
+-    // under --transition) they would be silently ignored.
+-    if new.is_empty() && (!mint.is_empty() || !adopt.is_empty()) {
+-        usage();
+-    }
+     // The ceiling must be STATED: relays given, or --lan-only, never both,
+     // never neither (a forgotten flag must not compose an empty ceiling).
+     if relays.is_empty() != lan_only {

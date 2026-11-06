@@ -86,32 +86,8 @@ impl DnsHostPattern {
             (false, normalized)
         };
 
-        if body.is_empty() {
-            return Err(CapabilityError::InvalidNetworkPolicy(
-                "host pattern body is empty",
-            ));
-        }
-        if body.contains("..") {
-            return Err(CapabilityError::InvalidNetworkPolicy(
-                "host pattern contains empty label",
-            ));
-        }
-        if body.starts_with('.') || body.ends_with('.') {
-            return Err(CapabilityError::InvalidNetworkPolicy(
-                "host pattern has leading or trailing dot",
-            ));
-        }
-        if body.contains('*') {
-            return Err(CapabilityError::InvalidNetworkPolicy(
-                "wildcard `*` may only appear at the start as `*.`",
-            ));
-        }
-        for ch in body.chars() {
-            if !(ch.is_ascii_alphanumeric() || ch == '.' || ch == '-') {
-                return Err(CapabilityError::InvalidNetworkPolicy(
-                    "host pattern contains invalid character",
-                ));
-            }
+        if let Some(reason) = host_grammar_error(&body) {
+            return Err(CapabilityError::InvalidNetworkPolicy(reason));
         }
 
         Ok(if is_glob {
@@ -152,6 +128,11 @@ impl DnsHostPattern {
     /// pattern (lowercased, trailing `.` stripped) so a CONNECT line
     /// carrying `"API.GitHub.COM."` matches `Exact("api.github.com")`.
     ///
+    /// A normalized `host` outside the grammar [`Self::parse`] enforces
+    /// on a pattern body matches nothing (future/0112): the proxy admits
+    /// exactly the language the policy is written in, so `.github.com`
+    /// and `x..github.com` are not subdomains of `github.com` here.
+    ///
     /// Matching mirrors the subsumption rules:
     /// - `Exact(a)` matches `host` iff `host == a`.
     /// - `SubdomainGlob(b)` matches `host` iff `host` is a proper
@@ -165,6 +146,9 @@ impl DnsHostPattern {
             }
             h
         };
+        if host_grammar_error(&host).is_some() {
+            return false;
+        }
         match self {
             DnsHostPattern::Exact(a) => *a == host,
             DnsHostPattern::SubdomainGlob(b) => is_subdomain_of(&host, b),
@@ -185,6 +169,33 @@ fn default_port(protocol: Protocol) -> Option<u16> {
         // `#[non_exhaustive]` enum must declare its default here.
         Protocol::Tcp => None,
     }
+}
+
+/// Why an already-normalized host body is outside the policy grammar, or
+/// `None` when it is inside: non-empty, no empty label, no leading or
+/// trailing `.`, no `*`, and only `[a-z0-9.-]`. The ONE grammar both
+/// [`DnsHostPattern::parse`] (a pattern's body) and
+/// [`DnsHostPattern::matches`] (a connection target) apply.
+fn host_grammar_error(body: &str) -> Option<&'static str> {
+    if body.is_empty() {
+        return Some("host pattern body is empty");
+    }
+    if body.contains("..") {
+        return Some("host pattern contains empty label");
+    }
+    if body.starts_with('.') || body.ends_with('.') {
+        return Some("host pattern has leading or trailing dot");
+    }
+    if body.contains('*') {
+        return Some("wildcard `*` may only appear at the start as `*.`");
+    }
+    if !body
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || ch == '.' || ch == '-')
+    {
+        return Some("host pattern contains invalid character");
+    }
+    None
 }
 
 /// `true` iff `child` is a proper subdomain of `parent` (i.e. `child
@@ -307,7 +318,74 @@ impl AllowedDestination {
     }
 }
 
+impl AllowedDestination {
+    /// The write-door address rule for ONE destination (future/0158,
+    /// rr-egress-hardening-8/-11): refused when its host is `localhost` or
+    /// any name whose LAST LABEL is `localhost` (RFC 6761: the whole tree
+    /// resolves to loopback), for an exact host and a glob's apex alike, or
+    /// a literal IPv4 address the egress proxy's floor forbids. The label
+    /// test is anchored: `mylocalhost` and `xlocalhost.io` pass. The body is
+    /// already normalized by [`DnsHostPattern::parse`].
+    ///
+    /// Deliberately NOT part of [`AllowedDestination::new`], for the reason
+    /// [`Self::check_mesh_shape`] gives: a stored row that violates it still
+    /// decodes, lists and revokes, and the proxy's floor refuses it at dial.
+    /// A PRIVATE literal (RFC 1918, CGNAT) passes here with or without the
+    /// opt-in: the floor judges it at dial, and `recipe allow-private` can set
+    /// the opt-in on the stored row (the operator's ruling, 2026-10-29). The
+    /// literal test reads only the strict dotted-quad form; a numeric
+    /// spelling the system resolver also accepts (`2130706433`, `0x7f.1`)
+    /// passes here and is refused at dial.
+    pub fn check_write_address(&self) -> Result<(), CapabilityError> {
+        let (DnsHostPattern::Exact(body) | DnsHostPattern::SubdomainGlob(body)) =
+            &self.host_pattern;
+        if body.rsplit('.').next() == Some("localhost") {
+            return Err(CapabilityError::InvalidNetworkPolicy(
+                "a destination may not name `localhost` or a name under it: it resolves to \
+                 this host's loopback, which the egress proxy never dials",
+            ));
+        }
+        if let Ok(literal) = body.parse::<std::net::Ipv4Addr>()
+            && crate::address::classify(literal.into()) == crate::address::AddressClass::Forbidden
+        {
+            return Err(CapabilityError::InvalidNetworkPolicy(
+                "a destination may not be a loopback, link-local, this-network, multicast or \
+                 broadcast address: the egress proxy never dials one",
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl NetworkPolicy {
+    /// The write-door address rule (future/0158): every destination passes
+    /// [`AllowedDestination::check_write_address`]. Called at the doors that
+    /// WRITE a new policy row — the recipe store's insert and
+    /// `IssueCapability` — never at decode. The recipe store's update and
+    /// `AttenuateCapability`'s child (beside its parent) run
+    /// [`Self::check_write_addresses_beside`].
+    pub fn check_write_addresses(&self) -> Result<(), CapabilityError> {
+        self.allowed_destinations
+            .iter()
+            .try_for_each(AllowedDestination::check_write_address)
+    }
+
+    /// [`Self::check_write_addresses`] for an UPDATE of `stored` (a recipe
+    /// update, or an attenuation beside its parent): it judges
+    /// only the destinations this policy adds or changes. A row `stored`
+    /// already holds, identical, is kept: it still lists and is refused at
+    /// dial, so an edit elsewhere in a recipe that carries a legacy row is
+    /// never refused for it.
+    pub fn check_write_addresses_beside(
+        &self,
+        stored: &NetworkPolicy,
+    ) -> Result<(), CapabilityError> {
+        self.allowed_destinations
+            .iter()
+            .filter(|d| !stored.allowed_destinations.contains(d))
+            .try_for_each(AllowedDestination::check_write_address)
+    }
+
     /// THE fleet-seat shape check (gortyn/5.1 P5-1a): every `.mesh`
     /// destination in this policy passes
     /// [`AllowedDestination::check_mesh_shape`]. Returns the declared seats —
@@ -409,6 +487,11 @@ pub struct AllowedDestination {
     /// Protocols the destination supports. At least one entry; the
     /// constructor rejects an empty vec.
     pub protocols: Vec<Protocol>,
+    /// The egress proxy may dial a PRIVATE resolved address (RFC 1918,
+    /// CGNAT, unique-local) for this destination (future/0158). `false`
+    /// from [`Self::new`]; set with [`Self::with_private_addresses`]. The
+    /// wider value in the attenuation order.
+    pub allow_private_addresses: bool,
 }
 
 impl AllowedDestination {
@@ -437,7 +520,14 @@ impl AllowedDestination {
             host_pattern,
             ports,
             protocols,
+            allow_private_addresses: false,
         })
+    }
+
+    /// This destination with its private-address opt-in set to `allow`.
+    pub fn with_private_addresses(mut self, allow: bool) -> Self {
+        self.allow_private_addresses = allow;
+        self
     }
 
     /// Returns `true` iff this destination admits the concrete
@@ -504,6 +594,10 @@ impl AllowedDestination {
     /// subsumed, even though a vacuous child is trivially contained.
     fn is_subset_of(&self, parent: &AllowedDestination) -> bool {
         if !self.host_pattern.is_subset_of(&parent.host_pattern) {
+            return false;
+        }
+        // The private-address opt-in is the wider value (future/0158).
+        if self.allow_private_addresses && !parent.allow_private_addresses {
             return false;
         }
         self.protocols.iter().all(|&protocol| {
@@ -630,12 +724,25 @@ impl NetworkPolicy {
     /// parsing a `CONNECT` line; it is the matching counterpart to the
     /// [`Self::is_subset_of`] lattice rule.
     pub fn permits(&self, host: &str, port: u16, protocol: Protocol) -> bool {
-        if protocol == Protocol::Http && !self.allow_http {
-            return false;
-        }
+        self.admitting_destinations(host, port, protocol)
+            .next()
+            .is_some()
+    }
+
+    /// The destinations that admit `(host, port, protocol)` under this
+    /// policy's own gates (`allow_http` for `Http`): THE admission rule,
+    /// shared by [`Self::permits`] and [`Self::admits_private`] so a gate
+    /// added here reaches both (the #786 review's F7).
+    fn admitting_destinations<'a>(
+        &'a self,
+        host: &'a str,
+        port: u16,
+        protocol: Protocol,
+    ) -> impl Iterator<Item = &'a AllowedDestination> + 'a {
+        let gated = protocol == Protocol::Http && !self.allow_http;
         self.allowed_destinations
             .iter()
-            .any(|d| d.admits(host, port, protocol))
+            .filter(move |d| !gated && d.admits(host, port, protocol))
     }
 
     /// The declared protocol under which this policy admits `(host, port)`,
@@ -665,6 +772,19 @@ impl NetworkPolicy {
             .into_iter()
             .chain(CANONICAL)
             .find(|&p| self.permits(host, port, p))
+    }
+
+    /// `true` iff some destination that admits `(host, port, protocol)`
+    /// carries `allow_private_addresses` — the egress proxy's read for a
+    /// PRIVATE resolved address (future/0158), asked under the protocol
+    /// [`Self::admitting_protocol`] chose. The policy as a whole grants the
+    /// reach: an opted-in `*.lan.example` covers `nas.lan.example` even
+    /// beside an exact row for it that does not opt in. Judged under the
+    /// admitting protocol only, so a destination opting in under another
+    /// protocol on the same port lends nothing (the strict reading).
+    pub fn admits_private(&self, host: &str, port: u16, protocol: Protocol) -> bool {
+        self.admitting_destinations(host, port, protocol)
+            .any(|d| d.allow_private_addresses)
     }
 }
 

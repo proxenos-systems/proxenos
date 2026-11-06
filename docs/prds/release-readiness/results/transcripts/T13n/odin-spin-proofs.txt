@@ -1,0 +1,25 @@
+panoptest panoptest 0.6.0-dev
+2026-11-05T22:57:41Z
+ 14:57:41 up 7 days, 15:57,  3 users,  load average: 0.59, 0.56, 0.50
+/dev/mapper/luks-c5dfddb3-574d-45db-b0c5-760806505d49  1.9T  1.7T  118G  94% /var/home
+hash ok: unspliced-start
+hash ok: spliced
+iroh v1.2.0
+>> (a) S1 registry iroh 1.2.0 unpatched — expect MET
+suite discriminate-ignored: MET (strong evidence, 3m12s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261105-225741Z-3207751-000000
+full output: .panoptest/runs/20261105-225741Z-3207751-000000/
+(a) exit=0
+hash ok: unspliced-after-a
+iroh v1.4.1
+>> (b) control: registry iroh 1.4.1 — expect VIOLATED (all selected passed)
+suite discriminate-ignored: VIOLATED (strong evidence, 4m01s, tool exit 0)
+tests: 1 run, 1 passed, 0 failed, 0 skipped
+run 20261105-230054Z-3222809-000000
+full output: .panoptest/runs/20261105-230054Z-3222809-000000/
+(b) exit=2
+2026-11-05T23:04:56Z
+/dev/mapper/luks-c5dfddb3-574d-45db-b0c5-760806505d49  1.9T  1.8T  111G  95% /var/home
+20261105-230054Z-3222809-000000
+20261105-225741Z-3207751-000000

@@ -263,7 +263,7 @@ fn decode_hex32(s: &str) -> Option<Zeroizing<[u8; 32]>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use proxenos_mesh_cert::{VOUCHER_TIER_PAID, verify_voucher};
+    use proxenos_mesh_cert::{VOUCHER_TIER_PREMIUM, verify_voucher};
 
     #[test]
     fn keygen_load_mint_verify_round_trip() {
@@ -277,7 +277,7 @@ mod tests {
         // issuer key's public half serves.
         let root = VoucherIssuerKey::generate().public_sec1();
         let voucher = loaded
-            .mint(&root, VOUCHER_TIER_PAID, 1_000, 1_000 + 7 * 24 * 3600)
+            .mint(&root, VOUCHER_TIER_PREMIUM, 1_000, 1_000 + 7 * 24 * 3600)
             .expect("mint");
         let verified = verify_voucher(&voucher, &[&loaded.issuer_pub_sec1()], 1_000)
             .expect("verify against the loaded issuer");
@@ -303,7 +303,7 @@ mod tests {
 
         let root = VoucherIssuerKey::generate().public_sec1();
         let voucher = signer
-            .mint(&root, VOUCHER_TIER_PAID, 1_000, 1_000 + 7 * 24 * 3600)
+            .mint(&root, VOUCHER_TIER_PREMIUM, 1_000, 1_000 + 7 * 24 * 3600)
             .expect("mint");
         verify_voucher(&voucher, &[&pinned], 1_000).expect("the pinned file verifies the voucher");
 

@@ -1,0 +1,14 @@
+diff --git a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+index 0b91938b..e907911e 100644
+--- a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
++++ b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+@@ -1680,9 +1680,6 @@ fn record_destroy_stop(
+         Ok(StopOutcome::Stopped) => Ok(true),
+         Ok(StopOutcome::ObservedStopped) => Ok(false),
+         Err(failure) => {
+-            if failure.sent {
+-                gate.destroy_signalled.store(true, Ordering::Release);
+-            }
+             Err(SandboxError::Backend(failure.message))
+         }
+     }

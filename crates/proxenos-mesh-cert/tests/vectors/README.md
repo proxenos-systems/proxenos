@@ -452,10 +452,16 @@ vector); its SUBJECT is a DISTINCT fixed mesh root (`VECTOR_VOUCHER_ROOT_SCALAR`
 | `voucher-payload.bin` | The bare signed-over `RelayVoucherPayload` (the signature covers `VOUCHER_DOMAIN_LABEL \|\| payload` — the label is NOT in this file) |
 | `voucher-sig.bin` | The 64-byte `r\|\|s` P-256 issuer signature over the labeled message |
 | `voucher.bin` | The full encoded `RelayVoucher` (161 bytes → a ~215-char base64url token) |
+| `voucher-basic-payload.bin` | The BASIC tier's payload (release-readiness T8.4; `VOUCHER_TIER_BASIC = 2` under the same v1 label): the same issuer, root and window as `voucher-payload.bin`, so the two differ in the tier byte only |
+| `voucher-basic-sig.bin` | The 64-byte `r\|\|s` issuer signature over the labeled BASIC payload |
+| `voucher-basic.bin` | The full encoded BASIC `RelayVoucher` (161 bytes) |
 
 `voucher_golden_vectors_pin_the_encoding` (default gate) byte-compares a fresh
-rebuild against these files and verifies the committed voucher against the
-committed issuer under the fixed clock.
+rebuild against the PREMIUM files and verifies the committed voucher against the
+committed issuer under the fixed clock; `basic_voucher_golden_vectors_pin_the_encoding`
+does the same for the BASIC files, and checks the one-byte difference. Each
+committed voucher verifies on its own tier's verifier and is refused
+`unknown_tier` by the other one (ADR 0028 binding rules 13 and 14).
 
 ### The canonical wire language does NOT yet apply here — deliberately
 
@@ -465,10 +471,13 @@ second implementation must not infer the rule from the grant section.
 
 The hazards are identical, because the format is the same shape in the same
 crate under the same decoder. `RelayVoucherPayload.tier` (tag 3, `uint32`) is
-the exact analogue of a grant record's `class`: `VOUCHER_TIER_PAID` is 1, and
-`verify_voucher` compares `tier != VOUCHER_TIER_PAID` against the *decoded*
+the exact analogue of a grant record's `class`: `VOUCHER_TIER_PREMIUM` is 1, and
+`verify_voucher` compares `tier != VOUCHER_TIER_PREMIUM` against the *decoded*
 value, so a minimal five-byte varint of `0x1_0000_0001` truncates to 1 and reads
-as paid. Non-minimal varints, last-wins duplicate tags, and group wire types are
+as PREMIUM (and `0x1_0000_0002` truncates to 2 and reads as BASIC, at
+`verify_basic_voucher`'s `tier != VOUCHER_TIER_BASIC`). Only an issuer signature
+makes such a payload verify, so the tiers still never cross: the decoded value
+is what each verifier compares, and it is one value. Non-minimal varints, last-wins duplicate tags, and group wire types are
 all accepted here too. `RelayVoucher` is additionally decoded whole from
 attacker-controlled bytes (`decode_token` — the Bearer token a seat presents),
 which the grant containers are not.
@@ -497,6 +506,52 @@ where the grant plane had no production consumer at all. Scan the live vouchers
 first, then enable — not the reverse.
 
 Tracked as `docs/future/0070`.
+
+## The relay-registration family (release-readiness T8.4, ADR 0028 decisions 14 and 18 — live pins)
+
+The root's proof-of-possession for a BASIC relay registration: subscribe-bind's
+fixed-width shape with the ACTION bound in the signed bytes,
+`RELAY_REGISTRATION_DOMAIN_LABEL || action (1 byte) || nonce (32) ||
+root_pub_sec1 (65)`. Signed BY the mesh root (the fixed
+`VECTOR_VOUCHER_ROOT_SCALAR`) over the fixed nonce `0xa1..=0xc0`, RFC 6979
+deterministic. Ephemeral, so each vector is the signing bytes plus one
+signature.
+
+| File | Contents |
+|---|---|
+| `relay-registration-root-pub.sec1` | The signing mesh root's 65-byte SEC1 public key |
+| `relay-registration-{register,renew,delete}-signing-bytes.bin` | The exact message for each action (action bytes 1, 2, 3) |
+| `relay-registration-{register,renew,delete}-sig.bin` | The root's 64-byte `r\|\|s` signature over that action's bytes |
+
+`relay_registration_golden_vectors_pin_the_layout` byte-compares a rebuild of
+each action against the files and verifies each committed signature;
+`relay_registration_signatures_never_cross_actions_or_families` checks every
+ordered pair: a signature verifies over its own action's bytes only, and never
+as a subscribe-bind proof over the same nonce and root.
+
+## The connect-token composite (release-readiness T8.4, ADR 0028 decision 12 — live pins)
+
+What a seat presents to a free relay: an UNSIGNED `RelayConnectToken`
+container (`format_version = 1` at tag 1, the encoded `RelayVoucher` at tag 2,
+the encoded `DeviceCert` at tag 3), carried as base64url without padding. Tag 1
+is a varint here and length-delimited in `RelayVoucher`, so neither token
+decodes as the other. The length cap (`CONNECT_TOKEN_MAX_LEN`, N8) is checked
+before any decode.
+
+The composite is a coherent admission: a BASIC voucher for the v3 vector root
+(`root-pub.sec1`), issued by the fixed `VECTOR_CONNECT_ISSUER_SCALAR`
+(`0xc1..=0xe0`), beside the committed `cert-v3.bin`, at the v3 clock
+`VECTOR_NOW`.
+
+| File | Contents |
+|---|---|
+| `connect-token-issuer-pub.sec1` | The composite voucher's issuer public key (the BASIC pin a free relay would hold) |
+| `connect-token.txt` | The base64url token (599 characters), no trailing newline |
+
+`connect_token_composite_vector_pins_the_container` byte-compares a rebuild
+against `connect-token.txt`, checks the carried cert is `cert-v3.bin` byte for
+byte, and runs the four admission checks on the committed token: the voucher on
+the BASIC path, the cert under the voucher's root, and a PREMIUM gate's refusal.
 
 ## The v2 family (refusal fixtures — frozen, never regenerated)
 
@@ -537,8 +592,9 @@ it verifies `cert-v3-sig.bin` over `CERT_DOMAIN_LABEL_V3 || cert-v3-payload.bin`
 via CryptoKit against `root-pub.sec1`.
 
 **The committed bytes are the contract.** Regenerate only on a deliberate
-vector change. This writes only the v3 + envelope + voucher + subscribe-bind
-families; the grant family has its own **separate** `regenerate_grant_vectors`
+vector change. This writes only the v3 + envelope + voucher (PREMIUM and
+BASIC) + subscribe-bind + relay-registration + connect-token families; the
+grant family has its own **separate** `regenerate_grant_vectors`
 runner in the same test binary, writing only the six launch-v1 grant stems
 permitted by the manifest above — never any of the seven frozen stems
 (three max-version + three canonical-encoding + the decode-granularity stem;

@@ -1,0 +1,24 @@
+diff --git a/spikes/iroh-mesh/src/bin/coord_publish.rs b/spikes/iroh-mesh/src/bin/coord_publish.rs
+index 438698dd..9d3c5a93 100644
+--- a/spikes/iroh-mesh/src/bin/coord_publish.rs
++++ b/spikes/iroh-mesh/src/bin/coord_publish.rs
+@@ -439,6 +439,19 @@ async fn main() -> anyhow::Result<()> {
+                 conn.close(proxenos_mesh::CLOSE_SHUTDOWN, b"done");
+                 std::process::exit(2);
+             }
++            if args.previous.is_some()
++                && let Some(coord_response::Body::Newer(n)) = &prefetch.body
++                && let Ok(served) = Membership::decode(&n.snapshot)
++                && served.epoch < candidate.epoch
++            {
++                eprintln!(
++                    "--previous is epoch {claim_for_publish}, but the coordinator already serves \
++                     epoch {}: pass epoch {}'s snapshot",
++                    served.epoch, served.epoch
++                );
++                conn.close(proxenos_mesh::CLOSE_SHUTDOWN, b"done");
++                std::process::exit(2);
++            }
+             println!("publish_sent ts_unix_ms={}", now_ms());
+             let resp = round_trip(
+                 &conn,

@@ -1,0 +1,18 @@
+diff --git a/spikes/iroh-mesh/src/compose_keys.rs b/spikes/iroh-mesh/src/compose_keys.rs
+index d3cdb0e3..4fbebd3a 100644
+--- a/spikes/iroh-mesh/src/compose_keys.rs
++++ b/spikes/iroh-mesh/src/compose_keys.rs
+@@ -288,12 +288,12 @@ pub fn write_minted(
+         (dir.capability_pub_path(name), capability_hex.clone(), false),
+     ];
+     for (path, text, secret) in files {
++        created.push(path.clone());
+         if secret {
+             write_0600(&path, text.as_bytes())?;
+         } else {
+             write_new(&path, text.as_bytes())?;
+         }
+-        created.push(path);
+     }
+     println!("{name}: endpoint_id={endpoint_hex} capability_pubkey={capability_hex} (minted)");
+     Ok(())

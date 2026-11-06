@@ -11,9 +11,11 @@
 //! instrument. The two Linux tests live here; the AVF twin is `g1_macos.rs`.
 //!
 //! The rig is a REAL `proxd` driven over its IPC (the daemon tier): a real
-//! OpenSSH `sshd` on loopback, a real `ssh-agent` holding the one throwaway
-//! key, a registered (never seeded) recipe declaring `{localhost, Ssh,
-//! ports:[p]}` + `agent_brokering`, and the launch's own sandbox. Every
+//! OpenSSH `sshd` on the host's non-loopback address (the egress proxy
+//! refuses a loopback upstream, future/0158), a real `ssh-agent` holding the
+//! one throwaway key, a registered (never seeded) recipe declaring `{<that
+//! address>, Ssh, ports:[p], allow_private_addresses}` + `agent_brokering`,
+//! and the launch's own sandbox. Every
 //! assert is causal. Self-detecting, never opt-in on Linux:
 //! `tools/fleet/remote-gate` forwards no env, so an opt-in knob would keep
 //! the odin gate from ever running it; it prints a `skip:` line where the
@@ -57,11 +59,12 @@ use super::baselines::{knob, stats};
 use super::rig::G3_SIGNING_GRANT_ID;
 use super::rig::{
     LiveSshd, PATIENCE, SNAPSHOT_POLL_SECS, TARGET, emit_evidence, free_port, keygen,
-    signing_grant_set_bytes, snapshot_bytes_for, spawn_live_sshd, sshd_path, wait_grant_seq,
+    signing_grant_set_bytes, snapshot_bytes_for, spawn_live_sshd_on, sshd_path, wait_grant_seq,
     wait_installed, which, write_config,
 };
 #[cfg(target_os = "linux")]
 use crate::common::kernel_skip_reason;
+use crate::common::primary_dialable_ipv4;
 #[cfg(target_os = "linux")]
 use crate::common::serial_guard;
 use crate::common::{
@@ -494,6 +497,9 @@ pub(super) struct G1Rig {
     pub(super) daemon: LiveDaemon,
     pub(super) launch: proto::LaunchRecipeResponse,
     pub(super) sshd: LiveSshd,
+    /// The address the sshd listens on and the recipe declares: this host's
+    /// non-loopback IPv4, as text.
+    pub(super) host: String,
     /// The sshd login user — the test process's own account (sshd runs
     /// unprivileged and authenticates only its own uid).
     pub(super) user: String,
@@ -532,9 +538,22 @@ impl G1Rig {
         let dir = TempDir::new().context("rig tempdir")?;
         let user = std::env::var("USER").context("USER is unset")?;
 
-        // The destination: a real sshd on loopback; its host key is the
-        // operator-side trust the daemon will derive from.
-        let sshd = spawn_live_sshd(dir.path(), "").await?;
+        // The destination: a real sshd on this host's non-loopback address
+        // (future/0158: the egress proxy refuses a loopback upstream); its
+        // host key is the operator-side trust the daemon will derive from.
+        let Some(lan) = primary_dialable_ipv4() else {
+            assert!(
+                std::env::var_os("PROXENOS_REQUIRE_SSH_TOOLS").is_none(),
+                "PROXENOS_REQUIRE_SSH_TOOLS is set, but this host has no non-loopback IPv4 the egress proxy would dial (none, or link-local or 0/8 only) \
+                 for the rig's sshd"
+            );
+            eprintln!(
+                "skip: {test_name}: this host has no non-loopback IPv4 the egress proxy would dial (none, or link-local or 0/8 only) for the rig's sshd"
+            );
+            return Ok(None);
+        };
+        let host = lan.to_string();
+        let sshd = spawn_live_sshd_on(dir.path(), "", lan).await?;
         let host_key_blob = pub_line_blob(&sshd.host_key_pub_contents)?;
         let host_key_fingerprint = Fingerprint::of_blob(&host_key_blob);
 
@@ -643,7 +662,7 @@ impl G1Rig {
         std::fs::write(
             home.join(".ssh").join("known_hosts"),
             format!(
-                "[localhost]:{} {}\n",
+                "[{host}]:{} {}\n",
                 sshd.port,
                 sshd.host_key_pub_contents.trim()
             ),
@@ -736,7 +755,7 @@ impl G1Rig {
         // the tier's kind) with ONLY the two declarations G1 names — an Ssh
         // destination and agent_brokering. Registered, never a seed edit
         // (harness_egress_policy_is_a_closed_setup_only_allowlist).
-        let (policy, policy_proto) = ssh_policy(sshd.port);
+        let (policy, policy_proto) = ssh_policy(&host, sshd.port);
         let mut recipe = tier.recipe(recipe_name);
         recipe.network_policy = Some(policy_proto);
         recipe.agent_brokering = true;
@@ -813,6 +832,7 @@ impl G1Rig {
             daemon,
             launch,
             sshd,
+            host,
             user,
             bare_repo,
             upstream_socket,
@@ -863,17 +883,21 @@ impl G1Rig {
 
     pub(super) fn ssh_url(&self) -> String {
         format!(
-            "ssh://{}@localhost:{}{}",
+            "ssh://{}@{}:{}{}",
             self.user,
+            self.host,
             self.sshd.port,
             self.bare_repo.display()
         )
     }
 }
 
-/// `{localhost, Ssh, ports:[port]}` as the Rust policy and its proto —
-/// one source so the registered recipe and the evidence agree.
+/// `{host, Ssh, ports:[port], allow_private_addresses}` as the Rust policy
+/// and its proto — one source so the registered recipe and the evidence
+/// agree. `host` is the rig's non-loopback address: private on a LAN host,
+/// hence the opt-in (future/0158).
 fn ssh_policy(
+    host: &str,
     port: u16,
 ) -> (
     NetworkPolicy,
@@ -882,11 +906,12 @@ fn ssh_policy(
     let policy = NetworkPolicy::new(
         vec![
             AllowedDestination::new(
-                DnsHostPattern::parse("localhost").expect("localhost parses"),
+                DnsHostPattern::parse(host).expect("an IPv4 literal parses"),
                 vec![port],
                 vec![Protocol::Ssh],
             )
-            .expect("one Ssh destination"),
+            .expect("one Ssh destination")
+            .with_private_addresses(true),
         ],
         false,
         false,
@@ -1172,7 +1197,7 @@ async fn g1_steps(rig: &mut G1Rig, tier: Tier) -> Result<()> {
     // later).
     let version = rig.exec("ssh -V 2>&1", 10_000).await?;
     ensure!(version.exit == 0, "ssh -V: {}", version.stderr);
-    let g = rig.exec("ssh -G localhost", 10_000).await?;
+    let g = rig.exec(&format!("ssh -G {}", rig.host), 10_000).await?;
     ensure!(g.exit == 0, "ssh -G: {}", g.stderr);
     let expected = [
         (
@@ -1270,8 +1295,8 @@ async fn g1_steps(rig: &mut G1Rig, tier: Tier) -> Result<()> {
     let refused = rig
         .exec(
             &format!(
-                "ssh -p {q} -o BatchMode=yes -o ConnectTimeout=10 {}@localhost true 2>&1",
-                rig.user
+                "ssh -p {q} -o BatchMode=yes -o ConnectTimeout=10 {}@{} true 2>&1",
+                rig.user, rig.host
             ),
             30_000,
         )
@@ -1282,7 +1307,7 @@ async fn g1_steps(rig: &mut G1Rig, tier: Tier) -> Result<()> {
         refused.exit,
         refused.stdout
     );
-    let helper_line = format!("CONNECT localhost:{q} refused: HTTP/1.1 403");
+    let helper_line = format!("CONNECT {}:{q} refused: HTTP/1.1 403", rig.host);
     ensure!(
         refused.stdout.contains(&helper_line),
         "ssh's stderr carries the ProxyCommand's one line ({helper_line:?}): {}",
@@ -1527,7 +1552,7 @@ async fn g1_steps(rig: &mut G1Rig, tier: Tier) -> Result<()> {
         .collect();
     ensure!(declared.len() >= 2, "clone + push CONNECTs: {attempted:?}");
     for a in &declared {
-        ensure!(a.destination_host == "localhost", "{a:?}");
+        ensure!(a.destination_host == rig.host, "{a:?}");
         ensure!(a.protocol == "ssh", "the label is the declaration: {a:?}");
         ensure!(
             allowed.iter().any(|al| al.event_id == a.event_id),

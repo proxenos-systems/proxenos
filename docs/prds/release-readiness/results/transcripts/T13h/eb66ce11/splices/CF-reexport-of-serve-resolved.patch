@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-endpoint/src/lib.rs b/crates/proxenos-endpoint/src/lib.rs
+index 49ee0b9b..43ab2aeb 100644
+--- a/crates/proxenos-endpoint/src/lib.rs
++++ b/crates/proxenos-endpoint/src/lib.rs
+@@ -58,6 +58,7 @@ pub use serve::{
+     ByteStreamError, GuardedByteStream, ServeBody, ServeError, ServeReply, ServeTarget,
+     resolve_serve_target, serve_target,
+ };
++pub use serve::serve_resolved as door;
+ pub use state::{EndpointState, dispatch_client};
+ // The wire flavor lives in the routing crate (the filter owner); re-exported here
+ // so the endpoint's public error surface (`EndpointError`) is self-contained.

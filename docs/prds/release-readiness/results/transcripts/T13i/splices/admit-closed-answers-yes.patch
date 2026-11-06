@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-avf/src/listener.rs b/crates/proxenos-avf/src/listener.rs
+index 64840db3..3995adc2 100644
+--- a/crates/proxenos-avf/src/listener.rs
++++ b/crates/proxenos-avf/src/listener.rs
+@@ -143,7 +143,7 @@ pub(crate) fn admit(sink: &Sink, fd: OwnedFd) -> Admit {
+         // the listener, so this is a race at teardown and not worth a WARN.
+         Err(TrySendError::Closed(_)) => {
+             tracing::debug!(port = sink.port, "vsock listener refused: receiver dropped");
+-            Admit::Refused
++            Admit::Yes
+         }
+     }
+ }

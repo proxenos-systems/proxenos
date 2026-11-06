@@ -17,6 +17,10 @@ prost.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 time.workspace = true
+# The revocation generation's `watch` (owed/release-readiness/t13/04). Already
+# in this crate's tree through proxenos-audit/-store and sqlx: a direct edge,
+# no new crate.
+tokio = { workspace = true, features = ["sync"] }
 tracing.workspace = true
 uuid.workspace = true
 

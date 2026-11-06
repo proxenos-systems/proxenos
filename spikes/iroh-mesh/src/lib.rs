@@ -14,6 +14,7 @@ pub mod admission;
 pub mod allowance;
 pub mod ceremony;
 pub mod cert;
+pub mod compose_keys;
 pub mod coord;
 pub mod grants;
 pub mod m11;
@@ -27,6 +28,7 @@ pub mod m55;
 pub mod m65;
 pub mod m74;
 pub mod metrics;
+pub mod publish_diff;
 pub mod results;
 pub mod snapshot;
 pub mod transport;
@@ -58,5 +60,47 @@ fn _assert_h1_reject_shape() -> iroh::endpoint::AfterHandshakeOutcome {
     iroh::endpoint::AfterHandshakeOutcome::Reject {
         error_code: 0u32.into(),
         reason: b"unauthorized".to_vec(),
+    }
+}
+
+/// The gate's spike-pins step runs this package's integration tests, and cargo
+/// builds every bin an integration test could name (CARGO_BIN_EXE_*). So the
+/// package sets `autobins = false` (nothing builds unless declared), and every
+/// declared bin but the two live ceremony tools must sit behind the `harness`
+/// feature (operator rulings grant-plane-25 and -27), or a historical harness
+/// nobody runs could red every PR. Before `autobins = false`, an undeclared
+/// file was auto-discovered with no gate at all: m15 was.
+#[cfg(test)]
+mod gate_scope {
+    #[test]
+    fn every_bin_but_the_ceremony_tools_needs_the_harness_feature() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let manifest: toml::Value =
+            toml::from_str(&std::fs::read_to_string(root.join("Cargo.toml")).unwrap()).unwrap();
+        assert_eq!(
+            manifest["package"]
+                .get("autobins")
+                .and_then(|v| v.as_bool()),
+            Some(false),
+            "autobins = false: an undeclared bin must not build ungated"
+        );
+        let bins = manifest["bin"].as_array().unwrap();
+        assert!(!bins.is_empty());
+        for bin in bins {
+            let name = bin["name"].as_str().unwrap();
+            let features: Vec<&str> = bin
+                .get("required-features")
+                .and_then(|f| f.as_array())
+                .map(|f| f.iter().filter_map(|v| v.as_str()).collect())
+                .unwrap_or_default();
+            if ["mesh-root", "coord-publish"].contains(&name) {
+                assert!(
+                    features.is_empty(),
+                    "{name} is a live ceremony tool: no gate"
+                );
+            } else {
+                assert_eq!(features, ["harness"], "{name} must need --features harness");
+            }
+        }
     }
 }

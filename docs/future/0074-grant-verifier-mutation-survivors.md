@@ -882,7 +882,7 @@ binary, no vector regeneration:
   verify-side seq ceiling: the mint test proves seq == `GRANT_SET_MAX_SEQ`
   legal but drops the set unverified; capture it and `verify_grant_set` it.
 - `voucher.rs:457` (`VerifiedVoucher::tier`→`1`) — equivalent through the
-  verifier (class 1): `verify_voucher` refuses `tier != VOUCHER_TIER_PAID`,
+  verifier (class 1): `verify_voucher` refuses `tier != VOUCHER_TIER_PREMIUM`,
   so every verifier-produced value carries tier 1 and the constant stub is
   unobservable through the public API; a direct in-src construction with
   tier 7 discriminates it.

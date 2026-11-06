@@ -1,0 +1,14 @@
+diff --git a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+index 3ce278cf..f2c50499 100644
+--- a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
++++ b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+@@ -1786,6 +1786,9 @@ impl NativeMacOsVmBackend {
+         if ids.is_empty() {
+             return;
+         }
++        if !ids.is_empty() {
++            return; // SPLICE S7: no exit flush
++        }
+         let started = std::time::Instant::now();
+         let mut flushes = tokio::task::JoinSet::new();
+         for sandbox_id in ids.iter().copied() {

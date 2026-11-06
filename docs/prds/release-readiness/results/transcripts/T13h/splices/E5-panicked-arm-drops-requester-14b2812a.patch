@@ -1,0 +1,22 @@
+diff --git a/crates/proxenos-daemon/src/grants/egress.rs b/crates/proxenos-daemon/src/grants/egress.rs
+index f4521f17..9e555eb4 100644
+--- a/crates/proxenos-daemon/src/grants/egress.rs
++++ b/crates/proxenos-daemon/src/grants/egress.rs
+@@ -107,7 +107,7 @@ impl GrantEgressAuthorizer {
+     async fn verdict(&self, op: OwnedEgressOp, advisory: bool) -> EgressVerdict {
+         let authorizer = self.clone();
+         let now = now_unix();
+-        let requester = op.requester;
++        let _x = op.requester;
+         match tokio::spawn(async move {
+             let (verdict, spent) = authorizer
+                 .plane
+@@ -138,7 +138,7 @@ impl GrantEgressAuthorizer {
+                     Verdict::Deny(DenyReason::LedgerUnavailable),
+                     false,
+                     advisory,
+-                    requester,
++                    None,
+                 )
+                 .await
+             }

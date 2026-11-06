@@ -15,6 +15,11 @@
 > ceremony inputs; decide whether a seat may mint its own capability key; and
 > close the durable leg of distribution so a revocation cannot be half-applied.
 
+**Dated note (2026-11-04):** items 1 and 5 resolved by T13l (PR #808); items 2–4 and 6
+stay open, not release-gating. The close text is in the release-readiness PRD's
+"Close texts"; the restart window item 5 leaves is `owed/release-readiness/t13/48`, an
+accepted risk for the release.
+
 ## Background
 
 The epoch-17 ceremony (frigg's member-add, 2026-07-26) was the first one driven

@@ -82,6 +82,7 @@ The inference channel is per-sandbox, so identity needs no protocol: requests ar
   > harness-visible** — Claude Code derives request feature flags from the model
   > string, so hosted-facing aliases should carry names the harness understands.
 - **Kept as documented variants:** `claude-code-local` (direct keyless oMLX — the broker-bypass escape hatch) and `claude-code-api` (direct hosted — ditto). The 5.x transitional naming arc completes exactly as designed: the local/API distinction dissolves into routing policy.
+  - *Dated note (2026-11-03, the #786 review's F3):* the direct keyless-oMLX variant no longer reaches a host-loopback model server. Since #787 (future/0158, 2026-10-29) a direct recipe whose base URL is on the host's loopback is refused at registration (the write doors refuse a loopback destination), and a name that resolves to loopback is refused at dial by the address floor. The probe that once proved the direct path, `live_macos_recipe_launch_claude_code_against_omlx`, now asserts that refusal. A host engine is reached through the broker (`proxenos://broker`), or directly only when the model server is bound on the host's LAN address and the destination opts in to private addresses. The text above stands as recorded.
 
 ## Decision 8 — Deliberate exclusions and the remaining mechanics
 

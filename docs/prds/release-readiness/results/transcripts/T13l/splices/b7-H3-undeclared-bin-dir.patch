@@ -1,0 +1,9 @@
+diff --git a/spikes/iroh-mesh/src/bin/zz_undeclared/main.rs b/spikes/iroh-mesh/src/bin/zz_undeclared/main.rs
+new file mode 100644
+index 00000000..37ac0915
+--- /dev/null
++++ b/spikes/iroh-mesh/src/bin/zz_undeclared/main.rs
+@@ -0,0 +1,3 @@
++compile_error!("undeclared bin built");
++
++fn main() {}

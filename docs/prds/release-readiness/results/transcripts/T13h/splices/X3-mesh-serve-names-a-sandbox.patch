@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-endpoint/src/serve.rs b/crates/proxenos-endpoint/src/serve.rs
+index 3df10c72..b910d3a1 100644
+--- a/crates/proxenos-endpoint/src/serve.rs
++++ b/crates/proxenos-endpoint/src/serve.rs
+@@ -371,7 +371,7 @@ pub async fn serve_target(
+         &parsed,
+         consumer,
+         // A mesh serve is a peer's request: no local sandbox drew it.
+-        None,
++        Some(SandboxId(uuid::Uuid::nil())),
+     )
+     .await
+ }

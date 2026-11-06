@@ -1,0 +1,16 @@
+diff --git a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+index 0b91938b..e082f994 100644
+--- a/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
++++ b/crates/proxenos-sandbox/src/backend/native_macos_vm.rs
+@@ -1655,7 +1655,10 @@ fn classify_stop_error(
+     match e {
+         AvfError::Refused {
+             state: proxenos_avf::VmState::Stopped,
+-        } => Ok(StopOutcome::ObservedStopped),
++        } => Err(StopFailure {
++            sent: false,
++            message: "avf stop: can_stop=false, state=Stopped".into(),
++        }),
+         e => Err(StopFailure {
+             sent: e.sent(),
+             message: format!("avf stop: {e}"),

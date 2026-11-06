@@ -181,6 +181,9 @@ pub(crate) fn recipe_launch_error_wire_code(err: &RecipeLaunchError) -> (&'stati
         RecipeLaunchError::Credential(e) => credential_error_wire_code(e),
         RecipeLaunchError::Create(refusal) => create_refusal_wire_code(refusal),
         RecipeLaunchError::Sandbox(e) => sandbox_error_wire_code(e),
+        // The caller is gone (t13/22): `unavailable`, the code a stopped
+        // launch already answers through the sync door's shutdown arm.
+        e @ RecipeLaunchError::Stopped => (error_codes::UNAVAILABLE, e.to_string()),
         e @ RecipeLaunchError::SetupCommandFailed { .. } => {
             // The sandbox WAS created and is still running; the failure is the
             // recipe's own setup step (e.g. an `npm install`). Report it with
@@ -758,6 +761,11 @@ mod tests {
                 E::Sandbox(SandboxError::NotFound),
                 error_codes::NOT_FOUND,
                 "sandbox not found",
+            ), // owed/release-readiness/t13/22: the caller is gone.
+            (
+                E::Stopped,
+                error_codes::UNAVAILABLE,
+                "recipe launch stopped: its caller is gone",
             ),
         ];
         for (err, want_code, want_msg) in &cases {

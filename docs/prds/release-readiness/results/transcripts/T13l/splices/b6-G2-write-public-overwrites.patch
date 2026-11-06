@@ -1,0 +1,14 @@
+diff --git a/spikes/iroh-mesh/src/compose_keys.rs b/spikes/iroh-mesh/src/compose_keys.rs
+index 13222cb3..8fe1231a 100644
+--- a/spikes/iroh-mesh/src/compose_keys.rs
++++ b/spikes/iroh-mesh/src/compose_keys.rs
+@@ -195,7 +195,8 @@ pub struct PendingPublic(Vec<(PathBuf, String)>);
+ /// it exists. Called at the composer's post-check write point, as mints are.
+ pub fn write_public(public: &PendingPublic, created: &mut Vec<PathBuf>) -> anyhow::Result<()> {
+     for (path, text) in &public.0 {
+-        write_new(path, text.as_bytes(), created)?;
++        std::fs::write(path, text)?;
++        created.push(path.clone());
+     }
+     Ok(())
+ }

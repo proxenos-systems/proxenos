@@ -23,17 +23,24 @@
 //! structurally dead and hosted handling is byte-identical to a daemon built
 //! before the plane existed.
 
+use proxenos_types::SandboxId;
+
 /// One hosted-inference dispatch attempt, described in plain values.
 ///
-/// Every field is a string the daemon can match against a signed
-/// `inference-egress` binding. Note what is NOT here: no caller attribution.
-/// The host listener performs no caller authentication BY DESIGN
-/// (`docs/future/0021`), and the axum path's `route.decided` row already
-/// carries `actor_sandbox` one entry away on the same chain — threading an
-/// `Attribution` through this seam would widen it to duplicate an adjacent
-/// fact.
+/// Every field but [`EgressOp::requester`] is a string the daemon can match
+/// against a signed `inference-egress` binding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EgressOp {
+    /// The sandbox whose per-sandbox channel carried the request, or `None`
+    /// for a host-loopback request (the host listener performs no caller
+    /// authentication BY DESIGN, `docs/future/0021`) and for a mesh serve.
+    /// The channel is the identity, so this is structural, never read from
+    /// the request.
+    ///
+    /// For the verdict's audit row ONLY (`actor_sandbox`, `docs/future/0150`):
+    /// no binding names a sandbox, and a verdict that matched on it would make
+    /// the attribution an authority.
+    pub requester: Option<SandboxId>,
     /// The selected backend's kind discriminant
     /// (`proxenos_pools::types::backend_kind_str`).
     pub provider: String,

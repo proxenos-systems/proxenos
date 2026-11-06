@@ -1,0 +1,19 @@
+diff --git a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+index 8dd90c67..77d02915 100644
+--- a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
++++ b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+@@ -489,13 +489,7 @@ async fn run<S, SF, F, Fut>(
+             Ok(StopOutcome::Stopped) => return close(&ctx, trigger.reason()).await,
+             // The guard observed the VM stopped: not this attempt's stop, so
+             // the reason is the attempts BEFORE it (none: the guest's own).
+-            Ok(StopOutcome::ObservedStopped) => {
+-                return close(
+-                    &ctx,
+-                    observed_reason(false, enforcing, sent(), destroy_sent()),
+-                )
+-                .await;
+-            }
++            Ok(StopOutcome::ObservedStopped) => return close(&ctx, trigger.reason()).await,
+             Err(failure) => {
+                 // Nothing recorded, nothing released: the entry, the
+                 // observer, the channels and the egress policy all stay,

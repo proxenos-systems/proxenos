@@ -1,0 +1,12 @@
+diff --git a/scripts/fuzz.sh b/scripts/fuzz.sh
+index 51172c29..389052cf 100755
+--- a/scripts/fuzz.sh
++++ b/scripts/fuzz.sh
+@@ -191,7 +191,6 @@ replay() {
+     local harvested
+     harvested=$(seed_count "$SEED_ARCHIVE_DIR") \
+       || instrument "could not enumerate the extracted seed archive of $target" "check python3 on PATH"
+-    [ "$harvested" -gt 0 ] || instrument "empty seed archive for $target" "rebuild it (scripts/fuzz-seed-archive.py) or restore it"
+     n=$((n + harvested))
+   fi
+   local log

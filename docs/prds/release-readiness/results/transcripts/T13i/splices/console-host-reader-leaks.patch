@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-avf/src/config.rs b/crates/proxenos-avf/src/config.rs
+index 1f530403..c6b85a5a 100644
+--- a/crates/proxenos-avf/src/config.rs
++++ b/crates/proxenos-avf/src/config.rs
+@@ -157,6 +157,7 @@ pub(crate) unsafe fn attach_console(
+         )]));
+     }
+ 
++    std::mem::forget(output_read.try_clone());
+     Ok(AttachedConsole {
+         output: ConsoleOutput(File::from(OwnedFd::from(output_read))),
+         #[cfg(test)]

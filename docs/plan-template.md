@@ -147,8 +147,12 @@ holds:
    assertion, not evidence.
 3. **Its close cites proofs CI does not re-run** — discriminating splices, a
    locally-run tier, a cross-target check — so the head they ran on must be
-   pinned. A close that cites only CI's own verdict needs none: the merge
-   commit is the pin.
+   pinned. A splice is cited by its panoptest run id (the `testing` skill,
+   "Discrimination proofs"), never by prose, and the record carries each cited
+   run's verdict (`evidence.mjs verdicts`, `tools/evidence/README.md` "Cited
+   runs' verdicts"; operator-approved wording, 2026-11-03).
+   A close that cites only CI's own verdict needs none: the merge commit is
+   the pin.
 4. **It leaves no code** — a ceremony, an epoch cut, a grant install — so the
    record is the only artifact.
 
@@ -195,7 +199,7 @@ the claim, and the sweep tool had been in the tree since 2026-08-20.
 `docs-tracker` job runs `node tools/evidence/evidence.mjs touched <base>` on
 every PR and queue entry: a diff that edits or deletes a test a registered
 record's close texts cite fails until a commit in the range re-verifies each
-flagged pin: `splice <id> at <sha>` (re-proved to discriminate), `mechanical:
+flagged pin: `splice <run id> at <sha>` (re-proved to discriminate), `mechanical:
 <why the assertions are unchanged>`, or an operator ruling (the only form that
 may cover a whole record; a CI run is refused — CI passes a weakened pin). The PR template's "Evidence touched"
 block lists each record the tool names, with re-run green at the head,

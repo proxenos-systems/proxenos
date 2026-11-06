@@ -1,0 +1,20 @@
+diff --git a/spikes/iroh-mesh/src/bin/coord_publish.rs b/spikes/iroh-mesh/src/bin/coord_publish.rs
+index 438698dd..60f4601d 100644
+--- a/spikes/iroh-mesh/src/bin/coord_publish.rs
++++ b/spikes/iroh-mesh/src/bin/coord_publish.rs
+@@ -332,15 +332,6 @@ async fn main() -> anyhow::Result<()> {
+     // A revoking publish must say which coordinator it reaches, before any
+     // network step: the durable step differs, and the wrong advice on a hosted
+     // relay (a reload) clears every tenant's epoch floors.
+-    if revoking.any() && args.target_hosted.is_none() {
+-        eprintln!(
+-            "this publish revokes ({} key(s) taken away, {} newly revoked): state the \
+-             coordinator with --target hosted|self-hosted",
+-            revoking.dropped.len(),
+-            revoking.newly_revoked.len()
+-        );
+-        usage();
+-    }
+ 
+     let secret = load_secret(&args.secret)?;
+     let agora_id = resolve_id(&args.agora_id)?;

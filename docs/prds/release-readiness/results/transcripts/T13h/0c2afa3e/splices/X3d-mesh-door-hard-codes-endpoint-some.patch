@@ -1,0 +1,15 @@
+diff --git a/crates/proxenos-endpoint/src/serve.rs b/crates/proxenos-endpoint/src/serve.rs
+index 92565fef..3693136b 100644
+--- a/crates/proxenos-endpoint/src/serve.rs
++++ b/crates/proxenos-endpoint/src/serve.rs
+@@ -356,7 +356,9 @@ pub async fn serve_target(
+         stream,
+         headers,
+         body,
+-        ServeConsumer::MeshDispatch,
++        ServeConsumer::EndpointDispatch {
++            requester: Some(SandboxId(uuid::Uuid::nil())),
++        },
+     )
+     .await
+ }

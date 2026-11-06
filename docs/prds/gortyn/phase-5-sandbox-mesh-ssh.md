@@ -241,6 +241,10 @@ draft's open-call number is in brackets.
      - Verify re-reads the store. If the pin disappears or verification faults
        after the pre-check, step 8 refuses 502 and drops the stream; it never
        creates a replacement pin.
+       Superseded in part by release-readiness refusal legibility
+       (`future/0214`, #812), 2026-11-04: a pin that disappears is now a
+       step-8 `403 … mesh_host_key_unverified`, and a verification fault a
+       step-8 `502 … mesh_dial_failed` (the operator's Q3c ruling).
    - **The guest's ssh** verifies against the same pins. For a `.mesh`
      destination the pin file is the ONLY source of positive trust in the
      derived `known_hosts` (amended 2026-09-27, the Codex review's Q3; the
@@ -1387,6 +1391,8 @@ ids as in 5.1's block: panoptest `discriminate` runs on the code head
     `AgentScope.sandbox` is at the call site.
   - **0150's egress-grant half stays open.** `EgressOp` has no sandbox, and
     all-None is pinned there by a test. `future/0150` is amended accordingly.
+    *(Dated note, 2026-10-30: release-readiness/T13h resolved the egress half and
+    replaced that pin; see `future/0150`.)*
   - *Pin:*
     - the flow row's `actor_sandbox` equals the sandbox, proved against the
       `None` splice;
@@ -1469,6 +1475,10 @@ ids as in 5.1's block: panoptest `discriminate` runs on the code head
     - the target's pump maps read-EOF to a loopback write shutdown.
   - ssh does not need them anyway. `future/0146` stays a limitation of the
     host-side `dial` for non-ssh drivers.
+    *(2026-10-26, owed/gortyn/phase-8/04: the contract is now split by
+    platform. On Windows `dial` ends at stdin EOF (or a stdin read error), so
+    a piped driver there is truncated rather than hung; on Unix it is
+    unchanged.)*
   - *Pin:* a remote close ends the guest tunnel and a guest close ends the
     mesh stream, each observed through the fake dialer, with P5-4's byte-count
     caveat asserted rather than hidden.
@@ -1620,6 +1630,14 @@ each run failed exactly the tests it selected. The splices are scripted in
     DISCRIMINATED: verification through `pin_or_verify` — the removed pin is
     re-pinned (run `20260928-024906Z-6746-000000`); verification skipped (run
     `20260928-024912Z-6923-000000`).
+    Superseded in part by release-readiness refusal legibility (`future/0214`,
+    #812), 2026-11-04: a mismatch and a pin removed after the pre-check are now
+    `403 Forbidden (proxenos: mesh_host_key_unverified)`, and a verify that
+    could not run (the corrupted store, invalid served material) `502 Bad
+    Gateway (proxenos: mesh_dial_failed)` (the operator's Q3c ruling); each
+    still answers after `allowed` with an unclean zero-byte close and writes no
+    pin. The same test pins the split, re-verified by splice (run
+    `20261104-231329Z-98503-000000`).
   - *Row 5 through the dialer (the Codex review's Q4).*
     `row_five_never_reaches_the_dialer`: 5.1's four cases, now with a pinned
     seat and a live seam, each EXACTLY `destination_not_in_policy` with zero
@@ -2422,6 +2440,11 @@ Findings and dispositions, all taken into the draft:
 1. **Blocker** — refusals at step 8 would answer 403 after step 7 had written
    `allowed`. → P5-2 splits the ladder: pre-dial 403 + `denied`; step-8 502 +
    `closed{clean_close = false}`; no new reason string.
+   Superseded in part by release-readiness refusal legibility (`future/0214`,
+   #812), 2026-11-04: step 8 now answers by failure class, `403` for the
+   target's refusal, a mismatch or a removed pin and `502` for a dial or
+   verify fault, each with a closed token in its reason phrase and still
+   `closed{clean_close = false}`, with no new reason string.
 2. **Blocker** — the door's pin rung pins on first contact; run verbatim, the
    sandbox would author pins. → P5-3's verify-only method; the ladder's one
    declared divergence.
@@ -2580,6 +2603,10 @@ The corrections (Codex's commits, accepted):
 - **F3** — a pin-store fault, and a pin removed after the pre-check, had no
   outcome. → A local fault is 403 `denied{internal}`; one after the dial is
   the step-8 502; neither writes a pin (`5f3f0a2d`).
+  Superseded in part by release-readiness refusal legibility (`future/0214`,
+  #812), 2026-11-04: a pin removed after the pre-check is now the step-8
+  `403 … mesh_host_key_unverified`, and a fault after the dial the step-8
+  `502 … mesh_dial_failed`.
 - **F4** — "every `.mesh` CONNECT answers `mesh_unavailable`" and "rows on
   both seats for every refusal" contradicted the ladder. → Qualified to row
   6b; P5-11's evidence is stated by outcome and seat (`0bb9d810`).

@@ -13,9 +13,9 @@
 
 **[05](./05-nothing-in-repo-holds-a-relay-to-its-clock-contract.md)** Nothing in the repo holds a relay to its clock contract — Owed · hardening · second-opinion.
 
-<!-- owed/release-readiness/t8/06: unfiled -->
+**[06](./06-the-paid-relays-voucher-token-has-no-length-cap-before-decode.md)** The paid relay's voucher token has no length cap before decode — Owed · hardening · second-opinion.
 
-<!-- owed/release-readiness/t8/07: unfiled -->
+**[07](./07-the-mesh-cert-fuzz-seeds-predate-the-odin-run.md)** The mesh-cert fuzz seeds predate the odin run's coverage — Fixed · hardening · cost. Fixed: PR #792 (2026-10-30) — shipped: the merged corpus as one reproducible `<target>_seed_corpus.zip` per target beside the named seeds, whose replay reproduces the run's final cov/ft on its own build (`results/transcripts/T8.4/t8-07-harvest/odin-harvest.txt`); deviation: `-merge=1` over `cargo fuzz cmin`, archives over loose files (the operator), the seed-pin test unchanged; pins: `fuzz-sh-table`'s archive lines, proved by 11 splices and the filter row by a twelfth at `e3ba32ed`, each VIOLATED, controls `20261031-012328Z-97794-000000` and `20261031-012332Z-99618-000000` MET (`table-splices.jsonl` there)
 
 <!-- owed/release-readiness/t8/08: unfiled -->
 

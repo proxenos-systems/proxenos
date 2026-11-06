@@ -1,0 +1,11 @@
+diff --git a/crates/proxenos-kernel/src/lib.rs b/crates/proxenos-kernel/src/lib.rs
+index a1a340b4..b940ed74 100644
+--- a/crates/proxenos-kernel/src/lib.rs
++++ b/crates/proxenos-kernel/src/lib.rs
+@@ -312,3 +312,6 @@ impl Kernel {
+         }
+     }
+ }
++
++#[cfg(any())]
++pub use proxenos_endpoint::serve_target_as as mesh_door;

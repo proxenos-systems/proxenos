@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-daemon/src/grants/egress.rs b/crates/proxenos-daemon/src/grants/egress.rs
+index 56e0e310..a65846cf 100644
+--- a/crates/proxenos-daemon/src/grants/egress.rs
++++ b/crates/proxenos-daemon/src/grants/egress.rs
+@@ -135,7 +135,7 @@ impl GrantEgressAuthorizer {
+                     "the egress verdict task did not complete; denying"
+                 );
+                 self.record(
+-                    Verdict::Deny(DenyReason::LedgerUnavailable),
++                    Verdict::Deny(DenyReason::NoMatchingGrant),
+                     false,
+                     advisory,
+                     requester,

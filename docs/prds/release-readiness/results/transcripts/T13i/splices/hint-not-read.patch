@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+index 4e9d3d1b..1e73c887 100644
+--- a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
++++ b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+@@ -445,7 +445,7 @@ async fn run<S, SF, F, Fut>(
+                 exit,
+                 paused_seen,
+                 stop_sent || late_sent.load(Ordering::Acquire),
+-                ctx.gate.destroy_signalled.load(Ordering::Acquire),
++                false,
+             )
+         };
+         match event {

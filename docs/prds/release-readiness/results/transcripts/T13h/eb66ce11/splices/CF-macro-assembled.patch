@@ -1,0 +1,39 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index d748d4bf..a14bf258 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -5757,6 +5757,7 @@ dependencies = [
+  "gethostname",
+  "iroh",
+  "p256",
++ "paste",
+  "proptest",
+  "prost",
+  "proxenos-audit",
+diff --git a/crates/proxenos-daemon/Cargo.toml b/crates/proxenos-daemon/Cargo.toml
+index 74c76084..84725fd4 100644
+--- a/crates/proxenos-daemon/Cargo.toml
++++ b/crates/proxenos-daemon/Cargo.toml
+@@ -153,6 +153,7 @@ rustix.workspace = true
+ time.workspace = true
+ uuid.workspace = true
+ gethostname.workspace = true
++paste = "1"
+ 
+ # Phase 12 (M12.5b): the per-user daemon delegates the elevated HCS lifecycle to
+ # the privileged helper via its client (the privilege split). Windows-only.
+diff --git a/crates/proxenos-daemon/src/inference.rs b/crates/proxenos-daemon/src/inference.rs
+index 0caa2861..928a343a 100644
+--- a/crates/proxenos-daemon/src/inference.rs
++++ b/crates/proxenos-daemon/src/inference.rs
+@@ -39,6 +39,10 @@ use proxenos_endpoint::{
+     ApiFlavor, EndpointState, MeshDialError, MeshInferenceDialer, MeshInferenceRequest,
+     MeshInferenceResponse, ServeBody, resolve_serve_target, serve_target,
+ };
++paste::paste! {
++    #[allow(unused_imports)]
++    use proxenos_endpoint::[<Serve Consumer>] as Door;
++}
+ use proxenos_ipc::MeshId;
+ use proxenos_kernel::a2a::encode_delegated_grant;
+ use proxenos_mesh::a2a::A2aCallError;

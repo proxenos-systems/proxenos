@@ -6,7 +6,8 @@
 # GPL/AGPL-compatible copyleft. Anything not on the allow-list fails the build.
 # See ADR 0009 and docs/architecture/invariants.md -> "Licensing & contribution".
 #
-# Run:  cargo deny check licenses sources  (PR-blocking — ci.yml `license` job)
+# Run:  cargo deny check licenses sources bans  (PR-blocking — ci.yml `license` job;
+#       CI is the only enforcer: scripts/gate.sh runs no cargo-deny step)
 #       cargo deny check advisories         (scheduled, non-blocking — advisories.yml)
 
 [graph]
@@ -71,21 +72,38 @@ confidence-threshold = 0.9
 
 # Per-crate clarifications go here if a dependency expresses its license only via
 # metadata or ships the text in a non-standard place. (Empty today; the
-# overwhelmingly MIT/Apache Rust graph resolves cleanly. The third_party/*
-# vendored crates are workspace-excluded but still enter the graph via
-# [patch.crates-io]; both declare allow-listed licenses — arcbox-vz
-# "MIT OR Apache-2.0", p9 "BSD-3-Clause".)
+# overwhelmingly MIT/Apache Rust graph resolves cleanly. The third_party/p9
+# vendored crate is workspace-excluded but still enters the graph via
+# [patch.crates-io]; it declares an allow-listed license, "BSD-3-Clause".
+# iroh resolves from crates.io since 2026-11-05: NOTICE carries its BSD-3
+# attribution, which its metadata does not name.)
 # [[licenses.clarify]]
 
 [bans]
 multiple-versions = "warn"   # informational, not a gate
+# The RUSTSEC-2026-0387 route guard (operator, 2026-11-04,
+# owed/release-readiness/t9/30). The advisory ignore above is keyed by ID, so
+# by itself it would also silence a NEW route to crypto-bigint 0.5.5. These
+# entries allow the 0.13 curve stack only along the one accepted route
+# (ssh-key 0.6.7's verify-only use in the broker): any other crate taking it
+# fails CI's PR-blocking `cargo deny check ... bans`. The guard and the
+# ignore go together and are removed together when ssh-key 0.7 is stable.
+deny = [
+    { crate = "p256@0.13", wrappers = ["ssh-key"], reason = "RUSTSEC-2026-0387 route guard (t9/30)" },
+    { crate = "p384@0.13", wrappers = ["ssh-key"], reason = "RUSTSEC-2026-0387 route guard (t9/30)" },
+    { crate = "p521@0.13", wrappers = ["ssh-key"], reason = "RUSTSEC-2026-0387 route guard (t9/30)" },
+    { crate = "ecdsa@0.16", wrappers = ["p256", "p384", "p521"], reason = "RUSTSEC-2026-0387 route guard (t9/30)" },
+    { crate = "primeorder@0.13", wrappers = ["p256", "p384", "p521"], reason = "RUSTSEC-2026-0387 route guard (t9/30)" },
+    { crate = "elliptic-curve@0.13", wrappers = ["p256", "p384", "p521", "ecdsa", "primeorder"], reason = "RUSTSEC-2026-0387 route guard (t9/30)" },
+    { crate = "crypto-bigint@0.5", wrappers = ["elliptic-curve"], reason = "RUSTSEC-2026-0387 route guard (t9/30)" },
+]
 
 [sources]
 # Every dependency resolves from crates.io — no git dependencies, no
 # third-party registries. A git dep would bypass both the registry's
-# immutability and the vendored-third_party review discipline (arcbox-vz and
-# p9 enter as PATH patches via [patch.crates-io], which source checking never
-# flags — path sources are always local). cargo-deny's default registry
+# immutability and the vendored-third_party review discipline (p9 enters
+# as a PATH patch via [patch.crates-io], which source checking never flags —
+# path sources are always local). cargo-deny's default registry
 # allow-list is crates.io, so no allow entries are needed; these two knobs
 # turn the default warnings into refusals. PR-blocking beside the license
 # check (ci.yml `license` job).
@@ -126,4 +144,5 @@ ignore = [
     { id = "RUSTSEC-2024-0436", reason = "Accepted risk (operator, 2026-10-12; T9). paste unmaintained (proc-macro); via netlink-packet-core 0.8 from libcontainer =0.6.0 and iroh's netwatch (Linux). Revisit: both routes on netlink-packet-core >=0.9 (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
     { id = "RUSTSEC-2024-0370", reason = "Accepted risk (operator, 2026-10-12; T9). proc-macro-error unmaintained (proc-macro); via glib-macros / gtk3-macros 0.18 <- wry (Linux desktop). Revisit: wry leaving gtk-rs 0.18 (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
     { id = "RUSTSEC-2023-0071", reason = "Accepted risk (operator, 2026-10-12; T9). rsa 0.9.10 Marvin (private-key timing); via ssh-key <- proxenos-ssh-agent-broker, which only verifies and holds no RSA private key; no patched release exists. Revisit: the first patched rsa / ssh-key 0.7 (future/0244). Full row: docs/release-engineering-followups.md, advisory table." },
+    { id = "RUSTSEC-2026-0387", reason = "Accepted risk (operator, 2026-11-04). crypto-bigint 0.5.5 timing; via ssh-key 0.6.7's p256/p384/p521 0.13 <- proxenos-ssh-agent-broker, which only parses and verifies host keys (public data); every secret-key path is on the 0.14 curves. Revisit: ssh-key 0.7 stable (owed/release-readiness/t9/30). Full row: docs/release-engineering-followups.md, advisory table." },
 ]

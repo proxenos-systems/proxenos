@@ -23,13 +23,16 @@ use axum::Extension;
 use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::extract::rejection::BytesRejection;
-use axum::http::{HeaderMap, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
-use proxenos_pools::{BackendInstance, BackendInstanceId, PoolFilter};
+use proxenos_pools::{
+    BackendInstance, BackendInstanceId, PoolFilter, Reachability, SovereigntyClass,
+};
 use proxenos_routing::{
-    ApiFlavor, DefaultScorer, FilterStage, InFlightGuard, NoEligiblePool, RegistrySnapshot,
-    RouteCandidate, RouteOutcome, RouteRequest, RouteScorer, decide, route_decided_payload,
+    AliasTarget, ApiFlavor, DefaultScorer, FilterStage, InFlightGuard, NoEligiblePool,
+    RegistrySnapshot, ResolvedKind, RouteCandidate, RouteOutcome, RouteRequest, RouteScorer,
+    decide, flavor_admits_kind, route_decided_payload,
 };
 use proxenos_types::{MAX_REQUEST_BODY_BYTES, Requestor, SessionId};
 use serde_json::Value;
@@ -194,9 +197,36 @@ async fn dispatch_inner(
     let chain = match &outcome {
         RouteOutcome::Decided(d) => &d.chain,
         RouteOutcome::NoEligible(n) => {
-            return Err(no_eligible_error(flavor, &model, n, &snapshot));
+            let err = no_eligible_error(flavor, &model, n, &snapshot);
+            // A model that still resolves (an alias to it, or one of its pools
+            // is routable but filtered out) can have its servable pool down.
+            let Some(target) = down_target(n, &snapshot) else {
+                return Err(err);
+            };
+            if err.status() == StatusCode::NOT_FOUND {
+                // The 404: any known-but-down backend (local, or a peer's) replaces it.
+                if let Some(down) =
+                    backend_down_error(state, flavor, &model, &target, &snapshot).await?
+                {
+                    return Err(down);
+                }
+            } else if let Ok(Some(down)) =
+                local_down_error(state, flavor, &model, &target, &snapshot).await
+            {
+                // The peer-unreachable 503: only a LOCAL restart replaces it. A
+                // down peer backend never hides the asleep peer the engine
+                // named, and a failed read keeps the 503 already in hand.
+                return Err(down);
+            }
+            return Err(err);
         }
         RouteOutcome::Unresolved => {
+            let target = DownTarget::Model(model.clone());
+            if let Some(down) =
+                backend_down_error(state, flavor, &model, &target, &snapshot).await?
+            {
+                return Err(down);
+            }
             return Err(EndpointError::not_found(
                 flavor,
                 format!("model `{model}` is not a known alias or model"),
@@ -212,6 +242,7 @@ async fn dispatch_inner(
         forward_headers,
         body,
         &parsed,
+        attribution,
     )
     .await
 }
@@ -232,6 +263,7 @@ async fn forward_chain(
     forward_headers: &HeaderMap,
     body_bytes: &Bytes,
     parsed: &Value,
+    attribution: &Attribution,
 ) -> Result<Response, EndpointError> {
     let mut last_err: Option<LastFailure> = None;
     for candidate in chain {
@@ -292,7 +324,9 @@ async fn forward_chain(
             stream,
             forward_headers,
             parsed,
-            ServeConsumer::EndpointDispatch,
+            ServeConsumer::EndpointDispatch {
+                requester: attribution.sandbox(),
+            },
         )
         .await
         {
@@ -497,10 +531,6 @@ async fn emit_route_decided(
     attribution: &Attribution,
 ) {
     let payload = route_decided_payload(outcome, target, scorer, &attribution.context_str());
-    let actor_sandbox = match attribution {
-        Attribution::Sandbox(id) => Some(*id),
-        Attribution::HostLoopback => None,
-    };
     if let Err(e) = state
         .audit
         .append(proxenos_audit::build_event(
@@ -508,12 +538,293 @@ async fn emit_route_decided(
             None,
             None,
             None,
-            actor_sandbox,
+            attribution.sandbox(),
         ))
         .await
     {
         tracing::warn!(error = %e, "endpoint dispatch: failed to audit route.decided (continuing)");
     }
+}
+
+/// `Retry-After` on the backend-down `503` (future/0194). A constant, not the
+/// probe interval: a requester cannot see a peer's interval. Basis: the one
+/// measured outage (hermes-daily S4: 269 s down + 27 s to re-list = 296 s)
+/// against Hermes's retry budget at this value — by reading at its pinned
+/// v2026.9.21, not measured: every inner retry waits the full value and each
+/// of the 5 recovery cycles waits it again, so at 60 s the floor is 360 s. It is
+/// also the longest wait the common SDKs honour.
+pub const BACKEND_DOWN_RETRY_AFTER_SECS: u32 = 60;
+
+/// What a refusal's down check looks for.
+enum DownTarget {
+    /// One exact model: the requested id, or an alias's `AliasTarget::Model`.
+    Model(String),
+    /// Any model: an `AliasTarget::Any` alias (every seeded brokered recipe's
+    /// `proxenos/default`) declares no floor, so any servable down pool is the
+    /// one it would have used.
+    Any,
+}
+
+impl DownTarget {
+    fn admits(&self, model: &str) -> bool {
+        match self {
+            Self::Model(m) => m == model,
+            Self::Any => true,
+        }
+    }
+}
+
+impl std::fmt::Display for DownTarget {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Model(m) => f.write_str(m),
+            Self::Any => f.write_str("<any model>"),
+        }
+    }
+}
+
+/// What a [`NoEligiblePool`]'s down check looks for. A class alias has none:
+/// telling whether a down model meets the floor needs its class, which the
+/// peer down set does not carry (owed/release-readiness/t13/33).
+fn down_target(n: &NoEligiblePool, snapshot: &RegistrySnapshot) -> Option<DownTarget> {
+    match &n.resolution {
+        ResolvedKind::ExactModel(id) => Some(DownTarget::Model(id.clone())),
+        ResolvedKind::Alias(name) => match &snapshot.aliases.get(name)?.target {
+            AliasTarget::Model(id) => Some(DownTarget::Model(id.clone())),
+            AliasTarget::Any => Some(DownTarget::Any),
+            AliasTarget::Class(_) => None,
+        },
+    }
+}
+
+/// future/0194: `target` resolved to nothing servable, but a backend that
+/// served it is KNOWN and DOWN — answer `503` + `Retry-After`, not `404`, so a
+/// client that retries 5xx rides out a restart. Known-but-down is an enabled
+/// pool on a `Local` backend that reads `Unreachable` (rows survive a down
+/// probe), or a model a peer last advertised on a backend whose view now reads
+/// `Unreachable` and survived this snapshot's merge (the fleet view's down set;
+/// peer views are `Local` by construction). Hosted backends never count: a
+/// hosted provider is never a restart case. `Unreachable` is also what a failed
+/// credential records, on a keyed local backend too, so such a backend answers
+/// `503` until its credential is fixed (reconcile WARNs "marking unreachable
+/// (credential)" every pass) — the same class as a backend stopped for good.
+/// Each must pass the gates it would face when up — flavor, the fleet-use
+/// scope, a view the merge kept — so a model that is `404` while up is never
+/// `503` while down (a peer POOL refused for an id collision is not caught: its
+/// view survives). A down backend on an absent peer is the peer's outage
+/// first: today's peer-unreachable `503`, no `Retry-After` — except for an
+/// `Any` target, which ignores it (below).
+/// Pre-forward by construction: `RouterState` is never entered.
+///
+/// For the 404 and `Unresolved` paths only: when the engine already answered
+/// the peer-unreachable 503, the `NoEligible` arm calls [`local_down_error`]
+/// alone, since a down PEER backend must not hide the asleep peer it named.
+async fn backend_down_error(
+    state: &EndpointState,
+    flavor: ApiFlavor,
+    requested: &str,
+    target: &DownTarget,
+    snapshot: &RegistrySnapshot,
+) -> Result<Option<EndpointError>, EndpointError> {
+    if let Some(down) = local_down_error(state, flavor, requested, target, snapshot).await? {
+        return Ok(Some(down));
+    }
+    Ok(peer_down_error(state, flavor, requested, target, snapshot))
+}
+
+/// The local half of [`backend_down_error`]: an enabled pool for `target` on a
+/// `Local` backend that reads `Unreachable` and admits the flavor.
+async fn local_down_error(
+    state: &EndpointState,
+    flavor: ApiFlavor,
+    requested: &str,
+    target: &DownTarget,
+    snapshot: &RegistrySnapshot,
+) -> Result<Option<EndpointError>, EndpointError> {
+    // No backend in the snapshot could qualify, so no pool can: skip the read
+    // (and its failure) on every 404 while nothing local is down.
+    let qualifies = |b: &BackendInstance| {
+        b.reachability == Reachability::Unreachable
+            && flavor_admits_kind(flavor, b.kind)
+            && b.sovereignty_default == SovereigntyClass::Local
+    };
+    if !snapshot.backends.values().any(qualifies) {
+        return Ok(None);
+    }
+    // A failed read is a 500, as `build_snapshot`'s own read failure is: it
+    // cannot tell "never existed" (404) from "restarting" (503), and only a 5xx
+    // keeps a retrying client alive through an outage it cannot see.
+    let pools = state.pool_registry.list_pools(false).await.map_err(|e| {
+        tracing::warn!(error = %e, "endpoint dispatch: registry pool read failed");
+        EndpointError::internal(flavor, "registry read failed")
+    })?;
+    let local_down: Vec<String> = pools
+        .iter()
+        .filter(|p| {
+            target.admits(&p.model_variant_id)
+                && snapshot
+                    .backends
+                    .get(&p.backend_instance)
+                    .is_some_and(qualifies)
+        })
+        .map(|p| format!("{}/{}", p.backend_instance, p.model_variant_id))
+        .collect();
+    if !local_down.is_empty() {
+        // `down` names each backend and model: under an `Any` target the
+        // requested name says neither, and a backend down for good is found
+        // only from here.
+        tracing::warn!(
+            model = %requested,
+            target = %target,
+            seat = "local",
+            down = %local_down.join(", "),
+            last_probe = "unreachable",
+            "endpoint dispatch: refused a model whose backend is known but down (503)"
+        );
+        return Ok(Some(
+            EndpointError::service_unavailable(
+                flavor,
+                format!(
+                    "model `{requested}` is served by a backend on this seat that is not \
+                     answering its probe right now (restarting, stopped, or refusing its \
+                     credential); retry shortly"
+                ),
+            )
+            .with_retry_after(BACKEND_DOWN_RETRY_AFTER_SECS),
+        ));
+    }
+    Ok(None)
+}
+
+/// The mesh half of [`backend_down_error`]: the fleet view's down set, gated
+/// as the model would be while up. RAM only, so it cannot fail.
+fn peer_down_error(
+    state: &EndpointState,
+    flavor: ApiFlavor,
+    requested: &str,
+    target: &DownTarget,
+    snapshot: &RegistrySnapshot,
+) -> Option<EndpointError> {
+    let Some(fleet) = &state.fleet_view else {
+        return None;
+    };
+    let now = time::OffsetDateTime::now_utc();
+    let candidates = match target {
+        DownTarget::Model(m) => fleet.down_backends_for(m, now),
+        DownTarget::Any => fleet.down_backends_any(now),
+    };
+    let entries: Vec<_> = candidates
+        .into_iter()
+        .filter(|e| {
+            snapshot.fleet_use_patterns.as_ref().is_none_or(|ps| {
+                ps.iter()
+                    .any(|p| e.model_variant_id.starts_with(p.as_str()))
+            })
+        })
+        .filter(|e| flavor_admits_kind(flavor, e.kind))
+        // The view must have survived THIS snapshot's merge as the same peer's:
+        // a refused VIEW (a backend-id collision) hides the model while up, so
+        // it must not surface it as down either.
+        .filter(|e| {
+            snapshot
+                .remote_backends
+                .get(&e.backend)
+                .is_some_and(|r| r.origin_device_uuid == e.device_uuid)
+        })
+        .collect();
+    let present: BTreeSet<(String, String)> = entries
+        .iter()
+        .filter(|e| e.peer_present)
+        .map(|e| (e.node.to_string(), e.device_uuid.clone()))
+        .collect();
+    if !present.is_empty() {
+        let (noun, whose) = if present.len() == 1 {
+            ("mesh peer", "whose backend is")
+        } else {
+            ("mesh peers", "whose backends are")
+        };
+        let peers = peer_list(&present);
+        let down: Vec<String> = entries
+            .iter()
+            .filter(|e| e.peer_present)
+            .map(|e| format!("{}/{}", e.backend, e.model_variant_id))
+            .collect();
+        tracing::warn!(
+            model = %requested,
+            target = %target,
+            peers = %peers,
+            down = %down.join(", "),
+            last_probe = "unreachable",
+            "endpoint dispatch: refused a model whose peer backend is known but down (503)"
+        );
+        return Some(
+            EndpointError::service_unavailable(
+                flavor,
+                format!(
+                    "model `{requested}` is served by {noun} {peers}, {whose} not answering \
+                     its probe right now (restarting, stopped, or refusing its credential); \
+                     retry shortly"
+                ),
+            )
+            .with_retry_after(BACKEND_DOWN_RETRY_AFTER_SECS),
+        );
+    }
+    // An `Any` target ignores absent peers' entries: nothing deletes an absent
+    // peer's down set until this seat restarts, and under `Any` one such entry
+    // would answer for every request nothing else can serve.
+    if matches!(target, DownTarget::Any) {
+        return None;
+    }
+    let absent: BTreeSet<(String, String)> = entries
+        .iter()
+        .map(|e| (e.node.to_string(), e.device_uuid.clone()))
+        .collect();
+    if absent.is_empty() {
+        return None;
+    }
+    let down: Vec<String> = entries
+        .iter()
+        .map(|e| format!("{}/{}", e.backend, e.model_variant_id))
+        .collect();
+    tracing::warn!(
+        model = %requested,
+        target = %target,
+        peers = %peer_list(&absent),
+        down = %down.join(", "),
+        last_probe = "unreachable",
+        "endpoint dispatch: refused a model whose backend on an absent peer was last seen down (503)"
+    );
+    Some(peer_unreachable_error(flavor, requested, &absent))
+}
+
+/// `node (uuid8), …` — the display form both peer `503`s name peers in.
+fn peer_list(peers: &BTreeSet<(String, String)>) -> String {
+    peers
+        .iter()
+        .map(|(node, uuid)| format!("{node} ({})", uuid.get(..8).unwrap_or(uuid)))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The `503` for a model served only by mesh peers that are unreachable.
+fn peer_unreachable_error(
+    flavor: ApiFlavor,
+    model: &str,
+    peers: &BTreeSet<(String, String)>,
+) -> EndpointError {
+    let noun = if peers.len() == 1 {
+        "mesh peer"
+    } else {
+        "mesh peers"
+    };
+    EndpointError::service_unavailable(
+        flavor,
+        format!(
+            "model `{model}` is served only by {noun} {}, unreachable right now \
+             (asleep or offline); retry once it reconnects",
+            peer_list(peers)
+        ),
+    )
 }
 
 /// Map a `NoEligiblePool` outcome to a flavor-correct error.
@@ -543,23 +854,7 @@ fn no_eligible_error(
         .map(|r| (r.view.node.to_string(), r.origin_device_uuid.clone()))
         .collect();
     if !unreachable.is_empty() {
-        let peers = unreachable
-            .iter()
-            .map(|(node, uuid)| format!("{node} ({})", uuid.get(..8).unwrap_or(uuid)))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let noun = if unreachable.len() == 1 {
-            "mesh peer"
-        } else {
-            "mesh peers"
-        };
-        return EndpointError::service_unavailable(
-            flavor,
-            format!(
-                "model `{model}` is served only by {noun} {peers}, unreachable right now \
-                 (asleep or offline); retry once it reconnects"
-            ),
-        );
+        return peer_unreachable_error(flavor, model, &unreachable);
     }
     let hosted_gated = n
         .near_misses

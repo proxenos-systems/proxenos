@@ -1,0 +1,20 @@
+diff --git a/spikes/iroh-mesh/src/compose_keys.rs b/spikes/iroh-mesh/src/compose_keys.rs
+index 6fc240ce..65b83f85 100644
+--- a/spikes/iroh-mesh/src/compose_keys.rs
++++ b/spikes/iroh-mesh/src/compose_keys.rs
+@@ -248,14 +248,7 @@ pub fn prepare_new_seat(
+             println!(
+                 "{name}: endpoint_id={endpoint_hex} capability_pubkey={capability_hex} (adopted)"
+             );
+-            let backfill = public_files
+-                .iter()
+-                .any(|p| !p.try_exists().unwrap_or(true))
+-                .then(|| PendingPublic {
+-                    name: name.to_owned(),
+-                    endpoint_hex: endpoint_hex.clone(),
+-                    capability_hex: capability_hex.clone(),
+-                });
++            let backfill: Option<PendingPublic> = None;
+             Ok(NewSeatKeys {
+                 endpoint_hex,
+                 capability_hex,

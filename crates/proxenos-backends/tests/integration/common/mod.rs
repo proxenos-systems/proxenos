@@ -3,7 +3,7 @@
 
 //! Shared harness for the registry-backed tests: the 2.4 `reconcile_pools`
 //! tests (a scripted fake adapter) and the 2.5 wiremock end-to-end test (the
-//! real `MlxAdapter`). Mirrors `proxenos-pools/tests/registry.rs`: a tempdir
+//! real `MlxAdapter`). Mirrors `proxenos-pools/tests/integration/registry.rs`: a tempdir
 //! [`proxenos_store::Store`] (migration 0004) + a real [`SqliteAuditLog`] +
 //! an [`SqlitePoolRegistry`], plus a seeded FK-valid session for the
 //! operator-attributed `backend.registered` event.

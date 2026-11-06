@@ -1,0 +1,28 @@
+diff --git a/crates/proxenos-endpoint/src/lib.rs b/crates/proxenos-endpoint/src/lib.rs
+index 49ee0b9b..3c8d6aa1 100644
+--- a/crates/proxenos-endpoint/src/lib.rs
++++ b/crates/proxenos-endpoint/src/lib.rs
+@@ -55,8 +55,8 @@ pub use models::models_list_body;
+ // surface the daemon's mesh serving handler drives; the axum handlers wrap
+ // the same engine internally.
+ pub use serve::{
+-    ByteStreamError, GuardedByteStream, ServeBody, ServeError, ServeReply, ServeTarget,
+-    resolve_serve_target, serve_target,
++    ByteStreamError, GuardedByteStream, ServeBody, ServeConsumer, ServeError, ServeReply,
++    ServeTarget, resolve_serve_target, serve_target,
+ };
+ pub use state::{EndpointState, dispatch_client};
+ // The wire flavor lives in the routing crate (the filter owner); re-exported here
+diff --git a/crates/proxenos-endpoint/src/serve.rs b/crates/proxenos-endpoint/src/serve.rs
+index 1776ce59..8a4c0232 100644
+--- a/crates/proxenos-endpoint/src/serve.rs
++++ b/crates/proxenos-endpoint/src/serve.rs
+@@ -52,7 +52,7 @@ pub type ByteStreamError = Box<dyn std::error::Error + Send + Sync>;
+ /// key died at ingress on every path), and, on the axum path, who the egress
+ /// gate's audit row names.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+-pub(crate) enum ServeConsumer {
++pub enum ServeConsumer {
+     /// The axum dispatch path — `"endpoint_dispatch"`.
+     EndpointDispatch {
+         /// The sandbox whose per-sandbox channel carried the request, or `None`

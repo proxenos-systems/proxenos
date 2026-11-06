@@ -479,7 +479,8 @@ the warm cache would never exist. Verified: root `.gitignore:4` is a bare
 `target`, and `git check-ignore` confirms it matches `target`, `ee/target`,
 **and** `crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target`. So
 `git clean -ffd` *without* `-x` clears stale untracked files while preserving
-all three build caches:
+all three build caches. (2026-11-05: it also matches `spikes/iroh-mesh/target`,
+the spike workspace's ~5 GB target, which persists the same way; four in all.)
 
 ```yaml
       - uses: actions/checkout@v5
@@ -503,7 +504,8 @@ only; it never deletes. Eviction is a host concern.
 
 - **Persists:** the runner workspace
   `<ci_runner_home>/<n>/_work/proxenos/proxenos`, including `target/`,
-  `ee/target/`, the seccomp-probe fixture target, and `app/node_modules` — all
+  `ee/target/`, `spikes/iroh-mesh/target/`, the seccomp-probe fixture target,
+  and `app/node_modules` — all
   preserved by the `git clean -ffd` rule. Plus a **shared**
   `CARGO_HOME=<ci_runner_home>/cargo-home` across both runners (cargo's
   package-cache lock makes concurrent access safe; it briefly blocks).

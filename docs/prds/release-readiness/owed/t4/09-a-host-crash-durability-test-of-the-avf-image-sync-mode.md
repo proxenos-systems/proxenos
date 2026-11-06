@@ -11,13 +11,38 @@ decides what survives a HOST crash or power loss. Today's attach uses `.full` (`
 safe end. The harness-image measurement (R2's arm D, mac-dev) measured the modes' cost and their
 loss under a VM or proxd kill, but a bench cannot measure what a mode gives up on a host crash
 without crashing the host: no measurement backs any mode other than `.full` against power loss.
-Note: any `arcbox-vz` ≥ 0.6.3 hardcodes `.automatic`/`.fsync`, so a re-vendor can change the mode
-silently.
+Note: the vendor left with #796, so no re-vendor can change the mode; `proxenos-avf`'s only disk
+attachment is the read-only root disk and names no mode (`initWithURL:readOnly:error:`,
+`crates/proxenos-avf/src/config.rs`).
+
+**Note (2026-11-02):** the premise above is corrected; the status stays Owed (operator,
+rr-avf-port-s3-14). `main` is folder-only on AVF: the harness role is a virtio-fs folder. This test's
+subject is the unmerged branch `release-readiness/harness-image-build-avf` @ `efe14429`
+(security-review hold, `AVF_HARNESS_IMAGE = false`), which attaches the image read-write naming no
+mode; its comment calls that the default `.full` sync (its `native_macos_vm.rs:676-680`), and the SDK
+header states no default. The RELEASE gate below applies when that
+branch lands.
+That branch's attach is the vendor's `StorageDeviceConfiguration::disk_image`, which #796 removes, so it moves
+onto `proxenos-avf` before it can land.
+
+**Note (2026-11-03):** the subject moves to #804 (`release-readiness/avf-harness-image`), which
+re-cuts the attach on `proxenos-avf` and names both modes, `SyncMode::Full` and
+`CachingMode::Automatic` (`crates/proxenos-avf/src/config.rs`, `DiskImage`; operator,
+rr-avf-harness-image-1 (i)). Three things above change:
+- `proxenos-avf` now attaches the harness image too, read-write as `/dev/vdb`.
+- The read-only root disk goes through the same mode-naming initializer, so "names no mode" no
+  longer holds.
+- The no-mode initializer's default is now measured: it reads back `Full`/`Automatic` (mac-dev,
+  macOS 27, 2026-11-03), so the old branch's "default `.full`" was right.
+The product's `SyncMode` holds only `Full`, so no other mode can be attached before this test
+runs. The gate stands as written: it applies when the AVF attach is switched on.
+`AVF_HARNESS_IMAGE` is still false, and t4/15 holds that switch back.
 
 ## Gate
 
 RELEASE. Any AVF image sync mode other than today's `.full` waits for this test (operator,
-2026-10-20).
+2026-10-20). As of 2026-11-02 `main` attaches no AVF harness image: "today's `.full`" is the attach
+on `release-readiness/harness-image-build-avf`, and the gate applies when that branch lands.
 
 ## What the test is
 

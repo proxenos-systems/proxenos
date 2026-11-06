@@ -57,8 +57,19 @@ struct Harness {
     socket_path: std::path::PathBuf,
 }
 
+/// A harness whose proxy lets a resolved loopback address past the address
+/// floor (future/0158's `with_loopback_upstream_for_tests` seam), so the
+/// tests tunnel to the `127.0.0.1` echo server. The floor's own pins use
+/// [`build_floor_harness`] instead.
 async fn build_harness() -> Harness {
-    build_harness_inner(None).await
+    build_harness_inner(None, EgressProxy::with_loopback_upstream_for_tests).await
+}
+
+/// A harness whose proxy keeps the WHOLE address floor; `seams` adds only
+/// what a floor pin needs (a scripted resolver, or the loopback seam for a
+/// pin that needs a live upstream beside a refused address).
+async fn build_floor_harness(seams: impl FnOnce(EgressProxy) -> EgressProxy) -> Harness {
+    build_harness_inner(None, seams).await
 }
 
 /// A harness whose proxy carries test-sized connection limits (the
@@ -66,10 +77,17 @@ async fn build_harness() -> Harness {
 /// single-digit in-flight cap, so the bounds can be driven without a
 /// 30-second sleep or a 257-socket fixture.
 async fn build_harness_with_limits(head_read_deadline: Duration, inflight: usize) -> Harness {
-    build_harness_inner(Some((head_read_deadline, inflight))).await
+    build_harness_inner(
+        Some((head_read_deadline, inflight)),
+        EgressProxy::with_loopback_upstream_for_tests,
+    )
+    .await
 }
 
-async fn build_harness_inner(limits: Option<(Duration, usize)>) -> Harness {
+async fn build_harness_inner(
+    limits: Option<(Duration, usize)>,
+    seams: impl FnOnce(EgressProxy) -> EgressProxy,
+) -> Harness {
     let tmp = TempDir::new().unwrap();
     let store = Store::open(tmp.path()).await.unwrap();
     let audit =
@@ -80,12 +98,12 @@ async fn build_harness_inner(limits: Option<(Duration, usize)>) -> Harness {
     )) as Arc<dyn CapabilityEngine>;
     let attribution = Arc::new(Attribution::new());
     let sandbox_store = Arc::new(SandboxStore::new(store.pool().clone()));
-    let mut proxy = EgressProxy::new(
+    let mut proxy = seams(EgressProxy::new(
         engine.clone(),
         audit.clone(),
         attribution.clone(),
         sandbox_store.clone(),
-    );
+    ));
     if let Some((head_read_deadline, inflight)) = limits {
         proxy = proxy.with_limits_for_tests(head_read_deadline, inflight);
     }
@@ -403,6 +421,7 @@ async fn arm_sandbox_with_dial(
             user,
             session,
             None,
+            proxenos_sandbox::egress::EgressNotice::slot().0,
         )
         .await;
     let accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
@@ -471,6 +490,7 @@ async fn allowed_connection_tunnels_and_audits() {
             user,
             session,
             None,
+            proxenos_sandbox::egress::EgressNotice::slot().0,
         )
         .await;
     let _accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
@@ -557,6 +577,7 @@ async fn denied_when_destination_not_in_policy() {
             user,
             session,
             None,
+            proxenos_sandbox::egress::EgressNotice::slot().0,
         )
         .await;
     let _accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
@@ -739,6 +760,7 @@ async fn denied_when_capability_revoked() {
             user,
             session,
             None,
+            proxenos_sandbox::egress::EgressNotice::slot().0,
         )
         .await;
     let _accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
@@ -833,6 +855,7 @@ async fn revocation_between_connections_denies_next_and_records_both() {
             user,
             session,
             None,
+            proxenos_sandbox::egress::EgressNotice::slot().0,
         )
         .await;
     let _accept = h.proxy.bind_uds(&h.socket_path).await.unwrap();
@@ -1194,6 +1217,7 @@ async fn registration_carries_the_owner_and_the_ssh_dial_id() {
             user,
             session,
             None,
+            proxenos_sandbox::egress::EgressNotice::slot().0,
         )
         .await;
     let entry = h
@@ -1541,4 +1565,344 @@ async fn row_6a_refuses_the_next_connect_once_the_ssh_dial_is_revoked() {
         )
         .await
         .expect("the NetworkPolicy stays live");
+}
+
+// -----------------------------------------------------------------------------
+// future/0158: the resolved-address floor. An admitted NAME is resolved once,
+// after the policy and capability rows and before `allowed`; every answer is
+// judged, and only the judged addresses are dialed.
+// -----------------------------------------------------------------------------
+
+/// The name the floor pins admit; the scripted resolver decides where it
+/// points.
+const FLOOR_HOST: &str = "upstream.test";
+
+/// One `Https` destination over `host:port`, with the private-address
+/// opt-in set to `private`.
+fn floor_policy(host: &str, port: u16, private: bool) -> NetworkPolicy {
+    NetworkPolicy::new(
+        vec![
+            AllowedDestination::new(
+                DnsHostPattern::parse(host).unwrap(),
+                vec![port],
+                vec![Protocol::Https],
+            )
+            .unwrap()
+            .with_private_addresses(private),
+        ],
+        false,
+        false,
+        None,
+    )
+    .unwrap()
+}
+
+/// A loopback echo server that counts the connections it accepts, so a pin
+/// can prove an address was never dialed.
+async fn spawn_counting_echo() -> (u16, Arc<std::sync::atomic::AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = accepted.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            tokio::spawn(async move {
+                let (mut r, mut w) = stream.split();
+                let _ = tokio::io::copy(&mut r, &mut w).await;
+            });
+        }
+    });
+    (port, accepted)
+}
+
+fn metadata_address() -> std::net::IpAddr {
+    "169.254.169.254".parse().unwrap() // private-address: fixture
+}
+
+fn loopback() -> std::net::IpAddr {
+    std::net::Ipv4Addr::LOCALHOST.into()
+}
+
+/// A resolver seam that answers every name with `answer` (on the asked
+/// port).
+fn answering(
+    answer: Vec<std::net::IpAddr>,
+) -> impl Fn(String, u16) -> std::future::Ready<std::io::Result<Vec<std::net::SocketAddr>>>
++ Send
++ Sync
++ 'static {
+    move |_host, port| {
+        std::future::ready(Ok(answer
+            .iter()
+            .map(|ip| std::net::SocketAddr::new(*ip, port))
+            .collect()))
+    }
+}
+
+/// The CONNECT was refused with `reason` and never reached `allowed`.
+async fn assert_denied_before_allowed(h: &Harness, status: &str, reason: &str) {
+    // A resolution failure answers 502 (it may be transient, and clients
+    // retry a 5xx); every other floor refusal is a final 403.
+    let want = if reason == "dns_resolution_failed" {
+        "502"
+    } else {
+        "403"
+    };
+    assert!(status.contains(want), "expected {want}, got {status:?}");
+    let denied = wait_for_kind(&h.audit, "network.connection_denied").await;
+    let payload =
+        audit_proto::NetworkConnectionDeniedPayload::decode(denied[0].payload.as_slice()).unwrap();
+    assert_eq!(payload.denial_reason, reason);
+    assert!(
+        entries_of_kind(&h.audit, "network.connection_allowed")
+            .await
+            .is_empty(),
+        "a floor refusal never reads as allowed"
+    );
+}
+
+/// The cloud-metadata address behind an admitted name is refused, audited
+/// `destination_address_forbidden`, before `allowed`. Splice: removing the
+/// floor call in `resolve_and_judge` reds it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_name_resolving_to_the_metadata_address_is_refused_before_allowed() {
+    let h = build_floor_harness(|p| p.with_resolver_for_tests(answering(vec![metadata_address()])))
+        .await;
+    let (_sandbox, _user, _accept) =
+        arm_sandbox_with_policy(&h, floor_policy(FLOOR_HOST, 443, false)).await;
+    let (_client, status) = connect_and_request(&h.socket_path, FLOOR_HOST, 443).await;
+    assert_denied_before_allowed(&h, &status, "destination_address_forbidden").await;
+}
+
+/// With the system resolver and no seam, `localhost` resolves to loopback and
+/// the floor refuses it: the echo listening there is never dialed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn localhost_is_refused_by_the_floor_and_never_dialed() {
+    let h = build_floor_harness(|p| p).await;
+    let (echo_port, accepted) = spawn_counting_echo().await;
+    let (_sandbox, _user, _accept) =
+        arm_sandbox_with_policy(&h, floor_policy("localhost", echo_port, false)).await;
+    let (_client, status) = connect_and_request(&h.socket_path, "localhost", echo_port).await;
+    assert_denied_before_allowed(&h, &status, "destination_address_forbidden").await;
+    assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+/// One forbidden address anywhere in the answer refuses the whole name,
+/// whichever order the resolver gives (rr-egress-hardening-4): the live
+/// loopback echo beside it (let past by the test seam) is never dialed.
+/// Splice: judging only the first address reds the `[echo, forbidden]` order.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mixed_answer_is_refused_whole_in_either_order() {
+    for forbidden_last in [true, false] {
+        let answer = if forbidden_last {
+            vec![loopback(), metadata_address()]
+        } else {
+            vec![metadata_address(), loopback()]
+        };
+        let h = build_floor_harness(move |p| {
+            p.with_loopback_upstream_for_tests()
+                .with_resolver_for_tests(answering(answer))
+        })
+        .await;
+        let (echo_port, accepted) = spawn_counting_echo().await;
+        let (_sandbox, _user, _accept) =
+            arm_sandbox_with_policy(&h, floor_policy(FLOOR_HOST, echo_port, false)).await;
+        let (_client, status) = connect_and_request(&h.socket_path, FLOOR_HOST, echo_port).await;
+        assert_denied_before_allowed(&h, &status, "destination_address_forbidden").await;
+        assert_eq!(
+            accepted.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "forbidden_last = {forbidden_last}"
+        );
+    }
+}
+
+/// A private address is dialed only under the admitting destination's
+/// opt-in: without it the name is refused `destination_address_private`;
+/// with it the tunnel opens (to the loopback echo listed first).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_private_answer_needs_the_destinations_opt_in() {
+    let lan: std::net::IpAddr = "10.0.0.1".parse().unwrap(); // private-address: fixture
+    for private in [false, true] {
+        let h = build_floor_harness(move |p| {
+            p.with_loopback_upstream_for_tests()
+                .with_resolver_for_tests(answering(vec![loopback(), lan]))
+        })
+        .await;
+        let (echo_port, accepted) = spawn_counting_echo().await;
+        let (_sandbox, _user, _accept) =
+            arm_sandbox_with_policy(&h, floor_policy(FLOOR_HOST, echo_port, private)).await;
+        let (_client, status) = connect_and_request(&h.socket_path, FLOOR_HOST, echo_port).await;
+        if private {
+            assert!(status.contains("200"), "opted in: {status:?}");
+            wait_for_kind(&h.audit, "network.connection_allowed").await;
+            assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 1);
+        } else {
+            assert_denied_before_allowed(&h, &status, "destination_address_private").await;
+            assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 0);
+        }
+    }
+}
+
+/// A name with no answer, or a resolver error, is refused
+/// `dns_resolution_failed` before `allowed` (it was recorded after `allowed`
+/// before future/0158), and answers `502` as it did then, so a client that
+/// retries on 5xx still retries a transient resolver failure.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unresolvable_name_is_refused_before_allowed() {
+    for empty in [true, false] {
+        let h = build_floor_harness(move |p| {
+            p.with_resolver_for_tests(move |_host, _port| {
+                std::future::ready(if empty {
+                    Ok(Vec::new())
+                } else {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "no such host",
+                    ))
+                })
+            })
+        })
+        .await;
+        let (_sandbox, _user, _accept) =
+            arm_sandbox_with_policy(&h, floor_policy(FLOOR_HOST, 443, false)).await;
+        let (_client, status) = connect_and_request(&h.socket_path, FLOOR_HOST, 443).await;
+        assert_denied_before_allowed(&h, &status, "dns_resolution_failed").await;
+    }
+}
+
+/// The #786 review's F6 (the operator's ruling rr-main-findings-2): a name
+/// whose resolver never answers is refused `dns_resolution_failed` (`502`) at
+/// the resolve deadline, and the lookup KEEPS the connection's in-flight
+/// permit until the resolver returns, then releases it. Both orderings, on a
+/// one-permit proxy:
+/// - the deadline first: after the `502` and the connection's close, a second
+///   connection is refused at the cap (the lookup holds the permit); once the
+///   resolver returns, a connection is served again;
+/// - the resolver first (it fails at once): the permit is free as soon as the
+///   connection closes.
+///
+/// The stand-in resolver and the system one share the lookup task that
+/// holds the permit (`resolve_and_judge`); the one line this pin does not
+/// observe is the system branch's own future (`lookup_host`), which needs a
+/// resolver that never answers.
+///
+/// Splices: the deadline removed (the first request never answers, red at
+/// PATIENCE), and the lookup's share of the permit dropped (the second
+/// connection is served while the lookup still runs, red).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_resolve_deadline_refuses_while_the_lookup_keeps_its_permit() {
+    const PATIENCE: Duration = Duration::from_secs(10);
+    for deadline_first in [true, false] {
+        let release = Arc::new(tokio::sync::Notify::new());
+        let on_release = release.clone();
+        let first = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let h = build_harness_inner(Some((Duration::from_secs(5), 1)), move |p| {
+            p.with_resolve_deadline_for_tests(Duration::from_millis(200))
+                .with_resolver_for_tests(move |_host, _port| {
+                    let hold =
+                        deadline_first && first.swap(false, std::sync::atomic::Ordering::SeqCst);
+                    let on_release = on_release.clone();
+                    async move {
+                        if hold {
+                            on_release.notified().await;
+                        }
+                        Err(std::io::Error::other("no answer"))
+                    }
+                })
+        })
+        .await;
+        let (_sandbox, _user, _accept) =
+            arm_sandbox_with_policy(&h, floor_policy(FLOOR_HOST, 443, false)).await;
+
+        let (mut client, status) = tokio::time::timeout(
+            PATIENCE,
+            connect_and_request(&h.socket_path, FLOOR_HOST, 443),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("deadline_first = {deadline_first}: no answer within PATIENCE"));
+        assert_denied_before_allowed(&h, &status, "dns_resolution_failed").await;
+        // The connection itself has ended: whatever holds the permit now is
+        // the lookup.
+        let mut rest = Vec::new();
+        tokio::time::timeout(PATIENCE, client.read_to_end(&mut rest))
+            .await
+            .expect("the refused connection closes")
+            .unwrap();
+        drop(client);
+
+        let next = connect_and_request_tolerant(&h.socket_path, FLOOR_HOST, 443).await;
+        if deadline_first {
+            assert_eq!(
+                next, "",
+                "the lookup the deadline gave up on still holds the only permit"
+            );
+            release.notify_one();
+        } else {
+            assert!(
+                next.contains("502"),
+                "a lookup that ended releases the permit with its connection: {next:?}"
+            );
+            continue;
+        }
+        let mut served_again = false;
+        for _ in 0..100 {
+            let status = connect_and_request_tolerant(&h.socket_path, FLOOR_HOST, 443).await;
+            if status.contains("502") {
+                served_again = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(
+            served_again,
+            "the permit is released once the lingering lookup returns"
+        );
+    }
+}
+
+/// THE ORDER PIN: a revocation that lands while the name resolves is
+/// refused before `allowed` — the revocation receiver is subscribed before
+/// row 6, and the re-check after resolution (row 6g) reads it. Splices: the
+/// subscription moved below the resolution, or row 6g deleted, each red
+/// (the first opens the tunnel; the second writes `allowed` before the cut).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_revocation_during_resolution_is_refused_before_allowed() {
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let (on_enter, on_release) = (entered.clone(), release.clone());
+    let h = build_floor_harness(move |p| {
+        p.with_loopback_upstream_for_tests()
+            .with_resolver_for_tests(move |_host, port| {
+                let (on_enter, on_release) = (on_enter.clone(), on_release.clone());
+                async move {
+                    on_enter.notify_one();
+                    on_release.notified().await;
+                    Ok(vec![std::net::SocketAddr::new(loopback(), port)])
+                }
+            })
+    })
+    .await;
+    let (echo_port, accepted) = spawn_counting_echo().await;
+    let armed = arm_sandbox_with_dial(&h, floor_policy(FLOOR_HOST, echo_port, false), None).await;
+    let socket = h.socket_path.clone();
+    let client =
+        tokio::spawn(async move { connect_and_request(&socket, FLOOR_HOST, echo_port).await });
+    entered.notified().await;
+    h.engine
+        .revoke(
+            armed.network_policy,
+            "revoked during resolution".into(),
+            armed.session,
+        )
+        .await
+        .unwrap();
+    release.notify_one();
+    let (_client, status) = client.await.unwrap();
+    assert_denied_before_allowed(&h, &status, "capability_revoked").await;
+    assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 0);
 }

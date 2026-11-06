@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+index 801fd817..2f836f47 100644
+--- a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
++++ b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+@@ -502,7 +502,7 @@ async fn run<S, SF, F, Fut>(
+             Ok(StopOutcome::ObservedStopped) => {
+                 return close(
+                     &ctx,
+-                    observed_reason(false, Some(trigger), sent(), destroy_sent()),
++                    observed_reason(false, enforcing, sent(), destroy_sent()),
+                 )
+                 .await;
+             }

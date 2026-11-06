@@ -1,7 +1,12 @@
 # future/0158 — Egress has no resolved-IP deny floor
 
-> **Status:** Open
+> **Status:** Resolved
 > **Kind:** hardening
+> **Resolved:** release-readiness/T13g (2026-10-29) — PR #787: the egress
+> proxy resolves an admitted name once, before `allowed`, refuses an
+> always-deny answer and an un-opted private one, and dials only the judged
+> addresses; the close text is in docs/prds/release-readiness/README.md
+> (T13g).
 > **Blocking:** **Gate RELEASE** of the release-readiness PRD
 > (docs/prds/release-readiness/README.md, hoisted 2026-10-06). The egress proxy
 > connects to an allow-listed `host:port` by name, through the daemon's system

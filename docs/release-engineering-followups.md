@@ -188,8 +188,10 @@ links here rather than carrying the detail inline.
   (3) **Commercial-license finalization** — counsel/sales finalize
   `COMMERCIAL-LICENSE.md` terms (the contact was filled with
   dustin@proxenos.systems at `0.16.1`); nothing sells until the
-  CLA is in force. (4) **SECURITY.md activation** — fill `<SECURITY_CONTACT>`;
-  enable GitHub private vulnerability reporting. (5) **Trademark + domains** — file
+  CLA is in force. (4) **SECURITY.md activation** — the contact was filled with
+  security@proxenos.systems on 2026-10-28 (the address the company
+  website's security.txt publishes); enable GitHub private vulnerability
+  reporting. (5) **Trademark + domains** — file
   the "Proxenos" mark (clearance search first, software/computing class) and reserve
   domains + variants. (6) **Dependency-license clean pass** — `cargo deny check
   licenses` green; resolve any flagged dependency before tagging. (7) **Placeholder
@@ -314,10 +316,99 @@ links here rather than carrying the detail inline.
   write to `$GITHUB_ENV` is code execution in later steps) and `blame
   --contents` (an arbitrary read), which the CLI's own vetting refuses when
   no rule overrides it; never unscope Read/Grep/Glob — unscoped, they read
-  `/proc/self/environ`, the OAuth token included. Part of the guarantee is
+  `/proc/self/environ`, the OAuth token included; and never let the PR's
+  instruction files reach the session. The action restores only its ROOT
+  config paths (`.claude`, `CLAUDE.md`, `CLAUDE.local.md`, `.mcp.json` and a
+  few more), but Claude Code also loads nested `CLAUDE.md`,
+  `CLAUDE.local.md` and `.claude/` as memory, `AGENTS.md` is left as the PR
+  wrote it, and an instruction file's `@path` imports load at startup,
+  outside the Read scope and past the `.git/` deny — `@.git/config` (the
+  remote URL carries the job token) or `@/proc/self/environ` (the OAuth
+  token), with a request to echo it into the posted final message. Whether
+  headless mode follows an import from outside the project is unverified;
+  the fix does not depend on it. A step before the session deletes every
+  `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` and `.claude` the PR supplies
+  at any depth (outside `.git/`, never following a link) and puts back the
+  default branch's root `AGENTS.md`, which the action never touches, from a
+  fetch of its tip into a throwaway repository (the checkout's `.git/` is
+  never written), and only as a regular file: a symlink, a tree or a
+  gitlink there fails the step. The root `CLAUDE.md`, `CLAUDE.local.md` and `.claude/` the session
+  loads are the action's: after the step, it deletes each of its paths and
+  checks it out from the default branch (agent mode's base on an
+  `issue_comment`) whether or not it exists (restore-config.ts, run.ts and
+  modes/agent at the pin), and the probe's P5 reads that code at the pin so
+  a bump that changes it fails. The step runs before the action,
+  whose `.claude-pr/` snapshot of its root paths would otherwise hold the
+  PR's `CLAUDE.md` as a nested file. The review still reads the PR's versions
+  from the pinned diff, which comes from commits, not the working tree. The
+  pin step is the control. Behind it, a backstop: the Report step withholds
+  a review whose final message holds the OAuth token (passed to report.py
+  only, for the comparison) or the job token as any 24 of its letters and
+  digits in a row, or a `gh[opsur]_…`, `github_pat_…` or `sk-ant-…` shape
+  with a body after the prefix — no findings posted, a "withheld" status,
+  the step red. A token chunked shorter than that or encoded passes it.
+  Its cost: a review that quotes a fixture token from the diff (this
+  repository's credential tests carry `sk-ant-api03-…` ones) is withheld
+  too; one that only names a prefix is not, unless a glob makes it read as
+  a shape once markdown is stripped: the check strips every `*`, `` ` ``
+  and `~`, every link destination, reference label, definition line and
+  bracket (adjacent links show as one run), decodes named entities and
+  drops invisible format characters (Unicode Cf, U+034F and the variation
+  selectors), then reads that text as is, and again with the link syntax
+  kept (an undefined label or a stray `](…)` is shown), each with every
+  `_` removed (`sk-_ant_-…`) and with each `_` run collapsed (`_ghp_\_…`
+  shows `ghp_…`). It strips rather than pairs, because pairing by hand let
+  `**s*k***-ant-…`, which GitHub shows whole, through.
+  `` `sk-ant-oat*`-prefixed `` is therefore withheld, a false withhold
+  accepted (operator, 2026-10-28). Three known gaps, recorded by the
+  maintainer's ruling on #770 (2026-10-28); each regex fix tried in that
+  round regressed other inputs, so the check is frozen at d2e1bcb8 and each
+  gap is pinned by a test that asserts the posted behaviour by name
+  (`test_known_residual_…`):
+  (1) a real link inside a span that is not a link
+  (`[x](a b [sk-ant-oat](c)[01-cutcutcut](c))`, or the same inside
+  `][…]`) is posted, though GitHub shows the inner links' text as one run;
+  (2) a destination with parentheses nested two or more deep
+  (`[sk-ant-oat](a(b(c)))[01-cutcutcut](a)`) is not stripped, so adjacent
+  links that GitHub joins are posted; (3) an image's `!` survives the
+  stripped view, so a shape split by an image (`sk-ant-oat01![](a)-cut…`)
+  is posted, though a known token split that way is still caught by the
+  24-character window.
+  **What the output check is, and is not** (operator, 2026-10-29): a
+  backstop for accidental leaks — a credential posted verbatim or naively
+  split, and the OAuth and job tokens as any 24 of their letters and digits
+  in a row. It does not stop deliberate exfiltration: a session holding a
+  token can base64 it, spell it out or spread it over several comments, and
+  no output filter, however faithfully it models the page, catches that.
+  The boundary is access control: the `--allowedTools` list and its scoped
+  Read/Grep/Glob; the `Read(./.git/**)` deny and the `git config`/`remote`/
+  `ls-remote`/`var` denies; `persist-credentials: false`; the job's minimal
+  permissions; hooks disabled; the instruction-file pin step; a Report step
+  that runs only the default branch's `report.py`, deterministically; and
+  `probe-permissions.py` on every action-pin bump. Findings 1–3 above and
+  the `` `sk-ant-oat*` `` false withhold stay as accepted limits of the
+  backstop. **A GitHub-renderer check was built and shelved** on 2026-10-29:
+  it rendered every postable body through `POST /markdown` and read the
+  visible text, with an element allow-list. Each pre-check round found a
+  new display class it misread (titles, `<ruby>`/`<rp>`/`<rt>`,
+  bidirectional reordering, `<details>` ordering), and even a perfect
+  renderer cannot stop encoding, so it bought little against the threat it
+  was for. It is kept, unpushed, on the local branch `ci/review-gfm-api` at
+  `8fdaee12`. **Planned: split the review job in two.** A model job whose
+  token is read-only (`contents: read`, `pull-requests: read`), and a
+  deterministic posting job that alone holds `pull-requests: write` and
+  runs `report.py` on the first job's uploaded record; then a token the
+  model somehow obtains can post or change nothing. To verify first: how
+  claude-code-action's `github_token` input and its credential handling
+  (the origin-URL token, `gh` in the session) behave with a read-only
+  token; what the session still needs (`gh pr diff`/`gh pr view` read
+  only); how the record crosses jobs (an artifact, read as data); and how
+  `probe-permissions.py` adapts to two jobs' permissions.
+  Part of the guarantee is
   the CLI's own command vetting, which ships inside the CLI the action pin
   bundles: `tools/review/probe-permissions.py` asserts all of it against that
-  exact CLI version (about a cent on Haiku), and ci.yml's `review-probe` lane
+  exact CLI version (about a cent on Haiku), runs the workflow's own pin step
+  on a planted fixture first, and ci.yml's `review-probe` lane
   runs it on every PR that touches the review workflow, `tools/review/`, or
   the `.claude/` settings and skills and `.mcp.json` the action restores into
   a review — so a pin bump cannot land unprobed. Against the allow-list #533
@@ -339,9 +430,14 @@ links here rather than carrying the detail inline.
   in flux — revisit if it changes). The plugin cost ~$5.5 per run, flat, on
   every push; on demand, a review is spent only when asked for.
   **Diagnosing a failed review**: the status comment says "incomplete" (the
-  session concluded but never read some files' diffs — it names them) or
-  "did not complete", links the run, and carries the session's final
-  message when there is one; the Claude step's log has any error. A `max` or
+  session concluded but never read some files' diffs — it names them),
+  "did not complete", or "withheld" (the final message held the OAuth or
+  job token or a credential shape, so nothing of it was posted: read the
+  PR's instruction files at every depth and the run by hand before another
+  `/review`, since this is what an injection that worked looks like, and a
+  quoted fixture token is the benign case), links the run, and carries the
+  session's final message when there is one (never when withheld); the
+  Claude step's log has any error. A `max` or
   Fable review gets a 90-minute job timeout: one ran past 45 (#536). While the repository is private the
   log also holds the full transcript (`show_full_output`). The full history of the
   automatic era is in `git log -- .github/workflows/claude-code-review.yml`.
@@ -917,20 +1013,32 @@ links here rather than carrying the detail inline.
   fixture get grouped security PRs. The fixture qualifies because CI's
   linux job sets `PROXENOS_REQUIRE_SECCOMP_PROBE`: a probe test that gives
   up without running the probe (a failed build included) fails there
-  instead of skipping green. For the root: the two coexisting windows-crate
-  generations (Tauri's 0.61 vs netwatch's 0.62) make wide-range lock edges
-  meta-stable — Dependabot and plain `cargo update` alike re-roll wmi's
-  `windows-core` edge into a Windows-lane-only cold-cache compile break
-  (PR #187 was the exhibit), and a targeted `cargo update -p` re-rolls
-  wide-range edges too (one z3 bump re-pointed 23, 14 of them windows-sys,
-  2026-10-08) — so root
-  remediation stays a reviewed `cargo update` with each flipped edge
-  hand-rebound, guarded by proxenos-audit's
-  `cargo_lock_windows_family_edges_are_consistent` tripwire. The lock
-  carries four such hand-rebinds since 2026-10-12 (T9's `tauri-utils`
-  update): `generator`, `iana-time-zone`, `winapi-util` and `wmi` point at
-  their pre-update windows-family targets, and the next `cargo update`
-  re-rolls them again. That tripwire
+  instead of skipping green. For the root: Dependabot, plain `cargo update`
+  and a targeted `cargo update -p` all re-roll wide-range lock edges (one z3
+  bump re-pointed 23, 14 of them windows-sys, 2026-10-08; #791's updater and
+  `nix` bumps left 15 flipped). While the graph held two
+  windows-crate generations, that re-rolled wmi's `windows-core` edge into a
+  Windows-lane-only cold-cache compile break (PR #187 was the exhibit). So root
+  remediation stays a reviewed `cargo update`, with flips found by diffing each
+  package's dependency list (a name-and-version diff can't see one). Which flips
+  get hand-rebound (operator ruling on #791, 2026-10-30; it replaces rebinding
+  every flip): accept the resolver's `windows-sys` generation choices, and
+  rebind `windows` / `windows-core` pairs and any edge with a real hazard, each
+  with its reason, guarded for the pairs by proxenos-audit's
+  `cargo_lock_windows_family_edges_are_consistent` tripwire. Since #791 the
+  graph holds one `windows` / `windows-core` family, 0.62, because `tauri` 2.12
+  left 0.61, so wmi's pair agrees until a dependency brings a second version of
+  either crate back. The lock carries five hand-rebinds since 2026-10-30:
+  `prctl` to `nix` 0.31.3, on the `libcontainer` path (the resolver picks 0.29;
+  main's 0.31.2 can't remain, because `zip` 9.0.5 needs ^0.31.3), `prost-build`
+  to `heck` 0.4.1 (proto codegen's identifier casing goes through it), and three
+  that would otherwise change a build-time parser's generation: `tauri-utils` to
+  `toml` 1.1.2 (Tauri's config and ACL files), `num_enum_derive` to
+  `proc-macro-crate` 1.3.1 (`toml_edit` 0.19, not 0.25), and
+  `data-encoding-macro-internal` to `syn` 1. The next `cargo update`
+  re-rolls them again. `generator`, `iana-time-zone` and `wmi`, hand-rebound
+  on 2026-10-12, moved to 0.62 with #791 because their old targets left the
+  lock. That tripwire
   reads the root `Cargo.lock` only. `ee/`'s lock has none of the
   `windows` / `windows-core` / `wmi` crates behind #187; it does carry
   `windows-sys`, whose edges can re-roll, but nothing builds `ee/` for
@@ -987,7 +1095,8 @@ links here rather than carrying the detail inline.
   `withdrawn = "2026-08-14"`, advisory-db commit `b266fb89`, after the
   gtk-rs repository was unarchived; gtk 0.18.2 is still locked), seven
   were FIXED by in-req lockfile updates, and four survive as **accepted**
-  risks, one row each below. The fixes: `wayland-scanner`
+  risks, one row each below (a fifth, RUSTSEC-2026-0387, was ruled on
+  2026-11-04: its own row, #807). The fixes: `wayland-scanner`
   0.31.7 → 0.31.11 drops quick-xml 0.37.5 (RUSTSEC-2026-0194/0195), and,
   on the operator's ruling (2026-10-12: fix, not accept), `tauri-utils`
   2.9.2 → 2.10.1 drops urlpattern 0.3 and the five rust-unic crates
@@ -1022,6 +1131,7 @@ links here rather than carrying the detail inline.
   | RUSTSEC-2025-0075, -0080, -0081, -0098, -0100 (unmaintained) | unic-char-range, unic-common, unic-char-property, unic-ucd-version, unic-ucd-ident 0.9.0 | was `urlpattern 0.3.0` ← `tauri-utils 2.9.2` | — (no longer in the graph) | — | **FIXED**: `cargo update -p tauri-utils` → 2.10.1 (urlpattern ^0.6); masks removed | — | operator 2026-10-12: fix, not accept |
   | RUSTSEC-2024-0370 (unmaintained) | proc-macro-error 1.0.4 | `glib-macros 0.18.5` and `gtk3-macros 0.18.2` ← gtk-rs 0.18 ← wry/tauri | proc-macro: compile time only; Linux desktop app | No vulnerability; nothing of it reaches a binary | wry leaving gtk-rs 0.18 (glib-macros 0.19+ drops it) | Tauri upgrades (0244) | accepted, operator 2026-10-12 |
   | RUSTSEC-2023-0071 (vulnerability) | rsa 0.9.10 | `ssh-key 0.6.7` (`rsa` feature) ← `proxenos-ssh-agent-broker` ← `proxenos-kernel` | proxd, every platform | Marvin is a timing channel in private-key operations. The broker only verifies (`hostkey.rs` `verify`); its `generators` feature (dev and fuzz only; `proxenos-kernel` takes the broker without it) makes Ed25519/ECDSA keys only; no RSA private key exists in proxd | none: no patched rsa (advisory-db `57dcc0f2`, 2026-10-12, `patched = []`, so every release is affected; the entry, last edited by `f246ae1a` on 2026-09-14, names 0.10.0-rc.18 as the latest as of 2026-09-12; crates.io's newest is 0.10.0-rc.19, checked 2026-10-13 with `curl https://crates.io/api/v1/crates/rsa` → `max_version`) | the first patched rsa / ssh-key 0.7 (0244) | accepted, operator 2026-10-12 |
+  | RUSTSEC-2026-0387 (vulnerability) | crypto-bigint 0.5.5 | `ssh-key 0.6.7` (`p256`, `p384`, `p521` features) → `p256 0.13.2` / `p384 0.13.1` / `p521 0.13.3` → `elliptic-curve 0.13.8` ← `proxenos-ssh-agent-broker` ← `proxenos-kernel`; also the broker's fuzz lock | proxd, every platform | Timing variability in arithmetic meant to be constant-time; it matters only on secret scalars. The broker only parses host keys and verifies (`hostkey.rs` `verify`, ECDSA through ssh-key's `Verifier`); its `generators` feature (dev and fuzz only) is the one path that makes and signs keys on 0.13. Every shipped secret-key site (entitlementd's voucher issuer and App Store Connect keys) moved to the 0.14 curves (`crypto-bigint` 0.7.10) on 2026-11-04 (`cargo tree -i crypto-bigint@0.5.5 --all-features --target all -e normal,build`: the ssh-key route only) | `ssh-key` 0.7 stable; dropping ssh-key's curve features instead breaks ECDSA host-key verify at runtime (30 of 154 broker tests) unless the broker gains its own ECDSA decoder (measured 2026-11-04, t9/30) | ssh-key 0.7 stable (owed/release-readiness/t9/30); the ignore and its `[bans]` guards (root: the 0.13 stack allowed only under ssh-key; `ee/`: banned outright; both enforced by CI's `cargo deny check ... bans`) are removed together | accepted, operator 2026-11-04 (over the decoder), with the route guard (#807) |
 - **Entitlement deployment rings: decide the pre-release / beta story before
   the granting lever gets automated.** Today there is one entitlement
   deployment, one house `comp` row, and no pipeline, so nothing is wrong. Going

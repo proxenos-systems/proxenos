@@ -2,6 +2,7 @@
 paths:
   - "crates/proxenos-sandbox/**"
   - "crates/proxenos-hcs/**"
+  - "crates/proxenos-avf/**"
   - "crates/proxenos-hcs-helper/**"
   - "crates/proxenos-ipc/**"
   - "crates/proxenos-agent-entrypoint/**"
@@ -22,11 +23,25 @@ micro-VM sandbox — Firecracker backend" + §"Windows native sandbox — HCS
 Linux-UVM backend". Maintenance: a new headline for this subtree goes HERE,
 never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
 
+macOS AVF (`crates/proxenos-avf/**`) loads this file for the shared VM-backend
+rules; its existing headlines live in CLAUDE.md's checklist (§Sandboxing: the
+vsock split, AVF mounts, the binding pin), and a new AVF headline goes here.
+
+### macOS AVF
+- AVF (off behind `AVF_HARNESS_IMAGE`): the harness image attaches by path as `/dev/vdb` with
+  named modes (`.full`/Automatic); the pre-check `LOCK_UN`s its descriptor before the attach and
+  proxd confirms after the start that the judged file is held (by the framework, barring a
+  same-uid holder of its descriptor: #804's recorded residual); D9 flushes images before proxd
+  exits.
+
 ### Linux micro-VM sandbox — Firecracker
 - The Firecracker backend (ADR 0023) is the fourth backend, third VM twin
   behind the frozen registry — one external micro-VM per sandbox; its
-  reconcile is identity-checked `killpg` then orphan; no `unsafe` but the one
-  `pre_exec` that keeps the image lock's descriptor across exec. (2026-09-28:
+  reconcile is identity-checked `killpg` then orphan (check-then-signal,
+  `owed/release-readiness/t11/02`); `destroy` signals and observes the VMM
+  only through the pidfd taken at spawn (a process, not its group — the group
+  is the VMM alone, live-guarded; a jailer re-opens it); no `unsafe` but the
+  one `pre_exec` that keeps the image lock's descriptor across exec. (2026-09-28:
   `create` gained the `SshDial` id, gortyn/phase-5 — by recorded ruling.)
   (2026-10-20: gained the sibling `exec_in_until`,
   `owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.)
@@ -64,7 +79,7 @@ never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
   2026-10-20: gained the sibling `exec_in_until`,
   `owed/release-readiness/t13/03` — by recorded ruling; `exec_in` unchanged.);
   three per-UVM HvSocket ports mirror the vsock split; `proxenos-hcs` is the
-  sole NEW allowed-`unsafe` crate (Windows-only).
+  tier's sole NEW allowed-`unsafe` crate (Windows-only).
 - Privilege split: the per-user daemon NEVER runs as SYSTEM/elevated for HCS —
   the narrow `proxenos-hcs-helper` (LocalSystem floor) owns the lifecycle over
   a scoped named pipe it owns (its own token user), which the daemon's

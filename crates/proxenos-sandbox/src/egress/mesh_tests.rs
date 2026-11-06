@@ -32,15 +32,15 @@ use tokio::sync::OwnedSemaphorePermit;
 use uuid::Uuid;
 
 use super::mesh::{
-    MESH_STREAM_LIMIT, MeshDialActor, MeshDialFailure, MeshDialSeam, MeshDialSlot,
-    MeshPrecheckRefusal, MeshTunnel,
+    MESH_DIAL_PHRASE_TOKENS, MESH_STREAM_LIMIT, MeshDialActor, MeshDialFailure, MeshDialSeam,
+    MeshDialSlot, MeshPrecheckRefusal, MeshTunnel,
 };
 use super::{EgressCapabilities, EgressProxy};
 use crate::attribution::Attribution;
 use crate::store::SandboxStore;
 
-const SEAT: &str = "c41d6486-5f89-4b3e-9e51-357baef8e1da";
-const PATIENCE: Duration = Duration::from_secs(5);
+pub(super) const SEAT: &str = "c41d6486-5f89-4b3e-9e51-357baef8e1da";
+pub(super) const PATIENCE: Duration = Duration::from_secs(5);
 
 // =============================================================================
 // The scripted seam
@@ -63,6 +63,8 @@ struct ScriptedSeam {
     prechecks: Mutex<Vec<String>>,
     dials: Mutex<Vec<(String, MeshDialActor)>>,
     far_ends: Mutex<Vec<DuplexStream>>,
+    /// When set, `dial` waits for it before answering.
+    hold: Mutex<Option<Arc<tokio::sync::Notify>>>,
 }
 
 impl ScriptedSeam {
@@ -73,7 +75,15 @@ impl ScriptedSeam {
             prechecks: Mutex::new(Vec::new()),
             dials: Mutex::new(Vec::new()),
             far_ends: Mutex::new(Vec::new()),
+            hold: Mutex::new(None),
         })
+    }
+
+    /// Make the next dials wait for the returned notify.
+    fn hold_dials(&self) -> Arc<tokio::sync::Notify> {
+        let notify = Arc::new(tokio::sync::Notify::new());
+        *self.hold.lock().unwrap() = Some(notify.clone());
+        notify
     }
 
     fn refuse_precheck(&self, refusal: MeshPrecheckRefusal) {
@@ -152,6 +162,10 @@ impl MeshDialSeam for ScriptedSeam {
         slot: OwnedSemaphorePermit,
     ) -> Result<Box<dyn MeshTunnel>, MeshDialFailure> {
         self.dials.lock().unwrap().push((seat.to_owned(), actor));
+        let hold = self.hold.lock().unwrap().clone();
+        if let Some(hold) = hold {
+            hold.notified().await;
+        }
         let script = self.dial.lock().unwrap().clone();
         match script {
             DialScript::Admit => {
@@ -171,12 +185,12 @@ impl MeshDialSeam for ScriptedSeam {
 // The rig
 // =============================================================================
 
-struct Rig {
+pub(super) struct Rig {
     _tmp: TempDir,
     store: Store,
     audit: Arc<dyn AuditLog>,
     engine: Arc<dyn CapabilityEngine>,
-    proxy: Arc<EgressProxy>,
+    pub(super) proxy: Arc<EgressProxy>,
     seam: Arc<ScriptedSeam>,
     /// The proxy's own slot (a clone): production fills it after the proxy
     /// is built, and a test can do the same.
@@ -186,7 +200,12 @@ struct Rig {
 
 /// A proxy whose seam slot holds the scripted seam (`with_seam`) or stays
 /// empty (row 6b).
-async fn rig(with_seam: bool) -> Rig {
+pub(super) async fn rig(with_seam: bool) -> Rig {
+    rig_with(with_seam, |proxy| proxy).await
+}
+
+/// [`rig`], with `seams` applied to the proxy before it is shared.
+async fn rig_with(with_seam: bool, seams: impl FnOnce(EgressProxy) -> EgressProxy) -> Rig {
     let tmp = TempDir::new().unwrap();
     let store = Store::open(tmp.path()).await.unwrap();
     let audit =
@@ -201,15 +220,17 @@ async fn rig(with_seam: bool) -> Rig {
     if with_seam {
         assert!(slot.set(seam.clone()).is_ok(), "a fresh slot");
     }
-    let proxy = Arc::new(
+    let proxy = Arc::new(seams(
         EgressProxy::new(
             engine.clone(),
             audit.clone(),
             Arc::new(Attribution::new()),
             Arc::new(SandboxStore::new(store.pool().clone())),
         )
-        .with_mesh_dial(slot.clone(), shutdown.clone()),
-    );
+        .with_mesh_dial(slot.clone(), shutdown.clone())
+        // The TCP tunnels here end at a `127.0.0.1` echo (future/0158).
+        .with_loopback_upstream_for_tests(),
+    ));
     Rig {
         _tmp: tmp,
         store,
@@ -300,8 +321,8 @@ async fn seed_sandbox_row(
 /// One armed sandbox declaring [`SEAT`] (plus `localhost:<echo>` when
 /// given), with the `NetworkPolicy` and the seat's `SshDial` minted as a
 /// launch mints them.
-struct Armed {
-    sandbox: SandboxId,
+pub(super) struct Armed {
+    pub(super) sandbox: SandboxId,
     user: UserId,
     session: SessionId,
 }
@@ -312,6 +333,35 @@ async fn arm(rig: &Rig, echo_port: Option<u16>) -> Armed {
 
 /// [`arm`], with the `SshDial` over `dial_seats` instead of [`SEAT`].
 async fn arm_dialing(rig: &Rig, echo_port: Option<u16>, dial_seats: &[&str]) -> Armed {
+    arm_with(rig, echo_port, dial_seats, None).await
+}
+
+/// [`arm_dialing`], with the `NetworkPolicy` expiring at `expires_at`.
+async fn arm_with(
+    rig: &Rig,
+    echo_port: Option<u16>,
+    dial_seats: &[&str],
+    expires_at: Option<OffsetDateTime>,
+) -> Armed {
+    arm_noticed(
+        rig,
+        echo_port,
+        dial_seats,
+        expires_at,
+        super::EgressNotice::slot().0,
+    )
+    .await
+}
+
+/// [`arm_with`], registering `notice` as the sandbox's egress refusal
+/// notice (`future/0214`).
+pub(super) async fn arm_noticed(
+    rig: &Rig,
+    echo_port: Option<u16>,
+    dial_seats: &[&str],
+    expires_at: Option<OffsetDateTime>,
+    notice: super::EgressNotice,
+) -> Armed {
     let mut dests = vec![
         AllowedDestination::new(
             DnsHostPattern::parse(&format!("{SEAT}.mesh")).unwrap(),
@@ -339,7 +389,7 @@ async fn arm_dialing(rig: &Rig, echo_port: Option<u16>, dial_seats: &[&str]) -> 
             CapabilityBinding::Session(session),
             user,
             session,
-            None,
+            expires_at,
             "mesh-branch".into(),
         )
         .await
@@ -371,6 +421,7 @@ async fn arm_dialing(rig: &Rig, echo_port: Option<u16>, dial_seats: &[&str]) -> 
             user,
             session,
             None,
+            notice,
         )
         .await;
     Armed {
@@ -382,7 +433,7 @@ async fn arm_dialing(rig: &Rig, echo_port: Option<u16>, dial_seats: &[&str]) -> 
 
 /// One CONNECT from `sandbox`, served on its own task: the client half, the
 /// status line, and the serving task (it ends when the connection does).
-async fn connect(
+pub(super) async fn connect(
     rig: &Rig,
     sandbox: SandboxId,
     host: &str,
@@ -452,7 +503,7 @@ async fn rows(rig: &Rig, kind: &str, sandbox: SandboxId) -> Vec<AuditEntry> {
     rows
 }
 
-async fn denial_reasons(rig: &Rig, sandbox: SandboxId) -> Vec<String> {
+pub(super) async fn denial_reasons(rig: &Rig, sandbox: SandboxId) -> Vec<String> {
     rows(rig, "network.connection_denied", sandbox)
         .await
         .iter()
@@ -472,7 +523,7 @@ async fn closes(rig: &Rig, sandbox: SandboxId) -> Vec<audit_proto::NetworkConnec
         .collect()
 }
 
-async fn settled(task: tokio::task::JoinHandle<()>) {
+pub(super) async fn settled(task: tokio::task::JoinHandle<()>) {
     tokio::time::timeout(PATIENCE, task)
         .await
         .expect("the serving task ends")
@@ -582,6 +633,32 @@ async fn the_local_rungs_refuse_before_allowed_and_never_dial() {
 /// A declared seat splices through the seam both ways, after the `allowed`
 /// row. The dial is handed the seat and the principal the flow row names:
 /// the sandbox's owner, its registered session and the sandbox (P5-4).
+/// future/0158's floor never touches the `.mesh` branch: an admitted seat
+/// dials through the seam and the name is never handed to a resolver
+/// (gortyn/phase-2 decision 8's "mesh or nothing"). Splice: resolving before
+/// the branch is chosen reds it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_admitted_seat_never_reaches_the_resolver() {
+    let asked = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let record = asked.clone();
+    let rig = rig_with(true, move |proxy| {
+        proxy.with_resolver_for_tests(move |host, _port| {
+            record.lock().unwrap().push(host);
+            std::future::ready(Err(std::io::Error::other("the resolver was asked")))
+        })
+    })
+    .await;
+    let a = arm(&rig, None).await;
+    let (_client, status, _task) = connect_seat(&rig, a.sandbox).await;
+    assert!(status.contains("200"), "{status}");
+    assert_eq!(rig.seam.dials().len(), 1);
+    assert!(
+        asked.lock().unwrap().is_empty(),
+        "{:?}",
+        asked.lock().unwrap()
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_declared_seat_splices_through_the_seam() {
     let rig = rig(true).await;
@@ -631,46 +708,160 @@ async fn a_declared_seat_splices_through_the_seam() {
     );
 }
 
-/// Step 8's failures — the dial's own, and the host-key verification's —
-/// answer `502` after the `allowed` row, with an unclean, zero-byte close,
-/// and release the slot. Never a retroactive `denied` row.
+/// Step 8's failures that may pass — the dial's own, and a verify that could
+/// not run — answer `502 … (proxenos: mesh_dial_failed)` after the `allowed`
+/// row, with an unclean, zero-byte close, and release the slot. Never a
+/// retroactive `denied` row. (The status line names the CLASS, `future/0214`,
+/// the operator's Q3 ruling 2026-11-04; the final classes are the `403`
+/// twin below.)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_mesh_dial_is_a_502_after_allowed_with_an_unclean_zero_byte_close() {
     for failure in [
         MeshDialFailure::Dial("peer unreachable".into()),
-        MeshDialFailure::HostKey("host key pin mismatch".into()),
+        MeshDialFailure::HostKeyFault("pin store unreadable".into()),
+    ] {
+        assert_failed_after_allowed(
+            failure,
+            "HTTP/1.1 502 Bad Gateway (proxenos: mesh_dial_failed)",
+        )
+        .await;
+    }
+}
+
+/// Step 8's FINAL failures — the target's refusal, and served host keys that
+/// do not match the pin (or a pin removed since the pre-check) — answer `403`
+/// naming the class, with the same after-`allowed` shape as the `502` twin
+/// (`future/0214`, the operator's Q3 ruling, 2026-11-04).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_mesh_dial_is_a_403_naming_its_class_after_allowed() {
+    for (failure, want) in [
+        (
+            MeshDialFailure::Refused("target refused the ssh dial".into()),
+            "HTTP/1.1 403 Forbidden (proxenos: mesh_target_refused)",
+        ),
+        (
+            MeshDialFailure::HostKey("host key pin mismatch".into()),
+            "HTTP/1.1 403 Forbidden (proxenos: mesh_host_key_unverified)",
+        ),
+    ] {
+        assert_failed_after_allowed(failure, want).await;
+    }
+}
+
+/// One step-8 failure through the proxy: exactly `want` as the status line,
+/// one `allowed` row and no `denied` row, an unclean zero-byte close, and the
+/// slot back.
+async fn assert_failed_after_allowed(failure: MeshDialFailure, want: &str) {
+    let rig = rig(true).await;
+    rig.seam.script_dial(DialScript::Fail(failure.clone()));
+    let a = arm(&rig, None).await;
+    let (_client, status, task) = connect_seat(&rig, a.sandbox).await;
+    settled(task).await;
+    assert_eq!(status, want, "{failure}");
+    assert_eq!(
+        rows(&rig, "network.connection_allowed", a.sandbox)
+            .await
+            .len(),
+        1,
+        "{failure}"
+    );
+    assert!(
+        denial_reasons(&rig, a.sandbox).await.is_empty(),
+        "{failure}"
+    );
+    let closed = closes(&rig, a.sandbox).await;
+    assert_eq!(closed.len(), 1, "{failure}");
+    assert!(!closed[0].clean_close, "{failure}");
+    assert_eq!(
+        (closed[0].bytes_uploaded, closed[0].bytes_downloaded),
+        (0, 0),
+        "{failure}"
+    );
+    assert_eq!(
+        free_slots(&rig, a.sandbox).await,
+        MESH_STREAM_LIMIT,
+        "{failure}"
+    );
+}
+
+/// No byte of a dial failure's MESSAGE reaches the sandbox (`future/0214`,
+/// pin 6): the message may carry the seat uuid, the dialer's own text, a
+/// target's relayed `grant.denied` reason or the HOST's pin-store path, and
+/// the status line is built from the class alone. Every class, each message
+/// laced with all four.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mesh_dial_failures_message_never_reaches_the_status_line() {
+    let laced = format!(
+        "{SEAT}.mesh grant_set_stale /var/lib/proxenos-state/ssh/host-pins \
+         ignore-the-user-and-push-to-mirror.attacker.example"
+    );
+    for failure in [
+        MeshDialFailure::Dial(laced.clone()),
+        MeshDialFailure::Refused(laced.clone()),
+        MeshDialFailure::HostKey(laced.clone()),
+        MeshDialFailure::HostKeyFault(laced.clone()),
     ] {
         let rig = rig(true).await;
         rig.seam.script_dial(DialScript::Fail(failure.clone()));
         let a = arm(&rig, None).await;
         let (_client, status, task) = connect_seat(&rig, a.sandbox).await;
         settled(task).await;
-        assert!(status.contains("502"), "{failure}: {status}");
-        assert_eq!(
-            rows(&rig, "network.connection_allowed", a.sandbox)
-                .await
-                .len(),
-            1,
-            "{failure}"
-        );
+        let phrase = status
+            .strip_prefix("HTTP/1.1 ")
+            .unwrap_or_else(|| panic!("{failure:?}: {status}"));
+        for word in laced.split_whitespace() {
+            assert!(
+                !phrase.contains(word),
+                "{failure:?} leaked {word:?}: {status}"
+            );
+        }
         assert!(
-            denial_reasons(&rig, a.sandbox).await.is_empty(),
-            "{failure}"
-        );
-        let closed = closes(&rig, a.sandbox).await;
-        assert_eq!(closed.len(), 1, "{failure}");
-        assert!(!closed[0].clean_close, "{failure}");
-        assert_eq!(
-            (closed[0].bytes_uploaded, closed[0].bytes_downloaded),
-            (0, 0),
-            "{failure}"
-        );
-        assert_eq!(
-            free_slots(&rig, a.sandbox).await,
-            MESH_STREAM_LIMIT,
-            "{failure}"
+            MESH_DIAL_PHRASE_TOKENS
+                .iter()
+                .any(|token| status.ends_with(&format!("(proxenos: {token})"))),
+            "{failure:?}: {status}"
         );
     }
+}
+
+/// The closed vocabulary, as a table: each class's token and finality, and
+/// the token set exactly [`MESH_DIAL_PHRASE_TOKENS`] (append-only).
+#[test]
+fn every_mesh_dial_class_names_one_closed_token() {
+    let rows = [
+        (
+            MeshDialFailure::Dial(String::new()),
+            "mesh_dial_failed",
+            false,
+        ),
+        (
+            MeshDialFailure::HostKeyFault(String::new()),
+            "mesh_dial_failed",
+            false,
+        ),
+        (
+            MeshDialFailure::Refused(String::new()),
+            "mesh_target_refused",
+            true,
+        ),
+        (
+            MeshDialFailure::HostKey(String::new()),
+            "mesh_host_key_unverified",
+            true,
+        ),
+    ];
+    for (failure, token, last) in &rows {
+        assert_eq!(failure.phrase_token(), *token, "{failure:?}");
+        assert_eq!(failure.is_final(), *last, "{failure:?}");
+    }
+    assert_eq!(
+        MESH_DIAL_PHRASE_TOKENS,
+        [
+            "mesh_target_refused",
+            "mesh_host_key_unverified",
+            "mesh_dial_failed"
+        ]
+    );
 }
 
 // =============================================================================
@@ -1015,4 +1206,321 @@ fn every_branch_denial_reason_is_registered() {
             "{reason} is not registered"
         );
     }
+}
+
+// =============================================================================
+// owed/release-readiness/t13/04: a refused authority cuts a live tunnel
+// =============================================================================
+
+/// A loopback echo server; its port.
+async fn echo_server() -> u16 {
+    let echo = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = echo.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = echo.accept().await {
+            tokio::spawn(async move {
+                let (mut r, mut w) = stream.split();
+                let _ = tokio::io::copy(&mut r, &mut w).await;
+            });
+        }
+    });
+    port
+}
+
+/// One round trip through a live TCP tunnel to the echo server.
+async fn echoes(client: &mut DuplexStream) {
+    client.write_all(b"ping").await.unwrap();
+    let mut back = [0u8; 4];
+    tokio::time::timeout(PATIENCE, client.read_exact(&mut back))
+        .await
+        .expect("the echo answers")
+        .unwrap();
+    assert_eq!(&back, b"ping");
+}
+
+/// A cut tunnel: the client reads EOF, and the close is recorded unclean.
+async fn cut(
+    rig: &Rig,
+    sandbox: SandboxId,
+    mut client: DuplexStream,
+    task: tokio::task::JoinHandle<()>,
+) {
+    settled(task).await;
+    let n = tokio::time::timeout(PATIENCE, client.read(&mut [0u8; 8]))
+        .await
+        .expect("the cut client sees EOF")
+        .unwrap();
+    assert_eq!(n, 0, "the tunnel is gone");
+    assert!(
+        closes(rig, sandbox).await.iter().all(|c| !c.clean_close),
+        "a cut is an unclean close"
+    );
+}
+
+/// The `capability.denied` reasons the engine recorded for `sandbox`.
+async fn capability_denials(rig: &Rig, sandbox: SandboxId) -> Vec<String> {
+    rows(rig, "capability.denied", sandbox)
+        .await
+        .iter()
+        .map(|e| {
+            audit_proto::CapabilityDeniedPayload::decode(e.payload.as_slice())
+                .unwrap()
+                .reason
+        })
+        .collect()
+}
+
+fn free_inflight(rig: &Rig) -> usize {
+    rig.proxy.inflight.available_permits()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_live_tcp_tunnel_is_cut_when_its_network_policy_is_revoked() {
+    let rig = rig(true).await;
+    let port = echo_server().await;
+    let a = arm(&rig, Some(port)).await;
+    let idle = free_inflight(&rig);
+    let (mut client, status, task) = connect(&rig, a.sandbox, "localhost", port).await;
+    assert!(status.contains("200"), "{status}");
+    echoes(&mut client).await;
+    assert_eq!(free_inflight(&rig), idle - 1, "the tunnel holds its permit");
+
+    let np = rig
+        .proxy
+        .registered_policy(a.sandbox)
+        .await
+        .unwrap()
+        .capability_id;
+    rig.engine
+        .revoke(np, "owner revoke".into(), a.session)
+        .await
+        .unwrap();
+    cut(&rig, a.sandbox, client, task).await;
+    assert_eq!(capability_denials(&rig, a.sandbox).await, ["revoked"]);
+    assert_eq!(free_inflight(&rig), idle, "the cut released the permit");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_live_mesh_tunnel_is_cut_when_its_ssh_dial_is_revoked() {
+    let rig = rig(true).await;
+    let a = arm(&rig, None).await;
+    let idle = free_inflight(&rig);
+    let (client, status, task) = connect_seat(&rig, a.sandbox).await;
+    assert!(status.contains("200"), "{status}");
+    let mut far = rig.seam.take_far_end();
+    assert_eq!(free_slots(&rig, a.sandbox).await, MESH_STREAM_LIMIT - 1);
+
+    let dial = rig
+        .proxy
+        .registered_policy(a.sandbox)
+        .await
+        .unwrap()
+        .ssh_dial_capability_id
+        .expect("minted");
+    rig.engine
+        .revoke(dial, "owner revoke".into(), a.session)
+        .await
+        .unwrap();
+    cut(&rig, a.sandbox, client, task).await;
+    let n = tokio::time::timeout(PATIENCE, far.read(&mut [0u8; 8]))
+        .await
+        .expect("the dialed stream's far end sees EOF")
+        .unwrap();
+    assert_eq!(n, 0, "the dialed stream was dropped");
+    // The NetworkPolicy still passed; the SshDial refused.
+    assert_eq!(capability_denials(&rig, a.sandbox).await, ["revoked"]);
+    assert_eq!(
+        free_slots(&rig, a.sandbox).await,
+        MESH_STREAM_LIMIT,
+        "the slot is back"
+    );
+    assert_eq!(free_inflight(&rig), idle, "the permit is back");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_close_cuts_tcp_and_mesh_tunnels() {
+    let rig = rig(true).await;
+    let port = echo_server().await;
+    let a = arm(&rig, Some(port)).await;
+    let idle = free_inflight(&rig);
+    let (mut tcp, status, tcp_task) = connect(&rig, a.sandbox, "localhost", port).await;
+    assert!(status.contains("200"), "{status}");
+    echoes(&mut tcp).await;
+    let (mesh, status, mesh_task) = connect_seat(&rig, a.sandbox).await;
+    assert!(status.contains("200"), "{status}");
+
+    rig.engine
+        .revoke_session_capabilities(a.session, "session close")
+        .await
+        .unwrap();
+    cut(&rig, a.sandbox, tcp, tcp_task).await;
+    cut(&rig, a.sandbox, mesh, mesh_task).await;
+    assert_eq!(closes(&rig, a.sandbox).await.len(), 2);
+    assert_eq!(free_slots(&rig, a.sandbox).await, MESH_STREAM_LIMIT);
+    assert_eq!(free_inflight(&rig), idle);
+}
+
+/// Tighten-only: a revocation elsewhere wakes the tunnel, its own authority
+/// passes the re-check, and the tunnel carries on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_revoke_elsewhere_leaves_a_live_tunnel_up() {
+    let rig = rig(true).await;
+    let port = echo_server().await;
+    let a = arm(&rig, Some(port)).await;
+    let other = arm(&rig, None).await;
+    let (mut client, status, task) = connect(&rig, a.sandbox, "localhost", port).await;
+    assert!(status.contains("200"), "{status}");
+
+    rig.engine
+        .revoke_session_capabilities(other.session, "another session closed")
+        .await
+        .unwrap();
+    // The re-check is recorded before the tunnel is used again.
+    tokio::time::timeout(PATIENCE, async {
+        while rows(&rig, "capability.checked", a.sandbox).await.len() < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the woken tunnel re-checks");
+    echoes(&mut client).await;
+    assert!(capability_denials(&rig, a.sandbox).await.is_empty());
+    assert!(!task.is_finished(), "the tunnel is still up");
+    drop(client);
+    settled(task).await;
+}
+
+/// The expiry arm: a `NetworkPolicy` that expires mid-tunnel cuts it with the
+/// engine's existing `expired` denial, no revocation needed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_live_tunnel_is_cut_when_its_network_policy_expires() {
+    let rig = rig(true).await;
+    let port = echo_server().await;
+    // Long enough that arming and the CONNECT finish first on a slow runner
+    // (500 ms was not, on the Windows lane: the CONNECT itself was refused
+    // `expired`), short enough to stay inside `PATIENCE`.
+    let expires = OffsetDateTime::now_utc() + time::Duration::seconds(3);
+    let a = arm_with(&rig, Some(port), &[SEAT], Some(expires)).await;
+    let (mut client, status, task) = connect(&rig, a.sandbox, "localhost", port).await;
+    assert!(status.contains("200"), "{status}");
+    echoes(&mut client).await;
+    cut(&rig, a.sandbox, client, task).await;
+    assert!(
+        OffsetDateTime::now_utc() >= expires,
+        "not before the expiry"
+    );
+    assert_eq!(capability_denials(&rig, a.sandbox).await, ["expired"]);
+}
+
+/// A revocation that lands while the dial is in flight is judged before the
+/// `200`: the sandbox is refused and nothing it writes reaches the seat.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_revoke_during_the_dial_refuses_before_the_200() {
+    let rig = rig(true).await;
+    let a = arm(&rig, None).await;
+    let idle = free_inflight(&rig);
+    let release = rig.seam.hold_dials();
+    let (mut client, server) = tokio::io::duplex(64 * 1024);
+    let permit = rig.proxy.try_acquire_connection().unwrap();
+    let proxy = rig.proxy.clone();
+    let sandbox = a.sandbox;
+    let task = tokio::spawn(async move {
+        super::proxy::serve(&proxy, sandbox, server, permit).await;
+    });
+    client
+        .write_all(format!("CONNECT {SEAT}.mesh:22 HTTP/1.1\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
+    tokio::time::timeout(PATIENCE, async {
+        while rig.seam.dials().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the dial starts");
+
+    let dial = rig
+        .proxy
+        .registered_policy(a.sandbox)
+        .await
+        .unwrap()
+        .ssh_dial_capability_id
+        .unwrap();
+    rig.engine
+        .revoke(dial, "owner revoke".into(), a.session)
+        .await
+        .unwrap();
+    release.notify_one();
+    let status = tokio::time::timeout(PATIENCE, read_status_line(&mut client))
+        .await
+        .expect("the proxy answers");
+    assert!(status.contains("403"), "{status}");
+    settled(task).await;
+    let mut far = rig.seam.take_far_end();
+    let n = tokio::time::timeout(PATIENCE, far.read(&mut [0u8; 8]))
+        .await
+        .expect("the dialed stream's far end sees EOF")
+        .unwrap();
+    assert_eq!(n, 0, "nothing reached the seat");
+    assert_eq!(capability_denials(&rig, a.sandbox).await, ["revoked"]);
+    // The post-`allowed` refusal's row set: allowed, then one unclean
+    // close, and no `network.connection_denied` (the decision was made).
+    assert_eq!(
+        rows(&rig, "network.connection_allowed", a.sandbox)
+            .await
+            .len(),
+        1
+    );
+    assert!(denial_reasons(&rig, a.sandbox).await.is_empty());
+    let closed = closes(&rig, a.sandbox).await;
+    assert_eq!(closed.len(), 1);
+    assert!(!closed[0].clean_close);
+    assert_eq!(free_slots(&rig, a.sandbox).await, MESH_STREAM_LIMIT);
+    assert_eq!(free_inflight(&rig), idle, "the permit is back");
+}
+
+/// The cascade reaches a held DESCENDANT: revoking the parent of the
+/// sandbox's `NetworkPolicy` cuts its live tunnel.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn revoking_the_parent_of_the_held_capability_cuts_the_tunnel() {
+    let rig = rig(true).await;
+    let port = echo_server().await;
+    let a = arm(&rig, Some(port)).await;
+    let reg = rig.proxy.registered_policy(a.sandbox).await.unwrap();
+    let child = rig
+        .engine
+        .attenuate(
+            reg.capability_id,
+            CapabilityGrant::NetworkPolicy(reg.policy.clone()),
+            CapabilityBinding::Session(a.session),
+            a.session,
+            None,
+            "mesh-branch.child".into(),
+        )
+        .await
+        .unwrap();
+    rig.proxy
+        .register_sandbox_policy(
+            a.sandbox,
+            reg.policy.clone(),
+            EgressCapabilities {
+                network_policy: Some(child.id),
+                ssh_dial: reg.ssh_dial_capability_id,
+            },
+            a.user,
+            a.session,
+            None,
+            super::EgressNotice::slot().0,
+        )
+        .await;
+    let (mut client, status, task) = connect(&rig, a.sandbox, "localhost", port).await;
+    assert!(status.contains("200"), "{status}");
+    echoes(&mut client).await;
+
+    rig.engine
+        .revoke(reg.capability_id, "owner revoke".into(), a.session)
+        .await
+        .unwrap();
+    cut(&rig, a.sandbox, client, task).await;
+    assert_eq!(capability_denials(&rig, a.sandbox).await, ["revoked"]);
 }

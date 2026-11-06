@@ -1,0 +1,12 @@
+diff --git a/spikes/iroh-mesh/Cargo.toml b/spikes/iroh-mesh/Cargo.toml
+index ba96a453..ff546005 100644
+--- a/spikes/iroh-mesh/Cargo.toml
++++ b/spikes/iroh-mesh/Cargo.toml
+@@ -34,7 +34,6 @@ publish = false
+ # Every bin is declared below: an undeclared src/bin file builds nothing,
+ # rather than building outside the `harness` gate (operator ruling
+ # grant-plane-27; src/bin/m15.rs was auto-discovered ungated before).
+-autobins = false
+ 
+ [dependencies]
+ iroh = { version = "1", features = ["unstable-custom-transports"] }

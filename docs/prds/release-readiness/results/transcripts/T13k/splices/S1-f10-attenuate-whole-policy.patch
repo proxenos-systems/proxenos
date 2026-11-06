@@ -1,0 +1,15 @@
+diff --git a/crates/proxenos-kernel/src/dispatch/capabilities.rs b/crates/proxenos-kernel/src/dispatch/capabilities.rs
+index 78f11275..8d276c83 100644
+--- a/crates/proxenos-kernel/src/dispatch/capabilities.rs
++++ b/crates/proxenos-kernel/src/dispatch/capabilities.rs
+@@ -74,9 +74,7 @@ fn check_grant_write_rules(
+         CapabilityGrant::NetworkPolicy(policy) => {
+             policy.check_mesh_shape()?;
+             match parent {
+-                Some(CapabilityGrant::NetworkPolicy(stored)) => {
+-                    policy.check_write_addresses_beside(stored)
+-                }
++                Some(CapabilityGrant::NetworkPolicy(_stored)) => policy.check_write_addresses(),
+                 _ => policy.check_write_addresses(),
+             }
+         }

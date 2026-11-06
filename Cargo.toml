@@ -10,19 +10,15 @@ members = ["crates/*", "app/src-tauri"]
 # wired in via [patch.crates-io] at the end of this file. Excluded from the
 # workspace so the acceptance gate (clippy -D warnings, test, doc) never
 # lints third-party code. Each carries a sibling .patch file with the diff +
-# rationale: arcbox-vz-queue-affinity.patch (two fixes: the dispatch-queue
-# affinity of the can_* getters, and the listener backlog bound + owned
-# descriptors — gortyn/3.3), p9-server-hardening.patch,
-# iroh-pending-open-paths-dedup.patch (future/0121 part A).
+# rationale: p9-server-hardening.patch.
 # CI asserts vendored tree == pristine tarball + patch:
 # scripts/check-third-party-drift.sh (ci.yml `license` job).
 # crates/proxenos-ssh-agent-broker/fuzz is the cargo-fuzz package (gortyn/3.1
 # P3-8): nightly + libFuzzer + ASan only, driven by scripts/fuzz.sh, with its
 # own COMMITTED Cargo.lock — never part of the stable gate.
 exclude = [
-    "third_party/arcbox-vz",
-    "third_party/iroh",
     "third_party/p9",
+    "crates/proxenos-mesh-cert/fuzz",
     "crates/proxenos-ssh-agent-broker/fuzz",
 ]
 
@@ -114,18 +110,21 @@ async-trait = "0.1"
 # Mesh graduation (ADR 0015 / v2 mesh front-end): the P-256/ECDSA stack for the
 # phone-rooted DeviceCert (proxenos-mesh-cert). Software roots sign RFC 6979
 # deterministic ECDSA (ADR 0011); default features (arithmetic+ecdsa+pkcs8+std)
-# match the spike that validated the format. rand_core's `getrandom` feature
-# provides `OsRng` for software-root key generation (the phone Secure Enclave
-# replaces it on iOS — H6, deferred).
-p256 = "0.13"
+# match the spike that validated the format. p256's `getrandom` feature
+# provides `Generate::generate()` for software-root key generation (the phone
+# Secure Enclave replaces it on iOS — H6, deferred). 0.14 (RustCrypto
+# elliptic-curve 0.14 on crypto-bigint 0.7.10) clears RUSTSEC-2026-0387 on
+# every secret-key path; ssh-key 0.6.7 still pulls the 0.13 stack for its
+# verify-only use (owed/release-readiness/t9/30).
+p256 = { version = "0.14", features = ["getrandom"] }
 # gortyn/3.1 (review C09): the ssh-agent broker validates an ECDSA host key's
 # point at parse — on the curve, uncompressed — through each curve crate's
-# `VerifyingKey`; all three are already in the graph via ssh-key's `p256` /
-# `p384` / `p521` features, so a direct edge compiles no new code — the
-# feature set is ssh-key's own (`ecdsa`, no `ecdh`), so no package joins the
-# lock.
-p384 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
-p521 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
+# `VerifyingKey`, built from the key's SEC1 bytes. These direct edges are the
+# 0.14 line (RUSTSEC-2026-0387) while ssh-key 0.6.7 keeps its own 0.13 copies,
+# so both lines sit in the lock until ssh-key 0.7 is stable
+# (owed/release-readiness/t9/30); the feature set stays `ecdsa`, no `ecdh`.
+p384 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
+p521 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 # byzantion/3.1 (the phase-3 PRD's named dep rider): Ed25519 for the signed
 # capability envelope in proxenos-mesh-cert — the crate is always-built and
@@ -171,8 +170,8 @@ idna_adapter = "=1.1.0"
 # byte pass-through (the dispatch forward streams the backend body verbatim).
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 proptest = "1"
-# Structured fuzz/proptest inputs (one generator set, two engines). Already in
-# the lock transitively (via zip); a direct edge is graph-neutral.
+# Structured fuzz/proptest inputs (one generator set, two engines). This direct
+# edge is `arbitrary`'s only path into the lock; `zip` 9 no longer brings it.
 arbitrary = { version = "1.4", features = ["derive"] }
 # N7 follow-through (threat-review main findings, dev-only): compile-time
 # negative-impl assertions (`assert_not_impl_any!`) beside the `compile_fail`
@@ -184,9 +183,9 @@ arbitrary = { version = "1.4", features = ["derive"] }
 static_assertions = "1.1"
 # gortyn/3.1 (P3-8): a seedable CSPRNG for deterministic fixture keys in the
 # ssh-agent broker's `generators` feature (test/fuzz only, never a runtime
-# dep). The 0.3 line is the rand_core 0.6 one that ssh-key/ed25519-dalek/p256
-# take an `impl CryptoRngCore` from; 0.9 is a different rand_core. Already
-# transitive in the lock (via rand 0.8); MIT/Apache-2.0.
+# dep). The 0.3 line is the rand_core 0.6 one that ssh-key/ed25519-dalek (and
+# ssh-key's own p256 0.13) take an `impl CryptoRngCore` from; 0.9 is a
+# different rand_core. Already transitive in the lock (via rand 0.8); MIT/Apache-2.0.
 rand_chacha = "0.3"
 # v1.0/phase-2 (2.5, dev-only): an in-process HTTP mock server. The oMLX adapter
 # integration test stands up a wiremock instance serving the committed 0.4.2
@@ -258,7 +257,7 @@ getrandom = "0.4"
 # `apply_filter`. Linux-only; wired ONLY into the entrypoint's
 # `cfg(target_os = "linux")` deps. License "Apache-2.0 OR BSD-3-Clause"
 # (both deny.toml-allowed); rust-vmm, the Firecracker project's own filter
-# library — a security-review-flagged dep like libcontainer/arcbox-vz.
+# library — a security-review-flagged dep like libcontainer.
 seccompiler = { version = "0.5", default-features = false }
 # byzantion/9.3 (ADR 0026, Firecracker writable host shares): google/rust-p9,
 # crosvm's 9P2000.L server — the daemon serves each writable `Bind` as a 9p
@@ -304,54 +303,40 @@ p9 = "0.3"
 # remains useful for the test-client / out-of-process dial paths,
 # and for forensic clarity at daemon startup.
 vsock = "0.5"
-# Phase 4.5c: native macOS AVF backend. `arcbox-vz` provides safe
-# async wrappers over Apple's Virtualization framework: VM
-# lifecycle, configuration setters, Linux boot loader, virtio
-# block/socket/entropy devices, and (load-bearing for our
-# host-side IPC) `VZVirtioSocketListener` exposed as an async
-# `device.listen(port).accept().await` API yielding a
-# `VirtioSocketConnection` whose `as_raw_fd()` plugs into
-# `tokio::io::unix::AsyncFd`. The crate gates itself on
-# `cfg(target_os = "macos")`; safe to keep unconditional here
-# because Linux crates don't pull it transitively.
+# The AVF binding (future/0324, the measured decision: upstream `arcbox-vz`
+# dropped the host-side listener and its ObjC layer; the vendored `arcbox-vz`
+# 0.1.6 left with #796). `crates/proxenos-avf` is its ONE consumer and the
+# daemon's only FFI edge to Virtualization.framework.
 #
-# Pinned to exact `=0.1.6` (4.5d). Pre-1.0 macOS AVF binding; minor
-# bumps may break the `VirtualMachine` Send assertion, the
-# `LinuxBootLoader` API, socket-device construction, or the
-# `VirtualMachineState` enum. Treat each bump as a security-
-# sensitive review — same discipline as libcontainer above.
-#
-# INTERIM VENDORED PATCH: 0.1.6 has a dispatch-queue-affinity bug —
-# `VirtualMachine::stop()` runs an un-dispatched `can_stop()` guard, so
-# calling stop() off the VM's dispatch queue (e.g. from a tokio worker)
-# trips `dispatch_assert_queue` → SIGTRAP at sandbox teardown. Fixed by
-# vendoring the source under `third_party/arcbox-vz` (the four `can_*`
-# getters wrapped in `self.queue.sync`) via the `[patch.crates-io]` stanza
-# at the end of this file. TEMPORARY — drop the vendor and bump to the fixed
-# upstream release once it ships. Upstream master has diverged from 0.1.6
-# (`request_stop` removed in #133), so expect a later/breaking version, not a
-# 0.1.7 patch; proxenos calls only `vm.{start,stop,state}` (not `request_stop`),
-# so #133 doesn't touch our call sites and the eventual bump stays a normal,
-# reviewed migration. See `third_party/arcbox-vz-queue-affinity.patch` for the
-# diff + rationale. The SAME patch file (the drift checker admits one per
-# crate) carries the second local fix (gortyn/3.3): the per-port accept
-# callback queued guest connections without bound and as bare `i32`
-# descriptors — the vendored source bounds the backlog per port at the depth
-# the consumer passes to `listen` (the callback refuses beyond it, and logs
-# the refusal outside its registry lock) and owns each queued descriptor
-# (`OwnedFd`, closed on drop). Both fixes must survive a bump.
-arcbox-vz = { version = "=0.1.6", features = ["macos-14"] }
+# Pinned to exact `=0.3.2`: the crate is generated from Apple's SDK headers, its
+# whole API is `unsafe fn`, and a release can change a selector's signature or a
+# return's ownership with no compile error at a call site that still type-checks.
+# Treat each bump as a security-sensitive review, same discipline as libcontainer:
+# re-read every generated method proxenos-avf calls against the SDK header (selector,
+# argument types, ownership), re-run the live AVF suite and the leak pin. The `objc2`
+# `frameworks v0.4.0` milestone carries a breaking `define_class!` ivars change (one
+# site, the listener delegate). `default-features = false`: the crate's defaults
+# enable every VZ class, and optionally objc2-app-kit's; proxenos-avf names only the
+# classes it calls, crate-locally.
+objc2-virtualization = { version = "=0.3.2", default-features = false }
+# The objc2 family the binding is typed over. All four already resolve in the root
+# lock through tauri at the versions the pin above needs; the requirements stay
+# minor-loose and the lock holds them, as for every other non-security dep.
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std"] }
+block2 = "0.6"
+dispatch2 = "0.3"
 # v1.0/phase-12 (M12.1): Win32 FFI for the cfg(windows) IPC seam — the
 # named-pipe host listener's client-PID attribution
 # (`GetNamedPipeClientProcessId`). The HCS / HvSocket FFI proper lands in the
 # `proxenos-hcs` binding crate (M12.2) and adds the WinSock/HostComputeSystem
 # feature surface there. windows-sys is itself unsafe-but-reviewed FFI bindings;
-# proxenos-ipc is already one of the four allowed-`unsafe` crates. Pinned to a
+# proxenos-ipc is already one of the allowed-`unsafe` crates. Pinned to a
 # version already resolved transitively in the tree (no new version added).
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Pipes"] }
 # v1.0/phase-12 (M12.5b slice D): the Windows Service Control Manager binding for
 # the privileged HCS-lifecycle helper's `ServiceMain` + install/uninstall tooling.
-# `proxenos-hcs-helper` is NOT one of the four allowed-`unsafe` crates, so the SCM
+# `proxenos-hcs-helper` is NOT one of the allowed-`unsafe` crates, so the SCM
 # boilerplate (`StartServiceCtrlDispatcher` / `RegisterServiceCtrlHandlerEx` /
 # `Create/Open/Delete/ControlService`) goes through this crate, which wraps that
 # `unsafe` FFI in a safe API — exactly why it's used here rather than raw
@@ -390,20 +375,19 @@ ts-rs = { version = "12", features = ["serde-compat"] }
 # its own QUIC stack (`noq`, a quinn fork — does not dedup with the root's
 # quinn) and pre-1.0 dalek RCs; both warn-only under [bans] multiple-versions.
 #
-# Pinned to exact `=1.2.0` and VENDORED with one patch (future/0121 part A):
-# upstream's `RemoteStateActor` re-queues a blocked path-open once per
-# connection, so after a relay loss the queue multiplies every 333 ms tick —
-# a multi-core spin, a PATHS_BLOCKED flood at a healthy peer, every new dial
-# to it timing out, and tens of GB of queue (upstream #4390; mac-dev
-# 2026-09-18 and 2026-09-28). `third_party/iroh` + the `[patch.crates-io]`
-# stanza at the end of this file carry the one-line dedup;
-# `third_party/iroh-pending-open-paths-dedup.patch` is the diff + rationale.
-# The EXACT pin keeps the patch in use: a caret would let `cargo update`
-# resolve a newer registry iroh, and cargo only warns about an unused patch
-# (scripts/check-third-party-drift.sh fails a lock that resolves iroh from
-# a registry). TEMPORARY — drop the vendor and the exact pin at the first
-# upstream release carrying a fix; each re-vendor is a security review.
-iroh = "=1.2.0"
+# Floor 1.4.1 (future/0121 part A): from 1.4.0 upstream queues a blocked
+# path-open once per remote (n0-computer/iroh#4551, closing #4390) — the
+# same dedup the vendored 1.2.0 carried, so after a relay loss the retry
+# queue no longer multiplies every 333 ms tick (the multi-core spin, the
+# PATHS_BLOCKED flood, tens of GB of queue; mac-dev 2026-09-18 and
+# 2026-09-28). 1.4.1 adds the rustls-webpki update (#4624); 1.4.0 lacks it.
+# A caret, not an exact pin: Cargo.lock holds the resolved version, and the
+# floor keeps a resolution off every release without the fix. An iroh move
+# is a transport change: diff the lock by edges, run
+# `relay_outage_does_not_spin` (crates/proxenos-agora/tests/coord/
+# path_open_spin.rs, #[ignore]d; panoptest `discriminate-ignored`) and check
+# a mixed-version fleet interoperates.
+iroh = "1.4.1"
 # byzantion/2.1 (ADR 0010 / fork 1): the embedded relay half of proxenos-agora —
 # the spike's relay-server graduated into the workspace. Server-side only (the
 # `server` feature is enabled at the consumer); optional/feature-gated exactly
@@ -484,11 +468,16 @@ proxenos-capabilities = { path = "crates/proxenos-capabilities" }
 proxenos-credentials = { path = "crates/proxenos-credentials" }
 proxenos-doctor = { path = "crates/proxenos-doctor" }
 proxenos-sandbox = { path = "crates/proxenos-sandbox" }
-# v1.0/phase-12 (M12.2): the HCS/HvSocket VMM binding crate (the arcbox-vz analog;
+# v1.0/phase-12 (M12.2): the HCS/HvSocket VMM binding crate (the `proxenos-avf` analog;
 # the 4th allowed-`unsafe` crate, ADR 0013). Wired into proxenos-sandbox under
 # `[target.'cfg(windows)'.dependencies]` (M12.3); acyclic — it depends only on
 # proxenos-types (+ windows-sys/tokio/serde), never on proxenos-sandbox.
 proxenos-hcs = { path = "crates/proxenos-hcs" }
+# The Virtualization.framework wrapper (future/0324): the macOS twin of the entry
+# above, the same every-platform shape (empty off macOS); wired into proxenos-sandbox
+# under its `[target.'cfg(target_os = "macos")'.dependencies]`. Acyclic — it depends
+# on the objc2 family, tokio, tracing and thiserror, never on proxenos-sandbox.
+proxenos-avf = { path = "crates/proxenos-avf" }
 # v1.0/phase-12 (M12.5b): the privileged HCS-lifecycle helper (binary + client
 # lib). Depends on proxenos-hcs/-ipc/-proto/-types; never on proxenos-sandbox
 # (acyclic — proxenos-sandbox depends on IT for the client).
@@ -499,19 +488,7 @@ proxenos-recipes = { path = "crates/proxenos-recipes" }
 proxenos-routing = { path = "crates/proxenos-routing" }
 proxenos-endpoint = { path = "crates/proxenos-endpoint" }
 
-# Interim vendored fixes for arcbox-vz 0.1.6: the dispatch-queue-affinity bug
-# (sandbox-teardown SIGTRAP) and the listener backlog bound + owned
-# descriptors (gortyn/3.3) — see the dep comment above and
-# third_party/arcbox-vz-queue-affinity.patch. The vendored crate keeps
-# version 0.1.6, so the `=0.1.6` requirement above is satisfied by the
-# patched source. Remove this stanza when bumping to a fixed upstream
-# release (see the dep comment above re: upstream divergence from 0.1.6).
-# iroh 1.2.0: the path-open dedup (future/0121 part A) — see the iroh dep
-# comment above; its entry goes with the `=1.2.0` pin at a fixed upstream
-# release.
 [patch.crates-io]
-arcbox-vz = { path = "third_party/arcbox-vz" }
-iroh = { path = "third_party/iroh" }
 p9 = { path = "third_party/p9" }
 
 # byzantion/2.1: optimize the P-256 arithmetic in DEV builds. Debug-mode

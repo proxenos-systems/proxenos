@@ -249,7 +249,7 @@ pub(crate) fn sign(
 /// about half the time, 7.0 G8; the helper normalizes regardless).
 pub(crate) fn low_s(der: &[u8]) -> Option<[u8; 64]> {
     let signature = Signature::from_der(der).ok()?;
-    let signature = signature.normalize_s().unwrap_or(signature);
+    let signature = signature.normalize_s();
     Some(signature.to_bytes().into())
 }
 

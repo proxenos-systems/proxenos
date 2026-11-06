@@ -19,11 +19,13 @@
 // macOS/Linux.
 #![cfg_attr(not(unix), allow(dead_code))]
 
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use proxenos_audit::{AuditLogExt, build_event};
+use proxenos_capabilities::address::{AddressClass, classify};
 use proxenos_capabilities::{
     CapabilityError, CapabilityGrant, CheckContext, NetworkPolicy, Protocol, is_mesh_host,
     mesh_seat_of_host,
@@ -37,13 +39,13 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, copy_bidirec
 use tokio::net::TcpStream;
 #[cfg(unix)]
 use tokio::net::UnixStream;
-use tokio::sync::OwnedSemaphorePermit;
+use tokio::sync::{OwnedSemaphorePermit, watch};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use super::EgressProxy;
 use super::connect_parser::parse_connect;
-use super::mesh::{MeshDialActor, MeshDialSeam, MeshPrecheckRefusal};
+use super::mesh::{MeshDialActor, MeshDialFailure, MeshDialSeam, MeshPrecheckRefusal};
 use super::policy_registry::RegisteredPolicy;
 
 /// Upper bound on the `CONNECT` header block we will buffer before
@@ -104,10 +106,14 @@ pub(super) async fn serve<S>(
     proxy: &EgressProxy,
     sandbox_id: SandboxId,
     mut client: S,
-    _permit: tokio::sync::OwnedSemaphorePermit,
+    permit: tokio::sync::OwnedSemaphorePermit,
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    // Shared with a name's lookup (row 6f), which may outlive this
+    // connection past `RESOLVE_DEADLINE`: the permit is released when both
+    // have ended.
+    let permit = Arc::new(permit);
     // 2. Load the sandbox's registered egress policy.
     let reg = match proxy.registry.get(sandbox_id).await {
         Some(reg) => reg,
@@ -194,89 +200,105 @@ pub(super) async fn serve<S>(
     //    are inside `permits`. A `.mesh` host must ALSO pass the whole-
     //    request, whole-policy check (P5-2a; the Codex review's Q4).
     if admitting.is_none() || (mesh && seat.is_none()) {
-        emit_denied(
+        refuse(
             proxy,
             sandbox_id,
             &reg,
+            &mut client,
             &target.host,
             target.port,
             protocol,
             &event_id,
             "destination_not_in_policy",
+            Refused::Final,
             started_wall,
         )
         .await;
-        let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
         return;
     }
+
+    // Subscribed BEFORE step 6 (owed/release-readiness/t13/04): a revocation
+    // that commits before the check is refused by it, and one after this line
+    // marks the receiver, so the tunnel re-checks as soon as it is spliced.
+    let revocations = proxy.capabilities.revocations();
 
     // 6. Per-connection capability re-check (catches revoke/expiry/
     //    attenuation since sandbox-create — never cached, per Principle
     //    16).
-    let ctx = CheckContext {
-        calling_task: None,
-        calling_session: Some(reg.session),
-        calling_sandbox: Some(sandbox_id),
-        operation_summary: format!("egress CONNECT {}:{}", target.host, target.port),
-    };
-    if let Err(e) = proxy
-        .capabilities
-        .check(
-            reg.capability_id,
-            &CapabilityGrant::NetworkPolicy(reg.policy.clone()),
-            ctx,
-        )
-        .await
+    let policy_expiry = match network_policy_check(
+        proxy,
+        sandbox_id,
+        &reg,
+        format!("egress CONNECT {}:{}", target.host, target.port),
+    )
+    .await
     {
-        let reason = denial_reason(&e);
-        warn_if_revoked(
-            proxy,
-            &reg,
-            sandbox_id,
-            RevokedGrant::NetworkPolicy,
-            reg.capability_id,
-            reason,
-        )
-        .await;
-        emit_denied(
-            proxy,
-            sandbox_id,
-            &reg,
-            &target.host,
-            target.port,
-            protocol,
-            &event_id,
-            reason,
-            started_wall,
-        )
-        .await;
-        let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
-        return;
-    }
+        Ok(expiry) => expiry,
+        Err(reason) => {
+            warn_if_revoked(
+                proxy,
+                &reg,
+                sandbox_id,
+                RevokedGrant::NetworkPolicy,
+                reg.capability_id,
+                reason,
+            )
+            .await;
+            refuse(
+                proxy,
+                sandbox_id,
+                &reg,
+                &mut client,
+                &target.host,
+                target.port,
+                protocol,
+                &event_id,
+                reason,
+                Refused::Final,
+                started_wall,
+            )
+            .await;
+            return;
+        }
+    };
 
     // 6a. gortyn/5.3 P5-2b: a `.mesh` request re-checks the pre-issued
     //     `SshDial` too, for EXACTLY this seat — refused before step 7.
-    if let Some(seat) = &seat
-        && let Some(reason) = ssh_dial_refusal(proxy, sandbox_id, &reg, seat).await
-    {
-        if let Some(dial) = reg.ssh_dial_capability_id {
-            warn_if_revoked(proxy, &reg, sandbox_id, RevokedGrant::SshDial, dial, reason).await;
-        }
-        emit_denied(
+    let dial_expiry = match &seat {
+        None => None,
+        Some(seat) => match ssh_dial_check(
             proxy,
             sandbox_id,
             &reg,
-            &target.host,
-            target.port,
-            protocol,
-            &event_id,
-            reason,
-            started_wall,
+            seat,
+            format!("egress CONNECT {seat}.mesh:22 (ssh dial)"),
         )
-        .await;
-        let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
-        return;
-    }
+        .await
+        {
+            Ok(expiry) => expiry,
+            Err(reason) => {
+                if let Some(dial) = reg.ssh_dial_capability_id {
+                    warn_if_revoked(proxy, &reg, sandbox_id, RevokedGrant::SshDial, dial, reason)
+                        .await;
+                }
+                refuse(
+                    proxy,
+                    sandbox_id,
+                    &reg,
+                    &mut client,
+                    &target.host,
+                    target.port,
+                    protocol,
+                    &event_id,
+                    reason,
+                    Refused::Final,
+                    started_wall,
+                )
+                .await;
+                return;
+            }
+        },
+    };
 
     // 6b–6e. gortyn/5.3 P5-2c, P5-7: the `.mesh` branch's LOCAL rungs — the
     //     seam unset, the seat's own device, an unpinned seat (or a pin-store
@@ -289,22 +311,135 @@ pub(super) async fn serve<S>(
         Some(seat) => match mesh_local_rungs(proxy, sandbox_id, &reg, seat) {
             Ok(leg) => Some(leg),
             Err(reason) => {
-                emit_denied(
+                refuse(
                     proxy,
                     sandbox_id,
                     &reg,
+                    &mut client,
                     &target.host,
                     target.port,
                     protocol,
                     &event_id,
                     reason,
+                    Refused::Final,
                     started_wall,
                 )
                 .await;
-                let _ = client.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n").await;
                 return;
             }
         },
+    };
+
+    // The earliest expiry among the rows 6 and 6a judged.
+    let expires_at = match (policy_expiry, dial_expiry) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
+
+    // 6f. future/0158: the resolved-address floor, for a host outside the
+    //     `.mesh` suffix only (a `.mesh` request never resolves). The name is
+    //     resolved ONCE, after every policy and capability row (a refused
+    //     name never reaches DNS) and before `allowed`; every answer is
+    //     judged, and step 8 dials exactly the judged addresses — no second
+    //     resolution, so nothing between the check and the dial.
+    let upstream = if mesh_leg.is_some() {
+        None
+    } else {
+        // Row 5 admitted this host, so a protocol admits it.
+        let admitted_as = admitting.unwrap_or(Protocol::Tcp);
+        let judged = resolve_and_judge(
+            proxy,
+            &reg.policy,
+            &target.host,
+            target.port,
+            admitted_as,
+            &permit,
+        )
+        .await;
+        match judged {
+            Ok(addrs) => Some(addrs),
+            Err(reason) => {
+                // A resolution failure may be transient (a resolver timeout,
+                // SERVFAIL): it answers `502` as a failed upstream did before
+                // future/0158, so a client that retries on 5xx still retries
+                // (the operator's ruling, 2026-10-29). The floor's refusals
+                // are final: `403`.
+                let answer = if reason == "dns_resolution_failed" {
+                    Refused::Transient
+                } else {
+                    Refused::Final
+                };
+                refuse(
+                    proxy,
+                    sandbox_id,
+                    &reg,
+                    &mut client,
+                    &target.host,
+                    target.port,
+                    protocol,
+                    &event_id,
+                    reason,
+                    answer,
+                    started_wall,
+                )
+                .await;
+                return;
+            }
+        }
+    };
+
+    // 6g. A revocation or expiry that landed while the name resolved is
+    //     judged here, before `allowed`, so a slow answer never reads as
+    //     `allowed` followed by a cut. The `splice` re-judge still covers
+    //     the connect.
+    let mut revocations = revocations;
+    if upstream.is_some()
+        && (revocations.has_changed().unwrap_or(true)
+            || expires_at.is_some_and(|at| at <= OffsetDateTime::now_utc()))
+    {
+        revocations.borrow_and_update();
+        if let Err(reason) = network_policy_check(
+            proxy,
+            sandbox_id,
+            &reg,
+            format!(
+                "egress CONNECT {}:{} (after resolution)",
+                target.host, target.port
+            ),
+        )
+        .await
+        {
+            warn_if_revoked(
+                proxy,
+                &reg,
+                sandbox_id,
+                RevokedGrant::NetworkPolicy,
+                reg.capability_id,
+                reason,
+            )
+            .await;
+            refuse(
+                proxy,
+                sandbox_id,
+                &reg,
+                &mut client,
+                &target.host,
+                target.port,
+                protocol,
+                &event_id,
+                reason,
+                Refused::Final,
+                started_wall,
+            )
+            .await;
+            return;
+        }
+    }
+
+    let judge = Rejudge {
+        seat: seat.as_deref(),
+        revocations,
+        expires_at,
     };
 
     // 7. Allowed.
@@ -339,7 +474,7 @@ pub(super) async fn serve<S>(
                 Ok(upstream) => {
                     let stop = Some(&proxy.mesh_shutdown);
                     splice(
-                        proxy, sandbox_id, &reg, &event_id, client, upstream, started, stop,
+                        proxy, sandbox_id, &reg, &event_id, client, upstream, started, stop, judge,
                     )
                     .await;
                 }
@@ -350,14 +485,24 @@ pub(super) async fn serve<S>(
                         seat = %leg.seat,
                         "egress mesh dial failed"
                     );
-                    upstream_failed(proxy, sandbox_id, &reg, &event_id, client, started).await;
+                    let status = mesh_dial_status_line(&e);
+                    upstream_failed(
+                        proxy,
+                        sandbox_id,
+                        &reg,
+                        &event_id,
+                        client,
+                        started,
+                        status.as_bytes(),
+                    )
+                    .await;
                 }
             }
         }
-        None => match TcpStream::connect((target.host.as_str(), target.port)).await {
+        None => match TcpStream::connect(upstream.as_deref().unwrap_or_default()).await {
             Ok(upstream) => {
                 splice(
-                    proxy, sandbox_id, &reg, &event_id, client, upstream, started, None,
+                    proxy, sandbox_id, &reg, &event_id, client, upstream, started, None, judge,
                 )
                 .await;
             }
@@ -368,7 +513,16 @@ pub(super) async fn serve<S>(
                     port = target.port,
                     "egress upstream connect failed"
                 );
-                upstream_failed(proxy, sandbox_id, &reg, &event_id, client, started).await;
+                upstream_failed(
+                    proxy,
+                    sandbox_id,
+                    &reg,
+                    &event_id,
+                    client,
+                    started,
+                    UPSTREAM_CONNECT_FAILED,
+                )
+                .await;
             }
         },
     }
@@ -420,7 +574,184 @@ fn mesh_local_rungs(
     })
 }
 
-/// Step 8's failure shape, one for both upstreams: a `502` after the
+/// Row 6f (future/0158): resolve `host` ONCE and judge every answer; `Ok`
+/// is the addresses step 8 dials, in resolver order, and `Err` the appended
+/// denial reason:
+///
+/// - no answer, a resolver error, or none within `proxy.resolve_deadline`:
+///   `dns_resolution_failed`;
+/// - ANY address the floor forbids: `destination_address_forbidden` — one
+///   bad answer refuses the whole name (rr-egress-hardening-4: a mixed
+///   answer for an admitted name is itself the rebinding signal);
+/// - ANY private address while no destination admitting the request under
+///   `protocol` opts in (`NetworkPolicy::admits_private`):
+///   `destination_address_private`.
+async fn resolve_and_judge(
+    proxy: &EgressProxy,
+    policy: &NetworkPolicy,
+    host: &str,
+    port: u16,
+    protocol: Protocol,
+    permit: &Arc<OwnedSemaphorePermit>,
+) -> Result<Vec<SocketAddr>, &'static str> {
+    // The lookup runs on ONE detached task holding a share of the
+    // connection's permit, whichever resolver answers, so a lookup the
+    // deadline gives up on keeps the permit until the resolver returns:
+    // lookups in flight never exceed `MAX_INFLIGHT_EGRESS` (the operator's
+    // ruling rr-main-findings-2). The system path differs from a test's only
+    // in the future awaited here (`lookup_host` runs `getaddrinfo` on the
+    // blocking pool and this task awaits it to the end).
+    let answer: std::pin::Pin<
+        Box<dyn std::future::Future<Output = std::io::Result<Vec<SocketAddr>>> + Send>,
+    > = match &proxy.resolver {
+        Some(resolve) => resolve(host.to_owned(), port),
+        None => {
+            let host = host.to_owned();
+            Box::pin(async move {
+                tokio::net::lookup_host((host.as_str(), port))
+                    .await
+                    .map(|addrs| addrs.collect::<Vec<_>>())
+            })
+        }
+    };
+    let held = Arc::clone(permit);
+    let lookup = tokio::spawn(async move {
+        let _held = held;
+        answer.await
+    });
+    let answer = match tokio::time::timeout(proxy.resolve_deadline, lookup).await {
+        Ok(Ok(answer)) => answer,
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, host, port, "egress name lookup task failed; refused");
+            return Err("dns_resolution_failed");
+        }
+        Err(_) => {
+            tracing::warn!(
+                host,
+                port,
+                deadline_secs = proxy.resolve_deadline.as_secs_f64(),
+                "egress name did not resolve within the resolve deadline; refused (the lookup \
+                 keeps this connection's in-flight permit until the resolver gives up)"
+            );
+            return Err("dns_resolution_failed");
+        }
+    };
+    let addrs = match answer {
+        Ok(addrs) if !addrs.is_empty() => addrs,
+        Ok(_) => {
+            tracing::warn!(host, port, "egress name resolved to no address; refused");
+            return Err("dns_resolution_failed");
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, host, port, "egress name did not resolve; refused");
+            return Err("dns_resolution_failed");
+        }
+    };
+    let mut private = None;
+    for addr in &addrs {
+        match floor_class(proxy, addr.ip()) {
+            AddressClass::Forbidden => {
+                tracing::warn!(
+                    host,
+                    port,
+                    address = %addr.ip(),
+                    "egress name resolved to an address the floor forbids; refused"
+                );
+                return Err("destination_address_forbidden");
+            }
+            AddressClass::Private => private = private.or(Some(addr.ip())),
+            AddressClass::Public => {}
+        }
+    }
+    if let Some(address) = private
+        && !policy.admits_private(host, port, protocol)
+    {
+        tracing::warn!(
+            host,
+            port,
+            %address,
+            "egress name resolved to a private address and no admitting destination \
+             sets allow_private_addresses; refused"
+        );
+        return Err("destination_address_private");
+    }
+    Ok(addrs)
+}
+
+/// [`classify`], except that a proxy built
+/// [`with_loopback_upstream_for_tests`](EgressProxy::with_loopback_upstream_for_tests)
+/// treats a loopback address (`127/8`, `::1`, or their IPv4-mapped forms) as
+/// public. No production proxy sets that.
+fn floor_class(proxy: &EgressProxy, ip: IpAddr) -> AddressClass {
+    let class = classify(ip);
+    let loopback = match ip {
+        IpAddr::V4(v4) => v4.is_loopback(),
+        IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
+    };
+    if class == AddressClass::Forbidden && proxy.loopback_upstream && loopback {
+        AddressClass::Public
+    } else {
+        class
+    }
+}
+
+/// Where a sandbox reads its egress refusal notice (`future/0214`): the path
+/// a refusal's status line points at. The notice holds one line per (host
+/// group, reason) and never a host.
+pub(crate) const EGRESS_NOTICE_PATH: &str = "/run/proxenos/egress-refusal";
+
+/// How a refused CONNECT answers: `403` for a refusal that stands, `502` for
+/// one that may pass (a name that did not resolve: a client that retries on
+/// `5xx` still retries — the operator's ruling, 2026-10-29).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refused {
+    Final,
+    Transient,
+}
+
+/// The ONE status line every egress refusal answers with (`future/0214`,
+/// Layer 1; the operator's Q2 ruling, 2026-11-04):
+/// `HTTP/1.1 403 Forbidden (proxenos: <reason>; why: /run/proxenos/egress-refusal)`
+/// and no body — measured, no client shows a CONNECT body, while npm, go,
+/// pip and `curl -v` print the reason phrase. `reason` is `&'static`: a
+/// registered string or a closed token the daemon owns, never a host or any
+/// byte the sandbox or a peer chose. `points_to_notice` is false where no
+/// notice line is written for the refusal (no denied row), or where the
+/// sandbox's guest cannot hold the file (HCS today,
+/// [`super::EgressNotice::delivers`]).
+fn refusal_status_line(answer: Refused, reason: &'static str, points_to_notice: bool) -> String {
+    let status = match answer {
+        Refused::Final => "403 Forbidden",
+        Refused::Transient => "502 Bad Gateway",
+    };
+    if points_to_notice {
+        format!("HTTP/1.1 {status} (proxenos: {reason}; why: {EGRESS_NOTICE_PATH})\r\n\r\n")
+    } else {
+        format!("HTTP/1.1 {status} (proxenos: {reason})\r\n\r\n")
+    }
+}
+
+/// A TCP upstream that refused or never answered the connect: an outage,
+/// not a refusal — nothing was refused, so the line names no reason.
+const UPSTREAM_CONNECT_FAILED: &[u8] = b"HTTP/1.1 502 Bad Gateway\r\n\r\n";
+
+/// A `.mesh` dial failure's status line (`future/0214`, the operator's Q3
+/// ruling): `403` for a target's refusal or an unverified host key, `502`
+/// otherwise, each naming its closed token — built from the failure's CLASS
+/// alone, never its message. No notice pointer: the row reads `allowed`, so
+/// no notice line is written.
+fn mesh_dial_status_line(failure: &MeshDialFailure) -> String {
+    let answer = if failure.is_final() {
+        Refused::Final
+    } else {
+        Refused::Transient
+    };
+    refusal_status_line(answer, failure.phrase_token(), false)
+}
+
+/// Step 8's failure shape, one for both upstreams: `status` after the
 /// `allowed` row, then an unclean, zero-byte close. The mirror table has no
 /// clean-close column, so there the row reads allowed, 0 bytes, ended; only
 /// the audit row tells it from an empty tunnel.
@@ -431,10 +762,12 @@ async fn upstream_failed<C>(
     event_id: &str,
     mut client: C,
     started: Instant,
+    status: &[u8],
 ) where
     C: AsyncWrite + Unpin,
 {
-    let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n").await;
+    let _ = client.write_all(status).await;
+    drop(client);
     emit_closed(
         proxy,
         sandbox_id,
@@ -454,6 +787,9 @@ async fn upstream_failed<C>(
 ///    dialed stream's guard forwards it as a QUIC FIN). `stop`, when given,
 ///    ends the tunnel early as an unclean close — the mesh branch passes the
 ///    proxy's `mesh_shutdown` so the dialed stream drops at daemon shutdown.
+///    `judge` ends it the same way once the authority it was admitted under
+///    is refused (owed/release-readiness/t13/04), the cut that the
+///    `MAX_INFLIGHT_EGRESS` permit and the mesh slot are released on.
 #[allow(clippy::too_many_arguments)]
 async fn splice<C, U>(
     proxy: &EgressProxy,
@@ -464,51 +800,93 @@ async fn splice<C, U>(
     mut upstream: U,
     started: Instant,
     stop: Option<&CancellationToken>,
+    mut judge: Rejudge<'_>,
 ) where
     C: AsyncRead + AsyncWrite + Unpin,
     U: AsyncRead + AsyncWrite + Unpin,
 {
-    if client
-        .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
-        .await
-        .is_err()
-    {
-        emit_closed(
-            proxy,
-            sandbox_id,
-            reg,
-            event_id,
-            0,
-            0,
-            started.elapsed(),
-            false,
-        )
-        .await;
-        return;
-    }
-
-    // `copy_bidirectional` returns (client→upstream, upstream→client):
-    // the first is bytes uploaded, the second bytes downloaded. On an
-    // I/O error mid-stream the counts are not recoverable from this
-    // primitive; we report a non-clean close with zeroed counters. A
-    // counting splice that survives errors is a later refinement.
-    let copied = match stop {
-        None => Some(copy_bidirectional(&mut client, &mut upstream).await),
-        Some(stop) => tokio::select! {
-            copied = copy_bidirectional(&mut client, &mut upstream) => Some(copied),
-            () = stop.cancelled() => None,
-        },
+    // A revocation or expiry that landed during the dial or connect is
+    // judged before the `200`, so the sandbox writes nothing under it.
+    let moved = judge.revocations.has_changed().unwrap_or(true)
+        || judge
+            .expires_at
+            .is_some_and(|at| at <= OffsetDateTime::now_utc());
+    let early = if moved {
+        judge.revocations.borrow_and_update();
+        recheck(proxy, sandbox_id, reg, judge.seat).await
+    } else {
+        None
     };
-    let (uploaded, downloaded, clean) = match copied {
-        Some(Ok((up, down))) => (up, down, true),
-        Some(Err(e)) => {
+    let ending = if let Some(refusal) = early {
+        // After `allowed`, so no denied row and no notice line: the phrase
+        // names the reason but points at no file (`future/0214`, Q9).
+        let _ = client
+            .write_all(refusal_status_line(Refused::Final, refusal.reason, false).as_bytes())
+            .await;
+        Ending::Cut(refusal)
+    } else {
+        if client
+            .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            .await
+            .is_err()
+        {
+            drop(client);
+            drop(upstream);
+            emit_closed(
+                proxy,
+                sandbox_id,
+                reg,
+                event_id,
+                0,
+                0,
+                started.elapsed(),
+                false,
+            )
+            .await;
+            return;
+        }
+
+        // `copy_bidirectional` returns (client→upstream, upstream→client):
+        // the first is bytes uploaded, the second bytes downloaded. On an
+        // I/O error mid-stream the counts are not recoverable from this
+        // primitive, nor when the shutdown or the cut drops the copy; each
+        // reports a non-clean close with zeroed counters
+        // (owed/release-readiness/t13/13).
+        let shutdown = async {
+            match stop {
+                Some(stop) => stop.cancelled().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            copied = copy_bidirectional(&mut client, &mut upstream) => Ending::Copied(copied),
+            () = shutdown => Ending::Shutdown,
+            refusal = tunnel_refusal(proxy, sandbox_id, reg, judge) => Ending::Cut(refusal),
+        }
+    };
+    // The physical end comes first: neither side waits on the audit writes
+    // below (a cut's FIN reaches the seat before its close row is written).
+    drop(client);
+    drop(upstream);
+    let (uploaded, downloaded, clean) = match &ending {
+        Ending::Copied(Ok((up, down))) => (*up, *down, true),
+        Ending::Copied(Err(e)) => {
             tracing::warn!(error = %e, "egress tunnel copy error");
             (0, 0, false)
         }
-        None => {
+        Ending::Shutdown => {
             tracing::info!(
                 sandbox_id = %sandbox_id.0,
                 "egress mesh tunnel ended at daemon shutdown"
+            );
+            (0, 0, false)
+        }
+        Ending::Cut(refusal) => {
+            tracing::info!(
+                sandbox_id = %sandbox_id.0,
+                capability_id = %refusal.capability.0,
+                reason = refusal.reason,
+                "egress tunnel cut: the authority it was admitted under was refused"
             );
             (0, 0, false)
         }
@@ -524,6 +902,141 @@ async fn splice<C, U>(
         clean,
     )
     .await;
+    if let Ending::Cut(refusal) = ending {
+        warn_if_revoked(
+            proxy,
+            reg,
+            sandbox_id,
+            refusal.grant,
+            refusal.capability,
+            refusal.reason,
+        )
+        .await;
+    }
+}
+
+/// How a splice ended.
+enum Ending {
+    Copied(std::io::Result<(u64, u64)>),
+    Shutdown,
+    Cut(TunnelRefusal),
+}
+
+/// What a live tunnel re-judges (owed/release-readiness/t13/04): the
+/// authority its CONNECT was admitted under, re-checked when the engine's
+/// revocation generation moves or the earliest of its capabilities' expiries
+/// passes.
+struct Rejudge<'a> {
+    /// The `.mesh` seat, whose `SshDial` is re-checked too; `None` for TCP.
+    seat: Option<&'a str>,
+    /// Subscribed before the CONNECT's own check.
+    revocations: watch::Receiver<u64>,
+    expires_at: Option<OffsetDateTime>,
+}
+
+/// The refusal that cut a live tunnel.
+struct TunnelRefusal {
+    grant: RevokedGrant,
+    capability: CapabilityId,
+    reason: &'static str,
+}
+
+/// The longest the expiry wait sleeps before it reads the wall clock again.
+/// `check` judges expiry by the wall clock, but tokio's timer runs on
+/// `Instant`, which does not advance while the host is suspended on macOS
+/// (`CLOCK_UPTIME_RAW`) or Linux (`CLOCK_MONOTONIC`); the daemon's resume
+/// detector relies on that gap (`proxenos-daemon`'s `host_clock`). There, one
+/// sleep computed at admission could outlive a suspend by its whole length.
+/// Windows' `Instant` counts sleep (`docs/future/0154`), so there the slices
+/// are only redundant. A wake costs no read: only a wall clock past the expiry
+/// runs `check`.
+const EXPIRY_POLL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Resolves only on a refusal: waits for a revocation or the expiry, then
+/// [`recheck`]s. A pass waits again; nothing here can admit. A generation
+/// whose sender is gone cuts (`internal`): the proxy holds the engine, so
+/// that is unreachable, and fail-closed if it ever is not.
+async fn tunnel_refusal(
+    proxy: &EgressProxy,
+    sandbox_id: SandboxId,
+    reg: &RegisteredPolicy,
+    mut judge: Rejudge<'_>,
+) -> TunnelRefusal {
+    // Set when the expiry woke the last pass and the re-check passed anyway
+    // (an engine whose clock disagrees by a tick, or a wall clock stepped
+    // back): the next expiry wait first sleeps one poll, so the disagreement
+    // costs one `check` per poll, never a hot loop.
+    let mut backoff = false;
+    loop {
+        let expiry = async {
+            if backoff {
+                tokio::time::sleep(EXPIRY_POLL).await;
+            }
+            match judge.expires_at {
+                Some(at) => loop {
+                    let left = at - OffsetDateTime::now_utc();
+                    if !left.is_positive() {
+                        break;
+                    }
+                    let left = std::time::Duration::try_from(left).unwrap_or(EXPIRY_POLL);
+                    tokio::time::sleep(left.min(EXPIRY_POLL)).await;
+                },
+                None => std::future::pending().await,
+            }
+        };
+        backoff = tokio::select! {
+            changed = judge.revocations.changed() => {
+                if changed.is_err() {
+                    return TunnelRefusal {
+                        grant: RevokedGrant::NetworkPolicy,
+                        capability: reg.capability_id,
+                        reason: "internal",
+                    };
+                }
+                false
+            }
+            () = expiry => true,
+        };
+        if let Some(refusal) = recheck(proxy, sandbox_id, reg, judge.seat).await {
+            return refusal;
+        }
+    }
+}
+
+/// Rows 6 and 6a again, through `check`, the one judge, with the CONNECT's
+/// binding; `None` passes.
+async fn recheck(
+    proxy: &EgressProxy,
+    sandbox_id: SandboxId,
+    reg: &RegisteredPolicy,
+    seat: Option<&str>,
+) -> Option<TunnelRefusal> {
+    if let Err(reason) =
+        network_policy_check(proxy, sandbox_id, reg, "egress tunnel re-check".to_owned()).await
+    {
+        return Some(TunnelRefusal {
+            grant: RevokedGrant::NetworkPolicy,
+            capability: reg.capability_id,
+            reason,
+        });
+    }
+    let seat = seat?;
+    let reason = ssh_dial_check(
+        proxy,
+        sandbox_id,
+        reg,
+        seat,
+        format!("egress tunnel re-check {seat}.mesh:22 (ssh dial)"),
+    )
+    .await
+    .err()?;
+    // Row 6a refuses with no `SshDial` registered only before a splice, so
+    // the id is present here.
+    Some(TunnelRefusal {
+        grant: RevokedGrant::SshDial,
+        capability: reg.ssh_dial_capability_id.unwrap_or(reg.capability_id),
+        reason,
+    })
 }
 
 /// Row 5 for a `.mesh` host (gortyn/5.1 P5-2a; the Codex review's Q4): the
@@ -608,9 +1121,37 @@ async fn warn_if_revoked(
     );
 }
 
+/// Row 6: the registered `NetworkPolicy`, re-checked per CONNECT and on a
+/// live tunnel's re-judge. `Ok` admits, with the judged row's expiry (the
+/// pass's, never a later read); `Err(reason)` refuses.
+async fn network_policy_check(
+    proxy: &EgressProxy,
+    sandbox_id: SandboxId,
+    reg: &RegisteredPolicy,
+    operation_summary: String,
+) -> Result<Option<OffsetDateTime>, &'static str> {
+    let ctx = CheckContext {
+        calling_task: None,
+        calling_session: Some(reg.session),
+        calling_sandbox: Some(sandbox_id),
+        operation_summary,
+    };
+    proxy
+        .capabilities
+        .check(
+            reg.capability_id,
+            &CapabilityGrant::NetworkPolicy(reg.policy.clone()),
+            ctx,
+        )
+        .await
+        .map(|pass| pass.expires_at())
+        .map_err(|e| denial_reason(&e))
+}
+
 /// Row 6a (gortyn/5.3 P5-2b): the registry-held `SshDial`, re-checked per
 /// CONNECT like the `NetworkPolicy` beside it, so a revocation refuses the
-/// next CONNECT. `None` admits; `Some(reason)` refuses.
+/// next CONNECT. `Ok` admits, with the judged row's expiry; `Err(reason)`
+/// refuses.
 ///
 /// The required value is EXACTLY `SshDial{[seat]}`, never empty: the empty
 /// set is the lattice bottom, which every `SshDial` covers, so an empty
@@ -620,20 +1161,21 @@ async fn warn_if_revoked(
 /// registry, minted by `recipe_launch` for this sandbox's owner — never from
 /// the client. No id registered is the policy disagreeing with the
 /// capabilities: the policy declares a seat that nothing authorizes dialing.
-async fn ssh_dial_refusal(
+async fn ssh_dial_check(
     proxy: &EgressProxy,
     sandbox_id: SandboxId,
     reg: &RegisteredPolicy,
     seat: &str,
-) -> Option<&'static str> {
+    operation_summary: String,
+) -> Result<Option<OffsetDateTime>, &'static str> {
     let Some(dial) = reg.ssh_dial_capability_id else {
-        return Some("policy_disagrees_with_capability");
+        return Err("policy_disagrees_with_capability");
     };
     let ctx = CheckContext {
         calling_task: None,
         calling_session: Some(reg.session),
         calling_sandbox: Some(sandbox_id),
-        operation_summary: format!("egress CONNECT {seat}.mesh:22 (ssh dial)"),
+        operation_summary,
     };
     let required = CapabilityGrant::SshDial {
         target_device_uuids: vec![seat.to_owned()],
@@ -642,8 +1184,8 @@ async fn ssh_dial_refusal(
         .capabilities
         .check(dial, &required, ctx)
         .await
-        .err()
-        .map(|e| denial_reason(&e))
+        .map(|pass| pass.expires_at())
+        .map_err(|e| denial_reason(&e))
 }
 
 /// Read the request head up to and including the terminating
@@ -779,18 +1321,38 @@ async fn emit_allowed(
     .await;
 }
 
+/// A refusal before `allowed`: the denied row — the audit entry and its
+/// `network_connections` mirror — then the sandbox's egress refusal notice
+/// line (`future/0214`), then the answer. Every refusal with a denied row
+/// writes a notice line, and only those do, so this is the ONE site that may
+/// point a status line at the notice, and it does so where the notice is
+/// delivered (`EgressNotice::delivers`, never on HCS). Every answer after
+/// `allowed` (`mesh_dial_status_line`, the pre-`200` re-judge in `splice`)
+/// passes `false`: no denied row, so no line to point at. The answer is
+/// written once the notice is published.
+/// On the container tier that is the rename into the control directory, so
+/// there a refusal is never answered before its line is readable. On AVF and
+/// Firecracker it is the latest-value slot: the tag-21 frame, and so the
+/// guest's file, may follow the answer (behind a frame already being sent,
+/// or before the guest's handshake), as tag 18's SSH notice does. A failed
+/// publish is logged and changes nothing: the notice is legibility, never a
+/// control.
 #[allow(clippy::too_many_arguments)]
-async fn emit_denied(
+async fn refuse<S>(
     proxy: &EgressProxy,
     sandbox_id: SandboxId,
     reg: &RegisteredPolicy,
+    client: &mut S,
     host: &str,
     port: u16,
     protocol: &str,
     event_id: &str,
-    reason: &str,
+    reason: &'static str,
+    answer: Refused,
     started_at: OffsetDateTime,
-) {
+) where
+    S: AsyncWrite + Unpin,
+{
     let payload = audit_proto::NetworkConnectionDeniedPayload {
         event_id: event_id.to_string(),
         denial_reason: reason.to_string(),
@@ -818,6 +1380,17 @@ async fn emit_denied(
         started_at,
     )
     .await;
+    if let Err(error) = reg.notice.refused(host, port, reason).await {
+        tracing::warn!(
+            %error,
+            sandbox_id = %sandbox_id.0,
+            reason,
+            "egress refusal notice not published; the refusal stands"
+        );
+    }
+    let _ = client
+        .write_all(refusal_status_line(answer, reason, reg.notice.delivers()).as_bytes())
+        .await;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -921,6 +1494,74 @@ async fn finish_or_log(
             error = %e,
             event_id,
             "network_connections finish FAILED; row left in-flight (audit chain unaffected)"
+        );
+    }
+}
+
+#[cfg(test)]
+mod refusal_line_tests {
+    use super::{EGRESS_NOTICE_PATH, Refused, refusal_status_line};
+
+    /// The builder's rows (`future/0214`; the operator's Q2): the reason phrase
+    /// is `<status text> (proxenos: <reason>[; why: <notice>])`, CRLF CRLF, no
+    /// body; `502` only for a transient refusal.
+    #[test]
+    fn the_refusal_status_line_names_the_reason_and_the_notice() {
+        let rows: &[(Refused, &str, bool, &str)] = &[
+            (
+                Refused::Final,
+                "destination_not_in_policy",
+                true,
+                "HTTP/1.1 403 Forbidden (proxenos: destination_not_in_policy; why: /run/proxenos/egress-refusal)\r\n\r\n",
+            ),
+            (
+                Refused::Transient,
+                "dns_resolution_failed",
+                true,
+                "HTTP/1.1 502 Bad Gateway (proxenos: dns_resolution_failed; why: /run/proxenos/egress-refusal)\r\n\r\n",
+            ),
+            (
+                Refused::Final,
+                "capability_revoked",
+                false,
+                "HTTP/1.1 403 Forbidden (proxenos: capability_revoked)\r\n\r\n",
+            ),
+        ];
+        for (answer, reason, notice, want) in rows {
+            assert_eq!(refusal_status_line(*answer, reason, *notice), *want);
+        }
+        assert_eq!(
+            EGRESS_NOTICE_PATH,
+            format!("/run/proxenos/{}", super::super::EGRESS_REFUSAL_FILENAME)
+        );
+    }
+
+    /// Every refusal site answers through [`refusal_status_line`]: no bodiless
+    /// `403`/`502` byte literal is left in this file but the TCP connect
+    /// failure's, which refuses nothing. A site that reverts to a bare
+    /// literal reds here, whatever the test of its own path checks.
+    #[test]
+    fn no_refusal_site_answers_with_a_bare_status_literal() {
+        let source = include_str!("proxy.rs");
+        let code = source
+            .split_once("#[cfg(test)]\nmod refusal_line_tests")
+            .map_or(source, |(code, _)| code);
+        let needle = concat!("b\"HTTP", "/1.1 ");
+        let bare: Vec<&str> = code
+            .lines()
+            .filter(|line| {
+                line.find(needle).is_some_and(|at| {
+                    let rest = &line[at + needle.len()..];
+                    rest.starts_with("403") || rest.starts_with("502")
+                })
+            })
+            .map(str::trim)
+            .collect();
+        assert_eq!(
+            bare,
+            ["const UPSTREAM_CONNECT_FAILED: &[u8] = b\"HTTP/1.1 502 Bad Gateway\\r\\n\\r\\n\";"],
+            "a refusal answered with a bare status literal (only a TCP connect \
+             failure, an outage, may)"
         );
     }
 }

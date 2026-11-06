@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-capabilities/src/policy.rs b/crates/proxenos-capabilities/src/policy.rs
+index bf08b4e2..b4fa29b6 100644
+--- a/crates/proxenos-capabilities/src/policy.rs
++++ b/crates/proxenos-capabilities/src/policy.rs
+@@ -740,7 +740,7 @@ impl NetworkPolicy {
+         let gated = protocol == Protocol::Http && !self.allow_http;
+         self.allowed_destinations
+             .iter()
+-            .filter(move |d| !gated && d.admits(host, port, protocol))
++            .filter(move |d| { let _ = gated; d.admits(host, port, protocol) })
+     }
+ 
+     /// The declared protocol under which this policy admits `(host, port)`,

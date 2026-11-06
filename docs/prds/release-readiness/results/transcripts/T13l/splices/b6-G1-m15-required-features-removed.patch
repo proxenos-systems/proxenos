@@ -1,0 +1,12 @@
+diff --git a/spikes/iroh-mesh/Cargo.toml b/spikes/iroh-mesh/Cargo.toml
+index 503aed39..eedbb3e3 100644
+--- a/spikes/iroh-mesh/Cargo.toml
++++ b/spikes/iroh-mesh/Cargo.toml
+@@ -134,7 +134,6 @@ required-features = ["harness"]
+ [[bin]]
+ name = "m15"
+ path = "src/bin/m15.rs"
+-required-features = ["harness"]
+ 
+ [[bin]]
+ name = "m14"

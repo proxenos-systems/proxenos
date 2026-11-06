@@ -1,0 +1,21 @@
+diff --git a/spikes/iroh-mesh/src/compose_keys.rs b/spikes/iroh-mesh/src/compose_keys.rs
+index d3cdb0e3..956f56d1 100644
+--- a/spikes/iroh-mesh/src/compose_keys.rs
++++ b/spikes/iroh-mesh/src/compose_keys.rs
+@@ -200,16 +200,6 @@ pub fn prepare_new_seat(
+             let capability_hex = hex_encode(&CapabilityKey::from_seed(&seed).public_bytes());
+             // A public convenience file left by an earlier mint must not
+             // contradict the secrets adopted here: later tools read it.
+-            for (path, want) in public_files.iter().zip([&endpoint_hex, &capability_hex]) {
+-                if let Ok(have) = std::fs::read_to_string(path)
+-                    && have.trim() != want.as_str()
+-                {
+-                    anyhow::bail!(
+-                        "--adopt {name:?}: {} does not match the adopted secret; move it away",
+-                        path.display()
+-                    );
+-                }
+-            }
+             println!(
+                 "{name}: endpoint_id={endpoint_hex} capability_pubkey={capability_hex} (adopted)"
+             );

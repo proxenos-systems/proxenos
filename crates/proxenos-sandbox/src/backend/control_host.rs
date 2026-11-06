@@ -124,6 +124,16 @@ pub(crate) struct ControlHost {
     /// agent door) never register one. Daemon restarts forfeit pending
     /// entries the same way `pending_nonces` does.
     pub(crate) pending_notices: Arc<RwLock<HashMap<SandboxId, crate::agent::NoticeSlot>>>,
+    /// The VM tiers' EGRESS refusal-notice slots (`future/0214`), the twin of
+    /// `pending_notices`: registered at `create()` for a `DnsAllowList`
+    /// sandbox whose egress is wired — on AVF and Firecracker, never gated on
+    /// the agent door — and handed to its `LiveControlChannel` at the
+    /// handshake (step 4). Cleared wherever `pending_notices` is. The
+    /// container tier (a file) and HCS (no writable run dir in its guest yet:
+    /// owed/release-readiness/t13/52) never register one. Daemon
+    /// restarts forfeit pending entries the same way `pending_nonces` does.
+    pub(crate) pending_egress_notices:
+        Arc<RwLock<HashMap<SandboxId, crate::egress::EgressNoticeSlot>>>,
     /// Active control-channel state per sandbox. Populated by
     /// `accept_control_handshake` after handshake; consulted by
     /// `exec_in`/`signal`. Cleared by `destroy()` and by the
@@ -152,7 +162,6 @@ pub(crate) const HARNESS_IMAGE_FLUSH_DEADLINE: std::time::Duration =
 /// harness image, and never under the backend's `ExitGate` (the bound would
 /// then hold every concurrent destroy). A free function over the host's maps
 /// so a supervisor task, which holds clones of them, can call it too.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) async fn flush_harness_image_on(
     live_control_channels: &RwLock<HashMap<SandboxId, LiveControlChannel>>,
     next_flush_id: &AtomicU64,
@@ -204,6 +213,7 @@ impl ControlHost {
             pending_credentials: Arc::new(RwLock::new(HashMap::new())),
             pending_client_files: Arc::new(RwLock::new(HashMap::new())),
             pending_notices: Arc::new(RwLock::new(HashMap::new())),
+            pending_egress_notices: Arc::new(RwLock::new(HashMap::new())),
             live_control_channels: Arc::new(RwLock::new(HashMap::new())),
             next_exec_id: Arc::new(AtomicI64::new(1)),
             next_flush_id: Arc::new(AtomicU64::new(1)),
@@ -212,8 +222,6 @@ impl ControlHost {
 
     /// Flush a sandbox's harness image before a stop's kill (R1); see
     /// [`flush_harness_image_on`].
-    // The AVF backend attaches no image until its own build.
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub(crate) async fn flush_harness_image(&self, sandbox_id: SandboxId) {
         flush_harness_image_on(
             &self.live_control_channels,
@@ -322,9 +330,16 @@ impl ControlHost {
         // arrives after both. gortyn/6.2: the channel takes the sandbox's
         // refusal-notice slot here (a VM tier's agent door only); a notice
         // is independent of those frames and of exec, so its order among
-        // them is immaterial.
+        // them is immaterial. The egress notice slot (`future/0214`, every
+        // VM tier with egress wired) is taken the same way, for the same
+        // reason.
         let notices = self.pending_notices.write().await.remove(&hello.sandbox_id);
-        let channel = LiveControlChannel::spawn(hello.sandbox_id, conn, notices);
+        let egress_notices = self
+            .pending_egress_notices
+            .write()
+            .await
+            .remove(&hello.sandbox_id);
+        let channel = LiveControlChannel::spawn(hello.sandbox_id, conn, notices, egress_notices);
         let outgoing = channel.outgoing.clone();
 
         // 5. H.3: deliver pending credentials. The control_channel
@@ -1727,7 +1742,7 @@ mod tests {
     #[tokio::test]
     async fn a_flush_completes_on_its_own_reply() {
         let (daemon, mut guest) = conn_pair();
-        let channel = LiveControlChannel::spawn(SandboxId(Uuid::new_v4()), daemon, None);
+        let channel = LiveControlChannel::spawn(SandboxId(Uuid::new_v4()), daemon, None, None);
         let guest_side = tokio::spawn(async move { answer_flush(&mut guest, flush_ok).await });
         assert_eq!(
             channel.flush(7, std::time::Duration::from_secs(5)).await,
@@ -1746,7 +1761,7 @@ mod tests {
     async fn a_stale_flush_reply_never_satisfies_a_later_flush() {
         use crate::backend::control_channel::FlushFailure;
         let (daemon, mut guest) = conn_pair();
-        let channel = LiveControlChannel::spawn(SandboxId(Uuid::new_v4()), daemon, None);
+        let channel = LiveControlChannel::spawn(SandboxId(Uuid::new_v4()), daemon, None, None);
         // Flush 1: the guest stays silent until it has timed out.
         let first = channel.flush(1, std::time::Duration::from_millis(50));
         let (outcome, id) = tokio::join!(first, answer_flush(&mut guest, |_| None));
@@ -1793,7 +1808,7 @@ mod tests {
     async fn a_channel_closing_before_the_reply_ends_the_flush() {
         use crate::backend::control_channel::FlushFailure;
         let (daemon, mut guest) = conn_pair();
-        let channel = LiveControlChannel::spawn(SandboxId(Uuid::new_v4()), daemon, None);
+        let channel = LiveControlChannel::spawn(SandboxId(Uuid::new_v4()), daemon, None, None);
         let guest_side = async move {
             answer_flush(&mut guest, |_| None).await;
             drop(guest);
@@ -1852,7 +1867,8 @@ mod tests {
         use crate::backend::control_channel::OUTGOING_CAPACITY;
         let (daemon, mut guest) = conn_pair();
         let (notice, slot) = crate::agent::RefusalNotice::slot();
-        let channel = LiveControlChannel::spawn(SandboxId(Uuid::new_v4()), daemon, Some(slot));
+        let channel =
+            LiveControlChannel::spawn(SandboxId(Uuid::new_v4()), daemon, Some(slot), None);
         channel.outgoing.send(blocker_frame()).await.unwrap();
         for _ in 0..16 {
             // Let the owner task take the blocker and park in `conn.send`.
@@ -1894,7 +1910,8 @@ mod tests {
     async fn a_notice_flood_interleaved_with_exec_traffic_ends_on_the_newest() {
         let (daemon, mut guest) = conn_pair();
         let (notice, slot) = crate::agent::RefusalNotice::slot();
-        let channel = LiveControlChannel::spawn(SandboxId(Uuid::new_v4()), daemon, Some(slot));
+        let channel =
+            LiveControlChannel::spawn(SandboxId(Uuid::new_v4()), daemon, Some(slot), None);
         let (sent_signals, sent_notices) = (200i64, 2000usize);
         let reader = tokio::spawn(async move {
             read_until(&mut guest, |s, n| {
@@ -1993,6 +2010,92 @@ mod tests {
         channel.outgoing.send(signal_frame(7)).await.unwrap();
         let (signals, notices) = read_until(&mut guest, |s, _| !s.is_empty()).await;
         assert_eq!((signals, notices), (vec![7], vec![]));
+    }
+
+    /// The egress twin through the control host (`future/0214`): an egress
+    /// refusal recorded BEFORE the guest dials in is held by the pending
+    /// egress slot, which the handshake takes (it leaves the pending table)
+    /// and hands to the channel; the owner task sends the whole file as ONE
+    /// tag-21 frame, never a tag-18 one, beside an agent slot that sends
+    /// nothing. Splice (the handshake not taking `pending_egress_notices`):
+    /// the slot stays pending and no frame arrives.
+    #[tokio::test]
+    async fn an_egress_notice_set_before_the_handshake_is_sent_as_tag_21_after_it() {
+        let tmp = TempDir::new().unwrap();
+        let th = test_host(&tmp).await;
+        let sandbox_id = SandboxId(Uuid::new_v4());
+        let nonce = [6u8; 32];
+        th.host
+            .pending_nonces
+            .write()
+            .await
+            .insert(sandbox_id, nonce);
+        let (agent, agent_slot) = crate::agent::RefusalNotice::slot();
+        th.host
+            .pending_notices
+            .write()
+            .await
+            .insert(sandbox_id, agent_slot);
+        let (egress, egress_slot) = crate::egress::EgressNotice::slot();
+        th.host
+            .pending_egress_notices
+            .write()
+            .await
+            .insert(sandbox_id, egress_slot);
+        egress
+            .refused("pypi.org", 443, "destination_not_in_policy")
+            .await
+            .unwrap();
+
+        let (daemon, mut guest) = conn_pair();
+        th.host
+            .accept_control_handshake(
+                &StubAttribution {
+                    attributed: Some(sandbox_id),
+                },
+                daemon,
+                SandboxControlHello {
+                    sandbox_id,
+                    nonce,
+                    request_id: 11,
+                },
+            )
+            .await
+            .expect("handshake should succeed");
+        assert!(
+            !th.host
+                .pending_egress_notices
+                .read()
+                .await
+                .contains_key(&sandbox_id)
+        );
+        let ready = guest.recv::<ServerFrame>().await.unwrap().unwrap();
+        assert!(matches!(
+            ready.body,
+            Some(server_frame::Body::SandboxControlReady(_))
+        ));
+        let frame = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            guest.recv::<SandboxControlFrame>(),
+        )
+        .await
+        .expect("the owner task sends the pending egress notice")
+        .unwrap()
+        .unwrap();
+        match frame.body {
+            Some(ScfBody::EgressRefusalNotice(n)) => {
+                let content = String::from_utf8(n.content).unwrap();
+                assert!(
+                    content.starts_with("proxenos-egress-refusal/1 at=")
+                        && content.contains(" group=python reason=destination_not_in_policy ")
+                        && content.ends_with("\"\n")
+                        && content.lines().count() == 1,
+                    "{content}"
+                );
+            }
+            other => panic!("expected tag 21, got {other:?}"),
+        }
+        drop(agent);
     }
 
     /// The nonce pop happens BEFORE the attribution lookup (the
@@ -2944,19 +3047,26 @@ mod tests {
     /// rename frees the first. Every file goes through the entrypoint's own
     /// writer, in tag 17's order. Sized for tag 17 alone (two pages over the
     /// cap), the second notice failed `ENOSPC` and the first stayed for the
-    /// sandbox's life (the gortyn/phase-6 security review's S8).
+    /// sandbox's life (the gortyn/phase-6 security review's S8). And then the
+    /// egress refusal notice (`future/0214`, tag 21) at its bound,
+    /// `EGRESS_NOTICE_MAX_BYTES`, plus a REWRITE of it at the same size: its
+    /// staging sibling beside the first copy until the rename.
     ///
     /// Hermetic: a forked child — single-threaded, as `unshare(CLONE_NEWUSER)`
     /// requires — enters a fresh user + mount namespace and mounts the tmpfs
     /// there; the mount dies with it. A host that refuses the namespace or the
     /// mount, or whose pages are not the guests' 4 KiB, cannot model the
     /// guest and says `DEFERRED` loudly. Linux only: CI's linux lane allows
-    /// unprivileged user namespaces, and odin's real gate runs it. Splice:
-    /// the pre-fix `+ 2 * 4096` turns this red (the second notice).
+    /// unprivileged user namespaces, and odin's real gate runs it. Splices:
+    /// the pre-fix `+ 2 * 4096` turns this red (the second notice); dropping
+    /// the `2 * EGRESS_NOTICE_PAGE_BYTES` term turns it red at the egress
+    /// notice (86/87).
     #[cfg(target_os = "linux")]
     #[test]
     fn the_guest_run_dir_holds_the_largest_client_files_and_a_notice_rewrite() {
-        use proxenos_agent_entrypoint::{AGENT_REFUSAL_FILENAME, publish_run_file};
+        use proxenos_agent_entrypoint::{
+            AGENT_REFUSAL_FILENAME, EGRESS_REFUSAL_FILENAME, publish_run_file,
+        };
         use rustix::mount::{MountFlags, MountPropagationFlags};
         use rustix::thread::UnshareFlags;
 
@@ -3007,6 +3117,14 @@ mod tests {
             b"proxenos-agent-refusal/1 at=2026-09-30T00:00:02Z reason=approval_timeout \
               key=- timeout_secs=30 meaning=\"the second\"\n",
         ];
+        // The egress notice at its derived bound, then a rewrite of it at the
+        // same size (a different content, so the rename is real).
+        let egress_bound = crate::egress::notice::EGRESS_NOTICE_MAX_BYTES;
+        assert_eq!(
+            egress_bound.div_ceil(4096) * 4096,
+            super::super::EGRESS_NOTICE_PAGE_BYTES
+        );
+        let egress: [Vec<u8>; 2] = [vec![b'e'; egress_bound], vec![b'f'; egress_bound]];
         let scratch = TempDir::new().unwrap();
         let dir = scratch.path();
         let (uid, gid) = (
@@ -3044,11 +3162,13 @@ mod tests {
                 eprintln!("the run-dir sizing child: mount the tmpfs: {e}");
                 return SETUP;
             }
-            let writes: [(&str, &[u8], i32); 4] = [
+            let writes: [(&str, &[u8], i32); 6] = [
                 ("known_hosts", &files.known_hosts, 81),
                 ("ssh_config", &files.ssh_config, 82),
                 (AGENT_REFUSAL_FILENAME, notices[0], 83),
                 (AGENT_REFUSAL_FILENAME, notices[1], 84),
+                (EGRESS_REFUSAL_FILENAME, &egress[0], 86),
+                (EGRESS_REFUSAL_FILENAME, &egress[1], 87),
             ];
             for (name, bytes, code) in writes {
                 if let Err(e) = publish_run_file(dir, name, bytes) {
@@ -3057,8 +3177,12 @@ mod tests {
                 }
             }
             match std::fs::read(dir.join(AGENT_REFUSAL_FILENAME)) {
-                Ok(line) if line == notices[1] => 0,
-                _ => 85,
+                Ok(line) if line == notices[1] => {}
+                _ => return 85,
+            }
+            match std::fs::read(dir.join(EGRESS_REFUSAL_FILENAME)) {
+                Ok(content) if content == egress[1] => 0,
+                _ => 88,
             }
         };
         // SAFETY: fork() from the test thread; the child builds its
@@ -3089,6 +3213,8 @@ mod tests {
                         "the guest run dir's tmpfs ({size} bytes) did not hold the files: exit \
                          {code} (81 known_hosts, 82 ssh_config, 83 the first notice, 84 the \
                          second notice's staging sibling — the S8 failure, 85 the notice read \
+                         back wrong, 86 the egress notice at its bound, 87 the egress notice's \
+                         staging sibling, 88 the egress notice read \
                          back wrong, 70 a panic in the child)"
                     ),
                 }

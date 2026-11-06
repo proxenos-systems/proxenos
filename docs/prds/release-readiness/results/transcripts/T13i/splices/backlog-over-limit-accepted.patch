@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-avf/src/listener.rs b/crates/proxenos-avf/src/listener.rs
+index 64840db3..0536f39f 100644
+--- a/crates/proxenos-avf/src/listener.rs
++++ b/crates/proxenos-avf/src/listener.rs
+@@ -31,7 +31,7 @@ impl Backlog {
+     /// hold, zero or above its permit limit, is an error here and never its panic, which
+     /// on the VM's queue would abort the daemon.
+     pub fn new(depth: usize) -> Result<Self, AvfError> {
+-        if depth == 0 || depth > Semaphore::MAX_PERMITS {
++        if depth == 0 {
+             return Err(AvfError::InvalidBacklog { depth });
+         }
+         Ok(Self(depth))

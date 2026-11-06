@@ -71,7 +71,7 @@ WIN_PATHS='^(crates/|app/src-tauri/|proto/|Cargo\.toml$|Cargo\.lock$)'
 # DO run in the default gate; add it here if a daemon-side AVF regression ever slips).
 EVIDENCE_PATHS='^(docs/prds/.*/results/|tools/evidence/)'
 LAUNCHD_PATHS='^(app/src-tauri/src/launchd\.rs|tools/selfhost/selfhost)$'
-AVF_PATHS='^(crates/proxenos-sandbox/|crates/proxenos-recipes/|crates/proxenos-agent-entrypoint/|assets/base-image/)'
+AVF_PATHS='^(crates/proxenos-avf/|crates/proxenos-sandbox/|crates/proxenos-recipes/|crates/proxenos-agent-entrypoint/|assets/base-image/)'
 
 changed=''
 undetermined=0

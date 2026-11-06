@@ -729,20 +729,44 @@ pub(super) struct LiveSshd {
 }
 
 pub(super) async fn spawn_live_sshd(dir: &Path, extra_config: &str) -> Result<LiveSshd> {
+    spawn_live_sshd_on(dir, extra_config, std::net::Ipv4Addr::LOCALHOST).await
+}
+
+/// [`spawn_live_sshd`] listening on `listen`. The G1 rig's sshd is reached
+/// THROUGH the egress proxy, which refuses a loopback upstream
+/// (future/0158), so it listens on the host's non-loopback address
+/// (`common::primary_dialable_ipv4`).
+/// A non-loopback listener is reachable from the LAN for the test's length
+/// (the #786 review's F9), so it admits only `$USER` connecting FROM `listen`
+/// itself (`AllowUsers $USER@<listen>`): the proxy's host-side dial to this
+/// host's own address arrives from that address, and a LAN peer is refused at
+/// authentication even with the key. The port stays visible to a scan, and
+/// sshd's pre-authentication code stays reachable.
+pub(super) async fn spawn_live_sshd_on(
+    dir: &Path,
+    extra_config: &str,
+    listen: std::net::Ipv4Addr,
+) -> Result<LiveSshd> {
     let sshd = sshd_path().context("sshd not found (checked by the skip reason)")?;
     let host_key = dir.join("hostkey");
     let client_key = dir.join("clientkey");
     keygen(&host_key)?;
     keygen(&client_key)?;
     std::fs::copy(dir.join("clientkey.pub"), dir.join("authorized_keys"))?;
-    let port = free_port()?;
+    let port = std::net::TcpListener::bind((listen, 0))?
+        .local_addr()?
+        .port();
     let mut sshd_config = format!(
-        "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nAuthorizedKeysFile {}\n\
+        "Port {port}\nListenAddress {listen}\nHostKey {}\nAuthorizedKeysFile {}\n\
          PidFile none\nStrictModes no\nUsePAM no\nPasswordAuthentication no\n\
          KbdInteractiveAuthentication no\n",
         host_key.display(),
         dir.join("authorized_keys").display()
     );
+    if !listen.is_loopback() {
+        let user = std::env::var("USER").context("USER is unset")?;
+        sshd_config.push_str(&format!("AllowUsers {user}@{listen}\n"));
+    }
     let sftp_server = sftp_server_path();
     if let Some(sftp) = &sftp_server {
         sshd_config.push_str(&format!("Subsystem sftp {}\n", sftp.display()));
@@ -762,7 +786,7 @@ pub(super) async fn spawn_live_sshd(dir: &Path, extra_config: &str) -> Result<Li
         .spawn()
         .with_context(|| format!("spawn {}", sshd.display()))?;
     let deadline = Instant::now() + PATIENCE;
-    while tokio::net::TcpStream::connect(("127.0.0.1", port))
+    while tokio::net::TcpStream::connect((listen, port))
         .await
         .is_err()
     {

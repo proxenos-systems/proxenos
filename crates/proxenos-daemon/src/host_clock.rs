@@ -67,8 +67,14 @@ pub(crate) fn suspend_gap(
 
 /// Compare the two clocks every [`RESUME_WATCH_PERIOD`] and log
 /// `host_resumed` when the host was suspended in between, recording it in
-/// `slot`. Spawned on every seat, mesh or not.
-pub(crate) async fn resume_watch_task(slot: HostResumeSlot, shutdown: CancellationToken) {
+/// `slot` and, on a mesh seat, reporting the sleep on `resumed` — the mesh
+/// supervisor retires the cached ssh connections a long sleep killed
+/// (owed/release-readiness/t13/12). Spawned on every seat, mesh or not.
+pub(crate) async fn resume_watch_task(
+    slot: HostResumeSlot,
+    resumed: Option<tokio::sync::mpsc::Sender<Duration>>,
+    shutdown: CancellationToken,
+) {
     let mut ticker = tokio::time::interval(RESUME_WATCH_PERIOD);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut prev = (SystemTime::now(), Instant::now());
@@ -93,6 +99,11 @@ pub(crate) async fn resume_watch_task(slot: HostResumeSlot, shutdown: Cancellati
                         resumed_at,
                         slept_secs: gap.as_secs(),
                     });
+                    // Never block the clock loop on the mesh: wakes are rare,
+                    // and a full queue already holds a wake to act on.
+                    if let Some(resumed) = &resumed {
+                        let _ = resumed.try_send(gap);
+                    }
                 }
                 prev = now;
             }

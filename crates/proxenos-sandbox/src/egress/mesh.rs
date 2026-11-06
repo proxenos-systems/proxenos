@@ -57,19 +57,63 @@ impl MeshPrecheckRefusal {
     }
 }
 
-/// Why step 8 failed, after the `allowed` row: every one answers `502` and
-/// an unclean, zero-byte `network.connection_closed`, and none writes a pin.
+/// Why step 8 failed, after the `allowed` row: each answers an unclean,
+/// zero-byte `network.connection_closed`, none writes a pin, and none is a
+/// retroactive `denied` row. The CLASS — never the message, which may name
+/// the seat, the dialer's own text or the host's pin-store path — picks the
+/// sandbox-visible status line ([`Self::phrase_token`]; `future/0214`, the
+/// operator's Q3 ruling, 2026-11-04). The message is the proxy's WARN line.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum MeshDialFailure {
-    /// The dial itself failed: an unknown peer, an unreachable seat, the
-    /// target's admission refusal, or a protocol fault.
+    /// The dial itself failed: an unknown peer, an unreachable seat, a
+    /// protocol fault, or the mesh dialer gone. May pass: `502`.
     #[error("mesh dial failed: {0}")]
     Dial(String),
-    /// The admitted stream's served host keys were not verified against the
-    /// pins — a mismatch, a pin removed since the pre-check, or a pin-store
-    /// fault — so the stream was dropped before the splice.
+    /// The target seat refused the dial (its admission verdict). Final: `403`.
+    /// The target's reason stays in the WARN line, never the status line.
+    #[error("mesh dial failed: {0}")]
+    Refused(String),
+    /// The admitted stream's served host keys did not verify against the pins
+    /// — a mismatch, or a pin removed since the pre-check — so the stream was
+    /// dropped before the splice. Final until the operator re-pins from the
+    /// host: `403`.
     #[error("seat host key not verified: {0}")]
     HostKey(String),
+    /// The verify could not run: the host's pin store could not be read, or
+    /// the served key material does not parse. May pass: `502`, as every
+    /// step-8 failure but the two final classes. (The same store fault at
+    /// row 6d, before `allowed`, is a denied row: `403` with the registered
+    /// reason `internal`, like every pre-`allowed` refusal but
+    /// `dns_resolution_failed` — so one fault answers differently before and
+    /// after `allowed`, by the shapes the operator ruled for each.)
+    #[error("seat host key not verified: {0}")]
+    HostKeyFault(String),
+}
+
+/// The closed vocabulary a `.mesh` dial failure names in its status line
+/// (`future/0214`): append-only, one token per [`MeshDialFailure`] class
+/// family, never a peer- or sandbox-chosen byte.
+pub const MESH_DIAL_PHRASE_TOKENS: &[&str] = &[
+    "mesh_target_refused",
+    "mesh_host_key_unverified",
+    "mesh_dial_failed",
+];
+
+impl MeshDialFailure {
+    /// The token this failure's status line carries.
+    pub fn phrase_token(&self) -> &'static str {
+        match self {
+            Self::Refused(_) => MESH_DIAL_PHRASE_TOKENS[0],
+            Self::HostKey(_) => MESH_DIAL_PHRASE_TOKENS[1],
+            Self::Dial(_) | Self::HostKeyFault(_) => MESH_DIAL_PHRASE_TOKENS[2],
+        }
+    }
+
+    /// Whether the failure is final for this dial (`403`) rather than one a
+    /// later attempt may pass (`502`).
+    pub fn is_final(&self) -> bool {
+        matches!(self, Self::Refused(_) | Self::HostKey(_))
+    }
 }
 
 /// The principal a branch dial acts for — the dialer's flow row

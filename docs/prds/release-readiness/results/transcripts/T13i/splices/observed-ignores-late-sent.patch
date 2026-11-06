@@ -1,0 +1,14 @@
+diff --git a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+index a48e5ae4..2719a860 100644
+--- a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
++++ b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+@@ -401,7 +401,8 @@ async fn run<S, SF, F, Fut>(
+         // Read at each close, not once per round: a late dispatch that
+         // returns while this round's read is in flight still labels the
+         // `Stopped` it caused (the window left is the store racing this load).
+-        let sent = || stop_sent || late_sent.load(Ordering::Acquire);
++        let sent = || stop_sent;
++        let _ = &late_sent;
+         let polled_pause = match event {
+             Event::Observed(Outcome::Paused) => true,
+             Event::Observed(Outcome::Stopped) => {

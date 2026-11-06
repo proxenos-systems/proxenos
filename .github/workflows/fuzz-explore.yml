@@ -1,5 +1,6 @@
 # Scheduled libFuzzer exploration of the ssh-agent protocol core (gortyn/3.1,
-# P3-9) — the OUT-OF-GATE half of PRD gate G2. ci.yml's `fuzz` job replays
+# P3-9) — the OUT-OF-GATE half of PRD gate G2 — and of the relay formats
+# (release-readiness T8.4; the mesh-cert package). ci.yml's `fuzz` job replays
 # the committed seeds on every relevant change (deterministic — a tree
 # fact); this lane spends real fuzzing time on what no seed pins yet, which
 # is a TIME-triggered question (the toolchain-canary reasoning): asking it on
@@ -18,8 +19,8 @@
 # the self-hosted pool's warm target/ should not carry
 # (nightly-cache-refresh's reasoning); one ubuntu-latest per target, in
 # parallel. Everything goes through scripts/fuzz.sh — the one home of the
-# pinned nightly date — exactly as the local `fuzz-explore` panoptest suite
-# does.
+# pinned nightly date, and the one map from a target to its package
+# (fuzz_dir_of) — exactly as the local `fuzz-explore` panoptest suite does.
 name: Fuzz explore
 
 on:
@@ -32,9 +33,9 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: 'fuzz target (all = the three, as the schedule runs)'
+        description: 'fuzz target (all = the six, as the schedule runs)'
         type: choice
-        options: [all, framing, tbs, session_bind]
+        options: [all, framing, tbs, session_bind, voucher_decode, verify_voucher, verify_basic_voucher]
         default: all
       seconds:
         description: 'libFuzzer -max_total_time per target, seconds (1..1500; the script refuses 0 = unbounded)'
@@ -65,9 +66,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The schedule (no inputs) and a dispatch for `all` run the three; a
-        # dispatch naming one target runs that one.
-        target: ${{ fromJSON((github.event_name == 'schedule' || inputs.target == 'all') && '["framing","tbs","session_bind"]' || format('["{0}"]', inputs.target)) }}
+        # The schedule (no inputs) and a dispatch for `all` run the six (the
+        # broker's three, then mesh-cert's three); a dispatch naming one
+        # target runs that one.
+        target: ${{ fromJSON((github.event_name == 'schedule' || inputs.target == 'all') && '["framing","tbs","session_bind","voucher_decode","verify_voucher","verify_basic_voucher"]' || format('["{0}"]', inputs.target)) }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust toolchain (rust-toolchain.toml)
@@ -89,9 +91,12 @@ jobs:
           echo "cargo_fuzz=$cargo_fuzz" >>"$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         # Keyed on both pins (ci.yml's `fuzz` job reasoning): a cargo-fuzz
-        # bump misses the cache, and the install checks the version.
+        # bump misses the cache, and the install checks the version. Both
+        # packages, as there: a job builds only its target's.
         with:
-          workspaces: crates/proxenos-ssh-agent-broker/fuzz -> target
+          workspaces: |
+            crates/proxenos-ssh-agent-broker/fuzz -> target
+            crates/proxenos-mesh-cert/fuzz -> target
           key: fuzz-${{ steps.nightly.outputs.nightly }}-cargo-fuzz-${{ steps.nightly.outputs.cargo_fuzz }}
       - name: cargo-fuzz (the pinned version)
         run: |
@@ -101,13 +106,16 @@ jobs:
       - name: explore ${{ matrix.target }}
         run: scripts/fuzz.sh explore ${{ matrix.target }} ${{ inputs.seconds || '600' }}
       - name: Upload crash artifacts
-        # Uploaded whenever the directory is non-empty, red run or not (a
+        # Uploaded whenever a directory is non-empty, red run or not (a
         # -timeout hang lands here too); ignored when libFuzzer wrote nothing.
+        # Both packages' paths: only the target's own package can hold one.
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: fuzz-artifacts-${{ matrix.target }}-${{ github.run_id }}
-          path: crates/proxenos-ssh-agent-broker/fuzz/artifacts/
+          path: |
+            crates/proxenos-ssh-agent-broker/fuzz/artifacts/
+            crates/proxenos-mesh-cert/fuzz/artifacts/
           if-no-files-found: ignore
           # Two weekly explore cycles to fetch a crash; the repo default is 90 days.
           retention-days: 14

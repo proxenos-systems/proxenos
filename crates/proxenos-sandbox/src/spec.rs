@@ -166,6 +166,17 @@ pub enum Mount {
 /// with no growth in the first build (`owed/release-readiness/t4/06`).
 pub const HARNESS_IMAGE_BYTES: u64 = 8 << 30;
 
+/// Whether macOS AVF realizes the harness role as the recipe's harness image
+/// (release-readiness harness image, the AVF build). OFF: the operator's D3
+/// ruling (2026-10-20) keeps AVF on its virtio-fs harness folder until a
+/// dedicated security review, because no `arcbox-vz` version names the
+/// image's format at attach (`VZDiskImageStorageDeviceAttachment` decides it
+/// itself). The AVF backend's attach, lock pre-check and flushes are built
+/// and live-tested against the backend directly; this switch is the ONE
+/// place the product path turns them on — `launch_realization`'s macOS row
+/// and the create core's platform door both read it.
+pub const AVF_HARNESS_IMAGE: bool = false;
+
 /// One environment variable injected into a native sandbox or a
 /// WASI module's environment.
 #[derive(Debug, Clone, PartialEq, Eq)]

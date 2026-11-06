@@ -1,0 +1,16 @@
+--- a/crates/proxenos-avf/src/vm.rs
++++ b/crates/proxenos-avf/src/vm.rs
+@@ -201,12 +201,7 @@
+     /// Releases the VM reference on its queue without waiting: a caller abandoning a wait on a
+     /// hung queue must not block on that queue here.
+     fn drop(&mut self) {
+-        if let Some(vm) = self.vm.take() {
+-            self.queue.exec_async(move || {
+-                // SAFETY: on the VM's queue, and the value is released right here.
+-                drop(unsafe { vm.into_inner() });
+-            });
+-        }
++        std::mem::forget(self.vm.take());
+     }
+ }
+ 

@@ -50,7 +50,15 @@ message SandboxControlFrame {
     // the spec carries a harness image.
     FlushRequest flush_request = 19;
     FlushReply flush_reply = 20;
-    // Tags 21+ unallocated.
+    // release-readiness refusal legibility (future/0214): the sandbox's
+    // egress refusal notice for the AVF and Firecracker tiers, daemon ->
+    // entrypoint (HCS's guest has no writable run dir yet, so none is sent
+    // there: owed/release-readiness/t13/52). Its own
+    // tag, never tag 18's: one file per plane, so an egress refusal can never
+    // replace the SSH notice. The container tier gets the same file through
+    // its read-only control-directory bind.
+    EgressRefusalNotice egress_refusal_notice = 21;
+    // Tags 22+ unallocated.
     //
     // Rationale: on macOS, the AVF backend exposes a single
     // per-VM `VZVirtioSocketListener` on port 52000. New
@@ -280,4 +288,30 @@ message SshClientFiles {
 // predates this tag logs the unknown frame and carries on.
 message AgentRefusalNotice {
   bytes line = 1;
+}
+
+// Daemon -> entrypoint (release-readiness refusal legibility, future/0214):
+// the sandbox's egress refusal notice for the AVF and Firecracker tiers (not
+// HCS yet: its guest has no writable /run/proxenos, so the daemon sends none
+// and a refusal's status line names no file there;
+// owed/release-readiness/t13/52), which the entrypoint
+// installs as `/run/proxenos/egress-refusal` exactly as tag 18's file (a
+// sibling temp name opened O_EXCL | O_NOFOLLOW, renamed into place, mode
+// 0644). The file is absent until the first egress refusal. Its own file, so
+// a background egress refusal never replaces the SSH notice.
+//
+// `content` is the file's exact content — byte-identical to the container
+// tier's file: one line per (host group, reason), each
+// `proxenos-egress-refusal/1 at=<RFC 3339 Z> group=<host group id or
+// unlisted> reason=<registered> meaning="<fixed gloss>"`, newline-terminated,
+// in a fixed key order. Every field is a registered string, a closed group id
+// or a fixed gloss: never a host, a port or any other guest byte. The first
+// token versions the grammar.
+//
+// Sent from a per-sandbox latest-value slot, never the exec/PTY queue: the
+// newest content always wins. An empty `content` is a fault, not a delivery:
+// the entrypoint logs it and writes nothing. An entrypoint that predates this
+// tag logs the unknown frame and carries on (no file).
+message EgressRefusalNotice {
+  bytes content = 1;
 }

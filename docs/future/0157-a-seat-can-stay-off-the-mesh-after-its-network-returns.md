@@ -156,3 +156,12 @@ One per-peer actor parked in a datagram send would stall every dial and accept
 on the endpoint, and a restart would cure it — the stalled run's shape. iroh
 1.3.0 makes that per-peer send non-blocking (n0-computer/iroh#4512); the
 `Connecting` wait is unchanged there, which the dial bound covers.
+
+## 2026-11-05: the workspace moves to iroh 1.4.1 (not a close)
+
+The workspace dropped the vendored 1.2.0 for registry iroh 1.4.1 (`future/0121` part A; record
+T13n), so the next build carries #4512, the non-blocking per-peer send in the lead above. That
+answers the lead only if the lead is the cause, which no traced stall has shown. The closing
+condition is unchanged: a stalled drop traced under debug logging, or a run of drops that
+recovers every time on a build that ships 1.4.1. No seat runs one yet: the fleet rollout is a
+separate operator decision.

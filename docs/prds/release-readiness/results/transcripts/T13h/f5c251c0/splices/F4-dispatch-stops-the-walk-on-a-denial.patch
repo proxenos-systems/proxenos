@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-endpoint/src/dispatch.rs b/crates/proxenos-endpoint/src/dispatch.rs
+index 554715a7..426de731 100644
+--- a/crates/proxenos-endpoint/src/dispatch.rs
++++ b/crates/proxenos-endpoint/src/dispatch.rs
+@@ -335,7 +335,7 @@ async fn forward_chain(
+             // failover-eligible, and this arm is what keeps its reason
+             // distinguishable from a connectivity failure at exhaustion.
+             Err(ServeError::EgressDenied(reason)) => {
+-                last_err = Some(LastFailure::GrantDenied(reason));
++                return Err(EndpointError::forbidden(flavor, reason));
+             }
+             Err(e) if e.failover_eligible() => {
+                 last_err = Some(LastFailure::Unreachable(e.to_string()));

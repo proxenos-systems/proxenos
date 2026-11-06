@@ -228,7 +228,7 @@
 
   // --- the compose dialog (byzantion/6.4): ceiling-only ceremony
   // requests over the UNCHANGED membership. The app never signs — it
-  // drafts the v3 request file for the phone (Proxenos Root); the
+  // drafts the v3 request file for the phone (LLM Root); the
   // phone's diff + replay ledger stay the gate.
   let composeEl: HTMLDialogElement | undefined = $state();
   /** The drafted relay rows (working copy, seeded from the installed
@@ -594,7 +594,7 @@
       disabled={status.installed_epoch === 0}
       title={status.installed_epoch === 0
         ? "nothing installed yet — a ceiling ceremony composes over the installed membership"
-        : "draft a relay-ceiling change for the phone (Proxenos Root) to sign"}
+        : "draft a relay-ceiling change for the phone (LLM Root) to sign"}
       onclick={() => openCompose()}
     >
       Compose ceremony…
@@ -657,7 +657,7 @@
     Draft a change to the fleet's authorized relay set (the ceiling).
     Membership is unchanged — the request carries the installed members
     verbatim. Nothing is signed here: save the request file, send it to
-    the phone (AirDrop from Finder), and Proxenos Root shows the diff
+    the phone (AirDrop from Finder), and LLM Root shows the diff
     and signs.
   </p>
 

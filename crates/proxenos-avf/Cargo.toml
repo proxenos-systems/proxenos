@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+[package]
+name = "proxenos-avf"
+version.workspace = true
+publish.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# Everything is macOS-only: lib.rs gates every module, so this crate is empty
+# elsewhere and pulls no dependency there (as proxenos-hcs is off Windows).
+[target.'cfg(target_os = "macos")'.dependencies]
+# The exact pin and what a bump reviews: the workspace entry's comment. The class
+# list is crate-local on purpose: this crate is the binding's one consumer, and a
+# class named here is a class whose generated methods a bump must re-read.
+objc2-virtualization = { workspace = true, features = [
+    "std",
+    "block2",
+    "dispatch2",
+    "VZVirtualMachine",
+    "VZVirtualMachineConfiguration",
+    "VZBootLoader",
+    "VZLinuxBootLoader",
+    "VZPlatformConfiguration",
+    "VZGenericPlatformConfiguration",
+    "VZStorageDeviceConfiguration",
+    "VZStorageDeviceAttachment",
+    "VZDiskImageStorageDeviceAttachment",
+    "VZVirtioBlockDeviceConfiguration",
+    "VZSerialPortConfiguration",
+    "VZSerialPortAttachment",
+    "VZVirtioConsoleDeviceSerialPortConfiguration",
+    "VZFileHandleSerialPortAttachment",
+    "VZSocketDevice",
+    "VZSocketDeviceConfiguration",
+    "VZVirtioSocketDeviceConfiguration",
+    "VZVirtioSocketDevice",
+    "VZVirtioSocketListener",
+    "VZVirtioSocketConnection",
+    "VZEntropyDeviceConfiguration",
+    "VZVirtioEntropyDeviceConfiguration",
+    "VZDirectorySharingDeviceConfiguration",
+    "VZVirtioFileSystemDeviceConfiguration",
+    "VZDirectoryShare",
+    "VZSharedDirectory",
+    "VZSingleDirectoryShare",
+] }
+# `exception`: `Vm::request_stop` catches an NSException from `stopWithCompletionHandler:` rather
+# than let it abort the daemon.
+objc2 = { workspace = true, features = ["exception"] }
+objc2-foundation = { workspace = true, features = [
+    "NSArray",
+    "NSError",
+    "NSString",
+    "NSURL",
+    "NSFileHandle",
+    "NSObject",
+] }
+block2.workspace = true
+dispatch2.workspace = true
+thiserror.workspace = true
+# `sync`: the completion oneshots and the listener's bounded channel. Nothing here
+# needs a runtime; `Listener::accept`, `Vm::start` and `StopHandle::settled` only await channels.
+tokio = { workspace = true, features = ["sync"] }
+tracing.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# `fstat` for the console-close pin's EBADF.
+libc.workspace = true
+proptest.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

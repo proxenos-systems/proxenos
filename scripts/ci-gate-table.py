@@ -298,6 +298,17 @@ def structure(text, all_jobs):
     check("linux-cache-refresh-saves-main-only",
           "          save-if: ${{ github.ref == 'refs/heads/main' }}\n" in refresh_cache, refresh_cache)
 
+    # The refresh builds what `linux` builds, so it needs the same disk: a path
+    # added to one cleanup and not the other ENOSPCs the refresh, which then
+    # saves a partial entry exact for its key (cache-on-failure). As
+    # app-jobs-share-setup does for the app jobs.
+    def free_disk_lines(block):
+        found = found_step(block, "      - name: Free up runner disk\n") or ""
+        return re.findall(r"^          sudo rm -rf .*$", found, re.M)
+    linux_free, refresh_free = free_disk_lines(linux), free_disk_lines(refresh)
+    check("free-disk-lines-match", linux_free == refresh_free != [],
+          f"ci.yml linux {linux_free!r} vs refresh {refresh_free!r}")
+
     # The refresh builds what the lane builds on hosted, or main's entry lacks
     # what a queue run needs. Every cargo command in the lane's hosted steps
     # is either built by the refresh (nextest with its test filters dropped
@@ -342,11 +353,17 @@ def structure(text, all_jobs):
                         found.append("UNCLASSIFIED " + text)
         return found
     lane, built = hosted_commands(linux), hosted_commands(refresh)
+    # The spike's own tests (`cargo test --manifest-path …`, its own workspace,
+    # which nextest's `--workspace` never builds) are built the same way: the
+    # refresh carries the lane's command with `--no-run`.
+    BUILT_WITH_NO_RUN = ("cargo nextest run", "cargo test --manifest-path ")
     def normal(cmd):
         if cmd.startswith("cargo nextest run"):
-            cmd = re.sub(r" -E '[^']*'| --no-tests=fail", "", cmd).removesuffix(" --no-run")
+            cmd = re.sub(r" -E '[^']*'| --no-tests=fail", "", cmd)
+        if cmd.startswith(BUILT_WITH_NO_RUN):
+            cmd = cmd.removesuffix(" --no-run")
         return cmd
-    no_run = [cmd for cmd in built if cmd.startswith("cargo nextest run")]
+    no_run = [cmd for cmd in built if cmd.startswith(BUILT_WITH_NO_RUN)]
     lane_built = sorted(normal(c) for c in lane if not c.startswith(RUN_ONLY))
     check("linux-cache-refresh-builds-the-lane",
           no_run != [] and all(cmd.endswith(" --no-run") for cmd in no_run)

@@ -184,6 +184,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - Async jobs add no authority and no audit kinds: the submit doors run the
   sync internals verbatim; jobs are in-memory, session-scoped,
   restart-non-surviving.
+- A closed session mints no capability: `revoke_session_capabilities` seals
+  the session before its snapshot, and every capability mint path refuses a
+  sealed session under the same lock.
 - No daemon code path assumes a specific harness is the caller (Principle 17);
   harness-specifics live in adapter shims, never in dispatch/routing.
 - The seat boundary is the mesh ingress, NOT the host listener: per-principal
@@ -256,10 +259,11 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   `destroy()` and the native-Linux, AVF and HCS wall-clock arms close a row only
   on an observation (unconfirmed or `/proc` unreadable, NOT death: ACTIVE;
   destroy Errs, the arms retry); unaddressable destroy is `Orphaned`, never `Killed`.
-- `reconcile_at_startup` orphans ALL Linux daemon-restart survivors; kills are
-  ALWAYS cgroup-scoped AND the cgroup is identity-checked — never a raw
-  `kill(pid)`, and never a path merely derived from a possibly-recycled PID.
-  `SandboxControlHello.nonce` is never persisted; a restart forfeits it.
+- `reconcile_at_startup` orphans ALL Linux daemon-restart survivors; native-Linux
+  kills are cgroup-scoped AND the cgroup is identity-checked (Firecracker:
+  `.claude/rules/vm-backends.md`) — never a raw `kill(pid)`, nor a path merely
+  derived from a possibly-recycled PID.
+- `SandboxControlHello.nonce` is never persisted; a restart forfeits it.
 - Supervisor-vs-`destroy()` cleanup ownership is claimed under the per-sandbox
   `ExitGate`; the winner owns the ROW, not uniformly the stop.
 - `ExitGate` scope: Firecracker's potentially unbounded reap is deliberately
@@ -279,14 +283,19 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   CONNECTION's on the `proxenos/agent/1` tenant, never a byte or a peer
   credential (VM guest relay adds no authority, absent ⇒ fail-closed; client
   files ride tag 17; HCS refuses typed); no idle deadline by decision.
-- Egress is the only off-box BYTE STREAM (except the spec-declared, tag-29-gated
-  message-typed agent-forward door): **CONNECT-passthrough only**, host+port
-  enforced, labels declared (ADR 0037), MITM refused (`future/0013`); a seat
-  `<uuid>.mesh` rides it by membership, never DNS, `SshDial`-gated.
-- Egress is bounded twice: `HEAD_READ_DEADLINE` on the CONNECT head, and one
-  daemon-wide `MAX_INFLIGHT_EGRESS` semaphore taken in every accept loop
-  (all four backends), held for the connection's whole life; a `.mesh`
-  CONNECT a third time, per sandbox (`MESH_STREAM_LIMIT = 4`, peak measured 1).
+- Egress is the only off-box BYTE STREAM (bar the tag-29 agent-forward door):
+  **CONNECT-passthrough only**, host+port enforced, labels declared (ADR 0037),
+  MITM refused (`future/0013`); `<uuid>.mesh` by membership, `SshDial`-gated; a
+  name resolves ONCE before `allowed`, a floored answer refused (`future/0158`).
+- An egress refusal is the proxy's own bodiless reply, before any splice: its
+  phrase is `proxenos: <registered reason or .mesh token>`, never a host or a
+  sandbox- or peer-chosen byte; not MITM (`future/0214`).
+- Egress is bounded in time before the decision: `HEAD_READ_DEADLINE` on the CONNECT
+  head and `RESOLVE_DEADLINE` on the name's resolution (its lookup keeps the
+  connection's permit until the OS resolver gives up).
+- Egress is bounded in count: one daemon-wide `MAX_INFLIGHT_EGRESS` semaphore taken
+  in every accept loop (all four backends), held for the connection's whole life; a
+  `.mesh` CONNECT also per sandbox (`MESH_STREAM_LIMIT = 4`, peak measured 1).
 - macOS vsock splits control (52000) from data (52001 egress · 52002
   inference · 52007 SSH agent, ONE number shared with Firecracker's mux); a
   further data-plane port needs the same documented justification.
@@ -294,8 +303,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   `EROFS`, not in-guest landlock/seccomp; the guest image is SHA-256-validated
   at unpack.
 - Daemon runtime needs `libseccomp.so.2`; the `libcontainer`/`libcgroups`
-  registry pins (`=0.6.0`) and the `arcbox-vz` pin (`=0.1.6`, vendored under
-  `third_party/`) are each a security review.
+  registry pins (`=0.6.0`) and the `objc2-virtualization` pin (`=0.3.2`, proxd's
+  ONE Virtualization.framework edge, `proxenos-avf`) are each a security review.
 - The macOS guest image is a multi-stage Debian-trixie Containerfile pinned by
   digest in lockstep with `assets/base-image/`.
 
@@ -351,6 +360,10 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   append-only.
 - ONE inference body cap (`proxenos_types::MAX_REQUEST_BODY_BYTES`) across all
   three planes, request AND response; the over-cap refusal is flavor-shaped.
+- A known-but-down backend answers 503, never 404 (`future/0194`): a Local
+  backend reading `Unreachable` here or on a present peer, gated as if up,
+  with `Retry-After`; on an absent peer, the peer-unreachable 503 (not for
+  `Any`); a class alias keeps the 404 (t13/33).
 
 ## Workflow conventions
 
@@ -371,11 +384,16 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   line** (what shipped, the deviation, the pinning test *proved to
   discriminate*); a named test alone is not proof. A measured correction of a
   fact classifies EVERY prose-sweep hit (`docs/plan-template.md` §Evidence).
-- Mutant-shaped discrimination proofs run via `panoptest check integrity-file`;
-  semantic mutations no generator emits stay hand-spliced, observed through
-  the `discriminate` suite.
+- A discrimination proof is a panoptest run, cited by run id and counts: a hand
+  splice is a patch `git apply`'d, then `discriminate` (Linux-only pins: on odin);
+  a generator's mutant runs via `mutants-one-workspace`. A prose "red" proves
+  nothing: zero-selected must read as an instrument error (`testing` skill).
 - **Show the commit message for review before running `git commit`**; bodies
   are verbose (what changed, tests, deps, deviations).
+- **A fix for a bug that reached `main` names its origin**: an
+  `Introduced-in: #NNN` trailer (the PR, or a commit when no PR; the scope
+  stays as usual). `git log --grep '^Introduced-in:'` counts escaped bugs,
+  which panoptest's metrics cannot: they measure tests getting stronger.
 - **Draft commit messages on a local model by default**: the `local-draft`
   skill (the user's `/draft-commit`); a kept local draft adds a
   `Draft-Provenance:` trailer; `Co-Authored-By` stays for the code
@@ -410,8 +428,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - Flag new deps before adding. Already-registered `[workspace.dependencies]`
   entries are fine to wire in via `workspace = true`.
 - `unsafe` only in `proxenos-ipc`, `proxenos-sandbox`,
-  `proxenos-agent-entrypoint`, `proxenos-hcs`, and the two out-of-workspace
-  C-interface shims `ios/mesh-cert-ffi` and `macos/proxenos-factor-ffi`; each
+  `proxenos-agent-entrypoint`, `proxenos-hcs`, `proxenos-avf`, and the two
+  out-of-workspace C-interface shims `ios/mesh-cert-ffi` and `macos/proxenos-factor-ffi`; each
   block has a `// SAFETY:`.
 - Every authored source file carries the SPDX + copyright header (CI `license`
   job).

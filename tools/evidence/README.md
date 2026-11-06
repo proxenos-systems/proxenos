@@ -13,6 +13,7 @@ node tools/evidence/evidence.mjs build --record M4.4 --rev <sha> --base stub.jso
 node tools/evidence/evidence.mjs validate            # CI: docs-tracker; the pre-push `evidence` lane
 node tools/evidence/evidence.mjs resolve M4.2 SR-1   # print the close text a criterion points at
 node tools/evidence/evidence.mjs touched <base> [<head>]   # CI: docs-tracker, on PRs and queue entries
+node tools/evidence/evidence.mjs verdicts --record T9v [--root <abs worktree>] [--from <dir>]... [--out <file>]
 node tools/evidence/evidence.mjs --self-test         # hermetic; a throwaway git repo
 ```
 
@@ -142,6 +143,51 @@ that way (T9, 2026-10-12): a later collector there opens its own
 record's `anchor`. Its ids are the PRD's gate ids or a hoisted future's
 number (`REL-4`, `BETA-2`, `0157`).
 
+## Cited runs' verdicts
+
+This section and the `verdicts` clause under "What `validate` refuses" are operator-approved
+wording, 2026-11-03 (rr-cited-run-verdicts-3).
+
+A close text cites a splice by its panoptest run id, but the run lives only in the local, git-ignored
+store it ran in, which loses it when the worktree goes and when `[retention] runs = 100` prunes it
+(`owed/release-readiness/t9/04`: 772 of 943 cited ids gone on 2026-10-19). So a record carries each
+cited run's verdict object beside it:
+`<scope>/transcripts/<record>/evidence/verdicts.jsonl`, one line per run id the record's close-text
+block backticks at its rev (the ids `--scrape-splices` collects), in the block's order:
+
+- `{"id": "<run id>", "show": {…}}` — `panoptest show <id> --json`, from the store under `--root`;
+- `{"id": "<run id>", "meta": {…}}` — the run directory's `meta.json`, when the store no longer has
+  it, from a copy under a `--from` dir (`<dir>/<id>/meta.json`: the testing skill's `.claude/runs/`,
+  or a box run's `meta.json` copied back). `show --json` is `meta.json` plus the derived `run_dir`
+  and `state` (one run diffed, 2026-11-03), so the arms differ only there.
+
+The verdict object only: never logs or artifacts (about 1.1 KB per run measured, against about
+100 KB for a full run directory). The bytes are panoptest's, minified,
+except the strings that are shortened: each string is read as its decoded value, and the run's
+worktree root becomes `<worktree>` and the home directory `~` only where it is the value's whole
+leading path (the value itself, or followed by `/`, or by `\` when the path is a drive (`C:\`)
+or UNC (`\\`) path), at the value's start, after
+`panoptest:`, or after one `--flag=`; a shortened string is re-encoded, and every other byte is
+left as panoptest wrote it. Any other occurrence (a path inside a longer one such as
+`/var/home/<x>` or `C:/home/<x>`, a sibling such as `<root>+2`, `<root>:`, or a path after a space
+or other text) is refused, not rewritten, and so is a line still holding the root, the home, or
+any other home directory after that; a run whose strings hold one must be re-run from a
+differently named tree (operator-approved wording, 2026-11-03 (rr-cited-run-verdicts-15); revised
+2026-11-04 (rr-b20-record-10); revised 2026-11-04 (rr-b20-record-11)).
+`--home <path>` (repeatable) names each further home directory to shorten, besides the local
+home, which is always shortened and checked, for a record whose cited runs come from more than one
+host; every other home-shaped string is still refused (operator-approved wording, 2026-11-04
+(rr-b20-record-5); revised 2026-11-04 (rr-b20-record-11)).
+panoptest records environment variable NAMES only, never values (measured on a real run; the
+self-test keeps that sample). `verdicts` writes nothing when any cited id is found nowhere, and names
+each one.
+
+`verdicts` runs in the collect order below, after `build` and before `validate`, and its file is
+committed with the record. Every record registered from this change on carries one; the records
+registered before it (a frozen list in `evidence.mjs`, `PRE_VERDICTS`) are closed: a verdicts file they carry is checked line by line, never against their close texts, and `verdicts` will not write over their evidence directories (`--out` writes a salvage only to a new file, as the 2026-11-03 salvage did). CI has no store, so it checks the file's presence and shape against the close texts,
+never that a verdict is true. A `Re-verified:` trailer's run is not covered
+(`owed/release-readiness/t9/29`).
+
 ## What `validate` refuses
 
 A missing, non-JSON or incomplete `evidence-registry.json` (a failed check,
@@ -156,7 +202,10 @@ HEAD · a missing, extra or reordered item against the block at `rev` · a
 changed headline · a changed line · **a cited line that does not start its
 item** (read straight from the file at `rev`, without the block parser, so a
 defect `build` and `validate` share cannot pass both) · a splice-id list that
-disagrees with the block.
+disagrees with the block · a record name another scope also registers · for a record outside `PRE_VERDICTS` whose block cites run ids: a missing
+`verdicts.jsonl`, a line that is not JSON or not exactly `{id, show}` / `{id, meta}`, a `run_id`
+that is not the line's id, a `verdict.kind` outside `met` / `violated` / `instrument_error`, a
+duplicate id, a cited id with no line, or a line for an id the block does not cite.
 
 A shallow clone is exit 2 — an instrument gap, never a pass. The CI job that
 runs this checks out with `fetch-depth: 0`.
@@ -202,9 +251,12 @@ diff from `merge-base(<base>, <head>)` and:
 - **fails** (exit 1) when the diff deletes or renames a pin's file, or a hunk
   lands inside a pin's span, unless a commit in the range re-verifies that pin
   in one of three forms (operator ruling, 2026-10-17):
-  `Re-verified: <record> <pin> — splice <run id or description> at <sha>`
-  (re-proved to discriminate), `Re-verified: <record> <pin> — mechanical:
-  <why the assertions are unchanged>`, or `Re-verified: <record> [<pin>] —
+  `Re-verified: <record> <pin> — splice <text naming a panoptest run id> at <sha>`
+  (re-proved to discriminate; a label or a note may sit before `at <sha>`,
+  which ends the line, but since 2026-10-29 a prose "red" with no run id is
+  refused, operator),
+  `Re-verified: <record> <pin> — mechanical: <why the
+  assertions are unchanged>`, or `Re-verified: <record> [<pin>] —
   operator ruling <YYYY-MM-DD>`. Only a ruling may name the record alone and
   cover all its pins. "CI run" is refused: CI passing a pin weakened with its
   code is the failure this exists for. A refused line is listed and covers
@@ -245,5 +297,7 @@ inspected is a real edit.
 Order is the plan template's: push → every lane green → collect → commit →
 push. Then: add the record's `anchor` to the registry; write a stub JSON with
 the author-sourced keys; `build --record … --rev <the accepted head> --base
-stub.json [--scrape-splices] > results/M….jsonl`; `validate`; commit the
-record and the registry line together.
+stub.json [--scrape-splices] > results/M….jsonl`; `verdicts --record …
+--root <the worktree the runs ran in> [--from <worktree>/.claude/runs]`;
+`validate`; commit the record, the registry line and `verdicts.jsonl`
+together.

@@ -14,10 +14,17 @@
 //! Recorded limitations (phase-8 design-notes decision 4): in-memory
 //! (nothing survives daemon restart), session-scoped visibility
 //! (another session's job id reads as absent — the opacity rule), and
-//! entries drop at session close (running tasks detach; a launch's
-//! products are session-bound and cascade with the session anyway, so
-//! an unreachable result is coherent, not a leak).
+//! entries drop at session close: a running launch is stopped as the sync
+//! door's launch is (it stops before its first pre-issue, minting nothing,
+//! or before its create, revoking what it minted, or its setup command or
+//! ready wait ends; a prepared harness folder stays, as after a create
+//! refusal, and a create already under way runs to its end,
+//! `owed/release-readiness/t13/22`), and the capability engine refuses any
+//! grant it would still mint for the closed session
+//! (`owed/release-readiness/t13/11`), so an unreachable result is coherent,
+//! not a leak.
 
+use proxenos_sandbox::{ExecStop, ExecStopCause};
 use proxenos_types::{JobId, SessionId};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
@@ -94,6 +101,8 @@ struct JobRow {
     finished_at: Option<OffsetDateTime>,
     result_payload: Vec<u8>,
     failure: Option<JobFailure>,
+    /// The job's stop, fired at session close while it runs.
+    stop: Option<ExecStop>,
 }
 
 /// Per-session ring cap. Finished jobs are evicted oldest-first once
@@ -137,8 +146,14 @@ impl JobRegistry {
 
     /// Register a new `Running` job for `session`. Evicts the oldest
     /// finished job if the session is at cap; refuses if every slot
-    /// is still running.
-    pub fn submit(&self, session: SessionId, kind: &'static str) -> Result<JobId, JobRegistryFull> {
+    /// is still running. [`Self::drop_session`] fires `stop` if the job
+    /// is still running then.
+    pub fn submit(
+        &self,
+        session: SessionId,
+        kind: &'static str,
+        stop: Option<ExecStop>,
+    ) -> Result<JobId, JobRegistryFull> {
         let mut inner = self.inner.lock().expect("job registry mutex poisoned");
         let jobs = inner.entry(session).or_default();
         if jobs.rows.len() >= SESSION_JOB_CAP {
@@ -166,6 +181,7 @@ impl JobRegistry {
                 finished_at: None,
                 result_payload: Vec::new(),
                 failure: None,
+                stop,
             },
         );
         Ok(id)
@@ -183,6 +199,8 @@ impl JobRegistry {
             return;
         };
         row.finished_at = Some(OffsetDateTime::now_utc());
+        // A finished job has nothing left to stop.
+        row.stop = None;
         match outcome {
             Ok(payload) => {
                 row.state = JobState::Completed;
@@ -215,11 +233,24 @@ impl JobRegistry {
             .collect()
     }
 
-    /// Drop every job of `session` (called at session close). Running
-    /// tasks detach; their eventual [`Self::complete`] no-ops.
-    pub fn drop_session(&self, session: SessionId) {
-        let mut inner = self.inner.lock().expect("job registry mutex poisoned");
-        inner.remove(&session);
+    /// Drop every job of `session` (called at session close, before the
+    /// session's revoke). A running job's stop fires with `cause`, the one
+    /// the teardown chose for the close; the task finishes on its own and its
+    /// eventual [`Self::complete`] no-ops.
+    pub fn drop_session(&self, session: SessionId, cause: ExecStopCause) {
+        let dropped = self
+            .inner
+            .lock()
+            .expect("job registry mutex poisoned")
+            .remove(&session);
+        // Only a running job still holds its stop (`complete` clears it).
+        for stop in dropped
+            .into_iter()
+            .flat_map(|jobs| jobs.rows.into_values())
+            .filter_map(|row| row.stop)
+        {
+            stop.stop(cause);
+        }
     }
 }
 
@@ -254,7 +285,7 @@ mod tests {
     fn submit_get_list_round_trip() {
         let reg = JobRegistry::new();
         let s = session();
-        let id = reg.submit(s, "pool_calibrate").unwrap();
+        let id = reg.submit(s, "pool_calibrate", None).unwrap();
 
         let snap = reg.get(s, id).expect("own job visible");
         assert_eq!(snap.state, JobState::Running);
@@ -276,7 +307,7 @@ mod tests {
     fn failure_carries_the_wire_code() {
         let reg = JobRegistry::new();
         let s = session();
-        let id = reg.submit(s, "recipe_launch").unwrap();
+        let id = reg.submit(s, "recipe_launch", None).unwrap();
         reg.complete(
             s,
             id,
@@ -294,7 +325,7 @@ mod tests {
     fn other_sessions_jobs_are_invisible() {
         let reg = JobRegistry::new();
         let (a, b) = (session(), session());
-        let id = reg.submit(a, "pool_calibrate").unwrap();
+        let id = reg.submit(a, "pool_calibrate", None).unwrap();
         // The opacity rule: b sees neither status nor listing.
         assert!(reg.get(b, id).is_none());
         assert!(reg.list(b).is_empty());
@@ -305,10 +336,10 @@ mod tests {
         let reg = JobRegistry::new();
         let s = session();
         // Fill to cap: one running job first, the rest completed.
-        let running = reg.submit(s, "pool_calibrate").unwrap();
+        let running = reg.submit(s, "pool_calibrate", None).unwrap();
         let mut finished = Vec::new();
         for _ in 1..SESSION_JOB_CAP {
-            let id = reg.submit(s, "pool_calibrate").unwrap();
+            let id = reg.submit(s, "pool_calibrate", None).unwrap();
             reg.complete(s, id, Ok(vec![]));
             finished.push(id);
         }
@@ -316,7 +347,7 @@ mod tests {
 
         // One over cap: the OLDEST FINISHED job is evicted; the older
         // running job survives.
-        let extra = reg.submit(s, "pool_calibrate").unwrap();
+        let extra = reg.submit(s, "pool_calibrate", None).unwrap();
         assert_eq!(reg.list(s).len(), SESSION_JOB_CAP);
         assert!(reg.get(s, running).is_some(), "running never evicted");
         assert!(reg.get(s, finished[0]).is_none(), "oldest finished evicted");
@@ -328,10 +359,10 @@ mod tests {
         let reg = JobRegistry::new();
         let s = session();
         for _ in 0..SESSION_JOB_CAP {
-            reg.submit(s, "pool_calibrate").unwrap();
+            reg.submit(s, "pool_calibrate", None).unwrap();
         }
         assert!(
-            reg.submit(s, "pool_calibrate").is_err(),
+            reg.submit(s, "pool_calibrate", None).is_err(),
             "a ring full of running jobs must refuse, not evict"
         );
     }
@@ -340,13 +371,40 @@ mod tests {
     fn drop_session_clears_and_late_complete_noops() {
         let reg = JobRegistry::new();
         let s = session();
-        let id = reg.submit(s, "recipe_launch").unwrap();
-        reg.drop_session(s);
+        let id = reg.submit(s, "recipe_launch", None).unwrap();
+        reg.drop_session(s, ExecStopCause::ClientDisconnected);
         assert!(reg.get(s, id).is_none());
         // The detached task's completion lands nowhere — and must not
         // resurrect the session's table.
         reg.complete(s, id, Ok(vec![9]));
         assert!(reg.get(s, id).is_none());
         assert!(reg.list(s).is_empty());
+    }
+
+    /// `owed/release-readiness/t13/11`: the close fires every running job's
+    /// stop with `ClientDisconnected`; a finished job's and another
+    /// session's stay unfired.
+    #[tokio::test]
+    async fn drop_session_stops_only_its_running_jobs() {
+        let reg = JobRegistry::new();
+        let (s, other) = (session(), session());
+        let running = ExecStop::new();
+        let finished = ExecStop::new();
+        let elsewhere = ExecStop::new();
+        reg.submit(s, "recipe_launch", Some(running.clone()))
+            .unwrap();
+        let done = reg
+            .submit(s, "recipe_launch", Some(finished.clone()))
+            .unwrap();
+        reg.complete(s, done, Ok(Vec::new()));
+        reg.submit(s, "pool_calibrate", None).unwrap();
+        reg.submit(other, "recipe_launch", Some(elsewhere.clone()))
+            .unwrap();
+
+        reg.drop_session(s, ExecStopCause::ClientDisconnected);
+        assert!(running.is_stopped());
+        assert_eq!(running.stopped().await, ExecStopCause::ClientDisconnected);
+        assert!(!finished.is_stopped(), "a finished job is left alone");
+        assert!(!elsewhere.is_stopped(), "another session's job runs on");
     }
 }

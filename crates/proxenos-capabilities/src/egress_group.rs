@@ -17,9 +17,9 @@
 //! Every host is exact, HTTPS on 443 — never a `*.` glob, which would admit
 //! every name under it, `ssh.github.com:443` included (`future/0148`). Each
 //! host belongs to exactly one group, so "the group a host belongs to" is a
-//! function — the key `future/0214`'s refusal notice will file under,
-//! alongside `unlisted`, because a sandbox-chosen hostname must never reach
-//! that file. That lookup lands with its first caller (0214).
+//! function — [`EgressGroup::for_target`], the lookup that keys
+//! `future/0214`'s egress refusal notice files, alongside `unlisted`, because a
+//! sandbox-chosen hostname must never reach that file.
 //! The host lists started from nono's curation (Apache-2.0, `NOTICE`) and
 //! are measured: a smoke test installs each group's toolchain through egress
 //! limited to that group.
@@ -60,10 +60,10 @@ impl EgressGroup {
     ];
 
     /// The group's id — the ONE mapping for any wire, file or display key.
-    /// Append-only once released: a new group adds a string, never renames
-    /// one (renames stay free until a release or `future/0214`'s file
-    /// exposes them). Never `{:?}` a group into a log line or a wire field.
-    pub fn as_str(self) -> &'static str {
+    /// Append-only: a new group adds a string, never renames one, because
+    /// `/run/proxenos/egress-refusal` exposes the ids to every sandbox
+    /// (`future/0214`). Never `{:?}` a group into a log line or a wire field.
+    pub const fn as_str(self) -> &'static str {
         match self {
             EgressGroup::Node => "node",
             EgressGroup::Github => "github",
@@ -73,6 +73,30 @@ impl EgressGroup {
             EgressGroup::Rust => "rust",
             EgressGroup::Go => "go",
         }
+    }
+
+    /// The group a CONNECT target belongs to: `Some` iff `port` is 443 and
+    /// `host` IS one of a group's hosts under the policy matcher's own
+    /// normalization ([`DnsHostPattern::matches`]: lowercase, one trailing dot
+    /// dropped, the host grammar) — never a name under, beside or near one.
+    ///
+    /// Port-qualified because a group is HTTPS on 443: `github.com:22` is not
+    /// the `github` group, and adding that group would not admit it. `None`
+    /// is the `unlisted` key of the egress refusal notice (`future/0214`),
+    /// which carries this group's [`Self::as_str`] and never the host.
+    pub fn for_target(host: &str, port: u16) -> Option<EgressGroup> {
+        if port != 443 {
+            return None;
+        }
+        // Normalized once (the same lowercase, trailing dot and host grammar
+        // `DnsHostPattern::matches` applies); a glob or a malformed host is no
+        // group's.
+        let Ok(DnsHostPattern::Exact(host)) = DnsHostPattern::parse(host) else {
+            return None;
+        };
+        EgressGroup::ALL
+            .into_iter()
+            .find(|group| group.hosts().contains(&host.as_str()))
     }
 
     /// The name a developer recognizes, with the tools it serves.
