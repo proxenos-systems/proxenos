@@ -20,6 +20,17 @@ runs = 100
 
 # --- preparation ------------------------------------------------------------
 
+# Metrics: every run from a tree with this table is tallied in
+# .git/panoptest/metrics, shared by all worktrees (`panoptest metrics`, MCP
+# `get_metrics`; the `testing` skill). On odin and mjolnir, whose trees have
+# no .git, it goes to the tree's own .panoptest/metrics instead (the skill
+# says what that ledger can and cannot show).
+# Needs panoptest 0.6.0-dev or later on every machine that reads this file
+# (the Mac, odin, mjolnir — tools/fleet/README.md): 0.5.0 refuses this
+# table, and with it every suite here.
+[metrics]
+enabled = true
+
 [suite.warm-macos]
 cmd = ["scripts/warm-macos-test-binaries.sh", "default"]
 parser = "generic"
@@ -97,7 +108,7 @@ cmd = ["tools/review/test-yield.sh"]
 parser = "generic"
 expect = "pass"
 timeout = "2m"
-description = "tools/review/yield.sh prints one Markdown row per review run from the bot's status comments across pages (run id, when, kind — whole PR, commits since, or a delta that fell back, read from report.py's own notice line and never from prose quoting it — range, model, effort, certified / incomplete / did not complete, inline and listed counts, `-` for what report.py's early failure line does not carry), leaves out the /review help reply, a human quoting a status line and a bot comment that is not a status, counts each run's marked threads with a reply and resolved (`-` without markers; a pre-marker thread counts for no run), then each PR's rounds by state, a PR with no runs included; a failed comment or thread read prints no table; usage errors; with a mocked gh that refuses any other call"
+description = "tools/review/yield.sh prints one Markdown row per review run from the bot's status comments across pages (run id, when, kind — whole PR, commits since, or a delta that fell back, read from report.py's own notice line and never from prose quoting it — range, model, effort, certified / incomplete / did not complete / withheld, inline and listed counts, `-` for what report.py's early failure line does not carry), leaves out the /review help reply, a human quoting a status line and a bot comment that is not a status, counts each run's marked threads with a reply and resolved (`-` without markers; a pre-marker thread counts for no run), then each PR's rounds by state, a PR with no runs included; a failed comment or thread read prints no table; usage errors; with a mocked gh that refuses any other call"
 
 [suite.selfhost-latest-table]
 cmd = ["tools/selfhost/test-selfhost-latest.sh"]
@@ -162,6 +173,13 @@ expect = "pass"
 timeout = "2m"
 description = "the CHANGELOG fragment tool, in fixture repos: assemble writes Added/Changed/Fixed/Security in order, newest PR first, links each fragment to the \"Merge pull request #N\" that brought it onto main's first-parent line (a phase-integration PR, a branch that took main) unless it carries its own link, then git-rms the fragments and stages CHANGELOG.md; preview renders the same and touches nothing; and every refusal (no fragments, unknown section or shape, bad slug, an existing, older or malformed version, a bad date, an Unreleased section, a direct or non-PR commit, a branch-only fragment, a dirty tree) writes nothing"
 
+[suite.evidence-self-test]
+cmd = ["node", "tools/evidence/evidence.mjs", "--self-test"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "tools/evidence in a throwaway repo: records build and validate at a rev the working tree moved past, and every mutation of a record, the registry or a cited run's verdicts is refused; the verdicts collector writes one line per cited run id from the store or from a copied run directory, with the worktree root and home shortened, a real show sample keeping env var names only, and refuses a run found nowhere or a local path left after shortening; a record that predates the verdicts file is skipped and only that one; touched decides its cases. CI runs the same command (docs-tracker); this registers it for splice proofs"
+
 [suite.workspace-tests]
 cmd = ["cargo", "nextest", "run", "--workspace"]
 parser = "nextest"
@@ -184,6 +202,44 @@ parser = "nextest"
 expect = "fail"
 timeout = "30m"
 description = "the `discriminate` twin for a FEATURE-GATED crate, whose tests a workspace run cannot see at all (proxenos-app keeps every GUI module behind `desktop`, proxenos-mesh everything behind `mesh`): the plain suite would select zero tests and instrument-error, which is honest but proves nothing. Same contract — expect = fail, zero-selected is an instrument error"
+
+[suite.discriminate-spike]
+cmd = ["cargo", "nextest", "run", "--manifest-path", "spikes/iroh-mesh/Cargo.toml", "-E", "{filter}"]
+params = ["filter"]
+parser = "nextest"
+expect = "fail"
+timeout = "30m"
+description = "the `discriminate` twin for the ceremony tools in `spikes/iroh-mesh`, their own workspace, which a `--workspace` run never builds, so the plain suite would select zero tests and instrument-error. Same contract: expect = fail, zero-selected is an instrument error"
+
+[suite.discriminate-ignored]
+cmd = ["cargo", "nextest", "run", "-p", "{package}", "--run-ignored", "only", "-E", "{filter}"]
+params = ["package", "filter"]
+parser = "nextest"
+expect = "fail"
+timeout = "30m"
+description = "the `discriminate` twin for an #[ignore]d pin (a by-hand instrument too slow for the gate, such as proxenos-agora's `relay_outage_does_not_spin`, run at every iroh version move): nextest skips an ignored test unless asked, so the plain suite would select zero tests and instrument-error. `--run-ignored only` selects ignored tests alone, so a filter that names a test without #[ignore] still reads zero-selected. Same contract: expect = fail, zero-selected is an instrument error; the unspliced control reads VIOLATED with every selected test passed"
+
+[suite.iroh-interop-matrix]
+cmd = ["tools/iroh-interop/run.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "30m"
+description = "the iroh cross-version interop matrix (tools/iroh-interop/README.md), run at every iroh version move: relay x acceptor x dialer over the outgoing and incoming iroh, relay-only and direct, 16 cells, plus 4 negative controls (a dial to an endpoint id nobody holds must time out unconnected, exit 3; an immediate connect error, exit 4, is an instrument fault). A cell passes only with both stream echoes, all 20 datagrams and the expected selected path. Both sides build --locked from their pinned lock, and every role's reported iroh/noq/iroh-relay versions are asserted per cell. Exit 0 (MET) only when all 16 pass and all 4 controls fail; exit 1 (VIOLATED) when the matrix ran in full and a cell failed or a control passed. A build failure, a role that never comes up, a version mismatch, a control whose dial exits other than 3 or 0, a missing timeout(1), or a cell or control count that is not exactly 16 / 4 prints an `INSTRUMENT:` line and SIGKILLs, which panoptest records as instrument_error (the discriminate-doc convention). Cite the run id and its SUMMARY line"
+
+[suite.discriminate-doc]
+cmd = ["scripts/discriminate-doc.sh", "{package}", "{filter}"]
+params = ["package", "filter"]
+parser = "generic"
+expect = "pass"
+timeout = "30m"
+description = "the `discriminate` twin for a DOCTEST pin (a `compile_fail` guard), which nextest cannot run, so neither nextest suite can select one. `cargo test --doc -p {package} -- {filter}`, {package} being one cargo package name and {filter} ONE non-empty, whitespace-free token, matched as a substring of the doctest name `<path> - <item> (line N)` (the ` - compile fail` libtest prints after a name is display only). The doctest runner splits a filter on whitespace and selects any word's match, an empty filter selects every doctest, and so does one libtest takes for an option (a leading `-`), so each prints an `INSTRUMENT:` line and SIGKILLs before cargo runs, as does a package that is empty, holds whitespace or starts with `-`. The generic parser sees only how the process ended, so the check is in scripts/discriminate-doc.sh: it exits 0 (MET: the splice was caught) only when libtest selected at least one doctest and at least one FAILED, summed over every `test result:` line (edition 2024 runs merged and standalone doctests as two libtest passes, each with its own line), and exits 1 (VIOLATED) on `selected N, failed 0`, the control. Zero selected, no `test result:` line (a build that broke), counts that do not parse, or a cargo exit status that disagrees with them (nonzero with no failure counted, 0 with one), prints an `INSTRUMENT:` line and then SIGKILLs itself, which panoptest records as instrument_error with reason `tool_error` (the generic parser has no instrument exit code): the INSTRUMENT line names the fault, and the metrics' instrument errors by reason count it with real tool faults. Unix only (a shell script and a POSIX signal): run doctest proofs on the Mac or a Linux box. Cite the `discriminate-doc: selected N, failed M` line for every run, and for a MET the failing doctest's name from stdout"
+
+[suite.discriminate-doc-table]
+cmd = ["scripts/discriminate-doc-table.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "the table over scripts/discriminate-doc.sh's own logic against a fake cargo on PATH: a package or filter that is empty, holds whitespace or starts with `-` each ends killed by signal 9 before cargo is called; a cargo exit status that disagrees with the counts, either way, ends killed by signal 9; zero doctests selected, no `test result:` line, and a result line whose counts do not parse each end killed by signal 9 after their INSTRUMENT line (an instrument_error to panoptest; the row reads the wait status through python3, so a plain `exit 137` fails it), a control exits 1 with `selected 2, failed 0`, a caught splice and two libtest passes summed each exit 0 with `selected 2, failed 1`, and every row checks the cargo call. Without python3 on PATH the table itself prints an INSTRUMENT line and SIGKILLs. Unix only, like the suite it pins (a shell script, a POSIX signal, python3's negative returncode): run it on the Mac or a Linux box"
 
 # --- mutation sweeps --------------------------------------------------------
 
@@ -257,7 +313,7 @@ params = ["file", "mutant", "jobs"]
 parser = "mutants"
 expect = "all-caught"
 timeout = "2h"
-description = "cross-crate probe for ONE mutant: does some other crate's suite kill it? -F/--re selects by the name shown in --list"
+description = "cross-crate probe for ONE mutant: does some other crate's suite kill it? {mutant} is a regex, not a name: pass ^<name>$ with the name escaped (scripts/mutants-attribution.py prints that form) — a bare name can match no mutant, or many"
 
 [suite.mutants-ssh-agent-broker]
 # The gortyn/3.1 protocol core is the phase's attack surface (PRD gate G2),
@@ -273,25 +329,28 @@ description = "every mutant of the ssh-agent protocol core (framing, allow-list,
 # The ssh-agent protocol core's cargo-fuzz targets, driven through
 # scripts/fuzz.sh (the ONE home of the pinned nightly date). Generic parser:
 # exit 0 Met, nonzero Violated. The script's own instrument faults (nightly
-# or cargo-fuzz missing, the fuzz lock missing/stale, an empty corpus, the
-# seed count not reported) print one `INSTRUMENT: …` line and exit 3, which
+# or cargo-fuzz missing, the fuzz lock missing/stale, an empty corpus, a seed
+# archive that is corrupt, empty or has nowhere to extract to, the seed count
+# not reported) print one `INSTRUMENT: …` line and exit 3, which
 # panoptest 0.4.2 records as an ordinary VIOLATED — never instrument_error
-# (docs/future/0108). In the `fuzz-replay` gate the failing MEMBER's name is
-# what tells them apart: `fuzz-preflight` fails first, before any target runs.
+# (docs/future/0108; the doctest suite takes the self-kill instead, and this
+# lane's divergence from it is owed/release-readiness/t13/45). In the
+# `fuzz-replay` gate the failing MEMBER's name is what tells them apart:
+# `fuzz-preflight` fails first, before any target runs.
 
 [suite.fuzz-sh-table]
 cmd = ["scripts/fuzz-sh-table.sh"]
 parser = "generic"
 expect = "pass"
 timeout = "2m"
-description = "the table over scripts/fuzz.sh's own logic against a fake cargo on PATH: the exit status judged before the seed-count line, libFuzzer's seed-count rules (symlinks in, zero-length and dot-directories out), the cargo-fuzz pin, the libfuzzer-sys license quote, the explore time bounds 1..1500"
+description = "the table over scripts/fuzz.sh's own logic against a fake cargo on PATH: the exit status judged before the seed-count line, libFuzzer's seed-count rules (symlinks in, zero-length and dot-directories out), the cargo-fuzz pin, the libfuzzer-sys license quote, the explore time bounds 1..1500, and a target's seed archive (fuzz.sh's extraction, count and cleanup; scripts/fuzz-seed-archive.py and the committed zips)"
 
 [suite.fuzz-preflight]
 cmd = ["scripts/fuzz.sh", "preflight"]
 parser = "generic"
 expect = "pass"
 timeout = "5m"
-description = "the fuzz lane's instrument check: the pinned nightly, the PINNED cargo-fuzz version, the committed fuzz/Cargo.lock under `cargo metadata --locked`, and the manifest's libfuzzer-sys license comment quoting what the lock declares — an INSTRUMENT: line + exit 3 on any miss"
+description = "the fuzz lane's instrument check: the pinned nightly, the PINNED cargo-fuzz version, and for BOTH fuzz packages (the broker's and mesh-cert's) the committed fuzz/Cargo.lock under `cargo metadata --locked` and the manifest's libfuzzer-sys license comment quoting what the lock declares — an INSTRUMENT: line + exit 3 on any miss"
 
 [suite.fuzz-replay-framing]
 cmd = ["scripts/fuzz.sh", "replay", "framing"]
@@ -320,7 +379,7 @@ params = ["target", "time"]
 parser = "generic"
 expect = "pass"
 timeout = "30m"
-description = "libFuzzer on one target ({target} ∈ framing|tbs|session_bind) for {time} seconds (1..1500) from the committed corpus; a finding lands in fuzz/artifacts/<target>/ (gitignored) — minimize it into corpus/ with a twin case. Explore runs WRITE new inputs into fuzz/corpus/<target>/: run after staging and drop what they wrote"
+description = "libFuzzer on one target ({target} ∈ framing|tbs|session_bind, the broker's, or voucher_decode|verify_voucher|verify_basic_voucher, mesh-cert's) for {time} seconds (1..1500) from the committed corpus and the target's seed archive, if it has one; a finding lands in fuzz/artifacts/<target>/ (gitignored) — minimize it into corpus/ with a twin case. Explore runs WRITE new inputs into fuzz/corpus/<target>/: run after staging and drop what they wrote"
 
 # --- evidence records -------------------------------------------------------
 # The gortyn milestone records (docs/prds/gortyn/results/M*.jsonl) are prose

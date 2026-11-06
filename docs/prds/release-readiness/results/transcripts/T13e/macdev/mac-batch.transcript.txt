@@ -1,0 +1,94 @@
+2026-10-29T21:40:35-0700 start head 7879c629
+2026-10-29T21:40:35-0700 S1 apply .claude/splices/S1-revoke-rows-unattributed.patch
+2026-10-29T21:40:35-0700 S1 spliced sha256 4803372912f0b021d37a636ce7d8ac13a3135176701373a1dc39944d034cfa2b
+20261030-044035Z-86674-000000
+suite discriminate: MET (strong evidence, 30.3s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261030-044035Z-86674-000000
+full output: .panoptest/runs/20261030-044035Z-86674-000000/
+2026-10-29T21:41:06-0700 S1 panoptest exit=0
+2026-10-29T21:41:06-0700 S1 reversed sha256 193313001911a1cad8b3f3553fb94231ece50c5d3353d583840c2dc8a08f8670
+2026-10-29T21:41:06-0700 S2 apply .claude/splices/S2-session-close-rows-drop-actor-user.patch
+2026-10-29T21:41:06-0700 S2 spliced sha256 278037e1460b617917138c82b26a3434bd9368e6d9b805e02492b656454dbb7a
+20261030-044106Z-93030-000000
+suite discriminate: MET (strong evidence, 21.9s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261030-044106Z-93030-000000
+full output: .panoptest/runs/20261030-044106Z-93030-000000/
+2026-10-29T21:41:28-0700 S2 panoptest exit=0
+2026-10-29T21:41:28-0700 S2 reversed sha256 193313001911a1cad8b3f3553fb94231ece50c5d3353d583840c2dc8a08f8670
+2026-10-29T21:41:28-0700 S3 apply .claude/splices/S3-session-close-stops-at-first-root-error.patch
+2026-10-29T21:41:28-0700 S3 spliced sha256 85b73ca3086414d6093e5225f590ee5bc318d8c8189327dddc03f98725f6b608
+20261030-044128Z-2412-000000
+suite discriminate: MET (strong evidence, 20.0s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261030-044128Z-2412-000000
+full output: .panoptest/runs/20261030-044128Z-2412-000000/
+2026-10-29T21:41:48-0700 S3 panoptest exit=0
+2026-10-29T21:41:48-0700 S3 reversed sha256 193313001911a1cad8b3f3553fb94231ece50c5d3353d583840c2dc8a08f8670
+2026-10-29T21:41:48-0700 S4 apply .claude/splices/S4-cascade-stops-at-first-failed-row.patch
+2026-10-29T21:41:48-0700 S4 spliced sha256 01bec5e3c16f43e595d128d105d5cb131745cd1ffb79cec2efa80c8bc11a9782
+20261030-044148Z-6655-000000
+suite discriminate: MET (strong evidence, 15.1s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261030-044148Z-6655-000000
+full output: .panoptest/runs/20261030-044148Z-6655-000000/
+2026-10-29T21:42:03-0700 S4 panoptest exit=0
+2026-10-29T21:42:03-0700 S4 reversed sha256 193313001911a1cad8b3f3553fb94231ece50c5d3353d583840c2dc8a08f8670
+2026-10-29T21:42:03-0700 S5 apply .claude/splices/S5-failed-append-skips-the-bump.patch
+2026-10-29T21:42:03-0700 S5 spliced sha256 dea3d2ef1dfc992902dac051fc17f2e4915a55689f98853671c6844e1a15b49d
+20261030-044203Z-7708-000000
+suite discriminate: MET (strong evidence, 17.4s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261030-044203Z-7708-000000
+full output: .panoptest/runs/20261030-044203Z-7708-000000/
+2026-10-29T21:42:21-0700 S5 panoptest exit=0
+2026-10-29T21:42:21-0700 S5 reversed sha256 193313001911a1cad8b3f3553fb94231ece50c5d3353d583840c2dc8a08f8670
+2026-10-29T21:42:21-0700 S6 apply .claude/splices/S6-session-close-stops-at-first-failed-walk.patch
+2026-10-29T21:42:21-0700 S6 spliced sha256 86910d02eaba838a27e5a6a8b04715e5917153706f1ac87d3be85259132e1da8
+20261030-044221Z-10777-000000
+suite discriminate: MET (strong evidence, 16.3s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261030-044221Z-10777-000000
+full output: .panoptest/runs/20261030-044221Z-10777-000000/
+2026-10-29T21:42:37-0700 S6 panoptest exit=0
+2026-10-29T21:42:37-0700 S6 reversed sha256 193313001911a1cad8b3f3553fb94231ece50c5d3353d583840c2dc8a08f8670
+2026-10-29T21:42:37-0700 A1 apply .claude/splices/A1-avf-create-append-bare-question-mark.patch
+2026-10-29T21:42:37-0700 A1 spliced sha256 f16e133065d91114d14b750b0f092973eb1c4d1fec69438119d66d88d7eb921a
+/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/target/debug/deps/proxenos_sandbox-2feffe247f627986: replacing existing signature
+2026-10-29T21:42:57-0700 signed proxenos_sandbox-2feffe247f627986
+20261030-044257Z-14789-000000
+suite discriminate: MET (strong evidence, 4.7s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261030-044257Z-14789-000000
+full output: .panoptest/runs/20261030-044257Z-14789-000000/
+2026-10-29T21:43:02-0700 A1 panoptest exit=0
+2026-10-29T21:43:02-0700 A1 reversed sha256 14493a4063f3b9d9c2886c2747240b036542f3f7c8e84b753a56a4a565db3f48
+2026-10-29T21:43:02-0700 A2 apply .claude/splices/A2-avf-rollback-drops-the-forfeit.patch
+2026-10-29T21:43:02-0700 A2 spliced sha256 9acd372644838ae8cb3250defa6725c708b7c1b915c2a579d8c49d1a8c1c7969
+/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/target/debug/deps/proxenos_sandbox-2feffe247f627986: replacing existing signature
+2026-10-29T21:43:17-0700 signed proxenos_sandbox-2feffe247f627986
+20261030-044317Z-16198-000000
+suite discriminate: MET (strong evidence, 4.9s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261030-044317Z-16198-000000
+full output: .panoptest/runs/20261030-044317Z-16198-000000/
+2026-10-29T21:43:22-0700 A2 panoptest exit=0
+2026-10-29T21:43:22-0700 A2 reversed sha256 14493a4063f3b9d9c2886c2747240b036542f3f7c8e84b753a56a4a565db3f48
+2026-10-29T21:43:22-0700 CONTROL (hermetic) on the unspliced head
+20261030-044322Z-16631-000000
+suite discriminate: VIOLATED (strong evidence, 13.5s, tool exit 0)
+tests: 6 run, 6 passed, 0 failed, 0 skipped
+run 20261030-044322Z-16631-000000
+full output: .panoptest/runs/20261030-044322Z-16631-000000/
+2026-10-29T21:43:36-0700 CONTROL panoptest exit=2
+2026-10-29T21:43:36-0700 CONTROL (avf) on the unspliced head
+/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/target/debug/deps/proxenos_sandbox-2feffe247f627986: replacing existing signature
+2026-10-29T21:43:38-0700 signed proxenos_sandbox-2feffe247f627986
+20261030-044338Z-18001-000000
+suite discriminate: VIOLATED (strong evidence, 5.1s, tool exit 0)
+tests: 2 run, 2 passed, 0 failed, 0 skipped
+run 20261030-044338Z-18001-000000
+full output: .panoptest/runs/20261030-044338Z-18001-000000/
+2026-10-29T21:43:43-0700 CONTROL panoptest exit=2
+2026-10-29T21:43:43-0700 end

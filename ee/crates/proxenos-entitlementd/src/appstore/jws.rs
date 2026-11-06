@@ -298,7 +298,7 @@ pub fn verify_apple_jws(compact: &str, anchors: &TrustAnchors) -> Result<Verifie
 
     // --- 8. Every certificate valid at that instant -------------------------
     for cert in [&leaf, &intermediate, &root] {
-        let validity = &cert.tbs_certificate.validity;
+        let validity = cert.tbs_certificate().validity();
         let not_before = validity.not_before.to_unix_duration().as_secs() as i64;
         let not_after = validity.not_after.to_unix_duration().as_secs() as i64;
         if signed_date_secs < not_before || signed_date_secs > not_after {
@@ -318,8 +318,8 @@ fn parse_cert(der: &[u8]) -> Result<Certificate, JwsError> {
 
 /// The SEC1 point out of a certificate's SubjectPublicKeyInfo.
 fn spki_bytes(cert: &Certificate) -> Result<&[u8], JwsError> {
-    cert.tbs_certificate
-        .subject_public_key_info
+    cert.tbs_certificate()
+        .subject_public_key_info()
         .subject_public_key
         .as_bytes()
         .ok_or(JwsError::BadLeafKey)
@@ -331,24 +331,24 @@ fn verify_cert_signature(cert: &Certificate, issuer: &Certificate) -> Result<(),
     use p384::ecdsa::signature::Verifier as _;
     use p384::ecdsa::{Signature, VerifyingKey};
 
-    if cert.tbs_certificate.issuer != issuer.tbs_certificate.subject {
+    if cert.tbs_certificate().issuer() != issuer.tbs_certificate().subject() {
         return Err(JwsError::ChainNameMismatch);
     }
     // Asserted, not dispatched on — the certificate-level twin of the `alg`
     // guard. We verify with P-384/SHA-384 regardless; a chain declaring
     // anything else is refused rather than verified under our assumption.
-    if cert.signature_algorithm.oid.to_string() != ECDSA_WITH_SHA384_OID {
+    if cert.signature_algorithm().oid.to_string() != ECDSA_WITH_SHA384_OID {
         return Err(JwsError::UnsupportedCertAlgorithm);
     }
 
     let issuer_key = VerifyingKey::from_sec1_bytes(spki_bytes(issuer)?)
         .map_err(|_| JwsError::BadChainSignature)?;
     let tbs = cert
-        .tbs_certificate
+        .tbs_certificate()
         .to_der()
         .map_err(|_| JwsError::BadCertificateEncoding)?;
     let sig_bytes = cert
-        .signature
+        .signature()
         .as_bytes()
         .ok_or(JwsError::BadChainSignature)?;
     // Certificate signatures are DER-encoded ECDSA (unlike the raw r||s the
@@ -361,8 +361,7 @@ fn verify_cert_signature(cert: &Certificate, issuer: &Certificate) -> Result<(),
 
 /// Whether `cert` carries an extension with the given dotted OID.
 fn has_extension(cert: &Certificate, oid: &str) -> bool {
-    cert.tbs_certificate
-        .extensions
-        .as_ref()
+    cert.tbs_certificate()
+        .extensions()
         .is_some_and(|exts| exts.iter().any(|ext| ext.extn_id.to_string() == oid))
 }

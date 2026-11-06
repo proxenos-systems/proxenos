@@ -1,0 +1,141 @@
+2026-10-30T18:26:37-0700 start head 0c2afa3ed583dc07fa2a50496f776ae59589ded0
+2026-10-30T18:26:37-0700 CONTROL (hermetic) on the unspliced head
+20261031-012637Z-41855-000000
+suite discriminate: VIOLATED (strong evidence, 18.1s, tool exit 0)
+tests: 14 run, 14 passed, 0 failed, 0 skipped
+run 20261031-012637Z-41855-000000
+full output: .panoptest/runs/20261031-012637Z-41855-000000/
+2026-10-30T18:26:56-0700 CONTROL copied run 20261031-012637Z-41855-000000
+2026-10-30T18:26:56-0700 CONTROL panoptest exit=2 run=20261031-012637Z-41855-000000 filter=test(/(^|::)the_egress_op_carries_the_ingress_sandbox$/) | test(/(^|::)a_stale_denial_audits_once_per_sandbox_and_a_new_window_clears_the_keys$/) | test(/(^|::)a_stale_denial_audits_once_per_class_per_window$/) | test(/(^|::)a_stale_set_records_one_row_per_requesting_sandbox$/) | test(/(^|::)a_stale_set_records_one_signing_row_per_requesting_sandbox$/) | test(/(^|::)a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval$/) | test(/(^|::)the_egress_gate_is_endpoint_dispatch_only$/) | test(/(^|::)consumer_discriminant_threads_to_credential_resolved$/) | test(/(^|::)an_egress_denial_refuses_before_the_credential_resolve$/) | test(/(^|::)the_egress_op_describes_the_resolved_candidate$/)
+2026-10-30T18:26:56-0700 CONTROL (hermetic) on the unspliced head
+20261031-012656Z-45963-000000
+suite discriminate: VIOLATED (strong evidence, 57.9s, tool exit 0)
+tests: 843 run, 843 passed, 0 failed, 0 skipped
+run 20261031-012656Z-45963-000000
+full output: .panoptest/runs/20261031-012656Z-45963-000000/
+2026-10-30T18:27:54-0700 CONTROL copied run 20261031-012656Z-45963-000000
+2026-10-30T18:27:54-0700 CONTROL panoptest exit=2 run=20261031-012656Z-45963-000000 filter=package(proxenos-daemon) | package(proxenos-endpoint)
+2026-10-30T18:27:54-0700 X3c apply .claude/splices-t13h/0c2afa3e/X3c-mesh-door-hard-codes-endpoint-none.patch sha256 a42ffddfebb69343c21d58a1b7001299a3517d369c13f444a22a141c527ffaa5
+2026-10-30T18:27:54-0700 X3c spliced sha256 8b19af19d5c21d84bccb0d1b522341a28db7dae98b615b3912aa6bb9c19b442a
+20261031-012754Z-58768-000000
+suite discriminate: MET (strong evidence, 7.6s, tool exit 100)
+tests: 2 run, 0 passed, 2 failed, 0 skipped
+run 20261031-012754Z-58768-000000
+full output: .panoptest/runs/20261031-012754Z-58768-000000/
+2026-10-30T18:28:01-0700 X3c copied run 20261031-012754Z-58768-000000
+2026-10-30T18:28:01-0700 X3c panoptest exit=0 run=20261031-012754Z-58768-000000 filter=test(/(^|::)the_egress_gate_is_endpoint_dispatch_only$/) | test(/(^|::)consumer_discriminant_threads_to_credential_resolved$/)
+2026-10-30T18:28:59-0700 X3c raw no-fail-fast exit=100
+2026-10-30T18:28:59-0700 X3c reversed sha256 3f7698aac61285283646702d6e605090d53472a15374b2f59477173c25f883b2
+2026-10-30T18:28:59-0700 X3d apply .claude/splices-t13h/0c2afa3e/X3d-mesh-door-hard-codes-endpoint-some.patch sha256 85fa806753dcce4c23c3900d681a562661ea31585d22927b18b4d92d7ba91c5a
+2026-10-30T18:28:59-0700 X3d spliced sha256 0873e99743a666242021c5a7a8ef7a7ec526f84f89a7636a917c11bc1b91dc84
+20261031-012859Z-72413-000000
+suite discriminate: MET (strong evidence, 7.7s, tool exit 100)
+tests: 2 run, 0 passed, 2 failed, 0 skipped
+run 20261031-012859Z-72413-000000
+full output: .panoptest/runs/20261031-012859Z-72413-000000/
+2026-10-30T18:29:07-0700 X3d copied run 20261031-012859Z-72413-000000
+2026-10-30T18:29:07-0700 X3d panoptest exit=0 run=20261031-012859Z-72413-000000 filter=test(/(^|::)the_egress_gate_is_endpoint_dispatch_only$/) | test(/(^|::)consumer_discriminant_threads_to_credential_resolved$/)
+2026-10-30T18:30:05-0700 X3d raw no-fail-fast exit=100
+2026-10-30T18:30:05-0700 X3d reversed sha256 3f7698aac61285283646702d6e605090d53472a15374b2f59477173c25f883b2
+2026-10-30T18:30:05-0700 X3b2 apply .claude/splices-t13h/0c2afa3e/X3b2-mesh-handler-calls-the-hidden-door.patch sha256 67d4a459ac374ee19be89526f1242525a3d32140cf305b57a662cfdf50f5f7a1
+2026-10-30T18:30:05-0700 X3b2 spliced sha256 19b852db9b6418c55386ae01cb1bdf896fadff0c24bd46da4e2c46252c878292
+20261031-013005Z-87061-000000
+suite discriminate: VIOLATED (strong evidence, 1m08s, tool exit 0)
+tests: 843 run, 843 passed, 0 failed, 0 skipped
+run 20261031-013005Z-87061-000000
+full output: .panoptest/runs/20261031-013005Z-87061-000000/
+2026-10-30T18:31:13-0700 X3b2 copied run 20261031-013005Z-87061-000000
+2026-10-30T18:31:13-0700 X3b2 panoptest exit=2 run=20261031-013005Z-87061-000000 filter=package(proxenos-daemon) | package(proxenos-endpoint)
+2026-10-30T18:31:13-0700 X3b2 reversed sha256 9a3a48918d8717844856268dc4b28542a0e979917d211551c4c4bbe8d966dea8
+2026-10-30T18:31:13-0700 X3e apply .claude/splices-t13h/0c2afa3e/X3e-hidden-door-ignores-its-consumer.patch sha256 863c60cff533bf428781356c7ee98979085a57732b8f9555bfb2b5ac309c5a92
+2026-10-30T18:31:13-0700 X3e spliced sha256 42b642d3e9c10354310c03a4f71d1051d21918994690ce1236924ec5ffbd7101
+20261031-013113Z-448-000000
+suite discriminate: MET (strong evidence, 10.4s, tool exit 100)
+tests: 3 run, 0 passed, 3 failed, 0 skipped
+run 20261031-013113Z-448-000000
+full output: .panoptest/runs/20261031-013113Z-448-000000/
+2026-10-30T18:31:24-0700 X3e copied run 20261031-013113Z-448-000000
+2026-10-30T18:31:24-0700 X3e panoptest exit=0 run=20261031-013113Z-448-000000 filter=test(/(^|::)an_egress_denial_refuses_before_the_credential_resolve$/) | test(/(^|::)the_egress_op_describes_the_resolved_candidate$/) | test(/(^|::)consumer_discriminant_threads_to_credential_resolved$/)
+2026-10-30T18:31:24-0700 X3e reversed sha256 3f7698aac61285283646702d6e605090d53472a15374b2f59477173c25f883b2
+2026-10-30T18:31:24-0700 E1b apply .claude/splices-t13h/0c2afa3e/E1b-serve-resolved-op-drops-requester.patch sha256 bc280e617f2c372c19fecd5f5dc4a0cf04b123b00ff0d0fa333ddb9c82f5fadb
+2026-10-30T18:31:24-0700 E1b spliced sha256 ad67d8d6bfefefb3d3f5b80371b8f266486ea7700f0d9f243268be4900e18c1a
+20261031-013124Z-1843-000000
+suite discriminate: MET (strong evidence, 7.9s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261031-013124Z-1843-000000
+full output: .panoptest/runs/20261031-013124Z-1843-000000/
+2026-10-30T18:31:32-0700 E1b copied run 20261031-013124Z-1843-000000
+2026-10-30T18:31:32-0700 E1b panoptest exit=0 run=20261031-013124Z-1843-000000 filter=test(/(^|::)the_egress_op_carries_the_ingress_sandbox$/)
+2026-10-30T18:31:32-0700 E1b reversed sha256 3f7698aac61285283646702d6e605090d53472a15374b2f59477173c25f883b2
+2026-10-30T18:31:32-0700 G1 apply .claude/splices-t13h/0c2afa3e/G1-gate-fires-on-a-mesh-serve.patch sha256 303cf2f7ab8769285b9549fefed9d6d05e979da21f3612ebb5b02b0f22027d66
+2026-10-30T18:31:32-0700 G1 spliced sha256 3551831cf9aa9c69bc7230632cc01036edc72457a7e15f3a15381e4615c97f64
+20261031-013132Z-2383-000000
+suite discriminate: MET (strong evidence, 7.7s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261031-013132Z-2383-000000
+full output: .panoptest/runs/20261031-013132Z-2383-000000/
+2026-10-30T18:31:40-0700 G1 copied run 20261031-013132Z-2383-000000
+2026-10-30T18:31:40-0700 G1 panoptest exit=0 run=20261031-013132Z-2383-000000 filter=test(/(^|::)the_egress_gate_is_endpoint_dispatch_only$/)
+2026-10-30T18:31:40-0700 G1 reversed sha256 3f7698aac61285283646702d6e605090d53472a15374b2f59477173c25f883b2
+2026-10-30T18:31:40-0700 L1 apply .claude/splices-t13h/0c2afa3e/L1-limiter-ignores-the-sandbox.patch sha256 c40bc3b04cd2d989b73c20ae54602cc71a7c93a921d3917afbd767cf879f39a7
+2026-10-30T18:31:40-0700 L1 spliced sha256 5876df4eea4aace941e5dee651b3c1f86cb49d23d89a700003535ca561c29c57
+20261031-013140Z-3112-000000
+suite discriminate: MET (strong evidence, 11.5s, tool exit 100)
+tests: 8 run, 0 passed, 8 failed, 0 skipped
+run 20261031-013140Z-3112-000000
+full output: .panoptest/runs/20261031-013140Z-3112-000000/
+2026-10-30T18:31:52-0700 L1 copied run 20261031-013140Z-3112-000000
+2026-10-30T18:31:52-0700 L1 panoptest exit=0 run=20261031-013140Z-3112-000000 filter=test(/(^|::)a_stale_denial_audits_once_per_sandbox_and_a_new_window_clears_the_keys$/) | test(/(^|::)a_stale_set_records_one_row_per_requesting_sandbox$/) | test(/(^|::)a_stale_set_records_one_signing_row_per_requesting_sandbox$/) | test(/(^|::)a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval$/)
+2026-10-30T18:31:52-0700 L1 reversed sha256 93d9e40c1ea452a4413042f37e9c78c2339b5aad6aaa0d451b00bcf70b142d23
+2026-10-30T18:31:52-0700 L2 apply .claude/splices-t13h/0c2afa3e/L2-new-window-keeps-keys.patch sha256 7c0ace26f70d994c001d11c802a607f69a08204e9fd9669338be2199ca4fbb7e
+2026-10-30T18:31:52-0700 L2 spliced sha256 a2fd0b585ce2f2816a0f8a50799d83787aaf5d8e0ef8cbd90ba060d7cb406933
+20261031-013152Z-3870-000000
+suite discriminate: MET (strong evidence, 10.2s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261031-013152Z-3870-000000
+full output: .panoptest/runs/20261031-013152Z-3870-000000/
+2026-10-30T18:32:02-0700 L2 copied run 20261031-013152Z-3870-000000
+2026-10-30T18:32:02-0700 L2 panoptest exit=0 run=20261031-013152Z-3870-000000 filter=test(/(^|::)a_stale_denial_audits_once_per_sandbox_and_a_new_window_clears_the_keys$/)
+2026-10-30T18:32:02-0700 L2 reversed sha256 93d9e40c1ea452a4413042f37e9c78c2339b5aad6aaa0d451b00bcf70b142d23
+2026-10-30T18:32:02-0700 L2b apply .claude/splices-t13h/0c2afa3e/L2b-keys-carry-window-never-pruned.patch sha256 a49b476143d7bc4395940102f234b5dc5563578a0b02edc000878b4bfefabf98
+2026-10-30T18:32:02-0700 L2b spliced sha256 cfd96b25603304ec34bf4c0a4f4e940772eef7f240ac385584668051c723b06c
+20261031-013202Z-4485-000000
+suite discriminate: MET (strong evidence, 13.9s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261031-013202Z-4485-000000
+full output: .panoptest/runs/20261031-013202Z-4485-000000/
+2026-10-30T18:32:16-0700 L2b copied run 20261031-013202Z-4485-000000
+2026-10-30T18:32:16-0700 L2b panoptest exit=0 run=20261031-013202Z-4485-000000 filter=test(/(^|::)a_stale_denial_audits_once_per_sandbox_and_a_new_window_clears_the_keys$/)
+2026-10-30T18:32:16-0700 L2b reversed sha256 93d9e40c1ea452a4413042f37e9c78c2339b5aad6aaa0d451b00bcf70b142d23
+2026-10-30T18:32:16-0700 L5 apply .claude/splices-t13h/0c2afa3e/L5-one-shared-entry-for-every-class.patch sha256 c1d5799c766924fd48032d0b099aa31c1a41e79185035edb5ec49b7a5857818e
+2026-10-30T18:32:16-0700 L5 spliced sha256 208c0ff250f292fb13bf2d0a5c3c51fd205215a9c336a2227af46b6b1ab33538
+20261031-013216Z-5667-000000
+suite discriminate: MET (strong evidence, 16.1s, tool exit 100)
+tests: 2 run, 0 passed, 2 failed, 0 skipped
+run 20261031-013216Z-5667-000000
+full output: .panoptest/runs/20261031-013216Z-5667-000000/
+2026-10-30T18:32:32-0700 L5 copied run 20261031-013216Z-5667-000000
+2026-10-30T18:32:32-0700 L5 panoptest exit=0 run=20261031-013216Z-5667-000000 filter=test(/(^|::)a_stale_denial_audits_once_per_class_per_window$/) | test(/(^|::)a_stale_denial_audits_once_per_sandbox_and_a_new_window_clears_the_keys$/)
+2026-10-30T18:32:32-0700 L5 reversed sha256 93d9e40c1ea452a4413042f37e9c78c2339b5aad6aaa0d451b00bcf70b142d23
+2026-10-30T18:32:32-0700 L6 apply .claude/splices-t13h/0c2afa3e/L6-one-shared-index-across-classes.patch sha256 33ce65bdc59e9f45214e1ddf21564d9338063107a1e8cd353eb1eae87d7aa7a7
+2026-10-30T18:32:32-0700 L6 spliced sha256 d5f5200e9ee341b863be687e781876383d491b13ee371d61aa7422b23a0f4ee4
+20261031-013232Z-8565-000000
+suite discriminate: MET (strong evidence, 12.1s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261031-013232Z-8565-000000
+full output: .panoptest/runs/20261031-013232Z-8565-000000/
+2026-10-30T18:32:45-0700 L6 copied run 20261031-013232Z-8565-000000
+2026-10-30T18:32:45-0700 L6 panoptest exit=0 run=20261031-013232Z-8565-000000 filter=test(/(^|::)a_stale_denial_audits_once_per_sandbox_and_a_new_window_clears_the_keys$/)
+2026-10-30T18:32:45-0700 L6 reversed sha256 93d9e40c1ea452a4413042f37e9c78c2339b5aad6aaa0d451b00bcf70b142d23
+2026-10-30T18:32:45-0700 S5U apply .claude/splices-t13h/0c2afa3e/S5U-limiter-always-true.patch sha256 317f52f2dd9b9781e8e28a79e6d79f999f4465a80b693c45df612e7b4eaff175
+2026-10-30T18:32:45-0700 S5U spliced sha256 c7c0f7341fb08603d2e0a2eee610f726573a8845d8e33c20bbd7333c4cbc30ec
+20261031-013245Z-9256-000000
+suite discriminate: MET (strong evidence, 16.7s, tool exit 100)
+tests: 3 run, 0 passed, 3 failed, 0 skipped
+run 20261031-013245Z-9256-000000
+full output: .panoptest/runs/20261031-013245Z-9256-000000/
+2026-10-30T18:33:02-0700 S5U copied run 20261031-013245Z-9256-000000
+2026-10-30T18:33:02-0700 S5U panoptest exit=0 run=20261031-013245Z-9256-000000 filter=test(/(^|::)a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval$/)
+2026-10-30T18:33:02-0700 S5U reversed sha256 93d9e40c1ea452a4413042f37e9c78c2339b5aad6aaa0d451b00bcf70b142d23
+2026-10-30T18:33:02-0700 crates byte-identical to HEAD
+2026-10-30T18:33:02-0700 end

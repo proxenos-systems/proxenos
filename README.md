@@ -617,6 +617,7 @@ proxenos/
 │   ├── proxenos-endpoint/          # brokered inference endpoint       (v1.0)
 │   ├── proxenos-hcs/               # Windows HCS/HvSocket FFI binding  (v1.0, Windows)
 │   ├── proxenos-hcs-helper/        # binary: LocalSystem HCS helper    (v1.0, Windows)
+│   ├── proxenos-avf/               # Virtualization.framework binding  (macOS)
 │   │
 │   ├── proxenos-grants/            # factor-grant classes, bindings, verify path (gortyn)
 │   ├── proxenos-piv-attestation/   # YubiKey PIV attestation decode + refusal predicate (gortyn)
@@ -643,7 +644,7 @@ proxenos/
 │   └── src/                        # Svelte 5 + TS frontend (Bun + Vite)
 ├── ios/                            # Proxenos Root: the Secure-Enclave root-key app (+ FFI shim)
 ├── ee/                             # commercial tier (own license): proxenos-entitlementd
-├── third_party/                    # vendored arcbox-vz (macOS AVF), patched
+├── third_party/                    # vendored p9, patched
 └── tools/                          # fleet remote-gate, local-model offload, selfhost helpers
 ```
 
@@ -662,7 +663,8 @@ only on the shared crates and earlier-layer crates; no circular dependencies.
   to crates.io — the product ships as the app bundles.
 - **Sandboxing:** `libcontainer` from youki (pinned `=0.6.0`) and Firecracker (an
   external, version-pinned binary driven over its API socket) on Linux; Apple
-  Virtualization Framework via the vendored `arcbox-vz` crate on macOS; the Host
+  Virtualization Framework via `proxenos-avf` (over the registry crate
+  `objc2-virtualization`, pinned `=0.3.2`) on macOS; the Host
   Compute Service via `proxenos-hcs` + the narrow `proxenos-hcs-helper` LocalSystem
   service on Windows.
 - **Mesh transport:** iroh — QUIC/TLS 1.3, dial-by-`EndpointId` — behind a `mesh`
@@ -672,9 +674,10 @@ only on the shared crates and earlier-layer crates; no circular dependencies.
   crypto; see
   [`docs/architecture/mesh-cert-crypto-review.md`](docs/architecture/mesh-cert-crypto-review.md))
   is always built and iroh-free.
-- **`unsafe` is disallowed** except in four crates that genuinely need it —
-  `proxenos-ipc`, `proxenos-sandbox`, `proxenos-agent-entrypoint`, and `proxenos-hcs`
-  (the Windows-only HCS / HvSocket FFI binding, `cfg(target_os="windows")`) — and every
+- **`unsafe` is disallowed** except in five crates that genuinely need it —
+  `proxenos-ipc`, `proxenos-sandbox`, `proxenos-agent-entrypoint`, `proxenos-hcs`
+  (the Windows-only HCS / HvSocket FFI binding, `cfg(target_os="windows")`) and
+  `proxenos-avf` (the macOS Virtualization.framework binding, empty off macOS) — and every
   block there carries a `// SAFETY:` comment naming the invariant it upholds. Outside the
   main workspace, the two C-interface shims that link into a signed app,
   `ios/mesh-cert-ffi` and `macos/proxenos-factor-ffi`, carry `unsafe` under the same rule.

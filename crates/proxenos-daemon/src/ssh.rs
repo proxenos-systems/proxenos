@@ -401,11 +401,14 @@ impl KernelSshHandler {
             }
             Verdict::Deny(reason) => {
                 // See `grants::egress::record`: the stale-set row is one per
-                // class per window; the refusal below is every time.
+                // class per window here, an admission having no local sandbox;
+                // the refusal below is every time.
                 if reason != DenyReason::GrantSetStale
-                    || self
-                        .plane
-                        .should_audit_stale_denial(GrantClass::SshAdmission, now_unix())
+                    || self.plane.should_audit_stale_denial(
+                        GrantClass::SshAdmission,
+                        None,
+                        now_unix(),
+                    )
                 {
                     self.audit
                         .append_or_log(proxenos_audit::build_event(
@@ -1687,6 +1690,32 @@ mod tests {
             "the use was spent under the counted record; a replacement set \
              installed during the ledger await must not rewrite that"
         );
+    }
+
+    /// An admission has no local sandbox (`future/0150`), so a stale seat's
+    /// admissions share the class's one row, whoever dials.
+    #[tokio::test]
+    async fn stale_admissions_share_the_class_row() {
+        let rig = Rig::new(EnforcePosture::On);
+        let signed = rig
+            .root
+            .sign_grant_set(
+                GRANT_SET_PROFILE_V1,
+                1,
+                now_unix() - proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS - 1,
+                None,
+                None,
+                vec![],
+            )
+            .expect("sign set");
+        rig.plane.install_if_greater(
+            verify_grant_set(&signed, &rig.root.root_public_sec1(), SEAT).expect("verify set"),
+        );
+        for _ in 0..2 {
+            assert!(matches!(rig.admit().await, SshAdmission::Refused { .. }));
+        }
+        let row: audit_proto::GrantDeniedPayload = rig.audit.sole();
+        assert_eq!(row.reason, "grant_set_stale");
     }
 
     /// The stale-denial window suppresses ONLY `grant_set_stale`: every other

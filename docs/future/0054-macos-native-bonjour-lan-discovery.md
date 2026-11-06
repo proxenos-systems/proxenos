@@ -73,5 +73,5 @@ platform proves to need the same delegation, this item is the natural home.
 Binding a specific interface address (instead of `INADDR_ANY`) would require
 `iroh-mdns-address-lookup` to expose interface selection — it does not at 0.4,
 so it would mean a `[patch.crates-io]` vendor of `swarm-discovery` (as we do for
-`p9`/`arcbox-vz`) — and it *still* would not fix the Darwin reuse-port unicast
+`p9`/`iroh`) — and it *still* would not fix the Darwin reuse-port unicast
 splitting. Rejected in favor of the native delegation above.

@@ -819,6 +819,9 @@ mod tests {
         fn path(&self) -> PathMetrics {
             PathMetrics::default()
         }
+        fn rx_datagrams(&self) -> u64 {
+            0
+        }
         async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
             Err(MeshError::Stream("silent".into()))
         }
@@ -887,6 +890,9 @@ mod tests {
         }
         fn path(&self) -> PathMetrics {
             PathMetrics::default()
+        }
+        fn rx_datagrams(&self) -> u64 {
+            0
         }
         async fn open_stream(&self) -> Result<Box<dyn MeshStream>, MeshError> {
             Err(MeshError::Stream("stalled".into()))

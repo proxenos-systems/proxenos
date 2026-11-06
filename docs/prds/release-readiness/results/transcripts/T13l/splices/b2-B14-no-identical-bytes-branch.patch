@@ -1,0 +1,21 @@
+diff --git a/spikes/iroh-mesh/src/bin/coord_publish.rs b/spikes/iroh-mesh/src/bin/coord_publish.rs
+index 438698dd..e0ae3c49 100644
+--- a/spikes/iroh-mesh/src/bin/coord_publish.rs
++++ b/spikes/iroh-mesh/src/bin/coord_publish.rs
+@@ -418,15 +418,7 @@ async fn main() -> anyhow::Result<()> {
+             if args.previous.is_none()
+                 && let Some(coord_response::Body::Newer(n)) = &prefetch.body
+             {
+-                if n.snapshot == snapshot_bytes {
+-                    // A retry of a first publish that already landed: there
+-                    // is nothing to publish, and no --previous would help
+-                    // (this snapshot is not older than itself).
+-                    eprintln!(
+-                        "--no-previous: the coordinator already holds exactly this snapshot: \
+-                         nothing to publish"
+-                    );
+-                } else {
++                {
+                     let served = Membership::decode(&n.snapshot)
+                         .map(|m| m.epoch.to_string())
+                         .unwrap_or_else(|_| "?".to_owned());

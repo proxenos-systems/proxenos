@@ -20,7 +20,10 @@
 #
 # WHAT IT DOES, in order:
 #   1. reads the session's record (the CLI's execution file): the final
-#      message, the model that ran, the permission denials;
+#      message, the model that ran, the permission denials; a final message
+#      that holds the review's OAuth token or anything shaped like a GitHub or
+#      Anthropic credential is WITHHELD — nothing of it is posted, inline or
+#      in the status comment, which says so, and the exit is 1 (section 3b);
 #   2. certifies coverage BY PROVENANCE — every file `git diff --name-only
 #      <base>..<sha>` lists (computed by the workflow, never by the session)
 #      was read through one of two channels:
@@ -77,8 +80,11 @@
 #      certified.
 #
 # Exit: 0 certified; 1 anything else (the status comment says which).
-# Posting needs `gh` authenticated with the job token (GH_TOKEN).
+# Posting needs `gh` authenticated with the job token (GH_TOKEN); the
+# credential check reads the OAuth token from REVIEW_OAUTH_TOKEN and drops it
+# from the environment before any gh call.
 import argparse
+import html
 import json
 import os
 import re
@@ -86,6 +92,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import unicodedata
 
 MARKER_REVIEWED = "<!-- claude-review reviewed={sha} -->"
 MARKER_FINDING = "<!-- claude-review finding={run}/{n} -->"
@@ -547,15 +554,152 @@ def defang_comment_openers(s):
     return s.replace("<!--", "&lt;!--")
 
 
-def sanitize(s):
+def unwrap(s):
+    """The sanitizer's steps before redaction: the text with hidden comments,
+    invisible characters, markdown titles and hidden attributes gone and
+    entities decoded."""
     s = strip_html_comments(s)
     s = strip_invisible_characters(s)
     s = strip_markdown_image_alt_text(s)
     s = strip_markdown_link_titles(s)
     s = strip_hidden_attributes(s)
-    s = normalize_html_entities(s)
-    s = redact_github_tokens(s)
+    return normalize_html_entities(s)
+
+
+def sanitize(s):
+    s = redact_github_tokens(unwrap(s))
     return defang_comment_openers(redact_secrets(s))
+
+
+# ---------------------------------------------------------------------------
+# 3b. A credential in the final message withholds the review
+#
+# The session's context can hold more than the workspace: an instruction
+# file's `@path` imports load at startup, outside the Read scope and past the
+# `.git/` deny. The workflow's "Pin the agent instructions" step removes every
+# instruction file the PR supplies; that is the control, and this is only the
+# backstop behind it. An injection that reached a secret would ask for it in
+# the final message, which this step posts, so a final message holding the
+# review's OAuth token (the workflow passes it as REVIEW_OAUTH_TOKEN, for this
+# comparison only), the job token (GH_TOKEN, the one in .git/config) or
+# anything shaped like a GitHub or Anthropic credential posts nothing but a
+# "withheld" status, and the step fails. Redaction alone is not enough: the
+# sanitizer needs 36 characters after `ghp_` and 20 after `sk-ant-`, so a cut
+# token passes it.
+#
+# Checked as written; after the sanitizer's unwrapping (a comment, an
+# invisible character or an entity splitting the token); in every string a
+# ```json block decodes to (`\u0073k-ant-…`); and as GitHub renders it (a
+# markdown backslash escape, an empty HTML tag, or an emphasis or code-span
+# mark splitting it: `sk\-ant-`, `sk<i></i>-ant-`, `s*k*-ant-`, `sk-_ant_-`;
+# over-approximated on purpose, see rendered()). Each token
+# is matched by any 24 of its letters and digits in a row, punctuation and
+# whitespace dropped, so a fragment (its `sk-ant-oat01-` or `ghs_` prefix cut,
+# or spaced) is found too; a token shorter than that is not compared at all
+# (a placeholder like `GH_TOKEN=test` would match ordinary prose), and one
+# chunked shorter or encoded passes. A shape needs a body after its prefix
+# (`sk-ant-` and `github_pat_` with 8 or more token characters), so a review
+# that names a prefix, as reviews of this repository's credential code do,
+# is posted; one that quotes a fixture token from the diff is withheld: the
+# status says so, and the run log holds the text while the repository is
+# private.
+
+CREDENTIAL = re.compile(r"gh[opsur]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{8,}|sk-ant-[A-Za-z0-9_-]{8,}")
+
+
+def json_strings(v):
+    if isinstance(v, str):
+        yield v
+    elif isinstance(v, list):
+        for x in v:
+            yield from json_strings(x)
+    elif isinstance(v, dict):
+        for k, x in v.items():
+            yield k
+            yield from json_strings(x)
+
+
+TOKEN_WINDOW = 24
+
+
+def alnum(s):
+    return re.sub(r"[^A-Za-z0-9]", "", s)
+
+
+# A link's destination, a reference label and a definition line are not
+# shown: GitHub shows only the link text, so adjacent links read as one run.
+# A destination may hold balanced parentheses, one level deep: `](a(b))`.
+LINK_DEST = re.compile(r"\]\((?:[^()]|\([^()]*\))*\)|\]\[[^\]]*\]")
+LINK_DEF = re.compile(r"(?m)^ {0,3}\[[^\]]+\]:.*$")
+# A character reference GitHub decodes: only one that ends in `;`. It shows
+# `&#53`, `&lt` and `&copy` as written (html.unescape would decode them, and
+# eat letters and digits GitHub shows).
+ENTITY = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")
+# U+034F (combining grapheme joiner) and the variation selectors are Mn, not
+# Cf, but show nothing either.
+INVISIBLE_EXTRA = ({"\u034f", "\u180b", "\u180c", "\u180d", "\u180f"}
+                   | {chr(c) for c in range(0xFE00, 0xFE10)} | {chr(c) for c in range(0xE0100, 0xE01F0)})
+
+
+def rendered(s, links=True):
+    """An over-approximation of what GitHub shows of `s`: backslash escapes
+    and HTML tags gone; every `*`, `` ` `` and `~` gone, paired as emphasis
+    or not; link destinations, reference labels, definition lines and every
+    `[` and `]` gone; then every `;`-terminated character reference decoded,
+    named ones included (`&ZeroWidthSpace;`; GitHub shows an unterminated one
+    as written), and every invisible format character (Unicode Cf,
+    U+034F and the variation selectors) gone. With `links` false the link
+    syntax is kept: a `][label]` with no definition, a `](…)` with no `[`
+    and a definition-shaped line inside a paragraph are shown, so
+    holds_credential reads both views. Only the check reads this text, never
+    a post, so decoding here cannot undo the sanitizer's `<!--` escape.
+
+    It over-strips on purpose: a glob's lone `*` goes too, so a review that
+    writes `` `sk-ant-oat*`-prefixed `` reads as the shape
+    `sk-ant-oat-prefixed` and is withheld. That false withhold fails safe, and
+    is accepted (operator, 2026-10-28) until a follow-up renders with GitHub's
+    own renderer; pairing delimiters by hand let `**s*k***-ant-…`, which
+    GitHub shows as a contiguous `sk-ant-…`, through. `_` is handled in two
+    more views (holds_credential), never here: `github_pat_` needs its own
+    underscores."""
+    s = re.sub(r"[*`~]", "", re.sub(r"<[^>]*>", "", s.replace("\\", "")))
+    if links:
+        s = LINK_DEST.sub("", LINK_DEF.sub("", s)).replace("[", "").replace("]", "")
+    s = ENTITY.sub(lambda m: html.unescape(m.group(0)), s)
+    return "".join(c for c in s if unicodedata.category(c) != "Cf" and c not in INVISIBLE_EXTRA)
+
+
+def holds_credential(result, *tokens):
+    """True when `result` holds a credential shape or a TOKEN_WINDOW-long run
+    of any of `tokens`' letters and digits (the OAuth token, the job token)."""
+    texts = [result]
+    for m in JSON_BLOCK.finditer(result):
+        try:
+            texts += json_strings(json.loads(m.group(1)))
+        except ValueError:
+            continue
+    pieces = set()
+    for token in tokens:
+        body = alnum(token or "")
+        if len(body) >= TOKEN_WINDOW:
+            pieces |= {body[i:i + TOKEN_WINDOW] for i in range(len(body) - TOKEN_WINDOW + 1)}
+    for t in texts:
+        u = unwrap(t)
+        # The `_`-stripped view catches `_` emphasis splitting a shape
+        # (`sk-_ant_-…` shows `sk-ant-…`); the `*`-only view keeps a
+        # `github_pat_` token that `*` also split; the `_`-collapsed view
+        # catches emphasis on a prefix split at the token's own `_`
+        # (`_ghp_\_…` shows `ghp_…`, which the `*`-only view reads `ghp__`).
+        views = [t, u]
+        for r in (rendered(u), rendered(u, links=False)):
+            views += [r, r.replace("_", ""), re.sub(r"_+", "_", r)]
+        if any(CREDENTIAL.search(v) for v in views):
+            return True
+        # The window reads letters and digits only, so the `_` views add
+        # nothing to it: one scan per distinct squashed text.
+        if any(p in squashed for squashed in {alnum(v) for v in views} for p in pieces):
+            return True
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -660,9 +804,17 @@ def post_findings(findings, repo, pr, sha, run_id, what, run=gh):
 # 6. The status comment
 
 def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, fallback, posted, unanchorable,
-                  prose, findings, conclusion, uncreditable=frozenset()):
+                  prose, findings, conclusion, uncreditable=frozenset(), withheld=False):
     out = []
-    if ok:
+    if withheld:
+        out += [f"**Claude review withheld** for {what}", "",
+                "The session's final message holds the review's OAuth or job token or a string shaped like a credential "
+                "(`gh*_…`, `github_pat_…`, `sk-ant-…`), so none of it was posted: no findings, no summary, no "
+                "coverage certificate. That is what a prompt injection that worked looks like. Before another "
+                "`/review`, read the PR's instruction files by hand (`CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` "
+                "and `.claude/`, at any depth) and the run. A review that only quoted a credential-shaped string "
+                "from the diff is withheld too."]
+    elif ok:
         out += [f"**Claude review** of {what}", "",
                 f"Coverage certified: the session read the diff of all {total} changed file(s)."]
         # Read by the next `/review delta` on this PR; an explicit `<sha>..`
@@ -718,6 +870,8 @@ def render_status(*, ok, concluded, has_record, what, total, unseen, sha, kind, 
 
 def main(argv=None, run=None):
     run = run or gh  # resolved at call time so a test can inject a fake
+    # Popped, not read: no gh call this script makes inherits it.
+    token = os.environ.pop("REVIEW_OAUTH_TOKEN", "")
     ap = argparse.ArgumentParser(description=__doc__)
     for name in ("exec-file", "expected", "diff", "repo", "pr", "sha", "base", "kind", "model", "effort",
                  "conclusion", "run-url", "run-id", "status-out"):
@@ -773,9 +927,12 @@ def main(argv=None, run=None):
         print(f"::notice::{sanitize(f)!r}: the name is not valid UTF-8, so this file can never certify.")
     if total == 0:
         unseen = [f"(could not list the changed files of {a.base[:7]}..{a.sha[:7]})"]
-    ok = concluded and not unseen
+    # The job token too: it is the one in .git/config, and an injection can
+    # ask for it without its `ghs_` prefix, which the shape check needs.
+    withheld = holds_credential(result, token, os.environ.get("GH_TOKEN", ""))
+    ok = concluded and not unseen and not withheld
 
-    findings, prose = extract_findings(result)
+    findings, prose = ([], "") if withheld else extract_findings(result)
     try:
         # newline="": a lone CR inside an added line stays in its line, as
         # parse_hunks counts lines (universal newlines would add one).
@@ -807,7 +964,7 @@ def main(argv=None, run=None):
     status = render_status(ok=ok, concluded=concluded, has_record=has_record, what=what, total=total, unseen=unseen,
                            sha=a.sha, kind=a.kind, fallback=a.fallback == "1", posted=posted,
                            unanchorable=unanchorable, prose=prose, findings=findings, conclusion=a.conclusion,
-                           uncreditable=uncreditable)
+                           uncreditable=uncreditable, withheld=withheld)
     if a.status_out:
         with open(a.status_out, "w", encoding="utf-8") as f:
             f.write(status)
@@ -818,6 +975,9 @@ def main(argv=None, run=None):
             return 1
     else:
         print(status)
+    if withheld:
+        print("::error::Review withheld: its final message holds the OAuth token or a credential-shaped string.")
+        return 1
     if not ok:
         print(f"::error::Review not certified (conclusion='{a.conclusion}'; changed files {total}, unread: {len(unseen)}).")
         return 1

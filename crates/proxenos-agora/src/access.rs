@@ -270,9 +270,9 @@ impl MeshAccessControl {
             }
             // ADR 0028 binding rule 1, "one generic refusal": a voucher of
             // another tier is refused exactly as a voucher from an issuer this
-            // box does not pin, and nothing here records its tier. A FREE
+            // box does not pin, and nothing here records its tier. A BASIC
             // voucher already lands on that arm (free boxes sign with keys a
-            // paid box never pins); this arm makes an authenticated non-PAID
+            // paid box never pins); this arm makes an authenticated non-PREMIUM
             // tier indistinguishable from it on the wire and in every log.
             Err(VoucherError::UnknownTier) => {
                 return self.entitlement_deny(
@@ -473,8 +473,8 @@ mod tests {
     use super::*;
     use prost::Message;
     use proxenos_mesh_cert::{
-        CertPayload, MeshRoot, RelayVoucherPayload, VOUCHER_TIER_PAID, VerifierPolicy,
-        VoucherIssuerKey, encode_token, mint_voucher,
+        CertPayload, MeshRoot, RelayVoucherPayload, VOUCHER_TIER_BASIC, VOUCHER_TIER_PREMIUM,
+        VerifierPolicy, VoucherIssuerKey, encode_token, mint_voucher,
     };
 
     const NOW: u64 = 1_800_000_000;
@@ -576,7 +576,7 @@ mod tests {
             RelayVoucherPayload {
                 format_version: 0, // stamped by mint
                 root_pub_sec1: root.root_public_sec1(),
-                tier: VOUCHER_TIER_PAID,
+                tier: VOUCHER_TIER_PREMIUM,
                 issued_at_unix: now.saturating_sub(60),
                 expires_at_unix: now + valid_secs,
                 issuer_key_id: vec![], // stamped by mint
@@ -688,10 +688,11 @@ mod tests {
 
     /// ADR 0028 binding rule 1: a tier mismatch is refused with the same
     /// string as an unknown issuer, byte for byte. The voucher is signed by
-    /// the PINNED issuer, so only its tier can refuse it. Tier 0 stands in
-    /// for any non-PAID value: no tier-2 voucher is built before D2's ruling
-    /// (binding rule 14), and `mint_voucher` refuses one, so it is signed by
-    /// hand here.
+    /// the PINNED issuer, so only its tier can refuse it. Two tiers: a real
+    /// BASIC voucher (`mint_voucher` builds one), and tier 0 for any value no
+    /// tier names (`mint_voucher` refuses it, so it is signed by hand). The
+    /// refusal must not tell them apart, nor either from an unknown issuer
+    /// (binding rules 1, 13 and 14).
     #[tokio::test]
     async fn a_tier_mismatch_is_refused_as_an_unknown_issuer() {
         let iss = issuer();
@@ -731,6 +732,37 @@ mod tests {
         );
         assert_eq!(refused, "entitlement: invalid voucher (unknown_issuer)");
         assert!(!refused.contains("tier"), "{refused}");
+
+        // A real BASIC voucher from the same pinned issuer: the same string.
+        let basic = mint_voucher(
+            &iss,
+            RelayVoucherPayload {
+                format_version: 0, // stamped by mint
+                root_pub_sec1: MeshRoot::generate().root_public_sec1(),
+                tier: VOUCHER_TIER_BASIC,
+                issued_at_unix: now - 60,
+                expires_at_unix: now + 3_600,
+                issuer_key_id: vec![], // stamped by mint
+            },
+        )
+        .expect("mint BASIC");
+        // Refused for its tier, not its signature or issuer: the gate folds
+        // both causes into one string, so the string alone cannot tell.
+        let pins = [iss.public_sec1()];
+        let pins: Vec<&[u8]> = pins.iter().map(Vec::as_slice).collect();
+        assert_eq!(
+            proxenos_mesh_cert::verify_voucher(&basic, &pins, now).err(),
+            Some(VoucherError::UnknownTier)
+        );
+        assert!(proxenos_mesh_cert::verify_basic_voucher(&basic, &pins, now).is_ok());
+        let refused_basic = deny_reason(
+            gate.on_connect(&request_with_token(
+                test_ids(1)[0],
+                Some(&encode_token(&basic)),
+            ))
+            .await,
+        );
+        assert_eq!(refused_basic, refused);
     }
 
     /// Why `run_loop::load_issuer_pins` bails rather than warns (P15): a pin

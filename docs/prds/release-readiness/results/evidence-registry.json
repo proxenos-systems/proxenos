@@ -48,6 +48,10 @@
       "id_pattern": "t13/\\d{2}",
       "anchor": "*Close texts (2026-10-20, release-readiness/T13c — "
     },
+    "T13d": {
+      "id_pattern": "t13/\\d{2}",
+      "anchor": "*Close texts (2026-10-29, release-readiness/T13d — "
+    },
     "T7i": {
       "anchor": "*Close texts (2026-10-21, release-readiness/T7i — "
     },
@@ -58,6 +62,57 @@
     },
     "T7h": {
       "anchor": "*Close texts (2026-10-21, release-readiness/T7h — "
+    },
+    "T13e": {
+      "id_pattern": "future/\\d{4}|owed/release-readiness/t13/\\d{2}",
+      "anchor": "*Close texts (2026-10-29, release-readiness/T13e — "
+    },
+    "T13f": {
+      "anchor": "*Close texts (2026-10-30, release-readiness/T13f — "
+    },
+    "T13g": {
+      "anchor": "*Close texts (2026-10-29, release-readiness/T13g — "
+    },
+    "T13h": {
+      "id_pattern": "future/\\d{4}",
+      "anchor": "*Close texts (2026-10-30, release-readiness/T13h — "
+    },
+    "T13i": {
+      "id_pattern": "future/\\d{4}|Q[18]|C[1-5]|Leg-[a-d]|rr-avf-port-s[123]-\\d+|rr-process-4",
+      "anchor": "*Close texts (2026-11-02, release-readiness/T13i — "
+    },
+    "T8.4": {
+      "file": "docs/prds/release-readiness/t8-free-relay-tier.md",
+      "id_pattern": "T8-\\d+[a-z]?|REL-6|\\d{4}",
+      "anchor": "*Close texts (2026-10-30, release-readiness/T8.4 — "
+    },
+    "T9v": {
+      "id_pattern": "t9/\\d{2}",
+      "anchor": "*Close texts (2026-11-03, release-readiness/T9v — "
+    },
+    "T13j": {
+      "id_pattern": "future/\\d{4}",
+      "anchor": "*Close texts (2026-11-03, release-readiness/T13j — "
+    },
+    "HarnessImageAvf": {
+      "id_pattern": "R[45]|D9|D18",
+      "anchor": "*Close texts (2026-11-04, release-readiness/HarnessImageAvf — "
+    },
+    "T13k": {
+      "id_pattern": "F(?:2|6|7|10)",
+      "anchor": "*Close texts (2026-11-04, release-readiness/T13k — "
+    },
+    "T13l": {
+      "id_pattern": "future/\\d{4}",
+      "anchor": "*Close texts (2026-11-04, release-readiness/T13l — "
+    },
+    "T13m": {
+      "id_pattern": "future/\\d{4}",
+      "anchor": "*Close texts (2026-11-04, release-readiness/T13m — "
+    },
+    "T13n": {
+      "id_pattern": "future/\\d{4}",
+      "anchor": "*Close texts (2026-11-05, release-readiness/T13n — "
     }
   }
 }

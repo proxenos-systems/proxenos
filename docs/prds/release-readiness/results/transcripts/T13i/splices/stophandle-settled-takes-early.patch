@@ -1,0 +1,18 @@
+--- a/crates/proxenos-avf/src/vm.rs
++++ b/crates/proxenos-avf/src/vm.rs
+@@ -171,9 +171,15 @@
+     /// around it can fire on a hung queue; such a timeout is
+     /// [`AvfError::HandlerTimedOut`].
+     pub async fn settled(mut self) -> Result<(), AvfError> {
++        let taken = self.vm.take();
+         let answered = (&mut self.answer)
+             .await
+             .unwrap_or(Err(AvfError::CompletionLost));
++        if answered.is_ok() {
++            drop(taken);
++        } else {
++            self.vm = taken;
++        }
+         settled(answered, || self.read_state()).await
+     }
+ 

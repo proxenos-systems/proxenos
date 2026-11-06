@@ -341,7 +341,9 @@ mjolnir on the phase head and the records of decision 11 at grant seq 13:
 Only mjolnir ran the head: mac-dev and odin-dev ran phase-7's build, so
 phase-8's platform-neutral changes rest on the every-lane tests (operator
 ruling, 2026-10-22). Found at L3: a Windows `ssh.exe` through the dial bridge
-never exits after its session (`owed/phase-8/04`, a Follow-up), and Defender
+never exits after its session (`owed/phase-8/04`, a Follow-up; *2026-10-29:
+found in Win32-OpenSSH's client, promoted to
+[`future/0322`](../../future/0322-windows-ssh-exe-never-exits-when-its-stdout-is-a-pipe.md)*), and Defender
 flagged two CI-built exes (`release-readiness/owed/t9/05`). Records:
 `results/M8.5.jsonl` and `M8.5-real-fleet.md`, with the per-item close texts
 P8-1–P8-30 in the PRD.

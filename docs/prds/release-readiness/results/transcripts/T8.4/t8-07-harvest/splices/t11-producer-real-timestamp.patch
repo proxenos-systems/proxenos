@@ -1,0 +1,13 @@
+diff --git a/scripts/fuzz-seed-archive.py b/scripts/fuzz-seed-archive.py
+index c8a61f04..16d436ae 100755
+--- a/scripts/fuzz-seed-archive.py
++++ b/scripts/fuzz-seed-archive.py
+@@ -34,7 +34,7 @@ def main():
+         sys.exit(f"{merged}: nothing beyond the named seeds")
+     with zipfile.ZipFile(output, "w", zipfile.ZIP_STORED) as archive:
+         for name, data in entries:
+-            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
++            info = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
+             info.create_system = 3
+             info.external_attr = 0o100644 << 16
+             archive.writestr(info, data)

@@ -23,6 +23,7 @@ use proxenos_audit::{AuditLog, build_event};
 use proxenos_proto::audit as audit_proto;
 use proxenos_types::{CapabilityId, CapabilityTemplateId, SessionId, TaskId, UserId};
 use sqlx::SqlitePool;
+use std::collections::HashSet;
 use std::sync::Arc;
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -33,6 +34,10 @@ use uuid::Uuid;
 pub trait CapabilityEngine: Send + Sync {
     /// Issue a new root capability. Used for template instantiation
     /// and direct user-level grants. Emits `capability.issued`.
+    ///
+    /// Refused [`CapabilityError::NotAuthorized`] when `binding` names, or
+    /// `issued_by` is, a session [`Self::revoke_session_capabilities`] has
+    /// sealed (every mint path below does the same).
     async fn issue(
         &self,
         grant: CapabilityGrant,
@@ -70,6 +75,19 @@ pub trait CapabilityEngine: Send + Sync {
     /// Emits one `capability.revoked` per newly-revoked row; the
     /// root's payload carries `cascade_count = N` (newly-revoked
     /// total), descendants carry `cascade_count = 0`. Returns N.
+    ///
+    /// Every row names the capability's owner and `actor_session` (the
+    /// requestor: each door that reaches here revokes only what the
+    /// session's own user owns). The revocation commits BEFORE its rows, so a
+    /// failed append leaves it revoked with that row lost (logged at ERROR,
+    /// the rest still appended, the first error returned): a revoke always
+    /// takes effect, and is unrecorded only under an audit-store fault
+    /// (`future/0156`).
+    ///
+    /// Holds the session seal's write side across its walk and rows, so an
+    /// attenuation under the revoked subtree lands wholly before the walk
+    /// (and is revoked with it) or wholly after (and is refused); every mint
+    /// waits while it runs (`owed/release-readiness/t13/11`).
     async fn revoke(
         &self,
         id: CapabilityId,
@@ -162,17 +180,56 @@ pub trait CapabilityEngine: Send + Sync {
     /// descendants per the lifecycle audit's forensic rule.
     ///
     /// Called by the kernel before `IdentityStore::close_session`.
+    ///
+    /// It SEALS `session` first (`owed/release-readiness/t13/11`): from then
+    /// on every mint path refuses a capability bound to, or issued by, that
+    /// session. The seal waits for any mint already under way, so each mint
+    /// either landed before the snapshot below or is refused. A landed mint
+    /// BOUND to the session is revoked here; one only ISSUED by it (bound to
+    /// a task or the user) is not swept by this call (the snapshot reads
+    /// `bound_to_session`) unless its parent is. A task that outlives its
+    /// session (an async launch job) can mint nothing after the close.
+    ///
+    /// A root whose revocation or rows fail does not stop the rest
+    /// (`owed/release-readiness/t13/15`): every root is tried, and the first
+    /// error is returned after the last. Rows name the root's owner and
+    /// `session`, as [`CapabilityEngine::revoke`]'s do.
     async fn revoke_session_capabilities(
         &self,
         session: SessionId,
         reason: &str,
     ) -> Result<u32, CapabilityError>;
+
+    /// A receiver for the engine's revocation GENERATION: a counter that
+    /// moves after each revocation ([`Self::revoke`], and each root of
+    /// [`Self::revoke_session_capabilities`], descendants included), after its
+    /// store write and its `capability.revoked` rows, on every exit.
+    ///
+    /// Added for `owed/release-readiness/t13/04`: a holder of an authority
+    /// that outlives one check (a live egress tunnel) subscribes BEFORE its
+    /// check and re-runs [`Self::check`] when the generation moves. It names
+    /// no capability, so a holder never needs to know which rows a cascade
+    /// reached, and a `watch` never drops the "changed" bit the way a
+    /// lagging broadcast drops values. No default: an implementer whose
+    /// signal never fires would leave every such holder open.
+    fn revocations(&self) -> tokio::sync::watch::Receiver<u64>;
 }
 
 /// Default implementation of [`CapabilityEngine`].
 pub struct CapabilityEngineImpl {
     store: CapabilityStore,
     audit: Arc<dyn AuditLog>,
+    /// The revocation generation ([`CapabilityEngine::revocations`]).
+    revocations: tokio::sync::watch::Sender<u64>,
+    /// Sessions [`CapabilityEngine::revoke_session_capabilities`] has sealed
+    /// (`owed/release-readiness/t13/11`). A mint holds the READ side across
+    /// its seal check, its store insert and its audit row (`attenuate` from
+    /// its parent load); both revoke paths hold the WRITE side across their
+    /// walk and rows, the session close from its seal on. So a mint never
+    /// interleaves with a seal or a cascade, and while a revoke runs or
+    /// waits, every mint in every session waits for it. Never pruned: one id
+    /// per closed session for the life of the process.
+    sealed: tokio::sync::RwLock<HashSet<SessionId>>,
 }
 
 impl CapabilityEngineImpl {
@@ -181,7 +238,21 @@ impl CapabilityEngineImpl {
         Self {
             store: CapabilityStore::new(pool),
             audit,
+            revocations: tokio::sync::watch::Sender::new(0),
+            sealed: tokio::sync::RwLock::new(HashSet::new()),
         }
+    }
+
+    /// A guard that moves the revocation generation when its scope ends: after
+    /// a revocation's store write AND its `capability.revoked` rows, so a
+    /// holder woken by THIS move records its `capability.denied` after this
+    /// revocation's rows, and on every exit (an error, or the future dropped
+    /// mid-write), because a commit can land and still report an error. (A
+    /// concurrent move, an expiry wake or a fresh CONNECT can still judge the
+    /// revoked row before its `capability.revoked` lands.) A spurious move only
+    /// costs its holders one re-check.
+    fn revocation_bump(&self) -> RevocationBump<'_> {
+        RevocationBump(&self.revocations)
     }
 
     /// Idempotently seed `templates` into `capability_templates`.
@@ -249,9 +320,12 @@ impl CapabilityEngine for CapabilityEngineImpl {
         expires_at: Option<OffsetDateTime>,
         label: String,
     ) -> Result<Capability, CapabilityError> {
+        let sealed = self.sealed.read().await;
+        refuse_sealed(&sealed, &binding, issued_by)?;
         let cap = build_capability(grant, None, binding, owner, issued_by, expires_at, label)?;
         self.store.insert_capability(&cap).await?;
         self.emit_issued(&cap).await?;
+        drop(sealed);
         Ok(cap)
     }
 
@@ -262,6 +336,8 @@ impl CapabilityEngine for CapabilityEngineImpl {
         owner: UserId,
         issued_by: SessionId,
     ) -> Result<Capability, CapabilityError> {
+        let sealed = self.sealed.read().await;
+        refuse_sealed(&sealed, &binding, issued_by)?;
         let template = self
             .store
             .get_template(template_id)
@@ -284,6 +360,7 @@ impl CapabilityEngine for CapabilityEngineImpl {
         )?;
         self.store.insert_capability(&cap).await?;
         self.emit_issued(&cap).await?;
+        drop(sealed);
         Ok(cap)
     }
 
@@ -296,6 +373,8 @@ impl CapabilityEngine for CapabilityEngineImpl {
         expires_at: Option<OffsetDateTime>,
         label: String,
     ) -> Result<Capability, CapabilityError> {
+        let sealed = self.sealed.read().await;
+        refuse_sealed(&sealed, &binding, issued_by)?;
         let parent = self
             .store
             .get_capability(parent_id)
@@ -323,6 +402,7 @@ impl CapabilityEngine for CapabilityEngineImpl {
         )?;
         self.store.insert_capability(&cap).await?;
         self.emit_attenuated(&cap).await?;
+        drop(sealed);
         Ok(cap)
     }
 
@@ -330,36 +410,30 @@ impl CapabilityEngine for CapabilityEngineImpl {
         &self,
         id: CapabilityId,
         reason: String,
-        _actor_session: SessionId,
+        actor_session: SessionId,
     ) -> Result<u32, CapabilityError> {
         // Confirm the capability exists; the cascade helper would also
         // return NotFound for a missing root, but a pre-check makes the
-        // error path explicit.
-        if self.store.get_capability(id).await?.is_none() {
+        // error path explicit. Its owner is the requestor the rows name, read
+        // here, outside the lock: a row's owner never changes.
+        let Some(root) = self.store.get_capability(id).await? else {
             return Err(CapabilityError::NotFound);
-        }
+        };
+        // The write side across the walk and its rows: an `attenuate` (which
+        // holds the read side from its parent load to its row) lands wholly
+        // before the walk, which then revokes its child, or wholly after,
+        // and sees the parent revoked. Declared before the bump, so the bump
+        // fires first, still under the lock.
+        let _walk = self.sealed.write().await;
+        let _bump = self.revocation_bump();
         let now = OffsetDateTime::now_utc();
         let revoked = self
             .store
             .mark_descendants_revoked(id, now, &reason)
             .await?;
-        let cascade_count = revoked.len() as u32;
-        for (idx, revoked_id) in revoked.iter().enumerate() {
-            let payload = audit_proto::CapabilityRevokedPayload {
-                capability_id: revoked_id.0.to_string(),
-                reason: reason.clone(),
-                cascade_count: if idx == 0 { cascade_count } else { 0 },
-            };
-            // No explicit user/session attribution for the audit row's
-            // own actor fields here — ownership is the IPC handler's
-            // job; the engine just records the revocation. Phase 2
-            // could wire actor_user via a fetch, but the payload's
-            // capability_id already identifies the owner via the row.
-            self.audit
-                .append(build_event(payload, None, None, None, None))
-                .await?;
-        }
-        Ok(cascade_count)
+        self.append_revoked_rows(&revoked, &reason, root.owner_user, actor_session)
+            .await?;
+        Ok(revoked.len() as u32)
     }
 
     async fn check(
@@ -446,6 +520,7 @@ impl CapabilityEngine for CapabilityEngineImpl {
             entry.timestamp,
             entry.sequence,
             agent_approval,
+            cap.expires_at,
         ))
     }
 
@@ -522,6 +597,13 @@ impl CapabilityEngine for CapabilityEngineImpl {
         session: SessionId,
         reason: &str,
     ) -> Result<u32, CapabilityError> {
+        // Seal before the snapshot, and hold the write side to the last row:
+        // it waits out every mint already holding the read side, so the
+        // snapshot sees each of them; every later mint for this session is
+        // refused; and an `attenuate` under one of its roots lands wholly
+        // before the walk or wholly after it (as in `revoke`).
+        let mut sealed = self.sealed.write().await;
+        sealed.insert(session);
         let session_caps = self.store.list_by_session(session).await?;
         // Filter to "roots" within the session: caps whose parent is
         // either absent or bound to a different session/task. Cascading
@@ -529,7 +611,7 @@ impl CapabilityEngine for CapabilityEngineImpl {
         // task-bound children of session-bound parents).
         let session_cap_ids: std::collections::HashSet<CapabilityId> =
             session_caps.iter().map(|c| c.id).collect();
-        let roots: Vec<CapabilityId> = session_caps
+        let roots: Vec<(CapabilityId, UserId)> = session_caps
             .iter()
             .filter(|c| {
                 c.revoked_at.is_none()
@@ -538,30 +620,57 @@ impl CapabilityEngine for CapabilityEngineImpl {
                         Some(parent) => !session_cap_ids.contains(&parent),
                     }
             })
-            .map(|c| c.id)
+            .map(|c| (c.id, c.owner_user))
             .collect();
 
         let now = OffsetDateTime::now_utc();
         let mut total: u32 = 0;
-        for root in roots {
-            let revoked = self
-                .store
-                .mark_descendants_revoked(root, now, reason)
-                .await?;
-            let cascade_count = revoked.len() as u32;
-            for (idx, id) in revoked.iter().enumerate() {
-                let payload = audit_proto::CapabilityRevokedPayload {
-                    capability_id: id.0.to_string(),
-                    reason: reason.to_string(),
-                    cascade_count: if idx == 0 { cascade_count } else { 0 },
-                };
-                self.audit
-                    .append(build_event(payload, None, Some(session), None, None))
-                    .await?;
+        let mut first_err: Option<CapabilityError> = None;
+        for (root, owner) in roots {
+            // One move per root, after that root's rows: a tunnel under an
+            // early root is cut without waiting for the rest of the cascade.
+            let _bump = self.revocation_bump();
+            let revoked = match self.store.mark_descendants_revoked(root, now, reason).await {
+                Ok(revoked) => revoked,
+                Err(e) => {
+                    // A later root must not stay live under a closed session
+                    // because this one failed (t13/15).
+                    tracing::error!(
+                        capability_id = %root.0,
+                        error = %e,
+                        "session close: revoking a root failed; it may still be live, the \
+                         rest are still revoked"
+                    );
+                    first_err.get_or_insert(e);
+                    continue;
+                }
+            };
+            total += revoked.len() as u32;
+            if let Err(e) = self
+                .append_revoked_rows(&revoked, reason, owner, session)
+                .await
+            {
+                first_err.get_or_insert(e);
             }
-            total += cascade_count;
         }
-        Ok(total)
+        match first_err {
+            Some(e) => Err(e),
+            None => Ok(total),
+        }
+    }
+
+    fn revocations(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.revocations.subscribe()
+    }
+}
+
+/// See [`CapabilityEngineImpl::revocation_bump`].
+struct RevocationBump<'a>(&'a tokio::sync::watch::Sender<u64>);
+
+impl Drop for RevocationBump<'_> {
+    fn drop(&mut self) {
+        self.0
+            .send_modify(|generation| *generation = generation.wrapping_add(1));
     }
 }
 
@@ -570,6 +679,42 @@ impl CapabilityEngine for CapabilityEngineImpl {
 // =============================================================================
 
 impl CapabilityEngineImpl {
+    /// One revocation's `capability.revoked` rows, root first, attributed to
+    /// the requestor. The revocation has already committed, so a failed
+    /// append loses only its own row: the rest are still appended, each loss
+    /// is logged at ERROR, and the first error is returned (`future/0156`).
+    async fn append_revoked_rows(
+        &self,
+        revoked: &[CapabilityId],
+        reason: &str,
+        actor_user: UserId,
+        actor_session: SessionId,
+    ) -> Result<(), CapabilityError> {
+        let cascade_count = revoked.len() as u32;
+        let mut first_err: Option<CapabilityError> = None;
+        for (idx, id) in revoked.iter().enumerate() {
+            let payload = audit_proto::CapabilityRevokedPayload {
+                capability_id: id.0.to_string(),
+                reason: reason.to_string(),
+                cascade_count: if idx == 0 { cascade_count } else { 0 },
+            };
+            let event = build_event(payload, Some(actor_user), Some(actor_session), None, None);
+            if let Err(e) = self.audit.append(event).await {
+                tracing::error!(
+                    capability_id = %id.0,
+                    error = %e,
+                    kind = "capability.revoked",
+                    "audit append FAILED; the capability is revoked, its record lost"
+                );
+                first_err.get_or_insert(e.into());
+            }
+        }
+        match first_err {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+
     async fn emit_issued(&self, cap: &Capability) -> Result<(), CapabilityError> {
         let binding = binding_label(cap);
         let payload = audit_proto::CapabilityIssuedPayload {
@@ -770,6 +915,20 @@ fn label_uniquifier(binding: &CapabilityBinding) -> String {
         CapabilityBinding::Session(s) => s.0.to_string(),
         CapabilityBinding::User(u) => u.0.to_string(),
     }
+}
+
+/// Refuse a mint bound to, or issued by, a sealed session
+/// ([`CapabilityEngine::revoke_session_capabilities`]).
+fn refuse_sealed(
+    sealed: &HashSet<SessionId>,
+    binding: &CapabilityBinding,
+    issued_by: SessionId,
+) -> Result<(), CapabilityError> {
+    let bound_to_sealed = matches!(binding, CapabilityBinding::Session(s) if sealed.contains(s));
+    if bound_to_sealed || sealed.contains(&issued_by) {
+        return Err(CapabilityError::NotAuthorized);
+    }
+    Ok(())
 }
 
 /// Returns `Ok(())` if the capability's binding matches the caller's

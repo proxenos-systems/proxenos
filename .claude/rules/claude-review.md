@@ -27,6 +27,30 @@ metrics): `docs/build/review-process.md`.
   workflow, `tools/review/`, `.claude/settings.json`, `.claude/skills` or
   `.mcp.json`. No `Skill` tool: a project skill's `allowed-tools` would widen
   the session.
+- Instruction files are pinned to the default branch's: the action restores
+  only root config paths, and an instruction file's `@path` imports load at
+  startup past the Read scope (`.git/config`, `/proc/self/environ`), so a
+  step before the session deletes every `CLAUDE.md`, `CLAUDE.local.md`,
+  `AGENTS.md` and `.claude` the PR supplies at any depth (outside `.git/`,
+  links never followed) and puts back the default branch's root `AGENTS.md`
+  (a regular file only; fetched into a throwaway repo, the checkout's `.git/`
+  untouched), before the action's `.claude-pr/` snapshot; the root
+  `CLAUDE.md`, `CLAUDE.local.md` and `.claude/` are the action's own
+  unconditional restore after it. The probe runs that step on a planted
+  fixture (P1–P4, P4 against GitHub's trees API; P6 an AGENTS.md that is a
+  symlink, a tree or a gitlink refused) and reads the action's restore at the pin (P5), so a pin bump
+  that changes it fails. The pin step is
+  the control; `report.py` is a backstop that withholds a review whose final
+  message holds the OAuth token (`REVIEW_OAUTH_TOKEN`, report.py only) or the
+  job token as any 24 of its letters and digits in a row, or a
+  `gh[opsur]_…`, `github_pat_…` or `sk-ant-…` shape with a body (a named
+  prefix passes) — no findings posted, a "withheld" status, exit 1. A token
+  chunked shorter or encoded passes it. Markdown is over-stripped on
+  purpose (every `*`, `` ` ``, `~`, link destination and bracket, named
+  entities decoded, invisible format characters gone; `_` removed in a
+  second view and its runs collapsed in a third), so a glob that then reads
+  as a shape (`` `sk-ant-oat*`-prefixed ``) is withheld: accepted
+  (operator, 2026-10-28) until a GFM-renderer follow-up.
 - Every review reads a pinned diff, `git diff <base>..<sha>` (whole PR: the
   merge base), never the live PR diff: a step before the session writes it
   to `./.review-diffs/` (one file per changed path, parts ≤ 20 KB so one Read

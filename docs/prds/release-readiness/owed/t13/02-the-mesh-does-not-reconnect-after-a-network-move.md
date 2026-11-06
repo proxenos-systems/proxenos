@@ -25,9 +25,9 @@ resolver answers the same name. Nothing heals it; restarting proxd does, within 
 
 ## Mechanism (a hypothesis; the first job is to prove or replace it)
 
-The vendored iroh re-reads the system DNS configuration only on a MAJOR link change
-(`third_party/iroh/src/socket.rs`, `handle_network_change`, ~:1656-1667:
-`self.sock.dns_resolver.reset()`), once. If that read lands before macOS has switched to the new
+iroh re-reads the system DNS configuration only on a MAJOR link change (iroh 1.4.1
+`src/socket.rs`, `handle_network_change`, ~:1660-1671: `self.sock.dns_resolver.reset()`; the
+same in the 1.2.0 the workspace vendored until 2026-11-05), once. If that read lands before macOS has switched to the new
 network's resolvers, or the return home is classed minor (the same Wi-Fi interface), the resolver
 keeps a stale nameserver set and nothing re-reads it. The log does not show which nameservers the
 resolver held, so this is unverified.
@@ -44,7 +44,7 @@ resolver held, so this is unverified.
   path, across a sleep) with iroh's DNS and netmon logging at debug, recording the nameserver set
   before and after; then the same on a Linux seat.
 - **A proxd-side self-heal** that needs no vendored patch: `Endpoint::dns_resolver()`
-  (`third_party/iroh/src/endpoint.rs:1478`) exposes `DnsResolver::reset()` (iroh-dns 1.3.0). Call it
+  (iroh 1.4.1 `src/endpoint.rs:1484`) exposes `DnsResolver::reset()` (iroh-dns 1.4.1). Call it
   on `host_resumed` (`crates/proxenos-daemon/src/host_clock.rs`) and after N consecutive relay resolve
   failures while the host resolver answers, rate-bounded; pin it with a test that injects a stale
   resolver.

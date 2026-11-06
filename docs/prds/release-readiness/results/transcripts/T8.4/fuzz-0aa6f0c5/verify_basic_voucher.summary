@@ -1,0 +1,1 @@
+verify_basic_voucher: ran 60 min, no finding; cov/ft at 45: 1080 2517; at 60: 1080 2524; at end: 1080 2524; stopped at 60 (trivial: cov +0, ft +0.27%); artifacts 0

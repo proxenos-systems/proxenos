@@ -1,0 +1,16 @@
+patch: .claude/splices-t13h/eb66ce11/CF-outside-crates.patch
+command: cargo check -p proxenos-daemon
+exit code: 101
+
+    Checking proxenos-endpoint v0.31.0 (/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/crates/proxenos-endpoint)
+    Checking proxenos-daemon v0.31.0 (/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/crates/proxenos-daemon)
+error[E0432]: unresolved import `proxenos_endpoint::ServeConsumer`
+ --> crates/proxenos-daemon/src/../../../mesh_door_outside.rs:2:5
+  |
+2 | use proxenos_endpoint::ServeConsumer as Door;
+  |     ^^^^^^^^^^^^^^^^^^^-------------^^^^^^^^
+  |                        |
+  |                        no `ServeConsumer` in the root
+
+For more information about this error, try `rustc --explain E0432`.
+error: could not compile `proxenos-daemon` (bin "proxd") due to 1 previous error

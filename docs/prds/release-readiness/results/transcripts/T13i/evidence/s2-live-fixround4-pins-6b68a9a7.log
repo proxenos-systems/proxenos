@@ -1,0 +1,33 @@
+start Sun Nov  1 20:34:29 PST 2026
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.72s
+codesign-proxd-macos.sh: verified com.apple.security.virtualization entitlement present
+codesign-proxd-macos.sh: verified com.apple.security.virtualization entitlement present
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.25s
+────────────
+ Nextest run ID b3f409a5-e9e5-4719-87d0-fe81776d6d9b with nextest profile: default
+    Starting 2 tests across 4 binaries (284 tests and 67 binaries skipped)
+        PASS [   3.996s] (1/2) proxenos-sandbox backend::native_macos_vm::tests::an_unconfirmed_create_rollback_keeps_the_vm_for_its_supervisor
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::an_unconfirmed_create_rollback_keeps_the_vm_for_its_supervisor ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 204 filtered out; finished in 3.98s
+
+
+        PASS [   9.629s] (2/2) proxenos-sandbox backend::native_macos_vm::tests::a_destroy_that_finds_the_guest_stopped_hands_the_exit_to_its_supervisor
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::a_destroy_that_finds_the_guest_stopped_hands_the_exit_to_its_supervisor ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 204 filtered out; finished in 9.61s
+
+  stderr ───
+    a_destroy_that_finds_the_guest_stopped_hands_the_exit_to_its_supervisor: handshake after 413 ms
+    a_destroy_that_finds_the_guest_stopped_hands_the_exit_to_its_supervisor: attempt 1: exec returned Err(Backend("control channel closed before exit_frame"))
+    a_destroy_that_finds_the_guest_stopped_hands_the_exit_to_its_supervisor: attempt 1: 0 destroys refused on the stopping VM; one found it stopped 5104 ms after the poweroff was asked and claimed nothing; the supervisor closed the row; settled 95 µs later
+
+────────────
+     Summary [   9.630s] 2 tests run: 2 passed, 284 skipped
+end Sun Nov  1 20:35:06 PST 2026 rc=0

@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-daemon/src/grants/egress.rs b/crates/proxenos-daemon/src/grants/egress.rs
+index 0449bd71..26b4034b 100644
+--- a/crates/proxenos-daemon/src/grants/egress.rs
++++ b/crates/proxenos-daemon/src/grants/egress.rs
+@@ -261,7 +261,7 @@ impl GrantEgressAuthorizer {
+                 if reason != DenyReason::GrantSetStale
+                     || self.plane.should_audit_stale_denial(
+                         proxenos_grants::GrantClass::InferenceEgress,
+-                        requester,
++                        None,
+                         now_unix(),
+                     )
+                 {

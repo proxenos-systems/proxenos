@@ -213,6 +213,46 @@ fn destinations_record_one_member_per_record() {
     assert_eq!(d.changes[0].removed.len(), 1, "{d:?}");
 }
 
+/// The private-address opt-in (future/0158) is part of a destination's
+/// member text: flipping it on an existing record is that record removed and
+/// re-added, never a change the row names but cannot show. Splice: dropping
+/// the fifth component in `destination_text` empties `added` and `removed`.
+#[test]
+fn a_private_address_opt_in_flip_is_a_visible_member_change() {
+    let deny = AllowedDestination::new(
+        DnsHostPattern::parse("nas.lan.example").unwrap(),
+        vec![22],
+        vec![Protocol::Ssh],
+    )
+    .unwrap();
+    let allow = deny.clone().with_private_addresses(true);
+    for (old, new) in [(&deny, &allow), (&allow, &deny)] {
+        let d = diff(
+            &edited(|r| r.network_policy.allowed_destinations = vec![old.clone()]),
+            &edited(|r| r.network_policy.allowed_destinations = vec![new.clone()]),
+        );
+        only(&d, "network_policy.allowed_destinations");
+        assert_eq!(d.changes[0].added.len(), 1, "{d:?}");
+        assert_eq!(d.changes[0].removed.len(), 1, "{d:?}");
+    }
+    let d = diff(
+        &edited(|r| r.network_policy.allowed_destinations = vec![deny.clone()]),
+        &edited(|r| r.network_policy.allowed_destinations = vec![allow.clone()]),
+    );
+    set(
+        &d,
+        "network_policy.allowed_destinations",
+        &[member(&[
+            "exact",
+            "nas.lan.example",
+            "22",
+            "ssh",
+            "private",
+        ])],
+        &[member(&["exact", "nas.lan.example", "22", "ssh"])],
+    );
+}
+
 /// One-to-one inside a record: the same ports (or protocols) in another
 /// order are a distinct record, so a reorder reads as removed + added and is
 /// never an empty diff. The deterministic twin of the proptest's

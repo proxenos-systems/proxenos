@@ -1,9 +1,10 @@
 # owed/release-readiness/t7/05 — the per-exec wall time is not enforced
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** cost
 > **Filed:** 2026-10-19 — release-readiness coordinator (a side finding of the NativeVm harness-home measurement, measured on odin 2026-10-18)
+> **Fixed:** 437f1f5f (2026-10-20) — the #690 merge, whose PR head `3cebd635` is the measured code head `cad77539` plus the T7g docs only; `ControlHost::exec_in`, the one exec site on every backend, races the exit frame against `ExecCommand.wall_time` (zero disables it); at the deadline it stops that exec with SIGTERM then SIGKILL, waiting up to `EXEC_STOP_GRACE` (5 s) after each, releases the caller with `TerminationReason::WallClockExceeded` and no exit code, and emits one `sandbox.exec_failed{reason: "wall_clock"}`; the entrypoint now signals a per-exec process group, and the sandbox-wide arm is `kill(-1)` plus the entrypoint; deviations: the T7g kickoff's `exec_id = 0` signal path was dropped for the per-exec stop (operator ruling, design A, 2026-10-19); the sandbox-wide arm also reaches attach sessions and `setsid`'d processes, and the per-exec group's entry lives until its pipes close, reaching a backgrounded member (both operator rulings in review); the test-client's 30 s default wall time is now enforced; an undelivered request is a wall-clock report, not an error; pinned by the live arm `exec_wall_clock::assert_per_exec_wall_clock` on each tier, red with the host deadline spliced out (non-author verifiers, AVF and odin's container and Firecracker arms), measured at cad77539 on AVF, container, Firecracker and HCS (T7g, `results/T7g.jsonl`); residuals (each releases the caller with an honest row): a stop that beats the exec's registration is dropped (owed release-readiness/t7/08); an entrypoint older than per-exec signals cannot confirm the stop (only the fleet gate's cached image can pair one with this daemon, owed release-readiness/t7/04); a process that left its exec's group (`setsid`) is out of the per-exec stop's reach, though the sandbox-wide signal reaches it.
 
 ## The gap
 

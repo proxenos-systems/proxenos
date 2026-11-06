@@ -18,6 +18,12 @@
 > Fleet pane's "This seat" (derived from the status read); the seam, its
 > domain label and its vectors wait for that pass.
 
+*2026-11-04: the static symbolon mark is the app logo again everywhere
+(desktop, favicon and Tauri icon; the iOS app icons arrive with #813), by
+the operator's decision,
+its seam 10 units wide, as in the master artwork from this date (it was 6);
+the identity-derived seam below stays deferred.*
+
 The Proxenos mark is already a symbolon — `app/src/lib/Symbolon.svelte`, a
 split token whose halves key together, with a STATIC tooth pattern at the
 seam (identical in every render; branding only). The intent: make the seam

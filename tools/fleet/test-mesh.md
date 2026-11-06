@@ -61,7 +61,7 @@ full re-pair costs the personal mesh nothing. Stood up 2026-09-30 for the
      Compare it with the first 16 hex characters of `shasum -a 256
      root-pub.sec1` once the file reaches the Mac.
 2. **Seat keys.** `mesh-root compose-request --installed <any snapshot> --new
-   <petname>… --artifacts <dir>` writes each seat's `endpoint-id`,
+   <petname> --mint <petname>… --artifacts <dir>` writes each seat's `endpoint-id`,
    `secret`, `capability.key` and `capability.pub` into `<dir>`. Only the key
    files are used; the request is thrown away.
 3. **Genesis is hand-built.** The composer can't start from epoch 0: it needs
@@ -211,7 +211,9 @@ keys:
 ## Moving a seat back to the personal mesh
 
 Enroll it **as new**, from a ceremony on the production phone: `--new
-<petname> --artifacts <dir>` against the installed production snapshot. Then
+<petname> --adopt <petname> --artifacts <dir>` against the installed production
+snapshot, with the seat's CURRENT keys in `<dir>` (copy them there first:
+`--adopt` refuses if any is missing, and never mints one the seat doesn't hold). Then
 install the production `root-pub.sec1` and snapshot, and restore the
 production `[mesh]` config (relays, coordinator, `serve_ssh`).
 

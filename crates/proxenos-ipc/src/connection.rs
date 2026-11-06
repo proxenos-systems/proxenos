@@ -104,7 +104,7 @@ impl Connection {
     }
 
     /// Adopt an already-open vsock file descriptor produced by a
-    /// per-VM listener (e.g., `arcbox-vz`'s `VirtioSocketConnection`)
+    /// per-VM listener (e.g., the `OwnedFd` from `proxenos_avf`'s `Listener::accept`)
     /// and wrap it as a `Connection`. Takes ownership of `fd` —
     /// the underlying socket closes when the returned connection
     /// is dropped (4.5c).

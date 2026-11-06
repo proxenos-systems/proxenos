@@ -14,7 +14,7 @@
 //! - `vmlinuz` — the Linux kernel binary the AVF `LinuxBootLoader`
 //!   loads.
 //! - `initrd.img` — the initial ramdisk passed to
-//!   `LinuxBootLoader::set_initial_ramdisk`.
+//!   `VZLinuxBootLoader`'s `setInitialRamdiskURL:`.
 //! - `rootdisk.raw` — the read-only ext4 rootdisk image attached as
 //!   `/dev/vda`. Inside it: a minimal Debian rootfs whose `init` is
 //!   `/sbin/proxenos-agent-entrypoint` (cross-compiled to

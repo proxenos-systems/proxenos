@@ -477,6 +477,160 @@ async fn egress_policy_registered_on_create_unregistered_on_destroy() {
     );
 }
 
+/// future/0214 clause-1 evidence, LIVE on the container tier: a CONNECT the
+/// sandbox's policy refuses writes `/run/proxenos/egress-refusal`, and the
+/// guest reads exactly one notice line through the read-only control-dir
+/// bind — `group=unlisted reason=destination_not_in_policy` with its gloss —
+/// that never names the refused host.
+///
+/// The host is a syntactically valid name outside the policy, so the proxy
+/// refuses it on POLICY (step 5), never on DNS. The guest's curl reaches the
+/// proxy through the `HTTPS_PROXY` the backend injects; curl's own message
+/// drops the status line's phrase (measured), so nothing here reads it.
+///
+/// Prerequisites (each skips with its reason): a host the container tier
+/// admits ([`should_skip`]), a prebuilt rootfs with curl
+/// (`assets/base-image/Containerfile`) and an entrypoint from this tree.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_connect_writes_the_egress_refusal_file_in_the_container() {
+    let _serial = serial_guard().await;
+    use proxenos_sandbox::ExecCommand;
+    if let Some(reason) = should_skip() {
+        eprintln!(
+            "skipping a_refused_connect_writes_the_egress_refusal_file_in_the_container: {reason}"
+        );
+        return;
+    }
+    let Some(harness) = build_egress_harness().await else {
+        eprintln!(
+            "skipping a_refused_connect_writes_the_egress_refusal_file_in_the_container: \
+             no prebuilt rootfs available"
+        );
+        return;
+    };
+    let (user_id, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
+
+    let mut spec = fixture_spec();
+    spec.networking = NetworkingMode::DnsAllowList(dns_policy());
+    let np_cap = harness
+        .capabilities
+        .issue(
+            CapabilityGrant::NetworkPolicy(dns_policy()),
+            CapabilityBinding::Session(session_id),
+            user_id,
+            session_id,
+            Some(time::OffsetDateTime::now_utc() + time::Duration::hours(1)),
+            "test.network_policy".into(),
+        )
+        .await
+        .unwrap();
+
+    let sandbox = match harness
+        .backend
+        .create(
+            pass,
+            spec,
+            user_id,
+            None,
+            session_id,
+            proxenos_sandbox::EgressCapabilities {
+                network_policy: Some(np_cap.id),
+                ssh_dial: None,
+            },
+        )
+        .await
+    {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!(
+                "skipping a_refused_connect_writes_the_egress_refusal_file_in_the_container: \
+                 backend.create failed: {e}"
+            );
+            return;
+        }
+    };
+
+    let path = format!(
+        "/run/proxenos/{}",
+        proxenos_sandbox::egress::EGRESS_REFUSAL_FILENAME
+    );
+    let backend = harness.backend.clone();
+    let (_u2, _s2, exec_pass) = issue_sandbox_lifecycle(&harness).await;
+    let result = await_handshake_then(&backend, sandbox.id, Duration::from_secs(3), || async {
+        backend
+            .exec_in(
+                exec_pass,
+                sandbox.id,
+                ExecCommand {
+                    argv: vec![
+                        "/bin/sh".into(),
+                        "-c".into(),
+                        "curl -sS --max-time 20 -o /dev/null https://not-in-policy.example/".into(),
+                    ],
+                    env: vec![],
+                    cwd: None,
+                    stdin: None,
+                    capture_stdout: true,
+                    capture_stderr: true,
+                    wall_time: Duration::from_secs(30),
+                },
+            )
+            .await
+    })
+    .await;
+    let Some(result) = result else {
+        eprintln!(
+            "skipping a_refused_connect_writes_the_egress_refusal_file_in_the_container: \
+             handshake timeout"
+        );
+        return;
+    };
+    let report = match result {
+        Ok(report) => report,
+        Err(e) => {
+            eprintln!(
+                "skipping a_refused_connect_writes_the_egress_refusal_file_in_the_container: \
+                 exec_in failed (likely rootfs missing 4.4c-1 entrypoint): {e}"
+            );
+            return;
+        }
+    };
+    // Logged, never asserted: curl's message is not the notice.
+    eprintln!(
+        "egress refusal (container): curl → exit {:?}, stderr {:?}",
+        report.exit_code,
+        String::from_utf8_lossy(report.stderr.as_deref().unwrap_or_default())
+    );
+
+    // The proxy publishes the line before it answers, so it is there now.
+    let (code, notice) = sh_in(&harness, sandbox.id, &format!("cat {path}")).await;
+    assert_eq!(code, Some(0), "the guest reads {path}");
+    assert_eq!(
+        notice.lines().count(),
+        1,
+        "exactly one notice line, got {notice:?}"
+    );
+    assert!(
+        notice.starts_with("proxenos-egress-refusal/1 at="),
+        "notice grammar, got {notice:?}"
+    );
+    assert!(
+        notice.contains(" group=unlisted reason=destination_not_in_policy meaning=\""),
+        "notice names the group and reason, got {notice:?}"
+    );
+    assert!(
+        !notice.contains("not-in-policy"),
+        "the notice must never name the refused host, got {notice:?}"
+    );
+
+    let (_u, _s, pass_destroy) = issue_sandbox_lifecycle(&harness).await;
+    harness
+        .backend
+        .destroy(pass_destroy, sandbox.id, "test cleanup".into())
+        .await
+        .unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn create_destroy_round_trip() {
     let _serial = serial_guard().await;
@@ -954,34 +1108,16 @@ async fn reconcile_orphans_alive_survivor_as_backend_unreachable() {
     let _ = child.wait();
 }
 
-/// 4.4d: replaces the no-op `credential_injection_smoke` from
-/// 4.4c-1. Walks the full broker enrollment + handle issuance +
-/// sandbox creation path with `EnvValue::Credential` and verifies
-/// the create() call completes (or skips gracefully on
-/// kernel-feature mismatch).
-///
-/// Does NOT verify the H.3 create-time invariant (credential bytes
-/// never reach the OCI spec / cmdline) — that is enforced
-/// deterministically by the `split_env` unit tests in
-/// `src/backend/native_linux.rs`. This test stays focused on the
-/// happy-path shape of the `EnvValue::Credential` resolution flow.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn credential_injection_writes_env() {
-    let _serial = serial_guard().await;
+/// Enrolls a credential and issues a session handle that may inject it as
+/// `MY_SECRET`, so a create registers pending credentials.
+async fn issue_env_inject_handle(
+    harness: &Harness,
+    user_id: UserId,
+    session_id: SessionId,
+) -> proxenos_types::HandleId {
     use proxenos_capabilities::{CapabilityBinding, CapabilityGrant, CredentialOperation};
     use proxenos_credentials::{Broker, CredentialKind, Secret};
-    use proxenos_sandbox::spec::{EnvEntry, EnvValue};
     use std::time::Duration as StdDuration;
-
-    if let Some(reason) = should_skip() {
-        eprintln!("skipping credential_injection_writes_env: {reason}");
-        return;
-    }
-    let Some(harness) = build_harness().await else {
-        eprintln!("skipping credential_injection_writes_env: no rootfs");
-        return;
-    };
-    let (user_id, session_id, _pass) = issue_sandbox_lifecycle(&harness).await;
 
     // Mint a CredentialManage capability so the broker's enroll()
     // check passes.
@@ -1061,7 +1197,7 @@ async fn credential_injection_writes_env() {
         .await
         .unwrap();
 
-    let handle = harness
+    harness
         .broker
         .issue_handle(
             use_pass,
@@ -1074,13 +1210,44 @@ async fn credential_injection_writes_env() {
             session_id,
         )
         .await
-        .unwrap();
+        .unwrap()
+        .id
+}
+
+/// 4.4d: replaces the no-op `credential_injection_smoke` from
+/// 4.4c-1. Walks the full broker enrollment + handle issuance +
+/// sandbox creation path with `EnvValue::Credential` and verifies
+/// the create() call completes (or skips gracefully on
+/// kernel-feature mismatch).
+///
+/// Does NOT verify the H.3 create-time invariant (credential bytes
+/// never reach the OCI spec / cmdline) — that is enforced
+/// deterministically by the `split_env` unit tests in
+/// `src/backend/native_linux.rs`. This test stays focused on the
+/// happy-path shape of the `EnvValue::Credential` resolution flow.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn credential_injection_writes_env() {
+    let _serial = serial_guard().await;
+    use proxenos_capabilities::CredentialOperation;
+    use proxenos_sandbox::spec::{EnvEntry, EnvValue};
+
+    if let Some(reason) = should_skip() {
+        eprintln!("skipping credential_injection_writes_env: {reason}");
+        return;
+    }
+    let Some(harness) = build_harness().await else {
+        eprintln!("skipping credential_injection_writes_env: no rootfs");
+        return;
+    };
+    let (user_id, session_id, _pass) = issue_sandbox_lifecycle(&harness).await;
+
+    let handle = issue_env_inject_handle(&harness, user_id, session_id).await;
 
     let mut spec = fixture_spec();
     spec.env = vec![EnvEntry {
         name: "MY_SECRET".into(),
         value: EnvValue::Credential {
-            handle_id: handle.id,
+            handle_id: handle,
             operation: CredentialOperation::EnvInject("MY_SECRET".into()),
         },
     }];
@@ -1495,6 +1662,30 @@ async fn seccomp_blocks_keyctl() {
         Some(0),
         "expected probe exit 0 (EPERM observed); stderr: {stderr}"
     );
+}
+
+/// The seccomp profile must refuse `clone` with any `CLONE_NEW*` flag
+/// (future/0159) while fork, threads and posix_spawn keep working, AS
+/// LOADED by libcontainer into a real container sandbox. The probe's rows
+/// tell a seccomp refusal (`EPERM`) from the kernel's own (`EINVAL`) without
+/// depending on this host's userns policy; its last row is a real nested
+/// `clone(CLONE_NEWUSER)`, which a rootless container could otherwise make.
+/// This is future/0159's close proof: a profile-shape test alone passes
+/// even when libcontainer drops the rule.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn seccomp_blocks_clone_namespace_flags() {
+    let _serial = serial_guard().await;
+    let Some(report) = exec_probe("clone-ns", |_spec| {}).await else {
+        return;
+    };
+    let stderr = String::from_utf8_lossy(report.stderr.as_deref().unwrap_or(&[])).into_owned();
+    assert_eq!(
+        report.exit_code,
+        Some(0),
+        "expected probe exit 0 (every clone row as expected); stderr: {stderr}"
+    );
+    // The rows, for the record: a pass prints what each clone returned.
+    eprintln!("{stderr}");
 }
 
 /// A write to the rootfs must be denied. Probe expects EROFS (the
@@ -1978,6 +2169,125 @@ async fn a_failed_created_append_tears_the_container_down() {
         let path = harness.state_dir.join(dir).join(id.to_string());
         assert!(!path.exists(), "{} must be removed", path.display());
     }
+    crate::lifecycle_parity::assert_torn_down(&*harness.backend, id).await;
+    for kind in [
+        "sandbox.created",
+        "sandbox.destroyed",
+        "sandbox.unexpected_termination",
+    ] {
+        let entries = harness
+            .audit
+            .query(AuditQuery {
+                since_sequence: None,
+                limit: None,
+                event_kind: Some(kind.into()),
+                actor_user: None,
+                actor_session: None,
+                actor_task: None,
+                actor_sandbox: None,
+            })
+            .await
+            .unwrap();
+        assert!(entries.is_empty(), "no {kind} for a rolled-back create");
+    }
+}
+
+/// owed/release-readiness/t11/03, live: a create whose `pidfd_open` fails
+/// AFTER the container is running and its row inserted tears the container
+/// down. Pre-fix the `?` returned with the container running unsupervised,
+/// the row ACTIVE, the pending nonce and credentials held and the three dirs
+/// on disk, until the next start's reconcile.
+///
+/// The rollback stops the container and closes the row on the stop's
+/// observation (`Killed { 9 }`), with no audit entry: the caller gets `Err`
+/// and never learns the id.
+///
+/// Discrimination: with the rollback removed from the pidfd arm (back to `?`),
+/// the row reads ACTIVE and the init is alive.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_pidfd_open_tears_the_container_down() {
+    use proxenos_capabilities::CredentialOperation;
+    use proxenos_sandbox::spec::{EnvEntry, EnvValue};
+
+    let _serial = serial_guard().await;
+    if let Some(reason) = should_skip() {
+        eprintln!("skipping a_failed_pidfd_open_tears_the_container_down: {reason}");
+        return;
+    }
+    let Some(harness) = build_harness().await else {
+        eprintln!("skipping a_failed_pidfd_open_tears_the_container_down: no prebuilt rootfs");
+        return;
+    };
+    let (owner, session_id, pass) = issue_sandbox_lifecycle(&harness).await;
+    // A brokered env entry, so the create registers pending credentials.
+    // One user and session own the credential, the pass and the create.
+    let handle = issue_env_inject_handle(&harness, owner, session_id).await;
+    let mut spec = fixture_spec();
+    spec.env = vec![EnvEntry {
+        name: "MY_SECRET".into(),
+        value: EnvValue::Credential {
+            handle_id: handle,
+            operation: CredentialOperation::EnvInject("MY_SECRET".into()),
+        },
+    }];
+    harness.backend.fail_pidfd_open_for_tests();
+
+    let result = harness
+        .backend
+        .create(
+            pass,
+            spec,
+            owner,
+            None,
+            session_id,
+            proxenos_sandbox::EgressCapabilities::default(),
+        )
+        .await;
+    let rows = SandboxStore::new(harness.pool.clone())
+        .list_sandboxes(owner, true)
+        .await
+        .unwrap();
+    let Some(record) = rows.first() else {
+        // Under the live-gate switch a create that never reached the seam is
+        // a failure, never a skip: the pin would stop guarding the arm.
+        assert!(
+            std::env::var_os("PROXENOS_REQUIRE_LIVE_SANDBOX").is_none(),
+            "PROXENOS_REQUIRE_LIVE_SANDBOX is set, but create failed before the row \
+             existed, so the pidfd arm was never reached: {result:?}"
+        );
+        eprintln!(
+            "skipping a_failed_pidfd_open_tears_the_container_down: create failed before \
+             the row existed (a kernel-feature mismatch here): {result:?}"
+        );
+        return;
+    };
+    let pid: i32 = record
+        .backend_handle
+        .as_deref()
+        .and_then(|h| h.parse().ok())
+        .expect("the row carries the init pid");
+    // A red run must not leave a parked container behind on the gate box.
+    let _reaper = KillOnDrop(pid);
+    let err = result.expect_err("the pidfd_open was failed");
+    assert!(err.to_string().contains("pidfd_open"), "{err}");
+    let id = record.sandbox.id;
+    assert_eq!(
+        record.sandbox.termination_reason,
+        Some(proxenos_sandbox::sandbox::TerminationReason::Killed { signal: 9 }),
+        "the rollback closes the row on its observation"
+    );
+    assert!(!proc_alive(pid), "the init must be dead");
+    for dir in [
+        harness.state_dir.join("sandbox-state").join(id.to_string()),
+        harness.state_dir.join("sandboxes").join(id.to_string()),
+        harness
+            .state_dir
+            .join("sandbox-sockets")
+            .join(id.to_string()),
+    ] {
+        assert!(!dir.exists(), "{} must be removed", dir.display());
+    }
+    // The pending nonce and credentials, among the rest.
     crate::lifecycle_parity::assert_torn_down(&*harness.backend, id).await;
     for kind in [
         "sandbox.created",

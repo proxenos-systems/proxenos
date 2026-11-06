@@ -1,0 +1,19 @@
+diff --git a/spikes/iroh-mesh/src/bin/coord_publish.rs b/spikes/iroh-mesh/src/bin/coord_publish.rs
+index 3a206fd3..30e17fd0 100644
+--- a/spikes/iroh-mesh/src/bin/coord_publish.rs
++++ b/spikes/iroh-mesh/src/bin/coord_publish.rs
+@@ -329,13 +329,7 @@ async fn main() -> anyhow::Result<()> {
+                 .map_err(|e| anyhow::anyhow!("--previous {}: {e}", path.display()))?;
+             // A baseline that is not older is a stated-intent error, so it
+             // exits 2 like the other refusals, never 1 (the runbook's reading).
+-            match revocations(&previous, &candidate) {
+-                Ok(revoking) => (previous.epoch, revoking),
+-                Err(e) => {
+-                    eprintln!("{e}");
+-                    std::process::exit(2);
+-                }
+-            }
++            (previous.epoch, revocations(&previous, &candidate)?)
+         }
+         None => (0, Revocations::default()),
+     };

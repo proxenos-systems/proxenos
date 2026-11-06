@@ -1,0 +1,17 @@
+diff --git a/crates/proxenos-sandbox/src/backend/seccomp.rs b/crates/proxenos-sandbox/src/backend/seccomp.rs
+index 4196807a..f88e2708 100644
+--- a/crates/proxenos-sandbox/src/backend/seccomp.rs
++++ b/crates/proxenos-sandbox/src/backend/seccomp.rs
+@@ -129,6 +129,12 @@ pub fn default_profile() -> Result<LinuxSeccomp, OciSpecError> {
+                 .value_two(CLONE_NAMESPACE_FLAGS)
+                 .op(LinuxSeccompOperator::ScmpCmpMaskedEq)
+                 .build()?,
++            LinuxSeccompArgBuilder::default()
++                .index(0usize)
++                .value(0u64)
++                .value_two(0x80u64)
++                .op(LinuxSeccompOperator::ScmpCmpMaskedEq)
++                .build()?,
+         ])
+         .build()?;
+ 

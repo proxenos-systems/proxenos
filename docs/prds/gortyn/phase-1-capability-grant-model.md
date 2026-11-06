@@ -743,6 +743,9 @@ phase of its own); any snapshot format change.
   one config edit away from disabling the freshness gate entirely. The default
   tightening when coordinator carriage is enabled is untouched and still rides
   that carriage. Full text: ADR 0029 decision 4's 2026-08-17 amendment.*
+  *(Dated note, 2026-10-30, release-readiness/T13h: `future/0150` keys the stale
+  row per requesting sandbox within the class; ADR 0029 carries the current
+  wording. This text stands as the decision at the time.)*
 - ~~A `device_uuid` enrollment grammar~~ — **RESOLVED by ADR 0030
   (2026-08-09)**: device identity returns to ADR 0011's phone-minted canonical
   UUID at cert/snapshot v3, dissolving the grammar question into the identity

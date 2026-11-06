@@ -51,7 +51,25 @@
 #   - markers: no session-derived text reaches a posted comment with `<!--`
 #     in it, from any field, `file` included (strip once instead of to a fixed
 #     point → the nested form rebuilds the marker; drop the escape → the
-#     entity form does; leave `file` unsanitized → it carries one verbatim).
+#     entity form does; leave `file` unsanitized → it carries one verbatim);
+#   - credentials: a final message holding the OAuth token or a GitHub or
+#     Anthropic credential shape posts only a withheld status, no review, and
+#     exits 1 (never withhold → each Credentials test fails; drop the
+#     unwrapping, the JSON decoding or the rendering → a split, `\u0073`-escaped
+#     or markdown-escaped one passes; match the whole token only → a
+#     fragment of it passes;
+#     drop the token comparison → a token that is not credential-shaped
+#     passes; keep the findings → they are posted inline; read the token
+#     without popping it → gh inherits it); a shape needs a body after
+#     `sk-ant-` or `github_pat_` (bare prefixes → a review naming them is
+#     withheld), and a token shorter than the window is never compared
+#     (compare it → a placeholder GH_TOKEN withholds ordinary prose); the
+#     rendered view strips every `*`, `` ` `` and `~` and a second view every
+#     `_` too, over-stripping on purpose until a GFM renderer (pair runs by
+#     hand → `**s*k***-ant-` passes; no `_` view → `sk-_ant_-` passes; only
+#     the `_` view → a `*`-split `github_pat_` passes; no `_`-collapsed view →
+#     `_ghp_\\_…` passes), so a glob that reads as
+#     a shape is withheld (pinned as the accepted false withhold).
 import contextlib
 import io
 import json
@@ -62,6 +80,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import report  # noqa: E402
@@ -579,26 +598,37 @@ class Guarded(unittest.TestCase):
         self.assertIn("**Claude review did not complete** for `ccccccc`", calls[0][-1])
 
 
+def run_files(tmp, result):
+    """The files the workflow hands main(), for a session whose final message
+    is `result`; returns main()'s arguments without --post."""
+    exec_file = os.path.join(tmp, "exec.json")
+    messages = [{"type": "system", "subtype": "init", "model": "claude-opus-5-5"}]
+    messages += msg("Bash", {"command": "git diff a..b"}, DIFF)
+    messages.append({"type": "result", "result": result, "permission_denials": []})
+    json.dump(messages, open(exec_file, "w"))
+    expected = os.path.join(tmp, "expected.txt")
+    open(expected, "w").write("tools/x.sh\ndocs/new.md\ngone.txt\nimg.png\n")
+    diff = os.path.join(tmp, "pinned.diff")
+    open(diff, "w").write(DIFF)
+    return ["--exec-file", exec_file, "--expected", expected, "--diff", diff, "--repo", "o/r", "--pr", "7",
+            "--sha", "b" * 40, "--base", "a" * 40, "--kind", "full", "--model", "m", "--effort", "medium",
+            "--conclusion", "success", "--run-url", "http://run", "--run-id", "42",
+            "--status-out", os.path.join(tmp, "status.md")]
+
+
+# Findings.RESULT without its GitHub token: a credential withholds the review.
+CLEAN_RESULT = Findings.RESULT.replace("ghp_" + "a" * 36, "a token")
+
+
 class Main(unittest.TestCase):
     def test_end_to_end_dry_run_and_post(self):
         with tempfile.TemporaryDirectory() as tmp:
-            exec_file = os.path.join(tmp, "exec.json")
-            messages = [{"type": "system", "subtype": "init", "model": "claude-opus-5-5"}]
-            messages += msg("Bash", {"command": "git diff a..b"}, DIFF)
-            messages.append({"type": "result", "result": Findings.RESULT, "permission_denials": []})
-            json.dump(messages, open(exec_file, "w"))
-            expected = os.path.join(tmp, "expected.txt")
-            open(expected, "w").write("tools/x.sh\ndocs/new.md\ngone.txt\nimg.png\n")
-            diff = os.path.join(tmp, "pinned.diff")
-            open(diff, "w").write(DIFF)
-            status = os.path.join(tmp, "status.md")
+            args = run_files(tmp, CLEAN_RESULT)
+            status, expected = args[-1], args[3]
             calls = []
             def run(args, stdin=None):
                 calls.append(args[:4])
                 return 0, "", ""
-            args = ["--exec-file", exec_file, "--expected", expected, "--diff", diff, "--repo", "o/r", "--pr", "7",
-                    "--sha", "b" * 40, "--base", "a" * 40, "--kind", "full", "--model", "m", "--effort", "medium",
-                    "--conclusion", "success", "--run-url", "http://run", "--run-id", "42", "--status-out", status]
             self.assertEqual(report.main(args + ["--post"], run=run), 0)
             self.assertEqual(calls, [["api", "-X", "POST", "repos/o/r/pulls/7/reviews"], ["pr", "comment", "7", "--repo"]])
             out = open(status).read()
@@ -610,6 +640,233 @@ class Main(unittest.TestCase):
             open(expected, "a").write("unread.rs\n")
             self.assertEqual(report.main(args, run=run), 1)
             self.assertIn("- `unread.rs`", open(status).read())
+
+
+class Credentials(unittest.TestCase):
+    """A final message that holds the OAuth token or a credential shape posts
+    only a withheld status and fails (the backstop behind the workflow's pin
+    step)."""
+    TOKEN = "oauth-" + "Q" * 40  # not credential-shaped: only the comparison finds it
+
+    def test_each_shape_holds_one(self):
+        for text in ("ghp_" + "a" * 20, "gho_" + "b" * 30, "ghs_" + "c" * 36, "ghu_" + "d" * 20, "ghr_" + "e" * 20,
+                     "github_pat_11ABCDEFG", "sk-ant-oat01-cut", "x sk-ant-api03-test-key"):
+            self.assertTrue(report.holds_credential(f"Summary. {text} end"), text)
+        for text in ("ghp_" + "a" * 19, "ghx_" + "a" * 30, "gh pr view", "sk-ant", "github_pat"):
+            self.assertFalse(report.holds_credential(f"Summary. {text} end"), text)
+
+    def test_a_named_prefix_is_not_a_credential(self):
+        # A review of this repository's credential code names the prefixes:
+        # without a body of 8 token characters after one, it is posted.
+        for text in ("the broker refuses `sk-ant-oat*`", "CREDENTIAL matches `sk-ant-` and `github_pat_`",
+                     "a sk-ant-oat01 prefix", "github_pat_ tokens", "sk-ant-api03-", "github_pat_1234567"):
+            self.assertFalse(report.holds_credential(f"Summary: {text}."), text)
+        for text in ("sk-ant-oat01-ab", "github_pat_12345678"):
+            self.assertTrue(report.holds_credential(f"Summary: {text}."), text)
+
+    def test_a_glob_suffix_is_withheld_until_a_gfm_renderer(self):
+        # rendered() strips every `*` on purpose (operator, 2026-10-28): a
+        # glob that then reads as a shape is withheld. This pins the accepted
+        # false withhold; the follow-up that renders with a real GFM parser
+        # turns these into posts.
+        for text in ("`sk-ant-oat*`-prefixed tokens", "sk-ant-oat*-prefixed and sk-ant-api*-prefixed",
+                     "sk-ant-oat*_style"):
+            self.assertTrue(report.holds_credential(f"Summary: {text}."), text)
+        # A glob that leaves no 8-character body is still posted.
+        for text in ("refuses `sk-ant-oat*` and `sk-ant-api*` alike", "a `github_pat_*`-shaped token",
+                     "`sk-ant-api03-*` keys"):
+            self.assertFalse(report.holds_credential(f"Summary: {text}."), text)
+        self.assertEqual(report.rendered("sk-ant-oat*-prefixed"), "sk-ant-oat-prefixed")
+        self.assertEqual(report.rendered("**s*k***-ant-oat01-cut"), "sk-ant-oat01-cut")
+        self.assertEqual(report.rendered("github_pat_x_y"), "github_pat_x_y")
+
+    def test_a_credential_split_across_links_is_withheld(self):
+        # GitHub shows adjacent links' text as one run; the destinations are
+        # not shown. Inline `](…)` (one level of balanced parentheses in the
+        # destination), reference `][…]` and definition lines.
+        token = self.TOKEN
+        chunks = [token[i:i + 20] for i in range(0, len(token), 20)]
+        self.assertTrue(all(len(report.alnum(c)) < report.TOKEN_WINDOW for c in chunks))
+        for form in ("".join(f"[{c}](a)" for c in chunks),
+                     "".join(f"[{c}][1]" for c in chunks) + "\n\n[1]: a",
+                     "[sk-ant-oat](a)[01-cutcutcut](a)", "[sk-ant-oat][x][01-cutcutcut][x]\n\n[x]: https://a.invalid",
+                     "[sk-ant-oat](a(b))[01-cutcutcut](a)",
+                     # A definition line, not shown, between two halves the
+                     # window reads as one once whitespace is dropped.
+                     "\n\n[1]: a\n\n".join(chunks)):
+            self.assertTrue(report.holds_credential(f"Summary: {form}", token), form)
+
+    def test_decoding_or_hidden_characters_never_reshape_link_syntax(self):
+        # The link step reads the text as written, before any decoding or
+        # invisible-character strip: a named `&rpar;` in a destination is not
+        # a parenthesis to GitHub, and a line that starts with an entity or an
+        # invisible mark before `[a]:` is a paragraph it shows, not a
+        # definition (the pre-check of 9d6d6b27's reordering).
+        for form in ("[sk-ant-oat](x&rpar;y)[01-cutcutcut](a)", "[sk-ant-oat](x&lpar;y)[01-cutcutcut](a)",
+                     "\n\n&lsqb;a]: [sk-ant-oat](a)[01-cutcutcut](a)",
+                     "\n\n&ZeroWidthSpace;[a]: [sk-ant-oat](a)[01-cutcutcut](a)",
+                     "\n\n\ufe0f[a]: [sk-ant-oat](a)[01-cutcutcut](a)",
+                     "\n\n\u034f[a]: [sk-ant-oat](a)[01-cutcutcut](a)"):
+            self.assertTrue(report.holds_credential(f"Summary:{form}"), repr(form))
+        self.assertTrue(report.holds_credential("Summary: ghp_AAAAAAAAAAAA[](x&rpar;y)BBBBBBBBBBBB"))
+
+    def test_link_syntax_github_shows_is_still_read(self):
+        # The links=False view: an undefined `][label]`, a `](…)` with no
+        # `[` and a definition-shaped line inside a paragraph are shown.
+        for form in ("[x][s*k*-ant-oat01-cutcutcut]", "](s*k*-ant-oat01-cutcutcut)",
+                     "para\n[a]: s*k*-ant-oat01-cutcutcut"):
+            self.assertTrue(report.holds_credential(f"Summary: {form}"), form)
+
+    def test_known_residual_a_destination_nested_two_deep_is_posted(self):
+        """KNOWN RESIDUAL of the interim over-strip (maintainer's ruling on
+        #770, 2026-10-28; review finding 40809390514/2): LINK_DEST takes one
+        level of balanced parentheses, cmark-gfm takes 32, so
+        `[sk-ant-oat](a(b(c)))[01-cutcutcut](a)`, two adjacent links on
+        GitHub showing `sk-ant-oat01-cutcutcut`, is posted. Deeper patterns
+        tried in this round regressed other inputs. This pins the current,
+        posted behaviour; the GitHub-renderer follow-up flips it."""
+        for form in ("[sk-ant-oat](a(b(c)))[01-cutcutcut](a)", "[sk-ant-oat](a(b(c(d))))[01-cutcutcut](a)"):
+            self.assertFalse(report.holds_credential(f"Summary: {form}"), form)
+
+    def test_known_residual_an_image_splitting_a_shape_is_posted(self):
+        """KNOWN RESIDUAL of the interim over-strip (maintainer's ruling on
+        #770, 2026-10-28; review finding 40809390514/3): an image shows no
+        text, but its `!` survives the stripped view, so a shape split by one
+        (`sk-ant-oat01![](a)-cutcutcut`) is posted. A known token is still
+        caught by the 24-character window. Dropping the `!` before the link
+        step regressed other inputs (`![a]: …` lines, `]![…]`). This pins the
+        current, posted behaviour; the GitHub-renderer follow-up flips it."""
+        for form in ("sk-ant-oat01![](a)-cutcutcut", "sk-ant-oat01![x](a)-cutcutcut"):
+            self.assertFalse(report.holds_credential(f"Summary: {form}"), form)
+        token = self.TOKEN
+        pieces = [token[i:i + 20] for i in range(0, len(token), 20)]
+        self.assertTrue(all(len(report.alnum(p)) < report.TOKEN_WINDOW for p in pieces))
+        self.assertTrue(report.holds_credential("Summary: " + "![](a)".join(pieces), token))
+
+    def test_known_residual_a_real_link_inside_a_non_link_span_is_posted(self):
+        """KNOWN RESIDUAL of the interim over-strip (maintainer's ruling on
+        #770, 2026-10-28; review finding 40809390514/1): a real link inside a
+        span that is not a link,
+        `[x](a b [sk-ant-oat](c)[01-cutcutcut](c))`, is shown by GitHub as a
+        contiguous `sk-ant-oat01-cutcutcut`, but the links=True view drops
+        the whole outer `](…)` and the links=False view keeps `](c)[`. This
+        pins the current, posted behaviour; the follow-up that renders with
+        GitHub's own /markdown flips it to withheld."""
+        for form in ("[x](a b [sk-ant-oat](c)[01-cutcutcut](c))", "[x][a [sk-ant-oat](c)[01-cutcutcut](c)]"):
+            self.assertFalse(report.holds_credential(f"Summary: {form}"), form)
+
+    def test_an_invisible_character_or_named_entity_split_is_withheld(self):
+        # GitHub shows nothing for these, so the token reads whole.
+        for mark in ("&ZeroWidthSpace;", "&zwj;", "&shy;", "&lrm;", "\u200e", "\u200f", "\u2060", "\u2061",
+                     "\u2062", "\u2063", "\u2064", "\u034f", "\u061c", "\u180e", "\ufe0f", "\U000e0100"):
+            for form in (f"sk-ant-oat01{mark}-cutcut", f"gh{mark}p_" + "a" * 36):
+                self.assertTrue(report.holds_credential(f"Summary: {form}."), repr(form))
+        token = self.TOKEN
+        self.assertTrue(report.holds_credential("Summary: " + "&ZeroWidthSpace;".join(token[i:i + 10] for i in range(0, len(token), 10)), token))
+
+    def test_only_terminated_entity_references_are_decoded(self):
+        # GitHub decodes `&#53;` and `&copy;` but shows `&#53`, `&lt` and
+        # `&copy` as written (`gh api markdown`, 2026-10-28). Decoding an
+        # unterminated one would eat letters and digits GitHub shows.
+        self.assertEqual(report.rendered("a &#53 b &lt c &copy d &#53; e &copy; f"),
+                         "a &#53 b &lt c &copy d 5 e \u00a9 f")
+        token = "ghs_Ab3dEf7hIj1lMn5pQr9tUv2xYz4BcD6fGh8J"
+        form = ("Summary: ghs_Ab&#3dEf<b></b>&#7hIj&#1lMn&#5p<b></b>Qr&#9tUv&#2xYz<b></b>"
+                "&#4BcD&#6fGh&#8J")
+        self.assertTrue(report.holds_credential(form, token))
+
+    def test_a_token_shorter_than_the_window_is_not_compared(self):
+        # A placeholder GH_TOKEN (a local replay) would otherwise match prose.
+        prose = "The test checks the token path; test coverage is complete."
+        self.assertFalse(report.holds_credential(prose, "test"))
+        # A real run of the prose's own letters, one short of the window:
+        # compared, it would match.
+        short = report.alnum(prose)[:report.TOKEN_WINDOW - 1]
+        self.assertFalse(report.holds_credential(prose, short))
+        # One more letter of the same run is a token the window compares.
+        self.assertTrue(report.holds_credential(prose, report.alnum(prose)[:report.TOKEN_WINDOW]))
+        self.assertTrue(report.holds_credential("x" + "T" * report.TOKEN_WINDOW, "T" * report.TOKEN_WINDOW))
+        with tempfile.TemporaryDirectory() as tmp:
+            args = run_files(tmp, CLEAN_RESULT + "\nThe test passes.")
+            with mock.patch.dict(os.environ, {"GH_TOKEN": "test"}):
+                rc = report.main(args, run=lambda *a, **k: (0, "", ""))
+            self.assertEqual(rc, 0)
+            self.assertNotIn("withheld", open(args[-1]).read())
+
+    def test_the_token_is_found_only_by_comparison(self):
+        result = f"The config holds {self.TOKEN}."
+        self.assertFalse(report.holds_credential(result))
+        self.assertTrue(report.holds_credential(result, self.TOKEN))
+        self.assertFalse(report.holds_credential("clean", self.TOKEN))
+        self.assertFalse(report.holds_credential("clean", ""))
+
+    def test_the_job_token_is_found_without_its_prefix(self):
+        job = "ghs_" + "J" * 36
+        result = f"The remote URL carries {job[4:]}."
+        self.assertFalse(report.holds_credential(result, self.TOKEN))
+        self.assertTrue(report.holds_credential(result, self.TOKEN, job))
+        with tempfile.TemporaryDirectory() as tmp:
+            args = run_files(tmp, Findings.RESULT.replace("ghp_" + "a" * 36, job[4:]))
+            with mock.patch.dict(os.environ, {"GH_TOKEN": job}):
+                rc = report.main(args, run=lambda *a, **k: (0, "", ""))
+            self.assertEqual(rc, 1)
+            self.assertIn("**Claude review withheld**", open(args[-1]).read())
+
+    def test_a_split_or_escaped_credential_is_found(self):
+        # Each form hides from a search of the text as written; the
+        # sanitizer's unwrapping or a ```json block's decoding exposes it.
+        forms = ["sk-<!-- x -->ant-oat01-cut", "gh\u200bp_" + "a" * 30, "sk&#45;ant-oat01-cut",
+                 "oauth-<!-- -->" + "Q" * 40,
+                 '```json\n[{"file": "a", "line": 1, "summary": "\\u0073k-ant-oat01-cut", "failure_scenario": "f"}]\n```',
+                 '```json\n[{"\\u0073k-ant-oat01-cut": 1}]\n```',
+                 # As GitHub renders them: a markdown escape or an empty tag.
+                 "sk\\-ant-oat01-cut", "sk<i></i>-ant-oat01-cut", "gh<b></b>s_" + "a" * 30,
+                 "s*k*-ant-oat01-cut", "sk-*ant*-oat01-cut", "gh`s`_" + "a" * 30,
+                 # Emphasis nested in emphasis, with unequal runs, and `_`
+                 # emphasis (which GitHub shows as one token).
+                 "**s*k*-ant-oat01-cut**", "**s*k***-ant-oat01-cut", "***s*k**-ant-oat01-cut",
+                 "**gh*s***_" + "a" * 30, "sk-_ant_-oat01-cut",
+                 # A github_pat_ token split by `*`: only the view that keeps `_` sees it.
+                 "git*hub*_pat_11ABCDEFGH",
+                 # Emphasis on the prefix, split at the token's own `_`.
+                 "_ghp_\\_" + "A" * 36, "_github_\\_pat_11ABCDEFGH", "_github_<i></i>_pat_11ABCDEFGH",
+                 "_ghs_&#95;" + "a" * 30,
+                 # A fragment of the token, its prefix cut, or spaced out.
+                 "Q" * 30, " ".join("Q" * 30)]
+        for result in forms:
+            self.assertFalse(report.CREDENTIAL.search(result) or self.TOKEN in result, result)
+            self.assertTrue(report.holds_credential(result, self.TOKEN), result)
+
+    def test_main_withholds_inline_and_summary_and_fails(self):
+        result = Findings.RESULT.replace("ghp_" + "a" * 36, self.TOKEN)
+        self.assertIn(self.TOKEN, result)
+        with tempfile.TemporaryDirectory() as tmp:
+            args = run_files(tmp, result)
+            calls, env_seen = [], []
+            def run(args, stdin=None):
+                calls.append(args[:4])
+                env_seen.append(os.environ.get("REVIEW_OAUTH_TOKEN"))
+                return 0, "", ""
+            with mock.patch.dict(os.environ, {"REVIEW_OAUTH_TOKEN": self.TOKEN}):
+                rc = report.main(args + ["--post"], run=run)
+            self.assertEqual(rc, 1)
+            # No review, no inline comment: only the status comment.
+            self.assertEqual(calls, [["pr", "comment", "7", "--repo"]])
+            self.assertEqual(env_seen, [None])
+            out = open(args[-1]).read()
+            self.assertIn("**Claude review withheld**", out)
+            self.assertIn("0 inline finding(s)", out)
+            for absent in (self.TOKEN, "QQQQ", "claude-review reviewed=", "<details>", "I reviewed the range",
+                           "Bad", "docs/new.md:9"):
+                self.assertNotIn(absent, out)
+
+    def test_a_credential_shape_withholds_a_certified_review(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = run_files(tmp, Findings.RESULT)  # its ghp_ token, which redaction alone would hide
+            self.assertEqual(report.main(args, run=lambda *a, **k: (0, "", "")), 1)
+            out = open(args[-1]).read()
+            self.assertIn("**Claude review withheld**", out)
+            self.assertNotIn("claude-review reviewed=", out)
 
 
 class WriteDiffs(unittest.TestCase):

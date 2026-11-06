@@ -5075,6 +5075,9 @@ mod tests {
         fn path(&self) -> proxenos_ipc::PathMetrics {
             proxenos_ipc::PathMetrics::default()
         }
+        fn rx_datagrams(&self) -> u64 {
+            0
+        }
         async fn open_stream(&self) -> Result<Box<dyn MeshStream>, proxenos_ipc::MeshError> {
             Err(proxenos_ipc::MeshError::Stream("stub".into()))
         }
@@ -6991,6 +6994,9 @@ mod tests {
         fn path(&self) -> proxenos_ipc::PathMetrics {
             proxenos_ipc::PathMetrics::default()
         }
+        fn rx_datagrams(&self) -> u64 {
+            0
+        }
         async fn open_stream(&self) -> Result<Box<dyn MeshStream>, proxenos_ipc::MeshError> {
             // Guard dropped before any await (Send-future discipline).
             let next = self.streams.lock().unwrap().pop();
@@ -7149,6 +7155,9 @@ mod tests {
         }
         fn path(&self) -> proxenos_ipc::PathMetrics {
             proxenos_ipc::PathMetrics::default()
+        }
+        fn rx_datagrams(&self) -> u64 {
+            0
         }
         async fn open_stream(&self) -> Result<Box<dyn MeshStream>, proxenos_ipc::MeshError> {
             std::future::pending().await

@@ -1,0 +1,43 @@
+2026-10-30T19:53:59Z INFO: Seed: 862230488
+2026-10-30T19:53:59Z INFO: Loaded 1 modules   (4794 inline 8-bit counters): 4794 [0x563b189bee80, 0x563b189c013a), 
+2026-10-30T19:53:59Z INFO: Loaded 1 PC tables (4794 PCs): 4794 [0x563b189c0140,0x563b189d2ce0), 
+2026-10-30T19:53:59Z #2	INITED cov: 389 ft: 390 corp: 1/162b exec/s: 0 rss: 38Mb
+2026-10-30T19:54:03Z #16384	pulse  cov: 1031 ft: 1839 corp: 236/23Kb lim: 162 exec/s: 4096 rss: 75Mb
+2026-10-30T19:54:08Z #32768	pulse  cov: 1048 ft: 1924 corp: 280/26Kb lim: 162 exec/s: 3640 rss: 98Mb
+2026-10-30T19:54:17Z #65536	pulse  cov: 1051 ft: 1980 corp: 303/28Kb lim: 218 exec/s: 3855 rss: 135Mb
+2026-10-30T19:54:33Z #131072	pulse  cov: 1058 ft: 2065 corp: 338/32Kb lim: 380 exec/s: 3855 rss: 204Mb
+2026-10-30T19:55:07Z #262144	pulse  cov: 1062 ft: 2159 corp: 377/38Kb lim: 912 exec/s: 3912 rss: 339Mb
+2026-10-30T19:56:23Z #524288	pulse  cov: 1071 ft: 2269 corp: 433/56Kb lim: 2335 exec/s: 3640 rss: 470Mb
+2026-10-30T19:58:40Z #1048576	pulse  cov: 1073 ft: 2370 corp: 473/78Kb lim: 4096 exec/s: 3731 rss: 471Mb
+2026-10-30T20:03:15Z #2097152	pulse  cov: 1075 ft: 2429 corp: 508/77Kb lim: 4096 exec/s: 3778 rss: 476Mb
+2026-10-30T20:12:33Z #4194304	pulse  cov: 1078 ft: 2475 corp: 547/76Kb lim: 4096 exec/s: 3768 rss: 477Mb
+2026-10-30T20:31:41Z #8388608	pulse  cov: 1079 ft: 2506 corp: 565/72Kb lim: 4096 exec/s: 3708 rss: 478Mb
+2026-10-30T20:39:00Z #9800210	DONE   cov: 1080 ft: 2517 corp: 573/75Kb lim: 4096 exec/s: 3628 rss: 483Mb
+2026-10-30T20:39:00Z Done 9800210 runs in 2701 second(s)
+2026-10-30T20:39:00Z stat::number_of_executed_units: 9800210
+2026-10-30T20:39:00Z stat::average_exec_per_sec:     3628
+2026-10-30T20:39:00Z stat::new_units_added:          3359
+2026-10-30T20:39:00Z stat::slowest_unit_time_sec:    0
+2026-10-30T20:39:00Z stat::peak_rss_mb:              483
+2026-10-30T20:39:00Z segment 2700s exit 0
+2026-10-30T20:39:00Z INFO: Seed: 610491399
+2026-10-30T20:39:00Z INFO: Loaded 1 modules   (4794 inline 8-bit counters): 4794 [0x562d16435e80, 0x562d1643713a), 
+2026-10-30T20:39:00Z INFO: Loaded 1 PC tables (4794 PCs): 4794 [0x562d16437140,0x562d16449ce0), 
+2026-10-30T20:39:00Z #573	INITED cov: 1080 ft: 2514 corp: 407/59Kb exec/s: 0 rss: 55Mb
+2026-10-30T20:39:03Z #8192	pulse  cov: 1080 ft: 2516 corp: 409/59Kb lim: 3326 exec/s: 4096 rss: 67Mb
+2026-10-30T20:39:05Z #16384	pulse  cov: 1080 ft: 2517 corp: 410/59Kb lim: 3403 exec/s: 3276 rss: 76Mb
+2026-10-30T20:39:10Z #32768	pulse  cov: 1080 ft: 2517 corp: 410/59Kb lim: 3524 exec/s: 3276 rss: 92Mb
+2026-10-30T20:39:21Z #65536	pulse  cov: 1080 ft: 2517 corp: 410/59Kb lim: 3810 exec/s: 3276 rss: 127Mb
+2026-10-30T20:39:41Z #131072	pulse  cov: 1080 ft: 2517 corp: 410/59Kb lim: 4096 exec/s: 3196 rss: 192Mb
+2026-10-30T20:40:24Z #262144	pulse  cov: 1080 ft: 2518 corp: 411/59Kb lim: 4096 exec/s: 3158 rss: 323Mb
+2026-10-30T20:41:49Z #524288	pulse  cov: 1080 ft: 2518 corp: 411/58Kb lim: 4096 exec/s: 3120 rss: 466Mb
+2026-10-30T20:44:39Z #1048576	pulse  cov: 1080 ft: 2518 corp: 411/58Kb lim: 4096 exec/s: 3093 rss: 466Mb
+2026-10-30T20:50:28Z #2097152	pulse  cov: 1080 ft: 2519 corp: 412/57Kb lim: 4096 exec/s: 3048 rss: 469Mb
+2026-10-30T20:54:01Z #2765557	DONE   cov: 1080 ft: 2524 corp: 415/57Kb lim: 4096 exec/s: 3069 rss: 471Mb
+2026-10-30T20:54:01Z Done 2765557 runs in 901 second(s)
+2026-10-30T20:54:01Z stat::number_of_executed_units: 2765557
+2026-10-30T20:54:01Z stat::average_exec_per_sec:     3069
+2026-10-30T20:54:01Z stat::new_units_added:          317
+2026-10-30T20:54:01Z stat::slowest_unit_time_sec:    0
+2026-10-30T20:54:01Z stat::peak_rss_mb:              471
+2026-10-30T20:54:01Z segment 900s exit 0

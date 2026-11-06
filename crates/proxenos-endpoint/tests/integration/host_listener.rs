@@ -100,9 +100,10 @@ async fn host_listener_guard_refuses_a_browser_origin(/* v1.0/8r, Finding A */) 
     let client = reqwest::Client::new();
 
     // A browser `Origin` on the loopback inference endpoint is refused at the
-    // guard — 403, BEFORE dispatch. Dispatch never produces a 403 (its codes are
-    // 400/404/500/502), so a 403 here proves the guard pre-empted routing and no
-    // `route.decided` was emitted. This is the DNS-rebinding-via-browser close.
+    // guard — 403, BEFORE dispatch. Dispatch's only 403 is a grant-plane
+    // refusal after a chain walk (gortyn/1.1), and no pool is registered here,
+    // so a 403 proves the guard pre-empted routing and no `route.decided` was
+    // emitted. This is the DNS-rebinding-via-browser close.
     let r = client
         .post(format!("{base}/v1/messages"))
         .header(reqwest::header::ORIGIN, "https://evil.example")

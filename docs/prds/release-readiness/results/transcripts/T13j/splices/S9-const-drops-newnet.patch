@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agent-entrypoint/src/lib.rs b/crates/proxenos-agent-entrypoint/src/lib.rs
+index b9d32924..2b1b71c3 100644
+--- a/crates/proxenos-agent-entrypoint/src/lib.rs
++++ b/crates/proxenos-agent-entrypoint/src/lib.rs
+@@ -354,7 +354,7 @@ pub const SECCOMP_ALLOWLIST: &[&str] = &[
+ /// reads it; the container tier's OCI profile repeats it as a literal
+ /// (`proxenos-sandbox` reaches this crate only through a dev edge), and the
+ /// profile's tests bind that literal to this constant.
+-pub const CLONE_NAMESPACE_FLAGS: u64 = 0x7E02_0000;
++pub const CLONE_NAMESPACE_FLAGS: u64 = 0x3E02_0000;
+ 
+ /// The in-sandbox address of the egress relay — the loopback listener
+ /// this binary's `--daemon` mode binds and the harness's `http(s)_proxy`

@@ -181,8 +181,8 @@ pub use proxenos_mesh_cert::{
 pub use ssh::{SshAdmission, SshClient, SshDialed, SshHandler, SshOpen};
 #[cfg(feature = "mesh")]
 pub use supervisor::{
-    CoordinatorPeer, GrantSweepClient, KeepaliveConfig, MeshConfig, MeshEvent, MeshStartError,
-    MeshStatusClient, MeshSupervisor, PeerStatus, PeerStatusClient,
+    CoordinatorPeer, GrantSweepClient, HostResumeClient, KeepaliveConfig, MeshConfig, MeshEvent,
+    MeshStartError, MeshStatusClient, MeshSupervisor, PeerStatus, PeerStatusClient,
     REJECTION_ROWS_PER_SOURCE_PER_TICK, RelayAuthClient, StaticPeer, path_kind_str,
 };
 

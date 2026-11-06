@@ -32,12 +32,11 @@ pane's `hw.memsize`, and the recipe editor's list.
 
 **No balloon on any VM backend:**
 
-- **AVF (macOS).** `config.set_memory_size(spec.limits.memory_bytes)`
-  (`crates/proxenos-sandbox/src/backend/native_macos_vm.rs`), with no balloon
-  device. The vendored `arcbox-vz` has `MemoryBalloonDeviceConfiguration`
-  (`VZVirtioTraditionalMemoryBalloonDeviceConfiguration`,
-  `third_party/arcbox-vz/src/device/balloon.rs`) and
-  `add_memory_balloon_device`, but nothing in the tree uses them.
+- **AVF (macOS).** `config.setMemorySize(spec.memory_bytes)`
+  (`crates/proxenos-avf/src/config.rs`), with no balloon device.
+  `objc2-virtualization` generates
+  `VZVirtioTraditionalMemoryBalloonDeviceConfiguration`, but `proxenos-avf`
+  neither enables nor calls it.
 - **Firecracker (Linux VM tier).** `create` issues five API PUTs:
   `/machine-config`, `/boot-source`, `/drives/rootfs`, `/vsock` and
   `/actions`. There is no `/balloon`. `fc_cgroup.rs` already records the
@@ -86,7 +85,7 @@ sandboxes.
    design ruling, not a quiet add. The natural default is the editor's steps:
    4 GiB on hosts up to 32 GiB, 8 GiB up to 64 GiB, 12 GiB above that.
 3. **Optionally, a balloon.** It would let long-lived VMs give memory back:
-   AVF's traditional balloon through `arcbox-vz`, or Firecracker's `/balloon`.
+   AVF's traditional balloon through `proxenos-avf` (a new call), or Firecracker's `/balloon`.
    This interacts with the Firecracker `memory.max` headroom reasoning above,
    and needs a guest-side driver check for each image.
 

@@ -40,9 +40,12 @@ pub struct ExitGate {
     /// observation and returns silently.
     pub destroy_owns_cleanup: AtomicBool,
     /// `true` once `destroy()` has ISSUED a kill (set under
-    /// `cleanup_in_progress` after the kill call returned Ok). A reason
-    /// hint only: a supervisor that later observes the exit records
-    /// `Killed { signal: 9 }` instead of `Graceful`. It decides NOTHING
+    /// `cleanup_in_progress` after the kill call returned Ok; on the AVF
+    /// tier, by a sent-but-unconfirmed stop and by its late-returning
+    /// dispatch, each under the mutex — `native_macos_vm::record_destroy_stop`,
+    /// `late_upgrade` through `store_under_gate`). A reason hint only: a supervisor that later
+    /// observes the exit records `Killed { signal: 9 }` instead of
+    /// `Graceful`. It decides NOTHING
     /// about ownership — that is `destroy_owns_cleanup`, stored only
     /// after destroy has observed the init dead (or proved it
     /// unaddressable). An unconfirmed destroy leaves this true and

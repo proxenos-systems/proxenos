@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+index 4e9d3d1b..a8359537 100644
+--- a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
++++ b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+@@ -485,7 +485,7 @@ async fn run<S, SF, F, Fut>(
+                 // observer, the channels and the egress policy all stay,
+                 // and a destroy() between attempts is the ordinary call.
+                 enforcing = true;
+-                stop_sent |= failure.sent;
++                let _ = failure.sent;
+                 failed_attempts = failed_attempts.saturating_add(1);
+                 let retry_in = backoff(failed_attempts);
+                 tracing::warn!(

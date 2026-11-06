@@ -19,12 +19,15 @@
 #     job's upload failed and the first check refuses.
 # Exit 0 only after the copy; any other outcome changes nothing.
 #
-# Two platform facts this rests on are ASSUMED until the lane's drill shows
-# them (and before Advisories is re-enabled): a job cannot write another
+# Two platform facts this rests on are ASSUMED: a job cannot write another
 # job's log (each log line is attributed to its job; `gh run view --log`
 # prints that job's name first, seen on run 39583578755), and
 # actions/upload-artifact@v4 refuses a second artifact of the same name in
-# one run.
+# one run. Advisories was re-enabled on 2026-11-04 by the operator's ruling,
+# after a drill that passed the happy path (run 41914402338: this script rc 0
+# against the verify job's hash). A happy path tests neither fact. The
+# adversarial drill that does runs after the artifact-action bump
+# (owed/release-readiness/t9/31).
 set -euo pipefail
 
 run="${1:?usage: fetch-verified-lock.sh <run-id> [owner/repo]}"

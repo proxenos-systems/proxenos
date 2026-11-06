@@ -1,0 +1,16 @@
+diff --git a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+index 5bab194f..192ad7a7 100644
+--- a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
++++ b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+@@ -596,9 +596,8 @@ where
+             }
+             Some(VmState::Paused) => {
+                 *paused_seen = true;
+-                if !enforcing {
+-                    return Outcome::Paused;
+-                }
++                let _ = enforcing;
++                return Outcome::Paused;
+                 tokio::time::sleep(Duration::from_millis(100)).await;
+             }
+             Some(VmState::Stopped) => return Outcome::Stopped,

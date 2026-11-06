@@ -1,0 +1,13 @@
+diff --git a/scripts/fuzz.sh b/scripts/fuzz.sh
+index 51172c29..05a04140 100755
+--- a/scripts/fuzz.sh
++++ b/scripts/fuzz.sh
+@@ -114,7 +114,7 @@ extract_seed_archive() {
+   [ -d "$SEED_ARCHIVE_DIR" ] \
+     || instrument "could not make a temp dir for $zip" "check TMPDIR and its free space"
+   python3 -m zipfile -e "$zip" "$SEED_ARCHIVE_DIR" >/dev/null 2>&1 \
+-    || instrument "could not extract $zip" "restore it (git checkout -- $zip); python3 on PATH"
++    || true
+ }
+ 
+ # libFuzzer's count of a corpus directory (see the header).

@@ -1,0 +1,18 @@
+diff --git a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+index 4e9d3d1b..6e9ecf9c 100644
+--- a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
++++ b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+@@ -373,10 +373,10 @@ enum Exit {
+ /// stop, `destroy_sent` is `gate.destroy_signalled`. Pure; `exit_reason_table`
+ /// pins every combination.
+ fn exit_reason(exit: Exit, paused_seen: bool, sent: bool, destroy_sent: bool) -> TerminationReason {
+-    if exit == Exit::Error {
+-        TerminationReason::BackendError("avf error state".into())
+-    } else if paused_seen {
++    if paused_seen {
+         TerminationReason::BackendError("vm entered paused state unexpectedly".into())
++    } else if exit == Exit::Error {
++        TerminationReason::BackendError("avf error state".into())
+     } else if sent || exit == Exit::StopAnswered {
+         TerminationReason::WallClockExceeded
+     } else if destroy_sent {

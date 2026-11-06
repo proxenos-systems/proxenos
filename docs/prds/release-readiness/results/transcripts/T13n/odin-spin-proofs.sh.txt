@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# rr-iroh-bump odin batch: (a) splice S1 (registry iroh 1.2.0, no patch) must
+# read MET; (b) the unspliced head (registry iroh 1.4.1) must read VIOLATED
+# (the control: every selected test passed). Run under fleet-lock.sh.
+set -uo pipefail
+. "$HOME/.fleet-toolchain-env"
+tree="$HOME/fleet/proxenos-rr-iroh-bump"
+patch="$HOME/fleet/rr-iroh-bump-splices/S1-registry-iroh-1.2.0-unpatched.patch"
+cd "$tree" || exit 2
+unspliced_toml=a7b0ae799de8637c156a66a6cef9344872c7427ed34ec94f98057df91efb74b8
+unspliced_lock=3acabc114c63d1c45af4bb0bf50485b00b597bac36546ce9164d92a0a6c1fef4
+spliced_toml=63425bdf92c3d29b1e1b3cc4b0d3f92135c1a2abf4cb1537c92dfee47a0eb4e9
+spliced_lock=84b81709eb27bcb3dc7972b5b9616db4aca9e5acbeda9706e3979e0b8f1a9e7e
+filter='test(/(^|::)relay_outage_does_not_spin$/)'
+check() { # <toml> <lock> <label>
+  local t l; t=$(sha256sum Cargo.toml | cut -d' ' -f1); l=$(sha256sum Cargo.lock | cut -d' ' -f1)
+  if [ "$t" != "$1" ] || [ "$l" != "$2" ]; then echo "HASH MISMATCH at $3: toml=$t lock=$l"; exit 3; fi
+  echo "hash ok: $3"
+}
+spliced=0
+restore() { if [ "$spliced" = 1 ]; then git apply -R "$patch" && spliced=0; fi; }
+trap restore EXIT
+echo "panoptest $(panoptest --version)"; date -u +%FT%TZ; uptime; df -h ~ | tail -1
+check "$unspliced_toml" "$unspliced_lock" unspliced-start
+
+git apply "$patch" && spliced=1
+check "$spliced_toml" "$spliced_lock" spliced
+cargo tree -p proxenos-agora -i iroh --depth 0 -e normal --locked 2>/dev/null | head -1
+echo ">> (a) S1 registry iroh 1.2.0 unpatched — expect MET"
+panoptest run discriminate-ignored --root "$tree" --param package=proxenos-agora --param "filter=$filter"
+echo "(a) exit=$?"
+restore
+check "$unspliced_toml" "$unspliced_lock" unspliced-after-a
+
+cargo tree -p proxenos-agora -i iroh --depth 0 -e normal --locked 2>/dev/null | head -1
+echo ">> (b) control: registry iroh 1.4.1 — expect VIOLATED (all selected passed)"
+panoptest run discriminate-ignored --root "$tree" --param package=proxenos-agora --param "filter=$filter"
+echo "(b) exit=$?"
+date -u +%FT%TZ; df -h ~ | tail -1
+ls -1t "$tree/.panoptest/runs" | head -3

@@ -7,10 +7,12 @@
 #   tools/review/yield.sh <pr>...
 #
 # One row per review run, read from the bot's status comments (`**Claude
-# review** of …`, `… incomplete** for …`, `… did not complete** for …`; the
+# review** of …`, `… incomplete** for …`, `… did not complete** for …`,
+# `… withheld** for …`; the
 # `/review help` reply is not a run): run id, when (UTC), kind (whole PR,
 # commits since, or a `delta` that fell back to the whole PR), the reviewed
-# range, model, effort, state (certified / incomplete / did not complete),
+# range, model, effort, state (certified / incomplete / did not complete /
+# withheld: report.py found a credential in the final message),
 # inline and listed counts; then, from the review threads carrying that run's
 # finding marker (tools/review/report.py), how many have a reply and how many
 # are resolved — `-` for a run from before the markers. A last table gives
@@ -56,7 +58,7 @@ for pr in "$@"; do
     | [ $pages[][]
         | select(.user.login == "github-actions[bot]")
         | (.body | split("\n")[0]) as $head
-        | select($head | test("^\\*\\*Claude review( incomplete| did not complete)?\\*\\* (of|for) "))
+        | select($head | test("^\\*\\*Claude review( incomplete| did not complete| withheld)?\\*\\* (of|for) "))
         | ($head | field("/actions/runs/(?<v>[0-9]+)")) as $run
         | {
             run: $run,
@@ -72,6 +74,7 @@ for pr in "$@"; do
             effort: ($head | field("effort `(?<v>[^`]+)`")),
             state: (if ($head | startswith("**Claude review** ")) then "certified"
                     elif ($head | startswith("**Claude review incomplete** ")) then "incomplete"
+                    elif ($head | startswith("**Claude review withheld** ")) then "withheld"
                     else "did not complete" end),
             inline: ($head | field("(?<v>[0-9]+) inline finding")),
             listed: (if ($head | test("inline finding")) then ($head | field("(?<v>[0-9]+) listed in the summary") | if . == "-" then "0" else . end) else "-" end),
@@ -80,7 +83,7 @@ for pr in "$@"; do
     | (.[] | "| #\($pr) | \(.run) | \(.when) | \(.kind) | `\(.range)` | \(.model) | \(.effort) | \(.state) | \(.inline) | \(.listed) | "
              + (if .threads == null then "- | - | - |"
                 else "\(.threads | length) | \(.threads | map(select(.replied)) | length) | \(.threads | map(select(.resolved)) | length) |" end)),
-      "\u001f| #\($pr) | \(length) | \(map(select(.state == "certified")) | length) | \(map(select(.state == "incomplete")) | length) | \(map(select(.state == "did not complete")) | length) |"')
+      "\u001f| #\($pr) | \(length) | \(map(select(.state == "certified")) | length) | \(map(select(.state == "incomplete")) | length) | \(map(select(.state == "did not complete")) | length) | \(map(select(.state == "withheld")) | length) |"')
   runs+=$(grep -v $'^\037' <<<"$out" || true)$'\n'
   summary+=$(grep $'^\037' <<<"$out" | tr -d $'\037')$'\n'
 done
@@ -89,6 +92,6 @@ echo '| PR | run | when (UTC) | kind | reviewed | model | effort | state | inlin
 echo '|---|---|---|---|---|---|---|---|---|---|---|---|---|'
 printf '%s' "$runs" | grep . || true
 echo
-echo '| PR | rounds | certified | incomplete | did not complete |'
-echo '|---|---|---|---|---|'
+echo '| PR | rounds | certified | incomplete | did not complete | withheld |'
+echo '|---|---|---|---|---|---|'
 printf '%s' "$summary" | grep .

@@ -135,7 +135,9 @@ See also `docs/architecture/identity.md`, `crates/proxenos-audit/`,
   plane's VERDICT kinds, all-`None` actors with attribution IN-PAYLOAD (the
   `mesh.inference_denied` discipline: two of the three enforcement points act
   for a foreign principal the actor columns cannot express, and the third sits
-  on a listener with no caller auth by design); `enforcement_point`
+  on a listener with no caller auth by design) (since gortyn/5.3 P5-4 and
+  `future/0150`, a verdict a local sandbox's request drew carries that sandbox
+  in `actor_sandbox`; see §grant plane); `enforcement_point`
   (`inference_egress` | `ssh_admission` | `ssh_signing`) is ONE append-only
   field rather than three kinds — the verdict is the event, the point is where
   it happened; `grant.denied`'s `reason` is exactly the
@@ -726,9 +728,16 @@ See also `docs/architecture/capabilities.md`,
   session-scoped: another session's job id reads `not_found` (opacity), the
   per-session ring caps at 256 (finished evicted oldest-first; running never
   evicted — a full-of-running ring refuses the submit), entries drop at
-  session close (running tasks detach; a launch's products are session-bound
-  and cascade with the session), and nothing survives daemon restart —
-  recorded limitations (design-notes decision 4 / `future/0018`).
+  session close (a running launch is signalled like the sync door's exec stop
+  and runs its create to its end; the engine seals the session before its
+  revoke, so no grant is minted for, or by, a closed session after the
+  cascade's snapshot), and nothing survives daemon restart — recorded
+  limitations (design-notes decision 4 / `future/0018`).
+- **A closed session mints no capability** (`owed/release-readiness/t13/11`):
+  `revoke_session_capabilities` seals the session before its snapshot, and
+  every capability mint path refuses a sealed session under the same lock (a
+  credential handle minted from an earlier pass stays unusable;
+  owed/release-readiness/t13/19).
 - **`grant_kind_str` and `binding_kind_str` discriminants are append-only** — they
   appear in row data (`capabilities.grant_kind`,
   `capability_templates.binding_kind`) and in audit payload BLOBs that consumers
@@ -1072,12 +1081,20 @@ See also `docs/architecture/sandboxing.md`,
   `flush_reply = 20` (entrypoint → daemon: the same `flush_id` and the outcome;
   a reply whose id is not the pending one is ignored), sent only when the spec
   carries a harness image, before a stop's kill. The guest's error text is
-  length-bounded and logged escaped, never parsed. New variants extend the
-  oneof with new tag numbers from 21+; never renumber.
+  length-bounded and logged escaped, never parsed. Release-readiness refusal
+  legibility (`future/0214`) added `egress_refusal_notice = 21` (daemon →
+  entrypoint; the egress refusal notice's whole content for the AVF and
+  Firecracker tiers, the egress-notice bullet below; HCS is sent none,
+  `owed/release-readiness/t13/52`; tag 18 stays the SSH notice alone — one file
+  per plane; pinned by `egress_refusal_notice_frame_round_trips_and_pins_tag_21`).
+  New variants extend the oneof with new tag numbers from 22+; never renumber.
 - **The refusal notice says why, and nothing else (gortyn/6.2).** The ssh-agent
   protocol's FAILURE carries no text, so a sandbox learns why the local agent
-  door refused it from ONE file, `/run/proxenos/agent-refusal`, on every tier
-  (`the_refusal_notice_has_one_file_name_on_every_tier`). It holds the door's
+  door refused it from ONE file per plane. This plane's is
+  `/run/proxenos/agent-refusal`, on every tier
+  (`the_refusal_notice_has_one_file_name_on_every_tier`); the egress plane's is
+  its own (the egress-notice bullet below), and neither ever replaces the other
+  (`the_egress_notice_never_replaces_the_ssh_notice_in_either_order`). It holds the door's
   LATEST refusal of ANY reason, per sandbox, as one line:
   `proxenos-agent-refusal/1 at=<RFC 3339 Z> reason=<registered> key=<SHA256
   fingerprint or -> timeout_secs=<n or -> meaning="<fixed gloss>"`. Every field
@@ -1095,14 +1112,53 @@ See also `docs/architecture/sandboxing.md`,
   entrypoint writes a sibling temp name opened `O_CREAT | O_EXCL | O_NOFOLLOW`
   at 0644 and renames it into place, and logs and skips an empty line
   (`refusal_notice_frames_install_the_latest_line_and_ignore_an_empty_one`).
-  The guest `/run/proxenos` tmpfs is `GUEST_RUN_DIR_TMPFS_BYTES`
-  (`MAX_FRAME_BYTES + 4 * 4096`), so tag 17's largest files AND a notice
-  rewrite fit and the frame cap stays the ONE limit an operator meets (P6-10 as
-  amended, S8; `the_guest_run_dir_holds_the_largest_client_files_and_a_notice_rewrite`).
+  The guest `/run/proxenos` tmpfs (AVF and Firecracker; HCS has none) is
+  `GUEST_RUN_DIR_TMPFS_BYTES` (`MAX_FRAME_BYTES + 4 * 4096 + 2 *
+  EGRESS_NOTICE_PAGE_BYTES`, the last the egress notice's largest file,
+  `EGRESS_NOTICE_MAX_BYTES`, rounded up to 4 KiB pages; that bound is derived
+  from the line grammar, the reason and group registries and the gloss bound,
+  never a literal), so tag 17's largest files AND a rewrite of EACH notice fit
+  and the frame cap stays the ONE limit an operator meets (P6-10 as amended, S8,
+  `future/0214`;
+  `the_guest_run_dir_holds_the_largest_client_files_and_a_notice_rewrite`).
   A key a human-in-loop record covers names the file in its comment at `on`
-  (the §Factor-signed grant plane tenant bullet). In a VM every guest process
-  is root, so a forged notice misleads only its forger; the container tier's
-  file is guest-unwritable.
+  (the §Factor-signed grant plane tenant bullet). On a VM tier the file is
+  unforgeable only from outside the guest; the processes of one VM share one
+  trust domain, every one of them root, so a package the agent installed can
+  forge a line the agent reads (`owed/release-readiness/t13/49`). The container
+  tier's file is guest-unwritable.
+- **The egress refusal notice says why, and nothing else (`future/0214`).** A
+  refused CONNECT names its reason in its status line (the CONNECT-passthrough
+  bullet below), which curl, git over HTTPS and cargo do not print, so a
+  refusal that writes a `network.connection_denied` row also publishes the
+  sandbox's egress notice, `/run/proxenos/egress-refusal`, before the refusal
+  is answered (`a_refusal_is_answered_only_after_its_notice_is_published`). It
+  holds one line per (host group, reason) the sandbox has been refused under,
+  in a fixed key order, each with that key's latest `at`:
+  `proxenos-egress-refusal/1 at=<RFC 3339 Z, whole seconds> group=<group id or
+  unlisted> reason=<registered> meaning="<fixed gloss>"`. The group is
+  `EgressGroup::for_target(host, port)` (a group host on port 443) or the
+  literal `unlisted`. Proxenos writes no host, port or guest byte; on a VM tier
+  the file is unforgeable only from outside the guest; the processes of one VM
+  share one trust domain (`owed/release-readiness/t13/49`). Delivery: the
+  container tier writes it into the read-only control-dir bind, never
+  following a link or creating the directory
+  (`a_control_dir_egress_notice_never_follows_a_link_or_creates_its_directory`);
+  AVF and Firecracker get tag 21 from a per-sandbox latest-value slot
+  (`the_slot_reaches_the_guest_as_tag_21_until_unregistered`; on Firecracker,
+  `a_refused_connect_on_firecracker_points_at_the_notice_and_fills_its_slot`,
+  hermetic, its live leg owed, `owed/release-readiness/t13/56`), installed as tag
+  18's file is (`egress_notice_frames_install_their_own_file_and_never_the_ssh_notice`);
+  HCS gets no file, and its status line names its reason with no `why:` pointer
+  (`owed/release-readiness/t13/52`). A refusal decided after `allowed` (a
+  `.mesh` dial failure, a revocation during the connect) writes no line and
+  points at no file. `NETWORK_DENIAL_GLOSSES` is a compile-time bijection with
+  `NETWORK_DENIAL_REASONS`, each gloss at most `NETWORK_DENIAL_GLOSS_MAX_BYTES`
+  bytes of printable ASCII with no `"` or `\`
+  (`network_denial_glosses_cover_every_registered_reason`); the words are UI
+  copy, versioned by the line's first token. `EgressGroup::as_str` ids are
+  append-only: the file exposes them
+  (`ids_are_distinct_lowercase_snake_case_and_all_is_complete`).
 - **PTY attach adds no new authority (v1.0/8.1).** `SandboxAttach` (tag 91) is
   gated exactly like `SandboxExec` (tag 45): a `SandboxExec` capability whose
   name patterns cover the target, plus owner opacity, checked BEFORE the
@@ -1124,18 +1180,29 @@ See also `docs/architecture/sandboxing.md`,
 - **The Proxenos seccomp profile is allow-list, not deny-list.**
   `default_action = SCMP_ACT_ERRNO(EPERM)`; only the syscalls in
   `crates/proxenos-sandbox/src/backend/seccomp.rs::allowed_syscalls()` are
-  permitted. Adding a syscall to the allow-list is a security-sensitive change;
+  permitted, plus `clone` under one argument rule. Adding a syscall to the
+  allow-list is a security-sensitive change;
   reviewers must verify the addition does not enable any of the documented denied
   categories (kernel keyring, eBPF, namespace manipulation, debugger attachment,
   kernel-module loading, swap/reboot/kexec, mount-namespace manipulation,
   io_uring). Removing a syscall is always safe. One syscall carries a non-default
   errno: **`clone3` returns `ENOSYS`, not the default `EPERM`** (a dedicated rule in
   `default_profile`). `clone3` is NOT allow-listed and never succeeds, but glibc's
-  `pthread_create` (≥ 2.34) tries `clone3` first and falls back to the allow-listed
-  `clone` ONLY on `ENOSYS`; without this exception a multithreaded glibc tool (e.g.
-  `git`'s sideband demultiplexer) dies with `EPERM`. This mirrors the
-  Docker/containerd/podman default profiles; do not "simplify" it back to the default
-  `EPERM` (CI guard: `default_profile_returns_enosys_for_clone3`).
+  `pthread_create` (≥ 2.34) tries `clone3` first and falls back to `clone` (allowed
+  without a `CLONE_NEW*` flag) ONLY on `ENOSYS`; without this exception a
+  multithreaded glibc tool (e.g. `git`'s sideband demultiplexer) dies with `EPERM`.
+  This mirrors the Docker/containerd/podman default profiles; do not "simplify" it
+  back to the default `EPERM` (CI guard: `default_profile_returns_enosys_for_clone3`). **`clone` is
+  allowed only without a `CLONE_NEW*` flag** (one `ALLOW` rule: arg 0, `MaskedEq`,
+  mask `0x7E020000` in `valueTwo`, datum 0 in `value` — libcontainer 0.6.0's
+  operand order — so a fork or thread passes and a namespace request falls to the
+  `EPERM` default, as `unshare` does; future/0159). The in-guest filter carries the
+  same rule (`CLONE_NAMESPACE_FLAGS`). Do not move `clone` back to the flat list,
+  and do not express this as a deny rule: libcontainer drops a rule whose action
+  equals the default (CI guards:
+  `default_profile_allows_clone_only_without_namespace_flags`,
+  `profile_as_loaded_refuses_clone_namespace_flags`,
+  `seccomp_blocks_clone_namespace_flags`).
 - **Proxenos's cgroup path depends on whether the daemon runs as root.**
   Set in `oci_spec::build_linux` as `linux.cgroups_path` (4.4b; rootless variant
   4.9). A **root** daemon (`host_uid == 0`) uses the absolute cgroupfs path
@@ -1382,10 +1449,12 @@ See also `docs/architecture/sandboxing.md`,
   `a_failed_row_write_after_an_unaddressable_destroy_says_orphaned` and
   `a_failed_row_write_after_an_observed_vmm_death_says_so`). The
   other three backends consult their stop the same way (Windows `shutdown_uvm`,
-  macOS `stop_vm_async`, Firecracker `killpg` + `wait_for_death`): an error from
-  the stop observation claims nothing and leaves the entry, the supervisor and
-  the row intact. For Firecracker, a failed signal still proceeds to the death
-  observation; only a successful signal sets the reason hint. Linux `/proc`
+  macOS `stop_vm_async`, Firecracker `pidfd_send_signal` + the pidfd's
+  readability): an error from the stop observation claims nothing and leaves
+  the entry, the supervisor and the row intact. For Firecracker, a failed
+  signal other than `ESRCH` (the already-reaped loser shape, which returns
+  without claiming) still proceeds to the death observation; only a successful
+  signal sets the reason hint. Linux `/proc`
   observations parse process names as bytes: non-UTF-8 `comm` is valid. Only
   ENOENT establishes absence; other read or parse failures are unavailable
   evidence, never death or a reaped VMM identity. The `Killed`-means-executed
@@ -1404,9 +1473,9 @@ See also `docs/architecture/sandboxing.md`,
   `proc_stat_accepts_non_utf8_process_names_and_rejects_malformed_fields`,
   `destroy_unreadable_proc_keeps_the_sandbox_active`,
   `unavailable_vmm_identity_is_not_a_reaped_process`, and
-  `destroy_unavailable_vmm_identity_keeps_the_entry_and_observer`. Firecracker's
-  real-child tests `failed_group_kill_does_not_label_a_later_exit_as_destroyed`
-  and `successful_group_kill_sets_the_hint_and_records_one_destroy` distinguish
+  `destroy_unwatchable_pidfd_keeps_the_entry_and_observer`. Firecracker's
+  real-child tests `a_refused_signal_does_not_label_a_later_exit_as_destroyed`
+  and `a_delivered_signal_sets_the_hint_and_records_one_destroy` distinguish
   failed from successful signalling. T15 and both T16 orderings register a real
   egress policy: an unconfirmed destroy retains it, while successful retry or
   supervisor cleanup releases it before an idempotent destroy can mask a leak.
@@ -1453,10 +1522,15 @@ See also `docs/architecture/sandboxing.md`,
   confirmed stop aborts the UVM's accept loops. On AVF a VM that entered `Paused`
   is stopped the same way; while a stop is being enforced, `Paused` is not
   terminal to the state poll. A close the AVF supervisor records follows one
-  precedence: the `Error` state (`BackendError("avf error state")`), then the
-  Paused reason if a Paused VM started the stop, then `WallClockExceeded` if any
-  attempt SENT the stop (a dispatched stop not seen `Stopped` in time; once sent,
-  always sent), else `Graceful`.
+  precedence, decided by one pure function (`vm_supervisor_task::exit_reason`;
+  the arms that close keep no precedence of their own; `exit_reason_table` pins
+  every combination): the `Error` state (`BackendError("avf error state")`), then
+  the Paused reason if any read of the supervisor's loop saw `Paused` (the poll's,
+  the enforcing poll's or the re-read under the gate's; once seen, always seen),
+  then `WallClockExceeded` if a supervisor attempt SENT the stop (a dispatched stop
+  not seen `Stopped` in time; once sent, always sent) or its handler answered, then
+  `Killed { signal: 9 }` if `destroy()`'s stop was sent
+  (`ExitGate.destroy_signalled`), else `Graceful`.
   Accepted residuals:
   - HCS: the observation is only as truthful as the helper. It replies `Ok` when
     both HCS stop calls failed (`owed/release-readiness/t6/04`).
@@ -1510,8 +1584,10 @@ See also `docs/architecture/sandboxing.md`,
   taking the mutex opens a window where both paths can write terminal state, or
   where `destroy()` returns while the supervisor has not actually claimed it.
   `ExitGate.destroy_signalled` is not such a flag: stored under the mutex only
-  after a kill call returned Ok, read under the mutex, and it changes only the
-  REASON the supervisor records, never who records it. The loser rechecks and
+  after a kill call returned Ok, read under the mutex, (on AVF, the stop
+  dispatched — `AvfError::sent` — whether or not its handler answered; a
+  late-returning dispatch stores from its own task, under the same mutex) and it
+  changes only the REASON the supervisor records, never who records it. The loser rechecks and
   becomes an idempotent no-op. **What the winner owns is the ROW, not uniformly the stop or all
   host-state teardown.** Two documented divergences:
   - Native-Linux, pidfd-exit arm: the container already exited, so this arm
@@ -1525,25 +1601,47 @@ See also `docs/architecture/sandboxing.md`,
     `an_ordinary_exit_removes_container_state_once_the_init_is_dead` and the
     live `an_ordinary_exit_leaves_no_container_state`). There is no reconcile
     sweep: state dirs left by earlier versions stay until removed by hand.
-  - Firecracker, the reap split: `destroy()` owns the identity-checked
-    process-group kill when it claims first and the row, while the supervisor
-    retains `Child` and therefore still performs `wait()`. If the wall-clock
-    arm signals first, it releases the gate before that wait; a concurrent
-    `destroy()` may conservatively signal the same still-identical group again
-    before reap. Destroy checks the handle starttime before signalling;
-    the gate does not promise exactly one signal. The `wait()` is deliberately
-    OUTSIDE the gate — it is unbounded (a
+  - Firecracker, the reap split: `destroy()` owns the kill when it claims first
+    and the row, while the supervisor retains `Child` and therefore still
+    performs `wait()`. `destroy()` signals and observes the VMM only through a
+    pidfd opened at spawn while proxd still owned the un-`wait()`ed child
+    (`owed/release-readiness/t11/01`), never by the bare PID: the supervisor
+    reaps ungated, and a pidfd keeps naming that one process after its PID is
+    reused. It signals the process, not its group — the group is the VMM alone
+    (no jailer; the live `live_boot_handshake_exec_and_mac_stack` asserts one
+    member), and a jailer is the trigger to revisit. If the wall-clock arm
+    signals first, it releases the gate before that wait; a concurrent
+    `destroy()` signals the VMM again only if its peek finds it still running;
+    one that already exited is the supervisor's, recorded `WallClockExceeded`;
+    the gate does not promise exactly one signal. The `wait()` is
+    deliberately OUTSIDE the gate — it is unbounded (a
     VMM in uninterruptible sleep, most plausibly behind a hung in-daemon 9p
     backend, never returns) and the gate is what every concurrent `destroy()`
     blocks on. Cgroup removal is supervisor-owned and also outside the gate.
-    `destroy()` checks the handle's identity under the gate BEFORE claiming: a
-    mismatch means the VMM is already reaped and the supervisor is heading for
-    the gate with the real `ExitStatus`, so destroy returns `Ok` WITHOUT
-    claiming (the `future/0087` loser shape — the supervisor writes the row from
-    `classify_exit` and emits `sandbox.unexpected_termination`). Destroy may
-    then return while the supervisor is still in its ungated reap/cgroup
-    removal, so a `get_sandbox` can read an ACTIVE row for a sub-100 ms window;
-    the row converges without operator action.
+    A pidfd that refuses the signal with `ESRCH` means the VMM is already
+    reaped and the supervisor is heading for the gate with the real
+    `ExitStatus`, so destroy returns `Ok` WITHOUT claiming (the `future/0087`
+    loser shape — the supervisor writes the row from `classify_exit` and emits
+    `sandbox.unexpected_termination`). Before signalling, a non-reaping
+    `waitid(P_PIDFD)` peek hands a VMM that already exited on its own (reaped
+    or still a zombie) to the supervisor the same way, so its real status and
+    OOM evidence classify it; an exit between the peek and the signal is still
+    recorded as the kill. A retry after an unconfirmed destroy whose SIGKILL
+    later kills the VMM finds it exited (or reaped) and returns without
+    claiming. The supervisor records `Killed { 9 }` from the hint but audits
+    `sandbox.unexpected_termination`, not `sandbox.destroyed`, so the
+    destroy's capability and reason are not recorded
+    (`owed/release-readiness/t11/06`). Before #762 the reaped case was the
+    same. Death is the pidfd turning readable within
+    `DESTROY_KILL_BOUND`; a timeout or a watch error is unconfirmed (`Err`, the
+    row ACTIVE, the entry and its pidfd kept for the retry). On either loser
+    shape (`ESRCH` or the peek), destroy may return while the supervisor is
+    still in its ungated reap/cgroup removal, so a `get_sandbox` can read an
+    ACTIVE row for a sub-100 ms window; the row converges without operator
+    action. The tier probes for pidfd
+    support at startup (`probe_pidfd`: `pidfd_open` with `PIDFD_NONBLOCK`,
+    Linux 5.10, and a non-reaping `waitid(P_PIDFD)`); a host without it has no
+    micro-VM tier, named in the posture line.
   The `Arc::ptr_eq` "same gate" recheck under the mutex is belt-and-braces,
   not the guard against a replaced sandbox: a `SandboxId` is a fresh v4 UUID
   and every supervisor removes by id, so the entry cannot have been replaced
@@ -1614,8 +1712,12 @@ See also `docs/architecture/sandboxing.md`,
   `Orphaned` / `daemon_restart` via the shared `orphan_active_rows` body;
   identity-mismatch, dead PID, or an unparseable handle ⇒ straight to orphan,
   never a kill at a recycled PID (the youki idiom applied to the VMM process).
-  Every kill is group-scoped (`killpg`), never a raw `kill(pid)`. `destroy` uses
-  the same `killpg` primitive and leaves the reap to the supervisor's `wait()`.
+  Reconcile's kill is group-scoped (`killpg`), never a raw `kill(pid)`; its
+  identity check and its signal are two steps, so a PID reused between them is
+  still signalled — a narrow window, `owed/release-readiness/t11/02` (the
+  follow-on is the per-VM scope's identity-checked `cgroup.kill`). `destroy`
+  signals through the pidfd it took at spawn instead (the reap split) and
+  leaves the reap to the supervisor's `wait()`.
 - **Windows reconcile shuts helper-owned UVMs down before orphaning any row.**
   The AutoStart `proxenos-hcs-helper`, not proxd, owns the HCS handles, so a UVM
   can survive a daemon restart. For every parseable `uvm_<guid>` handle,
@@ -1800,9 +1902,16 @@ See also `docs/architecture/sandboxing.md`,
   (`mesh_unavailable`), 6c this seat's own device (`mesh_self_target`), 6d no pin
   (`mesh_seat_unpinned`) or a pin-store read fault (`internal`, never an absent pin),
   6e the per-sandbox cap (`mesh_stream_limit`, below). Step 8 dials and then verifies
-  the served host keys with `SshPinStore::verify_only`, which never writes a pin: a
-  mismatch, a pin removed after the pre-check, or a verification fault is a `502` after
-  `allowed` with an unclean zero-byte close, the admitted stream dropped pre-splice.
+  the served host keys with `SshPinStore::verify_only`, which never writes a pin. Every
+  step-8 failure answers after `allowed` with an unclean zero-byte close, the admitted
+  stream dropped pre-splice, and a status line built from the failure's CLASS alone,
+  never its message (`future/0214`): the target seat's refusal is `403 Forbidden
+  (proxenos: mesh_target_refused)`; a mismatch or a pin removed after the pre-check is
+  `403 Forbidden (proxenos: mesh_host_key_unverified)`; a dial failure or a verification
+  fault is `502 Bad Gateway (proxenos: mesh_dial_failed)`. None points at the egress
+  notice: no denied row is written. `MESH_DIAL_PHRASE_TOKENS` is append-only
+  (`every_mesh_dial_class_names_one_closed_token`,
+  `a_mesh_dial_failures_message_never_reaches_the_status_line`).
   Pinned by `row_five_never_reaches_the_dialer`,
   `row_6a_requires_exactly_the_requested_seat`,
   `the_local_rungs_refuse_before_allowed_and_never_dial`,
@@ -1810,8 +1919,32 @@ See also `docs/architecture/sandboxing.md`,
   tests (gortyn/5.3); evaluated live on the AVF and Linux container tiers
   (`results/M5.4-real-fleet.md`).
   **Allow-listing is enforced at the proxy, by hostname** — it parses `CONNECT host:port`,
-  matches `host` via `NetworkPolicy::permits` (`proxenos-capabilities/src/policy.rs`), then
-  resolves daemon-side. **No daemon-side or in-guest DNS resolver, and no nftables, ship in
+  matches `host` via `NetworkPolicy::permits` (`proxenos-capabilities/src/policy.rs`; the
+  host grammar of `DnsHostPattern::parse` applies to the matched name: a name with an empty
+  label or a character outside `[a-z0-9.-]` matches nothing), then — after the capability
+  rows and before `allowed` — resolves it ONCE daemon-side, judges every address (any
+  always-deny address ⇒ `destination_address_forbidden`; any private address with no
+  admitting destination's `allow_private_addresses` ⇒ `destination_address_private`; no
+  answer (or none within `RESOLVE_DEADLINE`) ⇒ `dns_resolution_failed`), and dials only the judged addresses. `.mesh` names
+  never resolve. **The resolved-address floor (future/0158, 2026-10-29).** The
+  always-deny set has no override: loopback, all of `0/8`, link-local, multicast,
+  broadcast, their IPv6 counterparts, and the IPv4-mapped, IPv4-compatible and NAT64
+  well-known forms of any of them (`proxenos-capabilities/src/address.rs`, the ONE set,
+  read at dial and at the write doors). One forbidden address anywhere in an answer
+  refuses the whole name. `allow_private_addresses` is the wider value: a child
+  destination may carry it only when its subsuming parent does. A destination naming
+  `localhost` (label-anchored) or a literal always-deny address is refused at the write
+  doors, never at decode; an update judges the destinations it adds or changes; an
+  attenuation judges the destinations its child adds or changes beside its parent; a stored
+  row it leaves unchanged is kept, still lists, and is refused at dial. A revocation or expiry that
+  lands during resolution is judged before `allowed`; the pre-`200` re-judge still
+  covers the connect. Pinned by
+  `a_name_resolving_to_the_metadata_address_is_refused_before_allowed`,
+  `a_mixed_answer_is_refused_whole_in_either_order`,
+  `a_revocation_during_resolution_is_refused_before_allowed`,
+  `an_admitted_seat_never_reaches_the_resolver`, and `address_floor_table`,
+  `write_address_table` and `host_grammar_table` with their property twins. Full treatment:
+  `network-policy.md` §"The resolved-address floor". **No daemon-side or in-guest DNS resolver, and no nftables, ship in
   v1.0.** DNS is closed by the no-route posture: a proxy-aware client never resolves
   in-guest (it sends `CONNECT host` and the daemon resolves); a non-proxy-aware client's
   resolution attempts fail immediately (ENETUNREACH/ECONNREFUSED — no route off-box), so
@@ -1875,7 +2008,14 @@ See also `docs/architecture/sandboxing.md`,
   never reaches — pre-hardening such a client pinned a descriptor and a task for the
   daemon's lifetime, leaving no audit or `network_connections` trace because both are
   written after the parse. Elapsing is a plain drop: the connection never reached a
-  decision, so no audit kind is minted and none is needed. Separately the proxy serves at
+  decision, so no audit kind is minted and none is needed. The resolution a non-`.mesh`
+  request makes before `allowed` (row 6f) carries its own wall-clock budget
+  (`RESOLVE_DEADLINE = 30s`, `egress/mod.rs`), the same value as the head's: the system
+  resolver's budget is the OS's (glibc measured 10 s per query name × the search list on
+  odin, 2026-11-03) and the proxy does not rely on it. Elapsing is
+  `dns_resolution_failed`, answered `502` like any resolution failure. The lookup is not
+  cancelled: it keeps the connection's `MAX_INFLIGHT_EGRESS` permit until the OS resolver
+  gives up, so concurrent lookups never exceed the cap. Separately the proxy serves at
   most `MAX_INFLIGHT_EGRESS = 256` connections concurrently, on ONE daemon-wide semaphore
   acquired synchronously by every transport's accept loop BEFORE attribution, stream
   wrapping, or task spawn (Linux UDS, macOS vsock 52001, Firecracker
@@ -1953,7 +2093,14 @@ See also `docs/architecture/sandboxing.md`,
 - **v1.0 egress is CONNECT-passthrough only; MITM deep-audit is deferred to v1.x and
   refused at sandbox-create.** The proxy reads the `CONNECT host:port` line, enforces
   policy by hostname, then splices bytes (`copy_bidirectional`) — it **never terminates
-  TLS**, so it never sees Authorization headers or request/response bodies. This is the
+  TLS**, so it never sees Authorization headers or request/response bodies. A refusal
+  is the proxy's own reply before any splice (`future/0214`): `403 Forbidden` (`502 Bad
+  Gateway` where a later attempt may pass) whose reason phrase is `(proxenos: <reason>)`,
+  plus `; why: /run/proxenos/egress-refusal` where the notice is written and the guest
+  can hold it (never on HCS), and no body, where `<reason>` is a registered network
+  denial reason or a `MESH_DIAL_PHRASE_TOKENS` token and never a host or any byte the
+  sandbox or a peer chose. It reads and writes no tunnelled byte, so it is not MITM
+  (`no_refusal_site_answers_with_a_bare_status_literal`). This is the
   credential-safety posture: brokered credentials and the egress path coexist precisely
   because the proxy cannot read the encrypted stream. `NetworkPolicy.mitm_enabled` (the
   reserved TLS-terminating mode, `NetworkPolicyProto.mitm_enabled = 3`) is **not
@@ -1984,9 +2131,11 @@ See also `docs/architecture/sandboxing.md`,
   (`destination_not_in_policy`, `protocol_not_allowed`, `capability_revoked`,
   `capability_expired`, `policy_disagrees_with_capability`, `mitm_with_brokered_credentials`,
   `bandwidth_exceeded` (reserved — v1.0 doesn't enforce it), `dns_resolution_failed`,
-  `destination_unreachable`, `internal`, and the `.mesh` branch's four: `mesh_unavailable`
+  `destination_unreachable`, `internal`, the `.mesh` branch's four: `mesh_unavailable`
   (gortyn/5.1), `mesh_self_target`, `mesh_seat_unpinned`, `mesh_stream_limit`
-  (gortyn/5.3)). Renaming or removing either a kind or a reason is
+  (gortyn/5.3), and the resolved-address floor's two: `destination_address_forbidden`,
+  `destination_address_private` (future/0158, appended 2026-10-29; the same change first
+  emits `dns_resolution_failed`). Renaming or removing either a kind or a reason is
   forbidden; new ones may be appended. `network_denial_reason_strings_round_trip` is the
   tripwire, and these four kinds are the network-policy slice of the audit-kind total counted
   above. The full subsystem treatment is `docs/architecture/network-policy.md`.
@@ -2094,7 +2243,7 @@ See also `docs/architecture/sandboxing.md`,
   connections and queues 32 more per sandbox; a refused push drops the stream.
   This bounds broker admission; the AVF transport's accept callback is bounded
   in front of it at the SAME depth (`AGENT_QUEUE_DEPTH` — each AVF port's
-  backlog is its consumer's own admission depth; the vendored `arcbox-vz`
+  backlog is its consumer's own admission depth; the `objc2-virtualization`
   bullet below) and
   the Firecracker mux is an ordinary `UnixListener` with the IPC descriptor
   reserve; neither bounds the guest threads and dials created before admission —
@@ -2472,8 +2621,10 @@ See also `docs/architecture/sandboxing.md`,
   built. `recipe.launched` is emitted ONLY on a fully-provisioned launch. A failed create
   REVOKES every pre-issue before the error returns — best effort: a revocation that
   fails is logged and the rest still run, and session close is the backstop (the
-  gortyn/5.3 security review's U2, the operator's ruling; the rows are unattributed,
-  `future/0156`) — while a failure before the create leaves the pre-issues to cascade at
+  gortyn/5.3 security review's U2, the operator's ruling; each row names the
+  capability's owner and the launching session; a revocation is unrecorded only
+  under an audit-store fault, which the ERROR log names, `future/0156`) — while a
+  failure before the create leaves the pre-issues to cascade at
   session close. A failed setup leaves the created sandbox + an error carrying its id —
   evidence over tidiness.
   (`proxenos-kernel/src/recipe_launch.rs`; pinned by the `recipe_launch` kernel tests,
@@ -2532,7 +2683,8 @@ See also `docs/architecture/sandboxing.md`,
   **Who touches it.**
   - proxd creates, locks, attaches and deletes it, and nothing else does: no host component
     mounts, parses, fscks or format-probes its FILESYSTEM (on HCS the host's VHDX driver parses
-    the container by necessity; antivirus scanners still read the bytes).
+    the container by necessity; on AVF the framework picks a container format from the image's
+    bytes (owed t4/15); antivirus scanners still read the bytes).
   - The raw create door refuses `Mount::HarnessImage` (`bad_request`), so only `recipe_launch`,
     from the recipe id, can name one.
   - It does not claim `allow_writable_binds`.
@@ -2562,6 +2714,10 @@ See also `docs/architecture/sandboxing.md`,
     which is then the ONLY holder (release = the VMM's death, so an unconfirmed destroy keeps it
     held).
   - **AVF:** a `try_lock` pre-check, then the framework's own exclusive lock for the VM's life.
+    On macOS AVF the pre-check's lock is released before the attach (the framework takes its own
+    for the VM's life; proxd confirms after the start that the judged file is held (by the
+    framework, barring a same-uid holder of its descriptor: #804's recorded residual);
+    owed t4/16).
   - **HCS:** proxd holds a read-access handle (sharing read and write, not delete) plus an
     exclusive one-byte `LockFileEx` at `0x7FFFFFFF_FFFFFFFE` from before the attach until the
     observed UVM stop. proxd itself grants the VM's write ACE (`S-1-5-83-1-<GUID>`, never the
@@ -2576,7 +2732,9 @@ See also `docs/architecture/sandboxing.md`,
   - **Guest exits:** the guest entrypoint `syncfs`es every image mount on every exit of its
     init: a termination signal, a closed control channel (a proxd crash or stop), a shutdown
     request, a normal return.
-  - **A host never releases the image's lock or the VM's ACE before an observed VM stop.**
+  - **A host never releases the image's lock or the VM's ACE before an observed VM stop.** (on AVF,
+    proxd's pre-check lock is released before the attach and the framework's own lock covers the
+    run: the carve-out above; owed t4/16)
   - **The window no sync covers** — a VMM or UVM killed with no flush acknowledged, reconcile of
     an orphan that never saw EOF, a host power loss, and a first-launch format interrupted before
     the handshake — can lose recent writes; the next mount's `e2fsck -p` repairs, and a torn
@@ -2712,65 +2870,89 @@ See also `docs/architecture/sandboxing.md`,
   and is a strict no-op on the Linux container path (which carries no mount
   tokens).
 - **macOS AVF backend requires Apple Silicon (`aarch64-apple-darwin`).**
-  `arcbox-vz` + AVF's Linux boot-loader path are practical only on arm64 macOS; the
+  the AVF binding + its Linux boot-loader path are practical only on arm64 macOS; the
   `linux-image-cloud-arm64` Debian kernel embedded in the guest image (4.5e) only
   boots on arm64 hosts. Intel macs running the daemon emit the W2-stub warning and
   operate with the macOS AVF backend disabled. No code yet enforces a `target_arch
   = "aarch64"` gate at construction; the disable path is image-driven, not
   architecture-driven.
-- **`arcbox-vz` is pinned to exactly `=0.1.6`, vendored in-repo with ONE patch
-  carrying two local fixes (queue affinity; listener backlog + descriptor
-  ownership).** Pre-1.0 macOS AVF binding; minor-version bumps may break
-  the `VirtualMachine` Send assertion (currently load-bearing for the `SendFuture`
-  wrapper around `vm.start()` / `vm.stop()`), the `LinuxBootLoader` API,
-  socket-device construction, or the `VirtualMachineState` discriminants the
-  supervisor task polls. Mirrors the libcontainer pin discipline. Treat each bump as
-  a security-sensitive review. The 0.1.6 source is **vendored under
-  `third_party/arcbox-vz` and wired via `[patch.crates-io]`** because upstream 0.1.6
-  has a dispatch-queue-affinity bug: `VirtualMachine::stop()` runs an un-dispatched
-  `can_stop()` guard, so calling `stop()` off the VM's dispatch queue (e.g. a tokio
-  worker polling the future) trips `dispatch_assert_queue` → SIGTRAP at sandbox
-  teardown. The patch wraps the four `can_*` getters in `self.queue.sync`, mirroring
-  the already-correct `can_request_stop` (see
-  `third_party/arcbox-vz-queue-affinity.patch`). TEMPORARY — drop the vendor and bump
-  to the fixed upstream release when it ships; an upstream PR (against arcbox-vz
-  master) is pending. Master has diverged from 0.1.6 (`request_stop` removed in #133),
-  so the fix will likely ship in a later/breaking release, not a 0.1.7 patch — but
-  proxenos calls only `vm.{start,stop,state}` (not `request_stop`), so #133 doesn't
-  touch our call sites and the eventual bump stays a normal, reviewed migration.
-  The second fix (gortyn/3.3, the independent review's High): upstream's per-port
-  accept callback queued every guest connection on an UNBOUNDED channel as a bare
-  `i32` duplicated descriptor — a guest bursting connects to any per-VM port
-  (52000/52001/52002/52007) could consume host descriptors ahead of the daemon's
-  own admission, and a listener dropped with entries queued leaked them. The
-  vendored source bounds the backlog PER PORT at the depth the consumer passes
-  to `listen` (`NativeMacOsVmBackend::listener_backlog`: each port's backlog is a
-  finite pending-callback backlog chosen from the downstream constant; the
-  queues admit independently — these limits neither guarantee equal admission
-  (33 pending agent callbacks refuse the 33rd while the broker's 32 + 32 slots
-  may all be free) nor a daemon-wide descriptor budget (a fully wired VM can
-  hold 305 pending duplicates, N VMs 256·N on egress before their loops run;
-  the egress semaphore is taken only after dequeue) — control
+- **`objc2-virtualization` is pinned to exactly `=0.3.2` (crates.io, generated from
+  Apple's SDK headers), and proxd reaches Virtualization.framework through ONE
+  crate, `proxenos-avf` — the daemon's only FFI edge to the framework.** The crate
+  carries the discipline the framework documents and the daemon relies on: every
+  framework call on the VM's serial dispatch queue, `state()` and `canStop` included
+  (`VZVirtualMachine.h`: "Every operation on the virtual machine must be done on
+  that queue"); per-VM completion handling, nothing process-global, so starts and
+  stops of different VMs never share a slot; a `VZVirtioSocketListenerDelegate` that
+  `dup()`s each guest connection into an `OwnedFd` and admits it on a bounded
+  channel at the port's consumer depth (`NativeMacOsVmBackend::listener_backlog`; a
+  full channel answers NO and the guest sees `ECONNRESET`; a dropped listener closes
+  what it queued); the console pipe's guest-facing ends owned by the crate and
+  closed with the VM, so the host drainer sees EOF and no descriptor or thread of
+  proxd's outlives a sandbox (`future/0323`) — with one stated limit: macOS has no
+  `pipe2`, so a child proxd spawns in the two-syscall gap between `pipe()` and
+  `FD_CLOEXEC` may inherit a console end and hold the drainer short of EOF until
+  that child exits (the vendor set no `FD_CLOEXEC` at all; the listener's `dup` is
+  atomic); and the stop classification the supervisor reads (`sent` only for a stop
+  that was dispatched). It replaced the vendored `arcbox-vz` 0.1.6 + patch
+  (`future/0324`, the measured decision: upstream dropped the host-side listener and
+  its ObjC layer, so no upstream release can carry the vendor's fixes; the three
+  local fixes — queue affinity, the bounded owned backlog, the console ownership —
+  are the crate's by construction), which ends `future/0172`'s manual advisory check
+  for this crate: `cargo deny` sees the registry dependency. Treat each bump as a
+  security-sensitive review, as the libcontainer pin: re-read every generated method
+  the crate calls against the SDK header (selector, argument types, ownership),
+  re-run the live AVF suite and the leak pin; the `objc2` `frameworks v0.4.0`
+  milestone carries a breaking `define_class!` ivars change (one site). Pinned by
+  `admit_table` (and its property twin `admit_matches_a_bounded_queue`),
+  `stop_classification_table`, `console_ends_close_with_the_configuration` (with
+  `a_failed_build_leaves_no_console_descriptor` and
+  `the_unused_console_input_writer_closes_at_once`),
+  `twenty_cycles_leave_no_descriptor_thread_or_crash_report` (live: the leak pin,
+  its twenty cycles destroying off the VM's queue with crash reports counted),
+  `a_stop_whose_handle_is_dropped_unsettled_is_observed_and_released` (live: a stop
+  dropped unsettled keeps the row active until the poll observes it) and
+  `two_concurrent_creates_both_handshake_and_release` (live).
+- **The AVF listener backlog is bounded per port.** The reason (gortyn/3.3, the
+  independent review's High): upstream's per-port accept callback queued every guest
+  connection on an UNBOUNDED channel as a bare `i32` duplicated descriptor — a guest
+  bursting connects to any per-VM port (52000/52001/52002/52007) could consume host
+  descriptors ahead of the daemon's own admission, and a listener dropped with
+  entries queued leaked them. `proxenos-avf` bounds the backlog PER PORT at the
+  depth the consumer passes to `listen` (`NativeMacOsVmBackend::listener_backlog`:
+  each port's backlog is a finite pending-callback backlog chosen from the
+  downstream constant; the queues admit independently — these limits neither
+  guarantee equal admission (33 pending agent callbacks refuse the 33rd while the
+  broker's 32 + 32 slots may all be free) nor a daemon-wide descriptor budget (a
+  fully wired VM can hold 305 pending duplicates, N VMs 256·N on egress before their
+  loops run; the egress semaphore is taken only after dequeue) — control
   `CONTROL_LISTENER_BACKLOG = 1` (one pending; the guest dials once), egress
   `MAX_INFLIGHT_EGRESS = 256`, inference `INFERENCE_QUEUE_DEPTH = 16`, agent
   `AGENT_QUEUE_DEPTH = 32`; the Unix tiers keep the kernel's `SOMAXCONN`, where a
-  pending connection costs no host descriptor; the callback answers NO beyond
-  the depth, so the guest's connect fails) and owns each queued descriptor
-  (`OwnedFd`: a refused entry and every entry still queued when the listener
-  drops are closed). A refusal is diagnosed OUTSIDE the registry lock, WARN once
-  per listener then debug (a stalled log sink under the lock would stall every
-  VM's callbacks; a flooding guest must not flood the log). Pinned by
-  `avf_listener_backlog_is_bounded_and_queued_descriptors_close` (hermetic; the
-  registry + channel + `admit_connection` — the callback's whole decision once
-  it owns the dup()'d descriptor — are the production path minus the ObjC
-  glue), red under an unbounded depth, a leaked refusal, and a never-closing
-  queue; `avf_listener_backlog_per_port_is_the_consumers_admission_depth` (the
-  table and the reviewed numbers); and
-  `avf_listener_refusal_is_logged_once_and_outside_the_registry_lock` (a layer
-  probes the lock from inside the event). The daemon's per-sandbox budget (32
-  driven + 32 queued) bounds broker admission; this bounds the transport queue
-  in front of it; the guest's own relay threads and dials remain the guest's
-  (one root trust domain).
+  pending connection costs no host descriptor; the callback answers NO beyond the
+  depth, so the guest's connect fails) and owns each queued descriptor (`OwnedFd`: a
+  refused entry and every entry still queued when the listener drops are closed). A
+  refusal is diagnosed under no lock — the delegate decides per listener on a
+  lock-free `Sink` — WARN once per listener for each reason then debug, except a
+  failed `dup`, ERROR every time (the host's own fault, which no budget may quiet),
+  and a receiver already dropped at teardown, always debug (a stalled log sink under
+  a shared lock would stall every VM's callbacks; a flooding guest must not flood
+  the log, short of that ERROR). Pinned by `admit_table` and
+  `admit_matches_a_bounded_queue` (`crates/proxenos-avf/src/pins.rs`, hermetic;
+  `admit` — the delegate's whole decision once it owns the dup()'d descriptor — is
+  the production path minus the ObjC glue), red under an unbounded depth, a leaked
+  refusal and a never-closing queue;
+  `avf_listener_backlog_per_port_is_the_consumers_admission_depth` (the table and
+  the reviewed numbers); and the per-reason budget by
+  `a_refusal_warns_once_per_listener` and `a_descriptor_failure_is_error_every_time`
+  with `refusal_level_table` (the pure decision over `Sink::warned_before`; the emit
+  itself is unobserved, rule (A) of rr-process-4). The registry lock the vendor's
+  delegate held is gone by construction: `proxenos-avf`'s delegate decides per
+  listener on a lock-free `Sink` (two atomics and the bounded channel; no
+  process-wide registry), so no refusal can be diagnosed under a lock and no pin
+  probes one. The daemon's per-sandbox budget (32 driven + 32 queued) bounds broker
+  admission; this bounds the transport queue in front of it; the guest's own relay
+  threads and dials remain the guest's (one root trust domain).
 - **Embedded macOS guest image is hash-validated at unpack.**
   `proxenos-macos-guest.tar.zst` (Debian-trixie arm64 rootfs + vmlinuz +
   initrd.img, ~64MB compressed) embeds via `include_bytes!`.
@@ -2912,7 +3094,9 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   not verbatim in either direction** — the request side strips the ingress
   auth plus hop-by-hop/entity headers, and the response side exposes only
   `Content-Type` (detail below; the two clauses of this bullet used to
-  contradict each other). Exactly `{model, stream}`
+  contradict each other). This governs FORWARDED upstream responses; the
+  endpoint's own refusals (`EndpointError`) set their own headers, today only
+  `Retry-After` on the backend-down 503. Exactly `{model, stream}`
   is read (lenient parse); `model` is rewritten to the selected pool's
   `model_variant_id`; unknown body fields pass through untouched (the backend
   owns its own validation). **The body must be a JSON OBJECT, and that gate is
@@ -3013,6 +3197,27 @@ record is `prds/v1.0/phase-7-design-notes.md` (decision 7 amended as-built).
   stays removed while a later generation's seed still lands exactly once on
   existing state dirs. Seeding stays silent (no audit) and never overwrites
   an existing name.
+- **A known-but-down backend answers 503, never 404** (release-readiness
+  T13f, `future/0194`). A model whose servable pool is on a known-but-down
+  backend answers 503 + `Retry-After` (60 s), never 404, for as long as that
+  backend stays known-down. Known-but-down means an enabled local pool on an
+  `Unreachable` backend, or a pool a peer last advertised whose backend view
+  now reads `Unreachable`. Servable means it is on a `Local` backend and
+  passes the flavor gate and the fleet-use scope it would face when up. This
+  covers an exact model, an alias to one, and an `Any` alias (the seeded
+  `proxenos/default`); a class alias (`proxenos/small|mid|large|frontier`)
+  still answers 404 while its pools are down
+  (owed/release-readiness/t13/33). A
+  removed backend, a locally disabled pool, or a model a reachable backend no
+  longer serves stays 404; a peer pool disabled during the outage answers 503
+  until the backend returns. A down backend on an unreachable peer keeps the
+  PeerUnreachable 503 for an exact model or an alias to one; an `Any` alias
+  ignores it (nothing clears an absent peer's down set until this seat
+  restarts, and under `Any` it would answer every request nothing else can
+  serve). When the engine already answers that 503, only a local down backend
+  replaces it. The peer half is RAM-only requester memory
+  outside the routable view, never a routing candidate. `route.decided` is
+  unchanged (`unresolved` / `no_eligible`).
 
 ---
 
@@ -3341,7 +3546,7 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   seccomp/Landlock/cgroups are defense-in-depth, and (as on AVF) in-guest hardening
   beyond the VM boundary is a deferred decision. The tier adds **NO audit kind**
   (stays 43), **NO new/reserved IPC `oneof` tag**, no proto/migration; `proxenos-hcs`
-  is the **sole new allowed-`unsafe` crate** (the `proxenos-hcs-helper` SCM/pipe-ACL
+  is the **tier's sole new allowed-`unsafe` crate** (the `proxenos-hcs-helper` SCM/pipe-ACL
   `unsafe` is encapsulated by `windows-service` / lives in `proxenos-ipc`).
 
 - **Three per-UVM HvSocket service ports mirror the AVF vsock split: 52000 control,
@@ -3690,17 +3895,26 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   (the no-nonce data planes assume non-reusable attribution).
 
 - **The VMM is reaped, never leaked.** Every exit path (destroy, wall-clock,
-  OOM, daemon crash/restart) ends with the VMM process GROUP dead — scoped
-  `killpg` only, never a raw `kill(pid)`. The tier's reconcile DIVERGES from
-  the VM-twins' pure orphaning because the firecracker child SURVIVES daemon
-  death (spike S5): `reconcile_at_startup` identity-checks the persisted
-  `backend_handle` (`fc_<pid>_<starttime>`, starttime = `/proc/<pid>/stat`
-  field 22 — the PID-reuse guard) and `killpg`s a live survivor before
-  orphaning the row (reason `daemon_restart` — the alive-survivor branch).
+  OOM, daemon crash/restart) ends with the VMM dead — never a raw `kill(pid)`
+  at a possibly-recycled PID: the wall-clock arm, the create rollbacks before
+  the sandbox is registered, and reconcile kill the process GROUP (`killpg`);
+  `destroy`, and the `future/0155` rollback that runs its close, SIGKILL the
+  VMM through the pidfd taken at spawn (the group is the VMM alone,
+  live-guarded; a jailer re-opens it, `owed/release-readiness/t11/01`). The
+  tier's reconcile DIVERGES from the VM-twins' pure orphaning because the
+  firecracker child SURVIVES daemon death (spike S5): `reconcile_at_startup`
+  identity-checks the persisted `backend_handle` (`fc_<pid>_<starttime>`,
+  starttime = `/proc/<pid>/stat` field 22 — the PID-reuse guard) and `killpg`s
+  a live survivor before orphaning the row (reason `daemon_restart` — the
+  alive-survivor branch).
 
 - **Guest MAC + mounts.** The guest applies the in-guest MAC stack at the
   entrypoint (the seccomp allow-list via three stacked seccompiler filters —
-  `clone3`→`ENOSYS`, install order load-bearing, and an `ioctl` override that
+  `clone3`→`ENOSYS`, install order load-bearing, Filter A allowing `clone` only
+  without a `CLONE_NEW*` flag (a 32-bit `MaskedEq(CLONE_NAMESPACE_FLAGS) == 0`
+  rule; anything else `EPERM`, as on the container tier, which matters most here
+  because an exec keeps every capability), pinned by
+  `clone_with_a_namespace_flag_returns_eperm_after_arming`, and an `ioctl` override that
   refuses `DENIED_TTY_IOCTLS` (`TIOCSTI`, `TIOCCONS`, `TIOCLINUX`) with `EPERM`,
   the request compared as a 32-bit word, because a Firecracker exec keeps every
   capability (`docs/future/0182`); the override narrows `ioctl` and adds no
@@ -3841,9 +4055,10 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   convention (`debian:trixie-slim@sha256:cedb...c5a` — same digest as
   `assets/base-image/`, "same userland in both backends" per PRD line 374). The two
   stages: `rootfs` (production — trixie-slim + `linux-image-cloud-arm64` + the
-  static-pie aarch64-musl `proxenos-agent-entrypoint`) and `builder` (rootfs +
-  e2fsprogs, used only at build time for `mkfs.ext4 -d`; never reaches the packaged
-  image). Pinning by index digest is load-bearing for reproducibility — bumps to a
+  static-pie aarch64-musl `proxenos-agent-entrypoint` + e2fsprogs (the guest
+  entrypoint formats and fscks the recipe's harness image; the Firecracker and Windows
+  guests carry it the same way)) and `builder` (rootfs as the build-time tool image for
+  `mkfs.ext4 -d`). Pinning by index digest is load-bearing for reproducibility — bumps to a
   newer trixie-slim should bump BOTH base-image and macos-guest Containerfiles in
   lockstep.
 
@@ -4436,47 +4651,38 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   Production relays are self-hosted `iroh-relay` with access control (never an open
   relay; n0's hosted relay is not a production path) — the un-exercised Custom-relay
   round-trip is a mesh-phase entry gate.
-- **`iroh` is pinned to exactly `=1.2.0` and vendored in-repo with ONE patch —
-  TEMPORARY (future/0121 part A).** Upstream's `RemoteStateActor` pushes a blocked
-  path-open onto `pending_open_paths` with no dedup; the 333 ms retry drains the
-  queue through every connection to that remote and each still-blocked connection
-  pushes the address again, so after a relay loss (an fsn1 outage, or the seat's
-  own link dropping) the queue multiplies per tick: a multi-core spin in a drain
-  that never awaits (every new dial to that remote times out), a PATHS_BLOCKED
-  datagram flood at a healthy peer, and tens of GB of queue (mac-dev: 135 GB on
-  2026-09-18, 22 GB on 2026-09-28; upstream n0-computer/iroh #4390 / #4509,
-  unfixed through 1.2.0). The 1.2.0 source is **vendored under `third_party/iroh`
-  and wired via `[patch.crates-io]`**; the one patch
-  (`third_party/iroh-pending-open-paths-dedup.patch`) guards the single
-  `push_back` with `if !pending_open_paths.contains(..)` and changes nothing else
-  — the retry schedule stands, so a blocked address is still retried. Not
-  upstream's open PR #4522 (a bound at 64 + dedup + a restructured retry path,
-  unreviewed upstream, ~70× the diff); it was measured through the same repro as
-  a data point only. The pin is EXACT because a caret lets `cargo update` resolve
-  a newer registry iroh and cargo only WARNS when a patch goes unused. Three
-  guards keep the fix in the build: the exact pin; the drift check
-  (`scripts/check-third-party-drift.sh`, ci.yml `license` job) holding
-  `third_party/iroh` byte-for-byte to the crates.io tarball + that patch; and the
-  same script's lock-source guard, which fails when any `iroh` entry in
-  `Cargo.lock` carries a `source =` line (resolved from a registry, not the
-  path). The discriminating test is `relay_outage_does_not_spin`
+- **`iroh` resolves from crates.io at a floor of `1.4.1`, the first releases
+  carrying the path-open fix (future/0121 part A).** Before 1.4.0, upstream's
+  `RemoteStateActor` pushed a blocked path-open onto `pending_open_paths` with
+  no dedup. The 333 ms retry drains the queue through every connection to that
+  remote, and each still-blocked connection pushed the address again. So after a
+  relay loss (an fsn1 outage, or the seat's own link dropping) the queue
+  multiplied per tick: a multi-core spin in a drain that never awaits (every
+  new dial to that remote timed out), a PATHS_BLOCKED datagram flood at a
+  healthy peer, and tens of GB of queue (mac-dev: 135 GB on 2026-09-18, 22 GB
+  on 2026-09-28; upstream n0-computer/iroh #4390 / #4509). n0-computer/iroh
+  #4551 (in 1.4.0 and 1.4.1, not 1.3.0) guards that single `push_back` with
+  `if !pending_open_paths.contains(..)`, the dedup the workspace vendored
+  under `third_party/iroh` from 0.27.2 until 2026-11-05. The requirement is a
+  caret (`iroh = "1.4.1"`), not an exact pin. No patch has to stay in use,
+  `Cargo.lock` holds the resolved version, and the floor keeps every
+  resolution off a release without the fix. It is 1.4.1, not 1.4.0, for the
+  rustls-webpki update (#4624). The discriminating test is
+  `relay_outage_does_not_spin`
   (`crates/proxenos-agora/tests/coord/path_open_spin.rs`: raw iroh endpoints,
-  three held connections, a short-lived dial every 0.5 s, the relay shut down):
-  it FAILS with the patch reverted (178 % of one core 145–150 s into the outage)
-  and PASSES with it (≤ 4 % through the outage and recovery). It stays
-  `#[ignore]`d by decision — ~3.5–5 min of wall clock, and between re-vendors
-  the drift check already holds the patched source byte-for-byte, so a per-PR
-  run would re-prove an unchanged tree — and is RUN BY HAND at every re-vendor.
-  `cargo deny check advisories` does NOT see a path-patched crate (measured
-  2026-09-28, cargo-deny 0.19.8: a fixture advisory naming iroh 1.2.0 matched the
-  registry crate and went silent once the path patch resolved it — `arcbox-vz`
-  and `p9` share the blind spot), so each iroh release is checked for advisories
-  BY HAND while the vendor stands. Each re-vendor (a new upstream version, or a
-  change to the patch) is a security-sensitive review: re-read the bug site,
-  re-roll the patch against pristine source, run the repro both ways. Drop the
-  vendor, the `[patch.crates-io]` entry and the exact pin together at the first
-  upstream release carrying a fix, once the repro passes on that release
-  (future/0121's closing condition).
+  three held connections, a short-lived dial every 0.5 s, the relay shut
+  down). It FAILS on registry 1.2.0 (220 % of one core ~145 s into the
+  outage) and PASSES on 1.4.1 (record T13n). It stays `#[ignore]`d by
+  decision (~3.5–5 min of wall clock) and is RUN BY HAND at every iroh
+  version move through panoptest's `discriminate-ignored` suite: the old
+  version must fail it and the new one pass it. iroh is visible to `cargo
+  deny check advisories`: a fixture advisory naming every iroh version fails
+  the registry lock and passed the old path-patched one (record T13n; `p9`
+  keeps the path-patch blind spot, `future/0172`). Each iroh version move is a
+  security-sensitive review: diff `Cargo.lock` by edges, run the repro both
+  ways, read what moved in `noq*` and `iroh-relay`, and show that the new
+  version interoperates with the fleet's deployed seats and relays (panoptest
+  `iroh-interop-matrix`, `tools/iroh-interop`, re-pinned to the two versions).
 - **The relay ceiling is enforced seat-side (byzantion/5.3, ADR 0019).** A
   seat's effective relay set = the snapshot's authorized set ∩
   `relay_selection` (absent = all-authorized — the transparency default;
@@ -4743,9 +4949,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   *Scoped (gortyn/phase-5, 2026-09-28):* the egress `.mesh` branch never
   writes a pin. It refuses an absent pin at its local pre-check
   (`mesh_seat_unpinned`, before `allowed`, with no mesh contact) and verifies
-  with `verify_only` after the dial; a pin removed after that pre-check, a
-  mismatch, or a verification fault is a step-8 `502`, and a local read fault
-  is the existing `internal`. Both doors share the store's format, its
+  with `verify_only` after the dial; a pin removed after that pre-check or a
+  mismatch is a step-8 `403` (`mesh_host_key_unverified`), a verification
+  fault a step-8 `502` (`mesh_dial_failed`; `future/0214`), and a local read
+  fault is the existing `internal`. Both doors share the store's format, its
   canonical key-set comparison and its served-key bounds (gortyn/5.2 P5-3a;
   `verify_only_answers_every_row_and_never_writes`).
   Every call re-reads the file under one process-wide mutex, so a manual
@@ -6023,9 +6230,12 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   the qualified sense of the `agent.*` bullet: a bind can expose the runtime
   directory (`docs/future/0125`). The slot is recorded and never authorizes
   (P4-30).
-- **The three verdict kinds are append-only and carry ALL-None actors**
-  (`grant.allowed`, `grant.denied`, `grant.set_aging`) — attribution is
-  in-payload, the `mesh.inference_denied` discipline. `GRANT_DENIAL_REASONS`
+- **The three verdict kinds are append-only** (`grant.allowed`,
+  `grant.denied`, `grant.set_aging`); their user, session and task actors are
+  None — attribution is in-payload, the `mesh.inference_denied` discipline —
+  and a verdict a LOCAL sandbox's request drew carries that sandbox in
+  `actor_sandbox` (signing since gortyn/5.3 P5-4, inference egress since
+  `future/0150`). `GRANT_DENIAL_REASONS`
   (16 strings: gortyn/1.1's twelve, then gortyn/phase-6's four local-only
   approval outcomes, `LOCAL_ONLY_REASONS`) and `GRANT_ENFORCEMENT_POINTS`
   (`inference_egress` | `ssh_admission` | `ssh_signing`) are append-only from
@@ -6038,9 +6248,10 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   requester uuid (empty for `Requester::SelfSeat`) and, on the MESH path only,
   the presenting endpoint (`GrantDeniedPayload.presenting_endpoint_id`, hex) —
   the local path still carries none, because that seam receives none, and on
-  an unresolvable peer the endpoint is the ONLY identity the row can carry; egress carries neither, because the host listener has
-  no caller auth BY DESIGN and `route.decided` records `actor_sandbox` one row
-  away on the same chain. gortyn/phase-6 appended fields and no kind:
+  an unresolvable peer the endpoint is the ONLY identity the row can carry; egress carries neither in-payload; a per-sandbox
+  channel's request carries its `actor_sandbox` on the envelope, and a
+  host-loopback request carries no actor, because the host listener has no
+  caller auth BY DESIGN. gortyn/phase-6 appended fields and no kind:
   `grant.allowed` 7–13 and `grant.denied` 8–19 (`human_in_loop`, the factor's
   `factor_kind` / `factor_policy` / `factor_key_fp` / `factor_registration`,
   `approval_wait_ms`, `approval_timeout_secs`, and on the denial `grant_id`,
@@ -6059,16 +6270,23 @@ daemon path mints a set, and `dev_software` signing stays test-rig-only.
   mapping each (`proxenos_grants::approval`'s `FactorKind`, `FactorPolicy`,
   `FactorRegistration`, `FactorFailure`), pinned by
   `the_factor_vocabularies_are_append_only`.
-- **A `grant_set_stale` denial is audited once per class per window; every
-  other reason is unsuppressed.** `GrantPlane::should_audit_stale_denial` keys
-  on `now / max(effective_ceiling, 1)` — on the CLOCK, so a restart cannot reset
-  the rate — and all three audit-writing points call it. A stale set denies
-  every operation in its class, so one identical row per request would bury the
-  chain under a fact its first occurrence already states. **Suppression governs
+- **A `grant_set_stale` denial is audited once per class, and per requesting
+  sandbox within the class, per window; every other reason is unsuppressed.**
+  `GrantPlane::should_audit_stale_denial` keys on (class, requesting sandbox)
+  within `now / max(effective_ceiling, 1)` — on the CLOCK, so a restart adds at
+  most one row per key — and all three audit-writing points call it; a request
+  with no local sandbox (ssh admission, a host-loopback or host-door request)
+  shares its class's one row. A stale set denies every operation in its class,
+  so one identical row per request would bury the chain under a fact its first
+  occurrence already states; the sandbox key keeps a per-sandbox read of the
+  chain truthful, since every sandbox refused in the window has its row
+  (`future/0150`). The keys persist until that class's next stale denial in a
+  later window, or a restart, bounded to one window's worth per class.
+  **Suppression governs
   the CHAIN only**: the refusal still happens every time. Since gortyn/phase-6
   the window never withholds a row that records a spend (`counted` true, or
   absent after a ledger error) or a human's approval (`approved`); every other
-  stale row, an ask's included, keeps the one window (6.4b's call E, the
+  stale row, an ask's included, keeps its one window (6.4b's call E, the
   security review's S5), pinned by
   `a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval`.
 - **On the `proxenos/agent/1` tenant a REMOTE party sets the refusal rate, so

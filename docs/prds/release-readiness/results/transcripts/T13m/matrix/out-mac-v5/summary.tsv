@@ -1,0 +1,8 @@
+variant	client	exit	connects	reason_shown	body_shown	last_line
+v5	curl	56	1	no	no	curl: (56) CONNECT tunnel failed, response 403
+v5	curl-v	56	1	yes	no	curl: (56) CONNECT tunnel failed, response 403
+v5	git	128	1	no	no	fatal: unable to access 'https://github.com/octocat/Hello-World/': CONNECT tunnel failed, response 403
+v5	npm	1	2	yes	no	npm error A complete log of this run can be found in: /var/folders/pz/sd1r5zk92lx7wcg55pz8h__r0000gn/T/tmp.rcjMyAlLqU/npm-cache/_logs/2026-11-04T21_07_36_197Z-debug-0.log
+v5	pip	1	2	no	no	ERROR: No matching distribution found for requests
+v5	cargo	101	1	no	no	  [56] Failure when receiving data from the peer (CONNECT tunnel failed, response 403)
+v5	go	1	1	yes	no	go: golang.org/x/text@v0.14.0: Get "https://proxy.golang.org/golang.org/x/text/@v/v0.14.0.info": Forbidden (proxenos: destination_not_in_policy; why: /run/proxenos/egress-refusal)

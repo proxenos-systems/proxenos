@@ -37,7 +37,7 @@ use proxenos_audit::AuditLog;
 use proxenos_capabilities::CapabilityGrant;
 use proxenos_endpoint::{
     ApiFlavor, EndpointState, MeshDialError, MeshInferenceDialer, MeshInferenceRequest,
-    MeshInferenceResponse, ServeBody, ServeConsumer, resolve_serve_target, serve_target,
+    MeshInferenceResponse, ServeBody, resolve_serve_target, serve_target,
 };
 use proxenos_ipc::MeshId;
 use proxenos_kernel::a2a::encode_delegated_grant;
@@ -381,7 +381,6 @@ impl InferenceHandler for KernelInferenceHandler {
             true,
             &forward_headers,
             &Bytes::from(body),
-            ServeConsumer::MeshDispatch,
         )
         .await
         {

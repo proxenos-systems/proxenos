@@ -425,7 +425,7 @@ pub(crate) fn firecracker_mount_tokens(
     Ok((mount_tokens, p9_shares))
 }
 
-/// A spec [`Mount::Bind`] resolved into an arcbox-vz virtio-fs share:
+/// A spec [`Mount::Bind`] resolved into a `proxenos-avf` virtio-fs share:
 /// the host directory `host` is exposed to the guest under the
 /// virtio-fs `tag`, which the guest entrypoint mounts at the bind's
 /// guest path (`mount -t virtiofs <tag> <guest>`; see
@@ -453,10 +453,21 @@ pub(crate) struct VirtioShare {
 /// guest reaches the daemon over vsock, and the host socket is NEVER exposed
 /// inside a sandbox (ADR 0007 D1); the inference and agent directives gate
 /// vsock listeners, not mounts. The guest run dir's tmpfs token comes last.
-pub(crate) fn macos_vm_mount_tokens(mounts: &[Mount]) -> (Vec<String>, Vec<VirtioShare>) {
+///
+/// A `HarnessImage` (the AVF build of the release-readiness harness image,
+/// off behind [`crate::spec::AVF_HARNESS_IMAGE`]) becomes
+/// `proxenos.disk.0=/dev/vdb:<guest>:<old|new:…>` from `image`, the format
+/// decision the backend's lock pre-check made, exactly as on Firecracker:
+/// the image is the second virtio-blk device after the read-only root's
+/// `/dev/vda`. A spec image with no `image` is a caller bug, refused typed.
+pub(crate) fn macos_vm_mount_tokens(
+    mounts: &[Mount],
+    image: Option<Option<&super::harness_image::ImageFormat>>,
+) -> Result<(Vec<String>, Vec<VirtioShare>), SandboxError> {
     let mut shares: Vec<VirtioShare> = Vec::new();
     let mut mount_tokens: Vec<String> = Vec::new();
     let mut tmpfs_n = 0usize;
+    let mut images = 0usize;
     for m in mounts {
         match m {
             Mount::Bind {
@@ -484,15 +495,29 @@ pub(crate) fn macos_vm_mount_tokens(mounts: &[Mount]) -> (Vec<String>, Vec<Virti
                 ));
                 tmpfs_n += 1;
             }
-            // Refused before this point by the registry's platform door
-            // (`harness_image_refused_by_platform`): AVF attaches no image
-            // until its own build.
-            Mount::HarnessImage { .. } => {}
+            Mount::HarnessImage { guest, .. } => {
+                // ONE image per sandbox: the backend pre-checks and attaches
+                // exactly one second block device.
+                let (Some(format), 0) = (image, images) else {
+                    return Err(SandboxError::InvalidSpec(
+                        "an AVF sandbox attaches exactly one harness image, checked and \
+                         lock-tested before its token"
+                            .into(),
+                    ));
+                };
+                mount_tokens.push(super::harness_image::disk_token(
+                    0,
+                    super::harness_image::AVF_IMAGE_DEVICE,
+                    guest,
+                    format,
+                ));
+                images += 1;
+            }
             Mount::DaemonSocket | Mount::InferenceSocket | Mount::AgentSocket { .. } => {}
         }
     }
     mount_tokens.push(super::guest_run_dir_tmpfs_token(tmpfs_n));
-    (mount_tokens, shares)
+    Ok((mount_tokens, shares))
 }
 
 /// The assembled line: the shape's identity/boot tokens, then
@@ -604,7 +629,7 @@ pub fn guest_kernel_cmdline(
             )?
             .0
         }
-        GuestCmdlineShape::MacOsVm => macos_vm_mount_tokens(&spec.mounts).0,
+        GuestCmdlineShape::MacOsVm => macos_vm_mount_tokens(&spec.mounts, Some(Some(&longest)))?.0,
         GuestCmdlineShape::WindowsVm => {
             crate::codec::translate_windows_mounts(
                 &spec.mounts,
@@ -630,6 +655,41 @@ mod tests {
     use crate::spec::{EnvEntry, NetworkingMode, ResourceLimits, SandboxKindRequest, WasiFeatures};
     use proxenos_capabilities::{AllowedDestination, DnsHostPattern, NetworkPolicy, Protocol};
     use std::time::Duration;
+
+    /// The AVF build of the harness image: the image rides one
+    /// `proxenos.disk.0` token on `/dev/vdb` (the second virtio-blk device),
+    /// carrying the pre-check's format decision; no virtio-fs share is made
+    /// for it; a second image, or one with no decision, is refused typed.
+    #[test]
+    fn macos_harness_image_is_one_disk_token_on_vdb() {
+        let image = Mount::HarnessImage {
+            image: "/c/rid/harness_image".into(),
+            guest: "/harness".into(),
+        };
+        let format = super::super::harness_image::ImageFormat {
+            fs_uuid: uuid::Uuid::from_u128(1),
+            hash_seed: uuid::Uuid::from_u128(2),
+        };
+        let (tokens, shares) =
+            macos_vm_mount_tokens(std::slice::from_ref(&image), Some(None)).unwrap();
+        assert!(shares.is_empty(), "the image is no virtio-fs share");
+        assert_eq!(tokens[0], "proxenos.disk.0=/dev/vdb:/harness:old");
+        let (tokens, _) =
+            macos_vm_mount_tokens(std::slice::from_ref(&image), Some(Some(&format))).unwrap();
+        assert!(
+            tokens[0].starts_with("proxenos.disk.0=/dev/vdb:/harness:new:"),
+            "{}",
+            tokens[0]
+        );
+        assert!(matches!(
+            macos_vm_mount_tokens(std::slice::from_ref(&image), None),
+            Err(SandboxError::InvalidSpec(_))
+        ));
+        assert!(matches!(
+            macos_vm_mount_tokens(&[image.clone(), image], Some(None)),
+            Err(SandboxError::InvalidSpec(_))
+        ));
+    }
 
     /// The spec `recipe_launch` built for the seeded `claude-code` shape with
     /// `ANTHROPIC_MODEL=m`, both role paths supplied (the AVF realization).
@@ -752,7 +812,8 @@ mod tests {
         }
     }
 
-    /// The AVF line is byte-for-byte the one a live guest booted with: the
+    /// The AVF line is the 2026-10-13 line a live guest booted with, one field
+    /// remapped (the run-dir tmpfs size, below): the
     /// `/proc/cmdline` of the seeded `claude-code` recipe on thor
     /// (2026-10-13, 1,250 bytes with future/0195's `proxenos.pids_max=4096`,
     /// printed by
@@ -772,7 +833,17 @@ mod tests {
                 "83e36b1912af6f95ca2d346bca0fcd257e38b0b14b003a270dbf9a7a167572cd",
                 &"ff".repeat(32),
             )
-            .replace("ANTHROPIC_MODEL=proxenos/default", "ANTHROPIC_MODEL=m");
+            .replace("ANTHROPIC_MODEL=proxenos/default", "ANTHROPIC_MODEL=m")
+            // The one field that moved since this boot: the run-dir tmpfs grew
+            // by the egress refusal notice's two page-rounded copies
+            // (`future/0214`: 16,793,600 + 2 × 36,864 B). Spelled as a
+            // LITERAL, never the constant, so a wrong constant still fails
+            // here. A live AVF guest has booted with this token — the AVF
+            // leg's live egress-file test (`gate.sh avf`, 2026-11-04, the
+            // batch of panoptest run 20261104-235117Z-7283-000000) — but no
+            // full line has been re-captured from it; that re-capture is
+            // owed (owed/release-readiness/t13/55).
+            .replace("/run/proxenos:16793600", "/run/proxenos:16867328");
         let built = guest_kernel_cmdline(
             GuestCmdlineShape::MacOsVm,
             &brokered_claude_code_spec(),
@@ -826,7 +897,7 @@ mod tests {
         assert!(fc.ends_with(&format!(
             "proxenos.mount9p.0=52003:proxenos_share_0:/workspace:rw \
              proxenos.mount9p.1=52004:proxenos_share_1:/harness:rw \
-             proxenos.tmpfs.0=/run/proxenos:16793600 \
+             proxenos.tmpfs.0=/run/proxenos:16867328 \
              proxenos.tmpfs.1=/tmp:{}",
             guest_tmp_tmpfs_bytes(spec.limits.memory_bytes)
         )));
@@ -961,7 +1032,9 @@ mod tests {
                             .unwrap()
                             .0
                         }
-                        GuestCmdlineShape::MacOsVm => macos_vm_mount_tokens(&spec.mounts).0,
+                        GuestCmdlineShape::MacOsVm => {
+                            macos_vm_mount_tokens(&spec.mounts, None).unwrap().0
+                        }
                         GuestCmdlineShape::WindowsVm => {
                             crate::codec::translate_windows_mounts(
                                 &spec.mounts,
@@ -1035,7 +1108,7 @@ mod tests {
                         .unwrap()
                         .0
                 }
-                GuestCmdlineShape::MacOsVm => macos_vm_mount_tokens(&spec.mounts).0,
+                GuestCmdlineShape::MacOsVm => macos_vm_mount_tokens(&spec.mounts, None).unwrap().0,
                 GuestCmdlineShape::WindowsVm => {
                     crate::codec::translate_windows_mounts(&spec.mounts, HCS_PLAN9_PORT, None)
                         .unwrap()

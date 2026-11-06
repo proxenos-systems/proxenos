@@ -625,11 +625,12 @@ struct Attribution {
 /// (`counted` true, `counted` absent on a ledger error — possibly spent — or
 /// `approved`): the chain's recorded spends are a lower bound (Q01) and an
 /// approval is the human's act (R2-Q05). That is 6.4b's call E, an EXCEPTION
-/// to the stale-window rule (one `grant_set_stale` row per class per window),
+/// to the stale-window rule (one `grant_set_stale` row per class, and per
+/// requesting sandbox within it, per window),
 /// drafted into the invariants delta 6.5 lands; the "never suppressed … any
 /// row for a request whose verdict SPENT a use" clause is the mesh tenant's
 /// refusal budget, a separate rule that replaces the window on that path (the
-/// security review's S5). Every other `grant_set_stale` keeps the one window,
+/// security review's S5). Every other `grant_set_stale` keeps its one window,
 /// an ask's included. Pinned by
 /// `a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval`.
 async fn record_signing(
@@ -723,7 +724,11 @@ async fn record_signing(
                 Some(gate) => gate.admit(reason.as_str()),
                 None if reason != DenyReason::GrantSetStale
                     || records_spend
-                    || plane.should_audit_stale_denial(GrantClass::SshSigning, now_unix()) =>
+                    || plane.should_audit_stale_denial(
+                        GrantClass::SshSigning,
+                        sandbox,
+                        now_unix(),
+                    ) =>
                 {
                     RowVerdict::Write { suppressed: 0 }
                 }

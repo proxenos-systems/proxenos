@@ -46,7 +46,7 @@
 //! refuses further connects (dropped at accept — the guest reads EOF — and
 //! WARNed once per listener by the backend). That budget bounds BROKER
 //! admission; what sits in front of it is bounded by the transport (the
-//! IPC descriptor reserve on the Unix listeners, the vendored `arcbox-vz`
+//! IPC descriptor reserve on the Unix listeners, the `proxenos-avf`
 //! backlog on the AVF port — gortyn/3.3), and what sits behind the guest's
 //! socket (its relay threads and dials) is the guest's own, one root trust
 //! domain. No idle
@@ -371,7 +371,7 @@ impl AgentBroker {
         if !posture.evaluates() {
             return DoorCoverage {
                 standing: Vec::new(),
-                allowance: None,
+                allowance: Vec::new(),
                 advisory: true,
             };
         }
@@ -385,7 +385,7 @@ impl AgentBroker {
         };
         DoorCoverage {
             standing: parse(read.standing),
-            allowance: Some(parse(read.allowance)),
+            allowance: parse(read.allowance),
             advisory: posture != EnforcePosture::On,
         }
     }
@@ -396,11 +396,7 @@ impl AgentBroker {
     /// request, and only where a comment will carry it.
     #[cfg(unix)]
     async fn pointer(&self, coverage: &DoorCoverage, axis: AgentApproval) -> ApprovalPointer {
-        let decorated = !coverage.advisory
-            && coverage
-                .allowance
-                .as_ref()
-                .is_some_and(|keys| !keys.is_empty());
+        let decorated = !coverage.advisory && !coverage.allowance.is_empty();
         let prompt = axis == AgentApproval::Prompt;
         ApprovalPointer::for_sandbox(
             prompt,
@@ -1157,29 +1153,33 @@ pub(crate) async fn read_frame<S: AsyncRead + Unpin>(
 }
 
 /// The local door's coverage for one read (gortyn/6.4c, P6-22): the keys a
-/// standing record covers, the keys an allowance covers (`None` at `off`,
-/// where nothing is read), and whether the posture is advisory (`off` or
-/// `audit`: the broker then neither refuses for coverage, nor orders the
-/// listing, nor decorates a comment).
+/// standing record covers, the keys an allowance covers (empty at `off`,
+/// where nothing is read), and whether the
+/// posture is advisory (`off` or `audit`: the broker then neither refuses
+/// for coverage nor orders the listing, and a comment carries only the
+/// `Unavailable` pointer).
 #[cfg_attr(windows, allow(dead_code))]
 struct DoorCoverage {
     standing: Vec<Fingerprint>,
-    allowance: Option<Vec<Fingerprint>>,
+    allowance: Vec<Fingerprint>,
     advisory: bool,
 }
 
 impl DoorCoverage {
     /// The broker's view, with the pointer a human-in-loop key's comment
-    /// carries for this sandbox.
+    /// carries for this sandbox. The hook is ALWAYS filled — that is how the
+    /// broker tells the local door from the tenant and the forwarding door
+    /// (`None`): only the local door's listed keys carry a notice pointer,
+    /// at every posture (`future/0214`).
     #[cfg_attr(windows, allow(dead_code))]
     fn view(&self, pointer: ApprovalPointer) -> Coverage<'_> {
         Coverage {
             keys: &self.standing,
             advisory: self.advisory,
-            approval: self
-                .allowance
-                .as_deref()
-                .map(|keys| ApprovalKeys { keys, pointer }),
+            approval: Some(ApprovalKeys {
+                keys: &self.allowance,
+                pointer,
+            }),
         }
     }
 }

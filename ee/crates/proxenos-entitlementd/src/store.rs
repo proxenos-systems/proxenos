@@ -120,7 +120,7 @@ pub struct Subscription {
     pub updated_at: i64,
 }
 
-/// The product ids that buy a PAID relay voucher (release-readiness T8.1,
+/// The product ids that buy a PREMIUM relay voucher (release-readiness T8.1,
 /// RT2-03): the production and beta yearly subscriptions. Each ring's
 /// deployment admits only its own id (`PROXENOS_ENTITLEMENT_APPSTORE_PRODUCT_IDS`),
 /// so listing both here widens neither ring. The monthly id was never
@@ -141,9 +141,9 @@ const PAID_RELAY_PLANS: [&str; 2] = [
 /// shape anything writes, so it buys nothing.
 pub fn redemption_tier(rail: Rail, plan: Option<&str>) -> Option<u32> {
     match (rail, plan) {
-        (Rail::Comp, None) => Some(proxenos_mesh_cert::VOUCHER_TIER_PAID),
+        (Rail::Comp, None) => Some(proxenos_mesh_cert::VOUCHER_TIER_PREMIUM),
         (Rail::AppStore, Some(plan)) if PAID_RELAY_PLANS.contains(&plan) => {
-            Some(proxenos_mesh_cert::VOUCHER_TIER_PAID)
+            Some(proxenos_mesh_cert::VOUCHER_TIER_PREMIUM)
         }
         _ => None,
     }
@@ -1018,7 +1018,7 @@ fn row_to_subscription(row: &SqliteRow) -> Result<Subscription, StoreError> {
 mod tests {
     use super::*;
 
-    const PAID: u32 = proxenos_mesh_cert::VOUCHER_TIER_PAID;
+    const PREMIUM: u32 = proxenos_mesh_cert::VOUCHER_TIER_PREMIUM;
 
     async fn temp_repo() -> (tempfile::TempDir, SqliteSubscriptionRepo) {
         let dir = tempfile::TempDir::new().expect("tempdir");
@@ -1030,7 +1030,7 @@ mod tests {
     async fn fresh_root_is_unknown() {
         let (_dir, repo) = temp_repo().await;
         let status = repo
-            .root_status(&"0".repeat(64), PAID, 1_000, RedemptionPolicy::default())
+            .root_status(&"0".repeat(64), PREMIUM, 1_000, RedemptionPolicy::default())
             .await
             .expect("status");
         assert!(matches!(status, RootStatus::Unknown { .. }));
@@ -1046,14 +1046,14 @@ mod tests {
 
         // Strictly before the end: active.
         assert!(matches!(
-            repo.root_status(&hash, PAID, 1_999, RedemptionPolicy::default())
+            repo.root_status(&hash, PREMIUM, 1_999, RedemptionPolicy::default())
                 .await
                 .expect("status"),
             RootStatus::Active(_)
         ));
         // AT the end (exclusive bound): inactive, and distinguishable from unknown.
         assert!(matches!(
-            repo.root_status(&hash, PAID, 2_000, RedemptionPolicy::default())
+            repo.root_status(&hash, PREMIUM, 2_000, RedemptionPolicy::default())
                 .await
                 .expect("status"),
             RootStatus::Inactive { .. }
@@ -1062,7 +1062,7 @@ mod tests {
         let hash2 = "b".repeat(64);
         repo.insert_comp(&hash2, None, 1_000).await.expect("insert");
         assert!(matches!(
-            repo.root_status(&hash2, PAID, i64::MAX - 1, RedemptionPolicy::default())
+            repo.root_status(&hash2, PREMIUM, i64::MAX - 1, RedemptionPolicy::default())
                 .await
                 .expect("status"),
             RootStatus::Active(_)

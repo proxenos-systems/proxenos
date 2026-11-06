@@ -1,0 +1,12 @@
+diff --git a/scripts/fuzz-seed-archive.py b/scripts/fuzz-seed-archive.py
+index c8a61f04..f5d634e2 100755
+--- a/scripts/fuzz-seed-archive.py
++++ b/scripts/fuzz-seed-archive.py
+@@ -30,6 +30,7 @@ def main():
+     entries = [(name, data) for name, data in entries if data not in seeds]
+     # Refused before the output is opened: a wrong path must not truncate a
+     # committed archive.
++    zipfile.ZipFile(output, "w").close()
+     if not entries:
+         sys.exit(f"{merged}: nothing beyond the named seeds")
+     with zipfile.ZipFile(output, "w", zipfile.ZIP_STORED) as archive:

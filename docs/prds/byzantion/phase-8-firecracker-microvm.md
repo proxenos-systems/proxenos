@@ -428,6 +428,11 @@ proxd (rootless, per-user)                                    Linux seat
 7. **The VMM is reaped, never leaked.** Every exit path (destroy,
    wall-clock, OOM, daemon restart) ends with the VMM process group dead —
    scoped kills only, identity-checked at reconcile.
+   *Note (2026-10-26, `owed/release-readiness/t11/01`, PR #762):* `destroy`
+   now SIGKILLs the VMM process through its pidfd, not the group; the group
+   is the VMM alone (live-guarded), and a jailer re-opens it. The wall-clock
+   arm, reconcile and create's pre-registration rollback keep the group
+   `killpg`; create's post-registration rollback shares destroy's pidfd close.
 
 ## Implementation plan (milestones — each section is the executable spec)
 
@@ -512,6 +517,11 @@ backend-crate dep — the Windows-arm precedent; the pinned-version constant
 duplicated in lockstep). ZERO new `unsafe`; ZERO new audit kind (stays 51);
 ZERO new IPC tag/proto/migration/dep. Gates green on macOS AND Odin
 host-native (`tools/fleet/remote-gate`).
+
+*Note (2026-10-26, `owed/release-readiness/t11/01`, PR #762):* `destroy` now
+signals and observes the VMM through a pidfd taken at spawn rather than
+`killpg` + a bare-PID death poll; the supervisor still reaps. Reconcile keeps
+the identity-checked `killpg` (`owed/release-readiness/t11/02`).
 
 **byzantion/8.2 — the production guest image (leaf; parallelizes against
 8.1's tail).** *What lands where:* `assets/firecracker-guest/`

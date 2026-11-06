@@ -1,0 +1,14 @@
+diff --git a/crates/proxenos-kernel/src/grant_plane.rs b/crates/proxenos-kernel/src/grant_plane.rs
+index 0a00f56b..9b48f175 100644
+--- a/crates/proxenos-kernel/src/grant_plane.rs
++++ b/crates/proxenos-kernel/src/grant_plane.rs
+@@ -559,7 +559,8 @@ impl GrantPlane {
+                 keys: HashSet::new(),
+             };
+         }
+-        seen.keys.insert((class, sandbox))
++        seen.keys.insert((class, sandbox));
++        true
+     }
+ 
+     /// Decide whether `op` is authorized on this seat, spending a counted

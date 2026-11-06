@@ -393,11 +393,12 @@ file-based ceremony I/O as a load-bearing isolation property.
      lapsing within half the ceiling, since a set perfectly fresh against its
      cadence still stops authorizing the moment enrollment ends.
      **Past the ceiling every new operation denies** `grant_set_stale`, audited
-     **once per class per ceiling-length window**. A stale set denies
+     **once per class per ceiling-length window** (and per requesting sandbox
+     within the class since `future/0150`). A stale set denies
      everything in its class, so one identical row per request would bury the
      chain under a fact its first occurrence already fully states; the window
-     is keyed on the clock rather than on elapsed-since-last so a restart
-     cannot reset the rate, and per class because two classes failing are two
+     is keyed on the clock rather than on elapsed-since-last, so a restart
+     adds at most one row per key, and per class because two classes failing are two
      operator-visible outages. The suppression governs the CHAIN only — the
      refusal happens every time.
      **The stale-ack grace window stays DEFERRED, not defaulted-off.** Its

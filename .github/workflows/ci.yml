@@ -255,9 +255,17 @@ jobs:
     steps:
       - name: Free up runner disk
         # The linux job builds + embeds the real ~94 MB base image across every
-        # clippy/test/doc artifact; target/ is borderline on the ~14 GB runner
-        # root volume and the final `doc` step ENOSPC'd. Reclaim the big unused
-        # preinstalled SDKs (~20 GB). df bookends document the headroom in the log.
+        # clippy/test/doc artifact; target/ is borderline on the runner's root
+        # volume (72 GB, ~13 GB free at job start) and the final `doc` step
+        # ENOSPC'd. Reclaim the big unused preinstalled SDKs (~22 GB). df
+        # bookends document the headroom in the log.
+        # The second line (~11 GB: 37G used after this step without it, 26G
+        # with it; runs 42000084266, 42005743048) went in when queue runs
+        # ended at 2.7 GiB free and #808's spike pins (~3.4 GB) left the late
+        # no-mesh step without room. It removes toolchains no step of this job
+        # runs: swift, java, pwsh (/opt/microsoft, with Edge; its modules are
+        # /usr/local/share/powershell), conda, julia, gcloud, chromium, az.
+        # The job's own python3, node and podman are elsewhere and stay.
         #
         # Hosted only: these are Ubuntu-image paths, and `sudo rm -rf` against a
         # persistent host we own is simply wrong.
@@ -265,14 +273,15 @@ jobs:
         run: |
           df -h /
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/share/swift /usr/lib/jvm /usr/local/share/powershell /usr/share/miniconda /usr/local/julia* /usr/lib/google-cloud-sdk /opt/microsoft /usr/local/share/chromium /opt/az
           df -h /
       # `clean` defaults to true, which runs `git clean -ffdx` — and the -x
       # deletes IGNORED files, i.e. target/. On a persistent runner that would
       # discard the warm build cache on every single run, which is the entire
       # reason for moving the job. .gitignore:4 is a bare `target`, matching
-      # `target`, `ee/target` AND
+      # `target`, `ee/target`, `spikes/iroh-mesh/target` AND
       # crates/proxenos-sandbox/tests/fixtures/seccomp-probe/target, so the
-      # reset below drops stale untracked files while preserving all three.
+      # reset below drops stale untracked files while preserving all four.
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           clean: ${{ runner.environment == 'github-hosted' }}
@@ -460,6 +469,19 @@ jobs:
           cargo check --manifest-path spikes/iroh-mesh/Cargo.toml
           --lib --bin mesh-root --example verify_snapshot
           --example verify_grant_set --example dump_members
+      - name: spike pins (the ceremony tools' tests)
+        # The check above only compiles the ceremony tools; these are their
+        # pins: the composer's --mint/--adopt refusals and write order, and
+        # coord-publish's revocation exit, --target and --previous refusals and
+        # no-reload advice (future/0056 items 1 and 5; operator ruling
+        # grant-plane-17). An integration test makes cargo build every bin
+        # the package declares (for CARGO_BIN_EXE_*), so the 13 historical
+        # harness and probe bins are `required-features = ["harness"]`
+        # (grant-plane-25): this builds only the lib, mesh-root and
+        # coord-publish. Mirrors the step in scripts/gate.sh.
+        run: >-
+          cargo test --manifest-path spikes/iroh-mesh/Cargo.toml
+          --lib --test compose_mint --test coord_publish_hosted
       - name: test (nextest, serial-sandboxes enforced)
         # PROXENOS_REQUIRE_LANDLOCK turns every `DEFERRED[landlock-unenforceable]`
         # self-skip into a hard failure. The 9p share-confinement tests are the
@@ -1108,7 +1130,7 @@ jobs:
           check_count 5 "windows_seam PASS statuses" \
             '^[[:space:]]+PASS[[:space:]]+\[.*[[:space:]]windows_seam::'
 
-          check_count 8 "native_windows_vm collected cases" \
+          check_count 9 "native_windows_vm collected cases" \
             '[[:space:]]native_windows_vm::'
           check_count 4 "windows_daemon_e2e collected cases" \
             '[[:space:]]windows_daemon_e2e::'
@@ -1116,16 +1138,16 @@ jobs:
             '[[:space:]]hcs_smoke::'
           check_count 2 "hvsocket_async collected cases" \
             '[[:space:]]hvsocket_async::'
-          check_count 15 "live-gated collected cases" \
+          check_count 16 "live-gated collected cases" \
             '[[:space:]](native_windows_vm|windows_daemon_e2e|hcs_smoke|hvsocket_async)::'
-          check_count 15 "live-gated PASS statuses" \
+          check_count 16 "live-gated PASS statuses" \
             '^[[:space:]]+PASS[[:space:]]+\[.*[[:space:]](native_windows_vm|windows_daemon_e2e|hcs_smoke|hvsocket_async)::'
 
           if [ "$failed" -ne 0 ]; then
             exit 1
           fi
           echo "windows_seam: 5/5 armed hermetic assertions passed"
-          echo "live-gated inventory: 15/15 cases collected with live opt-ins unset"
+          echo "live-gated inventory: 16/16 cases collected with live opt-ins unset"
           echo "note: nextest reports PASS for both assertions and in-test early returns; the live inventory does not claim those assertions ran"
 
   app:
@@ -2577,16 +2599,19 @@ jobs:
             echo "::error::a shipped binary's graph enables a test-seams feature (W28)"; exit 1
           fi
           echo "test-seams guard holds: no shipped binary's graph enables test-seams."
-      - name: cargo-deny license + sources gate
+      - name: cargo-deny license + sources + bans gate
         # Every dependency must be redistributable under an AGPL-3.0-only
         # outbound (allow-list in deny.toml), and every dependency must
         # resolve from crates.io ([sources] in deny.toml — no git deps).
+        # `bans` enforces deny.toml's [bans].deny entries: the RUSTSEC-2026-0387
+        # route guard (owed/release-readiness/t9/30); `multiple-versions`
+        # stays a warning.
         # The version is pinned: an unpinned install builds and runs the
         # newest cargo-deny release on every PR, however young (the package-
         # age rule; advisories.yml's install-action pin resolves the same).
         run: |
           cargo install cargo-deny --locked --version 0.20.2
-          cargo deny check licenses sources
+          cargo deny check licenses sources bans
       - name: Cargo.lock package-age table (scripts/check-cargo-lock-age-table.sh)
         run: scripts/check-cargo-lock-age-table.sh
       - name: Cargo.lock package age (crates.io packages a PR adds are at least 3 days old)
@@ -2614,8 +2639,9 @@ jobs:
     # byzantion/10.3 (ADR 0010): the commercial tier's OWN workspace — not a
     # root-workspace member, so every root job excludes it by construction
     # and it gets its own gate: fmt, clippy, tests, and the ee/deny.toml
-    # license check (whose allow-list carries BOTH sides of the one-way edge
-    # — the LicenseRef crates over the AGPL path-dep subtree). ubuntu-only:
+    # license + sources + bans check (whose allow-list carries BOTH sides of
+    # the one-way edge — the LicenseRef crates over the AGPL path-dep
+    # subtree; `bans` is the RUSTSEC-2026-0387 guard). ubuntu-only:
     # entitlementd deploys on Linux, and the dep graph is pure Rust (no
     # protoc/libz3 — proxenos-mesh-cert has no build.rs).
     needs: preflight
@@ -2641,10 +2667,11 @@ jobs:
         run: cargo clippy --manifest-path ee/Cargo.toml --all-targets -- -D warnings
       - name: test
         run: cargo test --manifest-path ee/Cargo.toml
-      - name: cargo-deny license + sources gate (ee/)
+      - name: cargo-deny license + sources + bans gate (ee/)
+        # `bans`: ee/deny.toml's RUSTSEC-2026-0387 guard (t9/30).
         run: |
           cargo install cargo-deny --locked --version 0.20.2
-          cargo deny --manifest-path ee/Cargo.toml check licenses sources
+          cargo deny --manifest-path ee/Cargo.toml check licenses sources bans
 
   msrv:
     # `rust-version = "1.91"` (Cargo.toml, ee/Cargo.toml) is the oldest
@@ -2998,6 +3025,12 @@ jobs:
         # without proxenos-factor (or a macOS one without proxenos-approval)
         # fires only here. Hermetic: nothing is built or packaged.
         run: scripts/test-package-bundle-helpers.sh
+      - name: discriminate-doc table (scripts/discriminate-doc-table.sh)
+        # The doctest discriminate suite's endings, against a fake cargo: an
+        # instrument fault dies by SIGKILL (panoptest's instrument_error); the
+        # script's exit-code fallback, for a refused self-kill, is not pinned.
+        # Hermetic: bash, python3 and a temp dir, no toolchain.
+        run: scripts/discriminate-doc-table.sh
       - name: selfhost layout table (tools/selfhost/test-selfhost-layout.sh)
         # Where selfhost stages a Linux bundle's VMM and approval helper
         # (beside the daemon it resolves) and what a same-stamp reinstall
@@ -3067,15 +3100,18 @@ jobs:
           bash ios/tools/assert-bounded-egress.sh "$base"
 
   fuzz:
-    # The ssh-agent protocol core's cargo-fuzz lane (gortyn/3.1, P3-8/P3-9):
-    # every committed seed replayed once through each of the three targets
-    # under the pinned nightly, plus stable rustfmt + nightly clippy on the
-    # workspace-excluded fuzz package (which `cargo fmt --all` and `cargo
-    # clippy --workspace` skip, so the gate never sees it). gate.sh never runs
-    # this — a second toolchain and an ASan build — so this job is where a
-    # re-recording without a re-extraction, a stale fuzz lock, or a seed that
-    # now crashes turns red. panoptest's `fuzz-replay` gate wraps the same
-    # three replays locally; panoptest is a private-repo tool, so CI calls
+    # The cargo-fuzz lane: the ssh-agent protocol core's three targets
+    # (gortyn/3.1, P3-8/P3-9) and the relay formats' three (mesh-cert,
+    # release-readiness T8.4). Every committed seed replayed once through each
+    # of the six targets under the pinned nightly, plus stable rustfmt +
+    # nightly clippy on both workspace-excluded fuzz packages (which `cargo
+    # fmt --all` and `cargo clippy --workspace` skip, so the gate never sees
+    # them). gate.sh never runs this — a second toolchain and an ASan build —
+    # so this job is where a re-recording without a re-extraction, a stale
+    # fuzz lock, or a seed that now crashes turns red. panoptest's
+    # `fuzz-replay` gate wraps the broker's three replays locally (its replay
+    # suites predate the mesh-cert targets; its preflight member checks both
+    # packages' locks); panoptest is a private-repo tool, so CI calls
     # scripts/fuzz.sh directly — the script's one `INSTRUMENT:` line + exit 3
     # is the instrument verdict either way, and a libFuzzer artifact path in
     # the output is a real finding.
@@ -3109,11 +3145,12 @@ jobs:
           BEFORE: ${{ github.event.before }}
           BASE_SHA: ${{ github.event.merge_group.base_sha }}
         run: |
-          # The broker's local dependency graph, the inherited Cargo settings,
-          # and this lane's own machinery.
+          # Both packages' local dependency graphs (mesh-cert holds its own
+          # fuzz package), the inherited Cargo settings, and this lane's own
+          # machinery.
           paths=(crates/proxenos-ssh-agent-broker crates/proxenos-grants crates/proxenos-mesh-cert
                  Cargo.toml Cargo.lock rust-toolchain.toml .cargo
-                 scripts/fuzz.sh scripts/fuzz-sh-table.sh scripts/ci-change-filter.sh panoptest.toml
+                 scripts/fuzz.sh scripts/fuzz-sh-table.sh scripts/fuzz-seed-archive.py scripts/ci-change-filter.sh panoptest.toml
                  .github/workflows/ci.yml .github/workflows/fuzz-explore.yml)
           scripts/ci-change-filter.sh "${paths[@]}"
       - name: Rust toolchain (rust-toolchain.toml)
@@ -3136,8 +3173,8 @@ jobs:
           echo "nightly=$nightly" >>"$GITHUB_OUTPUT"
           echo "cargo_fuzz=$cargo_fuzz" >>"$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
-        # The fuzz package is workspace-excluded and builds into its own
-        # target/ (nightly + ASan): cache THAT, keyed on BOTH pins, never the
+        # Each fuzz package is workspace-excluded and builds into its own
+        # target/ (nightly + ASan): cache THOSE, keyed on BOTH pins, never the
         # workspace's. cargo-fuzz rides in ~/.cargo/bin, which the action
         # caches too — the key carries the cargo-fuzz pin so a bump misses,
         # and the install below checks the VERSION, not the binary's presence.
@@ -3145,7 +3182,9 @@ jobs:
         if: steps.filter.outputs.run == 'true'
         with:
           save-if: ${{ github.event_name != 'merge_group' }} # see linux's rust-cache step
-          workspaces: crates/proxenos-ssh-agent-broker/fuzz -> target
+          workspaces: |
+            crates/proxenos-ssh-agent-broker/fuzz -> target
+            crates/proxenos-mesh-cert/fuzz -> target
           key: fuzz-${{ steps.nightly.outputs.nightly }}-cargo-fuzz-${{ steps.nightly.outputs.cargo_fuzz }}
       - name: cargo-fuzz (the pinned version)
         if: steps.filter.outputs.run == 'true'
@@ -3156,11 +3195,13 @@ jobs:
       - name: fuzz.sh's own table (scripts/fuzz-sh-table.sh)
         if: steps.filter.outputs.run == 'true'
         run: scripts/fuzz-sh-table.sh
-      - name: fuzz package — stable rustfmt + nightly clippy
+      - name: fuzz packages — stable rustfmt + nightly clippy
         if: steps.filter.outputs.run == 'true'
         run: |
-          cargo fmt --manifest-path crates/proxenos-ssh-agent-broker/fuzz/Cargo.toml -- --check
-          cargo +${{ steps.nightly.outputs.nightly }} clippy --manifest-path crates/proxenos-ssh-agent-broker/fuzz/Cargo.toml --all-targets -- -D warnings
+          for pkg in crates/proxenos-ssh-agent-broker/fuzz crates/proxenos-mesh-cert/fuzz; do
+            cargo fmt --manifest-path "$pkg/Cargo.toml" -- --check
+            cargo +${{ steps.nightly.outputs.nightly }} clippy --manifest-path "$pkg/Cargo.toml" --all-targets -- -D warnings
+          done
       - name: replay framing
         if: steps.filter.outputs.run == 'true'
         run: scripts/fuzz.sh replay framing
@@ -3170,6 +3211,15 @@ jobs:
       - name: replay session_bind
         if: steps.filter.outputs.run == 'true'
         run: scripts/fuzz.sh replay session_bind
+      - name: replay voucher_decode
+        if: steps.filter.outputs.run == 'true'
+        run: scripts/fuzz.sh replay voucher_decode
+      - name: replay verify_voucher
+        if: steps.filter.outputs.run == 'true'
+        run: scripts/fuzz.sh replay verify_voucher
+      - name: replay verify_basic_voucher
+        if: steps.filter.outputs.run == 'true'
+        run: scripts/fuzz.sh replay verify_basic_voucher
       - name: Upload crash artifacts
         # A replay that crashes leaves libFuzzer's artifact under
         # fuzz/artifacts/<target>/ (gitignored); reproduce it locally in a
@@ -3179,7 +3229,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: fuzz-artifacts-${{ github.run_id }}
-          path: crates/proxenos-ssh-agent-broker/fuzz/artifacts/
+          path: |
+            crates/proxenos-ssh-agent-broker/fuzz/artifacts/
+            crates/proxenos-mesh-cert/fuzz/artifacts/
           if-no-files-found: ignore
           # Two weeks to fetch a replay crash; the repo default is 90 days.
           retention-days: 14

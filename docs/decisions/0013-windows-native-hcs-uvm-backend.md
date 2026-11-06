@@ -1,6 +1,10 @@
 # ADR 0013 — The Windows-native sandbox backend: HCS Linux-UVM (the AVF twin)
 
 > **Status:** Accepted
+> **Note (2026-10-31):** the allowed-`unsafe` list later gained a fifth crate,
+> `proxenos-avf` (the macOS Virtualization.framework binding), by the operator's ruling
+> of 2026-10-31 recorded in `future/0324`'s close; see `invariants.md` §Sandboxing, the
+> `objc2-virtualization` bullet. "4th" below is this ADR's count at ratification.
 > **Date:** 2026-06-26
 > **Ratified:** 2026-06-29 — Ratified-by: Dustin Douglas
 > **Evidence:** [`0013-evidence/`](0013-evidence/) (environment report + findings memo), copied from the [`proxenos-systems/hcs-uvm-spike`](https://github.com/proxenos-systems/hcs-uvm-spike) repo (the runnable harness + raw per-stage result JSON).

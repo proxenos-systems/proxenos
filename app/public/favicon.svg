@@ -1,4 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="Proxenos">
-  <title>Proxenos</title>
-  <circle cx="8" cy="8" r="8" fill="#007BA7"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-108 -108 216 216" role="img" aria-label="Proxenos Systems symbolon mark">
+  <title>Proxenos Systems symbolon mark</title>
+  <desc>A split disc with a central diamond cut-out and a single triangular wedge in the seam above and below the diamond; the two halves key together.</desc>
+  <path d="M-5 -99.98 A100 100 0 0 0 -5 99.98 L-5 82 L-29 58.5 L-5 35 L-5 23 L-28 0 L-5 -23 L-5 -35 L19 -58.5 L-5 -82 Z" fill="#007BA7" stroke="none"/>
+  <path d="M5 -99.98 A100 100 0 0 1 5 99.98 L5 82 L-19 58.5 L5 35 L5 23 L28 0 L5 -23 L5 -35 L29 -58.5 L5 -82 Z" fill="#007BA7" stroke="none"/>
 </svg>

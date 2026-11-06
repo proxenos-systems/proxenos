@@ -1,0 +1,32 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.18s
+────────────
+ Nextest run ID c4d07d7e-1ba6-4ce9-983d-bc104d435c58 with nextest profile: default
+    Starting 2 tests across 1 binary (205 tests skipped)
+        PASS [   0.066s] (1/2) proxenos-sandbox backend::native_macos_vm::tests::s3_probe_polled_pause_then_reread_stopped
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::s3_probe_polled_pause_then_reread_stopped ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 206 filtered out; finished in 0.05s
+
+  stderr ───
+    S3PROBE U1 hint=false -> Some(Graceful) reads=2
+    S3PROBE U1 hint=true -> Some(Killed { signal: 9 }) reads=2
+
+        PASS [   0.401s] (2/2) proxenos-sandbox backend::native_macos_vm::tests::s3_probe_wall_clock_then_paused_at_the_retry
+  stdout ───
+
+    running 1 test
+    test backend::native_macos_vm::tests::s3_probe_wall_clock_then_paused_at_the_retry ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 206 filtered out; finished in 0.38s
+
+  stderr ───
+    S3PROBE U2 first_sent=false guard=true -> Some(Graceful)
+    S3PROBE U2 first_sent=true guard=true -> Some(WallClockExceeded)
+    S3PROBE U2 first_sent=false guard=false -> Some(WallClockExceeded)
+    S3PROBE U2 first_sent=true guard=false -> Some(WallClockExceeded)
+
+────────────
+     Summary [   0.403s] 2 tests run: 2 passed, 205 skipped

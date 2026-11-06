@@ -359,7 +359,7 @@ impl Rig {
                 "factor_kind": "macos_secure_enclave",
                 "policy": "biometry_current_set",
                 "public_key_sec1_hex": encode_lower_hex(
-                    touch_id_key.verifying_key().to_encoded_point(false).as_bytes()
+                    touch_id_key.verifying_key().to_sec1_point(false).as_bytes()
                 ),
                 "blob_hex": "ab".repeat(569),
                 "domain_state_hash_hex": "59".repeat(32),
@@ -812,7 +812,7 @@ fn token_key() -> SigningKey {
 fn enroll_token_key(factors: &Path, key: &SigningKey) {
     use crate::approval::enrollment::tests::{splice_hex, token_580, v2_name, v2_value};
     let mut token = token_580();
-    let key_hex = encode_lower_hex(key.verifying_key().to_encoded_point(false).as_bytes());
+    let key_hex = encode_lower_hex(key.verifying_key().to_sec1_point(false).as_bytes());
     token.leaf_hex = splice_hex(&token.leaf_hex, &token.key_hex, &key_hex);
     token.key_hex = key_hex;
     let path = factors.join(v2_name(token.serial, "9c"));
@@ -2717,8 +2717,8 @@ async fn a_lapse_during_the_sheet_refuses_the_approval_marked_approved() {
 }
 
 /// 6.4b's call E, pinned (the security review's S5): the `grant_set_stale`
-/// window — one row per class per window — never withholds a row that
-/// records a SPEND or a human's APPROVAL, including an unlimited allowance.
+/// window — one row per class, per requesting sandbox, per window — never
+/// withholds a row that records a SPEND or a human's APPROVAL, including an unlimited allowance.
 /// The set goes stale while the sheet
 /// is up, AFTER this window's stale row was already written: the human
 /// approves, the recheck refuses `grant_set_stale` marked `approved` with the
@@ -2748,16 +2748,23 @@ async fn a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval()
         next_second().await;
         let issued_at = now_s() + LAPSE_SECS - 1 - ceiling;
         rig.install_issued(&[record], issued_at);
-        // This window's `grant_set_stale` row is already written: the one
-        // suppression rule answers yes once per class per window.
+        // This window's `grant_set_stale` row is already written for both
+        // sandboxes: the one suppression rule answers yes once per class, per
+        // requesting sandbox, per window.
         let window = now_s() / ceiling;
-        assert!(
-            rig.plane
-                .should_audit_stale_denial(proxenos_grants::GrantClass::SshSigning, now_s()),
-            "a fresh rig has not written this window's stale row"
-        );
-
         let a = sandbox(1);
+        let b = sandbox(2);
+        for requester in [a, b] {
+            assert!(
+                rig.plane.should_audit_stale_denial(
+                    proxenos_grants::GrantClass::SshSigning,
+                    Some(requester),
+                    now_s()
+                ),
+                "a fresh rig has not written this window's stale row"
+            );
+        }
+
         let ask = rig.spawn(a, rig.inputs(&Rig::line(), "A", rig.withdrawal()));
         let pid = rig.nth_started(1).await;
         rig.request(&pid).await;
@@ -2783,7 +2790,6 @@ async fn a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval()
             eprintln!("the stale window rolled over mid-test; the unspent half is not judged");
             continue;
         }
-        let b = sandbox(2);
         let decision = rig
             .sign(b, rig.inputs(&Rig::line(), "B", rig.withdrawal()))
             .await;
@@ -2795,6 +2801,36 @@ async fn a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval()
         );
         assert_eq!(rig.ledger.uses("allow"), u32::from(finite), "nothing spent");
     }
+}
+
+/// The signing point's half of future/0150's stale window: the row names its
+/// sandbox, so each sandbox's first stale refusal has its own row, and the
+/// same sandbox's next one in the window does not.
+#[tokio::test]
+async fn a_stale_set_records_one_signing_row_per_requesting_sandbox() {
+    let ceiling = proxenos_grants::DEFAULT_MAX_SET_STALENESS_SECS;
+    let rig = Rig::with(
+        EnforcePosture::On,
+        60,
+        Duration::from_millis(200),
+        Helper::Puppet,
+    );
+    rig.install_issued(&[allowance("allow")], now_s() - ceiling - 1);
+    let (a, b) = (sandbox(1), sandbox(2));
+    let window = now_s() / ceiling;
+
+    for (requester, label) in [(a, "A"), (a, "A2"), (b, "B")] {
+        let decision = rig
+            .sign(requester, rig.inputs(&Rig::line(), label, rig.withdrawal()))
+            .await;
+        assert_eq!(denied(&decision), DenyReason::GrantSetStale);
+    }
+    if now_s() / ceiling != window {
+        eprintln!("the stale window rolled over mid-test; the row count is not judged");
+        return;
+    }
+    let actors: Vec<_> = rig.rows().iter().map(|(sandbox, _)| *sandbox).collect();
+    assert_eq!(actors, vec![Some(a), Some(b)], "{:?}", rig.rows());
 }
 
 /// A second allowance that covers after the first is revoked BEFORE the fresh

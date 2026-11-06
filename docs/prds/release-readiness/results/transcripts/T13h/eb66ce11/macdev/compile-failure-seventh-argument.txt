@@ -1,0 +1,29 @@
+patch: .claude/splices-t13h/eb66ce11/CF-seventh-argument.patch
+command: cargo check -p proxenos-daemon
+exit code: 101
+
+    Checking proxenos-endpoint v0.31.0 (/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/crates/proxenos-endpoint)
+    Checking proxenos-daemon v0.31.0 (/Users/dustin/workspace/proxenos/.claude/worktrees/rr-audit-attribution/crates/proxenos-daemon)
+error[E0061]: this function takes 6 arguments but 7 arguments were supplied
+   --> crates/proxenos-daemon/src/inference.rs:377:27
+    |
+377 |         let reply = match serve_target(
+    |                           ^^^^^^^^^^^^
+...
+384 |             (),
+    |             -- unexpected argument #7 of type `()`
+    |
+note: function defined here
+   --> crates/proxenos-endpoint/src/serve.rs:341:14
+    |
+341 | pub async fn serve_target(
+    |              ^^^^^^^^^^^^
+help: remove the extra argument
+    |
+383 -             &Bytes::from(body),
+384 -             (),
+383 +             &Bytes::from(body),
+    |
+
+For more information about this error, try `rustc --explain E0061`.
+error: could not compile `proxenos-daemon` (bin "proxd") due to 1 previous error

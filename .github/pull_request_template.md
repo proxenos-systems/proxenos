@@ -6,7 +6,7 @@
 
 <!-- Only when `node tools/evidence/evidence.mjs touched origin/<base>` names a
 record (a FAIL line, or the advisory list): one line each, else delete this
-section. A FAIL also needs a `Re-verified: <record> <pin> — splice <id> at
+section. A FAIL also needs a `Re-verified: <record> <pin> — splice <run id> at
 <sha> | mechanical: <why> | operator ruling <date>` trailer on a commit
 (docs/plan-template.md §Evidence). -->
 
@@ -17,5 +17,5 @@ section. A FAIL also needs a `Re-verified: <record> <pin> — splice <id> at
 - [ ] I have signed the project **CLA** (see [CONTRIBUTING.md](../CONTRIBUTING.md)); the CLA bot will confirm.
 - [ ] Commits are `Signed-off-by` (DCO).
 - [ ] New `.rs` files under `crates/` carry the `// SPDX-License-Identifier: AGPL-3.0-only` header.
-- [ ] Acceptance gate green: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace`.
+- [ ] Acceptance gate green: `scripts/gate.sh` (`GATE: PASSED`; its core checks are fmt, clippy, `cargo nextest run --workspace`, `cargo test --doc --workspace` and `cargo doc`).
 - [ ] New dependencies pass `cargo deny check licenses` (AGPL-outbound-compatible).

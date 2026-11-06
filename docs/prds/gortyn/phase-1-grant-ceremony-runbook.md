@@ -289,15 +289,43 @@ interval, default 5 s):
    `agent.request{outcome: served, key_covered: true}`. A failure is tier 3
    (§8): compose `$SEQ + 1` now.
 
-fsn1 (agora): ordinary epoch boot-file refresh only —
-`scp snapshot-$NEW_EPOCH.bin` + `install -o proxenos -g proxenos -m 0600
-… /etc/proxenos-agora/snapshot.bin && systemctl reload proxenos-agora`
-(reload, not restart: boot-file-only). No grant set on fsn1, by design.
+fsn1 (agora): publish the epoch, then make it durable. No grant set on fsn1, by design.
+
+1. From the compose host:
+
+       coord-publish publish --snapshot snapshot-$NEW_EPOCH.bin \
+         --previous <the snapshot fsn1's boot file holds now> --target hosted \
+         --secret <a member's transport secret> --root-pub root-pub.sec1 \
+         --agora-id <fsn1's coordinator id> --relay-url <fsn1's relay URL> \
+         --voucher <the cached relay voucher> --policy production
+
+   - `--previous` is the file in fsn1's `/etc/proxenos-agora/snapshot.bin` before this ceremony
+     (the last epoch you made durable there), not the newest epoch the fleet holds. Members
+     re-feed fsn1 on their own, so what it serves can be newer than its boot file.
+   - Exit 0 and no `REVOCATION` line: nothing was taken away; still do step 2 (fsn1 restarts
+     onto its boot file, so it must hold every epoch), then step 3.
+   - Exit 4 with `REVOCATION dropped=… newly_revoked=…`: the publish installed, but agora
+     holds it in memory only. Until step 2, an fsn1 restart admits the revoked device again
+     (`owed/release-readiness/t13/48`).
+   - Exit 2: a stated-intent refusal (a missing `--target`, or a `--previous` that is not
+     older than this epoch); fix the arguments, nothing was published.
+   - Exit 3 (`publish refused`) or 1 (transport): nothing installed; read the reason.
+2. Make it durable: `scp snapshot-$NEW_EPOCH.bin` to fsn1, then `install -o proxenos -g
+   proxenos -m 0600 … /etc/proxenos-agora/snapshot.bin`. **Do not reload or restart
+   proxenos-agora for it**: the publish already installed the epoch, a restart reads the
+   file, and on fsn1 a SIGHUP also clears every tenant's epoch floors (hosted mode).
+3. Re-run step 1's command with `--durable-confirmed` added: exit 0 records that the
+   boot file now holds this epoch. A retry is safe: the publish is already current.
+
+Until the attended fsn1 check (future/0327) has run once, step 1's `--voucher` path is proven
+against a local gated relay only; if step 1 cannot reach fsn1, do step 2 and record the
+failure.
 
 ## 7. Durability + the phone backup
 
-- [ ] Every proxd seat's two files landed (§6); the archive holds both
-      artifacts + the verify JSON; fsn1's boot file refreshed.
+- [ ] Every proxd seat's two files landed (§6); the archive holds both artifacts + the verify
+      JSON; fsn1's boot file holds `$NEW_EPOCH` and step 1's re-run with
+      `--durable-confirmed` exited 0.
 - [ ] **Phone backup NOW** — after the ceremony, never between sign and
       fleet convergence: *restore only from a backup taken at your
       current epoch AND grant seq; anything older is an identity event

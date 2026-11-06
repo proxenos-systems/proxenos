@@ -88,18 +88,21 @@ p9.workspace = true
 # `NativeMacOsVmBackend` skeleton without any AVF deps; 4.5b
 # added the vsock listener attempt at daemon startup (which is
 # structurally non-functional on macOS — see main.rs comment);
-# 4.5c wires `arcbox-vz` for the full VM lifecycle. `arcbox-vz`
-# covers every entry in the 4.5c "Required AVF surface" table
-# including `VZVirtioSocketListener` for per-VM host-side
-# control-channel accept. `libc` is needed by the
-# vsock-fd → `AsyncFd` wrapper for `fcntl(F_SETFL, O_NONBLOCK)`.
+# 4.5c wired the vendored `arcbox-vz` for the full VM lifecycle;
+# `proxenos-avf` (future/0324) is the binding since #796: the daemon's
+# one Virtualization.framework edge, covering every entry in the 4.5c
+# "Required AVF surface" table including the host-side vsock
+# `Listener` for per-VM control-channel accept.
+# `libc` is needed by the vsock-fd → `AsyncFd` wrapper for
+# `fcntl(F_SETFL, O_NONBLOCK)` and by the live leak pin's thread
+# listing.
 [target.'cfg(target_os = "macos")'.dependencies]
-arcbox-vz.workspace = true
+proxenos-avf.workspace = true
 getrandom.workspace = true
 libc.workspace = true
 
 # Phase 12 (M12.3): native-Windows HCS backend. `proxenos-hcs` is the HCS /
-# HvSocket VMM binding (the arcbox-vz analog) that the `cfg(target_os = "windows")`
+# HvSocket VMM binding (the `proxenos-avf` analog) that the `cfg(target_os = "windows")`
 # arm in `src/backend/native_windows_vm.rs` wraps — all HCS/WinSock `unsafe` FFI
 # lives there. Gated to Windows; macOS/Linux builds skip the binding and the module.
 #
@@ -117,6 +120,10 @@ proxenos-hcs-helper.workspace = true
 getrandom.workspace = true
 
 [dev-dependencies]
+# owed/release-readiness/t11/03: this crate's own integration binary needs its
+# `test-seams` (the live pidfd-rollback pin). A self dev-dependency is Cargo's
+# way to light a crate's feature for its own tests; it never enters a build.
+proxenos-sandbox = { path = ".", features = ["test-seams"] }
 proxenos-identity.workspace = true
 # byzantion/8.2: test-only edge to the agent entrypoint's all-targets
 # `SECCOMP_ALLOWLIST` const, for the lockstep test in `backend::seccomp`
@@ -154,10 +161,12 @@ tracing-subscriber.workspace = true
 
 [features]
 # gortyn/6.2: test seams a DEPENDENT crate's tests need, never a production
-# build — the broker's `generators` idiom. Today one: holding a container
+# build — the broker's `generators` idiom. Today two: holding a container
 # refusal notice's writer (`RefusalNotice::hold_writer`), for the daemon's
-# door-order pin (P6-9). Enabled only from proxenos-daemon's
-# [dev-dependencies]; resolver 3 keeps it out of every non-test build.
+# door-order pin (P6-9); and failing native Linux's `pidfd_open` after the
+# row (`NativeLinuxBackend::fail_pidfd_open_for_tests`, owed t11/03). Enabled
+# only from [dev-dependencies] (proxenos-daemon's, and this crate's own);
+# resolver 3 keeps it out of every non-test build.
 test-seams = []
 
 [lints]

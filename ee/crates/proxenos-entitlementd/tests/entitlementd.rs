@@ -37,7 +37,7 @@ use proxenos_entitlementd::signer::SoftwareVoucherSigner;
 use proxenos_entitlementd::store::{SqliteSubscriptionRepo, open};
 use proxenos_entitlementd::{comp, encode_hex};
 use proxenos_mesh_cert::{
-    RelayVoucherPayload, VOUCHER_TIER_PAID, VoucherIssuerKey, decode_token, root_pub_hash,
+    RelayVoucherPayload, VOUCHER_TIER_PREMIUM, VoucherIssuerKey, decode_token, root_pub_hash,
     verify_voucher,
 };
 use tower::ServiceExt as _;
@@ -190,7 +190,7 @@ async fn cross_workspace_round_trip() {
     .expect("the 10.1 verifier accepts");
     assert_eq!(verified.root_pub_sec1(), &root[..]);
     assert_eq!(verified.root_pub_hash(), root_pub_hash(&root));
-    assert_eq!(verified.tier(), VOUCHER_TIER_PAID);
+    assert_eq!(verified.tier(), VOUCHER_TIER_PREMIUM);
     // expires = handler's now + 7 d; the handler's now is within a few
     // seconds of ours.
     let after = now_unix();
@@ -323,7 +323,7 @@ async fn comp_voucher_indistinguishable_from_app_store() {
     let a = signer
         .mint(
             &root,
-            VOUCHER_TIER_PAID,
+            VOUCHER_TIER_PREMIUM,
             1_000,
             1_000 + VOUCHER_VALIDITY_SECS,
         )
@@ -331,7 +331,7 @@ async fn comp_voucher_indistinguishable_from_app_store() {
     let b = signer
         .mint(
             &root,
-            VOUCHER_TIER_PAID,
+            VOUCHER_TIER_PREMIUM,
             1_000,
             1_000 + VOUCHER_VALIDITY_SECS,
         )
@@ -3165,7 +3165,7 @@ async fn no_route_logs_a_per_root_identifier() {
     )
     .await;
     post_voucher(&h.router, &encode_hex(&tip)).await;
-    // The same signal on the 403 arm: a lapsed PAID row beside an active row
+    // The same signal on the 403 arm: a lapsed PREMIUM row beside an active row
     // whose plan buys nothing.
     let lapsed = fresh_root();
     let lapsed_hash = encode_hex(&root_pub_hash(&lapsed));
@@ -3238,7 +3238,7 @@ async fn no_route_logs_a_per_root_identifier() {
 // --- RT2-03: the (rail, plan) redemption table (release-readiness T8.1) -----
 
 /// The production yearly product: the one plan the fixture rail admits that
-/// buys a PAID voucher.
+/// buys a PREMIUM voucher.
 const PAID_PLAN: &str = "systems.proxenos.relay.yearly";
 
 /// Insert an app_store row directly, the way the rail would have bound it.
@@ -3305,7 +3305,7 @@ async fn a_plan_outside_the_table_mints_nothing() {
     }
 }
 
-/// A comp row, the operator's own grant, still mints PAID; open-ended, it
+/// A comp row, the operator's own grant, still mints PREMIUM; open-ended, it
 /// gets the full validity (there is no period end to clamp to).
 #[tokio::test]
 async fn a_comp_row_still_mints_paid() {
@@ -3321,12 +3321,12 @@ async fn a_comp_row_still_mints_paid() {
     .expect("comp add");
     let before = u64::try_from(now_unix()).expect("fits");
     let (tier, expires) = redeem(&h, &root).await.expect("a comp row mints");
-    assert_eq!(tier, VOUCHER_TIER_PAID);
+    assert_eq!(tier, VOUCHER_TIER_PREMIUM);
     assert!(expires >= before + VOUCHER_VALIDITY_SECS);
 }
 
-/// Rows of other plans never shadow a PAID row, in either insertion order,
-/// and the voucher's expiry is clamped from the PAID row, not from its
+/// Rows of other plans never shadow a PREMIUM row, in either insertion order,
+/// and the voucher's expiry is clamped from the PREMIUM row, not from its
 /// neighbour. The non-relay row is the longer-lived one on purpose, so a
 /// selection that picked before filtering would pick it.
 #[tokio::test]
@@ -3378,16 +3378,16 @@ async fn mixed_rows_select_only_the_paid_row_in_either_order() {
             .await;
         }
         let (tier, expires) = redeem(&h, &root).await.expect(label);
-        assert_eq!(tier, VOUCHER_TIER_PAID, "{label}");
+        assert_eq!(tier, VOUCHER_TIER_PREMIUM, "{label}");
         assert_eq!(
             expires,
             u64::try_from(paid_end).expect("fits") + VOUCHER_PERIOD_GRACE_SECS,
-            "{label}: the expiry must be clamped from the PAID row"
+            "{label}: the expiry must be clamped from the PREMIUM row"
         );
     }
 }
 
-/// An active row of another plan never lends eligibility to an inactive PAID
+/// An active row of another plan never lends eligibility to an inactive PREMIUM
 /// row: the root is a lapsed subscriber, not an active one.
 #[tokio::test]
 async fn another_plans_active_row_does_not_revive_a_lapsed_paid_row() {

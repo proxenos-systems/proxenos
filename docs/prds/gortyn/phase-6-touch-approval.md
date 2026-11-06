@@ -494,7 +494,9 @@ ruled one at a time. The kickoff's question number is in brackets.
      - A strict stdin/stdout line protocol: a version line first, typed
        results from a closed set, one operation per process, no network.
      - proxd verifies with `p256 = "0.13"`, already a workspace dependency,
-       in `proxenos-grants` (pure).
+       in `proxenos-grants` (pure). (Reading note, 2026-11-04: the workspace
+       moved to `p256` 0.14 in #807 for RUSTSEC-2026-0387; the verify path is
+       unchanged.)
    - **The costs.** No new crate and no new `unsafe`. It does add `swiftc` to
      the macOS build (the Command Line Tools suffice, a hypothesis for 6.0)
      and a second signed binary shipped in three channels (selfhost, the
@@ -2463,6 +2465,12 @@ ask's lifecycle is 6.4b's, and the door went live at 6.4c.*
     everywhere (the constant, that copy, the Firecracker shape's literal
     token), the pin alone went red, `exit 84 … agent-refusal: No space left on
     device (os error 28)`: the second notice's staging sibling, exactly S8.
+    Superseded by release-readiness refusal legibility (`future/0214`, #812),
+    2026-11-04: the tmpfs also holds the egress refusal notice and a rewrite of
+    it, so it is `MAX_FRAME_BYTES + 4 * 4096 + 2 * EGRESS_NOTICE_PAGE_BYTES` =
+    16867328, and the cmdline token reads that. The AVF pin's recorded line had
+    the token remapped, not re-captured; the live re-capture is owed
+    (`owed/release-readiness/t13/55`).
 
 *Close texts (2026-10-05, gortyn/6.2 — legibility. S-a (P6-7, P6-8, P6-9,
 and P6-10's host side and entrypoint) was built unattended 2026-09-30 on
@@ -2504,6 +2512,15 @@ by hand on odin; each of those is named by its nextest run.*
   red (run `20261005-081933Z-86367-000000`); dropping the decoration (run
   `20261005-081943Z-86803-000000`); `covers()` standing-only (run
   `20261005-081955Z-87263-000000`).
+  Superseded in part by release-readiness refusal legibility (`future/0214`,
+  #812), 2026-11-04: every key the LOCAL door lists now carries a pointer at
+  every posture, so at `off` and `audit`, and for a standing-only key, the
+  comment is `<fingerprint>` plus `Unavailable`'s text, not the plain
+  fingerprint (the operator's Q5 ruling: some requests are refused at every
+  posture). The askable text still rides only where the sandbox can ask.
+  Re-verified by splice: the two pins above (runs
+  `20261104-231428Z-2129-000000`, `20261104-231441Z-4035-000000`) and
+  `the_coverage_table` (run `20261104-231447Z-4338-000000`).
 
 - **P6-8 — the notice's content.** Shipped (`8fd9924d` the gloss table,
   `74a5ef3a` the line and the door's publish; the four approval glosses,
@@ -2558,7 +2575,10 @@ by hand on odin; each of those is named by its nextest run.*
   writer-hold seam compiles under `cfg(any(test, feature = "test-seams"))`,
   not bare `cfg(test)`, because a dependent crate's tests cannot see
   `cfg(test)`; only proxenos-daemon's dev-dependencies enable the feature,
-  so no release build and no runtime knob carries it (ruling Q-F). The S9
+  so no release build and no runtime knob carries it (ruling Q-F)
+  (2026-10-26: proxenos-sandbox's own dev-dependencies now enable it too,
+  for its own integration binary — owed/release-readiness/t11/03; still no
+  release build or runtime knob). The S9
   residual above stands. Pinned by
   `the_container_notice_is_per_sandbox_readable_and_guest_unwritable` (real
   containers on odin's gate: two sandboxes, two notices, no crossing;
@@ -4550,6 +4570,8 @@ factor value sets, both peer-reason relays, the stale window's exception
     human's approval (`approved`); every other stale row, an ask's included,
     keeps the one window. Pinned by
     `a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval`.
+    *(Dated note, 2026-10-30: since release-readiness/T13h that bullet opens "audited
+    once per class, and per requesting sandbox within the class, per window".)*
 - **§Sandboxing**:
   - `SandboxControlFrame` tag 18, the refusal notice (VM tiers); the
     container tier's notice rides the read-only control dir;
@@ -4559,6 +4581,10 @@ factor value sets, both peer-reason relays, the stale window's exception
   - the guest `/run/proxenos` tmpfs holds tag 17's largest files AND a
     notice rewrite (`MAX_FRAME_BYTES + 4 * 4096`; P6-10 as amended, S8), so
     the frame cap stays the ONE limit an operator meets.
+    Superseded by release-readiness refusal legibility (`future/0214`, #812),
+    2026-11-04: both notices and a rewrite of each,
+    `MAX_FRAME_BYTES + 4 * 4096 + 2 * EGRESS_NOTICE_PAGE_BYTES` (invariants.md
+    §Sandboxing).
 - **§Audit & identity**: the appended `grant.*` fields; kinds stay 60;
   `counted` continues to report a finite-budget spend, and is absent on an
   approval-path `ledger_unavailable` denial: no claim about a spend (Q01).
@@ -4577,6 +4603,8 @@ factor value sets, both peer-reason relays, the stale window's exception
     (`proxenos_grants::approval`'s `FactorKind`, `FactorPolicy`,
     `FactorRegistration`, `FactorFailure`; pinned by
     `the_factor_vocabularies_are_append_only`);
+    *(Dated note, 2026-10-30: since release-readiness/T13h that bullet opens "The
+    three verdict kinds are append-only".)*
   - `proto/audit_events.proto`: `GrantDeniedPayload.grant_id`'s comment
     ("The allowance an approval-path refusal spent, or tried to spend")
     becomes "the record an approval-path refusal spent or tried to spend:

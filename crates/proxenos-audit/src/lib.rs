@@ -333,6 +333,11 @@ impl AuditPayload for proxenos_proto::audit::SandboxOrphanReconciledPayload {
 //   dns_resolution_failed
 //   destination_unreachable
 //   internal
+//   destination_address_forbidden  (future/0158: a resolved address in the
+//                                   always-deny set; before allowed)
+//   destination_address_private    (future/0158: a private resolved address
+//                                   and no admitting destination opts in;
+//                                   before allowed)
 // The set is documented in `proto/audit_events.proto` and exercised
 // by the smoke test `network_denial_reason_strings_round_trip`.
 impl AuditPayload for proxenos_proto::audit::NetworkConnectionAttemptedPayload {
@@ -608,6 +613,14 @@ pub const NETWORK_DENIAL_REASONS: &[&str] = &[
     // gortyn/5.3 P5-7: the sandbox already holds its cap of concurrent
     // `.mesh` streams (`MESH_STREAM_LIMIT`).
     "mesh_stream_limit",
+    // future/0158 (release-readiness egress hardening, 2026-10-29): the
+    // resolved-address floor, judged after the capability rows and before
+    // `allowed` — an answer holding an always-deny address (loopback,
+    // `0/8`, link-local, multicast, broadcast, and their IPv6, mapped and
+    // NAT64 forms), or a private address no admitting destination opts in
+    // to (`allow_private_addresses`).
+    "destination_address_forbidden",
+    "destination_address_private",
 ];
 
 /// Append-only reason-string set for
@@ -1056,6 +1069,155 @@ const _: () = {
             assert!(
                 b >= 0x20 && b <= 0x7e && b != b'"' && b != b'\\',
                 "an agent refusal gloss must be printable ASCII with no quote or backslash"
+            );
+            i += 1;
+        }
+        g += 1;
+    }
+};
+
+/// The fixed gloss each [`NETWORK_DENIAL_REASONS`] member carries into a
+/// sandbox's egress refusal notice (release-readiness refusal legibility,
+/// `future/0214`): the `meaning="…"` field of `/run/proxenos/egress-refusal`,
+/// beside the reason a refused CONNECT also names in its status line. Each
+/// gloss says what happened and who can change it, and never invites a blind
+/// retry where retrying cannot help ("deny text names the actor": the remedy is
+/// your user's, never the agent's).
+///
+/// A BIJECTION with [`NETWORK_DENIAL_REASONS`], held at compile time under the
+/// same content rule as [`AGENT_REFUSAL_GLOSSES`] (non-empty, at most
+/// [`NETWORK_DENIAL_GLOSS_MAX_BYTES`] bytes of printable ASCII, no `"` or
+/// `\`), so a reason append cannot land without its gloss. Four reasons are
+/// registered but never emitted by the egress proxy today
+/// (`protocol_not_allowed`, `mitm_with_brokered_credentials`,
+/// `bandwidth_exceeded`, `destination_unreachable`); they carry a gloss for the
+/// bijection.
+///
+/// The words are UI copy, changeable without a version bump (the notice is
+/// versioned by its first token), and every one is the operator's, ruled
+/// 2026-11-04 (the #812 wording brief's Part A) and pinned verbatim by
+/// `the_network_glosses_are_the_operators_ruled_words`.
+pub const NETWORK_DENIAL_GLOSSES: &[(&str, &str)] = &[
+    (
+        "destination_not_in_policy",
+        "the network rules do not allow this destination; your user can add it, or its host group, in the recipe editor, then relaunch; retrying here will not help",
+    ),
+    (
+        "protocol_not_allowed",
+        "the network rules allow this host but not this protocol or port; your user can change that in the recipe editor, then relaunch; retrying here will not help",
+    ),
+    (
+        "capability_revoked",
+        "this sandbox's network permission, or its .mesh permission, was revoked; your user must relaunch it from a session that stays open; retrying here will not help",
+    ),
+    (
+        "capability_expired",
+        "this sandbox's network permission, or its permission to reach .mesh machines, expired; your user must relaunch this sandbox; retrying here will not help",
+    ),
+    (
+        "policy_disagrees_with_capability",
+        "this sandbox's network rules and its permissions disagree; nothing in the sandbox can fix it; tell your user, who can relaunch it; retrying here will not help",
+    ),
+    (
+        "mitm_with_brokered_credentials",
+        "Proxenos never intercepts or rewrites a connection that would carry credentials it supplies to this sandbox; tell your user; retrying will not help",
+    ),
+    (
+        "bandwidth_exceeded",
+        "this connection went over a bandwidth limit set for this sandbox; nothing in the sandbox can change that limit; tell your user before retrying",
+    ),
+    (
+        "dns_resolution_failed",
+        "this host could not look up this name (no answer, or it timed out); it may be temporary: retry once later, and if it fails again, tell your user",
+    ),
+    (
+        "destination_unreachable",
+        "the destination did not answer; it may be down: retry once later, and if it fails again, tell your user",
+    ),
+    (
+        "internal",
+        "a fault inside Proxenos, not caused by this request; nothing in the sandbox can fix it; retry once later, and if it fails again, tell your user",
+    ),
+    (
+        "mesh_unavailable",
+        "this host's link to your user's other machines (.mesh names) is off; your user must enable it, restart Proxenos, then relaunch; retrying here will not help",
+    ),
+    (
+        "mesh_self_target",
+        "this .mesh name is the machine this sandbox runs on, which is never reached this way; tell your user if the recipe names the wrong one; retrying will not help",
+    ),
+    (
+        "mesh_seat_unpinned",
+        "this host has not yet recorded that machine's SSH host key; your user must ssh to it once from this host, then relaunch; retrying here will not help",
+    ),
+    (
+        "mesh_stream_limit",
+        "this sandbox already has its maximum number of open .mesh connections; close one, then retry",
+    ),
+    (
+        "destination_address_forbidden",
+        "this name resolves to an address that is never allowed (loopback, link-local, multicast and similar); no setting changes this; retrying will not help",
+    ),
+    (
+        "destination_address_private",
+        "this name resolves to a private address; your user can allow it for this name in the recipe (not yet in the app), then relaunch; retrying here will not help",
+    ),
+];
+
+/// The longest gloss [`NETWORK_DENIAL_GLOSSES`] admits, in bytes: the same
+/// sanity bound as [`AGENT_REFUSAL_GLOSS_MAX_BYTES`], for the same reason (a
+/// notice line an agent reads whole). It also sizes the egress notice file's
+/// bound, so raising it grows the VM guest's run-dir budget with it.
+pub const NETWORK_DENIAL_GLOSS_MAX_BYTES: usize = 160;
+
+/// The gloss for a registered network denial reason, or `None` for any other
+/// string. `None` is unreachable for a reason the egress proxy emits — each is
+/// in [`NETWORK_DENIAL_REASONS`], and the table is a compile-time bijection
+/// with it.
+pub fn network_denial_gloss(reason: &str) -> Option<&'static str> {
+    NETWORK_DENIAL_GLOSSES
+        .iter()
+        .find(|(registered, _)| *registered == reason)
+        .map(|(_, gloss)| *gloss)
+}
+
+/// The egress notice's completeness rule, as a build failure:
+/// [`NETWORK_DENIAL_GLOSSES`] is a bijection with [`NETWORK_DENIAL_REASONS`]
+/// and every gloss obeys the content rule.
+const _: () = {
+    assert!(
+        NETWORK_DENIAL_GLOSSES.len() == NETWORK_DENIAL_REASONS.len(),
+        "NETWORK_DENIAL_GLOSSES must hold exactly one gloss per NETWORK_DENIAL_REASONS entry"
+    );
+    let mut r = 0;
+    while r < NETWORK_DENIAL_REASONS.len() {
+        let mut found = 0;
+        let mut g = 0;
+        while g < NETWORK_DENIAL_GLOSSES.len() {
+            if const_str_eq(NETWORK_DENIAL_GLOSSES[g].0, NETWORK_DENIAL_REASONS[r]) {
+                found += 1;
+            }
+            g += 1;
+        }
+        assert!(
+            found == 1,
+            "every NETWORK_DENIAL_REASONS entry needs exactly one NETWORK_DENIAL_GLOSSES entry"
+        );
+        r += 1;
+    }
+    let mut g = 0;
+    while g < NETWORK_DENIAL_GLOSSES.len() {
+        let gloss = NETWORK_DENIAL_GLOSSES[g].1.as_bytes();
+        assert!(
+            !gloss.is_empty() && gloss.len() <= NETWORK_DENIAL_GLOSS_MAX_BYTES,
+            "a network denial gloss must be non-empty and at most NETWORK_DENIAL_GLOSS_MAX_BYTES"
+        );
+        let mut i = 0;
+        while i < gloss.len() {
+            let b = gloss[i];
+            assert!(
+                b >= 0x20 && b <= 0x7e && b != b'"' && b != b'\\',
+                "a network denial gloss must be printable ASCII with no quote or backslash"
             );
             i += 1;
         }
@@ -1578,6 +1740,129 @@ mod tests {
         );
     }
 
+    /// The runtime twin of the compile-time bijection beside
+    /// [`NETWORK_DENIAL_GLOSSES`] (`future/0214`): every registered network
+    /// denial reason resolves to its gloss and nothing else does, and the
+    /// content rule holds. The `const` block is the build guard; this is the
+    /// pin a splice can red.
+    #[test]
+    fn network_denial_glosses_cover_every_registered_reason() {
+        let reasons: std::collections::BTreeSet<&str> =
+            NETWORK_DENIAL_REASONS.iter().copied().collect();
+        let glossed: std::collections::BTreeSet<&str> =
+            NETWORK_DENIAL_GLOSSES.iter().map(|(r, _)| *r).collect();
+        assert_eq!(
+            glossed.len(),
+            NETWORK_DENIAL_GLOSSES.len(),
+            "a duplicate gloss"
+        );
+        assert_eq!(glossed, reasons);
+        for reason in NETWORK_DENIAL_REASONS {
+            let gloss =
+                network_denial_gloss(reason).unwrap_or_else(|| panic!("{reason} has no gloss"));
+            assert!(
+                !gloss.is_empty() && gloss.len() <= NETWORK_DENIAL_GLOSS_MAX_BYTES,
+                "{reason}: {gloss}"
+            );
+            assert!(
+                gloss
+                    .bytes()
+                    .all(|b| (0x20..=0x7e).contains(&b) && b != b'"' && b != b'\\'),
+                "{reason}: {gloss}"
+            );
+        }
+        for unregistered in ["", "not_a_reason", "DESTINATION_NOT_IN_POLICY", "internal "] {
+            assert_eq!(network_denial_gloss(unregistered), None, "{unregistered:?}");
+        }
+    }
+
+    /// The operator's ruled words for the egress notice's glosses (2026-11-04,
+    /// the #812 wording brief's Part A: a technical writer's base, fact-checked
+    /// against the code), verbatim. A reword is the operator's, so it reds here
+    /// first. `destination_address_private`'s "(not yet in the app)" goes
+    /// stale when `owed/release-readiness/t13/27` lands; this pin changes with
+    /// it.
+    #[test]
+    fn the_network_glosses_are_the_operators_ruled_words() {
+        for (reason, ruled) in [
+            (
+                "destination_not_in_policy",
+                "the network rules do not allow this destination; your user can add it, or its host group, in the recipe editor, then relaunch; retrying here will not help",
+            ),
+            (
+                "protocol_not_allowed",
+                "the network rules allow this host but not this protocol or port; your user can change that in the recipe editor, then relaunch; retrying here will not help",
+            ),
+            (
+                "capability_revoked",
+                "this sandbox's network permission, or its .mesh permission, was revoked; your user must relaunch it from a session that stays open; retrying here will not help",
+            ),
+            (
+                "capability_expired",
+                "this sandbox's network permission, or its permission to reach .mesh machines, expired; your user must relaunch this sandbox; retrying here will not help",
+            ),
+            (
+                "policy_disagrees_with_capability",
+                "this sandbox's network rules and its permissions disagree; nothing in the sandbox can fix it; tell your user, who can relaunch it; retrying here will not help",
+            ),
+            (
+                "mitm_with_brokered_credentials",
+                "Proxenos never intercepts or rewrites a connection that would carry credentials it supplies to this sandbox; tell your user; retrying will not help",
+            ),
+            (
+                "bandwidth_exceeded",
+                "this connection went over a bandwidth limit set for this sandbox; nothing in the sandbox can change that limit; tell your user before retrying",
+            ),
+            (
+                "dns_resolution_failed",
+                "this host could not look up this name (no answer, or it timed out); it may be temporary: retry once later, and if it fails again, tell your user",
+            ),
+            (
+                "destination_unreachable",
+                "the destination did not answer; it may be down: retry once later, and if it fails again, tell your user",
+            ),
+            (
+                "internal",
+                "a fault inside Proxenos, not caused by this request; nothing in the sandbox can fix it; retry once later, and if it fails again, tell your user",
+            ),
+            (
+                "mesh_unavailable",
+                "this host's link to your user's other machines (.mesh names) is off; your user must enable it, restart Proxenos, then relaunch; retrying here will not help",
+            ),
+            (
+                "mesh_self_target",
+                "this .mesh name is the machine this sandbox runs on, which is never reached this way; tell your user if the recipe names the wrong one; retrying will not help",
+            ),
+            (
+                "mesh_seat_unpinned",
+                "this host has not yet recorded that machine's SSH host key; your user must ssh to it once from this host, then relaunch; retrying here will not help",
+            ),
+            (
+                "mesh_stream_limit",
+                "this sandbox already has its maximum number of open .mesh connections; close one, then retry",
+            ),
+            (
+                "destination_address_forbidden",
+                "this name resolves to an address that is never allowed (loopback, link-local, multicast and similar); no setting changes this; retrying will not help",
+            ),
+            (
+                "destination_address_private",
+                "this name resolves to a private address; your user can allow it for this name in the recipe (not yet in the app), then relaunch; retrying here will not help",
+            ),
+        ] {
+            assert_eq!(
+                network_denial_gloss(reason),
+                Some(ruled),
+                "{reason}: the operator's ruled words, verbatim"
+            );
+        }
+        assert_eq!(
+            NETWORK_DENIAL_GLOSSES.len(),
+            16,
+            "every reason's ruled words are pinned"
+        );
+    }
+
     /// The operator's ruling on the glosses (2026-10-05, applied by the
     /// gortyn/6.3 text sub-PR): nine re-voiced texts, verbatim, so a silent
     /// edit of the operator's words fails here; and X3's vocabulary over the
@@ -2034,9 +2319,51 @@ mod tests {
         }
     }
 
-    /// Cargo.lock is meta-stable around the two coexisting `windows`-crate
-    /// generations (the Tauri stack pins the 0.61 family, iroh's netwatch the
-    /// 0.62 one): `wmi`'s over-wide `>=0.59, <0.63` reqs let ANY
+    /// The `windows` and `windows-core` 0.MINOR mismatches a lock's stanzas
+    /// bind. A dependency-list entry carries a version only while the graph
+    /// holds several versions of that crate; a bare entry names its sole one,
+    /// so a second version of just one of the two crates still gets compared.
+    fn windows_family_mismatches(lock: &str) -> Vec<String> {
+        let stanzas: Vec<&str> = lock.split("[[package]]").skip(1).collect();
+        let field = |stanza: &str, key: &str| {
+            stanza
+                .lines()
+                .find_map(|l| l.strip_prefix(key))
+                .map(|v| v.trim_matches('"').to_string())
+        };
+        let sole_version = |dep: &str| {
+            let mut versions = stanzas
+                .iter()
+                .filter(|s| field(s, "name = ").as_deref() == Some(dep))
+                .filter_map(|s| field(s, "version = "));
+            let first = versions.next()?;
+            versions.next().is_none().then_some(first)
+        };
+        let dep_ver = |stanza: &str, dep: &str| {
+            stanza.lines().find_map(|l| {
+                let entry = l.trim().trim_end_matches(',').trim_matches('"');
+                if entry == dep {
+                    return sole_version(dep);
+                }
+                entry.strip_prefix(&format!("{dep} ")).map(str::to_string)
+            })
+        };
+        let minor = |v: &str| v.split('.').nth(1).map(str::to_string);
+        let mut bad = Vec::new();
+        for stanza in &stanzas {
+            let name = field(stanza, "name = ").unwrap_or_else(|| "?".to_string());
+            if let (Some(w), Some(wc)) =
+                (dep_ver(stanza, "windows"), dep_ver(stanza, "windows-core"))
+                && minor(&w) != minor(&wc)
+            {
+                bad.push(format!("{name}: windows {w} vs windows-core {wc}"));
+            }
+        }
+        bad
+    }
+
+    /// Cargo.lock is meta-stable whenever it holds two `windows`-crate
+    /// generations: `wmi`'s over-wide `>=0.59, <0.63` reqs let ANY
     /// re-resolution — plain `cargo update` and Dependabot's resolver alike
     /// (both observed, 2026-08-08) — rebind its `windows-core` edge to a
     /// different family than its `windows` edge. That mismatch only fails to
@@ -2045,40 +2372,17 @@ mod tests {
     /// as a baffling red on an unrelated PR. Assert every lock stanza naming
     /// both a `windows` and a `windows-core` dependency keeps them in one
     /// 0.MINOR family, so a re-rolled edge fails every lane immediately.
+    /// Since #791 the graph holds one family (`tauri` 2.12 joined netwatch on
+    /// 0.62), so this holds until a dependency brings a second version of
+    /// either crate back. It compares only these two crates, and by 0.MINOR:
+    /// `windows-result` and its siblings go unchecked, and a 1.x release of
+    /// either crate needs this rewritten (`owed/release-readiness/t9/28`).
     /// To unstick a failure: hand-rebind the flipped edge in the stanza's
     /// dependency list (both versions remain in the graph; the req admits
-    /// both) — or drop this test if the graph unifies on one family for good.
+    /// both).
     #[test]
     fn cargo_lock_windows_family_edges_are_consistent() {
-        let lock = read_workspace_doc("Cargo.lock");
-        let dep_ver = |stanza: &str, dep: &str| {
-            stanza.lines().find_map(|l| {
-                l.trim()
-                    .trim_end_matches(',')
-                    .trim_matches('"')
-                    .strip_prefix(&format!("{dep} "))
-                    .map(str::to_string)
-            })
-        };
-        let minor = |v: &str| v.split('.').nth(1).map(str::to_string);
-        let mut bad = Vec::new();
-        for stanza in lock.split("[[package]]").skip(1) {
-            let name = stanza
-                .lines()
-                .find_map(|l| l.strip_prefix("name = "))
-                .unwrap_or("?")
-                .trim_matches('"');
-            // Dependency-list entries carry a version only while the graph
-            // holds several versions of that crate — exactly the ambiguous
-            // case this test exists for. Unversioned entries mean one family
-            // remains, and the test is then vacuous by design.
-            if let (Some(w), Some(wc)) =
-                (dep_ver(stanza, "windows"), dep_ver(stanza, "windows-core"))
-                && minor(&w) != minor(&wc)
-            {
-                bad.push(format!("{name}: windows {w} vs windows-core {wc}"));
-            }
-        }
+        let bad = windows_family_mismatches(&read_workspace_doc("Cargo.lock"));
         assert!(
             bad.is_empty(),
             "Cargo.lock binds these packages' `windows` and `windows-core` edges to \
@@ -2086,5 +2390,25 @@ mod tests {
              (see this test's doc comment for the mechanism and the unstick recipe): \
              {bad:?}"
         );
+    }
+
+    /// One `windows` version, two `windows-core` versions: wmi's `windows`
+    /// entry is bare, and the mismatch must still show.
+    #[test]
+    fn windows_family_mismatch_sees_a_half_return() {
+        let lock = |core_edge: &str| {
+            format!(
+                "[[package]]\nname = \"windows\"\nversion = \"0.62.2\"\n\n\
+                 [[package]]\nname = \"windows-core\"\nversion = \"0.61.2\"\n\n\
+                 [[package]]\nname = \"windows-core\"\nversion = \"0.62.2\"\n\n\
+                 [[package]]\nname = \"wmi\"\nversion = \"0.18.4\"\n\
+                 dependencies = [\n \"windows\",\n \"{core_edge}\",\n]\n"
+            )
+        };
+        assert_eq!(
+            windows_family_mismatches(&lock("windows-core 0.61.2")),
+            ["wmi: windows 0.62.2 vs windows-core 0.61.2"]
+        );
+        assert!(windows_family_mismatches(&lock("windows-core 0.62.2")).is_empty());
     }
 }

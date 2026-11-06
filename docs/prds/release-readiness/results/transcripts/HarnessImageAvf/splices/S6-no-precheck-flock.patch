@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-sandbox/src/backend/harness_image.rs b/crates/proxenos-sandbox/src/backend/harness_image.rs
+index 78b0b2a5..68d3ae4e 100644
+--- a/crates/proxenos-sandbox/src/backend/harness_image.rs
++++ b/crates/proxenos-sandbox/src/backend/harness_image.rs
+@@ -153,7 +153,7 @@ pub(crate) fn open_and_lock(path: &Path) -> Result<OpenedImage, SandboxError> {
+     };
+     // Every check below reads one `fstat` taken under the lock: before it, a
+     // previous holder could still be writing, linking or chmodding the file.
+-    match rustix::fs::flock(&fd, FlockOperation::NonBlockingLockExclusive) {
++    match Ok::<(), rustix::io::Errno>(()) { // SPLICE S6: no pre-check flock
+         Ok(()) => {}
+         Err(rustix::io::Errno::WOULDBLOCK) => {
+             return Err(SandboxError::ResourceUnavailable(format!(

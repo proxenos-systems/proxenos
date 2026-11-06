@@ -820,7 +820,7 @@ mod tests {
 
     #[test]
     fn v3_phone_like_artifacts_pass_at_the_ceremony_epoch() {
-        let signer = SigningKey::random(&mut rand_core::OsRng);
+        let signer = <SigningKey as p256::elliptic_curve::Generate>::generate();
         let members = [
             (DEV_A, [1u8; 32], cap_seed(0x11)),
             (DEV_B, [2u8; 32], cap_seed(0x22)),
@@ -843,7 +843,7 @@ mod tests {
     fn relay_drift_fails_the_row_claim_and_byte_identity() {
         // The export carries a DIFFERENT relay URL than the request asked
         // for: the row claim AND the snapshot byte-identity both catch it.
-        let signer = SigningKey::random(&mut rand_core::OsRng);
+        let signer = <SigningKey as p256::elliptic_curve::Generate>::generate();
         let members = [(DEV_A, [1u8; 32], cap_seed(0x11))];
         let minted = RelayEntry {
             url: "https://rogue.relay.example".into(),
@@ -867,7 +867,7 @@ mod tests {
     fn empty_relay_export_fails_a_relay_bearing_request() {
         // A LAN-only export against a request that asked for fsn1: the row
         // count mismatch fails the claim (and byte identity with it).
-        let signer = SigningKey::random(&mut rand_core::OsRng);
+        let signer = <SigningKey as p256::elliptic_curve::Generate>::generate();
         let members = [(DEV_A, [1u8; 32], cap_seed(0x11))];
         let (root_pub, snap) = phone_like_artifacts(&signer, &members, &[], 9);
         let req = request(

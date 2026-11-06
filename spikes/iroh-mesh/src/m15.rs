@@ -314,7 +314,7 @@ mod tests {
 
     #[test]
     fn phone_like_external_artifacts_pass() {
-        let signer = SigningKey::random(&mut rand_core::OsRng);
+        let signer = <SigningKey as p256::elliptic_curve::Generate>::generate();
         let members = [(DEV_A, [1u8; 32]), (DEV_B, [2u8; 32])];
         let (root_pub, snap) = phone_like_artifacts(&signer, &members, "member", 1);
         let out = verify_parts(&root_pub, &snap, &request(&members), 1, NOW).unwrap();
@@ -325,7 +325,7 @@ mod tests {
     fn epoch_parametric_verify_matches_the_ceremony_epoch() {
         // The m24 shape: an epoch-2 re-mint verifies at expected_epoch 2 and
         // FAILS admitted at 1 (the epoch is a claim the verifier pins).
-        let signer = SigningKey::random(&mut rand_core::OsRng);
+        let signer = <SigningKey as p256::elliptic_curve::Generate>::generate();
         let members = [(DEV_A, [1u8; 32]), (DEV_B, [2u8; 32])];
         let (root_pub, snap) = phone_like_artifacts(&signer, &members, "member", 2);
         let out = verify_parts(&root_pub, &snap, &request(&members), 2, NOW).unwrap();
@@ -358,7 +358,7 @@ mod tests {
     fn field_drift_breaks_identity_and_fields() {
         // A validly-signed external cert whose role differs from the app
         // default: fields flag AND the byte-identity rebuild both catch it.
-        let signer = SigningKey::random(&mut rand_core::OsRng);
+        let signer = <SigningKey as p256::elliptic_curve::Generate>::generate();
         let members = [(DEV_A, [1u8; 32])];
         let (root_pub, snap) = phone_like_artifacts(&signer, &members, "admin", 1);
         let out = verify_parts(&root_pub, &snap, &request(&members), 1, NOW).unwrap();

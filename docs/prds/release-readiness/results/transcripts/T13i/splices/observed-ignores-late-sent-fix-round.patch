@@ -1,0 +1,14 @@
+diff --git a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+index 8dd90c67..f2290357 100644
+--- a/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
++++ b/crates/proxenos-sandbox/src/backend/vm_supervisor_task.rs
+@@ -435,7 +435,8 @@ async fn run<S, SF, F, Fut>(
+         // `Stopped` it caused (the window left is the store racing this load).
+         // The destroy hint is read the same way: destroy's own late dispatch
+         // stores it from its task.
+-        let sent = || stop_sent || late_sent.load(Ordering::Acquire);
++        let sent = || stop_sent;
++        let _ = &late_sent;
+         let destroy_sent = || ctx.gate.destroy_signalled.load(Ordering::Acquire);
+         let polled_pause = match event {
+             Event::Observed(Outcome::Paused) => true,

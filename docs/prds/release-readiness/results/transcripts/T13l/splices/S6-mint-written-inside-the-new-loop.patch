@@ -1,0 +1,15 @@
+diff --git a/spikes/iroh-mesh/src/bin/mesh_root.rs b/spikes/iroh-mesh/src/bin/mesh_root.rs
+index 0a150f89..060d45f0 100644
+--- a/spikes/iroh-mesh/src/bin/mesh_root.rs
++++ b/spikes/iroh-mesh/src/bin/mesh_root.rs
+@@ -348,7 +348,9 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
+                     keys.capability_hex,
+                     Some(petname.clone()),
+                 ));
+-                pending_mints.extend(keys.mint);
++                if let Some(mint) = keys.mint {
++                    write_minted(&dir, &mint)?;
++                }
+             }
+         }
+         (existing, new)

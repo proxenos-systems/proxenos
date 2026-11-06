@@ -128,7 +128,13 @@ pub(crate) async fn handle_submit_launch_recipe(
         .await?;
         return Ok(());
     };
-    let Ok(job_id) = kernel.jobs.submit(session_id, "recipe_launch") else {
+    // Fired at session close (`JobRegistry::drop_session`), as the sync
+    // door's stop fires when its client goes (owed/release-readiness/t13/11).
+    let stop = ExecStop::new();
+    let Ok(job_id) = kernel
+        .jobs
+        .submit(session_id, "recipe_launch", Some(stop.clone()))
+    else {
         send_error(
             conn,
             request_id,
@@ -140,17 +146,14 @@ pub(crate) async fn handle_submit_launch_recipe(
     };
     let k = kernel.clone();
     tokio::spawn(async move {
-        // A stop that never fires: the job runs on after its client
-        // (v1.0/8.2's detach; owed/release-readiness/t13/11 tracks it).
-        let outcome =
-            match launch_recipe_operation(&k, user_id, session_id, inner, ExecStop::new()).await {
-                Ok(Ok(resp)) => Ok(resp.encode_to_vec()),
-                Ok(Err(failure)) => Err(failure),
-                Err(e) => {
-                    tracing::warn!(error = %e, "recipe_launch job: internal kernel error");
-                    Err((error_codes::INTERNAL, "internal error".to_string()).into())
-                }
-            };
+        let outcome = match launch_recipe_operation(&k, user_id, session_id, inner, stop).await {
+            Ok(Ok(resp)) => Ok(resp.encode_to_vec()),
+            Ok(Err(failure)) => Err(failure),
+            Err(e) => {
+                tracing::warn!(error = %e, "recipe_launch job: internal kernel error");
+                Err((error_codes::INTERNAL, "internal error".to_string()).into())
+            }
+        };
         k.jobs.complete(session_id, job_id, outcome);
     });
     conn.send(&proto::ServerFrame {
@@ -186,7 +189,7 @@ pub(crate) async fn handle_submit_calibrate_pool(
         .await?;
         return Ok(());
     };
-    let Ok(job_id) = kernel.jobs.submit(session_id, "pool_calibrate") else {
+    let Ok(job_id) = kernel.jobs.submit(session_id, "pool_calibrate", None) else {
         send_error(
             conn,
             request_id,

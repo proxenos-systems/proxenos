@@ -62,6 +62,8 @@
 > grammar"), so the dogfood leg pinned `gpt-oss-120b-MXFP4-Q8`; and
 > **Bitwarden's approval gate makes a collection attended** — custody by
 > design, but it shapes any future automated fleet run. Owner: DD.
+> **Note (2026-11-01):** the vendored patch left with #796; `proxenos-avf` bounds the
+> backlog, and upstream dropped the listener, so there is nothing to offer.
 > Increment 2 (mesh agent forwarding, ALPN `proxenos/agent/1`, gates G5–G6)
 > and the joint demo phase 2 assigned to "the agent phase" moved to
 > [gortyn/phase-4](phase-4-mesh-agent-forwarding.md) (PLANNED); gate numbers
@@ -592,6 +594,9 @@ invariants text now says "every request", which is what the code did.
 Deferred to S9 beside the Q2 optionals: the state-dir-bind WARN gap and
 the agent-socket backpressure observability (the S8 adversarial pass).
 
+*As-built note (2026-10-29, future/0158):* the G1 rig's destination moved off
+loopback; see the note under P3-17 below.
+
 *S9 (2026-09-08, the fix round before the door review, PR #308 still
 draft):* the two S8 findings closed, the two S7 optionals settled, the
 as-built re-read done. **C1** the N12 net's third hook: a writable `Bind`
@@ -957,6 +962,8 @@ PARITY-SKIPped; the lane now signs and surfaces skips), and re-collected
 M3.3 on both hosts at the final code commit. No version bump (3.4 closes
 at `0.26.0`).
 
+> **Note (2026-11-01):** `avf_listener_backlog_is_bounded_and_queued_descriptors_close` retired by the AVF port (#796, `proxenos-avf`); the claim is now pinned by `admit_table` and `admit_matches_a_bounded_queue` in `crates/proxenos-avf/src/pins.rs` (the depth, the refused descriptor's close, the queue's close) with `avf_listener_backlog_per_port_is_the_consumers_admission_depth` (the per-port depth, unchanged).
+
 *Close texts (2026-09-15, gortyn/3.4 — the real fleet at epoch 22 / grant seq
 4 / 9 members: thor as `mac-dev` at `enforce = "on"`, odin as `odin-dev` at
 `off`; evidence `results/M3.4.jsonl` + `results/M3.4-real-fleet.md`,
@@ -1169,6 +1176,51 @@ per-gate rulings close this list.
   single-threaded `ssh` at KEX until `LoginGraceTime` — fixed at `8e33735`
   with a read/write pump and a real-pipe unit test red under the old pump
   (`29387225`).
+  *As-built note (2026-10-29, future/0158):* the rig's sshd now listens on the
+  host's non-loopback address, and the recipe declares that address with
+  `allow_private_addresses`: the egress proxy refuses a loopback answer, and
+  the write doors refuse `localhost`. The steps and assertions are otherwise
+  unchanged. The rig re-ran green on odin on 2026-10-29
+  (`g1_container_clone_push_refusal_and_revocation`, with
+  `PROXENOS_REQUIRE_SSH_TOOLS=1`); the discrimination splices above predate
+  the move and were not re-run against it. The results record is not
+  rewritten.
+  *Dated note (2026-11-04, the #786 review's F2, `release-readiness/main-findings-786`):*
+  the three discrimination splices above were re-run against the moved test. The original
+  splice commits are not in the repository, so each was re-authored from its description
+  here as a patch file. The author ran them first; those runs are superseded, because the
+  author also chose and judged them: `20261104-061409Z-499248-000000`,
+  `20261104-061508Z-526537-000000`, `20261104-061526Z-532039-000000`, control
+  `20261104-061620Z-539584-000000`. A non-author verifier then re-ran them on odin against
+  predictions frozen after the author's runs and before the verifier's
+  (`PROXENOS_REQUIRE_SSH_TOOLS=1`; panoptest 0.6.0-dev `804cc6b`): splice S5 (the proxy's
+  admitted protocol re-pinned to Https, `d19cca73450d340e`) at 8de54fb8: discriminate
+  `20261104-062528Z-857517-000000` MET, 1 selected / 1 failed; splice S6 (the
+  `IdentityAgent` line dropped, `5a6ac4676bf045e8`) at 8de54fb8: discriminate
+  `20261104-062543Z-863271-000000` MET, 1 selected / 1 failed; splice S7 (the presence
+  check once per connection, `51c92ad6ad3a103b`) at 8de54fb8: discriminate
+  `20261104-062557Z-868761-000000` MET, 1 selected / 1 failed; control
+  `20261104-062651Z-876257-000000` VIOLATED. Each failed on its predicted assertion: the
+  in-sandbox clone, "ssh -G printed no identityagent", and the held agent connection
+  outliving the revoke. The verifier's four runs held one odin fleet lock between them, so
+  no other test ran beside them, and the control passed under the same conditions. The
+  runs' verdict objects are not committed (`evidence.mjs verdicts`, #799), for two
+  reasons: gortyn/phase-3 has no registered results record to carry them, and T13g's cited
+  set is frozen at its own rev, so these ids cannot be added without rebuilding a closed
+  record. This is a disclosed gap, not an exemption (rr-main-findings-9). The odin runs'
+  path spelling is owed t13/47. G4 is unchanged: the 2026-10-29 note below stands. The
+  text above stands as recorded.
+  *Dated note (2026-11-04, release-readiness/T13k):* the verifier's four runs above now
+  have a registered record, release-readiness T13k (`docs/prds/release-readiness/README.md`,
+  `results/T13k.jsonl`), whose evidence carries their verdicts; the three patches and the
+  frozen predictions are in the repository under
+  `docs/prds/release-readiness/results/transcripts/T13k/splices/`. The operator ruled on
+  2026-11-04 that these runs get a record, which reverses the disclosed-gap reading of
+  rr-main-findings-9. The odin path spelling stays owed t13/47. On the runs' environment: the
+  note above gives `PROXENOS_REQUIRE_SSH_TOOLS=1`, and T13k's close text gives that plus
+  `PROXENOS_REQUIRE_SECCOMP_PROBE=1`. Both come from the verifier, whose report records the two
+  (`docs/prds/release-readiness/results/transcripts/T13k/splices/verifier-report-odin.md`). The run records carry no environment names, because the
+  variables were set in the verifier's shell rather than through the suite.
 - **P3-18 — the G3 baseline.** Shipped:
   `g3_brokered_sign_latency_vs_direct_upstream` — the same raw client and
   SSHSIG request N = 30 times through `agent.sock` and through the relay to
@@ -1267,6 +1319,9 @@ per-gate rulings close this list.
   `avf_listener_backlog_is_bounded_and_queued_descriptors_close` (red under
   an unbounded depth, a leaked refusal and a never-closing queue) and
   `avf_listener_backlog_per_port_is_the_consumers_admission_depth`.
+
+  > **Note (2026-11-01):** `avf_listener_backlog_is_bounded_and_queued_descriptors_close` retired by the AVF port (#796, `proxenos-avf`); the claim is now pinned by `admit_table` and `admit_matches_a_bounded_queue` in `crates/proxenos-avf/src/pins.rs` (the depth, the refused descriptor's close, the queue's close) with `avf_listener_backlog_per_port_is_the_consumers_admission_depth` (the per-port depth, unchanged).
+
 - **P3-30d/e — the sink and the refusal table.** Shipped: one `agent_sink`
   per Unix host handed to all three backends, and the registry's pre-gate
   narrowed to the Windows-only door carrying the codec's verbatim
@@ -1359,6 +1414,12 @@ place, no number moved):*
   `dest_ok`**. The audit line carries the host-key fingerprint as the
   2026-09-04 correction required; the seat-name half is decided against
   (P3-16).
+  *As-built note (2026-10-29, future/0158):* G4 stands as the 2026-09
+  observation and is not re-verifiable as written: a recipe declaring
+  `localhost` is refused at registration, and a name that resolves to
+  loopback is refused at the egress proxy (`destination_address_forbidden`)
+  before any userauth. An equivalent repro would target a throwaway sshd on
+  the host's LAN address with the destination's opt-in; none was run.
 
 **For the `0.26.0` release notes.** Consolidated at the 3.4 close
 (2026-09-15) from the S5 disclosure block, the 3.3 additions and the plan's

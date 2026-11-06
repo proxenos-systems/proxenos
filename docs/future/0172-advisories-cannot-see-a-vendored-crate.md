@@ -7,16 +7,26 @@
 > not blocking; it only affects advisories filed against the vendored crates
 > themselves. Every `third_party/<crate>` resolves through `[patch.crates-io]`
 > as a PATH source, and cargo-deny does not match a path-sourced crate against
-> the advisory database, so an advisory for `arcbox-vz`, `p9` or `iroh`
+> the advisory database, so an advisory for `p9` or `iroh`
 > (vendored since 0.27.2, PR #413) shows up in no lane. The only cover is a
 > manual check: #413's iroh invariant asks for one at each iroh release;
-> `arcbox-vz` and `p9` have none.
-> **Trigger:** the next vendored crate, a re-vendor of any of the three, or an
+> `p9` has none.
+> **Trigger:** the next vendored crate, a re-vendor of either, or an
 > advisory filed against one of them.
 > **Related:** `.github/workflows/advisories.yml` (the daily lane),
 > `scripts/check-third-party-drift.sh` (the vendored-crate discovery loop),
 > `deny.toml` `[sources]` (path sources are never flagged there either),
 > `docs/future/0121` part A (the iroh vendor).
+
+**Note (2026-11-01):** `arcbox-vz` left with #796 (`aa0c82f7`). Its replacement,
+`objc2-virtualization`, is a registry dependency, so `cargo deny` sees it and it needs no manual
+check. This item now covers `p9` and `iroh`. The measurement below is as taken, three crates included.
+
+**Note (2026-11-05):** `iroh` left the vendor too: it resolves from crates.io at 1.4.1, which
+carries the `future/0121` part-A fix upstream. The fixture from "What was measured" (re-cut as an
+advisory naming every iroh version) FAILS `cargo deny check advisories` on that lock, naming iroh
+1.4.1, and passes on main `1624ec3b`'s path-patched lock (cargo-deny 0.19.8; record T13n). This item
+now covers `p9` alone.
 
 ## What was measured
 

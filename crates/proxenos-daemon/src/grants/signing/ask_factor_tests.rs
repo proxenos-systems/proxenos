@@ -631,7 +631,7 @@ fn enroll_first_token(rig: &Rig) -> String {
     scalar[31] = 0x0d;
     let first_key = SigningKey::from_slice(&scalar).unwrap();
     let mut token = token_571();
-    let key_hex = encode_lower_hex(first_key.verifying_key().to_encoded_point(false).as_bytes());
+    let key_hex = encode_lower_hex(first_key.verifying_key().to_sec1_point(false).as_bytes());
     token.leaf_hex = splice_hex(&token.leaf_hex, &token.key_hex, &key_hex);
     token.key_hex = key_hex;
     let first = v2_name(token.serial, "9c");

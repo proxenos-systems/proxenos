@@ -20,8 +20,8 @@
 //!
 //! The SCM dance — `StartServiceCtrlDispatcher` / `RegisterServiceCtrlHandlerEx` /
 //! `SetServiceStatus`, and `Create/Open/Delete/ControlService` for install — is all
-//! `unsafe` Win32. `proxenos-hcs-helper` is NOT one of the four allowed-`unsafe`
-//! crates (only `proxenos-ipc`/`-sandbox`/`-agent-entrypoint`/`-hcs` are), so we use
+//! `unsafe` Win32. `proxenos-hcs-helper` is NOT one of the allowed-`unsafe`
+//! crates (only `proxenos-ipc`/`-sandbox`/`-agent-entrypoint`/`-hcs`/`-avf` are), so we use
 //! the `windows-service` crate (0.8), which encapsulates that `unsafe` behind a safe
 //! API. The HCS calls themselves stay in `proxenos-hcs`; this module adds no FFI.
 //!

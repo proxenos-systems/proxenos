@@ -1,0 +1,16 @@
+diff --git a/crates/proxenos-endpoint/src/serve.rs b/crates/proxenos-endpoint/src/serve.rs
+index a31a13a1..f59a8d4e 100644
+--- a/crates/proxenos-endpoint/src/serve.rs
++++ b/crates/proxenos-endpoint/src/serve.rs
+@@ -461,8 +461,10 @@ pub(crate) async fn serve_resolved(
+     //    whole gate structurally dead (the `mesh_dialer` discipline).
+     if let ServeConsumer::EndpointDispatch { requester } = consumer
+         && backend.sovereignty_default != SovereigntyClass::Local
+-        && let Some(authorizer) = &state.egress_authorizer
+     {
++        let Some(authorizer) = &state.egress_authorizer else {
++            return Err(ServeError::EgressDenied("no_authorizer".to_string()));
++        };
+         let op = crate::egress_grant::EgressOp {
+             requester,
+             provider: proxenos_pools::types::backend_kind_str(backend.kind).to_string(),

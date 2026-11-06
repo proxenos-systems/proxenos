@@ -1,0 +1,871 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.25s
+────────────
+ Nextest run ID 3671db68-39fa-4499-8cb1-20e06c60d639 with nextest profile: default
+    Starting 843 tests across 4 binaries (4 tests and 66 binaries skipped)
+        PASS [   0.011s] (  1/843) proxenos-daemon::integration common::dbus_unix_path_address_escapes_what_the_spec_requires
+        PASS [   0.013s] (  2/843) proxenos-daemon::integration attach_live_e2e_macos::live_macos_pty_attach_interactive_session
+        LEAK [   0.214s] (  3/843) proxenos-daemon::integration attach_live_e2e_macos::live_macos_tmux_session_survives_a_dropped_attach
+        PASS [   6.764s] (  4/843) proxenos-daemon::integration e2e::full_session_lifecycle_and_clean_shutdown
+        PASS [   0.009s] (  5/843) proxenos-daemon::integration recipes_live_e2e_macos::live_macos_recipe_launch_claude_code_against_omlx
+        PASS [   6.784s] (  6/843) proxenos-daemon::integration host_door_e2e::a_configured_host_door_warns_at_startup_naming_its_seat_and_path
+        PASS [   6.784s] (  7/843) proxenos-daemon::integration capabilities_e2e::capability_lifecycle_through_ipc
+        PASS [   0.010s] (  8/843) proxenos-daemon::integration recipes_live_e2e_macos::live_macos_recipe_launch_claude_code_api_flagship
+        PASS [   0.008s] (  9/843) proxenos-daemon::integration recipes_live_e2e_macos::live_macos_recipe_launch_claude_code_broker_hosted
+        PASS [   0.009s] ( 10/843) proxenos-daemon::integration recipes_live_e2e_macos::live_macos_recipe_launch_claude_code_broker_flagship
+        PASS [   6.796s] ( 11/843) proxenos-daemon::integration credentials_e2e::credential_lifecycle_through_ipc
+        PASS [   0.009s] ( 12/843) proxenos-daemon::integration recipes_live_e2e_macos::live_macos_recipe_launch_claude_code_broker_lmstudio
+        PASS [   0.009s] ( 13/843) proxenos-daemon::integration recipes_live_e2e_macos::live_macos_recipe_launch_opencode_broker_flagship
+        PASS [   0.010s] ( 14/843) proxenos-daemon::integration recipes_live_e2e_macos::live_macos_recipe_launch_pi_broker_flagship
+        PASS [   0.009s] ( 15/843) proxenos-daemon::integration recipes_live_e2e_macos::live_macos_recipe_launch_provisions_sandbox
+        PASS [   0.009s] ( 16/843) proxenos-daemon::integration recipes_live_e2e_macos::live_macos_recipe_launch_seeded_claude_code_install
+        PASS [   0.008s] ( 17/843) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_daemon_restart_reconciles_orphan
+        PASS [   0.009s] ( 18/843) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_dns_allow_list_egress_allows
+        PASS [   0.011s] ( 19/843) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_dns_allow_list_egress_denies
+        PASS [   0.010s] ( 20/843) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_egress_group_smoke
+        PASS [   0.012s] ( 21/843) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_guest_init_reaps_orphans_and_bounds_exec_pids
+        PASS [   0.012s] ( 22/843) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_guest_without_pids_max_still_caps_exec_memory
+        PASS [   0.011s] ( 23/843) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_happy_path_create_exec_destroy
+        PASS [   0.011s] ( 24/843) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_killed_cli_closes_its_session
+        PASS [   0.010s] ( 25/843) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_mount_enforcement
+        PASS [   0.008s] ( 26/843) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_multi_user_isolation
+        PASS [   0.010s] ( 27/843) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_real_internet_git_clone_allows
+        PASS [   0.009s] ( 28/843) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_real_internet_git_clone_denies
+        PASS [   0.011s] ( 29/843) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_wall_clock_terminates
+        PASS [   0.011s] ( 30/843) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_writable_bind_roundtrip
+        PASS [   0.010s] ( 31/843) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_writable_scratch
+        PASS [   7.044s] ( 32/843) proxenos-daemon::integration agent_forward_arm_cli_e2e::arming_the_host_agent_door_through_cli
+        PASS [   7.182s] ( 33/843) proxenos-daemon::integration pools_cli_e2e::pool_management_through_cli
+        PASS [   0.011s] ( 34/843) proxenos-daemon::integration ssh_e2e::g1_macos::g1_avf_clone_push_refusal_and_revocation
+        PASS [   0.010s] ( 35/843) proxenos-daemon::integration ssh_e2e::g1_macos::notice_avf_refusal_is_read_in_the_guest_and_its_lag_measured
+        PASS [   7.345s] ( 36/843) proxenos-daemon::integration recipes_cli_e2e::recipe_management_through_cli
+        PASS [   0.391s] ( 37/843) proxenos-daemon::bin/proxd a2a::tests::a2a_two_seat_end_to_end
+        PASS [   0.032s] ( 38/843) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+        PASS [   0.325s] ( 39/843) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+        PASS [   0.058s] ( 40/843) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_fills_bound_addrs_at_construction
+        PASS [   0.051s] ( 41/843) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_reports_the_last_host_resume
+        PASS [   0.010s] ( 42/843) proxenos-daemon::bin/proxd accept_loop_tests::the_join_next_arm_reaps_while_the_loop_still_serves
+        PASS [   0.051s] ( 43/843) proxenos-daemon::bin/proxd a2a::tests::outbound_ready_refuses_without_a_capability_key_naming_the_keyfile
+        PASS [   0.141s] ( 44/843) proxenos-daemon::bin/proxd agent::approval_tests::a_partial_frame_behind_a_gone_client_closes_framing
+        PASS [   0.042s] ( 45/843) proxenos-daemon::bin/proxd agent::approval_tests::a_revoked_tag_28_refuses_before_any_sheet
+        PASS [   0.258s] ( 46/843) proxenos-daemon::bin/proxd agent::approval_tests::a_request_pipelined_behind_an_ask_is_served_after_it
+        PASS [   0.172s] ( 47/843) proxenos-daemon::bin/proxd agent::approval_tests::a_sandbox_stop_mid_sheet_withdraws_the_ask_and_closes_sandbox_closed
+        PASS [   0.137s] ( 48/843) proxenos-daemon::bin/proxd agent::approval_tests::a_sign_pipelined_behind_a_gone_client_is_withdrawn_without_a_sheet
+        PASS [   0.157s] ( 49/843) proxenos-daemon::bin/proxd agent::approval_tests::an_approved_ask_signs_and_its_sheet_is_the_daemons_text
+        PASS [   8.270s] ( 50/843) proxenos-daemon::integration pools_e2e::loopback_guard_hatch_admits_nonlocal_backend
+        PASS [   8.299s] ( 51/843) proxenos-daemon::integration pools_e2e::pool_management_through_ipc
+        PASS [   8.308s] ( 52/843) proxenos-daemon::integration pools_e2e::pool_rpcs_require_pool_manage
+        PASS [   8.363s] ( 53/843) proxenos-daemon::integration recipes_e2e::recipe_management_through_ipc
+        PASS [   0.069s] ( 54/843) proxenos-daemon::bin/proxd agent::approval_tests::the_standing_only_key_lists_before_the_mixed_key_and_stays_there
+        PASS [   0.145s] ( 55/843) proxenos-daemon::bin/proxd agent::approval_tests::eof_before_the_answer_withdraws_the_ask_and_closes_eof
+        PASS [   0.049s] ( 56/843) proxenos-daemon::bin/proxd agent::forward_tests::a_door_at_on_with_no_grants_forwards_a_sign_and_relays_identities_unfiltered
+        PASS [   8.436s] ( 57/843) proxenos-daemon::integration agent_forward_arm_cli_e2e::an_already_armed_refusal_lists_every_qualifying_half
+        PASS [   0.174s] ( 58/843) proxenos-daemon::bin/proxd agent::approval_tests::eof_just_after_an_ok_is_an_approval_and_closes_eof
+        PASS [   0.050s] ( 59/843) proxenos-daemon::bin/proxd agent::forward_tests::a_host_connection_that_asks_nothing_still_names_the_owner_on_its_close_row
+        PASS [   0.049s] ( 60/843) proxenos-daemon::bin/proxd agent::forward_tests::a_pair_for_another_seat_never_arms_this_door
+        PASS [   0.122s] ( 61/843) proxenos-daemon::bin/proxd agent::forward_tests::a_forward_capability_that_does_not_cover_the_doors_target_refuses_before_any_dial
+        PASS [   0.056s] ( 62/843) proxenos-daemon::bin/proxd agent::forward_tests::a_pipelined_crossing_set_crosses_in_the_clients_order
+        PASS [   0.055s] ( 63/843) proxenos-daemon::bin/proxd agent::forward_tests::a_refusal_is_final_relayed_through_the_gate_and_never_falls_back
+        PASS [   0.185s] ( 64/843) proxenos-daemon::bin/proxd agent::forward_tests::a_failed_open_is_final_and_a_path_failure_is_never_an_upstream_fault
+        PASS [   0.052s] ( 65/843) proxenos-daemon::bin/proxd agent::forward_tests::a_remote_approval_outcome_is_recorded_as_unregistered_never_as_a_decision
+        PASS [   0.045s] ( 66/843) proxenos-daemon::bin/proxd agent::forward_tests::a_sandbox_doors_close_reason_is_still_sandbox_closed
+        PASS [   0.135s] ( 67/843) proxenos-daemon::bin/proxd agent::forward_tests::a_lost_stream_fails_the_request_closes_the_connection_and_is_never_re_streamed
+        PASS [   0.035s] ( 68/843) proxenos-daemon::bin/proxd agent::forward_tests::a_seat_with_no_owner_refuses_and_creates_no_user
+        PASS [   0.037s] ( 69/843) proxenos-daemon::bin/proxd agent::forward_tests::a_second_deliberate_pair_keeps_the_door_open
+        PASS [   0.038s] ( 70/843) proxenos-daemon::bin/proxd agent::forward_tests::a_second_pair_serves_an_open_connection_after_the_first_is_revoked_until_it_too_is
+        PASS [   0.032s] ( 71/843) proxenos-daemon::bin/proxd agent::forward_tests::a_session_bound_pair_never_arms_the_host_door_and_the_engine_judges_nothing
+        PASS [   0.044s] ( 72/843) proxenos-daemon::bin/proxd agent::forward_tests::another_users_pair_never_arms_the_host_door
+        PASS [   0.047s] ( 73/843) proxenos-daemon::bin/proxd agent::forward_tests::a_target_equal_to_this_seat_never_dials
+        PASS [   0.092s] ( 74/843) proxenos-daemon::bin/proxd agent::forward_tests::a_stream_that_dies_while_idle_closes_the_local_connection
+        PASS [   0.041s] ( 75/843) proxenos-daemon::bin/proxd agent::forward_tests::availability_does_not_judge_which_seat
+        PASS [   0.090s] ( 76/843) proxenos-daemon::bin/proxd agent::forward_tests::an_open_failures_detail_cannot_forge_a_log_line
+        PASS [   8.733s] ( 77/843) proxenos-daemon::integration recipes_e2e::recipe_rpcs_require_recipe_manage
+        PASS [   8.549s] ( 78/843) proxenos-daemon::integration recipes_e2e::seeded_phase11_harnesses_present_and_brokered
+        PASS [   0.118s] ( 79/843) proxenos-daemon::bin/proxd agent::forward_tests::availability_answers_per_plane_and_never_crosses
+        PASS [   0.080s] ( 80/843) proxenos-daemon::bin/proxd agent::forward_tests::hygiene_refusals_put_nothing_on_the_mesh_and_a_taint_closes_an_open_stream
+        PASS [   0.011s] ( 81/843) proxenos-daemon::bin/proxd agent::forward_tests::the_capability_denial_has_exactly_one_producer
+        PASS [   0.088s] ( 82/843) proxenos-daemon::bin/proxd agent::forward_tests::revoking_either_capability_refuses_an_existing_connection_and_the_row_names_which
+        PASS [   0.036s] ( 83/843) proxenos-daemon::bin/proxd agent::forward_tests::shutting_the_host_door_closes_its_connections_door_closed
+        PASS [   0.041s] ( 84/843) proxenos-daemon::bin/proxd agent::forward_tests::teardown_under_a_pending_forward_ends_the_stream_and_records_the_close
+        PASS [   0.014s] ( 85/843) proxenos-daemon::bin/proxd agent::forward_tests::the_crossing_predicate_table
+        PASS [   0.069s] ( 86/843) proxenos-daemon::bin/proxd agent::forward_tests::revoking_either_half_refuses_the_next_request_on_an_open_connection
+        PASS [   0.043s] ( 87/843) proxenos-daemon::bin/proxd agent::forward_tests::the_client_receives_the_key_holding_seats_answer_to_a_bind
+        PASS [   0.010s] ( 88/843) proxenos-daemon::bin/proxd agent::forward_tests::the_forwarding_door_never_reads_the_seats_grants_or_its_own_agent
+        PASS [   0.020s] ( 89/843) proxenos-daemon::bin/proxd agent::forward_tests::the_relay_gate_excludes_exactly_the_reasons_this_door_authors
+        PASS [   0.041s] ( 90/843) proxenos-daemon::bin/proxd agent::forward_tests::the_crossing_set_crosses_in_order_as_raw_messages_with_the_slot
+        PASS [   0.035s] ( 91/843) proxenos-daemon::bin/proxd agent::forward_tests::the_host_doors_check_rows_name_the_owner_and_no_session
+        PASS [   0.011s] ( 92/843) proxenos-daemon::bin/proxd agent::forward_tests::the_relay_gate_table
+        PASS [   0.036s] ( 93/843) proxenos-daemon::bin/proxd agent::forward_tests::the_owner_armed_pair_serves_and_its_rows_name_the_owner_with_no_sandbox
+        PASS [   0.010s] ( 94/843) proxenos-daemon::bin/proxd agent::forward_tests::the_scrape_covers_every_source_the_door_is_made_of
+        PASS [   0.010s] ( 95/843) proxenos-daemon::bin/proxd agent::forward_tests::the_two_key_holding_reasons_are_authored_by_the_serving_seat
+        PASS [   0.180s] ( 96/843) proxenos-daemon::bin/proxd agent::forward_tests::only_the_three_crossing_types_ever_cross
+        PASS [   0.010s] ( 97/843) proxenos-daemon::bin/proxd agent::host_door_tests::an_unrelated_grant_is_never_either_half
+        PASS [   0.010s] ( 98/843) proxenos-daemon::bin/proxd agent::host_door_tests::every_declared_close_reason_is_reachable_and_the_writers_are_counted
+        PASS [   0.009s] ( 99/843) proxenos-daemon::bin/proxd agent::host_door_tests::expiry_is_judged_against_the_instant_the_caller_passes
+        PASS [   0.042s] (100/843) proxenos-daemon::bin/proxd agent::forward_tests::the_relay_gate_never_records_remote_text
+        PASS [   0.041s] (101/843) proxenos-daemon::bin/proxd agent::host_door_tests::proptests::a_chosen_pair_always_satisfies_every_predicate
+        PASS [   0.043s] (102/843) proxenos-daemon::bin/proxd agent::host_door_tests::proptests::a_door_whose_rows_hold_both_halves_is_never_refused
+        PASS [   0.041s] (103/843) proxenos-daemon::bin/proxd agent::host_door_tests::proptests::the_door_is_under_a_directory_iff_the_ipc_socket_is
+        PASS [   0.140s] (104/843) proxenos-daemon::bin/proxd agent::forward_tests::the_capability_site_refuses_at_every_posture
+        PASS [   0.011s] (105/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::a_fatal_accept_fault_ends_the_loop
+        PASS [   0.010s] (106/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::a_late_drop_never_unlinks_a_successors_socket
+        PASS [   0.040s] (107/843) proxenos-daemon::bin/proxd agent::host_door_tests::proptests::the_pick_is_independent_of_row_order
+        PASS [   0.009s] (108/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::a_listener_with_a_full_backlog_is_never_probed_as_stale
+        PASS [   0.011s] (109/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::a_matching_uid_reaches_the_queue
+        PASS [   0.011s] (110/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::a_pre_existing_non_socket_at_the_path_refuses_the_bind
+        PASS [   0.009s] (111/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::a_stale_probe_timeout_is_undetermined_not_refused
+        PASS [   0.011s] (112/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::a_stale_socket_is_replaced_whether_or_not_anything_answers
+        PASS [   0.010s] (113/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::a_symlinked_or_foreign_or_non_directory_parent_refuses_the_bind
+        PASS [   0.011s] (114/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::a_wide_parent_refuses_and_is_left_byte_unchanged
+        PASS [   0.011s] (115/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::an_absent_parent_refuses_and_is_not_created
+        PASS [   0.012s] (116/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::a_wrong_uid_or_unreadable_peer_never_reaches_the_queue
+        PASS [   0.010s] (117/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::an_already_vanished_stale_socket_is_not_a_startup_refusal
+        PASS [   0.011s] (118/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::an_empty_or_relative_runtime_dir_refuses_by_name
+        PASS [   0.011s] (119/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::every_refused_peer_is_counted
+        PASS [   0.010s] (120/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::the_daemon_itself_never_reaches_its_own_doors_queue
+        PASS [   0.010s] (121/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::shutdown_ends_the_loop_and_unlinks_the_socket
+        PASS [   0.008s] (122/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::the_door_module_has_exactly_one_unlink_of_its_own_path
+        PASS [   0.012s] (123/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::the_door_is_named_from_the_bound_listener_in_main
+        PASS [   0.410s] (124/843) proxenos-daemon::bin/proxd agent::forward_tests::a_saturated_door_leaves_a_second_door_able_to_open
+        PASS [   0.011s] (125/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::the_door_module_never_creates_or_chmods_a_directory
+        PASS [   0.011s] (126/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::the_door_path_classification_admits_only_absent_or_a_socket
+        PASS [   0.011s] (127/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::the_local_seat_check_precedes_the_bind_in_main
+        PASS [   0.009s] (128/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::the_peer_verdict_table
+        PASS [   0.009s] (129/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::the_pipe_door_binds_through_the_host_pipes_own_call
+        PASS [   0.011s] (130/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::the_pre_bind_clear_logs_each_probe_at_its_level
+        PASS [   0.010s] (131/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::the_stale_probe_log_level_table
+        PASS [   0.010s] (132/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::the_unlink_lexically_precedes_the_listener_drop
+        PASS [   0.010s] (133/843) proxenos-daemon::bin/proxd agent::host_door_tests::socket::the_socket_is_verified_at_0600_and_the_parent_is_left_as_found
+        PASS [   0.011s] (134/843) proxenos-daemon::bin/proxd agent::host_door_tests::the_closed_reason_vocabulary_is_declared_in_lockstep_with_the_proto
+        PASS [   0.011s] (135/843) proxenos-daemon::bin/proxd agent::host_door_tests::the_door_fail_stop_table
+        PASS [   0.011s] (136/843) proxenos-daemon::bin/proxd agent::host_door_tests::the_door_own_pid_goes_through_pid_to_compare
+        PASS [   0.010s] (137/843) proxenos-daemon::bin/proxd agent::host_door_tests::the_door_path_is_the_ipc_sockets_sibling_table
+        PASS [   0.010s] (138/843) proxenos-daemon::bin/proxd agent::host_door_tests::the_door_refusal_warnings_table
+        PASS [   0.011s] (139/843) proxenos-daemon::bin/proxd agent::host_door_tests::the_door_pid_conversion_table
+        PASS [   0.010s] (140/843) proxenos-daemon::bin/proxd agent::host_door_tests::the_early_door_pipe_check_table
+        PASS [   0.011s] (141/843) proxenos-daemon::bin/proxd agent::host_door_tests::the_pipe_client_refusal_order_table
+        PASS [   0.010s] (142/843) proxenos-daemon::bin/proxd agent::host_door_tests::the_pipe_peer_verdict_table
+        PASS [   0.008s] (143/843) proxenos-daemon::bin/proxd agent::mesh_forward::tests::the_adapters_reset_delegates_to_the_client_stream
+        PASS [   0.011s] (144/843) proxenos-daemon::bin/proxd agent::host_door_tests::the_unset_door_pipe_warning_table
+        PASS [   0.012s] (145/843) proxenos-daemon::bin/proxd agent::host_door_tests::the_selector_table
+        PASS [   0.013s] (146/843) proxenos-daemon::bin/proxd agent::host_door_tests::the_windows_door_loop_runs_under_the_fail_stop_in_main
+        PASS [   0.010s] (147/843) proxenos-daemon::bin/proxd agent::mesh_forward::tests::the_dial_legs_failures_map_to_the_doors_open_outcomes
+        PASS [   0.010s] (148/843) proxenos-daemon::bin/proxd agent::notice_tests::a_reason_off_the_registry_writes_no_line
+        PASS [   0.009s] (149/843) proxenos-daemon::bin/proxd agent::notice_tests::the_notice_line_is_the_prds_grammar_byte_for_byte
+        PASS [   0.011s] (150/843) proxenos-daemon::bin/proxd agent::notice_tests::only_a_refused_row_writes_and_its_key_must_parse
+        PASS [   0.171s] (151/843) proxenos-daemon::bin/proxd agent::host_door_tests::no_daemon_code_path_mints_a_capability
+        PASS [   0.068s] (152/843) proxenos-daemon::bin/proxd agent::tests::cancellation_after_a_counted_spend_keeps_its_audit_without_signing
+        PASS [   0.071s] (153/843) proxenos-daemon::bin/proxd agent::tests::an_allowance_only_use_of_a_listed_key_is_prompt_unavailable_at_the_door
+        PASS [   0.079s] (154/843) proxenos-daemon::bin/proxd agent::tests::a_sandboxs_signing_verdict_rows_carry_its_sandbox
+        PASS [   0.051s] (155/843) proxenos-daemon::bin/proxd agent::tests::cancellation_closes_an_idle_client_and_records_its_sandbox
+        PASS [   9.137s] (156/843) proxenos-daemon::integration jobs_e2e::async_jobs_through_the_daemon_socket
+        PASS [   0.139s] (157/843) proxenos-daemon::bin/proxd agent::tests::a_refusals_notice_is_on_disk_when_it_is_answered_and_only_a_refusal_writes
+        PASS [   0.061s] (158/843) proxenos-daemon::bin/proxd agent::tests::dropping_the_last_channel_handle_closes_accepted_connections
+        PASS [   0.854s] (159/843) proxenos-daemon::bin/proxd agent::approval_tests::the_coverage_table
+        PASS [   0.012s] (160/843) proxenos-daemon::bin/proxd agent::tests::real_git_sshsig_uses_the_broker_and_openssh_upstream
+        PASS [   0.013s] (161/843) proxenos-daemon::bin/proxd agent::tests::probe_upstream_distinguishes_listener_refused_and_absent
+        PASS [   0.090s] (162/843) proxenos-daemon::bin/proxd agent::tests::destination_namespace_key_and_revocation_are_checked_on_existing_sockets
+        PASS [   0.100s] (163/843) proxenos-daemon::bin/proxd agent::tests::closed_upstream_write_is_terminal_for_the_client
+        PASS [   0.012s] (164/843) proxenos-daemon::bin/proxd agent::tests::shutdown_tracks_a_door_until_its_connections_finish
+        PASS [   0.079s] (165/843) proxenos-daemon::bin/proxd agent::tests::forwarding_and_non_renderable_context_are_refused_even_with_grants_off
+        PASS [   0.051s] (166/843) proxenos-daemon::bin/proxd agent::tests::revoked_presence_capability_refuses_existing_sockets_before_upstream
+        PASS [   0.051s] (167/843) proxenos-daemon::bin/proxd agent::tests::teardown_preserves_the_audit_of_an_already_judged_protocol_refusal
+        PASS [   0.235s] (168/843) proxenos-daemon::bin/proxd agent::notice_tests::no_request_byte_but_the_named_keys_fingerprint_reaches_the_notice
+        PASS [   9.235s] (169/843) proxenos-daemon::integration host_door_e2e::an_armed_host_door_survives_a_restart_and_a_revoked_half_stays_refused_until_re_armed
+        PASS [   0.097s] (170/843) proxenos-daemon::bin/proxd agent::tests::initial_upstream_dial_failure_allows_the_first_connection_to_recover
+        PASS [   0.013s] (171/843) proxenos-daemon::bin/proxd agent::tests::upstream_probe_logs_one_bounded_line_and_closes_without_io
+        PASS [   0.012s] (172/843) proxenos-daemon::bin/proxd agent::upstream::tests::a_pipe_that_frees_inside_the_deadline_connects
+        PASS [   0.021s] (173/843) proxenos-daemon::bin/proxd agent::upstream::tests::a_pipe_that_stays_busy_fails_at_the_deadline
+        PASS [   0.060s] (174/843) proxenos-daemon::bin/proxd agent::tests::two_sandboxes_on_one_door_keep_their_own_notices
+        PASS [   0.011s] (175/843) proxenos-daemon::bin/proxd agent::upstream::tests::a_server_the_set_does_not_name_is_dropped_unread
+        PASS [   0.063s] (176/843) proxenos-daemon::bin/proxd agent::tests::verified_bind_records_its_destination_before_any_signature_and_query_does_not
+        PASS [   0.067s] (177/843) proxenos-daemon::bin/proxd agent::tests::verdict_refused_sign_records_destination_binding_and_denial_without_reaching_upstream
+        PASS [   0.012s] (178/843) proxenos-daemon::bin/proxd agent::upstream::tests::an_unreadable_owner_refuses_and_an_admitted_one_connects
+        PASS [   0.011s] (179/843) proxenos-daemon::bin/proxd agent::upstream::tests::only_a_busy_pipe_is_retried
+        PASS [   0.010s] (180/843) proxenos-daemon::bin/proxd agent::upstream::tests::the_dial_warn_once_table
+        PASS [   0.010s] (181/843) proxenos-daemon::bin/proxd agent::upstream::tests::the_open_failure_warning_table
+        PASS [   0.011s] (182/843) proxenos-daemon::bin/proxd agent::upstream::tests::the_probe_line_renders_each_path_kind_table
+        PASS [   0.012s] (183/843) proxenos-daemon::bin/proxd agent::upstream::tests::the_upstream_slot_rides_the_dial_into_the_blocking_attempt
+        PASS [   0.014s] (184/843) proxenos-daemon::bin/proxd approval::enrollment::tests::a_fifo_or_a_directory_entry_is_not_a_regular_file
+        PASS [   0.192s] (185/843) proxenos-daemon::bin/proxd agent::tests::real_socket_signatures_obey_posture_and_rewrite_identity_comments
+        PASS [   0.013s] (186/843) proxenos-daemon::bin/proxd approval::enrollment::tests::a_file_another_uid_owns_is_refused
+        PASS [   0.014s] (187/843) proxenos-daemon::bin/proxd approval::enrollment::tests::a_seat_reads_touch_id_and_two_tokens_in_name_order
+        PASS [   0.013s] (188/843) proxenos-daemon::bin/proxd approval::enrollment::tests::a_symlinked_file_is_refused_even_to_a_valid_target
+        PASS [   0.014s] (189/843) proxenos-daemon::bin/proxd approval::enrollment::tests::a_valid_file_is_one_factor
+        PASS [   9.378s] (190/843) proxenos-daemon::integration recipes_e2e::seeded_claude_code_recipe_is_present_and_removal_survives_restart
+        PASS [   0.016s] (191/843) proxenos-daemon::bin/proxd approval::enrollment::tests::a_valid_format_2_file_is_one_yubikey_factor
+        PASS [   0.012s] (192/843) proxenos-daemon::bin/proxd approval::enrollment::tests::an_absent_directory_is_no_factor_and_no_complaint
+        PASS [   0.169s] (193/843) proxenos-daemon::bin/proxd agent::tests::userauth_audit_reports_observed_binding_capability
+        PASS [   0.014s] (194/843) proxenos-daemon::bin/proxd approval::enrollment::tests::an_oversize_file_is_refused
+        PASS [   0.013s] (195/843) proxenos-daemon::bin/proxd approval::enrollment::tests::every_rejection_reason_has_its_own_log_string
+        PASS [   0.020s] (196/843) proxenos-daemon::bin/proxd approval::enrollment::tests::any_group_or_other_bit_is_refused
+        PASS [   0.015s] (197/843) proxenos-daemon::bin/proxd approval::enrollment::tests::only_non_dot_json_names_are_read_in_name_order
+        PASS [   0.017s] (198/843) proxenos-daemon::bin/proxd approval::enrollment::tests::startup_makes_the_factors_directory_owner_only_and_warns_when_it_cannot
+        PASS [   0.159s] (199/843) proxenos-daemon::bin/proxd agent::upstream::tests::a_timed_out_open_keeps_its_hold_until_the_os_call_returns
+        PASS [   0.015s] (200/843) proxenos-daemon::bin/proxd approval::enrollment::tests::the_directory_is_checked_before_any_file
+        PASS [   0.016s] (201/843) proxenos-daemon::bin/proxd approval::enrollment::tests::the_mac_helpers_enrolled_file_reads_as_one_yubikey_factor
+        PASS [   0.040s] (202/843) proxenos-daemon::bin/proxd approval::enrollment::tests::malformed_contents_are_no_factor
+        PASS [   0.376s] (203/843) proxenos-daemon::bin/proxd agent::tests::client_framing_and_io_close_reasons_follow_the_drained_bytes
+        PASS [   0.013s] (204/843) proxenos-daemon::bin/proxd approval::runner::tests::a_helper_that_cannot_run_is_helper_unavailable
+        PASS [   0.018s] (205/843) proxenos-daemon::bin/proxd approval::enrollment::tests::the_read_refuses_an_agreeing_file_whose_attestation_is_refused
+        PASS [   0.077s] (206/843) proxenos-daemon::bin/proxd approval::enrollment::tests::format_2_refuses_every_malformed_or_disagreeing_field
+        PASS [   0.166s] (207/843) proxenos-daemon::bin/proxd approval::enrollment::proptests::the_first_failing_check_names_the_rejection
+        PASS [   0.097s] (208/843) proxenos-daemon::bin/proxd approval::runner::tests::declined_is_declined
+        PASS [   0.101s] (209/843) proxenos-daemon::bin/proxd approval::runner::tests::an_endless_line_is_refused_at_the_cap_not_at_the_deadline
+        PASS [   0.012s] (210/843) proxenos-daemon::bin/proxd approval::runner::tests::resolve_helpers_names_this_platforms_helpers_beside_the_executable
+        PASS [   0.012s] (211/843) proxenos-daemon::bin/proxd approval::runner::tests::sheet_text_is_one_bounded_line
+        PASS [   0.375s] (212/843) proxenos-daemon::bin/proxd agent::tests::upstream_framing_fault_closes_before_a_pipelined_request_or_reconnect
+        PASS [   0.158s] (213/843) proxenos-daemon::bin/proxd approval::runner::tests::a_malformed_answer_is_helper_unavailable
+        PASS [   0.103s] (214/843) proxenos-daemon::bin/proxd approval::runner::tests::ok_returns_the_signature_and_only_the_built_request_verifies_it
+        PASS [   0.151s] (215/843) proxenos-daemon::bin/proxd approval::runner::tests::each_failed_kind_after_ready_is_that_failure
+        PASS [   0.010s] (216/843) proxenos-daemon::bin/proxd approval::runner::tests::the_helper_is_beside_the_resolved_executable
+        PASS [   0.143s] (217/843) proxenos-daemon::bin/proxd approval::runner::tests::each_failed_kind_before_ready_is_that_failure
+        PASS [   0.011s] (218/843) proxenos-daemon::bin/proxd approval::runner::tests::the_helper_map_is_staged_by_kind
+        PASS [   0.094s] (219/843) proxenos-daemon::bin/proxd approval::runner::tests::ready_is_ready
+        PASS [   0.245s] (220/843) proxenos-daemon::bin/proxd approval::runner::tests::a_malformed_readiness_is_helper_unavailable
+        PASS [   0.100s] (221/843) proxenos-daemon::bin/proxd approval::runner::tests::stderr_is_discarded_even_in_bulk
+        PASS [   0.094s] (222/843) proxenos-daemon::bin/proxd approval::runner::tests::the_helper_is_told_proxds_pid
+        PASS [   0.011s] (223/843) proxenos-daemon::bin/proxd approval::sheet::tests::a_recipe_named_unknown_never_reads_as_the_read_failure
+        PASS [   0.033s] (224/843) proxenos-daemon::bin/proxd approval::sheet::tests::a_recipe_is_named_by_its_stable_id
+        PASS [   0.032s] (225/843) proxenos-daemon::bin/proxd approval::sheet::tests::a_recipe_is_named_only_by_its_stored_hash
+        PASS [   0.097s] (226/843) proxenos-daemon::bin/proxd approval::runner::tests::the_helper_receives_argv_the_request_hex_and_the_sheet_line
+        PASS [   0.015s] (227/843) proxenos-daemon::bin/proxd approval::sheet::tests::hostile_names_render_as_their_fallbacks
+        PASS [   0.010s] (228/843) proxenos-daemon::bin/proxd approval::sheet::tests::the_drafted_sheet_is_the_prds_text
+        PASS [   0.011s] (229/843) proxenos-daemon::bin/proxd approval::sheet::tests::the_drafted_sheet_on_an_unlimited_allowance_draws_on_it
+        PASS [   0.012s] (230/843) proxenos-daemon::bin/proxd approval::sheet::tests::the_known_hosts_table
+        PASS [   0.011s] (231/843) proxenos-daemon::bin/proxd approval::sheet::tests::the_recipe_hash_is_the_unforgeable_part
+        PASS [   0.010s] (232/843) proxenos-daemon::bin/proxd approval::sheet::tests::the_rendering_rule_admits_exactly_the_conservative_set
+        PASS [   0.053s] (233/843) proxenos-daemon::bin/proxd approval::sheet::tests::the_destination_comes_from_the_operators_stores_by_host_key
+        PASS [   0.014s] (234/843) proxenos-daemon::bin/proxd approval::sheet::tests::the_sheet_table
+        PASS [   0.011s] (235/843) proxenos-daemon::bin/proxd approval::tests::a_refused_prefer_factor_is_echoed_bounded
+        PASS [   0.010s] (236/843) proxenos-daemon::bin/proxd approval::tests::a_refused_string_is_echoed_bounded
+        PASS [   0.048s] (237/843) proxenos-daemon::bin/proxd approval::sheet::tests::the_longest_sheet_fits_and_ends_with_the_allowance
+        PASS [   0.010s] (238/843) proxenos-daemon::bin/proxd approval::tests::hex_is_strict_lowercase_and_round_trips
+        PASS [   0.010s] (239/843) proxenos-daemon::bin/proxd approval::tests::no_flag_or_env_var_sets_the_approval_keys
+        PASS [   0.010s] (240/843) proxenos-daemon::bin/proxd approval::tests::prefer_factor_accepts_exactly_the_vocabulary
+        PASS [   0.010s] (241/843) proxenos-daemon::bin/proxd approval::tests::the_approval_table_accepts_exactly_the_set
+        PASS [   0.010s] (242/843) proxenos-daemon::bin/proxd approval::tests::the_core_limit_warning_is_due_at_a_hard_limit_of_0_only_where_the_pin_prompt_can_run
+        PASS [   0.015s] (243/843) proxenos-daemon::bin/proxd approval::tests::the_startup_line_names_prefer_factor_and_whether_it_can_lead_here
+        PASS [   0.018s] (244/843) proxenos-daemon::bin/proxd approval::tests::the_startup_warns_on_linux_at_a_hard_core_limit_of_0_only_where_the_pin_prompt_can_run
+        PASS [   0.011s] (245/843) proxenos-daemon::bin/proxd cli::tests::parse_backend_memory
+        PASS [   0.011s] (246/843) proxenos-daemon::bin/proxd cli::tests::parse_defaults
+        PASS [   0.010s] (247/843) proxenos-daemon::bin/proxd cli::tests::parse_happy_path
+        PASS [   0.010s] (248/843) proxenos-daemon::bin/proxd cli::tests::parse_http_listen
+        PASS [   0.010s] (249/843) proxenos-daemon::bin/proxd cli::tests::parse_node_name
+        PASS [   0.010s] (250/843) proxenos-daemon::bin/proxd cli::tests::parse_rejects_unknown_flag
+        PASS [   0.010s] (251/843) proxenos-daemon::bin/proxd cli::tests::parse_pool_probe_interval
+        PASS [   0.009s] (252/843) proxenos-daemon::bin/proxd config::tests::a_configured_door_refuses_runtime_at_or_under_state_table
+        PASS [   0.011s] (253/843) proxenos-daemon::bin/proxd config::tests::a_forward_seat_written_under_a_table_header_refuses_startup
+        PASS [   0.011s] (254/843) proxenos-daemon::bin/proxd config::tests::a_leftover_door_socket_is_removed_and_nothing_else_is
+        PASS [   0.010s] (255/843) proxenos-daemon::bin/proxd config::tests::absent_file_yields_builtin_defaults
+        PASS [   0.010s] (256/843) proxenos-daemon::bin/proxd config::tests::agent_socket_flag_and_environment_override_the_file_and_fallback
+        PASS [   0.010s] (257/843) proxenos-daemon::bin/proxd config::tests::an_empty_grants_table_is_not_enablement_unlike_mesh
+        PASS [   0.874s] (258/843) proxenos-daemon::bin/proxd agent::tests::a_held_notice_writer_holds_the_refusal_until_the_notice_lands
+        PASS [   0.010s] (259/843) proxenos-daemon::bin/proxd config::tests::an_inherited_non_pipe_is_never_an_upstream_on_windows
+        PASS [   0.010s] (260/843) proxenos-daemon::bin/proxd config::tests::an_upstream_naming_the_door_pipe_refuses_startup_table
+        PASS [   0.012s] (261/843) proxenos-daemon::bin/proxd config::tests::an_upstream_that_reaches_the_host_door_refuses_startup
+        PASS [   0.010s] (262/843) proxenos-daemon::bin/proxd config::tests::file_supplies_unset_values
+        PASS [   0.010s] (263/843) proxenos-daemon::bin/proxd config::tests::firecracker_binary_precedence_table
+        PASS [   0.010s] (264/843) proxenos-daemon::bin/proxd config::tests::flag_beats_file
+        PASS [   0.315s] (265/843) proxenos-daemon::bin/proxd approval::runner::tests::silence_past_the_deadline_is_deadline_passed_and_prompt
+        PASS [   0.010s] (266/843) proxenos-daemon::bin/proxd config::tests::forward_seat_flag_and_environment_override_the_file
+        PASS [   0.010s] (267/843) proxenos-daemon::bin/proxd config::tests::forward_seat_refuses_startup_when_it_names_the_local_seat
+        PASS [   0.010s] (268/843) proxenos-daemon::bin/proxd config::tests::forward_seat_refusals_carry_no_indentation_runs
+        PASS [   0.297s] (269/843) proxenos-daemon::bin/proxd approval::runner::tests::the_deadline_is_checked_before_the_line
+        PASS [   0.010s] (270/843) proxenos-daemon::bin/proxd config::tests::forward_seat_refuses_startup_when_unsatisfiable
+        PASS [   0.010s] (271/843) proxenos-daemon::bin/proxd config::tests::load_absent_file_is_default
+        PASS [   0.011s] (272/843) proxenos-daemon::bin/proxd config::tests::grants_table_parses_every_key_and_refuses_an_unknown_one
+        PASS [   0.010s] (273/843) proxenos-daemon::bin/proxd config::tests::load_parses_toml
+        PASS [   0.012s] (274/843) proxenos-daemon::bin/proxd config::tests::load_reads_through_the_custody_checked_reader
+        PASS [   0.011s] (275/843) proxenos-daemon::bin/proxd config::tests::load_rejects_malformed
+        PASS [   0.010s] (276/843) proxenos-daemon::bin/proxd config::tests::load_rejects_unknown_key
+        PASS [   0.010s] (277/843) proxenos-daemon::bin/proxd config::tests::load_takes_only_a_file_not_found_as_absent_table
+        PASS [   0.012s] (278/843) proxenos-daemon::bin/proxd config::tests::main_checks_a_held_door_pipe_before_the_store_opens_and_reconcile
+        PASS [   0.011s] (279/843) proxenos-daemon::bin/proxd config::tests::main_refuses_an_upstream_that_is_the_door_before_the_store_opens
+        PASS [   0.011s] (280/843) proxenos-daemon::bin/proxd config::tests::main_refuses_serve_agent_on_a_network_logon_before_the_store_opens
+        PASS [   0.010s] (281/843) proxenos-daemon::bin/proxd config::tests::mesh_absent_means_mesh_off
+        PASS [   0.012s] (282/843) proxenos-daemon::bin/proxd config::tests::main_warns_on_a_held_door_pipe_when_the_key_is_unset
+        PASS [   0.011s] (283/843) proxenos-daemon::bin/proxd config::tests::mesh_entitlement_subtable_parses_and_refuses_unknown_keys
+        PASS [   0.011s] (284/843) proxenos-daemon::bin/proxd config::tests::mesh_full_table_parses
+        PASS [   0.010s] (285/843) proxenos-daemon::bin/proxd config::tests::mesh_peer_entry_requires_endpoint_id
+        PASS [   0.010s] (286/843) proxenos-daemon::bin/proxd config::tests::mesh_rejects_a_zero_ssh_target_port_at_config_load
+        PASS [   0.010s] (287/843) proxenos-daemon::bin/proxd config::tests::mesh_rejects_unknown_keys_in_table_and_peer_entries
+        PASS [   0.010s] (288/843) proxenos-daemon::bin/proxd config::tests::resolve_passes_mesh_through_untouched
+        PASS [   0.010s] (289/843) proxenos-daemon::bin/proxd config::tests::mesh_table_presence_is_enablement_even_when_empty
+        PASS [   0.012s] (290/843) proxenos-daemon::bin/proxd config::tests::sandbox_table_resolves_allow_container_and_refuses_unknown_keys
+        PASS [   0.010s] (291/843) proxenos-daemon::bin/proxd config::tests::serve_agent_refuses_startup_on_a_network_logon_table
+        PASS [   0.010s] (292/843) proxenos-daemon::bin/proxd config::tests::serve_agent_refuses_startup_without_an_upstream_on_both_platforms
+        PASS [   0.010s] (293/843) proxenos-daemon::bin/proxd config::tests::the_agent_socket_shape_refuses_startup_per_platform_table
+        PASS [   0.009s] (294/843) proxenos-daemon::bin/proxd config::tests::the_inherited_agent_socket_is_never_an_upstream_on_a_door_seat
+        PASS [   0.010s] (295/843) proxenos-daemon::bin/proxd config::tests::the_door_path_refusal_names_the_limit_and_the_remedy
+        PASS [   0.011s] (296/843) proxenos-daemon::bin/proxd config::tests::the_sun_path_limit_is_what_the_platform_actually_enforces
+        PASS [   0.009s] (297/843) proxenos-daemon::bin/proxd entitlement::tests::a_present_table_overrides_and_the_cadence_is_floored
+        PASS [   0.010s] (298/843) proxenos-daemon::bin/proxd entitlement::tests::a_cache_rewritten_since_start_is_left_in_place
+        PASS [   0.010s] (299/843) proxenos-daemon::bin/proxd entitlement::tests::a_seat_with_no_managed_relay_stays_dormant
+        PASS [   0.011s] (300/843) proxenos-daemon::bin/proxd entitlement::tests::a_rewrite_replaces_the_previous_cache
+        PASS [   0.014s] (301/843) proxenos-daemon::bin/proxd entitlement::tests::a_service_refusal_and_a_proxy_error_are_told_apart_over_the_wire
+        PASS [   0.011s] (302/843) proxenos-daemon::bin/proxd entitlement::tests::an_absent_table_resolves_to_the_documented_defaults
+        PASS [   0.011s] (303/843) proxenos-daemon::bin/proxd entitlement::tests::an_installed_ceiling_with_a_managed_relay_fetches
+        PASS [   0.012s] (304/843) proxenos-daemon::bin/proxd entitlement::tests::an_oversized_response_body_is_refused_rather_than_buffered
+        PASS [   0.011s] (305/843) proxenos-daemon::bin/proxd entitlement::tests::an_unreadable_cache_path_is_left_in_place_and_holds_nothing
+        PASS [   0.013s] (306/843) proxenos-daemon::bin/proxd entitlement::tests::an_undeclared_body_is_cut_off_at_the_cap
+        PASS [   0.010s] (307/843) proxenos-daemon::bin/proxd entitlement::tests::only_the_services_own_discriminant_is_a_refusal
+        PASS [   0.011s] (308/843) proxenos-daemon::bin/proxd entitlement::tests::clearing_the_cache_is_absent_safe_and_survives_restart
+        PASS [   0.010s] (309/843) proxenos-daemon::bin/proxd entitlement::tests::suffix_matching_respects_the_label_boundary
+        PASS [   0.013s] (310/843) proxenos-daemon::bin/proxd entitlement::tests::settling_follows_the_supervisors_verdict
+        PASS [   0.010s] (311/843) proxenos-daemon::bin/proxd entitlement::tests::the_backoff_splits_typed_refusal_from_transport_failure
+        PASS [   0.011s] (312/843) proxenos-daemon::bin/proxd entitlement::tests::the_bootstrap_window_reads_config_relay_urls
+        PASS [   0.011s] (313/843) proxenos-daemon::bin/proxd entitlement::tests::the_cache_round_trips_and_screens_empties
+        PASS [   0.012s] (314/843) proxenos-daemon::bin/proxd entitlement::tests::the_voucher_post_never_follows_a_redirect
+        PASS [   0.014s] (315/843) proxenos-daemon::bin/proxd grants::egress::tests::a_cancelled_egress_caller_keeps_the_completed_spends_row
+        PASS [   0.015s] (316/843) proxenos-daemon::bin/proxd grants::egress::tests::a_counted_egress_stays_counted_when_a_newer_set_lands_mid_spend
+        PASS [   0.013s] (317/843) proxenos-daemon::bin/proxd grants::egress::tests::a_counted_grant_records_counted_and_burns_one_use_per_attempt
+        PASS [   0.013s] (318/843) proxenos-daemon::bin/proxd grants::egress::tests::a_covering_grant_allows_and_records_the_grant_id_and_counted_flag
+        PASS [   0.013s] (319/843) proxenos-daemon::bin/proxd grants::egress::tests::a_host_less_url_denial_names_the_sandbox
+        PASS [   0.016s] (320/843) proxenos-daemon::bin/proxd grants::egress::tests::a_host_loopback_verdict_row_names_no_sandbox
+        PASS [   0.012s] (321/843) proxenos-daemon::bin/proxd grants::egress::tests::a_non_stale_denial_is_never_suppressed
+        PASS [   0.014s] (322/843) proxenos-daemon::bin/proxd grants::egress::tests::a_host_that_does_not_match_the_binding_denies
+        PASS [   0.014s] (323/843) proxenos-daemon::bin/proxd grants::egress::tests::a_panicked_verdict_task_denies_and_names_the_sandbox
+        PASS [   0.013s] (324/843) proxenos-daemon::bin/proxd grants::egress::tests::an_armed_seat_with_no_set_denies_and_records_a_non_advisory_row
+        PASS [   0.013s] (325/843) proxenos-daemon::bin/proxd grants::egress::tests::an_audit_posture_records_the_denial_and_serves_anyway
+        PASS [   0.015s] (326/843) proxenos-daemon::bin/proxd grants::egress::tests::a_stale_set_records_one_row_per_requesting_sandbox
+        PASS [   0.015s] (327/843) proxenos-daemon::bin/proxd grants::egress::tests::a_stale_set_refuses_every_request_and_records_the_denial_once
+        PASS [   0.009s] (328/843) proxenos-daemon::bin/proxd grants::egress::tests::egress_endpoint_host_is_lowercase_portless_and_unbracketed
+        PASS [   0.834s] (329/843) proxenos-daemon::bin/proxd agent::tests::the_same_refusal_within_a_second_is_coalesced_and_a_second_later_rewritten
+        PASS [   0.421s] (330/843) proxenos-daemon::bin/proxd approval::runner::tests::the_deadline_and_a_drop_each_kill_the_helper
+        PASS [   0.011s] (331/843) proxenos-daemon::bin/proxd grants::egress::tests::the_combinator_scan_reads_code_not_comments_or_literals
+        PASS [   0.014s] (332/843) proxenos-daemon::bin/proxd grants::install::tests::a_park_retries_the_same_bytes_and_an_installed_set_is_never_reverified
+        PASS [   0.019s] (333/843) proxenos-daemon::bin/proxd grants::install::tests::a_lost_unread_file_row_is_appended_at_the_next_poll_table
+        PASS [   0.018s] (334/843) proxenos-daemon::bin/proxd grants::install::tests::a_read_task_that_fails_every_tick_appends_one_row
+        PASS [   0.016s] (335/843) proxenos-daemon::bin/proxd grants::install::tests::a_refused_set_at_a_tick_keeps_the_installed_set_as_an_undecodable_one_does
+        PASS [   0.013s] (336/843) proxenos-daemon::bin/proxd grants::install::tests::a_set_composed_for_another_seat_is_refused_by_name
+        PASS [   0.025s] (337/843) proxenos-daemon::bin/proxd grants::install::tests::a_held_grant_set_is_retried_then_starts_or_refuses_table
+        PASS [   0.014s] (338/843) proxenos-daemon::bin/proxd grants::install::tests::a_set_signed_by_another_root_is_refused
+        PASS [   0.013s] (339/843) proxenos-daemon::bin/proxd grants::install::tests::an_undecodable_artifact_is_rejected_once_and_leaves_the_installed_set
+        PASS [   0.018s] (340/843) proxenos-daemon::bin/proxd grants::install::tests::a_set_that_is_there_but_not_read_appends_one_row_per_refused_file_table
+        PASS [   0.014s] (341/843) proxenos-daemon::bin/proxd grants::install::tests::an_aging_set_records_one_advisory_row_and_then_goes_quiet
+        PASS [   0.018s] (342/843) proxenos-daemon::bin/proxd grants::install::tests::a_tick_that_reads_nothing_still_judges_the_aging_band_table
+        PASS [   0.090s] (343/843) proxenos-daemon::bin/proxd entitlement::tests::the_refresh_task_settles_the_cache_from_the_supervisors_verdict
+        PASS [   0.010s] (344/843) proxenos-daemon::bin/proxd grants::install::tests::only_an_absent_or_readable_grant_set_starts_table
+        PASS [   0.015s] (345/843) proxenos-daemon::bin/proxd grants::install::tests::serving_warns_the_peer_rows_once_the_subject_latches_after_the_install
+        PASS [   0.017s] (346/843) proxenos-daemon::bin/proxd grants::install::tests::serving_does_not_warn_a_self_only_requester_row_as_a_peer
+        PASS [   0.012s] (347/843) proxenos-daemon::bin/proxd grants::install::tests::the_grant_set_is_read_through_the_custody_reader_at_boot_and_each_tick
+        PASS [   0.022s] (348/843) proxenos-daemon::bin/proxd grants::install::tests::serving_warns_when_peer_grants_first_land_and_change
+        PASS [   0.014s] (349/843) proxenos-daemon::bin/proxd grants::install::tests::the_install_row_carries_the_anchor_the_scope_and_the_signer_cadence
+        PASS [   0.016s] (350/843) proxenos-daemon::bin/proxd grants::install::tests::the_install_row_names_the_grants_the_new_set_revoked
+        PASS [   0.015s] (351/843) proxenos-daemon::bin/proxd grants::install::tests::the_installer_refuses_an_equal_or_lower_sequence
+        PASS [   0.009s] (352/843) proxenos-daemon::bin/proxd grants::refusal_budget::tests::a_delayed_first_admit_uses_the_decision_window
+        PASS [   0.016s] (353/843) proxenos-daemon::bin/proxd grants::install::tests::the_task_installs_on_its_immediate_first_tick_and_exits_on_shutdown
+        PASS [   0.010s] (354/843) proxenos-daemon::bin/proxd grants::refusal_budget::tests::a_late_admit_is_not_refilled_by_its_swept_bucket
+        PASS [   0.010s] (355/843) proxenos-daemon::bin/proxd grants::refusal_budget::tests::a_zero_window_is_clamped_rather_than_dividing_by_zero
+        PASS [   0.010s] (356/843) proxenos-daemon::bin/proxd grants::refusal_budget::tests::a_stale_bucket_is_dropped_only_once_it_has_nothing_left_to_report
+        PASS [   0.011s] (357/843) proxenos-daemon::bin/proxd grants::refusal_budget::tests::a_peer_gate_debits_only_its_own_bucket
+        PASS [   0.375s] (358/843) proxenos-daemon::bin/proxd approval::sheet::tests::any_records_render_a_bounded_printable_sheet
+        PASS [   0.010s] (359/843) proxenos-daemon::bin/proxd grants::refusal_budget::tests::an_older_window_never_refills_a_bucket
+        PASS [   0.010s] (360/843) proxenos-daemon::bin/proxd grants::refusal_budget::tests::the_budget_admits_withholds_and_rolls_up_per_bucket_and_window
+        PASS [   0.010s] (361/843) proxenos-daemon::bin/proxd grants::refusal_budget::tests::the_window_is_keyed_on_the_clock_not_on_process_state
+        PASS [   0.027s] (362/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::a_dropped_caller_withdraws_the_detached_ask_and_its_row_lands
+        PASS [   0.028s] (363/843) proxenos-daemon::bin/proxd grants::signing::ask::selection_proptest::the_order_is_a_stable_preferred_then_native_permutation
+        PASS [   0.017s] (364/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::a_missing_helper_loop_backs_off_and_spends_nothing
+        PASS [   0.503s] (365/843) proxenos-daemon::bin/proxd approval::runner::tests::whatever_the_helper_started_dies_with_it
+        PASS [   0.016s] (366/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::a_peer_or_a_snapshot_never_reaches_the_ask
+        PASS [   0.190s] (367/843) proxenos-daemon::bin/proxd grants::egress::tests::no_daemon_call_site_wraps_a_verdict_in_a_cancelling_combinator
+        PASS [   0.101s] (368/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::a_ledger_error_at_the_spend_names_the_grant_and_advances_the_streak
+        PASS [   0.015s] (369/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::a_stale_set_records_one_signing_row_per_requesting_sandbox
+        PASS [   0.208s] (370/843) proxenos-daemon::bin/proxd grants::install::tests::no_source_installs_a_global_tracing_subscriber
+        PASS [   0.239s] (371/843) proxenos-daemon::bin/proxd grants::install::tests::an_unreadable_set_replaced_while_unreadable_rows_again_through_the_task
+        PASS [   0.161s] (372/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::a_newly_covering_exhausted_standing_record_still_falls_through
+        PASS [   1.015s] (373/843) proxenos-daemon::bin/proxd agent::upstream::tests::an_open_or_owner_read_that_never_returns_is_bounded
+        PASS [   0.048s] (374/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::a_standing_record_installed_while_queued_signs_with_no_helper
+        PASS [   0.133s] (375/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::a_standing_sign_never_waits_behind_an_open_sheet
+        PASS [   0.157s] (376/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::a_withdrawal_during_a_successful_spend_keeps_it_counted_with_no_sheet
+        PASS [   0.249s] (377/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::a_standing_allow_after_readiness_dismisses_the_helper
+        PASS [   0.213s] (378/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::a_withdrawal_at_readiness_kills_the_helper_unspent
+        PASS [   0.203s] (379/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::a_withdrawal_during_an_erring_or_exhausted_spend_keeps_the_spends_reason
+        PASS [   0.485s] (380/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::a_denial_keeps_the_deciding_records_mark_across_replacement
+        PASS [   0.225s] (381/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::a_withdrawn_waiter_leaves_the_queue_in_order
+        PASS [   0.206s] (382/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::an_approval_resets_the_streak
+        PASS [   0.119s] (383/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::an_exhausted_allowance_loop_backs_off
+        PASS [   0.413s] (384/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::a_withdrawal_mid_sheet_dismisses_it_and_keeps_the_spend
+        PASS [   0.753s] (385/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::a_sandbox_holding_32_asks_yields_the_next_sheet_to_another_sandbox
+        PASS [   0.267s] (386/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::an_exhausted_or_erring_standing_record_falls_through_to_the_allowance
+        PASS [   0.142s] (387/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::an_unlimited_allowances_declined_asks_back_off
+        PASS [   4.264s] (388/843) proxenos-daemon::integration sandbox_e2e::sandbox_management_through_ipc
+        PASS [   0.674s] (389/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::a_withdrawal_in_any_queue_ends_the_ask_unspent
+        PASS [   0.171s] (390/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::each_ask_draws_a_fresh_nonce_and_names_the_spent_allowance
+        PASS [   0.131s] (391/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::a_factor_enrolled_mid_ask_is_never_a_candidate
+        PASS [   0.618s] (392/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::an_ask_whose_deadline_passes_in_the_queue_times_out_without_a_sheet
+        PASS [   0.138s] (393/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::a_factor_failing_after_ready_never_falls_back
+        PASS [   0.011s] (394/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::a_refusal_after_startup_warns_once_and_again_only_when_it_changes
+        PASS [   0.134s] (395/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::a_token_file_beside_touch_id_changes_nothing
+        PASS [   0.225s] (396/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::a_helper_dying_before_ready_falls_back_like_any_failure
+        PASS [   0.255s] (397/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::a_preferred_kind_leads_only_where_its_platform_serves_it
+        PASS [   0.259s] (398/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::a_signature_by_another_enrolled_factors_key_is_signature_invalid
+        PASS [   0.434s] (399/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::a_factor_failing_before_ready_falls_back_inside_the_one_ask
+        PASS [   0.196s] (400/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::a_withdrawal_during_a_later_try_ends_the_ask_unspent
+        PASS [   0.167s] (401/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::after_a_silent_startup_the_first_ask_to_find_a_yubikey_warns_once
+        PASS [   0.177s] (402/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::after_the_startup_warning_no_ask_warns_at_a_hard_core_limit_of_0
+        PASS [   0.020s] (403/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::only_a_token_file_asks_nothing_like_a_seat_with_no_helper
+        PASS [   0.175s] (404/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::an_ask_at_a_nonzero_hard_core_limit_is_silent_and_leaves_the_warning_due
+        PASS [   0.142s] (405/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::an_audit_ask_and_an_identities_read_at_a_hard_core_limit_of_0_are_silent
+        PASS [   1.518s] (406/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::a_queued_timeout_in_a_closed_line_records_the_backoff
+        PASS [   0.198s] (407/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::every_factor_failing_before_ready_is_one_exit_with_the_last_failure
+        PASS [   0.009s] (408/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::the_order_is_preferred_then_native_then_file_name
+        PASS [   0.008s] (409/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::the_production_selection_is_live_after_the_review
+        PASS [   0.227s] (410/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::native_first_is_not_file_name_order_and_dark_keeps_the_first_file
+        PASS [   0.225s] (411/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::prefer_factor_tries_the_token_first_and_touch_id_answers_without_it
+        PASS [   0.143s] (412/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::two_tokens_of_one_kind_go_in_file_name_order_and_the_second_answers
+        PASS [   0.234s] (413/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::two_failures_before_ready_hand_the_ask_to_the_third_factor
+        PASS [   0.166s] (414/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::one_sandboxs_backoff_never_delays_anothers_ask
+        PASS [   0.286s] (415/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::one_sandboxs_asks_are_served_in_order
+        PASS [   0.271s] (416/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::one_sheet_at_a_time_daemon_wide
+        PASS [   0.009s] (417/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::the_backoff_doubles_from_the_timeout_and_caps_at_sixteen_times_it
+        PASS [   0.378s] (418/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::queued_exits_never_back_off
+        PASS [   5.799s] (419/843) proxenos-daemon::integration routing_e2e::routing_through_ipc
+        PASS [   0.061s] (420/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::the_eof_watch_keeps_pipelined_bytes_and_withdraws_on_eof
+        PASS [   5.864s] (421/843) proxenos-daemon::integration routing_e2e::route_rpcs_require_pool_manage
+        PASS [   5.749s] (422/843) proxenos-daemon::integration serve_agent_e2e::an_absent_serve_agent_builds_no_key_holding_handler
+        PASS [   0.041s] (423/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::the_posture_table
+        PASS [   0.007s] (424/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::the_production_approvals_run_on_real_seconds
+        PASS [   0.348s] (425/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::the_drain_writes_every_asks_row_before_the_store_closes
+        PASS [   0.217s] (426/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::the_eof_watch_stops_reading_at_the_cap
+        PASS [   0.624s] (427/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::the_decision_carries_the_timeout_its_row_records
+        PASS [   0.143s] (428/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::the_sheet_names_the_allowance_the_spend_chose
+        PASS [   0.223s] (429/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::the_streak_counts_the_advances_since_the_last_reset
+        PASS [   0.277s] (430/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::the_spent_allowance_is_the_one_named_and_never_substituted
+        PASS [   0.044s] (431/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::with_no_allowance_left_a_standing_fault_refuses_under_the_permit
+        PASS [   0.398s] (432/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::the_sheets_any_user_mark_belongs_to_the_spent_binding
+        PASS [   0.024s] (433/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::a_dropped_caller_withdraws_the_detached_ask_and_its_row_lands
+        PASS [   3.405s] (434/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::a_deadline_during_a_successful_spend_is_a_counted_timeout
+        PASS [   0.103s] (435/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::a_ledger_error_at_the_spend_names_the_grant_and_advances_the_streak
+        PASS [   0.015s] (436/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::a_missing_helper_loop_backs_off_and_spends_nothing
+        PASS [   0.483s] (437/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::a_denial_keeps_the_deciding_records_mark_across_replacement
+        PASS [   0.015s] (438/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::a_peer_or_a_snapshot_never_reaches_the_ask
+        PASS [   0.156s] (439/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::a_newly_covering_exhausted_standing_record_still_falls_through
+        PASS [   3.054s] (440/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::an_exit_while_enrollment_is_reread_releases_the_permit_unspent
+        PASS [   3.021s] (441/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::an_exit_while_the_sheet_is_read_spends_nothing_and_starts_no_helper
+        PASS [   0.013s] (442/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::a_stale_set_records_one_signing_row_per_requesting_sandbox
+        PASS [   3.511s] (443/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::an_allowance_revoked_or_expired_while_queued_refuses_unspent
+        PASS [   0.045s] (444/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::a_standing_record_installed_while_queued_signs_with_no_helper
+        PASS [   0.124s] (445/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::a_standing_sign_never_waits_behind_an_open_sheet
+        PASS [   6.045s] (446/843) proxenos-daemon::bin/proxd agent::approval_tests::an_unanswered_ask_times_out_and_its_notice_carries_the_timeout
+        PASS [   0.390s] (447/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::a_standing_allow_after_readiness_dismisses_the_helper
+        PASS [   0.147s] (448/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::a_withdrawal_during_a_successful_spend_keeps_it_counted_with_no_sheet
+        PASS [   0.186s] (449/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::a_withdrawal_at_readiness_kills_the_helper_unspent
+        PASS [   0.182s] (450/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::a_withdrawal_during_an_erring_or_exhausted_spend_keeps_the_spends_reason
+        PASS [   0.770s] (451/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::a_sandbox_holding_32_asks_yields_the_next_sheet_to_another_sandbox
+        PASS [   0.216s] (452/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::a_withdrawn_waiter_leaves_the_queue_in_order
+        PASS [   0.409s] (453/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::a_withdrawal_mid_sheet_dismisses_it_and_keeps_the_spend
+        PASS [   0.192s] (454/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::an_approval_resets_the_streak
+        PASS [   0.106s] (455/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::an_exhausted_allowance_loop_backs_off
+        PASS [   0.670s] (456/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::a_withdrawal_in_any_queue_ends_the_ask_unspent
+        PASS [   1.519s] (457/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::a_queued_timeout_in_a_closed_line_records_the_backoff
+        PASS [   0.245s] (458/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::an_exhausted_or_erring_standing_record_falls_through_to_the_allowance
+        PASS [   0.126s] (459/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::an_unlimited_allowances_declined_asks_back_off
+        PASS [   0.616s] (460/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::an_ask_whose_deadline_passes_in_the_queue_times_out_without_a_sheet
+        PASS [   0.161s] (461/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::each_ask_draws_a_fresh_nonce_and_names_the_spent_allowance
+        PASS [   0.260s] (462/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::one_sandboxs_asks_are_served_in_order
+        PASS [   0.165s] (463/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::one_sandboxs_backoff_never_delays_anothers_ask
+        PASS [   0.263s] (464/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::one_sheet_at_a_time_daemon_wide
+        PASS [   0.374s] (465/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::queued_exits_never_back_off
+        PASS [   0.007s] (466/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::the_backoff_doubles_from_the_timeout_and_caps_at_sixteen_times_it
+        PASS [   3.483s] (467/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::the_helper_drops_while_the_sheet_and_line_permits_are_held
+        PASS [   0.344s] (468/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::the_drain_writes_every_asks_row_before_the_store_closes
+        PASS [   0.060s] (469/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::the_eof_watch_keeps_pipelined_bytes_and_withdraws_on_eof
+        PASS [   3.401s] (470/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::a_deadline_during_a_successful_spend_is_a_counted_timeout
+        PASS [   4.432s] (471/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::the_answer_line_is_the_point_of_no_return
+        PASS [   0.047s] (472/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::the_posture_table
+        PASS [   0.007s] (473/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::the_production_approvals_run_on_real_seconds
+        PASS [   0.629s] (474/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::the_decision_carries_the_timeout_its_row_records
+        PASS [   0.216s] (475/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::the_eof_watch_stops_reading_at_the_cap
+        PASS [   0.138s] (476/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::the_sheet_names_the_allowance_the_spend_chose
+        PASS [   0.291s] (477/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::the_spent_allowance_is_the_one_named_and_never_substituted
+        PASS [   0.408s] (478/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::the_sheets_any_user_mark_belongs_to_the_spent_binding
+        PASS [   0.047s] (479/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::with_no_allowance_left_a_standing_fault_refuses_under_the_permit
+        PASS [   0.231s] (480/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::the_streak_counts_the_advances_since_the_last_reset
+        PASS [   6.020s] (481/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::the_deadline_during_a_later_try_times_out_with_no_failure_on_the_row
+        PASS [   6.017s] (482/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::the_one_deadline_holds_through_a_later_readiness
+        PASS [   6.018s] (483/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::factor_sets::the_one_deadline_holds_through_a_later_sheet
+        PASS [   0.025s] (484/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::a_dropped_caller_withdraws_the_detached_ask_and_its_row_lands
+        PASS [   0.014s] (485/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::a_missing_helper_loop_backs_off_and_spends_nothing
+        PASS [   0.097s] (486/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::a_ledger_error_at_the_spend_names_the_grant_and_advances_the_streak
+        PASS [   0.014s] (487/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::a_peer_or_a_snapshot_never_reaches_the_ask
+        PASS [   0.467s] (488/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::a_denial_keeps_the_deciding_records_mark_across_replacement
+        PASS [   0.155s] (489/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::a_newly_covering_exhausted_standing_record_still_falls_through
+        PASS [   3.467s] (490/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::an_allowance_revoked_or_expired_while_queued_refuses_unspent
+        PASS [   0.014s] (491/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::a_stale_set_records_one_signing_row_per_requesting_sandbox
+        PASS [   3.051s] (492/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::an_exit_while_enrollment_is_reread_releases_the_permit_unspent
+        PASS [   0.046s] (493/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::a_standing_record_installed_while_queued_signs_with_no_helper
+        PASS [   0.129s] (494/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::a_standing_sign_never_waits_behind_an_open_sheet
+        PASS [   3.021s] (495/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::an_exit_while_the_sheet_is_read_spends_nothing_and_starts_no_helper
+        PASS [   0.255s] (496/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::a_standing_allow_after_readiness_dismisses_the_helper
+        PASS [   0.152s] (497/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::a_withdrawal_during_a_successful_spend_keeps_it_counted_with_no_sheet
+        PASS [   0.199s] (498/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::a_withdrawal_at_readiness_kills_the_helper_unspent
+        PASS [   0.189s] (499/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::a_withdrawal_during_an_erring_or_exhausted_spend_keeps_the_spends_reason
+        PASS [   0.755s] (500/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::a_sandbox_holding_32_asks_yields_the_next_sheet_to_another_sandbox
+        PASS [   0.234s] (501/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::a_withdrawn_waiter_leaves_the_queue_in_order
+        PASS [   0.412s] (502/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::a_withdrawal_mid_sheet_dismisses_it_and_keeps_the_spend
+        PASS [   0.201s] (503/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::an_approval_resets_the_streak
+        PASS [   0.113s] (504/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::an_exhausted_allowance_loop_backs_off
+        PASS [   0.671s] (505/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::a_withdrawal_in_any_queue_ends_the_ask_unspent
+        PASS [   0.253s] (506/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::an_exhausted_or_erring_standing_record_falls_through_to_the_allowance
+        PASS [   1.517s] (507/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::a_queued_timeout_in_a_closed_line_records_the_backoff
+        PASS [   0.125s] (508/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::an_unlimited_allowances_declined_asks_back_off
+        PASS [   0.615s] (509/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::an_ask_whose_deadline_passes_in_the_queue_times_out_without_a_sheet
+        PASS [   0.168s] (510/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::each_ask_draws_a_fresh_nonce_and_names_the_spent_allowance
+        PASS [   0.259s] (511/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::one_sandboxs_asks_are_served_in_order
+        PASS [   0.169s] (512/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::one_sandboxs_backoff_never_delays_anothers_ask
+        PASS [   0.270s] (513/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::one_sheet_at_a_time_daemon_wide
+        PASS [   3.486s] (514/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::the_helper_drops_while_the_sheet_and_line_permits_are_held
+        PASS [   0.008s] (515/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::the_backoff_doubles_from_the_timeout_and_caps_at_sixteen_times_it
+        PASS [   0.374s] (516/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::queued_exits_never_back_off
+        PASS [   4.477s] (517/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::the_answer_line_is_the_point_of_no_return
+        PASS [   0.059s] (518/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::the_eof_watch_keeps_pipelined_bytes_and_withdraws_on_eof
+        PASS [   0.363s] (519/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::the_drain_writes_every_asks_row_before_the_store_closes
+        PASS [   3.403s] (520/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::a_deadline_during_a_successful_spend_is_a_counted_timeout
+        PASS [   0.216s] (521/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::the_eof_watch_stops_reading_at_the_cap
+        PASS [   0.008s] (522/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::the_production_approvals_run_on_real_seconds
+        PASS [   0.048s] (523/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::the_posture_table
+        PASS [   0.638s] (524/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::the_decision_carries_the_timeout_its_row_records
+        PASS [   0.136s] (525/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::the_sheet_names_the_allowance_the_spend_chose
+        PASS [   0.279s] (526/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::the_spent_allowance_is_the_one_named_and_never_substituted
+        PASS [   0.400s] (527/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::the_sheets_any_user_mark_belongs_to_the_spent_binding
+        PASS [   0.044s] (528/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::with_no_allowance_left_a_standing_fault_refuses_under_the_permit
+        PASS [   0.057s] (529/843) proxenos-daemon::bin/proxd grants::spike::e2e_a_dead_conn_re_dials_and_the_second_session_splices
+        PASS [   0.062s] (530/843) proxenos-daemon::bin/proxd grants::spike::e2e_a_supervisor_driven_ssh_dial_splices_and_a_revocation_tears_it_down_mid_session
+        PASS [   0.041s] (531/843) proxenos-daemon::bin/proxd grants::spike::g3_an_installed_revocation_tears_down_a_live_spliced_stream_without_a_tick
+        PASS [   0.228s] (532/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::the_streak_counts_the_advances_since_the_last_reset
+        PASS [   0.008s] (533/843) proxenos-daemon::bin/proxd grants::spike::g4_phase_scheduler_wraps_to_the_same_phase_of_the_next_tick
+        PASS [   0.099s] (534/843) proxenos-daemon::bin/proxd grants::spike::g4_sampled_install_wake_teardown
+        PASS [   0.537s] (535/843) proxenos-daemon::bin/proxd grants::spike::g3_backstop_the_poll_tick_tears_down_without_the_wake
+        PASS [   0.013s] (536/843) proxenos-daemon::bin/proxd grants::spike::g6_simulated_standing_mint_ceremony_round_trip_installs_and_reads_back
+        PASS [   0.008s] (537/843) proxenos-daemon::bin/proxd grants::tests::a_zero_staleness_ceiling_is_refused_rather_than_clamped
+        PASS [   0.007s] (538/843) proxenos-daemon::bin/proxd grants::tests::an_absent_table_is_off_with_the_crate_default_ceiling
+        PASS [   0.007s] (539/843) proxenos-daemon::bin/proxd grants::tests::an_explicit_set_path_overrides_the_state_dir_default
+        PASS [   0.008s] (540/843) proxenos-daemon::bin/proxd grants::tests::arming_without_a_mesh_table_refuses_startup_and_off_never_does
+        PASS [   0.020s] (541/843) proxenos-daemon::bin/proxd grants::tests::the_prune_task_sweeps_on_its_immediate_first_tick_and_exits_on_shutdown
+        PASS [   0.007s] (542/843) proxenos-daemon::bin/proxd grants::tests::the_three_postures_parse_and_nothing_else_does
+        PASS [   0.030s] (543/843) proxenos-daemon::bin/proxd host_clock::tests::reports_exactly_the_excess_over_the_threshold
+        PASS [   0.007s] (544/843) proxenos-daemon::bin/proxd host_clock::tests::suspend_gap_table
+        PASS [   0.007s] (545/843) proxenos-daemon::bin/proxd host_pipe_tests::a_held_host_pipe_refuses_early_and_a_failed_listing_defers_to_the_bind
+        PASS [   0.009s] (546/843) proxenos-daemon::bin/proxd host_pipe_tests::main_checks_the_host_pipe_name_before_the_store_opens
+        PASS [   3.423s] (547/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::an_allowance_revoked_or_expired_while_queued_refuses_unspent
+        PASS [  11.815s] (548/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval
+        PASS [  11.923s] (549/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::a_lapse_during_the_sheet_refuses_the_approval_marked_approved
+        PASS [   0.104s] (550/843) proxenos-daemon::bin/proxd inference::tests::client_disconnect_propagates_three_hops
+        PASS [   0.095s] (551/843) proxenos-daemon::bin/proxd inference::tests::envelope_arms_refuse_at_the_gate
+        PASS [   3.048s] (552/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::an_exit_while_enrollment_is_reread_releases_the_permit_unspent
+        PASS [   0.010s] (553/843) proxenos-daemon::bin/proxd main_rs_code_tests::main_drains_agent_producers_and_writers_before_closing_the_store_on_every_platform
+        PASS [   0.124s] (554/843) proxenos-daemon::bin/proxd inference::tests::refusal_arms_and_the_unbounded_budget
+        PASS [   0.011s] (555/843) proxenos-daemon::bin/proxd main_rs_code_tests::main_rs_code_strips_comments_and_keeps_code
+        PASS [   0.008s] (556/843) proxenos-daemon::bin/proxd mesh::tests::an_overridden_root_path_resolves_and_the_cache_passes_through_raw
+        PASS [   0.012s] (557/843) proxenos-daemon::bin/proxd main_rs_code_tests::main_takes_the_supervisors_root_and_reads_the_grant_set_in_custody_before_the_poller
+        PASS [   0.082s] (558/843) proxenos-daemon::bin/proxd inference::tests::streamed_e2e_is_byte_identical_with_one_rewrite
+        PASS [   0.008s] (559/843) proxenos-daemon::bin/proxd mesh::tests::coordinators_convert_and_malformed_entries_refuse
+        PASS [   0.008s] (560/843) proxenos-daemon::bin/proxd mesh::tests::defaults_resolve_under_the_state_dir
+        PASS [   0.007s] (561/843) proxenos-daemon::bin/proxd mesh::tests::lan_discovery_default_is_platform_scoped_and_overridable
+        PASS [   0.007s] (562/843) proxenos-daemon::bin/proxd mesh::tests::mesh_events_convert_to_kernel_initiated_audit_entries
+        PASS [   0.008s] (563/843) proxenos-daemon::bin/proxd mesh::tests::peers_convert_and_malformed_entries_refuse
+        PASS [   0.007s] (564/843) proxenos-daemon::bin/proxd mesh::tests::policy_strings_resolve_and_unknown_refuses
+        PASS [   0.007s] (565/843) proxenos-daemon::bin/proxd mesh::tests::relay_selection_passes_through_verbatim
+        PASS [   0.007s] (566/843) proxenos-daemon::bin/proxd mesh::tests::serve_coordinator_defaults_off_and_opts_in
+        PASS [   0.007s] (567/843) proxenos-daemon::bin/proxd mesh::tests::serve_inference_defaults_off_and_opts_in
+        PASS [   0.007s] (568/843) proxenos-daemon::bin/proxd mesh::tests::zero_intervals_clamp_instead_of_panicking
+        PASS [   0.007s] (569/843) proxenos-daemon::bin/proxd mesh_agent::tests::a_close_reason_on_a_served_reply_fails_closed
+        PASS [   0.022s] (570/843) proxenos-daemon::bin/proxd mesh_agent::tests::a_close_row_carries_the_streams_identity_and_its_request_count
+        PASS [   0.027s] (571/843) proxenos-daemon::bin/proxd mesh_agent::tests::a_cancelled_requests_detached_verdict_keeps_its_sign_permit
+        PASS [   0.025s] (572/843) proxenos-daemon::bin/proxd mesh_agent::tests::a_close_row_is_written_even_once_the_peers_refusals_are_all_withheld
+        PASS [   0.023s] (573/843) proxenos-daemon::bin/proxd mesh_agent::tests::a_forwarding_bind_taints_the_stream_at_this_seat
+        PASS [   0.026s] (574/843) proxenos-daemon::bin/proxd mesh_agent::tests::a_close_row_names_its_peer_by_endpoint_and_that_endpoint_decides_nothing
+        PASS [   0.025s] (575/843) proxenos-daemon::bin/proxd mesh_agent::tests::a_lapsed_requester_is_refused_per_request_and_retains_nothing
+        PASS [   0.151s] (576/843) proxenos-daemon::bin/proxd inference::tests::sweep_kills_inflight_and_refuses_redial
+        PASS [   0.022s] (577/843) proxenos-daemon::bin/proxd mesh_agent::tests::a_non_renderable_context_is_refused_at_this_seats_parse
+        PASS [   0.035s] (578/843) proxenos-daemon::bin/proxd mesh_agent::tests::a_pre_core_refusal_row_survives_the_requests_cancellation
+        PASS [   0.060s] (579/843) proxenos-daemon::bin/proxd mesh_agent::tests::a_lone_peer_takes_past_its_share_while_the_fleet_is_quiet
+        PASS [   3.019s] (580/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::an_exit_while_the_sheet_is_read_spends_nothing_and_starts_no_helper
+        PASS [   0.054s] (581/843) proxenos-daemon::bin/proxd mesh_agent::tests::a_peer_sign_row_records_its_coverage_at_every_posture
+        PASS [   0.024s] (582/843) proxenos-daemon::bin/proxd mesh_agent::tests::a_refusal_crosses_typed_and_never_as_a_failure_reply
+        PASS [   0.063s] (583/843) proxenos-daemon::bin/proxd mesh_agent::tests::a_peers_identities_are_filtered_at_every_posture_and_a_prompt_only_key_is_withheld
+        PASS [   0.024s] (584/843) proxenos-daemon::bin/proxd mesh_agent::tests::a_requester_whose_cert_expired_per_the_snapshot_is_refused
+        PASS [   0.028s] (585/843) proxenos-daemon::bin/proxd mesh_agent::tests::a_refusal_flood_is_bounded_per_peer_and_reason_and_the_pair_stays_atomic
+        PASS [   0.028s] (586/843) proxenos-daemon::bin/proxd mesh_agent::tests::a_requester_named_only_by_lapsed_records_is_refused_grant_expired
+        PASS [   0.024s] (587/843) proxenos-daemon::bin/proxd mesh_agent::tests::a_seat_dialing_itself_is_refused_before_any_verdict
+        PASS [   0.022s] (588/843) proxenos-daemon::bin/proxd mesh_agent::tests::a_stream_that_carried_no_request_writes_no_close_row
+        PASS [   0.026s] (589/843) proxenos-daemon::bin/proxd mesh_agent::tests::a_set_installed_between_two_requests_changes_the_seconds_verdict
+        PASS [   0.028s] (590/843) proxenos-daemon::bin/proxd mesh_agent::tests::a_served_row_is_never_budgeted_after_the_peers_refusals_are_exhausted
+        PASS [   0.027s] (591/843) proxenos-daemon::bin/proxd mesh_agent::tests::a_verdict_denial_warns_on_every_refusal_even_once_its_rows_are_withheld
+        PASS [   0.024s] (592/843) proxenos-daemon::bin/proxd mesh_agent::tests::an_allowance_the_seat_could_ask_for_still_refuses_the_peer
+        PASS [   0.027s] (593/843) proxenos-daemon::bin/proxd mesh_agent::tests::a_withheld_tally_rides_the_next_written_row_of_each_writer
+        PASS [   0.030s] (594/843) proxenos-daemon::bin/proxd mesh_agent::tests::an_allowed_requests_row_is_never_budgeted_when_the_upstream_fails
+        PASS [   0.026s] (595/843) proxenos-daemon::bin/proxd mesh_agent::tests::an_allowed_sign_records_its_key_before_the_upstream_and_relays_the_signature
+        PASS [   0.026s] (596/843) proxenos-daemon::bin/proxd mesh_agent::tests::an_open_time_refusal_writes_one_budgeted_row_and_never_a_pair
+        PASS [   0.026s] (597/843) proxenos-daemon::bin/proxd mesh_agent::tests::an_unresolvable_peer_is_refused_at_open_with_its_presenting_endpoint
+        PASS [   0.057s] (598/843) proxenos-daemon::bin/proxd mesh_agent::tests::an_open_time_refusal_is_never_advisory_at_any_posture
+        PASS [   0.039s] (599/843) proxenos-daemon::bin/proxd mesh_agent::tests::an_unacknowledged_key_record_ends_the_stream_before_any_upstream_contact
+        PASS [   0.117s] (600/843) proxenos-daemon::bin/proxd mesh_agent::tests::a_sign_first_request_claims_its_upstream_slot_before_the_verdict_spends
+        PASS [   0.008s] (601/843) proxenos-daemon::bin/proxd mesh_agent::tests::g5::explore_g5_upstream_delay_response
+        PASS [   0.024s] (602/843) proxenos-daemon::bin/proxd mesh_agent::tests::an_unverifiable_bind_is_refused_here_with_zero_upstream_contact
+        PASS [   0.024s] (603/843) proxenos-daemon::bin/proxd mesh_agent::tests::an_upstream_failure_crosses_typed_and_never_as_a_relayed_byte
+        PASS [   0.106s] (604/843) proxenos-daemon::bin/proxd mesh_agent::tests::every_stream_end_maps_to_its_own_close_reason
+        PASS [   0.113s] (605/843) proxenos-daemon::bin/proxd mesh_agent::tests::g5::g5_a_host_door_sign_crosses_both_seats_and_attests_nothing
+        PASS [   0.111s] (606/843) proxenos-daemon::bin/proxd mesh_agent::tests::g5::g5_a_second_connection_opens_its_own_stream_and_signs
+        PASS [   0.118s] (607/843) proxenos-daemon::bin/proxd mesh_agent::tests::g5::g5_a_sandbox_sign_crosses_both_seats
+        PASS [   0.008s] (608/843) proxenos-daemon::bin/proxd mesh_agent::tests::g5::g5_labels_separate_warm_from_stream_opens_and_dials
+        PASS [   0.007s] (609/843) proxenos-daemon::bin/proxd mesh_agent::tests::g5::measure_g5_a_calibrated_path_delay_moves_added
+        PASS [   0.007s] (610/843) proxenos-daemon::bin/proxd mesh_agent::tests::g5::measure_g5_an_upstream_delay_all_but_cancels_out_of_added
+        PASS [   0.007s] (611/843) proxenos-daemon::bin/proxd mesh_agent::tests::g5::measure_the_g5_forwarding_baseline
+        PASS [   0.110s] (612/843) proxenos-daemon::bin/proxd mesh_agent::tests::g5::g5_a_self_targeted_door_never_dials
+        PASS [   0.075s] (613/843) proxenos-daemon::bin/proxd mesh_agent::tests::g6::g6_detach_refuses_the_next_request
+        PASS [   0.130s] (614/843) proxenos-daemon::bin/proxd mesh_agent::tests::g5::g5_both_seats_write_joinable_rows_for_the_same_request
+        PASS [   0.009s] (615/843) proxenos-daemon::bin/proxd mesh_agent::tests::g6::g6_partial_or_malformed_frames_are_not_clean_eof
+        PASS [   0.061s] (616/843) proxenos-daemon::bin/proxd mesh_agent::tests::g6::g6_omission_refuses_the_next_request
+        PASS [   0.057s] (617/843) proxenos-daemon::bin/proxd mesh_agent::tests::g6::the_tenant_is_offered_and_refuses_an_unnamed_peer_before_any_upstream_contact
+        PASS [   0.009s] (618/843) proxenos-daemon::bin/proxd mesh_agent::tests::measure::measure_the_refusal_rate_a_hostile_peer_can_force
+        PASS [   0.077s] (619/843) proxenos-daemon::bin/proxd mesh_agent::tests::g6::g6_silence_is_a_timeout_not_evidence_of_closure
+        PASS [   0.008s] (620/843) proxenos-daemon::bin/proxd mesh_agent::tests::measure::measure_the_upstream_agents_concurrent_connection_ceiling
+        PASS [   0.008s] (621/843) proxenos-daemon::bin/proxd mesh_agent::tests::measure::measure_the_upstream_agents_sign_latency_and_concurrency
+        PASS [   0.341s] (622/843) proxenos-daemon::bin/proxd mesh_agent::tests::g6::g6_detach_releases_no_signature_after_the_close
+        PASS [   0.287s] (623/843) proxenos-daemon::bin/proxd mesh_agent::tests::g6::g6_omission_releases_no_signature_after_the_close
+        PASS [   0.035s] (624/843) proxenos-daemon::bin/proxd mesh_agent::tests::omission_cuts_an_identities_only_stream_at_its_next_request
+        PASS [   0.034s] (625/843) proxenos-daemon::bin/proxd mesh_agent::tests::one_peers_flood_does_not_consume_another_peers_budget
+        PASS [   0.028s] (626/843) proxenos-daemon::bin/proxd mesh_agent::tests::one_streams_bind_does_not_prove_another_streams_destination
+        PASS [   0.025s] (627/843) proxenos-daemon::bin/proxd mesh_agent::tests::retains_key_stays_standing_only_for_a_key_only_an_allowance_covers
+        PASS [   0.258s] (628/843) proxenos-daemon::bin/proxd mesh_agent::tests::measure::reason_samples_include_extension_and_stateful_bind_refusals
+        PASS [   0.024s] (629/843) proxenos-daemon::bin/proxd mesh_agent::tests::security_review::a_held_forward_released_without_cancellation_writes_its_row
+        PASS [   0.088s] (630/843) proxenos-daemon::bin/proxd mesh_agent::tests::past_its_share_a_peer_is_refused_the_reserve_and_a_peer_within_its_share_is_not
+        PASS [   0.068s] (631/843) proxenos-daemon::bin/proxd mesh_agent::tests::retention_never_spends_has_no_advisory_collapse_and_fails_closed
+        PASS [   0.031s] (632/843) proxenos-daemon::bin/proxd mesh_agent::tests::security_review::a_judged_row_survives_its_requests_cancellation
+        PASS [   0.023s] (633/843) proxenos-daemon::bin/proxd mesh_agent::tests::security_review::cancelled_verdict_denial_keeps_both_audit_rows
+        PASS [   0.024s] (634/843) proxenos-daemon::bin/proxd mesh_agent::tests::security_review::every_verdict_refusal_warns_even_after_audit_budget_exhaustion
+        PASS [   0.048s] (635/843) proxenos-daemon::bin/proxd mesh_agent::tests::security_review::shutdown_drains_detached_request_and_open_refusal_rows
+        PASS [   0.033s] (636/843) proxenos-daemon::bin/proxd mesh_agent::tests::security_review::shutdown_keeps_a_cancelled_counted_verdict_before_pool_close
+        PASS [   0.024s] (637/843) proxenos-daemon::bin/proxd mesh_agent::tests::security_review::shutdown_waits_for_a_session_before_its_last_close_writer_exists
+        PASS [   0.029s] (638/843) proxenos-daemon::bin/proxd mesh_agent::tests::security_review::spent_requests_keep_outcomes_when_upstream_is_unavailable
+        PASS [   0.420s] (639/843) proxenos-daemon::bin/proxd mesh_agent::tests::no_attested_slot_changes_what_the_seat_decides
+        PASS [   0.027s] (640/843) proxenos-daemon::bin/proxd mesh_agent::tests::security_review::uncounted_upstream_refusals_still_obey_the_budget
+        PASS [   0.038s] (641/843) proxenos-daemon::bin/proxd mesh_agent::tests::the_attested_slot_is_never_an_authorization_input
+        PASS [   0.025s] (642/843) proxenos-daemon::bin/proxd mesh_agent::tests::the_identities_read_and_the_verdict_judge_the_requests_own_snapshot
+        PASS [   0.028s] (643/843) proxenos-daemon::bin/proxd mesh_agent::tests::the_correlation_id_never_resolves_the_requester
+        PASS [   0.008s] (644/843) proxenos-daemon::bin/proxd mesh_agent::tests::the_reply_tail_never_sends_a_close_reason_as_a_wire_refusal
+        PASS [   0.023s] (645/843) proxenos-daemon::bin/proxd mesh_agent::tests::the_open_gate_refuses_an_unnamed_requester_and_admits_a_prompt_only_one
+        PASS [   0.024s] (646/843) proxenos-daemon::bin/proxd mesh_agent::tests::the_seat_proves_the_destination_itself_and_catches_a_session_mismatch
+        PASS [   0.022s] (647/843) proxenos-daemon::bin/proxd mesh_agent::tests::the_seats_own_faults_refuse_the_open_under_their_own_reasons
+        PASS [   0.023s] (648/843) proxenos-daemon::bin/proxd mesh_agent::tests::two_streams_never_share_an_upstream_connection
+        PASS [   0.009s] (649/843) proxenos-daemon::bin/proxd n12_hook_tests::main_hands_n12_the_absolute_state_dir
+        PASS [   0.008s] (650/843) proxenos-daemon::bin/proxd node::tests::conflicting_override_is_a_startup_error
+        PASS [   0.008s] (651/843) proxenos-daemon::bin/proxd node::tests::first_run_pins_cli_name_then_reads_it_back
+        PASS [   0.008s] (652/843) proxenos-daemon::bin/proxd node::tests::first_run_without_override_derives_and_is_stable
+        PASS [   0.008s] (653/843) proxenos-daemon::bin/proxd node::tests::matching_override_is_accepted
+        PASS [   0.008s] (654/843) proxenos-daemon::bin/proxd node::tests::sanitize_returns_none_when_nothing_usable
+        PASS [   0.007s] (655/843) proxenos-daemon::bin/proxd node::tests::sanitize_strips_local_and_lowercases
+        PASS [   0.089s] (656/843) proxenos-daemon::bin/proxd mesh_agent::tests::the_upstream_connection_bound_refuses_before_exhausting_the_operators_agent
+        PASS [   0.008s] (657/843) proxenos-daemon::bin/proxd node::tests::sanitize_truncates_to_63
+        PASS [   0.009s] (658/843) proxenos-daemon::bin/proxd nofile_tests::main_makes_the_factors_directory_after_the_store_opens
+        PASS [   0.008s] (659/843) proxenos-daemon::bin/proxd nofile_tests::main_raises_the_macos_nofile_limit_before_the_store_opens
+        PASS [   0.007s] (660/843) proxenos-daemon::bin/proxd nofile_tests::the_macos_nofile_target_raises_bounded_by_the_hard_limit_and_never_lowers
+        PASS [   0.008s] (661/843) proxenos-daemon::bin/proxd nofile_tests::main_wipes_the_base_image_after_the_native_reconcile
+        PASS [   0.275s] (662/843) proxenos-daemon::bin/proxd mesh_agent::tests::the_pending_sign_cap_refuses_across_peers_before_any_upstream_contact
+        PASS [   0.009s] (663/843) proxenos-daemon::bin/proxd runtime_shutdown_tests::main_runs_the_daemon_through_the_bounded_shutdown
+        PASS [   0.007s] (664/843) proxenos-daemon::bin/proxd runtime_shutdown_tests::the_bound_is_under_launchds_default_exit_grace
+        PASS [   0.020s] (665/843) proxenos-daemon::bin/proxd ssh::tests::a_branch_dial_row_carries_its_sandbox
+        PASS [   0.549s] (666/843) proxenos-daemon::bin/proxd mesh_agent::tests::security_review::cancelled_counted_allow_keeps_spend_and_no_terminal_request_row
+        PASS [   0.021s] (667/843) proxenos-daemon::bin/proxd ssh::tests::a_canceled_enqueued_open_still_guards_and_records_the_dialed_row
+        PASS [   0.011s] (668/843) proxenos-daemon::bin/proxd ssh::tests::a_cancelled_admission_caller_keeps_the_completed_spends_row
+        PASS [   0.110s] (669/843) proxenos-daemon::bin/proxd ssh::tests::a_canceled_backpressured_open_does_not_detach_its_enqueue
+        PASS [   0.011s] (670/843) proxenos-daemon::bin/proxd ssh::tests::a_counted_admission_grant_records_counted_true
+        PASS [   0.013s] (671/843) proxenos-daemon::bin/proxd ssh::tests::a_counted_admission_stays_counted_when_a_newer_set_lands_mid_spend
+        PASS [   0.011s] (672/843) proxenos-daemon::bin/proxd ssh::tests::a_counted_signing_grant_records_counted_true
+        PASS [   0.012s] (673/843) proxenos-daemon::bin/proxd ssh::tests::a_covering_grant_admits_and_records_the_grant_id
+        PASS [   0.018s] (674/843) proxenos-daemon::bin/proxd ssh::tests::a_covered_peer_request_signs_at_every_posture
+        PASS [   0.011s] (675/843) proxenos-daemon::bin/proxd ssh::tests::a_covering_signing_grant_signs_and_records_the_grant_id
+        PASS [   0.019s] (676/843) proxenos-daemon::bin/proxd ssh::tests::a_dialed_guard_counts_only_this_polls_bytes_and_needs_capacity_to_see_eof
+        PASS [   0.020s] (677/843) proxenos-daemon::bin/proxd ssh::tests::a_dialed_guard_dropped_before_eof_records_unclean
+        PASS [  16.670s] (678/843) proxenos-daemon::integration ssh_e2e::baselines::g4_a_file_delivered_revocation_ends_a_held_client_session
+        PASS [   0.020s] (679/843) proxenos-daemon::bin/proxd ssh::tests::a_dialed_guard_records_its_dial_kind_verbatim
+        PASS [   0.006s] (680/843) proxenos-daemon::integration ssh_e2e::baselines::g4_delivery_phase_scheduler_wraps_to_the_same_phase_of_the_next_poll
+        PASS [   0.008s] (681/843) proxenos-daemon::bin/proxd ssh::tests::a_failed_dial_releases_its_slot_and_an_admitted_stream_holds_it
+        PASS [   0.007s] (682/843) proxenos-daemon::integration ssh_e2e::baselines::g5_join_rejects_reclassification_and_shifted_rows
+        PASS [   0.020s] (683/843) proxenos-daemon::bin/proxd ssh::tests::a_dialed_stream_close_report_lands_the_flow_audit_row_with_local_actors
+        PASS [   0.011s] (684/843) proxenos-daemon::bin/proxd ssh::tests::a_peer_is_judged_by_verify_never_by_the_approval_entry
+        PASS [   0.011s] (685/843) proxenos-daemon::bin/proxd ssh::tests::a_peer_the_snapshot_does_not_bind_refuses_peer_not_member
+        PASS [   0.021s] (686/843) proxenos-daemon::bin/proxd ssh::tests::a_peer_requesters_verdict_is_enforced_at_every_posture
+        PASS [   0.012s] (687/843) proxenos-daemon::bin/proxd ssh::tests::a_self_seat_requester_records_no_peer_uuid
+        PASS [   0.008s] (688/843) proxenos-daemon::bin/proxd ssh::tests::a_slot_cancelled_before_enqueue_frees_at_once
+        PASS [   0.023s] (689/843) proxenos-daemon::bin/proxd ssh::tests::a_stream_close_report_lands_the_flow_audit_row
+        PASS [   0.013s] (690/843) proxenos-daemon::bin/proxd ssh::tests::an_advisory_admission_of_an_unknown_service_still_refuses
+        PASS [   0.011s] (691/843) proxenos-daemon::bin/proxd ssh::tests::an_armed_seat_with_no_set_refuses_admission_and_records_it
+        PASS [   0.010s] (692/843) proxenos-daemon::bin/proxd ssh::tests::an_audit_posture_admits_and_records_the_denial_as_advisory
+        PASS [   0.072s] (693/843) proxenos-daemon::bin/proxd ssh::tests::a_slot_cancelled_after_enqueue_stays_held_until_the_orphaned_stream_drops
+        PASS [   0.010s] (694/843) proxenos-daemon::bin/proxd ssh::tests::an_audit_posture_never_sweeps_an_admitted_stream
+        PASS [   0.009s] (695/843) proxenos-daemon::bin/proxd ssh::tests::an_audit_posture_signs_and_records_the_denial_as_advisory
+        PASS [   0.011s] (696/843) proxenos-daemon::bin/proxd ssh::tests::an_sshsig_grant_covers_its_namespace_and_no_other
+        PASS [   0.011s] (697/843) proxenos-daemon::bin/proxd ssh::tests::any_destination_does_not_cover_an_unproved_destination
+        PASS [   0.010s] (698/843) proxenos-daemon::bin/proxd ssh::tests::every_non_stale_admission_denial_is_recorded
+        PASS [   0.010s] (699/843) proxenos-daemon::bin/proxd ssh::tests::every_non_stale_signing_denial_is_recorded
+        PASS [   0.011s] (700/843) proxenos-daemon::bin/proxd ssh::tests::retains_is_scoped_to_the_admitted_service
+        PASS [   0.011s] (701/843) proxenos-daemon::bin/proxd ssh::tests::retains_goes_false_when_a_newer_set_omits_the_grant
+        PASS [   0.012s] (702/843) proxenos-daemon::bin/proxd ssh::tests::retains_never_spends_the_budget_that_admit_does
+        PASS [   0.020s] (703/843) proxenos-daemon::bin/proxd ssh::tests::shutdown_drains_the_last_flow_row_before_closing_the_store
+        PASS [   0.011s] (704/843) proxenos-daemon::bin/proxd ssh::tests::stale_admissions_share_the_class_row
+        PASS [   0.007s] (705/843) proxenos-daemon::bin/proxd ssh::tests::the_dial_error_map_carries_the_refusal_reason_verbatim
+        PASS [   0.008s] (706/843) proxenos-daemon::bin/proxd wildcard_egress::tests::a_broader_wildcard_also_names_the_ssh_endpoint
+        PASS [   0.014s] (707/843) proxenos-daemon::bin/proxd ssh::tests::the_seats_own_allowance_only_request_is_prompt_unavailable_as_before
+        PASS [   0.008s] (708/843) proxenos-daemon::bin/proxd wildcard_egress::tests::a_disabled_recipe_warns_as_what_it_would_allow
+        PASS [   0.007s] (709/843) proxenos-daemon::bin/proxd wildcard_egress::tests::a_github_wildcard_row_warns_and_names_the_ssh_endpoint
+        PASS [   0.008s] (710/843) proxenos-daemon::bin/proxd wildcard_egress::tests::a_refused_http_wildcard_does_not_name_the_ssh_endpoint
+        PASS [   0.007s] (711/843) proxenos-daemon::bin/proxd wildcard_egress::tests::a_row_admitting_no_port_says_why_only_when_it_is_plain_http
+        PASS [   0.008s] (712/843) proxenos-daemon::bin/proxd wildcard_egress::tests::exact_rows_do_not_warn
+        PASS [   0.008s] (713/843) proxenos-daemon::bin/proxd wildcard_egress::tests::another_wildcard_warns_without_the_github_line
+        PASS [   0.007s] (714/843) proxenos-daemon::bin/proxd windows_defaults_tests::a_non_utf8_profile_ending_in_a_separator_gets_no_second_one
+        PASS [   0.008s] (715/843) proxenos-daemon::bin/proxd wildcard_egress::tests::the_ports_are_the_ones_the_proxy_admits
+        PASS [   0.007s] (716/843) proxenos-daemon::bin/proxd windows_defaults_tests::the_known_hosts_sources_per_platform_table
+        PASS [   0.009s] (717/843) proxenos-daemon::bin/proxd windows_defaults_tests::the_host_keys_default_is_wired_with_this_builds_platform
+        PASS [   0.008s] (718/843) proxenos-daemon::bin/proxd windows_defaults_tests::the_live_known_hosts_sources_are_this_platforms_arm
+        PASS [   0.007s] (719/843) proxenos-daemon::bin/proxd windows_defaults_tests::the_ssh_host_keys_dir_default_per_platform_table
+        PASS [   0.006s] (720/843) proxenos-endpoint attribution::tests::host_loopback_context
+        PASS [   0.006s] (721/843) proxenos-endpoint attribution::tests::sandbox_context_carries_the_id
+        PASS [   0.006s] (722/843) proxenos-endpoint channel::tests::exhausted_channel_cancels_shutdown_and_pends
+        PASS [   0.006s] (723/843) proxenos-endpoint channel::tests::pushed_stream_is_accepted
+        PASS [   0.006s] (724/843) proxenos-endpoint error::tests::not_supported_is_404_in_both_flavors
+        PASS [   0.006s] (725/843) proxenos-endpoint error::tests::anthropic_shape_is_typed_error
+        PASS [   0.006s] (726/843) proxenos-endpoint error::tests::openai_shape_is_error_object
+        PASS [   0.006s] (727/843) proxenos-endpoint error::tests::status_codes_match_constructors
+        PASS [   0.006s] (728/843) proxenos-endpoint models::tests::duplicate_model_ids_are_deduped
+        PASS [   0.006s] (729/843) proxenos-endpoint models::tests::aliases_come_before_models
+        PASS [   2.555s] (730/843) proxenos-daemon::bin/proxd grants::spike::g4_sampled_tick_backstop_teardown
+        PASS [   0.006s] (731/843) proxenos-endpoint serve::tests::inference_url_strips_one_v1_then_appends_flavor_path
+        PASS [   0.006s] (732/843) proxenos-endpoint models::tests::empty_registry_lists_aliases_only
+        FAIL [   0.006s] (733/843) proxenos-endpoint serve::tests::serve_error_policy_methods_agree_with_the_contract
+  stdout ───
+
+    running 1 test
+    test serve::tests::serve_error_policy_methods_agree_with_the_contract ... FAILED
+
+    failures:
+
+    failures:
+        serve::tests::serve_error_policy_methods_agree_with_the_contract
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 20 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'serve::tests::serve_error_policy_methods_agree_with_the_contract' (35403812) panicked at crates/proxenos-endpoint/src/serve.rs:793:9:
+    assertion `left == right` failed
+      left: "internal"
+     right: "grant_denied"
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.005s] (734/843) proxenos-endpoint tests::guard_passes_loopback_host_without_origin
+        PASS [   0.006s] (735/843) proxenos-endpoint tests::guard_refuses_any_origin
+        PASS [   3.486s] (736/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::the_helper_drops_while_the_sheet_and_line_permits_are_held
+        PASS [   0.006s] (737/843) proxenos-endpoint tests::guard_refuses_missing_host
+        PASS [   0.006s] (738/843) proxenos-endpoint tests::guard_refuses_non_loopback_host
+        PASS [   0.006s] (739/843) proxenos-endpoint tests::loopback_addresses_are_accepted
+        PASS [   0.006s] (740/843) proxenos-endpoint tests::non_loopback_addresses_are_refused
+        PASS [   0.006s] (741/843) proxenos-endpoint tests::non_loopback_hosts_are_rejected
+        PASS [   0.007s] (742/843) proxenos-endpoint tests::loopback_hosts_are_recognized
+        PASS [   1.654s] (743/843) proxenos-daemon::bin/proxd mesh_agent::tests::an_expired_record_retains_nothing_without_any_install
+        PASS [   0.029s] (744/843) proxenos-endpoint::integration backend_down::a_class_alias_whose_only_pool_is_down_still_answers_404
+        PASS [   0.026s] (745/843) proxenos-endpoint::integration backend_down::a_disabled_pool_on_a_down_backend_answers_404
+        PASS [   0.028s] (746/843) proxenos-endpoint::integration backend_down::a_down_hosted_pool_answers_404_even_through_an_allow_hosted_alias
+        PASS [   0.038s] (747/843) proxenos-endpoint::integration backend_down::a_down_backend_on_an_absent_peer_answers_the_peer_unreachable_503
+        PASS [   0.028s] (748/843) proxenos-endpoint::integration backend_down::a_down_model_that_still_resolves_through_a_gated_pool_answers_503
+        PASS [   0.026s] (749/843) proxenos-endpoint::integration backend_down::a_down_pool_the_flavor_gate_would_refuse_answers_404
+        PASS [   0.025s] (750/843) proxenos-endpoint::integration backend_down::a_local_backend_restarting_answers_503_with_retry_after_in_both_flavors
+        PASS [   0.038s] (751/843) proxenos-endpoint::integration backend_down::a_down_peer_view_the_merge_refuses_answers_404
+        PASS [   0.023s] (752/843) proxenos-endpoint::integration backend_down::a_never_registered_model_still_answers_404_without_retry_after
+        PASS [   0.037s] (753/843) proxenos-endpoint::integration backend_down::a_local_restart_beside_an_asleep_peer_answers_the_local_503
+        PASS [   0.036s] (754/843) proxenos-endpoint::integration backend_down::a_peer_backend_removed_while_down_answers_404
+        PASS [   0.037s] (755/843) proxenos-endpoint::integration backend_down::a_peer_backend_restarting_answers_503_naming_the_peer_in_both_flavors
+        PASS [   0.037s] (756/843) proxenos-endpoint::integration backend_down::a_peer_backend_that_no_longer_serves_the_model_answers_404
+        PASS [   0.026s] (757/843) proxenos-endpoint::integration backend_down::a_removed_backends_model_answers_404
+        PASS [   0.026s] (758/843) proxenos-endpoint::integration backend_down::an_alias_to_a_down_model_answers_503_and_audits_no_eligible
+        PASS [   0.050s] (759/843) proxenos-endpoint::integration backend_down::a_present_peers_down_backend_does_not_hide_the_asleep_peer
+        PASS [   0.024s] (760/843) proxenos-endpoint::integration backend_down::an_any_alias_over_a_down_hosted_pool_answers_404_even_when_it_allows_hosted
+        PASS [   0.036s] (761/843) proxenos-endpoint::integration backend_down::an_any_alias_ignores_a_down_backend_on_an_absent_peer
+        PASS [   0.038s] (762/843) proxenos-endpoint::integration backend_down::an_any_alias_over_a_down_peer_view_the_merge_refuses_answers_404
+        PASS [   0.026s] (763/843) proxenos-endpoint::integration backend_down::an_any_alias_over_a_down_pool_the_flavor_gate_would_refuse_answers_404
+        PASS [   0.021s] (764/843) proxenos-endpoint::integration backend_down::an_any_alias_with_nothing_down_still_answers_404
+        PASS [   0.025s] (765/843) proxenos-endpoint::integration backend_down::an_any_alias_whose_only_pool_is_down_answers_503
+        PASS [   0.036s] (766/843) proxenos-endpoint::integration backend_down::an_any_alias_whose_only_pool_is_a_peers_down_backend_answers_503
+        PASS [   0.018s] (767/843) proxenos-endpoint::integration channel::health_serves_over_the_channel
+        PASS [   0.025s] (768/843) proxenos-endpoint::integration channel::channel_request_dispatches_with_sandbox_attribution
+        PASS [   0.035s] (769/843) proxenos-endpoint::integration backend_down::an_asleep_peer_alone_still_answers_the_peer_unreachable_503
+        PASS [   0.047s] (770/843) proxenos-endpoint::integration backend_down::an_asleep_peers_503_is_not_replaced_by_another_asleep_peers
+        PASS [   0.024s] (771/843) proxenos-endpoint::integration dispatch_wiremock::anthropic_success_rewrites_model_strips_client_key_audits_context
+        PASS [   0.026s] (772/843) proxenos-endpoint::integration dispatch_wiremock::chain_exhaustion_is_a_502
+        PASS [   0.042s] (773/843) proxenos-endpoint::integration dispatch_wiremock::an_over_cap_body_is_a_flavor_shaped_413
+        PASS [   0.024s] (774/843) proxenos-endpoint::integration dispatch_wiremock::client_headers_forward_minus_auth
+        PASS [   0.026s] (775/843) proxenos-endpoint::integration dispatch_wiremock::dispatch_never_follows_a_backend_redirect_and_relays_it_verbatim
+        PASS [   0.027s] (776/843) proxenos-endpoint::integration dispatch_wiremock::failover_walks_to_the_next_candidate_before_first_byte
+        PASS [   0.025s] (777/843) proxenos-endpoint::integration dispatch_wiremock::lm_studio_dispatches_anthropic_flavor_keyless
+        PASS [   0.024s] (778/843) proxenos-endpoint::integration dispatch_wiremock::lm_studio_dispatches_openai_flavor_keyless
+        PASS [   0.024s] (779/843) proxenos-endpoint::integration dispatch_wiremock::openai_success_rewrites_model_and_strips_client_key
+        PASS [   0.023s] (780/843) proxenos-endpoint::integration dispatch_wiremock::unknown_model_is_a_404_unresolved
+        PASS [   0.024s] (781/843) proxenos-endpoint::integration dispatch_wiremock::vllm_dispatches_anthropic_flavor_keyless
+        PASS [   0.027s] (782/843) proxenos-endpoint::integration dispatch_wiremock::vllm_dispatch_attaches_backend_bearer_and_strips_client_auth
+        PASS [   0.024s] (783/843) proxenos-endpoint::integration dispatch_wiremock::vllm_dispatches_openai_flavor_keyless
+        PASS [   0.163s] (784/843) proxenos-endpoint::integration channel::a_three_mib_body_serves_over_the_sandbox_channel
+        PASS [   0.024s] (785/843) proxenos-endpoint::integration dispatch_wiremock::wrong_flavor_pool_is_a_404_no_eligible
+        PASS [   0.028s] (786/843) proxenos-endpoint::integration dispatch_wiremock::vllm_failover_walks_to_the_live_instance
+        PASS [   0.023s] (787/843) proxenos-endpoint::integration host_listener::host_listener_guard_refuses_a_browser_origin
+        PASS [   0.020s] (788/843) proxenos-endpoint::integration host_listener::host_listener_refuses_a_non_loopback_bind
+        PASS [   0.162s] (789/843) proxenos-endpoint::integration dispatch_wiremock::a_three_mib_body_serves_rather_than_hitting_axums_two_mib_default
+        PASS [   0.023s] (790/843) proxenos-endpoint::integration host_listener::skeleton_routes_serve
+        PASS [   0.024s] (791/843) proxenos-endpoint::integration load_on_demand::paged_out_target_is_loaded_before_dispatch
+        PASS [   0.025s] (792/843) proxenos-endpoint::integration load_on_demand::evictable_target_is_loaded_before_dispatch
+        PASS [   0.022s] (793/843) proxenos-endpoint::integration serve_core::a_class_floor_alias_selects_a_remote_only_model_via_its_override
+        PASS [   0.025s] (794/843) proxenos-endpoint::integration load_on_demand::resident_target_is_not_loaded
+        PASS [   0.025s] (795/843) proxenos-endpoint::integration serve_core::a_denied_hosted_candidate_fails_over_to_a_local_one
+        PASS [   0.023s] (796/843) proxenos-endpoint::integration serve_core::a_model_only_on_a_gone_peer_is_a_503_naming_the_peer
+        PASS [   0.024s] (797/843) proxenos-endpoint::integration serve_core::a_grant_denied_chain_exhausts_as_a_403_naming_the_reason
+        PASS [   0.027s] (798/843) proxenos-endpoint::integration serve_core::an_egress_denial_refuses_before_the_credential_resolve
+        PASS [   0.028s] (799/843) proxenos-endpoint::integration serve_core::a_remote_response_past_the_cap_is_a_502_not_an_unbounded_buffer
+        PASS [   0.022s] (800/843) proxenos-endpoint::integration serve_core::connect_failure_is_failover_eligible_and_balances
+        PASS [   0.023s] (801/843) proxenos-endpoint::integration serve_core::cold_pool_serves_through_ensure_loaded
+        PASS [   0.025s] (802/843) proxenos-endpoint::integration serve_core::an_unclassified_model_carries_no_request_class
+        PASS [   0.021s] (803/843) proxenos-endpoint::integration serve_core::dialer_none_makes_the_remote_arm_structurally_dead
+        PASS [   0.023s] (804/843) proxenos-endpoint::integration serve_core::divert_forwards_verbatim_and_relays_the_reply
+        PASS [   0.026s] (805/843) proxenos-endpoint::integration serve_core::divert_refusal_walks_the_chain_to_a_local_candidate
+        PASS [   0.025s] (806/843) proxenos-endpoint::integration serve_core::hosted_dispatch_is_unchanged_without_an_egress_authorizer
+        PASS [   0.032s] (807/843) proxenos-endpoint::integration serve_core::consumer_discriminant_threads_to_credential_resolved
+        PASS [   0.024s] (808/843) proxenos-endpoint::integration serve_core::malformed_body_rejects_without_touching_the_backend
+        PASS [   4.431s] (809/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::the_answer_line_is_the_point_of_no_return
+        PASS [   0.026s] (810/843) proxenos-endpoint::integration serve_core::models_union_is_flag_gated_and_dedups_by_exact_string
+        PASS [   0.024s] (811/843) proxenos-endpoint::integration serve_core::remote_mid_buffer_death_is_the_same_502_never_a_retry
+        PASS [   0.027s] (812/843) proxenos-endpoint::integration serve_core::resolve_rejects_unknown_then_unroutable_then_hosted
+        PASS [   0.027s] (813/843) proxenos-endpoint::integration serve_core::saturated_fast_rejects_but_budget_zero_never_does
+        PASS [   0.026s] (814/843) proxenos-endpoint::integration serve_core::serve_core_restrips_peer_auth_and_rewrites_model
+        PASS [   0.025s] (815/843) proxenos-endpoint::integration serve_core::the_egress_gate_is_endpoint_dispatch_only
+        PASS [   0.025s] (816/843) proxenos-endpoint::integration serve_core::the_egress_gate_skips_local_sovereignty
+        PASS [   0.025s] (817/843) proxenos-endpoint::integration serve_core::the_egress_op_describes_the_resolved_candidate
+        PASS [   0.027s] (818/843) proxenos-endpoint::integration serve_core::the_egress_op_carries_the_ingress_sandbox
+        PASS [   0.047s] (819/843) proxenos-endpoint::integration serve_core::streamed_reply_drop_balances_the_counter
+        PASS [   0.025s] (820/843) proxenos-endpoint::integration streaming::anthropic_sse_passes_through_byte_identical
+        PASS [   0.024s] (821/843) proxenos-endpoint::integration streaming::counter_balances_after_stream_completes
+        PASS [   0.024s] (822/843) proxenos-endpoint::integration streaming::mid_stream_death_propagates_without_retry
+        PASS [   0.023s] (823/843) proxenos-endpoint::integration streaming::openai_sse_passes_through_byte_identical
+        PASS [   0.036s] (824/843) proxenos-endpoint::integration streaming::client_cancel_balances_the_counter
+        PASS [  11.158s] (825/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval
+        PASS [   2.039s] (826/843) proxenos-daemon::bin/proxd runtime_shutdown_tests::a_panic_with_a_stuck_blocking_job_still_unwinds_within_the_bound
+        PASS [   2.038s] (827/843) proxenos-daemon::bin/proxd runtime_shutdown_tests::a_stuck_blocking_job_does_not_hold_the_exit_past_the_bound
+        PASS [  12.733s] (828/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::a_lapse_during_the_sheet_refuses_the_approval_marked_approved
+        PASS [  11.173s] (829/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::a_stale_set_never_withholds_a_row_that_records_a_spend_or_an_approval
+        PASS [  12.343s] (830/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::a_lapse_during_the_sheet_refuses_the_approval_marked_approved
+        PASS [  10.016s] (831/843) proxenos-daemon::integration ssh_e2e::baselines::g5_warm_and_cold_dials_through_the_real_door_and_client
+        PASS [   0.006s] (832/843) proxenos-daemon::integration ssh_e2e::baselines::g6_byte_model_subtracts_fixed_session_overhead
+        PASS [   0.006s] (833/843) proxenos-daemon::integration ssh_e2e::baselines::g6_raw_probe_outputs_follow_the_evidence_custody_path
+        PASS [   0.006s] (834/843) proxenos-daemon::integration ssh_e2e::baselines::g6_rtt_probe_over_the_local_pair
+        PASS [   3.433s] (835/843) proxenos-daemon::integration ssh_e2e::probes::openssh_probes_the_identity_agent_guidance_rests_on
+        PASS [  38.812s] (836/843) proxenos-daemon::integration host_door_e2e::a_configured_host_door_binds_beside_the_ipc_socket_refuses_unarmed_and_unlinks
+        PASS [   4.445s] (837/843) proxenos-daemon::integration ssh_e2e::ssh_doors_on_a_mesh_less_daemon_answer_empty_pins_and_unavailable_dial
+        PASS [   0.007s] (838/843) proxenos-daemon::integration ssh_e2e::two_proxd::live_ssh_and_scp_through_the_real_proxy_command
+        PASS [  30.747s] (839/843) proxenos-daemon::bin/proxd grants::signing::ask::tests::the_row_table_over_finite_and_unlimited_allowances
+        PASS [  31.254s] (840/843) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::the_row_table_over_finite_and_unlimited_allowances
+        PASS [   9.929s] (841/843) proxenos-daemon::integration ssh_e2e::two_proxd::two_proxd_dial_pin_lifecycle_through_real_client
+        PASS [  31.511s] (842/843) proxenos-daemon::bin/proxd grants::signing::ask::two_factor::tests::the_row_table_over_finite_and_unlimited_allowances
+        PASS [  35.094s] (843/843) proxenos-daemon::bin/proxd inference::tests::serve_through_load_survives_the_idle_timeout
+────────────
+     Summary [  57.116s] 843 tests run: 842 passed (1 leaky), 1 failed, 4 skipped
+        FAIL [   0.006s] (733/843) proxenos-endpoint serve::tests::serve_error_policy_methods_agree_with_the_contract
+error: test run failed

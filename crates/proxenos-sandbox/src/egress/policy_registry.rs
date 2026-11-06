@@ -63,6 +63,12 @@ pub struct RegisteredPolicy {
     pub(crate) policy_revoked_warned: Arc<AtomicBool>,
     /// The same for `ssh_dial_capability_id` (row 6a).
     pub(crate) ssh_dial_revoked_warned: Arc<AtomicBool>,
+    /// The sandbox's egress refusal notice (`future/0214`). Every clone
+    /// shares its ONE key map and lock (the `mesh_streams` reasoning: a clone
+    /// per CONNECT, one sandbox), and dropping this entry at `unregister`
+    /// drops the VM tiers' slot sender once no CONNECT still holds a clone,
+    /// which retires the control channel's tag-21 arm.
+    pub(crate) notice: super::EgressNotice,
 }
 
 /// Concurrent sandbox → [`RegisteredPolicy`] map. A tokio `RwLock` lets

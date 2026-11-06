@@ -181,9 +181,22 @@ iterates that list emitting audits.
 A second cascade on the same root is a no-op (already-revoked rows
 are not counted; the store filters with `WHERE revoked_at IS NULL`).
 
-Session close calls `revoke_session_capabilities`, which finds the
-session-bound roots (caps whose `parent_id` is None or is bound to
-a different session/task) and cascades from each. Task-bound
+Session close calls `revoke_session_capabilities`, which first SEALS the
+session (`owed/release-readiness/t13/11`), then finds the session-bound
+roots (caps whose `parent_id` is None or is bound to a different
+session/task) and cascades from each. The seal is an in-memory set of
+closed session ids behind one daemon-wide `tokio::sync::RwLock`
+(`CapabilityEngineImpl::sealed`). Every capability mint (`issue`,
+`issue_from_template`, `attenuate`) holds the read side across its seal
+check, its store insert and its audit row, and refuses a capability bound
+to, or issued by, a sealed session; both revoke paths (`revoke`, and the
+close from its seal on) hold the write side across their walk and rows.
+So a mint never interleaves with a seal or a cascade: an async launch job
+that outlives its client mints nothing after the close, and an
+attenuation lands wholly before a walk (and is revoked with it) or wholly
+after (and sees its parent revoked). The cost is that every mint, in
+every session, waits while any revoke runs (measured in t13/11's close
+text; the narrower lock is owed/release-readiness/t13/21). Task-bound
 descendants of session-bound caps are revoked too via the cascade
 walk; nothing in Phase 2 actually creates such cross-binding
 chains, but the implementation handles it for the Phase 5 case

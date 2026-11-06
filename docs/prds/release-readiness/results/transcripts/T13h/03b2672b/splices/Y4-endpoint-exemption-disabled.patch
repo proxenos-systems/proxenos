@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-daemon/src/grants/egress.rs b/crates/proxenos-daemon/src/grants/egress.rs
+index 9bf043be..38ed160a 100644
+--- a/crates/proxenos-daemon/src/grants/egress.rs
++++ b/crates/proxenos-daemon/src/grants/egress.rs
+@@ -994,7 +994,7 @@ mod tests {
+     fn nothing_outside_the_endpoint_names_the_consumer_choosing_serve_door() {
+         let needle = concat!("serve_target", "_as").as_bytes();
+         let crates = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/.."));
+-        let endpoint = crates.join("proxenos-endpoint");
++        let endpoint = crates.join("proxenos-endpoint-zz");
+         let files = files_under(crates);
+         assert!(
+             files

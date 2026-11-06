@@ -1,0 +1,3 @@
+A1~.claude/splices/A1-avf-create-append-bare-question-mark.patch~crates/proxenos-sandbox/src/backend/native_macos_vm.rs~2e4682e158ba31d96c9f8254ade9bcc4a760c2665b4acaea1e2aaa742b8256af~test(/(^|::)a_failed_created_append_stops_the_vm_and_releases_its_egress$/)~avf
+A2~.claude/splices/A2-avf-rollback-drops-the-forfeit.patch~crates/proxenos-sandbox/src/backend/native_macos_vm.rs~8e9c763412573056b57d33489901e94500aac7d497a5d9640401e32954f362ce~test(/(^|::)the_create_rollback_forfeits_the_handshake_before_its_stop$/)~avf
+CONTROL~~~~test(/(^|::)a_failed_created_append_stops_the_vm_and_releases_its_egress$/) | test(/(^|::)the_create_rollback_forfeits_the_handshake_before_its_stop$/)~avf

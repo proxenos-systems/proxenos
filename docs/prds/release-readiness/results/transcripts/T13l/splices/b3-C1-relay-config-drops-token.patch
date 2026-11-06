@@ -1,0 +1,14 @@
+diff --git a/spikes/iroh-mesh/src/bin/coord_publish.rs b/spikes/iroh-mesh/src/bin/coord_publish.rs
+index 438698dd..daea66f8 100644
+--- a/spikes/iroh-mesh/src/bin/coord_publish.rs
++++ b/spikes/iroh-mesh/src/bin/coord_publish.rs
+@@ -354,7 +354,8 @@ async fn main() -> anyhow::Result<()> {
+                 Some(path) => {
+                     let token = std::fs::read_to_string(path)
+                         .map_err(|e| anyhow::anyhow!("read {}: {e}", path.display()))?;
+-                    config.with_auth_token(token.trim())
++                    let _ = token;
++                    config
+                 }
+                 None => config,
+             };

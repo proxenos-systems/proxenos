@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-avf/src/vm.rs b/crates/proxenos-avf/src/vm.rs
+index 6107fd6b..beffc45b 100644
+--- a/crates/proxenos-avf/src/vm.rs
++++ b/crates/proxenos-avf/src/vm.rs
+@@ -115,7 +115,7 @@ impl VmState {
+             4 => Self::Starting,
+             5 => Self::Pausing,
+             6 => Self::Resuming,
+-            7 => Self::Stopping,
++            7 => Self::Running,
+             8 => Self::Saving,
+             9 => Self::Restoring,
+             _ => Self::Error,

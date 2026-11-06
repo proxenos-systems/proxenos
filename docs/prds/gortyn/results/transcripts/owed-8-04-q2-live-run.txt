@@ -1,0 +1,90 @@
+# owed/gortyn/phase-8/04, Q2: the live full session, mjolnir -> odin-dev through the dial bridge
+# 2026-10-27 05:25-05:33Z. Operator ruling 2026-10-26 (rr-ph8-04-2 Q2): "We can do (ii)". mjolnir's fleet key
+# (proxenos-phase-8 mjolnir, SHA256:d7j0Du43...) was authorized on odin-dev for this run only, from="127.0.0.1",
+# no forwarding, no pty, comment rr-ph8-04-q2-temporary-2026-10-26. The operator added the line (count 1) and removed
+# it after the run (count 0). The builder held odin's fleet-lock across the run. mjolnir proxd PID 22104 before and
+# after; the live seat untouched; writes only in C:\Users\Public\proxenos-ph8-04\.
+# Command: ssh.exe -vvv -E <log> -F <cfg> [-n] -o BatchMode=yes -o ConnectTimeout=20 dustin@<odin uuid>.mesh "hostname; date -u +%FT%TZ"
+# installed = C:\Users\dustin\proxenos-seat\bin\proxenos-ssh.exe (sha256 14971DF2..., 2026-10-22);
+# fixed = the #767 head bf4f67f4 cross-built for x86_64-pc-windows-gnu (sha256 f0de7151...).
+# Per run: wait 30 s; if ssh.exe is alive, close its stdin (+10 s); then stop its dial child (+10 s); then ssh.exe.
+
+## the four runs (exp2.ps1 output)
+proxd before: 22104
+===== r1-installed-stdin-open (dial=installed extra='')
+[05:25:13.709] start
+[05:25:43.859] t+30s HUNG ssh_alive=True kids=11436:proxenos-ssh.exe
+[05:25:43.864] closed ssh stdin
+[05:25:53.931] after stdin close +10s ssh_alive=True kids=11436:proxenos-ssh.exe
+[05:25:54.024] stopped dial 11436 (child of 3600)
+[05:25:54.095] after dial stop +10s ssh_alive=False kids=
+ssh exit=255
+stdout: odin
+2026-10-27T05:25:11Z
+===== r2-installed-dash-n (dial=installed extra='-n')
+[05:25:56.126] start
+[05:26:26.213] t+30s HUNG ssh_alive=True kids=31656:proxenos-ssh.exe
+[05:26:26.280] stopped dial 31656 (child of 16912)
+[05:26:26.341] after dial stop +10s ssh_alive=False kids=
+ssh exit=255
+stdout: odin
+===== r3-fixed-stdin-open (dial=fixed extra='')
+[05:26:28.348] start
+[05:26:58.428] t+30s HUNG ssh_alive=True kids=28840:proxenos-ssh-bf4f67f4.exe
+[05:26:58.428] closed ssh stdin
+[05:27:08.518] after stdin close +10s ssh_alive=True kids=28840:proxenos-ssh-bf4f67f4.exe
+[05:27:08.588] stopped dial 28840 (child of 17828)
+[05:27:08.646] after dial stop +10s ssh_alive=False kids=
+ssh exit=255
+stdout: odin
+2026-10-27T05:26:26Z
+===== r4-fixed-dash-n (dial=fixed extra='-n')
+[05:27:10.669] start
+[05:27:40.739] t+30s HUNG ssh_alive=True kids=1348:proxenos-ssh-bf4f67f4.exe
+[05:27:40.803] stopped dial 1348 (child of 644)
+[05:27:40.865] after dial stop +10s ssh_alive=False kids=
+ssh exit=255
+stdout: odin
+proxd after: 22104
+== leftover ssh/dial
+
+## -vvv tails: r1 (installed, stdin held open) and r4 (fixed, -n); every run ends the same way
+## (the last two lines are logged only after the dial is stopped: 232 = ERROR_NO_DATA, the pipe is being closed)
+--- r1
+debug2: channel 0: garbage collecting
+debug1: channel 0: free: client-session, nchannels 1
+debug3: channel 0: status: The following connections are open:
+  #0 client-session (t4 [session] r0 i3/0 o3/0 e[write]/0 fd -1/-1/8 sock -1 cc -1 io 0x00/0x00)
+
+debug3: send packet: type 1
+debug3: write ERROR from cb(2):232, io:000002AA1CBE3670
+client_loop: send disconnect: Unknown error
+--- r4
+debug3: receive packet: type 98
+debug1: client_input_channel_req: channel 0 rtype exit-status reply 0
+debug3: receive packet: type 97
+debug2: channel 0: rcvd close
+debug3: channel 0: will not send data after close
+debug3: send packet: type 1
+debug3: write ERROR from cb(2):232, io:000002476DFC6850
+client_loop: send disconnect: Unknown error
+
+## a 5th run with a diagnostic dial build (stdin/stdout traced to a file; NEVER committed), stdin held open, 20 s
+t0 1793078956907
+kill-at 1793078976937 alive=True
+stopped dial 32048
+stopped ssh
+stdout: 
+--- the trace's last lines (ms since the epoch): the dial wrote the server's 220 B to ssh's pipe, its stdin read pending
+stdin: read begin
+1793078957237 upstream: sent
+1793078957238 downstream: output 72
+1793078957238 stdout: write 72
+1793078957238 stdout: written
+1793078957268 downstream: output 220
+1793078957269 stdout: write 220
+1793078957269 stdout: written
+--- r5 -vvv tail: ssh.exe never logs receiving that reply
+debug3: receive packet: type 99
+debug2: channel_input_status_confirm: type 99 id 0
+debug2: exec request accepted on channel 0

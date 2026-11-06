@@ -34,7 +34,7 @@ use proxenos_pools::{
     BackendInstance, BackendKind, Pool, PoolId, Reachability, Residency, SovereigntyClass,
 };
 use proxenos_routing::{ApiFlavor, InFlightGuard};
-use proxenos_types::MAX_REQUEST_BODY_BYTES;
+use proxenos_types::{MAX_REQUEST_BODY_BYTES, SandboxId};
 use serde_json::Value;
 
 use crate::state::EndpointState;
@@ -49,11 +49,18 @@ pub type ByteStreamError = Box<dyn std::error::Error + Send + Sync>;
 
 /// Which daemon-internal consumer the serve attaches the backend's bind-time
 /// credential under (the `credential.resolved` discriminant — the client's
-/// key died at ingress on every path).
+/// key died at ingress on every path), and, on the axum path, who the egress
+/// gate's audit row names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ServeConsumer {
+pub(crate) enum ServeConsumer {
     /// The axum dispatch path — `"endpoint_dispatch"`.
-    EndpointDispatch,
+    EndpointDispatch {
+        /// The sandbox whose per-sandbox channel carried the request, or `None`
+        /// from the host listener; handed to the egress gate as
+        /// [`crate::egress_grant::EgressOp::requester`]. [`serve_target`], the
+        /// mesh door, never takes this arm: no local sandbox drew a peer's request.
+        requester: Option<SandboxId>,
+    },
     /// The mesh serving handler — `"mesh_dispatch"` (byzantion/4.3).
     MeshDispatch,
 }
@@ -331,6 +338,21 @@ pub async fn resolve_serve_target(
 /// on a budget-1 seat refuses), parses the body (`malformed`), then the
 /// shared engine (`serve_resolved`). A cold pool serves THROUGH
 /// `ensure_loaded` — residency never rejects on any path.
+///
+/// The door passes its own consumer, and the type is not nameable outside this
+/// crate: a caller choosing the endpoint arm could fire this seat's egress gate on
+/// a peer's request, name a sandbox on its row and relabel `credential.resolved`
+/// (`docs/future/0150`). The guarantee is the visibility; these two doctests are
+/// tripwires for its two plain openings, a root re-export and a public module. Their
+/// limits are in that item's residuals.
+///
+/// ```compile_fail,E0432
+/// use proxenos_endpoint::ServeConsumer;
+/// ```
+///
+/// ```compile_fail,E0603
+/// use proxenos_endpoint::serve::ServeConsumer;
+/// ```
 pub async fn serve_target(
     state: &EndpointState,
     target: &ServeTarget,
@@ -338,7 +360,6 @@ pub async fn serve_target(
     stream: bool,
     headers: &HeaderMap,
     body: &Bytes,
-    consumer: ServeConsumer,
 ) -> Result<ServeReply, ServeError> {
     // The fast-reject reads the SAME counter the serve raises (`enter`
     // below) — mesh serves feed the serving seat's own headroom. budget == 0
@@ -369,7 +390,10 @@ pub async fn serve_target(
         stream,
         headers,
         &parsed,
-        consumer,
+        // The ONE consumer of this door, and not the caller's to choose: another
+        // could fire this seat's egress gate on a peer's request, name a sandbox
+        // on its row and relabel `credential.resolved` (`docs/future/0150`).
+        ServeConsumer::MeshDispatch,
     )
     .await
 }
@@ -450,11 +474,12 @@ pub(crate) async fn serve_resolved(
     //    armed seat unable to serve from its own GPU.
     //  * an installed authorizer — `[grants]` absent or `off` leaves the
     //    whole gate structurally dead (the `mesh_dialer` discipline).
-    if consumer == ServeConsumer::EndpointDispatch
+    if let ServeConsumer::EndpointDispatch { requester } = consumer
         && backend.sovereignty_default != SovereigntyClass::Local
         && let Some(authorizer) = &state.egress_authorizer
     {
         let op = crate::egress_grant::EgressOp {
+            requester,
             provider: proxenos_pools::types::backend_kind_str(backend.kind).to_string(),
             // VERBATIM. The host derivation is the daemon's, in the one place
             // it can also be audited (see `EgressOp::endpoint_url`).
@@ -486,7 +511,7 @@ pub(crate) async fn serve_resolved(
     let secret = match &backend.credential {
         Some(cid) => {
             let resolve_consumer = match consumer {
-                ServeConsumer::EndpointDispatch => ResolveConsumer::EndpointDispatch {
+                ServeConsumer::EndpointDispatch { .. } => ResolveConsumer::EndpointDispatch {
                     backend_id: backend.id.0.to_string(),
                 },
                 ServeConsumer::MeshDispatch => ResolveConsumer::MeshDispatch {
@@ -765,6 +790,10 @@ mod tests {
         assert_eq!(ServeError::HostedExcluded.wire_reason(), "hosted_excluded");
         assert_eq!(ServeError::Saturated.wire_reason(), "saturated");
         assert_eq!(ServeError::MalformedBody.wire_reason(), "malformed");
+        assert_eq!(
+            ServeError::EgressDenied("x".into()).wire_reason(),
+            "grant_denied"
+        );
         for e in [
             ServeError::CredentialUnavailable("x".into()),
             ServeError::ConnectFailed("x".into()),
@@ -777,6 +806,7 @@ mod tests {
         // failover_eligible: exactly the pre-first-byte forward failures.
         assert!(ServeError::CredentialUnavailable("x".into()).failover_eligible());
         assert!(ServeError::ConnectFailed("x".into()).failover_eligible());
+        assert!(ServeError::EgressDenied("x".into()).failover_eligible());
         for e in [
             ServeError::UnknownPool,
             ServeError::NotRoutable,
@@ -801,6 +831,7 @@ mod tests {
             assert!(e.audit_as_denied(), "{e:?} must audit as denied");
         }
         for e in [
+            ServeError::EgressDenied("x".into()),
             ServeError::CredentialUnavailable("x".into()),
             ServeError::ConnectFailed("x".into()),
             ServeError::UpstreamBodyRead("x".into()),

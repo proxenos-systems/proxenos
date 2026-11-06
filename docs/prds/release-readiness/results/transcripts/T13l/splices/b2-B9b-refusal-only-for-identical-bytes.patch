@@ -1,0 +1,12 @@
+diff --git a/spikes/iroh-mesh/src/bin/coord_publish.rs b/spikes/iroh-mesh/src/bin/coord_publish.rs
+index 438698dd..925163c4 100644
+--- a/spikes/iroh-mesh/src/bin/coord_publish.rs
++++ b/spikes/iroh-mesh/src/bin/coord_publish.rs
+@@ -417,6 +417,7 @@ async fn main() -> anyhow::Result<()> {
+             // publish skip the check above. Refuse before publishing.
+             if args.previous.is_none()
+                 && let Some(coord_response::Body::Newer(n)) = &prefetch.body
++                && n.snapshot == snapshot_bytes
+             {
+                 if n.snapshot == snapshot_bytes {
+                     // A retry of a first publish that already landed: there

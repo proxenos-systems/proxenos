@@ -482,9 +482,9 @@ async fn voucher(
     let policy = RedemptionPolicy {
         app_store_environment: state.app_store.as_ref().map(|c| c.policy.environment),
     };
-    // This route serves PAID vouchers only. A root whose rows buy another tier,
+    // This route serves PREMIUM vouchers only. A root whose rows buy another tier,
     // or none (RT2-03's table), is answered as unknown here.
-    let tier = proxenos_mesh_cert::VOUCHER_TIER_PAID;
+    let tier = proxenos_mesh_cert::VOUCHER_TIER_PREMIUM;
     let status = match state
         .repo
         .root_status(&hash_hex, tier, now_i64, policy)

@@ -1,0 +1,20 @@
+diff --git a/crates/proxenos-daemon/src/grants/signing.rs b/crates/proxenos-daemon/src/grants/signing.rs
+index 44426be4..520a9771 100644
+--- a/crates/proxenos-daemon/src/grants/signing.rs
++++ b/crates/proxenos-daemon/src/grants/signing.rs
+@@ -641,6 +641,7 @@ async fn record_signing(
+     attribution: Attribution,
+     approval: Option<ApprovalFields>,
+ ) -> SigningDecision {
++    #[allow(unused_variables)]
+     let records_spend = approval
+         .as_ref()
+         .is_some_and(|fields| fields.counted != Some(false) || fields.approved == Some(true));
+@@ -723,7 +724,6 @@ async fn record_signing(
+             let row = match &budget {
+                 Some(gate) => gate.admit(reason.as_str()),
+                 None if reason != DenyReason::GrantSetStale
+-                    || records_spend
+                     || plane.should_audit_stale_denial(
+                         GrantClass::SshSigning,
+                         sandbox,

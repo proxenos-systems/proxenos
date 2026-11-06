@@ -20,19 +20,13 @@
 #     because a vendored .gitignore can hide vendored files from the repo's
 #     own git index.
 #   - Per-crate ALLOWED EXTRAS are files the vendoring ADDED that have no
-#     upstream referent; presence is allowed, content is review-owned:
-#       arcbox-vz: LICENSE-APACHE, LICENSE-MIT (the 0.1.6 tarball ships no
-#       license texts; added for redistribution hygiene).
-#       iroh: LICENSE-APACHE, LICENSE-MIT (the 1.2.0 tarball ships only
-#       LICENSE-BSD3; byte-identical copies of the upstream workspace-root
-#       texts at tag v1.2.0, commit 17c0612f — the commit the vendored
-#       .cargo_vcs_info.json names; added for redistribution hygiene).
+#     upstream referent; presence is allowed, content is review-owned. None
+#     today (iroh's two licence texts left with its vendor, future/0121).
 #   - Everything else must be byte-identical.
 #   - The vendored tree must also be the one in the BUILD: every [[package]]
 #     entry of that name in the root Cargo.lock resolves from the path patch
-#     (no `source =` line). An exact pin keeps it so (iroh `=1.2.0`); this
-#     catches the day a requirement stops matching the vendored version and
-#     cargo quietly falls back to crates.io.
+#     (no `source =` line). This catches the day a requirement stops
+#     matching the vendored version and cargo quietly falls back to crates.io.
 
 set -euo pipefail
 
@@ -42,8 +36,6 @@ trap 'rm -rf "$tmp"' EXIT
 
 allowed_extras() {
   case "$1" in
-    arcbox-vz) printf '%s\n' LICENSE-APACHE LICENSE-MIT ;;
-    iroh) printf '%s\n' LICENSE-APACHE LICENSE-MIT ;;
     *) ;;
   esac
 }

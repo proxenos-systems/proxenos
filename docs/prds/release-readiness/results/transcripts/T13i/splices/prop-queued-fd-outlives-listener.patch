@@ -1,0 +1,18 @@
+diff --git a/crates/proxenos-avf/src/listener.rs b/crates/proxenos-avf/src/listener.rs
+index 64840db3..f20f7537 100644
+--- a/crates/proxenos-avf/src/listener.rs
++++ b/crates/proxenos-avf/src/listener.rs
+@@ -133,8 +133,12 @@ pub(crate) enum Admit {
+ /// queue and must answer fast. A refused descriptor is carried back in the error and
+ /// closes when that drops.
+ pub(crate) fn admit(sink: &Sink, fd: OwnedFd) -> Admit {
++    let kept = fd.try_clone().unwrap();
+     match sink.tx.try_send(fd) {
+-        Ok(()) => Admit::Yes,
++        Ok(()) => {
++            std::mem::forget(kept);
++            Admit::Yes
++        }
+         Err(TrySendError::Full(_)) => {
+             sink.log_refusal(Refusal::BacklogFull, "backlog full");
+             Admit::Refused

@@ -1052,7 +1052,7 @@ async fn daemon_main() -> anyhow::Result<()> {
         {
             use proxenos_sandbox::backend::firecracker::{
                 FirecrackerBackend, FirecrackerBackendDeps, TierDecision, probe_binary_version,
-                probe_kvm, tier_decision,
+                probe_kvm, probe_pidfd, tier_decision,
             };
             // R3: an opened 9p fid can own two host fds. Admission derives a
             // daemon-wide share capacity from the ACTUAL post-raise soft
@@ -1080,7 +1080,12 @@ async fn daemon_main() -> anyhow::Result<()> {
                 proxenos_sandbox::UnpackOutcome::Unpacked { .. }
                     | proxenos_sandbox::UnpackOutcome::AlreadyCurrent
             );
-            match tier_decision(probe_kvm(), probe_binary_version(&fc_binary), image_ready) {
+            match tier_decision(
+                probe_kvm(),
+                probe_binary_version(&fc_binary),
+                probe_pidfd(),
+                image_ready,
+            ) {
                 TierDecision::Offered => {
                     let paths =
                         proxenos_sandbox::firecracker_guest_image::guest_image_paths(&state_dir);
@@ -1148,6 +1153,11 @@ async fn daemon_main() -> anyhow::Result<()> {
     // Docker Desktop), `unpack_if_needed` returns `NotApplicable`.
     // The daemon still starts — the macOS AVF backend just refuses
     // to handle `SandboxControlHello` until a real image lands.
+    //
+    // `avf_backend` keeps a handle for the shutdown path's harness-image
+    // flush (D9): AVF VMs die with this process.
+    #[cfg(target_os = "macos")]
+    let mut avf_backend: Option<Arc<proxenos_sandbox::backend::NativeMacOsVmBackend>> = None;
     #[cfg(target_os = "macos")]
     let sandbox_registry: Option<Arc<dyn proxenos_sandbox::SandboxRegistry>> = match macos_unpack {
         proxenos_sandbox::UnpackOutcome::NotApplicable => {
@@ -1215,6 +1225,7 @@ async fn daemon_main() -> anyhow::Result<()> {
                 orphaned_terminated = report.orphaned_terminated,
                 "macOS sandbox backend reconcile complete"
             );
+            avf_backend = Some(Arc::clone(&backend));
             // 4.7: compose the registry over the same backend + shared
             // attribution (consumed by the 4.8 sandbox-management RPCs).
             let registry: Arc<dyn SandboxRegistry> = Arc::new(SandboxRegistryImpl::new(
@@ -1672,8 +1683,23 @@ async fn daemon_main() -> anyhow::Result<()> {
     // Logs `host_resumed` when the host was asleep, so the relay and peer
     // resets every wake produces are attributable. On every seat, mesh or not.
     let host_resume = host_clock::HostResumeSlot::default();
+    // On a mesh seat each wake is also reported to the supervisor (forwarded
+    // below once it exists), which retires the cached ssh connections a long
+    // sleep killed (owed/release-readiness/t13/12).
+    #[cfg(feature = "mesh")]
+    let (resume_tx, resume_rx) = tokio::sync::mpsc::channel::<Duration>(4);
+    // Taken by the mesh block when the supervisor starts; dropped after it
+    // otherwise, so the clock task's report fails Closed instead of filling a
+    // queue nothing reads.
+    #[cfg(feature = "mesh")]
+    let mut resume_rx = Some(resume_rx);
+    #[cfg(feature = "mesh")]
+    let resume_tx = Some(resume_tx);
+    #[cfg(not(feature = "mesh"))]
+    let resume_tx = None;
     tasks.spawn(host_clock::resume_watch_task(
         host_resume.clone(),
+        resume_tx,
         shutdown.clone(),
     ));
 
@@ -2036,9 +2062,23 @@ async fn daemon_main() -> anyhow::Result<()> {
             serve_agent,
             shutdown.clone(),
         ));
+        // owed/release-readiness/t13/12: forward proxd's wakes to the loop.
+        // Ends when the clock task (the sender) ends at shutdown.
+        let resumes = supervisor.host_resume_client();
+        if let Some(mut resume_rx) = resume_rx.take() {
+            tasks.spawn(async move {
+                while let Some(slept) = resume_rx.recv().await {
+                    resumes.host_resumed(slept).await;
+                }
+            });
+        }
         let token = shutdown.clone();
         tasks.spawn(supervisor.run(token));
     }
+
+    // No supervisor took the wake channel: close it (see its creation).
+    #[cfg(feature = "mesh")]
+    drop(resume_rx);
 
     // gortyn/4.4 (P4-48, P4-51): the HOST agent door. Deliberately AFTER the
     // mesh block and BEFORE "ready".
@@ -2195,6 +2235,17 @@ async fn daemon_main() -> anyhow::Result<()> {
                 spawn_accept(res, &kernel, &shutdown, &mut tasks);
             }
         }
+    }
+
+    // D9 (the AVF build of the release-readiness harness image): AVF VMs die
+    // with this process, and launchd SIGKILLs it 5 s after its SIGTERM, so
+    // the harness images are flushed FIRST, bounded, while every control
+    // channel is still up. A no-op when no VM carries an image. Ahead of the
+    // shutdown segment below, which takes no platform gate
+    // (`main_drains_agent_producers_and_writers_before_closing_the_store_on_every_platform`).
+    #[cfg(target_os = "macos")]
+    if let Some(backend) = &avf_backend {
+        backend.flush_harness_images_before_exit().await;
     }
 
     tracing::info!("shutdown requested");

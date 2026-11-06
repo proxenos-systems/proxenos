@@ -9,9 +9,9 @@
 //! crate is compiled BOTH as a
 //! binary (the sandbox-internal PID 1, cross-built to
 //! `{x86_64,aarch64}-unknown-linux-musl`) AND as a library — the library
-//! target exists solely to export three all-targets items,
-//! [`SECCOMP_ALLOWLIST`], [`EGRESS_RELAY_ADDR`] and
-//! [`AGENT_REFUSAL_FILENAME`], so `proxenos-sandbox`
+//! target exists solely to export four all-targets items,
+//! [`SECCOMP_ALLOWLIST`], [`CLONE_NAMESPACE_FLAGS`], [`EGRESS_RELAY_ADDR`]
+//! and [`AGENT_REFUSAL_FILENAME`], so `proxenos-sandbox`
 //! can dev-depend on it for lockstep tests without pulling this crate's
 //! Linux-only dependencies (landlock / seccompiler / prost) into its own
 //! build. On Linux it also exports the `/run/proxenos` writer
@@ -39,7 +39,9 @@
 ///   `libc::SYS_*` number or explicitly classified as x86_64-absent.
 ///
 /// The names mirror `crates/proxenos-sandbox/src/backend/seccomp.rs`'s
-/// `allowed_syscalls()` verbatim (append-only there; the lockstep test is
+/// `allowed_syscalls()` verbatim (a name leaves only by a recorded
+/// tightening: future/0159 moved `clone` to the conditional rule both
+/// filters give it, keyed on [`CLONE_NAMESPACE_FLAGS`]; the lockstep test is
 /// the guard). The entrypoint applies this same allow-list itself inside a
 /// Firecracker micro-VM guest, where there is no OCI runtime to install the
 /// filter (byzantion/8.2, ADR 0023 decision 5 — the full in-guest MAC
@@ -52,7 +54,6 @@ pub const SECCOMP_ALLOWLIST: &[&str] = &[
     "exit_group",
     "fork",
     "vfork",
-    "clone",
     "wait4",
     "waitid",
     "getpid",
@@ -332,6 +333,29 @@ pub const SECCOMP_ALLOWLIST: &[&str] = &[
     "seccomp",
 ];
 
+/// The seven `CLONE_NEW*` flags of legacy `clone(2)`: `NEWNS` (0x0002_0000),
+/// `NEWCGROUP`, `NEWUTS`, `NEWIPC`, `NEWUSER`, `NEWPID` and `NEWNET`
+/// (0x0200_0000 through 0x4000_0000). Both Linux seccomp filters allow
+/// `clone` only when its flags word has none of these bits, so `clone`
+/// cannot create a namespace where `unshare` and `setns` are already denied
+/// (future/0159; the mask moby's default profile applies to callers without
+/// `CAP_SYS_ADMIN`).
+///
+/// `CLONE_NEWTIME` (0x80) is deliberately outside it: legacy `clone` reads
+/// its low byte as the exit signal (`kernel/fork.c`: `.flags =
+/// lower_32_bits(clone_flags) & ~CSIGNAL`), so that bit never reaches the
+/// kernel as a flag. Only `clone3` and `unshare` can ask for a time
+/// namespace, and both are closed. The kernel reads only the low 32 bits of
+/// the flags word, and every bit here is in that half.
+///
+/// A literal, because this item is all-targets and the crate's `libc`
+/// dependency is Linux-only; the in-guest filter's tests assert it equals
+/// the OR of the seven `libc::CLONE_NEW*` constants. The in-guest filter
+/// reads it; the container tier's OCI profile repeats it as a literal
+/// (`proxenos-sandbox` reaches this crate only through a dev edge), and the
+/// profile's tests bind that literal to this constant.
+pub const CLONE_NAMESPACE_FLAGS: u64 = 0x7E02_0000;
+
 /// The in-sandbox address of the egress relay — the loopback listener
 /// this binary's `--daemon` mode binds and the harness's `http(s)_proxy`
 /// points at. The `--egress-connect` ProxyCommand mode dials it by this
@@ -348,6 +372,14 @@ pub const EGRESS_RELAY_ADDR: &str = "127.0.0.2:3128";
 /// sandbox's control directory as `proxenos_sandbox::agent::AGENT_REFUSAL_FILENAME`;
 /// the lockstep test there keeps the two from drifting.
 pub const AGENT_REFUSAL_FILENAME: &str = "agent-refusal";
+
+/// The egress refusal notice's file name under the guest's `/run/proxenos`
+/// (`future/0214`): the entrypoint writes it there from a tag-21 frame on the
+/// VM tiers. The container tier's daemon writes the same name into the
+/// sandbox's control directory as
+/// `proxenos_sandbox::egress::EGRESS_REFUSAL_FILENAME`; the lockstep test
+/// there keeps the two from drifting. Never the SSH notice's file.
+pub const EGRESS_REFUSAL_FILENAME: &str = "egress-refusal";
 
 // The production handshake is portable; compile its parser tests on every
 // host without pulling in the Linux-only sandbox dependencies.

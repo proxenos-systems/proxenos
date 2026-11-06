@@ -135,7 +135,7 @@ revocation alone.
 >   nothing else.
 > - **What a free relay sees.** A free relay is relay-only and stateless.
 >   - At connect, it sees:
->     - the FREE voucher, including its `issued_at`;
+>     - the BASIC voucher, including its `issued_at`;
 >     - the whole device cert: the mesh's public key, the root's custody
 >       class (`key_provenance`), the device's keys and device ID, its user
 >       id, role and allowed routes (fixed values today), and when the cert
@@ -166,7 +166,7 @@ revocation alone.
 >   device gate, its marks at Apple and Google, and the timing-join residual
 >   (`future/0190` §7), join this list first.
 > - **A tier oracle.** The paid voucher route, `/v1/voucher`, answers a
->   FREE-only root exactly as an unknown root. The FREE route reveals whether
+>   BASIC-only root exactly as an unknown root. The BASIC route reveals whether
 >   a root is registered free to anyone holding its public key. Members,
 >   relays and former members all hold root public keys.
 > - **Per-mesh traffic counters at free relays: DEFERRED, not built.**

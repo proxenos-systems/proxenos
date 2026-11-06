@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-daemon/src/ssh.rs b/crates/proxenos-daemon/src/ssh.rs
+index 2d178dce..a7f3948f 100644
+--- a/crates/proxenos-daemon/src/ssh.rs
++++ b/crates/proxenos-daemon/src/ssh.rs
+@@ -406,7 +406,7 @@ impl KernelSshHandler {
+                 if reason != DenyReason::GrantSetStale
+                     || self.plane.should_audit_stale_denial(
+                         GrantClass::SshAdmission,
+-                        None,
++                        Some(proxenos_types::SandboxId(uuid::Uuid::new_v4())),
+                         now_unix(),
+                     )
+                 {

@@ -6,11 +6,24 @@
 //!
 //! The pump is the test-client's attach pump minus raw mode and SIGWINCH
 //! (ssh owns the terminal; this process sees only ssh's transport bytes).
-//! It KEEPS relaying after local stdin EOF: the wire has no half-close
-//! frame, and tearing down on EOF would discard the target's last bytes
-//! for a piped driver. Under OpenSSH the ProxyCommand's lifetime is
-//! signal-terminated at session end, so nothing lingers; the consequence
-//! for a manual driver is that `dial` is not a netcat (README).
+//! On Unix it KEEPS relaying after local stdin EOF: the wire has no
+//! half-close frame, and tearing down on EOF would discard the target's
+//! last bytes for a piped driver. Under OpenSSH the ProxyCommand's lifetime
+//! is signal-terminated at session end, so nothing lingers; the consequence
+//! for a manual driver is that `dial` is not a netcat (README,
+//! future/0146).
+//!
+//! On Windows (2026-10-26, owed/gortyn/phase-8/04) local stdin EOF ENDS the
+//! relay. No signal reaches a ProxyCommand whose ssh.exe died, so EOF is the
+//! only notice this process gets: before, a dead ssh.exe left the dial
+//! holding the mesh stream and the target's session open. The one shipped
+//! driver there is Win32-OpenSSH, which closes the ProxyCommand's stdin
+//! only when ssh.exe is exiting (after writing its DISCONNECT) or dead, so
+//! no byte it still wants is dropped; a piped manual driver does lose the
+//! target's later bytes, with exit 0 (README). On Windows any end of the
+//! driver's input ends the relay, exit 0: EOF and a stdin read error alike
+//! (std reports only some pipe-gone codes as EOF; the rest are the driver
+//! going away too).
 
 use std::future::Future;
 use std::io::Write as _;
@@ -242,7 +255,8 @@ fn daemon_error(e: proto::Error) -> anyhow::Error {
 /// daemon closing the connection, a relay error, or ssh going away
 /// (stdout EPIPE: the writer thread's exit is raced against the daemon
 /// read, so it ends the relay at once even when the target is silent) —
-/// NOT until stdin EOF (module docs).
+/// and on Windows the end of stdin input (EOF or a read error), which is
+/// NOT an end on Unix (module docs).
 async fn relay(conn: &mut Connection) -> i32 {
     let (stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(STDIN_QUEUE);
     std::thread::spawn(move || {
@@ -289,6 +303,9 @@ async fn relay(conn: &mut Connection) -> i32 {
 
     match end {
         RelayEnd::Closed(closed) if closed.reason == CLOSE_EOF => EXIT_OK,
+        // The driver's input ended (EOF or a read error): a finished
+        // driver, not a fault (module docs).
+        RelayEnd::LocalEof => EXIT_OK,
         RelayEnd::Closed(closed) => {
             eprintln!(
                 "proxenos-ssh: relay closed: {} ({} B up, {} B down)",
@@ -306,6 +323,9 @@ async fn relay(conn: &mut Connection) -> i32 {
 enum RelayEnd {
     Closed(proto::SshClosed),
     Failed(String),
+    /// Windows only: local stdin input ended, EOF or a read error alike
+    /// (module docs).
+    LocalEof,
 }
 
 fn output_chunk_bound_error(size: usize) -> Option<String> {
@@ -314,8 +334,6 @@ fn output_chunk_bound_error(size: usize) -> Option<String> {
     })
 }
 
-/// Platform-neutral tests (the Windows lane runs these too); the
-/// fake-listener rig below is Unix-only.
 /// Pump each relay direction independently. Output backpressure may stop
 /// further daemon reads (preserving frame order and a bounded queue), but it
 /// cannot stop stdin frames from being sent in the other direction.
@@ -334,8 +352,13 @@ async fn relay_directions(
                 return RelayEnd::Failed(format!("relay: {e}"));
             }
         }
-        // Local stdin EOF is deliberately not a relay close (module docs).
-        std::future::pending::<RelayEnd>().await
+        // The end of local stdin input (EOF or a read error): the relay's
+        // end on Windows, deliberately not one on Unix (module docs).
+        if cfg!(windows) {
+            RelayEnd::LocalEof
+        } else {
+            std::future::pending::<RelayEnd>().await
+        }
     };
     let downstream = async {
         loop {
@@ -515,6 +538,7 @@ mod relay_tests {
         match end {
             RelayEnd::Failed(message) => assert_eq!(message, "stdout worker stopped"),
             RelayEnd::Closed(_) => panic!("the silent server never sent a closed frame"),
+            RelayEnd::LocalEof => unreachable!("stdin EOF is not a relay end on Unix"),
         }
         release_tx.send(()).unwrap();
         server.await.unwrap();
@@ -557,6 +581,7 @@ mod relay_tests {
                 assert!(message.contains("maximum is 65536"), "{message}");
             }
             RelayEnd::Closed(_) => panic!("the server never sent a closed frame"),
+            RelayEnd::LocalEof => unreachable!("stdin EOF is not a relay end on Unix"),
         }
         // `Disconnected` is reported only for an EMPTY queue whose senders
         // are gone: the oversize chunk was never queued.
@@ -620,6 +645,7 @@ mod relay_tests {
         {
             RelayEnd::Closed(closed) => assert_eq!(closed.reason, CLOSE_EOF),
             RelayEnd::Failed(message) => panic!("exact-limit chunk refused: {message}"),
+            RelayEnd::LocalEof => unreachable!("stdin EOF is not a relay end on Unix"),
         }
         server.await.unwrap();
     }

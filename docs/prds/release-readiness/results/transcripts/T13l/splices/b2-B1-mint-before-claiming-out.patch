@@ -1,0 +1,32 @@
+diff --git a/spikes/iroh-mesh/src/bin/mesh_root.rs b/spikes/iroh-mesh/src/bin/mesh_root.rs
+index 021e0006..8ae56b35 100644
+--- a/spikes/iroh-mesh/src/bin/mesh_root.rs
++++ b/spikes/iroh-mesh/src/bin/mesh_root.rs
+@@ -431,6 +431,11 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
+         // Claim --out BEFORE minting: an --out that cannot be created (an
+         // existing, preserved request composed with other keys, or a missing
+         // parent dir) must refuse while nothing is written yet.
++        let dir = ArtifactsDir(args.artifacts.clone().expect("checked at parse"));
++        let mut created = Vec::new();
++        let minted = pending_mints
++            .iter()
++            .try_for_each(|mint| write_minted(&dir, mint, &mut created));
+         let mut out = match OpenOptions::new()
+             .write(true)
+             .create_new(true)
+@@ -444,14 +449,7 @@ fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
+             ),
+             Err(e) => anyhow::bail!("create {}: {e}", args.out.display()),
+         };
+-        let dir = ArtifactsDir(args.artifacts.clone().expect("checked at parse"));
+-        // Every file this run creates is recorded, so a failure removes
+-        // exactly those and nothing an operator put there.
+-        let mut created = Vec::new();
+-        let minted = pending_mints
+-            .iter()
+-            .try_for_each(|mint| write_minted(&dir, mint, &mut created))
+-            .and_then(|()| Ok(out.write_all(&request_bytes)?));
++        let minted = minted.and_then(|()| Ok(out.write_all(&request_bytes)?));
+         if let Err(e) = minted {
+             drop(out);
+             for path in created.iter().chain([&args.out]) {

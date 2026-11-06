@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 # The cargo-fuzz lane for the ssh-agent protocol core (gortyn/3.1, P3-8):
 # crates/proxenos-ssh-agent-broker/fuzz — three libFuzzer targets (framing,
-# tbs, session_bind), a committed seed corpus, an author-side instrument like
-# the panoptest mutation sweeps (never in gate.sh). CI: ci.yml's `fuzz` job
-# replays the seeds behind the lane's own path filter; fuzz-explore.yml runs
-# the explores weekly and on dispatch — both through this script.
+# tbs, session_bind) — and for the relay formats (release-readiness T8.4):
+# crates/proxenos-mesh-cert/fuzz — three more (voucher_decode,
+# verify_voucher, verify_basic_voucher). Target names are unique across the
+# two packages, and each name maps to its package (fuzz_dir_of). A committed
+# seed corpus per target, an author-side instrument like the panoptest
+# mutation sweeps (never in gate.sh). CI: ci.yml's `fuzz` job
+# replays every target's seeds behind the lane's own path filter;
+# fuzz-explore.yml runs all six explores weekly and on dispatch — both
+# through this script.
 #
-#   scripts/fuzz.sh preflight              the toolchain, cargo-fuzz, the lock
+#   scripts/fuzz.sh preflight              the toolchain, cargo-fuzz, both locks
 #   scripts/fuzz.sh replay <target>        every committed seed once (-runs=0)
 #   scripts/fuzz.sh explore <target> <s>   libFuzzer for <s> seconds, 1..1500
 #
@@ -16,12 +21,13 @@
 # defaults (the sanitizer, the sancov flags, debug assertions) shape the
 # build the same way, so preflight refuses any other version rather than
 # noting it. Both YAMLs read the pins from here (`sed -n 's/^NIGHTLY=//p'`).
-# Bump a pin here; a nightly bump regenerates the fuzz package's Cargo.lock
-# in the same commit.
+# Bump a pin here; a nightly bump regenerates BOTH fuzz packages' Cargo.lock
+# in the same commit (preflight checks both).
 #
 # Exit codes: 0 the run passed · 2 usage · 3 INSTRUMENT (the instrument could
 # not measure — the nightly or the pinned cargo-fuzz missing, the lock
-# missing or stale, an empty corpus, libFuzzer not reporting the seed count)
+# missing or stale, an empty corpus, a seed archive that is corrupt, empty or
+# has nowhere to extract to, libFuzzer not reporting the seed count)
 # · anything else is libFuzzer's own (a crash or timeout, its artifact path
 # in the output; a build error, cargo's). The exit status is judged BEFORE
 # the seed-count line is looked for: libFuzzer prints that line only after
@@ -40,16 +46,25 @@
 # stat follows the link for its size, without traversing its children.
 # Count entries rather than newline-delimited names.
 #
-# FUZZ_DIR is overridable from the environment for scripts/fuzz-sh-table.sh
-# (the table over this script's own logic, driven by a fake cargo on PATH);
-# nothing else sets it.
+# A target may also carry `corpus/<target>_seed_corpus.zip`, its harvested
+# seeds (scripts/fuzz-seed-archive.py). Each run extracts it to a temp dir,
+# passed as a SECOND corpus dir: libFuzzer reads both and writes new inputs only
+# to the first, so an explore never touches the extraction, and the temp dir goes
+# on every exit path. A target without an archive runs exactly as before.
+#
+# FUZZ_ROOT (the directory the package paths are relative to) is
+# overridable from the environment for scripts/fuzz-sh-table.sh (the table
+# over this script's own logic, driven by a fake cargo on PATH); nothing else
+# sets it.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
 NIGHTLY=nightly-2026-09-01
 CARGO_FUZZ=0.13.2
-FUZZ_DIR="${FUZZ_DIR:-crates/proxenos-ssh-agent-broker/fuzz}"
-TARGETS="framing tbs session_bind"
+FUZZ_ROOT="${FUZZ_ROOT:-}"
+BROKER_FUZZ="${FUZZ_ROOT:+$FUZZ_ROOT/}crates/proxenos-ssh-agent-broker/fuzz"
+MESH_CERT_FUZZ="${FUZZ_ROOT:+$FUZZ_ROOT/}crates/proxenos-mesh-cert/fuzz"
+TARGETS="framing tbs session_bind voucher_decode verify_voucher verify_basic_voucher"
 # The explore ceiling: panoptest's fuzz-explore suite caps at 30 min and the
 # CI explore job at 60 min including a cold ASan build; 1500 s leaves the
 # build and libFuzzer's seed replay their five minutes under the local cap.
@@ -72,6 +87,34 @@ check_target() {
     *" $1 "*) ;;
     *) usage ;;
   esac
+}
+
+# The package a (checked) target lives in. Every target is named: a target
+# added to TARGETS but not here is a usage error, never a silent default.
+fuzz_dir_of() {
+  case "$1" in
+    framing|tbs|session_bind) echo "$BROKER_FUZZ" ;;
+    voucher_decode|verify_voucher|verify_basic_voucher) echo "$MESH_CERT_FUZZ" ;;
+    *) return 1 ;;
+  esac
+}
+
+SEED_ARCHIVE_DIR=""
+trap '[ -z "$SEED_ARCHIVE_DIR" ] || rm -rf "$SEED_ARCHIVE_DIR"' EXIT
+
+# Extract $2's seed archive in package $1, if it has one, into SEED_ARCHIVE_DIR.
+# A global, not printed: the EXIT trap has to see it from this shell.
+extract_seed_archive() {
+  local zip="$1/corpus/$2_seed_corpus.zip"
+  [ -e "$zip" ] || return 0
+  # The directory itself, not mktemp's status: an empty name would extract into
+  # the repo root, and the run would then read as a clean replay of the named
+  # seeds alone.
+  SEED_ARCHIVE_DIR="$(mktemp -d)"
+  [ -d "$SEED_ARCHIVE_DIR" ] \
+    || instrument "could not make a temp dir for $zip" "check TMPDIR and its free space"
+  python3 -m zipfile -e "$zip" "$SEED_ARCHIVE_DIR" >/dev/null 2>&1 \
+    || instrument "could not extract $zip" "restore it (git checkout -- $zip); python3 on PATH"
 }
 
 # libFuzzer's count of a corpus directory (see the header).
@@ -102,7 +145,9 @@ print(count)
 PY
 }
 
+# The toolchain and cargo-fuzz pins, then $1's lock and license quote.
 preflight() {
+  local FUZZ_DIR="$1"
   rustup run "$NIGHTLY" rustc -V >/dev/null 2>&1 \
     || instrument "$NIGHTLY is not installed" "rustup toolchain install $NIGHTLY --profile minimal"
   local have
@@ -131,18 +176,30 @@ preflight() {
 
 replay() {
   local target="$1"
-  preflight
+  local FUZZ_DIR
+  FUZZ_DIR="$(fuzz_dir_of "$target")" || usage
+  preflight "$FUZZ_DIR"
   local dir="$FUZZ_DIR/corpus/$target"
   local n
   n=$(seed_count "$dir") \
     || instrument "could not enumerate corpus $dir" "check the directory and python3 on PATH"
   [ "$n" -gt 0 ] || instrument "empty corpus $dir" "the seed corpus is committed; restore it (git checkout -- $dir)"
+  extract_seed_archive "$FUZZ_DIR" "$target"
+  local corpora=()
+  if [ -n "$SEED_ARCHIVE_DIR" ]; then
+    corpora=("$dir" "$SEED_ARCHIVE_DIR")
+    local harvested
+    harvested=$(seed_count "$SEED_ARCHIVE_DIR") \
+      || instrument "could not enumerate the extracted seed archive of $target" "check python3 on PATH"
+    [ "$harvested" -gt 0 ] || instrument "empty seed archive for $target" "rebuild it (scripts/fuzz-seed-archive.py) or restore it"
+    n=$((n + harvested))
+  fi
   local log
   log="$(mktemp)"
   # -runs=0: each seed once, then exit. -timeout=30: libFuzzer's default
   # per-unit timeout is 1200 s, which would hit the suite cap first and read
   # as panoptest's instrument_error(timeout) with no artifact written.
-  cargo "+$NIGHTLY" fuzz run --fuzz-dir "$FUZZ_DIR" "$target" -- -runs=0 -timeout=30 2>&1 | tee "$log"
+  cargo "+$NIGHTLY" fuzz run --fuzz-dir "$FUZZ_DIR" "$target" ${corpora[@]+"${corpora[@]}"} -- -runs=0 -timeout=30 2>&1 | tee "$log"
   local status=${PIPESTATUS[0]}
   if [ "$status" -ne 0 ]; then
     rm -f "$log"
@@ -155,7 +212,7 @@ replay() {
   fi
   if ! grep -qE "^INFO: seed corpus: files: $n " "$log"; then
     rm -f "$log"
-    instrument "libFuzzer did not report 'seed corpus: files: $n' for $target" "the seeds were not all read; check $dir and the output above"
+    instrument "libFuzzer did not report 'seed corpus: files: $n' for $target" "the seeds were not all read; check $dir${SEED_ARCHIVE_DIR:+, its seed archive} and the output above"
   fi
   rm -f "$log"
   echo "replay: $target — $n seed(s) replayed clean"
@@ -164,14 +221,19 @@ replay() {
 
 explore() {
   local target="$1" seconds="$2"
-  preflight
+  local FUZZ_DIR
+  FUZZ_DIR="$(fuzz_dir_of "$target")" || usage
+  preflight "$FUZZ_DIR"
+  extract_seed_archive "$FUZZ_DIR" "$target"
+  local corpora=()
+  [ -z "$SEED_ARCHIVE_DIR" ] || corpora=("$FUZZ_DIR/corpus/$target" "$SEED_ARCHIVE_DIR")
   # -timeout=60: a hang becomes a timeout artifact rather than the suite cap.
-  cargo "+$NIGHTLY" fuzz run --fuzz-dir "$FUZZ_DIR" "$target" -- -max_total_time="$seconds" -timeout=60
+  cargo "+$NIGHTLY" fuzz run --fuzz-dir "$FUZZ_DIR" "$target" ${corpora[@]+"${corpora[@]}"} -- -max_total_time="$seconds" -timeout=60
 }
 
 cmd="${1:-}"
 case "$cmd" in
-  preflight) [ $# -eq 1 ] || usage; preflight ;;
+  preflight) [ $# -eq 1 ] || usage; preflight "$BROKER_FUZZ"; preflight "$MESH_CERT_FUZZ" ;;
   replay)    [ $# -eq 2 ] || usage; check_target "$2"; replay "$2" ;;
   explore)
     [ $# -eq 3 ] || usage

@@ -5,6 +5,9 @@
 > **Original decision:** ~May 2026 (before the project had a name); backfilled 2026-05-21 from conversation history
 > **Related:** [architecture/principles.md](../architecture/principles.md), [decisions/0002-no-local-tcp-boundary.md](./0002-no-local-tcp-boundary.md)
 > **Owner:** founder
+> **Note (2026-11-02):** the `arcbox-vz` pin this ADR names below is gone: #796 replaced the vendor with
+> `objc2-virtualization` `=0.3.2` behind `proxenos-avf` (`future/0324`; `invariants.md` §Sandboxing). A bump
+> stays a security-sensitive review.
 
 ## Context
 

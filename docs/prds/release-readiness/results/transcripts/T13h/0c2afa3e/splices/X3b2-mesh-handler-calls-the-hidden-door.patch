@@ -1,0 +1,31 @@
+diff --git a/crates/proxenos-daemon/src/inference.rs b/crates/proxenos-daemon/src/inference.rs
+index 0caa2861..43b0d91f 100644
+--- a/crates/proxenos-daemon/src/inference.rs
++++ b/crates/proxenos-daemon/src/inference.rs
+@@ -37,7 +37,7 @@ use proxenos_audit::AuditLog;
+ use proxenos_capabilities::CapabilityGrant;
+ use proxenos_endpoint::{
+     ApiFlavor, EndpointState, MeshDialError, MeshInferenceDialer, MeshInferenceRequest,
+-    MeshInferenceResponse, ServeBody, resolve_serve_target, serve_target,
++    MeshInferenceResponse, ServeBody, ServeConsumer, resolve_serve_target, serve_target_as,
+ };
+ use proxenos_ipc::MeshId;
+ use proxenos_kernel::a2a::encode_delegated_grant;
+@@ -374,13 +374,16 @@ impl InferenceHandler for KernelInferenceHandler {
+         // the backend produces them; the requester's edge buffers for its
+         // own stream=false client), so `stream: true` here regardless of
+         // the client flag; `header.stream` is the AUDITED value.
+-        let reply = match serve_target(
++        let reply = match serve_target_as(
+             &self.endpoint,
+             &target,
+             flavor,
+             true,
+             &forward_headers,
+             &Bytes::from(body),
++            ServeConsumer::EndpointDispatch {
++                requester: Some(proxenos_types::SandboxId(uuid::Uuid::nil())),
++            },
+         )
+         .await
+         {

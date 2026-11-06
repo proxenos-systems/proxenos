@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-daemon/src/grants/egress.rs b/crates/proxenos-daemon/src/grants/egress.rs
+index 9bf043be..22417071 100644
+--- a/crates/proxenos-daemon/src/grants/egress.rs
++++ b/crates/proxenos-daemon/src/grants/egress.rs
+@@ -1000,7 +1000,7 @@ mod tests {
+             files
+                 .iter()
+                 .any(|path| path.ends_with("proxenos-daemon/src/inference.rs"))
+-                && include_str!("../inference.rs").contains("match serve_target("),
++                && include_str!("../inference.rs").contains("match serve_target_zz("),
+             "the mesh door's own call was not read"
+         );
+         let offenders: Vec<_> = files

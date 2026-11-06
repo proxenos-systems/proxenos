@@ -13,18 +13,22 @@
 //! the point: the production shape (several held connections to one peer, a
 //! short-lived dial on a cadence, a relay outage) is enough.
 //!
-//! It fails on every published iroh through 1.2.0 and is the discriminating
-//! test for the workspace's vendored fix (`third_party/iroh` +
-//! `third_party/iroh-pending-open-paths-dedup.patch`). Measured on the
-//! vendored 1.2.0: ≤ 4 % of one core through the outage and recovery with
-//! the patch; 178 % 145–150 s into the outage with its one-line guard
-//! reverted (pristine 1.2.0: 191 %; 1.0.1 spun ~65 s in).
+//! It fails on every published iroh through 1.2.0 (1.3.0 lacks the fix and
+//! was not run) and passes on 1.4.1. From 1.4.0, iroh carries upstream's
+//! dedup (n0-computer/iroh#4551). From 0.27.2 to
+//! 2026-11-05 the workspace vendored the same one-line guard on 1.2.0.
+//! Measured: 1.2.0 with the guard, ≤ 4 % of one core through the outage
+//! and recovery; with it reverted, 178 % 145–150 s into the outage
+//! (pristine 1.2.0: 191 %, and 220 % on odin, record T13n; 1.0.1 spun ~65 s
+//! in); registry 1.4.1 passes (T13n).
 //!
-//! `#[ignore]`d by decision (2026-09-28): it takes 3.5–5 minutes, and between
-//! re-vendors the drift check holds the patched source byte-for-byte, so a
-//! per-PR run would re-prove an unchanged tree. Run it BY HAND at every
-//! re-vendor — both ways, patch in and patch reverted — and against any
-//! upstream release that claims the fix before the vendor is dropped:
+//! `#[ignore]`d by decision (2026-09-28): it takes 3.5–5 minutes, and the
+//! iroh version only moves with a reviewed lock change, so a per-PR run
+//! would re-prove an unchanged dependency. Run it BY HAND at every iroh
+//! version move, both ways: the outgoing version must fail it (a splice
+//! back to it) and the incoming one pass it. Use panoptest's
+//! `discriminate-ignored` suite (`--param package=proxenos-agora --param
+//! 'filter=test(/(^|::)relay_outage_does_not_spin$/)'`), or by hand:
 //! `cargo nextest run -p proxenos-agora --run-ignored only \
 //!       -E 'test(relay_outage_does_not_spin)' --no-capture`
 
@@ -101,7 +105,7 @@ async fn assert_idle(phase: &str, windows: u32) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "3.5-5 min; run by hand at every iroh re-vendor — future/0121 part A"]
+#[ignore = "3.5-5 min; run by hand at every iroh version move — future/0121 part A"]
 async fn relay_outage_does_not_spin() {
     let server = relay("127.0.0.1:0".parse().expect("loopback")).await;
     let relay_addr = server.http_addr().expect("plain-HTTP listener bound");
