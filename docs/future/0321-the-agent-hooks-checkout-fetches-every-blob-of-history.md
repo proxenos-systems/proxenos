@@ -10,6 +10,12 @@ the first step of CI's `agent-hooks` job. That step's check 3 needs a merge base
 checkout went from the default depth 1 to `fetch-depth: 0`. That is a full clone, every blob of
 every commit, on every pull request and queue entry.
 
+**Dated note (2026-11-05):** "the first step" is the first placement only. As built, the real-tree
+run is the job's LAST step, under `if: !cancelled()` (`.github/workflows/ci.yml`, the step's own
+comment): as the first step its failure skipped every later self-test (#775's review). The
+full-depth checkout and this item's gap are unchanged. Found by #817's review (run 42162201654,
+finding 7).
+
 #775's review (finding 6) proposed `filter: blob:none` with `fetch-depth: 0`: a blobless partial
 clone. The merge base, `git diff --name-only` and the blob ids check 3 compares need only commits
 and trees.
