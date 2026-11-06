@@ -219,8 +219,15 @@ expect = "fail"
 timeout = "30m"
 description = "the `discriminate` twin for an #[ignore]d pin (a by-hand instrument too slow for the gate, such as proxenos-agora's `relay_outage_does_not_spin`, run at every iroh version move): nextest skips an ignored test unless asked, so the plain suite would select zero tests and instrument-error. `--run-ignored only` selects ignored tests alone, so a filter that names a test without #[ignore] still reads zero-selected. Same contract: expect = fail, zero-selected is an instrument error; the unspliced control reads VIOLATED with every selected test passed"
 
+[suite.iroh-interop-matrix]
+cmd = ["tools/iroh-interop/run.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "30m"
+description = "the iroh cross-version interop matrix (tools/iroh-interop/README.md), run at every iroh version move: relay x acceptor x dialer over the outgoing and incoming iroh, relay-only and direct, 16 cells, plus 4 negative controls (a dial to an endpoint id nobody holds must fail). Both sides build --locked from their pinned lock, and every role's reported iroh/noq/iroh-relay versions are asserted per cell. Exit 0 (MET) only when all 16 pass and all 4 controls fail; exit 1 (VIOLATED) when the matrix ran in full and a cell failed or a control passed. A build failure, a role that never comes up, a version mismatch or a cell or control count that is not exactly 16 / 4 prints an `INSTRUMENT:` line and SIGKILLs, which panoptest records as instrument_error (the discriminate-doc convention). Cite the run id and its SUMMARY line"
+
 [suite.discriminate-doc]
-cmd =["scripts/discriminate-doc.sh", "{package}", "{filter}"]
+cmd = ["scripts/discriminate-doc.sh", "{package}", "{filter}"]
 params = ["package", "filter"]
 parser = "generic"
 expect = "pass"
