@@ -40,13 +40,19 @@
 
 name: Release
 
+# Tag pushes only. No workflow_dispatch: a branch run can't deploy to the
+# `desktop-release` environment, and a dispatch on a tag would re-run the
+# release and create a second draft. A failed tag run uses "Re-run jobs".
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:
 
+# Read-only by default: the two jobs that hold signing secrets (`release`,
+# `appimage-linux`) cannot write the Release. Only `updater-manifest`, which
+# holds no secret, gets contents:write, and it makes the ONE Release write: a
+# draft (scripts/ci-gate-table.py pins this split).
 permissions:
-  contents: write # create/upload to the GitHub Release on a tag
+  contents: read
 
 # Preserved from dtolnay/rust-toolchain, which set both of these (when unset)
 # and which the file-driven toolchain step replaced. CARGO_INCREMENTAL is the
@@ -188,6 +194,9 @@ jobs:
     # macos-15, not 14: build-app-dmg-macos.sh builds the approval helper,
     # which needs Swift 6 and the macOS 15 SDK.
     runs-on: macos-15
+    # The signing secrets live only in this environment (v* tags, operator
+    # review): see the header.
+    environment: desktop-release
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust toolchain (rust-toolchain.toml)
@@ -258,11 +267,6 @@ jobs:
           name: Proxenos-dmg
           path: target/dmg/Proxenos.dmg
           if-no-files-found: error
-      - name: Attach the DMG to the GitHub Release (tags only)
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with:
-          files: target/dmg/Proxenos.dmg
       - name: Build + sign the macOS updater artifact (.app.tar.gz)
         # The notarized .app (left at target/release/bundle/macos by the DMG
         # build), tarred + minisign-signed for tauri-plugin-updater (the updater
@@ -331,12 +335,13 @@ jobs:
     name: Build + sign AppImage (Linux)
     needs: [guest-image-firecracker, bundle-sbom]
     runs-on: ubuntu-22.04
-    # Job-scoped: the workflow default is contents:write for the Release
-    # upload, and attesting the proxd bundle needs the two OIDC/attestation
-    # scopes on top. Granted here rather than workflow-wide so the macOS and
-    # manifest jobs keep the narrower set.
+    environment: desktop-release
+    # Job-scoped: attesting the proxd bundle needs the two OIDC/attestation
+    # scopes on top of the read-only default. No contents:write: this job
+    # holds the updater key, so it never writes the Release (updater-manifest
+    # attaches its outputs).
     permissions:
-      contents: write
+      contents: read
       id-token: write
       attestations: write
     steps:
@@ -474,13 +479,14 @@ jobs:
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: ${{ env.PROXD_BUNDLE }}
-      - name: Attach the proxd bundle to the GitHub Release (tags only)
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+      - name: Upload the proxd bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          files: |
+          name: proxd-bundle-linux
+          path: |
             ${{ env.PROXD_BUNDLE }}
             ${{ env.PROXD_BUNDLE }}.sha256
+          if-no-files-found: error
       - name: Upload the AppImage + updater artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -490,21 +496,31 @@ jobs:
             target/release/bundle/appimage/*.AppImage.tar.gz
             target/release/bundle/appimage/*.AppImage.tar.gz.sig
           if-no-files-found: error
-      - name: Attach the AppImage to the GitHub Release (tags only)
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with:
-          files: |
-            target/release/bundle/appimage/*.AppImage
-            target/release/bundle/appimage/*.AppImage.tar.gz
 
   updater-manifest:
-    name: Assemble + attach latest.json
+    # The workflow's ONE Release write, so it is atomic and a draft: every
+    # asset goes up in a single call after both signing jobs succeed. One call
+    # matters because the action finds an existing release with
+    # getReleaseByTag, which never returns a draft: draft uploads from several
+    # jobs would each create their own draft. Holds no secret, so it needs no
+    # environment. The operator checks the draft and publishes it by hand
+    # (docs/build/release.md); until then no client sees latest.json.
+    name: Assemble latest.json + create the draft Release
     needs: [release, appimage-linux]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: Proxenos-dmg
+          path: dist/dmg
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: proxd-bundle-linux
+          path: dist/proxd
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: Proxenos-macos-updater
@@ -532,7 +548,18 @@ jobs:
                           "linux-x86_64":{signature:$ls,url:$lu} }}' \
             > latest.json
           cat latest.json
-      - name: Attach latest.json to the GitHub Release
+      - name: Create the draft Release with every asset
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          files: latest.json
+          draft: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/dmg/Proxenos.dmg
+            dist/macos/Proxenos.app.tar.gz
+            dist/macos/Proxenos.app.tar.gz.sig
+            dist/linux/*.AppImage
+            dist/linux/*.AppImage.tar.gz
+            dist/linux/*.AppImage.tar.gz.sig
+            dist/proxd/*.tar.zst
+            dist/proxd/*.tar.zst.sha256
+            latest.json
