@@ -730,16 +730,15 @@ resolved `[grants].set_path`, including an override outside `state/mesh`;
 restore that set with the old root artifacts before restarting on rollback.
 The kit also keeps the seat's cached relay voucher
 (`<state_dir>/mesh/voucher.b64`), and the root switch CLEARS it. A proxd
-without R4b's guard (`future/0215`) seeds its relay auth from that file
-unchecked at boot, and agora seats a relay connection in the slot of the
-voucher's root. Measured on loopback (R4's rehearsal, step 8): with the
-entitlement service unreachable, a seat restarted on the new root with the
-old voucher was admitted in the old root's slot (8a); with the new root
-comp'd and the service reachable, the boot refresh minted the new voucher
-before the relay connected, and the seat was admitted in the new root's slot
-(8b). Not measured: what such a seat can reach while another seat has
-already opened the new root's slot, and the gated rebind after the old
-voucher expires. The clear stays for older binaries and rollback.
+without R4b's guard (`future/0215`) presents that file unchecked at boot,
+and agora seats a relay connection in the slot of the voucher's root, so
+such a seat was admitted in the old root's slot. R4b withholds another
+root's voucher and removes it. Measured on loopback after R4b (R4's
+rehearsal, step 8, re-run 2026-11-06, `owed/release-readiness/t1/03`): with
+the entitlement service unreachable, a seat restarted on the new root with
+the old voucher was denied `missing voucher` and admitted in neither slot
+(8a); with the new root comp'd and the service reachable, it was admitted in
+the new root's slot (8b). The clear stays for older binaries and rollback.
 Keep existing local secrets on that seat. Verify console
 access and offline copies on Thor, Odin and Mjolnir before moving any seat.
 OP installs the PBC production app, built from a pushed, CI-green

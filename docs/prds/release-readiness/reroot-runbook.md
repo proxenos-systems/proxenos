@@ -438,18 +438,20 @@ While mac-dev is down, watch from odin-dev. Per seat, at its console:
    staged target is captured and unchanged. Then it installs root, snapshot and
    grant set at their resolved paths, **clears the cached voucher** (moved
    into the kit), and applies the staged references.
-   **Why the clear is not optional:** The root switch clears the cached
-   voucher (`<state_dir>/mesh/voucher.b64`). proxd seeds its relay auth from
-   that file unverified at boot, and agora seats a connection in the slot of
-   the voucher's root. Measured on loopback (§15 step 8): with the entitlement
-   service unreachable, a seat restarted on the new root with the old voucher
-   was admitted in the old root's slot (8a). With the new root comp'd and the
-   service reachable, the boot refresh minted the new voucher before the relay
-   connected, and the seat was admitted in the new root's slot (8b). R4b's
-   agora twin: once a seat was admitted on the old voucher, a successful
-   new-root voucher did not move it within 20 s. Not measured: what such a
-   seat can reach while another seat has already opened the new root's slot,
-   and the gated rebind after the old voucher expires. Clear it anyway.
+   **Why the clear stays:** The root switch clears the cached voucher
+   (`<state_dir>/mesh/voucher.b64`). Agora seats a relay connection in the
+   slot of the voucher's root, and a proxd without R4b's guard
+   (`future/0215`) presents that file unchecked at boot, so it was admitted
+   in the old root's slot. R4b judges the cached voucher at boot against the
+   root the seat pinned, withholds another root's, and removes it. Measured
+   on loopback (§15 step 8, 2026-11-06): a seat restarted on the new root
+   with the old voucher logged `the cached relay voucher is not presented at
+   the first bind` (`it names another mesh root`); with the entitlement
+   service unreachable agora denied it `missing voucher`, it was admitted in
+   neither root's slot, and the cached voucher was gone (8a). With the new
+   root comp'd and the service reachable, it was admitted in the new root's
+   slot (8b). A proxd without R4b is not measured on this path, so clear it
+   anyway.
 4. **Start** with the same verb. On mjolnir, then confirm ONE runner with
    ONE `proxd.exe` under it (§3's row); a second runner means step 2 missed
    one: end the extra runner by PID, never the task.
@@ -665,11 +667,11 @@ members; 5. `comp add` B before any seat moves; 6. seat 3 switched with the
 kit reports B's epoch and its new uuid, the pin follows the new uuid, and
 the kit's restore brings back the A uuid and pin; 7. seat 1 switched (voucher
 cleared) opens B's slot from its voucher while agora's configured slot is
-still A; 8. seat 2 switched but keeping its A voucher: with the
-entitlement service unreachable it was admitted in slot A (8a); with B
-comp'd and the service reachable, the boot refresh minted B's voucher before
-the relay connected and it was admitted in slot B (8b) — see §8.3 for what
-is not measured; 9. seat 1
+still A; 8. seat 2 switched but keeping its A voucher: it withheld that voucher at
+its first bind (R4b), and with the entitlement service unreachable agora
+denied it `missing voucher`, it was admitted in neither slot, and the
+voucher was removed (8a); with B comp'd and the service reachable, it was
+admitted in slot B (8b) — see §8.3; 9. seat 1
 restored with its kit is seated in A, then moves forward again; 10. agora's
 swap to B's root and boot snapshot seats both as members of the boot slot B;
 11. `comp remove` A: A's voucher request answers 404, B's 200.

@@ -7,6 +7,8 @@
 
 *The severity (medium), whether this gates W3 (the arbiter recommends it does), the runbook wording and the fix are the operator's calls, pending; medium is the filer's proposal.*
 
+*2026-11-06, ruled by the operator (rr-beta2-sync-13): severity medium; it gates W3. The fix is the first candidate list below: 8a flipped to R4b's outcome, 8b–11 re-run and recorded, the runbook's §8 step 3 and §15 step 8 and the PRD's W3 sentences rewritten from the new measurement (the operator approved the exact wording, rr-w3-ceremony-fixes-1), and the socket base removed in `cleanup()`. The step count: the earlier runs' 22 OK lines are steps 1–7 plus step 8's lock release, so "passed steps 1–7" stands.*
+
 ## The gap
 
 `tools/reroot/rehearse-loopback.sh` (R4's loopback proof, run again by W3)
