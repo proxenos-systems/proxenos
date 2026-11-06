@@ -4901,6 +4901,64 @@ mac-dev, odin and mjolnir.)*
       368f0bfe..f4ef8487 (run 41969561184). No MAJOR in either PR round, and the review is
       closed at the cap.
 
+*Close texts (2026-11-05, release-readiness/T13n — the referenced form, as T13m's block above:
+the items below are indexed by `results/T13n.jsonl`, registered in
+`results/evidence-registry.json`. Branch `release-readiness/iroh-bump` from main 1624ec3b. The
+items' fates are recorded in their own headers. This block records what shipped and the evidence.
+future/0121 stays Open for its Part B, and future/0172 stays Open for `p9`. panoptest 0.6.0-dev
+on odin, under fleet-lock, and on mac-dev, under its lock.)*
+
+- **future/0121 — Part A: the path-open retry spin is cured by upstream iroh 1.4.1, and the vendor is gone**
+  - **What shipped** (rr-iroh-bump, 2026-11-05): `iroh = "1.4.1"`, a caret floor, replaces the
+    vendored, patched `=1.2.0`. `third_party/iroh`, its patch and the `[patch.crates-io]` entry
+    are deleted. Upstream's n0-computer/iroh#4551 (in 1.4.0 and 1.4.1, not 1.3.0) is the same
+    one-line dedup the vendor carried, `remote_state.rs:1086` in 1.4.1. The lock was diffed by
+    edges, and every unforced flip was rebound (the bump commit's body lists them). Normative
+    text: `invariants.md`, the iroh bullet, and `.claude/rules/mesh.md`.
+  - **The pin, proved to discriminate** (`relay_outage_does_not_spin`, panoptest
+    `discriminate-ignored`, odin, tree c588d248): splice S1 (`778d13b07daee287`: registry iroh
+    1.2.0, no patch): discriminate `20261105-225741Z-3207751-000000` MET, 1 selected / 1
+    failed (220 % of one core at `[relay-down 29]`); control `20261105-230054Z-3222809-000000`
+    VIOLATED, 1 selected / 1 passed (registry 1.4.1). Since those runs the pin's file has changed
+    twice, neither in code: its doc comment in eb5272df, and its `#[ignore]` reason string in
+    997c5df4. Its assertions are the ones that ran.
+  - **A mixed fleet interoperates** (`tools/iroh-interop`, panoptest `iroh-interop-matrix`,
+    mac-dev under its lock, a clean checkout of a9a1f2da, the #816 delta fix): `20261106-010053Z-28067-000000` MET,
+    `SUMMARY cells=16 passed=16 controls=4 controls_failed=4` (transcript beside the record).
+    panoptest labels it WEAK evidence because the generic parser reads the exit code only, so the
+    SUMMARY line and its 16 per-cell RESULT lines are the per-cell evidence.
+    - A cell passes only with both 256 KiB stream echoes, all 20 datagrams and the expected
+      selected path. The 1.2.0 side pins iroh 1.2.0 / noq 1.3.0 / iroh-relay 1.2.0 (main's
+      lock), and the 1.4.1 side pins 1.4.1 / 1.4.0 / 1.4.1 (the branch's). Each role's reported
+      versions are asserted per cell.
+    - The relay-1.4.1 cells cover 1.2.0 seats through a 1.4.1 relay, relay-only and direct. That
+      is the post-merge fsn1 rebuild the operator accepted (rr-iroh-bump-3).
+    - A control shows that a dial to an endpoint id nobody holds TIMES OUT unconnected: it counts
+      only exit CONNECT_TIMED_OUT (3). An immediate connect error (CONNECT_ERROR, 4) is an
+      instrument fault, and a connect broken for any other reason fails that dialer's 8 cells.
+    - The instrument cannot read a broken run as a pass. Four probes on scratch copies of the
+      committed harness, one mutation each, all end in `INSTRUMENT:` and SIGKILL (137): a broken
+      build, an expected version other than the one a build reports, a control whose dial exits
+      other than the expected status, and no `timeout(1)`; run on a clean checkout of a9a1f2da
+      (`transcripts/T13n/instrument-probes.txt`).
+    - Earlier runs are informational only, because #816's two review rounds tightened the harness
+      after them: `20261106-003939Z-77497-000000` (at 997c5df4), `20261106-000458Z-15478-000000`
+      (at 58a4ec9d), `20261105-234621Z-69538-000000` and `20261105-234257Z-60038-000000`
+      (uncommitted trees), and a plain-script run. Each transcript is beside the record. Every
+      one passed 16/16 cells at 20/20 datagrams and 4/4 controls: 80 cells, none lost a datagram.
+  - **Deviation:** "a selfhost seat has ridden a real relay outage quietly" is met on the
+    vendored guard (the 0.27.2 soak; the same code), not yet on a 1.4.1 build. No seat runs one:
+    the rollout is the operator's separate call. A spin on the first 1.4.1 seat reopens Part A.
+  - **Part B is unchanged on 1.4.1:** `local_twin::a_live_relay_auth_swap_never_re_authenticates`
+    and its two siblings pass on registry 1.4.1, so the rebind stays the cure.
+- **future/0172 — iroh is visible to `cargo deny check advisories`: PARTLY MET, `p9` keeps the blind spot**
+  - **What shipped:** iroh resolves from crates.io, so no path patch hides it.
+  - **Proved with a fixture** (cargo-deny 0.19.8, a local advisory-db whose one advisory names
+    every iroh version): `cargo deny check advisories` FAILS on this branch's lock and names
+    iroh 1.4.1. It passes on main 1624ec3b's path-patched lock. Transcript:
+    `results/transcripts/T13n/deny-fixture.txt`.
+  - `p9` stays vendored and invisible to the lane: the note stays Open for it.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record

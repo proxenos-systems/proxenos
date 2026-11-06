@@ -12,19 +12,6 @@ Third-party components
 This repository vendors third-party code under `third_party/`, which retains its
 own upstream license (NOT AGPL-3.0):
 
-- iroh  (third_party/iroh)
-  P2P QUIC connections dialed by public key, version 1.2.0, vendored with a
-  local pending-open-paths dedup patch
-  (third_party/iroh-pending-open-paths-dedup.patch).
-  Upstream: https://github.com/n0-computer/iroh
-  License:  MIT OR Apache-2.0; the parts derived from Tailscale (chiefly
-            src/socket) are BSD-3-Clause
-  Copyright 2025 N0, INC.
-  Copyright (c) 2020 Tailscale Inc & AUTHORS (the Tailscale-derived parts)
-  Texts:    third_party/iroh/LICENSE-MIT
-            third_party/iroh/LICENSE-APACHE
-            third_party/iroh/LICENSE-BSD3
-
 - p9  (third_party/p9)
   Server implementation of the 9p file system protocol, version 0.3.2,
   vendored with a local server-hardening patch
@@ -33,6 +20,19 @@ own upstream license (NOT AGPL-3.0):
   License:  BSD-3-Clause
   Copyright 2017 The ChromiumOS Authors
   Texts:    third_party/p9/LICENSE
+
+Attribution for a crates.io dependency whose license metadata does not name
+every license its source carries:
+
+- iroh  (crates.io, version 1.4.1 or later; a dependency, not vendored)
+  P2P QUIC connections dialed by public key.
+  Upstream: https://github.com/n0-computer/iroh
+  License:  MIT OR Apache-2.0 (its Cargo metadata); the parts derived from
+            Tailscale (chiefly src/socket) are BSD-3-Clause
+  Copyright 2025 N0, INC.
+  Copyright (c) 2020 Tailscale Inc & AUTHORS (the Tailscale-derived parts)
+  Text:     the crate's own LICENSE-BSD3 (the one license file the 1.4.1
+            crate ships)
 
 ================================================================================
 Third-party binaries in Proxenos distribution artifacts

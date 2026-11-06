@@ -30,6 +30,11 @@ from any lane:
   load either manifest standalone (each believes it is in the root
   workspace).
 
+  **Note (2026-11-05):** both have since left. `arcbox-vz` went with #796, and
+  `third_party/iroh` went when iroh moved to registry 1.4.1 (`future/0121`
+  part A). `third_party/p9` carries no lockfile, so no vendored lock is left
+  to scan. The table below is as measured.
+
 Dependabot covers part of this. Its ALERTS stay on for every directory
 (`.github/dependabot.yml:37-38`): `ios/mesh-cert-ffi`, both spikes and
 `third_party/*` sit in the no-PR entry, so an advisory in GitHub's

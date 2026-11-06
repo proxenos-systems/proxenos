@@ -644,7 +644,7 @@ proxenos/
 │   └── src/                        # Svelte 5 + TS frontend (Bun + Vite)
 ├── ios/                            # Proxenos Root: the Secure-Enclave root-key app (+ FFI shim)
 ├── ee/                             # commercial tier (own license): proxenos-entitlementd
-├── third_party/                    # vendored iroh and p9, patched
+├── third_party/                    # vendored p9, patched
 └── tools/                          # fleet remote-gate, local-model offload, selfhost helpers
 ```
 

@@ -22,6 +22,12 @@
 `objc2-virtualization`, is a registry dependency, so `cargo deny` sees it and it needs no manual
 check. This item now covers `p9` and `iroh`. The measurement below is as taken, three crates included.
 
+**Note (2026-11-05):** `iroh` left the vendor too: it resolves from crates.io at 1.4.1, which
+carries the `future/0121` part-A fix upstream. The fixture from "What was measured" (re-cut as an
+advisory naming every iroh version) FAILS `cargo deny check advisories` on that lock, naming iroh
+1.4.1, and passes on main `1624ec3b`'s path-patched lock (cargo-deny 0.19.8; record T13n). This item
+now covers `p9` alone.
+
 ## What was measured
 
 2026-09-28, cargo-deny 0.19.8, during the iroh 1.2 fix (PR #413, session S1).

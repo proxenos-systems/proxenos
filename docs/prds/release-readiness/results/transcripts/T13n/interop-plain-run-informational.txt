@@ -1,0 +1,24 @@
+== relay v12 at http://127.0.0.1:50090
+relay=v12 acceptor=v12 rc=0 RESULT dialer=interop-v12 mode=relay-only connect_ms=6 streams=2/2 datagrams=20/20 selected=relay want=relay ok=true
+relay=v12 acceptor=v12 rc=0 RESULT dialer=interop-v12 mode=direct connect_ms=4 streams=2/2 datagrams=20/20 selected=ip want=ip ok=true
+relay=v12 acceptor=v12 rc=0 RESULT dialer=interop-v14 mode=relay-only connect_ms=7 streams=2/2 datagrams=20/20 selected=relay want=relay ok=true
+relay=v12 acceptor=v12 rc=0 RESULT dialer=interop-v14 mode=direct connect_ms=5 streams=2/2 datagrams=20/20 selected=ip want=ip ok=true
+relay=v12 acceptor=v14 rc=0 RESULT dialer=interop-v12 mode=relay-only connect_ms=7 streams=2/2 datagrams=20/20 selected=relay want=relay ok=true
+relay=v12 acceptor=v14 rc=0 RESULT dialer=interop-v12 mode=direct connect_ms=5 streams=2/2 datagrams=20/20 selected=ip want=ip ok=true
+relay=v12 acceptor=v14 rc=0 RESULT dialer=interop-v14 mode=relay-only connect_ms=7 streams=2/2 datagrams=20/20 selected=relay want=relay ok=true
+relay=v12 acceptor=v14 rc=0 RESULT dialer=interop-v14 mode=direct connect_ms=5 streams=2/2 datagrams=20/20 selected=ip want=ip ok=true
+CONTROL relay=v12 dialer=v12 (unheld id) rc=1:     deadline has elapsed
+CONTROL relay=v12 dialer=v14 (unheld id) rc=1:     deadline has elapsed
+== relay v14 at http://127.0.0.1:50203
+relay=v14 acceptor=v12 rc=0 RESULT dialer=interop-v12 mode=relay-only connect_ms=7 streams=2/2 datagrams=20/20 selected=relay want=relay ok=true
+relay=v14 acceptor=v12 rc=0 RESULT dialer=interop-v12 mode=direct connect_ms=4 streams=2/2 datagrams=20/20 selected=ip want=ip ok=true
+relay=v14 acceptor=v12 rc=0 RESULT dialer=interop-v14 mode=relay-only connect_ms=7 streams=2/2 datagrams=20/20 selected=relay want=relay ok=true
+relay=v14 acceptor=v12 rc=0 RESULT dialer=interop-v14 mode=direct connect_ms=4 streams=2/2 datagrams=20/20 selected=ip want=ip ok=true
+relay=v14 acceptor=v14 rc=0 RESULT dialer=interop-v12 mode=relay-only connect_ms=5 streams=2/2 datagrams=20/20 selected=relay want=relay ok=true
+relay=v14 acceptor=v14 rc=0 RESULT dialer=interop-v12 mode=direct connect_ms=4 streams=2/2 datagrams=20/20 selected=ip want=ip ok=true
+relay=v14 acceptor=v14 rc=0 RESULT dialer=interop-v14 mode=relay-only connect_ms=6 streams=2/2 datagrams=20/20 selected=relay want=relay ok=true
+relay=v14 acceptor=v14 rc=0 RESULT dialer=interop-v14 mode=direct connect_ms=4 streams=2/2 datagrams=20/20 selected=ip want=ip ok=true
+CONTROL relay=v14 dialer=v12 (unheld id) rc=1:     deadline has elapsed
+CONTROL relay=v14 dialer=v14 (unheld id) rc=1:     deadline has elapsed
+SUMMARY cells_passed=16 cells_failed=0 controls_expected_fail=4 bad=[]
+exit=0

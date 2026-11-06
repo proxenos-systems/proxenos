@@ -4633,47 +4633,38 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   Production relays are self-hosted `iroh-relay` with access control (never an open
   relay; n0's hosted relay is not a production path) — the un-exercised Custom-relay
   round-trip is a mesh-phase entry gate.
-- **`iroh` is pinned to exactly `=1.2.0` and vendored in-repo with ONE patch —
-  TEMPORARY (future/0121 part A).** Upstream's `RemoteStateActor` pushes a blocked
-  path-open onto `pending_open_paths` with no dedup; the 333 ms retry drains the
-  queue through every connection to that remote and each still-blocked connection
-  pushes the address again, so after a relay loss (an fsn1 outage, or the seat's
-  own link dropping) the queue multiplies per tick: a multi-core spin in a drain
-  that never awaits (every new dial to that remote times out), a PATHS_BLOCKED
-  datagram flood at a healthy peer, and tens of GB of queue (mac-dev: 135 GB on
-  2026-09-18, 22 GB on 2026-09-28; upstream n0-computer/iroh #4390 / #4509,
-  unfixed through 1.2.0). The 1.2.0 source is **vendored under `third_party/iroh`
-  and wired via `[patch.crates-io]`**; the one patch
-  (`third_party/iroh-pending-open-paths-dedup.patch`) guards the single
-  `push_back` with `if !pending_open_paths.contains(..)` and changes nothing else
-  — the retry schedule stands, so a blocked address is still retried. Not
-  upstream's open PR #4522 (a bound at 64 + dedup + a restructured retry path,
-  unreviewed upstream, ~70× the diff); it was measured through the same repro as
-  a data point only. The pin is EXACT because a caret lets `cargo update` resolve
-  a newer registry iroh and cargo only WARNS when a patch goes unused. Three
-  guards keep the fix in the build: the exact pin; the drift check
-  (`scripts/check-third-party-drift.sh`, ci.yml `license` job) holding
-  `third_party/iroh` byte-for-byte to the crates.io tarball + that patch; and the
-  same script's lock-source guard, which fails when any `iroh` entry in
-  `Cargo.lock` carries a `source =` line (resolved from a registry, not the
-  path). The discriminating test is `relay_outage_does_not_spin`
+- **`iroh` resolves from crates.io at a floor of `1.4.1`, the first releases
+  carrying the path-open fix (future/0121 part A).** Before 1.4.0, upstream's
+  `RemoteStateActor` pushed a blocked path-open onto `pending_open_paths` with
+  no dedup. The 333 ms retry drains the queue through every connection to that
+  remote, and each still-blocked connection pushed the address again. So after a
+  relay loss (an fsn1 outage, or the seat's own link dropping) the queue
+  multiplied per tick: a multi-core spin in a drain that never awaits (every
+  new dial to that remote timed out), a PATHS_BLOCKED datagram flood at a
+  healthy peer, and tens of GB of queue (mac-dev: 135 GB on 2026-09-18, 22 GB
+  on 2026-09-28; upstream n0-computer/iroh #4390 / #4509). n0-computer/iroh
+  #4551 (in 1.4.0 and 1.4.1, not 1.3.0) guards that single `push_back` with
+  `if !pending_open_paths.contains(..)`, the dedup the workspace vendored
+  under `third_party/iroh` from 0.27.2 until 2026-11-05. The requirement is a
+  caret (`iroh = "1.4.1"`), not an exact pin. No patch has to stay in use,
+  `Cargo.lock` holds the resolved version, and the floor keeps every
+  resolution off a release without the fix. It is 1.4.1, not 1.4.0, for the
+  rustls-webpki update (#4624). The discriminating test is
+  `relay_outage_does_not_spin`
   (`crates/proxenos-agora/tests/coord/path_open_spin.rs`: raw iroh endpoints,
-  three held connections, a short-lived dial every 0.5 s, the relay shut down):
-  it FAILS with the patch reverted (178 % of one core 145–150 s into the outage)
-  and PASSES with it (≤ 4 % through the outage and recovery). It stays
-  `#[ignore]`d by decision — ~3.5–5 min of wall clock, and between re-vendors
-  the drift check already holds the patched source byte-for-byte, so a per-PR
-  run would re-prove an unchanged tree — and is RUN BY HAND at every re-vendor.
-  `cargo deny check advisories` does NOT see a path-patched crate (measured
-  2026-09-28, cargo-deny 0.19.8: a fixture advisory naming iroh 1.2.0 matched the
-  registry crate and went silent once the path patch resolved it — `p9`
-  shares the blind spot), so each iroh release is checked for advisories
-  BY HAND while the vendor stands. Each re-vendor (a new upstream version, or a
-  change to the patch) is a security-sensitive review: re-read the bug site,
-  re-roll the patch against pristine source, run the repro both ways. Drop the
-  vendor, the `[patch.crates-io]` entry and the exact pin together at the first
-  upstream release carrying a fix, once the repro passes on that release
-  (future/0121's closing condition).
+  three held connections, a short-lived dial every 0.5 s, the relay shut
+  down). It FAILS on registry 1.2.0 (220 % of one core ~145 s into the
+  outage) and PASSES on 1.4.1 (record T13n). It stays `#[ignore]`d by
+  decision (~3.5–5 min of wall clock) and is RUN BY HAND at every iroh
+  version move through panoptest's `discriminate-ignored` suite: the old
+  version must fail it and the new one pass it. iroh is visible to `cargo
+  deny check advisories`: a fixture advisory naming every iroh version fails
+  the registry lock and passed the old path-patched one (record T13n; `p9`
+  keeps the path-patch blind spot, `future/0172`). Each iroh version move is a
+  security-sensitive review: diff `Cargo.lock` by edges, run the repro both
+  ways, read what moved in `noq*` and `iroh-relay`, and show that the new
+  version interoperates with the fleet's deployed seats and relays (panoptest
+  `iroh-interop-matrix`, `tools/iroh-interop`, re-pinned to the two versions).
 - **The relay ceiling is enforced seat-side (byzantion/5.3, ADR 0019).** A
   seat's effective relay set = the snapshot's authorized set ∩
   `relay_selection` (absent = all-authorized — the transparency default;

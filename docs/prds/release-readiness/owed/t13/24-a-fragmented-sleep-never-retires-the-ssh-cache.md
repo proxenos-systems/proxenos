@@ -48,8 +48,9 @@ The captures and `pmset` excerpts are in the t13-12 builder's worktree (`pmset-a
 ## A second sub-bound shape: a connection with no relay path
 
 The delta round on the same PR (finding at `supervisor.rs` `QUIC_MAX_IDLE`) found a second way a
-sleep under 30 s can leave a corpse. The vendored iroh abandons an idle DIRECT path after 15 s
-(`PATH_MAX_IDLE_TIMEOUT`; relay paths 30 s, `RELAY_PATH_MAX_IDLE_TIMEOUT`), and abandoning a
+sleep under 30 s can leave a corpse. iroh abandons an idle DIRECT path after 15 s
+(`PATH_MAX_IDLE_TIMEOUT`; relay paths 30 s, `RELAY_PATH_MAX_IDLE_TIMEOUT`; the same values in
+the vendored 1.2.0 and in registry 1.4.1, `src/socket.rs:117` and `:129`), and abandoning a
 connection's last path closes it (`QuicTransportConfigBuilder::default_path_max_idle_timeout`'s
 doc).
 

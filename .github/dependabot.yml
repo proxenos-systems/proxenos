@@ -58,8 +58,6 @@ updates:
   #   the ceremonies run them on mac-dev, so a bump in the macOS-only stack
   #   (security-framework, core-foundation, system-configuration) would merge
   #   unbuilt for the platform that uses it.
-  # - "/third_party/*": vendored upstream trees that CI asserts are the
-  #   pristine tarball plus our patch; a Dependabot edit would break that.
   - package-ecosystem: "cargo"
     directories:
       - "/"
@@ -67,7 +65,6 @@ updates:
       - "/spikes/context-delta"
       - "/spikes/iroh-mesh"
       - "/spikes/piv-approval"
-      - "/third_party/*"
     schedule:
       interval: "daily"
     open-pull-requests-limit: 0

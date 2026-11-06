@@ -3,7 +3,7 @@
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** medium
-> **Blocking:** Nothing now. Part A was a gate on the first externally-operated seat until 0.27.2 vendored the dedup (`third_party/iroh`, pinned `=1.2.0`; operator ruling 2026-09-28 after the second incident reversed the 2026-09-18 wait-for-upstream ruling). It stays Open while the fix is a vendored patch rather than a released iroh. Part B already ships with a working cure (the endpoint rebind) and gates nothing.
+> **Blocking:** Nothing now. Part A was a gate on the first externally-operated seat until 0.27.2 vendored the dedup (`third_party/iroh`, pinned `=1.2.0`; operator ruling 2026-09-28 after the second incident reversed the 2026-09-18 wait-for-upstream ruling). Part A is CLOSED as of 2026-11-05: upstream released the same dedup in iroh 1.4.0/1.4.1, and the workspace now builds on registry 1.4.1 (§"As built: upstream's fix", record T13n). The note stays Open for Part B, which already ships with a working cure (the endpoint rebind) and gates nothing.
 > **First flagged:** Part A — the mac-dev selfhost incident of 2026-09-18 (proxd at 340 % CPU and a 135 GB footprint). Part B — byzantion/10.5a (the voucher-refresh rebind), measured by `proxenos-agora`'s `local_twin` pair.
 > **Owner:** founder — both halves are an upstream follow-up with n0.
 
@@ -363,6 +363,45 @@ Not worth doing on our side: a v4-only bind (quiets the WARN lines, does not
 touch the spin), or restructuring the fleet-view pull to reuse a held
 connection (lowers the arming rate; any other fresh dial still arms it).
 
+### As built: upstream's fix, registry iroh 1.4.1 (2026-11-05)
+
+n0-computer/iroh **#4551** ("fix(iroh): bound pending_open_paths while a
+connection is stuck", merge `43e232fb`, 2026-10-06) closed #4390. It is in
+1.4.0 (2026-10-20) and 1.4.1 (2026-10-21) and not in 1.3.0 (2026-09-28).
+Despite its title it is not a bound. Its diff is the dedup this note
+vendored, line for line: `if !self.pending_open_paths.contains(open_4tuple)`
+around the one `push_back` (`remote_state.rs:1086` in 1.4.1), with the 333 ms
+schedule untouched. So the open question going in, whether a bound alone
+would stop the per-tick CPU and the PATHS_BLOCKED flood, never arose.
+
+The repro, on odin under the fleet lock, panoptest 0.6.0-dev suite
+`discriminate-ignored` (added for this run, because `discriminate` selects
+no `#[ignore]`d test):
+
+| build | run | verdict |
+|---|---|---|
+| splice S1 (`778d13b07daee287`): registry iroh 1.2.0, no patch | `20261105-225741Z-3207751-000000` | MET, 1 selected / 1 failed: 220 % of one core at `[relay-down 29]`, ~145 s into the outage |
+| the head: registry iroh 1.4.1 | `20261105-230054Z-3222809-000000` | VIOLATED (the control), 1 selected / 1 passed: every window under the 80 % threshold |
+
+The workspace dropped `third_party/iroh`, its patch, the `[patch.crates-io]`
+entry and the exact pin. It now requires `iroh = "1.4.1"`, a caret floor:
+1.4.1 rather than 1.4.0 for the rustls-webpki update (#4624). Normative text:
+`docs/architecture/invariants.md`, the iroh bullet. The drift check keeps
+guarding `p9` and no longer names iroh. iroh is now visible to `cargo deny
+check advisories` (`future/0172`, the 2026-11-05 note). A mixed fleet, 1.4.1
+seats beside 1.2.0 seats and relays, interoperates: panoptest
+`iroh-interop-matrix` run `20261106-010053Z-28067-000000` MET, 16/16 cells
+(all 20 datagrams each) and 4/4 negative controls (`tools/iroh-interop`, at
+a9a1f2da; record T13n).
+
+**Deviation from the closing condition below.** "A selfhost seat has ridden
+a real relay outage quietly" is met on the vendored 1.2.0. That was this
+same guard, byte for byte, and mac-dev and fulla rode real link drops on it
+(§"As built: the 0.27.2 rollout"). It is not yet met on a 1.4.1 build,
+because no seat runs one: the fleet rollout is a separate operator decision.
+The first seat on 1.4.1 that rides a relay or link loss is the live check,
+and a spin there reopens Part A.
+
 ## Part B — a relay `auth_token` cannot be refreshed on a live endpoint; a denied home relay never recovers
 
 ### What happens
@@ -398,7 +437,11 @@ Measured on 1.0.1 (the relevant symbols byte-identical in 1.0.2), pinned by
 control is a FRESH endpoint with the same token, admitted immediately.
 Unchanged on 1.2.0 (2026-09-28): the whole `local_twin` suite, both pins
 included, passes on the vendored 1.2.0 — the vendored patch does not touch
-the relay actor.
+the relay actor. Unchanged on 1.4.1 (2026-11-05): both pins and
+`voucher_refresh_rebinds_and_admits_live` pass on registry 1.4.1, so the
+rebind is still the cure. 1.4.0 touched relay reconnects only to keep
+receive outputs and retry after dropped messages (#4573); a live token swap
+still never re-authenticates.
 
 ### What we ship instead
 
@@ -435,6 +478,9 @@ snippet, or trim it to prose, before posting.
   the vendor, its `[patch.crates-io]` entry and the exact pin are dropped, and
   a selfhost seat has ridden a real relay outage quietly. The vendored fix
   alone does not close it.
+  **Closed 2026-11-05** on iroh 1.4.1, with the deviation stated in §"As
+  built: upstream's fix": the outage ride is on the identical vendored guard,
+  and the first 1.4.1 seat's ride is still owed.
 - Part B closes when a live token swap re-authenticates without a rebind
   (`a_live_relay_auth_swap_never_re_authenticates` starts failing — its own
   doc says to re-evaluate the rebind then), or is Declined if upstream rules
