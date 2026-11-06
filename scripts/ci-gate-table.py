@@ -1115,6 +1115,81 @@ def release_rows():
           updater.get("requireSignedVersion") is True and "allowDowngrades" not in updater, json.dumps(updater))
 
 
+def tag_policy_rows(root):
+    """release.yml's tag-policy job (operator ruling rr-release-env-1 Q1): it
+    holds no secret, both signing jobs need it, and its step, run as written
+    against a fixture origin, passes a production tag only on main's history,
+    passes any well-formed pre-release tag, and fails every other shape."""
+    release_jobs = jobs(RELEASE_WORKFLOW.read_text())
+    policy = release_jobs.get("tag-policy", "")
+    check("tag-policy-holds-no-secret",
+          bool(policy) and not names_signing_secret(policy) and "secrets." not in policy
+          and job_key(policy, "environment") is None and job_permissions(policy) == "      contents: read\n",
+          policy[:400])
+    for name in sorted(SIGNING_JOBS):
+        check(f"tag-policy-gates-{name}", "tag-policy" in needs_of(release_jobs[name]),
+              f"needs {needs_of(release_jobs[name])}")
+
+    def reaches(name, seen=()):
+        deps = needs_of(release_jobs.get(name, ""))
+        return "tag-policy" in deps or any(reaches(d, seen + (name,)) for d in deps if d not in seen)
+
+    unreached = [name for name in release_jobs if name != "tag-policy" and not reaches(name)]
+    check("tag-policy-gates-every-job", not unreached, f"no path to tag-policy: {unreached}")
+    script = run_script(step(policy, "- name: Check the tag against the release policy"))
+    env = git_env(root)
+    origin, work = root / "tag-origin", root / "tag-work"
+
+    def git(cwd, *args):
+        return subprocess.run(["git", "-C", str(cwd), *args], env=env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit(version, message):
+        (origin / "Cargo.toml").write_text(f'[workspace.package]\nversion = "{version}"\n')
+        (origin / "log").write_text(message + "\n")
+        git(origin, "add", "Cargo.toml", "log"); git(origin, "commit", "-q", "-m", message)
+        return git(origin, "rev-parse", "HEAD")
+
+    # main: two commits at 1.2.3. Off main: a 1.2.3 commit, beta-2's rc.1
+    # commit, and a dotted pre-release commit, each branched off main's first.
+    origin.mkdir()
+    git(origin, "init", "-q", "-b", "main")
+    old_main = commit("1.2.3", "one")
+    main = commit("1.2.3", "two")
+    off_main = {}
+    for branch, version in (("side", "1.2.3"), ("release-readiness/beta-2", "1.2.3-rc.1"),
+                            ("dotted", "1.2.3-beta.2.x-y")):
+        git(origin, "checkout", "-q", "-b", branch, old_main)
+        off_main[version] = commit(version, branch)
+    git(origin, "checkout", "-q", "main")
+    subprocess.run(["git", "clone", "-q", str(origin), str(work)], env=env, check=True, capture_output=True)
+
+    def row(name, tag, sha, want_pass, says):
+        git(work, "checkout", "-q", "--detach", sha)  # CI checks out the tagged commit
+        result = subprocess.run(["bash", "-c", script], cwd=work, capture_output=True, text=True,
+                                env=dict(env, GITHUB_REF_NAME=tag, GITHUB_SHA=sha))
+        out = result.stdout + result.stderr
+        check(f"tag-policy {name}", (result.returncode == 0) == want_pass and says in out,
+              f"exit {result.returncode}\n{out}")
+
+    beta, side = off_main["1.2.3-rc.1"], off_main["1.2.3"]
+    row("production tag on main's tip passes", "v1.2.3", main, True, "is on main")
+    row("production tag on main's history passes", "v1.2.3", old_main, True, "is on main")
+    row("production tag off main fails", "v1.2.3", side, False, "not on main")
+    row("pre-release tag off main passes", "v1.2.3-rc.1", beta, True, "pre-release tag")
+    row("pre-release dotted suffix passes", "v1.2.3-beta.2.x-y", off_main["1.2.3-beta.2.x-y"], True,
+        "pre-release tag")
+    row("production tag not matching Cargo.toml fails", "v1.2.4", main, False, "does not match")
+    row("pre-release tag not matching Cargo.toml fails", "v1.2.3-rc.2", beta, False, "does not match")
+    row("pre-release tag on a production version fails", "v1.2.3-rc.1", main, False, "does not match")
+    row("production tag on a pre-release version fails", "v1.2.3", beta, False, "does not match")
+    row("build metadata fails", "v1.2.3+build.5", main, False, "neither")
+    row("pre-release with build metadata fails", "v1.2.3-rc.1+b", beta, False, "neither")
+    row("empty pre-release fails", "v1.2.3-", main, False, "neither")
+    row("two-part version fails", "v1.2", main, False, "neither")
+    row("four-part version fails", "v1.2.3.4", main, False, "neither")
+    row("other v-word fails", "vendor", main, False, "neither")
+
 def main():
     text = WORKFLOW.read_text()
     all_jobs = jobs(text)
@@ -1126,6 +1201,7 @@ def main():
         preflight_rows(all_jobs, Path(temp))
         directive_rows(all_jobs, Path(temp))
         firecracker_embed_rows(text, all_jobs, Path(temp))
+        tag_policy_rows(Path(temp))
     print(f"{'FAILED' if failures else 'ok'}: {failures} failing row(s)")
     return int(failures != 0)
 

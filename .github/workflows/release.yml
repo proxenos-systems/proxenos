@@ -65,7 +65,55 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  tag-policy:
+    # Operator ruling rr-release-env-1 Q1 (2026-11-06): a production tag
+    # (vX.Y.Z) must point at a commit on main; a pre-release tag
+    # (vX.Y.Z-<suffix>, e.g. -rc.1) may come from a release branch and is
+    # never published (docs/build/release.md checks its branch by hand);
+    # anything else fails. Either kind must be exactly v<root Cargo.toml
+    # version> (operator ruling rr-release-env-4), the version latest.json
+    # and the asset names are built from, so an rc tag needs that version
+    # committed on its tree. Every job needs this job, directly or through
+    # another, so a violation fails the run in seconds: before any build,
+    # before the desktop-release review is requested, and before any secret is
+    # exposed. Holds no secret. scripts/ci-gate-table.py runs this step against
+    # fixture repos.
+    name: Tag policy (production tags only from main)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+      - name: Check the tag against the release policy
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          # Read the version exactly as updater-manifest does for latest.json.
+          VERSION="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] && [[ "$TAG" != "v$VERSION" ]]; then
+            echo "::error::tag $TAG does not match the tree's Cargo.toml version $VERSION; tag v$VERSION, or commit the version first"
+            exit 1
+          fi
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            git fetch -q --no-tags origin +refs/heads/main:refs/remotes/origin/main
+            if git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "production tag $TAG: $GITHUB_SHA is on main"
+            else
+              echo "::error::production tag $TAG points at $GITHUB_SHA, which is not on main; a release-branch tag needs a pre-release suffix (vX.Y.Z-rc.N)"
+              exit 1
+            fi
+          elif [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$ ]]; then
+            echo "pre-release tag $TAG: CI does not check its branch; the approval check in docs/build/release.md does, and it is never published"
+          else
+            echo "::error::tag $TAG is neither vX.Y.Z nor vX.Y.Z-<pre-release> (build metadata and other shapes are refused)"
+            exit 1
+          fi
+
   guest-image:
+    # Every job waits on the tag policy, so a refused tag fails in seconds.
+    needs: tag-policy
     name: Build AVF guest image (Linux)
     runs-on: ubuntu-latest
     steps:
@@ -128,6 +176,8 @@ jobs:
           if-no-files-found: error
 
   guest-image-firecracker:
+    # Every job waits on the tag policy, so a refused tag fails in seconds.
+    needs: tag-policy
     name: Build Firecracker guest image (Linux)
     # The Linux twin of `guest-image`: appimage-linux embeds it, so the
     # released AppImage's proxd and the standalone proxd bundle offer the
@@ -190,7 +240,7 @@ jobs:
 
   release:
     name: Build + sign + notarize DMG (macOS)
-    needs: guest-image
+    needs: [tag-policy, guest-image]
     # macos-15, not 14: build-app-dmg-macos.sh builds the approval helper,
     # which needs Swift 6 and the macOS 15 SDK.
     runs-on: macos-15
@@ -299,6 +349,8 @@ jobs:
           if-no-files-found: error
 
   bundle-sbom:
+    # Every job waits on the tag policy, so a refused tag fails in seconds.
+    needs: tag-policy
     # The SPDX document every proxd bundle carries, made HERE and nowhere else.
     # `cargo install` builds cargo-sbom and its whole dependency tree from
     # crates.io and runs their build scripts; a job that holds `id-token:
@@ -338,7 +390,7 @@ jobs:
 
   appimage-linux:
     name: Build + sign AppImage (Linux)
-    needs: [guest-image-firecracker, bundle-sbom]
+    needs: [tag-policy, guest-image-firecracker, bundle-sbom]
     runs-on: ubuntu-22.04
     environment: desktop-release
     # Job-scoped: attesting the proxd bundle needs the two OIDC/attestation
