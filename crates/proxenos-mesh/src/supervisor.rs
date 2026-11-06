@@ -842,13 +842,15 @@ impl HostResumeClient {
     }
 }
 
-/// The QUIC idle timeout every mesh connection runs with: the vendored iroh's
+/// The QUIC idle timeout every mesh connection runs with: iroh's
 /// `QuicTransportConfigBuilder::new` starts from noq's `TransportConfig`
 /// default and does not set `max_idle_timeout` (its per-PATH idle timeout is
 /// a different knob), and that default is `max_idle_timeout:
-/// Some(VarInt(30_000))` (noq-proto 1.3.0 `TransportConfig::default`, RFC
-/// 9308 §3.2); `quic_max_idle_is_the_vendored_transport_default` fails if a
-/// re-vendor moves it. The per-PATH idle timeouts are shorter for direct
+/// Some(VarInt(30_000))` (noq-proto `TransportConfig::default`, RFC 9308
+/// §3.2; the same in noq-proto 1.3.0 under the vendored iroh 1.2.0 and in
+/// 1.4.0 under registry iroh 1.4.1); `quic_max_idle_is_the_vendored_transport_default`
+/// (named for the vendor it was written against) fails if an iroh or noq
+/// version move changes it. The per-PATH idle timeouts are shorter for direct
 /// paths (iroh's `PATH_MAX_IDLE_TIMEOUT`, 15 s; relay paths 30 s), and
 /// abandoning a connection's last path closes it, so a connection with no
 /// relay path can die after a sleep of 15-30 s, under this bound
@@ -13687,8 +13689,9 @@ mod tests {
         );
     }
 
-    /// `QUIC_MAX_IDLE` mirrors the vendored transport's connection idle
-    /// timeout; a re-vendor that moves it (or an iroh that starts setting it)
+    /// `QUIC_MAX_IDLE` mirrors iroh's transport connection idle timeout (the
+    /// name is from the vendored 1.2.0 it was written against); an iroh or
+    /// noq version move that changes it (or an iroh that starts setting it)
     /// must move the constant too, or the after-sleep retirement cuts live
     /// connections (a longer timeout) or misses dead ones (a shorter one).
     /// The endpoints bind with iroh's default transport config.

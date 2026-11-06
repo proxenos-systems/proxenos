@@ -105,7 +105,7 @@ async fn assert_idle(phase: &str, windows: u32) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "3.5-5 min; run by hand at every iroh re-vendor — future/0121 part A"]
+#[ignore = "3.5-5 min; run by hand at every iroh version move — future/0121 part A"]
 async fn relay_outage_does_not_spin() {
     let server = relay("127.0.0.1:0".parse().expect("loopback")).await;
     let relay_addr = server.http_addr().expect("plain-HTTP listener bound");

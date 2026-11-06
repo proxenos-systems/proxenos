@@ -20,7 +20,7 @@
 #   can see the iroh package in its lock.
 # command, per tree: cargo deny --locked --manifest-path <tree>/Cargo.toml check --config <deny.toml + the fixture db> --disable-fetch advisories
 # branch = this worktree's uncommitted tree c588d248 (registry iroh 1.4.1); main = the primary checkout at 1624ec3b (path-patched iroh 1.2.0)
-== branch 1624ec3b (working tree; iroh registry entries in lock: 1)
+== branch: uncommitted tree c588d248 on base 1624ec3b (`git rev-parse --short HEAD` printed the base; iroh registry entries in lock: 1)
    1     ├ Advisory: https://rustsec.org/advisories/RUSTSEC-2099-0001
    1     ├ Every published iroh version matches; a deny run that reports this advisory
    1     ├ ID: RUSTSEC-2099-0001

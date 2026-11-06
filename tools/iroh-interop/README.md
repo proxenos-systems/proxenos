@@ -16,10 +16,13 @@ unchanged.
   `Cargo.lock`, so the lockfile check, the advisories lane and GitHub's
   dependency graph do not read the old 1.2.0 graph as a shipped one. Neither
   side is a workspace member.
-- `run.sh`: copies each side into a scratch dir, builds it `--locked`, and runs
-  relay × acceptor × dialer × {relay-only, direct}: 16 cells, plus 4 negative
-  controls (dials to an endpoint id nobody holds). Its exit contract is in
-  its header.
+- `run.sh`: copies each side into a scratch dir, builds it `--locked` into a
+  persistent per-side target cache (`$IROH_INTEROP_CACHE`, default
+  `~/.cache/proxenos-iroh-interop`), and runs relay × acceptor × dialer ×
+  {relay-only, direct}: 16 cells, each needing both stream echoes, all 20
+  datagrams and the expected path. Then 4 negative controls, dials to an
+  endpoint id nobody holds, which must exit CONNECT_FAILED (3). Its exit
+  contract is in its header.
 
 Run it as panoptest's `iroh-interop-matrix` suite (cite the run id):
 
