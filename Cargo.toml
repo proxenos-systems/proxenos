@@ -10,15 +10,13 @@ members = ["crates/*", "app/src-tauri"]
 # wired in via [patch.crates-io] at the end of this file. Excluded from the
 # workspace so the acceptance gate (clippy -D warnings, test, doc) never
 # lints third-party code. Each carries a sibling .patch file with the diff +
-# rationale: p9-server-hardening.patch,
-# iroh-pending-open-paths-dedup.patch (future/0121 part A).
+# rationale: p9-server-hardening.patch.
 # CI asserts vendored tree == pristine tarball + patch:
 # scripts/check-third-party-drift.sh (ci.yml `license` job).
 # crates/proxenos-ssh-agent-broker/fuzz is the cargo-fuzz package (gortyn/3.1
 # P3-8): nightly + libFuzzer + ASan only, driven by scripts/fuzz.sh, with its
 # own COMMITTED Cargo.lock — never part of the stable gate.
 exclude = [
-    "third_party/iroh",
     "third_party/p9",
     "crates/proxenos-mesh-cert/fuzz",
     "crates/proxenos-ssh-agent-broker/fuzz",
@@ -377,20 +375,19 @@ ts-rs = { version = "12", features = ["serde-compat"] }
 # its own QUIC stack (`noq`, a quinn fork — does not dedup with the root's
 # quinn) and pre-1.0 dalek RCs; both warn-only under [bans] multiple-versions.
 #
-# Pinned to exact `=1.2.0` and VENDORED with one patch (future/0121 part A):
-# upstream's `RemoteStateActor` re-queues a blocked path-open once per
-# connection, so after a relay loss the queue multiplies every 333 ms tick —
-# a multi-core spin, a PATHS_BLOCKED flood at a healthy peer, every new dial
-# to it timing out, and tens of GB of queue (upstream #4390; mac-dev
-# 2026-09-18 and 2026-09-28). `third_party/iroh` + the `[patch.crates-io]`
-# stanza at the end of this file carry the one-line dedup;
-# `third_party/iroh-pending-open-paths-dedup.patch` is the diff + rationale.
-# The EXACT pin keeps the patch in use: a caret would let `cargo update`
-# resolve a newer registry iroh, and cargo only warns about an unused patch
-# (scripts/check-third-party-drift.sh fails a lock that resolves iroh from
-# a registry). TEMPORARY — drop the vendor and the exact pin at the first
-# upstream release carrying a fix; each re-vendor is a security review.
-iroh = "=1.2.0"
+# Floor 1.4.1 (future/0121 part A): from 1.4.0 upstream queues a blocked
+# path-open once per remote (n0-computer/iroh#4551, closing #4390) — the
+# same dedup the vendored 1.2.0 carried, so after a relay loss the retry
+# queue no longer multiplies every 333 ms tick (the multi-core spin, the
+# PATHS_BLOCKED flood, tens of GB of queue; mac-dev 2026-09-18 and
+# 2026-09-28). 1.4.1 adds the rustls-webpki update (#4624); 1.4.0 lacks it.
+# A caret, not an exact pin: Cargo.lock holds the resolved version, and the
+# floor keeps a resolution off every release without the fix. An iroh move
+# is a transport change: diff the lock by edges, run
+# `relay_outage_does_not_spin` (crates/proxenos-agora/tests/coord/
+# path_open_spin.rs, #[ignore]d; panoptest `discriminate-ignored`) and check
+# a mixed-version fleet interoperates.
+iroh = "1.4.1"
 # byzantion/2.1 (ADR 0010 / fork 1): the embedded relay half of proxenos-agora —
 # the spike's relay-server graduated into the workspace. Server-side only (the
 # `server` feature is enabled at the consumer); optional/feature-gated exactly
@@ -491,11 +488,7 @@ proxenos-recipes = { path = "crates/proxenos-recipes" }
 proxenos-routing = { path = "crates/proxenos-routing" }
 proxenos-endpoint = { path = "crates/proxenos-endpoint" }
 
-# iroh 1.2.0: the path-open dedup (future/0121 part A) — see the iroh dep
-# comment above; its entry goes with the `=1.2.0` pin at a fixed upstream
-# release.
 [patch.crates-io]
-iroh = { path = "third_party/iroh" }
 p9 = { path = "third_party/p9" }
 
 # byzantion/2.1: optimize the P-256 arithmetic in DEV builds. Debug-mode
