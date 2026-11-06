@@ -4,6 +4,10 @@
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** cost
+> **Blocking:** **Gate BETA, outside distribution** (operator ruling rr-licence-1, 2026-11-05): no
+> beta artifact reaches anyone outside the PBC until the third-party licence texts ship with it,
+> whether an external TestFlight build of LLM Root or a desktop or proxd beta bundle for outside
+> testers. Internal testing is not gated.
 > **Filed:** 2026-11-05 — #816's `/review high opus` round (finding `NOTICE:15`), found while fixing it; number assigned by proxenos-cf
 
 ## The gap
@@ -41,12 +45,17 @@ ships.
 - Source distribution is unaffected. Each crate ships its own texts in the registry, and
   `NOTICE` names the vendored crate and iroh's BSD-3 part.
 
-## Recommendation (the gate is the operator's call)
+## The gate (operator ruling rr-licence-1, 2026-11-05)
 
-The obligation attaches to distribution, not to a public release. So: gate BETA if any beta
-artifact reaches a tester outside the PBC (external TestFlight, desktop beta bundles), and
-RELEASE only if beta stays inside the PBC. The fix needs a licence-collection tool, which
-is a new dependency for the operator to flag (for example `cargo about generate`, which
-`deny.toml`'s licence allow-list can feed). Its output goes into every bundle and app artifact,
-the app's npm graph is covered the same way, and the bundle check asserts the file is present.
-If the operator hoists it, the Blocking line goes into this header and cites the ruling.
+Gate BETA for outside distribution: no beta artifact reaches anyone outside the PBC until the
+third-party licence texts ship with it. That covers external TestFlight builds of LLM Root and
+desktop or proxd beta bundles for outside testers. Internal testing is not gated.
+
+## The fix (not designed; the tool is the operator's call)
+
+A licence-collection step generates the texts into every bundle and app artifact, covering the
+Rust graphs (proxd, the app, `ios/mesh-cert-ffi`) and the app's npm graph, and the bundle check
+asserts the file is present. Picking the tool is a new-dependency decision for the operator.
+Candidates, none chosen: `cargo about` (template-driven; it can reuse `deny.toml`'s licence
+allow-list), `cargo-bundle-licenses`, and for npm a `license-checker`-style collector or Tauri's
+own bundling hooks. The fix is not in #816.
