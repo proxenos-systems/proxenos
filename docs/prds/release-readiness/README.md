@@ -4919,28 +4919,33 @@ on odin, under fleet-lock, and on mac-dev, under its lock.)*
     `discriminate-ignored`, odin, tree c588d248): splice S1 (`778d13b07daee287`: registry iroh
     1.2.0, no patch): discriminate `20261105-225741Z-3207751-000000` MET, 1 selected / 1
     failed (220 % of one core at `[relay-down 29]`); control `20261105-230054Z-3222809-000000`
-    VIOLATED, 1 selected / 1 passed (registry 1.4.1). Since those runs the pin's `#[ignore]` reason
-    string and the file's doc comment have changed (round-1 fixes; no code), and its assertions are
-    the ones that ran.
+    VIOLATED, 1 selected / 1 passed (registry 1.4.1). Since those runs the pin's file has changed
+    twice, neither in code: its doc comment in eb5272df, and its `#[ignore]` reason string in
+    997c5df4. Its assertions are the ones that ran.
   - **A mixed fleet interoperates** (`tools/iroh-interop`, panoptest `iroh-interop-matrix`,
-    mac-dev under its lock, a clean checkout of 997c5df4, the #816 round-1 fix):
-    `20261106-003939Z-77497-000000` MET, `SUMMARY cells=16 passed=16 controls=4 controls_failed=4`
-    (transcript beside the record). A cell passes only with both 256 KiB stream echoes, all 20
-    datagrams and the expected selected path. A control passes only when its dial exits
-    CONNECT_FAILED (3).
+    mac-dev under its lock, a clean checkout of a9a1f2da, the #816 delta fix): `20261106-010053Z-28067-000000` MET,
+    `SUMMARY cells=16 passed=16 controls=4 controls_failed=4` (transcript beside the record).
     panoptest labels it WEAK evidence because the generic parser reads the exit code only, so the
-    SUMMARY line and its 16 per-cell RESULT lines are the per-cell evidence. The 1.2.0 side pins
-    iroh 1.2.0 / noq 1.3.0 / iroh-relay 1.2.0, main's lock, and the 1.4.1 side pins 1.4.1 / 1.4.0
-    / 1.4.1, the branch's. Each role's reported versions are asserted per cell. The relay-1.4.1
-    cells cover 1.2.0 seats through a 1.4.1 relay, relay-only and direct. That is the post-merge
-    fsn1 rebuild the operator accepted (rr-iroh-bump-3). The instrument cannot read a broken run
-    as a pass: a build that fails, and an expected version that differs from the one a build
-    reports, each end in `INSTRUMENT:` and SIGKILL (status 137, probed on scratch copies). So does
-    a control that exits with anything but 3 or 0. Earlier runs are informational only, because
-    #816's first review tightened the harness after them (the datagram count, the control's exit
-    status, the acceptor's address-file race): `20261106-000458Z-15478-000000` (MET at 58a4ec9d),
-    `20261105-234621Z-69538-000000` and `20261105-234257Z-60038-000000` (uncommitted trees), and a
-    plain-script run. All of them passed 16/16 cells with 20/20 datagrams each, and 4/4 controls.
+    SUMMARY line and its 16 per-cell RESULT lines are the per-cell evidence.
+    - A cell passes only with both 256 KiB stream echoes, all 20 datagrams and the expected
+      selected path. The 1.2.0 side pins iroh 1.2.0 / noq 1.3.0 / iroh-relay 1.2.0 (main's
+      lock), and the 1.4.1 side pins 1.4.1 / 1.4.0 / 1.4.1 (the branch's). Each role's reported
+      versions are asserted per cell.
+    - The relay-1.4.1 cells cover 1.2.0 seats through a 1.4.1 relay, relay-only and direct. That
+      is the post-merge fsn1 rebuild the operator accepted (rr-iroh-bump-3).
+    - A control shows that a dial to an endpoint id nobody holds TIMES OUT unconnected: it counts
+      only exit CONNECT_TIMED_OUT (3). An immediate connect error (CONNECT_ERROR, 4) is an
+      instrument fault, and a connect broken for any other reason fails that dialer's 8 cells.
+    - The instrument cannot read a broken run as a pass. Four probes on scratch copies of the
+      committed harness, one mutation each, all end in `INSTRUMENT:` and SIGKILL (137): a broken
+      build, an expected version other than the one a build reports, a control whose dial exits
+      other than the expected status, and no `timeout(1)`; run on a clean checkout of a9a1f2da
+      (`transcripts/T13n/instrument-probes.txt`).
+    - Earlier runs are informational only, because #816's two review rounds tightened the harness
+      after them: `20261106-003939Z-77497-000000` (at 997c5df4), `20261106-000458Z-15478-000000`
+      (at 58a4ec9d), `20261105-234621Z-69538-000000` and `20261105-234257Z-60038-000000`
+      (uncommitted trees), and a plain-script run. Each transcript is beside the record. Every
+      one passed 16/16 cells at 20/20 datagrams and 4/4 controls: 80 cells, none lost a datagram.
   - **Deviation:** "a selfhost seat has ridden a real relay outage quietly" is met on the
     vendored guard (the 0.27.2 soak; the same code), not yet on a 1.4.1 build. No seat runs one:
     the rollout is the operator's separate call. A spin on the first 1.4.1 seat reopens Part A.
