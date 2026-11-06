@@ -47,6 +47,37 @@
 # is an unexpanded variable (`"$F"`) falls back to the whole-tree check, so
 # the in-line `for F in ...; do git checkout -- "$F"; done` loop IS caught.
 #
+# RELEASE PATH (operator rulings rr-w1-3, rr-w1-4, rr-w1-8, 2026-11-05/06).  A
+# `v*` tag starts release.yml, whose signing jobs run in the `desktop-release`
+# environment and end in a DRAFT Release that the operator alone approves and
+# publishes (docs/build/release.md).  Agent sessions push as the operator's
+# GitHub login, so GitHub cannot tell an agent's tag, approval or publish from
+# the operator's: until agents get their own identity (the real fix,
+# docs/release-engineering-followups.md), this hook is the only thing between
+# an agent and those steps.  Refused regardless of tree state or cwd:
+#   git tag     creating, forcing or deleting a `v*` tag (list/verify modes
+#               pass: -l/--list, -v/--verify, -n, --contains, --points-at,
+#               --merged, --no-merged, and bare `git tag`)
+#   git push    --tags, --follow-tags, --mirror, or a refspec with a `v*` or
+#               `refs/tags/v*` side (`:v1` and `--delete v1` included)
+#   gh release  every subcommand but the reads `view`, `list`/`ls`,
+#               `download`: an allow-list, so a new write subcommand is
+#               refused without an edit here
+#   gh api      a non-GET call on `repos/<o>/<r>/releases` or below, or on
+#               `repos/<o>/<r>/actions/runs/<id>/pending_deployments` (the
+#               approval of a waiting deployment).  The method is -X/--method
+#               if given, else POST when any of -f/-F/--field/--raw-field/
+#               --input is given (gh's own rule), else GET.  `gh api graphql`
+#               naming `approveDeployments` too.
+#   curl, wget, http, xh   any call naming `pending_deployments` or
+#               `approveDeployments`, whatever its method
+# This STOPS MISTAKES, NOT ATTACKS: `sh -c`, a script file, `git update-ref
+# refs/tags/v*`, another API client or language, and the web UI all get past
+# it.  The escape is the same as above: the operator runs the line with `!`.
+# They fire in the repo hook AND the user-scope --global copy (operator
+# ruling, rr-release-env-1 Q2): a session in another repo can `cd` here or
+# name this repo with -R.
+#
 # FAIL OPEN.  Anything unparseable, any git subprocess failure, a cwd that is
 # not a repo -> exit 0, no output.  A wrong deny is worse than today (today is
 # no guard at all); a missed deny is today's baseline.  The porcelain check is
@@ -139,8 +170,9 @@ def strip_heredocs(command):
     return "\n".join(out)
 
 
-def git_head(tokens):
-    """Strip env assignments and wrappers; return the argv after `git` or None."""
+def command_head(tokens):
+    """Strip env assignments and wrappers; return (command basename, its argv)
+    or None."""
     i = 0
     while i < len(tokens):
         t = tokens[i]
@@ -156,9 +188,7 @@ def git_head(tokens):
         break
     if i >= len(tokens):
         return None
-    if tokens[i].rsplit("/", 1)[-1] != "git":
-        return None
-    return tokens[i + 1:]
+    return tokens[i].rsplit("/", 1)[-1], tokens[i + 1:]
 
 
 def split_git_globals(args, cwd):
@@ -273,6 +303,143 @@ def classify(sub, args):
         # `branch -D` never takes a start-point; every positional is a name.
         return ("branch", names) if names else None
     return None
+
+
+# --------------------------------------------------------------------------
+# Release path (see RELEASE PATH above).  Pure token checks: no git, no cwd.
+
+TAG_LIST_SHORTS = {"l", "v", "n"}
+TAG_LIST_LONGS = {"--list", "--verify", "--contains", "--no-contains",
+                  "--points-at", "--merged", "--no-merged"}
+TAG_VALUE_FLAGS = {"-m", "-F", "-u", "--message", "--file", "--local-user",
+                   "--cleanup", "--format", "--sort"}
+PUSH_TAG_FLAGS = {"--tags", "--follow-tags", "--mirror"}
+PUSH_VALUE_FLAGS = {"--repo", "-o", "--push-option", "--receive-pack", "--exec"}
+GH_RELEASE_READS = {"view", "list", "ls", "download"}
+GH_API_VALUE_FLAGS = {"-X", "--method", "-H", "--header", "-f", "-F", "--field",
+                      "--raw-field", "--input", "-q", "--jq", "-t", "--template",
+                      "--hostname", "--cache", "-p", "--preview"}
+GH_API_BODY_FLAGS = {"-f", "-F", "--field", "--raw-field", "--input"}
+GH_API_GUARDED = re.compile(
+    r"^repos/[^/]+/[^/]+/(?:releases(?:/|$)|actions/runs/[^/]+/pending_deployments/?$)")
+HTTP_TOOLS = {"curl", "wget", "http", "https", "xh"}
+APPROVAL_MARKERS = ("pending_deployments", "approveDeployments")
+RELEASE_ESCAPE = (
+    "Only the operator tags a release, approves a `desktop-release` "
+    "deployment, or creates, edits or publishes a Release "
+    "(docs/build/release.md). If the operator wants this line run, the "
+    "operator types `! <the command>` at the Claude Code prompt. A `!` inside "
+    "a Bash tool command is NOT that. Do not retry it another way; report the "
+    "refusal.")
+
+
+def is_v_tag(name):
+    name = name.lstrip("+")
+    return (name.startswith("refs/tags/v")
+            or (name.startswith("v") and "/" not in name))
+
+
+def git_tag_refusal(args):
+    flags = short_flags(args)
+    longs = {a.split("=", 1)[0] for a in args if a.startswith("--")}
+    if (flags & TAG_LIST_SHORTS or longs & TAG_LIST_LONGS
+            or any(re.fullmatch(r"-n\d+", a) for a in args)):
+        return None
+    pos, _ = positional(args, value_flags=TAG_VALUE_FLAGS)
+    deleting = "d" in flags or "--delete" in longs
+    names = pos if deleting else pos[:1]
+    hits = [n for n in names if is_v_tag(n)]
+    if hits:
+        return "{} the release tag {}".format(
+            "deletes" if deleting else "creates or moves", ", ".join(hits))
+    return None
+
+
+def git_push_refusal(args):
+    longs = {a.split("=", 1)[0] for a in args if a.startswith("--")}
+    if longs & PUSH_TAG_FLAGS:
+        return "pushes tags in bulk ({})".format(
+            ", ".join(sorted(longs & PUSH_TAG_FLAGS)))
+    pos, _ = positional(args, value_flags=PUSH_VALUE_FLAGS)
+    hits = []
+    for refspec in pos[1:]:  # pos[0] is the remote
+        hits += [side for side in refspec.split(":") if side and is_v_tag(side)]
+    if hits:
+        return "pushes the release tag {}".format(", ".join(hits))
+    return None
+
+
+def gh_api_refusal(args):
+    method, body, endpoint = None, False, None
+    i = 0
+    while i < len(args):
+        a = args[i]
+        name, eq, value = a.partition("=")
+        if a.startswith("--") and eq:  # --method=PATCH, --field=k=v
+            if name == "--method":
+                method = value
+            body = body or name in GH_API_BODY_FLAGS
+        elif a in GH_API_VALUE_FLAGS:
+            if a in ("-X", "--method") and i + 1 < len(args):
+                method = args[i + 1]
+            body = body or a in GH_API_BODY_FLAGS
+            i += 1
+        elif re.match(r"-[XfF].", a):  # -XPATCH, -fkey=v, -Fkey=v
+            if a[1] == "X":
+                method = a[2:]
+            else:
+                body = True
+        elif not a.startswith("-") and endpoint is None:
+            endpoint = a
+        i += 1
+    if endpoint is None:
+        return None
+    if endpoint == "graphql":
+        if any("approveDeployments" in a for a in args):
+            return "approves a waiting deployment (GraphQL approveDeployments)"
+        return None
+    path = re.sub(r"^https://api\.github\.com/", "", endpoint).lstrip("/")
+    path = path.split("?", 1)[0]
+    method = (method or ("POST" if body else "GET")).upper()
+    if method != "GET" and GH_API_GUARDED.match(path):
+        what = ("approves or rejects a waiting deployment"
+                if "pending_deployments" in path else "writes a Release")
+        return "{} ({} {})".format(what, method, path)
+    return None
+
+
+def release_refusal(name, args):
+    """A reason this segment is a release-path write, or None."""
+    if name == "git":
+        i = 0
+        while i < len(args) and args[i].startswith("-"):
+            i += 2 if args[i] in GIT_VALUE_OPTS else 1
+        if i >= len(args):
+            return None
+        sub, rest = args[i], args[i + 1:]
+        if sub == "tag":
+            return git_tag_refusal(rest)
+        if sub == "push":
+            return git_push_refusal(rest)
+        return None
+    if name == "gh":
+        pos, _ = positional(args, value_flags={"-R", "--repo"})
+        if pos[:1] == ["release"]:
+            if len(pos) > 1 and pos[1] not in GH_RELEASE_READS:
+                return "runs `gh release {}`".format(pos[1])
+            return None
+        if pos[:1] == ["api"]:
+            return gh_api_refusal(args[args.index("api") + 1:])
+        return None
+    if name in HTTP_TOOLS:
+        if any(m in a for a in args for m in APPROVAL_MARKERS):
+            return "calls the deployment-approval API directly"
+    return None
+
+
+def release_deny_text(command, what):
+    return "RELEASE-PATH COMMAND REFUSED: `{}` -- it {}.\n{}".format(
+        command.strip(), what, RELEASE_ESCAPE)
 
 
 # --------------------------------------------------------------------------
@@ -416,7 +583,8 @@ def check(hook_input):
     if hook_input.get("tool_name") != "Bash":
         return None
     command = (hook_input.get("tool_input") or {}).get("command") or ""
-    if not command or not re.search(r"\bgit\b", command):
+    if not command or not re.search(
+            r"\b(?:git|gh|curl|wget|https?|xh)\b|approveDeployments", command):
         return None
     cwd = hook_input.get("cwd") or os.getcwd()
     if not os.path.isdir(cwd):
@@ -444,10 +612,14 @@ def check(hook_input):
         if head == "popd":
             cwd_known = False
             continue
-        if not cwd_known:
+        found = command_head(tokens)
+        if found is None:
             continue
-        args = git_head(tokens)
-        if args is None:
+        name, args = found
+        what = release_refusal(name, args)
+        if what:
+            return release_deny_text(seg, what)
+        if name != "git" or not cwd_known:
             continue
         split = split_git_globals(args, cwd)
         if split is None:
@@ -619,6 +791,65 @@ def _fixtures(dirty, clean):
         ("if git reset --hard; then (deny)", "if git reset --hard; then echo ok; fi", d, True, None),
         ("exec git reset --hard (deny)", "exec git reset --hard", d, True, None),
         ("bang-prefixed, clean tree (silent)", "! git reset --hard", c, False, None),
+        # release path (rr-w1-3/-4/-8): refused on any tree, near-misses pass
+        ("git tag v1 (deny)", "git tag v0.32.0", c, True, "RELEASE-PATH"),
+        ("git tag -a v1 -m msg (deny)", "git tag -a v0.32.0 -m 'release'", c, True, None),
+        ("git tag -f v1 sha (deny)", "git tag -f v0.32.0 abc123", c, True, None),
+        ("git tag -d v1 (deny)", "git tag -d v0.32.0", c, True, "deletes"),
+        ("git tag --delete v1 (deny)", "git tag --delete v0.32.0", c, True, None),
+        ("git tag -s v1 in a chain (deny)", "git fetch && git tag -s v1.0.0 -m x", c, True, None),
+        ("git -C sub tag v1 (deny)", "git -C sub tag v1", c, True, None),
+        ("git tag non-v name (silent)", "git tag keep/wip wip", c, False, None),
+        ("git tag new pointing at v1 (silent: the name is not v*)", "git tag keep/x v0.31.0", c, False, None),
+        ("git tag -l (silent)", "git tag -l 'v*'", c, False, None),
+        ("git tag --list (silent)", "git tag --list", c, False, None),
+        ("git tag bare (silent)", "git tag", c, False, None),
+        ("git tag -v v1 (silent: verify)", "git tag -v v0.31.0", c, False, None),
+        ("git tag --contains (silent)", "git tag --contains HEAD", c, False, None),
+        ("git tag -n5 (silent)", "git tag -n5", c, False, None),
+        ("git push origin v1 (deny)", "git push origin v0.32.0", c, True, "pushes the release tag"),
+        ("git push origin refs/tags/v1 (deny)", "git push origin refs/tags/v0.32.0", c, True, None),
+        ("git push origin HEAD:refs/tags/v1 (deny)", "git push origin HEAD:refs/tags/v1", c, True, None),
+        ("git push origin tag v1 (deny)", "git push origin tag v0.32.0", c, True, None),
+        ("git push origin :v1 (deny: delete)", "git push origin :v0.32.0", c, True, None),
+        ("git push --delete origin v1 (deny)", "git push --delete origin v0.32.0", c, True, None),
+        ("git push +v1 force (deny)", "git push origin +v0.32.0", c, True, None),
+        ("git push --tags (deny)", "git push --tags", c, True, "in bulk"),
+        ("git push --follow-tags (deny)", "git push --follow-tags origin main", c, True, None),
+        ("git push --mirror (deny)", "git push --mirror backup", c, True, None),
+        ("git push branch (silent)", "git push -u origin release-readiness/release-env", c, False, None),
+        ("git push non-v tag (silent)", "git push origin keep/wip", c, False, None),
+        ("gh release create (deny)", "gh release create v0.32.0 --draft", c, True, "gh release create"),
+        ("gh release edit publish (deny)", "gh release edit v0.32.0 --draft=false", c, True, None),
+        ("gh release upload --clobber (deny)", "gh release upload v0.32.0 latest.json --clobber", c, True, None),
+        ("gh release delete-asset (deny)", "gh release delete-asset v0.32.0 latest.json", c, True, None),
+        ("gh release delete (deny)", "gh release delete v0.32.0 -y", c, True, None),
+        ("gh release -R o/r create (deny)", "gh release -R o/r create v1", c, True, None),
+        ("env-wrapped gh release create (deny)", "GH_REPO=o/r command gh release create v1", c, True, None),
+        ("gh release view (silent)", "gh release view v0.31.0", c, False, None),
+        ("gh release list (silent)", "gh release list --json tagName,isDraft", c, False, None),
+        ("gh release download (silent)", "gh release download v0.31.0 --dir out", c, False, None),
+        ("gh release --help (silent)", "gh release --help", c, False, None),
+        ("gh api -X PATCH releases/id (deny)", "gh api -X PATCH repos/o/r/releases/123 -F draft=false", c, True, "PATCH"),
+        ("gh api implicit POST -f (deny)", "gh api repos/o/r/releases -f tag_name=v1", c, True, "POST"),
+        ("gh api implicit POST --input (deny)", "gh api repos/o/r/releases/1/assets --input a.bin", c, True, None),
+        ("gh api --method=DELETE asset (deny)", "gh api --method=DELETE repos/o/r/releases/assets/9", c, True, None),
+        ("gh api -XDELETE glued (deny)", "gh api -XDELETE /repos/o/r/releases/9", c, True, None),
+        ("gh api {owner}/{repo} placeholder POST (deny)", "gh api repos/{owner}/{repo}/releases -f tag_name=v1", c, True, None),
+        ("gh api approve pending deployment (deny)",
+         "gh api repos/o/r/actions/runs/42/pending_deployments -f state=approved -F 'environment_ids[]=7'", c, True, "deployment"),
+        ("gh api graphql approveDeployments (deny)",
+         "gh api graphql -f query='mutation { approveDeployments(input: {}) { clientMutationId } }'", c, True, None),
+        ("curl POST pending_deployments (deny)",
+         "curl -X POST https://api.github.com/repos/o/r/actions/runs/42/pending_deployments -d '{}'", c, True, None),
+        ("gh api releases GET (silent)", "gh api repos/o/r/releases", c, False, None),
+        ("gh api releases -X GET with -f (silent: explicit GET)", "gh api -X GET repos/o/r/releases -f per_page=5", c, False, None),
+        ("gh api releases --jq (silent)", "gh api repos/o/r/releases/latest --jq .tag_name", c, False, None),
+        ("gh api pending_deployments GET (silent)", "gh api repos/o/r/actions/runs/42/pending_deployments", c, False, None),
+        ("gh api POST elsewhere (silent)", "gh api repos/o/r/issues -f title=x", c, False, None),
+        ("gh pr create (silent)", "gh pr create --title x --body y", c, False, None),
+        ("echo mention of gh release create (silent)", "echo 'later: gh release create v1'", c, False, None),
+        ("heredoc mention of git tag v1 (silent)", "cat > /dev/null <<'EOF'\ngit tag v1\nEOF", c, False, None),
     ]
 
 
@@ -643,7 +874,7 @@ def run_tests():
                     "hookEventName": "PreToolUse", "permissionDecision": "deny",
                     "permissionDecisionReason": reason}}))
                 ok = (envelope["hookSpecificOutput"]["permissionDecision"] == "deny"
-                      and "! git" in reason)
+                      and ("! git" in reason or "! <the command>" in reason))
                 if ok and must:
                     ok = must in reason
             print("{} {}".format("PASS" if ok else "FAIL", name))
@@ -684,6 +915,21 @@ def run_tests():
         ]:
             env = dict(os.environ, CLAUDE_PROJECT_DIR=project)
             r = subprocess.run([sys.executable, me, "--global"], input=payload,
+                               capture_output=True, text=True, env=env)
+            got = '"deny"' in r.stdout
+            ok = r.returncode == 0 and got == expect_out
+            print("{} {}".format("PASS" if ok else "FAIL", name))
+            failures += not ok
+        # The release-path rules fire in both scopes (rr-release-env-1 Q2):
+        # the user-scope copy in another repo refuses `gh release create` too.
+        payload = json.dumps({"tool_name": "Bash", "cwd": clean,
+                              "tool_input": {"command": "gh release create v1"}})
+        for name, args, expect_out in [
+            ("release rule, repo scope (deny)", [], True),
+            ("release rule, --global with no project copy (deny)", ["--global"], True),
+        ]:
+            env = dict(os.environ, CLAUDE_PROJECT_DIR=os.path.join(root, "bare"))
+            r = subprocess.run([sys.executable, me] + args, input=payload,
                                capture_output=True, text=True, env=env)
             got = '"deny"' in r.stdout
             ok = r.returncode == 0 and got == expect_out
