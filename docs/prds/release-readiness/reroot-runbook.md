@@ -451,17 +451,17 @@ While mac-dev is down, watch from odin-dev. Per seat, at its console:
    **Why the clear stays:** The root switch clears the cached voucher
    (`<state_dir>/mesh/voucher.b64`). Agora seats a relay connection in the
    slot of the voucher's root, and a proxd without R4b's guard
-   (`future/0215`) presents that file unchecked at boot, so it was admitted
-   in the old root's slot. R4b judges the cached voucher at boot against the
-   root the seat pinned, withholds another root's, and removes it. Measured
-   on loopback (§15 step 8, 2026-11-06): a seat restarted on the new root
-   with the old voucher logged `the cached relay voucher is not presented at
-   the first bind` (`it names another mesh root`); with the entitlement
-   service unreachable agora denied it `missing voucher`, it was admitted in
-   neither root's slot, and the cached voucher was gone (8a). With the new
-   root comp'd and the service reachable, it was admitted in the new root's
-   slot (8b). A proxd without R4b is not measured on this path, so clear it
-   anyway.
+   (`future/0215`) presents that file unchecked at boot, so, with the
+   entitlement service unreachable, it was admitted in the old root's slot.
+   R4b judges the cached voucher at boot against the root the seat pinned,
+   withholds another root's, and removes it. Measured on loopback (§15 step
+   8, 2026-11-06): a seat restarted on the new root with the old voucher
+   logged `the cached relay voucher is not presented at the first bind` (`it
+   names another mesh root`); with the entitlement service unreachable agora
+   denied it `missing voucher`, it was admitted in neither root's slot, and
+   the cached voucher was gone (8a). With the new root comp'd and the
+   service reachable, it was admitted in the new root's slot (8b). A proxd
+   without R4b is not measured on this path, so clear it anyway.
 4. **Start** with the same verb. On mjolnir, then confirm ONE runner with
    ONE `proxd.exe` under it (§3's row); a second runner means step 2 missed
    one: end the extra runner by PID, never the task.
@@ -591,6 +591,11 @@ overwrite, and wrong bytes at the installed paths at the read-back, with no
 restart, though the files at those paths were already overwritten.) There is
 no exit back to the old root (§13): recovery goes forward on the new root
 (operator, 2026-10-29).
+
+If the read-back fails: don't restart or reload. Re-run the two installs from
+/root/reroot-new/ and the read-back; the restart waits until it passes. Agora
+keeps serving the old root from memory meanwhile, but an unplanned restart
+would boot on the bad files.
 
 ## 11. Validation (B4 §10) and the phone backup
 

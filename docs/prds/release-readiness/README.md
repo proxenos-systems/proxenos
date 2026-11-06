@@ -731,9 +731,10 @@ restore that set with the old root artifacts before restarting on rollback.
 The kit also keeps the seat's cached relay voucher
 (`<state_dir>/mesh/voucher.b64`), and the root switch CLEARS it. A proxd
 without R4b's guard (`future/0215`) presents that file unchecked at boot,
-and agora seats a relay connection in the slot of the voucher's root, so
-such a seat was admitted in the old root's slot. R4b withholds another
-root's voucher and removes it. Measured on loopback after R4b (R4's
+and agora seats a relay connection in the slot of the voucher's root, so,
+with the entitlement service unreachable, such a seat was admitted in the
+old root's slot. R4b withholds another root's voucher and removes it.
+Measured on loopback after R4b (R4's
 rehearsal, step 8, re-run 2026-11-06, `owed/release-readiness/t1/03`): with
 the entitlement service unreachable, a seat restarted on the new root with
 the old voucher was denied `missing voucher` and admitted in neither slot

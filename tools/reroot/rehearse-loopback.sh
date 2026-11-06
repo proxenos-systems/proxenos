@@ -302,8 +302,9 @@ ok "agora's configured slot is still A (the step-2 process, pid $AGORA_PID, neve
 step "8. the forgotten clear: seat2 switched but KEEPING its A voucher"
 # The root switch clears the cached voucher (`<state_dir>/mesh/voucher.b64`);
 # this step puts the old one back. Agora seats a connection in the slot of
-# the voucher's root, so before R4b (future/0215) a seat presenting it was
-# admitted in A's slot. R4b judges the cached voucher at boot against the
+# the voucher's root, so before R4b (future/0215) a seat presenting it with
+# the entitlement service unreachable was admitted in A's slot. R4b judges
+# the cached voucher at boot against the
 # root the seat pinned and withholds another root's (`supervisor.rs`, the
 # R4b comment), and the daemon then removes it. 8a asserts that outcome with
 # the entitlement service unreachable: the WARN, agora's `missing voucher`
