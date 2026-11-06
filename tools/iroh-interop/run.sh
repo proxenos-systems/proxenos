@@ -12,31 +12,38 @@
 #              (VIOLATED);
 #   SIGKILL    the instrument did not measure: a build failed, a role never
 #              came up, a process reported versions other than its cell's,
-#              a control's dial exited with anything but CONNECT_FAILED (3)
-#              or 0, timeout(1) is missing, or the cell or control count is
+#              a control's dial exited with anything but CONNECT_TIMED_OUT
+#              (3) or 0, timeout(1) is missing, or the cell or control count is
 #              not exactly 16 / 4. An
 #              `INSTRUMENT:` line names the fault, and panoptest records
 #              instrument_error (the discriminate-doc convention).
 #
 # Matrix: relay {old,new} x acceptor {old,new} x dialer {old,new} x mode
 # {relay-only,direct}; per relay, one control per dialer: a dial to an
-# endpoint id nobody holds must fail to connect (exit CONNECT_FAILED). A cell
+# endpoint id nobody holds must time out unconnected (exit CONNECT_TIMED_OUT). A cell
 # passes only with both stream echoes, all 20 datagrams and the expected path.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-# Sources and per-run logs go to a fresh scratch dir (kilobytes). The build
-# trees go to one persistent cache per side, so a run reuses the last run's
-# dependency builds and nothing grows per run (no delete needed).
+# Sources and per-run logs go to a fresh scratch dir (kilobytes). Each side
+# builds into a persistent cache dir KEYED BY ITS SOURCES' sha256 (build.rs,
+# src/main.rs and that side's two .pinned files), and the binaries run from
+# there, never copied. A rerun of the same sources reuses its build, and a run
+# of different sources (another checkout, a probe copy) builds into its own
+# dir, so no run can execute another tree's binary. cargo's own target-dir
+# lock serializes two concurrent builds of the same sources. Nothing is
+# deleted: the cache grows by one dir per distinct source set.
 work="$(mktemp -d "${TMPDIR:-/tmp}/iroh-interop.XXXXXX")"
 cache="${IROH_INTEROP_CACHE:-$HOME/.cache/proxenos-iroh-interop}"
+sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
 pids=()
 cleanup() { for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null; done; wait 2>/dev/null; }
 trap cleanup EXIT
 instrument() { echo "INSTRUMENT: $*"; cleanup; kill -9 $$; }
 command -v timeout >/dev/null || instrument "no timeout(1) on PATH"
-# The dialer's exit status for a connection that never establishes
-# (CONNECT_FAILED in src/main.rs): the one status a negative control accepts.
-connect_failed=3
+# The dialer's exit status when no connection establishes in its 20 s bound
+# (CONNECT_TIMED_OUT in src/main.rs): the one status a negative control
+# accepts. An immediate connect error (CONNECT_ERROR, 4) is a broken dial.
+connect_timed_out=3
 
 # The two sides and the versions each must report.
 sides=(12 14)
@@ -54,14 +61,17 @@ for v in "${sides[@]}"; do
   cp "$here/build.rs" "$d/build.rs"
   cp "$here/src/main.rs" "$d/src/main.rs"
   echo ">> build v$v (--locked)"
-  (cd "$d" && CARGO_TARGET_DIR="$cache/target-v$v" cargo build --locked --quiet) \
+  key="$(cat "$here/build.rs" "$here/src/main.rs" "$here/v$v/Cargo.toml.pinned" \
+    "$here/v$v/Cargo.lock.pinned" | sha256 | cut -c1-16)"
+  target="$cache/v$v-$key"
+  (cd "$d" && CARGO_TARGET_DIR="$target" cargo build --locked --quiet) \
     || instrument "v$v failed to build"
-  cp "$cache/target-v$v/debug/peer" "$d/peer"
-  got="$("$d/peer" version)"
+  echo "$target/debug/peer" > "$work/bin-v$v"
+  got="$("$target/debug/peer" version)"
   [ "$got" = "$(want "$v")" ] || instrument "v$v reports '$got', want '$(want "$v")'"
   echo "v$v: $got"
 done
-bin() { printf '%s' "$work/v$1/peer"; }
+bin() { cat "$work/bin-v$1"; }
 has() { grep -qF -- "$2" <<<"$1" || instrument "$3: '$1' lacks '$2'"; }
 
 cells=0 passed=0 controls=0 controls_failed=0 bad=()
@@ -103,12 +113,12 @@ for r in "${sides[@]}"; do
     timeout 90 "$(bin "$d")" dial "$url" "$f" relay-only >"$f.out" 2>&1; rc=$?
     controls=$((controls+1))
     echo "CONTROL relay=v$r dialer=v$d (an unheld endpoint id) rc=$rc: $(tail -1 "$f.out")"
-    if [ "$rc" = "$connect_failed" ]; then
+    if [ "$rc" = "$connect_timed_out" ]; then
       controls_failed=$((controls_failed+1))
     elif [ "$rc" = 0 ]; then
       bad+=("CONTROL r$r d$d PASSED")
     else
-      instrument "control dial on relay v$r from v$d exited $rc, not CONNECT_FAILED ($connect_failed): $(tail -1 "$f.out")"
+      instrument "control dial on relay v$r from v$d exited $rc, not CONNECT_TIMED_OUT ($connect_timed_out): $(tail -1 "$f.out")"
     fi
   done
   kill "$rpid" 2>/dev/null; wait "$rpid" 2>/dev/null

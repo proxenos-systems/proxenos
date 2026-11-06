@@ -26,8 +26,13 @@ use iroh_relay::server::{RelayConfig, Server, ServerConfig};
 const ALPN: &[u8] = b"proxenos-interop/1";
 const STREAM_BYTES: usize = 256 * 1024;
 const DATAGRAMS: usize = 20;
-/// The dialer's exit status when the connection never establishes.
-const CONNECT_FAILED: i32 = 3;
+/// The dialer's exit status when no connection establishes within the 20 s
+/// connect bound: what a dial to an endpoint id nobody holds does (the
+/// negative control accepts this status alone).
+const CONNECT_TIMED_OUT: i32 = 3;
+/// The dialer's exit status when connect fails at once (an ALPN, relay,
+/// handshake or crypto error): a broken dial, never a valid control failure.
+const CONNECT_ERROR: i32 = 4;
 
 fn versions() -> String {
     format!(
@@ -174,23 +179,21 @@ async fn main() -> Result<()> {
             }
             let ep = endpoint(&url, relay_only).await?;
             let t0 = Instant::now();
-            // A failed connect exits CONNECT_FAILED, the one status the
-            // negative control accepts; any other failure is a different exit.
             let conn = match tokio::time::timeout(Duration::from_secs(20), ep.connect(addr, ALPN)).await {
                 Ok(Ok(conn)) => conn,
                 Ok(Err(e)) => {
-                    eprintln!("CONNECT_FAILED {}: {e}", versions());
-                    std::process::exit(CONNECT_FAILED);
+                    eprintln!("CONNECT_ERROR {}: {e}", versions());
+                    std::process::exit(CONNECT_ERROR);
                 }
                 Err(_) => {
-                    eprintln!("CONNECT_FAILED {}: no connection in 20 s", versions());
-                    std::process::exit(CONNECT_FAILED);
+                    eprintln!("CONNECT_TIMED_OUT {}: no connection in 20 s", versions());
+                    std::process::exit(CONNECT_TIMED_OUT);
                 }
             };
             let connect_ms = t0.elapsed().as_millis();
-            let mut streams = 0;
+            // Each echo returns early on failure (no RESULT line, exit 1), so
+            // the RESULT line's streams=2/2 is printed only after both passed.
             round_trip(&conn, 1).await.context("first round trip")?;
-            streams += 1;
             let dgrams = datagrams(&conn).await?;
             // Give path selection time to settle (holepunch on loopback is fast).
             let want = if relay_only { "relay" } else { "ip" };
@@ -200,19 +203,19 @@ async fn main() -> Result<()> {
             }
             let path = selected(&conn);
             round_trip(&conn, 2).await.context("second round trip (after settle)")?;
-            streams += 1;
             // Every datagram must come back: on loopback all 20 did in each of
-            // the 48 cells first measured (2026-11-05), and a loss reads as a
-            // failed cell, never as a pass.
-            let ok = path == want && dgrams == DATAGRAMS && streams == 2;
+            // the 80 cells of the five recorded runs (2026-11-05/06, record
+            // T13n's transcripts), and a loss reads as a failed cell, never as a
+            // pass.
+            let ok = path == want && dgrams == DATAGRAMS;
             println!(
-                "RESULT {} mode={} connect_ms={connect_ms} streams={streams}/2 datagrams={dgrams}/{DATAGRAMS} selected={path} want={want} ok={ok}",
+                "RESULT {} mode={} connect_ms={connect_ms} streams=2/2 datagrams={dgrams}/{DATAGRAMS} selected={path} want={want} ok={ok}",
                 versions(),
                 args[4]
             );
             conn.close(0u32.into(), b"done");
             ep.close().await;
-            ensure!(ok, "path {path} (want {want}), {dgrams}/{DATAGRAMS} datagrams or {streams}/2 streams");
+            ensure!(ok, "path {path} (want {want}) or {dgrams}/{DATAGRAMS} datagrams");
             Ok(())
         }
         _ => bail!("usage: peer version | relay <bind> | accept <url> <file> <mode> | dial <url> <file> <mode>"),

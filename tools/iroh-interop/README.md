@@ -17,11 +17,13 @@ unchanged.
   dependency graph do not read the old 1.2.0 graph as a shipped one. Neither
   side is a workspace member.
 - `run.sh`: copies each side into a scratch dir, builds it `--locked` into a
-  persistent per-side target cache (`$IROH_INTEROP_CACHE`, default
-  `~/.cache/proxenos-iroh-interop`), and runs relay × acceptor × dialer ×
-  {relay-only, direct}: 16 cells, each needing both stream echoes, all 20
-  datagrams and the expected path. Then 4 negative controls, dials to an
-  endpoint id nobody holds, which must exit CONNECT_FAILED (3). Its exit
+  persistent target dir keyed by that side's sources' sha256 (under
+  `$IROH_INTEROP_CACHE`, default `~/.cache/proxenos-iroh-interop`), and runs
+  the binaries from there. It runs relay × acceptor × dialer × {relay-only,
+  direct}: 16 cells, each needing both stream echoes, all 20 datagrams and
+  the expected path. Then 4 negative controls: dials to an endpoint id nobody
+  holds, which must time out unconnected (exit CONNECT_TIMED_OUT, 3; an
+  immediate connect error exits 4 and is an instrument fault). Its exit
   contract is in its header.
 
 Run it as panoptest's `iroh-interop-matrix` suite (cite the run id):
