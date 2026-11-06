@@ -2,9 +2,9 @@
 # (v1.0/8.6; the Linux AppImage + the both-platforms latest.json land at v1.0/10.4).
 #
 # Separate from ci.yml (which stays fast on every push/PR). This runs
-# only on a version tag (`v*`) or manual dispatch, and produces the
-# Developer ID-signed, notarized DMG with the REAL embedded AVF guest
-# image.
+# only on a version tag (`v*`) and produces the Developer ID-signed,
+# notarized DMG with the REAL embedded AVF guest image, the AppImage, the
+# proxd bundle and latest.json, all on a DRAFT Release.
 #
 # STRUCTURAL: the Linux job builds the guest image (the same
 # assets/macos-guest/build.sh that build.rs runs, but standalone — Linux
@@ -17,9 +17,19 @@
 # the pinned firecracker VMM beside proxd (assets/firecracker-vmm/fetch.sh). The empty-file
 # escape hatch in ci.yml is CI-TEST-ONLY and is never used here.
 #
-# ── Required repository secrets (founder creates these; not in the repo) ──
+# ── Signing secrets: `desktop-release` ENVIRONMENT secrets, never repo secrets ──
+# Operator ruling rr-w1-2 (2026-11-05). A repo secret is readable by any pushed
+# branch's workflow; an environment secret only by a job that names the
+# environment and passes its rules. The operator creates the environment in
+# the repo settings (Settings → Environments → desktop-release) with two rules:
+#   - deployment branches and tags: tags matching `v*` only;
+#   - required reviewer: the operator.
+# Only `release` and `appimage-linux` name it (scripts/ci-gate-table.py pins
+# that), and both wait for the reviewer. `tag-policy` runs first: a
+# production tag (vX.Y.Z) must be on main, or the run stops before the review.
+# Set each secret with `gh secret set --env desktop-release <NAME>`:
 #   APPLE_CERTIFICATE_P12_BASE64   base64 of the Developer ID Application .p12
-#       gh secret set APPLE_CERTIFICATE_P12_BASE64 < <(base64 -i DeveloperID.p12)
+#       gh secret set --env desktop-release APPLE_CERTIFICATE_P12_BASE64 < <(base64 -i DeveloperID.p12)
 #   APPLE_CERTIFICATE_PASSWORD     the .p12 export password
 #   KEYCHAIN_PASSWORD              any value — names the ephemeral CI keychain
 #   APPLE_SIGNING_IDENTITY         e.g. "Developer ID Application: Name (TEAMID)"
@@ -28,15 +38,26 @@
 #   APPLE_TEAM_ID                  the 10-char team id
 #   TAURI_SIGNING_PRIVATE_KEY      minisign private key (contents) for the updater
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD   its password
-#       (signs the .app.tar.gz + .AppImage.tar.gz → the both-platforms latest.json;
-#        the pinned pubkey + endpoint are in tauri.conf.json — see docs/build/updater.md)
+#       (signs the .app.tar.gz + .AppImage.tar.gz with --app-version → the
+#        both-platforms latest.json; the pinned pubkey, endpoint and
+#        requireSignedVersion are in tauri.conf.json — see docs/build/updater.md)
 #
-# NOTE: authored ahead of those secrets existing and not yet run (the
-# account is the founder's, and the org is out of Actions minutes for
-# now). Until the secrets are set the signing step fails fast. The
-# real-signed/notarized DMG used for the acceptance-#7 clean-machine test
-# is built locally with the same scripts/build-app-dmg-macos.sh
-# (SIGN_IDENTITY=… NOTARIZE=1).
+# ── The Release is a DRAFT (operator ruling rr-w1-7) ──
+# One job, updater-manifest, writes the Release, once, as a draft. No client
+# sees it until the operator checks it and publishes it by hand:
+# docs/build/release.md is the procedure, both the check before approving the
+# deployment and the check before publishing. A pre-release tag
+# (vX.Y.Z-rc.N) from a release branch is a rehearsal and is never published.
+# Only the operator tags, approves and publishes: agent sessions act as the
+# operator's GitHub login, so .claude/hooks/git-destructive-guard.py refuses
+# those steps from them.
+#
+# NOTE: no tag run yet. The workflow ran as branch dispatches on 2026-08-20/21
+# (docs/release-engineering-followups.md); those can no longer read the
+# secrets, and the dispatch trigger is gone. The DMG used for acceptance #7
+# and the beta's tester builds are built locally with the same scripts
+# (scripts/build-app-dmg-macos.sh SIGN_IDENTITY=… NOTARIZE=1;
+# scripts/build-app-appimage-linux.sh).
 
 name: Release
 
