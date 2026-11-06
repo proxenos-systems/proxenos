@@ -11,7 +11,9 @@ Release. No client sees anything until you publish it, because the updater endpo
 
 Only you tag, approve the deployment and publish the draft. Agent sessions run as your GitHub
 login, so `.claude/hooks/git-destructive-guard.py` refuses these steps from them: `v*` tags,
-`gh release` writes, and the deployment-approval API. It stops mistakes, not attacks. A
+`gh release` writes, the deployment-approval API, and changes to the release's own settings (the
+tag ruleset, the `desktop-release` environment, and Actions secrets and variables). It stops
+mistakes, not attacks. A
 separate agent identity is the real fix (`docs/release-engineering-followups.md`).
 
 ## Tags

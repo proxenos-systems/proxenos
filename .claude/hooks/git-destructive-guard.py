@@ -74,6 +74,13 @@
 #               uploads.github.com asset endpoint counts), and a non-GET call on
 #               `repos/<o>/<r>/git/refs/tags/v*` or on `git/refs` naming
 #               `refs/tags/v` (a tag made through the API starts release.yml).
+#   settings    the release's own settings (rr-release-env-10): a non-GET
+#               `gh api` on repos/<o>/<r>/rulesets…, …/environments… (its
+#               secrets, variables and deployment-branch policies included),
+#               …/actions/secrets…, …/actions/variables…, or
+#               orgs/<org>/actions/secrets…|variables…; and every `gh secret`
+#               and `gh variable` subcommand but `list`.  `gh ruleset` has
+#               only view/list/check and passes.
 #   curl, wget, http, xh   any call naming `pending_deployments` or
 #               `approveDeployments`, whatever its method
 # This STOPS MISTAKES, NOT ATTACKS: `sh -c`, a script file, `git update-ref
@@ -329,6 +336,13 @@ GH_API_GUARDED = re.compile(
     r"^repos/[^/]+/[^/]+/(?:releases(?:/|$)|actions/runs/[^/]+/pending_deployments/?$)")
 GH_API_TAG_REF = re.compile(r"^repos/[^/]+/[^/]+/git/refs/tags/v")
 GH_API_REFS = re.compile(r"^repos/[^/]+/[^/]+/git/refs/?$")
+# The release's own settings: the tag ruleset, the desktop-release environment
+# (its reviewer, its tag rule, its secrets), and repo/org Actions secrets and
+# variables (operator ruling rr-release-env-10 (2)).
+GH_API_SETTINGS = re.compile(
+    r"^(?:repos/[^/]+/[^/]+/(?:rulesets|environments|actions/secrets|actions/variables)"
+    r"|orgs/[^/]+/actions/(?:secrets|variables))(?:/|$)")
+GH_SETTINGS_READS = {"list", "ls"}
 HTTP_TOOLS = {"curl", "wget", "http", "https", "xh"}
 APPROVAL_MARKERS = ("pending_deployments", "approveDeployments")
 RELEASE_ESCAPE = (
@@ -455,6 +469,8 @@ def gh_api_refusal(args):
         what = ("approves or rejects a waiting deployment"
                 if "pending_deployments" in path else "writes a Release")
         return "{} ({} {})".format(what, method, path)
+    if method != "GET" and GH_API_SETTINGS.match(path):
+        return "changes the release settings ({} {})".format(method, path)
     # A `v*` tag made, moved or deleted through the refs API starts release.yml
     # exactly as `git push origin v1` does.
     if method != "GET" and (
@@ -483,6 +499,10 @@ def release_refusal(name, args):
         if pos[:1] == ["release"]:
             if len(pos) > 1 and pos[1] not in GH_RELEASE_READS:
                 return "runs `gh release {}`".format(pos[1])
+            return None
+        if pos[:1] in (["secret"], ["variable"]):
+            if len(pos) > 1 and pos[1] not in GH_SETTINGS_READS:
+                return "runs `gh {} {}` (only the operator changes the release's secrets and variables)".format(pos[0], pos[1])
             return None
         if pos[:1] == ["api"]:
             return gh_api_refusal(args[args.index("api") + 1:])
@@ -926,6 +946,36 @@ def _fixtures(dirty, clean):
         ("gh api uploads host asset POST (deny)",
          "gh api -X POST 'https://uploads.github.com/repos/o/r/releases/1/assets?name=latest.json' --input latest.json",
          c, True, "writes a Release"),
+        # release settings (rr-release-env-10): writes refused, reads pass
+        ("gh api PUT ruleset (deny)", "gh api -X PUT repos/o/r/rulesets/7 --input off.json", c, True, "release settings"),
+        ("gh api DELETE ruleset (deny)", "gh api -X DELETE repos/o/r/rulesets/7", c, True, None),
+        ("gh api POST ruleset implicit (deny)", "gh api repos/o/r/rulesets -f name=x", c, True, None),
+        ("gh api PUT environment (deny)", "gh api -X PUT repos/o/r/environments/desktop-release --input env.json", c, True, None),
+        ("gh api DELETE env branch policy (deny)",
+         "gh api -X DELETE repos/o/r/environments/desktop-release/deployment-branch-policies/3", c, True, None),
+        ("gh api PUT env secret (deny)", "gh api -X PUT repos/o/r/environments/desktop-release/secrets/TAURI_SIGNING_PRIVATE_KEY -f encrypted_value=x -f key_id=1", c, True, None),
+        ("gh api PUT repo secret (deny)", "gh api -X PUT repos/o/r/actions/secrets/APPLE_ID -f encrypted_value=x", c, True, None),
+        ("gh api POST repo variable (deny)", "gh api repos/o/r/actions/variables -f name=X -f value=1", c, True, None),
+        ("gh api PUT org secret (deny)", "gh api -X PUT orgs/o/actions/secrets/APPLE_ID -f encrypted_value=x", c, True, None),
+        ("gh api PATCH org variable (deny)", "gh api -X PATCH orgs/o/actions/variables/X -f value=2", c, True, None),
+        ("gh secret set --env (deny)", "gh secret set --env desktop-release TAURI_SIGNING_PRIVATE_KEY < key", c, True, "gh secret set"),
+        ("gh secret delete (deny)", "gh secret delete APPLE_ID", c, True, None),
+        ("gh secret set -R (deny)", "gh secret -R o/r set APPLE_ID --body x", c, True, None),
+        ("gh variable set (deny)", "gh variable set X --body 1", c, True, None),
+        ("gh variable delete (deny)", "gh variable delete X", c, True, None),
+        ("gh secret list (silent)", "gh secret list", c, False, None),
+        ("gh secret list --env (silent)", "gh secret list --env desktop-release", c, False, None),
+        ("gh variable list (silent)", "gh variable list", c, False, None),
+        ("gh ruleset view (silent)", "gh ruleset view 7", c, False, None),
+        ("gh ruleset check (silent)", "gh ruleset check main", c, False, None),
+        ("gh api GET rulesets (silent)", "gh api repos/o/r/rulesets", c, False, None),
+        ("gh api GET environment (silent)", "gh api repos/o/r/environments/desktop-release", c, False, None),
+        ("gh api GET env secrets (silent)", "gh api repos/o/r/environments/desktop-release/secrets", c, False, None),
+        ("gh api GET repo secrets (silent)", "gh api repos/o/r/actions/secrets", c, False, None),
+        ("gh api GET repo variables (silent)", "gh api repos/o/r/actions/variables", c, False, None),
+        ("gh api GET org secrets (silent)", "gh api orgs/o/actions/secrets", c, False, None),
+        ("gh api GET org-secrets for repo (silent)", "gh api repos/o/r/actions/organization-secrets --jq '.secrets[].name'", c, False, None),
+        ("gh api POST actions/runs rerun (silent: not settings)", "gh api -X POST repos/o/r/actions/runs/42/rerun", c, False, None),
         ("gh api releases GET (silent)", "gh api repos/o/r/releases", c, False, None),
         ("gh api releases -X GET with -f (silent: explicit GET)", "gh api -X GET repos/o/r/releases -f per_page=5", c, False, None),
         ("gh api releases --jq (silent)", "gh api repos/o/r/releases/latest --jq .tag_name", c, False, None),
