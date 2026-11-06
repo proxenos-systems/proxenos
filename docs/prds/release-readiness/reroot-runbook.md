@@ -193,12 +193,22 @@ Per proxd seat:
    repository (README §Data inventory: local secrets stay local).
    `seat-switch.sh` re-checks the captured digests, so a kit taken before a
    later change refuses (re-capture rather than force).
-6. **fsn1's live settings, recorded now** (operator-run on fsn1): the live
-   paths from `/etc/proxenos-agora/agora.toml` (`root_pub`,
-   `boot_snapshot`) **(verify)**, which §10 installs over;
-   `systemctl cat proxenos-agora`; and the live `[relay.entitlement]`
-   voucher/grace settings (§12 needs them). No restore script: rollback
-   stops before §10 (§13), so fsn1 never goes back to the old root.
+6. **fsn1's live settings, recorded now** (operator-run on fsn1, read-only):
+   ```sh
+   ssh root@<fsn1> 'systemctl cat proxenos-agora' > ~/reroot-evidence/fsn1-agora-unit.txt
+   ```
+   Its `ExecStart` line names agora's config: `--config <path>`. Then, from
+   that file:
+   ```sh
+   ssh root@<fsn1> 'grep -E "^(root_pub|boot_snapshot) *=" <the --config path>' \
+     > ~/reroot-evidence/fsn1-agora-paths.txt
+   ```
+   EXPECT two lines, each an absolute path; anything else: stop and ask.
+   §10 installs the new root and boot snapshot AT THESE PATHS, and checks
+   them again before it restarts. Also record the live `[relay.entitlement]`
+   voucher/grace settings from the same file (§12 needs them). No restore
+   script: rollback stops before §10 (§13), so fsn1 never goes back to the
+   old root.
 
 ## 4. The new root, and the phone gate
 
@@ -540,32 +550,47 @@ HARD on a boot snapshot that does not verify (B4 §9). Stage the new files
 with a digest file written on the Mac, check them against it on fsn1, then
 install both in one restart:
 
+Set `C`, `R` and `S` on the Mac from §3.6's records: the `--config` path,
+and the `root_pub` and `boot_snapshot` paths in `fsn1-agora-paths.txt`.
+
 ```sh
-ssh root@<fsn1> 'mkdir -p -m 0700 /root/reroot-new' \
+ssh root@<fsn1> 'grep -E "^(root_pub|boot_snapshot) *=" '"$C" \
+  | diff ~/reroot-evidence/fsn1-agora-paths.txt - \
+&& ssh root@<fsn1> 'mkdir -p -m 0700 /root/reroot-new' \
+&& DR=$(shasum -a 256 <new root-pub.sec1> | cut -d' ' -f1) \
+&& DS=$(shasum -a 256 ~/reroot-evidence/snapshot-$E2.bin | cut -d' ' -f1) \
 && printf '%s  /root/reroot-new/root-pub.sec1\n%s  /root/reroot-new/snapshot-%s.bin\n' \
-  "$(shasum -a 256 <new root-pub.sec1> | cut -d' ' -f1)" \
-  "$(shasum -a 256 ~/reroot-evidence/snapshot-$E2.bin | cut -d' ' -f1)" "$E2" \
-  > ~/reroot-evidence/fsn1-sha256.txt \
+  "$DR" "$DS" "$E2" > ~/reroot-evidence/fsn1-sha256.txt \
+&& printf '%s  %s\n%s  %s\n' "$DR" "$R" "$DS" "$S" > ~/reroot-evidence/fsn1-installed-sha256.txt \
 && scp <new root-pub.sec1> ~/reroot-evidence/snapshot-$E2.bin ~/reroot-evidence/fsn1-sha256.txt \
-  root@<fsn1>:/root/reroot-new/ \
+  ~/reroot-evidence/fsn1-installed-sha256.txt root@<fsn1>:/root/reroot-new/ \
 && ssh root@<fsn1> 'sha256sum -c --strict /root/reroot-new/fsn1-sha256.txt && \
-  install -o proxenos -g proxenos -m 0600 /root/reroot-new/root-pub.sec1 /etc/proxenos-agora/root-pub.sec1 && \
-  install -o proxenos -g proxenos -m 0600 /root/reroot-new/snapshot-'$E2'.bin /etc/proxenos-agora/snapshot.bin && \
+  install -o proxenos -g proxenos -m 0600 /root/reroot-new/root-pub.sec1 '"$R"' && \
+  install -o proxenos -g proxenos -m 0600 /root/reroot-new/snapshot-'$E2'.bin '"$S"' && \
+  sha256sum -c --strict /root/reroot-new/fsn1-installed-sha256.txt && \
   systemctl restart proxenos-agora'
 ```
 
 EXPECT `boot-seeded slot loaded (hosted) members=N epoch=$E2
 policy=Production`, the relay and coordinator up, and every new-root seat
-re-admitted as a member of the boot slot (rehearsed, §15 step 10). The
-chain stops at its first failure. A mistyped or unreadable file on the Mac
-stops it at `scp`, before fsn1 is touched. On fsn1, `sha256sum -c --strict`
-runs before the first `install`, so a wrong or partial file, or a malformed
-digest line, stops it before anything is overwritten. (Checked 2026-10-29 by
-running this block as written under bash and zsh, with `ssh`, `scp`,
-`install` and `systemctl` as local stand-ins and macOS's `sha256sum`; GNU's
-on fsn1 is assumed to behave the same until its first run on a relay, W2's,
-§15.) There is no exit back to the old root (§13): recovery goes forward on
-the new root (operator, 2026-10-29).
+re-admitted as a member of the boot slot (rehearsed, §15 step 10). The chain
+stops at its first failure. The first link re-reads the live config's two
+path lines and diffs them against §3.6's record, so a config that moved
+since §3.6 stops the chain before fsn1 is touched. The last check before the
+restart reads the new bytes back at the paths the config names. A mistyped
+or unreadable file on the Mac stops it at `scp`, before fsn1 is touched. On
+fsn1, `sha256sum -c --strict` runs before the first `install`, so a wrong or
+partial file, or a malformed digest line, stops it before anything is
+overwritten. (Checked 2026-10-29 by running this block as written under bash
+and zsh, with `ssh`, `scp`, `install` and `systemctl` as local stand-ins and
+macOS's `sha256sum`; GNU's on fsn1 is assumed to behave the same until its
+first run on a relay, W2's, §15. Re-checked 2026-11-06 after the path
+change, the same way, with `sha256sum` also a stand-in: a config that moved
+since §3.6 stopped at the diff, a corrupted staged file before any
+overwrite, and wrong bytes at the installed paths at the read-back, with no
+restart, though the files at those paths were already overwritten.) There is
+no exit back to the old root (§13): recovery goes forward on the new root
+(operator, 2026-10-29).
 
 ## 11. Validation (B4 §10) and the phone backup
 
@@ -637,7 +662,13 @@ forward on the new root (operator, 2026-10-29).
 If W3 cannot start by D − 8, for any reason, re-mint on the OLD root by
 D − 7 (the owed-by; README §Dating holds the current dates) with
 the old app (30-day certs: 0130's change bites only when a phone on the new
-build signs):
+build signs).
+
+**STOP if §3.2 recorded any `revoked_device_uuids`.** This command passes
+every `members[]` uuid as `--existing`, and `members[]` still holds revoked
+certs (§3.2), so a revoked device would be re-minted. Check first:
+`jq '.revoked_device_uuids | length' ~/reroot-evidence/dump-old.json` —
+EXPECT `0`; any other answer: stop and ask.
 
 ```sh
 "$SPIKE/mesh-root" compose-request --installed <installed snapshot.bin> \
