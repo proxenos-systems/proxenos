@@ -59,8 +59,8 @@
 #               pass: -l/--list, -v/--verify, -n, --contains, --points-at,
 #               --merged, --no-merged, and bare `git tag`)
 #   git push    --tags, --follow-tags, --mirror, or a refspec with a
-#               `v<digit>…`, `refs/tags/v*` or `tags/v*` side, or a glob
-#               covering refs/tags/ (`:v1` and `--delete v1` included).  A
+#               `v<digit>…`, `refs/tags/v*` or `tags/v*` side, `tag v*`, or
+#               a glob covering refs/tags/ (`:v1` and `--delete v1` included).  A
 #               bare `vllm-tool` is a branch.
 #   gh release  every subcommand but the reads `view`, `list`/`ls`,
 #               `download`: an allow-list, so a new write subcommand is
@@ -69,18 +69,21 @@
 #               `repos/<o>/<r>/actions/runs/<id>/pending_deployments` (the
 #               approval of a waiting deployment).  The method is -X/--method
 #               if given, else POST when any of -f/-F/--field/--raw-field/
-#               --input is given (gh's own rule), else GET.  `gh api graphql`
-#               naming `approveDeployments` too (any host, so the
-#               uploads.github.com asset endpoint counts), and a non-GET call on
+#               --input is given (gh's own rule), else GET.  Any host, so
+#               the uploads.github.com asset endpoint counts.  `gh api
+#               graphql` (or `/graphql`, or a full URL) naming
+#               `approveDeployments`, or a create/update/deleteRef naming
+#               `refs/tags/v`; and a non-GET call on
 #               `repos/<o>/<r>/git/refs/tags/v*` or on `git/refs` naming
 #               `refs/tags/v` (a tag made through the API starts release.yml).
 #   settings    the release's own settings (rr-release-env-10): a non-GET
 #               `gh api` on repos/<o>/<r>/rulesets…, …/environments… (its
 #               secrets, variables and deployment-branch policies included),
 #               …/actions/secrets…, …/actions/variables…, or
-#               orgs/<org>/actions/secrets…|variables…; and every `gh secret`
-#               and `gh variable` subcommand but `list`.  `gh ruleset` has
-#               only view/list/check and passes.
+#               orgs/<org>/rulesets…|actions/secrets…|actions/variables…; and
+#               every `gh secret` and `gh variable` subcommand but `list` and
+#               `gh variable get`.  `gh ruleset` has only view/list/check and
+#               passes.
 #   curl, wget, http, xh   any call naming `pending_deployments` or
 #               `approveDeployments`, whatever its method
 # This STOPS MISTAKES, NOT ATTACKS: `sh -c`, a script file, `git update-ref
@@ -324,7 +327,7 @@ TAG_LIST_SHORTS = {"l", "v", "n"}
 TAG_LIST_LONGS = {"--list", "--verify", "--contains", "--no-contains",
                   "--points-at", "--merged", "--no-merged"}
 TAG_VALUE_FLAGS = {"-m", "-F", "-u", "--message", "--file", "--local-user",
-                   "--cleanup", "--format", "--sort"}
+                   "--cleanup", "--format", "--sort", "--trailer"}
 PUSH_TAG_FLAGS = {"--tags", "--follow-tags", "--mirror"}
 PUSH_VALUE_FLAGS = {"--repo", "-o", "--push-option", "--receive-pack", "--exec"}
 GH_RELEASE_READS = {"view", "list", "ls", "download"}
@@ -341,8 +344,9 @@ GH_API_REFS = re.compile(r"^repos/[^/]+/[^/]+/git/refs/?$")
 # variables (operator ruling rr-release-env-10 (2)).
 GH_API_SETTINGS = re.compile(
     r"^(?:repos/[^/]+/[^/]+/(?:rulesets|environments|actions/secrets|actions/variables)"
-    r"|orgs/[^/]+/actions/(?:secrets|variables))(?:/|$)")
-GH_SETTINGS_READS = {"list", "ls"}
+    r"|orgs/[^/]+/(?:rulesets|actions/secrets|actions/variables))(?:/|$)")
+# `get` exists only on `gh variable`; it reads one variable.
+GH_SETTINGS_READS = {"list", "ls", "get"}
 HTTP_TOOLS = {"curl", "wget", "http", "https", "xh"}
 APPROVAL_MARKERS = ("pending_deployments", "approveDeployments")
 RELEASE_ESCAPE = (
@@ -425,7 +429,12 @@ def git_push_refusal(args):
     # refspec.
     has_repo = "--repo" in longs
     hits = []
-    for refspec in (pos if has_repo else pos[1:]):
+    refspecs = pos if has_repo else pos[1:]
+    for k, refspec in enumerate(refspecs):
+        # `tag <name>` means refs/tags/<name>: any `v*` name is a release tag.
+        if k > 0 and refspecs[k - 1] == "tag" and refspec.startswith("v"):
+            hits.append(refspec)
+            continue
         hits += [side for side in refspec.split(":") if side and is_v_tag(side)]
     if hits:
         return "pushes the release tag {}".format(", ".join(hits))
@@ -457,13 +466,16 @@ def gh_api_refusal(args):
         i += 1
     if endpoint is None:
         return None
-    if endpoint == "graphql":
-        if any("approveDeployments" in a for a in args):
-            return "approves a waiting deployment (GraphQL approveDeployments)"
-        return None
     # Any host: the asset-upload endpoint lives on uploads.github.com.
     path = re.sub(r"^https?://[^/]+/", "", endpoint).lstrip("/")
     path = path.split("?", 1)[0]
+    if path in ("graphql", "api/graphql"):  # `/graphql` and the GHES spelling too
+        if any("approveDeployments" in a for a in args):
+            return "approves a waiting deployment (GraphQL approveDeployments)"
+        if (any(re.search(r"\b(?:create|update|delete)Ref\b", a) for a in args)
+                and any("refs/tags/v" in a for a in args)):
+            return "writes the release tag ref (GraphQL ref mutation)"
+        return None
     method = (method or ("POST" if body else "GET")).upper()
     if method != "GET" and GH_API_GUARDED.match(path):
         what = ("approves or rejects a waiting deployment"
@@ -930,6 +942,19 @@ def _fixtures(dirty, clean):
         ("gh api {owner}/{repo} placeholder POST (deny)", "gh api repos/{owner}/{repo}/releases -f tag_name=v1", c, True, None),
         ("gh api approve pending deployment (deny)",
          "gh api repos/o/r/actions/runs/42/pending_deployments -f state=approved -F 'environment_ids[]=7'", c, True, "deployment"),
+        ("gh api /graphql approveDeployments (deny)",
+         "gh api /graphql -f query='mutation { approveDeployments(input: {}) { clientMutationId } }'", c, True, None),
+        ("gh api https graphql approveDeployments (deny)",
+         "gh api https://api.github.com/graphql -f query='mutation { approveDeployments(input: {}) { x } }'", c, True, None),
+        ("gh api graphql createRef refs/tags/v1 (deny)",
+         "gh api graphql -f query='mutation { createRef(input: {name: \"refs/tags/v0.32.0\"}) { x } }'", c, True, "tag ref"),
+        ("gh api graphql createRef branch (silent)",
+         "gh api graphql -f query='mutation { createRef(input: {name: \"refs/heads/wip\"}) { x } }'", c, False, None),
+        ("gh api graphql query (silent)", "gh api graphql -f query='{ viewer { login } }'", c, False, None),
+        ("git push origin tag v-word (deny)", "git push origin tag vnext", c, True, None),
+        ("git tag --trailer value (silent)", "git tag -a --trailer v1 keep/x -m m", c, False, None),
+        ("gh variable get (silent)", "gh variable get X", c, False, None),
+        ("gh api DELETE org ruleset (deny)", "gh api -X DELETE orgs/o/rulesets/3", c, True, None),
         ("gh api graphql approveDeployments (deny)",
          "gh api graphql -f query='mutation { approveDeployments(input: {}) { clientMutationId } }'", c, True, None),
         ("curl POST pending_deployments (deny)",

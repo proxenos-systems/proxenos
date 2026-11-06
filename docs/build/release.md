@@ -93,10 +93,11 @@ The first line must print exactly one release, with `isDraft` true.
    - its `version` is `<X.Y.Z>`;
    - each platform's `signature` equals the matching `.sig` file, byte for byte;
    - each `url` is this release's download URL for the matching tarball.
-3. **The signatures.** Build verifier B once, from a checkout:
+3. **The signatures.** Build verifier B once, from a checkout whose root is `$CHECKOUT` (the
+   download directory above stays the working directory):
 
-       cargo build --release --offline --manifest-path tools/release/updater-verify/Cargo.toml
-       PUBKEY="$(jq -r .plugins.updater.pubkey app/src-tauri/tauri.conf.json)"
+       updater-verify() { cargo run -q --release --offline --manifest-path "$CHECKOUT/tools/release/updater-verify/Cargo.toml" -- "$@"; }
+       PUBKEY="$(jq -r .plugins.updater.pubkey "$CHECKOUT/app/src-tauri/tauri.conf.json")"
 
    Then, for each tarball `T` (`Proxenos.app.tar.gz` and the `.AppImage.tar.gz`):
 
