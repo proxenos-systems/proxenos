@@ -1,0 +1,30 @@
+# T13n: the cargo-deny advisory-visibility fixture (2026-11-05, mac-dev, cargo-deny 0.19.8)
+# fixture advisory (a local advisory-db, db-urls https://fixture.invalid/advisory-db, --disable-fetch):
+#   ```toml
+#   [advisory]
+#   id = "RUSTSEC-2099-0001"
+#   package = "iroh"
+#   date = "2099-01-01"
+#   title = "FIXTURE: rr-iroh-bump advisory-visibility probe (not a real advisory)"
+#   url = "https://example.invalid/fixture"
+#   categories = ["denial-of-service"]
+#   keywords = ["fixture"]
+#   
+#   [versions]
+#   patched = []
+#   ```
+#   
+#   # FIXTURE: rr-iroh-bump advisory-visibility probe
+#   
+#   Every published iroh version matches; a deny run that reports this advisory
+#   can see the iroh package in its lock.
+# command, per tree: cargo deny --locked --manifest-path <tree>/Cargo.toml check --config <deny.toml + the fixture db> --disable-fetch advisories
+# branch = this worktree's uncommitted tree c588d248 (registry iroh 1.4.1); main = the primary checkout at 1624ec3b (path-patched iroh 1.2.0)
+== branch 1624ec3b (working tree; iroh registry entries in lock: 1)
+   1     ├ Advisory: https://rustsec.org/advisories/RUSTSEC-2099-0001
+   1     ├ Every published iroh version matches; a deny run that reports this advisory
+   1     ├ ID: RUSTSEC-2099-0001
+   1     ├ iroh v1.4.1
+   1 advisories FAILED
+== main 1624ec3b (working tree; iroh registry entries in lock: 0)
+   1 advisories ok

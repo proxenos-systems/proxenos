@@ -4901,6 +4901,52 @@ mac-dev, odin and mjolnir.)*
       368f0bfe..f4ef8487 (run 41969561184). No MAJOR in either PR round, and the review is
       closed at the cap.
 
+*Close texts (2026-11-05, release-readiness/T13n — the referenced form, as T13m's block above:
+the items below are indexed by `results/T13n.jsonl`, registered in
+`results/evidence-registry.json`. Branch `release-readiness/iroh-bump` from main 1624ec3b. The
+items' fates are recorded in their own headers. This block records what shipped and the evidence.
+future/0121 stays Open for its Part B, and future/0172 stays Open for `p9`. panoptest 0.6.0-dev
+on odin, under fleet-lock, and on mac-dev, under its lock.)*
+
+- **future/0121 — Part A: the path-open retry spin is cured by upstream iroh 1.4.1, and the vendor is gone**
+  - **What shipped** (rr-iroh-bump, 2026-11-05): `iroh = "1.4.1"`, a caret floor, replaces the
+    vendored, patched `=1.2.0`. `third_party/iroh`, its patch and the `[patch.crates-io]` entry
+    are deleted. Upstream's n0-computer/iroh#4551 (in 1.4.0 and 1.4.1, not 1.3.0) is the same
+    one-line dedup the vendor carried, `remote_state.rs:1086` in 1.4.1. The lock was diffed by
+    edges, and every unforced flip was rebound (the bump commit's body lists them). Normative
+    text: `invariants.md`, the iroh bullet, and `.claude/rules/mesh.md`.
+  - **The pin, proved to discriminate** (`relay_outage_does_not_spin`, panoptest
+    `discriminate-ignored`, odin, tree c588d248): splice S1 (`778d13b07daee287`: registry iroh
+    1.2.0, no patch): discriminate `20261105-225741Z-3207751-000000` MET, 1 selected / 1
+    failed (220 % of one core at `[relay-down 29]`); control `20261105-230054Z-3222809-000000`
+    VIOLATED, 1 selected / 1 passed (registry 1.4.1).
+  - **A mixed fleet interoperates** (`tools/iroh-interop`, panoptest `iroh-interop-matrix`,
+    mac-dev under its lock, a clean checkout of 58a4ec9d): `20261106-000458Z-15478-000000` MET,
+    `SUMMARY cells=16 passed=16 controls=4 controls_failed=4` (transcript beside the record).
+    panoptest labels it WEAK evidence because the generic parser reads the exit code only, so the
+    SUMMARY line and its 16 per-cell RESULT lines are the per-cell evidence. The 1.2.0 side pins
+    iroh 1.2.0 / noq 1.3.0 / iroh-relay 1.2.0, main's lock, and the 1.4.1 side pins 1.4.1 / 1.4.0
+    / 1.4.1, the branch's. Each role's reported versions are asserted per cell. The relay-1.4.1
+    cells cover 1.2.0 seats through a 1.4.1 relay, relay-only and direct. That is the post-merge
+    fsn1 rebuild the operator accepted (rr-iroh-bump-3). The instrument cannot read a broken run
+    as a pass: a build that fails, and an expected version that differs from the one a build
+    reports, each end in `INSTRUMENT:` and SIGKILL (status 137, probed on scratch copies). Three
+    earlier runs on uncommitted trees are informational only: a plain-script run (16/16, 4/4),
+    `20261105-234257Z-60038-000000` (MET, before the manifests were renamed `.pinned`) and
+    `20261105-234621Z-69538-000000` (MET, the committed bytes, before the commit).
+  - **Deviation:** "a selfhost seat has ridden a real relay outage quietly" is met on the
+    vendored guard (the 0.27.2 soak; the same code), not yet on a 1.4.1 build. No seat runs one:
+    the rollout is the operator's separate call. A spin on the first 1.4.1 seat reopens Part A.
+  - **Part B is unchanged on 1.4.1:** `local_twin::a_live_relay_auth_swap_never_re_authenticates`
+    and its two siblings pass on registry 1.4.1, so the rebind stays the cure.
+- **future/0172 — iroh is visible to `cargo deny check advisories`: PARTLY MET, `p9` keeps the blind spot**
+  - **What shipped:** iroh resolves from crates.io, so no path patch hides it.
+  - **Proved with a fixture** (cargo-deny 0.19.8, a local advisory-db whose one advisory names
+    every iroh version): `cargo deny check advisories` FAILS on this branch's lock and names
+    iroh 1.4.1. It passes on main 1624ec3b's path-patched lock. Transcript:
+    `results/transcripts/T13n/deny-fixture.txt`.
+  - `p9` stays vendored and invisible to the lane: the note stays Open for it.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record

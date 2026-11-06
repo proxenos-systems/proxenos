@@ -1,0 +1,27 @@
+>> build v12 (--locked)
+v12: iroh=1.2.0 noq=1.3.0 iroh-relay=1.2.0
+>> build v14 (--locked)
+v14: iroh=1.4.1 noq=1.4.0 iroh-relay=1.4.1
+== READY http://127.0.0.1:<port> iroh=1.2.0 noq=1.3.0 iroh-relay=1.2.0
+relay=v12 acceptor=v12 dialer=v12 rc=0 RESULT iroh=1.2.0 noq=1.3.0 iroh-relay=1.2.0 mode=relay-only connect_ms=9 streams=2/2 datagrams=20/20 selected=relay want=relay ok=true
+relay=v12 acceptor=v12 dialer=v12 rc=0 RESULT iroh=1.2.0 noq=1.3.0 iroh-relay=1.2.0 mode=direct connect_ms=5 streams=2/2 datagrams=20/20 selected=ip want=ip ok=true
+relay=v12 acceptor=v12 dialer=v14 rc=0 RESULT iroh=1.4.1 noq=1.4.0 iroh-relay=1.4.1 mode=relay-only connect_ms=11 streams=2/2 datagrams=20/20 selected=relay want=relay ok=true
+relay=v12 acceptor=v12 dialer=v14 rc=0 RESULT iroh=1.4.1 noq=1.4.0 iroh-relay=1.4.1 mode=direct connect_ms=6 streams=2/2 datagrams=20/20 selected=ip want=ip ok=true
+relay=v12 acceptor=v14 dialer=v12 rc=0 RESULT iroh=1.2.0 noq=1.3.0 iroh-relay=1.2.0 mode=relay-only connect_ms=14 streams=2/2 datagrams=20/20 selected=relay want=relay ok=true
+relay=v12 acceptor=v14 dialer=v12 rc=0 RESULT iroh=1.2.0 noq=1.3.0 iroh-relay=1.2.0 mode=direct connect_ms=5 streams=2/2 datagrams=20/20 selected=ip want=ip ok=true
+relay=v12 acceptor=v14 dialer=v14 rc=0 RESULT iroh=1.4.1 noq=1.4.0 iroh-relay=1.4.1 mode=relay-only connect_ms=8 streams=2/2 datagrams=20/20 selected=relay want=relay ok=true
+relay=v12 acceptor=v14 dialer=v14 rc=0 RESULT iroh=1.4.1 noq=1.4.0 iroh-relay=1.4.1 mode=direct connect_ms=5 streams=2/2 datagrams=20/20 selected=ip want=ip ok=true
+CONTROL relay=v12 dialer=v12 (an unheld endpoint id) rc=1:     deadline has elapsed
+CONTROL relay=v12 dialer=v14 (an unheld endpoint id) rc=1:     deadline has elapsed
+== READY http://127.0.0.1:<port> iroh=1.4.1 noq=1.4.0 iroh-relay=1.4.1
+relay=v14 acceptor=v12 dialer=v12 rc=0 RESULT iroh=1.2.0 noq=1.3.0 iroh-relay=1.2.0 mode=relay-only connect_ms=7 streams=2/2 datagrams=20/20 selected=relay want=relay ok=true
+relay=v14 acceptor=v12 dialer=v12 rc=0 RESULT iroh=1.2.0 noq=1.3.0 iroh-relay=1.2.0 mode=direct connect_ms=5 streams=2/2 datagrams=20/20 selected=ip want=ip ok=true
+relay=v14 acceptor=v12 dialer=v14 rc=0 RESULT iroh=1.4.1 noq=1.4.0 iroh-relay=1.4.1 mode=relay-only connect_ms=8 streams=2/2 datagrams=20/20 selected=relay want=relay ok=true
+relay=v14 acceptor=v12 dialer=v14 rc=0 RESULT iroh=1.4.1 noq=1.4.0 iroh-relay=1.4.1 mode=direct connect_ms=4 streams=2/2 datagrams=20/20 selected=ip want=ip ok=true
+relay=v14 acceptor=v14 dialer=v12 rc=0 RESULT iroh=1.2.0 noq=1.3.0 iroh-relay=1.2.0 mode=relay-only connect_ms=10 streams=2/2 datagrams=20/20 selected=relay want=relay ok=true
+relay=v14 acceptor=v14 dialer=v12 rc=0 RESULT iroh=1.2.0 noq=1.3.0 iroh-relay=1.2.0 mode=direct connect_ms=5 streams=2/2 datagrams=20/20 selected=ip want=ip ok=true
+relay=v14 acceptor=v14 dialer=v14 rc=0 RESULT iroh=1.4.1 noq=1.4.0 iroh-relay=1.4.1 mode=relay-only connect_ms=8 streams=2/2 datagrams=20/20 selected=relay want=relay ok=true
+relay=v14 acceptor=v14 dialer=v14 rc=0 RESULT iroh=1.4.1 noq=1.4.0 iroh-relay=1.4.1 mode=direct connect_ms=5 streams=2/2 datagrams=20/20 selected=ip want=ip ok=true
+CONTROL relay=v14 dialer=v12 (an unheld endpoint id) rc=1:     deadline has elapsed
+CONTROL relay=v14 dialer=v14 (an unheld endpoint id) rc=1:     deadline has elapsed
+SUMMARY cells=16 passed=16 controls=4 controls_failed=4
