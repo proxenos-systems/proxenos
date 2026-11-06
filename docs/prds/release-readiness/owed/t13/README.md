@@ -119,7 +119,7 @@
 
 **[58](./58-the-self-hosted-linux-guests-pre-job-floor-is-below-one-linux-jobs-need.md)** the self-hosted linux guests' pre-job floor is below one linux job's need — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t13/59: unfiled -->
+**[59](./59-proxd-bundles-and-the-linux-appimage-ship-licence-texts-for-firecracker-only.md)** proxd bundles and the Linux AppImage ship licence texts for Firecracker only — Owed · defect · medium · cost.
 
 <!-- owed/release-readiness/t13/60: unfiled -->
 
