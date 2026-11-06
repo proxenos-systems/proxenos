@@ -109,6 +109,10 @@
     "T13m": {
       "id_pattern": "future/\\d{4}",
       "anchor": "*Close texts (2026-11-04, release-readiness/T13m — "
+    },
+    "T13n": {
+      "id_pattern": "future/\\d{4}",
+      "anchor": "*Close texts (2026-11-05, release-readiness/T13n — "
     }
   }
 }
