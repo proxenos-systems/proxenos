@@ -44,11 +44,15 @@ the merge that added the release rules has none of them.
   release, so `gh` only reports that it wasn't found.
 
 Also before the first tag, the secrets: none of the nine signing secrets may be a repository
-secret.
+secret or an organization secret shared with this repository.
 - `gh secret list` (no `--env`) must name none of them. Delete any it does name with
   `gh secret delete <NAME>`.
-- Why: every workflow on any pushed ref can read a repository secret. A leftover one would let a
-  tag on a commit older than the release-env merge sign, and publish a non-draft Release.
+- `gh api repos/proxenos-systems/proxenos/actions/organization-secrets --jq '.secrets[].name'`
+  must name none of them either. Remove any it names from the organization, or stop sharing it
+  with this repository.
+- Why: every workflow on any pushed ref can read a repository or shared organization secret. A
+  leftover one would let a tag on a commit older than the release-env merge (whose
+  `release.yml` has no `tag-policy` and no environment) sign, and publish a non-draft Release.
 
 ## 1. Before approving the `desktop-release` deployment
 

@@ -55,12 +55,13 @@
 # the operator's: until agents get their own identity (the real fix,
 # docs/release-engineering-followups.md), this hook is the only thing between
 # an agent and those steps.  Refused regardless of tree state or cwd:
-#   git tag     creating, forcing or deleting a `v<digit>…` tag (list/verify modes
+#   git tag     creating, forcing or deleting any `v*` tag (list/verify modes
 #               pass: -l/--list, -v/--verify, -n, --contains, --points-at,
 #               --merged, --no-merged, and bare `git tag`)
 #   git push    --tags, --follow-tags, --mirror, or a refspec with a
-#               `v<digit>…`, `refs/tags/v*` or `refs/tags/*`-glob side (`:v1`
-#               and `--delete v1` included).  A bare `vllm-tool` is a branch.
+#               `v<digit>…`, `refs/tags/v*` or `tags/v*` side, or a glob
+#               covering refs/tags/ (`:v1` and `--delete v1` included).  A
+#               bare `vllm-tool` is a branch.
 #   gh release  every subcommand but the reads `view`, `list`/`ls`,
 #               `download`: an allow-list, so a new write subcommand is
 #               refused without an edit here
@@ -69,7 +70,8 @@
 #               approval of a waiting deployment).  The method is -X/--method
 #               if given, else POST when any of -f/-F/--field/--raw-field/
 #               --input is given (gh's own rule), else GET.  `gh api graphql`
-#               naming `approveDeployments` too, and a non-GET call on
+#               naming `approveDeployments` too (any host, so the
+#               uploads.github.com asset endpoint counts), and a non-GET call on
 #               `repos/<o>/<r>/git/refs/tags/v*` or on `git/refs` naming
 #               `refs/tags/v` (a tag made through the API starts release.yml).
 #   curl, wget, http, xh   any call naming `pending_deployments` or
@@ -339,13 +341,17 @@ RELEASE_ESCAPE = (
 
 
 def is_v_tag(name):
-    """A bare name counts only when version-shaped (`v<digit>`), so a branch
-    such as `vllm-tool` pushes freely; any other `v*` tag fails release.yml's
-    tag-policy before a secret is read.  An explicit `refs/tags/v*` always
-    counts."""
+    """A push refspec side that names a release tag.  A bare name counts only
+    when version-shaped (`v<digit>`), so a branch such as `vllm-tool` pushes
+    freely; `git tag` itself still refuses creating ANY `v*` name
+    (git_tag_refusal), so a non-version `v*` tag can't be made here and then
+    pushed.  `refs/tags/v*` and `tags/v*` (git expands it via `refs/%s`)
+    always count, and so does a glob that covers refs/tags/ (`refs/tags/*`,
+    `refs/*`, `+refs/*:refs/*`)."""
     name = name.lstrip("+")
-    return (name.startswith("refs/tags/v")
-            or (name.startswith("refs/tags/") and "*" in name)  # a tag glob
+    return (name.startswith(("refs/tags/v", "tags/v"))
+            or ("*" in name and "refs/tags/".startswith(name.split("*", 1)[0]))
+            or ("*" in name and name.split("*", 1)[0].startswith("refs/tags/"))
             or (re.match(r"v[0-9]", name) is not None and "/" not in name))
 
 
@@ -386,7 +392,9 @@ def git_tag_refusal(args):
         return None
     deleting = "d" in flags or "--delete" in longs
     names = pos if deleting else pos[:1]
-    hits = [n for n in names if is_v_tag(n)]
+    # Any `v*` name, not only version-shaped ones: a tag made here can be
+    # pushed to start release.yml at an older commit that has no tag-policy.
+    hits = [n for n in names if n.startswith("v") or is_v_tag(n)]
     if hits:
         return "{} the release tag {}".format(
             "deletes" if deleting else "creates or moves", ", ".join(hits))
@@ -439,7 +447,8 @@ def gh_api_refusal(args):
         if any("approveDeployments" in a for a in args):
             return "approves a waiting deployment (GraphQL approveDeployments)"
         return None
-    path = re.sub(r"^https://api\.github\.com/", "", endpoint).lstrip("/")
+    # Any host: the asset-upload endpoint lives on uploads.github.com.
+    path = re.sub(r"^https?://[^/]+/", "", endpoint).lstrip("/")
     path = path.split("?", 1)[0]
     method = (method or ("POST" if body else "GET")).upper()
     if method != "GET" and GH_API_GUARDED.match(path):
@@ -873,6 +882,11 @@ def _fixtures(dirty, clean):
         ("git push --repo origin v1 (deny)", "git push --repo origin v0.32.0", c, True, None),
         ("git push branch (silent)", "git push -u origin release-readiness/release-env", c, False, None),
         ("git push v-word branch (silent: not version-shaped)", "git push -u origin vllm-tool", c, False, None),
+        ("git push tags/v1 short form (deny)", "git push origin tags/v0.32.0", c, True, None),
+        ("git push refs/* glob (deny)", "git push origin 'refs/*'", c, True, None),
+        ("git push +refs/*:refs/* (deny)", "git push origin '+refs/*:refs/*'", c, True, None),
+        ("git push refs/heads/* glob (silent: no tags)", "git push origin 'refs/heads/*'", c, False, None),
+        ("git tag non-version v-word (deny: any v* tag)", "git tag vfoo abc123", c, True, None),
         ("git push HEAD:v-word branch (silent)", "git push origin HEAD:vendor-bump", c, False, None),
         ("git push non-v tag (silent)", "git push origin keep/wip", c, False, None),
         ("gh release create (deny)", "gh release create v0.32.0 --draft", c, True, "gh release create"),
@@ -909,6 +923,9 @@ def _fixtures(dirty, clean):
         ("gh api POST git/refs branch (silent)",
          "gh api repos/o/r/git/refs -f ref=refs/heads/wip -f sha=abc", c, False, None),
         ("gh api GET git/refs/tags/v1 (silent)", "gh api repos/o/r/git/refs/tags/v0.31.0", c, False, None),
+        ("gh api uploads host asset POST (deny)",
+         "gh api -X POST 'https://uploads.github.com/repos/o/r/releases/1/assets?name=latest.json' --input latest.json",
+         c, True, "writes a Release"),
         ("gh api releases GET (silent)", "gh api repos/o/r/releases", c, False, None),
         ("gh api releases -X GET with -f (silent: explicit GET)", "gh api -X GET repos/o/r/releases -f per_page=5", c, False, None),
         ("gh api releases --jq (silent)", "gh api repos/o/r/releases/latest --jq .tag_name", c, False, None),
