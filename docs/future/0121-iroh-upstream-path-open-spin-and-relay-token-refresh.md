@@ -390,8 +390,9 @@ entry and the exact pin. It now requires `iroh = "1.4.1"`, a caret floor:
 guarding `p9` and no longer names iroh. iroh is now visible to `cargo deny
 check advisories` (`future/0172`, the 2026-11-05 note). A mixed fleet, 1.4.1
 seats beside 1.2.0 seats and relays, interoperates: panoptest
-`iroh-interop-matrix` run `20261106-000458Z-15478-000000` MET, 16/16 cells
-and 4/4 negative controls (`tools/iroh-interop`; record T13n).
+`iroh-interop-matrix` run `20261106-003939Z-77497-000000` MET, 16/16 cells
+(all 20 datagrams each) and 4/4 negative controls (`tools/iroh-interop`, at
+997c5df4; record T13n).
 
 **Deviation from the closing condition below.** "A selfhost seat has ridden
 a real relay outage quietly" is met on the vendored 1.2.0. That was this
