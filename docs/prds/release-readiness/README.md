@@ -592,6 +592,8 @@ all nine `release.yml` secrets (`release.yml:20-31`, including
 the first real `release.yml` dispatch from a branch (artifacts only — the
 upload is tag-gated) or the local fallback · read the installed house app's
 bundle id. The DSA trader declaration is optional now and required at T12.
+*(2026-11-06: the nine secrets are now `desktop-release` environment secrets, and
+the dispatch is gone (rr-w1-2); see `docs/build/release.md`.)*
 
 **W2 — the beta ring, the Mac seats, the rehearsal (~2.5 h,
 after W1 and R1–R4 are integrated and green on the beta branch).**
@@ -4999,6 +5001,10 @@ on odin, under fleet-lock, and on mac-dev, under its lock.)*
     is tag-gated), or record that the local
     `scripts/build-app-dmg-macos.sh` and `scripts/build-app-appimage-linux.sh`
     paths will be used.
+    *(2026-11-06, steps 9-10: the nine secrets are now `desktop-release`
+    environment secrets (`gh secret set --env desktop-release <NAME>`), never
+    repository secrets, and the branch dispatch is gone (rr-w1-2). See
+    `docs/build/release.md`.)*
 11. Optional now, required at T12: the DSA trader declaration.
 
 ## Appendix B — the hoisted `future/` items

@@ -117,4 +117,5 @@ Publish only if every check passes:
     gh release edit v<X.Y.Z> --draft=false --latest
 
 If a check fails, leave the draft unpublished and find out why. Nobody has seen a draft, so it
-can be deleted and the tag's run re-run ("Re-run jobs"). `release.yml` has no manual dispatch.
+can be deleted and the tag's run re-run: delete every draft for the tag
+(`! gh release delete v<X.Y.Z> --yes`) before Re-run jobs. `release.yml` has no manual dispatch.

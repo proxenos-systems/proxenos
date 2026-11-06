@@ -106,19 +106,17 @@ Upload `Proxenos.app.tar.gz`, `Proxenos.app.tar.gz.sig` (for the record),
 and `latest.json` to the GitHub Release for the tag. (Apple Silicon only
 in v1.0 → just `darwin-aarch64`.)
 
-## 5. Wire it into `release.yml`
+## 5. How `release.yml` does it (as built)
 
-`release.yml` already builds + signs + notarizes the DMG. To also emit
-the updater artifact, add to the macOS job (guarded by the secrets
-existing):
-
-- secrets `TAURI_SIGNING_PRIVATE_KEY` (contents of the private key) and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`;
-- after the build script, the `tar` + `bun tauri signer sign` steps
-  above (against the notarized `.app`);
-- generate `latest.json` from the tag version + the `.sig` contents;
-- attach `Proxenos.app.tar.gz` + `latest.json` to the Release (beside the
-  DMG).
+`release.yml` runs on a `v*` tag only. Its two signing jobs, `release` (the macOS DMG
+and `Proxenos.app.tar.gz`) and `appimage-linux`, run in the `desktop-release`
+environment, sign with `--app-version`, and upload their outputs as workflow
+ARTIFACTS only: neither can write the Release (`contents: read`). The secret-less
+`updater-manifest` job builds `latest.json` and makes the workflow's one Release
+write, a draft, with every asset. The operator checks the draft and publishes it
+(`docs/build/release.md`). A new release asset is added to `updater-manifest`'s
+`files:` list, never as an upload step in a signing job;
+`scripts/ci-gate-table.py`'s release rows refuse the latter.
 
 ## 6. Acceptance #7 — the end-to-end (founder + Tart)
 

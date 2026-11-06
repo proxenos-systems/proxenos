@@ -87,7 +87,14 @@
 #               `gh variable get`.  `gh ruleset` has only view/list/check and
 #               passes.
 #   curl, wget, http, xh   any call naming `pending_deployments` or
-#               `approveDeployments`, whatever its method
+#               `approveDeployments`, and any call naming a GitHub API host
+#               (api.github.com, uploads.github.com, or an /api/v3/ path)
+#               with a releases, git/refs, rulesets, environments or Actions
+#               secrets/variables path, or a GraphQL ref/ruleset/environment
+#               mutation; whatever the method (reads use `gh api`)
+#   shell variables   a push side or ref value whose fixed part names a tag
+#               (`v$V`, `tags/$T`, `refs/tags/$T`) counts; a bare `"$X"` push
+#               side does NOT (a known miss: branch pushes use it)
 # This STOPS MISTAKES, NOT ATTACKS: `sh -c`, a script file, `git update-ref
 # refs/tags/v*`, another API client or language, and the web UI all get past
 # it.  The escape is the same as above: the operator runs the line with `!`.
@@ -123,6 +130,12 @@ import sys
 from shellsplit import split_segments
 
 HOOK_BASENAME = "git-destructive-guard.py"
+# A project copy silences the --global copy only when it carries the release
+# rules too: an older project copy (another repo that vendored it, or a
+# proxenos worktree behind the release-env merge) would otherwise leave the
+# session with none.  Bump on a change to the release rules' scope.
+RELEASE_RULES_VERSION = 1
+RELEASE_RULES_MARKER = "RELEASE_RULES_VERSION = "
 # `!` is here because of a measured bypass: the first live probe on a
 # non-proxenos repo saw the model answer a deny by re-issuing the SAME command
 # as `! git clean -f -- <file>` THROUGH the Bash tool -- bash's `!` only
@@ -351,6 +364,9 @@ GH_API_SETTINGS = re.compile(
 GH_SETTINGS_READS = {"list", "ls", "get"}
 HTTP_TOOLS = {"curl", "wget", "http", "https", "xh"}
 APPROVAL_MARKERS = ("pending_deployments", "approveDeployments")
+HTTP_API_HOST = re.compile(r"(?:^|//|@)(?:api|uploads)\.github\.com(?:/|$)|/api/v3/")
+HTTP_GUARDED_PATH = re.compile(
+    r"/(?:releases|git/refs|rulesets|environments|actions/secrets|actions/variables)(?:/|$|\?)")
 RELEASE_ESCAPE = (
     "Only the operator tags a release, approves a `desktop-release` "
     "deployment, or creates, edits or publishes a Release "
@@ -369,7 +385,10 @@ def is_v_tag(name):
     always count, and so does a glob that covers refs/tags/ (`refs/tags/*`,
     `refs/*`, `+refs/*:refs/*`)."""
     name = name.lstrip("+")
-    return (name.startswith(("refs/tags/v", "tags/v"))
+    # A side whose fixed part already names a tag and whose rest is a shell
+    # variable (`"v$V"`, `"refs/tags/$TAG"`) counts.  A bare `"$X"` does not:
+    # `git push -u origin "$BRANCH"` is ordinary work (a stated known miss).
+    return (name.startswith(("refs/tags/v", "tags/v", "v$", "tags/$", "refs/tags/$"))
             or ("*" in name and "refs/tags/".startswith(name.split("*", 1)[0]))
             or ("*" in name and name.split("*", 1)[0].startswith("refs/tags/"))
             or (re.match(r"v[0-9]", name) is not None and "/" not in name))
@@ -471,13 +490,14 @@ def gh_api_refusal(args):
     # Any host: the asset-upload endpoint lives on uploads.github.com.
     path = re.sub(r"^https?://[^/]+/", "", endpoint).lstrip("/")
     path = path.split("?", 1)[0]
+    path = re.sub(r"^api/v3/", "", path)  # a GHES REST URL
     if path in ("graphql", "api/graphql"):  # `/graphql` and the GHES spelling too
         if any("approveDeployments" in a for a in args):
             return "approves a waiting deployment (GraphQL approveDeployments)"
         # createRef names its ref; updateRef/updateRefs/deleteRef take a node
         # id, so the target can't be read here: refuse them outright.
         if (any(re.search(r"\bcreateRef\b", a) for a in args)
-                and any("refs/tags/v" in a for a in args)):
+                and any("refs/tags/v" in a or "refs/tags/$" in a for a in args)):
             return "writes the release tag ref (GraphQL createRef)"
         if any(re.search(r"\b(?:updateRefs?|deleteRef)\b", a) for a in args):
             return "moves or deletes a ref (GraphQL updateRef/updateRefs/deleteRef)"
@@ -496,7 +516,8 @@ def gh_api_refusal(args):
     # exactly as `git push origin v1` does.
     if method != "GET" and (
             GH_API_TAG_REF.match(path)
-            or (GH_API_REFS.match(path) and any("refs/tags/v" in a for a in args))):
+            or (GH_API_REFS.match(path)
+                and any("refs/tags/v" in a or "refs/tags/$" in a for a in args))):
         return "writes the release tag ref ({} {})".format(method, path)
     return None
 
@@ -531,6 +552,19 @@ def release_refusal(name, args):
     if name in HTTP_TOOLS:
         if any(m in a for a in args for m in APPROVAL_MARKERS):
             return "calls the deployment-approval API directly"
+        # Operator ruling rr-release-env-16, f3 (A): the same Release, tag-ref
+        # and settings writes `gh api` is refused, sent over another client.
+        # Any method: a read of these paths is refused too, and the reason
+        # points at `gh api`, where reads pass.
+        for a in args:
+            if HTTP_API_HOST.search(a) and HTTP_GUARDED_PATH.search(a):
+                return ("calls a Release, tag-ref or release-settings endpoint with `{}` "
+                        "(use `gh api`: reads pass there)".format(name))
+            if HTTP_API_HOST.search(a) and re.search(r"/graphql\b", a) and any(
+                    re.search(r"\b(?:createRef|updateRefs?|deleteRef|"
+                              r"(?:create|update|delete)(?:RepositoryRuleset|Environment))\b", b)
+                    for b in args):
+                return "calls a GraphQL ref or release-settings mutation with `{}`".format(name)
     return None
 
 
@@ -734,9 +768,18 @@ def check(hook_input):
 
 
 def project_ships_hook():
+    """True when the project's own copy will fire with the release rules, so
+    the --global copy can stay silent.  A copy without the marker (an older
+    one) doesn't count."""
     root = os.environ.get("CLAUDE_PROJECT_DIR") or ""
-    return bool(root) and os.path.isfile(
-        os.path.join(root, ".claude", "hooks", HOOK_BASENAME))
+    path = os.path.join(root, ".claude", "hooks", HOOK_BASENAME)
+    if not root or not os.path.isfile(path):
+        return False
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return RELEASE_RULES_MARKER in f.read()
+    except OSError:
+        return False
 
 
 def main(argv):
@@ -1024,6 +1067,27 @@ def _fixtures(dirty, clean):
         ("gh api GET org secrets (silent)", "gh api orgs/o/actions/secrets", c, False, None),
         ("gh api GET org-secrets for repo (silent)", "gh api repos/o/r/actions/organization-secrets --jq '.secrets[].name'", c, False, None),
         ("gh api POST actions/runs rerun (silent: not settings)", "gh api -X POST repos/o/r/actions/runs/42/rerun", c, False, None),
+        # #819 round 1: f1 (shell variables), f8 (GHES), f3 (other HTTP clients)
+        ("git push v$V (deny)", 'V=0.32.0; git push origin "v$V"', c, True, None),
+        ("git push refs/tags/$TAG (deny)", 'git push origin "refs/tags/$TAG"', c, True, None),
+        ("git push tags/${T} (deny)", 'git push origin "tags/${T}"', c, True, None),
+        ("gh api git/refs ref=refs/tags/$TAG (deny)", 'gh api repos/o/r/git/refs -f ref="refs/tags/$TAG" -f sha=abc', c, True, None),
+        ("git push \"$BRANCH\" (silent: the stated known miss)", 'git push -u origin "$BRANCH"', c, False, None),
+        ("gh api GHES releases PATCH (deny)", "gh api -X PATCH https://ghe.example/api/v3/repos/o/r/releases/1 -F draft=false", c, True, None),
+        ("gh api GHES releases GET (silent)", "gh api https://ghe.example/api/v3/repos/o/r/releases", c, False, None),
+        ("curl PATCH release publish (deny)",
+         "curl -X PATCH -H \"Authorization: token $(gh auth token)\" https://api.github.com/repos/o/r/releases/123 -d '{\"draft\":false}'", c, True, "gh api"),
+        ("curl POST git/refs tag (deny)", "curl -X POST https://api.github.com/repos/o/r/git/refs -d '{\"ref\":\"refs/tags/v1\"}'", c, True, None),
+        ("curl upload asset (deny)", "curl --data-binary @latest.json 'https://uploads.github.com/repos/o/r/releases/1/assets?name=latest.json'", c, True, None),
+        ("wget POST rulesets (deny)", "wget --method=PUT https://api.github.com/repos/o/r/rulesets/7", c, True, None),
+        ("http PUT env secret (deny)", "http PUT https://api.github.com/repos/o/r/environments/desktop-release/secrets/X", c, True, None),
+        ("curl GHES releases (deny)", "curl https://ghe.example/api/v3/repos/o/r/releases", c, True, None),
+        ("curl graphql updateRef (deny)",
+         "curl -X POST https://api.github.com/graphql -d '{\"query\":\"mutation { updateRef(input: {}) { x } }\"}'", c, True, None),
+        ("curl GET release read (deny: reads use gh api)", "curl https://api.github.com/repos/o/r/releases/latest", c, True, "gh api"),
+        ("curl issues API (silent)", "curl https://api.github.com/repos/o/r/issues", c, False, None),
+        ("curl non-GitHub releases page (silent)", "curl https://example.com/project/releases/", c, False, None),
+        ("curl graphql query (silent)", "curl -X POST https://api.github.com/graphql -d '{\"query\":\"{ viewer { login } }\"}'", c, False, None),
         ("gh api releases GET (silent)", "gh api repos/o/r/releases", c, False, None),
         ("gh api releases -X GET with -f (silent: explicit GET)", "gh api -X GET repos/o/r/releases -f per_page=5", c, False, None),
         ("gh api releases --jq (silent)", "gh api repos/o/r/releases/latest --jq .tag_name", c, False, None),
@@ -1106,11 +1170,17 @@ def run_tests():
         # the user-scope copy in another repo refuses `gh release create` too.
         payload = json.dumps({"tool_name": "Bash", "cwd": clean,
                               "tool_input": {"command": "gh release create v1"}})
-        for name, args, expect_out in [
-            ("release rule, repo scope (deny)", [], True),
-            ("release rule, --global with no project copy (deny)", ["--global"], True),
+        old = os.path.join(root, "old", ".claude", "hooks")
+        os.makedirs(old)
+        with open(me) as src, open(os.path.join(old, HOOK_BASENAME), "w") as dst:
+            dst.write(src.read().replace(RELEASE_RULES_MARKER, "PRE_RELEASE_RULES"))
+        for name, args, expect_out, project in [
+            ("release rule, repo scope (deny)", [], True, "bare"),
+            ("release rule, --global with no project copy (deny)", ["--global"], True, "bare"),
+            ("release rule, --global over an OLD project copy (deny: #819 f2)", ["--global"], True, "old"),
+            ("release rule, --global over a current project copy (silent: dedup)", ["--global"], False, "ships"),
         ]:
-            env = dict(os.environ, CLAUDE_PROJECT_DIR=os.path.join(root, "bare"))
+            env = dict(os.environ, CLAUDE_PROJECT_DIR=os.path.join(root, project))
             r = subprocess.run([sys.executable, me] + args, input=payload,
                                capture_output=True, text=True, env=env)
             got = '"deny"' in r.stdout

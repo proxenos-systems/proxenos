@@ -75,6 +75,10 @@ gh secret set APPLE_TEAM_ID
 # + TAURI_SIGNING_PRIVATE_KEY[_PASSWORD] once the updater steps are added to release.yml
 ```
 
+*(2026-11-06: superseded for the secrets' scope. The nine signing secrets are
+`desktop-release` ENVIRONMENT secrets (`gh secret set --env desktop-release <NAME>`),
+never repository secrets (rr-w1-2). The procedure is `docs/build/release.md`.)*
+
 ## 5. Acceptance #7 — clean-machine update e2e (Tart)
 
 Runbook: [`docs/build/clean-machine-acceptance.md`](../../build/clean-machine-acceptance.md).

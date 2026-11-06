@@ -1110,6 +1110,15 @@ def release_rows():
     check("release-signer-sign-sites-found", len(signs) >= 2, f"{len(signs)} site(s)")
     for path, command in signs:
         check(f"release-signer-sign-binds-version {path}", "--app-version" in command, command)
+    # #819 f9: the signed version (--app-version) and the announced one
+    # (latest.json, tag-policy) must come from one expression, or a change to
+    # one copy makes every client refuse the update (SignedVersionMismatch).
+    version_reads = [(path, line.strip()) for path in (RELEASE_WORKFLOW, Path("scripts/build-app-appimage-linux.sh"))
+                     for line in path.read_text().splitlines() if re.match(r"\s*VERSION=", line)]
+    same = re.compile(r"""VERSION="\$\(grep -m1 '\^version = ' (?:Cargo\.toml|"\$\{REPO_ROOT\}/Cargo\.toml") \| cut -d'"' -f2\)"$""")
+    check("release-version-reads-one-expression",
+          len(version_reads) == 4 and all(same.fullmatch(line) for _, line in version_reads),
+          "\n".join(f"{path}: {line}" for path, line in version_reads))
     updater = json.loads(TAURI_CONF.read_text())["plugins"]["updater"]
     check("release-app-requires-signed-version",
           updater.get("requireSignedVersion") is True and "allowDowngrades" not in updater, json.dumps(updater))
