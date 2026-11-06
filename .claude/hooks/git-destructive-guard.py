@@ -824,6 +824,8 @@ def _fixtures(dirty, clean):
         ("gh release upload --clobber (deny)", "gh release upload v0.32.0 latest.json --clobber", c, True, None),
         ("gh release delete-asset (deny)", "gh release delete-asset v0.32.0 latest.json", c, True, None),
         ("gh release delete (deny)", "gh release delete v0.32.0 -y", c, True, None),
+        # docs/build/release.md §0's probe, verbatim: refused, and harmless if not.
+        ("release.md §0 probe (deny)", "gh release delete v0.0.0-no-such-release --yes", c, True, "RELEASE-PATH"),
         ("gh release -R o/r create (deny)", "gh release -R o/r create v1", c, True, None),
         ("env-wrapped gh release create (deny)", "GH_REPO=o/r command gh release create v1", c, True, None),
         ("gh release view (silent)", "gh release view v0.31.0", c, False, None),

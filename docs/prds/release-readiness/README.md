@@ -153,7 +153,10 @@ Each criterion is numbered so it can close with a close-text line
   (all nine secrets set; Actions minutes checked first) or, if minutes are
   blocked, the local scripts: `scripts/build-app-dmg-macos.sh` for the DMG,
   with the notarization ticket stapled, and
-  `scripts/build-app-appimage-linux.sh` for the AppImage.
+  `scripts/build-app-appimage-linux.sh` for the AppImage. *(2026-11-06: the
+  dispatch is gone. The secrets live in the `v*`-only `desktop-release`
+  environment (rr-w1-2), so the local scripts are the path, or a
+  `vX.Y.Z-rc.N` tag's unpublished draft, `docs/build/release.md`.)*
 - **BETA-5** The house fleet runs under the new root, every running seat
   re-paired, mjolnir included (§W3), with W2 step 7's Touch ID probe on each
   Mac seat that has a Touch ID enrollment recorded: `ready`, or
@@ -286,7 +289,9 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
   separate relay box; the alternative is a second IP on fsn1 (R3 asks).
 - **The production entitlement hostname is comp-only** through the beta. Its
   production App Store rail switches on at RELEASE (T12).
-- **Desktop builds to testers:** one `release.yml` dispatch; updates are
+- **Desktop builds to testers:** the local build scripts (a `release.yml`
+  dispatch can no longer sign, rr-w1-2; a `vX.Y.Z-rc.N` tag makes an
+  unpublished draft, `docs/build/release.md`); updates are
   manual while the repository is private (the updater endpoint is a GitHub
   release URL on the private repository, `app/src-tauri/tauri.conf.json:45`,
   H13).

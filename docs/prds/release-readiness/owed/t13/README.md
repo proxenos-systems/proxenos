@@ -121,9 +121,9 @@
 
 **[59](./59-proxd-bundles-and-the-linux-appimage-ship-licence-texts-for-firecracker-only.md)** proxd bundles and the Linux AppImage ship licence texts for Firecracker only — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t13/60: unfiled -->
+**[60](./60-the-updater-signature-does-not-bind-the-app-version.md)** the updater signature does not bind the app version — Owed · defect · medium · later-phase.
 
-<!-- owed/release-readiness/t13/61: unfiled -->
+**[61](./61-the-updater-manifest-has-no-freshness-guarantee.md)** the updater manifest has no freshness guarantee (freeze attacks) — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t13/62: unfiled -->
 
@@ -142,5 +142,25 @@
 <!-- owed/release-readiness/t13/69: unfiled -->
 
 <!-- owed/release-readiness/t13/70: unfiled -->
+
+<!-- owed/release-readiness/t13/71: unfiled -->
+
+<!-- owed/release-readiness/t13/72: unfiled -->
+
+<!-- owed/release-readiness/t13/73: unfiled -->
+
+<!-- owed/release-readiness/t13/74: unfiled -->
+
+<!-- owed/release-readiness/t13/75: unfiled -->
+
+<!-- owed/release-readiness/t13/76: unfiled -->
+
+<!-- owed/release-readiness/t13/77: unfiled -->
+
+<!-- owed/release-readiness/t13/78: unfiled -->
+
+<!-- owed/release-readiness/t13/79: unfiled -->
+
+<!-- owed/release-readiness/t13/80: unfiled -->
 
 <!-- tracker:index:end -->

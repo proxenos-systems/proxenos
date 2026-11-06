@@ -157,6 +157,8 @@ links here rather than carrying the detail inline.
   (the make-or-break selection — without it the assignment cannot be dual-licensed),
   then arm the CLA bot's required status check (`.github/cla-assistant.yml` →
   `arm: true` + branch protection); no external PRs are accepted until armed.
+  **Its purpose, stated (rr-w1-3, 2026-11-05):** the assignment is intended to let one
+  entity, the PBC, ship the AGPL code under App Store terms.
   **Signature-store plumbing (decided 2026-07-31)**: implement arming via the
   `contributor-assistant/github-action` (CLA Assistant Lite — gates the PR until
   the contributor click-signs via PR comment) and point its signature store at a
@@ -193,7 +195,9 @@ links here rather than carrying the detail inline.
   website's security.txt publishes); enable GitHub private vulnerability
   reporting. (5) **Trademark + domains** — file
   the "Proxenos" mark (clearance search first, software/computing class) and reserve
-  domains + variants. (6) **Dependency-license clean pass** — `cargo deny check
+  domains + variants, and publish a **trademark usage policy** (what forks, packagers and
+  derivative builds may call themselves and how they may use the mark) before the flip
+  (rr-w1-3, 2026-11-05). (6) **Dependency-license clean pass** — `cargo deny check
   licenses` green; resolve any flagged dependency before tagging. (7) **Placeholder
   + stale-reference sweep** — all `<PLACEHOLDER>` tokens filled; no stale FSL refs
   (except ADR 0009's Context). (8) **Patent-filing precedence (added 2026-08-08)** —
@@ -732,6 +736,10 @@ links here rather than carrying the detail inline.
      denies the management plane, RFC1918/home/corporate LANs, cloud metadata
      endpoints, and other sensitive services; allow only the egress required
      for GitHub and declared dependency sources.
+  6. Set fork-PR workflow approval to **"Require approval for all outside
+     collaborators"** (Settings → Actions → General), so no workflow runs on an
+     outside contributor's PR until a maintainer approves it (rr-w1-3,
+     2026-11-05).
 
   Pre-flip acceptance: the repository-variable API shows all six variables
   absent or empty; the repository runner API shows no repo-scoped
@@ -742,6 +750,15 @@ links here rather than carrying the detail inline.
   repeat the routing proof with a synthetic fork PR and merge-queue entry. See
   the fleet design in
   [`self-hosted-ci-runner.md`](build/self-hosted-ci-runner.md).
+- **A separate GitHub identity for agent sessions (before go-public; rr-w1-3,
+  2026-11-05)**. Agent sessions push as the operator's GitHub login, so no
+  ruleset bypass, environment reviewer or tag rule can tell an agent's action
+  from the operator's. Today a `v*` tag, a `desktop-release` approval and a
+  Release publish are guarded from agents only by
+  `.claude/hooks/git-destructive-guard.py`, which stops mistakes, not attacks
+  (`docs/build/release.md`). The fix: move agent sessions to their own account
+  or GitHub App, with no ruleset bypass and no environment-reviewer role. The
+  hook's release rules then become a backstop.
 - **The Rust toolchain is PINNED (1.98.0) — bump it deliberately, and read the
   beta canary before you do.** `rust-toolchain.toml` carried
   `channel = "stable"` until 2026-08-20, which *floats*: a probe step added to
@@ -815,7 +832,9 @@ links here rather than carrying the detail inline.
   on a hosted runner (QEMU/binfmt).** Dispatched for the first time on
   2026-08-20 (`gh workflow run release.yml --ref <branch>` — safe to repeat:
   every publish step is gated on `refs/tags/`, so a branch dispatch builds but
-  cannot release). The job's premise — "run the same `assets/macos-guest/`
+  cannot release). *(2026-11-06: the dispatch trigger is gone. The signing
+  secrets moved to the `v*`-only `desktop-release` environment (rr-w1-2), so a
+  branch run could no longer sign; see `docs/build/release.md`.)* The job's premise — "run the same `assets/macos-guest/`
   `build.sh` standalone on a Linux runner" — had never been executed, and it
   fails for reasons that are invisible on the only machine that ever ran that
   script: a developer's Apple-Silicon mac, where Homebrew supplies the tools
