@@ -1043,12 +1043,85 @@ def job_permissions(block):
     return match.group(1) if match else ""
 
 
+RELEASE_WORKFLOW = Path(".github/workflows/release.yml")
+TAURI_CONF = Path("app/src-tauri/tauri.conf.json")
+# release.yml's nine signing secrets: environment secrets of `desktop-release`
+# (v* tags, operator review; rr-w1-2), never repo secrets.
+SIGNING_SECRETS = ("APPLE_CERTIFICATE_P12_BASE64", "APPLE_CERTIFICATE_PASSWORD", "KEYCHAIN_PASSWORD",
+                   "APPLE_SIGNING_IDENTITY", "APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID",
+                   "TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD")
+SIGNING_JOBS = {"release", "appimage-linux"}
+
+
+def names_signing_secret(text):
+    return any(re.search(rf"secrets\.{name}\b", text) for name in SIGNING_SECRETS)
+
+
+def release_rows():
+    """release.yml's release path: the signing secrets are read only in
+    `desktop-release` jobs, which cannot write the Release; ONE secret-less
+    job writes it, as a draft; every updater signature binds its version and
+    the app requires that binding (owed t13/60)."""
+    text = RELEASE_WORKFLOW.read_text()
+    release_jobs = jobs(text)
+    on_block = re.search(r"^on:\n((?:[ #].*\n|\n)*)", text, flags=re.M)
+    triggers = [line for line in (on_block.group(1) if on_block else "").splitlines()
+                if line.strip() and not line.lstrip().startswith("#")]
+    check("release-triggers-tag-push-only", triggers == ["  push:", '    tags: ["v*"]'],
+          "\n".join(triggers))
+    secret_jobs = {name for name, block in release_jobs.items() if names_signing_secret(block)}
+    check("release-signing-jobs-found", secret_jobs == SIGNING_JOBS, f"jobs naming a secret: {sorted(secret_jobs)}")
+    check("release-no-secret-outside-jobs", not names_signing_secret(text.split("\njobs:\n", 1)[0]))
+    for name, block in release_jobs.items():
+        env = job_key(block, "environment")
+        want = "desktop-release" if name in secret_jobs else None
+        check(f"release-environment-{name}", env == want, f"environment: {env!r}, want {want!r}")
+    check("release-workflow-permissions-read",
+          re.search(r"^permissions:\n  contents: read\n(?!  )", text, flags=re.M) is not None)
+    writers = {name for name, block in release_jobs.items()
+               if re.search(r"^      contents: write$", job_permissions(block), flags=re.M)}
+    check("release-one-writer-holds-no-secret", writers == {"updater-manifest"} and not writers & secret_jobs,
+          f"contents:write in {sorted(writers)}")
+    check("release-appimage-permissions",
+          job_permissions(release_jobs["appimage-linux"])
+          == "      contents: read\n      id-token: write\n      attestations: write\n",
+          job_permissions(release_jobs["appimage-linux"]))
+    check("release-macos-permissions-default", job_permissions(release_jobs["release"]) == "")
+    uploads = [name for name, block in release_jobs.items()
+               for _ in re.finditer(r"uses: softprops/action-gh-release@", block)]
+    manifest = release_jobs["updater-manifest"]
+    check("release-one-draft-write",
+          uploads == ["updater-manifest"]
+          and re.search(r"^          draft: true$", manifest, flags=re.M) is not None
+          and set(needs_of(manifest)) >= SIGNING_JOBS,
+          f"release writes in {uploads}; needs {needs_of(manifest)}")
+    signs = []
+    for path in sorted(Path(".github/workflows").glob("*.yml")) + sorted(Path("scripts").rglob("*.sh")):
+        body = path.read_text()
+        for match in re.finditer(r"signer sign", body):
+            end = match.end()
+            while True:  # the command runs on through backslash-continued lines
+                newline = body.find("\n", end)
+                if newline == -1 or not body[:newline].rstrip().endswith("\\"):
+                    break
+                end = newline + 1
+            command = body[match.start():newline if newline != -1 else len(body)]
+            signs.append((path, command))
+    check("release-signer-sign-sites-found", len(signs) >= 2, f"{len(signs)} site(s)")
+    for path, command in signs:
+        check(f"release-signer-sign-binds-version {path}", "--app-version" in command, command)
+    updater = json.loads(TAURI_CONF.read_text())["plugins"]["updater"]
+    check("release-app-requires-signed-version",
+          updater.get("requireSignedVersion") is True and "allowDowngrades" not in updater, json.dumps(updater))
+
+
 def main():
     text = WORKFLOW.read_text()
     all_jobs = jobs(text)
     structure(text, all_jobs)
     verdict_rows(all_jobs["ci-gate"])
     sbom_rows()
+    release_rows()
     with tempfile.TemporaryDirectory() as temp:
         preflight_rows(all_jobs, Path(temp))
         directive_rows(all_jobs, Path(temp))

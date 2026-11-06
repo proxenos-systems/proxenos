@@ -180,6 +180,13 @@ expect = "pass"
 timeout = "2m"
 description = "tools/evidence in a throwaway repo: records build and validate at a rev the working tree moved past, and every mutation of a record, the registry or a cited run's verdicts is refused; the verdicts collector writes one line per cited run id from the store or from a copied run directory, with the worktree root and home shortened, a real show sample keeping env var names only, and refuses a run found nowhere or a local path left after shortening; a record that predates the verdicts file is skipped and only that one; touched decides its cases. CI runs the same command (docs-tracker); this registers it for splice proofs"
 
+[suite.ci-gate-table]
+cmd = ["python3", "-I", "scripts/ci-gate-table.py"]
+parser = "generic"
+expect = "pass"
+timeout = "5m"
+description = "scripts/ci-gate-table.py: ci.yml's ci-gate verdict and preflight against fixtures, the workflow's structural pins, and release.yml's release path (the nine signing secrets read only in `desktop-release` jobs, which cannot write the Release; one secret-less job writes it, as a draft; every `signer sign` passes --app-version; tauri.conf.json requires a signed version). Run from the repo root. CI runs the same script (agent-hooks); this registers it for splice proofs"
+
 [suite.git-guard-self-test]
 cmd = ["python3", ".claude/hooks/git-destructive-guard.py", "--test"]
 parser = "generic"
