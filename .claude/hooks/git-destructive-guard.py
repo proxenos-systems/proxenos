@@ -63,7 +63,7 @@
 #               a glob covering refs/tags/ (`:v1` and `--delete v1` included).  A
 #               bare `vllm-tool` is a branch.
 #   gh release  every subcommand but the reads `view`, `list`/`ls`,
-#               `download`: an allow-list, so a new write subcommand is
+#               `download`, `verify`, `verify-asset`: an allow-list, so a new write subcommand is
 #               refused without an edit here
 #   gh api      a non-GET call on `repos/<o>/<r>/releases` or below, or on
 #               `repos/<o>/<r>/actions/runs/<id>/pending_deployments` (the
@@ -72,8 +72,10 @@
 #               --input is given (gh's own rule), else GET.  Any host, so
 #               the uploads.github.com asset endpoint counts.  `gh api
 #               graphql` (or `/graphql`, or a full URL) naming
-#               `approveDeployments`, or a create/update/deleteRef naming
-#               `refs/tags/v`; and a non-GET call on
+#               `approveDeployments`, a createRef naming `refs/tags/v`, any
+#               updateRef/updateRefs/deleteRef (they take a node id, so the
+#               target can't be read), or a create/update/delete
+#               RepositoryRuleset or Environment mutation; and a non-GET call on
 #               `repos/<o>/<r>/git/refs/tags/v*` or on `git/refs` naming
 #               `refs/tags/v` (a tag made through the API starts release.yml).
 #   settings    the release's own settings (rr-release-env-10): a non-GET
@@ -330,7 +332,7 @@ TAG_VALUE_FLAGS = {"-m", "-F", "-u", "--message", "--file", "--local-user",
                    "--cleanup", "--format", "--sort", "--trailer"}
 PUSH_TAG_FLAGS = {"--tags", "--follow-tags", "--mirror"}
 PUSH_VALUE_FLAGS = {"--repo", "-o", "--push-option", "--receive-pack", "--exec"}
-GH_RELEASE_READS = {"view", "list", "ls", "download"}
+GH_RELEASE_READS = {"view", "list", "ls", "download", "verify", "verify-asset"}
 GH_API_VALUE_FLAGS = {"-X", "--method", "-H", "--header", "-f", "-F", "--field",
                       "--raw-field", "--input", "-q", "--jq", "-t", "--template",
                       "--hostname", "--cache", "-p", "--preview"}
@@ -472,9 +474,16 @@ def gh_api_refusal(args):
     if path in ("graphql", "api/graphql"):  # `/graphql` and the GHES spelling too
         if any("approveDeployments" in a for a in args):
             return "approves a waiting deployment (GraphQL approveDeployments)"
-        if (any(re.search(r"\b(?:create|update|delete)Ref\b", a) for a in args)
+        # createRef names its ref; updateRef/updateRefs/deleteRef take a node
+        # id, so the target can't be read here: refuse them outright.
+        if (any(re.search(r"\bcreateRef\b", a) for a in args)
                 and any("refs/tags/v" in a for a in args)):
-            return "writes the release tag ref (GraphQL ref mutation)"
+            return "writes the release tag ref (GraphQL createRef)"
+        if any(re.search(r"\b(?:updateRefs?|deleteRef)\b", a) for a in args):
+            return "moves or deletes a ref (GraphQL updateRef/updateRefs/deleteRef)"
+        if any(re.search(r"\b(?:create|update|delete)(?:RepositoryRuleset|Environment)\b", a)
+               for a in args):
+            return "changes the release settings (GraphQL ruleset or environment mutation)"
         return None
     method = (method or ("POST" if body else "GET")).upper()
     if method != "GET" and GH_API_GUARDED.match(path):
@@ -951,6 +960,20 @@ def _fixtures(dirty, clean):
         ("gh api graphql createRef branch (silent)",
          "gh api graphql -f query='mutation { createRef(input: {name: \"refs/heads/wip\"}) { x } }'", c, False, None),
         ("gh api graphql query (silent)", "gh api graphql -f query='{ viewer { login } }'", c, False, None),
+        ("gh api graphql updateRef by refId (deny)",
+         "gh api graphql -f query='mutation { updateRef(input: {refId: \"REF_x\", oid: \"abc\", force: true}) { x } }'", c, True, None),
+        ("gh api graphql updateRefs batch (deny)",
+         "gh api graphql -f query='mutation { updateRefs(input: {refUpdates: [{name: \"refs/tags/v1.0.0\"}]}) { x } }'", c, True, None),
+        ("gh api graphql deleteRef (deny)",
+         "gh api graphql -f query='mutation { deleteRef(input: {refId: \"REF_x\"}) { x } }'", c, True, None),
+        ("gh api graphql updateRepositoryRuleset (deny)",
+         "gh api graphql -f query='mutation { updateRepositoryRuleset(input: {repositoryRulesetId: \"RRS_x\", enforcement: DISABLED}) { x } }'", c, True, "release settings"),
+        ("gh api graphql deleteEnvironment (deny)",
+         "gh api graphql -f query='mutation { deleteEnvironment(input: {id: \"EN_x\"}) { x } }'", c, True, None),
+        ("gh api graphql ruleset query (silent)",
+         "gh api graphql -f query='{ repository(owner: \"o\", name: \"r\") { rulesets(first: 5) { nodes { name } } } }'", c, False, None),
+        ("gh release verify (silent)", "gh release verify v0.31.0", c, False, None),
+        ("gh release verify-asset (silent)", "gh release verify-asset v0.31.0 Proxenos.dmg", c, False, None),
         ("git push origin tag v-word (deny)", "git push origin tag vnext", c, True, None),
         ("git tag --trailer value (silent)", "git tag -a --trailer v1 keep/x -m m", c, False, None),
         ("gh variable get (silent)", "gh variable get X", c, False, None),
