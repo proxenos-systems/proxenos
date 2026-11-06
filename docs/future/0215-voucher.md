@@ -40,6 +40,12 @@ root's slot kept the connection. Not measured: the new root not yet comp'd;
 what such a seat can reach while another seat has already opened the new
 root's slot; and the gated rebind after the old voucher expires.
 
+*2026-11-06: the 8a and 8b above were measured before R4b reached the
+rehearsal's tree (the rehearsal entered beta at `81143ba8`, R4b at
+`119917af`). R4's rehearsal step 8 now asserts R4b's outcome
+(`owed/release-readiness/t1/03`), so on a later tree it refutes, by design,
+the 8a stated here.*
+
 Phone dead-key recovery (`future/0173`) changes the phone's root and signing
 records. It cannot clear a daemon's cache. Its subsequent re-pair can reach
 this same failure.

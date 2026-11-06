@@ -32,8 +32,9 @@
 #    the old voucher withholds it at its first bind (R4b, future/0215): with
 #    the entitlement service unreachable agora denies it `missing voucher`,
 #    admits it in neither slot, and the seat removes the withheld voucher;
-#    with B comp'd and the service reachable it is admitted in B's slot
-#    (the boot refresh minted B's voucher); the kit's restore puts
+#    with the old voucher put back, B comp'd and the service reachable, it
+#    withholds it again and is admitted in B's slot (the boot refresh minted
+#    B's voucher); the kit's restore puts
 #    a seat back in A; agora's root + boot-snapshot swap LAST seats the
 #    switched seats as members of the boot slot B; removing A's comp row
 #    stops A's minting (W3's cutoff check).
@@ -304,15 +305,16 @@ step "8. the forgotten clear: seat2 switched but KEEPING its A voucher"
 # this step puts the old one back. Agora seats a connection in the slot of
 # the voucher's root, so before R4b (future/0215) a seat presenting it with
 # the entitlement service unreachable was admitted in A's slot. R4b judges
-# the cached voucher at boot against the
-# root the seat pinned and withholds another root's (`supervisor.rs`, the
-# R4b comment), and the daemon then removes it. 8a asserts that outcome with
-# the entitlement service unreachable: the WARN, agora's `missing voucher`
-# deny, admission in neither slot, the cache gone. 8b: with B comp'd and the
-# service reachable, the boot refresh mints B's voucher and seat2 is
-# admitted in B's slot. The runbook §8.3 / §15 step 8 cite this step. Not
-# measured: a proxd without R4b (an older binary, a rollback) on this path.
-# The switch still clears the voucher, for those.
+# the cached voucher at boot against the root the seat pinned and withholds
+# another root's (`supervisor.rs`, the R4b comment), and the daemon then
+# removes it. 8a asserts that outcome with the entitlement service
+# unreachable: the WARN, agora's `missing voucher` deny, admission in
+# neither slot, the cache gone. 8b puts the A voucher back again and, with
+# B comp'd and the service reachable, asserts in that one boot the WARN
+# again and admission in B's slot (the boot refresh mints B's voucher), not
+# A's. The runbook §8.3 / §15 step 8 cite this step. Not re-measured here: a
+# proxd without R4b (future/0215 holds its pre-R4b measurement). The switch
+# still clears the voucher, for those.
 stop_seat 2
 "$KITS/kit-capture.sh" --state-dir "$W/seat2" --kit-root "$W/kits2" > "$RUN/kit2-capture.log"
 KIT2=$(find "$W/kits2" -maxdepth 1 -name 'mesh.*')
@@ -334,9 +336,13 @@ if allowed_in "$EP2" "$HASH_B" "$from"; then die "8a: seat2 reached slot B with 
 ok "8a: no admission in slot A or slot B after the restart"
 stop_seat 2
 cp "$RUN/seat2-config.reachable" "$W/seat2/config.toml"
+cp "$KIT2"/displaced-switch-*/voucher "$W/seat2/mesh/voucher.b64" # forgotten again
 from=$(mark)
+log_from=$(seat_mark 2)
 start_seat 2
-wait_for 60 "8b: B comp'd and the service reachable, seat2 (no cached voucher): admitted in slot B" allowed_in "$EP2" "$HASH_B" "$from"
+wait_for 60 "8b: seat2 (A voucher cached again) withheld it at its first bind" \
+  seat_logged 2 "$log_from" "the cached relay voucher is not presented at the first bind" '"it names another mesh root"'
+wait_for 60 "8b: B comp'd and the service reachable, seat2 (A voucher withheld): admitted in slot B" allowed_in "$EP2" "$HASH_B" "$from"
 if allowed_in "$EP2" "$HASH_A" "$from"; then die "8b: seat2 was admitted in slot A after this restart"; fi
 ok "8b: no slot-A admission after the restart"
 
