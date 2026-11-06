@@ -43,11 +43,18 @@ the merge that added the release rules has none of them.
   `RELEASE-PATH COMMAND REFUSED`. The probe is harmless if the hook is missing: there is no such
   release, so `gh` only reports that it wasn't found.
 
+Also before the first tag, the secrets: none of the nine signing secrets may be a repository
+secret.
+- `gh secret list` (no `--env`) must name none of them. Delete any it does name with
+  `gh secret delete <NAME>`.
+- Why: every workflow on any pushed ref can read a repository secret. A leftover one would let a
+  tag on a commit older than the release-env merge sign, and publish a non-draft Release.
+
 ## 1. Before approving the `desktop-release` deployment
 
 `<sha>` is the run's commit: `gh run view <run-id> --json headSha --jq .headSha`.
 
-    git fetch -q origin
+    git fetch -q --force --tags origin
     git merge-base --is-ancestor <sha> origin/main && echo "on main"
     git merge-base --is-ancestor <sha> origin/release-readiness/beta-2 && echo "on beta-2"
     git merge-base --is-ancestor <release-env merge sha> <sha> && echo "has the release-env merge"

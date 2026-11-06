@@ -55,11 +55,12 @@
 # the operator's: until agents get their own identity (the real fix,
 # docs/release-engineering-followups.md), this hook is the only thing between
 # an agent and those steps.  Refused regardless of tree state or cwd:
-#   git tag     creating, forcing or deleting a `v*` tag (list/verify modes
+#   git tag     creating, forcing or deleting a `v<digit>…` tag (list/verify modes
 #               pass: -l/--list, -v/--verify, -n, --contains, --points-at,
 #               --merged, --no-merged, and bare `git tag`)
-#   git push    --tags, --follow-tags, --mirror, or a refspec with a `v*` or
-#               `refs/tags/v*` side (`:v1` and `--delete v1` included)
+#   git push    --tags, --follow-tags, --mirror, or a refspec with a
+#               `v<digit>…`, `refs/tags/v*` or `refs/tags/*`-glob side (`:v1`
+#               and `--delete v1` included).  A bare `vllm-tool` is a branch.
 #   gh release  every subcommand but the reads `view`, `list`/`ls`,
 #               `download`: an allow-list, so a new write subcommand is
 #               refused without an edit here
@@ -68,7 +69,9 @@
 #               approval of a waiting deployment).  The method is -X/--method
 #               if given, else POST when any of -f/-F/--field/--raw-field/
 #               --input is given (gh's own rule), else GET.  `gh api graphql`
-#               naming `approveDeployments` too.
+#               naming `approveDeployments` too, and a non-GET call on
+#               `repos/<o>/<r>/git/refs/tags/v*` or on `git/refs` naming
+#               `refs/tags/v` (a tag made through the API starts release.yml).
 #   curl, wget, http, xh   any call naming `pending_deployments` or
 #               `approveDeployments`, whatever its method
 # This STOPS MISTAKES, NOT ATTACKS: `sh -c`, a script file, `git update-ref
@@ -322,6 +325,8 @@ GH_API_VALUE_FLAGS = {"-X", "--method", "-H", "--header", "-f", "-F", "--field",
 GH_API_BODY_FLAGS = {"-f", "-F", "--field", "--raw-field", "--input"}
 GH_API_GUARDED = re.compile(
     r"^repos/[^/]+/[^/]+/(?:releases(?:/|$)|actions/runs/[^/]+/pending_deployments/?$)")
+GH_API_TAG_REF = re.compile(r"^repos/[^/]+/[^/]+/git/refs/tags/v")
+GH_API_REFS = re.compile(r"^repos/[^/]+/[^/]+/git/refs/?$")
 HTTP_TOOLS = {"curl", "wget", "http", "https", "xh"}
 APPROVAL_MARKERS = ("pending_deployments", "approveDeployments")
 RELEASE_ESCAPE = (
@@ -334,18 +339,51 @@ RELEASE_ESCAPE = (
 
 
 def is_v_tag(name):
+    """A bare name counts only when version-shaped (`v<digit>`), so a branch
+    such as `vllm-tool` pushes freely; any other `v*` tag fails release.yml's
+    tag-policy before a secret is read.  An explicit `refs/tags/v*` always
+    counts."""
     name = name.lstrip("+")
     return (name.startswith("refs/tags/v")
-            or (name.startswith("v") and "/" not in name))
+            or (name.startswith("refs/tags/") and "*" in name)  # a tag glob
+            or (re.match(r"v[0-9]", name) is not None and "/" not in name))
+
+
+TAG_VALUE_SHORTS = {"m", "F", "u"}
+
+
+def tag_args(args):
+    """(short option letters, positionals) for `git tag`'s argv.  A bundle
+    like `-am msg` or a glued `-mrelease` ends at its first value letter: the
+    rest of the bundle, or else the next argument, is that option's value, so
+    neither its letters nor the value count as flags or names."""
+    letters, pos, i = set(), [], 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            pos += args[i + 1:]
+            break
+        if a in TAG_VALUE_FLAGS:
+            i += 1
+        elif re.fullmatch(r"-[A-Za-z][A-Za-z0-9]*", a):
+            for j, letter in enumerate(a[1:], 1):
+                if letter in TAG_VALUE_SHORTS:
+                    if j == len(a) - 1:
+                        i += 1  # the value is the next argument
+                    break
+                letters.add(letter)
+        elif not a.startswith("-") or a == "-":
+            pos.append(a)
+        i += 1
+    return letters, pos
 
 
 def git_tag_refusal(args):
-    flags = short_flags(args)
+    flags, pos = tag_args(args)
     longs = {a.split("=", 1)[0] for a in args if a.startswith("--")}
     if (flags & TAG_LIST_SHORTS or longs & TAG_LIST_LONGS
             or any(re.fullmatch(r"-n\d+", a) for a in args)):
         return None
-    pos, _ = positional(args, value_flags=TAG_VALUE_FLAGS)
     deleting = "d" in flags or "--delete" in longs
     names = pos if deleting else pos[:1]
     hits = [n for n in names if is_v_tag(n)]
@@ -361,8 +399,11 @@ def git_push_refusal(args):
         return "pushes tags in bulk ({})".format(
             ", ".join(sorted(longs & PUSH_TAG_FLAGS)))
     pos, _ = positional(args, value_flags=PUSH_VALUE_FLAGS)
+    # pos[0] is the remote, unless --repo named it: then every positional is a
+    # refspec.
+    has_repo = "--repo" in longs
     hits = []
-    for refspec in pos[1:]:  # pos[0] is the remote
+    for refspec in (pos if has_repo else pos[1:]):
         hits += [side for side in refspec.split(":") if side and is_v_tag(side)]
     if hits:
         return "pushes the release tag {}".format(", ".join(hits))
@@ -405,6 +446,12 @@ def gh_api_refusal(args):
         what = ("approves or rejects a waiting deployment"
                 if "pending_deployments" in path else "writes a Release")
         return "{} ({} {})".format(what, method, path)
+    # A `v*` tag made, moved or deleted through the refs API starts release.yml
+    # exactly as `git push origin v1` does.
+    if method != "GET" and (
+            GH_API_TAG_REF.match(path)
+            or (GH_API_REFS.match(path) and any("refs/tags/v" in a for a in args))):
+        return "writes the release tag ref ({} {})".format(method, path)
     return None
 
 
@@ -799,6 +846,10 @@ def _fixtures(dirty, clean):
         ("git tag --delete v1 (deny)", "git tag --delete v0.32.0", c, True, None),
         ("git tag -s v1 in a chain (deny)", "git fetch && git tag -s v1.0.0 -m x", c, True, None),
         ("git -C sub tag v1 (deny)", "git -C sub tag v1", c, True, None),
+        ("git tag -am bundle (deny)", "git tag -am 'Release' v0.32.0", c, True, None),
+        ("git tag -sm bundle (deny)", "git tag -sm 'Release' v0.32.0", c, True, None),
+        ("git tag -m glued, value has l (deny)", "git tag -mrelease v0.32.0", c, True, None),
+        ("git tag -ln3 list with pattern (silent)", "git tag -ln3 'v*'", c, False, None),
         ("git tag non-v name (silent)", "git tag keep/wip wip", c, False, None),
         ("git tag new pointing at v1 (silent: the name is not v*)", "git tag keep/x v0.31.0", c, False, None),
         ("git tag -l (silent)", "git tag -l 'v*'", c, False, None),
@@ -817,7 +868,12 @@ def _fixtures(dirty, clean):
         ("git push --tags (deny)", "git push --tags", c, True, "in bulk"),
         ("git push --follow-tags (deny)", "git push --follow-tags origin main", c, True, None),
         ("git push --mirror (deny)", "git push --mirror backup", c, True, None),
+        ("git push refs/tags/* glob (deny)", "git push origin 'refs/tags/*'", c, True, None),
+        ("git push --repo=origin v1 (deny)", "git push --repo=origin v0.32.0", c, True, None),
+        ("git push --repo origin v1 (deny)", "git push --repo origin v0.32.0", c, True, None),
         ("git push branch (silent)", "git push -u origin release-readiness/release-env", c, False, None),
+        ("git push v-word branch (silent: not version-shaped)", "git push -u origin vllm-tool", c, False, None),
+        ("git push HEAD:v-word branch (silent)", "git push origin HEAD:vendor-bump", c, False, None),
         ("git push non-v tag (silent)", "git push origin keep/wip", c, False, None),
         ("gh release create (deny)", "gh release create v0.32.0 --draft", c, True, "gh release create"),
         ("gh release edit publish (deny)", "gh release edit v0.32.0 --draft=false", c, True, None),
@@ -844,6 +900,15 @@ def _fixtures(dirty, clean):
          "gh api graphql -f query='mutation { approveDeployments(input: {}) { clientMutationId } }'", c, True, None),
         ("curl POST pending_deployments (deny)",
          "curl -X POST https://api.github.com/repos/o/r/actions/runs/42/pending_deployments -d '{}'", c, True, None),
+        ("gh api POST git/refs refs/tags/v1 (deny)",
+         "gh api repos/o/r/git/refs -f ref=refs/tags/v0.32.0 -f sha=abc", c, True, "tag ref"),
+        ("gh api PATCH git/refs/tags/v1 (deny)",
+         "gh api -X PATCH repos/o/r/git/refs/tags/v0.32.0 -f sha=abc -F force=true", c, True, None),
+        ("gh api DELETE git/refs/tags/v1 (deny)",
+         "gh api -X DELETE repos/o/r/git/refs/tags/v0.32.0", c, True, None),
+        ("gh api POST git/refs branch (silent)",
+         "gh api repos/o/r/git/refs -f ref=refs/heads/wip -f sha=abc", c, False, None),
+        ("gh api GET git/refs/tags/v1 (silent)", "gh api repos/o/r/git/refs/tags/v0.31.0", c, False, None),
         ("gh api releases GET (silent)", "gh api repos/o/r/releases", c, False, None),
         ("gh api releases -X GET with -f (silent: explicit GET)", "gh api -X GET repos/o/r/releases -f per_page=5", c, False, None),
         ("gh api releases --jq (silent)", "gh api repos/o/r/releases/latest --jq .tag_name", c, False, None),
