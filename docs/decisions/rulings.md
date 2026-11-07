@@ -10,8 +10,9 @@ smaller than an ADR. This file is where every cited id resolves.
 1. **One entry per ruling id, newest first.** The summary table and the
    sections are both ordered by the ruling's date, newest at the top; within one
    track on one date, the higher number goes first.
-2. **Every id gets a table row. A section only where the decision still
-   matters**, meaning it still constrains code, docs or process. A spent ruling
+2. **Every id gets a table row**: every id cited anywhere, and every id an
+   entry names (a supersede target, say), cited or not. **A section only where
+   the decision still matters**, meaning it still constrains code, docs or process. A spent ruling
    (a plan greenlight, a commit-message approval, merge words, a one-round
    review triage) is a row only, and the row's Decision cell carries it.
 3. **Entries are immutable once merged.** The one allowed edit is the `Status`
@@ -58,7 +59,7 @@ Field meanings:
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
 | rr-ledger-1 | 2026-11-06 | Operator: every cited ruling id resolves in one public file, docs/decisions/rulings.md, ordered newest first, with immutable entries, a `Ruling:` commit trailer, and a backfill of the ids already cited. [§](#rr-ledger-1--a-public-rulings-ledger-so-cited-ruling-ids-resolve-in-tree) | the ledger's first PR |
-| rr-rulings-ledger-3 | 2026-11-06 | Arbiter: the ledger gains a `partly superseded by <id>` status for a ruling that replaces only part of an earlier one, with Supersedes naming the replaced part; a row-only entry carries its status as the Decision cell's leading marker. [§](#rr-rulings-ledger-3--a-status-for-partial-supersession) | the ledger's first PR |
+| rr-rulings-ledger-3 | 2026-11-06 | Arbiter: the ledger gains a `partly superseded by <id>` status for a ruling that replaces only part of an earlier one, with Supersedes naming the replaced part; a row-only entry carries its status as the Decision cell's leading marker; every id an entry names has its own entry. [§](#rr-rulings-ledger-3--a-status-for-partial-supersession) | the ledger's first PR |
 | grant-plane-ci-9 | 2026-11-05 | Arbiter: a union merge's added blank separator or structural delimiter, which carries no content, is accepted and named in the merge message; any other new line stays zero-tolerance. [§](#grant-plane-ci-9--a-union-merge-may-add-bare-separator-lines) | #808 |
 | grant-plane-ci-6 | 2026-11-05 | Spent. Arbiter: triaged #808's delta review: the shared disk-cleanup lines gain a row in the existing CI gate-table lint, the cleanup step stays as it is with corrected comments, five findings patched and three not changed, and an owed item records the self-hosted runner's disk floor (owed t13/58). | #808 |
 | advlane-15 | 2026-11-04 | Operator: future/0325's entitlementd check refuses any crypto-bigint older than 0.7.10, not only 0.5.x; the arbiter approved the delta round's six other fixes. [§](#advlane-15--0325s-check-refuses-any-crypto-bigint-older-than-0710) | #809 |
@@ -89,6 +90,72 @@ Field meanings:
 | grant-plane-4 | 2026-11-04 | Arbiter: the composer's key-source logic lives in a new spike library module and ceremony.rs stays untouched, so beta-2's next merge does not conflict inside reviewed code. [§](#grant-plane-4--the-composers-key-source-logic-lives-in-a-new-spike-module) | #808 |
 | grant-plane-3 | 2026-11-04 | Operator: a coord-publish that drops a member exits non-zero naming the durable step unless `--durable-confirmed` is passed, and `--voucher` is in scope. [§](#grant-plane-3--a-revoking-publish-is-loud) | #808 |
 | grant-plane-2 | 2026-11-04 | Operator: `compose-request --new` never mints a seat's keys silently: it refuses unless minting is asked for, and checks every seat before it writes any key. [§](#grant-plane-2--the-composer-never-mints-a-seat-key-silently) | #808 |
+| rr-avf-harness-image-27 | 2026-11-04 | Spent. Arbiter: proceed on the harness image's live splice batch, with the batch's inputs frozen by hash before the added control runs and a clean-tree control cited as a stored run; the record is built in-tree after merging main into the branch. | #804 |
+| rr-avf-harness-image-24 | 2026-11-03 | Spent. Arbiter: all seven findings of #804's last delta fixed as proposed; the exit flush's sub-second assert is withdrawn because a measured flush reached 636 ms, and a number below a measured maximum is no bound. | #804 |
+| rr-avf-harness-image-21 | 2026-11-03 | Operator: the post-start check claims only that the judged file is held (by the framework, barring a same-uid holder of its descriptor), in both the invariant and the VM-backends headline. [§](#rr-avf-harness-image-21--the-post-start-check-claims-a-held-file) | #804 |
+| rr-avf-harness-image-18 | 2026-11-03 | Operator: the harness image's never-release bullet gains one clause pointing at AVF's release-before-attach carve-out. [§](#rr-avf-harness-image-18--the-never-release-bullet-points-at-the-avf-carve-out) | #804 |
+| rr-avf-harness-image-16 | 2026-11-03 | Operator: AVF's two carve-outs in the harness image invariant and an AVF headline in the VM-backends rules are written now; the existing refusal discriminant stays while the switch is off. [§](#rr-avf-harness-image-16--the-avf-carve-outs-in-the-harness-image-invariant) | #804 |
+| rr-avf-harness-image-15 | 2026-11-03 | Spent. Arbiter: triaged #804's security review: the switch-off merge is clear, the at-cap fixes are approved, and two owed items gate the switch flip. Operator: owed t4/14 absorbs the reserved t4/10, and one gating item's severity is moderate. | #804 |
+| rr-avf-harness-image-12 | 2026-11-03 | Spent. Arbiter: accepted the correction that Firecracker plans the agent channel before its image pre-check, and the AVF reorder to match; the remaining residuals go in the PR's security-review section. | #804 |
+| rr-avf-harness-image-10 | 2026-11-03 | Operator: the invariant is amended so the macOS guest's rootfs carries e2fsprogs for the harness image. [§](#rr-avf-harness-image-10--the-macos-guest-rootfs-carries-e2fsprogs) | #804 |
+| rr-avf-harness-image-6 | 2026-11-03 | Spent. Arbiter: approved three probe and owed-item commits and the re-verification forms. Operator: owed t4/15's severity stays moderate, with the major-if-shipped reading kept in its text. | #804 |
+| rr-avf-harness-image-5 | 2026-11-03 | Operator: the format probe showed the framework reads container metadata from the image's content, so #804 lands with the switch off, the finding becomes an owed item, and the probe stays an opt-in measurement. [§](#rr-avf-harness-image-5--content-probing-keeps-the-avf-switch-off) | #804 |
+| rr-avf-harness-image-4 | 2026-11-03 | Spent. Arbiter: approved two commits; the flaky late-dispatch wall-clock test, reordered to count the audit after joining its supervisor, ships first as its own small PR, and a changed test body needs a splice rather than a mechanical re-verification. | #802 |
+| rr-avf-harness-image-1 | 2026-11-03 | Operator: the AVF harness image attaches by path with explicit full sync and automatic caching, plus a content-probe measurement, behind a switch that ships off. Arbiter: greenlit the plan and ordered a verify-after-start check. [§](#rr-avf-harness-image-1--the-avf-harness-image-attach-shape) | #804 |
+| rr-avf-port-s3-18 | 2026-11-02 | Operator: two docs edits fold into #796 as one more commit without another review round: AVF's pointer in the VM-backends rules and a dated sentence on owed t4/09's gate. [§](#rr-avf-port-s3-18--avf-loads-the-vm-backends-rules) | #796 |
+| rr-avf-port-s3-15 | 2026-11-02 | Operator: cited run verdicts are copied into the record's own evidence by an in-repo step (owed t9/04's fix), not kept alive by raising retention. Arbiter: the record's two-commit shape and one owed item for the unanswered live questions. [§](#rr-avf-port-s3-15--cited-run-verdicts-are-copied-into-the-record) | #796 |
+| rr-avf-port-s3-14 | 2026-11-02 | Spent. Operator: owed t4/09 stays open with a dated note correcting its premise (its subject is the unmerged AVF harness-image branch), reversing a same-day close as not applicable; the note rode the record commit. | #796 |
+| rr-avf-port-s3-13 | 2026-11-02 | Spent. Operator: the missing live end-to-end AVF stop-timeout test is both a named residual in the record and an owed item (t13/43). Arbiter: approved commit 5's message. | #796 |
+| rr-avf-port-s3-12 | 2026-11-02 | Operator: the listener refusal rule is per reason, with a failed dup at ERROR every time; two other flagged phrases stay as approved. Arbiter: two evidence parentheticals in the pin list are corrected. [§](#rr-avf-port-s3-12--the-listener-refusal-budget-is-per-reason) | #796 |
+| rr-avf-port-s3-10 | 2026-11-02 | Operator: the iroh bullet's parenthetical drops the removed arcbox-vz and keeps p9. [§](#rr-avf-port-s3-10--the-iroh-bullet-drops-arcbox-vz) | #796 |
+| rr-avf-port-s3-9 | 2026-11-02 | Operator: the invariants pin bullet splits at its per-port backlog text, with two new sentences as drafted. [§](#rr-avf-port-s3-9--the-pin-bullet-splits-at-the-backlog-text) | #796 |
+| rr-avf-port-s2-14 | 2026-11-01 | Operator: the AVF close precedence keeps Paused above destroy's stop on all three arms, with a test row on the observed-stop arm. [§](#rr-avf-port-s2-14--paused-outranks-the-destroy-stop-on-every-arm) | #796 |
+| rr-avf-port-s2-11 | 2026-11-01 | Operator: late stop stores take the cleanup mutex, and the destroy-signalled bullet says what a successful kill call means on AVF. [§](#rr-avf-port-s2-11--late-stop-stores-wait-for-the-cleanup-mutex) | #796 |
+| rr-avf-port-s2-9 | 2026-11-01 | Arbiter: a destroy that finds the VM already stopped claims nothing and leaves the exit to the supervisor, as the Firecracker rule does. [§](#rr-avf-port-s2-9--a-destroy-that-finds-the-vm-stopped-claims-nothing) | #796 |
+| rr-avf-port-s2-8 | 2026-11-01 | Operator: a destroy whose stop is known sent labels a later stop Killed 9, and the destroy-after-poweroff error is fixed in the same commit. [§](#rr-avf-port-s2-8--a-sent-destroy-stop-labels-the-later-stop-killed) | #796 |
+| rr-avf-port-s2-5 | 2026-11-01 | Operator: the listener-backlog bullet's rule sentence and its pin clause are both rewritten to the lock-free as-built. [§](#rr-avf-port-s2-5--the-listener-refusal-is-diagnosed-under-no-lock) | #796 |
+| rr-avf-port-s2-4 | 2026-11-01 | Spent. Arbiter: approved the port's third commit with conditions: dated notes in the closed gortyn/phase-3 PRDs naming each retired test's successor, the stale test names in invariants.md stated for a later wording, and no owed item for a lock removed by construction. | #796 |
+| rr-avf-port-s2-3 | 2026-11-01 | Spent. Arbiter: the third commit's two pre-check lenses ran on the model already assigned to this PR's safety reviews rather than waiting. | #796 |
+| rr-avf-port-s3-8 | 2026-11-01 | Spent. Arbiter: approved the filled test list for the approved pin bullet, with parentheticals mapping the stop-from-worker role to its two tests. | #796 |
+| rr-avf-port-s3-5 | 2026-11-01 | Spent. Arbiter: classified the item-1 delta: the T7i record's cited test still discriminates (re-proved), so no MAJOR; record additions take a dated-sentence form, and the operator's table document stays byte-identical. | #796 |
+| rr-avf-port-s3-2 | 2026-11-01 | Operator: the invariants close-precedence sentence is replaced in the code's own commit, and "any Paused read" means the supervisor loop's reads, with the two stop-internal reads a named residual. [§](#rr-avf-port-s3-2--the-close-precedence-sentence-and-its-scope) | #796 |
+| rr-avf-port-s3-1 | 2026-11-01 | Operator: one pure function decides every AVF supervisor close, and any Paused read counts and stays counted. [§](#rr-avf-port-s3-1--one-pure-function-decides-every-avf-close) | #796 |
+| rr-avf-binding-spike-10 | 2026-10-31 | Operator: proceed on the option-D port plan, with the arbiter-drafted wording for invariants.md and CLAUDE.md approved. [§](#rr-avf-binding-spike-10--the-option-d-port-plan-and-its-wording) | #796 |
+| rr-avf-binding-spike-8 | 2026-10-31 | Operator: the AVF binding's FFI unsafe lives in a new crate named proxenos-avf. [§](#rr-avf-binding-spike-8--the-avf-binding-lives-in-its-own-crate) | #796 |
+| rr-avf-port-s1-13 | 2026-10-31 | Operator: the stop handle owns its VM, and settled takes no argument. [§](#rr-avf-port-s1-13--the-stop-handle-owns-its-vm) | #796 |
+| rr-avf-port-s1-10 | 2026-10-31 | Spent. Operator: the simpler fix for a review-round MAJOR: the console tests that lower the descriptor limit decline under plain cargo test, a new test passes the EMFILE error into the lifted conversion instead of exhausting descriptors, and a third pre-check loop runs. | #796 |
+| rr-avf-port-s1-9 | 2026-10-31 | Operator: the Windows-tier sentences call proxenos-hcs the tier's sole new allowed-unsafe crate, and ADR 0013 gets a dated note on the fifth crate. Arbiter: the README list is brought up to date. [§](#rr-avf-port-s1-9--the-unsafe-crate-list-after-a-fifth-crate) | #796 |
+| rr-avf-port-s1-8 | 2026-10-31 | Partly superseded by rr-avf-port-s1-13. Arbiter: approved the stop-split commit message, including its acceptance of settled borrowing the VM, which s1-13 replaced. | #796 |
+| rr-avf-port-s1-7 | 2026-10-31 | Arbiter: sent means known dispatched, in one direction only; the crate docs say so, and the earlier two-way claim is withdrawn. [§](#rr-avf-port-s1-7--sent-means-known-dispatched) | #796 |
+| rr-avf-port-s1-6 | 2026-10-31 | Arbiter: the per-VM handle every exit path drops owns the accept tasks, with a live leak check per exit path. [§](#rr-avf-port-s1-6--the-exit-path-handle-owns-the-accept-tasks) | #796 |
+| rr-avf-port-s1-5 | 2026-10-31 | Arbiter: the crate's stop splits into a queue dispatch and a separate wait, so a hung queue cannot make an undispatched stop read as sent. [§](#rr-avf-port-s1-5--the-stop-splits-into-a-dispatch-and-a-wait) | #796 |
+| rr-avf-port-s1-4 | 2026-10-31 | Arbiter: the pre-push trigger for the live AVF suite gains the new crate's path but not the root manifest or lock; the first two port commits are approved. [§](#rr-avf-port-s1-4--the-pre-push-avf-trigger-covers-the-crate) | #796 |
+| rr-avf-port-s1-2 | 2026-10-31 | Arbiter: the crate's stop keeps vendor parity on an Objective-C exception and on a poweroff race, and a logging panic route becomes an owed item. Operator: the console wording names its pipe-to-cloexec gap. [§](#rr-avf-port-s1-2--stop-parity-and-the-console-pipe-gap) | #796 |
+| rr-avf-port-s1-1 | 2026-10-31 | Arbiter: the supervisor's VM-queue reads and stop dispatch run on blocking threads; a hung queue's parked thread is an owed residual. [§](#rr-avf-port-s1-1--vm-queue-reads-run-on-blocking-threads) | #796 |
+| rr-avf-port-s2-1 | 2026-10-31 | Spent. Operator: #796's review cap restarted with the new build session. Arbiter: the stop handle's drop-order finding is docs only, provided the live stop-timeout leak check includes an unsettled handle and states its measured poll bound. | #796 |
+| rr-audit-attribution-40 | 2026-10-30 | Arbiter: a second compile-fail doctest on the module path; the record names the type's crate-private visibility as the guarantee and both doctests as tripwires with their limit stated. [§](#rr-audit-attribution-40--the-serve-consumer-visibility-is-the-guarantee) | #790 |
+| rr-audit-attribution-38 | 2026-10-30 | Spent. Operator: the X9 residual (the daemon itself labels a channel's sandbox) stays, and an owed item records a sealed channel-identity constructor as the candidate type-level guard. | #790 |
+| rr-audit-attribution-36 | 2026-10-30 | Operator: no seam: the serve door's consumer type and function become crate-private, the tests move onto the real HTTP path, the source scan is deleted, and closed phase texts edited in place are restored with dated notes. [§](#rr-audit-attribution-36--no-seam-the-serve-door-becomes-crate-private) | #790 |
+| rr-audit-attribution-34 | 2026-10-30 | Superseded by rr-audit-attribution-36. Arbiter: a raw-byte scan across the crates replaced the narrower source scan for the hidden serve door, and a comment-blanking helper's blind spot became an owed item; -36 removed the door and the scans. | #790 |
+| rr-audit-attribution-33 | 2026-10-30 | Superseded by rr-audit-attribution-36. Arbiter: the survivor that called the hidden serve door from the daemon gets a source-scan test rather than a stated residual. | #790 |
+| rr-audit-attribution-31 | 2026-10-30 | Arbiter: rr-audit-attribution-30's X3b residual is withdrawn and the mesh serve door fixes its own consumer. Operator: the stale-denial limiter's memory wording is corrected, with no code change. [§](#rr-audit-attribution-31--the-mesh-door-fixes-its-consumer-and-the-limiter-memory-wording) | #790 |
+| rr-audit-attribution-30 | 2026-10-30 | Superseded by rr-audit-attribution-31. Arbiter: approved the re-proof commit with two record fixes and accepted X3b as a stated residual. | #790 |
+| rr-audit-attribution-27 | 2026-10-30 | Spent. Arbiter: approved the tests-only commit, with two residuals stated in future/0150's as-built: the requester is never matched because no field can express a match, and no test puts a stamped verdict row through SQLite's foreign key. | #790 |
+| rr-audit-attribution-25 | 2026-10-30 | Operator: the stale-denial audit limiter keys on class and requesting sandbox, with its bound and restart wording corrected. [§](#rr-audit-attribution-25--the-stale-denial-limiter-keys-on-class-and-sandbox) | #790 |
+| rr-audit-attribution-24 | 2026-10-30 | Operator: a dated clause on the audit-kind ledger entry says a local sandbox's verdict carries that sandbox. [§](#rr-audit-attribution-24--a-dated-clause-on-the-audit-kind-ledger) | #790 |
+| rr-avf-binding-spike-4 | 2026-10-30 | Spent. Operator: first chose to amend the arcbox-vz pin bullet in the vendored-fix PR; once that fix was tabled, left the bullet as written for the port's plan to rewrite (done under rr-avf-binding-spike-10). | #793 |
+| rr-avf-binding-spike-2 | 2026-10-30 | Spent. Arbiter: approved the spike's local commit and put its findings in-tree as two tracked items. Operator: left the FFI home to the port's plan and chose to file the leak now and fix the vendored crate first; that fix was later tabled for the port, and the leak was filed as future/0323. | #793 |
+| rr-avf-binding-spike-1 | 2026-10-30 | Spent. Arbiter: greenlit the AVF binding spike plan; every framework call, state() included, goes on the VM's queue, with no upstream contact and libkrun screened but not prototyped. | #793 |
+| rr-avf-binding-spike-1a | 2026-10-30 | Spent. Arbiter: accepted a plan addendum adding a ninth contract point, per-VM completion handling, and a run that starts two VMs concurrently. | #793 |
+| rr-audit-attribution-16 | 2026-10-29 | Spent. Arbiter: approved the round-1 fix commit; a failed revocation walk still moving the generation is left as a named residual in future/0156 (a spurious re-check, never a missed one), not an owed item. | #788 |
+| rr-audit-attribution-13 | 2026-10-29 | Operator: the egress requester rides as a field on EgressOp and is never matched against a binding; the trait signature does not change. [§](#rr-audit-attribution-13--the-egress-requester-rides-on-egressop) | #790 |
+| rr-audit-attribution-11 | 2026-10-29 | Spent. Arbiter: future/0155's status stays Open in the as-built commit and flips to Resolved in the commit that cites the discriminating splice runs, because Resolved claims proved pins. | #788 |
+| rr-audit-attribution-8 | 2026-10-29 | Operator: approved the W1 and W2 attribution wordings for invariants.md. Arbiter: greenlit the plan, with the session-close cascade appending its remaining rows after a failed append. [§](#rr-audit-attribution-8--attribution-wordings-w1-and-w2) | #788; applied in #790 |
+| rr-audit-attribution-7 | 2026-10-29 | Operator: revoke wins when the audit append fails, confirming the arbiter's provisional ruling. [§](#rr-audit-attribution-7--revoke-wins-when-the-audit-append-fails) | #788 |
+| rr-audit-attribution-5 | 2026-10-29 | Spent. Operator: owed t13/15's fix folds into the revocation loop rewrite (continue past a root's error, return the first), with t13/15 left for the close triage. | #788 |
+| rr-audit-attribution-4 | 2026-10-29 | Superseded by rr-audit-attribution-7. Operator: a revocation and its audit row commit in one transaction, with a new lock order; reopened the same day when its premise proved wrong. | #788 |
+| rr-audit-attribution-3 | 2026-10-29 | Operator: a revocation row takes its user from the capability's owner and its session from the argument; no trait signature change. [§](#rr-audit-attribution-3--a-revocation-row-names-the-capability-owner) | #788 |
+| rr-audit-attribution-2 | 2026-10-29 | Operator: a failed created append on AVF and HCS unregisters egress, forfeits the pending handshake and closes the VM. [§](#rr-audit-attribution-2--a-failed-created-append-rolls-the-vm-tiers-back) | #788 |
 | app-id-root-13 | 2026-10-26 | A naming matter, recorded neutrally. | #765 (reaches main with #759) |
 | app-id-root-11 | 2026-10-26 | A naming matter, recorded neutrally. | #765 (reaches main with #759) |
 | app-id-root-9 | 2026-10-26 | A naming matter, recorded neutrally. | #765 (reaches main with #759) |
@@ -103,6 +170,7 @@ Field meanings:
 | odingc-5 | 2026-10-21 | Spent. Arbiter: owed t7/17's severity is medium; t7/04's Kind stays, its reclassification left to the operator's close triage. | #703 |
 | odingc-2 | 2026-10-21 | Spent. Arbiter: owed t7/04 is amended with the fleet gate's measured false reds, and a new owed t7/17 records the test fixture's stale-image fallback; docs only. | #703 |
 | r2-2 | 2026-10-20 | Operator: AVF sync-mode results are labelled VM-kill only, and a host-crash durability test runs on fulla before release (owed t4/09, Gate RELEASE). [§](#r2-2--the-avf-sync-mode-host-crash-test-runs-on-fulla-before-release) | #701 |
+| rr-avf-harness-image-3 | — | Source not recovered. | #804 |
 
 ## Rulings
 
@@ -146,8 +214,9 @@ Field meanings:
 - **Decision:**
   1. The Status vocabulary gains `partly superseded by <id>`, reached by the same one allowed edit, and the newer entry's Supersedes reads `<id> (in part: <what>)`. It is applied to grant-plane-12/14, grant-plane-14/15, grant-plane-23/25 and advlane-14/15.
   2. A row-only entry has no Status field, so it carries its status as the Decision cell's first words (`Spent.`, `Superseded by <id>.`, `Partly superseded by <id>.`, `Source not recovered.`), and that marker is the one allowed edit to the row.
+  3. Every ruling id an entry names, such as a supersede target, has its own entry, even when no commit cites it, so every reference in the ledger resolves inside it.
 
-  Both extend rr-ledger-1's rules and leave the rest of that ruling unchanged.
+  All three extend rr-ledger-1's rules and leave the rest of that ruling unchanged.
 - **Why:** Retiring a whole entry when part of it stands would mislead a reader, and stating the relation only in prose gives a reader of the older entry no signal. Without a marker, a row-only entry could not be superseded without editing an immutable cell.
 - **Lands in:** the ledger's first PR
 - **Supersedes:** none
@@ -468,6 +537,494 @@ Field meanings:
 - **Decision:** Refuse unless minting is asked for. Every `--new` seat is validated, including the grants-manifest parse, before any key is written, so a refused or failed run leaves no minted secret. The logic lives in a new spike library module (grant-plane-4), so its pins run as library tests. grant-plane-7 set the per-seat flag shape.
 - **Why:** Not recorded beyond the options. Taking public keys only would need a seat-side capability-key read that does not exist, since proxd never mints a capability key. The name guard would need a naming convention the artifacts directory lacks.
 - **Lands in:** #808
+- **Supersedes:** none
+
+### rr-avf-harness-image-21 — the post-start check claims a held file
+
+- **Date:** 2026-11-03
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The AVF carve-out text approved under rr-avf-harness-image-16 said proxd confirms after the start that the framework holds the judged file. The check only sees that some process holds the judged file's lock. Should the invariant and the VM-backends headline say less?
+- **Decision:** In both the invariants.md AVF sentence and the VM-backends headline, the clause now says proxd confirms after the start that the judged file is held: by the framework, unless a same-uid process holds its descriptor, which is #804's recorded residual. This replaces one clause of the text approved under rr-avf-harness-image-16. The code doc had already been narrowed the same way.
+- **Why:** A lock conflict proves that something holds the file. It does not prove which process.
+- **Lands in:** #804
+- **Supersedes:** rr-avf-harness-image-16 (in part: the claim that the framework holds the judged file)
+
+### rr-avf-harness-image-18 — the never-release bullet points at the AVF carve-out
+
+- **Date:** 2026-11-03
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** After AVF's carve-outs landed, a separate normative bullet still said a host never releases the image's lock or the VM's ACE before an observed VM stop. Should it point at the AVF exception?
+- **Decision:** The bullet gains one clause: on AVF, proxd's pre-check lock is released before the attach and the framework's own lock covers the run, per the carve-out above (owed t4/16). It landed in a follow-up docs commit before the PR's final head.
+- **Why:** As written, the bullet contradicted AVF's as-built release-before-attach.
+- **Lands in:** #804
+- **Supersedes:** none
+
+### rr-avf-harness-image-16 — the AVF carve-outs in the harness image invariant
+
+- **Date:** 2026-11-03
+- **Decided by:** operator
+- **Status:** partly superseded by rr-avf-harness-image-21
+- **Question:** The harness image invariant said the image's lock is never released before an observed stop and named HCS as the only container-parse exception, and the VM-backends rules had no AVF headline. Should AVF's carve-outs be written now or at the switch flip? Separately, should the replaced-image refusal get a new registered discriminant now?
+- **Decision:**
+  1. Write them now, as drafted. The "one VM writes it at a time" text says that on AVF the pre-check's lock is released before the attach, the framework takes its own lock for the VM's life, and proxd checks the lock after the start (owed t4/16). The "who touches it" text says that on AVF the framework picks the container format from the image's bytes (owed t4/15). The VM-backends rules gain an AVF headline under their maintenance sentence. CLAUDE.md is untouched.
+  2. While the switch is off, the replaced-image refusal keeps the existing `avf_start` discriminant. Choosing its own discriminant goes on the flip list.
+  3. In the same round the arbiter approved three code fixes: a free lock after start is classed as a backend fault and the refusal message names both possible readings; the root disk's read-only flag gets its own test; and create passes the path it judged to the VM build.
+- **Why:** The code is already in the tree, so a reader of the old lock sentence would be misled. The rule file's maintenance sentence says a subtree headline belongs there. And a registered discriminant set should not be appended to while its surface is off.
+- **Lands in:** #804
+- **Supersedes:** none
+
+### rr-avf-harness-image-10 — the macOS guest rootfs carries e2fsprogs
+
+- **Date:** 2026-11-03
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The invariant described e2fsprogs in the macOS guest image as a build-time tool that never reaches the packaged image. The harness-image work installs it in the shipped rootfs, so it reaches every macOS guest while the switch is off. Should the invariant be amended, or the install reverted while the switch is off?
+- **Decision:** Amend the invariant as drafted. The rootfs stage gains e2fsprogs, because the guest entrypoint formats and checks the recipe's harness image (the Firecracker and Windows guests carry it the same way). The builder stage is described as the rootfs used as the build-time tool image. The edit landed in its own docs commit.
+- **Why:** The amendment states the as-built honestly and keeps the live tests as evidence for the security review. Reverting would need a new test-only guest build or leave those tests dark, all to save a small in-guest package. The tools run inside the sandbox VM only and add no host surface.
+- **Lands in:** #804
+- **Supersedes:** none
+
+### rr-avf-harness-image-5 — content probing keeps the AVF switch off
+
+- **Date:** 2026-11-03
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The harness image is attached by path. A probe that wrote a complete ASIF container at the image's head showed that Virtualization.framework reads container metadata from the content, so a guest can choose how the host parses its image on the next launch. Should the PR land with the switch off and the finding recorded, or wait for a route that is raw by construction? And should the failing probe test stay?
+- **Decision:**
+  1. Land with the switch off and the finding recorded. The finding goes to the security review and to an owed item (t4/15). A warrant for an NBD route served by proxd comes to the operator separately, with this evidence.
+  2. Keep both probe tests as an opt-in measurement behind `PROXENOS_AVF_FORMAT_PROBE`, outside the AVF gate, with the observed results documented in the record.
+  3. No magic-byte denylist was proposed.
+- **Why:** Landing off keeps every reviewed piece on main behind the switch with no exposure, and it makes the NBD warrant a decision with the evidence in hand. The probe fails by design, so inside the gate it would block every AVF pre-push run. A denylist is a heuristic that any future format defeats.
+- **Lands in:** #804
+- **Supersedes:** none
+
+### rr-avf-harness-image-1 — the AVF harness image attach shape
+
+- **Date:** 2026-11-03
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The plan to attach a recipe's harness image on AVF left four things open: which synchronization and caching modes to use, which route to take on the disk-format question, whether the switch ships on or off, and how proxd confirms that the file it judged is the file attached.
+- **Decision:**
+  1. Operator: the image attaches with full synchronization and automatic caching, named explicitly. The product's mode enums have only those variants and no default. A test-only fsync row stays test-only, and adding a product variant needs the operator's words.
+  2. Operator: attach by path, plus a measurement that writes other container formats' headers into the image. If the framework turns out to choose the format by content, the switch stays off and the question returns to the operator.
+  3. Operator: the switch ships off in this PR. A follow-up flips it after the security review.
+  4. Arbiter: build the verify-after-start check now. The pre-check keeps its descriptor open but unlocked, and after the VM starts a lock attempt must fail. If the attempt succeeds, the file was swapped, so the create stops and refuses.
+- **Why:** The initializer without modes reads back the same values, so a readback test alone cannot catch a dropped mode. Naming the modes explicitly makes them correct by construction against owed t4/09's gate. The verify-after-start check reuses existing mechanism and closes the one gap the security review would otherwise have to raise.
+- **Lands in:** #804
+- **Supersedes:** none
+
+### rr-avf-port-s3-18 — AVF loads the VM backends rules
+
+- **Date:** 2026-11-02
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #796's final review flagged two things: the VM-backends rule file covers the AVF crate's path but has no AVF headline, and owed t4/09's note read as contradicting itself. Do the fixes ride #796 or a later docs PR?
+- **Decision:** The operator first sent the rule-file wording to a later docs PR, then folded both edits into #796 as one more docs commit, with no further review round.
+  1. The VM-backends rule file gains a paragraph: macOS AVF loads the file for the shared VM-backend rules, its existing headlines live in CLAUDE.md's checklist, and a new AVF headline goes in the rule file.
+  2. t4/09's Gate gains a dated sentence: main attaches no AVF harness image, the full-sync mode it names belongs to the unmerged AVF harness-image branch, and the gate applies when that branch lands.
+
+  The arbiter ruled the round's other findings (replayed record rows, a merged note, a stale Related line).
+- **Why:** The rule-file paragraph was worded to agree with the file's own maintenance sentence, which says a new subtree headline goes there.
+- **Lands in:** #796
+- **Supersedes:** none
+
+### rr-avf-port-s3-15 — cited run verdicts are copied into the record
+
+- **Date:** 2026-11-02
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The local verdict store keeps only its most recent runs, so run ids cited in records stop resolving, in merged records too. The port's record also left a list of questions that needed live runs and were never answered. How are the record's evidence and these open questions kept?
+- **Decision:**
+  1. Arbiter: the unanswered live questions become one owed item (t13/44), cited from the record's residuals.
+  2. Arbiter: the record lands as two commits, the close texts first and the record built at that commit, because the validator needs the record's revision to contain the close text.
+  3. Arbiter: before eviction, every cited run's stored verdict is snapshotted into the record's own evidence directory, and the rows already evicted are re-run at the head with a fresh control.
+  4. Operator: the lasting fix is an in-repo step that copies each cited run's verdict into the record's evidence directory, which keeps panoptest generic. That step is owed t9/04's fix. The store's retention limit is not raised as a stopgap.
+- **Why:** A deferral found during a phase is an owed item, and residual text alone leaves no ticket. A record's reader should not need a live store on the machine that ran the tests.
+- **Lands in:** #796
+- **Supersedes:** none
+
+### rr-avf-port-s3-12 — the listener refusal budget is per reason
+
+- **Date:** 2026-11-02
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The pre-check on commit 5 found that some approved wording did not match the code. The refusal rule said WARN once per listener and then debug, but the code budgets per reason, logs a failed dup at ERROR every time, and logs a receiver dropped at teardown at debug. Two other phrases in the approved pin bullet were read as ambiguous.
+- **Decision:**
+  1. Operator: the refusal rule becomes per reason. Each reason warns once per listener and then logs at debug, except a failed dup, which logs at ERROR every time, and a receiver already dropped at teardown, which always logs at debug. The pin clause names the per-reason budget tests.
+  2. Operator: the pin bullet's "three local fixes" and its "two-syscall gap" stay as approved.
+  3. Arbiter: two evidence parentheticals in the pin list are corrected to what the tests actually show: the leak test's destroys run off the VM's queue, and the unsettled-stop test keeps the row active until the poll observes the stop.
+- **Why:** A failed dup is the host's own fault, and no budget may quiet it. The rule has to describe the code as built.
+- **Lands in:** #796
+- **Supersedes:** rr-avf-port-s2-5 (in part: the single WARN-then-debug budget)
+
+### rr-avf-port-s3-10 — the iroh bullet drops arcbox-vz
+
+- **Date:** 2026-11-02
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The classified sweep for commit 5 found one normative sentence outside the approved wordings. The iroh bullet ends with a parenthetical saying arcbox-vz and p9 share a blind spot, but arcbox-vz is no longer vendored. Should the parenthetical change, or stay as a dated measurement?
+- **Decision:** The parenthetical now says only that p9 shares the blind spot. The dated measurement before it is unchanged. The arbiter let seven non-normative edits from the same sweep (comments, future-item headers, NOTICE, the README crate tree) proceed in commit 5.
+- **Why:** A rule that names a removed crate is the kind of text rr-avf-port-s2-5 rejected. The dated measurement stays true as written.
+- **Lands in:** #796
+- **Supersedes:** none
+
+### rr-avf-port-s3-9 — the pin bullet splits at the backlog text
+
+- **Date:** 2026-11-02
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** One approved wording replaced the arcbox-vz pin bullet wholesale. But the per-port backlog text that a second approved wording amended sat inside the same bullet, so applying the first would delete text the second keeps. Should the bullet be split, replaced wholesale, or split with the old text untouched?
+- **Decision:** Split the bullet where the backlog text begins, adding two sentences as drafted: a bold lead stating that the AVF listener backlog is bounded per port, with its gortyn/3.3 reason, and a sentence saying `proxenos-avf` bounds the backlog per port at the depth the consumer passes to listen. The arbiter ruled the split as the shape; the two sentences needed the operator's words.
+- **Why:** Every approved word of both wordings survives, and the numbers the tracker checks stay in the invariants. Wholesale replacement would silently drop normative content, and leaving the old text would keep a rule that names the removed vendor.
+- **Lands in:** #796
+- **Supersedes:** none
+
+### rr-avf-port-s2-14 — paused outranks the destroy stop on every arm
+
+- **Date:** 2026-11-01
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** On the observed-stop arm, a Paused VM that destroy's late stop then stopped records the Paused reason, not Killed 9. Keep the ruled order and test it on that arm, or let destroy's hint outrank Paused, which would reorder all three arms?
+- **Decision:** Keep the order Error, Paused, WallClockExceeded (sent), Killed 9, Graceful on all three arms. A fourth rig row tests it on the observed-stop arm, and the module doc states it. In the same round the arbiter ruled the other findings, including an owed item for the orphan terminal event that follows a failed created append (t13/42).
+- **Why:** The existing precedence already ranks Paused above the supervisor's own sent stop. Destroy's sent stop is the same kind of daemon stop, so keeping the order is the consistent extension, and the alternative would reorder a ruled table.
+- **Lands in:** #796
+- **Supersedes:** none
+
+### rr-avf-port-s2-11 — late stop stores wait for the cleanup mutex
+
+- **Date:** 2026-11-01
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The invariants.md `destroy_signalled` bullet says the flag is stored under the mutex, and only after a kill call returned Ok. On AVF, a dispatch that returns late stored its flags from its own task, outside the mutex. Should the code be fixed and the wording amended, or only the stores described as they are?
+- **Decision:**
+  1. The late upgrade takes the cleanup mutex before storing either flag (the supervisor's late-sent flag and destroy's destroy-signalled flag), with a test that the late store waits for the mutex.
+  2. The bullet gains a parenthetical: on AVF, a kill call returning Ok means the stop was dispatched (`AvfError::sent`), whether or not its handler answered, and a late-returning dispatch stores from its own task under the same mutex.
+
+  The arbiter ruled the round's other findings. They included replacing a two-meaning boolean close result with a three-way result, which retired a test seam.
+- **Why:** The code half makes the stores match the sentence's "under the mutex" at the cost of one test row. The wording half says what "returned Ok" means on this tier.
+- **Lands in:** #796
+- **Supersedes:** none
+
+### rr-avf-port-s2-9 — a destroy that finds the VM stopped claims nothing
+
+- **Date:** 2026-11-01
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The fix drafted under rr-avf-port-s2-8 had destroy claim a VM it found already stopped, recording Killed 9 and `sandbox.destroyed`, on the ground that native Linux does the same. But the Firecracker rule for this exact race is the opposite, and the drafted shape made the audit label depend on whether destroy or the 100 ms poll saw the stop first.
+- **Decision:**
+  1. On an observed stop, destroy claims nothing: it closes no row, writes no `sandbox.destroyed`, and does not abort the supervisor. It returns that it closed nothing, logs at INFO, and its doc gains Firecracker's clause about a VM that already stopped on its own.
+  2. The supervisor closes the row as already built: Graceful with `sandbox.unexpected_termination` when nothing went out, and Killed 9 with the same kind when destroy's earlier sent stop left the hint.
+  3. The destroy-stop decision becomes a pure three-way function with a table. A live test checks that the no-claim arm writes only `sandbox.unexpected_termination`.
+
+  The rest of the fix commit stood as drafted.
+- **Why:** An audit attribution that depends on a race does not belong in the audit log. The Firecracker invariant states the same rule for its tier and says why: destroy would otherwise record its own kill over the real exit.
+- **Lands in:** #796
+- **Supersedes:** rr-avf-port-s2-8 (in part: the shape for a destroy that finds the VM already stopped)
+
+### rr-avf-port-s2-8 — a sent destroy stop labels the later stop killed
+
+- **Date:** 2026-11-01
+- **Decided by:** operator
+- **Status:** partly superseded by rr-avf-port-s2-9
+- **Question:** A delta review found two problems with what an AVF destroy records. First, when a destroy's dispatch hangs and then succeeds, the supervisor recorded Graceful and called the stop the daemon's own. Second, a destroy that ran in the poll gap after a guest poweroff returned a typed unconfirmed error. Fix them now, or keep the documented choice and file the first as an owed item?
+- **Decision:** Fix both now, in one fix commit.
+  1. When destroy's stop is known sent (a late Ok, or a handler timeout), it sets a per-sandbox flag that the supervisor reads, so a later Stopped closes as Killed 9. The close's precedence gains that step above Graceful. Destroy's doc, the late-upgrade WARN and t13/40 are updated, the tests are hermetic, and no owed item is filed.
+  2. A stop refused because the VM is already Stopped is treated as an observation, not an error. The shape that landed is rr-avf-port-s2-9's.
+- **Why:** Both fixes change the same arm of the close decision, so one fix commit gives destroy's outcome one rule and one precedence table.
+- **Lands in:** #796
+- **Supersedes:** none
+
+### rr-avf-port-s2-5 — the listener refusal is diagnosed under no lock
+
+- **Date:** 2026-11-01
+- **Decided by:** operator
+- **Status:** partly superseded by rr-avf-port-s3-12
+- **Question:** The port retired the two tests that the invariants.md listener-backlog bullet named, and it removed the registry lock that the bullet's rule sentence refers to. Should only the pin clause be replaced, or the rule sentence rewritten too?
+- **Decision:** Rewrite both. The rule sentence says a refusal is diagnosed under no lock, because the delegate decides per listener on a lock-free sink, and it keeps the WARN-then-debug budget and its reason. The pin clause names the crate's admit and refusal-level tests and says the vendor's registry lock is gone by construction, so no test probes one. rr-avf-port-s3-12 later made the budget clause per reason.
+- **Why:** If only the pin clause changed, one bullet would hold a rule naming a lock that no longer exists next to a pin clause saying the lock is gone.
+- **Lands in:** #796
+- **Supersedes:** none
+
+### rr-avf-port-s3-2 — the close precedence sentence and its scope
+
+- **Date:** 2026-11-01
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Under rr-avf-port-s3-1, the invariants.md sentence on AVF close precedence became false, and it had no Killed 9 step. Which commit replaces it? And how literally should "any Paused read" be taken: do the two reads inside the stop count?
+- **Decision:**
+  1. Adopt the builder's replacement sentence and land it in the same commit as the code. It says one pure function (`exit_reason`) decides the order: Error; Paused if any read of the supervisor's loop saw Paused; WallClockExceeded if a supervisor attempt sent the stop or its handler answered; Killed 9 if destroy's stop was sent; otherwise Graceful.
+  2. The rule covers the reads of the supervisor's loop: the poll, the enforcing poll and the re-read under the gate. The two reads inside the stop are a named residual, with a window of at most 100 ms and the unmeasured question of whether a Paused VM can be stopped. No code changes for them.
+- **Why:** A review of code against a rule known to be false draws the same finding again, and the sentence describes that commit's own function. The stop-internal reads are a short window that the next poll closes, on a state nothing live reaches, so changing the crate's error type for them is not worth it.
+- **Lands in:** #796
+- **Supersedes:** none
+
+### rr-avf-port-s3-1 — one pure function decides every AVF close
+
+- **Date:** 2026-11-01
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The ruled AVF close precedence left three groups of cases open: a poll that saw Paused followed by a re-read that saw Stopped; a failed wall-clock attempt followed by a Paused read; and unreachable combinations the function must still answer.
+- **Decision:**
+  1. Any read that says Paused counts and stays counted.
+  2. One pure function (`exit_reason`) decides every close, in this order: error, Paused seen, a wall-clock stop sent or answered, destroy's stop sent, Graceful. The arm is not an input, except that a handler's answer means this attempt's stop was sent. The three arms keep no precedence logic of their own.
+  3. The poll notes a Paused read while enforcing. Paused stays non-terminal while enforcing.
+  4. An exhaustive table test checks every combination. The assumption that the framework lets a Paused VM stop is carried as assumed, not measured.
+- **Why:** This option matches the earlier structural ruling (one function, with the arm not an input) and the order's intent that Paused outranks a daemon stop. The alternative of passing the arm in would only move the per-arm logic, not remove it.
+- **Lands in:** #796
+- **Supersedes:** none
+
+### rr-avf-binding-spike-10 — the option D port plan and its wording
+
+- **Date:** 2026-10-31
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Should the plan go ahead that replaces the vendored arcbox-vz 0.1.6 and its patch with objc2-virtualization 0.3.2 plus a wrapper crate of ours (future/0324, closing future/0323)? And is its normative wording for invariants.md and CLAUDE.md approved?
+- **Decision:**
+  1. Proceed on the plan as amended. `proxenos-avf` is a normal workspace member on every platform, as `proxenos-hcs` is: every module is gated to macOS, the framework dependencies sit under the macOS target table, and `proxenos-sandbox` depends on it under its own macOS target table.
+  2. The crate carries the framework discipline: every framework call on the VM's queue, `state()` included; per-VM completion handling with nothing process-global; a bounded listener that owns each duplicated descriptor; console pipe ends closed with the VM; and a stop classification that reports a stop as sent only when it was dispatched.
+  3. The arbiter's drafted wording is approved verbatim. The invariants.md arcbox-vz pin bullet is replaced wholesale by an objc2-virtualization pin bullet that treats each bump as a security review. Two cross-references are updated. The CLAUDE.md pin line names the new pin, and the `unsafe` list gains `proxenos-avf` after `proxenos-hcs`.
+- **Why:** The plan's warrant is that it adds no permanent mechanism and fixes two defects by construction: future/0323's descriptor and thread leak, and the process-wide completion slot that forced serialized starts. Its cheapest alternative was the vendored-patch fix, which had been tabled.
+- **Lands in:** #796
+- **Supersedes:** none
+
+### rr-avf-binding-spike-8 — the AVF binding lives in its own crate
+
+- **Date:** 2026-10-31
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Where does the option-D wrapper's FFI `unsafe` code live? It could be a module in `proxenos-sandbox`, which is already on CLAUDE.md's `unsafe` list, or a new crate, which changes that list.
+- **Decision:** A new crate named `proxenos-avf`. CLAUDE.md's `unsafe` list gains it, its hermetic tests live in the crate, it has a README and SPDX headers, and the objc2-virtualization pin comment sits in its Cargo.toml beside the workspace entry.
+- **Why:** The port replaces one `unsafe` surface with another, so the list change costs little. A crate makes the `unsafe` boundary checkable per crate and gives the review and the advisory scope a crate's size; the cost is one more macOS test binary. The name follows the repo's existing AVF naming rather than Apple's class prefix.
+- **Lands in:** #796
+- **Supersedes:** none
+
+### rr-avf-port-s1-13 — the stop handle owns its VM
+
+- **Date:** 2026-10-31
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** A finding in #796's delta review: should `StopHandle::settled` keep borrowing the VM, as the arbiter had accepted under rr-avf-port-s1-8, or should the handle own its VM?
+- **Decision:** The handle owns its VM. It keeps a retained clone and its queue; `settled(self)` takes no argument; its state read goes through the asynchronous queue call, with the VM reference moving onto the queue; and Drop releases the VM without blocking.
+- **Why:** Not recorded.
+- **Lands in:** #796
+- **Supersedes:** rr-avf-port-s1-8 (in part: the acceptance of settled borrowing the VM)
+
+### rr-avf-port-s1-9 — the unsafe crate list after a fifth crate
+
+- **Date:** 2026-10-31
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** After the port, several texts outside the approved wording named the `unsafe` crate list: a README sentence listing four crates, an invariants.md Windows-tier bullet and the VM-backends rule file calling `proxenos-hcs` the sole new allowed-`unsafe` crate, and ADR 0013, which authorized the fourth crate.
+- **Decision:**
+  1. Arbiter: the README sentence is rewritten to the current list, matching CLAUDE.md.
+  2. Operator: the invariants.md bullet and the rule file now say `proxenos-hcs` is the tier's sole new allowed-`unsafe` crate. Nothing else in either sentence changes.
+  3. Operator: ADR 0013 gets one dated note after its Status line, and the record is otherwise untouched. The note says the list later gained `proxenos-avf` by the operator's ruling of 2026-10-31, recorded in future/0324's close, and that the ADR's count is the one at ratification.
+- **Why:** In context both sentences describe what the Windows tier added, which is still true, and one narrowing word keeps them true beside a fifth crate. The README sentence was already stale against CLAUDE.md.
+- **Lands in:** #796
+- **Supersedes:** none
+
+### rr-avf-port-s1-7 — sent means known dispatched
+
+- **Date:** 2026-10-31
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The pre-check on the stop split found two docs that overclaimed. A caller whose dispatch timed out cannot know that nothing was dispatched, because the block stays queued and may still run. And `sent()` being true implies the stop was dispatched, but the converse does not hold. rr-avf-port-s1-5 had claimed both directions.
+- **Decision:** A docs-only change. `sent()` true means the stop is known to have been dispatched. False means the dispatch is not known: the stop was refused, or threw, before a dispatch completed, or a dispatch timeout cannot tell. Only the blocking task's later Ok upgrades it. The docs for request_stop, the dispatch timeout and the handler timeout follow that wording. The t13/40 residual adds that a Stopped observed between a dispatch timeout and the block's late return can be labelled the guest's. rr-avf-port-s1-5's two-way claim is withdrawn; its construction stands.
+- **Why:** The approved sentence (sent only for a stop that was dispatched) is the one-direction claim, and it holds. Only the strength stated under rr-avf-port-s1-5 was wrong, so no operator question arose.
+- **Lands in:** #796
+- **Supersedes:** rr-avf-port-s1-5 (in part: its two-way claim for sent)
+
+### rr-avf-port-s1-6 — the exit path handle owns the accept tasks
+
+- **Date:** 2026-10-31
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** In `proxenos-avf`, a `Listener` holds a strong VM reference, and accept never errors while the Listener lives. So an accept task left running on any sandbox exit path keeps the VM unreleased and the console short of EOF, which brings future/0323's leak back by a new route. The earlier note recorded this only as a rule for the next commits to follow.
+- **Decision:** Make it a construction. The per-VM handle that every exit path already drops owns the accept tasks, so dropping it aborts them; that drops the listeners, which releases the VM, which closes the console. Two kinds of tests check it. A hermetic test checks that dropping the owner aborts the tasks and that a dropped Listener releases its VM reference. Live leak checks cover each exit path: normal destroy over twenty cycles, guest exit or VM death, a failed start, and a stop that times out. Each must end with descriptors and console threads back to baseline. If a weak VM reference could replace the strong one, the implementing commit says why it was kept or dropped.
+- **Why:** A rule that must be remembered on every exit path can be forgotten on one. Ownership makes the release happen on all of them.
+- **Lands in:** #796
+- **Supersedes:** none
+
+### rr-avf-port-s1-5 — the stop splits into a dispatch and a wait
+
+- **Date:** 2026-10-31
+- **Decided by:** arbiter
+- **Status:** partly superseded by rr-avf-port-s1-7
+- **Question:** Under rr-avf-port-s1-1, the 12 s stop timeout wraps a join handle while the dispatch runs on a blocking thread. On a hung queue, the timeout can fire with nothing dispatched while the stop is still reported as sent, which bends the approved wording that sent means dispatched.
+- **Decision:**
+  1. The crate splits the stop into `request_stop()` and `StopHandle::settled()`. `request_stop()` is the one queue block: the canStop guard and the stop call. `settled()` awaits the completion.
+  2. The supervisor runs request_stop on a blocking thread under the 12 s timeout. A timeout there means not dispatched. The blocking task is not cancelled: if it later returns Ok, a detached task sets the sticky sent flag at that moment.
+  3. The handler half has its own timeout, and a timeout there is a dispatched stop.
+  4. Refused: bending the wording, reporting every timeout as not sent, and dropping the dispatch timeout.
+- **Why:** The construction keeps the approved sentence true without reopening its wording. The alternatives either bend operator-approved text, are wrong in the common slow-handler case, or let a hung queue hang destroy forever. rr-avf-port-s1-7 later corrected the strength this ruling claimed for the result.
+- **Lands in:** #796
+- **Supersedes:** none
+
+### rr-avf-port-s1-4 — the pre-push AVF trigger covers the crate
+
+- **Date:** 2026-10-31
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The pre-push hook's list of paths that trigger the live AVF suite lacked the new crate. It also lacked the root Cargo.toml and Cargo.lock, so a pin bump or a lock update would skip the live suite. Add the crate path only, or the root manifest and lock too?
+- **Decision:** Add `crates/proxenos-avf/` only. A pin or lock bump relies on the pin comment's review discipline, as the arcbox-vz pin did. In the same ruling the arbiter approved the first two port commits, with the hermetic half of the third commit moved to land with its call sites. Ending every accept task on every exit path was recorded as an obligation for the next commits (see rr-avf-port-s1-6).
+- **Why:** The root manifest changes often, and every run of the live suite holds the mac-dev lock, so triggering on it would cost that lock on every root-manifest push.
+- **Lands in:** #796
+- **Supersedes:** none
+
+### rr-avf-port-s1-2 — stop parity and the console pipe gap
+
+- **Date:** 2026-10-31
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The pre-push security pass over `proxenos-avf` found that the new stop differed from the vendor's in two ways: it did not catch an Objective-C exception from the stop call, and a stop that lost a race to a guest poweroff reported an error. It also found a low-severity panic route in the listener's logging, and a conflict with the approved console wording: macOS has no pipe2, so a child spawned between pipe() and FD_CLOEXEC can inherit a console end.
+- **Decision:**
+  1. Catch the exception on the one stop call, as a `Threw` error that counts as not sent. The catch stays marked as assumed until a live throw is seen.
+  2. After a stop handler error, read the state once and return Ok if the VM is Stopped, as the vendor did.
+  3. The panic route becomes an owed item, with `catch_unwind` around the delegate body and the completion block as the candidate fix. No code now.
+  4. Operator: amend the approved console sentence with one stated limit. A child that proxd spawns in the gap between pipe() and FD_CLOEXEC may inherit a console end and keep the drainer from EOF until that child exits. The vendor had the same gap, and the listener's dup is atomic.
+- **Why:** The port may not introduce a process abort reachable from a stop race, and the catch costs one feature flag already in the lock. Parity keeps the changelog's no-behaviour-change claim true. The logging panic is not a regression and is Low.
+- **Lands in:** #796
+- **Supersedes:** none
+
+### rr-avf-port-s1-1 — VM queue reads run on blocking threads
+
+- **Date:** 2026-10-31
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The crate's queue-synchronous calls block the calling thread until the VM's queue answers. The supervisor would call them from tokio workers, polling state every 100 ms per sandbox, so a hung queue would park a worker and the 12 s stop timeout could never fire. Keep the shape and state a residual, move the calls onto blocking threads, or make the crate's reads asynchronous?
+- **Decision:** The supervisor's state poll and its stop dispatch run on `spawn_blocking`, one at a time per sandbox: each poll awaits the previous read before the next tick, so a hung VM parks at most one blocking thread. The crate API stays as ruled. The remaining hazard is a hung queue parking one blocking thread per affected VM until the process exits, with no detection. It is an owed item (t13/40), with the slowest `state()` measured over the live leak cycles attached. Asynchronous reads in the crate were refused.
+- **Why:** A synchronous dispatch on a tokio worker is the blocking-call class that tokio's own contract names. Moving it is a matter of placement, not new mechanism, and it keeps the timeouts able to fire. Asynchronous reads would change the ruled API and the stop-classification claim to address a hazard the blocking-thread form already contains.
+- **Lands in:** #796
+- **Supersedes:** none
+
+### rr-audit-attribution-40 — the serve consumer visibility is the guarantee
+
+- **Date:** 2026-10-30
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The compile-fail doctest on importing `ServeConsumer` from the endpoint crate's root fails for two reasons at once: the type is crate-private, and its module is private. A later public module plus a public type would make the type nameable while that doctest stays green. How should the pins and the close text state the guarantee?
+- **Decision:** Add a second compile-fail doctest on the module path, beside the first, with its own proof splice. The close text names the type's crate-private visibility as the guarantee. It describes the two doctests as tripwires for a root re-export and for a public module, and it states their limit: stable rustdoc does not check a compile-fail error code, so any compile error keeps them green, and a renamed re-export gets past both.
+- **Why:** The doctests only pin particular spellings, and the guarantee is the visibility itself, so the record states it in that order. Testing showed that the error code in the doctest is not checked, and the limit was added on that evidence.
+- **Lands in:** #790
+- **Supersedes:** none
+
+### rr-audit-attribution-36 — no seam: the serve door becomes crate-private
+
+- **Date:** 2026-10-30
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #790's scoped delta found a MAJOR with one cause. A public hidden door on the endpoint's serve function, and the source scan guarding it, were the wrong level of fix, and the scan commits had added defects of their own. The same fix round had also edited closed gortyn/phase-5 and phase-6 texts in place.
+- **Decision:**
+  1. No seam: `ServeConsumer` and `serve_resolved` become `pub(crate)`, and the tests move onto the real HTTP path.
+  2. The source scan is deleted and the earlier walker restored. This replaces rr-audit-attribution-33 and -34, and the hidden-door half of rr-audit-attribution-31.
+  3. The closed phase texts are restored byte for byte, with separate dated notes.
+  4. One more scoped delta review follows.
+- **Why:** Making the function crate-private is the construction itself; a scan only chases spellings of it. Closed records are amended by dated note, never edited in place.
+- **Lands in:** #790
+- **Supersedes:** rr-audit-attribution-33; rr-audit-attribution-34; rr-audit-attribution-31 (in part: the hidden serve door)
+
+### rr-audit-attribution-31 — the mesh door fixes its consumer and the limiter memory wording
+
+- **Date:** 2026-10-30
+- **Decided by:** operator
+- **Status:** partly superseded by rr-audit-attribution-36
+- **Question:** First, a delta review showed that the residual accepted under rr-audit-attribution-30 rested on a false premise: the daemon's mesh door could put a sandbox on a row and relabel the append-only `credential.resolved` consumer. Second, the bound stated under rr-audit-attribution-25 was exact for rows but not for the limiter's memory.
+- **Decision:**
+  1. Arbiter: the rr-audit-attribution-30 residual is withdrawn. The serve door hard-codes the mesh consumer, with a hidden door kept for the endpoint-variant tests, and a splice of the hard-coded variant proves it. rr-audit-attribution-36 later replaced that door with a crate-private type.
+  2. Operator: correct the wording, with no code change. The limiter's keys persist until that class's next stale denial in a later window, or until a restart, so at most one window's worth per class. The rate rule is unchanged.
+- **Why:** For (1), the survivor's own patch showed the literal could reach a row. For (2), clearing the keys when a new set installs would change the rate rule, which nobody proposed. The wording only needed to be exact.
+- **Lands in:** #790
+- **Supersedes:** rr-audit-attribution-30
+
+### rr-audit-attribution-25 — the stale denial limiter keys on class and sandbox
+
+- **Date:** 2026-10-30
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** A `grant_set_stale` denial was audited once per class per window. After future/0150 that single row names whichever sandbox was refused first, so a per-sandbox read shows the others as never refused. Signing has behaved the same way since gortyn/5.3 P5-4. Accept this, drop the sandbox from the row, or key the limiter per sandbox?
+- **Decision:**
+  1. The limiter keys on class and requesting sandbox at egress and at signing; ssh admission passes no sandbox. Each sandbox's first stale refusal in a window gets its own row naming it.
+  2. The limiter holds the current window's set of keys and clears it when the window changes. Its bound is every distinct sandbox refused during the window, destroyed ones included. That bound is stated as a residual in future/0150's as-built, with no cap.
+  3. The stale-denial bullet in invariants.md, ADR 0029 and the phase-1 grant-arming runbook take the drafted rewordings.
+  4. The claim that a restart cannot reset the rate is corrected: the set lives in memory, so a restart adds at most one row per key.
+  5. Signing's rows since P5-4 change knowingly: more rows, never fewer.
+- **Why:** Per-sandbox keys keep the rate rule's rationale, because rows stay bounded, and they keep the requestor invariant that no path collapses attribution. Dropping the sandbox would break that invariant, and accepting the first-sandbox row would be an honest downgrade that needs its own ticket.
+- **Lands in:** #790
+- **Supersedes:** none
+
+### rr-audit-attribution-24 — a dated clause on the audit kind ledger
+
+- **Date:** 2026-10-30
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The audit-kind count ledger in invariants.md says the grant plane's verdict kinds carry all-None actors. That is false for egress after future/0150, and false for signing since gortyn/5.3 P5-4. Leave it as a dated registration entry, or append a dated clause?
+- **Decision:** Append one dated clause to the ledger entry. It says that since P5-4 and future/0150, a verdict drawn by a local sandbox's request carries that sandbox in `actor_sandbox`, and it points at the grant-plane section. The other hits from the sweep, which are in dated PRD and results records, stay as they are.
+- **Why:** A measured correction classifies every prose hit, and a dated note on a ledger entry is the form for notes that never rewrite. Leaving the entry would leave a flat all-None claim in a normative file for any reader who never reaches the grant-plane section.
+- **Lands in:** #790
+- **Supersedes:** none
+
+### rr-audit-attribution-13 — the egress requester rides on EgressOp
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** For future/0150, how does the requesting sandbox cross the `EgressAuthorizer` seam: as a new trait parameter, as a field on `EgressOp`, or through a new context struct?
+- **Decision:** As a field: `EgressOp` gains `requester: Option<SandboxId>`, and the trait signature does not change. The field's doc says the requester rides along for the audit row only and is never matched against a binding.
+- **Why:** This is the smallest change. The normative docs name the trait but not its signature, so a field leaves the normative surface untouched. A context struct would be an abstraction ahead of a second user.
+- **Lands in:** #790
+- **Supersedes:** none
+
+### rr-audit-attribution-8 — attribution wordings W1 and W2
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The plan for futures 0150, 0155 and 0156 and owed t13/15 needed two normative wording changes in invariants.md. W1 concerns the grant-plane verdict bullet, which said verdicts carry all-None actors. W2 concerns the failed create's revocation rows, which were described as unattributed. The plan also had to say whether a session-close cascade keeps appending after one failed append.
+- **Decision:**
+  1. Arbiter: greenlit the plan. The cascade keeps appending the remaining rows after a failed append.
+  2. Operator: approved W1 as drafted. User, session and task actors stay None, with attribution in the payload. A local sandbox's verdict carries that sandbox in `actor_sandbox` (signing since gortyn/5.3 P5-4, inference egress since future/0150). A host-loopback request carries no actor, because the host listener has no caller auth by design.
+  3. Operator: approved W2 as drafted, in invariants.md and harness-recipes.md. Each revocation row from a failed create names the capability's owner and the launching session. A revocation goes unrecorded only under an audit-store fault, which the ERROR log names.
+  4. The proposed trait signature change went to the operator and was settled by rr-audit-attribution-13.
+- **Why:** Appending the remaining rows records strictly more than stopping at the first failure and changes nothing about the mark. W1's old first sentence was already false for signing since P5-4.
+- **Lands in:** #788; applied in #790
+- **Supersedes:** none
+
+### rr-audit-attribution-7 — revoke wins when the audit append fails
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** future/0156 asked whether a revocation and its `capability.revoked` row should be atomic. The earlier pick, one transaction, turns out to leave the capability live when the append fails. Under an audit-store fault no shape gives both, so the real choice is binary: the revocation takes effect with its row missing, or nothing is revoked.
+- **Decision:** Revoke wins. Today's order stays: mark the capability revoked, then append. The generation bump fires on the committed mark, and a failed append logs at ERROR and returns an error. The existing test that a failed append still moves the generation stays. future/0156's atomicity half closes as an accepted residual: a revocation is unrecorded only under an audit-store fault, and the ERROR log names it. No repair path is added. The arbiter ruled this provisionally, and the operator confirmed it the same day.
+- **Why:** Revoke-wins is fail-closed for the capability keystone, because a revoke always takes effect. It changes no code and no wire format, and it keeps an earlier deliberate choice. Log-wins would leave a failed launch's pre-issued capabilities, and a closed session's capabilities, still passing checks. The earlier pick assumed that neither half could exist without the other, which was false for the half that matters.
+- **Lands in:** #788
+- **Supersedes:** rr-audit-attribution-4
+
+### rr-audit-attribution-3 — a revocation row names the capability owner
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** `CapabilityEngineImpl::revoke` ignored its session argument and wrote `capability.revoked` with no actor. Should it fetch the owner, or should the `CapabilityEngine` trait signature change to take the owner?
+- **Decision:** Fetch the owner. Revoke keeps the row its existing pre-check already loads: `actor_user` comes from that row's owner and `actor_session` from the trait argument, and the public signature does not change. The arbiter added a condition: the plan cites the door that makes the revoking session belong to the row's owner (an IPC revoke acts for the session's user, and the session-close cascade acts for that session), so the owner is the requestor.
+- **Why:** It needs no extra query and changes no public signature that the normative docs name.
+- **Lands in:** #788
+- **Supersedes:** none
+
+### rr-audit-attribution-2 — a failed created append rolls the VM tiers back
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** future/0155 covers a failed `sandbox.created` audit append after a VM-tier sandbox is already running. On AVF, the error was returned while the sandbox kept running with live egress. HCS already had an append-error arm from #701, but neither tier forfeited its pending handshake. How do the two tiers roll back?
+- **Decision:**
+  1. AVF: the gated close is extracted from destroy and called from the append-error arm. The order is: unregister egress, forfeit the pending handshake, close. The original error is returned and nothing is appended.
+  2. HCS: #701's arm stays, the handshake forfeit is added before the VM close, and a Windows-only test refuses the created append.
+  3. future/0155's as-built states the HCS residual: when the HCS shutdown is not confirmed, the row stays active until destroy or the startup reconcile.
+- **Why:** The shape follows the observation-based termination and exit-gate invariants: a row closes only on an observation. It changes no audit kind, payload or hash input. No reason was found to rework HCS's existing arm.
+- **Lands in:** #788
 - **Supersedes:** none
 
 ### cf-764-final-1 — the docs-procedure review cap and the re-root's YubiKey scope
