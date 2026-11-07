@@ -22,8 +22,13 @@ smaller than an ADR. This file is where every cited id resolves.
    <what>)` for a partial one), and the same PR flips the old entry's Status. A
    row-only entry carries its status as the Decision cell's first words
    (`Spent.`, `Superseded by <id>.`, `Partly superseded by <id>.`, `Source not
-   recovered.`), and that marker is the one allowed edit to the row. Nothing
-   else in a merged entry is ever rewritten.
+   recovered.`), and that marker is the one allowed edit to the row. One more
+   edit is allowed, append-only: when an entry misstates its own source record,
+   a line `- **Correction (YYYY-MM-DD):** <what the record actually says>` is
+   added at the end of the section, or a dated correction sentence at the end
+   of a row-only entry's Decision cell. A correction never records a changed
+   decision; that is a new entry. Nothing else in a merged entry is ever
+   rewritten.
 4. **Paraphrase only.** No quoted words from the person who ruled and no text
    copied from a chat. Leave out private values: email addresses, account, key
    or team identifiers, network addresses or hostnames beyond the fleet names
@@ -51,6 +56,8 @@ Field meanings:
 - **Status:** `in force`, `spent` (applied once, constrains nothing now),
   `superseded by <id>`, `partly superseded by <id>` (the parts the newer entry
   does not name still stand), or `source not recovered`.
+- **Correction:** a dated, appended note fixing a summary that misstates its
+  source record (rule 3); the original text stays above it.
 - **Lands in:** the PR(s) that carry the change. For a ruling first applied
   on a release branch: that PR, plus "reaches main with #NNN".
 
@@ -59,7 +66,9 @@ Field meanings:
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
 | rr-ledger-1 | 2026-11-06 | Operator: every cited ruling id resolves in one public file, docs/decisions/rulings.md, ordered newest first, with immutable entries, a `Ruling:` commit trailer, and a backfill of the ids already cited. [§](#rr-ledger-1--a-public-rulings-ledger-so-cited-ruling-ids-resolve-in-tree) | the ledger's first PR |
+| rr-rulings-ledger-6 | 2026-11-06 | Operator: a merged entry that misstates its own source record gets an appended, dated correction note; a changed decision is still a new entry. [§](#rr-rulings-ledger-6--a-dated-correction-note-for-a-misstated-summary) | the ledger's first PR |
 | rr-rulings-ledger-3 | 2026-11-06 | Arbiter: the ledger gains a `partly superseded by <id>` status for a ruling that replaces only part of an earlier one, with Supersedes naming the replaced part; a row-only entry carries its status as the Decision cell's leading marker; every id an entry names has its own entry. [§](#rr-rulings-ledger-3--a-status-for-partial-supersession) | the ledger's first PR |
+| rr-rulings-ledger-1 | 2026-11-06 | Operator: the ledger's plan as proposed: ids cited only on the beta-2 branch are backfilled now, the trailer is documented in CONTRIBUTING.md, a range-scoped check requires a row for every `Ruling:` trailer, and CLAUDE.md gains one workflow line. [§](#rr-rulings-ledger-1--the-ledgers-plan-backfill-scope-trailer-docs-and-a-trailer-check) | the ledger's first PR |
 | grant-plane-ci-9 | 2026-11-05 | Arbiter: a union merge's added blank separator or structural delimiter, which carries no content, is accepted and named in the merge message; any other new line stays zero-tolerance. [§](#grant-plane-ci-9--a-union-merge-may-add-bare-separator-lines) | #808 |
 | grant-plane-ci-6 | 2026-11-05 | Spent. Arbiter: triaged #808's delta review: the shared disk-cleanup lines gain a row in the existing CI gate-table lint, the cleanup step stays as it is with corrected comments, five findings patched and three not changed, and an owed item records the self-hosted runner's disk floor (owed t13/58). | #808 |
 | rr-beta2-sync-8 | 2026-11-05 | Spent. Arbiter: all nine findings of #817's first review concern beta-2's existing content, so none is changed in the sync; a MAJOR suspends the sync's merge words only when it is in what the PR changes; two re-root runbook findings go to the operator, and the rest become owed items or notes. | beta-2 78cfe913 (reaches main with #759) |
@@ -319,10 +328,21 @@ Field meanings:
   1. A tracked ledger in one file, docs/decisions/rulings.md, covering every track: a header of rules, a summary table, and one section per ruling that still matters.
   2. Entries go newest first. Entries are immutable once merged; the only allowed edit is the Status line, to superseded by a later id.
   3. An entry rides the PR that carries the ruling's change. A commit that rests on a ruling names it in a `Ruling:` trailer.
-  4. A one-time backfill gives every id already cited on main a row, and a section only where the decision still matters. The backfill list comes from a script and is reconciled by measurement. TODO-Q1
+  4. A one-time backfill gives every id already cited on main a row, and a section only where the decision still matters. The backfill list comes from a script and is reconciled by measurement. The plan decides whether ids cited only on the beta-2 branch are backfilled now or when that branch merges.
   5. Entries are paraphrases only, and nothing is invented: a missing record reads source not recovered. Sensitive subjects get a neutral row with no reasons. The four older free-text `Ruling:` lines stay as history.
   6. This replaces the earlier practice of keeping record ids out of public text. A lint that a cited id exists in the ledger is optional, left to the operator at plan time.
 - **Why:** A commit that cites a record nobody can produce, because it lives only in a private record, confuses the reader.
+- **Lands in:** the ledger's first PR
+- **Supersedes:** none
+
+### rr-rulings-ledger-6 — a dated correction note for a misstated summary
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Most entries were backfilled in bulk, paraphrased from private records, so a few summaries may misstate their source. Under rr-ledger-1 a merged entry is immutable apart from its Status, so the only fix would be a new entry that supersedes it, though a correction is not a ruling. Add a correction path, accept the risk, or allow corrections for backfilled entries only?
+- **Decision:** A correction path for every entry. When an entry misstates its own source record, an appended line `- **Correction (YYYY-MM-DD):** <what the record actually says>` goes at the end of its section, or a dated sentence at the end of a row-only entry's Decision cell. The original text stays. A correction never records a changed decision, which is still a new entry. It extends rr-ledger-1's immutability rule and changes nothing else in it.
+- **Why:** It follows the repo's rule for closed close texts, which are amended by dated notes and never rewritten (gortyn-8.5-16).
 - **Lands in:** the ledger's first PR
 - **Supersedes:** none
 
@@ -339,6 +359,22 @@ Field meanings:
 
   All three extend rr-ledger-1's rules and leave the rest of that ruling unchanged.
 - **Why:** Retiring a whole entry when part of it stands would mislead a reader, and stating the relation only in prose gives a reader of the older entry no signal. Without a marker, a row-only entry could not be superseded without editing an immutable cell.
+- **Lands in:** the ledger's first PR
+- **Supersedes:** none
+
+### rr-rulings-ledger-1 — the ledger's plan: backfill scope, trailer docs and a trailer check
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The ledger's plan left five questions to the operator: whether ids cited only on the beta-2 branch are backfilled now or when that branch merges; where the `Ruling:` trailer is documented; whether a CI check backs the ledger, and how much of the history it reads; whether CLAUDE.md gains a workflow line; and which model drafts the backfill.
+- **Decision:**
+  1. The beta-2-only ids are backfilled now. Their Lands in names the beta-2 PR and says it reaches main with #759.
+  2. The trailer is documented in one bullet in CONTRIBUTING.md's commit conventions and in this file's header. The commit-msg hook is unchanged.
+  3. A range-scoped check in CI's docs-tracker lane: every `Ruling: <id>` trailer in a PR's commit range must have a row here, and a `Ruling:` line that is not a single id is skipped as history. It never reads older history.
+  4. CLAUDE.md's workflow conventions gain the one-line rule, as drafted.
+  5. The backfill is drafted on Opus 5.5 at high effort.
+- **Why:** The ledger is complete when the beta-2 branch reaches main. A check that reads only a PR's own commits protects the convention going forward without depending on older history's free-text spellings.
 - **Lands in:** the ledger's first PR
 - **Supersedes:** none
 
@@ -855,6 +891,7 @@ Field meanings:
   2. The cold-take design and its rubric are accepted and frozen as written. The task prompt's and the rubric's hashes are reported before any take.
   3. The operator chose to merge #812 after T13m. The cold takes follow as their own later record, and a failed take opens Layer 2 as a separate PR.
   4. A splice run proves the code at its own head. Before a record is built, every splice site is diffed between its batch head and the record's pinned head. A splice whose site changed is re-proved at the pinned head by a fresh verifier against frozen predictions, and its old runs are cited as superseded, never dropped. The unit is the site, meaning the functions the patch touches. A change elsewhere in the file is the trigger to look; an inert one is disclosed, not re-proved.
+
   Other parts of the same record concern distribution and company records and are not summarized here.
 - **Why:** A splice proof is about the code at the pinned head. The takes decide only Layer 2, a separate PR, and #812's clauses stand on their own; release stays gated by future/0214 and REL-9 either way.
 - **Lands in:** #812
@@ -2137,3 +2174,4 @@ Field meanings:
 - **Why:** The leftover file came from an ordinary failure, not a crash, and N8 already has proxd create and delete the file. Sharing delete on the lock handle would give up its binding to the name, which N8's ruled lock shape rules out. The wider check was small and could be built alongside the other work.
 - **Lands in:** #701
 - **Supersedes:** none
+
