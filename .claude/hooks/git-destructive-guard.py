@@ -92,6 +92,8 @@
 #               with a releases, git/refs, rulesets, environments or Actions
 #               secrets/variables path, or a GraphQL ref/ruleset/environment
 #               mutation; whatever the method (reads use `gh api`)
+#               GHES: REST `/api/v3/` only.  GHES `/api/graphql` and
+#               `/api/uploads/` are a known miss (no GHES is in use).
 #   shell variables   a push side or ref value whose fixed part names a tag
 #               (`v$V`, `tags/$T`, `refs/tags/$T`) counts; a bare `"$X"` push
 #               side does NOT (a known miss: branch pushes use it)
@@ -352,7 +354,7 @@ GH_API_VALUE_FLAGS = {"-X", "--method", "-H", "--header", "-f", "-F", "--field",
 GH_API_BODY_FLAGS = {"-f", "-F", "--field", "--raw-field", "--input"}
 GH_API_GUARDED = re.compile(
     r"^repos/[^/]+/[^/]+/(?:releases(?:/|$)|actions/runs/[^/]+/pending_deployments/?$)")
-GH_API_TAG_REF = re.compile(r"^repos/[^/]+/[^/]+/git/refs/tags/v")
+GH_API_TAG_REF = re.compile(r"^repos/[^/]+/[^/]+/git/refs/tags/(?:v|\$)")
 GH_API_REFS = re.compile(r"^repos/[^/]+/[^/]+/git/refs/?$")
 # The release's own settings: the tag ruleset, the desktop-release environment
 # (its reviewer, its tag rule, its secrets), and repo/org Actions secrets and
@@ -364,9 +366,13 @@ GH_API_SETTINGS = re.compile(
 GH_SETTINGS_READS = {"list", "ls", "get"}
 HTTP_TOOLS = {"curl", "wget", "http", "https", "xh"}
 APPROVAL_MARKERS = ("pending_deployments", "approveDeployments")
-HTTP_API_HOST = re.compile(r"(?:^|//|@)(?:api|uploads)\.github\.com(?:/|$)|/api/v3/")
+HTTP_API_HOST = re.compile(r"(?:^|//|@)(?:api|uploads)\.github\.com(?::\d+)?(?:/|$)|/api/v3/",
+                           re.IGNORECASE)
+# Anchored like the gh api rules, so a repo or owner NAMED `releases` is not
+# a release path.
 HTTP_GUARDED_PATH = re.compile(
-    r"/(?:releases|git/refs|rulesets|environments|actions/secrets|actions/variables)(?:/|$|\?)")
+    r"/(?:repos/[^/]+/[^/]+/(?:releases|git/refs|rulesets|environments|actions/secrets|actions/variables)"
+    r"|orgs/[^/]+/(?:rulesets|actions/secrets|actions/variables))(?:/|$|\?)")
 RELEASE_ESCAPE = (
     "Only the operator tags a release, approves a `desktop-release` "
     "deployment, or creates, edits or publishes a Release "
@@ -453,12 +459,30 @@ def git_push_refusal(args):
     refspecs = pos if has_repo else pos[1:]
     for k, refspec in enumerate(refspecs):
         # `tag <name>` means refs/tags/<name>: any `v*` name is a release tag.
-        if k > 0 and refspecs[k - 1] == "tag" and refspec.startswith("v"):
+        if k > 0 and refspecs[k - 1] == "tag" and refspec.startswith(("v", "$")):
             hits.append(refspec)
             continue
         hits += [side for side in refspec.split(":") if side and is_v_tag(side)]
     if hits:
         return "pushes the release tag {}".format(", ".join(hits))
+    return None
+
+
+def graphql_refusal(args):
+    """The GraphQL release rules, for `gh api graphql` and the HTTP clients
+    alike."""
+    if any("approveDeployments" in a for a in args):
+        return "approves a waiting deployment (GraphQL approveDeployments)"
+    # createRef names its ref; updateRef/updateRefs/deleteRef take a node id,
+    # so the target can't be read here: refuse them outright.
+    if (any(re.search(r"\bcreateRef\b", a) for a in args)
+            and any("refs/tags/v" in a or "refs/tags/$" in a for a in args)):
+        return "writes the release tag ref (GraphQL createRef)"
+    if any(re.search(r"\b(?:updateRefs?|deleteRef)\b", a) for a in args):
+        return "moves or deletes a ref (GraphQL updateRef/updateRefs/deleteRef)"
+    if any(re.search(r"\b(?:create|update|delete)(?:RepositoryRuleset|Environment)\b", a)
+           for a in args):
+        return "changes the release settings (GraphQL ruleset or environment mutation)"
     return None
 
 
@@ -492,19 +516,7 @@ def gh_api_refusal(args):
     path = path.split("?", 1)[0]
     path = re.sub(r"^api/v3/", "", path)  # a GHES REST URL
     if path in ("graphql", "api/graphql"):  # `/graphql` and the GHES spelling too
-        if any("approveDeployments" in a for a in args):
-            return "approves a waiting deployment (GraphQL approveDeployments)"
-        # createRef names its ref; updateRef/updateRefs/deleteRef take a node
-        # id, so the target can't be read here: refuse them outright.
-        if (any(re.search(r"\bcreateRef\b", a) for a in args)
-                and any("refs/tags/v" in a or "refs/tags/$" in a for a in args)):
-            return "writes the release tag ref (GraphQL createRef)"
-        if any(re.search(r"\b(?:updateRefs?|deleteRef)\b", a) for a in args):
-            return "moves or deletes a ref (GraphQL updateRef/updateRefs/deleteRef)"
-        if any(re.search(r"\b(?:create|update|delete)(?:RepositoryRuleset|Environment)\b", a)
-               for a in args):
-            return "changes the release settings (GraphQL ruleset or environment mutation)"
-        return None
+        return graphql_refusal(args)
     method = (method or ("POST" if body else "GET")).upper()
     if method != "GET" and GH_API_GUARDED.match(path):
         what = ("approves or rejects a waiting deployment"
@@ -560,11 +572,11 @@ def release_refusal(name, args):
             if HTTP_API_HOST.search(a) and HTTP_GUARDED_PATH.search(a):
                 return ("calls a Release, tag-ref or release-settings endpoint with `{}` "
                         "(use `gh api`: reads pass there)".format(name))
-            if HTTP_API_HOST.search(a) and re.search(r"/graphql\b", a) and any(
-                    re.search(r"\b(?:createRef|updateRefs?|deleteRef|"
-                              r"(?:create|update|delete)(?:RepositoryRuleset|Environment))\b", b)
-                    for b in args):
-                return "calls a GraphQL ref or release-settings mutation with `{}`".format(name)
+            if HTTP_API_HOST.search(a) and re.search(r"/graphql\b", a):
+                what = graphql_refusal(args)
+                if what:
+                    return "{}, with `{}` (use `gh api graphql`: queries and branch refs pass there)".format(
+                        what, name)
     return None
 
 
@@ -777,9 +789,11 @@ def project_ships_hook():
         return False
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
-            return RELEASE_RULES_MARKER in f.read()
+            head = f.read(16384)  # the constant sits near the top; no full read per call
     except OSError:
         return False
+    found = re.search(r"^" + re.escape(RELEASE_RULES_MARKER) + r"(\d+)", head, re.M)
+    return found is not None and int(found.group(1)) >= RELEASE_RULES_VERSION
 
 
 def main(argv):
@@ -1087,6 +1101,18 @@ def _fixtures(dirty, clean):
         ("curl GET release read (deny: reads use gh api)", "curl https://api.github.com/repos/o/r/releases/latest", c, True, "gh api"),
         ("curl issues API (silent)", "curl https://api.github.com/repos/o/r/issues", c, False, None),
         ("curl non-GitHub releases page (silent)", "curl https://example.com/project/releases/", c, False, None),
+        # #819 delta: d2, d3, d6, d7, d9
+        ("git push origin tag \"$T\" (deny)", 'T=v0.32.0; git push origin tag "$T"', c, True, None),
+        ("gh api PATCH git/refs/tags/$TAG (deny)", 'gh api -X PATCH "repos/o/r/git/refs/tags/$TAG" -f sha=abc -F force=true', c, True, None),
+        ("gh api DELETE git/refs/tags/$TAG (deny)", 'gh api -X DELETE "repos/o/r/git/refs/tags/$TAG"', c, True, None),
+        ("curl :443 release publish (deny)", "curl -X PATCH https://api.github.com:443/repos/o/r/releases/1 -d '{}'", c, True, None),
+        ("curl uppercase host tag ref (deny)", "curl -X POST https://API.GITHUB.COM/repos/o/r/git/refs -d '{}'", c, True, None),
+        ("curl repo named releases (silent)", "curl https://api.github.com/repos/acme/releases/issues", c, False, None),
+        ("curl owner named environments (silent)", "curl https://api.github.com/repos/environments/x/pulls", c, False, None),
+        ("curl graphql branch createRef (silent)",
+         "curl -X POST https://api.github.com/graphql -d '{\"query\":\"mutation { createRef(input: {name: \\\"refs/heads/feat\\\"}) { x } }\"}'", c, False, None),
+        ("curl graphql tag createRef (deny, with the gh api hint)",
+         "curl -X POST https://api.github.com/graphql -d '{\"query\":\"mutation { createRef(input: {name: \\\"refs/tags/v1\\\"}) { x } }\"}'", c, True, "gh api graphql"),
         ("curl graphql query (silent)", "curl -X POST https://api.github.com/graphql -d '{\"query\":\"{ viewer { login } }\"}'", c, False, None),
         ("gh api releases GET (silent)", "gh api repos/o/r/releases", c, False, None),
         ("gh api releases -X GET with -f (silent: explicit GET)", "gh api -X GET repos/o/r/releases -f per_page=5", c, False, None),
@@ -1170,6 +1196,10 @@ def run_tests():
         # the user-scope copy in another repo refuses `gh release create` too.
         payload = json.dumps({"tool_name": "Bash", "cwd": clean,
                               "tool_input": {"command": "gh release create v1"}})
+        lower = os.path.join(root, "lower", ".claude", "hooks")
+        os.makedirs(lower)
+        with open(me) as src, open(os.path.join(lower, HOOK_BASENAME), "w") as dst:
+            dst.write(re.sub(r"(?m)^RELEASE_RULES_VERSION = \d+", "RELEASE_RULES_VERSION = 0", src.read()))
         old = os.path.join(root, "old", ".claude", "hooks")
         os.makedirs(old)
         with open(me) as src, open(os.path.join(old, HOOK_BASENAME), "w") as dst:
@@ -1178,6 +1208,7 @@ def run_tests():
             ("release rule, repo scope (deny)", [], True, "bare"),
             ("release rule, --global with no project copy (deny)", ["--global"], True, "bare"),
             ("release rule, --global over an OLD project copy (deny: #819 f2)", ["--global"], True, "old"),
+            ("release rule, --global over a LOWER-version project copy (deny: #819 d1)", ["--global"], True, "lower"),
             ("release rule, --global over a current project copy (silent: dedup)", ["--global"], False, "ships"),
         ]:
             env = dict(os.environ, CLAUDE_PROJECT_DIR=os.path.join(root, project))

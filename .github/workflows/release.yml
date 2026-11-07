@@ -64,7 +64,7 @@ name: Release
 # Tag pushes only. No workflow_dispatch: a branch run can't deploy to the
 # `desktop-release` environment, and a dispatch on a tag would re-run the
 # release and create a second draft. A failed tag run uses "Re-run jobs",
-# after the operator deletes any partial draft for the tag.
+# after the operator deletes every draft for the tag (docs/build/release.md §3).
 on:
   push:
     tags: ["v*"]
@@ -581,7 +581,7 @@ jobs:
     # single call after both signing jobs succeed. Not atomic: the action
     # creates the draft, then uploads asset by asset, so a failed upload leaves
     # a partial draft, and the operator deletes it before "Re-run jobs"
-    # (docs/build/release.md). One call
+    # (docs/build/release.md §3). One call
     # matters because the action finds an existing release with
     # getReleaseByTag, which never returns a draft: draft uploads from several
     # jobs would each create their own draft. Holds no secret, so it needs no

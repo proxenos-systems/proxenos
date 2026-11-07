@@ -1119,6 +1119,16 @@ def release_rows():
     check("release-version-reads-one-expression",
           len(version_reads) == 4 and all(same.fullmatch(line) for _, line in version_reads),
           "\n".join(f"{path}: {line}" for path, line in version_reads))
+    # ...and the signed and announced versions are that variable (#819 d5):
+    # every --app-version argument and latest.json's --arg v.
+    app_versions = [m.group(1) for path in (RELEASE_WORKFLOW, Path("scripts/build-app-appimage-linux.sh"))
+                    for line in path.read_text().splitlines() if not line.lstrip().startswith("#")
+                    for m in re.finditer(r"--app-version (\S+)", line)]
+    announced = re.findall(r"--arg v (\S+)", RELEASE_WORKFLOW.read_text())
+    check("release-signed-and-announced-version-is-VERSION",
+          len(app_versions) == 2 and set(app_versions) <= {'"$VERSION"', '"${VERSION}"'}
+          and announced == ['"$VERSION"'],
+          f"--app-version args: {app_versions}; --arg v: {announced}")
     updater = json.loads(TAURI_CONF.read_text())["plugins"]["updater"]
     check("release-app-requires-signed-version",
           updater.get("requireSignedVersion") is True and "allowDowngrades" not in updater, json.dumps(updater))
