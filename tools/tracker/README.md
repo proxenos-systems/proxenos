@@ -9,6 +9,7 @@ header grammar** the lint enforces.
 ```
 node tools/tracker/tracker.mjs lint     # schemas + index freshness + citations + shape + changelog (CI: docs-tracker)
 node tools/tracker/tracker.mjs cite     # the citation checks alone (they also run inside lint)
+node tools/tracker/tracker.mjs rulings <base> [<head>]   # each `Ruling:` trailer in base..head is one id with a ledger row at head (CI: docs-tracker)
 node tools/tracker/tracker.mjs index    # regenerate the README index regions in place
 node tools/tracker/tracker.mjs triage <track>/<phase>
                                         # one phase-owed dir's items and fates (the close triage)
@@ -271,6 +272,27 @@ known section; `CHANGELOG.md` has no `## Unreleased` heading; and the
 so a bump that skipped `assemble` is red. All three read the tree alone, so
 they need no diff and run wherever `lint` runs, `tools/fleet/wave-preview`
 included.
+
+## Ruling trailers (`rulings`)
+
+A commit that rests on a ruling names it in a `Ruling: <id>` trailer, and the
+PR carrying the ruling's change adds its entry to
+[`docs/decisions/rulings.md`](../../docs/decisions/rulings.md) (that file's
+header holds the rules). `rulings <base> [<head>]` reads the range's trailers
+with git's own parser (`%(trailers:key=Ruling,valueonly,unfold)`), so a
+`Ruling:` line in body prose is not read. Every trailer value must be exactly
+one id shaped `<track>-<n>` (lowercase track, optional letter suffix:
+`rr-ledger-1`, `gortyn-8.5-16`, `rr-avf-binding-spike-1a`); any other value
+(two ids, a note, a trailing period) is refused, never skipped. Each id needs a
+row in the ledger's summary table as `<head>` has it (`git show
+<head>:docs/decisions/rulings.md`, never the working tree); a section heading
+alone does not count. CI's docs-tracker job runs it on every PR and queue entry
+against the same base as `evidence.mjs touched`, and pushes have none. It reads
+only the range (operator ruling rr-rulings-ledger-1; the strict grammar and the
+head read are rr-rulings-ledger-9). Older `Ruling:` lines are body prose, not
+trailers, so no check reads them: main at b2ec5c72 and beta-2 at be3c0604 held
+zero `Ruling:` trailers. The decision is table-tested in `rulings.test.mjs`,
+which rides `lint`'s fixtures.
 
 ## Generated index regions
 

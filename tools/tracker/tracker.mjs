@@ -1425,7 +1425,7 @@ async function cmdLint() {
   const cite = await runCite(findings);
   await lintClaudeMdShape(findings);
   lintChangelog(REPO_ROOT, findings);
-  // The shape, changelog, index, owed, sync and context-footprint fixtures ride this
+  // The shape, changelog, index, owed, sync, rulings and context-footprint fixtures ride this
   // command so the CI docs-tracker job runs them; output is shown only when
   // one fails.
   for (const [cmd, args] of [
@@ -1434,6 +1434,7 @@ async function cmdLint() {
     ['node', ['--test', 'tools/tracker/index.test.mjs']],
     ['node', ['--test', 'tools/tracker/owed.test.mjs']],
     ['node', ['--test', 'tools/tracker/sync.test.mjs']],
+    ['node', ['--test', 'tools/tracker/rulings.test.mjs']],
     ['python3', ['-B', '-m', 'unittest', 'discover', '-s', 'tools/context-footprint', '-p', 'test_*.py']],
   ]) {
     try {
@@ -1453,7 +1454,7 @@ async function cmdLint() {
   console.log('tracker claude-md shape: OK');
   const fragments = (await readdir(path.join(REPO_ROOT, FRAGMENT_DIR)).catch(() => [])).filter((n) => n !== 'README.md');
   console.log(`tracker changelog: OK (${fragments.length} fragment(s) in ${FRAGMENT_DIR}/)`);
-  console.log('tracker fixtures: OK (shape.test.mjs, changelog.test.mjs, index.test.mjs, owed.test.mjs, sync.test.mjs, tools/context-footprint/test_*.py)');
+  console.log('tracker fixtures: OK (shape.test.mjs, changelog.test.mjs, index.test.mjs, owed.test.mjs, sync.test.mjs, rulings.test.mjs, tools/context-footprint/test_*.py)');
 }
 
 async function cmdCite() {
@@ -1512,12 +1513,86 @@ async function cmdTriage(target) {
   }
 }
 
+// `Ruling: <id>` trailers (docs/decisions/rulings.md, rule 8). A commit that rests on a
+// ruling names it in a trailer, and the PR carrying the change adds the ruling's row, so
+// every trailer in a PR's range must be exactly one id with a summary-table row in the
+// ledger at the range's head (operator ruling rr-rulings-ledger-1; the strict grammar and
+// the head read are rr-rulings-ledger-9). History's older `Ruling:` lines are body prose,
+// not trailers (main and beta-2 held zero trailers when this landed), so nothing here
+// reads them and no value is skipped or grandfathered.
+export const RULING_ID_RE = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*-\d+[a-z]?$/;
+const RULINGS_LEDGER = 'docs/decisions/rulings.md';
+
+// entries: [{ sha, value }] in log order; ledgerText: the ledger at the range's head.
+// Returns { findings, ids }.
+export function checkRulingTrailers(entries, ledgerText) {
+  const rows = new Set();
+  for (const m of ledgerText.matchAll(/^\| ([^|\s]+) \|/gm)) rows.add(m[1]);
+  const findings = [];
+  let ids = 0;
+  for (const { sha, value } of entries) {
+    const v = value.trim();
+    const at = sha.slice(0, 12);
+    if (!RULING_ID_RE.test(v)) {
+      findings.push(`${at}: Ruling: ${v} is not one ruling id (one id per trailer line)`);
+      continue;
+    }
+    ids += 1;
+    if (!rows.has(v)) {
+      findings.push(`${at}: Ruling: ${v} has no row in ${RULINGS_LEDGER} (an entry rides the PR that carries the ruling)`);
+    }
+  }
+  return { findings, ids };
+}
+
+// git's own trailer parser: a `Ruling:` line in body prose, outside the trailer block,
+// is not a trailer and is not read.
+export function readRulingTrailers(base, head, cwd = REPO_ROOT) {
+  const out = execFileSync(
+    'git',
+    ['log', '--format=%H%x00%(trailers:key=Ruling,valueonly,unfold,separator=%x1f)%x01', `${base}..${head}`],
+    { cwd, maxBuffer: 64 * 1024 * 1024 },
+  ).toString();
+  const entries = [];
+  for (const rec of out.split('\x01')) {
+    const [sha, values] = rec.replace(/^\n/, '').split('\x00');
+    if (!values) continue;
+    for (const value of values.split('\x1f')) if (value.trim()) entries.push({ sha, value });
+  }
+  return entries;
+}
+
+// The ledger as the range's head has it, never the working tree: the row must ride the
+// commits under check.
+export function readLedgerAt(head, cwd = REPO_ROOT) {
+  return execFileSync('git', ['show', `${head}:${RULINGS_LEDGER}`], { cwd, maxBuffer: 64 * 1024 * 1024 }).toString();
+}
+
+async function cmdRulings(base, head = 'HEAD') {
+  if (!base) {
+    console.error('usage: tracker.mjs rulings <base> [<head>]');
+    process.exit(2);
+  }
+  const entries = readRulingTrailers(base, head);
+  const { findings, ids } = checkRulingTrailers(entries, readLedgerAt(head));
+  if (findings.length) {
+    for (const f of findings) console.error(f);
+    console.error(`tracker rulings: FAILED (${findings.length} trailer(s) refused)`);
+    process.exit(1);
+  }
+  const commits = new Set(entries.map((e) => e.sha)).size;
+  console.log(`tracker rulings: OK (${ids} trailer id(s) in ${commits} commit(s))`);
+}
+
 const USAGE = `tracker — docs-as-source-of-truth tracker (see tools/tracker/README.md)
 
 USAGE
   node tools/tracker/tracker.mjs lint     validate doc schemas + index freshness + citations (CI: docs-tracker)
   node tools/tracker/tracker.mjs cite     citation/containment/constant checks alone (runs inside lint)
   node tools/tracker/tracker.mjs index    regenerate the README index regions in place
+  node tools/tracker/tracker.mjs rulings <base> [<head>]
+                                          every \`Ruling:\` trailer in base..head is one id with a row in
+                                          docs/decisions/rulings.md at head (CI: docs-tracker, PR and queue)
   node tools/tracker/tracker.mjs triage <track>/<phase>
                                           print one phase-owed dir's items and fates (the close triage)
   node tools/tracker/tracker.mjs sync [--dry-run] [--expect-clean]
@@ -1540,6 +1615,7 @@ if (!isMain) {
 } else if (cmd === 'lint') await cmdLint();
 else if (cmd === 'cite') await cmdCite();
 else if (cmd === 'index') await cmdIndex();
+else if (cmd === 'rulings') await cmdRulings(flags[0], flags[1]);
 else if (cmd === 'triage') await cmdTriage(flags[0]);
 else if (cmd === 'sync')
   await cmdSync({ dryRun: flags.includes('--dry-run'), expectClean: flags.includes('--expect-clean') });

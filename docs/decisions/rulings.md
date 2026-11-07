@@ -46,8 +46,11 @@ smaller than an ADR. This file is where every cited id resolves.
 8. **A commit that rests on a ruling names it in a trailer**: `Ruling: <id>`,
    exactly one id per line, repeated for several. It goes after
    `Co-Authored-By:` and before `Draft-Provenance:` (which stays the last line,
-   `.githooks/commit-msg`). Older commits carry a few free-text `Ruling:` lines
-   that are not a single id; they stay as history.
+   `.githooks/commit-msg`). CI's docs-tracker job runs `node
+   tools/tracker/tracker.mjs rulings` on every PR and queue entry, which fails
+   when a trailer is not exactly one id or its id has no row here at the PR's
+   head. Older commits carry a few `Ruling:` lines in body prose, not trailers,
+   so no check reads them; they stay as history.
 
 Field meanings:
 - **Decided by:** `operator` (the maintainer) or `arbiter` (the delegated
@@ -66,6 +69,7 @@ Field meanings:
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
 | rr-ledger-1 | 2026-11-06 | Operator: every cited ruling id resolves in one public file, docs/decisions/rulings.md, ordered newest first, with immutable entries, a `Ruling:` commit trailer, and a backfill of the ids already cited. [§](#rr-ledger-1--a-public-rulings-ledger-so-cited-ruling-ids-resolve-in-tree) | the ledger's first PR |
+| rr-rulings-ledger-9 | 2026-11-06 | Arbiter: the trailer check fails a missing row and any trailer value that is not exactly one id, and reads the ledger at the range's head, not the working tree. [§](#rr-rulings-ledger-9--the-trailer-check-is-strict-and-reads-the-ledger-at-head) | the ledger's first PR |
 | rr-rulings-ledger-6 | 2026-11-06 | Operator: a merged entry that misstates its own source record gets an appended, dated correction note; a changed decision is still a new entry. [§](#rr-rulings-ledger-6--a-dated-correction-note-for-a-misstated-summary) | the ledger's first PR |
 | rr-rulings-ledger-3 | 2026-11-06 | Arbiter: the ledger gains a `partly superseded by <id>` status for a ruling that replaces only part of an earlier one, with Supersedes naming the replaced part; a row-only entry carries its status as the Decision cell's leading marker; every id an entry names has its own entry. [§](#rr-rulings-ledger-3--a-status-for-partial-supersession) | the ledger's first PR |
 | rr-rulings-ledger-1 | 2026-11-06 | Operator: the ledger's plan as proposed: ids cited only on the beta-2 branch are backfilled now, the trailer is documented in CONTRIBUTING.md, a range-scoped check requires a row for every `Ruling:` trailer, and CLAUDE.md gains one workflow line. [§](#rr-rulings-ledger-1--the-ledgers-plan-backfill-scope-trailer-docs-and-a-trailer-check) | the ledger's first PR |
@@ -420,6 +424,21 @@ Field meanings:
   5. Entries are paraphrases only, and nothing is invented: a missing record reads source not recovered. Sensitive subjects get a neutral row with no reasons. The four older free-text `Ruling:` lines stay as history.
   6. This replaces the earlier practice of keeping record ids out of public text. A lint that a cited id exists in the ledger is optional, left to the operator at plan time.
 - **Why:** A commit that cites a record nobody can produce, because it lives only in a private record, confuses the reader.
+- **Lands in:** the ledger's first PR
+- **Supersedes:** none
+
+### rr-rulings-ledger-9 — the trailer check is strict and reads the ledger at head
+
+- **Date:** 2026-11-06
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The range-scoped trailer check (rr-rulings-ledger-1) was designed to skip a `Ruling:` value that is not exactly one id, to spare history's free-text lines, and to read the ledger from the working tree. Is either needed?
+- **Decision:**
+  1. A missing row fails the PR.
+  2. No skip path and no grandfather set: a trailer value that is not exactly one id is itself a finding.
+  3. The ledger is read as the range's head has it, never from the working tree.
+  4. The check's proof is three splices (the lookup, the id-shape test, the trailer-only reader) and one control, with their predictions frozen before any run.
+- **Why:** Measured on main and the beta-2 branch: neither holds a single `Ruling:` trailer, because the older lines are body prose. A skip path would protect no history and would only let a new malformed trailer pass. The row must ride the commits under check, which a working-tree read cannot show.
 - **Lands in:** the ledger's first PR
 - **Supersedes:** none
 
