@@ -283,7 +283,17 @@ with git's own parser (`%(trailers:key=Ruling,unfold)`), so a `Ruling:` line
 in body prose is not read. The key is kept and stripped case-insensitively, not
 dropped with `valueonly`, so a bare `Ruling:` trailer reaches the check as an
 empty value and is refused (rr-rulings-ledger-14). A range with no trailers
-passes without reading the ledger; trailers with no ledger at `<head>` fail. Every trailer value must be exactly
+passes without reading the ledger; trailers with no ledger at `<head>` fail.
+
+`lint` also scans the ledger for the value-shaped half of its rule 4
+(`scanRulingsPrivacy`, operator ruling rr-rulings-ledger-10): a line holding an
+email, a 16+ character hex run, a Team-ID-shaped token, a home, private
+`.claude/` or tmp path (the tracked `.claude/hooks/`, `rules/`, `skills/` and
+`settings.json` are public and allowed), a chat or session link, a time of day
+or a timestamp is refused. The time rule never takes a `file:line` cite or
+range for a time. There is no exemption list: a legitimate hit is rephrased.
+Paraphrase (quoted words, a sensitive subject) is the review's privacy read,
+not the lint's. Every trailer value must be exactly
 one id shaped `<track>-<n>` (lowercase track, optional letter suffix:
 `rr-ledger-1`, `gortyn-8.5-16`, `rr-avf-binding-spike-1a`); any other value
 (two ids, a note, a trailing period) is refused, never skipped. Each id needs a

@@ -178,7 +178,7 @@ cmd = ["node", "--test", "tools/tracker/rulings.test.mjs"]
 parser = "generic"
 expect = "pass"
 timeout = "2m"
-description = "tracker.mjs rulings: every `Ruling:` trailer in a range must be exactly one ruling id (a note, a trailing period, two ids, uppercase or no number is refused, never skipped) with a summary-table row in docs/decisions/rulings.md as the range's head has it (a section heading alone, or a row only in the working tree, does not count); a finding names the commit, the value and the fault; the reader takes git's trailer block only, never a body-prose Ruling: line; tracker lint runs the same file in CI (docs-tracker), which this registers for splice proofs"
+description = "tracker.mjs rulings: every `Ruling:` trailer in a range must be exactly one ruling id (a note, a trailing period, two ids, uppercase or no number is refused, never skipped) with a summary-table row in docs/decisions/rulings.md as the range's head has it (a section heading alone, or a row only in the working tree, does not count); a finding names the commit, the value and the fault; the reader takes git's trailer block only, never a body-prose Ruling: line, and a bare Ruling: trailer reaches the check as an empty value; a range without trailers passes and trailers without a ledger fail; and the ledger privacy scan refuses each value-shaped class (email, 16+ hex, Team-ID shape, home, private .claude and tmp paths, chat links, times of day, timestamps) and none of their near misses, tracked .claude paths and file:line cites included; tracker lint runs the same file in CI (docs-tracker), which this registers for splice proofs"
 
 [suite.evidence-self-test]
 cmd = ["node", "tools/evidence/evidence.mjs", "--self-test"]

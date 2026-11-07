@@ -1425,6 +1425,7 @@ async function cmdLint() {
   const cite = await runCite(findings);
   await lintClaudeMdShape(findings);
   lintChangelog(REPO_ROOT, findings);
+  await lintRulingsPrivacy(findings);
   // The shape, changelog, index, owed, sync, rulings and context-footprint fixtures ride this
   // command so the CI docs-tracker job runs them; output is shown only when
   // one fails.
@@ -1572,6 +1573,46 @@ export function readRulingTrailers(base, head, cwd = REPO_ROOT) {
 // commits under check.
 export function readLedgerAt(head, cwd = REPO_ROOT) {
   return execFileSync('git', ['show', `${head}:${RULINGS_LEDGER}`], { cwd, maxBuffer: 64 * 1024 * 1024 }).toString();
+}
+
+// The ledger's rule 4 (paraphrase only, no private values), the value-shaped half: a
+// line holding an email, a key/cert-shaped hex run, a Team-ID-shaped token, a home,
+// private-.claude or tmp path, a chat or session link, a time of day or a timestamp is
+// refused (operator ruling rr-rulings-ledger-10). It cannot see paraphrase (quoted
+// words, a sensitive subject): that half is the review's privacy read. No exemption
+// list: a legitimate hit is rephrased. Measured at zero hits on the backfilled ledger.
+// The time rule's hour may not follow a word character, `:`, `.`, `/` or `-`, so a
+// `file:line` cite or range (`mesh.rs:128-133`) never matches.
+export const RULINGS_PRIVACY = [
+  ['an email address', /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b/],
+  ['a 16+ character hex run (a key, certificate or fingerprint)', /(?<![0-9A-Fa-f])[0-9A-Fa-f]{16,}(?![0-9A-Fa-f])/],
+  ['a Team-ID-shaped token', /(?<![A-Za-z0-9])(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{10}(?![A-Za-z0-9])/],
+  ['a home-directory path', /\/Users\/|\/home\/[a-z]|\/var\/home\/[a-z]|[A-Za-z]:\\Users\\|~\//],
+  // Tracked, public .claude/ paths are allowed; the rest of .claude/ is private.
+  ['a private .claude/ path', /\.claude\/(?!(?:hooks|rules|skills)\/|settings\.json\b)/],
+  ['a tmp path', /\/private\/var\/|\/private\/tmp\/|(?<![\w.])\/tmp\//],
+  ['a chat or session link', /claude\.ai\/|chatgpt\.com\/|\/chat\/|\/session\//],
+  ['a time of day', /(?<![\w:./-])(?:[01]?\d|2[0-3]):[0-5][\dx](?::[0-5]\d)?Z?(?![\w:-])|\b(?:PST|PDT|CET|CEST)\b/],
+  ['a timestamp', /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/],
+];
+
+// text: the ledger; returns [{ line, msg }] for every line holding a private value.
+export function scanRulingsPrivacy(text) {
+  const hits = [];
+  text.split('\n').forEach((l, i) => {
+    for (const [what, re] of RULINGS_PRIVACY) {
+      if (re.test(l)) hits.push({ line: i + 1, msg: `${what} (rule 4: no private values in the ledger)` });
+    }
+  });
+  return hits;
+}
+
+async function lintRulingsPrivacy(findings) {
+  const text = await readFile(path.join(REPO_ROOT, RULINGS_LEDGER), 'utf8').catch(() => null);
+  if (text === null) return;
+  const hits = scanRulingsPrivacy(text);
+  for (const h of hits) findings.push({ rel: RULINGS_LEDGER, line: h.line, msg: h.msg });
+  if (hits.length === 0) console.log(`tracker rulings privacy: OK (${text.split('\n').length} lines of ${RULINGS_LEDGER})`);
 }
 
 // The whole check for one range, returning the exit code and the lines to print, so a

@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const { checkRulingTrailers, readLedgerAt, readRulingTrailers, runRulings } = await import(
+const { checkRulingTrailers, readLedgerAt, readRulingTrailers, runRulings, scanRulingsPrivacy } = await import(
   pathToFileURL(process.env.TRACKER_SOURCE || path.join(here, 'tracker.mjs')).href
 );
 
@@ -142,3 +142,39 @@ test('runRulings: no trailers passes without a ledger; trailers without one fail
   assert.equal(missing.code, 1);
   assert.match(missing.err[0], /^docs\/decisions\/rulings\.md does not exist at HEAD, but the range carries 1 Ruling trailer/);
 });
+
+// The ledger's rule 4, value-shaped half (scanRulingsPrivacy): one hit and one near
+// miss per class, the tracked-.claude allow-list on both sides, and the file:line
+// shapes the time rule must never take for a time.
+const PRIVACY = [
+  // [name, line, expected classes hit (by the start of their message)]
+  ['an email', 'mail me at someone@example.org later', ['an email']],
+  ['an @ in code is not an email', 'the `@types/node` package and `foo@2`', []],
+  ['a 16-hex run', 'fingerprint 0123456789abcdef0', ['a 16+']],
+  ['a 12-hex short sha is fine', 'at c10af7c43390 and 2a2c1b28', []],
+  ['a Team-ID shape', 'team AB12CD34EF signs it', ['a Team-ID']],
+  ['an upper-snake constant is not a Team ID', 'the CONNECT_TOKEN_MAX_LEN cap and PROXENOS_X', []],
+  ['a macOS home path', 'see /Users/someone/notes', ['a home']],
+  ['a Linux home path', 'see /home/someone/notes', ['a home']],
+  ['a tilde home path', 'see ~/notes', ['a home']],
+  ['a private .claude path', 'the .claude/rr-questions.md file', ['a private .claude']],
+  ['a tracked .claude path is public', '.claude/hooks/git-destructive-guard.py, .claude/rules/mesh.md, .claude/skills/testing/SKILL.md, .claude/settings.json', []],
+  ['a tmp path', 'under /tmp/x and /private/var/folders/y', ['a tmp']],
+  ['a run dir under /run is not tmp', 'the guest reads /run/proxenos/egress-refusal', []],
+  ['a session link', 'https://claude.ai/code/session/abc', ['a chat']],
+  ['a time of day', 'ruled at 14:03', ['a time']],
+  ['a time with seconds and Z', 'at 23:10:34Z', ['a time']],
+  ['a redacted time', 'about ~13:1x', ['a time']],
+  ['a zone', 'late, PST', ['a time']],
+  ['a zone inside a word is not a zone', 'the PSTN and UPDATE paths', []],
+  ['a timestamp', 'frozen 2026-11-07T00:48:33Z', ['a timestamp']],
+  ['file:line cites are not times', 'mesh.rs:128-133, invariants.md:3967, ssh.rs:129, hostkey.rs:140–142, README:21', []],
+  ['a date alone is fine', 'on 2026-11-06, rr-ledger-1', []],
+];
+for (const [name, line, classes] of PRIVACY) {
+  test(`scanRulingsPrivacy: ${name}`, () => {
+    const hits = scanRulingsPrivacy(`# ledger\n${line}\n`);
+    assert.deepEqual(hits.map((h) => h.line), classes.map(() => 2));
+    for (const [i, c] of classes.entries()) assert.ok(hits[i].msg.startsWith(c), `${hits[i].msg} vs ${c}`);
+  });
+}

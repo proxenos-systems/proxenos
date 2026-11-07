@@ -34,7 +34,9 @@ smaller than an ADR. This file is where every cited id resolves.
    or team identifiers, network addresses or hostnames beyond the fleet names
    the repo already uses, key or certificate bytes, vault or keychain names,
    session links. A ruling on a trademark, naming, distribution-region, legal,
-   patent or commercial matter gets a neutral row with no reasons.
+   patent or commercial matter gets a neutral row with no reasons. A PR that
+   adds or corrects an entry gets a privacy read of each such entry in its
+   review round; the lint catches value-shaped leaks only, never paraphrase.
 5. **Never invent a ruling.** An entry comes from the decision's own record. If
    that record is missing, the row says `source not recovered` and gives
    nothing else.
@@ -69,7 +71,9 @@ Field meanings:
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
 | rr-ledger-1 | 2026-11-06 | Operator: every cited ruling id resolves in one public file, docs/decisions/rulings.md, ordered newest first, with immutable entries, a `Ruling:` commit trailer, and a backfill of the ids already cited. [§](#rr-ledger-1--a-public-rulings-ledger-so-cited-ruling-ids-resolve-in-tree) | the ledger's first PR |
+| rr-rulings-ledger-16 | 2026-11-06 | Operator: approved the two review-rule lines as drafted: a privacy read of each added or corrected entry in its PR's review round, and the matching pre-check lens line in the review process. [§](#rr-rulings-ledger-16--the-privacy-read-wording-for-new-entries) | the ledger's first PR |
 | rr-rulings-ledger-14 | 2026-11-06 | Operator: the trailer check reads each trailer with its key and strips it, so a bare `Ruling:` trailer reaches the check and is refused; the ledger is read only when the range has trailers, and a missing ledger at head is one finding. [§](#rr-rulings-ledger-14--a-bare-ruling-trailer-is-refused-not-dropped) | the ledger's first PR |
+| rr-rulings-ledger-10 | 2026-11-06 | Operator: the ledger gets an in-repo scan for value-shaped private details in `tracker lint`, plus a privacy read of each new or corrected entry in its PR's review. [§](#rr-rulings-ledger-10--an-in-repo-privacy-scan-plus-a-review-read) | the ledger's first PR |
 | rr-rulings-ledger-9 | 2026-11-06 | Arbiter: the trailer check fails a missing row and any trailer value that is not exactly one id, and reads the ledger at the range's head, not the working tree. [§](#rr-rulings-ledger-9--the-trailer-check-is-strict-and-reads-the-ledger-at-head) | the ledger's first PR |
 | rr-rulings-ledger-6 | 2026-11-06 | Operator: a merged entry that misstates its own source record gets an appended, dated correction note; a changed decision is still a new entry. [§](#rr-rulings-ledger-6--a-dated-correction-note-for-a-misstated-summary) | the ledger's first PR |
 | rr-rulings-ledger-3 | 2026-11-06 | Arbiter: the ledger gains a `partly superseded by <id>` status for a ruling that replaces only part of an earlier one, with Supersedes naming the replaced part; a row-only entry carries its status as the Decision cell's leading marker; every id an entry names has its own entry. [§](#rr-rulings-ledger-3--a-status-for-partial-supersession) | the ledger's first PR |
@@ -428,6 +432,17 @@ Field meanings:
 - **Lands in:** the ledger's first PR
 - **Supersedes:** none
 
+### rr-rulings-ledger-16 — the privacy-read wording for new entries
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** rr-rulings-ledger-10 adds a review rule beside the scan. What exactly do the ledger header and the review process say?
+- **Decision:** Both lines as drafted. Rule 4 gains: a PR that adds or corrects an entry gets a privacy read of each such entry in its review round, and the lint catches value-shaped leaks only, never paraphrase. The review process's local-round section gains: for a PR touching the ledger, the pre-check's lens includes a privacy read of each added or corrected entry.
+- **Why:** Not recorded.
+- **Lands in:** the ledger's first PR
+- **Supersedes:** none
+
 ### rr-rulings-ledger-14 — a bare Ruling trailer is refused, not dropped
 
 - **Date:** 2026-11-06
@@ -439,6 +454,19 @@ Field meanings:
   2. The ledger is read only when the range carries trailers. If it is missing at the head, the check reports one finding naming the path and the head.
   3. A table case for the empty value, and fixture cases for a bare trailer, a lowercase key and a missing ledger. A new frozen splice batch is run by a fresh non-author verifier.
 - **Why:** The bare trailer was a fail-open path against the check's own stated contract, and a missing ledger should read as a finding, not a crash.
+- **Lands in:** the ledger's first PR
+- **Supersedes:** none
+
+### rr-rulings-ledger-10 — an in-repo privacy scan plus a review read
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** After the backfill, nothing would check a new entry's text for private details: the trailer check reads only ids, and the backfill's privacy held through an uncommitted pre-sweep and the arbiter's batch sweeps. Off-the-shelf secret scanners look for credentials, not for what rule 4 forbids. Add an in-repo scan plus a review rule, a review rule only, commit the full pre-sweep, or accept the risk?
+- **Decision:** An in-repo scan plus a review rule.
+  1. `tracker lint` scans the ledger for value-shaped private details: an email, a 16+ character hex run, a Team-ID-shaped token, a home or tmp path, a path into the private part of the repo's agent directory (its tracked hooks, rules, skills and settings are allowed), a chat or session link, a time of day or a timestamp. There is no exemption list.
+  2. Each added or corrected entry gets a privacy read in its PR's review round, worded in rr-rulings-ledger-16.
+- **Why:** The scan catches the value-shaped leaks with no false hits on the backfilled ledger, and only a reader catches paraphrase. The full pre-sweep's quote and process-word checks would hit ordinary doc text.
 - **Lands in:** the ledger's first PR
 - **Supersedes:** none
 
