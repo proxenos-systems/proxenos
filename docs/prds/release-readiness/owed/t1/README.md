@@ -12,11 +12,11 @@
 
 **[04](./04-the-saga-placeholder-check-reads-0-on-a-wrong-path.md)** The W2 saga placeholder check reads its pass value on a wrong path — Owed · defect · low · later-phase.
 
-<!-- owed/release-readiness/t1/05: unfiled -->
+**[05](./05-the-certs-only-fallback-would-carry-revoked-uuids.md)** The §14 certs-only fallback would carry revoked uuids if the installed snapshot listed any — Owed · defect · low · later-phase.
 
-<!-- owed/release-readiness/t1/06: unfiled -->
+**[06](./06-the-relay-swaps-config-paths-are-unverified.md)** The relay swap's config paths are unverified — Owed · defect · medium · later-phase.
 
-<!-- owed/release-readiness/t1/07: unfiled -->
+**[07](./07-820s-last-review-round-minors.md)** #820's last review rounds: minors in the re-root runbook, the rehearsal and the T1-03 record — Owed · defect · low · second-opinion.
 
 <!-- owed/release-readiness/t1/08: unfiled -->
 

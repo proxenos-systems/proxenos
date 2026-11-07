@@ -193,12 +193,29 @@ Per proxd seat:
    repository (README §Data inventory: local secrets stay local).
    `seat-switch.sh` re-checks the captured digests, so a kit taken before a
    later change refuses (re-capture rather than force).
-6. **fsn1's live settings, recorded now** (operator-run on fsn1): the live
-   paths from `/etc/proxenos-agora/agora.toml` (`root_pub`,
-   `boot_snapshot`) **(verify)**, which §10 installs over;
-   `systemctl cat proxenos-agora`; and the live `[relay.entitlement]`
-   voucher/grace settings (§12 needs them). No restore script: rollback
-   stops before §10 (§13), so fsn1 never goes back to the old root.
+6. **fsn1's live settings, recorded now** (operator-run from the Mac,
+   read-only on fsn1):
+   ```sh
+   ssh root@<fsn1> 'systemctl cat proxenos-agora' > ~/reroot-evidence/fsn1-agora-unit.txt
+   ```
+   Its `ExecStart` line names agora's config (`--config <path>`). Read that
+   path with the same sed §10 uses (EXPECT one absolute path of letters,
+   digits, `.`, `_`, `-` and `/` only; anything else, or none, is refused:
+   stop and ask), then the two path lines from that file:
+   ```sh
+   C=$(sed -n 's/^ExecStart=.*[[:space:]]--config[[:space:]][[:space:]]*\([^[:space:]]*\).*$/\1/p' ~/reroot-evidence/fsn1-agora-unit.txt)
+   printf 'C=%s\n' "$C"
+   [ -n "$C" ] && ! printf '%s\n' "$C" | grep -qvE '^/[A-Za-z0-9._/-]+$' \
+   && [ "$(printf '%s\n' "$C" | wc -l)" -eq 1 ] \
+   && ssh root@<fsn1> 'grep -E "^(root_pub|boot_snapshot) *=" "'"$C"'"' \
+     > ~/reroot-evidence/fsn1-agora-paths.txt
+   ```
+   EXPECT two lines, each an absolute path; anything else: stop and ask.
+   §10 installs the new root and boot snapshot AT THESE PATHS, and checks
+   them again before it restarts. Also record the live `[relay.entitlement]`
+   voucher/grace settings from the same file (§12 needs them). No restore
+   script: rollback stops before §10 (§13), so fsn1 never goes back to the
+   old root.
 
 ## 4. The new root, and the phone gate
 
@@ -385,7 +402,12 @@ petnames. **Words cross-check:** for every member, `verify_snapshot`'s
    ```
    EXPECT the snapshot at `$E2` with N members, and the grant set at seq 1
    verifying under the new root, each seat seeing exactly the records that
-   name its new uuid. Only now may an enforced seat move.
+   name its new uuid. Only now may an enforced seat move. `E2` is the epoch
+   the phone signed here (`$G` + 1 unless B4 §6's phantom class applied);
+   record it once, for §10:
+   ```sh
+   printf '%s\n' "$E2" > ~/reroot-evidence/E2.txt
+   ```
 
 ## 8. Per-seat switch — order: mac-dev, odin-dev, mjolnir
 
@@ -438,18 +460,25 @@ While mac-dev is down, watch from odin-dev. Per seat, at its console:
    staged target is captured and unchanged. Then it installs root, snapshot and
    grant set at their resolved paths, **clears the cached voucher** (moved
    into the kit), and applies the staged references.
-   **Why the clear is not optional:** The root switch clears the cached
-   voucher (`<state_dir>/mesh/voucher.b64`). proxd seeds its relay auth from
-   that file unverified at boot, and agora seats a connection in the slot of
-   the voucher's root. Measured on loopback (§15 step 8): with the entitlement
-   service unreachable, a seat restarted on the new root with the old voucher
-   was admitted in the old root's slot (8a). With the new root comp'd and the
-   service reachable, the boot refresh minted the new voucher before the relay
-   connected, and the seat was admitted in the new root's slot (8b). R4b's
-   agora twin: once a seat was admitted on the old voucher, a successful
-   new-root voucher did not move it within 20 s. Not measured: what such a
-   seat can reach while another seat has already opened the new root's slot,
-   and the gated rebind after the old voucher expires. Clear it anyway.
+   **Why the clear stays:** The root switch clears the cached voucher
+   (`<state_dir>/mesh/voucher.b64`). Agora seats a relay connection in the
+   slot of the voucher's root, and a proxd without R4b's guard
+   (`future/0215`) presents that file unchecked at boot, so, with the
+   entitlement service unreachable, it was admitted in the old root's slot.
+   R4b judges the cached voucher at boot against the root the seat pinned,
+   withholds another root's, and removes it. Measured on loopback (§15 step
+   8, 2026-11-06, `results/transcripts/T1-03/`): a seat restarted on the new
+   root with the old voucher logged `the cached relay voucher is not
+   presented at the first bind` (`it names another mesh root`); with the
+   entitlement service unreachable agora denied it `missing voucher`, it was
+   admitted in neither root's slot, and the cached voucher was gone (8a).
+   With the new root comp'd and the service reachable, it withheld the old
+   voucher again and was admitted in the new root's slot (8b). Before R4b
+   (`future/0215`; not re-measured on this branch), a seat admitted on the
+   old voucher with the service unreachable stayed in the old root's slot:
+   in R4b's repro, a later new-root voucher did not move it within 20 s, and
+   what it could reach while another seat held the new root's slot was not
+   measured. So clear it anyway.
 4. **Start** with the same verb. On mjolnir, then confirm ONE runner with
    ONE `proxd.exe` under it (§3's row); a second runner means step 2 missed
    one: end the extra runner by PID, never the task.
@@ -538,32 +567,86 @@ HARD on a boot snapshot that does not verify (B4 §9). Stage the new files
 with a digest file written on the Mac, check them against it on fsn1, then
 install both in one restart:
 
+`C`, `R` and `S` are read on the Mac from §3.6's records and `E2` from §7's
+record, so none is typed here:
+
 ```sh
-ssh root@<fsn1> 'mkdir -p -m 0700 /root/reroot-new' \
+C=$(sed -n 's/^ExecStart=.*[[:space:]]--config[[:space:]][[:space:]]*\([^[:space:]]*\).*$/\1/p' ~/reroot-evidence/fsn1-agora-unit.txt)
+R=$(sed -n 's/^root_pub *= *"\(\/[^"]*\)"$/\1/p' ~/reroot-evidence/fsn1-agora-paths.txt)
+S=$(sed -n 's/^boot_snapshot *= *"\(\/[^"]*\)"$/\1/p' ~/reroot-evidence/fsn1-agora-paths.txt)
+E2=$(cat ~/reroot-evidence/E2.txt)
+printf 'C=%s\nR=%s\nS=%s\nE2=%s\n' "$C" "$R" "$S" "$E2"
+```
+
+EXPECT one config path and the two absolute paths §3.6 showed, each made of
+letters, digits, `.`, `_`, `-` and `/` only, and `E2` (§7's new epoch)
+digits only. An empty one means a record is not in the expected form
+(`--config <path>` on `ExecStart`; `key = "/absolute/path"`); the chain
+below refuses that, and any other character: stop and ask.
+
+```sh
+[ -n "$C" ] && [ -n "$R" ] && [ -n "$S" ] && [ -n "$E2" ] \
+&& ! printf '%s\n' "$C" "$R" "$S" | grep -qvE '^/[A-Za-z0-9._/-]+$' \
+&& ! printf '%s\n' "$E2" | grep -qvE '^[0-9]+$' \
+&& [ "$(printf '%s\n' "$C" | wc -l)" -eq 1 ] && [ "$(printf '%s\n' "$E2" | wc -l)" -eq 1 ] \
+&& "$SPIKE/examples/verify_snapshot" ~/reroot-evidence/snapshot-$E2.bin <new root-pub.sec1> production \
+  | jq -e --argjson e "$E2" --argjson g "$(jq -er .epoch ~/reroot-evidence/verify-genesis.json)" \
+      '.verified == true and .epoch == $e and $e > $g' > /dev/null \
+&& [ "$(wc -l < ~/reroot-evidence/fsn1-agora-paths.txt)" -eq 2 ] \
+&& ssh root@<fsn1> 'systemctl cat proxenos-agora' | diff ~/reroot-evidence/fsn1-agora-unit.txt - \
+&& ssh root@<fsn1> 'grep -E "^(root_pub|boot_snapshot) *=" "'"$C"'"' \
+  | diff ~/reroot-evidence/fsn1-agora-paths.txt - \
+&& ssh root@<fsn1> 'mkdir -p -m 0700 /root/reroot-new' \
+&& DR=$(shasum -a 256 <new root-pub.sec1> | cut -d' ' -f1) \
+&& DS=$(shasum -a 256 ~/reroot-evidence/snapshot-$E2.bin | cut -d' ' -f1) \
 && printf '%s  /root/reroot-new/root-pub.sec1\n%s  /root/reroot-new/snapshot-%s.bin\n' \
-  "$(shasum -a 256 <new root-pub.sec1> | cut -d' ' -f1)" \
-  "$(shasum -a 256 ~/reroot-evidence/snapshot-$E2.bin | cut -d' ' -f1)" "$E2" \
-  > ~/reroot-evidence/fsn1-sha256.txt \
+  "$DR" "$DS" "$E2" > ~/reroot-evidence/fsn1-sha256.txt \
+&& printf '%s  %s\n%s  %s\n' "$DR" "$R" "$DS" "$S" > ~/reroot-evidence/fsn1-installed-sha256.txt \
 && scp <new root-pub.sec1> ~/reroot-evidence/snapshot-$E2.bin ~/reroot-evidence/fsn1-sha256.txt \
-  root@<fsn1>:/root/reroot-new/ \
+  ~/reroot-evidence/fsn1-installed-sha256.txt root@<fsn1>:/root/reroot-new/ \
 && ssh root@<fsn1> 'sha256sum -c --strict /root/reroot-new/fsn1-sha256.txt && \
-  install -o proxenos -g proxenos -m 0600 /root/reroot-new/root-pub.sec1 /etc/proxenos-agora/root-pub.sec1 && \
-  install -o proxenos -g proxenos -m 0600 /root/reroot-new/snapshot-'$E2'.bin /etc/proxenos-agora/snapshot.bin && \
+  install -o proxenos -g proxenos -m 0600 /root/reroot-new/root-pub.sec1 "'"$R"'" && \
+  install -o proxenos -g proxenos -m 0600 "/root/reroot-new/snapshot-'"$E2"'.bin" "'"$S"'" && \
+  sha256sum -c --strict /root/reroot-new/fsn1-installed-sha256.txt && \
   systemctl restart proxenos-agora'
 ```
 
 EXPECT `boot-seeded slot loaded (hosted) members=N epoch=$E2
 policy=Production`, the relay and coordinator up, and every new-root seat
-re-admitted as a member of the boot slot (rehearsed, §15 step 10). The
-chain stops at its first failure. A mistyped or unreadable file on the Mac
-stops it at `scp`, before fsn1 is touched. On fsn1, `sha256sum -c --strict`
-runs before the first `install`, so a wrong or partial file, or a malformed
-digest line, stops it before anything is overwritten. (Checked 2026-10-29 by
-running this block as written under bash and zsh, with `ssh`, `scp`,
-`install` and `systemctl` as local stand-ins and macOS's `sha256sum`; GNU's
-on fsn1 is assumed to behave the same until its first run on a relay, W2's,
-§15.) There is no exit back to the old root (§13): recovery goes forward on
-the new root (operator, 2026-10-29).
+re-admitted as a member of the boot slot (rehearsed, §15 step 10). The chain
+stops at its first failure. The first links refuse an empty or multi-line
+`C`, an empty `R` or `S`, a `C`, `R` or `S` with any character other than
+letters, digits, `.`, `_`, `-` and `/`, an `E2` that is not one line of
+digits, a `snapshot-$E2.bin` that does not verify under the new root at
+exactly `$E2`, above the genesis epoch (the old root's snapshot, or the
+genesis, by a slipped digit), and a path record that is not exactly two
+lines, then diff the live unit and the live config's two path lines against
+§3.6's records, so a unit or config that moved since §3.6 stops the chain
+before fsn1 is touched. The three paths and the snapshot's name are
+double-quoted in the remote commands as well. `R` and `S` come from that
+same record, so the installs and the read-back use the paths the config
+names. A mistyped or unreadable file on the Mac stops it at `scp`, before
+fsn1 is touched. On fsn1, `sha256sum -c --strict` runs before the first
+`install`, so a wrong or partial file, or a malformed digest line, stops it
+before anything is overwritten. (Checked 2026-10-29 by running this block as
+written under bash and zsh, with `ssh`, `scp`, `install` and `systemctl` as
+local stand-ins and macOS's `sha256sum`; GNU's on fsn1 is assumed to behave
+the same until its first run on a relay, W2's, §15. Re-checked 2026-11-06
+after the path change, the same way, with `sha256sum` also a stand-in: a
+config that moved since §3.6 stopped at the diff, a record with a
+single-quoted or relative path (no `R` or `S`), an empty `C`, a duplicated
+path line, a unit that changed since §3.6, a `$`, `;` or space in `C` or
+`R`, an empty, two-line or non-digit `E2` (a space, a `;`, letters), and an
+`E2` naming the old root's snapshot or the genesis at the first links, a
+corrupted staged file before any overwrite, and wrong bytes at the installed
+paths at the read-back, with no restart, though the files at those paths
+were already overwritten.) There is no exit back to the old root (§13):
+recovery goes forward on the new root (operator, 2026-10-29).
+
+If the read-back fails: don't restart or reload. Re-run the two installs from
+/root/reroot-new/ and the read-back; the restart waits until it passes. Agora
+keeps serving the old root from memory meanwhile, but an unplanned restart
+would boot on the bad files.
 
 ## 11. Validation (B4 §10) and the phone backup
 
@@ -635,7 +718,13 @@ forward on the new root (operator, 2026-10-29).
 If W3 cannot start by D − 8, for any reason, re-mint on the OLD root by
 D − 7 (the owed-by; README §Dating holds the current dates) with
 the old app (30-day certs: 0130's change bites only when a phone on the new
-build signs):
+build signs).
+
+**STOP if §3.2 recorded any `revoked_device_uuids`.** This command passes
+every `members[]` uuid as `--existing`, and `members[]` still holds revoked
+certs (§3.2), so a revoked device would be re-minted. Check first:
+`jq -e '.revoked_device_uuids | arrays | length' ~/reroot-evidence/dump-old.json`
+— EXPECT `0`; any other answer, or no answer: stop and ask.
 
 ```sh
 "$SPIKE/mesh-root" compose-request --installed <installed snapshot.bin> \
@@ -663,16 +752,17 @@ admitted to slot A, seat 3 on A's snapshot; 4. the genesis verifies under B
 only, `--transition` is refused at the floor, the identity map joins all
 members; 5. `comp add` B before any seat moves; 6. seat 3 switched with the
 kit reports B's epoch and its new uuid, the pin follows the new uuid, and
-the kit's restore brings back the A uuid and pin; 7. seat 1 switched (voucher
-cleared) opens B's slot from its voucher while agora's configured slot is
-still A; 8. seat 2 switched but keeping its A voucher: with the
-entitlement service unreachable it was admitted in slot A (8a); with B
-comp'd and the service reachable, the boot refresh minted B's voucher before
-the relay connected and it was admitted in slot B (8b) — see §8.3 for what
-is not measured; 9. seat 1
-restored with its kit is seated in A, then moves forward again; 10. agora's
-swap to B's root and boot snapshot seats both as members of the boot slot B;
-11. `comp remove` A: A's voucher request answers 404, B's 200.
+the kit's restore brings back the A uuid and pin; 7. seat 1 switched
+(voucher cleared) opens B's slot from its voucher while agora's configured
+slot is still A; 8. seat 2 switched but keeping its A voucher: it withheld
+that voucher at its first bind (R4b), and with the entitlement service
+unreachable agora denied it `missing voucher`, it was admitted in neither
+slot, and the voucher was removed (8a); with it put back, B comp'd and the
+service reachable, it withheld it again and was admitted in slot B (8b) —
+see §8.3; 9. seat 1 restored with its kit is seated in A, then moves forward
+again; 10. agora's swap to B's root and boot snapshot seats both as members
+of the boot slot B; 11. `comp remove` A: A's voucher request answers 404,
+B's 200.
 
 **Its limits, from the tree:** a plain-HTTP relay can never enter a signed
 relay ceiling (mint requires https), and at installed epoch > 0 an empty

@@ -29,9 +29,12 @@
 #  - the relay half (seats 1 and 2): `comp add B` BEFORE any seat moves; a
 #    switched seat with its voucher cleared opens B's slot FROM ITS VOUCHER
 #    while agora's configured slot is still A; a switched seat that KEEPS
-#    the old voucher is admitted in A's slot with the entitlement service
-#    unreachable, and in B's slot with B comp'd and the service reachable
-#    (the boot refresh minted B before the relay connected); the kit's restore puts
+#    the old voucher withholds it at its first bind (R4b, future/0215): with
+#    the entitlement service unreachable agora denies it `missing voucher`,
+#    admits it in neither slot, and the seat removes the withheld voucher;
+#    with the old voucher put back, B comp'd and the service reachable, it
+#    withholds it again and is admitted in B's slot (the boot refresh minted
+#    B's voucher); the kit's restore puts
 #    a seat back in A; agora's root + boot-snapshot swap LAST seats the
 #    switched seats as members of the boot slot B; removing A's comp row
 #    stops A's minting (W3's cutoff check).
@@ -75,6 +78,11 @@ pids=()
 cleanup() {
   for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null || true; done
   wait 2>/dev/null || true
+  # The socket base: each seat removes its sockets on SIGTERM, leaving empty
+  # per-seat dirs. rmdir removes only an empty dir, so a socket a seat left
+  # behind keeps the base, named here, rather than being deleted unseen.
+  for d in "$SOCK"/1 "$SOCK"/2 "$SOCK"/3; do [ ! -d "$d" ] || rmdir "$d" 2>/dev/null || true; done
+  rmdir "$SOCK" 2>/dev/null || echo "left behind: $SOCK" >&2
 }
 trap cleanup EXIT
 
@@ -107,7 +115,18 @@ created_slot() { # slot hash, from line
 filled_slot() { # slot hash, from line
   tail -n +"$2" "$EVENTS" 2>/dev/null | jq -e --arg s "$1" 'select(.event == "slot_filled" and .slot == $s)' >/dev/null
 }
+entitlement_denied() { # endpoint, reason, from line
+  tail -n +"$3" "$EVENTS" 2>/dev/null | jq -e --arg e "$1" --arg d "$2" \
+    'select(.event == "entitlement_deny" and .endpoint_id == $e and .detail == $d)' >/dev/null
+}
+# The second file is absent or differs from the first.
+not_same_file() { ! cmp -s "$1" "$2"; }
 mark() { if [ -f "$EVENTS" ]; then echo $(($(wc -l < "$EVENTS") + 1)); else echo 1; fi; }
+# A seat log's line offset, and a fixed-string match on one line after it.
+seat_mark() { if [ -f "$RUN/seat$1.log" ]; then echo $(($(wc -l < "$RUN/seat$1.log") + 1)); else echo 1; fi; }
+seat_logged() { # n, from line, message, field
+  tail -n +"$2" "$RUN/seat$1.log" 2>/dev/null | grep -F -- "$3" | grep -qF -- "$4"
+}
 
 start_seat() { # n
   local s="$W/seat$1"
@@ -283,20 +302,22 @@ wait_for 60 "seat1 admitted to slot B" allowed_in "$EP1" "$HASH_B" "$from"
 agora_alive || die "agora restarted"
 ok "agora's configured slot is still A (the step-2 process, pid $AGORA_PID, never restarted)"
 
-step "8. the trap: seat2 switched but KEEPING its A voucher"
-# The root switch clears the cached voucher
-# (`<state_dir>/mesh/voucher.b64`). proxd seeds its relay auth from that
-# file unverified at boot, and agora seats a connection in the slot of the
-# voucher's root. Measured on loopback (this step; the runbook §8.3 / §15
-# step 8): with the entitlement service unreachable, a seat restarted on the
-# new root with the old voucher was admitted in the old root's slot (8a).
-# With the new root comp'd and the service reachable, the boot refresh
-# minted the new voucher before the relay connected, and the seat was
-# admitted in the new root's slot (8b). R4b's agora twin: once a seat was
-# admitted on the old voucher, a successful new-root voucher did not move it
-# within 20 s. Not measured: what such a seat can reach while another seat
-# has already opened the new root's slot, and the gated rebind after the old
-# voucher expires. Clear it anyway.
+step "8. the forgotten clear: seat2 switched but KEEPING its A voucher"
+# The root switch clears the cached voucher (`<state_dir>/mesh/voucher.b64`);
+# this step puts the old one back. Agora seats a connection in the slot of
+# the voucher's root, so before R4b (future/0215) a seat presenting it with
+# the entitlement service unreachable was admitted in A's slot. R4b judges
+# the cached voucher at boot against the root the seat pinned and withholds
+# another root's (`supervisor.rs`, the R4b comment), and the daemon then
+# removes it. 8a asserts that outcome with the entitlement service
+# unreachable: the WARN, agora's `missing voucher` deny, admission in
+# neither slot, the cache gone. 8b puts the A voucher back again and, with
+# B comp'd and the service reachable, asserts in that one boot the WARN
+# again, admission in B's slot (the boot refresh mints B's voucher), the A
+# voucher gone from the cache, and no admission in A's. The runbook §8.3 /
+# §15 step 8 cite this step. Not re-measured here: a proxd without R4b
+# (future/0215 holds its pre-R4b measurement). The switch
+# still clears the voucher, for those.
 stop_seat 2
 "$KITS/kit-capture.sh" --state-dir "$W/seat2" --kit-root "$W/kits2" > "$RUN/kit2-capture.log"
 KIT2=$(find "$W/kits2" -maxdepth 1 -name 'mesh.*')
@@ -307,20 +328,29 @@ cp "$KIT2"/displaced-switch-*/voucher "$W/seat2/mesh/voucher.b64" # the forgotte
 cp "$W/seat2/config.toml" "$RUN/seat2-config.reachable"
 sed "s|http://127.0.0.1:$ENT_PORT|http://127.0.0.1:9|" "$RUN/seat2-config.reachable" > "$W/seat2/config.toml"
 from=$(mark)
+log_from=$(seat_mark 2)
 start_seat 2
-wait_for 60 "8a: entitlement service unreachable, seat2 (root B on disk, A voucher cached): admitted in slot A" allowed_in "$EP2" "$HASH_A" "$from"
-if allowed_in "$EP2" "$HASH_B" "$from"; then die "seat2 reached slot B with no B voucher"; fi
-ok "8a: no slot-B admission after the restart"
+wait_for 60 "8a: seat2 (root B on disk, A voucher cached) withheld the A voucher at its first bind" \
+  seat_logged 2 "$log_from" "the cached relay voucher is not presented at the first bind" '"it names another mesh root"'
+wait_for 60 "8a: entitlement service unreachable: agora denied seat2 \`missing voucher\`" entitlement_denied "$EP2" "missing voucher" "$from"
+wait_for 30 "8a: seat2 removed the withheld A voucher" test ! -e "$W/seat2/mesh/voucher.b64"
+if allowed_in "$EP2" "$HASH_A" "$from"; then die "8a: seat2 was admitted in slot A on the withheld A voucher"; fi
+if allowed_in "$EP2" "$HASH_B" "$from"; then die "8a: seat2 reached slot B with no B voucher"; fi
+ok "8a: no admission in slot A or slot B after the restart"
 stop_seat 2
 cp "$RUN/seat2-config.reachable" "$W/seat2/config.toml"
+A_VOUCHER2=$(find "$KIT2" -path '*/displaced-switch-*/voucher' | head -n 1)
+cp "$A_VOUCHER2" "$W/seat2/mesh/voucher.b64" # forgotten again
 from=$(mark)
+log_from=$(seat_mark 2)
 start_seat 2
-wait_for 60 "8b: B comp'd and the service reachable, seat2 (A voucher cached): admitted in slot B" allowed_in "$EP2" "$HASH_B" "$from"
-if allowed_in "$EP2" "$HASH_A" "$from"; then
-  ok "8b: seat2 was also admitted in slot A after this restart (order: agora-events.jsonl)"
-else
-  ok "8b: no slot-A admission after the restart"
-fi
+wait_for 60 "8b: seat2 (A voucher cached again) withheld it at its first bind" \
+  seat_logged 2 "$log_from" "the cached relay voucher is not presented at the first bind" '"it names another mesh root"'
+wait_for 60 "8b: B comp'd and the service reachable, seat2 (A voucher withheld): admitted in slot B" allowed_in "$EP2" "$HASH_B" "$from"
+wait_for 30 "8b: the re-planted A voucher left seat2's cache (removed or replaced)" \
+  not_same_file "$A_VOUCHER2" "$W/seat2/mesh/voucher.b64"
+if allowed_in "$EP2" "$HASH_A" "$from"; then die "8b: seat2 was admitted in slot A after this restart"; fi
+ok "8b: no slot-A admission after the restart"
 
 step "9. rollback: seat1 restored with its kit is seated in A again; then forward again"
 stop_seat 1

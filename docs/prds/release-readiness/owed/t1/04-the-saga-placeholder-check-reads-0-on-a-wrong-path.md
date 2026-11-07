@@ -7,6 +7,10 @@
 
 *The severity (low), whether this gates W2, the runbook wording and the fix are the operator's calls, pending; low is the filer's proposal.*
 
+*2026-11-06, ruled by the operator (rr-beta2-sync-13): severity low; it gates W2's saga step, not W3. The fix is the first candidate below, a `Test-Path -LiteralPath` guard that prints `MISSING`, then the count (the operator approved the exact wording, rr-w3-ceremony-fixes-1).*
+
+*2026-11-06, measured on mjolnir (read-only; PowerShell 5.1.26100.9711, through `win-pwsh`, whose `strip_clixml` drops PowerShell's CLIXML-serialized stderr): on a missing path the old line printed nothing on stdout or stderr and exited 1, and `.Count` printed empty, not `0`. So through this transport the wrong-path reading is a blank line with no visible error, not the pass value `0` the title and the gap below expected; what the reading looks like depends on the transport, and an interactive PowerShell console was not measured. The gap (no error reaches the operator through `win-pwsh`) stands. The new guard printed `MISSING` on the missing path and `0` on the seat's real `config.toml`. saga's PowerShell version was not read. The filed title and text are kept as filed; this note corrects them.*
+
 ## The gap
 
 `docs/beta/operator-runbook.md:435` checks that saga's seat config no longer

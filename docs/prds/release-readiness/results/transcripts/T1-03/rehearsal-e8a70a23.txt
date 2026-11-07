@@ -1,0 +1,69 @@
+head e8a70a2307959a4dc963f19c7a6cf233d82fc681 tree c79b24a49fd45acff576ee32648f9ea4ca4a4fb7
+start 2026-11-06 16:37:01 PST
+rehearsal scratch: <scratch>/reroot-rehearsal.XXXXXX
+
+== 1. root A: three seats and agora's coordinator key
+OK    root A 0dff7cb967fee0bf
+
+== 2. entitlementd (A comp'd) and agora booted on A
+OK    entitlementd answers /healthz
+
+== 3. seats 1 and 2 (bootstrap window, relay + voucher) and seat 3 (holding A's snapshot)
+OK    seat1 admitted to slot A (its voucher's root)
+OK    seat2 admitted to slot A
+OK    seat3 reports A's epoch 1 listing its A uuid
+
+== 4. signing 1: the genesis under B (the composer's --new-root, the fresh-phone stand-in)
+OK    genesis request: installed_epoch 0, 4 new, grants none
+OK    genesis verifies under B 3debd2ae763937a3 only
+OK    --transition refused at the floor (Error: a fresh root signs epoch 1, which is not above installed_epoch 1 (the pho…)
+OK    identity map: 4 members joined on keys (00000000-0000-4000-8000-0073656174a1 → eff92b3f-d19d-4c52-b6d6-a060112422be)
+
+== 5. comp add B on the entitlement box BEFORE any seat moves
+OK    B comp'd
+
+== 6. the identity half: seat3 switched to B with the kit, then restored
+OK    seat3 released its state lock
+OK    host pin carried to eff92b3f-d19d-4c52-b6d6-a060112422be.mesh
+OK    seat3 reports B's epoch 1 listing its NEW uuid
+OK    no A uuid under B
+OK    seat3 released its state lock
+OK    seat3 back on its A uuid after the kit's restore
+OK    old pin restored
+
+== 7. the relay half: seat1 switched with its voucher CLEARED opens B's slot while agora's configured slot is A
+OK    seat1 released its state lock
+OK    agora created B's slot from seat1's voucher
+OK    seat1 admitted to slot B
+OK    agora's configured slot is still A (the step-2 process, pid 58680, never restarted)
+
+== 8. the forgotten clear: seat2 switched but KEEPING its A voucher
+OK    seat2 released its state lock
+OK    8a: seat2 (root B on disk, A voucher cached) withheld the A voucher at its first bind
+OK    8a: entitlement service unreachable: agora denied seat2 `missing voucher`
+OK    8a: seat2 removed the withheld A voucher
+OK    8a: no admission in slot A or slot B after the restart
+OK    seat2 released its state lock
+OK    8b: seat2 (A voucher cached again) withheld it at its first bind
+OK    8b: B comp'd and the service reachable, seat2 (A voucher withheld): admitted in slot B
+OK    8b: the re-planted A voucher left seat2's cache (removed or replaced)
+OK    8b: no slot-A admission after the restart
+
+== 9. rollback: seat1 restored with its kit is seated in A again; then forward again
+OK    seat1 released its state lock
+OK    seat1 (restored) admitted to slot A
+OK    seat1 released its state lock
+OK    seat1 forward again into slot B
+
+== 10. the relay swap LAST: agora restarted on B's root and boot snapshot
+OK    agora boot-seeded B (slot_filled for B's hash after the restart)
+      2026-11-07T00:37:32.990794Z  INFO proxenos_agora::run_loop: boot-seeded slot loaded (hosted) members=4 epoch=1 policy=AllowDevSoftware
+OK    seat1 admitted to the boot slot B
+OK    seat2 admitted to the boot slot B
+
+== 11. W3's mint cutoff: remove A's comp row; A's voucher request is refused, B's still mints
+OK    A → 404, B → 200
+
+== PASS — the rehearsal's claims held; logs and artifacts: <scratch>/reroot-rehearsal.XXXXXX
+exit 0
+end 16:37:33 PST

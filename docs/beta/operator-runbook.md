@@ -432,11 +432,12 @@ The seats are remote; one line each, with that seat's state directory:
 ```
 ! ssh frigg.idealsolenoid.com "grep -c 'endpoint_id = \"0000000000000000000000000000000000000000000000000000000000000000\"' <frigg state dir>/config.toml"
 ! ssh fulla.idealsolenoid.com "grep -c 'endpoint_id = \"0000000000000000000000000000000000000000000000000000000000000000\"' <fulla state dir>/config.toml"
-! ~/workspace/proxenos/tools/fleet/win-pwsh --host saga -c '(Select-String -SimpleMatch -Path C:\Users\proxenos\proxenos-seat\state\config.toml -Pattern "0000000000000000000000000000000000000000000000000000000000000000").Count'
+! ~/workspace/proxenos/tools/fleet/win-pwsh --host saga -c '$p = "C:\Users\proxenos\proxenos-seat\state\config.toml"; if (Test-Path -LiteralPath $p -PathType Leaf) { (Select-String -SimpleMatch -LiteralPath $p -Pattern "0000000000000000000000000000000000000000000000000000000000000000").Count } else { "MISSING" }'
 ```
 
-Expect `0` from each. An error instead of a count means the path is wrong,
-not that the seat passed.
+Expect `0` from each. On saga, `MISSING` means the path is wrong: fix it and
+run the line again. On frigg and fulla, an error instead of a count means the
+same.
 
 **Undo:** don't install the snapshot. The seats keep the installed one. If
 it is already installed, the next ceremony composes `--lan-only` again.
