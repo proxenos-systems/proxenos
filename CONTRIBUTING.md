@@ -67,6 +67,12 @@ Dependencies must be license-compatible with AGPL-3.0 outbound distribution;
 
 - One commit per logical unit of work; verbose commit bodies (what changed, what
   tests cover it, deps added, any deviations).
+- A commit that rests on a ruling names it in a `Ruling: <id>` trailer, one id
+  per line, after `Co-Authored-By:` and before `Draft-Provenance:`. The PR that
+  carries the ruling's change adds its entry to
+  [`docs/decisions/rulings.md`](docs/decisions/rulings.md), whose header holds the
+  rules (newest first, entries immutable, paraphrase only). A `Ruling:` line in
+  older history that is not a single id stays as history.
 - For any non-trivial change, propose a plan first and get agreement before
   writing code.
 - Match the surrounding code's style and conventions; see [`CLAUDE.md`](CLAUDE.md)
