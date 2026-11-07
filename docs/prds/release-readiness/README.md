@@ -735,13 +735,14 @@ and agora seats a relay connection in the slot of the voucher's root, so,
 with the entitlement service unreachable, such a seat was admitted in the
 old root's slot. R4b withholds another root's voucher and removes it.
 Measured on loopback after R4b (R4's rehearsal, step 8, re-run 2026-11-06,
-`owed/release-readiness/t1/03`): with the entitlement service unreachable, a
-seat restarted on the new root with the old voucher was denied `missing
-voucher` and admitted in neither slot (8a); with the new root comp'd and the
-service reachable, it withheld the old voucher again and was admitted in the
-new root's slot (8b). Before R4b, such a seat stayed in the old root's slot:
-a later new-root voucher did not move it within 20 s (`future/0215`). The
-clear stays for older binaries and rollback.
+`owed/release-readiness/t1/03`, `results/transcripts/T1-03/`): with the
+entitlement service unreachable, a seat restarted on the new root with the
+old voucher was denied `missing voucher` and admitted in neither slot (8a);
+with the new root comp'd and the service reachable, it withheld the old
+voucher again and was admitted in the new root's slot (8b). Before R4b, such
+a seat stayed in the old root's slot: a later new-root voucher did not move
+it within 20 s (`future/0215`). The clear stays for older binaries and
+rollback.
 Keep existing local secrets on that seat. Verify console
 access and offline copies on Thor, Odin and Mjolnir before moving any seat.
 OP installs the PBC production app, built from a pushed, CI-green

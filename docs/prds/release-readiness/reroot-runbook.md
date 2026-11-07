@@ -456,17 +456,17 @@ While mac-dev is down, watch from odin-dev. Per seat, at its console:
    entitlement service unreachable, it was admitted in the old root's slot.
    R4b judges the cached voucher at boot against the root the seat pinned,
    withholds another root's, and removes it. Measured on loopback (§15 step
-   8, 2026-11-06): a seat restarted on the new root with the old voucher
-   logged `the cached relay voucher is not presented at the first bind` (`it
-   names another mesh root`); with the entitlement service unreachable agora
-   denied it `missing voucher`, it was admitted in neither root's slot, and
-   the cached voucher was gone (8a). With the new root comp'd and the
-   service reachable, it withheld the old voucher again and was admitted in
-   the new root's slot (8b). Before R4b (`future/0215`; not re-measured on
-   this branch), a seat admitted on the old voucher stayed in the old root's
-   slot: a later new-root voucher did not move it within 20 s, and what it
-   could reach while another seat held the new root's slot was not measured.
-   So clear it anyway.
+   8, 2026-11-06, `results/transcripts/T1-03/`): a seat restarted on the new
+   root with the old voucher logged `the cached relay voucher is not
+   presented at the first bind` (`it names another mesh root`); with the
+   entitlement service unreachable agora denied it `missing voucher`, it was
+   admitted in neither root's slot, and the cached voucher was gone (8a).
+   With the new root comp'd and the service reachable, it withheld the old
+   voucher again and was admitted in the new root's slot (8b). Before R4b
+   (`future/0215`; not re-measured on this branch), a seat admitted on the
+   old voucher stayed in the old root's slot: a later new-root voucher did
+   not move it within 20 s, and what it could reach while another seat held
+   the new root's slot was not measured. So clear it anyway.
 4. **Start** with the same verb. On mjolnir, then confirm ONE runner with
    ONE `proxd.exe` under it (§3's row); a second runner means step 2 missed
    one: end the extra runner by PID, never the task.
