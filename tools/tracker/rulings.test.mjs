@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const { checkRulingTrailers, readLedgerAt, readRulingTrailers } = await import(
+const { checkRulingTrailers, readLedgerAt, readRulingTrailers, runRulings } = await import(
   pathToFileURL(process.env.TRACKER_SOURCE || path.join(here, 'tracker.mjs')).href
 );
 
@@ -56,6 +56,7 @@ const CASES = [
   ['two ids on one line', ['rr-ledger-1, gortyn-8.5-16'], [NOT_ONE('rr-ledger-1, gortyn-8.5-16')], 0],
   ['uppercase', ['RR-LEDGER-1'], [NOT_ONE('RR-LEDGER-1')], 0],
   ['no number', ['rr-ledger'], [NOT_ONE('rr-ledger')], 0],
+  ['an empty value (a bare Ruling: trailer)', [''], [NOT_ONE('(empty)')], 0],
 ];
 
 const refusal = (f) => {
@@ -101,8 +102,14 @@ test('readRulingTrailers takes the trailer block only', (t) => {
     'one\n\nRuling: rr-in-the-body-1\nis prose, not a trailer.\n\nCo-Authored-By: A <a@a>\nRuling: rr-ledger-1\nRuling: gortyn-8.5-16');
   git('commit', '-q', '--allow-empty', '-m', 'two\n\nNo trailers here.');
   git('commit', '-q', '--allow-empty', '-m', 'three\n\nRuling: rr-egress-hardening-24 (provisional PROCEED).');
+  // A bare trailer with the id forgotten, and a lowercase key, which git also parses.
+  git('commit', '-q', '--allow-empty', '-m', 'four\n\nCo-Authored-By: A <a@a>\nRuling:');
+  git('commit', '-q', '--allow-empty', '-m', 'five\n\nruling: rr-ledger-1');
   const got = readRulingTrailers(base, 'HEAD', dir).map((e) => e.value);
-  assert.deepEqual(got.sort(), ['gortyn-8.5-16', 'rr-egress-hardening-24 (provisional PROCEED).', 'rr-ledger-1']);
+  assert.deepEqual(got.sort(), ['', 'gortyn-8.5-16', 'rr-egress-hardening-24 (provisional PROCEED).', 'rr-ledger-1', 'rr-ledger-1']);
+  // The bare trailer reaches the check and is refused there.
+  const bare = readRulingTrailers(base, 'HEAD', dir).filter((e) => e.value === '');
+  assert.equal(checkRulingTrailers(bare, LEDGER).findings.length, 1);
   assert.equal(readRulingTrailers('HEAD', 'HEAD', dir).length, 0);
 
   // The ledger is read at the head, not from the working tree: a row added only on
@@ -110,4 +117,28 @@ test('readRulingTrailers takes the trailer block only', (t) => {
   writeFileSync(path.join(dir, 'docs', 'decisions', 'rulings.md'), `${LEDGER}| rr-on-disk-only-1 | 2026-11-06 | Not committed. | #4 |\n`);
   const atHead = readLedgerAt('HEAD', dir);
   assert.equal(checkRulingTrailers([{ sha: sha(1), value: 'rr-on-disk-only-1' }], atHead).findings.length, 1);
+});
+
+test('runRulings: no trailers passes without a ledger; trailers without one fail with a finding', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'rulings-noledger-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  const git = (...args) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], {
+      cwd: dir,
+      env,
+    }).toString().trim();
+  git('init', '-q', '-b', 'main');
+  git('commit', '-q', '--allow-empty', '-m', 'base');
+  const base = git('rev-parse', 'HEAD');
+  git('commit', '-q', '--allow-empty', '-m', 'no trailers');
+  const quiet = runRulings(base, 'HEAD', dir);
+  assert.equal(quiet.code, 0);
+  assert.match(quiet.out[0], /no Ruling trailers/);
+  git('commit', '-q', '--allow-empty', '-m', 'one\n\nRuling: rr-ledger-1');
+  const missing = runRulings(base, 'HEAD', dir);
+  assert.equal(missing.code, 1);
+  assert.match(missing.err[0], /^docs\/decisions\/rulings\.md does not exist at HEAD, but the range carries 1 Ruling trailer/);
 });

@@ -1534,7 +1534,7 @@ export function checkRulingTrailers(entries, ledgerText) {
     const v = value.trim();
     const at = sha.slice(0, 12);
     if (!RULING_ID_RE.test(v)) {
-      findings.push(`${at}: Ruling: ${v} is not one ruling id (one id per trailer line)`);
+      findings.push(`${at}: Ruling: ${v || '(empty)'} is not one ruling id (one id per trailer line)`);
       continue;
     }
     ids += 1;
@@ -1546,18 +1546,24 @@ export function checkRulingTrailers(entries, ledgerText) {
 }
 
 // git's own trailer parser: a `Ruling:` line in body prose, outside the trailer block,
-// is not a trailer and is not read.
+// is not a trailer and is not read. The key is kept (no `valueonly`): with it, a bare
+// `Ruling:` trailer and no trailer at all print the same empty string, and the empty
+// one would pass unchecked (rr-rulings-ledger-14). git matches the key case-insensitively,
+// so the prefix is stripped the same way, and every value, empty ones included, goes to
+// checkRulingTrailers.
 export function readRulingTrailers(base, head, cwd = REPO_ROOT) {
   const out = execFileSync(
     'git',
-    ['log', '--format=%H%x00%(trailers:key=Ruling,valueonly,unfold,separator=%x1f)%x01', `${base}..${head}`],
+    ['log', '--format=%H%x00%(trailers:key=Ruling,unfold,separator=%x1f)%x01', `${base}..${head}`],
     { cwd, maxBuffer: 64 * 1024 * 1024 },
   ).toString();
   const entries = [];
   for (const rec of out.split('\x01')) {
-    const [sha, values] = rec.replace(/^\n/, '').split('\x00');
-    if (!values) continue;
-    for (const value of values.split('\x1f')) if (value.trim()) entries.push({ sha, value });
+    const [sha, trailers] = rec.replace(/^\n/, '').split('\x00');
+    if (!sha || !trailers) continue;
+    for (const trailer of trailers.split('\x1f')) {
+      entries.push({ sha, value: trailer.replace(/^ruling:[ \t]?/i, '') });
+    }
   }
   return entries;
 }
@@ -1568,20 +1574,41 @@ export function readLedgerAt(head, cwd = REPO_ROOT) {
   return execFileSync('git', ['show', `${head}:${RULINGS_LEDGER}`], { cwd, maxBuffer: 64 * 1024 * 1024 }).toString();
 }
 
-async function cmdRulings(base, head = 'HEAD') {
+// The whole check for one range, returning the exit code and the lines to print, so a
+// fixture repo can drive it (the CLI below only prints).
+export function runRulings(base, head = 'HEAD', cwd = REPO_ROOT) {
+  const entries = readRulingTrailers(base, head, cwd);
+  if (entries.length === 0) return { code: 0, out: ['tracker rulings: OK (no Ruling trailers in the range)'], err: [] };
+  let ledger;
+  try {
+    ledger = readLedgerAt(head, cwd);
+  } catch {
+    return {
+      code: 1,
+      out: [],
+      err: [
+        `${RULINGS_LEDGER} does not exist at ${head}, but the range carries ${entries.length} Ruling trailer(s)`,
+        'tracker rulings: FAILED (no ledger to check the trailers against)',
+      ],
+    };
+  }
+  const { findings, ids } = checkRulingTrailers(entries, ledger);
+  if (findings.length) {
+    return { code: 1, out: [], err: [...findings, `tracker rulings: FAILED (${findings.length} trailer(s) refused)`] };
+  }
+  const commits = new Set(entries.map((e) => e.sha)).size;
+  return { code: 0, out: [`tracker rulings: OK (${ids} trailer id(s) in ${commits} commit(s))`], err: [] };
+}
+
+function cmdRulings(base, head = 'HEAD') {
   if (!base) {
     console.error('usage: tracker.mjs rulings <base> [<head>]');
     process.exit(2);
   }
-  const entries = readRulingTrailers(base, head);
-  const { findings, ids } = checkRulingTrailers(entries, readLedgerAt(head));
-  if (findings.length) {
-    for (const f of findings) console.error(f);
-    console.error(`tracker rulings: FAILED (${findings.length} trailer(s) refused)`);
-    process.exit(1);
-  }
-  const commits = new Set(entries.map((e) => e.sha)).size;
-  console.log(`tracker rulings: OK (${ids} trailer id(s) in ${commits} commit(s))`);
+  const { code, out, err } = runRulings(base, head);
+  for (const line of out) console.log(line);
+  for (const line of err) console.error(line);
+  if (code) process.exit(code);
 }
 
 const USAGE = `tracker — docs-as-source-of-truth tracker (see tools/tracker/README.md)
@@ -1615,7 +1642,7 @@ if (!isMain) {
 } else if (cmd === 'lint') await cmdLint();
 else if (cmd === 'cite') await cmdCite();
 else if (cmd === 'index') await cmdIndex();
-else if (cmd === 'rulings') await cmdRulings(flags[0], flags[1]);
+else if (cmd === 'rulings') cmdRulings(flags[0], flags[1]);
 else if (cmd === 'triage') await cmdTriage(flags[0]);
 else if (cmd === 'sync')
   await cmdSync({ dryRun: flags.includes('--dry-run'), expectClean: flags.includes('--expect-clean') });

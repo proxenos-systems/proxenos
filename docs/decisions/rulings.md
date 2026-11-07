@@ -69,6 +69,7 @@ Field meanings:
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
 | rr-ledger-1 | 2026-11-06 | Operator: every cited ruling id resolves in one public file, docs/decisions/rulings.md, ordered newest first, with immutable entries, a `Ruling:` commit trailer, and a backfill of the ids already cited. [§](#rr-ledger-1--a-public-rulings-ledger-so-cited-ruling-ids-resolve-in-tree) | the ledger's first PR |
+| rr-rulings-ledger-14 | 2026-11-06 | Operator: the trailer check reads each trailer with its key and strips it, so a bare `Ruling:` trailer reaches the check and is refused; the ledger is read only when the range has trailers, and a missing ledger at head is one finding. [§](#rr-rulings-ledger-14--a-bare-ruling-trailer-is-refused-not-dropped) | the ledger's first PR |
 | rr-rulings-ledger-9 | 2026-11-06 | Arbiter: the trailer check fails a missing row and any trailer value that is not exactly one id, and reads the ledger at the range's head, not the working tree. [§](#rr-rulings-ledger-9--the-trailer-check-is-strict-and-reads-the-ledger-at-head) | the ledger's first PR |
 | rr-rulings-ledger-6 | 2026-11-06 | Operator: a merged entry that misstates its own source record gets an appended, dated correction note; a changed decision is still a new entry. [§](#rr-rulings-ledger-6--a-dated-correction-note-for-a-misstated-summary) | the ledger's first PR |
 | rr-rulings-ledger-3 | 2026-11-06 | Arbiter: the ledger gains a `partly superseded by <id>` status for a ruling that replaces only part of an earlier one, with Supersedes naming the replaced part; a row-only entry carries its status as the Decision cell's leading marker; every id an entry names has its own entry. [§](#rr-rulings-ledger-3--a-status-for-partial-supersession) | the ledger's first PR |
@@ -424,6 +425,20 @@ Field meanings:
   5. Entries are paraphrases only, and nothing is invented: a missing record reads source not recovered. Sensitive subjects get a neutral row with no reasons. The four older free-text `Ruling:` lines stay as history.
   6. This replaces the earlier practice of keeping record ids out of public text. A lint that a cited id exists in the ledger is optional, left to the operator at plan time.
 - **Why:** A commit that cites a record nobody can produce, because it lives only in a private record, confuses the reader.
+- **Lands in:** the ledger's first PR
+- **Supersedes:** none
+
+### rr-rulings-ledger-14 — a bare Ruling trailer is refused, not dropped
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** A local pre-check found that the trailer check passed a commit whose trailer block held a bare `Ruling:` with the id forgotten. Read with `valueonly`, git prints such a trailer and no trailer at all as the same empty string, so the reader dropped it, against the rule that a value which is not one id fails. It also found that the check read the ledger even for a range with no trailers, and crashed when the ledger was absent at the head. Fix it as shaped, or another way?
+- **Decision:** As shaped.
+  1. The reader keeps each trailer's key (no `valueonly`), strips it case-insensitively as git matches it, and passes every value, empty ones included; the check refuses an empty value as not one ruling id.
+  2. The ledger is read only when the range carries trailers. If it is missing at the head, the check reports one finding naming the path and the head.
+  3. A table case for the empty value, and fixture cases for a bare trailer, a lowercase key and a missing ledger. A new frozen splice batch is run by a fresh non-author verifier.
+- **Why:** The bare trailer was a fail-open path against the check's own stated contract, and a missing ledger should read as a finding, not a crash.
 - **Lands in:** the ledger's first PR
 - **Supersedes:** none
 

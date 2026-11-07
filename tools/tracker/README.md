@@ -279,8 +279,11 @@ A commit that rests on a ruling names it in a `Ruling: <id>` trailer, and the
 PR carrying the ruling's change adds its entry to
 [`docs/decisions/rulings.md`](../../docs/decisions/rulings.md) (that file's
 header holds the rules). `rulings <base> [<head>]` reads the range's trailers
-with git's own parser (`%(trailers:key=Ruling,valueonly,unfold)`), so a
-`Ruling:` line in body prose is not read. Every trailer value must be exactly
+with git's own parser (`%(trailers:key=Ruling,unfold)`), so a `Ruling:` line
+in body prose is not read. The key is kept and stripped case-insensitively, not
+dropped with `valueonly`, so a bare `Ruling:` trailer reaches the check as an
+empty value and is refused (rr-rulings-ledger-14). A range with no trailers
+passes without reading the ledger; trailers with no ledger at `<head>` fail. Every trailer value must be exactly
 one id shaped `<track>-<n>` (lowercase track, optional letter suffix:
 `rr-ledger-1`, `gortyn-8.5-16`, `rr-avf-binding-spike-1a`); any other value
 (two ids, a note, a trailing period) is refused, never skipped. Each id needs a
