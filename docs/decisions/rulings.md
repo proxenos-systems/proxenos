@@ -66,6 +66,10 @@ Field meanings:
 | rr-beta2-sync-4 | 2026-11-05 | Spent. Arbiter: the splice proof held. The arbiter's own condition is corrected: a splice run reads dirty by construction, because the patch is the dirt, so what counts is a clean control at the head, the splice at the same head with its patch cited, and the file restored afterwards. | beta-2 78cfe913 (reaches main with #759) |
 | rr-beta2-sync-3 | 2026-11-05 | Spent. Arbiter: a Re-verified trailer inherited from main, which `touched` refuses once the sync range carries it, is re-proved by a fresh splice of the pin's own claim and an empty signed trailer commit, with the prediction frozen before any run. | beta-2 78cfe913 (reaches main with #759) |
 | rr-beta2-sync-1 | 2026-11-05 | Spent. Arbiter: the operator's relayed words count as merge words for the main-into-beta-2 sync sub-PR only, at its builder-declared final head, under stated conditions (green lanes, review closed under the cap, no MAJOR); the operator then confirmed the pre-approval explicitly. | beta-2 78cfe913 (reaches main with #759) |
+| rr-iroh-bump-8 | 2026-11-05 | Spent. Arbiter: T13n's record rev stays at the head that carries its close text; the owed t13/59 edit and the record are separate commits, and the record is built only once every check passes at that head. | #816 |
+| rr-iroh-bump-6 | 2026-11-05 | Spent. Arbiter: approved the docs commit filing owed t13/59 (the bundles ship third-party licence texts for Firecracker only) after two scope edits: the iOS app is in the item's bounds, and the item's gate recommendation was restated for the operator to rule. | #816 |
+| rr-iroh-bump-2 | 2026-11-05 | Arbiter: T13n's cross-version iroh interop matrix is proven by a panoptest suite that wraps the harness and fails unless exactly the expected cells pass, the expected controls fail, and each cell's peers report the versions it names. [§](#rr-iroh-bump-2--the-iroh-interop-matrix-is-a-panoptest-suite-with-exact-counts) | #816 |
+| rr-licence-1 | 2026-11-05 | A legal matter, recorded neutrally. | #816 |
 | advlane-15 | 2026-11-04 | Operator: future/0325's entitlementd check refuses any crypto-bigint older than 0.7.10, not only 0.5.x; the arbiter approved the delta round's six other fixes. [§](#advlane-15--0325s-check-refuses-any-crypto-bigint-older-than-0710) | #809 |
 | advlane-14 | 2026-11-04 | Operator: future/0325's strings check states version floors (crypto-bigint 0.7.10 or later, tokio 1.53.3 or later) instead of exact versions; the arbiter approved the round's six other fixes. [§](#advlane-14--0325s-version-check-accepts-a-later-build) | #809 |
 | advlane-7 | 2026-11-04 | Operator: after the tauri-plugin-dialog 2.8.4 bump, the Linux folder picker is checked on KDE and GNOME as a release-checklist gate, not before merge (future/0326). [§](#advlane-7--the-linux-folder-picker-is-checked-on-kde-and-gnome-before-release) | #807; applied in #809 |
@@ -111,6 +115,15 @@ Field meanings:
 | rr-crypto-bigint-4 | 2026-11-04 | Operator: accepted the deny.toml reason line for the RUSTSEC-2026-0387 ignore with a session label removed, and the builder places the advisory-table row; the arbiter approved the other commit messages. [§](#rr-crypto-bigint-4--the-0387-ignores-reason-line) | #807 |
 | rr-crypto-bigint-3 | 2026-11-04 | Operator: entitlementd moves to x509-cert 0.3 so its p384 can take 0.14. Arbiter: tokio 1.53.3's deprecated AsyncFd constructors become the unsafe register calls, except at the Firecracker site. [§](#rr-crypto-bigint-3--entitlementd-on-x509-cert-03-and-the-asyncfd-migration) | #807 |
 | rr-crypto-bigint-1 | 2026-11-04 | Operator: RUSTSEC-2026-0387 is answered by moving p256, p384 and p521 to 0.14 wherever declared, with ssh-key staying 0.6.7; the other Rust advisories fold into the same PR per crate family. [§](#rr-crypto-bigint-1--the-p256-family-moves-to-014) | #807 |
+| rr-main-findings-9 | 2026-11-04 | Operator: reversed the arbiter's disclosed-gap reading for #801's F2 proof; the verdicts the merged PR could not save land in a follow-up PR with a registered record (T13k). [§](#rr-main-findings-9--a-proof-whose-verdicts-cannot-be-saved-is-the-operators-call) | #801; applied in #805 |
+| rr-process-8 | 2026-11-04 | Arbiter: a record-bearing PR dropped from the merge queue for an index collision returns to the queue without a fresh ruling when six conditions hold, among them a signed union-only merge of main and passing validate, touched and lint checks on it. [§](#rr-process-8--a-record-pr-dropped-for-an-index-collision-returns-without-a-new-ruling) | #808 |
+| rr-process-7 | 2026-11-04 | Operator: record-bearing PRs stop paying a fresh ruling for each merge-queue index collision: a standing ruling pre-approves the union-only merge (rr-process-8), and the evidence tool is to read one registry file per record. [§](#rr-process-7--index-collisions-between-record-prs-get-a-standing-ruling-and-a-tool-change) | #808 (the standing ruling's first use); the tool change has not landed |
+| rr-refusal-legibility-17 | 2026-11-04 | Arbiter: before a record is built, every splice site is diffed between its batch head and the pinned head, and a changed one is re-proved there; the operator chose to merge #812 after its record T13m, with the cold takes as their own later record. [§](#rr-refusal-legibility-17--a-record-re-proves-every-splice-whose-site-changed-before-its-rev) | #812 |
+| rr-refusal-legibility-16 | 2026-11-04 | Operator: the 16 network denial glosses, the CLAUDE.md egress-refusal bullet and #812's invariants.md lines land in the operator's ruled words; the arbiter approved the commit with the operator's words paraphrased, not quoted. [§](#rr-refusal-legibility-16--the-network-denial-glosses-and-the-egress-normative-lines-are-the-operators-words) | #812 |
+| rr-refusal-legibility-15 | 2026-11-04 | Spent. Arbiter: triaged #812's first review round: three closed close texts get dated supersession lines, one function makes every refusal's pointer decision, host matching normalizes once, and a new hermetic Firecracker pin reads the notice from the tag-21 frame; owed t13/56 and t13/57 record the live-coverage gaps. | #812 |
+| rr-refusal-legibility-13 | 2026-11-04 | Spent. Arbiter: the AVF boot-line re-capture became owed t13/55 with the test's comments made true, and the HCS live pin went ahead; its mjolnir proof ran through the package-scoped discriminate suite instead of a z3 install. | #812 |
+| rr-refusal-legibility-12 | 2026-11-04 | Operator: HCS has no egress refusal file yet, so its refusals carry the reason without the `why:` pointer; giving HCS a run dir is owed t13/52. [§](#rr-refusal-legibility-12--hcs-gets-no-egress-refusal-file-yet-so-its-refusals-carry-no-pointer) | #812 |
+| rr-refusal-legibility-1 | 2026-11-04 | Operator: one PR; an egress refusal reads `403 Forbidden (proxenos: <reason>; why: /run/proxenos/egress-refusal)` with no body, a `.mesh` refusal carries a bare token, the notice reaches VM guests on a new tag 21, and the SSH pointer rides every listed key at the local door. The arbiter greenlit the plan's shape. [§](#rr-refusal-legibility-1--egress-and-ssh-refusals-name-their-reason-in-band) | #812 |
 | rr-avf-harness-image-24 | 2026-11-03 | Spent. Arbiter: all seven findings of #804's last delta fixed as proposed; the exit flush's sub-second assert is withdrawn because a measured flush reached 636 ms, and a number below a measured maximum is no bound. | #804 |
 | rr-avf-harness-image-21 | 2026-11-03 | Operator: the post-start check claims only that the judged file is held (by the framework, barring a same-uid holder of its descriptor), in both the invariant and the VM-backends headline. [§](#rr-avf-harness-image-21--the-post-start-check-claims-a-held-file) | #804 |
 | rr-avf-harness-image-18 | 2026-11-03 | Operator: the harness image's never-release bullet gains one clause pointing at AVF's release-before-attach carve-out. [§](#rr-avf-harness-image-18--the-never-release-bullet-points-at-the-avf-carve-out) | #804 |
@@ -134,6 +147,14 @@ Field meanings:
 | rr-discriminate-doc-5 | 2026-11-03 | Arbiter: the doctest instrument refuses a filter that is empty or holds whitespace, before cargo runs. [§](#rr-discriminate-doc-5--a-doctest-filter-is-one-non-empty-token) | #800 |
 | rr-discriminate-doc-3 | 2026-11-03 | Operator: both MAJORs are fixed in #800: every libtest result line is summed, and the table suite tells a signal death from an exit code. [§](#rr-discriminate-doc-3--every-libtest-result-line-counts) | #800 |
 | rr-discriminate-doc-1 | 2026-11-03 | Arbiter: a doctest instrument fault prints its INSTRUMENT line and kills the script with SIGKILL, so panoptest records an instrument error instead of VIOLATED. [§](#rr-discriminate-doc-1--a-doctest-instrument-fault-kills-itself) | #800 |
+| rr-main-findings-6 | 2026-11-03 | Spent. Operator: #801 ships the resolution deadline as ruled and adds no singleflight; owed t13/46 records, with a corrected premise, that a client which abandons a resolving connect leaves its lookup holding the permit, on main as well. | #801 |
+| rr-main-findings-5 | 2026-11-03 | Spent. Arbiter: F2's three re-authored splices were re-run by a fresh verifier against predictions frozen beforehand, because their author had chosen, run and judged them; the author's runs are cited as superseded. | #801; applied in #805 |
+| rr-main-findings-3 | 2026-11-03 | Operator: the CLAUDE.md egress-bounds bullet splits into two, one for the time bounds before the decision and one for the count bounds, with every clause kept. [§](#rr-main-findings-3--the-egress-bounds-checklist-bullet-splits-into-time-and-count) | #801 |
+| rr-main-findings-2 | 2026-11-03 | Operator: an egress connection is answered at the 30 s `RESOLVE_DEADLINE`, but its lookup keeps the connection's `MAX_INFLIGHT_EGRESS` permit until the OS resolver gives up, so concurrent lookups never exceed the cap. [§](#rr-main-findings-2--the-resolution-deadline-keeps-the-permit-through-the-lookup) | #801 |
+| rr-main-findings-1 | 2026-11-03 | Operator: #786's eight main-code findings take the recommended routes, and four drafted normative texts land with the code; the arbiter ruled the `Introduced-in` trailers and a measurement before the deadline value stood. [§](#rr-main-findings-1--the-routes-for-786s-main-code-findings-and-their-normative-texts) | #801 |
+| rr-nextest-only-5 | 2026-11-03 | Operator: the twelve descriptor-exhaustion decliners (proxenos-ipc's and proxenos-sandbox's eleven) carry the same stated-exception mark as the AVF pair; the arbiter approved the delta round's simplest fixes. [§](#rr-nextest-only-5--the-descriptor-exhaustion-decliners-are-stated-exceptions) | #798 |
+| rr-nextest-only-3 | 2026-11-03 | Arbiter: gate.sh refuses before any work when cargo-nextest is missing, and the contributor docs stop naming plain `cargo test` as the gate's test step; the operator reworded the nextest.toml clause on CI's plain-`cargo test` carve-outs. [§](#rr-nextest-only-3--the-nextest-refusal-comes-before-any-work-and-the-contributor-docs-follow) | #798 |
+| rr-nextest-only-1 | 2026-11-03 | Spent. Arbiter: approved #798's one commit with three message edits and no wording change. | #798 |
 | rr-avf-port-s3-18 | 2026-11-02 | Operator: two docs edits fold into #796 as one more commit without another review round: AVF's pointer in the VM-backends rules and a dated sentence on owed t4/09's gate. [§](#rr-avf-port-s3-18--avf-loads-the-vm-backends-rules) | #796 |
 | rr-avf-port-s3-15 | 2026-11-02 | Operator: cited run verdicts are copied into the record's own evidence by an in-repo step (owed t9/04's fix), not kept alive by raising retention. Arbiter: the record's two-commit shape and one owed item for the unanswered live questions. [§](#rr-avf-port-s3-15--cited-run-verdicts-are-copied-into-the-record) | #796 |
 | rr-avf-port-s3-14 | 2026-11-02 | Spent. Operator: owed t4/09 stays open with a dated note correcting its premise (its subject is the unmerged AVF harness-image branch), reversing a same-day close as not applicable; the note rode the record commit. | #796 |
@@ -165,6 +186,8 @@ Field meanings:
 | rr-avf-port-s1-2 | 2026-10-31 | Arbiter: the crate's stop keeps vendor parity on an Objective-C exception and on a poweroff race, and a logging panic route becomes an owed item. Operator: the console wording names its pipe-to-cloexec gap. [§](#rr-avf-port-s1-2--stop-parity-and-the-console-pipe-gap) | #796 |
 | rr-avf-port-s1-1 | 2026-10-31 | Arbiter: the supervisor's VM-queue reads and stop dispatch run on blocking threads; a hung queue's parked thread is an owed residual. [§](#rr-avf-port-s1-1--vm-queue-reads-run-on-blocking-threads) | #796 |
 | rr-avf-port-s2-1 | 2026-10-31 | Spent. Operator: #796's review cap restarted with the new build session. Arbiter: the stop handle's drop-order finding is docs only, provided the live stop-timeout leak check includes an unsettled handle and states its measured poll bound. | #796 |
+| rr-process-5 | 2026-10-31 | Operator: a builder claims an owed or future number from the coordinator, which checks main and every branch, and writes the placeholder `<track>/NN` until it is assigned, never a guessed number. [§](#rr-process-5--owed-and-future-numbers-come-from-the-coordinator-with-a-placeholder-until-then) | #796 |
+| rr-process-4 | 2026-10-31 | Operator: a pin that would need a process-wide effect tests the decision instead, as a table-tested pure function; nextest is the only workspace runner, and plain `cargo test` stays only where CI uses it. [§](#rr-process-4--pins-test-the-decision-and-nextest-is-the-only-workspace-runner) | #798; applied in #796, #804 |
 | rr-audit-attribution-40 | 2026-10-30 | Arbiter: a second compile-fail doctest on the module path; the record names the type's crate-private visibility as the guarantee and both doctests as tripwires with their limit stated. [§](#rr-audit-attribution-40--the-serve-consumer-visibility-is-the-guarantee) | #790 |
 | rr-audit-attribution-38 | 2026-10-30 | Spent. Operator: the X9 residual (the daemon itself labels a channel's sandbox) stays, and an owed item records a sealed channel-identity constructor as the candidate type-level guard. | #790 |
 | rr-audit-attribution-36 | 2026-10-30 | Operator: no seam: the serve door's consumer type and function become crate-private, the tests move onto the real HTTP path, the source scan is deleted, and closed phase texts edited in place are restored with dated notes. [§](#rr-audit-attribution-36--no-seam-the-serve-door-becomes-crate-private) | #790 |
@@ -204,6 +227,23 @@ Field meanings:
 | rr-endpoint-503-5 | 2026-10-29 | Arbiter: a keyed local backend whose credential fails also answers 503 until fixed. Operator: the 503 message names a refused credential, and recording the probe failure's cause is owed. [§](#rr-endpoint-503-5--a-refused-credential-also-answers-503) | #786 |
 | rr-endpoint-503-4 | 2026-10-29 | Arbiter, confirmed by the operator: the empty-catalog fix leaves #786 for owed t13/29, a hosted backend never counts as down, and a merge-refused peer view stays 404. [§](#rr-endpoint-503-4--the-empty-catalog-fix-is-dropped-hosted-never-counts) | #786 |
 | rr-endpoint-503-2 | 2026-10-29 | Operator: a model on a known-but-down backend answers 503 with Retry-After, never 404, in the approved invariant wording; the arbiter greenlit the plan and its scope questions. [§](#rr-endpoint-503-2--a-known-but-down-backend-answers-503) | #786 |
+| rr-panoptest-process-19 | 2026-10-29 | Arbiter: a box tree is staged as remote-gate stages it, touching every source file after each sync so cargo cannot reuse a spliced build; one more defect in the box steps would cut them to a pointer and an owed item. [§](#rr-panoptest-process-19--a-box-tree-is-restaged-with-its-mtimes-bumped-before-each-run) | #783 |
+| rr-panoptest-process-17 | 2026-10-29 | Arbiter: on odin or mjolnir a splice is reversed before the next splice or the control and the file's unspliced sha256 is checked, so only one splice is ever in the box tree. [§](#rr-panoptest-process-17--the-box-reverses-each-splice-before-the-next) | #783 |
+| rr-panoptest-process-15 | 2026-10-29 | Arbiter: a splice is applied and compared with its patch in the local worktree, and on a box without `.git` the spliced file's sha256 must equal the local one, else the run stops. [§](#rr-panoptest-process-15--a-box-run-checks-the-spliced-files-sha256) | #783 |
+| rr-panoptest-process-13 | 2026-10-29 | Operator: a splice trailer needs only a panoptest run id and a closing `at <sha>`, and the dated-scope sentence names the closed records' recorded deviations; the operator also granted one extra review round. [§](#rr-panoptest-process-13--a-splice-trailer-needs-a-run-id-and-a-sha-and-the-dated-scope-names-its-deviations) | #783 |
+| rr-panoptest-process-11 | 2026-10-29 | Operator: confirmed the arbiter's ruling that the rule against prose reds applies to proofs made from 2026-10-29 on, with earlier close texts standing as recorded, and the round's seven patches. [§](#rr-panoptest-process-11--the-prose-red-rule-applies-to-proofs-from-2026-10-29-on) | #783 |
+| rr-panoptest-process-3 | 2026-10-29 | Operator: a discrimination proof is a panoptest run cited by run id and counts; the CLAUDE.md bullet and the testing skill text were approved as drafted, and the arbiter added a retention rule for cited runs. [§](#rr-panoptest-process-3--a-discrimination-proof-is-a-cited-panoptest-run) | #783 |
+| rr-panoptest-process-2 | 2026-10-29 | Operator: mac-dev, odin and mjolnir may each run mutation sweeps as needed, when available and relevant; only boxes shared with CI stay excluded, and panoptest was tried on mjolnir. [§](#rr-panoptest-process-2--mac-dev-odin-and-mjolnir-may-run-mutation-sweeps) | #783 |
+| rr-ph8-04-spike-9 | 2026-10-29 | Spent. Arbiter: applying the operator's fate, owed/gortyn/phase-8/04 became Promoted to future/0322, which takes the whole body and an upstream-report section. | #780 |
+| rr-ph8-04-spike-6 | 2026-10-29 | Spent. Arbiter: the spike's unpushed docs commit was amended to say what the logs show (two stall points with one shared trigger) before its push. | #780 |
+| rr-ph8-04-spike-5 | 2026-10-29 | Spent. Operator: before any upstream report, the finding was checked against a real OpenSSH sshd, a scratch key-only server on mac-dev reached only through a reverse tunnel. | #780 |
+| rr-ph8-04-spike-3 | 2026-10-29 | Spent. Operator: a docs PR corrected owed/gortyn/phase-8/04's as-built to the measured cause (the hang is Win32-OpenSSH's own client, not the dial); the upstream issue waited for a newer client's test, and that client could be installed on mjolnir if needed. | #780 |
+| rr-ph8-04-spike-1 | 2026-10-29 | Spent. Arbiter: the Windows dial stdio spike ran as planned under stated constraints (a scratch loopback sshd, no installs, no mesh dial, nothing committed); the operator approved the scratch sshd. | #780 |
+| rr-reroot-runbook-2-12 | 2026-10-29 | Spent. Operator: #774's last delta findings were fixed in one final commit in their simplest forms, each changed block proved in bash and zsh and read by the arbiter, with no further review. | #774 (reaches main with #759) |
+| rr-reroot-runbook-2-9 | 2026-10-29 | Operator: each seat's rollback kit is deleted with the old app at W3's close; the identity map and notes are kept through W4, then deleted, with the redacted ceremony record retained. [§](#rr-reroot-runbook-2-9--the-rollback-kits-are-deleted-at-w3s-close) | #774 (reaches main with #759) |
+| rr-reroot-runbook-2-8 | 2026-10-29 | Spent. Operator: a dated restatement of an earlier rollback ruling gained one sentence saying which of the original bullet's words it replaces and which still hold before W3's close. | #774 (reaches main with #759) |
+| rr-reroot-runbook-2-7 | 2026-10-29 | Operator: the re-root's fsn1 swap checks the staged files against the Mac's digests before the first install, and the step runs first in the W2 rehearsal. [§](#rr-reroot-runbook-2-7--fsn1s-swap-checks-the-staged-digests-before-the-first-install) | #774 (reaches main with #759) |
+| rr-reroot-runbook-2-2 | 2026-10-29 | Operator: the re-root's mjolnir stop kills only the seat's own proxd, never a host-wide kill by name; a regenerated PIV key keeps the PIN and touch policies enrollment requires; the PRD track row cites owed t1/01 and t1/02. [§](#rr-reroot-runbook-2-2--the-mjolnir-stop-is-seat-only-and-a-regenerated-piv-key-keeps-its-policies) | #774 (reaches main with #759) |
 | app-id-root-13 | 2026-10-26 | A naming matter, recorded neutrally. | #765 (reaches main with #759) |
 | app-id-root-11 | 2026-10-26 | A naming matter, recorded neutrally. | #765 (reaches main with #759) |
 | app-id-root-9 | 2026-10-26 | A naming matter, recorded neutrally. | #765 (reaches main with #759) |
@@ -211,6 +251,17 @@ Field meanings:
 | app-id-root-4 | 2026-10-26 | A naming matter, recorded neutrally. | #765 (reaches main with #759) |
 | cf-764-final-1 | 2026-10-26 | Operator: a docs-procedure PR gets one review and one delta, then stops; a finding that turns on an unmeasured fact becomes a measurement item; the re-root may overwrite the mesh's YubiKey PIV credentials but never touches FIDO. [§](#cf-764-final-1--the-docs-procedure-review-cap-and-the-re-roots-yubikey-scope) | #774 (reaches main with #759) |
 | cf-egress-check3-1 | 2026-10-26 | Operator: beta-2's member-cert validity change is an approved ceremony change; phone builds run the bounded-egress check against beta-2, and an owed item runs it in CI. [§](#cf-egress-check3-1--phone-builds-run-the-bounded-egress-check-against-beta-2) | #775 (reaches main with #759) |
+| rr-ph8-04-9 | 2026-10-26 | Spent. Arbiter: #767 merges as a scoped partial fix with the owed item updated to the measured localization of the hang; the real fix became a separate spike. | #767 |
+| rr-ph8-04-8 | 2026-10-26 | Spent. Arbiter: approved #767's narrow-delta docs and comment commit. | #767 |
+| rr-ph8-04-7 | 2026-10-26 | Spent. Arbiter: allowed one docs and comment commit for #767's narrow delta, stating that the read-error half is the reader's inherited, unpinned behaviour; no further round. | #767 |
+| rr-ph8-04-6 | 2026-10-26 | Spent. Arbiter: approved the commit message of #767's revert of the round-1 stdin fault split. | #767 |
+| rr-ph8-04-5 | 2026-10-26 | Arbiter: on Windows any end of the driver's input, EOF or a read error, ends the dial relay with exit 0; round 1's split that sent a read fault to exit 255 is reverted. [§](#rr-ph8-04-5--any-end-of-input-ends-the-windows-dial-relay) | #767 |
+| rr-ph8-04-4 | 2026-10-26 | Spent. Arbiter: approved #767's round-1 fix commit message. | #767 |
+| rr-ph8-04-3 | 2026-10-26 | Partly superseded by rr-ph8-04-5. Arbiter: fix shape B stands as a scoped partial: the dial no longer outlives a dead ssh.exe, the docs say the reported hang is not fixed, and a Windows stdin read fault became exit 255 (later reverted). | #767 |
+| rr-ph8-04-2 | 2026-10-26 | Arbiter: on Windows the dial ends its relay at stdin EOF with exit 0, while Unix keeps the not-a-netcat contract; the operator approved one measured live session. [§](#rr-ph8-04-2--on-windows-the-dial-ends-its-relay-at-stdin-eof) | #767 |
+| rr-reroot-runbook-7 | 2026-10-26 | Arbiter: the re-root runbook's churned topics are cut to facts: the YubiKey line restates the operator's permission to overwrite PIV keys with no added constraint, and the mjolnir stop row is exactly the measured seat-only stop. [§](#rr-reroot-runbook-7--the-re-root-runbooks-churned-topics-are-cut-to-facts) | #764 (reaches main with #759) |
+| rr-reroot-runbook-5 | 2026-10-26 | Partly superseded by rr-reroot-runbook-7. Arbiter: ruled #764's delta fixes into one commit, including a new owed dir t1 starting at t1/01 and a retire list given per window; its ban on PIV regeneration during the sitting was withdrawn. | #764 (reaches main with #759) |
+| rr-reroot-runbook-3 | 2026-10-26 | Operator: the re-root drops its two mjolnir dial and request checks; W3 carries no record letting mjolnir dial or request, and the host-door pair is not re-armed. [§](#rr-reroot-runbook-3--w3-carries-no-record-that-lets-mjolnir-dial-or-request) | #764 (reaches main with #759) |
 | t13-04s-5 | 2026-10-26 | Spent. Arbiter: the tunnel close-duration gap across a host suspend is filed as owed t13/16 with the code untouched; the operator chose to run the optional mac-dev arm. | #769 |
 | t13-04s-1 | 2026-10-26 | Spent. Arbiter: t13/04's suspend measurement uses an uncommitted in-process test rig instead of a scratch proxd, and the record says so. | #769 |
 | owed-t11-01-1 | 2026-10-25 | Operator: Firecracker destroy signals and observes the VMM through a pidfd kept from spawn; a cgroup kill stays a follow-on tied to the jailer trigger. [§](#owed-t11-01-1--firecracker-destroy-uses-a-pidfd) | #762 |
@@ -221,12 +272,25 @@ Field meanings:
 | gortyn-8.5-16 | 2026-10-22 | Arbiter: a closed close text and its record are amended by a dated note, never rewritten; the closed gortyn/8.3 headline stays as it closed. [§](#gortyn-85-16--closed-close-texts-change-by-dated-note-only) | #733 (reached main with #619); applied in #762 |
 | odingc-5 | 2026-10-21 | Spent. Arbiter: owed t7/17's severity is medium; t7/04's Kind stays, its reclassification left to the operator's close triage. | #703 |
 | odingc-2 | 2026-10-21 | Spent. Arbiter: owed t7/04 is amended with the fleet gate's measured false reds, and a new owed t7/17 records the test fixture's stale-image fallback; docs only. | #703 |
+| rr-prepush-lock-5 | 2026-10-21 | Spent. Arbiter: the fleet-lock wrapper's remaining minors (a targeted kill releases the lock while the wrapped command's descendants run) were filed as one owed item, t9/06, with the fix named and not built. | #702 |
+| rr-prepush-lock-3 | 2026-10-21 | Arbiter: on macOS the full or fast gate with PROXENOS_LIVE_AVF_TESTS set takes the mac-dev lock, as the avf tier does. [§](#rr-prepush-lock-3--the-full-gate-with-avf-on-takes-the-mac-dev-lock) | #702 |
 | r2-2 | 2026-10-20 | Operator: AVF sync-mode results are labelled VM-kill only, and a host-crash durability test runs on fulla before release (owed t4/09, Gate RELEASE). [§](#r2-2--the-avf-sync-mode-host-crash-test-runs-on-fulla-before-release) | #701 |
 | rr-exec-lifecycle-18 | 2026-10-20 | Spent. Arbiter: the T13c record commit corrects t13/03's close text and t7/08's owed line with the second sweep's data (at 0 ms one stop lost its SIGTERM and the SIGKILL caught it one grace later); t7/08 stays owed at low severity. | #699 |
 | rr-exec-lifecycle-14 | 2026-10-20 | Spent. Operator: the four frozen-registry notes stay as approved, and owed t13/03 gains one dated, paraphrased line recording the ruling they cite, so the citation resolves. | #699 |
 | rr-exec-lifecycle-11 | 2026-10-20 | Operator: the four frozen-registry sentences gain a dated note for the new sibling method. Arbiter, not vetoed: a client that half-closes its write side mid-exec is treated as gone, disclosed. [§](#rr-exec-lifecycle-11--frozen-registry-notes-and-the-half-close-disclosure) | #699 |
 | rr-exec-lifecycle-8 | 2026-10-20 | Spent. Arbiter: t13/03's evidence adds one daemon end-to-end test per platform that kills the real CLI during a long exec and checks the session closes well before the wall, on the Linux container tier, macOS AVF and Windows HCS. | #699 |
 | rr-exec-lifecycle-2 | 2026-10-20 | Operator: a client that dies during a sync exec stops that exec through a sibling registry method, with a new audit reason, a new close reason for a mid-exec request, and the same stop at daemon shutdown. [§](#rr-exec-lifecycle-2--a-dead-client-stops-its-sync-exec) | #699 |
+| rr-hib-29 | 2026-10-20 | Spent. Arbiter: before #701's evidence record landed, a fresh non-author verifier ran the cheap discriminations (all but the HCS one), and every line still unproved stayed honest. | #701 |
+| rr-hib-28 | 2026-10-20 | Spent. Operator: confirmed the arbiter's ruling that t4/10 stays unfiled because AVF has a reset signal, and that the reset-hung VM finding is filed in the AVF PR (later owed t4/14). | #804 |
+| rr-hib-27 | 2026-10-20 | Spent. Arbiter: a VM-tier launch refused at create leaves an empty recipe directory, filed as owed t4/12 with the doc comment corrected; approved the fix commit's message. | #701 |
+| rr-hib-25 | 2026-10-20 | Spent. Arbiter: #701's fix batch pushes on green gates after the test rig's HOME moved beside the state dir and a DEBUG downgrade was reverted to the WARN; one narrow pre-check allowed, no further round. | #701 (cited in #804) |
+| rr-hib-24 | 2026-10-20 | Spent. Arbiter: after the mjolnir HCS live legs, the helper's errors keep their full context, HCS's missing spontaneous-exit observation became owed t7/16, and the measured flush time settled the HCS half of P1′. | #701 |
+| rr-hib-23 | 2026-10-20 | Arbiter: the dead pmem attach code stays because pmem remains a possible option, and the writeback sysctls stay guest-wide as ruled, with owed t4/11 measuring their extra writeback. [§](#rr-hib-23--the-dead-pmem-attach-and-the-guest-wide-writeback-sysctls-stay-as-ruled) | #701 |
+| rr-hib-21 | 2026-10-20 | Spent. Arbiter: approved the commit closing owed t7/09, with its boot-window residual filed as owed t7/15 in the same commit. | #701 |
+| rr-hib-19 | 2026-10-20 | Operator: invariants.md's harness-image Format clause gains one sentence: HCS deletes a created-never-started image best-effort, while Firecracker and AVF keep it and format it as new. [§](#rr-hib-19--n8s-format-clause-says-what-happens-to-a-never-started-image) | #701 |
+| rr-hib-18 | 2026-10-20 | Arbiter: when both the graceful and the forced HCS stop fail, the helper reports the VM stopped with a WARN instead of an error that strands the hold; owed t6/04 classifies HCS's not-running results. [§](#rr-hib-18--a-failed-forced-stop-is-reported-as-stopped-with-a-warn) | #701 |
+| rr-hib-16 | 2026-10-20 | Arbiter: a failed graceful HCS stop is followed by a forced terminate, the device-key check's case-insensitive repeat test is kept, and two gaps outside that check are owed t6/02 and t6/03. [§](#rr-hib-16--a-failed-graceful-hcs-stop-is-followed-by-a-forced-terminate) | #701 |
+| rr-hib-13 | 2026-10-20 | Operator: HCS deletes, best-effort, a VHDX its launch created when the launch fails before the VM starts, and the helper allow-lists the device keys proxd emits, refusing any other, case variants and duplicates. [§](#rr-hib-13--hcs-deletes-a-never-started-image-it-created-and-the-helper-allow-lists-device-keys) | #701 |
 | rr-avf-harness-image-3 | — | Source not recovered. | #804 |
 
 ## Rulings
@@ -287,6 +351,22 @@ Field meanings:
 - **Decision:** Accepted as the union's own form and named in the merge message. Standing reading for later index-collision merges: the bar is about content. A blank paragraph separator or a structural delimiter that the union itself requires carries none. Any other added line stays zero-tolerance. The merge is pushed only if every check the message names is true on the merge commit.
 - **Why:** Those two lines carry no content. The arbiter's own line-multiset check of both files against `git merge-tree` in both parent orders found these two lines and nothing missing.
 - **Lands in:** #808
+- **Supersedes:** none
+
+### rr-iroh-bump-2 — the iroh interop matrix is a panoptest suite with exact counts
+
+- **Date:** 2026-11-05
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** Record T13n carries a cross-version iroh interop matrix: a harness built twice, once against main's lock and once against the branch's, runs 16 cells across relay, acceptor and dialer, plus 4 negative controls. One plain run on mac-dev passed, with no run id. In what form does the record cite it?
+- **Decision:** A panoptest suite wraps the harness's run script, and the record cites a run of it by run id and counts. Because the generic parser reads only the exit code:
+  1. The script exits non-zero unless exactly 16 cells ran and passed and exactly 4 controls ran and failed. A build failure or zero cells is non-zero, so it reads as an instrument error, never a pass.
+  2. Each peer and relay process reports the iroh and noq versions it was built with, and the script checks that each cell's three roles carry the versions the cell names.
+  3. Both builds use `--locked` against their committed lock.
+  4. The earlier plain run is cited as informational, not as the proof.
+  5. The committed harness is not a workspace member and carries SPDX headers. If its old lock makes the advisories lane or the dependency graph report the old crates, the PR says so.
+- **Why:** The exit code is all the parser reads, so the script must make a wrong count fail. Without version attribution, a cross-version claim could rest on a same-version run.
+- **Lands in:** #816
 - **Supersedes:** none
 
 ### advlane-15 — 0325's check refuses any crypto-bigint older than 0.7.10
@@ -718,6 +798,113 @@ Field meanings:
 - **Lands in:** #807
 - **Supersedes:** none
 
+### rr-main-findings-9 — a proof whose verdicts cannot be saved is the operator's call
+
+- **Date:** 2026-11-04
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #801's F2 restored a closed record's discrimination evidence: G1's three splices, re-run by a fresh verifier. The evidence tool could not write the runs' verdicts. gortyn phase-3 has no registered record, T13g's cited runs are frozen at its rev, and the tool refused odin's runs over their home-path spelling. Should the PR land a dated note only, or build a new record?
+- **Decision:**
+  1. The arbiter first ruled a dated note under P3-17 that cites the verifier's run ids and states both reasons the verdicts are not committed, as a disclosed gap, not an exemption. Owed t13/47 records the tool's odin refusal and its stopgap, and the runs were archived until the operator ruled. A new close-text block for unnumbered findings was rejected while the operator was away.
+  2. After #801 merged, the operator reversed that reading. The results land in a small follow-up PR with a registered record (T13k), and the verdicts are written, odin's under the stopgap.
+  3. The arbiter took the reversal as a standing reading: whether a proof whose verdicts cannot be saved may stand is the operator's call, whether or not a registry entry exists to exempt.
+- **Why:** Not recorded for the reversal.
+- **Lands in:** #801; applied in #805
+- **Supersedes:** none
+
+### rr-process-8 — a record PR dropped for an index collision returns without a new ruling
+
+- **Date:** 2026-11-04
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** Record-bearing PRs share an index: `results/evidence-registry.json` and the README's close-text region. When one is dropped from the merge queue because another landed first, each case cost a signed merge of main, a ruling and a new final head. On the operator's pick in rr-process-7, what does such a PR need in order to return to the queue?
+- **Decision:** A standing ruling. The PR returns without a fresh arbiter ruling when all six conditions hold:
+  1. A signed merge of origin/main into the dropped head, whose only hand resolution is the union of the colliding index lines, with the landed entry first.
+  2. Its diff against `git merge-tree --write-tree <main> <head>` touches only the colliding files.
+  3. No new review: no code changes, and the review cap is untouched.
+  4. `evidence.mjs validate`, `evidence.mjs touched origin/main <merge head>` and `tracker.mjs lint` exit 0 on the merge head.
+  5. The merge commit's message names the files and the union order, and it reaches the arbiter before the push.
+  6. The builder's new final-head report shows the resolution's diffs against both parents and the three check results.
+
+  The record stays at its pinned rev, with no rebuild and no `Re-verified` trailer, and merge words the operator already gave carry over. If any condition fails, a normal ruling applies. Pair enqueues are still proposed when two record PRs are green together.
+- **Why:** Not recorded beyond the precedents it generalizes, the same merges on #787 and #804.
+- **Lands in:** #808
+- **Supersedes:** none
+
+### rr-process-7 — index collisions between record PRs get a standing ruling and a tool change
+
+- **Date:** 2026-11-04
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Every record-bearing PR appends to the same evidence registry file and the same close-text region of the results README, so record PRs collide in the merge queue. Each collision so far (#787, #804) cost a signed merge of main, a ruling, the pre-push lanes, CI and a new final head, and several more record PRs were coming. Change the tool so appends never share a line, pre-approve the known merge shape, or both?
+- **Decision:** Both.
+  1. A standing ruling pre-approves the union-only merge of main under stated conditions, so a collision costs the lanes and CI but no fresh ruling. That ruling is rr-process-8.
+  2. The evidence tool is to read a per-record registry directory, one file per record, so registry appends never collide. It is its own later PR, and the registry grammar's README wording goes to the operator at its plan.
+- **Why:** The shared file guarantees collisions between record PRs. The tool change removes the registry collision but not the README one, which the standing ruling covers.
+- **Lands in:** #808 (the standing ruling's first use); the tool change has not landed
+- **Supersedes:** none
+
+### rr-refusal-legibility-17 — a record re-proves every splice whose site changed before its rev
+
+- **Date:** 2026-11-04
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** B16 brought two plans: #812's evidence record (T13m) and the cold takes that test whether agents act on the refusal reasons. Must the takes land before #812 merges? While the record was drafted, a review-round refactor turned out to have changed code inside several splice sites after their batches ran.
+- **Decision:**
+  1. The record plan proceeds. A dry run comes first, and a refusal over mixed home spellings stops the work for a ruling.
+  2. The cold-take design and its rubric are accepted and frozen as written. The task prompt's and the rubric's hashes are reported before any take.
+  3. The operator chose to merge #812 after T13m. The cold takes follow as their own later record, and a failed take opens Layer 2 as a separate PR.
+  4. A splice run proves the code at its own head. Before a record is built, every splice site is diffed between its batch head and the record's pinned head. A splice whose site changed is re-proved at the pinned head by a fresh verifier against frozen predictions, and its old runs are cited as superseded, never dropped. The unit is the site, meaning the functions the patch touches. A change elsewhere in the file is the trigger to look; an inert one is disclosed, not re-proved.
+  Other parts of the same record concern distribution and company records and are not summarized here.
+- **Why:** A splice proof is about the code at the pinned head. The takes decide only Layer 2, a separate PR, and #812's clauses stand on their own; release stays gated by future/0214 and REL-9 either way.
+- **Lands in:** #812
+- **Supersedes:** none
+
+### rr-refusal-legibility-16 — the network denial glosses and the egress normative lines are the operator's words
+
+- **Date:** 2026-11-04
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #812's normative wording had been held back until the operator ruled the text: the 16 network denial glosses, a CLAUDE.md bullet on the egress refusal, and the invariants.md lines on the refusal, the notice and its tag.
+- **Decision:** The operator accepted a technical writer's rewrite of the 16 glosses, fact-checked by the builder with one row corrected, and the normative lines as proposed. They land in one commit: the glosses in proxenos-audit, with a test that holds them verbatim; a three-line CLAUDE.md bullet beside the unchanged egress bullet; and the invariants.md blocks. Operator-approved wording lands without a review round of its own. The arbiter approved the commit with one edit: the message paraphrases the operator instead of quoting.
+- **Why:** Not recorded for the text. The message edit follows the standing rule that public text paraphrases the operator.
+- **Lands in:** #812
+- **Supersedes:** none
+
+### rr-refusal-legibility-12 — HCS gets no egress refusal file yet, so its refusals carry no pointer
+
+- **Date:** 2026-11-04
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** rr-refusal-legibility-1 wired the egress notice to HCS by a backend edit. A local review then found that the HCS guest cannot hold the file: its root disk is read-only with no /run/proxenos, and its kernel command line carries no run-dir tmpfs. Every HCS refusal would point at a file that does not exist. Give HCS a run dir in this PR, or leave HCS without the file for now?
+- **Decision:**
+  1. No file on HCS in this PR. HCS registers no notice slot, and its refusals carry the reason with no `why:` pointer. The proxy reads, per sandbox, whether the notice can be delivered.
+  2. Giving HCS a run dir is owed t13/52: bake the dir into the Windows root, add the tmpfs token to the command line, rebuild the guest image, and prove it live.
+  3. A live HCS run on mjolnir proves that the reason is present and the pointer absent.
+  4. The arbiter accepted a related minor with a residual line in the record: each listed SSH key's comment is longer, so the identities answer fits fewer keys under its frame ceiling.
+- **Why:** The HCS image is mjolnir-only, and its rebuild would widen the PR.
+- **Lands in:** #812
+- **Supersedes:** rr-refusal-legibility-1 (in part: the notice on HCS)
+
+### rr-refusal-legibility-1 — egress and SSH refusals name their reason in band
+
+- **Date:** 2026-11-04
+- **Decided by:** operator
+- **Status:** partly superseded by rr-refusal-legibility-12
+- **Question:** B16's plan for future/0214 Layer 1 makes egress and SSH refusals legible inside a sandbox. Its open questions: one PR or several; the form of an egress refusal's status line; how `.mesh` refusals read; which reasons are exposed; how the notice reaches the VM tiers; where the SSH pointer appears; and two named gaps.
+- **Decision:** The arbiter greenlit the plan's shape, and the operator ruled each question as recommended:
+  1. One PR.
+  2. An egress refusal reads `403 Forbidden (proxenos: <reason>; why: /run/proxenos/egress-refusal)`, with no body, and every reason has a gloss. `--egress-connect` is unchanged.
+  3. A `.mesh` refusal carries a bare token such as `mesh_target_refused`, from a closed vocabulary, with no audit field and no new reason string.
+  4. All 12 reasons are exposed, as registered.
+  5. The egress notice file has a fixed grammar and reaches VM guests on a new control-frame tag 21. A live HCS run on mjolnir was added to the plan.
+  6. The SSH pointer rides every listed key at every posture, at the local door only. The tenant and forwarding doors stay byte-identical.
+  7. One named gap is accepted with a residual line. For the other, the guarantee is reworded now, and an owed item carries the real fix: a non-root workload or in-guest landlock on AVF and HCS, with /run/proxenos out of the writable set.
+  8. The normative lines and the glosses come later as exact wording, and the operator's words land before any of them do.
+- **Why:** Not recorded.
+- **Lands in:** #812
+- **Supersedes:** none
+
 ### rr-avf-harness-image-21 — the post-start check claims a held file
 
 - **Date:** 2026-11-03
@@ -877,6 +1064,76 @@ Field meanings:
 - **Why:** It is the kickoff's own command-restructure candidate: reversible and in-repo. A panoptest change would need the operator's words.
 - **Lands in:** #800
 - **Supersedes:** none
+
+### rr-main-findings-3 — the egress-bounds checklist bullet splits into time and count
+
+- **Date:** 2026-11-03
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The CLAUDE.md text approved for F6 ("Egress is bounded three times") could not land as approved. It wraps to five lines, over the lint's four-line cap for a checklist bullet, and its unchanged tail made the `.mesh` limit a fourth bound. Trim it to one bullet, split it into two, or keep "bounded twice"?
+- **Decision:** Split it into two three-line bullets, using the texts the builder drafted, verbatim: one for the time bounds before the decision, one for the count bounds. Every clause is kept. The invariants.md texts had already landed verbatim.
+- **Why:** Splitting is the lint's own remedy, and it is the only option that keeps the permit property (rr-main-findings-2) in the headline. Trimming would drop the measurement and the backend count. Keeping "twice" would leave the headline false against the code.
+- **Lands in:** #801
+- **Supersedes:** rr-main-findings-1 (in part: its approved CLAUDE.md bullet text)
+
+### rr-main-findings-2 — the resolution deadline keeps the permit through the lookup
+
+- **Date:** 2026-11-03
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** F6's deadline value came back after measurement. On odin's production resolver path, a silent upstream blocks a lookup for about 120 s. tokio runs the lookup on its blocking pool, and today the egress permits also cap concurrent lookups at 256. A 30 s deadline that frees the permit would let a flooding sandbox reach about 1024 lookups, filling the 512-thread pool that the VM backends, the approval sheet and signing share. Options: (A) free the permit at the deadline; (B) hold it through the lookup; (C) a 125 s backstop; (D) no code change.
+- **Decision:** (B). The connection is answered at 30 s, but the permit moves into the lookup and is freed only when the OS resolver returns, so concurrent lookups never exceed the cap, by construction. One approved invariants.md sentence changes to say so. The macOS measurement was still pending, but it cannot lower the bound below the 30 s decision, so the value stands.
+- **Why:** (B) is the only option that both bounds the decision and keeps today's bound on lookup threads. Its cost, a permit held for as long as the OS resolver takes, is stated honestly. (A) trades a bounded permit for an unbounded thread pool, which is worse than main. (C) picks a number that never fires. (D) leaves the headline resting on OS budgets.
+- **Lands in:** #801
+- **Supersedes:** rr-main-findings-1 (in part: the approved shape that freed the permit at the deadline)
+
+### rr-main-findings-1 — the routes for #786's main-code findings and their normative texts
+
+- **Date:** 2026-11-03
+- **Decided by:** operator
+- **Status:** partly superseded by rr-main-findings-2; rr-main-findings-3
+- **Question:** #786's review found eight problems in main's code. The plan proposed a route for each, a 30 s deadline on egress name resolution for F6, four normative texts, and which fixes carry an `Introduced-in` trailer.
+- **Decision:**
+  1. The operator took the recommended routes. F6, F9, F10, F7 and F5 are fixed. F2's splices are re-authored as patches and re-run, with a dated note. F3 gets a dated note. F8 is not changed.
+     - F6: a deadline around the whole resolution. On expiry, the registered `dns_resolution_failed` reason and a 502, with no new reason, kind or tag.
+     - F9: the test rig's echo servers and sshd serve only this host's own dial.
+     - F10: a recipe update's attenuation judges the destinations its child adds or changes beside its parent.
+     - F7: one private admission iterator, with no behaviour change.
+  2. The operator approved the four normative texts as drafted, to land with the code: the CLAUDE.md egress bullet, the invariants.md resolution sentence, the §6f clause, and the attenuation sentence. The value is re-posed if a measurement exceeds 30 s.
+  3. The arbiter ruled the trailers. F6, F9 and F10 carry `Introduced-in: #787`. F2 and F3 are record corrections, not escapes. The rest are not bugs.
+  4. The 30 s value waits on two measurements: odin's systemd-resolved, ruled by the arbiter, and mac-dev's resolver, run by the operator. Windows stays stated as unmeasured.
+- **Why:** An unmeasured fact on the production path becomes a measurement, and this one was cheap and reversible.
+- **Lands in:** #801
+- **Supersedes:** none
+
+### rr-nextest-only-5 — the descriptor-exhaustion decliners are stated exceptions
+
+- **Date:** 2026-11-03
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #798's delta found that the decliner inventory's opener, which called the decliners courtesy skips unless marked, missed proxenos-sandbox's eleven `NEXTEST`-gated descriptor-exhaustion pins. Each lowers `RLIMIT_NOFILE`, and their claim is the kernel's real EMFILE. Should these and proxenos-ipc's pin, twelve decliners, carry the stated-exception mark that the AVF pair carries?
+- **Decision:**
+  1. The arbiter approved the simplest fixes, which classify nothing new. The opener goes back to "The decliners:", a clause names the sandbox eleven, the AVF mark stays, and the accept-resilience comment drops its courtesy claim. The contributor wording is reworded, and closed records are not changed. No further review round follows.
+  2. The operator ruled that the twelve carry the same stated-exception mark as the AVF pair. The daemon decliners stay unmarked. No owed item is filed. rr-process-4's nextest.toml and testing-skill texts are untouched.
+- **Why:** Their claim is a process-wide effect itself, the boundary rr-process-4 drew.
+- **Lands in:** #798
+- **Supersedes:** none
+
+### rr-nextest-only-3 — the nextest refusal comes before any work, and the contributor docs follow
+
+- **Date:** 2026-11-03
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** #798's first review round had nine findings. Three needed a ruling. gate.sh's nextest refusal ran after the lock re-exec. The PR template and CONTRIBUTING still named `cargo test --workspace` as the gate's test step. And the operator's nextest.toml clause saying no CI carve-out carries a hazard pin was false, because `ee/` has a tracing pin that installs a global subscriber.
+- **Decision:**
+  1. The refusal moves, its words unchanged, to just after the tier selection, before the lock re-exec and any work. This is the avf tier's shape.
+  2. The decliner inventory paragraph gets a label, and the exception gets its mark.
+  3. The PR template and CONTRIBUTING are fixed in this PR.
+  4. The operator reworded the clause: none of the carve-outs carries a `NEXTEST`-gated decliner, and `ee/`'s one tracing pin installs a global subscriber for that reason.
+  5. Three findings are not changed: no `GATE:` line on the refusal, the closed records, and a resolved future's record.
+- **Why:** The clause as first written was false against the tree. The refusal belongs before any work, in the avf tier's shape.
+- **Lands in:** #798
+- **Supersedes:** rr-process-4 (in part: the last clause of its nextest.toml text)
 
 ### rr-avf-port-s3-18 — AVF loads the VM backends rules
 
@@ -1160,6 +1417,35 @@ Field meanings:
 - **Decision:** The supervisor's state poll and its stop dispatch run on `spawn_blocking`, one at a time per sandbox: each poll awaits the previous read before the next tick, so a hung VM parks at most one blocking thread. The crate API stays as ruled. The remaining hazard is a hung queue parking one blocking thread per affected VM until the process exits, with no detection. It is an owed item (t13/40), with the slowest `state()` measured over the live leak cycles attached. Asynchronous reads in the crate were refused.
 - **Why:** A synchronous dispatch on a tokio worker is the blocking-call class that tokio's own contract names. Moving it is a matter of placement, not new mechanism, and it keeps the timeouts able to fire. Asynchronous reads would change the ruled API and the stop-classification claim to address a hazard the blocking-thread form already contains.
 - **Lands in:** #796
+- **Supersedes:** none
+
+### rr-process-5 — owed and future numbers come from the coordinator, with a placeholder until then
+
+- **Date:** 2026-10-31
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The builder agent's instructions said to take the next unused owed number in a directory and renumber on a collision. Every kickoff since 2026-10-29 said to claim the number from the coordinator instead, but the agent file overrides a kickoff. On 2026-10-29 a session wrote a guessed t13/32 while #787 took 32.
+- **Decision:** The bullet's first sentence is replaced. A builder claims the number from the coordinator, which assigns owed and future numbers after checking main and every branch. Until it replies, the builder writes the placeholder `<track>/NN` (for example `t13/NN`) in code, docs and commit text, never the number it expects. The arbiter wrote it into the operator's builder agent file at the operator's word, and launch prompts stop repeating the rule.
+- **Why:** Concurrent sessions collide on "the next unused number".
+- **Lands in:** #796
+- **Supersedes:** none
+
+### rr-process-4 — pins test the decision, and nextest is the only workspace runner
+
+- **Date:** 2026-10-31
+- **Decided by:** operator
+- **Status:** partly superseded by rr-nextest-only-3
+- **Question:** Two of #796's pre-check loops each found a MAJOR in one class: pins that are correct under nextest but break under plain `cargo test`. The causes were a lowered `RLIMIT_NOFILE`, process descriptor counts, and tracing's process-wide callsite cache. nextest.toml promised that plain `cargo test` stays correct, but no gate tier or CI job ever checked it. Is there a structural answer?
+- **Decision:**
+  1. A design rule. A pin that would need a process-wide effect (an rlimit, the process's descriptor table, a process-global cache) tests the decision instead: the choice is lifted into a pure function and table-tested, and descriptor ownership is modelled through owned-handle moves. The one real dup, close or emit line goes unobserved by that pin, and the pin says so.
+  2. For #796, this rule replaces the decline fix in a later session, which names the pins to rewrite.
+  3. After a warrant, the plain-`cargo test` contract is retired. nextest is the workspace runner, and gate.sh's fallback becomes a refusal. Plain `cargo test` stays only where CI uses it: doctests, `proxenos-app --lib`, the two C-interface shims, and `ee/`. Existing decliners stay as courtesy skips for an IDE's run. The nextest.toml header, the testing skill paragraph and the gate.sh refusal were approved as drafted, and the rule was added to the builder agent's instructions.
+  4. The arbiter's boundary: the rule applies where the claim under test is a decision. A pin whose claim IS a process-wide effect, such as the two AVF console pins that observe an Objective-C release through the descriptor table, keeps observing it under nextest's one process per test. nextest.toml lists it as the stated exception.
+- **Why:**
+  - The contract was a promise no tooling checked, kept only by reviewers one loop at a time, and a decliner kept it in name only, since under plain `cargo test` the test just skips.
+  - Enforcing it with a plain-`cargo test` CI run would cost a full extra run per job forever and catch the cache race about one run in seven.
+  - The design rule removes the class going forward.
+- **Lands in:** #798; applied in #796, #804
 - **Supersedes:** none
 
 ### rr-audit-attribution-40 — the serve consumer visibility is the guarantee
@@ -1481,6 +1767,139 @@ Field meanings:
 - **Lands in:** #786
 - **Supersedes:** none
 
+### rr-panoptest-process-19 — a box tree is restaged with its mtimes bumped before each run
+
+- **Date:** 2026-10-29
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** A pre-check of rr-panoptest-process-17's fix found another silent hazard in the box procedure. rsync and tar restore source mtimes, so after a splice is reversed and the tree re-synced, cargo can reuse the spliced build while the file's hash reads unspliced. tools/fleet/remote-gate already touches every source file after its sync for this reason.
+- **Decision:** The odin step uses remote-gate's rsync flags and its mtime bump: every source file is touched after every sync. On mjolnir, the tree is touched after every tar extract. A stopping point was adopted with it: if the next pre-check finds anything else in the box procedure, no further clause is added. Instead, the odin and mjolnir step-by-step is cut to a pointer to remote-gate's staging, the reversal and hash rules stay, and the remaining detail becomes an owed item for the operator.
+- **Why:** The clause states a measured rule the repo already enforces, and a touch can only cause a rebuild. A further defect would show that the prose is re-deriving remote-gate. Then a pointer to the one staged procedure is the simplest correct form.
+- **Lands in:** #783
+- **Supersedes:** none
+
+### rr-panoptest-process-17 — the box reverses each splice before the next
+
+- **Date:** 2026-10-29
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The operator's extra review round on #783 found a MAJOR. The box-side steps applied a splice on odin or mjolnir but reversed it only in the local worktree. In a batch, a later splice's run or the control could run with an earlier splice still applied, and the earlier splice's red would be recorded as the later one's proof.
+- **Decision:** On the box too, the splice is reversed with `git apply -R` before the next splice or the control, and the file's sha256 is checked to be the unspliced one again. Two wording lines on the trailer grammar are corrected in the same commit. The round's three other findings go to the operator at merge words, and no further review round follows.
+- **Why:** The hazard produces silently wrong evidence, the worst class. The earlier ruling had sent any MAJOR from that round back into scope.
+- **Lands in:** #783
+- **Supersedes:** none
+
+### rr-panoptest-process-15 — a box run checks the spliced file's sha256
+
+- **Date:** 2026-10-29
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** #783's delta fix added a mechanical offset check after applying a splice: `git diff -- <path> | cmp -s - <patch>`. A pre-check found it cannot run on odin or mjolnir, whose trees have no `.git`, so the check would refuse every correct apply there.
+- **Decision:** A two-step check:
+  1. In the local worktree, at the head under proof, the splice is applied and compared against its patch with `cmp`, and the spliced file's sha256 is noted.
+  2. On the box, after `git apply`, the file's sha256 must equal the local one, else the run stops.
+- **Why:** It adds no mechanism beyond a hash compare already exercised, it fails closed, and it binds the run to the exact spliced bytes.
+- **Lands in:** #783
+- **Supersedes:** rr-panoptest-process-13 (in part: the offset check's form)
+
+### rr-panoptest-process-13 — a splice trailer needs a run id and a sha, and the dated scope names its deviations
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** partly superseded by rr-panoptest-process-15
+- **Question:** #783's delta found eight problems, all in round 1's fixes. Round 1's one-token label grammar for splice trailers refused the form history uses, a run id followed by a note. The dated-scope sentence said earlier closes stand as recorded, but some closed splices were a ruled deviation (W46, M8.x-pins), not accepted proofs.
+- **Decision:**
+  1. The operator approved loosening the grammar. A splice trailer must contain a panoptest run id and end with `at <sha>`. Pure prose, a missing sha and an uppercase sha are still refused, so a run id is still required.
+  2. The operator chose to amend the skill sentence so that earlier close texts stand with their recorded deviations (W46, M8.x-pins). CLAUDE.md stays byte-identical.
+  3. The operator granted one more review round beyond the cap. Its findings go to merge words unless one is a MAJOR.
+  4. The arbiter ruled one fix commit: the loosening, a mechanical offset check after each apply, the removal of an absolute claim about bare test filters, and the amendment. Two findings are not changed.
+- **Why:** Round 1's grammar refused the run-id-with-a-note form that the trailers in history use. A relaxed gate is the operator's call, not the arbiter's.
+- **Lands in:** #783
+- **Supersedes:** rr-panoptest-process-11 (in part: round 1's one-token label grammar and the scope sentence's wording)
+
+### rr-panoptest-process-11 — the prose-red rule applies to proofs from 2026-10-29 on
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** partly superseded by rr-panoptest-process-13
+- **Question:** #783's first review round raised a design finding. The new rule that a prose red proves nothing contradicted closed phases whose closes rest on prose reds, because the rule had no dated scope. Options: a dated scope sentence in the testing skill; that plus an owed item to re-prove the closed phases' prose-only splices; or no change.
+- **Decision:**
+  1. The testing skill states that the rule applies to proofs made from 2026-10-29 on. Earlier close texts stand as recorded, and a later diff that touches one of their pins re-proves it under the rule, as `evidence.mjs touched` already requires. CLAUDE.md stays byte-identical.
+  2. The round's seven patches were approved. One is a measured correction: `git apply` does apply a patch at an offset, so an offset means the patch is remade.
+  3. The arbiter ruled this, and the operator confirmed it. The re-proving owed item was not ordered.
+- **Why:** The sentence states what `touched` already enforces and changes no record. Re-opening two closed phases' proofs with no defect behind them was the operator's to order.
+- **Lands in:** #783
+- **Supersedes:** none
+
+### rr-panoptest-process-3 — a discrimination proof is a cited panoptest run
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Plan B for a docs PR on discrimination proofs: a CLAUDE.md workflow bullet to replace the mutant-shaped one, the testing skill's text, one plan-template §Evidence sentence, and a matching line for the builder agent. Approve as drafted, with edits, or hold?
+- **Decision:**
+  1. Approved as drafted, as one docs PR with one review and one delta.
+  2. A discrimination proof is a panoptest run, cited by run id and counts. A hand splice is a patch applied with `git apply`, then a `discriminate` run, with Linux-only pins run on odin. A generator's mutant runs through `mutants-one-workspace`. Zero tests selected reads as an instrument error.
+  3. The builder agent's line was drafted for the operator to apply.
+  4. The arbiter added a retention rule, to hold until panoptest can fetch remote runs. A cited run resolves only in the store where it ran, and stores prune old runs. So each cited run's directory is copied into the session archive at close, and the box tree is kept until the PR merges.
+- **Why:** The text encodes what the session measured. It drops CLAUDE.md's `integrity-file` claim, because a whole-file sweep times out and was never usable as a proof.
+- **Lands in:** #783
+- **Supersedes:** none
+
+### rr-panoptest-process-2 — mac-dev, odin and mjolnir may run mutation sweeps
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Which box, if any, may run a diff-scoped mutation sweep? A standing rule barred sweeps on shared boxes, and the measured yield was low: the generator reproduced few of a PR's hand splices and none of its review findings.
+- **Decision:**
+  1. mac-dev, odin and mjolnir may each run mutation sweeps as needed, like any other fleet job. A sweep runs when the box is available under its usual access rules (fleet-lock on odin) and when it is relevant to the work. It is deferred when it would complicate or block something that matters.
+  2. The rule against sweeps on shared boxes is read as boxes shared with CI, frigg's guests, not odin.
+  3. The cheap `cargo mutants --in-diff --list` step in the PR body stays as the first step.
+  4. panoptest was tried on mjolnir as a fast follow, built from the same source in the session's one folder. If it worked, a user-area install was approved on the same terms as odin's.
+- **Why:** odin is not a CI runner, so a sweep there conflicts with no CI.
+- **Lands in:** #783
+- **Supersedes:** none
+
+### rr-reroot-runbook-2-9 — the rollback kits are deleted at W3's close
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Under the re-root's forward-only plan, each seat's rollback kit is useful only until the relay swap in §10. A kit holds the seat's config and its cached old-root voucher, and no private keys. The data inventory kept everything through W4. Delete the kits at W3's close, or keep everything through W4?
+- **Decision:** §12 step 3 deletes the old app and each seat's kit at W3's close. The identity map and notes are kept through W4 and then deleted, and the redacted ceremony record is retained. The data-inventory row says so.
+- **Why:** Nothing is retained without a purpose: after the swap, a kit holds nothing a rollback could still use.
+- **Lands in:** #774 (reaches main with #759)
+- **Supersedes:** none
+
+### rr-reroot-runbook-2-7 — fsn1's swap checks the staged digests before the first install
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #774's review found that fsn1's swap in §10 has no recovery copy. It installs the new root public key, then the snapshot, then restarts, overwriting the old files. A failed second install, or a hard restart failure, would leave the fleet's only relay down with no rehearsed exit. Options: keep it forward-only; keep a plain copy of the old files; or check the staged files' digests before the first install.
+- **Decision:** §10 checks the staged files against the Mac's digests before the first install, so a wrong or partial file stops the chain before anything is overwritten. The step has never run on fsn1, so it runs first in the W2 rehearsal of the beta relay's swap, or else it is filed as a rehearsal item. The forward-only boundary at the first install is unchanged.
+- **Why:** The check catches a wrong or partial file before anything is overwritten. A copy of the old files would add custody with no recovery use.
+- **Lands in:** #774 (reaches main with #759)
+- **Supersedes:** none
+
+### rr-reroot-runbook-2-2 — the mjolnir stop is seat-only, and a regenerated PIV key keeps its policies
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Three wording points in the re-root PR:
+  1. The release-readiness README's W3 paragraph described the mjolnir stop as a kill of any surviving runner or proxd, which is a host-wide kill by name.
+  2. The PRD's T1+T2 track row did not cite the re-root's owed items.
+  3. The operator's YubiKey line said the touch policy is never touched, but regenerating the PIV key sets its PIN and touch policies.
+- **Decision:** All three are approved as proposed:
+  1. The W3 paragraph reads: the task stop, then a kill of the seat's own proxd.exe, never a host-wide kill by name, per the runbook's §3.
+  2. The track row cites owed t1/01 and t1/02.
+  3. The YubiKey line gains a clarifier: a regenerated key keeps its PIN and touch policies at ALWAYS, which enrollment requires.
+- **Why:** Not recorded.
+- **Lands in:** #774 (reaches main with #759)
+- **Supersedes:** none
+
 ### cf-764-final-1 — the docs-procedure review cap and the re-root's YubiKey scope
 
 - **Date:** 2026-10-26
@@ -1508,6 +1927,60 @@ Field meanings:
 - **Lands in:** #775 (reaches main with #759)
 - **Supersedes:** none
 
+### rr-ph8-04-5 — any end of input ends the Windows dial relay
+
+- **Date:** 2026-10-26
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** #767's round 1 made a Windows stdin read fault end the relay with exit 255 and a stderr line, separate from EOF. The delta found that Rust std on Windows maps only some pipe errors to EOF on a read. Other codes from a dying ssh.exe would come out as failures on the fix's own main path, and which code Win32-OpenSSH's pipe yields was unmeasured.
+- **Decision:** Revert round 1's fault split. The reader again treats EOF and any read error alike. On Windows, any end of the driver's input ends the relay with exit 0, silently, and Unix is unchanged from before the PR. The README and the module docs each say so in one line. Two alternatives were rejected: mapping the pipe-gone codes to EOF, and keeping the split. One narrow delta followed, then no further round.
+- **Why:** The std facts made round 1's split a guess that failed on the fix's own main path. Mapping codes would add mechanism on an unmeasured code, and keeping the split risked noise on every Windows session.
+- **Lands in:** #767
+- **Supersedes:** rr-ph8-04-3 (in part: the Windows stdin read-fault split to exit 255)
+
+### rr-ph8-04-2 — on Windows the dial ends its relay at stdin EOF
+
+- **Date:** 2026-10-26
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** owed/gortyn/phase-8/04: Windows ssh.exe through the dial bridge never exits. On the dial side it was measured that after ssh.exe stopped, the dial kept relaying and held the mesh stream and the remote session. By design (future/0146, "not a netcat"), the dial keeps relaying after stdin EOF and expects OpenSSH to end it by a signal, which Windows never sends. Fix shape: (B) on Windows only, stdin EOF ends the relay; (A) EOF ends it everywhere; or (C) the dial watches ssh.exe's process handle. A second question: should one live full session be measured?
+- **Decision:**
+  1. The arbiter chose (B). On Windows, stdin EOF ends the relay with exit 0, and Unix keeps future/0146's contract. The module docs, the crate README and future/0146 each get a dated per-platform note. A windows-lane test against a stub daemon pipe is proved by a splice.
+  2. The operator approved one live measured session on odin-dev.
+- **Why:** On Windows the only shipped driver is Win32-OpenSSH's ProxyCommand, whose pipes close only when ssh.exe is exiting or dead, so EOF there never discards bytes the driver still wants. (A) changes a stated design. (C) adds mechanism and a new `unsafe` site.
+- **Lands in:** #767
+- **Supersedes:** none
+
+### rr-reroot-runbook-7 — the re-root runbook's churned topics are cut to facts
+
+- **Date:** 2026-10-26
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The narrow delta on #764 found six problems, all in the previous round's own fixes. The worst was a ban on PIV regeneration during the sitting, which the arbiter had approved (rr-reroot-runbook-5). It contradicted the operator's earlier ruling that the re-root may overwrite the YubiKeys' PIV contents.
+- **Decision:** Mostly reverts, each topic cut to its narrowest form:
+  1. The YubiKey text becomes one fact-only line with no added constraint. Overwriting a PIV key is permitted. If one is overwritten, every seat that enrolled the token re-enrolls in the recorded sequence, and again after a rollback.
+  2. The mjolnir stop row is exactly the measured seat-only stop. The runner's process chain is stated as a fact, and only proxd.exe is measured as outliving the task stop.
+  3. The new grants file is written to a temporary file and then moved, so an unset retire list cannot truncate it.
+  4. The config precondition becomes a check, not an edit inside the sitting.
+  5. One log read confirms that mjolnir's serve line names mac-dev's new uuid.
+  6. The PRD track row is unchanged.
+
+  One final narrow delta covers items 1 and 2, then no further round.
+- **Why:** The finding is a MAJOR because it contradicts an operator ruling. A provisional ruling may narrow a procedure, but it never overrides recorded operator words.
+- **Lands in:** #764 (reaches main with #759)
+- **Supersedes:** rr-reroot-runbook-5 (in part: its PIV-regeneration ban and the runner match in the stop row)
+
+### rr-reroot-runbook-3 — W3 carries no record that lets mjolnir dial or request
+
+- **Date:** 2026-10-26
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #764's review found that the re-root's second signing leaves out two admissions that lapse before W3. They are the only records that name mjolnir as a dialer and as a requester. So the runbook's check of ssh from mjolnir would be refused at odin-dev, and its optional re-arming of the host-door pair would have no grant behind it. Drop both checks, or hand-build replacement records into the signing?
+- **Decision:** Drop the two mjolnir checks. §9 states that W3 carries no record letting mjolnir dial or request. §8 step 6 states that the host-door pair is not re-armed, and that a later dedicated signing can add records if wanted. No new record is made, and the manifest is unchanged.
+- **Why:** The arbiter's reasons, which the operator adopted: dropping the checks follows from the standing ruling that mac-dev served its agent for one leg only, it adds no grant, and W3 still validates mjolnir as a target and a key-holding signer from mac-dev. Building the records would be a new grant plus a reversal of that agent-service ruling.
+- **Lands in:** #764 (reaches main with #759)
+- **Supersedes:** none
+
 ### owed-t11-01-1 — Firecracker destroy uses a pidfd
 
 - **Date:** 2026-10-25
@@ -1533,6 +2006,17 @@ Field meanings:
 - **Decision:** The closed headline stays, and the 8.5 note opens by naming a second stated deviation beside the first. The standing convention: a closed close text and its results record are amended by dated notes, never rewritten.
 - **Why:** A rewrite says nothing the note does not, and it opens drift between the headline and the text the record expects.
 - **Lands in:** #733 (reached main with #619); applied in #762
+- **Supersedes:** none
+
+### rr-prepush-lock-3 — the full gate with AVF on takes the mac-dev lock
+
+- **Date:** 2026-10-21
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The change locks `scripts/gate.sh avf`. But gate.sh's full and fast tiers with PROXENOS_LIVE_AVF_TESTS set run the same VMs without the lock, so on mac-dev they would contaminate a measurement, as an incident on 2026-10-20 had. Fix it in this PR, file an owed item, or lock only the AVF step?
+- **Decision:** Fix it in this PR. On macOS, with PROXENOS_LIVE_AVF_TESTS set and the full or fast tier, gate.sh re-execs through the same mac-dev lock, with the same argv marker and nesting rule. Such a gate holds the lock for its whole run, so a queued measurement waits. The gate's table gains a row, and the PR body states the hold-time cost.
+- **Why:** The change's warrant covered manual and builder runs, and it named any AVF suite outside the lock as the failure. Locking only the AVF step narrows nothing, because the full tier runs the AVF tests inside its one nextest step. An AVF-on gate that serializes with every mac-dev measurement is the lock's point.
+- **Lands in:** #702
 - **Supersedes:** none
 
 ### r2-2 — the AVF sync-mode host-crash test runs on fulla before release
@@ -1581,4 +2065,75 @@ Field meanings:
   The HCS live leg runs on mjolnir under the standing authorization, not by code read. The wider shutdown gap, where any in-flight request at the abort skips revocation, is owed t13/10.
 - **Why:** The sibling method leaves the normative signature unchanged, following the `attach_in` precedent. A new reason reads honestly, where the internal reason would read as a daemon fault. Writing a refusal mid-exec could stall the exec's own deadline if the client is alive but not reading. Without the shutdown arm, shutdown skips session revocation.
 - **Lands in:** #699
+- **Supersedes:** none
+
+### rr-hib-23 — the dead pmem attach and the guest-wide writeback sysctls stay as ruled
+
+- **Date:** 2026-10-20
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** #701's first review round found, among others, two problems. The Firecracker pmem attach variant is never built, so its attach arm and its DAX branch are dead code. And the B1b writeback sysctls are guest-wide, so they also speed writeback on the workspace share and on tmpfs, where the reviewer read B1b as scoped to the image.
+- **Decision:**
+  1. The dead pmem code stays, and its dead-code allowance carries the reason and the ruling.
+  2. B1b stays guest-wide, as ruled; Linux has no per-device setting for it. Owed t4/11 measures the extra writeback on a workspace-heavy build.
+  3. The PRD and phase-9 docs gain dated supersession lines that record facts already ruled.
+- **Why:** The operator's earlier ruling keeps pmem open as a possible configuration option, and removing the code is a design step in the operator's area. B1b's ruled text already stated that the sysctl is guest-wide and harmless to the workspace mount, so the reviewer's reading is corrected, not the code.
+- **Lands in:** #701
+- **Supersedes:** none
+
+### rr-hib-19 — N8's Format clause says what happens to a never-started image
+
+- **Date:** 2026-10-20
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** invariants.md §"A harness image is proxd's alone" has a Format clause that still said every tier leaves a created file behind. After rr-hib-13, HCS deletes an image its launch created when the VM never started, while Firecracker and AVF keep such a file and reformat it. Add one sentence now, or defer it to an owed item?
+- **Decision:** Add the sentence, as written, to the end of the Format clause. On HCS, a file the launch created whose VM never started is deleted at release once the stop is observed, best-effort; a file another handle still holds stays, with a WARN. Firecracker and AVF keep such a file, and the next launch formats it as new, since it has no allocated blocks. It lands as a one-line docs commit before #701 merges.
+- **Why:** It describes as-built behaviour the operator had already ruled and adds no rule. Normative text is the operator's to approve.
+- **Lands in:** #701
+- **Supersedes:** none
+
+### rr-hib-18 — a failed forced stop is reported as stopped, with a WARN
+
+- **Date:** 2026-10-20
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** After rr-hib-16's fix, the HCS helper replied with an error, and kept the handle, whenever both the graceful and the forced stop failed. A VM that already stopped on its own, or was created but never started, may refuse both calls. Then every retry fails the same way, destroy errors forever, and the image hold stays stranded until proxd exits.
+- **Decision:**
+  1. The forced terminate after a failed graceful stop stays. If it also fails, the helper reports the VM stopped, with a WARN, as it did before the round, and the handle is not put back.
+  2. The residual, a VM still running after both calls fail being reported as stopped, is owed t6/04. Its fix classifies HCS's already-stopped and not-running results, measured on mjolnir. Landing that code was left to the operator.
+  3. A mount nested under the harness image or a fresh tmpfs needs its mount point to exist. That limitation is owed t7/14.
+  4. Three tightenings are accepted. Any non-ASCII document key is refused. Firecracker takes the flock first, then one fstat for every check. A replaced file gets a truthful error.
+  5. Three Linux-only compile errors are fixed in the same commit.
+- **Why:** A delta that finds the round's own fix means stop and simplify. The simplified reply is strictly better than the pre-round helper, because a forced terminate is now attempted. The arbiter recorded that its own rr-hib-16 ruling had introduced the defect.
+- **Lands in:** #701
+- **Supersedes:** rr-hib-16 (in part: the error reply when both stops fail)
+
+### rr-hib-16 — a failed graceful HCS stop is followed by a forced terminate
+
+- **Date:** 2026-10-20
+- **Decided by:** arbiter
+- **Status:** partly superseded by rr-hib-18
+- **Question:** A pre-check of #701's first review round found that the HCS helper reported a stop it had not observed. When the graceful shutdown failed or timed out, the helper dropped the handle and still replied Ok, so the backend released the image's lock and the VM's ACE while the VM might still hold the VHDX open. Also, the device-key check had been built with one tightening, and two gaps sat outside its scope.
+- **Decision:**
+  1. On a failed graceful stop, the helper calls a forced terminate and waits on it, with a bound. It replies Ok only if the terminate completes. Otherwise it puts the handle back and replies with an error: the hold strands, and destroy errors with the row still ACTIVE. rr-hib-18 later changed the reply when both stops fail.
+  2. The device-key check compares repeated keys ignoring ASCII case.
+  3. Two gaps outside the check are owed. t6/02: document keys outside `Devices` are unchecked. t6/03: the helper does not owner-check Plan9 share host paths. Building a fix for the first was left to the operator.
+  4. The guest mounts its shares and tmpfs in guest-path depth order, so a parent always mounts before its child. This was a fix inside the build and needed no ruling.
+- **Why:** The helper's Ok on a failed stop broke N8's rule that a host never releases the image's lock or the VM's ACE before an observed stop. It also broke the ruled destroy contract that an unconfirmed stop errors. A forced terminate after a failed graceful stop matches the other backends' kill-after-grace shape.
+- **Lands in:** #701
+- **Supersedes:** none
+
+### rr-hib-13 — HCS deletes a never-started image it created, and the helper allow-lists device keys
+
+- **Date:** 2026-10-20
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #701's local review round left two questions:
+  1. If a launch creates an HCS VHDX and then fails before the VM starts, the empty file stays. Every later launch adopts it and fails the guest's filesystem check. Delete the file, or disclose the behaviour?
+  2. The helper's check of the VM document reads only `Devices.Scsi`, so another path-bearing device, a case-variant key or a duplicate key could bypass it. File an owed item, or build a wider check now?
+- **Decision:**
+  1. proxd deletes the VHDX its own launch created when the launch fails before the VM starts. As built, it records the file's identity, releases the lock, reopens the path with no sharing, checks it is the same file, and deletes it through that handle. If anything else holds the file, or the file was replaced, it stays, with a WARN. The operator accepted this as best-effort.
+  2. The wider check is built now. The helper allow-lists the device keys proxd emits and refuses any other key, any case variant of an allowed key, and any duplicate key, which needs a strict JSON pass. Pure tests run on every lane.
+- **Why:** The leftover file came from an ordinary failure, not a crash, and N8 already has proxd create and delete the file. Sharing delete on the lock handle would give up its binding to the name, which N8's ruled lock shape rules out. The wider check was small and could be built alongside the other work.
+- **Lands in:** #701
 - **Supersedes:** none
