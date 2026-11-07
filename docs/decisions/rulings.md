@@ -133,6 +133,7 @@ Field meanings:
 | rr-refusal-legibility-13 | 2026-11-04 | Spent. Arbiter: the AVF boot-line re-capture became owed t13/55 with the test's comments made true, and the HCS live pin went ahead; its mjolnir proof ran through the package-scoped discriminate suite instead of a z3 install. | #812 |
 | rr-refusal-legibility-12 | 2026-11-04 | Operator: HCS has no egress refusal file yet, so its refusals carry the reason without the `why:` pointer; giving HCS a run dir is owed t13/52. [§](#rr-refusal-legibility-12--hcs-gets-no-egress-refusal-file-yet-so-its-refusals-carry-no-pointer) | #812 |
 | rr-refusal-legibility-1 | 2026-11-04 | Operator: one PR; an egress refusal reads `403 Forbidden (proxenos: <reason>; why: /run/proxenos/egress-refusal)` with no body, a `.mesh` refusal carries a bare token, the notice reaches VM guests on a new tag 21, and the SSH pointer rides every listed key at the local door. The arbiter greenlit the plan's shape. [§](#rr-refusal-legibility-1--egress-and-ssh-refusals-name-their-reason-in-band) | #812 |
+| rr-seccomp-23 | 2026-11-04 | Spent. Arbiter: the T13j record's verdicts are written with the home directory set so that odin's home path shortens as the evidence tool requires, disclosed in the record's evidence README; the tool-side fix is an owed item, and the merge and record commit messages were approved with one wording fix. | #803 |
 | rr-avf-harness-image-24 | 2026-11-03 | Spent. Arbiter: all seven findings of #804's last delta fixed as proposed; the exit flush's sub-second assert is withdrawn because a measured flush reached 636 ms, and a number below a measured maximum is no bound. | #804 |
 | rr-avf-harness-image-21 | 2026-11-03 | Operator: the post-start check claims only that the judged file is held (by the framework, barring a same-uid holder of its descriptor), in both the invariant and the VM-backends headline. [§](#rr-avf-harness-image-21--the-post-start-check-claims-a-held-file) | #804 |
 | rr-avf-harness-image-18 | 2026-11-03 | Operator: the harness image's never-release bullet gains one clause pointing at AVF's release-before-attach carve-out. [§](#rr-avf-harness-image-18--the-never-release-bullet-points-at-the-avf-carve-out) | #804 |
@@ -164,6 +165,19 @@ Field meanings:
 | rr-nextest-only-5 | 2026-11-03 | Operator: the twelve descriptor-exhaustion decliners (proxenos-ipc's and proxenos-sandbox's eleven) carry the same stated-exception mark as the AVF pair; the arbiter approved the delta round's simplest fixes. [§](#rr-nextest-only-5--the-descriptor-exhaustion-decliners-are-stated-exceptions) | #798 |
 | rr-nextest-only-3 | 2026-11-03 | Arbiter: gate.sh refuses before any work when cargo-nextest is missing, and the contributor docs stop naming plain `cargo test` as the gate's test step; the operator reworded the nextest.toml clause on CI's plain-`cargo test` carve-outs. [§](#rr-nextest-only-3--the-nextest-refusal-comes-before-any-work-and-the-contributor-docs-follow) | #798 |
 | rr-nextest-only-1 | 2026-11-03 | Spent. Arbiter: approved #798's one commit with three message edits and no wording change. | #798 |
+| rr-seccomp-20 | 2026-11-03 | Operator: the container clone rule keeps rr-seccomp-2's shape after splices showed that swapped operands would let every clone through silently; the comment and close text name that mode, and three Linux checks on CI's required lane guard it. [§](#rr-seccomp-20--the-container-clone-rule-keeps-its-shape-after-the-operand-swap-finding) | #803 |
+| rr-seccomp-16 | 2026-11-03 | Arbiter: triaged #803's first review, adding a test that the guest's thread and process creation still fall back to `clone`, and set a default that a cosmetic nit on a pinned test is not changed at the cap. Operator: approved the corrected `clone3` fallback sentence. [§](#rr-seccomp-16--the-clone3-fallback-wording-and-cosmetic-nits-on-a-pinned-test) | #803 |
+| rr-seccomp-12 | 2026-11-03 | Operator: approved the two invariants.md bullets describing the clone rule in the container profile and the in-guest filter; CLAUDE.md is unchanged. [§](#rr-seccomp-12--the-invariants-wording-for-the-clone-rule) | #803 |
+| rr-seccomp-11 | 2026-11-03 | Spent. Arbiter: approved the commit adding one row to the in-guest clone test, which shows every flag bit outside the namespace mask except `CLONE_VM` refused, with its Tests line filled from the odin run. | #803 |
+| rr-seccomp-10 | 2026-11-03 | Spent. Arbiter: after the diff review found no hole, the in-guest clone mask gets an upper bound from one more test row in a third code commit, with the earlier splice batch cited and predictions frozen before the next batch. | #803 |
+| rr-seccomp-9 | 2026-11-03 | Arbiter: a fresh non-author verifier chooses and writes the splices and their predictions before any run, and the author's session runs them unmodified, under frozen-input conditions. [§](#rr-seccomp-9--the-non-author-verifier-fixes-the-splices-and-the-author-runs-them) | #803 |
+| rr-seccomp-8 | 2026-11-03 | Spent. Arbiter: approved #803's first two commit messages with the trailer order fixed (`Co-Authored-By`, the two `Introduced-in` lines, then `Draft-Provenance`), committed only after the odin gate printed its result. | #803 |
+| rr-seccomp-7 | 2026-11-03 | Spent. Operator: a Fable 5.1 review of #803's diff runs before the first push, in addition to the usual review at PR open. | #803 |
+| rr-seccomp-6 | 2026-11-03 | Spent. Operator: CLAUDE.md's seccomp checklist line stays unchanged because the fix narrows the profile, and the invariants wording comes later as one batch after odin verifies the behaviour (ruled as rr-seccomp-12). | #803 |
+| rr-seccomp-5 | 2026-11-03 | Operator: a `clone` carrying a namespace flag is refused with `EPERM`. [§](#rr-seccomp-5--a-refused-namespace-clone-returns-eperm) | #803 |
+| rr-seccomp-4 | 2026-11-03 | Operator: `clone` leaves both flat syscall lists, one constant in proxenos-agent-entrypoint holds the namespace mask for both filters, and the allow-list comment says a name leaves only by a recorded tightening. [§](#rr-seccomp-4--clone-leaves-both-flat-lists-and-one-constant-holds-the-namespace-mask) | #803 |
+| rr-seccomp-3 | 2026-11-03 | Operator: the in-guest filter restricts `clone` with one argument rule on Filter A's existing entry, not a fourth stacked filter. [§](#rr-seccomp-3--the-in-guest-filter-checks-clone-on-its-existing-entry) | #803 |
+| rr-seccomp-2 | 2026-11-03 | Operator: the container seccomp profile allows `clone` only without a `CLONE_NEW*` flag, through one allow rule, with everything else falling to the default. [§](#rr-seccomp-2--the-container-profile-allows-clone-only-without-a-namespace-flag) | #803 |
 | rr-avf-port-s3-18 | 2026-11-02 | Operator: two docs edits fold into #796 as one more commit without another review round: AVF's pointer in the VM-backends rules and a dated sentence on owed t4/09's gate. [§](#rr-avf-port-s3-18--avf-loads-the-vm-backends-rules) | #796 |
 | rr-avf-port-s3-15 | 2026-11-02 | Operator: cited run verdicts are copied into the record's own evidence by an in-repo step (owed t9/04's fix), not kept alive by raising retention. Arbiter: the record's two-commit shape and one owed item for the unanswered live questions. [§](#rr-avf-port-s3-15--cited-run-verdicts-are-copied-into-the-record) | #796 |
 | rr-avf-port-s3-14 | 2026-11-02 | Spent. Operator: owed t4/09 stays open with a dated note correcting its premise (its subject is the unmerged AVF harness-image branch), reversing a same-day close as not applicable; the note rode the record commit. | #796 |
@@ -212,6 +226,14 @@ Field meanings:
 | rr-avf-binding-spike-1 | 2026-10-30 | Spent. Arbiter: greenlit the AVF binding spike plan; every framework call, state() included, goes on the VM's queue, with no upstream contact and libkrun screened but not prototyped. | #793 |
 | rr-avf-binding-spike-1a | 2026-10-30 | Spent. Arbiter: accepted a plan addendum adding a ninth contract point, per-VM completion handling, and a run that starts two VMs concurrently. | #793 |
 | rr-egress-hardening-24 | 2026-10-30 | Spent. Arbiter: the operator's merge words for #787 carry over to a new final head that merges main and resolves the two index files as a pure union, on conditions (only those files differ from the clean auto-merge, CI green, validate, touched and lint green, a signed merge naming the resolution). | #787 |
+| rr-t8-b3-30 | 2026-10-30 | Spent. Arbiter: approved the merge of main into #789 before the record commit, committed only on a passing full gate, with no review on the merge. | #789 |
+| rr-t8-b3-29 | 2026-10-30 | Spent. Arbiter: approved T8.4's close-text commit with four wording fixes; the evidence registry entry lands with the record commit, as T8.3's did, because the validator fails a registered record whose file is missing. | #789 |
+| rr-t8-b3-28 | 2026-10-30 | Spent. Operator: T8.4 closes with two docs-only commits after the final code head, the close text and then the record; the cross-model review of the formats had already run and found nothing new, and the close text reports it so. | #789 |
+| rr-t8-b3-27 | 2026-10-30 | Spent. Arbiter: sequenced T8.4's close: the fuzz runs at the code head, the cross-model review, the close-text commit, CI, then the record commit citing that head; rr-t8-b3-29 moved the registry entry into the record commit. | #789 |
+| rr-t8-b3-13 | 2026-10-30 | Arbiter: the three mesh-cert fuzz targets join the repo's fuzz lane and CI's replay; the two-hour runs are direct invocations recorded verbatim, and the lane's time cap is unchanged. [§](#rr-t8-b3-13--the-mesh-cert-fuzz-targets-join-the-repos-fuzz-lane) | #789 |
+| rr-t8-b3-12 | 2026-10-30 | Operator: the relay connect token's length cap, checked before any decode, is 4096 characters. [§](#rr-t8-b3-12--the-relay-connect-token-is-capped-at-4096-characters) | #789 |
+| rr-zip-advisory-82-2 | 2026-10-30 | Operator: a Windows-only floor dependency keeps zip at 9.0.5 or later, and the updater's default system-proxy feature is turned off. Arbiter: every flipped lock edge is rebound by hand. [§](#rr-zip-advisory-82-2--a-floor-dependency-for-zip-and-no-os-proxy-on-the-updater) | #791 |
+| rr-zip-advisory-82-1 | 2026-10-30 | Operator: the upgraded updater's end-to-end test is an owed item (t9/26) due before the first release that turns in-app updates on; the advisory fix merges now. [§](#rr-zip-advisory-82-1--the-upgraded-updater-is-tested-end-to-end-before-in-app-updates-ship) | #791 |
 | rr-audit-attribution-16 | 2026-10-29 | Spent. Arbiter: approved the round-1 fix commit; a failed revocation walk still moving the generation is left as a named residual in future/0156 (a spurious re-check, never a missed one), not an owed item. | #788 |
 | rr-audit-attribution-13 | 2026-10-29 | Operator: the egress requester rides as a field on EgressOp and is never matched against a binding; the trait signature does not change. [§](#rr-audit-attribution-13--the-egress-requester-rides-on-egressop) | #790 |
 | rr-audit-attribution-11 | 2026-10-29 | Spent. Arbiter: future/0155's status stays Open in the as-built commit and flips to Resolved in the commit that cites the discriminating splice runs, because Resolved claims proved pins. | #788 |
@@ -253,6 +275,45 @@ Field meanings:
 | rr-reroot-runbook-2-8 | 2026-10-29 | Spent. Operator: a dated restatement of an earlier rollback ruling gained one sentence saying which of the original bullet's words it replaces and which still hold before W3's close. | #774 (reaches main with #759) |
 | rr-reroot-runbook-2-7 | 2026-10-29 | Operator: the re-root's fsn1 swap checks the staged files against the Mac's digests before the first install, and the step runs first in the W2 rehearsal. [§](#rr-reroot-runbook-2-7--fsn1s-swap-checks-the-staged-digests-before-the-first-install) | #774 (reaches main with #759) |
 | rr-reroot-runbook-2-2 | 2026-10-29 | Operator: the re-root's mjolnir stop kills only the seat's own proxd, never a host-wide kill by name; a regenerated PIV key keeps the PIN and touch policies enrollment requires; the PRD track row cites owed t1/01 and t1/02. [§](#rr-reroot-runbook-2-2--the-mjolnir-stop-is-seat-only-and-a-regenerated-piv-key-keeps-its-policies) | #774 (reaches main with #759) |
+| rr-t1-02-4 | 2026-10-29 | Arbiter: #785's ten delta findings are fixed in one commit, each claim narrowed to what the three lock-free kills on record show. [§](#rr-t1-02-4--the-runner-note-claims-only-what-the-three-lock-free-kills-show) | #785 (reaches main with #759) |
+| rr-t1-02-2 | 2026-10-29 | Operator: confirmed the withdrawal of an unmerged correction to gortyn/8.5's record, so its original statement stands with a dated note, and the re-root runbook keeps its explicit runner stop. [§](#rr-t1-02-2--the-m85-statement-stands-and-the-runner-stop-stays) | #785 (reaches main with #759) |
+| rr-t11-07-10 | 2026-10-29 | Spent. Arbiter: #773's narrow delta was answered in one tests-and-docs commit (the forfeit test now checks that the stop ran with both handshake maps empty, and the Shipped wording matches what is pinned), with owed t11/10 filed for gating a sandbox's handshake on create's completion and no further review. | #773 |
+| rr-t11-07-8 | 2026-10-29 | Arbiter: create's append-failure rollback forfeits the pending handshake before the stop, in a method of its own, and destroy stays as on main; the window finding is treated as a MAJOR. [§](#rr-t11-07-8--a-failed-create-forfeits-its-handshake-before-the-stop-in-its-own-rollback) | #773 |
+| rr-t11-07-6 | 2026-10-29 | Partly superseded by rr-t11-07-8. Arbiter: on create's rollback, the two no-claim exits drop the pending handshake nonce and credentials, so a sandbox reported as failed cannot complete its handshake; the Firecracker twin is an owed item. rr-t11-07-8 moved the forfeit before the stop. | #773 |
+| rr-t11-07-3 | 2026-10-29 | Arbiter: the failed-create error says the sandbox may still be running and its row stays active for its supervisor and wall clock, and no longer says destroy can reach it. [§](#rr-t11-07-3--the-failed-create-error-names-what-still-reaches-the-sandbox) | #773 |
+| rr-t11-07-2 | 2026-10-29 | Spent. Arbiter: t11/07's fix PR writes the per-item close-text line and leaves Status Owed, because a fate is the operator's at the close triage. | #773 |
+| rr-t11-07-1 | 2026-10-29 | Partly superseded by rr-t11-07-3. Arbiter: when create's future/0155 rollback leaves the sandbox's entry in place, the error returned to create's caller gains a suffix saying the sandbox may still be running; rr-t11-07-3 replaced the suffix's wording, and the gating stands. | #773 |
+| rr-t11-07-0 | 2026-10-29 | Arbiter: the shared close takes a `CloseFor` caller parameter, so create's rollback keeps an unaddressable sandbox's row active while destroy is unchanged. [§](#rr-t11-07-0--the-shared-close-knows-whether-a-destroy-or-a-rollback-called-it) | #773 |
+| rr-t13-11-27 | 2026-10-29 | Spent. Arbiter: #782's delta was answered by dropping an earlier stop check that no test could pin, so a launch checks its stop at two points (just before the first pre-issue, pinned by its test, and before the create); owed t13/25 filed. | #782 |
+| rr-t13-11-21 | 2026-10-29 | Operator: a launch whose caller is gone stops before its pre-issues and its create, fixed in a follow-up PR after #778; the async job keeps its inexact `client_disconnected` label. [§](#rr-t13-11-21--a-gone-caller-stops-a-launch-before-its-pre-issues-in-a-follow-up-pr) | #782 |
+| rr-t13-11-19 | 2026-10-29 | Spent. Arbiter: #778's delta was answered in one commit: the job's stop cause keeps two arms (the daemon's shutdown, otherwise the client side) with the reviewers' contradiction stated, the expression inlined and its unit test dropped; the label went to the operator (rr-t13-11-21). | #778 |
+| rr-t13-11-16 | 2026-10-29 | Operator: #778 ships the seal without the launch stop check, which becomes owed t13/22. Arbiter: the seal lock's write hold is not narrowed. [§](#rr-t13-11-16--the-seal-ships-without-a-narrower-write-hold-or-a-launch-stop-check) | #778; applied in #782 |
+| rr-t13-11-15 | 2026-10-29 | Operator: the daemon-wide seal lock ships with its measured large-close stall, and a narrower lock is an owed item that needs a Linux measurement first. [§](#rr-t13-11-15--the-daemon-wide-seal-lock-ships-as-measured) | #778 |
+| rr-t13-11-13 | 2026-10-29 | Partly superseded by rr-t13-11-16. Arbiter: an async job's stop takes its cause from what ended the session: the daemon's shutdown, a request during an exec, or else a client disconnect; rr-t13-11-16 dropped the request-during-exec arm. | #778 |
+| rr-t13-11-12 | 2026-10-29 | Spent. Arbiter: an async calibrate job that keeps resolving its backend credential after its session closes is filed as owed t13/18, with no code in #778. | #778 |
+| rr-t13-11-9 | 2026-10-29 | Operator: the rule is narrowed to what the code enforces: a closed session mints no capability, and every capability mint path refuses a sealed session. [§](#rr-t13-11-9--a-closed-session-mints-no-capability) | #778 |
+| rr-t13-11-7 | 2026-10-29 | Operator: both revoke paths hold the seal lock's write side across their walk, and a new fix found during a round resets the review cap. [§](#rr-t13-11-7--both-revoke-paths-hold-the-seal-lock-across-their-walk) | #778 |
+| rr-t13-11-4 | 2026-10-29 | Spent. Arbiter: corrected the plan's consequence: the seal lock is one daemon-wide, write-preferring lock, so a waiting close stalls every new mint in every session; the global lock was kept with both figures to be measured, and the operator judged them in rr-t13-11-15. | #778 |
+| rr-t13-11-2 | 2026-10-29 | Operator: the async-jobs invariant's parenthetical is rewritten for the seal, and a new invariant bullet and CLAUDE.md line state the closed-session rule. [§](#rr-t13-11-2--the-async-jobs-wording-and-a-closed-session-rule) | #778 |
+| rr-t13-11-1 | 2026-10-29 | Arbiter: the engine seals a closing session before its revoke snapshot, every mint path refuses a sealed session under the same lock, and session close stops a running launch job. [§](#rr-t13-11-1--a-closing-session-is-sealed-before-its-snapshot) | #778 |
+| rr-t13-12-16 | 2026-10-29 | Operator: the post-sleep retirement also covers the cached outbound agent connection. Arbiter: several short sleeps are not summed; that shape is an owed item. [§](#rr-t13-12-16--the-post-sleep-retirement-covers-the-cached-agent-connection-too) | #779 |
+| rr-t13-12-12 | 2026-10-29 | Arbiter: a host sleep longer than 30 seconds retires the cached ssh connections at wake, signalled from proxd's resume detector to the mesh supervisor. [§](#rr-t13-12-12--a-host-sleep-past-30-seconds-retires-the-cached-ssh-connections-at-wake) | #779 |
+| rr-t13-12-11 | 2026-10-29 | Operator: after a host sleep longer than the QUIC idle timeout, a cached ssh connection is never reused; the silence check stays for moves while awake. [§](#rr-t13-12-11--never-reuse-a-cached-ssh-connection-after-a-long-host-sleep) | #779 |
+| rr-t13-12-4 | 2026-10-29 | Operator: the cached connection's silence bound is 10 seconds, and the build logs the peer-wide receive count beside it. [§](#rr-t13-12-4--the-cached-connection-silence-bound-is-10-seconds) | #779 |
+| rr-t13-12-2 | 2026-10-29 | Operator: a cached ssh connection falls through to a fresh dial only when it has heard nothing from its peer by the bound, and only then is it replaced. [§](#rr-t13-12-2--a-cached-connection-is-replaced-only-when-it-has-gone-silent) | #779 |
+| rr-t13-12-1 | 2026-10-29 | Arbiter: the cached ssh exchange gets a bound, after which the leg dials fresh in the same request; a decoded decision is final. [§](#rr-t13-12-1--a-cached-ssh-exchange-is-bounded-and-falls-through-to-a-fresh-dial) | #779 |
+| rr-t9-23-19 | 2026-10-29 | Spent. Arbiter: after the tripwire moved, the splice draft PR runs a third time to re-prove the FAIL twin under the new step order, with its prediction recorded first, and the close text cites that run. | #775 (reaches main with #759) |
+| rr-t9-23-18 | 2026-10-29 | Operator: the bounded-egress invariant states that CI runs the PR's own copy of the script, and reconciles a later line with listed transitions. [§](#rr-t9-23-18--the-bounded-egress-invariant-states-its-own-copy-limit) | #775 (reaches main with #759) |
+| rr-t9-23-17 | 2026-10-29 | Arbiter: the bounded-egress tripwire is the agent-hooks job's last step and runs unless the run is cancelled. [§](#rr-t9-23-17--the-bounded-egress-tripwire-runs-as-the-jobs-last-step) | #775 (reaches main with #759) |
+| rr-t9-23-15 | 2026-10-29 | Operator: the declined optimization stays a docs/future entry as a one-off, and there is no new rule: deferrals found during a round stay owed items. [§](#rr-t9-23-15--deferrals-found-in-a-round-stay-owed-items) | #775 (reaches main with #759) |
+| rr-t9-23-14 | 2026-10-29 | Spent. Operator: the declined blobless-clone optimization for the agent-hooks checkout gets a docs/future note with its measured cost and the reason it is not built, rather than a reply only; rr-t9-23-15 kept that form. | #775 (reaches main with #759) |
+| rr-t9-23-13 | 2026-10-29 | Operator: the invariant and the mesh rules say the signing paths stay byte-unchanged apart from listed, exact transitions. [§](#rr-t9-23-13--the-signing-paths-stay-byte-unchanged-apart-from-listed-transitions) | #775 (reaches main with #759) |
+| rr-t9-23-12 | 2026-10-29 | Operator: the script states that CI runs the PR's own copy and review guards edits to it; code-owner review becomes a question for owed t9/24. [§](#rr-t9-23-12--the-bounded-egress-script-is-judged-by-its-own-copy-and-review-guards-it) | #775 (reaches main with #759) |
+| rr-t9-23-4 | 2026-10-29 | Operator: a ruled signing-file edit lands first and its approval entry in a second commit of the same PR; a ruleset path rule is measured as owed t9/24. [§](#rr-t9-23-4--a-ruled-signing-file-edit-lands-with-an-approval-entry-in-a-second-commit) | #775 (reaches main with #759) |
+| rr-t9-23-3 | 2026-10-29 | Operator: invariants.md says the bounded-egress check runs on the real tree in CI against the change's own base. [§](#rr-t9-23-3--the-bounded-egress-check-is-enforced-in-ci) | #775 (reaches main with #759) |
+| rr-t9-23-2 | 2026-10-29 | Operator: check 3 passes a changed signing file only as an exact transition listed in a committed allow-list. [§](#rr-t9-23-2--check-3-passes-a-signing-file-change-only-as-a-listed-exact-transition) | #775 (reaches main with #759) |
+| rr-t9-23-1 | 2026-10-29 | Arbiter: the iOS bounded-egress check runs on the real tree as one step of CI's agent-hooks job, failing rather than skipping when it has no base. [§](#rr-t9-23-1--the-ios-bounded-egress-check-runs-on-the-real-tree-in-ci) | #775 (reaches main with #759) |
+| rr-zip-advisory-1 | 2026-10-29 | Operator: the zip advisory is fixed by bumping the desktop updater and zip, with the Tauri runtime bump and two new crates in the same PR. [§](#rr-zip-advisory-1--the-zip-advisory-is-fixed-by-an-updater-bump) | #791 |
 | app-id-root-13 | 2026-10-26 | A naming matter, recorded neutrally. | #765 (reaches main with #759) |
 | app-id-root-11 | 2026-10-26 | A naming matter, recorded neutrally. | #765 (reaches main with #759) |
 | app-id-root-9 | 2026-10-26 | A naming matter, recorded neutrally. | #765 (reaches main with #759) |
@@ -271,13 +332,37 @@ Field meanings:
 | rr-reroot-runbook-7 | 2026-10-26 | Arbiter: the re-root runbook's churned topics are cut to facts: the YubiKey line restates the operator's permission to overwrite PIV keys with no added constraint, and the mjolnir stop row is exactly the measured seat-only stop. [§](#rr-reroot-runbook-7--the-re-root-runbooks-churned-topics-are-cut-to-facts) | #764 (reaches main with #759) |
 | rr-reroot-runbook-5 | 2026-10-26 | Partly superseded by rr-reroot-runbook-7. Arbiter: ruled #764's delta fixes into one commit, including a new owed dir t1 starting at t1/01 and a retire list given per window; its ban on PIV regeneration during the sitting was withdrawn. | #764 (reaches main with #759) |
 | rr-reroot-runbook-3 | 2026-10-26 | Operator: the re-root drops its two mjolnir dial and request checks; W3 carries no record letting mjolnir dial or request, and the host-door pair is not re-armed. [§](#rr-reroot-runbook-3--w3-carries-no-record-that-lets-mjolnir-dial-or-request) | #764 (reaches main with #759) |
+| rr-t11-01-11 | 2026-10-26 | Arbiter: the destroy-retry residual is corrected: the late exit loses the destroy's capability and reason, not its actor. [§](#rr-t11-01-11--the-destroy-retry-residual-loses-the-payload-not-the-actor) | #762 |
+| rr-t11-01-10 | 2026-10-26 | Operator: the guard that let the destroy-signalled hint decide ownership is dropped, and the retry's gap is a named residual and owed t11/06. [§](#rr-t11-01-10--the-destroy-signalled-hint-never-decides-ownership) | #762 |
+| rr-t11-01-9 | 2026-10-26 | Operator: approved the last delta's wording fixes, including CLAUDE.md's restored nonce line. Arbiter: two owed items and a declined helper. [§](#rr-t11-01-9--the-last-deltas-wording-fixes-for-the-firecracker-destroy) | #762 |
+| rr-t11-01-6 | 2026-10-26 | Operator: seven corrections to #762's ruled and filed text before it landed, including two new owed items' bounds and severities. [§](#rr-t11-01-6--corrections-to-the-firecracker-destroy-wording-before-it-landed) | #762 |
+| rr-t11-03-8 | 2026-10-26 | Spent. Arbiter: #766's narrow delta was answered with six minors in one commit (including the false claim that its self dev-dependency was the workspace's first); a destroy that returns success on an entry-less active row and the unenforced wall time are owed t11/08, accepted by merging, with no further delta. | #766 |
+| rr-t11-03-5 | 2026-10-26 | Arbiter: a create rollback closes a row only on an observed death; unconfirmed, unaddressable and a non-positive pid leave it active for reconcile. [§](#rr-t11-03-5--a-create-rollback-closes-a-row-only-on-an-observed-death) | #766; applied in #773 |
+| rr-t11-03-1 | 2026-10-26 | Arbiter: native Linux create rolls back through the production stop when `pidfd_open` fails after the row is inserted, with no audit row and the insert arm unchanged. [§](#rr-t11-03-1--the-native-linux-create-rollback-after-a-failed-pidfd-open) | #766 |
+| rr-t13-04-14 | 2026-10-26 | Spent. Arbiter: #761's final delta was answered with three fixes in one commit and two findings not changed (the engine never changes a row's expiry, and the cascade already skips revoked roots), with no further round. | #761 |
 | t13-04s-5 | 2026-10-26 | Spent. Arbiter: the tunnel close-duration gap across a host suspend is filed as owed t13/16 with the code untouched; the operator chose to run the optional mac-dev arm. | #769 |
 | t13-04s-1 | 2026-10-26 | Spent. Arbiter: t13/04's suspend measurement uses an uncommitted in-process test rig instead of a scratch proxd, and the record says so. | #769 |
 | owed-t11-01-1 | 2026-10-25 | Operator: Firecracker destroy signals and observes the VMM through a pidfd kept from spawn; a cgroup kill stays a follow-on tied to the jailer trigger. [§](#owed-t11-01-1--firecracker-destroy-uses-a-pidfd) | #762 |
+| rr-704-10 | 2026-10-25 | Spent. Arbiter: #757's narrow delta was answered with eight wording fixes in one commit and no further review; owed t11/01 names release-readiness T7 as its owner in the item's body. | #757 |
+| rr-704-9 | 2026-10-25 | Spent. Operator: because the signed-commits ruleset rejected a push that brought main's older unsigned commits into #704's branch, a new branch was created at main through the API, the same signed commits were pushed onto it, and #757 replaced #704. | #757; applied in #760 |
+| rr-704-7 | 2026-10-25 | Operator: a finding's label in doubt only because of the review cap is treated as a MAJOR; the Firecracker check-then-kill window is filed as owed t11/01. [§](#rr-704-7--a-label-in-doubt-only-because-of-the-review-cap-is-treated-as-major) | #757 |
+| rr-704-5 | 2026-10-25 | Operator: W3's second signing re-issues the standing grants and the YubiKey allowances under the new root if they are needed then, and the re-root may overwrite the YubiKeys. [§](#rr-704-5--w3s-second-signing-re-issues-the-standing-allowances-if-needed) | #757 |
+| rr-704-2 | 2026-10-25 | Operator: the new ADR supersedes ADR 0005 in part, the precedent way, and 0005 stays Accepted with an amending note; the tracker grammar is unchanged. [§](#rr-704-2--adr-0005-is-superseded-in-part-the-precedent-way) | #757 |
+| rr-704-1 | 2026-10-25 | Operator: the rulings on ADRs 0014 and 0030 do not gate W3, and a re-root before a public release is not framed as a heavy cost. [§](#rr-704-1--the-root-of-trust-adrs-do-not-gate-w3) | #757 |
 | rr-beta-refresh-1 | 2026-10-25 | Spent. Arbiter: greenlit refreshing the beta branch by a replacement PR (a signed merge of main, superseding #587); the text states the code's 90-day member-cert default with a dated note that the last ceremony minted 30-day certs, and a comment that becomes true only after the merge is classified in the sweep. | beta-2 ca338fe1 (reaches main with #759) |
 | rr-emudhra-s2-1 | 2026-10-25 | Spent. Operator: the arm64-under-qemu guest build on odin, run with rootless podman behind a docker shim, counts as the result with the engine deviation recorded; Docker parity stays unmeasured until the next main dispatch or release. | #718 |
 | rr-emudhra-s3-1 | 2026-10-25 | Spent. Operator: the HCS leg's in-guest checks (the node version and the trust-check re-run) come from an uncommitted scratch probe test on mjolnir's copy only, disclosed in the leg, beside the unmodified stock HCS live tests. | #718 |
 | rr-emudhra-s4-1 | 2026-10-25 | Spent. Operator: the AVF leg re-runs on mac-dev against the emulated arm64 guest image built on odin, with no CI dispatch; the record names both runs and both image hashes. | #718 |
+| rr-t11-01-5 | 2026-10-25 | Operator: approved #762's twelve-part wording batch for the Firecracker pidfd destroy as recommended. [§](#rr-t11-01-5--the-wording-batch-for-the-firecracker-pidfd-destroy) | #762 |
+| rr-t11-01-3 | 2026-10-25 | Arbiter: Firecracker destroy peeks at the VMM without reaping it, and pidfd support becomes a probed tier prerequisite; the operator did not veto. [§](#rr-t11-01-3--the-destroy-peeks-without-reaping-and-pidfd-support-is-probed) | #762 |
+| rr-t13-04-10 | 2026-10-25 | Operator: future/0073's accepted-risk text now says an egress tunnel open at a session's close is cut when the cascade revokes its grants. [§](#rr-t13-04-10--the-accepted-risk-text-says-an-open-egress-tunnel-is-cut-at-close) | #761 |
+| rr-t13-04-9 | 2026-10-25 | Operator: `CapabilityCheckPass` carries the capability's expiry, so the egress proxy needs no separate expiry read. [§](#rr-t13-04-9--a-tunnel-reads-its-expiry-from-its-own-capability-check) | #761 |
+| rr-t13-04-7 | 2026-10-25 | Spent. Arbiter: the host ssh door's same gap (a live seat relay survives a revoke from another session) is filed as owed t13/14 rather than fixed in #761, the egress-only scope is stated, the adversarial round's fixes are accepted, and a pre-existing stop at the first error in the session revoke is filed as owed t13/15. | #761 |
+| rr-t13-04-6 | 2026-10-25 | Spent. Arbiter: #761 may set owed t13/04's Status to Fixed with its close-text line, since the work item's brief asked for the close; the operator could veto in review. | #761 |
+| rr-t13-04-5 | 2026-10-25 | Spent. Arbiter: a cut tunnel's closing record carries zero byte counts, a gap already present on two other paths; it is filed as owed t13/13 rather than folded into #761, and the close text says the cut is audited without counts. | #761 |
+| rr-t13-04-4 | 2026-10-25 | Arbiter: every revocation re-runs the capability check on every live tunnel, one audit row each; a pre-filter waits for a measured need. [§](#rr-t13-04-4--every-revocation-re-checks-every-live-tunnel) | #761 |
+| rr-t13-04-2 | 2026-10-25 | Operator: the public `CapabilityEngine` trait gains a `revocations()` method with no default implementation, which the egress proxy subscribes to. [§](#rr-t13-04-2--the-capability-engine-exposes-a-revocation-generation) | #761 |
+| rr-t7-05-1 | 2026-10-25 | Spent. Operator: owed t7/05 (per-exec wall time), already fixed in #690, gets its Fixed fate in a small docs-only PR, and the planned rebuild is retired as already shipped. | #758 |
 | gortyn-8.5-16 | 2026-10-22 | Arbiter: a closed close text and its record are amended by a dated note, never rewritten; the closed gortyn/8.3 headline stays as it closed. [§](#gortyn-85-16--closed-close-texts-change-by-dated-note-only) | #733 (reached main with #619); applied in #762 |
 | odingc-5 | 2026-10-21 | Spent. Arbiter: owed t7/17's severity is medium; t7/04's Kind stays, its reclassification left to the operator's close triage. | #703 |
 | odingc-2 | 2026-10-21 | Spent. Arbiter: owed t7/04 is amended with the fleet gate's measured false reds, and a new owed t7/17 records the test fixture's stale-image fallback; docs only. | #703 |
@@ -300,6 +385,9 @@ Field meanings:
 | rr-hib-18 | 2026-10-20 | Arbiter: when both the graceful and the forced HCS stop fail, the helper reports the VM stopped with a WARN instead of an error that strands the hold; owed t6/04 classifies HCS's not-running results. [§](#rr-hib-18--a-failed-forced-stop-is-reported-as-stopped-with-a-warn) | #701 |
 | rr-hib-16 | 2026-10-20 | Arbiter: a failed graceful HCS stop is followed by a forced terminate, the device-key check's case-insensitive repeat test is kept, and two gaps outside that check are owed t6/02 and t6/03. [§](#rr-hib-16--a-failed-graceful-hcs-stop-is-followed-by-a-forced-terminate) | #701 |
 | rr-hib-13 | 2026-10-20 | Operator: HCS deletes, best-effort, a VHDX its launch created when the launch fails before the VM starts, and the helper allow-lists the device keys proxd emits, refusing any other, case variants and duplicates. [§](#rr-hib-13--hcs-deletes-a-never-started-image-it-created-and-the-helper-allow-lists-device-keys) | #701 |
+| rr-t7f-5 | 2026-10-20 | Operator: a container-tier recipe on a Linux daemon without the opt-in is refused before any capability is minted, fixed in #698. [§](#rr-t7f-5--a-container-tier-recipe-is-refused-before-any-mint) | #698 |
+| rr-t7f-4 | 2026-10-20 | Operator: the VM-floor defaults stay on every platform, and the Windows cost (a scratch harness and a login each launch until harness images land) is documented. [§](#rr-t7f-4--the-vm-floor-defaults-stay-on-every-platform-and-the-windows-cost-is-documented) | #698 |
+| rr-t7f-1 | 2026-10-20 | Operator: the invariants' VM-floor history keeps its aside that the earlier refusal was a normative choice, not a capability limit. [§](#rr-t7f-1--the-vm-floor-history-keeps-the-normative-choice-aside) | #698 |
 | rr-avf-harness-image-3 | — | Source not recovered. | #804 |
 
 ## Rulings
@@ -1172,6 +1260,105 @@ Field meanings:
 - **Lands in:** #798
 - **Supersedes:** rr-process-4 (in part: the last clause of its nextest.toml text)
 
+### rr-seccomp-20 — the container clone rule keeps its shape after the operand-swap finding
+
+- **Date:** 2026-11-03
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The plan assumed that writing the container rule's two operands in the wrong order would deny every clone and break fork, so the mistake would fail loudly. The splice runs measured the opposite: with the operands swapped (the order Docker's and runc's JSON profiles use) the loaded rule lets every clone through, namespace flags included, so future/0159 would reopen silently. Keep the rule shape ruled in rr-seccomp-2, or move to an encoding immune to operand order (seven per-bit rules), which needs new code, a new splice batch and a later merge?
+- **Decision:** rr-seccomp-2's shape stands. The silent failure mode is named in the code comment and in the close text. The guard is the three Linux-only checks that run on CI's required Linux lane: the shape test, the test that loads the real profile through libcontainer, and the live container probe.
+- **Why:** Not recorded.
+- **Lands in:** #803
+- **Supersedes:** none
+
+### rr-seccomp-16 — the clone3 fallback wording and cosmetic nits on a pinned test
+
+- **Date:** 2026-11-03
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** #803's first review raised six findings. Two needed rulings. Byzantion/phase-8's close cites an in-guest run as the proof that glibc's thread creation falls back to `clone`, and this change re-ran no Firecracker guest. And an invariants.md sentence said the guest's `clone3` fallback reaches the allow-listed `clone`, while the text nine lines later forbids moving `clone` back to the flat list.
+- **Decision:**
+  1. The arbiter: a new entrypoint test loads the production in-guest allow-list in a re-executed child, then starts a thread and a child process, so the fallback is measured rather than assumed. A third splice batch runs at the new head with a fresh verifier and frozen predictions. The closed foundation/phase-4 summary's stale line saying `clone` is allowed gets a one-line dated note. The other findings are answered or patched in one fix commit, followed by one delta.
+  2. The operator approved the corrected sentence: the guest tries `clone3` first and falls back to `clone`, which is allowed without a `CLONE_NEW*` flag, only on `ENOSYS`.
+  3. A standing arbiter default from this round: a cosmetic nit on a pinned test (a rename, an inlined one-use helper, a redundant import, wrapping) is answered "not changed" at the review cap when the splice batch is otherwise final. It rides only when a behaviour or evidence fix already reopens the batch. The operator may override this default.
+- **Why:** The fallback claim rested on a guest run this change did not repeat, and the old sentence contradicted the new rule. Accepting a nit on a pinned test voids the splice batch, which costs a new batch and a gate run.
+- **Lands in:** #803
+- **Supersedes:** none
+
+### rr-seccomp-12 — the invariants wording for the clone rule
+
+- **Date:** 2026-11-03
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** After odin verified the behaviour (the targeted runs, the full gate and the first splice batch), what does invariants.md say about the new `clone` rule in the container profile and in the in-guest filter?
+- **Decision:**
+  1. The container profile bullet: only the allow-listed syscalls are permitted, plus `clone` under one argument rule. `clone` is allowed only without a `CLONE_NEW*` flag, through one allow rule on argument 0, a masked-equal test against the namespace flags written in libcontainer 0.6.0's operand order. A fork or a thread passes, and a namespace request falls to the default `EPERM`, as `unshare` does. The in-guest filter carries the same rule. `clone` must not move back to the flat list, and the rule must not be written as a deny rule, because libcontainer drops a rule whose action equals the default. The bullet names its three CI guards.
+  2. The in-guest bullet: Filter A allows `clone` only without a `CLONE_NEW*` flag (a 32-bit masked-equal rule against `CLONE_NAMESPACE_FLAGS`), and anything else gets `EPERM`, as on the container tier. That matters most in the guest, because an exec there keeps every capability.
+  3. CLAUDE.md is unchanged.
+- **Why:** The arbiter's note: the operand order is the fact a later editor is most likely to simplify wrongly, so the invariant names it.
+- **Lands in:** #803
+- **Supersedes:** none
+
+### rr-seccomp-9 — the non-author verifier fixes the splices and the author runs them
+
+- **Date:** 2026-11-03
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The plan required #803's splices to come from a fresh verifier who did not write the fix. The builder proposed a split. A fresh non-author verifier chooses and writes the splice patches and their predictions first. The author's session then runs them unmodified on odin, because long remote waits stay with the author's session. Is that split allowed?
+- **Decision:** Proceed as split, on these conditions:
+  1. The predictions and the patches are frozen before the first run, with their sha256 hashes and modification times in the batch header. Any change means a new batch.
+  2. Each row of the batch table carries the patch's hash, the verifier's prediction, the run id, the verdict and the selected and failed counts.
+  3. Each batch has one control run.
+  4. A hash check on the box proves that the spliced tree is the patch's; a mismatch aborts that row.
+  5. The close text and the PR body state the split in one sentence.
+- **Why:** The independence a splice proof needs lies in what is spliced and what should go red, and the non-author fixes both in files before any run. Running them is mechanical, and each verdict is panoptest's, read from its record.
+- **Lands in:** #803
+- **Supersedes:** none
+
+### rr-seccomp-5 — a refused namespace clone returns EPERM
+
+- **Date:** 2026-11-03
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Which errno does a `clone` that carries a namespace flag get from the two seccomp filters?
+- **Decision:** `EPERM`.
+- **Why:** The option's stated grounds: it is moby's choice, what `unshare` and `setns` already return, and the profile's default action.
+- **Lands in:** #803
+- **Supersedes:** none
+
+### rr-seccomp-4 — clone leaves both flat lists and one constant holds the namespace mask
+
+- **Date:** 2026-11-03
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The container profile and the in-guest filter each listed `clone` by name. How do the two filters stay in step on the new namespace restriction?
+- **Decision:** As proposed. `clone` is removed from both flat syscall name lists. A public `CLONE_NAMESPACE_FLAGS` constant lives in proxenos-agent-entrypoint, with a Linux test that it equals the OR of libc's seven `CLONE_NEW*` flags. The container profile's literal is bound to that constant through the existing dev-dependency. The `SECCOMP_ALLOWLIST` comment that called the list append-only now says a name leaves the list only by a recorded tightening.
+- **Why:** Not recorded.
+- **Lands in:** #803
+- **Supersedes:** none
+
+### rr-seccomp-3 — the in-guest filter checks clone on its existing entry
+
+- **Date:** 2026-11-03
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** How does the in-guest seccomp filter restrict `clone`: one argument rule on Filter A's existing `clone` entry, or a fourth stacked filter?
+- **Decision:** One rule on Filter A's `clone` entry: argument 0, compared as a 32-bit value, is allowed only when no namespace flag is set in it.
+- **Why:** Not recorded.
+- **Lands in:** #803
+- **Supersedes:** none
+
+### rr-seccomp-2 — the container profile allows clone only without a namespace flag
+
+- **Date:** 2026-11-03
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** future/0159: both Linux seccomp filters allowed `clone(2)` with any flags, so a sandboxed process could create namespaces through `clone` even though `unshare` and `setns` were denied. Which rule shape fixes the container profile: moby's (one allow rule on the flags, with everything else falling to the default), a flat allow plus a conditional deny with a non-default errno (which rests on unverified libseccomp behaviour), or seven per-bit rules?
+- **Decision:** Moby's shape. `clone` leaves the flat allow rule and gets one allow rule on argument 0 that passes only when no `CLONE_NEW*` flag is set. Anything else falls to the profile's default `EPERM`. No syscall is added, and `clone3` is unchanged.
+- **Why:** Not recorded.
+- **Lands in:** #803
+- **Supersedes:** none
+
 ### rr-avf-port-s3-18 — AVF loads the VM backends rules
 
 - **Date:** 2026-11-02
@@ -1549,6 +1736,53 @@ Field meanings:
 - **Decision:** Append one dated clause to the ledger entry. It says that since P5-4 and future/0150, a verdict drawn by a local sandbox's request carries that sandbox in `actor_sandbox`, and it points at the grant-plane section. The other hits from the sweep, which are in dated PRD and results records, stay as they are.
 - **Why:** A measured correction classifies every prose hit, and a dated note on a ledger entry is the form for notes that never rewrite. Leaving the entry would leave a flat all-None claim in a normative file for any reader who never reaches the grant-plane section.
 - **Lands in:** #790
+- **Supersedes:** none
+
+### rr-t8-b3-13 — the mesh-cert fuzz targets join the repo's fuzz lane
+
+- **Date:** 2026-10-30
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The repo's fuzz lane (the fuzz script, its table test and CI's fuzz job) knew only the credentials broker's targets. The T8.4 plan added three mesh-cert fuzz targets with two-hour runs, longer than the script's time cap. Integrate the new targets into the lane, add only the package and leave CI replay as an owed item, or add an uncapped soak command to the script?
+- **Decision:** Integrate. The fuzz script maps each target name to its package directory, and its command-line shape is unchanged. The three new targets join its target list and its table rows. CI's fuzz job replays them and lints the new package. The two-hour runs are direct cargo-fuzz invocations at the same pinned toolchain, recorded verbatim in the record and run outside the script's time cap. The cap and the panoptest suites are unchanged.
+- **Why:** A fuzz package that nothing in CI builds would rot silently. An uncapped subcommand would change the script's pinned contract for one use.
+- **Lands in:** #789
+- **Supersedes:** none
+
+### rr-t8-b3-12 — the relay connect token is capped at 4096 characters
+
+- **Date:** 2026-10-30
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** A relay connect token is an unsigned container of a voucher and the seat's device certificate. Every connect attempt is attacker-supplied, so the token's length is capped before any decode, and the cap sets how much room the certificate's three free-length fields get. The derivation was measured by a test. Cap at 4096 characters, 2048, or another number?
+- **Decision:** 4096 characters. The constant `CONNECT_TOKEN_MAX_LEN` and its freeze test are frozen as built.
+- **Why:** 4096 is about 6.8 times today's token, which leaves room for multi-seat user ids and route lists without revisiting the format, and checking it costs trivial work per attempt. A larger cap can be adopted only after relays update, and a smaller one is safe only before larger certificates exist, so the generous first value is the reversible choice.
+- **Lands in:** #789
+- **Supersedes:** none
+
+### rr-zip-advisory-82-2 — a floor dependency for zip and no OS proxy on the updater
+
+- **Date:** 2026-10-30
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #791's review found three things. A later precise lock update could still move zip back into the vulnerable range. Updater 2.14 turns on a default system-proxy feature, so the desktop app's HTTP clients, the update download included, would start reading the OS proxy settings. And 15 lock edges had moved between versions already in the lock, which a name-and-version comparison of the lock could not see.
+- **Decision:**
+  1. The operator: a direct, Windows-only, optional `zip` dependency at 9.0.5 or later under the `desktop` feature holds the floor, with a comment saying why. It can be removed once the updater itself requires 9.0.5.
+  2. The operator: the updater dependency turns off its default features and keeps only `rustls-tls` and `zip`, so the update path's proxy behaviour stays as it was on main. OS proxy support for updates is a separate, later decision.
+  3. The arbiter: all 15 flipped lock edges are rebound by hand, as the release-engineering follow-ups require, and the one forced move of the Windows crate family is stated with its cause. Pre-existing plugin version mismatches are not changed inside a security fix, and the docs and comments the review flagged are corrected.
+- **Why:** A floor in the manifest makes a precise downgrade fail, while the alternatives either needed CI wiring switched on or left only the daily advisory lane to notice. A security fix should not change the network behaviour of the update path.
+- **Lands in:** #791
+- **Supersedes:** none
+
+### rr-zip-advisory-82-1 — the upgraded updater is tested end to end before in-app updates ship
+
+- **Date:** 2026-10-30
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Nobody had run the upgraded app or a real update on updater 2.14.1. The earlier reach analysis had measured the version being replaced. Run the in-app updater acceptance test (acceptance #7 in docs/build/clean-machine-acceptance.md) before #791 merges, or file it as an owed item?
+- **Decision:** File it as owed t9/26: acceptance #7 is re-run on the 2.14.1 updater (download, install, relaunch, and a first launch on the new Tauri runtime) before the first release that turns in-app updates on. The advisory fix merges now.
+- **Why:** A bug in the new updater would break the next update, not the one that delivers it. With no releases yet and beta updates done by hand, nothing exercises that path before a public release, and the test needs a signed pair of builds and a person at a test VM.
+- **Lands in:** #791
 - **Supersedes:** none
 
 ### rr-audit-attribution-13 — the egress requester rides on EgressOp
@@ -1937,6 +2171,345 @@ Field meanings:
 - **Lands in:** #774 (reaches main with #759)
 - **Supersedes:** none
 
+### rr-t1-02-4 — the runner note claims only what the three lock-free kills show
+
+- **Date:** 2026-10-29
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** #785 (owed t1/02: the Windows seat runner that survives a task stop) drew ten findings in its delta review, all valid: the text claimed more than the evidence supports. Fix them in one commit at the review cap?
+- **Decision:** All ten in one commit, with no further round. Each claim narrows to what the transcripts show. In the three kills on record where the state lock was free, the orphaned runner's one relaunch started no proxd and the seat stayed down. The mechanism is unverified and the other path was never sampled, so the procedure has a stop also end the runner (re-root runbook §3). The note says noted rather than confirmed. The dates give both the local and the UTC day. Attributions inferred from timing are marked as inferred. An instrument that failed is recorded as a failure, not as zero lines.
+- **Why:** Every fix narrows a claim to what the transcripts show.
+- **Lands in:** #785 (reaches main with #759)
+- **Supersedes:** rr-t1-02-2 (in part: the dated note's wording, which now claims only what the three lock-free kills show)
+
+### rr-t1-02-2 — the M8.5 statement stands and the runner stop stays
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** partly superseded by rr-t1-02-4
+- **Question:** During #785's review, a read of the seat's start log and proxd's log showed one shape in all seven task-stop and kill events: after its proxd is killed, the surviving runner logs one relaunch 10 seconds later and starts no proxd. A correction to gortyn/8.5's record, approved earlier and not yet merged, said the runner brings proxd back, a premise the logs contradict. Withdraw that correction?
+- **Decision:** The arbiter ruled provisionally, and the operator later confirmed the withdrawal:
+  1. The unmerged correction is withdrawn. M8.5's original statement, that the seat stays down until the rollback script runs, stands with a dated note.
+  2. The re-root runbook, the PRD's W3 line and future/0255 keep the explicit runner stop (the task, then the runner, then proxd, then a check that none remain), and after a start they check for exactly one runner. The rationale is rewritten as measured, and the claim that the runner relaunches on the old root is dropped.
+  3. Owed t1/02 stays Fixed.
+  4. The review's other findings are patched.
+- **Why:** The approved correction rested on a premise the logs measured false. Restoring the record's original text is the conservative direction, and the explicit runner stop is fail-safe whether or not the relaunch could ever succeed.
+- **Lands in:** #785 (reaches main with #759)
+- **Supersedes:** none
+
+### rr-t11-07-8 — a failed create forfeits its handshake before the stop in its own rollback
+
+- **Date:** 2026-10-29
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** #773's delta found that the round-1 forfeit ran after the stop's observation window of up to 5 seconds, so a hello arriving inside that window could still complete the handshake. It also found that rollback-only policy had spread into the shared close and into destroy. Options: move the forfeit into create's own rollback, move it to create's arm with the pins reverted, or revert it and file an owed item.
+- **Decision:** A new `roll_back_failed_append` method owns create's future/0155 append-failure rollback. In order, it unregisters egress, forfeits the pending nonce and credentials before the stop, closes through `close_with_stop` with `CloseFor::CreateRollback`, logs a WARN on an error, and adds the caller-text suffix. `close_with_stop` goes back to its earlier body plus the caller parameter, and destroy stays byte-identical to main. Hermetic pins go through the method with an injected stop. The window finding is treated as a MAJOR under rr-704-7's cap-doubt direction, so one more narrow delta runs on the commit.
+- **Why:** The forfeit belongs at the one site that knows nobody is being served, before any window opens. Reverting would regress main, and moving it without its pins would leave the new behaviour unpinned.
+- **Lands in:** #773
+- **Supersedes:** rr-t11-07-6 (in part: where and when the forfeit runs)
+
+### rr-t11-07-3 — the failed-create error names what still reaches the sandbox
+
+- **Date:** 2026-10-29
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The suffix ruled in rr-t11-07-1 told create's caller that destroy can reach a kept sandbox. In the unaddressable case, though, a destroy issues no kill, closes the row Orphaned and returns success while the container may still run, and reconcile then stops looking for it. Which wording?
+- **Decision:** The suffix says the sandbox may still be running and that its row stays active for its supervisor and wall clock. It is appended only while the sandbox's entry is still present after the error; rr-t11-07-1's gating stands. A claimed close whose row write failed keeps the bare error text.
+- **Why:** Every clause is true in both the unconfirmed and the unaddressable case, and the text names no action whose success would mislead.
+- **Lands in:** #773
+- **Supersedes:** rr-t11-07-1 (in part: the suffix's wording)
+
+### rr-t11-07-0 — the shared close knows whether a destroy or a rollback called it
+
+- **Date:** 2026-10-29
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** future/0155's create append-failure arm on native Linux closes through the same path as destroy. That path's unaddressable branch closes the row Orphaned and removes the directories, so a rollback could orphan a container that may still be running (owed t11/07). How does the rollback keep the row?
+- **Decision:** `close_with_stop` takes a caller parameter, the `CloseFor` enum with `Destroy` and `CreateRollback`, rather than a bool. Destroy passes `Destroy` and keeps its exact behaviour. The rollback passes `CreateRollback`, under which an unaddressable sandbox takes the unconfirmed exit: nothing is claimed, nothing is torn down, the directories stay, the row stays active with its entry, and an error is returned. No audit row is written and no normative text changes. One pin checks that the entry is present after the error.
+- **Why:** A non-operator rollback closes a row only on an observed death (rr-t11-03-5). Because this arm runs after the entry, the supervisor and the wall clock exist, they still reach the sandbox, unlike the entry-less case of owed t11/08.
+- **Lands in:** #773
+- **Supersedes:** none
+
+### rr-t13-11-21 — a gone caller stops a launch before its pre-issues in a follow-up PR
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Two follow-ups to #778's review. A launch whose caller is gone still runs its pre-issues and its create (owed t13/22): fix it in #778, track it, or fix it in a follow-up PR, and is it a release blocker? And the async job's stop label, `client_disconnected`, is inexact when the session ended for another reason: keep it, or add an exact reason string? A new reason string is the operator's normative call, not a forbidden one, as the arbiter had wrongly suggested.
+- **Decision:**
+  1. #778 goes final untouched. The same builder opens a small follow-up PR from main, not stacked on #778. In it, a launch checks its stop before the first pre-issue and before the create, on both the async door and the sync door. A stopped launch answers through a new internal `RecipeLaunchError` variant mapped to the existing `unavailable` code. Each door gets one wire test, the change gets a splice, and the PR body states the sync door's change.
+  2. The job keeps `client_disconnected` with its doc note, and no new reason string is added.
+- **Why:** The arbiter's assessment, which the operator took: not a release blocker. The orphaned sandbox is future/0073's accepted mid-create state, no authority outlives the session, and a later owner session can destroy it. Folding the fix into #778 late would reset its review cap and change the sync door.
+- **Lands in:** #782
+- **Supersedes:** none
+
+### rr-t13-11-16 — the seal ships without a narrower write hold or a launch stop check
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #778's review raised two design items. R1: release the seal lock's write side after the walk and before the revoked rows. R5: have a launch consult its fired stop before its pre-issues and its create, which would also change the sync door.
+- **Decision:**
+  1. The operator: R5 is not changed in #778 and becomes owed t13/22. It was later fixed in a follow-up PR (rr-t13-11-21).
+  2. The arbiter, applying the operator's acceptance of the measured lock (rr-t13-11-15): R1 is not changed. The write side stays held across the rows, and the narrower hold is named as the cheapest candidate in owed t13/21.
+  3. The review round's patch to the job's stop cause drops the `request_during_exec` arm, because a frame sent during a different, synchronous exec would mislabel the async job's exec. The job says `client_disconnected` for every close that is not a shutdown.
+- **Why:** R1 reopened a design the operator had just accepted, and it would loosen the audit chain's ordering against other sessions' mints. R5 is a product behaviour change on the sync door, which is the operator's call.
+- **Lands in:** #778; applied in #782
+- **Supersedes:** rr-t13-11-13 (in part: the `request_during_exec` arm)
+
+### rr-t13-11-15 — the daemon-wide seal lock ships as measured
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** While a session close runs, the seal lock stalls every new mint daemon-wide, and the close revokes all of the session's grants. The app's long-lived session accumulates grants with every launch. Measured on one Mac, the close grows by about 0.3 ms per grant, about 130 ms at 400 grants; Linux and Windows were not measured. Accept that stall, or build a narrower lock now?
+- **Decision:** Accept the general lock as measured. The large-close figures (50, 200 and 400 grants) and their measurement instrument go in the PR body and t13/11's Shipped text. A new owed fix-optimization item, t13/21, holds the narrower seal lock (a per-session lock, or a seal persisted inside the transaction), with these figures as its trigger and a Linux measurement required before it is built. #778 makes no design change.
+- **Why:** The arbiter's grounds: a narrower lock would reopen the design the operator chose in rr-t13-11-7 and reset the review again.
+- **Lands in:** #778
+- **Supersedes:** none
+
+### rr-t13-11-9 — a closed session mints no capability
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The rule approved in rr-t13-11-2, that a closed session mints nothing, holds for capabilities only. The credentials broker can still mint a credential handle after the close from a pass checked before it; the handle is unusable because every use re-validates, so no authority leaks. Narrow the rule, name the exception inline, or fix the broker in this PR?
+- **Decision:** Narrow it. The CLAUDE.md line says that a closed session mints no capability: `revoke_session_capabilities` seals the session before its snapshot, and every capability mint path refuses a sealed session under the same lock. invariants.md says the same and adds that a credential handle minted from an earlier pass stays unusable (owed t13/19). The async-jobs wording from rr-t13-11-2 is unchanged.
+- **Why:** The rule then states exactly what the code enforces, and the gap has an owed item. A broker fix would either leave a race or couple the broker to the engine's lock.
+- **Lands in:** #778
+- **Supersedes:** rr-t13-11-2 (in part: "mints nothing" and "every mint path")
+
+### rr-t13-11-7 — both revoke paths hold the seal lock across their walk
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** A read-only adversarial pass found that while a session's cascade runs, another live session of the same owner could attenuate a parent bound to the closing session and land a live child under a revoked parent. The same race already existed against a plain revoke by id. Fix only the session case inside attenuate, or have both revoke paths hold the seal lock's write side across their walk? The pass also found that an unusable credential handle could be minted after the close, and that a failed snapshot leaves every grant live.
+- **Decision:**
+  1. The operator overrode the arbiter's narrower fix and chose the general one. `revoke` and `revoke_session_capabilities` hold the write side across their subtree walk and their rows, so an attenuation lands wholly before the walk or is refused. No owed item is filed for the race. The lock's figures are re-measured, and the PR body states the new consequence: every revoke pauses all mints for the length of its walk.
+  2. The credential-handle finding becomes owed t13/19. The failed-snapshot finding becomes a Bounds line in owed t13/15 and a residual in t13/11.
+  3. The operator: a new fix taken into a PR during a round resets the review cap, so the added work gets a fresh review round and one delta. Deltas on the PR's own earlier fixes stay capped.
+- **Why:** The general fix closes both the session-close case and the race against a revoke by id, by construction.
+- **Lands in:** #778
+- **Supersedes:** none
+
+### rr-t13-11-2 — the async-jobs wording and a closed-session rule
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** partly superseded by rr-t13-11-9
+- **Question:** invariants.md's async-jobs bullet said that at session close running tasks detach and a launch's products cascade with the session, which t13/11's fix changes. Replace that parenthetical, and also add a new invariant bullet and a CLAUDE.md checklist line for the seal?
+- **Decision:** Both. The async-jobs parenthetical now says that a running launch is signalled like the sync door's exec stop and runs its create to its end, and that the engine seals the session before its revoke, so no grant is minted for or by a closed session after the cascade's snapshot. A new §Capabilities bullet in invariants.md and one CLAUDE.md line state that a closed session mints nothing, with the seal-before-snapshot and same-lock clauses. rr-t13-11-9 later narrowed that rule to capabilities.
+- **Why:** Not recorded.
+- **Lands in:** #778
+- **Supersedes:** none
+
+### rr-t13-11-1 — a closing session is sealed before its snapshot
+
+- **Date:** 2026-10-29
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** owed t13/11: an async recipe launch could mint live grants after its session had closed. How is that closed, and with which refusal, memory bound and scope?
+- **Decision:**
+  1. At the engine: a set of sealed sessions behind one lock. `revoke_session_capabilities` seals the session before it takes its snapshot. Every mint path (issue, issue from a template, attenuate, session instantiation) holds the lock's read side across the seal check, the store insert and the `capability.issued` row, and refuses a sealed session. A mint either committed before the seal, so the snapshot sees it and the cascade revokes it, or it sees the seal and refuses.
+  2. The refusal reuses the existing not-authorized error, so no spec signature changes.
+  3. The sealed set is never pruned; pruning is an owed item filed in the same PR.
+  4. Session close fires each running launch job's exec stop, as the sync door's does.
+  5. No new audit kind, denial reason, wire tag or error code. The time a close waits is measured, not assumed.
+
+  rr-t13-11-7 later widened the write side to both revoke walks, and the job's stop cause was refined in rr-t13-11-16.
+- **Why:** Every mint is either seen by the cascade or refused, with no re-sweep and no abort. Aborting a job mid-create is not cleanup-safe, and awaiting it would keep grants live.
+- **Lands in:** #778
+- **Supersedes:** none
+
+### rr-t13-12-16 — the post-sleep retirement covers the cached agent connection too
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #779's review asked two things. Should the post-sleep retirement also count several short sleeps that together pass the peer's idle timer? And should it also retire the cached outbound agent-forwarding connection, which wedges the same way after a long sleep (owed t13/23)?
+- **Decision:**
+  1. The operator: the retirement also covers the outbound agent connection, with its own stale close. Owed t13/23 narrows to the awake case. Inbound and inference connections are untouched.
+  2. The arbiter: the single-gap rule stays. The fragmented-sleep shape becomes an owed item that cites three measured runs of exactly that shape, none of which wedged, with per-connection accumulated sleep as its candidate design.
+- **Why:** The agent connection is dead after such a sleep by the same construction, and the mechanism and proof are identical. The fragmented case is unobserved against three measured non-wedges, so it is a measurement item, not a design change.
+- **Lands in:** #779
+- **Supersedes:** none
+
+### rr-t13-12-12 — a host sleep past 30 seconds retires the cached ssh connections at wake
+
+- **Date:** 2026-10-29
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The short design for rr-t13-12-11: the threshold, how proxd's resume signal reaches the mesh supervisor, and when the cached connections are cut.
+- **Decision:**
+  1. The threshold is a sleep longer than 30 seconds, the QUIC maximum idle timeout, held in one mesh constant that cites iroh's transport builder as the operative source.
+  2. proxd's single host-resume detector sends a `HostResumed` event to the mesh supervisor through a client handle. Seats without a mesh pass none.
+  3. On that event the supervisor terminates every cached ssh connection it dialed, through the existing stale path, so the next dial is cold. Cutting at wake rather than lazily at the next dial is a deviation, accepted provisionally for the operator's veto.
+  4. The hermetic tests include a row at exactly 30 seconds that must not retire anything.
+- **Why:** The eager cut keeps the ruling's substance with less mechanism and the same consequence, and it also frees long-lived callers that would otherwise wait on a dead connection.
+- **Lands in:** #779
+- **Supersedes:** none
+
+### rr-t13-12-11 — never reuse a cached ssh connection after a long host sleep
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** A live lid-sleep run on mac-dev showed that the silence-bound fix handled a dark wake but not a full wake: datagrams kept arriving on a connection whose data path was dead, so a per-connection count cannot tell dead from slow after a host sleep. Decide on received ACK frames instead, stop reusing cached connections after a long sleep, or ship as is and file the rest? And should mac-dev roll back?
+- **Decision:** After a host sleep longer than the QUIC idle timeout (30 seconds), a cached ssh connection is never reused. The first dial after such a wake dials fresh through the existing stale-replacement path, using proxd's host-resume signal wired into the mesh supervisor. The silence check stays as the second line for moves while awake. The PR body states the consequence: that first dial cuts any session riding the cached connection, which is already wedged. The ACK option is not built because it is unmeasured, and the run ruled out a per-peer test. mac-dev keeps its current build. The review cap resets for the new work, whose proof is the same lid-sleep run with its prediction written first, plus a hermetic pin.
+- **Why:** After such a sleep the peer has dropped the connection by construction; both observed wedges followed long sleeps. The ACK option rests on an unmeasured hypothesis.
+- **Lands in:** #779
+- **Supersedes:** none
+
+### rr-t13-12-4 — the cached-connection silence bound is 10 seconds
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** A rig with a local rate-limited relay disproved one premise of the liveness check: with bulk traffic on another connection to the same peer, a live cached connection can stay silent for several seconds, so a 5-second bound cuts live, queued connections. Move to 10 seconds, or require silence across every connection to the peer?
+- **Decision:** The silence bound is 10 seconds. The fix build logs the peer-wide received count beside the per-connection count at each decision, so the next live run shows whether a peer-wide test would also catch the wedge; if it would, that option returns to the operator. The rig's other finding, that interactive ssh through a busy rate-limited relay fails whatever this item does, is filed as an owed item for the relay work. The commit body drops the refuted premise.
+- **Why:** The option's grounds: a wedge still recovers well inside the client's 30-second give-up, and the bound covers the silence measured at the higher rig rate.
+- **Lands in:** #779
+- **Supersedes:** rr-t13-12-2 (in part: the 5-second bound)
+
+### rr-t13-12-2 — a cached connection is replaced only when it has gone silent
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** partly superseded by rr-t13-12-4
+- **Question:** owed t13/12: after a network move, the ssh dial leg reuses a dead cached mesh connection and wedges. At what bound does a cached exchange fall through to a fresh dial, and does the fall-through cut the old connection, given that on a busy, rate-limited relay a slow but live connection looks the same as a dead one to a fixed timeout?
+- **Decision:** A liveness check rather than a fixed timeout. At the silence bound (5 seconds as first ruled) the leg falls through only if the cached connection has received nothing from its peer since the open frame went out; otherwise it keeps waiting, up to the 30-second bound. The old connection is closed and replaced only on that silent branch. Two assumptions, that relay-delivered packets count as received and that a dead connection receives nothing, are confirmed by measurement before the code is trusted. A rate-limited relay rig measurement lands before the item closes.
+- **Why:** The re-analysis showed that a fixed bound gains nothing on a busy relay, where the fresh dial waits in the same queue, and that closing the old connection would kill the very transfer that filled the queue. A dead path is silent, while a slow live one is still receiving.
+- **Lands in:** #779
+- **Supersedes:** rr-t13-12-1 (in part: the fall-through condition)
+
+### rr-t13-12-1 — a cached ssh exchange is bounded and falls through to a fresh dial
+
+- **Date:** 2026-10-29
+- **Decided by:** arbiter
+- **Status:** partly superseded by rr-t13-12-2
+- **Question:** owed t13/12: the ssh dial leg opens a stream on the peer's one cached mesh connection with no bound, waits up to 30 seconds for a decision that never comes on a dead path, and never falls through to a fresh connection. Greenlight the fix's shape?
+- **Decision:**
+  1. A named constant bounds the whole cached exchange: the stream open, the open-frame write and the decision read. If the exchange ends before a decision decodes, the leg resets that stream and dials fresh in the same request, carrying the old connection as stale. A decoded decision, refusals included, is final. The fresh path keeps its 30-second bounds. The bound's value and whether to cut the old connection were left to the operator (rr-t13-12-2).
+  2. The stream open on a freshly registered candidate is bounded too, as the agent leg's already is, in one small commit.
+- **Why:** Without a fall-through, every dial wedges until QUIC's idle timeout closes the dead connection.
+- **Lands in:** #779
+- **Supersedes:** none
+
+### rr-t9-23-18 — the bounded-egress invariant states its own-copy limit
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #775's delta found that the invariant's enforcement sentence overstated the guard, because CI runs the PR's own copy of the script. A later line also said the third rule keeps the framework diff empty, while listed transitions now pass. Add two word-only clarifications, or leave both open?
+- **Decision:** The enforcement sentence gains a parenthetical: CI runs the PR's own copy of the script, so an edit to the script itself is guarded by review, and a GitHub-side guard is owed t9/24. The later line says the third rule keeps that diff empty unless an exact transition is approved. gortyn/phase-6's close texts stay untouched as history.
+- **Why:** The invariant should not overstate its guard, and closed records are not edited.
+- **Lands in:** #775 (reaches main with #759)
+- **Supersedes:** none
+
+### rr-t9-23-17 — the bounded-egress tripwire runs as the job's last step
+
+- **Date:** 2026-10-29
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** As the first step of CI's agent-hooks job, a failing bounded-egress tripwire skipped every later self-test in the job. Move it to the end with a not-cancelled condition, give it its own job, or leave it first?
+- **Decision:** The tripwire is the agent-hooks job's last step and runs unless the run is cancelled. The script header and the step comment say so. The delta's four small fixes ride the same commit, with no further review.
+- **Why:** It still runs on every PR, and its failure hides no other self-test. A job of its own would spend gate machinery for the same visibility.
+- **Lands in:** #775 (reaches main with #759)
+- **Supersedes:** none
+
+### rr-t9-23-15 — deferrals found in a round stay owed items
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The operator had chosen to record a declined optimization (a blobless partial clone for the agent-hooks checkout) as a docs/future note, but CLAUDE.md says a deferral found during a phase is an owed item, never a docs/future entry. Which form, and does the choice make a rule?
+- **Decision:** The record stays docs/future entry 0321, as rr-t9-23-14 ruled, and no owed item is filed. The arbiter had first ruled for an owed item, and then read the operator's override as a rule that, during release readiness, a minor not planned for the release goes to docs/future. The operator vetoed that reading: there is no new general rule, deferrals found during a round stay owed items, and 0321 is a one-off the operator pre-triaged as minor.
+- **Why:** The operator chose docs/future because the item was minor, and wanted the existing process kept.
+- **Lands in:** #775 (reaches main with #759)
+- **Supersedes:** none
+
+### rr-t9-23-13 — the signing paths stay byte-unchanged apart from listed transitions
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** invariants.md said the ceremony and signing paths stay byte-unchanged, proven by diff, while the approved sentence just below it lets a listed transition pass. The mesh rules said the nine files stay byte-unchanged as well. Reconcile them?
+- **Decision:** Approved verbatim as proposed. invariants.md says the ceremony and signing paths stay byte-unchanged, proven by diff rather than asserted, apart from an exact, commit-cited transition listed in the script's `APPROVED_CHANGES`. The mesh rules say the nine ceremony and signing files stay byte-unchanged apart from listed, exact transitions, as the bounded-egress script asserts on the real tree in CI.
+- **Why:** The two lines say exactly what rr-t9-23-4 ruled and what the script enforces.
+- **Lands in:** #775 (reaches main with #759)
+- **Supersedes:** none
+
+### rr-t9-23-12 — the bounded-egress script is judged by its own copy and review guards it
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** CI runs the PR's own copy of the bounded-egress script, so a PR that edits a signing file can also add its own approval entry or drop the path from the list, and check 3 passes. State the limit, add an ancestry check, read the lists from the base's copy, or require code-owner review?
+- **Decision:** One honest-limit sentence in the script: CI runs the PR's own copy, so a PR that edits the script is judged by its own edit, and review of ios/tools/ is the guard. Code-owner review on the script and the nine files becomes question 5 of owed t9/24, decided with its ruleset measurement. No ancestry check and no read of the base's copy.
+- **Why:** This is the trust model rr-t9-23-2 ruled. Reading the base's copy would break the same-PR procedure of rr-t9-23-4 and the beta-2 merge's path, and only a settings change adds real protection.
+- **Lands in:** #775 (reaches main with #759)
+- **Supersedes:** none
+
+### rr-t9-23-4 — a ruled signing-file edit lands with an approval entry in a second commit
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** rr-t9-23-2's allow-list changes how every future ruled edit to one of the nine signing files lands, not only the beta-2 merge. Such an edit turns the CI check red until the script lists its exact blob transition, and the entry must cite a commit that holds the new blob. Confirm that workflow? The operator also asked whether GitHub restrictions on these files could solve the sequencing by construction.
+- **Decision:** The edit commit lands first and its approval entry lands in a second commit of the same PR, with one entry per base the edit is later compared against. The script header and future/0130 document the procedure. Owed measurement item t9/24 records whether a ruleset path restriction on the nine files admits the merge queue's merge commits and the beta-2 sub-PR flow, and whether it could carry the authorization in place of the commit cite.
+- **Why:** The two-commit shape follows from an entry citing the commit that holds the blob. The ruleset rule's interaction with the queue and with sub-PRs is unmeasured, so it is a measurement item.
+- **Lands in:** #775 (reaches main with #759)
+- **Supersedes:** none
+
+### rr-t9-23-3 — the bounded-egress check is enforced in CI
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** invariants.md said the bounded-egress script is invoked from a runbook and not covered by CI, which the new CI step makes false. Replace that parenthetical?
+- **Decision:** Approved verbatim, with both clauses. The rule is enforced by the bounded-egress script, run on the real tree in CI's agent-hooks job against the change's own base (a pull request's base tip, a queue entry's base, a push's before-sha). A change to a signing path passes only as an exact, commit-cited transition listed in the script's `APPROVED_CHANGES`. rr-t9-23-18 later added the own-copy parenthetical.
+- **Why:** Not recorded.
+- **Lands in:** #775 (reaches main with #759)
+- **Supersedes:** none
+
+### rr-t9-23-2 — check 3 passes a signing-file change only as a listed exact transition
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Check 3 of the bounded-egress script fails by design on the beta-2 merge (#759), which carries one approved change to a signing file (the member-cert validity). Pass it with a committed allow-list of exact transitions, a waiver keyed on the branch name, or a label?
+- **Decision:** A committed allow-list in the script, beside the signing-file list. Each entry names the path, the blob at the base, the blob after, and the approving commit. Check 3 passes a changed signing file only when its exact pair is listed and the cited commit holds that blob, and it prints a distinct PASS line for each transition. The per-event base (a PR's base tip, a queue entry's base, a push's before-sha) is confirmed.
+- **Why:** It is the only option that keeps "proven by diff rather than asserted" true. The waivers would skip all of check 3 for every signing file.
+- **Lands in:** #775 (reaches main with #759)
+- **Supersedes:** none
+
+### rr-t9-23-1 — the iOS bounded-egress check runs on the real tree in CI
+
+- **Date:** 2026-10-29
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** owed t9/23: CI ran the iOS bounded-egress script only on its fixture harness, never on the real tree. Where and how does it run on the real tree?
+- **Decision:** A sub-PR into beta-2, which reaches main with #759, adds one step to CI's existing agent-hooks job, which the CI gate already requires. The step has no trigger paths, so it runs on every PR, queue entry and main push, and a missing base fails the step rather than skipping it. The base is chosen per event, which the operator confirmed in rr-t9-23-2. A throwaway draft PR carrying a splice proves the FAIL twin. The close-text line is written and the item's Status stays Owed for the operator's close triage.
+- **Why:** Not recorded.
+- **Lands in:** #775 (reaches main with #759)
+- **Supersedes:** none
+
+### rr-zip-advisory-1 — the zip advisory is fixed by an updater bump
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The critical zip advisory (GHSA-m665-v7pm-7grj) reaches the desktop app only through tauri-plugin-updater. The updater parses zip only on Windows, which no shipped build targets, and only after its signature check. The fix is to bump the updater to its first release on zip 9 and pin zip 9.0.5, which pulls in a desktop-runtime bump and two new crates. Approve it, in the same PR or a separate one, and push when?
+- **Decision:**
+  1. tauri-plugin-updater goes to 2.14.1 and zip to 9.0.5, and the app manifest's floor for the updater rises to 2.14.1.
+  2. The two new crates (static_vcruntime and typed-path) are admitted, and the workspace-wide nix and libc moves are accepted.
+  3. The Tauri runtime bump, which includes the signature verifier minisign-verify, stays in the same PR.
+  4. The PR is pushed only after the three-day package-age rule clears.
+- **Why:** The option's grounds: the other routes broke Linux updates, could not satisfy the updater's version range, or meant owning a fork.
+- **Lands in:** #791
+- **Supersedes:** none
+
 ### cf-764-final-1 — the docs-procedure review cap and the re-root's YubiKey scope
 
 - **Date:** 2026-10-26
@@ -1949,7 +2522,7 @@ Field meanings:
   3. Two process rules, proposed by the arbiter and adopted by the operator. A docs-procedure PR gets one review and one delta, then stops. A finding that turns on an unmeasured fact becomes a measurement item, never a wording fix.
 - **Why:** Each round re-derived procedures from disagreeing sources. Each fix round added text that the next delta then reviewed. The reviewer went back and forth on the one unmeasured fact. The YubiKeys' FIDO application serves purposes outside the mesh.
 - **Lands in:** #774 (reaches main with #759)
-- **Supersedes:** none
+- **Supersedes:** rr-704-5 (in part: overwriting the YubiKeys without limit)
 
 ### cf-egress-check3-1 — phone builds run the bounded-egress check against beta-2
 
@@ -2018,6 +2591,86 @@ Field meanings:
 - **Lands in:** #764 (reaches main with #759)
 - **Supersedes:** none
 
+### rr-t11-01-11 — the destroy-retry residual loses the payload not the actor
+
+- **Date:** 2026-10-26
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The residual sentence ruled in rr-t11-01-10 said a destroy whose kill is confirmed only after its bound is not attributed to its requestor. In fact both audit events name the sandbox owner as actor. What the retry loses is the destroy's authorizing capability id and its reason. Correct the sentence?
+- **Decision:** Corrected. The late exit audits `sandbox.unexpected_termination`, not `sandbox.destroyed`, so the destroy's capability and reason are not recorded (owed t11/06). Before #762 the reaped case was the same. Owed t11/06's severity stays medium pending the operator, argued from the missing payload rather than from the requestor rule.
+- **Why:** A measured correction of a fact, checked at the code sites. It describes a residual and changes no rule.
+- **Lands in:** #762
+- **Supersedes:** rr-t11-01-10 (in part: the residual sentence's wording)
+
+### rr-t11-01-10 — the destroy-signalled hint never decides ownership
+
+- **Date:** 2026-10-26
+- **Decided by:** operator
+- **Status:** partly superseded by rr-t11-01-11
+- **Question:** A pre-check found that the guard ruled in rr-t11-01-9 (the destroy's peek claims an exited VMM when an earlier destroy already signalled it) made the destroy-signalled hint decide who closes the row, which the invariant and the gate's own documentation forbid. It also claimed a kill for any exited zombie, whatever its exit status, and did not fix the common retry. Drop the guard or refine it?
+- **Decision:** Drop the guard, its test and its splice, and revert the three lines it drove. That means no code change, so no further delta. The residual is named in the close path's documentation, the reap-split text and the Fixed residuals, and owed t11/06 (medium) records it. The note under byzantion/phase-8's ledger 7 says the wall-clock arm, reconcile and create's pre-registration rollback keep the group kill, while create's post-registration rollback shares destroy's pidfd close.
+- **Why:** The `ExitGate` destroy-signalled hint changes only the reason the supervisor records, never who records it. The attribution gap already existed in the reaped case.
+- **Lands in:** #762
+- **Supersedes:** rr-t11-01-9 (in part: the D2 guard and the three lines it drove)
+
+### rr-t11-01-9 — the last delta's wording fixes for the Firecracker destroy
+
+- **Date:** 2026-10-26
+- **Decided by:** operator
+- **Status:** partly superseded by rr-t11-01-10
+- **Question:** #762's last delta raised eight findings on the Firecracker destroy fix: one MAJOR (D2: a retry after an unconfirmed destroy loses its requestor) plus wording, test-helper and owed-item findings.
+- **Decision:**
+  1. The operator approved the wording items: the Fixed line's pin wording (D1), the reap-split sentence on signalling again (D3), restoring the clause that a restart forfeits the nonce as its own line in CLAUDE.md (D6), and a dated note under the closed byzantion/phase-8 ledger 7 (D7).
+  2. The arbiter: owed t11/04 widens to epoll readability (D5), proxenos-doctor's missing pidfd check becomes owed t11/05 (D8), and a shared `waitid` helper is declined (D4).
+  3. The arbiter's D2 guard, with the three lines it drove, was later dropped by rr-t11-01-10.
+- **Why:** On D4: a helper is allowed at its second user, not required.
+- **Lands in:** #762
+- **Supersedes:** rr-t11-01-5 (in part: W5's shortened nonce clause)
+
+### rr-t11-01-6 — corrections to the Firecracker destroy wording before it landed
+
+- **Date:** 2026-10-26
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** A pre-check of #762's docs commit found six wording slips in ruled or filed text and one claim to downgrade. Fix all seven in one batch before the commit?
+- **Decision:** All seven as proposed:
+  1. Owed t11/03's bounds say that a failed `pidfd_open` on native Linux leaves the confined container up and its active row untracked until the next reconcile; its candidate fix is to roll back as the insert arm does; its severity is medium.
+  2. The rollback sentence no longer says create's rollbacks kill the group, since future/0155's rollback closes through the pidfd.
+  3. invariants.md no longer says a failed signal still proceeds to the death observation.
+  4. The reap-split sentence is scoped to either loser shape.
+  5. The T11 PRD's Ruling line cites the ruling ids instead of an undefined option letter.
+  6. future/0088's resolved note gets a dated note.
+  7. The probe's gap (it does not exercise `pidfd_send_signal`) becomes owed t11/04, low.
+- **Why:** Each statement was checked against the code and found contradicted by it.
+- **Lands in:** #762
+- **Supersedes:** rr-t11-01-5 (in part: the W2, W7 and W9 wordings)
+
+### rr-t11-03-5 — a create rollback closes a row only on an observed death
+
+- **Date:** 2026-10-26
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** #766's review found two MAJORs in the rollback's row close. A zero pid fabricated an observation of death. An unaddressable container was closed Orphaned, with its directories deleted, on a path where no kill was issued, leaving a possibly running container that reconcile cannot find.
+- **Decision:** The rollback closes a row only on an observed death, as Killed with signal 9. Unconfirmed, unaddressable and a non-positive pid all leave the row active with its directories for reconcile, with a WARN. future/0155's append-failure arm, which also orphaned on unaddressable, becomes owed t11/07, unchanged here. The closed gortyn/phase-6 close text about which dev-dependencies enable the test seam gets a dated parenthetical: proxenos-sandbox's own dev-dependencies now enable it too, and still no release build carries it.
+- **Why:** Orphaned is the operator's destroy verdict, never a rollback's. The observation invariant applies on a non-operator path.
+- **Lands in:** #766; applied in #773
+- **Supersedes:** rr-t11-03-1 (in part: an unaddressable container closing Orphaned)
+
+### rr-t11-03-1 — the native Linux create rollback after a failed pidfd open
+
+- **Date:** 2026-10-26
+- **Decided by:** arbiter
+- **Status:** partly superseded by rr-t11-03-5
+- **Question:** owed t11/03: when `pidfd_open` fails after native Linux create has inserted the sandbox's row, the row stays active and the container keeps running. Keep the order and stop the container through the production stop, open the pidfd before the insert, or delete the row?
+- **Decision:**
+  1. Keep the order and close through the production stop and its classification. No audit row, matching future/0155's rollback, which the operator ruled leaves no audit trace. (Its mapping of an unaddressable container to Orphaned was replaced by rr-t11-03-5.)
+  2. The rollback covers the two returns after the insert; the insert arm stays unchanged in this PR.
+  3. The test seam is enabled for the crate's own integration tests by a dev-dependency of the crate on itself under its `test-seams` feature, because the live suite is an integration binary.
+  4. The item's Status stays Owed, with its probe and posture half still to do.
+- **Why:** The other two options can reach a container with no row, which reconcile cannot find.
+- **Lands in:** #766
+- **Supersedes:** none
+
 ### owed-t11-01-1 — Firecracker destroy uses a pidfd
 
 - **Date:** 2026-10-25
@@ -2032,6 +2685,122 @@ Field meanings:
   - The normative kill-line wording in invariants.md and CLAUDE.md is ruled at the fix PR.
 - **Why:** (A) is the simplest correct-by-construction fix; it closes both residuals, and its tests run in the plain linux CI lane. A cgroup kill could never be the only path, because scope placement degrades in hermetic CI. Per-VM cgroup kills were rejected earlier as heavier, to be revisited at density together with the jailer.
 - **Lands in:** #762
+- **Supersedes:** none
+
+### rr-704-7 — a label in doubt only because of the review cap is treated as major
+
+- **Date:** 2026-10-25
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #704's delta round found seven slips that came from citing files present only on main, and one real code finding: Firecracker's destroy checks the VMM's identity and then sends a bare group kill, while the supervisor's ungated reap means the PID could be recycled between the two. How is the branch brought up to date, and is the PRD's correction a MAJOR, with one more delta, or a minor fixed at the cap?
+- **Decision:**
+  1. Merge main into the branch as a signed merge commit, fix forward, then fix the text. This was carried out on a replacement branch (rr-704-9).
+  2. The PRD's correction is treated as a MAJOR, so one more narrow delta runs. The window is filed as owed t11/01 (defect, low), with a pidfd taken at spawn as the candidate fix.
+  3. Standing direction: when a finding's label is in doubt only because of the review cap, choose the review, which means treating it as a MAJOR.
+- **Why:** A false safety claim about a kill path is a finding, and the operator did not want the cap to decide a finding's label.
+- **Lands in:** #757
+- **Supersedes:** none
+
+### rr-704-5 — W3's second signing re-issues the standing allowances if needed
+
+- **Date:** 2026-10-25
+- **Decided by:** operator
+- **Status:** partly superseded by cf-764-final-1
+- **Question:** Does W3's second signing re-issue, under the new root, the standing grants that run to 2026-12-20 and the two gortyn/7.5 YubiKey allowances?
+- **Decision:** Yes, if they are needed at that time. Keeping the YubiKeys' existing contents across W3 is not a constraint, and the re-root may overwrite them. The PRD's sentence calling the question open is replaced in the delta round's commit.
+- **Why:** Not recorded.
+- **Lands in:** #757
+- **Supersedes:** none
+
+### rr-704-2 — ADR 0005 is superseded in part the precedent way
+
+- **Date:** 2026-10-25
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The new ADR planned as Ruling 0 (what 1.0.0 freezes) replaces ADR 0005's sequencing, but some of 0005's commitments still hold, among them no accounts, no telemetry and parts of its distribution plan. The tracker's ADR status set has no partial form. Supersede 0005 whole and restate what still stands, supersede it in part as six earlier ADRs did, or also change the tracker's grammar?
+- **Decision:** In part, the precedent way. The new ADR carries a `Supersedes (in part):` header naming the parts of ADR 0005 it replaces. 0005 stays Accepted, with an amending body note naming what was superseded and by which ADR. ADR 0006's clause saying the v1.0/v2.0 split stands gets its own amending text. The tracker is not changed. The T11 PRD lists the question with proposed wording, and the ADR's text stays the operator's to word.
+- **Why:** The commitments that still hold keep their original words, and the form matches existing practice with no grammar change.
+- **Lands in:** #757
+- **Supersedes:** none
+
+### rr-704-1 — the root-of-trust ADRs do not gate W3
+
+- **Date:** 2026-10-25
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** ADR 0014 puts the mesh root of trust on the phone's Secure Enclave key, with no recovery, and ADR 0030 offers only restore or reset after a lost baseline. Both assume re-roots are rare, and the ADR audit marked them for revisit. Must they be ruled before W3, the house fleet's re-root?
+- **Decision:** A soft order: ADRs 0014 and 0030 may be ruled before W3 if a window allows, and W3 never waits for them. The PRD must not frame a re-root before a public release as a heavy cost. Until a public release, one more re-root is acceptable; after it, a re-root is a real cost.
+- **Why:** The soft order has little downside, and before anything is released a re-root is not a serious event.
+- **Lands in:** #757
+- **Supersedes:** none
+
+### rr-t11-01-5 — the wording batch for the Firecracker pidfd destroy
+
+- **Date:** 2026-10-25
+- **Decided by:** operator
+- **Status:** partly superseded by rr-t11-01-6; rr-t11-01-9
+- **Question:** #762, which makes Firecracker destroy act through a pidfd taken at spawn, needed one batch of normative and closed-record wording, W1 to W12.
+- **Decision:** All twelve as recommended: the stop-observation list; the reap-split rewrite with its kernel-floor sentence (Linux 5.10); the reconcile-versus-destroy text; three test renames; CLAUDE.md's kill line narrowed to native Linux, with W5 keeping the nonce identifier if the line's four-line shape allows; the VM-backends rules annotation; the T11 PRD's Ruling line as a dated paraphrase; t11/01's Fixed line; the never-leaked sentence; a dated note on byzantion/phase-8's 8.1 close text; and owed t11/03 filed.
+- **Why:** Not recorded.
+- **Lands in:** #762
+- **Supersedes:** none
+
+### rr-t11-01-3 — the destroy peeks without reaping and pidfd support is probed
+
+- **Date:** 2026-10-25
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** #762's review found that Firecracker destroy claimed a kill for a VMM that had exited on its own and was still a zombie, and that `pidfd_open` was an unprobed prerequisite of the Firecracker tier. Peek without reaping or file an owed item; probe the prerequisite, map its failure to an unsupported-feature error, or change nothing?
+- **Decision:** The arbiter ruled provisionally and the operator did not veto.
+  1. Destroy peeks at the VMM through the pidfd with a non-reaping `waitid`, so it claims fewer rows and the supervisor classifies the exit from the real status. The window between the peek and the signal is a stated residual.
+  2. The pidfd becomes a third check in the tier decision, so a host without it refuses create with a typed error and the posture line names the reason. The tier's kernel floor becomes Linux 5.10, because the pidfd is opened non-blocking.
+  3. Native Linux's same unprobed `pidfd_open` becomes owed t11/03.
+- **Why:** The peek tightens what destroy claims in about ten lines and can be proven by a splice. A probed prerequisite that refuses create typed and is named in the posture line is the CLAUDE.md rule.
+- **Lands in:** #762
+- **Supersedes:** none
+
+### rr-t13-04-10 — the accepted-risk text says an open egress tunnel is cut at close
+
+- **Date:** 2026-10-25
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** future/0073's accepted-risk text, attributed to the operator, said a tunnel already open when a session closes runs until it ends, which t13/04's fix makes false for egress. Replace the clause, leave it for the close triage, or other words?
+- **Decision:** Replace only the tunnel clause. The sandbox keeps what is not session-bound (its mounts and, for a recipe that targets the broker, its inference channel), and an egress tunnel already open at the close is cut when the cascade revokes its grants. A dated correction note goes on the heading.
+- **Why:** Not recorded.
+- **Lands in:** #761
+- **Supersedes:** none
+
+### rr-t13-04-9 — a tunnel reads its expiry from its own capability check
+
+- **Date:** 2026-10-25
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The egress proxy read a capability's expiry with a separate store read at admission, after the mesh slot was taken, and that read's failure path had no test. Remove the read by carrying the expiry on the check's pass, or keep it and move it?
+- **Decision:** `CapabilityCheckPass` gains an `expires_at` value, set in `check`, with a public getter. The proxy takes the earliest expiry from the passes it already holds. The separate read and its internal refusal path are deleted. Only `check` builds a pass, as before.
+- **Why:** Correct by construction: it removes the failure path, the extra read per CONNECT and the ordering problem, at the cost of one additive getter on a public type.
+- **Lands in:** #761
+- **Supersedes:** none
+
+### rr-t13-04-4 — every revocation re-checks every live tunnel
+
+- **Date:** 2026-10-25
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** With t13/04's fix, every bump of the revocation generation re-runs the capability check on every live egress tunnel, writing one checked or denied audit row each. Accept that volume, or add a cheaper pre-filter now?
+- **Decision:** Accept it. A pre-filter becomes an owed fix-optimization item only once a measured row count shows it matters.
+- **Why:** Numbers need measurements, and a pre-filter would miss anything owed t13/11 later adds to the check beyond the revoked flag.
+- **Lands in:** #761
+- **Supersedes:** none
+
+### rr-t13-04-2 — the capability engine exposes a revocation generation
+
+- **Date:** 2026-10-25
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** owed t13/04: a revoke did not end an open egress tunnel. The fix gives the daemon a revocation counter that both revoke paths bump, and each live tunnel re-runs its capability check on a bump. How does the proxy subscribe: through a new method on the public `CapabilityEngine` trait, or through a receiver passed to the proxy's constructor?
+- **Decision:** One new method on the trait, `revocations()`, which returns a tokio watch receiver of the counter and has no default implementation. The engine and the kernel's test fake implement it, and the proxy subscribes from the engine it checks against. tokio's sync feature becomes a normal dependency of proxenos-capabilities.
+- **Why:** Subscription and check come from the same engine by construction, and a never-firing default would fail open.
+- **Lands in:** #761
 - **Supersedes:** none
 
 ### gortyn-8.5-16 — closed close texts change by dated note only
@@ -2175,3 +2944,35 @@ Field meanings:
 - **Lands in:** #701
 - **Supersedes:** none
 
+### rr-t7f-5 — a container-tier recipe is refused before any mint
+
+- **Date:** 2026-10-20
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** On a Linux daemon without the container opt-in, a stored container-tier recipe ran the whole launch (pre-issuing capabilities and credential handles and reserving the managed harness folder) before the registry refused it, then revoked everything. File an owed item, or fix it in #698?
+- **Decision:** Fix it in #698. The kernel carries the daemon's container opt-in, unset meaning unchecked, and on Linux refuses a native or unspecified-tier recipe beside the existing checks that run before any capability is minted, reusing the sandbox crate's refusal text. One kernel test with its splice.
+- **Why:** It is a tightening: the same refusal and text, earlier, before any grant exists.
+- **Lands in:** #698
+- **Supersedes:** none
+
+### rr-t7f-4 — the VM-floor defaults stay on every platform and the Windows cost is documented
+
+- **Date:** 2026-10-20
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Making new recipes request the virtualized tier by default also changes Windows. There it buys no isolation, since both kinds run the same HCS VM, but it trades the persistent managed harness folder for a scratch one, so a subscription login is lost on each launch. Make the defaults Linux-only, keep them everywhere and document the cost, or have Windows treat both kinds alike?
+- **Decision:** Keep the defaults everywhere and document the Windows cost in ADR 0038's cost section, the changelog, harness-recipes.md and the CLI help. On Windows a new interactive or app recipe gets a scratch harness and logs in on each launch until harness images land, and `--tier container` restores the managed folder there. No checklist or invariant line changes.
+- **Why:** The arbiter's grounds: the per-recipe harness image, the next planned work, removes that login cost, so per-platform defaults would add conditional code and reword a normative line for a temporary cost.
+- **Lands in:** #698
+- **Supersedes:** none
+
+### rr-t7f-1 — the VM-floor history keeps the normative-choice aside
+
+- **Date:** 2026-10-20
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The approved rewrite of the invariants' VM-floor bullet dropped a clause that the draft had hidden behind an ellipsis: that since byzantion/9.3 the refusal of an interactive virtualized recipe had been a normative choice, not a capability limit. Keep it dropped or restore it?
+- **Decision:** Restore the clause inside the bullet's History parenthetical with the exact wording proposed, and say in the commit that the aside was restored on the operator's words.
+- **Why:** The draft never showed the clause, so its removal was never reviewed, and restoring it changes no rule.
+- **Lands in:** #698
+- **Supersedes:** none
