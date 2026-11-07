@@ -402,7 +402,12 @@ petnames. **Words cross-check:** for every member, `verify_snapshot`'s
    ```
    EXPECT the snapshot at `$E2` with N members, and the grant set at seq 1
    verifying under the new root, each seat seeing exactly the records that
-   name its new uuid. Only now may an enforced seat move.
+   name its new uuid. Only now may an enforced seat move. `E2` is the epoch
+   the phone signed here (`$G` + 1 unless B4 §6's phantom class applied);
+   record it once, for §10:
+   ```sh
+   printf '%s\n' "$E2" > ~/reroot-evidence/E2.txt
+   ```
 
 ## 8. Per-seat switch — order: mac-dev, odin-dev, mjolnir
 
@@ -562,13 +567,15 @@ HARD on a boot snapshot that does not verify (B4 §9). Stage the new files
 with a digest file written on the Mac, check them against it on fsn1, then
 install both in one restart:
 
-`C`, `R` and `S` are read on the Mac from §3.6's records, never typed:
+`C`, `R` and `S` are read on the Mac from §3.6's records and `E2` from §7's
+record, so none is typed here:
 
 ```sh
 C=$(sed -n 's/^ExecStart=.*[[:space:]]--config[[:space:]][[:space:]]*\([^[:space:]]*\).*$/\1/p' ~/reroot-evidence/fsn1-agora-unit.txt)
 R=$(sed -n 's/^root_pub *= *"\(\/[^"]*\)"$/\1/p' ~/reroot-evidence/fsn1-agora-paths.txt)
 S=$(sed -n 's/^boot_snapshot *= *"\(\/[^"]*\)"$/\1/p' ~/reroot-evidence/fsn1-agora-paths.txt)
-printf 'C=%s\nR=%s\nS=%s\n' "$C" "$R" "$S"
+E2=$(cat ~/reroot-evidence/E2.txt)
+printf 'C=%s\nR=%s\nS=%s\nE2=%s\n' "$C" "$R" "$S" "$E2"
 ```
 
 EXPECT one config path and the two absolute paths §3.6 showed, each made of
@@ -582,6 +589,9 @@ below refuses that, and any other character: stop and ask.
 && ! printf '%s\n' "$C" "$R" "$S" | grep -qvE '^/[A-Za-z0-9._/-]+$' \
 && ! printf '%s\n' "$E2" | grep -qvE '^[0-9]+$' \
 && [ "$(printf '%s\n' "$C" | wc -l)" -eq 1 ] && [ "$(printf '%s\n' "$E2" | wc -l)" -eq 1 ] \
+&& "$SPIKE/examples/verify_snapshot" ~/reroot-evidence/snapshot-$E2.bin <new root-pub.sec1> production \
+  | jq -e --argjson e "$E2" --argjson g "$(jq -er .epoch ~/reroot-evidence/verify-genesis.json)" \
+      '.verified == true and .epoch == $e and $e > $g' > /dev/null \
 && [ "$(wc -l < ~/reroot-evidence/fsn1-agora-paths.txt)" -eq 2 ] \
 && ssh root@<fsn1> 'systemctl cat proxenos-agora' | diff ~/reroot-evidence/fsn1-agora-unit.txt - \
 && ssh root@<fsn1> 'grep -E "^(root_pub|boot_snapshot) *=" "'"$C"'"' \
@@ -607,28 +617,31 @@ re-admitted as a member of the boot slot (rehearsed, §15 step 10). The chain
 stops at its first failure. The first links refuse an empty or multi-line
 `C`, an empty `R` or `S`, a `C`, `R` or `S` with any character other than
 letters, digits, `.`, `_`, `-` and `/`, an `E2` that is not one line of
-digits, and a path record that is not exactly two lines, then diff the live
-unit and the live config's two path lines against §3.6's records, so a unit
-or config that moved since §3.6 stops the chain before fsn1 is touched. The
-three paths and the snapshot's name are double-quoted in the remote commands
-as well. `R` and `S` come from that same record, so the installs and the
-read-back use the paths the config names. A mistyped or unreadable file on
-the Mac stops it at `scp`, before fsn1 is touched. On fsn1, `sha256sum -c
---strict` runs before the first `install`, so a wrong or partial file, or a
-malformed digest line, stops it before anything is overwritten. (Checked
-2026-10-29 by running this block as written under bash and zsh, with `ssh`,
-`scp`, `install` and `systemctl` as local stand-ins and macOS's `sha256sum`;
-GNU's on fsn1 is assumed to behave the same until its first run on a relay,
-W2's, §15. Re-checked 2026-11-06 after the path change, the same way, with
-`sha256sum` also a stand-in: a config that moved since §3.6 stopped at the
-diff, a record with a single-quoted or relative path (no `R` or `S`), an
-empty `C`, a duplicated path line, a unit that changed since §3.6, a `$`,
-`;` or space in `C` or `R`, and an empty, two-line or non-digit `E2` (a
-space, a `;`, letters) at the first links, a corrupted staged file before
-any overwrite, and wrong bytes at the installed paths at the read-back, with
-no restart, though the files at those paths were already overwritten.) There
-is no exit back to the old root (§13): recovery goes forward on the new root
-(operator, 2026-10-29).
+digits, a `snapshot-$E2.bin` that does not verify under the new root at
+exactly `$E2`, above the genesis epoch (the old root's snapshot, or the
+genesis, by a slipped digit), and a path record that is not exactly two
+lines, then diff the live unit and the live config's two path lines against
+§3.6's records, so a unit or config that moved since §3.6 stops the chain
+before fsn1 is touched. The three paths and the snapshot's name are
+double-quoted in the remote commands as well. `R` and `S` come from that
+same record, so the installs and the read-back use the paths the config
+names. A mistyped or unreadable file on the Mac stops it at `scp`, before
+fsn1 is touched. On fsn1, `sha256sum -c --strict` runs before the first
+`install`, so a wrong or partial file, or a malformed digest line, stops it
+before anything is overwritten. (Checked 2026-10-29 by running this block as
+written under bash and zsh, with `ssh`, `scp`, `install` and `systemctl` as
+local stand-ins and macOS's `sha256sum`; GNU's on fsn1 is assumed to behave
+the same until its first run on a relay, W2's, §15. Re-checked 2026-11-06
+after the path change, the same way, with `sha256sum` also a stand-in: a
+config that moved since §3.6 stopped at the diff, a record with a
+single-quoted or relative path (no `R` or `S`), an empty `C`, a duplicated
+path line, a unit that changed since §3.6, a `$`, `;` or space in `C` or
+`R`, an empty, two-line or non-digit `E2` (a space, a `;`, letters), and an
+`E2` naming the old root's snapshot or the genesis at the first links, a
+corrupted staged file before any overwrite, and wrong bytes at the installed
+paths at the read-back, with no restart, though the files at those paths
+were already overwritten.) There is no exit back to the old root (§13):
+recovery goes forward on the new root (operator, 2026-10-29).
 
 If the read-back fails: don't restart or reload. Re-run the two installs from
 /root/reroot-new/ and the read-back; the restart waits until it passes. Agora

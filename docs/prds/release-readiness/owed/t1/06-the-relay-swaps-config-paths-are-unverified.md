@@ -5,7 +5,7 @@
 > **Owed-because:** later-phase
 > **Filed:** 2026-11-06 — PR #817's review (run 42162201654, finding 6), rr-w3-ceremony-fixes builder
 
-*2026-11-06, ruled by the operator (rr-beta2-sync-13): severity medium; it gates W3. The fix is the first candidate below (the operator approved the exact wording, rr-w3-ceremony-fixes-1, and kept the pre-install config re-check). The wording changed by #820's review round 1 and its delta was approved too (rr-w3-ceremony-fixes-7, -8).*
+*2026-11-06, ruled by the operator (rr-beta2-sync-13): severity medium; it gates W3. The fix is the first candidate below (the operator approved the exact wording, rr-w3-ceremony-fixes-1, and kept the pre-install config re-check). The wording changed by #820's review round 1 and its delta was approved too (rr-w3-ceremony-fixes-7, -8), and §10's later changes under rr-w3-ceremony-fixes-10 to -13.*
 
 ## The gap
 
