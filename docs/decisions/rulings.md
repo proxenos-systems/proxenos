@@ -71,6 +71,8 @@ Field meanings:
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
 | rr-ledger-1 | 2026-11-06 | Operator: every cited ruling id resolves in one public file, docs/decisions/rulings.md, ordered newest first, with immutable entries, a `Ruling:` commit trailer, and a backfill of the ids already cited. [§](#rr-ledger-1--a-public-rulings-ledger-so-cited-ruling-ids-resolve-in-tree) | the ledger's first PR |
+| rr-rulings-ledger-21 | 2026-11-06 | Operator: the ledger's privacy scan drops its time-of-day, zone and timestamp classes, since every commit already publishes its times and entries are dated by day. [§](#rr-rulings-ledger-21--the-privacy-scan-does-not-scan-times) | the ledger's first PR |
+| rr-rulings-ledger-20 | 2026-11-06 | Spent. Arbiter: loop 2's findings: the unpushed commit's false pre-push claim is fixed by amending its message (same tree), the macOS temp-directory path form the scan missed and the README's overclaim are fixed in the next commit, and the time-class MAJOR went to the operator (rr-rulings-ledger-21), so no third loop runs. | the ledger's first PR |
 | rr-rulings-ledger-16 | 2026-11-06 | Operator: approved the two review-rule lines as drafted: a privacy read of each added or corrected entry in its PR's review round, and the matching pre-check lens line in the review process. [§](#rr-rulings-ledger-16--the-privacy-read-wording-for-new-entries) | the ledger's first PR |
 | rr-rulings-ledger-14 | 2026-11-06 | Operator: the trailer check reads each trailer with its key and strips it, so a bare `Ruling:` trailer reaches the check and is refused; the ledger is read only when the range has trailers, and a missing ledger at head is one finding. [§](#rr-rulings-ledger-14--a-bare-ruling-trailer-is-refused-not-dropped) | the ledger's first PR |
 | rr-rulings-ledger-10 | 2026-11-06 | Operator: the ledger gets an in-repo scan for value-shaped private details in `tracker lint`, plus a privacy read of each new or corrected entry in its PR's review. [§](#rr-rulings-ledger-10--an-in-repo-privacy-scan-plus-a-review-read) | the ledger's first PR |
@@ -432,6 +434,17 @@ Field meanings:
 - **Lands in:** the ledger's first PR
 - **Supersedes:** none
 
+### rr-rulings-ledger-21 — the privacy scan does not scan times
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** A local pre-check found that the privacy scan's time-of-day class (rr-rulings-ledger-10) missed common forms, such as a time followed by am or pm and a time range. Widen the class, or drop it?
+- **Decision:** Drop the time-of-day, time-zone and ISO-timestamp classes from the scan. The scan keeps seven classes: an email, a long hex run, a Team-ID-shaped token, a home path, a private agent-directory path, a tmp path, and a chat or session link.
+- **Why:** Every commit already publishes its author and commit times with their zone offset, so a time in a ledger entry adds almost nothing, and entries are dated by day.
+- **Lands in:** the ledger's first PR
+- **Supersedes:** rr-rulings-ledger-10 (in part: the time-of-day and timestamp classes)
+
 ### rr-rulings-ledger-16 — the privacy-read wording for new entries
 
 - **Date:** 2026-11-06
@@ -461,7 +474,7 @@ Field meanings:
 
 - **Date:** 2026-11-06
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-rulings-ledger-21
 - **Question:** After the backfill, nothing would check a new entry's text for private details: the trailer check reads only ids, and the backfill's privacy held through an uncommitted pre-sweep and the arbiter's batch sweeps. Off-the-shelf secret scanners look for credentials, not for what rule 4 forbids. Add an in-repo scan plus a review rule, a review rule only, commit the full pre-sweep, or accept the risk?
 - **Decision:** An in-repo scan plus a review rule.
   1. `tracker lint` scans the ledger for value-shaped private details: an email, a 16+ character hex run, a Team-ID-shaped token, a home or tmp path, a path into the private part of the repo's agent directory (its tracked hooks, rules, skills and settings are allowed), a chat or session link, a time of day or a timestamp. There is no exemption list.
@@ -1999,7 +2012,7 @@ Field meanings:
 - **Date:** 2026-10-29
 - **Decided by:** operator
 - **Status:** in force
-- **Question:** future/0158 refuses private ranges (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) unless the destination opts in, because homelab LAN hosts must keep working. Where does the opt-in live, and what does an absent value mean for rows already stored?
+- **Question:** future/0158 refuses private ranges (10/8, 172.16/12, 192.168/16, 100.64/10, the IPv6 unique-local range) unless the destination opts in, because homelab LAN hosts must keep working. Where does the opt-in live, and what does an absent value mean for rows already stored?
 - **Decision:**
   1. A per-destination field, `allow_private_addresses`, on the allowed-destination message (proto tag 5, explicit presence). An absent value means deny.
   2. In the attenuation lattice the opt-in is the wider value: a child may drop it, never add it.
@@ -2017,7 +2030,7 @@ Field meanings:
 - **Question:** Which addresses does the egress floor always refuse, with no override? And what happens when a name resolves to several addresses and only some are denied?
 - **Decision:** The always-deny set is:
   - loopback (127/8, ::1);
-  - link-local (169.254/16, fe80::/10);
+  - link-local (169.254/16, IPv6 link-local);
   - unspecified (0.0.0.0, ::);
   - multicast (224/4, ff00::/8);
   - broadcast 255.255.255.255;

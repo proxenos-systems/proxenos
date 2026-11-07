@@ -1575,14 +1575,14 @@ export function readLedgerAt(head, cwd = REPO_ROOT) {
   return execFileSync('git', ['show', `${head}:${RULINGS_LEDGER}`], { cwd, maxBuffer: 64 * 1024 * 1024 }).toString();
 }
 
-// The ledger's rule 4 (paraphrase only, no private values), the value-shaped half: a
-// line holding an email, a key/cert-shaped hex run, a Team-ID-shaped token, a home,
-// private-.claude or tmp path, a chat or session link, a time of day or a timestamp is
-// refused (operator ruling rr-rulings-ledger-10). It cannot see paraphrase (quoted
-// words, a sensitive subject): that half is the review's privacy read. No exemption
-// list: a legitimate hit is rephrased. Measured at zero hits on the backfilled ledger.
-// The time rule's hour may not follow a word character, `:`, `.`, `/` or `-`, so a
-// `file:line` cite or range (`mesh.rs:128-133`) never matches.
+// Part of the ledger's rule 4 (no private values): a line holding an email, a
+// key/cert-shaped hex run, a Team-ID-shaped token, a home, private-.claude or tmp path,
+// or a chat or session link is refused (operator ruling rr-rulings-ledger-10). Times of
+// day are not scanned (rr-rulings-ledger-21: every commit already publishes its times).
+// LAN address literals are scripts/check-private-addresses.py's, over every tracked
+// file. Hostnames, key bytes, account ids, keychain names and paraphrase (quoted words,
+// a sensitive subject) are the review's privacy read. No exemption list: a legitimate
+// hit is rephrased. Measured at zero hits on the backfilled ledger.
 export const RULINGS_PRIVACY = [
   ['an email address', /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b/],
   ['a 16+ character hex run (a key, certificate or fingerprint)', /(?<![0-9A-Fa-f])[0-9A-Fa-f]{16,}(?![0-9A-Fa-f])/],
@@ -1590,10 +1590,8 @@ export const RULINGS_PRIVACY = [
   ['a home-directory path', /\/Users\/|\/home\/[a-z]|\/var\/home\/[a-z]|[A-Za-z]:\\Users\\|~\//],
   // Tracked, public .claude/ paths are allowed; the rest of .claude/ is private.
   ['a private .claude/ path', /\.claude\/(?!(?:hooks|rules|skills)\/|settings\.json\b)/],
-  ['a tmp path', /\/private\/var\/|\/private\/tmp\/|(?<![\w.])\/tmp\//],
+  ['a tmp path', /\/private\/var\/|\/private\/tmp\/|(?<![\w.])\/var\/folders\/|(?<![\w.])\/tmp\//],
   ['a chat or session link', /claude\.ai\/|chatgpt\.com\/|\/chat\/|\/session\//],
-  ['a time of day', /(?<![\w:./-])(?:[01]?\d|2[0-3]):[0-5][\dx](?::[0-5]\d)?Z?(?![\w:-])|\b(?:PST|PDT|CET|CEST)\b/],
-  ['a timestamp', /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/],
 ];
 
 // text: the ledger; returns [{ line, msg }] for every line holding a private value.

@@ -254,13 +254,13 @@ treat a phase that lowers it as having traded an assertion for a green.
 nonblank lines, including lazy continuations, continued paragraphs, and nested
 content. Fenced examples cannot introduce headings or terminate the checklist;
 LF and CRLF are equivalent. It checks shape, never a byte budget.
-`lint` then runs six fixture suites and fails if any fails (so CI's
+`lint` then runs seven fixture suites and fails if any fails (so CI's
 `docs-tracker` job runs them; it needs `node`, `git` and `python3`):
 `node --test tools/tracker/shape.test.mjs` (this check's boundaries),
 `node --test tools/tracker/changelog.test.mjs` (the next section's),
 `node --test tools/tracker/index.test.mjs` (the slot-stable index, below),
 `node --test tools/tracker/owed.test.mjs` (the phase-owed corpus, above),
-`node --test tools/tracker/sync.test.mjs` (the mirror skips it) and `python3 -m unittest discover -s tools/context-footprint -p 'test_*.py'`.
+`node --test tools/tracker/sync.test.mjs` (the mirror skips it), `node --test tools/tracker/rulings.test.mjs` (the rulings ledger's trailer check and privacy scan, below) and `python3 -m unittest discover -s tools/context-footprint -p 'test_*.py'`.
 
 ## CHANGELOG fragments (`lint`)
 
@@ -285,15 +285,18 @@ dropped with `valueonly`, so a bare `Ruling:` trailer reaches the check as an
 empty value and is refused (rr-rulings-ledger-14). A range with no trailers
 passes without reading the ledger; trailers with no ledger at `<head>` fail.
 
-`lint` also scans the ledger for the value-shaped half of its rule 4
+`lint` also scans the ledger for seven classes of its rule 4's private values
 (`scanRulingsPrivacy`, operator ruling rr-rulings-ledger-10): a line holding an
-email, a 16+ character hex run, a Team-ID-shaped token, a home, private
-`.claude/` or tmp path (the tracked `.claude/hooks/`, `rules/`, `skills/` and
-`settings.json` are public and allowed), a chat or session link, a time of day
-or a timestamp is refused. The time rule never takes a `file:line` cite or
-range for a time. There is no exemption list: a legitimate hit is rephrased.
-Paraphrase (quoted words, a sensitive subject) is the review's privacy read,
-not the lint's. Every trailer value must be exactly
+email, a 16+ character hex run, a Team-ID-shaped token, a home path, a private
+`.claude/` path (the tracked `.claude/hooks/`, `rules/`, `skills/` and
+`settings.json` are public and allowed), a tmp path (`/var/folders/`
+included) or a chat or session link is refused. There is no exemption list: a
+legitimate hit is rephrased. Times of day are not scanned (rr-rulings-ledger-21):
+every commit already publishes its author and commit times. LAN address
+literals are `scripts/check-private-addresses.py`'s, which CI runs over every
+tracked file, the ledger included. The rest of rule 4 is the review's privacy
+read, not the lint's: hostnames, key or certificate bytes, account ids,
+keychain names, and paraphrase (quoted words, a sensitive subject). Every trailer value must be exactly
 one id shaped `<track>-<n>` (lowercase track, optional letter suffix:
 `rr-ledger-1`, `gortyn-8.5-16`, `rr-avf-binding-spike-1a`); any other value
 (two ids, a note, a trailing period) is refused, never skipped. Each id needs a

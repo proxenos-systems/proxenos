@@ -143,9 +143,8 @@ test('runRulings: no trailers passes without a ledger; trailers without one fail
   assert.match(missing.err[0], /^docs\/decisions\/rulings\.md does not exist at HEAD, but the range carries 1 Ruling trailer/);
 });
 
-// The ledger's rule 4, value-shaped half (scanRulingsPrivacy): one hit and one near
-// miss per class, the tracked-.claude allow-list on both sides, and the file:line
-// shapes the time rule must never take for a time.
+// The ledger's rule 4, scanned part (scanRulingsPrivacy): one hit and one near miss
+// per class, the tracked-.claude allow-list on both sides, and what is not scanned.
 const PRIVACY = [
   // [name, line, expected classes hit (by the start of their message)]
   ['an email', 'mail me at someone@example.org later', ['an email']],
@@ -160,16 +159,12 @@ const PRIVACY = [
   ['a private .claude path', 'the .claude/rr-questions.md file', ['a private .claude']],
   ['a tracked .claude path is public', '.claude/hooks/git-destructive-guard.py, .claude/rules/mesh.md, .claude/skills/testing/SKILL.md, .claude/settings.json', []],
   ['a tmp path', 'under /tmp/x and /private/var/folders/y', ['a tmp']],
+  ['a macOS TMPDIR path', 'logs under /var/folders/ab/x', ['a tmp']],
   ['a run dir under /run is not tmp', 'the guest reads /run/proxenos/egress-refusal', []],
   ['a session link', 'https://claude.ai/code/session/abc', ['a chat']],
-  ['a time of day', 'ruled at 14:03', ['a time']],
-  ['a time with seconds and Z', 'at 23:10:34Z', ['a time']],
-  ['a redacted time', 'about ~13:1x', ['a time']],
-  ['a zone', 'late, PST', ['a time']],
-  ['a zone inside a word is not a zone', 'the PSTN and UPDATE paths', []],
-  ['a timestamp', 'frozen 2026-11-07T00:48:33Z', ['a timestamp']],
-  ['file:line cites are not times', 'mesh.rs:128-133, invariants.md:3967, ssh.rs:129, hostkey.rs:140–142, README:21', []],
-  ['a date alone is fine', 'on 2026-11-06, rr-ledger-1', []],
+  // Times are not scanned (rr-rulings-ledger-21): git already publishes every commit's.
+  ['times, zones and timestamps pass', 'ruled at 9:05am PST, 14:03-14:10, frozen 2026-11-07T00:48:33Z', []],
+  ['file:line cites and a date pass', 'mesh.rs:128-133, hostkey.rs:140–142, README:21 on 2026-11-06', []],
 ];
 for (const [name, line, classes] of PRIVACY) {
   test(`scanRulingsPrivacy: ${name}`, () => {
