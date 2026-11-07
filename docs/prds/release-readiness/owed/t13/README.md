@@ -125,7 +125,7 @@
 
 **[61](./61-the-updater-manifest-has-no-freshness-guarantee.md)** the updater manifest has no freshness guarantee (freeze attacks) — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t13/62: unfiled -->
+**[62](./62-the-release-path-hooks-remaining-spelling-and-consistency-gaps.md)** the release-path hook's remaining spelling and consistency gaps — Owed · hardening · low · later-phase.
 
 <!-- owed/release-readiness/t13/63: unfiled -->
 
