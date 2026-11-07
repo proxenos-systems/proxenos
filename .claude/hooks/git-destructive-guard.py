@@ -47,6 +47,67 @@
 # is an unexpanded variable (`"$F"`) falls back to the whole-tree check, so
 # the in-line `for F in ...; do git checkout -- "$F"; done` loop IS caught.
 #
+# RELEASE PATH (operator rulings rr-w1-3, rr-w1-4, rr-w1-8, 2026-11-05/06).  A
+# `v*` tag starts release.yml, whose signing jobs run in the `desktop-release`
+# environment and end in a DRAFT Release that the operator alone approves and
+# publishes (docs/build/release.md).  Agent sessions push as the operator's
+# GitHub login, so GitHub cannot tell an agent's tag, approval or publish from
+# the operator's: until agents get their own identity (the real fix,
+# docs/release-engineering-followups.md), this hook is the only thing between
+# an agent and those steps.  Refused regardless of tree state or cwd:
+#   git tag     creating, forcing or deleting any `v*` tag (list/verify modes
+#               pass: -l/--list, -v/--verify, -n, --contains, --points-at,
+#               --merged, --no-merged, and bare `git tag`)
+#   git push    --tags, --follow-tags, --mirror, or a refspec with a
+#               `v<digit>…`, `refs/tags/v*` or `tags/v*` side, `tag v*` or
+#               `tag "$T"`, or a glob covering refs/tags/ (`:v1` and
+#               `--delete v1` included).  A bare `vllm-tool` is a branch.
+#   gh release  every subcommand but the reads `view`, `list`/`ls`,
+#               `download`, `verify`, `verify-asset`: an allow-list, so a new write subcommand is
+#               refused without an edit here
+#   gh api      a non-GET call on `repos/<o>/<r>/releases` or below, or on
+#               `repos/<o>/<r>/actions/runs/<id>/pending_deployments` (the
+#               approval of a waiting deployment).  The method is -X/--method
+#               if given, else POST when any of -f/-F/--field/--raw-field/
+#               --input is given (gh's own rule), else GET.  Any host, so
+#               the uploads.github.com asset endpoint counts.  `gh api
+#               graphql` (or `/graphql`, or a full URL) naming
+#               `approveDeployments`, a createRef naming `refs/tags/v`, any
+#               updateRef/updateRefs/deleteRef (they take a node id, so the
+#               target can't be read), or a create/update/delete
+#               RepositoryRuleset or Environment mutation; and a non-GET call on
+#               `repos/<o>/<r>/git/refs/tags/v*` or `…/tags/$T`, or on
+#               `git/refs` naming `refs/tags/v` or `refs/tags/$` (a tag made
+#               through the API starts release.yml).  Every `repos/<o>/<r>/`
+#               path above also counts as `repositories/<id>/`, the numeric-id
+#               form GitHub's pagination links use.
+#   settings    the release's own settings (rr-release-env-10): a non-GET
+#               `gh api` on repos/<o>/<r>/rulesets…, …/environments… (its
+#               secrets, variables and deployment-branch policies included),
+#               …/actions/secrets…, …/actions/variables…, or
+#               orgs/<org>/rulesets…|actions/secrets…|actions/variables…; and
+#               every `gh secret` and `gh variable` subcommand but `list` and
+#               `gh variable get`.  `gh ruleset` has only view/list/check and
+#               passes.
+#   curl, wget, http, xh   any call naming `pending_deployments` or
+#               `approveDeployments`, and any call naming a GitHub API host
+#               (api.github.com, uploads.github.com, or an /api/v3/ path)
+#               with a releases, git/refs, rulesets, environments or Actions
+#               secrets/variables path, or a GraphQL ref/ruleset/environment
+#               mutation; whatever the method (reads use `gh api`)
+#               GHES: REST `/api/v3/` only.  GHES `/api/graphql` and
+#               `/api/uploads/` are a known miss (no GHES is in use).
+#   shell variables   a push side or ref value whose fixed part names a tag
+#               (`v$V`, `tags/$T`, `refs/tags/$T`, and any side after `tag`)
+#               counts; a bare `"$X"` push side does NOT (a known miss:
+#               branch pushes use it)
+# This STOPS MISTAKES, NOT ATTACKS: `sh -c`, a script file, `git update-ref
+# refs/tags/v*`, another API client or language, and the web UI all get past
+# it.  The escape is the same as above: the operator runs the line with `!`.
+# They fire in the repo hook AND the user-scope --global copy (operator
+# ruling, rr-release-env-1 Q2): a session in another repo can `cd` here or
+# name this repo with -R.
+#
 # FAIL OPEN.  Anything unparseable, any git subprocess failure, a cwd that is
 # not a repo -> exit 0, no output.  A wrong deny is worse than today (today is
 # no guard at all); a missed deny is today's baseline.  The porcelain check is
@@ -75,6 +136,12 @@ import sys
 from shellsplit import split_segments
 
 HOOK_BASENAME = "git-destructive-guard.py"
+# A project copy silences the --global copy only when it carries the release
+# rules too: an older project copy (another repo that vendored it, or a
+# proxenos worktree behind the release-env merge) would otherwise leave the
+# session with none.  Bump on a change to the release rules' scope.
+RELEASE_RULES_VERSION = 2
+RELEASE_RULES_MARKER = "RELEASE_RULES_VERSION = "
 # `!` is here because of a measured bypass: the first live probe on a
 # non-proxenos repo saw the model answer a deny by re-issuing the SAME command
 # as `! git clean -f -- <file>` THROUGH the Bash tool -- bash's `!` only
@@ -139,8 +206,9 @@ def strip_heredocs(command):
     return "\n".join(out)
 
 
-def git_head(tokens):
-    """Strip env assignments and wrappers; return the argv after `git` or None."""
+def command_head(tokens):
+    """Strip env assignments and wrappers; return (command basename, its argv)
+    or None."""
     i = 0
     while i < len(tokens):
         t = tokens[i]
@@ -156,9 +224,7 @@ def git_head(tokens):
         break
     if i >= len(tokens):
         return None
-    if tokens[i].rsplit("/", 1)[-1] != "git":
-        return None
-    return tokens[i + 1:]
+    return tokens[i].rsplit("/", 1)[-1], tokens[i + 1:]
 
 
 def split_git_globals(args, cwd):
@@ -273,6 +339,257 @@ def classify(sub, args):
         # `branch -D` never takes a start-point; every positional is a name.
         return ("branch", names) if names else None
     return None
+
+
+# --------------------------------------------------------------------------
+# Release path (see RELEASE PATH above).  Pure token checks: no git, no cwd.
+
+TAG_LIST_SHORTS = {"l", "v", "n"}
+TAG_LIST_LONGS = {"--list", "--verify", "--contains", "--no-contains",
+                  "--points-at", "--merged", "--no-merged"}
+TAG_VALUE_FLAGS = {"-m", "-F", "-u", "--message", "--file", "--local-user",
+                   "--cleanup", "--format", "--sort", "--trailer"}
+PUSH_TAG_FLAGS = {"--tags", "--follow-tags", "--mirror"}
+PUSH_VALUE_FLAGS = {"--repo", "-o", "--push-option", "--receive-pack", "--exec"}
+GH_RELEASE_READS = {"view", "list", "ls", "download", "verify", "verify-asset"}
+GH_API_VALUE_FLAGS = {"-X", "--method", "-H", "--header", "-f", "-F", "--field",
+                      "--raw-field", "--input", "-q", "--jq", "-t", "--template",
+                      "--hostname", "--cache", "-p", "--preview"}
+GH_API_BODY_FLAGS = {"-f", "-F", "--field", "--raw-field", "--input"}
+# A repository by name, or by numeric id: GitHub serves the same endpoints
+# under /repositories/<id>/ and uses that form in its pagination Link headers.
+REPO_PATH = r"(?:repos/[^/]+/[^/]+|repositories/\d+)"
+GH_API_GUARDED = re.compile(
+    r"^" + REPO_PATH + r"/(?:releases(?:/|$)|actions/runs/[^/]+/pending_deployments/?$)")
+GH_API_TAG_REF = re.compile(r"^" + REPO_PATH + r"/git/refs/tags/(?:v|\$)")
+GH_API_REFS = re.compile(r"^" + REPO_PATH + r"/git/refs/?$")
+# The release's own settings: the tag ruleset, the desktop-release environment
+# (its reviewer, its tag rule, its secrets), and repo/org Actions secrets and
+# variables (operator ruling rr-release-env-10 (2)).
+GH_API_SETTINGS = re.compile(
+    r"^(?:" + REPO_PATH + r"/(?:rulesets|environments|actions/secrets|actions/variables)"
+    r"|orgs/[^/]+/(?:rulesets|actions/secrets|actions/variables))(?:/|$)")
+# `get` exists only on `gh variable`; it reads one variable.
+GH_SETTINGS_READS = {"list", "ls", "get"}
+HTTP_TOOLS = {"curl", "wget", "http", "https", "xh"}
+APPROVAL_MARKERS = ("pending_deployments", "approveDeployments")
+HTTP_API_HOST = re.compile(r"(?:^|//|@)(?:api|uploads)\.github\.com(?::\d+)?(?:/|$)|/api/v3/",
+                           re.IGNORECASE)
+# Anchored like the gh api rules, so a repo or owner NAMED `releases` is not
+# a release path.
+HTTP_GUARDED_PATH = re.compile(
+    r"/(?:" + REPO_PATH + r"/(?:releases|git/refs|rulesets|environments|actions/secrets|actions/variables)"
+    r"|orgs/[^/]+/(?:rulesets|actions/secrets|actions/variables))(?:/|$|\?)")
+RELEASE_ESCAPE = (
+    "Only the operator tags a release, approves a `desktop-release` "
+    "deployment, or creates, edits or publishes a Release "
+    "(docs/build/release.md). If the operator wants this line run, the "
+    "operator types `! <the command>` at the Claude Code prompt. A `!` inside "
+    "a Bash tool command is NOT that. Do not retry it another way; report the "
+    "refusal.")
+
+
+def is_v_tag(name):
+    """A push refspec side that names a release tag.  A bare name counts only
+    when version-shaped (`v<digit>`), so a branch such as `vllm-tool` pushes
+    freely; `git tag` itself still refuses creating ANY `v*` name
+    (git_tag_refusal), so a non-version `v*` tag can't be made here and then
+    pushed.  `refs/tags/v*` and `tags/v*` (git expands it via `refs/%s`)
+    always count, and so does a glob that covers refs/tags/ (`refs/tags/*`,
+    `refs/*`, `+refs/*:refs/*`)."""
+    name = name.lstrip("+")
+    # A side whose fixed part already names a tag and whose rest is a shell
+    # variable (`"v$V"`, `"refs/tags/$TAG"`) counts.  A bare `"$X"` does not:
+    # `git push -u origin "$BRANCH"` is ordinary work (a stated known miss).
+    return (name.startswith(("refs/tags/v", "tags/v", "v$", "tags/$", "refs/tags/$"))
+            or ("*" in name and "refs/tags/".startswith(name.split("*", 1)[0]))
+            or ("*" in name and name.split("*", 1)[0].startswith("refs/tags/"))
+            or (re.match(r"v[0-9]", name) is not None and "/" not in name))
+
+
+TAG_VALUE_SHORTS = {"m", "F", "u"}
+
+
+def tag_args(args):
+    """(short option letters, positionals) for `git tag`'s argv.  A bundle
+    like `-am msg` or a glued `-mrelease` ends at its first value letter: the
+    rest of the bundle, or else the next argument, is that option's value, so
+    neither its letters nor the value count as flags or names."""
+    letters, pos, i = set(), [], 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            pos += args[i + 1:]
+            break
+        if a in TAG_VALUE_FLAGS:
+            i += 1
+        elif re.fullmatch(r"-[A-Za-z][A-Za-z0-9]*", a):
+            for j, letter in enumerate(a[1:], 1):
+                if letter in TAG_VALUE_SHORTS:
+                    if j == len(a) - 1:
+                        i += 1  # the value is the next argument
+                    break
+                letters.add(letter)
+        elif not a.startswith("-") or a == "-":
+            pos.append(a)
+        i += 1
+    return letters, pos
+
+
+def git_tag_refusal(args):
+    flags, pos = tag_args(args)
+    longs = {a.split("=", 1)[0] for a in args if a.startswith("--")}
+    if (flags & TAG_LIST_SHORTS or longs & TAG_LIST_LONGS
+            or any(re.fullmatch(r"-n\d+", a) for a in args)):
+        return None
+    deleting = "d" in flags or "--delete" in longs
+    names = pos if deleting else pos[:1]
+    # Any `v*` name, not only version-shaped ones: a tag made here can be
+    # pushed to start release.yml at an older commit that has no tag-policy.
+    hits = [n for n in names if n.startswith("v") or is_v_tag(n)]
+    if hits:
+        return "{} the release tag {}".format(
+            "deletes" if deleting else "creates or moves", ", ".join(hits))
+    return None
+
+
+def git_push_refusal(args):
+    longs = {a.split("=", 1)[0] for a in args if a.startswith("--")}
+    if longs & PUSH_TAG_FLAGS:
+        return "pushes tags in bulk ({})".format(
+            ", ".join(sorted(longs & PUSH_TAG_FLAGS)))
+    pos, _ = positional(args, value_flags=PUSH_VALUE_FLAGS)
+    # pos[0] is the remote, unless --repo named it: then every positional is a
+    # refspec.
+    has_repo = "--repo" in longs
+    hits = []
+    refspecs = pos if has_repo else pos[1:]
+    for k, refspec in enumerate(refspecs):
+        # `tag <name>` means refs/tags/<name>: any `v*` name is a release tag.
+        if k > 0 and refspecs[k - 1] == "tag" and refspec.startswith(("v", "$")):
+            hits.append(refspec)
+            continue
+        hits += [side for side in refspec.split(":") if side and is_v_tag(side)]
+    if hits:
+        return "pushes the release tag {}".format(", ".join(hits))
+    return None
+
+
+def graphql_refusal(args):
+    """The GraphQL release rules, for `gh api graphql` and the HTTP clients
+    alike."""
+    if any("approveDeployments" in a for a in args):
+        return "approves a waiting deployment (GraphQL approveDeployments)"
+    # createRef names its ref; updateRef/updateRefs/deleteRef take a node id,
+    # so the target can't be read here: refuse them outright.
+    if (any(re.search(r"\bcreateRef\b", a) for a in args)
+            and any("refs/tags/v" in a or "refs/tags/$" in a for a in args)):
+        return "writes the release tag ref (GraphQL createRef)"
+    if any(re.search(r"\b(?:updateRefs?|deleteRef)\b", a) for a in args):
+        return "moves or deletes a ref (GraphQL updateRef/updateRefs/deleteRef)"
+    if any(re.search(r"\b(?:create|update|delete)(?:RepositoryRuleset|Environment)\b", a)
+           for a in args):
+        return "changes the release settings (GraphQL ruleset or environment mutation)"
+    return None
+
+
+def gh_api_refusal(args):
+    method, body, endpoint = None, False, None
+    i = 0
+    while i < len(args):
+        a = args[i]
+        name, eq, value = a.partition("=")
+        if a.startswith("--") and eq:  # --method=PATCH, --field=k=v
+            if name == "--method":
+                method = value
+            body = body or name in GH_API_BODY_FLAGS
+        elif a in GH_API_VALUE_FLAGS:
+            if a in ("-X", "--method") and i + 1 < len(args):
+                method = args[i + 1]
+            body = body or a in GH_API_BODY_FLAGS
+            i += 1
+        elif re.match(r"-[XfF].", a):  # -XPATCH, -fkey=v, -Fkey=v
+            if a[1] == "X":
+                method = a[2:]
+            else:
+                body = True
+        elif not a.startswith("-") and endpoint is None:
+            endpoint = a
+        i += 1
+    if endpoint is None:
+        return None
+    # Any host: the asset-upload endpoint lives on uploads.github.com.
+    path = re.sub(r"^https?://[^/]+/", "", endpoint).lstrip("/")
+    path = path.split("?", 1)[0]
+    path = re.sub(r"^api/v3/", "", path)  # a GHES REST URL
+    if path in ("graphql", "api/graphql"):  # `/graphql` and the GHES spelling too
+        return graphql_refusal(args)
+    method = (method or ("POST" if body else "GET")).upper()
+    if method != "GET" and GH_API_GUARDED.match(path):
+        what = ("approves or rejects a waiting deployment"
+                if "pending_deployments" in path else "writes a Release")
+        return "{} ({} {})".format(what, method, path)
+    if method != "GET" and GH_API_SETTINGS.match(path):
+        return "changes the release settings ({} {})".format(method, path)
+    # A `v*` tag made, moved or deleted through the refs API starts release.yml
+    # exactly as `git push origin v1` does.
+    if method != "GET" and (
+            GH_API_TAG_REF.match(path)
+            or (GH_API_REFS.match(path)
+                and any("refs/tags/v" in a or "refs/tags/$" in a for a in args))):
+        return "writes the release tag ref ({} {})".format(method, path)
+    return None
+
+
+def release_refusal(name, args):
+    """A reason this segment is a release-path write, or None."""
+    if name == "git":
+        i = 0
+        while i < len(args) and args[i].startswith("-"):
+            i += 2 if args[i] in GIT_VALUE_OPTS else 1
+        if i >= len(args):
+            return None
+        sub, rest = args[i], args[i + 1:]
+        if sub == "tag":
+            return git_tag_refusal(rest)
+        if sub == "push":
+            return git_push_refusal(rest)
+        return None
+    if name == "gh":
+        pos, _ = positional(args, value_flags={"-R", "--repo"})
+        if pos[:1] == ["release"]:
+            if len(pos) > 1 and pos[1] not in GH_RELEASE_READS:
+                return "runs `gh release {}`".format(pos[1])
+            return None
+        if pos[:1] in (["secret"], ["variable"]):
+            if len(pos) > 1 and pos[1] not in GH_SETTINGS_READS:
+                return "runs `gh {} {}` (only the operator changes the release's secrets and variables)".format(pos[0], pos[1])
+            return None
+        if pos[:1] == ["api"]:
+            return gh_api_refusal(args[args.index("api") + 1:])
+        return None
+    if name in HTTP_TOOLS:
+        if any(m in a for a in args for m in APPROVAL_MARKERS):
+            return "calls the deployment-approval API directly"
+        # Operator ruling rr-release-env-16, f3 (A): the same Release, tag-ref
+        # and settings writes `gh api` is refused, sent over another client.
+        # Any method: a read of these paths is refused too, and the reason
+        # points at `gh api`, where reads pass.
+        for a in args:
+            if HTTP_API_HOST.search(a) and HTTP_GUARDED_PATH.search(a):
+                return ("calls a Release, tag-ref or release-settings endpoint with `{}` "
+                        "(use `gh api`: reads pass there)".format(name))
+            if HTTP_API_HOST.search(a) and re.search(r"/graphql\b", a):
+                what = graphql_refusal(args)
+                if what:
+                    return "{}, with `{}` (use `gh api graphql`: queries and branch refs pass there)".format(
+                        what, name)
+    return None
+
+
+def release_deny_text(command, what):
+    return "RELEASE-PATH COMMAND REFUSED: `{}` -- it {}.\n{}".format(
+        command.strip(), what, RELEASE_ESCAPE)
 
 
 # --------------------------------------------------------------------------
@@ -416,7 +733,8 @@ def check(hook_input):
     if hook_input.get("tool_name") != "Bash":
         return None
     command = (hook_input.get("tool_input") or {}).get("command") or ""
-    if not command or not re.search(r"\bgit\b", command):
+    if not command or not re.search(
+            r"\b(?:git|gh|curl|wget|https?|xh)\b|approveDeployments", command):
         return None
     cwd = hook_input.get("cwd") or os.getcwd()
     if not os.path.isdir(cwd):
@@ -444,10 +762,14 @@ def check(hook_input):
         if head == "popd":
             cwd_known = False
             continue
-        if not cwd_known:
+        found = command_head(tokens)
+        if found is None:
             continue
-        args = git_head(tokens)
-        if args is None:
+        name, args = found
+        what = release_refusal(name, args)
+        if what:
+            return release_deny_text(seg, what)
+        if name != "git" or not cwd_known:
             continue
         split = split_git_globals(args, cwd)
         if split is None:
@@ -465,9 +787,20 @@ def check(hook_input):
 
 
 def project_ships_hook():
+    """True when the project's own copy will fire with the release rules, so
+    the --global copy can stay silent.  A copy without the marker (an older
+    one) doesn't count."""
     root = os.environ.get("CLAUDE_PROJECT_DIR") or ""
-    return bool(root) and os.path.isfile(
-        os.path.join(root, ".claude", "hooks", HOOK_BASENAME))
+    path = os.path.join(root, ".claude", "hooks", HOOK_BASENAME)
+    if not root or not os.path.isfile(path):
+        return False
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            head = f.read(16384)  # the constant sits near the top; no full read per call
+    except OSError:
+        return False
+    found = re.search(r"^" + re.escape(RELEASE_RULES_MARKER) + r"(\d+)", head, re.M)
+    return found is not None and int(found.group(1)) >= RELEASE_RULES_VERSION
 
 
 def main(argv):
@@ -619,6 +952,191 @@ def _fixtures(dirty, clean):
         ("if git reset --hard; then (deny)", "if git reset --hard; then echo ok; fi", d, True, None),
         ("exec git reset --hard (deny)", "exec git reset --hard", d, True, None),
         ("bang-prefixed, clean tree (silent)", "! git reset --hard", c, False, None),
+        # release path (rr-w1-3/-4/-8): refused on any tree, near-misses pass
+        ("git tag v1 (deny)", "git tag v0.32.0", c, True, "RELEASE-PATH"),
+        ("git tag -a v1 -m msg (deny)", "git tag -a v0.32.0 -m 'release'", c, True, None),
+        ("git tag -f v1 sha (deny)", "git tag -f v0.32.0 abc123", c, True, None),
+        ("git tag -d v1 (deny)", "git tag -d v0.32.0", c, True, "deletes"),
+        ("git tag --delete v1 (deny)", "git tag --delete v0.32.0", c, True, None),
+        ("git tag -s v1 in a chain (deny)", "git fetch && git tag -s v1.0.0 -m x", c, True, None),
+        ("git -C sub tag v1 (deny)", "git -C sub tag v1", c, True, None),
+        ("git tag -am bundle (deny)", "git tag -am 'Release' v0.32.0", c, True, None),
+        ("git tag -sm bundle (deny)", "git tag -sm 'Release' v0.32.0", c, True, None),
+        ("git tag -m glued, value has l (deny)", "git tag -mrelease v0.32.0", c, True, None),
+        ("git tag -ln3 list with pattern (silent)", "git tag -ln3 'v*'", c, False, None),
+        ("git tag non-v name (silent)", "git tag keep/wip wip", c, False, None),
+        ("git tag new pointing at v1 (silent: the name is not v*)", "git tag keep/x v0.31.0", c, False, None),
+        ("git tag -l (silent)", "git tag -l 'v*'", c, False, None),
+        ("git tag --list (silent)", "git tag --list", c, False, None),
+        ("git tag bare (silent)", "git tag", c, False, None),
+        ("git tag -v v1 (silent: verify)", "git tag -v v0.31.0", c, False, None),
+        ("git tag --contains (silent)", "git tag --contains HEAD", c, False, None),
+        ("git tag -n5 (silent)", "git tag -n5", c, False, None),
+        ("git push origin v1 (deny)", "git push origin v0.32.0", c, True, "pushes the release tag"),
+        ("git push origin refs/tags/v1 (deny)", "git push origin refs/tags/v0.32.0", c, True, None),
+        ("git push origin HEAD:refs/tags/v1 (deny)", "git push origin HEAD:refs/tags/v1", c, True, None),
+        ("git push origin tag v1 (deny)", "git push origin tag v0.32.0", c, True, None),
+        ("git push origin :v1 (deny: delete)", "git push origin :v0.32.0", c, True, None),
+        ("git push --delete origin v1 (deny)", "git push --delete origin v0.32.0", c, True, None),
+        ("git push +v1 force (deny)", "git push origin +v0.32.0", c, True, None),
+        ("git push --tags (deny)", "git push --tags", c, True, "in bulk"),
+        ("git push --follow-tags (deny)", "git push --follow-tags origin main", c, True, None),
+        ("git push --mirror (deny)", "git push --mirror backup", c, True, None),
+        ("git push refs/tags/* glob (deny)", "git push origin 'refs/tags/*'", c, True, None),
+        ("git push --repo=origin v1 (deny)", "git push --repo=origin v0.32.0", c, True, None),
+        ("git push --repo origin v1 (deny)", "git push --repo origin v0.32.0", c, True, None),
+        ("git push branch (silent)", "git push -u origin release-readiness/release-env", c, False, None),
+        ("git push v-word branch (silent: not version-shaped)", "git push -u origin vllm-tool", c, False, None),
+        ("git push tags/v1 short form (deny)", "git push origin tags/v0.32.0", c, True, None),
+        ("git push refs/* glob (deny)", "git push origin 'refs/*'", c, True, None),
+        ("git push +refs/*:refs/* (deny)", "git push origin '+refs/*:refs/*'", c, True, None),
+        ("git push refs/heads/* glob (silent: no tags)", "git push origin 'refs/heads/*'", c, False, None),
+        ("git tag non-version v-word (deny: any v* tag)", "git tag vfoo abc123", c, True, None),
+        ("git push HEAD:v-word branch (silent)", "git push origin HEAD:vendor-bump", c, False, None),
+        ("git push non-v tag (silent)", "git push origin keep/wip", c, False, None),
+        ("gh release create (deny)", "gh release create v0.32.0 --draft", c, True, "gh release create"),
+        ("gh release edit publish (deny)", "gh release edit v0.32.0 --draft=false", c, True, None),
+        ("gh release upload --clobber (deny)", "gh release upload v0.32.0 latest.json --clobber", c, True, None),
+        ("gh release delete-asset (deny)", "gh release delete-asset v0.32.0 latest.json", c, True, None),
+        ("gh release delete (deny)", "gh release delete v0.32.0 -y", c, True, None),
+        # docs/build/release.md §0's probe, verbatim: refused, and harmless if not.
+        ("release.md §0 probe (deny)", "gh release delete v0.0.0-no-such-release --yes", c, True, "RELEASE-PATH"),
+        ("gh release -R o/r create (deny)", "gh release -R o/r create v1", c, True, None),
+        ("env-wrapped gh release create (deny)", "GH_REPO=o/r command gh release create v1", c, True, None),
+        ("gh release view (silent)", "gh release view v0.31.0", c, False, None),
+        ("gh release list (silent)", "gh release list --json tagName,isDraft", c, False, None),
+        ("gh release download (silent)", "gh release download v0.31.0 --dir out", c, False, None),
+        ("gh release --help (silent)", "gh release --help", c, False, None),
+        ("gh api -X PATCH releases/id (deny)", "gh api -X PATCH repos/o/r/releases/123 -F draft=false", c, True, "PATCH"),
+        ("gh api implicit POST -f (deny)", "gh api repos/o/r/releases -f tag_name=v1", c, True, "POST"),
+        ("gh api implicit POST --input (deny)", "gh api repos/o/r/releases/1/assets --input a.bin", c, True, None),
+        ("gh api --method=DELETE asset (deny)", "gh api --method=DELETE repos/o/r/releases/assets/9", c, True, None),
+        ("gh api -XDELETE glued (deny)", "gh api -XDELETE /repos/o/r/releases/9", c, True, None),
+        ("gh api {owner}/{repo} placeholder POST (deny)", "gh api repos/{owner}/{repo}/releases -f tag_name=v1", c, True, None),
+        ("gh api approve pending deployment (deny)",
+         "gh api repos/o/r/actions/runs/42/pending_deployments -f state=approved -F 'environment_ids[]=7'", c, True, "deployment"),
+        ("gh api /graphql approveDeployments (deny)",
+         "gh api /graphql -f query='mutation { approveDeployments(input: {}) { clientMutationId } }'", c, True, None),
+        ("gh api https graphql approveDeployments (deny)",
+         "gh api https://api.github.com/graphql -f query='mutation { approveDeployments(input: {}) { x } }'", c, True, None),
+        ("gh api graphql createRef refs/tags/v1 (deny)",
+         "gh api graphql -f query='mutation { createRef(input: {name: \"refs/tags/v0.32.0\"}) { x } }'", c, True, "tag ref"),
+        ("gh api graphql createRef branch (silent)",
+         "gh api graphql -f query='mutation { createRef(input: {name: \"refs/heads/wip\"}) { x } }'", c, False, None),
+        ("gh api graphql query (silent)", "gh api graphql -f query='{ viewer { login } }'", c, False, None),
+        ("gh api graphql updateRef by refId (deny)",
+         "gh api graphql -f query='mutation { updateRef(input: {refId: \"REF_x\", oid: \"abc\", force: true}) { x } }'", c, True, None),
+        ("gh api graphql updateRefs batch (deny)",
+         "gh api graphql -f query='mutation { updateRefs(input: {refUpdates: [{name: \"refs/tags/v1.0.0\"}]}) { x } }'", c, True, None),
+        ("gh api graphql deleteRef (deny)",
+         "gh api graphql -f query='mutation { deleteRef(input: {refId: \"REF_x\"}) { x } }'", c, True, None),
+        ("gh api graphql updateRepositoryRuleset (deny)",
+         "gh api graphql -f query='mutation { updateRepositoryRuleset(input: {repositoryRulesetId: \"RRS_x\", enforcement: DISABLED}) { x } }'", c, True, "release settings"),
+        ("gh api graphql deleteEnvironment (deny)",
+         "gh api graphql -f query='mutation { deleteEnvironment(input: {id: \"EN_x\"}) { x } }'", c, True, None),
+        ("gh api graphql ruleset query (silent)",
+         "gh api graphql -f query='{ repository(owner: \"o\", name: \"r\") { rulesets(first: 5) { nodes { name } } } }'", c, False, None),
+        ("gh release verify (silent)", "gh release verify v0.31.0", c, False, None),
+        ("gh release verify-asset (silent)", "gh release verify-asset v0.31.0 Proxenos.dmg", c, False, None),
+        ("git push origin tag v-word (deny)", "git push origin tag vnext", c, True, None),
+        ("git tag --trailer value (silent)", "git tag -a --trailer v1 keep/x -m m", c, False, None),
+        ("gh variable get (silent)", "gh variable get X", c, False, None),
+        ("gh api DELETE org ruleset (deny)", "gh api -X DELETE orgs/o/rulesets/3", c, True, None),
+        ("gh api graphql approveDeployments (deny)",
+         "gh api graphql -f query='mutation { approveDeployments(input: {}) { clientMutationId } }'", c, True, None),
+        ("curl POST pending_deployments (deny)",
+         "curl -X POST https://api.github.com/repos/o/r/actions/runs/42/pending_deployments -d '{}'", c, True, None),
+        ("gh api POST git/refs refs/tags/v1 (deny)",
+         "gh api repos/o/r/git/refs -f ref=refs/tags/v0.32.0 -f sha=abc", c, True, "tag ref"),
+        ("gh api PATCH git/refs/tags/v1 (deny)",
+         "gh api -X PATCH repos/o/r/git/refs/tags/v0.32.0 -f sha=abc -F force=true", c, True, None),
+        ("gh api DELETE git/refs/tags/v1 (deny)",
+         "gh api -X DELETE repos/o/r/git/refs/tags/v0.32.0", c, True, None),
+        ("gh api POST git/refs branch (silent)",
+         "gh api repos/o/r/git/refs -f ref=refs/heads/wip -f sha=abc", c, False, None),
+        ("gh api GET git/refs/tags/v1 (silent)", "gh api repos/o/r/git/refs/tags/v0.31.0", c, False, None),
+        ("gh api uploads host asset POST (deny)",
+         "gh api -X POST 'https://uploads.github.com/repos/o/r/releases/1/assets?name=latest.json' --input latest.json",
+         c, True, "writes a Release"),
+        # release settings (rr-release-env-10): writes refused, reads pass
+        ("gh api PUT ruleset (deny)", "gh api -X PUT repos/o/r/rulesets/7 --input off.json", c, True, "release settings"),
+        ("gh api DELETE ruleset (deny)", "gh api -X DELETE repos/o/r/rulesets/7", c, True, None),
+        ("gh api POST ruleset implicit (deny)", "gh api repos/o/r/rulesets -f name=x", c, True, None),
+        ("gh api PUT environment (deny)", "gh api -X PUT repos/o/r/environments/desktop-release --input env.json", c, True, None),
+        ("gh api DELETE env branch policy (deny)",
+         "gh api -X DELETE repos/o/r/environments/desktop-release/deployment-branch-policies/3", c, True, None),
+        ("gh api PUT env secret (deny)", "gh api -X PUT repos/o/r/environments/desktop-release/secrets/TAURI_SIGNING_PRIVATE_KEY -f encrypted_value=x -f key_id=1", c, True, None),
+        ("gh api PUT repo secret (deny)", "gh api -X PUT repos/o/r/actions/secrets/APPLE_ID -f encrypted_value=x", c, True, None),
+        ("gh api POST repo variable (deny)", "gh api repos/o/r/actions/variables -f name=X -f value=1", c, True, None),
+        ("gh api PUT org secret (deny)", "gh api -X PUT orgs/o/actions/secrets/APPLE_ID -f encrypted_value=x", c, True, None),
+        ("gh api PATCH org variable (deny)", "gh api -X PATCH orgs/o/actions/variables/X -f value=2", c, True, None),
+        ("gh secret set --env (deny)", "gh secret set --env desktop-release TAURI_SIGNING_PRIVATE_KEY < key", c, True, "gh secret set"),
+        ("gh secret delete (deny)", "gh secret delete APPLE_ID", c, True, None),
+        ("gh secret set -R (deny)", "gh secret -R o/r set APPLE_ID --body x", c, True, None),
+        ("gh variable set (deny)", "gh variable set X --body 1", c, True, None),
+        ("gh variable delete (deny)", "gh variable delete X", c, True, None),
+        ("gh secret list (silent)", "gh secret list", c, False, None),
+        ("gh secret list --env (silent)", "gh secret list --env desktop-release", c, False, None),
+        ("gh variable list (silent)", "gh variable list", c, False, None),
+        ("gh ruleset view (silent)", "gh ruleset view 7", c, False, None),
+        ("gh ruleset check (silent)", "gh ruleset check main", c, False, None),
+        ("gh api GET rulesets (silent)", "gh api repos/o/r/rulesets", c, False, None),
+        ("gh api GET environment (silent)", "gh api repos/o/r/environments/desktop-release", c, False, None),
+        ("gh api GET env secrets (silent)", "gh api repos/o/r/environments/desktop-release/secrets", c, False, None),
+        ("gh api GET repo secrets (silent)", "gh api repos/o/r/actions/secrets", c, False, None),
+        ("gh api GET repo variables (silent)", "gh api repos/o/r/actions/variables", c, False, None),
+        ("gh api GET org secrets (silent)", "gh api orgs/o/actions/secrets", c, False, None),
+        ("gh api GET org-secrets for repo (silent)", "gh api repos/o/r/actions/organization-secrets --jq '.secrets[].name'", c, False, None),
+        ("gh api POST actions/runs rerun (silent: not settings)", "gh api -X POST repos/o/r/actions/runs/42/rerun", c, False, None),
+        # #819 round 1: f1 (shell variables), f8 (GHES), f3 (other HTTP clients)
+        ("git push v$V (deny)", 'V=0.32.0; git push origin "v$V"', c, True, None),
+        ("git push refs/tags/$TAG (deny)", 'git push origin "refs/tags/$TAG"', c, True, None),
+        ("git push tags/${T} (deny)", 'git push origin "tags/${T}"', c, True, None),
+        ("gh api git/refs ref=refs/tags/$TAG (deny)", 'gh api repos/o/r/git/refs -f ref="refs/tags/$TAG" -f sha=abc', c, True, None),
+        ("git push \"$BRANCH\" (silent: the stated known miss)", 'git push -u origin "$BRANCH"', c, False, None),
+        ("gh api GHES releases PATCH (deny)", "gh api -X PATCH https://ghe.example/api/v3/repos/o/r/releases/1 -F draft=false", c, True, None),
+        ("gh api GHES releases GET (silent)", "gh api https://ghe.example/api/v3/repos/o/r/releases", c, False, None),
+        ("curl PATCH release publish (deny)",
+         "curl -X PATCH -H \"Authorization: token $(gh auth token)\" https://api.github.com/repos/o/r/releases/123 -d '{\"draft\":false}'", c, True, "gh api"),
+        ("curl POST git/refs tag (deny)", "curl -X POST https://api.github.com/repos/o/r/git/refs -d '{\"ref\":\"refs/tags/v1\"}'", c, True, None),
+        ("curl upload asset (deny)", "curl --data-binary @latest.json 'https://uploads.github.com/repos/o/r/releases/1/assets?name=latest.json'", c, True, None),
+        ("wget POST rulesets (deny)", "wget --method=PUT https://api.github.com/repos/o/r/rulesets/7", c, True, None),
+        ("http PUT env secret (deny)", "http PUT https://api.github.com/repos/o/r/environments/desktop-release/secrets/X", c, True, None),
+        ("curl GHES releases (deny)", "curl https://ghe.example/api/v3/repos/o/r/releases", c, True, None),
+        ("curl graphql updateRef (deny)",
+         "curl -X POST https://api.github.com/graphql -d '{\"query\":\"mutation { updateRef(input: {}) { x } }\"}'", c, True, None),
+        ("curl GET release read (deny: reads use gh api)", "curl https://api.github.com/repos/o/r/releases/latest", c, True, "gh api"),
+        ("curl issues API (silent)", "curl https://api.github.com/repos/o/r/issues", c, False, None),
+        ("curl non-GitHub releases page (silent)", "curl https://example.com/project/releases/", c, False, None),
+        # #819 delta: d2, d3, d6, d7, d9
+        ("git push origin tag \"$T\" (deny)", 'T=v0.32.0; git push origin tag "$T"', c, True, None),
+        ("gh api PATCH git/refs/tags/$TAG (deny)", 'gh api -X PATCH "repos/o/r/git/refs/tags/$TAG" -f sha=abc -F force=true', c, True, None),
+        ("gh api DELETE git/refs/tags/$TAG (deny)", 'gh api -X DELETE "repos/o/r/git/refs/tags/$TAG"', c, True, None),
+        ("curl :443 release publish (deny)", "curl -X PATCH https://api.github.com:443/repos/o/r/releases/1 -d '{}'", c, True, None),
+        ("curl uppercase host tag ref (deny)", "curl -X POST https://API.GITHUB.COM/repos/o/r/git/refs -d '{}'", c, True, None),
+        # #819 scoped review: h2 (the numeric-id repo path)
+        ("curl POST repositories/<id>/releases (deny)",
+         "curl -X POST https://api.github.com/repositories/123456/releases -d '{}'", c, True, None),
+        ("gh api POST repositories/<id>/releases (deny)",
+         "gh api repositories/123456/releases -f tag_name=v1", c, True, None),
+        ("gh api DELETE repositories/<id> env (deny)",
+         "gh api -X DELETE repositories/123456/environments/desktop-release", c, True, None),
+        ("gh api GET repositories/<id>/releases (silent)", "gh api repositories/123456/releases", c, False, None),
+        ("curl repo named releases (silent)", "curl https://api.github.com/repos/acme/releases/issues", c, False, None),
+        ("curl owner named environments (silent)", "curl https://api.github.com/repos/environments/x/pulls", c, False, None),
+        ("curl graphql branch createRef (silent)",
+         "curl -X POST https://api.github.com/graphql -d '{\"query\":\"mutation { createRef(input: {name: \\\"refs/heads/feat\\\"}) { x } }\"}'", c, False, None),
+        ("curl graphql tag createRef (deny, with the gh api hint)",
+         "curl -X POST https://api.github.com/graphql -d '{\"query\":\"mutation { createRef(input: {name: \\\"refs/tags/v1\\\"}) { x } }\"}'", c, True, "gh api graphql"),
+        ("curl graphql query (silent)", "curl -X POST https://api.github.com/graphql -d '{\"query\":\"{ viewer { login } }\"}'", c, False, None),
+        ("gh api releases GET (silent)", "gh api repos/o/r/releases", c, False, None),
+        ("gh api releases -X GET with -f (silent: explicit GET)", "gh api -X GET repos/o/r/releases -f per_page=5", c, False, None),
+        ("gh api releases --jq (silent)", "gh api repos/o/r/releases/latest --jq .tag_name", c, False, None),
+        ("gh api pending_deployments GET (silent)", "gh api repos/o/r/actions/runs/42/pending_deployments", c, False, None),
+        ("gh api POST elsewhere (silent)", "gh api repos/o/r/issues -f title=x", c, False, None),
+        ("gh pr create (silent)", "gh pr create --title x --body y", c, False, None),
+        ("echo mention of gh release create (silent)", "echo 'later: gh release create v1'", c, False, None),
+        ("heredoc mention of git tag v1 (silent)", "cat > /dev/null <<'EOF'\ngit tag v1\nEOF", c, False, None),
     ]
 
 
@@ -643,7 +1161,7 @@ def run_tests():
                     "hookEventName": "PreToolUse", "permissionDecision": "deny",
                     "permissionDecisionReason": reason}}))
                 ok = (envelope["hookSpecificOutput"]["permissionDecision"] == "deny"
-                      and "! git" in reason)
+                      and ("! git" in reason or "! <the command>" in reason))
                 if ok and must:
                     ok = must in reason
             print("{} {}".format("PASS" if ok else "FAIL", name))
@@ -684,6 +1202,37 @@ def run_tests():
         ]:
             env = dict(os.environ, CLAUDE_PROJECT_DIR=project)
             r = subprocess.run([sys.executable, me, "--global"], input=payload,
+                               capture_output=True, text=True, env=env)
+            got = '"deny"' in r.stdout
+            ok = r.returncode == 0 and got == expect_out
+            print("{} {}".format("PASS" if ok else "FAIL", name))
+            failures += not ok
+        # The release-path rules fire in both scopes (rr-release-env-1 Q2):
+        # the user-scope copy in another repo refuses `gh release create` too.
+        payload = json.dumps({"tool_name": "Bash", "cwd": clean,
+                              "tool_input": {"command": "gh release create v1"}})
+        v1 = os.path.join(root, "v1", ".claude", "hooks")
+        os.makedirs(v1)
+        with open(me) as src, open(os.path.join(v1, HOOK_BASENAME), "w") as dst:
+            dst.write(re.sub(r"(?m)^RELEASE_RULES_VERSION = \d+", "RELEASE_RULES_VERSION = 1", src.read()))
+        lower = os.path.join(root, "lower", ".claude", "hooks")
+        os.makedirs(lower)
+        with open(me) as src, open(os.path.join(lower, HOOK_BASENAME), "w") as dst:
+            dst.write(re.sub(r"(?m)^RELEASE_RULES_VERSION = \d+", "RELEASE_RULES_VERSION = 0", src.read()))
+        old = os.path.join(root, "old", ".claude", "hooks")
+        os.makedirs(old)
+        with open(me) as src, open(os.path.join(old, HOOK_BASENAME), "w") as dst:
+            dst.write(src.read().replace(RELEASE_RULES_MARKER, "PRE_RELEASE_RULES"))
+        for name, args, expect_out, project in [
+            ("release rule, repo scope (deny)", [], True, "bare"),
+            ("release rule, --global with no project copy (deny)", ["--global"], True, "bare"),
+            ("release rule, --global over an OLD project copy (deny: #819 f2)", ["--global"], True, "old"),
+            ("release rule, --global over a LOWER-version project copy (deny: #819 d1)", ["--global"], True, "lower"),
+            ("release rule, --global over a VERSION-1 project copy (deny: #819 h1)", ["--global"], True, "v1"),
+            ("release rule, --global over a current project copy (silent: dedup)", ["--global"], False, "ships"),
+        ]:
+            env = dict(os.environ, CLAUDE_PROJECT_DIR=os.path.join(root, project))
+            r = subprocess.run([sys.executable, me] + args, input=payload,
                                capture_output=True, text=True, env=env)
             got = '"deny"' in r.stdout
             ok = r.returncode == 0 and got == expect_out

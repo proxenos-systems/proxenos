@@ -2,9 +2,9 @@
 # (v1.0/8.6; the Linux AppImage + the both-platforms latest.json land at v1.0/10.4).
 #
 # Separate from ci.yml (which stays fast on every push/PR). This runs
-# only on a version tag (`v*`) or manual dispatch, and produces the
-# Developer ID-signed, notarized DMG with the REAL embedded AVF guest
-# image.
+# only on a version tag (`v*`) and produces the Developer ID-signed,
+# notarized DMG with the REAL embedded AVF guest image, the AppImage, the
+# proxd bundle and latest.json, all on a DRAFT Release.
 #
 # STRUCTURAL: the Linux job builds the guest image (the same
 # assets/macos-guest/build.sh that build.rs runs, but standalone — Linux
@@ -17,9 +17,19 @@
 # the pinned firecracker VMM beside proxd (assets/firecracker-vmm/fetch.sh). The empty-file
 # escape hatch in ci.yml is CI-TEST-ONLY and is never used here.
 #
-# ── Required repository secrets (founder creates these; not in the repo) ──
+# ── Signing secrets: `desktop-release` ENVIRONMENT secrets, never repo secrets ──
+# Operator ruling rr-w1-2 (2026-11-05). A repo secret is readable by any pushed
+# branch's workflow; an environment secret only by a job that names the
+# environment and passes its rules. The operator creates the environment in
+# the repo settings (Settings → Environments → desktop-release) with two rules:
+#   - deployment branches and tags: tags matching `v*` only;
+#   - required reviewer: the operator.
+# Only `release` and `appimage-linux` name it (scripts/ci-gate-table.py pins
+# that), and both wait for the reviewer. `tag-policy` runs first: a
+# production tag (vX.Y.Z) must be on main, or the run stops before the review.
+# Set each secret with `gh secret set --env desktop-release <NAME>`:
 #   APPLE_CERTIFICATE_P12_BASE64   base64 of the Developer ID Application .p12
-#       gh secret set APPLE_CERTIFICATE_P12_BASE64 < <(base64 -i DeveloperID.p12)
+#       gh secret set --env desktop-release APPLE_CERTIFICATE_P12_BASE64 < <(base64 -i DeveloperID.p12)
 #   APPLE_CERTIFICATE_PASSWORD     the .p12 export password
 #   KEYCHAIN_PASSWORD              any value — names the ephemeral CI keychain
 #   APPLE_SIGNING_IDENTITY         e.g. "Developer ID Application: Name (TEAMID)"
@@ -28,25 +38,43 @@
 #   APPLE_TEAM_ID                  the 10-char team id
 #   TAURI_SIGNING_PRIVATE_KEY      minisign private key (contents) for the updater
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD   its password
-#       (signs the .app.tar.gz + .AppImage.tar.gz → the both-platforms latest.json;
-#        the pinned pubkey + endpoint are in tauri.conf.json — see docs/build/updater.md)
+#       (signs the .app.tar.gz + .AppImage.tar.gz with --app-version → the
+#        both-platforms latest.json; the pinned pubkey, endpoint and
+#        requireSignedVersion are in tauri.conf.json — see docs/build/updater.md)
 #
-# NOTE: authored ahead of those secrets existing and not yet run (the
-# account is the founder's, and the org is out of Actions minutes for
-# now). Until the secrets are set the signing step fails fast. The
-# real-signed/notarized DMG used for the acceptance-#7 clean-machine test
-# is built locally with the same scripts/build-app-dmg-macos.sh
-# (SIGN_IDENTITY=… NOTARIZE=1).
+# ── The Release is a DRAFT (operator ruling rr-w1-7) ──
+# One job, updater-manifest, writes the Release, once, as a draft. No client
+# sees it until the operator checks it and publishes it by hand:
+# docs/build/release.md is the procedure, both the check before approving the
+# deployment and the check before publishing. A pre-release tag
+# (vX.Y.Z-rc.N) from a release branch is a rehearsal and is never published.
+# Only the operator tags, approves and publishes: agent sessions act as the
+# operator's GitHub login, so .claude/hooks/git-destructive-guard.py refuses
+# those steps from them.
+#
+# NOTE: no tag run yet. The workflow ran as branch dispatches on 2026-08-20/21
+# (docs/release-engineering-followups.md); those can no longer read the
+# secrets, and the dispatch trigger is gone. The DMG used for acceptance #7
+# and the beta's tester builds are built locally with the same scripts
+# (scripts/build-app-dmg-macos.sh SIGN_IDENTITY=… NOTARIZE=1;
+# scripts/build-app-appimage-linux.sh).
 
 name: Release
 
+# Tag pushes only. No workflow_dispatch: a branch run can't deploy to the
+# `desktop-release` environment, and a dispatch on a tag would re-run the
+# release and create a second draft. A failed tag run uses "Re-run jobs",
+# after the operator deletes every draft for the tag (docs/build/release.md §3).
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:
 
+# Read-only by default: the two jobs that hold signing secrets (`release`,
+# `appimage-linux`) cannot write the Release. Only `updater-manifest`, which
+# holds no secret, gets contents:write, and it makes the ONE Release write: a
+# draft (scripts/ci-gate-table.py pins this split).
 permissions:
-  contents: write # create/upload to the GitHub Release on a tag
+  contents: read
 
 # Preserved from dtolnay/rust-toolchain, which set both of these (when unset)
 # and which the file-driven toolchain step replaced. CARGO_INCREMENTAL is the
@@ -59,7 +87,55 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  tag-policy:
+    # Operator ruling rr-release-env-1 Q1 (2026-11-06): a production tag
+    # (vX.Y.Z) must point at a commit on main; a pre-release tag
+    # (vX.Y.Z-<suffix>, e.g. -rc.1) may come from a release branch and is
+    # never published (docs/build/release.md checks its branch by hand);
+    # anything else fails. Either kind must be exactly v<root Cargo.toml
+    # version> (operator ruling rr-release-env-4), the version latest.json
+    # and the asset names are built from, so an rc tag needs that version
+    # committed on its tree. Every job needs this job, directly or through
+    # another, so a violation fails the run in seconds: before any build,
+    # before the desktop-release review is requested, and before any secret is
+    # exposed. Holds no secret. scripts/ci-gate-table.py runs this step against
+    # fixture repos.
+    name: Tag policy (production tags only from main)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+      - name: Check the tag against the release policy
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME"
+          # Read the version exactly as updater-manifest does for latest.json.
+          VERSION="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] && [[ "$TAG" != "v$VERSION" ]]; then
+            echo "::error::tag $TAG does not match the tree's Cargo.toml version $VERSION; tag v$VERSION, or commit the version first"
+            exit 1
+          fi
+          if [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            git fetch -q --no-tags origin +refs/heads/main:refs/remotes/origin/main
+            if git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "production tag $TAG: $GITHUB_SHA is on main"
+            else
+              echo "::error::production tag $TAG points at $GITHUB_SHA, which is not on main; a release-branch tag needs a pre-release suffix (vX.Y.Z-rc.N)"
+              exit 1
+            fi
+          elif [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$ ]]; then
+            echo "pre-release tag $TAG: CI does not check its branch; the approval check in docs/build/release.md does, and it is never published"
+          else
+            echo "::error::tag $TAG is neither vX.Y.Z nor vX.Y.Z-<pre-release> (build metadata and other shapes are refused)"
+            exit 1
+          fi
+
   guest-image:
+    # Every job waits on the tag policy, so a refused tag fails in seconds.
+    needs: tag-policy
     name: Build AVF guest image (Linux)
     runs-on: ubuntu-latest
     steps:
@@ -122,6 +198,8 @@ jobs:
           if-no-files-found: error
 
   guest-image-firecracker:
+    # Every job waits on the tag policy, so a refused tag fails in seconds.
+    needs: tag-policy
     name: Build Firecracker guest image (Linux)
     # The Linux twin of `guest-image`: appimage-linux embeds it, so the
     # released AppImage's proxd and the standalone proxd bundle offer the
@@ -184,10 +262,13 @@ jobs:
 
   release:
     name: Build + sign + notarize DMG (macOS)
-    needs: guest-image
+    needs: [tag-policy, guest-image]
     # macos-15, not 14: build-app-dmg-macos.sh builds the approval helper,
     # which needs Swift 6 and the macOS 15 SDK.
     runs-on: macos-15
+    # The signing secrets live only in this environment (v* tags, operator
+    # review): see the header.
+    environment: desktop-release
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Rust toolchain (rust-toolchain.toml)
@@ -258,11 +339,6 @@ jobs:
           name: Proxenos-dmg
           path: target/dmg/Proxenos.dmg
           if-no-files-found: error
-      - name: Attach the DMG to the GitHub Release (tags only)
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with:
-          files: target/dmg/Proxenos.dmg
       - name: Build + sign the macOS updater artifact (.app.tar.gz)
         # The notarized .app (left at target/release/bundle/macos by the DMG
         # build), tarred + minisign-signed for tauri-plugin-updater (the updater
@@ -276,9 +352,14 @@ jobs:
           APP="$(find target -type d -name 'Proxenos.app' -path '*bundle/macos*' | head -1)"
           COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/Proxenos.app.tar.gz" \
             -C "$(dirname "$APP")" Proxenos.app
+          # --app-version binds the signature to this release (the trusted
+          # comment gains `version:`), and requireSignedVersion in
+          # tauri.conf.json makes the app refuse a tarball signed for another
+          # version (owed t13/60). Same source as latest.json's version.
+          VERSION="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
           printf '%s' "$TAURI_SIGNING_PRIVATE_KEY" > "$RUNNER_TEMP/updater.key"
           ( cd app && bun tauri signer sign -f "$RUNNER_TEMP/updater.key" \
-              "$RUNNER_TEMP/Proxenos.app.tar.gz" )
+              --app-version "$VERSION" "$RUNNER_TEMP/Proxenos.app.tar.gz" )
           rm -f "$RUNNER_TEMP/updater.key"
       - name: Upload the macOS updater artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -290,6 +371,8 @@ jobs:
           if-no-files-found: error
 
   bundle-sbom:
+    # Every job waits on the tag policy, so a refused tag fails in seconds.
+    needs: tag-policy
     # The SPDX document every proxd bundle carries, made HERE and nowhere else.
     # `cargo install` builds cargo-sbom and its whole dependency tree from
     # crates.io and runs their build scripts; a job that holds `id-token:
@@ -329,14 +412,15 @@ jobs:
 
   appimage-linux:
     name: Build + sign AppImage (Linux)
-    needs: [guest-image-firecracker, bundle-sbom]
+    needs: [tag-policy, guest-image-firecracker, bundle-sbom]
     runs-on: ubuntu-22.04
-    # Job-scoped: the workflow default is contents:write for the Release
-    # upload, and attesting the proxd bundle needs the two OIDC/attestation
-    # scopes on top. Granted here rather than workflow-wide so the macOS and
-    # manifest jobs keep the narrower set.
+    environment: desktop-release
+    # Job-scoped: attesting the proxd bundle needs the two OIDC/attestation
+    # scopes on top of the read-only default. No contents:write: this job
+    # holds the updater key, so it never writes the Release (updater-manifest
+    # attaches its outputs).
     permissions:
-      contents: write
+      contents: read
       id-token: write
       attestations: write
     steps:
@@ -474,13 +558,14 @@ jobs:
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: ${{ env.PROXD_BUNDLE }}
-      - name: Attach the proxd bundle to the GitHub Release (tags only)
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+      - name: Upload the proxd bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          files: |
+          name: proxd-bundle-linux
+          path: |
             ${{ env.PROXD_BUNDLE }}
             ${{ env.PROXD_BUNDLE }}.sha256
+          if-no-files-found: error
       - name: Upload the AppImage + updater artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -490,21 +575,34 @@ jobs:
             target/release/bundle/appimage/*.AppImage.tar.gz
             target/release/bundle/appimage/*.AppImage.tar.gz.sig
           if-no-files-found: error
-      - name: Attach the AppImage to the GitHub Release (tags only)
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with:
-          files: |
-            target/release/bundle/appimage/*.AppImage
-            target/release/bundle/appimage/*.AppImage.tar.gz
 
   updater-manifest:
-    name: Assemble + attach latest.json
+    # The workflow's ONE Release write, as a draft: every asset goes up in a
+    # single call after both signing jobs succeed. Not atomic: the action
+    # creates the draft, then uploads asset by asset, so a failed upload leaves
+    # a partial draft, and the operator deletes it before "Re-run jobs"
+    # (docs/build/release.md §3). One call
+    # matters because the action finds an existing release with
+    # getReleaseByTag, which never returns a draft: draft uploads from several
+    # jobs would each create their own draft. Holds no secret, so it needs no
+    # environment. The operator checks the draft and publishes it by hand
+    # (docs/build/release.md); until then no client sees latest.json.
+    name: Assemble latest.json + create the draft Release
     needs: [release, appimage-linux]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: Proxenos-dmg
+          path: dist/dmg
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: proxd-bundle-linux
+          path: dist/proxd
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: Proxenos-macos-updater
@@ -532,7 +630,18 @@ jobs:
                           "linux-x86_64":{signature:$ls,url:$lu} }}' \
             > latest.json
           cat latest.json
-      - name: Attach latest.json to the GitHub Release
+      - name: Create the draft Release with every asset
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
-          files: latest.json
+          draft: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/dmg/Proxenos.dmg
+            dist/macos/Proxenos.app.tar.gz
+            dist/macos/Proxenos.app.tar.gz.sig
+            dist/linux/*.AppImage
+            dist/linux/*.AppImage.tar.gz
+            dist/linux/*.AppImage.tar.gz.sig
+            dist/proxd/*.tar.zst
+            dist/proxd/*.tar.zst.sha256
+            latest.json
