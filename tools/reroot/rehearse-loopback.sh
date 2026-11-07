@@ -119,6 +119,8 @@ entitlement_denied() { # endpoint, reason, from line
   tail -n +"$3" "$EVENTS" 2>/dev/null | jq -e --arg e "$1" --arg d "$2" \
     'select(.event == "entitlement_deny" and .endpoint_id == $e and .detail == $d)' >/dev/null
 }
+# The second file is absent or differs from the first.
+not_same_file() { ! cmp -s "$1" "$2"; }
 mark() { if [ -f "$EVENTS" ]; then echo $(($(wc -l < "$EVENTS") + 1)); else echo 1; fi; }
 # A seat log's line offset, and a fixed-string match on one line after it.
 seat_mark() { if [ -f "$RUN/seat$1.log" ]; then echo $(($(wc -l < "$RUN/seat$1.log") + 1)); else echo 1; fi; }
@@ -311,9 +313,10 @@ step "8. the forgotten clear: seat2 switched but KEEPING its A voucher"
 # unreachable: the WARN, agora's `missing voucher` deny, admission in
 # neither slot, the cache gone. 8b puts the A voucher back again and, with
 # B comp'd and the service reachable, asserts in that one boot the WARN
-# again and admission in B's slot (the boot refresh mints B's voucher), not
-# A's. The runbook §8.3 / §15 step 8 cite this step. Not re-measured here: a
-# proxd without R4b (future/0215 holds its pre-R4b measurement). The switch
+# again, admission in B's slot (the boot refresh mints B's voucher), the A
+# voucher gone from the cache, and no admission in A's. The runbook §8.3 /
+# §15 step 8 cite this step. Not re-measured here: a proxd without R4b
+# (future/0215 holds its pre-R4b measurement). The switch
 # still clears the voucher, for those.
 stop_seat 2
 "$KITS/kit-capture.sh" --state-dir "$W/seat2" --kit-root "$W/kits2" > "$RUN/kit2-capture.log"
@@ -336,13 +339,16 @@ if allowed_in "$EP2" "$HASH_B" "$from"; then die "8a: seat2 reached slot B with 
 ok "8a: no admission in slot A or slot B after the restart"
 stop_seat 2
 cp "$RUN/seat2-config.reachable" "$W/seat2/config.toml"
-cp "$KIT2"/displaced-switch-*/voucher "$W/seat2/mesh/voucher.b64" # forgotten again
+A_VOUCHER2=$(find "$KIT2" -path '*/displaced-switch-*/voucher' | head -n 1)
+cp "$A_VOUCHER2" "$W/seat2/mesh/voucher.b64" # forgotten again
 from=$(mark)
 log_from=$(seat_mark 2)
 start_seat 2
 wait_for 60 "8b: seat2 (A voucher cached again) withheld it at its first bind" \
   seat_logged 2 "$log_from" "the cached relay voucher is not presented at the first bind" '"it names another mesh root"'
 wait_for 60 "8b: B comp'd and the service reachable, seat2 (A voucher withheld): admitted in slot B" allowed_in "$EP2" "$HASH_B" "$from"
+wait_for 30 "8b: the re-planted A voucher left seat2's cache (removed or replaced)" \
+  not_same_file "$A_VOUCHER2" "$W/seat2/mesh/voucher.b64"
 if allowed_in "$EP2" "$HASH_A" "$from"; then die "8b: seat2 was admitted in slot A after this restart"; fi
 ok "8b: no slot-A admission after the restart"
 
