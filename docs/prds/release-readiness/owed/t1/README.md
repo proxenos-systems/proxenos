@@ -16,7 +16,7 @@
 
 **[06](./06-the-relay-swaps-config-paths-are-unverified.md)** The relay swap's config paths are unverified — Owed · defect · medium · later-phase.
 
-<!-- owed/release-readiness/t1/07: unfiled -->
+**[07](./07-820s-last-review-round-minors.md)** #820's last review rounds: minors in the re-root runbook, the rehearsal and the T1-03 record — Owed · defect · low · second-opinion.
 
 <!-- owed/release-readiness/t1/08: unfiled -->
 
