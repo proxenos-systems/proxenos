@@ -62,6 +62,10 @@ Field meanings:
 | rr-rulings-ledger-3 | 2026-11-06 | Arbiter: the ledger gains a `partly superseded by <id>` status for a ruling that replaces only part of an earlier one, with Supersedes naming the replaced part; a row-only entry carries its status as the Decision cell's leading marker; every id an entry names has its own entry. [§](#rr-rulings-ledger-3--a-status-for-partial-supersession) | the ledger's first PR |
 | grant-plane-ci-9 | 2026-11-05 | Arbiter: a union merge's added blank separator or structural delimiter, which carries no content, is accepted and named in the merge message; any other new line stays zero-tolerance. [§](#grant-plane-ci-9--a-union-merge-may-add-bare-separator-lines) | #808 |
 | grant-plane-ci-6 | 2026-11-05 | Spent. Arbiter: triaged #808's delta review: the shared disk-cleanup lines gain a row in the existing CI gate-table lint, the cleanup step stays as it is with corrected comments, five findings patched and three not changed, and an owed item records the self-hosted runner's disk floor (owed t13/58). | #808 |
+| rr-beta2-sync-8 | 2026-11-05 | Spent. Arbiter: all nine findings of #817's first review concern beta-2's existing content, so none is changed in the sync; a MAJOR suspends the sync's merge words only when it is in what the PR changes; two re-root runbook findings go to the operator, and the rest become owed items or notes. | beta-2 78cfe913 (reaches main with #759) |
+| rr-beta2-sync-4 | 2026-11-05 | Spent. Arbiter: the splice proof held. The arbiter's own condition is corrected: a splice run reads dirty by construction, because the patch is the dirt, so what counts is a clean control at the head, the splice at the same head with its patch cited, and the file restored afterwards. | beta-2 78cfe913 (reaches main with #759) |
+| rr-beta2-sync-3 | 2026-11-05 | Spent. Arbiter: a Re-verified trailer inherited from main, which `touched` refuses once the sync range carries it, is re-proved by a fresh splice of the pin's own claim and an empty signed trailer commit, with the prediction frozen before any run. | beta-2 78cfe913 (reaches main with #759) |
+| rr-beta2-sync-1 | 2026-11-05 | Spent. Arbiter: the operator's relayed words count as merge words for the main-into-beta-2 sync sub-PR only, at its builder-declared final head, under stated conditions (green lanes, review closed under the cap, no MAJOR); the operator then confirmed the pre-approval explicitly. | beta-2 78cfe913 (reaches main with #759) |
 | advlane-15 | 2026-11-04 | Operator: future/0325's entitlementd check refuses any crypto-bigint older than 0.7.10, not only 0.5.x; the arbiter approved the delta round's six other fixes. [§](#advlane-15--0325s-check-refuses-any-crypto-bigint-older-than-0710) | #809 |
 | advlane-14 | 2026-11-04 | Operator: future/0325's strings check states version floors (crypto-bigint 0.7.10 or later, tokio 1.53.3 or later) instead of exact versions; the arbiter approved the round's six other fixes. [§](#advlane-14--0325s-version-check-accepts-a-later-build) | #809 |
 | advlane-7 | 2026-11-04 | Operator: after the tauri-plugin-dialog 2.8.4 bump, the Linux folder picker is checked on KDE and GNOME as a release-checklist gate, not before merge (future/0326). [§](#advlane-7--the-linux-folder-picker-is-checked-on-kde-and-gnome-before-release) | #807; applied in #809 |
@@ -91,6 +95,22 @@ Field meanings:
 | grant-plane-3 | 2026-11-04 | Operator: a coord-publish that drops a member exits non-zero naming the durable step unless `--durable-confirmed` is passed, and `--voucher` is in scope. [§](#grant-plane-3--a-revoking-publish-is-loud) | #808 |
 | grant-plane-2 | 2026-11-04 | Operator: `compose-request --new` never mints a seat's keys silently: it refuses unless minting is asked for, and checks every seat before it writes any key. [§](#grant-plane-2--the-composer-never-mints-a-seat-key-silently) | #808 |
 | rr-avf-harness-image-27 | 2026-11-04 | Spent. Arbiter: proceed on the harness image's live splice batch, with the batch's inputs frozen by hash before the added control runs and a clean-tree control cited as a stored run; the record is built in-tree after merging main into the branch. | #804 |
+| rr-b20-record-12 | 2026-11-04 | Spent. Arbiter: triaged #805's last delta: eight patches in one fix commit (the leftover refusal also walks object keys, roots and homes sort together longest first, the self-test uses a fixed local home, the splices are checked in), and the local home's substring refusal stays fail-closed with a workaround note in owed t13/50; no further round. | #805 |
+| rr-b20-record-11 | 2026-11-04 | Operator: the local home is always shortened and checked and `--home` adds further homes, and the README's separator parenthesis allows a backslash only for a drive or UNC path; the arbiter approved the round's other patches. [§](#rr-b20-record-11--the-local-home-always-counts) | #805 |
+| rr-b20-record-10 | 2026-11-04 | Operator: accepted the replacement shortening sentence for the evidence README, and its two behaviour changes (a path after a space is now refused; a root or home in JSON's escaped-slash spelling is now shortened). [§](#rr-b20-record-10--the-shortening-sentence-for-decoded-values) | #805 |
+| rr-b20-record-9 | 2026-11-04 | Operator: the verdicts tool shortens decoded string values with a path-aware prefix check instead of matching boundaries in the JSON text; owed t13/50 stays filed at low as the class record. [§](#rr-b20-record-9--shorten-decoded-values-not-the-json-text) | #805 |
+| rr-b20-record-8 | 2026-11-04 | Superseded by rr-b20-record-9. Operator: the deny-list boundary, which still rewrote a home inside paths holding other characters, is replaced by an allow-list (shorten only at a string start or after whitespace, `=` or `:`) in one new commit. | #805 |
+| rr-b20-record-7 | 2026-11-04 | Partly superseded by rr-b20-record-8. Arbiter: approved the record commit; a pre-existing bug that rewrote a named home inside a longer path is fixed in this PR (its lookbehind boundary was later replaced), the `--home` trailing-separator strip is dropped, and the remaining boundary edges are filed as owed t13/50. | #805 |
+| rr-b20-record-6 | 2026-11-04 | Spent. Arbiter: approved the `--home` commit's message; the verifier's patch, predictions and README are checked in with the record commit. | #805 |
+| rr-b20-record-5 | 2026-11-04 | Arbiter: `evidence.mjs verdicts` gains a repeatable `--home` flag so one record can cite runs from two hosts; the operator accepted its README sentence, and owed t13/47 stays open, narrowed. [§](#rr-b20-record-5--verdicts-takes-a-repeatable-home-flag) | #805 |
+| rr-b20-record-3 | 2026-11-04 | Spent. Arbiter: the live verifier batch's patches and predictions are checked in as the T13k record's splice transcripts, with a README giving each patch's hash and the runs it was applied in. | #805 |
+| rr-b20-record-2 | 2026-11-04 | Spent. Operator: the T13k record is one close-text block in the release-readiness PRD after T13j, covering #801's F2, F6, F7 and F10 and their nine runs; F9's AVF arm stays out. | #805 |
+| rr-b20-record-1 | 2026-11-04 | Spent. Arbiter: greenlit the T13k record plan (docs and records only), conditional on the operator's ruling on the record's form, plus a dated line under T13g's notes; F9's AVF arm stays out unless the operator picks it. | #805 |
+| rr-crypto-bigint-7 | 2026-11-04 | Spent. Arbiter: of five evidence pins the p256 0.14 migration touched, one rename is re-verified mechanically and the rest by a fresh non-author verifier's splices; the Re-verified trailers ride their own commit, pushed before the review. | #807 |
+| rr-crypto-bigint-5 | 2026-11-04 | Operator: a cargo-deny bans guard allows the 0.13 curve stack only along ssh-key's route, and CI's cargo-deny step checks bans, because the RUSTSEC-2026-0387 ignore is keyed by id alone. [§](#rr-crypto-bigint-5--a-bans-guard-pins-the-0387-route-to-ssh-key) | #807 |
+| rr-crypto-bigint-4 | 2026-11-04 | Operator: accepted the deny.toml reason line for the RUSTSEC-2026-0387 ignore with a session label removed, and the builder places the advisory-table row; the arbiter approved the other commit messages. [§](#rr-crypto-bigint-4--the-0387-ignores-reason-line) | #807 |
+| rr-crypto-bigint-3 | 2026-11-04 | Operator: entitlementd moves to x509-cert 0.3 so its p384 can take 0.14. Arbiter: tokio 1.53.3's deprecated AsyncFd constructors become the unsafe register calls, except at the Firecracker site. [§](#rr-crypto-bigint-3--entitlementd-on-x509-cert-03-and-the-asyncfd-migration) | #807 |
+| rr-crypto-bigint-1 | 2026-11-04 | Operator: RUSTSEC-2026-0387 is answered by moving p256, p384 and p521 to 0.14 wherever declared, with ssh-key staying 0.6.7; the other Rust advisories fold into the same PR per crate family. [§](#rr-crypto-bigint-1--the-p256-family-moves-to-014) | #807 |
 | rr-avf-harness-image-24 | 2026-11-03 | Spent. Arbiter: all seven findings of #804's last delta fixed as proposed; the exit flush's sub-second assert is withdrawn because a measured flush reached 636 ms, and a number below a measured maximum is no bound. | #804 |
 | rr-avf-harness-image-21 | 2026-11-03 | Operator: the post-start check claims only that the judged file is held (by the framework, barring a same-uid holder of its descriptor), in both the invariant and the VM-backends headline. [§](#rr-avf-harness-image-21--the-post-start-check-claims-a-held-file) | #804 |
 | rr-avf-harness-image-18 | 2026-11-03 | Operator: the harness image's never-release bullet gains one clause pointing at AVF's release-before-attach carve-out. [§](#rr-avf-harness-image-18--the-never-release-bullet-points-at-the-avf-carve-out) | #804 |
@@ -102,6 +122,18 @@ Field meanings:
 | rr-avf-harness-image-5 | 2026-11-03 | Operator: the format probe showed the framework reads container metadata from the image's content, so #804 lands with the switch off, the finding becomes an owed item, and the probe stays an opt-in measurement. [§](#rr-avf-harness-image-5--content-probing-keeps-the-avf-switch-off) | #804 |
 | rr-avf-harness-image-4 | 2026-11-03 | Spent. Arbiter: approved two commits; the flaky late-dispatch wall-clock test, reordered to count the audit after joining its supervisor, ships first as its own small PR, and a changed test body needs a splice rather than a mechanical re-verification. | #802 |
 | rr-avf-harness-image-1 | 2026-11-03 | Operator: the AVF harness image attaches by path with explicit full sync and automatic caching, plus a content-probe measurement, behind a switch that ships off. Arbiter: greenlit the plan and ordered a verify-after-start check. [§](#rr-avf-harness-image-1--the-avf-harness-image-attach-shape) | #804 |
+| rr-cited-run-verdicts-15 | 2026-11-03 | Superseded by rr-b20-record-10. Operator: approved the README sentence on the shortening's cost: a root or home is shortened only before a separator or the string's end, any other occurrence is refused, and such a run must be re-run from a differently named tree. | #799 |
+| rr-cited-run-verdicts-14 | 2026-11-03 | Spent. Arbiter: approved the extra round's fail-closed revert (the home pattern unanchored again, shortening only before a separator or the string's end, any other occurrence refused) and stated the record's weakly graded runs as a deviation; no further round. | #799 |
+| rr-cited-run-verdicts-12 | 2026-11-03 | Spent. Arbiter: approved all of #799's delta patches, including per-line checks for every verdicts file beside an open record's own. Operator: one more review round past the cap, limited to the delta's fixes. | #799 |
+| rr-cited-run-verdicts-10 | 2026-11-03 | Spent. Arbiter: approved the fix for a collector that accepted only met runs (panoptest's show exits with the stored verdict's code), on condition that the control is re-run on a clean tree. | #799 |
+| rr-cited-run-verdicts-9 | 2026-11-03 | Spent. Arbiter: approved two commits with a clause-placement fix; the fix went into a new commit rather than an amend, because cited runs record the earlier head. | #799 |
+| rr-cited-run-verdicts-8 | 2026-11-03 | Operator: four fail-closed checks on the verdicts files, each with a one-clause README edit; the arbiter approved the round's patches. [§](#rr-cited-run-verdicts-8--four-fail-closed-checks-on-the-verdicts-files) | #799 |
+| rr-cited-run-verdicts-3 | 2026-11-03 | Operator: the five texts describing the verdicts step stand as drafted and cite operator-approved wording. [§](#rr-cited-run-verdicts-3--the-verdicts-wording-is-operator-approved) | #799 |
+| rr-cited-run-verdicts-1 | 2026-11-03 | Arbiter: a record's cited runs' verdicts are copied into its evidence directory by `evidence.mjs verdicts`, and validate refuses a missing or wrong line. Operator: owed t9/04 is Fixed in this PR, and the surviving older run data is salvaged. [§](#rr-cited-run-verdicts-1--cited-runs-verdicts-travel-with-their-record) | #799 |
+| rr-discriminate-doc-8 | 2026-11-03 | Spent. Arbiter: triaged #800's first review: a dated note under T13h's now-stale close text, fuzz.sh's instrument ending filed as an owed item, and a CI step that runs the doctest instrument's table suite. | #800 |
+| rr-discriminate-doc-5 | 2026-11-03 | Arbiter: the doctest instrument refuses a filter that is empty or holds whitespace, before cargo runs. [§](#rr-discriminate-doc-5--a-doctest-filter-is-one-non-empty-token) | #800 |
+| rr-discriminate-doc-3 | 2026-11-03 | Operator: both MAJORs are fixed in #800: every libtest result line is summed, and the table suite tells a signal death from an exit code. [§](#rr-discriminate-doc-3--every-libtest-result-line-counts) | #800 |
+| rr-discriminate-doc-1 | 2026-11-03 | Arbiter: a doctest instrument fault prints its INSTRUMENT line and kills the script with SIGKILL, so panoptest records an instrument error instead of VIOLATED. [§](#rr-discriminate-doc-1--a-doctest-instrument-fault-kills-itself) | #800 |
 | rr-avf-port-s3-18 | 2026-11-02 | Operator: two docs edits fold into #796 as one more commit without another review round: AVF's pointer in the VM-backends rules and a dated sentence on owed t4/09's gate. [§](#rr-avf-port-s3-18--avf-loads-the-vm-backends-rules) | #796 |
 | rr-avf-port-s3-15 | 2026-11-02 | Operator: cited run verdicts are copied into the record's own evidence by an in-repo step (owed t9/04's fix), not kept alive by raising retention. Arbiter: the record's two-commit shape and one owed item for the unanswered live questions. [§](#rr-avf-port-s3-15--cited-run-verdicts-are-copied-into-the-record) | #796 |
 | rr-avf-port-s3-14 | 2026-11-02 | Spent. Operator: owed t4/09 stays open with a dated note correcting its premise (its subject is the unmerged AVF harness-image branch), reversing a same-day close as not applicable; the note rode the record commit. | #796 |
@@ -147,6 +179,7 @@ Field meanings:
 | rr-avf-binding-spike-2 | 2026-10-30 | Spent. Arbiter: approved the spike's local commit and put its findings in-tree as two tracked items. Operator: left the FFI home to the port's plan and chose to file the leak now and fix the vendored crate first; that fix was later tabled for the port, and the leak was filed as future/0323. | #793 |
 | rr-avf-binding-spike-1 | 2026-10-30 | Spent. Arbiter: greenlit the AVF binding spike plan; every framework call, state() included, goes on the VM's queue, with no upstream contact and libkrun screened but not prototyped. | #793 |
 | rr-avf-binding-spike-1a | 2026-10-30 | Spent. Arbiter: accepted a plan addendum adding a ninth contract point, per-VM completion handling, and a run that starts two VMs concurrently. | #793 |
+| rr-egress-hardening-24 | 2026-10-30 | Spent. Arbiter: the operator's merge words for #787 carry over to a new final head that merges main and resolves the two index files as a pure union, on conditions (only those files differ from the clean auto-merge, CI green, validate, touched and lint green, a signed merge naming the resolution). | #787 |
 | rr-audit-attribution-16 | 2026-10-29 | Spent. Arbiter: approved the round-1 fix commit; a failed revocation walk still moving the generation is left as a named residual in future/0156 (a spurious re-check, never a missed one), not an owed item. | #788 |
 | rr-audit-attribution-13 | 2026-10-29 | Operator: the egress requester rides as a field on EgressOp and is never matched against a binding; the trait signature does not change. [§](#rr-audit-attribution-13--the-egress-requester-rides-on-egressop) | #790 |
 | rr-audit-attribution-11 | 2026-10-29 | Spent. Arbiter: future/0155's status stays Open in the as-built commit and flips to Resolved in the commit that cites the discriminating splice runs, because Resolved claims proved pins. | #788 |
@@ -156,6 +189,21 @@ Field meanings:
 | rr-audit-attribution-4 | 2026-10-29 | Superseded by rr-audit-attribution-7. Operator: a revocation and its audit row commit in one transaction, with a new lock order; reopened the same day when its premise proved wrong. | #788 |
 | rr-audit-attribution-3 | 2026-10-29 | Operator: a revocation row takes its user from the capability's owner and its session from the argument; no trait signature change. [§](#rr-audit-attribution-3--a-revocation-row-names-the-capability-owner) | #788 |
 | rr-audit-attribution-2 | 2026-10-29 | Operator: a failed created append on AVF and HCS unregisters egress, forfeits the pending handshake and closes the VM. [§](#rr-audit-attribution-2--a-failed-created-append-rolls-the-vm-tiers-back) | #788 |
+| rr-egress-hardening-20 | 2026-10-29 | Spent. Arbiter: triaged #787's delta: the mesh-shape rule still judging the whole policy at update is stated as a residual and filed as an owed item, with no code change; the other findings fixed or not changed as proposed. | #787 |
+| rr-egress-hardening-18 | 2026-10-29 | Operator: rr-egress-hardening-16's refusal of an un-opted private IP literal at the write doors is reverted; LAN literals are judged at dial, so register-then-opt-in works for every row type. [§](#rr-egress-hardening-18--lan-literals-are-judged-at-dial-not-at-the-write-door) | #787 |
+| rr-egress-hardening-17 | 2026-10-29 | Operator: an egress CONNECT whose name fails to resolve answers 502, as before #787, with its audit row unchanged. [§](#rr-egress-hardening-17--a-dns-resolution-failure-answers-502) | #787 |
+| rr-egress-hardening-16 | 2026-10-29 | Arbiter, confirmed by the operator: at the update door only the destinations an update adds or changes are judged, and closed phase-3 close texts get dated as-built notes. [§](#rr-egress-hardening-16--an-update-judges-only-what-it-adds-or-changes) | #787 |
+| rr-egress-hardening-14 | 2026-10-29 | Spent. Arbiter, confirmed by the operator: a direct recipe can no longer reach a model server on the host's loopback through egress; the AVF live probe asserts the typed registration refusal, future/0016 gets a dated note naming the two routes (the broker, or a server on the host's LAN address with the private opt-in), and the changelog discloses it. | #787 |
+| rr-egress-hardening-13 | 2026-10-29 | Operator: a NAT64 address whose embedded IPv4 is private is classed private, and the eight normative wording items land as drafted; the arbiter greenlit the plan, the allow-private edit path and the re-check of a revoke during resolution. [§](#rr-egress-hardening-13--the-egress-hardening-plan-nat64-and-wording) | #787 |
+| rr-egress-hardening-8 | 2026-10-29 | Operator: a literal always-deny IP and `localhost` or `*.localhost` are refused at the write doors, never at decode; stored rows still decode and the dial floor refuses them. [§](#rr-egress-hardening-8--the-write-doors-refuse-loopback-literals-and-localhost) | #787 |
+| rr-egress-hardening-7 | 2026-10-29 | Operator: the proxy resolves a name after the policy checks and before the `allowed` row, a denied address is a 403, and two new reason strings are registered. [§](#rr-egress-hardening-7--resolve-once-before-allowed-two-new-reasons) | #787 |
+| rr-egress-hardening-6 | 2026-10-29 | Operator: private ranges are refused unless the destination opts in through a new per-destination field, absent meaning deny; the fleet census runs before merge. [§](#rr-egress-hardening-6--a-per-destination-private-address-opt-in) | #787 |
+| rr-egress-hardening-4 | 2026-10-29 | Operator: the always-deny address set is loopback, link-local, unspecified, multicast and broadcast, with their mapped and NAT64 forms, and any denied address in an answer refuses the whole CONNECT. [§](#rr-egress-hardening-4--the-always-deny-address-set) | #787 |
+| rr-egress-hardening-1 | 2026-10-29 | Operator: the policy matcher applies the host grammar, the CONNECT parser stays loose, and a malformed host gets an audited 403. [§](#rr-egress-hardening-1--the-matcher-applies-the-host-grammar) | #787 |
+| rr-endpoint-503-8 | 2026-10-29 | Spent. Arbiter: a failed registry read during the backend-down check answers 500 again instead of 404, because the endpoint cannot tell a model that never existed from one that is restarting; owed t13/29 quotes its three texts exactly. | #786 |
+| rr-endpoint-503-5 | 2026-10-29 | Arbiter: a keyed local backend whose credential fails also answers 503 until fixed. Operator: the 503 message names a refused credential, and recording the probe failure's cause is owed. [§](#rr-endpoint-503-5--a-refused-credential-also-answers-503) | #786 |
+| rr-endpoint-503-4 | 2026-10-29 | Arbiter, confirmed by the operator: the empty-catalog fix leaves #786 for owed t13/29, a hosted backend never counts as down, and a merge-refused peer view stays 404. [§](#rr-endpoint-503-4--the-empty-catalog-fix-is-dropped-hosted-never-counts) | #786 |
+| rr-endpoint-503-2 | 2026-10-29 | Operator: a model on a known-but-down backend answers 503 with Retry-After, never 404, in the approved invariant wording; the arbiter greenlit the plan and its scope questions. [§](#rr-endpoint-503-2--a-known-but-down-backend-answers-503) | #786 |
 | app-id-root-13 | 2026-10-26 | A naming matter, recorded neutrally. | #765 (reaches main with #759) |
 | app-id-root-11 | 2026-10-26 | A naming matter, recorded neutrally. | #765 (reaches main with #759) |
 | app-id-root-9 | 2026-10-26 | A naming matter, recorded neutrally. | #765 (reaches main with #759) |
@@ -166,10 +214,19 @@ Field meanings:
 | t13-04s-5 | 2026-10-26 | Spent. Arbiter: the tunnel close-duration gap across a host suspend is filed as owed t13/16 with the code untouched; the operator chose to run the optional mac-dev arm. | #769 |
 | t13-04s-1 | 2026-10-26 | Spent. Arbiter: t13/04's suspend measurement uses an uncommitted in-process test rig instead of a scratch proxd, and the record says so. | #769 |
 | owed-t11-01-1 | 2026-10-25 | Operator: Firecracker destroy signals and observes the VMM through a pidfd kept from spawn; a cgroup kill stays a follow-on tied to the jailer trigger. [§](#owed-t11-01-1--firecracker-destroy-uses-a-pidfd) | #762 |
+| rr-beta-refresh-1 | 2026-10-25 | Spent. Arbiter: greenlit refreshing the beta branch by a replacement PR (a signed merge of main, superseding #587); the text states the code's 90-day member-cert default with a dated note that the last ceremony minted 30-day certs, and a comment that becomes true only after the merge is classified in the sweep. | beta-2 ca338fe1 (reaches main with #759) |
+| rr-emudhra-s2-1 | 2026-10-25 | Spent. Operator: the arm64-under-qemu guest build on odin, run with rootless podman behind a docker shim, counts as the result with the engine deviation recorded; Docker parity stays unmeasured until the next main dispatch or release. | #718 |
+| rr-emudhra-s3-1 | 2026-10-25 | Spent. Operator: the HCS leg's in-guest checks (the node version and the trust-check re-run) come from an uncommitted scratch probe test on mjolnir's copy only, disclosed in the leg, beside the unmodified stock HCS live tests. | #718 |
+| rr-emudhra-s4-1 | 2026-10-25 | Spent. Operator: the AVF leg re-runs on mac-dev against the emulated arm64 guest image built on odin, with no CI dispatch; the record names both runs and both image hashes. | #718 |
 | gortyn-8.5-16 | 2026-10-22 | Arbiter: a closed close text and its record are amended by a dated note, never rewritten; the closed gortyn/8.3 headline stays as it closed. [§](#gortyn-85-16--closed-close-texts-change-by-dated-note-only) | #733 (reached main with #619); applied in #762 |
 | odingc-5 | 2026-10-21 | Spent. Arbiter: owed t7/17's severity is medium; t7/04's Kind stays, its reclassification left to the operator's close triage. | #703 |
 | odingc-2 | 2026-10-21 | Spent. Arbiter: owed t7/04 is amended with the fleet gate's measured false reds, and a new owed t7/17 records the test fixture's stale-image fallback; docs only. | #703 |
 | r2-2 | 2026-10-20 | Operator: AVF sync-mode results are labelled VM-kill only, and a host-crash durability test runs on fulla before release (owed t4/09, Gate RELEASE). [§](#r2-2--the-avf-sync-mode-host-crash-test-runs-on-fulla-before-release) | #701 |
+| rr-exec-lifecycle-18 | 2026-10-20 | Spent. Arbiter: the T13c record commit corrects t13/03's close text and t7/08's owed line with the second sweep's data (at 0 ms one stop lost its SIGTERM and the SIGKILL caught it one grace later); t7/08 stays owed at low severity. | #699 |
+| rr-exec-lifecycle-14 | 2026-10-20 | Spent. Operator: the four frozen-registry notes stay as approved, and owed t13/03 gains one dated, paraphrased line recording the ruling they cite, so the citation resolves. | #699 |
+| rr-exec-lifecycle-11 | 2026-10-20 | Operator: the four frozen-registry sentences gain a dated note for the new sibling method. Arbiter, not vetoed: a client that half-closes its write side mid-exec is treated as gone, disclosed. [§](#rr-exec-lifecycle-11--frozen-registry-notes-and-the-half-close-disclosure) | #699 |
+| rr-exec-lifecycle-8 | 2026-10-20 | Spent. Arbiter: t13/03's evidence adds one daemon end-to-end test per platform that kills the real CLI during a long exec and checks the session closes well before the wall, on the Linux container tier, macOS AVF and Windows HCS. | #699 |
+| rr-exec-lifecycle-2 | 2026-10-20 | Operator: a client that dies during a sync exec stops that exec through a sibling registry method, with a new audit reason, a new close reason for a mid-exec request, and the same stop at daemon shutdown. [§](#rr-exec-lifecycle-2--a-dead-client-stops-its-sync-exec) | #699 |
 | rr-avf-harness-image-3 | — | Source not recovered. | #804 |
 
 ## Rulings
@@ -292,7 +349,7 @@ Field meanings:
   - No dependency change removes deepmerge.
   - Dropping ssh-key's curve features would break ECDSA host-key verification. Keeping it working would take new signature-parsing code in a security verify path.
 - **Lands in:** #806; applied in #807
-- **Supersedes:** none
+- **Supersedes:** rr-crypto-bigint-1 (in part: leaving the ssh-key residual reported)
 
 ### grant-plane-27 — the spike crate declares every binary
 
@@ -539,6 +596,128 @@ Field meanings:
 - **Lands in:** #808
 - **Supersedes:** none
 
+### rr-b20-record-11 — the local home always counts
+
+- **Date:** 2026-11-04
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #805's review found that passing `--home` dropped the local home directory from both the shortening and the leftover refusal. On a host whose home is not home-shaped (such as `/root`), a local run's path would then be written unrefused, and `--home` had made that the standard route. The review also found the README's "followed by `/` or `\`" broader than the code, which treats a backslash as a separator only on Windows.
+- **Decision:**
+  1. Operator: the local home is always shortened and always checked, and `--home` adds further homes beside it. The README's `--home` sentence is revised to say so.
+  2. Operator: the README's parenthesis now reads: the value itself, or followed by `/`, or by `\` when the path is a drive or UNC path.
+  3. Arbiter: the round's other patches land as one fix commit: a fresh non-author splice batch at the fix head, a self-test case for a verbatim Windows home, and dated notes under the closed t9/04 and P3-17 texts. One finding is not changed. The following pre-check added a self-test case that proves the "checked" half.
+- **Why:** The `--home` route failed open on a host whose home the home-shaped pattern does not match.
+- **Lands in:** #805
+- **Supersedes:** rr-b20-record-5 (in part: the local home as a default that `--home` replaces); rr-b20-record-10 (in part: the parenthesis on what may follow the path)
+
+### rr-b20-record-10 — the shortening sentence for decoded values
+
+- **Date:** 2026-11-04
+- **Decided by:** operator
+- **Status:** partly superseded by rr-b20-record-11
+- **Question:** rr-b20-record-9's structural fix changes how the verdicts tool shortens paths, so the evidence README's operator-approved shortening sentence no longer describes it. What replaces it, and are its two behaviour changes accepted?
+- **Decision:** The replacement sentence is accepted as proposed. The bytes are panoptest's, minified, except the strings that are shortened. Each string is read as its decoded value. The run's worktree root becomes `<worktree>` and the home directory `~` only where it is the value's whole leading path (the value itself, or followed by a separator), at the value's start, after `panoptest:`, or after one `--flag=`. A shortened string is re-encoded, and every other byte is left as panoptest wrote it. Any other occurrence (a path inside a longer one, a sibling, or a path after a space or other text) is refused, not rewritten, and so is a line that still holds the root, the home or any other home directory afterwards. Such a run is re-run from a differently named tree. Two behaviour changes are accepted with it:
+  1. A path after a space, which used to be shortened, is now refused.
+  2. A root or home spelled with JSON's escaped slash, which used to be refused, is now shortened, since it decodes to the same value.
+- **Why:** A space in a directory name cannot be told apart from prose, and the escaped spelling is the same decoded value.
+- **Lands in:** #805
+- **Supersedes:** rr-cited-run-verdicts-15
+
+### rr-b20-record-9 — shorten decoded values not the JSON text
+
+- **Date:** 2026-11-04
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The pre-check found the third text-level boundary in #805 still bypassable. A drive letter after `;`, `,`, `(` or a newline still shortened, as did a home after a `:` inside a Unix directory name. The class was already on main, which had no boundary at all. Revert to the plain `--home` tool and owe the whole class, adopt the narrowest text rule, or build the structural fix now?
+- **Decision:** The structural fix now: shorten decoded string values with a path-aware prefix check, not the JSON text. Conditions:
+  - It is one commit on top, and the four earlier fix commits stay in history, superseded.
+  - Self-test cases cover every measured shape, and the fail-closed ones assert a refusal.
+  - The T13k record is re-collected byte-identical, and the commit says so.
+  - A fresh verifier's splice proves it.
+  - The README replacement is drafted for the operator's exact words before the commit (rr-b20-record-10).
+  - Owed t13/50 stays filed at low as the class record, with a dated note that the commit implements this fix.
+- **Why:** Every boundary character a text rule admits (`:`, whitespace, `=`) is legal inside a Unix path, so a text-level boundary can always be bypassed.
+- **Lands in:** #805
+- **Supersedes:** rr-b20-record-8; rr-cited-run-verdicts-8 (in part: the boundary-aware text shortening)
+
+### rr-b20-record-5 — verdicts takes a repeatable home flag
+
+- **Date:** 2026-11-04
+- **Decided by:** arbiter
+- **Status:** partly superseded by rr-b20-record-11
+- **Question:** The T13k record cites runs from two hosts. `evidence.mjs verdicts` shortened one home directory and refused any other home-shaped string, so no single run of the tool could write the record's verdicts file. Fix the tool in this PR, fix it in a separate PR first, or cite one host only?
+- **Decision:**
+  1. Arbiter: in this PR, before the record commit, `verdicts` gains `--home <path>`, repeatable, defaulting to the local home. It comes with a two-host self-test case, and a non-author splice proves that case.
+  2. Operator: the README sentence is accepted as proposed. It says each `--home` names a home directory to shorten, for a record whose runs come from more than one host, and every other home-shaped string is still refused.
+  3. Arbiter: owed t13/47 stays open, narrowed. `--home` replaces the earlier environment-variable stopgap as the disclosed workaround, and the item's substance is unchanged.
+- **Why:** A separate tool PR would need its own merge first. Writing one host's verdicts is impossible, because the tool writes nothing when an id is missing. Citing one host contradicts the record-form ruling (rr-b20-record-2).
+- **Lands in:** #805
+- **Supersedes:** none
+
+### rr-crypto-bigint-5 — a bans guard pins the 0387 route to ssh-key
+
+- **Date:** 2026-11-04
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** A deny.toml advisory ignore is keyed by id only, so the ruled RUSTSEC-2026-0387 ignore silences every route to crypto-bigint 0.5.5. A later change that pulled 0.5.5 back onto a secret-key path would stay quiet, because cargo-deny warns when an ignore stops matching, never when it starts matching somewhere new. Add a config guard, add a reviewer rule, or leave it?
+- **Decision:** Add the guard as its own commit:
+  - deny.toml's `[bans]` allows the 0.13 curve stack only along the accepted route: p256, p384 and p521 0.13 only under ssh-key, ecdsa and primeorder only under those curves, elliptic-curve 0.13 only under them, and crypto-bigint 0.5 only under elliptic-curve.
+  - CI's cargo-deny step also checks bans.
+  - A PR adding a new 0.13 route then fails CI and must move to 0.14 or widen the guard in a reviewed deny.toml change.
+  - The commit states the measured control (a changed wrapper fails bans) and the assumption that the CI's cargo-deny version parses the same syntax.
+  - Owed t9/30 and the posture row say that the guard and the ignore go together and are removed together at ssh-key 0.7.
+- **Why:** Without the guard, the ignore would hide a new route onto a secret-key path. Not caught: new secret-key use of ssh-key's own ECDSA signing.
+- **Lands in:** #807
+- **Supersedes:** none
+
+### rr-crypto-bigint-4 — the 0387 ignore's reason line
+
+- **Date:** 2026-11-04
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #807's commit that rules the RUSTSEC-2026-0387 ignore carries a deny.toml reason line in the operator's words and an advisory-table row. What does the line say, and where does the row go?
+- **Decision:**
+  1. The reason line is accepted as drafted, with a session label removed. It records an accepted risk: crypto-bigint 0.5.5's timing issue reaches the tree only through ssh-key 0.6.7's 0.13 curves under the SSH agent broker, which only parses and verifies host keys (public data); every secret-key path is on the 0.14 curves; revisit at ssh-key 0.7 stable (owed t9/30); the full row is in the release-engineering follow-ups' advisory table.
+  2. The builder places the advisory-table row in the same commit, and the PR number goes into the row's ruling cell once the PR exists.
+  3. The arbiter approved the PR's other seven commit messages.
+- **Why:** Not recorded.
+- **Lands in:** #807
+- **Supersedes:** none
+
+### rr-crypto-bigint-3 — entitlementd on x509-cert 0.3 and the AsyncFd migration
+
+- **Date:** 2026-11-04
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Two build findings under the 0.14 curve bump. (1) Moving the ee workspace's p384 to 0.14 broke entitlementd's test helper, which builds a fake P-384 certificate chain with x509-cert 0.2. Move ee to x509-cert 0.3, keep ee's p384 at 0.13 (verify-only), or add a test-only trait adapter? (2) tokio 1.53.3 deprecates `AsyncFd::new` and `with_interest`, which six sites call, and clippy's deny-warnings fails the gate on them.
+- **Decision:**
+  1. Operator: ee moves to x509-cert 0.3 in one more commit in the crypto family. The JWS chain verifier's existing tests are the guard, and the commit message names them. ee then loses crypto-bigint 0.5.5 entirely.
+  2. Arbiter: the tokio commit moves the sites to the `unsafe` `register` calls, each with a `// SAFETY:` comment on fd ownership. Behaviour is identical, since the safe constructor is that same call. The Firecracker site is the exception: the VM-backends rules allow no `unsafe` there beyond the one `pre_exec`, so it keeps the safe `with_interest` under an allow-deprecated attribute, with a comment on why the register contract holds.
+  3. Arbiter: a measurement is ordered: drop ssh-key's explicit curve features, with a broker-side SEC1 parse, to see whether 0.5.5 leaves the root and the broker's fuzz lock.
+- **Why:** For (1), x509-cert 0.3 is already the root's version, and it removes the advisory from ee instead of leaving a verify-only route. For (2), the safe constructor is the same call underneath, and the Firecracker exception follows that backend's unsafe rule.
+- **Lands in:** #807
+- **Supersedes:** none
+
+### rr-crypto-bigint-1 — the p256 family moves to 0.14
+
+- **Date:** 2026-11-04
+- **Decided by:** operator
+- **Status:** partly superseded by advlane-3
+- **Question:** RUSTSEC-2026-0387 (crypto-bigint 0.5.5) reached all nine tracked lockfiles through the 0.13 p256, p384 and p521 crates. The only shipped secret-key work was entitlementd's two signing keys, and every seat-side path only verifies or parses. The routes:
+  - R2: move the curves to 0.14 wherever declared, with ssh-key staying 0.6.7;
+  - R1: R2 plus a pre-release ssh-key;
+  - R3: a forked crypto-bigint with the fix backported;
+  - R4: an accepted-risk ignore and no code.
+
+  A second question: what happens to the remaining 0.5.5 route through ssh-key?
+- **Decision:**
+  1. R2. p256, p384 and p521 move to 0.14 everywhere they are declared, and ssh-key stays 0.6.7. The RFC 6979 vectors prove that no signed byte changes; a changed vector is a stop. Lock diffs are reviewed edge by edge.
+  2. The residual route through ssh-key (verify-only host keys in the SSH agent broker) stays reported, not ignored, until ssh-key 0.7 is stable, and owed t9/30 tracks it. advlane-3 later replaced this part with a ruled ignore.
+  3. The other new Rust advisories (tokio, the zstd family, ctutils) fold into the same PR as separate commits per crate family.
+- **Why:** R2 moves both secret keys onto the fixed arithmetic with a small migration, and it clears RUSTSEC-2026-0385 as a side effect. R1 brings pre-release crypto and many new crates into proxd. R3 is a crypto fork the project would have to maintain and review.
+- **Lands in:** #807
+- **Supersedes:** none
+
 ### rr-avf-harness-image-21 — the post-start check claims a held file
 
 - **Date:** 2026-11-03
@@ -613,6 +792,90 @@ Field meanings:
   4. Arbiter: build the verify-after-start check now. The pre-check keeps its descriptor open but unlocked, and after the VM starts a lock attempt must fail. If the attempt succeeds, the file was swapped, so the create stops and refuses.
 - **Why:** The initializer without modes reads back the same values, so a readback test alone cannot catch a dropped mode. Naming the modes explicitly makes them correct by construction against owed t4/09's gate. The verify-after-start check reuses existing mechanism and closes the one gap the security review would otherwise have to raise.
 - **Lands in:** #804
+- **Supersedes:** none
+
+### rr-cited-run-verdicts-8 — four fail-closed checks on the verdicts files
+
+- **Date:** 2026-11-03
+- **Decided by:** operator
+- **Status:** partly superseded by rr-b20-record-9
+- **Question:** #799's first review raised four design findings against the new verdicts step. Each could be answered with a new check plus a one-clause edit to operator-approved README text, or by rewording only.
+- **Decision:**
+  1. Operator: all four checks, with their one-clause README edits as drafted:
+     - After shortening, any remaining home-shaped path (macOS, Linux, `/var/home`, or a Windows user directory) is refused.
+     - `--out` never overwrites an existing file.
+     - A verdicts file carried by a closed record is checked line by line, never against its close texts.
+     - validate refuses a record name that two scopes both register.
+  2. Arbiter: the round's patches. Root and home shortening respects path-component boundaries (later replaced by rr-b20-record-9). The collector reports each line's source. An order check runs when the id sets match. One finding is not changed. The fix commit, its splices and a docs-only re-cite go up in one push, never citing a dirty tree.
+- **Why:** Each check is small, fails closed naming the path, file or name, has no hits on main, and makes a README sentence true by construction rather than by convention.
+- **Lands in:** #799
+- **Supersedes:** rr-cited-run-verdicts-3 (in part: four clauses of the approved texts)
+
+### rr-cited-run-verdicts-3 — the verdicts wording is operator-approved
+
+- **Date:** 2026-11-03
+- **Decided by:** operator
+- **Status:** partly superseded by rr-cited-run-verdicts-8
+- **Question:** #799's code landed with its record-grammar changes flagged as wording pending the operator. Five texts were involved: the evidence README's record grammar, the plan template's Evidence section, and the testing skill's paragraph. Are they approved?
+- **Decision:** The five texts stand as drafted. The next commit removes the two flags and cites them as operator-approved wording of 2026-11-03. The arbiter approved the two commit messages before the first push and set the local review to a read-only pre-check.
+- **Why:** Not recorded.
+- **Lands in:** #799
+- **Supersedes:** none
+
+### rr-cited-run-verdicts-1 — cited runs' verdicts travel with their record
+
+- **Date:** 2026-11-03
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** Owed t9/04: a record's cited run ids stop resolving once the local verdict store evicts them. A plan proposed copying each cited run's stored verdict into its record. Is the design approved? Separately: should older runs that survive only as raw directories be salvaged, should ids cited only in Re-verified trailers be included, and what is t9/04's fate?
+- **Decision:**
+  1. Arbiter: `evidence.mjs verdicts --record <name>` writes the record's `verdicts.jsonl` from the live store, or from a raw run directory's metadata, and writes nothing if any id is found nowhere. validate refuses a missing, extra or malformed line for every record outside a frozen set of earlier records, and CI checks presence and shape. Conditions:
+     - The self-test covers both sources and every refusal path.
+     - After shortening, the collector refuses, not just substitutes, a line that still holds the home directory or the worktree root.
+     - One control per splice batch.
+     - The new record's own verdicts file is the working proof.
+  2. Arbiter: ids cited only in Re-verified trailers are out of scope and filed as owed t9/29.
+  3. Operator: t9/04 is Fixed in this PR, with the deviation stated (ids cited before it are grandfathered). The new record is T9v.
+  4. Operator: the surviving raw-directory ids are salvaged in one commit: new verdicts files for T13e, T13f, T13h and T8.4, and a separate salvaged file beside T13i's, each with a dated note in its evidence README.
+- **Why:** Measured at the plan: of 594 ids cited by 21 records, none was still in a live store and 378 were gone.
+- **Lands in:** #799
+- **Supersedes:** none
+
+### rr-discriminate-doc-5 — a doctest filter is one non-empty token
+
+- **Date:** 2026-11-03
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** libtest splits a doctest filter that contains whitespace into words and selects any match. A two-word filter can therefore select a doctest that was not targeted, and a MET can come from it with a normal-looking counts line. The suite's description of the matched name was also wrong. Refuse such filters, or fix the wording and owe the gap?
+- **Decision:** Refuse, in one more commit inside #800's second round. The script prints an INSTRUMENT line and kills itself before cargo runs, both for a filter containing whitespace and for an empty filter. Each case gets a table row, and one splice covers both arms of the guard. The description states the contract: one non-empty token without whitespace, matched as a substring of `<path> - <item> (line N)`, without the compile-fail suffix. The commit carries `Introduced-in: #789`.
+- **Why:** A filter that selects an untargeted doctest, or an empty one that runs every doctest, cannot discriminate a targeted splice, and the counts line would hide that.
+- **Lands in:** #800
+- **Supersedes:** none
+
+### rr-discriminate-doc-3 — every libtest result line counts
+
+- **Date:** 2026-11-03
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #800's pre-check found two MAJORs. (1) Under edition 2024, rustdoc runs merged and standalone doctests as two libtest passes, which print two result lines, and the script read only the last. A splice that broke only the merged doctest would read VIOLATED even though a test failed. (2) In the table suite, a SIGKILL death and a plain exit with code 137 looked the same, so a rewrite to an exit code would pass every row while panoptest recorded VIOLATED. Fix both here, fix only (2) and owe (1), or something else?
+- **Decision:** Fix both in #800 as one round-1 commit. The script sums the passed and failed counts over every result line, and an unparsable line is an instrument fault. The table suite runs the script in a subprocess where a signal death is distinguishable, and its instrument rows assert death by signal 9. A fresh verifier re-runs the live proof at the final head, with a splice for each new pin.
+- **Why:** The instrument this PR rewrites would otherwise ship with a known-wrong counts line, and both fixes are small with a splice each. No cited run was affected, since each had one result line.
+- **Lands in:** #800
+- **Supersedes:** none
+
+### rr-discriminate-doc-1 — a doctest instrument fault kills itself
+
+- **Date:** 2026-11-03
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The discriminate-doc panoptest suite marked an instrument fault with an exit code of 3 and an INSTRUMENT line, which panoptest's generic parser recorded as VIOLATED, the same verdict as a real control. Fix it in the repo by restructuring the command, add an exit-code option to panoptest, or switch parsers?
+- **Decision:** The in-repo restructure. The suite's inline shell moves to scripts/discriminate-doc.sh. On a fault it prints the INSTRUMENT line, then kills itself with SIGKILL, so panoptest's weak-parse arm with no exit code records an instrument error. Conditions:
+  - The consequences are stated in the suite description, the testing skill and the PR's residuals: the reason recorded is a tool error rather than zero-selected, and the fix is Unix-only.
+  - The panoptest option is named as the proper upstream form, for the operator to take or leave. No proxenos owed item is filed for a panoptest limitation.
+  - The proof shows the instrument firing. The committed table suite shows the pre-fix rows reading exit 3 and the post-fix rows dying by signal. Four live runs show the INSTRUMENT line in the stored output, and one control is VIOLATED.
+  - One commit carries the fix, with `Introduced-in:` naming the PR that added the exit-3 shape.
+- **Why:** It is the kickoff's own command-restructure candidate: reversible and in-repo. A panoptest change would need the operator's words.
+- **Lands in:** #800
 - **Supersedes:** none
 
 ### rr-avf-port-s3-18 — AVF loads the VM backends rules
@@ -1027,6 +1290,197 @@ Field meanings:
 - **Lands in:** #788
 - **Supersedes:** none
 
+### rr-egress-hardening-18 — LAN literals are judged at dial, not at the write door
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Under rr-egress-hardening-16, the write doors were to refuse a private IP literal in a destination that lacks the private-address opt-in. The fix round's pre-check found that this blocked the only route to an HTTPS or base-URL LAN destination, since the opt-in can only be set on a stored row, and that the stated rationale (such a row could never connect) was not true. Keep the refusal or revert it?
+- **Decision:** Revert it. The write doors return to the scope ruled in rr-egress-hardening-8 (forbidden literals and `localhost` labels). LAN literals are judged at dial with `destination_address_private`, so registering a row and then setting its opt-in works for every row type. The rest of -16 and the 502 ruling (rr-egress-hardening-17) stand.
+- **Why:** The refusal closed one spelling of a state this PR itself creates, while legacy rows, names and other spellings still produce it, and the dial-time refusal already covers it.
+- **Lands in:** #787
+- **Supersedes:** rr-egress-hardening-16 (in part: F1, refusing un-opted private literals at the write doors)
+
+### rr-egress-hardening-17 — a DNS resolution failure answers 502
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #787 audits a CONNECT whose name fails to resolve as `denied` with `dns_resolution_failed`, before any `allowed` row, and first answered it with a 403. That maps transient resolver errors (a timeout, a server failure) to a status a client may treat as final. Which HTTP status should the sandbox's client see?
+- **Decision:** 502, as before this PR, for `dns_resolution_failed` only. The audit row and its placement are unchanged, and the address floor's own refusals stay 403. The changelog's 403 sentence is dropped.
+- **Why:** A client that retries on 5xx but stops on 4xx would otherwise stop retrying a passing DNS failure.
+- **Lands in:** #787
+- **Supersedes:** rr-egress-hardening-7 (in part: the HTTP status for a resolution failure)
+
+### rr-egress-hardening-16 — an update judges only what it adds or changes
+
+- **Date:** 2026-10-29
+- **Decided by:** arbiter
+- **Status:** partly superseded by rr-egress-hardening-18
+- **Question:** #787's first review raised two design findings. F1: a private literal in a destination without the opt-in passes the write door, yet the address floor refuses every CONNECT to it. F2: updating a recipe that holds a legacy `localhost` row refuses every edit, even of an unrelated field, because the write-door rule judges the whole policy. Closed gortyn/phase-3 close texts also describe a test rig and a repro that this PR changes.
+- **Decision:** The arbiter ruled provisionally; the operator later confirmed F2 and F8.
+  1. F2: the update door judges only the destinations an update adds or changes. A stored row it leaves unchanged is kept, still lists, and is refused at dial. The write-door rule in invariants.md gains that clause.
+  2. F8: dated as-built notes go under gortyn/phase-3's P3-17 and P3-26 close texts, never a rewrite, and the results record stays byte-unchanged.
+  3. F1: refuse an un-opted private literal at the write doors. The operator later reverted this (rr-egress-hardening-18): LAN literals are judged at dial.
+  4. The other findings were patched or not changed as stated, and the cap reset for one delta review.
+- **Why:** Judging the whole policy let a stored legacy row block unrelated edits, against the ruled rule that a stored row still decodes, lists and is refused at dial. Judging only what a write introduces keeps the rule true for every row a write adds and widens no reach.
+- **Lands in:** #787
+- **Supersedes:** none
+
+### rr-egress-hardening-13 — the egress hardening plan, NAT64 and wording
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The plan for future/0112 (the host grammar) and future/0158 (the resolved-address floor) went beyond the ruled words in three places:
+  - (i) a NAT64 address whose embedded IPv4 is private;
+  - (ii) an edit path that sets the private opt-in on a stored recipe;
+  - (iii) a revoke or expiry that lands while a name is resolving.
+
+  It also carried eight items of normative wording.
+- **Decision:**
+  1. Arbiter: the plan is greenlit provisionally. It folds in a read-only review's fixes, including a fifth member in the recipe-update diff so an opt-in flip is not invisible.
+  2. Arbiter: (ii) `recipe allow-private <recipe> <host> [--off]` edits the row through the existing UpdateRecipe path, keeping the recipe's id.
+  3. Arbiter: (iii) a revoke or expiry landed during resolution is re-checked before `allowed` and refused there.
+  4. Operator: (i) a NAT64 address whose embedded IPv4 is private is classed private, so the opt-in admits it.
+  5. Operator: the eight wording items (the CLAUDE.md egress line, invariants.md's egress and network-audit text, the opt-in's lattice rule, the write-door rule, network-policy.md with its residuals, the phase-3 PRD's as-built note, and the proto comments) land as drafted. The CLAUDE.md line returns for the operator's look at the docs commit.
+- **Why:** (ii) reuses an existing RPC through the same write doors and keeps the row's id. (iii) narrows reach and adds no state. (i) tightens the operator's own address set, so it was the operator's call.
+- **Lands in:** #787
+- **Supersedes:** none
+
+### rr-egress-hardening-8 — the write doors refuse loopback literals and localhost
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** future/0158 asks that a bare IP literal in the always-deny set be refused when a grant or recipe is written. Refusing it inside the destination parser would stop stored rows from decoding. Refuse at the write doors, inside the parser, warn only, or rely on the dial floor alone?
+- **Decision:** Refuse at the write doors only: recipe register, recipe update and grant issue, the doors that already carry the `.mesh` shape rule. A literal always-deny IP and `localhost` or `*.localhost` are refused there with a typed error, never at decode. Stored rows still decode, and the dial floor refuses them.
+- **Why:** It matches the existing write-door pattern and leaves decoding untouched. The dial floor stays the enforcement either way.
+- **Lands in:** #787
+- **Supersedes:** none
+
+### rr-egress-hardening-7 — resolve once before allowed, two new reasons
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** partly superseded by rr-egress-hardening-17
+- **Question:** Where does the egress proxy resolve a name and judge its addresses, and with which audit shape and reason strings? Resolve after the policy and capability checks but before the `allowed` row, or at the dial after `allowed`? One new reason string, or two?
+- **Decision:**
+  1. The proxy resolves after the policy and capability checks, so a name they refuse never triggers DNS, and before the `allowed` row.
+  2. A denied address is a 403 with a `denied` row, never `allowed`.
+  3. A resolution failure is audited as `denied` with `dns_resolution_failed`. Its HTTP status was later set by rr-egress-hardening-17.
+  4. The connect uses only the judged addresses, and a connect failure stays a 502 `upstream_failed`. The pre-200 re-judge from #761 stays.
+  5. Two new append-only reason strings: `destination_address_forbidden` for the always-deny set and `destination_address_private` for a private address without the opt-in.
+- **Why:** An `allowed` row keeps meaning that a connect was attempted to an admitted address. Two strings let a refusal tell the user to add the opt-in, rather than that the address is never allowed.
+- **Lands in:** #787
+- **Supersedes:** none
+
+### rr-egress-hardening-6 — a per-destination private-address opt-in
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** future/0158 refuses private ranges (10/8, 172.16/12, 192.168/16, 100.64/10, fc00::/7) unless the destination opts in, because homelab LAN hosts must keep working. Where does the opt-in live, and what does an absent value mean for rows already stored?
+- **Decision:**
+  1. A per-destination field, `allow_private_addresses`, on the allowed-destination message (proto tag 5, explicit presence). An absent value means deny.
+  2. In the attenuation lattice the opt-in is the wider value: a child may drop it, never add it.
+  3. No recipe-editor control ships in this PR (an owed item). The opt-in is CLI and TOML only.
+  4. Before merge, the operator runs a census of fleet recipe and grant rows that reach LAN hosts, and the affected rows are edited to carry the opt-in.
+- **Why:** An absent value meaning deny keeps the floor on for every stored row, and the census handles the rows that break.
+- **Lands in:** #787
+- **Supersedes:** none
+
+### rr-egress-hardening-4 — the always-deny address set
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Which addresses does the egress floor always refuse, with no override? And what happens when a name resolves to several addresses and only some are denied?
+- **Decision:** The always-deny set is:
+  - loopback (127/8, ::1);
+  - link-local (169.254/16, fe80::/10);
+  - unspecified (0.0.0.0, ::);
+  - multicast (224/4, ff00::/8);
+  - broadcast 255.255.255.255;
+  - the IPv4-mapped and IPv4-compatible forms of these;
+  - NAT64 64:ff9b::/96 when the embedded IPv4 is in the set (an embedded-address check only).
+
+  A name whose answer holds any denied address refuses the whole CONNECT.
+- **Why:** For an admitted name, a mixed answer is itself the rebinding signal, and refusing the whole CONNECT is simpler to state and to pin. 169.254/16 is the cloud-metadata range. TCP cannot connect to multicast or broadcast, so listing them costs nothing and makes the rule clearer.
+- **Lands in:** #787
+- **Supersedes:** none
+
+### rr-egress-hardening-1 — the matcher applies the host grammar
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** future/0112: a CONNECT host such as `x..github.com` passes a `*.github.com` policy, because the subdomain check only needs a non-empty prefix ending in a dot. Which side refuses it: the CONNECT parser (an unaudited 400), the policy matcher (an audited 403), or both?
+- **Decision:** The matcher. `matches` applies the host grammar: after the shared lowercase and one-trailing-dot normalization, every label must be non-empty and use only `[a-z0-9-]`. The CONNECT parser stays loose, and such a CONNECT gets an audited 403 `destination_not_in_policy`. `is_mesh_host` and its normalization are unchanged, so it still claims the whole `.mesh` suffix. A table twin covers the parser, the matcher and `is_mesh_host` on the edge spellings of `.mesh`. The close text states the deviation from the future's wording, which named both the parser and the matcher.
+- **Why:** Every refused name stays audited, only one function changes, and no `.mesh` spelling can fall out of the mesh claim. Refusing in the parser would have turned an IPv6-literal CONNECT, today an audited 403, into an unaudited 400.
+- **Lands in:** #787
+- **Supersedes:** none
+
+### rr-endpoint-503-5 — a refused credential also answers 503
+
+- **Date:** 2026-10-29
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** A keyed local backend (vLLM, llama.cpp or oMLX) whose credential is missing, revoked or refused reads Unreachable after its single retry, just like a down engine. Its model would then answer the backend-down 503 until the credential is fixed, where before it answered 404. The cross-node view carries only reachability, so the mesh behaves the same way. Accept this, exclude keyed backends, or record the failure's cause?
+- **Decision:**
+  1. Arbiter, provisionally: accepted, in the same class as a backend that is stopped but never removed. The as-built says so plainly, and reconcile's credential WARN names it on every pass.
+  2. Arbiter: the hosted exclusion stays, with its reason restated: a hosted backend is never a restart case.
+  3. Operator: the 503 message, local and mesh, is widened. It says the backend is not answering its probe right now, because it is restarting, stopped or refusing its credential, and to retry shortly.
+  4. Operator: recording the probe failure's cause in the registry and the cross-node view is filed as owed t13/31.
+  5. Arbiter: a pool-id collision across peers is a stated residual, and the code comment narrows to view refusals.
+- **Why:** Unlike a deliberately emptied backend, the model is still served and will answer once the credential is fixed, so retry-later is the right class. Excluding keyed backends would drop the keyed restart case the item exists for. Recording the cause changes the mesh contract.
+- **Lands in:** #786
+- **Supersedes:** none
+
+### rr-endpoint-503-4 — the empty-catalog fix is dropped; hosted never counts
+
+- **Date:** 2026-10-29
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** #786's first review found that the empty-catalog change (LM Studio and oMLX erring on an empty model list), combined with the new 503, made a user who deleted every model see 503 "restarting or stopped" with Retry-After indefinitely, instead of 404. Accept that, drop the change from this PR, or record the probe's fault kind in the registry?
+- **Decision:**
+  1. The empty-catalog change leaves #786. The destructive-empty gap becomes owed t13/29 and a stated residual in future/0194's as-built. The planned correction of invariants.md's claim about LM Studio moves to that item. On return, the operator confirmed this and asked for a probe first: does either engine answer an empty 200 while restarting?
+  2. Two tightenings from the same round stand:
+     - A hosted backend never counts as down, even through an alias that allows hosted backends. The plan's "passes the hosted gate" becomes "hosted never counts".
+     - A peer's down entry counts only if that peer's view survives this snapshot's merge, so a merge-refused view stays 404.
+- **Why:** The change's warrant was a reading, not a measurement. With the 503, it would tell a user who removed every model on purpose that the backend is restarting. Dropping it returns to the existing behaviour.
+- **Lands in:** #786
+- **Supersedes:** rr-endpoint-503-2 (in part: fixing the empty catalog in this PR)
+
+### rr-endpoint-503-2 — a known-but-down backend answers 503
+
+- **Date:** 2026-10-29
+- **Decided by:** operator
+- **Status:** partly superseded by rr-endpoint-503-4
+- **Question:** future/0194: a model whose backend is briefly down answers 404, which a retrying client treats as permanent. The plan answers 503 with Retry-After instead. It raised three scope questions:
+  - Q-A: an alias whose target is an exact model on a down backend;
+  - Q-B: whether to add Retry-After to the existing peer-unreachable 503;
+  - Q-C: whether LM Studio and oMLX must err on an empty catalog.
+
+  The plan also needed the invariants.md wording.
+- **Decision:**
+  1. Arbiter, provisionally: the plan is greenlit.
+     - Q-A: such an alias runs the same down checks, and class-target aliases stay 404 as a residual.
+     - Q-B: no; the peer-unreachable 503 is unchanged.
+     - Q-C: fixed in this PR (later dropped by rr-endpoint-503-4).
+     - Retry-After stays at 60 seconds. This rests on a reading of the pinned Hermes retry code, stated as a reading.
+  2. Operator: invariants.md §Inference endpoint says the Content-Type-only response rule governs forwarded upstream responses, and the endpoint's own refusals set their own headers, today only Retry-After on the backend-down 503. endpoint.md gains the matching sentence.
+  3. Operator: a new invariant bullet, in the builder's corrected text:
+     - A model whose servable pool is on a known-but-down backend answers 503 with Retry-After (60 seconds), never 404, while that backend stays known-down.
+     - Known-but-down means an enabled local pool on an Unreachable backend, or a pool a peer last advertised whose backend view now reads Unreachable.
+     - Servable means the pool is on a Local backend (hosted never counts) and passes the flavor gate and the fleet-use scope it would face when up.
+     - A removed backend, a locally disabled pool, or a model that a reachable backend no longer serves stays 404. A peer pool disabled during the outage answers 503 until the backend returns.
+     - A down backend on an unreachable peer keeps the peer-unreachable 503, and only a local down backend replaces it.
+     - The peer half is RAM-only requester memory, never a routing candidate, and `route.decided` is unchanged.
+- **Why:** The alias case would otherwise reach the same run-ending 404 by another door. At 60 seconds, the reading of Hermes's retry code gives at least six minutes of retries, so 60 seconds stands with margin.
+- **Lands in:** #786
+- **Supersedes:** none
+
 ### cf-764-final-1 — the docs-procedure review cap and the re-root's YubiKey scope
 
 - **Date:** 2026-10-26
@@ -1093,4 +1547,38 @@ Field meanings:
   - A host-crash durability test (a forced panic or a power cut after an acknowledged fsync) runs on fulla before release. It is filed as owed t4/09, Gate RELEASE.
 - **Why:** The measurement is named rather than assumed. A disposable Mac is needed, and fulla is one; mac-dev is the live seat.
 - **Lands in:** #701
+- **Supersedes:** none
+
+### rr-exec-lifecycle-11 — frozen-registry notes and the half-close disclosure
+
+- **Date:** 2026-10-20
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #699 adds `exec_in_until` to the sandbox registry trait, which four normative sentences call frozen: two in invariants.md and two in the VM-backends rule file. Should each carry a dated note, as gortyn/phase-5 did for an earlier change? Separately, the new watcher reads a clean EOF as the client being gone, so a client that half-closes its write side while still reading has its command stopped and gets no reply. Accept that, or build a Unix-only liveness check?
+- **Decision:**
+  1. Operator: each of the four sentences gains a dated note: on 2026-10-20 the trait gained the sibling `exec_in_until` under owed t13/03, and `exec_in` is unchanged. The notes land in their own docs commit before the push.
+  2. Arbiter, not vetoed by the operator: the half-close behaviour is accepted. The changelog and the PR body state that a client that half-closes its write side mid-exec is treated as gone.
+- **Why:** Without the note, "frozen" would describe a trait surface that no longer exists, and the phase-5 precedent is a dated note. No in-repo client half-closes. A liveness check would be a new platform mechanism inside a review fix, and it would still leave Windows behaving differently.
+- **Lands in:** #699
+- **Supersedes:** none
+
+### rr-exec-lifecycle-2 — a dead client stops its sync exec
+
+- **Date:** 2026-10-20
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Owed t13/03: a client that dies while waiting on a sync sandbox exec or a sync recipe-launch setup command left proxd's session open until the command ended, so the session's egress and SSH-dial grants stayed live with no holder. The fix has dispatch watch the connection during a sync exec and stop that exec on EOF. Four questions:
+  - Q1: how the stop token reaches the normative `exec_in` signature;
+  - Q2: which audit reason the stop records;
+  - Q3: what to do with a request frame that arrives mid-exec;
+  - Q4: whether daemon shutdown is covered.
+- **Decision:** The plan is greenlit as recommended.
+  - Q1: a sibling trait method, `exec_in_until`, takes the stop token. `exec_in` is unchanged and delegates with a token that never fires, and the phase-4 doc gets a dated note.
+  - Q2: `client_disconnected` is appended to the `sandbox.exec_failed` reason list in the proto and invariants.md.
+  - Q3: a request frame mid-exec is a protocol violation. The exec stops as for EOF, nothing is written, and the session closes with the new reason `request_during_exec`.
+  - Q4: the same watcher reacts to daemon shutdown: the exec stops, the close reason is `daemon_shutdown`, and teardown runs inside the drain.
+
+  The HCS live leg runs on mjolnir under the standing authorization, not by code read. The wider shutdown gap, where any in-flight request at the abort skips revocation, is owed t13/10.
+- **Why:** The sibling method leaves the normative signature unchanged, following the `attach_in` precedent. A new reason reads honestly, where the internal reason would read as a daemon fault. Writing a refusal mid-exec could stall the exec's own deadline if the client is alive but not reading. Without the shutdown arm, shutdown skips session revocation.
+- **Lands in:** #699
 - **Supersedes:** none
