@@ -59,9 +59,9 @@
 #               pass: -l/--list, -v/--verify, -n, --contains, --points-at,
 #               --merged, --no-merged, and bare `git tag`)
 #   git push    --tags, --follow-tags, --mirror, or a refspec with a
-#               `v<digit>…`, `refs/tags/v*` or `tags/v*` side, `tag v*`, or
-#               a glob covering refs/tags/ (`:v1` and `--delete v1` included).  A
-#               bare `vllm-tool` is a branch.
+#               `v<digit>…`, `refs/tags/v*` or `tags/v*` side, `tag v*` or
+#               `tag "$T"`, or a glob covering refs/tags/ (`:v1` and
+#               `--delete v1` included).  A bare `vllm-tool` is a branch.
 #   gh release  every subcommand but the reads `view`, `list`/`ls`,
 #               `download`, `verify`, `verify-asset`: an allow-list, so a new write subcommand is
 #               refused without an edit here
@@ -76,8 +76,11 @@
 #               updateRef/updateRefs/deleteRef (they take a node id, so the
 #               target can't be read), or a create/update/delete
 #               RepositoryRuleset or Environment mutation; and a non-GET call on
-#               `repos/<o>/<r>/git/refs/tags/v*` or on `git/refs` naming
-#               `refs/tags/v` (a tag made through the API starts release.yml).
+#               `repos/<o>/<r>/git/refs/tags/v*` or `…/tags/$T`, or on
+#               `git/refs` naming `refs/tags/v` or `refs/tags/$` (a tag made
+#               through the API starts release.yml).  Every `repos/<o>/<r>/`
+#               path above also counts as `repositories/<id>/`, the numeric-id
+#               form GitHub's pagination links use.
 #   settings    the release's own settings (rr-release-env-10): a non-GET
 #               `gh api` on repos/<o>/<r>/rulesets…, …/environments… (its
 #               secrets, variables and deployment-branch policies included),
@@ -95,8 +98,9 @@
 #               GHES: REST `/api/v3/` only.  GHES `/api/graphql` and
 #               `/api/uploads/` are a known miss (no GHES is in use).
 #   shell variables   a push side or ref value whose fixed part names a tag
-#               (`v$V`, `tags/$T`, `refs/tags/$T`) counts; a bare `"$X"` push
-#               side does NOT (a known miss: branch pushes use it)
+#               (`v$V`, `tags/$T`, `refs/tags/$T`, and any side after `tag`)
+#               counts; a bare `"$X"` push side does NOT (a known miss:
+#               branch pushes use it)
 # This STOPS MISTAKES, NOT ATTACKS: `sh -c`, a script file, `git update-ref
 # refs/tags/v*`, another API client or language, and the web UI all get past
 # it.  The escape is the same as above: the operator runs the line with `!`.
@@ -136,7 +140,7 @@ HOOK_BASENAME = "git-destructive-guard.py"
 # rules too: an older project copy (another repo that vendored it, or a
 # proxenos worktree behind the release-env merge) would otherwise leave the
 # session with none.  Bump on a change to the release rules' scope.
-RELEASE_RULES_VERSION = 1
+RELEASE_RULES_VERSION = 2
 RELEASE_RULES_MARKER = "RELEASE_RULES_VERSION = "
 # `!` is here because of a measured bypass: the first live probe on a
 # non-proxenos repo saw the model answer a deny by re-issuing the SAME command
@@ -352,15 +356,18 @@ GH_API_VALUE_FLAGS = {"-X", "--method", "-H", "--header", "-f", "-F", "--field",
                       "--raw-field", "--input", "-q", "--jq", "-t", "--template",
                       "--hostname", "--cache", "-p", "--preview"}
 GH_API_BODY_FLAGS = {"-f", "-F", "--field", "--raw-field", "--input"}
+# A repository by name, or by numeric id: GitHub serves the same endpoints
+# under /repositories/<id>/ and uses that form in its pagination Link headers.
+REPO_PATH = r"(?:repos/[^/]+/[^/]+|repositories/\d+)"
 GH_API_GUARDED = re.compile(
-    r"^repos/[^/]+/[^/]+/(?:releases(?:/|$)|actions/runs/[^/]+/pending_deployments/?$)")
-GH_API_TAG_REF = re.compile(r"^repos/[^/]+/[^/]+/git/refs/tags/(?:v|\$)")
-GH_API_REFS = re.compile(r"^repos/[^/]+/[^/]+/git/refs/?$")
+    r"^" + REPO_PATH + r"/(?:releases(?:/|$)|actions/runs/[^/]+/pending_deployments/?$)")
+GH_API_TAG_REF = re.compile(r"^" + REPO_PATH + r"/git/refs/tags/(?:v|\$)")
+GH_API_REFS = re.compile(r"^" + REPO_PATH + r"/git/refs/?$")
 # The release's own settings: the tag ruleset, the desktop-release environment
 # (its reviewer, its tag rule, its secrets), and repo/org Actions secrets and
 # variables (operator ruling rr-release-env-10 (2)).
 GH_API_SETTINGS = re.compile(
-    r"^(?:repos/[^/]+/[^/]+/(?:rulesets|environments|actions/secrets|actions/variables)"
+    r"^(?:" + REPO_PATH + r"/(?:rulesets|environments|actions/secrets|actions/variables)"
     r"|orgs/[^/]+/(?:rulesets|actions/secrets|actions/variables))(?:/|$)")
 # `get` exists only on `gh variable`; it reads one variable.
 GH_SETTINGS_READS = {"list", "ls", "get"}
@@ -371,7 +378,7 @@ HTTP_API_HOST = re.compile(r"(?:^|//|@)(?:api|uploads)\.github\.com(?::\d+)?(?:/
 # Anchored like the gh api rules, so a repo or owner NAMED `releases` is not
 # a release path.
 HTTP_GUARDED_PATH = re.compile(
-    r"/(?:repos/[^/]+/[^/]+/(?:releases|git/refs|rulesets|environments|actions/secrets|actions/variables)"
+    r"/(?:" + REPO_PATH + r"/(?:releases|git/refs|rulesets|environments|actions/secrets|actions/variables)"
     r"|orgs/[^/]+/(?:rulesets|actions/secrets|actions/variables))(?:/|$|\?)")
 RELEASE_ESCAPE = (
     "Only the operator tags a release, approves a `desktop-release` "
@@ -1107,6 +1114,14 @@ def _fixtures(dirty, clean):
         ("gh api DELETE git/refs/tags/$TAG (deny)", 'gh api -X DELETE "repos/o/r/git/refs/tags/$TAG"', c, True, None),
         ("curl :443 release publish (deny)", "curl -X PATCH https://api.github.com:443/repos/o/r/releases/1 -d '{}'", c, True, None),
         ("curl uppercase host tag ref (deny)", "curl -X POST https://API.GITHUB.COM/repos/o/r/git/refs -d '{}'", c, True, None),
+        # #819 scoped review: h2 (the numeric-id repo path)
+        ("curl POST repositories/<id>/releases (deny)",
+         "curl -X POST https://api.github.com/repositories/123456/releases -d '{}'", c, True, None),
+        ("gh api POST repositories/<id>/releases (deny)",
+         "gh api repositories/123456/releases -f tag_name=v1", c, True, None),
+        ("gh api DELETE repositories/<id> env (deny)",
+         "gh api -X DELETE repositories/123456/environments/desktop-release", c, True, None),
+        ("gh api GET repositories/<id>/releases (silent)", "gh api repositories/123456/releases", c, False, None),
         ("curl repo named releases (silent)", "curl https://api.github.com/repos/acme/releases/issues", c, False, None),
         ("curl owner named environments (silent)", "curl https://api.github.com/repos/environments/x/pulls", c, False, None),
         ("curl graphql branch createRef (silent)",
@@ -1196,6 +1211,10 @@ def run_tests():
         # the user-scope copy in another repo refuses `gh release create` too.
         payload = json.dumps({"tool_name": "Bash", "cwd": clean,
                               "tool_input": {"command": "gh release create v1"}})
+        v1 = os.path.join(root, "v1", ".claude", "hooks")
+        os.makedirs(v1)
+        with open(me) as src, open(os.path.join(v1, HOOK_BASENAME), "w") as dst:
+            dst.write(re.sub(r"(?m)^RELEASE_RULES_VERSION = \d+", "RELEASE_RULES_VERSION = 1", src.read()))
         lower = os.path.join(root, "lower", ".claude", "hooks")
         os.makedirs(lower)
         with open(me) as src, open(os.path.join(lower, HOOK_BASENAME), "w") as dst:
@@ -1209,6 +1228,7 @@ def run_tests():
             ("release rule, --global with no project copy (deny)", ["--global"], True, "bare"),
             ("release rule, --global over an OLD project copy (deny: #819 f2)", ["--global"], True, "old"),
             ("release rule, --global over a LOWER-version project copy (deny: #819 d1)", ["--global"], True, "lower"),
+            ("release rule, --global over a VERSION-1 project copy (deny: #819 h1)", ["--global"], True, "v1"),
             ("release rule, --global over a current project copy (silent: dedup)", ["--global"], False, "ships"),
         ]:
             env = dict(os.environ, CLAUDE_PROJECT_DIR=os.path.join(root, project))

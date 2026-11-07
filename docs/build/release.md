@@ -80,7 +80,7 @@ Otherwise reject the deployment in the run's "Review deployments" panel.
 
 In a new, empty directory:
 
-    gh release list --json tagName,isDraft --jq '.[] | select(.tagName=="v<X.Y.Z>")'
+    gh release list --limit 1000 --json tagName,isDraft --jq '.[] | select(.tagName=="v<X.Y.Z>")'
     gh release download v<X.Y.Z> --dir .
 
 The first line must print exactly one release, with `isDraft` true.
@@ -121,5 +121,6 @@ If a check fails, leave the draft unpublished, find out why, and follow §3.
 ## 3. If the tag's run failed partway, or a check fails
 
 Nobody has seen a draft, so it can be deleted and the tag's run re-run. Delete every draft for
-the tag: repeat `! gh release delete v<X.Y.Z> --yes` until `gh release list --json tagName,isDraft --jq '.[]|select(.tagName=="v<X.Y.Z>")'`
-prints nothing, then Re-run jobs. `release.yml` has no manual dispatch.
+the tag: repeat `! gh release delete v<X.Y.Z> --yes` until `gh release list --limit 1000 --json tagName,isDraft --jq '.[]|select(.tagName=="v<X.Y.Z>")'`
+prints nothing, then Re-run jobs. The re-run waits for the `desktop-release` approval again:
+repeat §1's checks before approving it. `release.yml` has no manual dispatch.
