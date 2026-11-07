@@ -23,7 +23,8 @@ goes HERE, never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
   milestone/phase status lives in the phase summary / PRD header + `git log`.
 - Doc citations are checked against the tree (`tracker.mjs cite`, run from
   `tracker.mjs lint`; scope CLAUDE.md + `.claude/rules/**` +
-  `docs/architecture/**` + `docs/decisions/**`): cited snake_case names must
+  `docs/architecture/**` + `docs/decisions/**` (the rulings ledger excepted: its
+  entries are immutable)): cited snake_case names must
   resolve, a cited `.sh` enforcer must contain its bullet's tokens, a
   doc-cited `` `CONST = N` `` must equal the code's. It never REQUIRES a
   citation.

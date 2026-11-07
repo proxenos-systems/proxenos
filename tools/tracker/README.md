@@ -176,7 +176,8 @@ promotion with its tombstone, and every rule above in a throwaway repo.
 A separate corpus and a separate grammar from the header lint above; it shares
 only the findings/report/exit-code machinery. Scope is the **normative** docs —
 `CLAUDE.md`, `.claude/rules/**.md` (CLAUDE.md's path-scoped overflow),
-`docs/architecture/**.md`, `docs/decisions/**.md`. PRDs,
+`docs/architecture/**.md`, `docs/decisions/**.md` (the rulings ledger excepted:
+its entries are immutable, rr-rulings-ledger-30). PRDs,
 `docs/foundation/` and `docs/future/` are deliberately out: a PRD is a dated
 record of what was planned and built, not a contract re-read before a change,
 and stale citations there are history, not drift. That exclusion holds only
@@ -279,36 +280,45 @@ A commit that rests on a ruling names it in a `Ruling: <id>` trailer, and the
 PR carrying the ruling's change adds its entry to
 [`docs/decisions/rulings.md`](../../docs/decisions/rulings.md) (that file's
 header holds the rules). `rulings <base> [<head>]` reads the range's trailers
-with git's own parser (`%(trailers:key=Ruling,unfold)`), so a `Ruling:` line
-in body prose is not read. The key is kept and stripped case-insensitively, not
-dropped with `valueonly`, so a bare `Ruling:` trailer reaches the check as an
-empty value and is refused (rr-rulings-ledger-14). A range with no trailers
-passes without reading the ledger; trailers with no ledger at `<head>` fail.
+with git's own parser (`%(trailers:key=Ruling,unfold)`). The key is kept and
+stripped case-insensitively, not dropped with `valueonly`, so a bare `Ruling:`
+trailer reaches the check as an empty value and is refused
+(rr-rulings-ledger-14). It also reads each full message (`%B`): a line that
+starts `Ruling:` (any case) which git did not parse as a trailer, one in the
+body or in a last paragraph mixed with prose, is refused as outside the trailer
+block (rr-rulings-ledger-28), since the commit-msg hook accepts it and git's
+trailer read never shows it. An indented line is prose and is not read.
+
+Every trailer value must be exactly one id shaped `<track>-<n>` (lowercase
+track, optional letter suffix: `rr-ledger-1`, `gortyn-8.5-16`,
+`rr-avf-binding-spike-1a`); any other value (two ids, a note, a trailing
+period) is refused, never skipped. Each id needs a row in the ledger's summary
+table as `<head>` has it (`git show <head>:docs/decisions/rulings.md`, never
+the working tree); a section heading alone does not count. A range with no
+`Ruling:` lines passes without reading the ledger; trailers with no ledger at
+`<head>` fail. CI's docs-tracker job runs it on every PR and queue entry
+against the same base as `evidence.mjs touched`, and pushes have none. It reads
+only the range (operator ruling rr-rulings-ledger-1; the strict grammar and the
+head read are rr-rulings-ledger-9), so history's few body-prose `Ruling:` lines
+are never judged: main at b2ec5c72 and beta-2 at be3c0604 held zero `Ruling:`
+trailers. The decision is table-tested in `rulings.test.mjs`, which rides
+`lint`'s fixtures.
 
 `lint` also scans the ledger for seven classes of its rule 4's private values
 (`scanRulingsPrivacy`, operator ruling rr-rulings-ledger-10): a line holding an
-email, a 16+ character hex run, a Team-ID-shaped token, a home path, a private
-`.claude/` path (the tracked `.claude/hooks/`, `rules/`, `skills/` and
-`settings.json` are public and allowed), a tmp path (`/var/folders/`
-included) or a chat or session link is refused. There is no exemption list: a
-legitimate hit is rephrased. Times of day are not scanned (rr-rulings-ledger-21):
-every commit already publishes its author and commit times. LAN address
-literals are `scripts/check-private-addresses.py`'s, which CI runs over every
-tracked file, the ledger included. The rest of rule 4 is the review's privacy
-read, not the lint's: hostnames, key or certificate bytes, account ids,
-keychain names, and paraphrase (quoted words, a sensitive subject). Every trailer value must be exactly
-one id shaped `<track>-<n>` (lowercase track, optional letter suffix:
-`rr-ledger-1`, `gortyn-8.5-16`, `rr-avf-binding-spike-1a`); any other value
-(two ids, a note, a trailing period) is refused, never skipped. Each id needs a
-row in the ledger's summary table as `<head>` has it (`git show
-<head>:docs/decisions/rulings.md`, never the working tree); a section heading
-alone does not count. CI's docs-tracker job runs it on every PR and queue entry
-against the same base as `evidence.mjs touched`, and pushes have none. It reads
-only the range (operator ruling rr-rulings-ledger-1; the strict grammar and the
-head read are rr-rulings-ledger-9). Older `Ruling:` lines are body prose, not
-trailers, so no check reads them: main at b2ec5c72 and beta-2 at be3c0604 held
-zero `Ruling:` trailers. The decision is table-tested in `rulings.test.mjs`,
-which rides `lint`'s fixtures.
+email, a 16+ character hex run, a Team-ID-shaped token, a home path (`/root/`
+included), a private `.claude/` path (the tracked `.claude/hooks/`, `rules/`,
+`skills/` and `settings.json` are public and allowed), a tmp path
+(`/var/folders/` and `/var/tmp/` included) or a chat or session link is
+refused. There is no exemption list: a legitimate hit is rephrased. Times of
+day are not scanned (rr-rulings-ledger-21): every commit already publishes its
+author and commit times. LAN address literals are
+`scripts/check-private-addresses.py`'s, which CI runs over every tracked file,
+the ledger included. The rest of rule 4 is the review's privacy read, not the
+lint's: hostnames, key or certificate bytes, account ids, keychain names, and
+paraphrase (quoted words, a sensitive subject). The citation lint (`cite`) does
+not read the ledger: its entries are immutable, so a later rename of a name one
+cites could never be fixed there (rr-rulings-ledger-30).
 
 ## Generated index regions
 

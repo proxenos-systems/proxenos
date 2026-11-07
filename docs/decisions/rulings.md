@@ -17,17 +17,18 @@ smaller than an ADR. This file is where every cited id resolves.
    review triage) is a row only, and the row's Decision cell carries it.
 3. **Entries are immutable once merged.** The one allowed edit is the `Status`
    value, from `in force` to `superseded by <id>`, or to `partly superseded by
-   <id>` when the new ruling replaces only part of the old one. A changed
-   decision is a new entry whose `Supersedes` names the old id (`<id> (in part:
-   <what>)` for a partial one), and the same PR flips the old entry's Status. A
-   row-only entry carries its status as the Decision cell's first words
-   (`Spent.`, `Superseded by <id>.`, `Partly superseded by <id>.`, `Source not
-   recovered.`), and that marker is the one allowed edit to the row. One more
-   edit is allowed, append-only: when an entry misstates its own source record,
-   a line `- **Correction (YYYY-MM-DD):** <what the record actually says>` is
-   added at the end of the section, or a dated correction sentence at the end
-   of a row-only entry's Decision cell. A correction never records a changed
-   decision; that is a new entry. Nothing else in a merged entry is ever
+   <id>` when the new ruling replaces only part of the old one; a later partial
+   supersession appends its id by the same edit (`partly superseded by <id>[;
+   <id>…]`, in date order). A changed decision is a new entry whose `Supersedes` names the old id
+   (`<id> (in part: <what>)` for a partial one), and the same PR flips the old
+   entry's Status. A row-only entry carries its status as the Decision cell's
+   first words (`Spent.`, `Superseded by <id>.`, `Partly superseded by <id>.`,
+   `Source not recovered.`), and that marker is the one allowed edit to the row.
+   One more edit is allowed, append-only: when an entry misstates its own source
+   record, a line `- **Correction (YYYY-MM-DD):** <what the record actually
+   says>` is added at the end of the section, or a dated correction sentence at
+   the end of a row-only entry's Decision cell. A correction never records a
+   changed decision; that is a new entry. Nothing else in a merged entry is ever
    rewritten.
 4. **Paraphrase only.** No quoted words from the person who ruled and no text
    copied from a chat. Leave out private values: email addresses, account, key
@@ -50,17 +51,19 @@ smaller than an ADR. This file is where every cited id resolves.
    `Co-Authored-By:` and before `Draft-Provenance:` (which stays the last line,
    `.githooks/commit-msg`). CI's docs-tracker job runs `node
    tools/tracker/tracker.mjs rulings` on every PR and queue entry, which fails
-   when a trailer is not exactly one id or its id has no row here at the PR's
-   head. Older commits carry a few `Ruling:` lines in body prose, not trailers,
-   so no check reads them; they stay as history.
+   when a trailer is not exactly one id, when its id has no row here at the
+   PR's head, or when a line starting `Ruling:` sits outside the trailer block,
+   where git does not read it. Older commits' few body-prose `Ruling:` lines lie
+   outside every PR's range and stay as history.
 
 Field meanings:
 - **Decided by:** `operator` (the maintainer) or `arbiter` (the delegated
   reviewer: it rules on plan shape, evidence form and commit messages, and on
   operator questions while the operator is away; the operator can overrule it).
 - **Status:** `in force`, `spent` (applied once, constrains nothing now),
-  `superseded by <id>`, `partly superseded by <id>` (the parts the newer entry
-  does not name still stand), or `source not recovered`.
+  `superseded by <id>`, `partly superseded by <id>[; <id>…]` (ids in date
+  order; the parts no newer entry names still stand), or `source not
+  recovered`.
 - **Correction:** a dated, appended note fixing a summary that misstates its
   source record (rule 3); the original text stays above it.
 - **Lands in:** the PR(s) that carry the change. For a ruling first applied
@@ -71,14 +74,19 @@ Field meanings:
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
 | rr-ledger-1 | 2026-11-06 | Operator: every cited ruling id resolves in one public file, docs/decisions/rulings.md, ordered newest first, with immutable entries, a `Ruling:` commit trailer, and a backfill of the ids already cited. [§](#rr-ledger-1--a-public-rulings-ledger-so-cited-ruling-ids-resolve-in-tree) | the ledger's first PR |
+| rr-rulings-ledger-31 | 2026-11-06 | Spent. Operator: approved the full invariant text's wording for the citation lint's corpus, which names the rulings ledger as excepted (rr-rulings-ledger-30); the arbiter approved #821's round-1 fix commit. | the ledger's first PR |
+| rr-rulings-ledger-30 | 2026-11-06 | Operator: the citation lint no longer reads docs/decisions/rulings.md, since a later rename of a name an immutable entry cites could never be fixed there; the docs-tracker scope headline says so. [§](#rr-rulings-ledger-30--the-citation-lint-does-not-read-the-ledger) | the ledger's first PR |
+| rr-rulings-ledger-29 | 2026-11-06 | Operator: ratified two arbiter rulings that each replaced part of an earlier ruling, rr-rulings-ledger-9's strict trailer grammar and rr-rulings-ledger-3's status and row markers; they, and rr-rulings-ledger-6, now name what they replace. [§](#rr-rulings-ledger-29--the-strict-grammar-and-the-status-markers-are-ratified-and-marked) | the ledger's first PR |
+| rr-rulings-ledger-28 | 2026-11-06 | Operator: the trailer check also refuses a line starting `Ruling:` that git does not read as a trailer, in the body or in a last paragraph mixed with prose, since the commit-msg hook accepts it and the check could not see it. [§](#rr-rulings-ledger-28--a-ruling-line-outside-the-trailer-block-is-refused) | the ledger's first PR |
+| rr-rulings-ledger-27 | 2026-11-06 | Spent. Arbiter: triaged #821's first review: the trailer check's blind spot, the ledger's unmarked partial supersessions and the citation lint's reach into the ledger went to the operator (rr-rulings-ledger-28 to -30); the fixtures' git env, bare phase names, two missed path forms, the multi-id Status form, one row's order and the lint summary are fixed in the same commit. | the ledger's first PR |
 | rr-rulings-ledger-21 | 2026-11-06 | Operator: the ledger's privacy scan drops its time-of-day, zone and timestamp classes, since every commit already publishes its times and entries are dated by day. [§](#rr-rulings-ledger-21--the-privacy-scan-does-not-scan-times) | the ledger's first PR |
 | rr-rulings-ledger-20 | 2026-11-06 | Spent. Arbiter: loop 2's findings: the unpushed commit's false pre-push claim is fixed by amending its message (same tree), the macOS temp-directory path form the scan missed and the README's overclaim are fixed in the next commit, and the time-class MAJOR went to the operator (rr-rulings-ledger-21), so no third loop runs. | the ledger's first PR |
 | rr-rulings-ledger-16 | 2026-11-06 | Operator: approved the two review-rule lines as drafted: a privacy read of each added or corrected entry in its PR's review round, and the matching pre-check lens line in the review process. [§](#rr-rulings-ledger-16--the-privacy-read-wording-for-new-entries) | the ledger's first PR |
 | rr-rulings-ledger-14 | 2026-11-06 | Operator: the trailer check reads each trailer with its key and strips it, so a bare `Ruling:` trailer reaches the check and is refused; the ledger is read only when the range has trailers, and a missing ledger at head is one finding. [§](#rr-rulings-ledger-14--a-bare-ruling-trailer-is-refused-not-dropped) | the ledger's first PR |
 | rr-rulings-ledger-10 | 2026-11-06 | Operator: the ledger gets an in-repo scan for value-shaped private details in `tracker lint`, plus a privacy read of each new or corrected entry in its PR's review. [§](#rr-rulings-ledger-10--an-in-repo-privacy-scan-plus-a-review-read) | the ledger's first PR |
-| rr-rulings-ledger-9 | 2026-11-06 | Arbiter: the trailer check fails a missing row and any trailer value that is not exactly one id, and reads the ledger at the range's head, not the working tree. [§](#rr-rulings-ledger-9--the-trailer-check-is-strict-and-reads-the-ledger-at-head) | the ledger's first PR |
+| rr-rulings-ledger-9 | 2026-11-06 | Arbiter, ratified by the operator (rr-rulings-ledger-29): the trailer check fails a missing row and any trailer value that is not exactly one id, and reads the ledger at the range's head, not the working tree. [§](#rr-rulings-ledger-9--the-trailer-check-is-strict-and-reads-the-ledger-at-head) | the ledger's first PR |
 | rr-rulings-ledger-6 | 2026-11-06 | Operator: a merged entry that misstates its own source record gets an appended, dated correction note; a changed decision is still a new entry. [§](#rr-rulings-ledger-6--a-dated-correction-note-for-a-misstated-summary) | the ledger's first PR |
-| rr-rulings-ledger-3 | 2026-11-06 | Arbiter: the ledger gains a `partly superseded by <id>` status for a ruling that replaces only part of an earlier one, with Supersedes naming the replaced part; a row-only entry carries its status as the Decision cell's leading marker; every id an entry names has its own entry. [§](#rr-rulings-ledger-3--a-status-for-partial-supersession) | the ledger's first PR |
+| rr-rulings-ledger-3 | 2026-11-06 | Arbiter, ratified by the operator (rr-rulings-ledger-29): the ledger gains a `partly superseded by <id>` status for a ruling that replaces only part of an earlier one, with Supersedes naming the replaced part; a row-only entry carries its status as the Decision cell's leading marker; every id an entry names has its own entry. [§](#rr-rulings-ledger-3--a-status-for-partial-supersession) | the ledger's first PR |
 | rr-rulings-ledger-1 | 2026-11-06 | Operator: the ledger's plan as proposed: ids cited only on the beta-2 branch are backfilled now, the trailer is documented in CONTRIBUTING.md, a range-scoped check requires a row for every `Ruling:` trailer, and CLAUDE.md gains one workflow line. [§](#rr-rulings-ledger-1--the-ledgers-plan-backfill-scope-trailer-docs-and-a-trailer-check) | the ledger's first PR |
 | grant-plane-ci-9 | 2026-11-05 | Arbiter: a union merge's added blank separator or structural delimiter, which carries no content, is accepted and named in the merge message; any other new line stays zero-tolerance. [§](#grant-plane-ci-9--a-union-merge-may-add-bare-separator-lines) | #808 |
 | grant-plane-ci-6 | 2026-11-05 | Spent. Arbiter: triaged #808's delta review: the shared disk-cleanup lines gain a row in the existing CI gate-table lint, the cleanup step stays as it is with corrected comments, five findings patched and three not changed, and an owed item records the self-hosted runner's disk floor (owed t13/58). | #808 |
@@ -234,8 +242,8 @@ Field meanings:
 | rr-audit-attribution-24 | 2026-10-30 | Operator: a dated clause on the audit-kind ledger entry says a local sandbox's verdict carries that sandbox. [§](#rr-audit-attribution-24--a-dated-clause-on-the-audit-kind-ledger) | #790 |
 | rr-avf-binding-spike-4 | 2026-10-30 | Spent. Operator: first chose to amend the arcbox-vz pin bullet in the vendored-fix PR; once that fix was tabled, left the bullet as written for the port's plan to rewrite (done under rr-avf-binding-spike-10). | #793 |
 | rr-avf-binding-spike-2 | 2026-10-30 | Spent. Arbiter: approved the spike's local commit and put its findings in-tree as two tracked items. Operator: left the FFI home to the port's plan and chose to file the leak now and fix the vendored crate first; that fix was later tabled for the port, and the leak was filed as future/0323. | #793 |
-| rr-avf-binding-spike-1 | 2026-10-30 | Spent. Arbiter: greenlit the AVF binding spike plan; every framework call, state() included, goes on the VM's queue, with no upstream contact and libkrun screened but not prototyped. | #793 |
 | rr-avf-binding-spike-1a | 2026-10-30 | Spent. Arbiter: accepted a plan addendum adding a ninth contract point, per-VM completion handling, and a run that starts two VMs concurrently. | #793 |
+| rr-avf-binding-spike-1 | 2026-10-30 | Spent. Arbiter: greenlit the AVF binding spike plan; every framework call, state() included, goes on the VM's queue, with no upstream contact and libkrun screened but not prototyped. | #793 |
 | rr-egress-hardening-24 | 2026-10-30 | Spent. Arbiter: the operator's merge words for #787 carry over to a new final head that merges main and resolves the two index files as a pure union, on conditions (only those files differ from the clean auto-merge, CI green, validate, touched and lint green, a signed merge naming the resolution). | #787 |
 | rr-t8-b3-30 | 2026-10-30 | Spent. Arbiter: approved the merge of main into #789 before the record commit, committed only on a passing full gate, with no review on the merge. | #789 |
 | rr-t8-b3-29 | 2026-10-30 | Spent. Arbiter: approved T8.4's close-text commit with four wording fixes; the evidence registry entry lands with the record commit, as T8.3's did, because the validator fails a registered record whose file is missing. | #789 |
@@ -257,7 +265,7 @@ Field meanings:
 | rr-egress-hardening-20 | 2026-10-29 | Spent. Arbiter: triaged #787's delta: the mesh-shape rule still judging the whole policy at update is stated as a residual and filed as an owed item, with no code change; the other findings fixed or not changed as proposed. | #787 |
 | rr-egress-hardening-18 | 2026-10-29 | Operator: rr-egress-hardening-16's refusal of an un-opted private IP literal at the write doors is reverted; LAN literals are judged at dial, so register-then-opt-in works for every row type. [§](#rr-egress-hardening-18--lan-literals-are-judged-at-dial-not-at-the-write-door) | #787 |
 | rr-egress-hardening-17 | 2026-10-29 | Operator: an egress CONNECT whose name fails to resolve answers 502, as before #787, with its audit row unchanged. [§](#rr-egress-hardening-17--a-dns-resolution-failure-answers-502) | #787 |
-| rr-egress-hardening-16 | 2026-10-29 | Arbiter, confirmed by the operator: at the update door only the destinations an update adds or changes are judged, and closed phase-3 close texts get dated as-built notes. [§](#rr-egress-hardening-16--an-update-judges-only-what-it-adds-or-changes) | #787 |
+| rr-egress-hardening-16 | 2026-10-29 | Arbiter, confirmed by the operator: at the update door only the destinations an update adds or changes are judged, and closed gortyn/phase-3 close texts get dated as-built notes. [§](#rr-egress-hardening-16--an-update-judges-only-what-it-adds-or-changes) | #787 |
 | rr-egress-hardening-14 | 2026-10-29 | Spent. Arbiter, confirmed by the operator: a direct recipe can no longer reach a model server on the host's loopback through egress; the AVF live probe asserts the typed registration refusal, future/0016 gets a dated note naming the two routes (the broker, or a server on the host's LAN address with the private opt-in), and the changelog discloses it. | #787 |
 | rr-egress-hardening-13 | 2026-10-29 | Operator: a NAT64 address whose embedded IPv4 is private is classed private, and the eight normative wording items land as drafted; the arbiter greenlit the plan, the allow-private edit path and the re-check of a revoke during resolution. [§](#rr-egress-hardening-13--the-egress-hardening-plan-nat64-and-wording) | #787 |
 | rr-egress-hardening-8 | 2026-10-29 | Operator: a literal always-deny IP and `localhost` or `*.localhost` are refused at the write doors, never at decode; stored rows still decode and the dial floor refuses them. [§](#rr-egress-hardening-8--the-write-doors-refuse-loopback-literals-and-localhost) | #787 |
@@ -421,7 +429,7 @@ Field meanings:
 
 - **Date:** 2026-11-06
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-rulings-ledger-3; rr-rulings-ledger-6
 - **Question:** About 250 distinct ruling ids are cited in main's commit messages, and each resolves only in a private record. How should a cited id become something a reader of the public repo can look up: a tracked ledger, self-contained commit text, or GitHub comments?
 - **Decision:**
   1. A tracked ledger in one file, docs/decisions/rulings.md, covering every track: a header of rules, a summary table, and one section per ruling that still matters.
@@ -431,6 +439,45 @@ Field meanings:
   5. Entries are paraphrases only, and nothing is invented: a missing record reads source not recovered. Sensitive subjects get a neutral row with no reasons. The four older free-text `Ruling:` lines stay as history.
   6. This replaces the earlier practice of keeping record ids out of public text. A lint that a cited id exists in the ledger is optional, left to the operator at plan time.
 - **Why:** A commit that cites a record nobody can produce, because it lives only in a private record, confuses the reader.
+- **Lands in:** the ledger's first PR
+- **Supersedes:** none
+
+### rr-rulings-ledger-30 — the citation lint does not read the ledger
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #821's first review found that the citation lint's scope, every doc under docs/decisions, takes in the rulings ledger. An entry that cites a test or a constant would turn lint red once that name is renamed, and the entry can never be edited. Should the ledger leave the lint's scope?
+- **Decision:** Yes. `tracker.mjs cite` skips docs/decisions/rulings.md. The tracker README and the full invariant text say so, and the docs-tracker rules file's scope headline names the ledger as excepted because its entries are immutable.
+- **Why:** The citation lint catches drift in a doc that is re-read before a change and can be fixed. The ledger is a dated record that is never rewritten, like the PRDs the scope already leaves out.
+- **Lands in:** the ledger's first PR
+- **Supersedes:** none
+
+### rr-rulings-ledger-29 — the strict grammar and the status markers are ratified, and marked
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #821's first review found that rulings in this PR changed part of earlier rulings without saying so. rr-rulings-ledger-9 (arbiter) dropped rr-rulings-ledger-1's skip of a `Ruling:` value that is not one id. rr-rulings-ledger-3 (arbiter) and rr-rulings-ledger-6 (operator) each widened rr-ledger-1's one allowed edit. Are the arbiter's changes ratified, and how is each marked?
+- **Decision:**
+  1. Operator: both arbiter rulings are ratified.
+  2. rr-rulings-ledger-9 supersedes rr-rulings-ledger-1 in part (the skip). rr-rulings-ledger-3 and rr-rulings-ledger-6 each supersede rr-ledger-1 in part (the only-allowed-edit rule). The older entries' Status lines say so.
+  3. Arbiter: rr-rulings-ledger-3's and rr-rulings-ledger-6's sentences calling their change an extension now say that it replaces that one sentence of rr-ledger-1. This is a paraphrase fix, not a new decision.
+- **Why:** Not recorded for the ratification. The marks follow rule 3, so a reader of the older entry learns which part no longer stands.
+- **Lands in:** the ledger's first PR
+- **Supersedes:** none
+
+### rr-rulings-ledger-28 — a Ruling line outside the trailer block is refused
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #821's first review found that git reads a last paragraph as trailers only when it is all trailers or holds a trailer git writes itself, while the commit-msg hook accepts any `Key: ` line there. A `Ruling:` line followed by a prose line, or one in its own paragraph above the trailers, therefore passed the check unseen and could land with no row. Should it be fixed, and how?
+- **Decision:** Fix it.
+  1. The reader also reads each commit's full message. A line that starts with `Ruling:`, in any case, and is not one of git's parsed trailers is a finding naming the commit, as a line outside the trailer block. An indented line is prose and is not read.
+  2. A fixture covers both shapes, plus real trailers that git trims, folds or matches lowercase. A new splice drops the refusal and is predicted to fail.
+  3. No grandfather set: history's few body-prose lines lie outside every PR's range. Measured: no such line in the beta-2 branch's range, this PR's or #819's.
+- **Why:** It was a fail-open path against rule 8, the same class as rr-rulings-ledger-14's bare trailer.
 - **Lands in:** the ledger's first PR
 - **Supersedes:** none
 
@@ -494,9 +541,11 @@ Field meanings:
   2. No skip path and no grandfather set: a trailer value that is not exactly one id is itself a finding.
   3. The ledger is read as the range's head has it, never from the working tree.
   4. The check's proof is three splices (the lookup, the id-shape test, the trailer-only reader) and one control, with their predictions frozen before any run.
+
+  Ratified by the operator (rr-rulings-ledger-29).
 - **Why:** Measured on main and the beta-2 branch: neither holds a single `Ruling:` trailer, because the older lines are body prose. A skip path would protect no history and would only let a new malformed trailer pass. The row must ride the commits under check, which a working-tree read cannot show.
 - **Lands in:** the ledger's first PR
-- **Supersedes:** none
+- **Supersedes:** rr-rulings-ledger-1 (in part: a `Ruling:` value that is not one id is skipped as history)
 
 ### rr-rulings-ledger-6 — a dated correction note for a misstated summary
 
@@ -504,10 +553,10 @@ Field meanings:
 - **Decided by:** operator
 - **Status:** in force
 - **Question:** Most entries were backfilled in bulk, paraphrased from private records, so a few summaries may misstate their source. Under rr-ledger-1 a merged entry is immutable apart from its Status, so the only fix would be a new entry that supersedes it, though a correction is not a ruling. Add a correction path, accept the risk, or allow corrections for backfilled entries only?
-- **Decision:** A correction path for every entry. When an entry misstates its own source record, an appended line `- **Correction (YYYY-MM-DD):** <what the record actually says>` goes at the end of its section, or a dated sentence at the end of a row-only entry's Decision cell. The original text stays. A correction never records a changed decision, which is still a new entry. It extends rr-ledger-1's immutability rule and changes nothing else in it.
+- **Decision:** A correction path for every entry. When an entry misstates its own source record, an appended line `- **Correction (YYYY-MM-DD):** <what the record actually says>` goes at the end of its section, or a dated sentence at the end of a row-only entry's Decision cell. The original text stays. A correction never records a changed decision, which is still a new entry. It replaces only that sentence of rr-ledger-1, the one allowed edit, and changes nothing else in it.
 - **Why:** It follows the repo's rule for closed close texts, which are amended by dated notes and never rewritten (gortyn-8.5-16).
 - **Lands in:** the ledger's first PR
-- **Supersedes:** none
+- **Supersedes:** rr-ledger-1 (in part: the only-allowed-edit rule)
 
 ### rr-rulings-ledger-3 — a status for partial supersession
 
@@ -520,16 +569,16 @@ Field meanings:
   2. A row-only entry has no Status field, so it carries its status as the Decision cell's first words (`Spent.`, `Superseded by <id>.`, `Partly superseded by <id>.`, `Source not recovered.`), and that marker is the one allowed edit to the row.
   3. Every ruling id an entry names, such as a supersede target, has its own entry, even when no commit cites it, so every reference in the ledger resolves inside it.
 
-  All three extend rr-ledger-1's rules and leave the rest of that ruling unchanged.
+  Items 1 and 2 replace only rr-ledger-1's only-allowed-edit sentence, and item 3 adds a rule; the rest of that ruling is unchanged. Ratified by the operator (rr-rulings-ledger-29).
 - **Why:** Retiring a whole entry when part of it stands would mislead a reader, and stating the relation only in prose gives a reader of the older entry no signal. Without a marker, a row-only entry could not be superseded without editing an immutable cell.
 - **Lands in:** the ledger's first PR
-- **Supersedes:** none
+- **Supersedes:** rr-ledger-1 (in part: the only-allowed-edit rule)
 
 ### rr-rulings-ledger-1 — the ledger's plan: backfill scope, trailer docs and a trailer check
 
 - **Date:** 2026-11-06
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-rulings-ledger-9
 - **Question:** The ledger's plan left five questions to the operator: whether ids cited only on the beta-2 branch are backfilled now or when that branch merges; where the `Ruling:` trailer is documented; whether a CI check backs the ledger, and how much of the history it reads; whether CLAUDE.md gains a workflow line; and which model drafts the backfill.
 - **Decision:**
   1. The beta-2-only ids are backfilled now. Their Lands in names the beta-2 PR and says it reaches main with #759.
@@ -1002,7 +1051,7 @@ Field meanings:
 - **Date:** 2026-11-04
 - **Decided by:** operator
 - **Status:** in force
-- **Question:** #801's F2 restored a closed record's discrimination evidence: G1's three splices, re-run by a fresh verifier. The evidence tool could not write the runs' verdicts. gortyn phase-3 has no registered record, T13g's cited runs are frozen at its rev, and the tool refused odin's runs over their home-path spelling. Should the PR land a dated note only, or build a new record?
+- **Question:** #801's F2 restored a closed record's discrimination evidence: G1's three splices, re-run by a fresh verifier. The evidence tool could not write the runs' verdicts. gortyn/phase-3 has no registered record, T13g's cited runs are frozen at its rev, and the tool refused odin's runs over their home-path spelling. Should the PR land a dated note only, or build a new record?
 - **Decision:**
   1. The arbiter first ruled a dated note under P3-17 that cites the verifier's run ids and states both reasons the verdicts are not committed, as a disclosed gap, not an exemption. Owed t13/47 records the tool's odin refusal and its stopgap, and the runs were archived until the operator ruled. A new close-text block for unnumbered findings was rejected while the operator was away.
   2. After #801 merged, the operator reversed that reading. The results land in a small follow-up PR with a registered record (T13k), and the verdicts are written, odin's under the stopgap.
@@ -1795,7 +1844,7 @@ Field meanings:
 - **Decision:**
   1. The limiter keys on class and requesting sandbox at egress and at signing; ssh admission passes no sandbox. Each sandbox's first stale refusal in a window gets its own row naming it.
   2. The limiter holds the current window's set of keys and clears it when the window changes. Its bound is every distinct sandbox refused during the window, destroyed ones included. That bound is stated as a residual in future/0150's as-built, with no cap.
-  3. The stale-denial bullet in invariants.md, ADR 0029 and the phase-1 grant-arming runbook take the drafted rewordings.
+  3. The stale-denial bullet in invariants.md, ADR 0029 and the gortyn/phase-1 grant-arming runbook take the drafted rewordings.
   4. The claim that a restart cannot reset the rate is corrected: the set lives in memory, so a restart adds at most one row per key.
   5. Signing's rows since P5-4 change knowingly: more rows, never fewer.
 - **Why:** Per-sandbox keys keep the rate rule's rationale, because rows stay bounded, and they keep the requestor invariant that no path collapses attribution. Dropping the sandbox would break that invariant, and accepting the first-sandbox row would be an honest downgrade that needs its own ticket.
@@ -1975,7 +2024,7 @@ Field meanings:
   2. Arbiter: (ii) `recipe allow-private <recipe> <host> [--off]` edits the row through the existing UpdateRecipe path, keeping the recipe's id.
   3. Arbiter: (iii) a revoke or expiry landed during resolution is re-checked before `allowed` and refused there.
   4. Operator: (i) a NAT64 address whose embedded IPv4 is private is classed private, so the opt-in admits it.
-  5. Operator: the eight wording items (the CLAUDE.md egress line, invariants.md's egress and network-audit text, the opt-in's lattice rule, the write-door rule, network-policy.md with its residuals, the phase-3 PRD's as-built note, and the proto comments) land as drafted. The CLAUDE.md line returns for the operator's look at the docs commit.
+  5. Operator: the eight wording items (the CLAUDE.md egress line, invariants.md's egress and network-audit text, the opt-in's lattice rule, the write-door rule, network-policy.md with its residuals, the v1.0/phase-3 PRD's as-built note, and the proto comments) land as drafted. The CLAUDE.md line returns for the operator's look at the docs commit.
 - **Why:** (ii) reuses an existing RPC through the same write doors and keeps the row's id. (iii) narrows reach and adds no state. (i) tightens the operator's own address set, so it was the operator's call.
 - **Lands in:** #787
 - **Supersedes:** none
@@ -2923,7 +2972,7 @@ Field meanings:
 - **Decision:**
   1. Operator: each of the four sentences gains a dated note: on 2026-10-20 the trait gained the sibling `exec_in_until` under owed t13/03, and `exec_in` is unchanged. The notes land in their own docs commit before the push.
   2. Arbiter, not vetoed by the operator: the half-close behaviour is accepted. The changelog and the PR body state that a client that half-closes its write side mid-exec is treated as gone.
-- **Why:** Without the note, "frozen" would describe a trait surface that no longer exists, and the phase-5 precedent is a dated note. No in-repo client half-closes. A liveness check would be a new platform mechanism inside a review fix, and it would still leave Windows behaving differently.
+- **Why:** Without the note, "frozen" would describe a trait surface that no longer exists, and the gortyn/phase-5 precedent is a dated note. No in-repo client half-closes. A liveness check would be a new platform mechanism inside a review fix, and it would still leave Windows behaving differently.
 - **Lands in:** #699
 - **Supersedes:** none
 
@@ -2938,7 +2987,7 @@ Field meanings:
   - Q3: what to do with a request frame that arrives mid-exec;
   - Q4: whether daemon shutdown is covered.
 - **Decision:** The plan is greenlit as recommended.
-  - Q1: a sibling trait method, `exec_in_until`, takes the stop token. `exec_in` is unchanged and delegates with a token that never fires, and the phase-4 doc gets a dated note.
+  - Q1: a sibling trait method, `exec_in_until`, takes the stop token. `exec_in` is unchanged and delegates with a token that never fires, and the foundation/phase-4 doc gets a dated note.
   - Q2: `client_disconnected` is appended to the `sandbox.exec_failed` reason list in the proto and invariants.md.
   - Q3: a request frame mid-exec is a protocol violation. The exec stops as for EOF, nothing is written, and the session closes with the new reason `request_during_exec`.
   - Q4: the same watcher reacts to daemon shutdown: the exec stops, the close reason is `daemon_shutdown`, and teardown runs inside the drain.
@@ -2957,7 +3006,7 @@ Field meanings:
 - **Decision:**
   1. The dead pmem code stays, and its dead-code allowance carries the reason and the ruling.
   2. B1b stays guest-wide, as ruled; Linux has no per-device setting for it. Owed t4/11 measures the extra writeback on a workspace-heavy build.
-  3. The PRD and phase-9 docs gain dated supersession lines that record facts already ruled.
+  3. The PRD and byzantion/phase-9 docs gain dated supersession lines that record facts already ruled.
 - **Why:** The operator's earlier ruling keeps pmem open as a possible configuration option, and removing the code is a design step in the operator's area. B1b's ruled text already stated that the sysctl is guest-wide and harmless to the workspace mount, so the reviewer's reading is corrected, not the code.
 - **Lands in:** #701
 - **Supersedes:** none

@@ -5,13 +5,39 @@
 // (checkRulingTrailers) is table-tested; one fixture repo pins that the reader
 // takes git's trailers and nothing else, and that the ledger is read at head.
 // TRACKER_SOURCE can point at a spliced tracker.mjs for discrimination.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+
+// An inherited GIT_DIR or GIT_INDEX_FILE (a hook exports them) outranks the cwd: the
+// code under test would read the real repository, and the fixtures' `git add` would
+// write its index. The repository-local variables are dropped from this process's own
+// env, so the code under test (which passes no env) and the fixtures inherit the same
+// scrub, as index.test.mjs does; the global and system config go too, so no signing or
+// hook setting reaches a fixture.
+for (const name of (spawnSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' }).stdout ?? '')
+  .split('\n')
+  .filter(Boolean)) {
+  delete process.env[name];
+}
+process.env.GIT_CONFIG_GLOBAL = '/dev/null';
+process.env.GIT_CONFIG_NOSYSTEM = '1';
+
+// A throwaway repo removed after the test, and a git that commits there unsigned.
+function fixtureRepo(t, prefix) {
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], {
+      cwd: dir,
+    }).toString().trim();
+  git('init', '-q', '-b', 'main');
+  return { dir, git };
+}
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const { checkRulingTrailers, readLedgerAt, readRulingTrailers, runRulings, scanRulingsPrivacy } = await import(
@@ -81,18 +107,7 @@ test('a finding names the commit, the value and what is wrong', () => {
 });
 
 test('readRulingTrailers takes the trailer block only', (t) => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rulings-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  // Hermetic: no global or system config, so no signing or hooks reach the fixture.
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
-  delete env.GIT_DIR;
-  delete env.GIT_WORK_TREE;
-  const git = (...args) =>
-    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], {
-      cwd: dir,
-      env,
-    }).toString().trim();
-  git('init', '-q', '-b', 'main');
+  const { dir, git } = fixtureRepo(t, 'rulings-');
   mkdirSync(path.join(dir, 'docs', 'decisions'), { recursive: true });
   writeFileSync(path.join(dir, 'docs', 'decisions', 'rulings.md'), LEDGER);
   git('add', '.');
@@ -105,10 +120,13 @@ test('readRulingTrailers takes the trailer block only', (t) => {
   // A bare trailer with the id forgotten, and a lowercase key, which git also parses.
   git('commit', '-q', '--allow-empty', '-m', 'four\n\nCo-Authored-By: A <a@a>\nRuling:');
   git('commit', '-q', '--allow-empty', '-m', 'five\n\nruling: rr-ledger-1');
-  const got = readRulingTrailers(base, 'HEAD', dir).map((e) => e.value);
+  const all = readRulingTrailers(base, 'HEAD', dir);
+  const got = all.filter((e) => !e.outside).map((e) => e.value);
   assert.deepEqual(got.sort(), ['', 'gortyn-8.5-16', 'rr-egress-hardening-24 (provisional PROCEED).', 'rr-ledger-1', 'rr-ledger-1']);
+  // The body-prose line is not a trailer: it comes back marked outside, and nothing else does.
+  assert.deepEqual(all.filter((e) => e.outside).map((e) => e.value), ['rr-in-the-body-1']);
   // The bare trailer reaches the check and is refused there.
-  const bare = readRulingTrailers(base, 'HEAD', dir).filter((e) => e.value === '');
+  const bare = all.filter((e) => e.value === '' && !e.outside);
   assert.equal(checkRulingTrailers(bare, LEDGER).findings.length, 1);
   assert.equal(readRulingTrailers('HEAD', 'HEAD', dir).length, 0);
 
@@ -119,18 +137,42 @@ test('readRulingTrailers takes the trailer block only', (t) => {
   assert.equal(checkRulingTrailers([{ sha: sha(1), value: 'rr-on-disk-only-1' }], atHead).findings.length, 1);
 });
 
+// rr-rulings-ledger-28: git reads a last paragraph as trailers only when it is all trailers
+// (or holds one git writes itself), but the commit-msg hook accepts any `Key: ` line there.
+test('a Ruling: line git does not read as a trailer is refused', (t) => {
+  const { dir, git } = fixtureRepo(t, 'rulings-outside-');
+  mkdirSync(path.join(dir, 'docs', 'decisions'), { recursive: true });
+  writeFileSync(path.join(dir, 'docs', 'decisions', 'rulings.md'), LEDGER);
+  git('add', '.');
+  git('commit', '-q', '-m', 'base');
+  const base = git('rev-parse', 'HEAD');
+  // A last paragraph mixed with prose, so git parses no trailer in it.
+  git('commit', '-q', '--allow-empty', '-m', 'mixed\n\nCo-Authored-By: A <a@a>\nRuling: rr-ledger-2\nSee the PR body.');
+  const mixed = git('rev-parse', 'HEAD');
+  // Its own paragraph above the trailer block.
+  git('commit', '-q', '--allow-empty', '-m', 'above\n\nRuling: rr-ledger-3\n\nCo-Authored-By: A <a@a>');
+  const above = git('rev-parse', 'HEAD');
+  // A body line whose value is a prefix of a real trailer's: the finding names the body line.
+  git('commit', '-q', '--allow-empty', '-m', 'prefix\n\nRuling: rr-ledger-1\n\nCo-Authored-By: A <a@a>\nRuling: rr-ledger-12');
+  const prefix = git('rev-parse', 'HEAD');
+  // Real trailers that git trims, folds and matches lowercase: none of them is outside.
+  git('commit', '-q', '--allow-empty', '-m', 'fine\n\n  Ruling: indented prose is not read\n\nRuling:   rr-ledger-1\nruling: gortyn-8.5-16\nRuling: rr-avf-binding-\n spike-1a');
+  const all = readRulingTrailers(base, 'HEAD', dir);
+  assert.deepEqual(
+    all.filter((e) => e.outside).map((e) => [e.sha, e.value]).sort(),
+    [[mixed, 'rr-ledger-2'], [above, 'rr-ledger-3'], [prefix, 'rr-ledger-1']].sort(),
+  );
+  const r = runRulings(base, 'HEAD', dir);
+  assert.equal(r.code, 1);
+  assert.deepEqual(r.err.filter((l) => l.includes('outside the trailer block')).length, 3);
+  assert.equal(
+    checkRulingTrailers([{ sha: sha(0), value: 'rr-ledger-1', outside: true }], LEDGER).findings[0],
+    `${sha(0).slice(0, 12)}: a \`Ruling:\` line outside the trailer block (git does not read it): Ruling: rr-ledger-1`,
+  );
+});
+
 test('runRulings: no trailers passes without a ledger; trailers without one fail with a finding', (t) => {
-  const dir = mkdtempSync(path.join(tmpdir(), 'rulings-noledger-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
-  delete env.GIT_DIR;
-  delete env.GIT_WORK_TREE;
-  const git = (...args) =>
-    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], {
-      cwd: dir,
-      env,
-    }).toString().trim();
-  git('init', '-q', '-b', 'main');
+  const { dir, git } = fixtureRepo(t, 'rulings-noledger-');
   git('commit', '-q', '--allow-empty', '-m', 'base');
   const base = git('rev-parse', 'HEAD');
   git('commit', '-q', '--allow-empty', '-m', 'no trailers');
@@ -156,10 +198,14 @@ const PRIVACY = [
   ['a macOS home path', 'see /Users/someone/notes', ['a home']],
   ['a Linux home path', 'see /home/someone/notes', ['a home']],
   ['a tilde home path', 'see ~/notes', ['a home']],
+  ['root\'s home path', 'built under /root/proxenos/target', ['a home']],
+  ['a bare `/root` and a /rooted path are not a home path', 'a home that is not home-shaped (such as `/root`), and /srv/rooted/x', []],
   ['a private .claude path', 'the .claude/rr-questions.md file', ['a private .claude']],
   ['a tracked .claude path is public', '.claude/hooks/git-destructive-guard.py, .claude/rules/mesh.md, .claude/skills/testing/SKILL.md, .claude/settings.json', []],
   ['a tmp path', 'under /tmp/x and /private/var/folders/y', ['a tmp']],
   ['a macOS TMPDIR path', 'logs under /var/folders/ab/x', ['a tmp']],
+  ['a /var/tmp path', 'kept under /var/tmp/run-xyz/', ['a tmp']],
+  ['a /var/tmpfiles.d unit is not tmp', 'the /usr/lib/tmpfiles.d and /var/tmpfiles.d units', []],
   ['a run dir under /run is not tmp', 'the guest reads /run/proxenos/egress-refusal', []],
   ['a session link', 'https://claude.ai/code/session/abc', ['a chat']],
   // Times are not scanned (rr-rulings-ledger-21): git already publishes every commit's.
