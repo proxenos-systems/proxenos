@@ -9,9 +9,18 @@ built from `be3c0604` (the branch changes no Rust).
 
 ## The record
 
-`rehearsal-ce6a9e34.txt`: head `ce6a9e34df6c4bac653bdb1ee68a284be1f23ea4`,
-tree `35791c089af53593e291af1c3c9e377c35c756b2`, 15:59:29–16:00:02 PST, exit
-0, **PASS, steps 1–11, 38 OK lines**. It started 11 minutes before the
+`rehearsal-e8a70a23.txt` is the current record: head
+`e8a70a2307959a4dc963f19c7a6cf233d82fc681`, tree
+`c79b24a49fd45acff576ee32648f9ea4ca4a4fb7`, 16:37:01–16:37:33 PST, inside
+the coordinator's lock window, exit 0, **PASS, steps 1–11, 39 OK lines**.
+It adds 8b's cache check (#820's review delta): after the slot-B admission,
+the re-planted A voucher left seat2's cache (removed or replaced). The same
+two edits and the same wrapper frame lines as the earlier record below.
+
+The earlier record, kept: `rehearsal-ce6a9e34.txt`: head
+`ce6a9e34df6c4bac653bdb1ee68a284be1f23ea4`, tree
+`35791c089af53593e291af1c3c9e377c35c756b2`, 15:59:29–16:00:02 PST, exit 0,
+**PASS, steps 1–11, 38 OK lines**. It started 11 minutes before the
 coordinator's lock window for it opened (mac-dev had no other holder;
 `fleet-lock` was held), recorded as a deviation. Two edits, on the two lines
 that name the rig's scratch dir: its path (a macOS per-user temp dir) is
@@ -27,7 +36,8 @@ the rig's exit status.
   `"it names another mesh root"`), agora denied it `missing voucher`, the
   cached voucher was removed, and it was admitted in neither slot.
 - **8b** (A's voucher put back again, B comp'd, the service reachable): it
-  withheld the voucher again and was admitted in slot B, not slot A.
+  withheld the voucher again and was admitted in slot B, not slot A; in
+  the current record, the A voucher also left its cache.
 - **9–11**: the kit's rollback and forward again; agora's swap to B's root
   and boot snapshot seats both seats in the boot slot B; after `comp remove`
   A, A's voucher request answers 404 and B's 200.
