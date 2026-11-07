@@ -572,15 +572,16 @@ printf 'C=%s\nR=%s\nS=%s\n' "$C" "$R" "$S"
 ```
 
 EXPECT one config path and the two absolute paths §3.6 showed, each made of
-letters, digits, `.`, `_`, `-` and `/` only. An empty one means a record is
-not in the expected form (`--config <path>` on `ExecStart`;
-`key = "/absolute/path"`); the chain below refuses that, and any other
-character: stop and ask.
+letters, digits, `.`, `_`, `-` and `/` only, and `E2` (§7's new epoch)
+digits only. An empty one means a record is not in the expected form
+(`--config <path>` on `ExecStart`; `key = "/absolute/path"`); the chain
+below refuses that, and any other character: stop and ask.
 
 ```sh
-[ -n "$C" ] && [ -n "$R" ] && [ -n "$S" ] \
+[ -n "$C" ] && [ -n "$R" ] && [ -n "$S" ] && [ -n "$E2" ] \
 && ! printf '%s\n' "$C" "$R" "$S" | grep -qvE '^/[A-Za-z0-9._/-]+$' \
-&& [ "$(printf '%s\n' "$C" | wc -l)" -eq 1 ] \
+&& ! printf '%s\n' "$E2" | grep -qvE '^[0-9]+$' \
+&& [ "$(printf '%s\n' "$C" | wc -l)" -eq 1 ] && [ "$(printf '%s\n' "$E2" | wc -l)" -eq 1 ] \
 && [ "$(wc -l < ~/reroot-evidence/fsn1-agora-paths.txt)" -eq 2 ] \
 && ssh root@<fsn1> 'systemctl cat proxenos-agora' | diff ~/reroot-evidence/fsn1-agora-unit.txt - \
 && ssh root@<fsn1> 'grep -E "^(root_pub|boot_snapshot) *=" "'"$C"'"' \
@@ -595,7 +596,7 @@ character: stop and ask.
   ~/reroot-evidence/fsn1-installed-sha256.txt root@<fsn1>:/root/reroot-new/ \
 && ssh root@<fsn1> 'sha256sum -c --strict /root/reroot-new/fsn1-sha256.txt && \
   install -o proxenos -g proxenos -m 0600 /root/reroot-new/root-pub.sec1 "'"$R"'" && \
-  install -o proxenos -g proxenos -m 0600 /root/reroot-new/snapshot-'$E2'.bin "'"$S"'" && \
+  install -o proxenos -g proxenos -m 0600 "/root/reroot-new/snapshot-'"$E2"'.bin" "'"$S"'" && \
   sha256sum -c --strict /root/reroot-new/fsn1-installed-sha256.txt && \
   systemctl restart proxenos-agora'
 ```
@@ -605,27 +606,29 @@ policy=Production`, the relay and coordinator up, and every new-root seat
 re-admitted as a member of the boot slot (rehearsed, §15 step 10). The chain
 stops at its first failure. The first links refuse an empty or multi-line
 `C`, an empty `R` or `S`, a `C`, `R` or `S` with any character other than
-letters, digits, `.`, `_`, `-` and `/`, and a path record that is not
-exactly two lines, then diff the live unit and the live config's two path
-lines against §3.6's records, so a unit or config that moved since §3.6
-stops the chain before fsn1 is touched. The three paths are double-quoted in
-the remote commands as well. `R` and `S` come from that same record, so the
-installs and the read-back use the paths the config names. A mistyped or
-unreadable file on the Mac stops it at `scp`, before fsn1 is touched. On
-fsn1, `sha256sum -c --strict` runs before the first `install`, so a wrong or
-partial file, or a malformed digest line, stops it before anything is
-overwritten. (Checked 2026-10-29 by running this block as written under bash
-and zsh, with `ssh`, `scp`, `install` and `systemctl` as local stand-ins and
-macOS's `sha256sum`; GNU's on fsn1 is assumed to behave the same until its
-first run on a relay, W2's, §15. Re-checked 2026-11-06 after the path
-change, the same way, with `sha256sum` also a stand-in: a config that moved
-since §3.6 stopped at the diff, a record with a single-quoted or relative
-path (no `R` or `S`), an empty `C`, a duplicated path line, a unit that
-changed since §3.6, and a `$`, `;` or space in `C` or `R` at the first
-links, a corrupted staged file before any overwrite, and wrong bytes at the
-installed paths at the read-back, with no restart, though the files at those
-paths were already overwritten.) There is no exit back to the old root
-(§13): recovery goes forward on the new root (operator, 2026-10-29).
+letters, digits, `.`, `_`, `-` and `/`, an `E2` that is not one line of
+digits, and a path record that is not exactly two lines, then diff the live
+unit and the live config's two path lines against §3.6's records, so a unit
+or config that moved since §3.6 stops the chain before fsn1 is touched. The
+three paths and the snapshot's name are double-quoted in the remote commands
+as well. `R` and `S` come from that same record, so the installs and the
+read-back use the paths the config names. A mistyped or unreadable file on
+the Mac stops it at `scp`, before fsn1 is touched. On fsn1, `sha256sum -c
+--strict` runs before the first `install`, so a wrong or partial file, or a
+malformed digest line, stops it before anything is overwritten. (Checked
+2026-10-29 by running this block as written under bash and zsh, with `ssh`,
+`scp`, `install` and `systemctl` as local stand-ins and macOS's `sha256sum`;
+GNU's on fsn1 is assumed to behave the same until its first run on a relay,
+W2's, §15. Re-checked 2026-11-06 after the path change, the same way, with
+`sha256sum` also a stand-in: a config that moved since §3.6 stopped at the
+diff, a record with a single-quoted or relative path (no `R` or `S`), an
+empty `C`, a duplicated path line, a unit that changed since §3.6, a `$`,
+`;` or space in `C` or `R`, and an empty, two-line or non-digit `E2` (a
+space, a `;`, letters) at the first links, a corrupted staged file before
+any overwrite, and wrong bytes at the installed paths at the read-back, with
+no restart, though the files at those paths were already overwritten.) There
+is no exit back to the old root (§13): recovery goes forward on the new root
+(operator, 2026-10-29).
 
 If the read-back fails: don't restart or reload. Re-run the two installs from
 /root/reroot-new/ and the read-back; the restart waits until it passes. Agora
