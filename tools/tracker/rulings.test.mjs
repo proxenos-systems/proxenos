@@ -2,11 +2,12 @@
 // Copyright 2026 Proxenos Systems PBC
 // `tracker.mjs rulings`: every `Ruling:` trailer in a range is exactly one ruling
 // id with a row in docs/decisions/rulings.md at the range's head. The decision
-// (checkRulingTrailers) is table-tested; one fixture repo pins that the reader
-// takes git's trailers and nothing else, and that the ledger is read at head.
+// (checkRulingTrailers) is table-tested; fixture repos pin that the reader takes
+// git's trailers, refuses a Ruling: line git does not read, and reads the ledger at
+// head, and that `tracker cite` skips the ledger alone.
 // TRACKER_SOURCE can point at a spliced tracker.mjs for discrimination.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -18,21 +19,25 @@ import test from 'node:test';
 // write its index. The repository-local variables are dropped from this process's own
 // env, so the code under test (which passes no env) and the fixtures inherit the same
 // scrub, as index.test.mjs does; the global and system config go too, so no signing or
-// hook setting reaches a fixture.
-for (const name of (spawnSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' }).stdout ?? '')
-  .split('\n')
-  .filter(Boolean)) {
+// hook setting reaches a fixture. A failed rev-parse would leave the scrub empty, so it
+// stops the file instead.
+const localEnv = spawnSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' });
+if (localEnv.status !== 0 || !localEnv.stdout) {
+  throw new Error(`git rev-parse --local-env-vars failed (${localEnv.error ?? localEnv.stderr}): the env scrub would be empty`);
+}
+for (const name of localEnv.stdout.split('\n').filter(Boolean)) {
   delete process.env[name];
 }
 process.env.GIT_CONFIG_GLOBAL = '/dev/null';
 process.env.GIT_CONFIG_NOSYSTEM = '1';
 
-// A throwaway repo removed after the test, and a git that commits there unsigned.
+// A throwaway repo removed after the test, and a git that commits there unsigned and runs
+// no hook.
 function fixtureRepo(t, prefix) {
   const dir = mkdtempSync(path.join(tmpdir(), prefix));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const git = (...args) =>
-    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', ...args], {
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], {
       cwd: dir,
     }).toString().trim();
   git('init', '-q', '-b', 'main');
@@ -40,8 +45,9 @@ function fixtureRepo(t, prefix) {
 }
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const trackerSource = process.env.TRACKER_SOURCE || path.join(here, 'tracker.mjs');
 const { checkRulingTrailers, readLedgerAt, readRulingTrailers, runRulings, scanRulingsPrivacy } = await import(
-  pathToFileURL(process.env.TRACKER_SOURCE || path.join(here, 'tracker.mjs')).href
+  pathToFileURL(trackerSource).href
 );
 
 const LEDGER = `# Rulings ledger
@@ -168,6 +174,62 @@ test('a Ruling: line git does not read as a trailer is refused', (t) => {
   assert.equal(
     checkRulingTrailers([{ sha: sha(0), value: 'rr-ledger-1', outside: true }], LEDGER).findings[0],
     `${sha(0).slice(0, 12)}: a \`Ruling:\` line outside the trailer block (git does not read it): Ruling: rr-ledger-1`,
+  );
+});
+
+// rr-rulings-ledger-34: git also reads a trailer whose value starts on the continuation
+// line, and one spelled `Ruling : x` (it prints both as `Ruling: x`); a `Ruling : x` line
+// outside the block is still not read.
+test('folded and spaced trailers are read; a spaced body line is refused', (t) => {
+  const { dir, git } = fixtureRepo(t, 'rulings-spacing-');
+  mkdirSync(path.join(dir, 'docs', 'decisions'), { recursive: true });
+  writeFileSync(path.join(dir, 'docs', 'decisions', 'rulings.md'), LEDGER);
+  git('add', '.');
+  git('commit', '-q', '-m', 'base');
+  const base = git('rev-parse', 'HEAD');
+  git('commit', '-q', '--allow-empty', '-m', 'folded\n\nCo-Authored-By: A <a@a>\nRuling:\n rr-ledger-1');
+  git('commit', '-q', '--allow-empty', '-m', 'spaced\n\nCo-Authored-By: A <a@a>\nRuling : gortyn-8.5-16\nRuling\t: rr-ledger-1\nRuling  : rr-avf-binding-spike-1a');
+  const good = git('rev-parse', 'HEAD');
+  assert.deepEqual(readRulingTrailers(base, good, dir), [
+    { sha: good, value: 'gortyn-8.5-16' },
+    { sha: good, value: 'rr-ledger-1' },
+    { sha: good, value: 'rr-avf-binding-spike-1a' },
+    { sha: git('rev-parse', 'HEAD~1'), value: 'rr-ledger-1' },
+  ]);
+  assert.equal(runRulings(base, good, dir).code, 0);
+
+  // Any spacing and any case: a space, a tab after a lowercase key, and two blanks.
+  git('commit', '-q', '--allow-empty', '-m', 'body\n\nRuling : rr-ledger-3\nruling\t: rr-ledger-2\nRuling  : rr-ledger-4\n\nCo-Authored-By: A <a@a>');
+  const body = git('rev-parse', 'HEAD');
+  // An empty body line above a folded trailer: the folded line takes its own trailer, and
+  // the finding names the empty line.
+  git('commit', '-q', '--allow-empty', '-m', 'empty\n\nRuling:\n\nCo-Authored-By: A <a@a>\nRuling: rr-avf-binding-\n spike-1a');
+  const empty = git('rev-parse', 'HEAD');
+  assert.deepEqual(
+    readRulingTrailers(good, 'HEAD', dir).filter((e) => e.outside).map((e) => [e.sha, e.value]),
+    [[empty, ''], [body, 'rr-ledger-3'], [body, 'rr-ledger-2'], [body, 'rr-ledger-4']],
+  );
+  const r = runRulings(good, 'HEAD', dir);
+  assert.equal(r.code, 1);
+  assert.equal(r.err.filter((l) => l.includes('outside the trailer block')).length, 4);
+});
+
+// rr-rulings-ledger-30: `tracker cite` skips the ledger (its entries are immutable, so a
+// renamed name could never be fixed there) and nothing else under docs/decisions/.
+test('tracker cite skips the rulings ledger and only the ledger', (t) => {
+  const { dir, git } = fixtureRepo(t, 'rulings-cite-');
+  for (const d of ['tools/tracker', 'tools/release', 'docs/decisions']) mkdirSync(path.join(dir, d), { recursive: true });
+  copyFileSync(trackerSource, path.join(dir, 'tools/tracker/tracker.mjs'));
+  copyFileSync(path.join(here, '..', 'release', 'changelog.mjs'), path.join(dir, 'tools/release/changelog.mjs'));
+  writeFileSync(path.join(dir, 'docs/decisions/rulings.md'), `${LEDGER}\nPinned by \`ledger_only_name\`.\n`);
+  writeFileSync(path.join(dir, 'docs/decisions/0001-one.md'), '# ADR 0001 — One\n\nPinned by `adr_only_name`.\n');
+  writeFileSync(path.join(dir, 'CLAUDE.md'), '# Guide\n');
+  git('add', '.');
+  const r = spawnSync('node', ['tools/tracker/tracker.mjs', 'cite'], { cwd: dir, encoding: 'utf8' });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.deepEqual(
+    r.stderr.split('\n').filter((l) => l.includes('resolves to nothing')).map((l) => l.replace(/:\d+: .*`(\w+)`.*/, ' $1')),
+    ['docs/decisions/0001-one.md adr_only_name'],
   );
 });
 

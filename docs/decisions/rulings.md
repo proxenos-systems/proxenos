@@ -73,6 +73,7 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
+| rr-rulings-ledger-34 | 2026-11-08 | Spent. Arbiter: triaged #821's delta review, at its cap. The reader now reads a `Ruling` trailer as git does when its value starts on the continuation line or blanks precede the colon, and refuses such a spaced line outside the trailer block; the citation lint compares its ledger exclusion as a `/`-spelled path; stale comments, one bare phase name and one wrap are fixed, and the reader and lint fixes each have a fixture. Two findings are not changed, with the reasons in their replies, and one went to the operator. | #821 |
 | rr-beta2-sync-13 | 2026-11-06 | Operator: set the four re-root ceremony items' severities and gates as recommended (t1/03 and t1/06 medium and W3-blocking, t1/04 low and gating W2's saga step, t1/05 low with its compose-request refusal deferred to the first phone-driven revocation ceremony), with every runbook wording shown first and all four fixed in one PR into beta-2. [§](#rr-beta2-sync-13--severities-gates-and-fixes-for-owed-t103-to-t106) | #820 (reaches main with #759) |
 | rr-ledger-1 | 2026-11-06 | Operator: every cited ruling id resolves in one public file, docs/decisions/rulings.md, ordered newest first, with immutable entries, a `Ruling:` commit trailer, and a backfill of the ids already cited. [§](#rr-ledger-1--a-public-rulings-ledger-so-cited-ruling-ids-resolve-in-tree) | #821 |
 | rr-release-env-27 | 2026-11-06 | Operator: approved h9's text as shown: the release list in release.md's §2 draft check and §3's delete loop reads up to 1000 entries, and §3 says a re-run waits for the `desktop-release` approval again, so §1's checks are repeated before approving it. [§](#rr-release-env-27--the-release-list-reads-up-to-1000-entries-and-a-re-run-repeats-1s-checks) | #819 |
@@ -622,9 +623,9 @@ Field meanings:
 - **Status:** in force
 - **Question:** #821's first review found that git reads a last paragraph as trailers only when it is all trailers or holds a trailer git writes itself, while the commit-msg hook accepts any `Key: ` line there. A `Ruling:` line followed by a prose line, or one in its own paragraph above the trailers, therefore passed the check unseen and could land with no row. Should it be fixed, and how?
 - **Decision:** Fix it.
-  1. The reader also reads each commit's full message. A line that starts with `Ruling:`, in any case, and is not one of git's parsed trailers is a finding naming the commit, as a line outside the trailer block. An indented line is prose and is not read.
+  1. The reader also reads each commit's full message. A line that starts with `Ruling:`, in any case (spaces or tabs allowed before the colon, rr-rulings-ledger-34), and is not one of git's parsed trailers is a finding naming the commit, as a line outside the trailer block. An indented line is prose and is not read.
   2. A fixture covers both shapes, plus real trailers that git trims, folds or matches lowercase. A new splice drops the refusal and is predicted to fail.
-  3. No grandfather set: history's few body-prose lines lie outside every PR's range. Measured: no such line in the beta-2 branch's range, this PR's or #819's.
+  3. No grandfather set: history's few body-prose lines lie outside every PR's range. Measured: no such line in the beta-2 branch's range, this PR's or #819's, nor in either sync range between main at d0a2417e and beta-2 at d04b9e0f (beta-2 to main: 18 commits, 5 trailers, none outside; main to beta-2: 132 commits, 8 trailers, none outside), and every id those trailers name has a row.
 - **Why:** It was a fail-open path against rule 8, the same class as rr-rulings-ledger-14's bare trailer.
 - **Lands in:** #821
 - **Supersedes:** none
@@ -2152,7 +2153,7 @@ Field meanings:
 - **Date:** 2026-10-30
 - **Decided by:** operator
 - **Status:** in force
-- **Question:** #790's scoped delta found a MAJOR with one cause. A public hidden door on the endpoint's serve function, and the source scan guarding it, were the wrong level of fix, and the scan commits had added defects of their own. The same fix round had also edited closed gortyn/phase-5 and phase-6 texts in place.
+- **Question:** #790's scoped delta found a MAJOR with one cause. A public hidden door on the endpoint's serve function, and the source scan guarding it, were the wrong level of fix, and the scan commits had added defects of their own. The same fix round had also edited closed gortyn/phase-5 and gortyn/phase-6 texts in place.
 - **Decision:**
   1. No seam: `ServeConsumer` and `serve_resolved` become `pub(crate)`, and the tests move onto the real HTTP path.
   2. The source scan is deleted and the earlier walker restored. This replaces rr-audit-attribution-33 and -34, and the hidden-door half of rr-audit-attribution-31.

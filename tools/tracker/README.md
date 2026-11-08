@@ -284,10 +284,12 @@ with git's own parser (`%(trailers:key=Ruling,unfold)`). The key is kept and
 stripped case-insensitively, not dropped with `valueonly`, so a bare `Ruling:`
 trailer reaches the check as an empty value and is refused
 (rr-rulings-ledger-14). It also reads each full message (`%B`): a line that
-starts `Ruling:` (any case) which git did not parse as a trailer, one in the
-body or in a last paragraph mixed with prose, is refused as outside the trailer
-block (rr-rulings-ledger-28), since the commit-msg hook accepts it and git's
-trailer read never shows it. An indented line is prose and is not read.
+starts `Ruling:` (any case, spaces or tabs allowed before the colon) which git
+did not parse as a trailer, one in the body or in a last paragraph mixed with
+prose, is refused as outside the trailer block (rr-rulings-ledger-28), since
+the commit-msg hook accepts it and git's trailer read never shows it. git
+itself parses `Ruling : x` and a value folded onto the next line as trailers,
+so both pass (rr-rulings-ledger-34). An indented line is prose and is not read.
 
 Every trailer value must be exactly one id shaped `<track>-<n>` (lowercase
 track, optional letter suffix: `rr-ledger-1`, `gortyn-8.5-16`,
@@ -299,10 +301,13 @@ the working tree); a section heading alone does not count. A range with no
 `<head>` fail. CI's docs-tracker job runs it on every PR and queue entry
 against the same base as `evidence.mjs touched`, and pushes have none. It reads
 only the range (operator ruling rr-rulings-ledger-1; the strict grammar and the
-head read are rr-rulings-ledger-9), so history's few body-prose `Ruling:` lines
-are never judged: main at b2ec5c72 and beta-2 at be3c0604 held zero `Ruling:`
-trailers. The decision is table-tested in `rulings.test.mjs`, which rides
-`lint`'s fixtures.
+head read are rr-rulings-ledger-9): every `Ruling:` line in the range's
+messages is judged, and history's few free-text `Ruling:` lines predate every
+range, so there is no grandfather set. Measured with this reader between main
+at d0a2417e and beta-2 at d04b9e0f: beta-2 to main holds 18 commits and 5
+trailers, main to beta-2 holds 132 commits and 8 trailers, none outside the
+trailer block in either. The decision is table-tested in `rulings.test.mjs`,
+which rides `lint`'s fixtures.
 
 `lint` also scans the ledger for seven classes of its rule 4's private values
 (`scanRulingsPrivacy`, operator ruling rr-rulings-ledger-10): a line holding an

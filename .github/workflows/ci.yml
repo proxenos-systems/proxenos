@@ -2960,9 +2960,11 @@ jobs:
         # Every `Ruling:` trailer in the range is exactly one id with a row in
         # docs/decisions/rulings.md at the range's head: the entry rides the PR
         # that carries the ruling (the ledger's rule 8; rulings
-        # rr-rulings-ledger-1 and -9). It reads only this range's trailers;
-        # history's older Ruling: lines are body prose. Same base as touched,
-        # and pushes have none.
+        # rr-rulings-ledger-1 and -9). It reads only this range's commits:
+        # git's trailers, plus each message's column-0 Ruling: lines, and a
+        # line git did not parse as a trailer is refused (rr-rulings-ledger-28;
+        # history's older free-text lines predate every range, measured in
+        # tools/tracker/README.md). Same base as touched, and pushes have none.
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
           BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.merge_group.base_sha }}

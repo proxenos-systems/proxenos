@@ -1240,7 +1240,8 @@ async function runCite(findings) {
   const docs = [];
   for (const entry of CITE_SCOPE) {
     if (entry.endsWith('.md')) docs.push(entry);
-    else docs.push(...(await walkFiles(entry, ['.md'])).filter((rel) => !CITE_EXCLUDE.has(rel)));
+    // walkFiles joins with the platform separator; the exclusion is spelled with '/'.
+    else docs.push(...(await walkFiles(entry, ['.md'])).filter((rel) => !CITE_EXCLUDE.has(rel.split(path.sep).join('/'))));
   }
 
   const stats = { docs: docs.length, cited: 0, viaTest: 0, viaSymbol: 0, consts: 0, skipped: 0, enforcers: 0, tokens: 0 };
@@ -1557,7 +1558,7 @@ export function checkRulingTrailers(entries, ledgerText) {
 }
 
 // git's own trailer parser gives the trailers; the full message (%B) gives every line that
-// starts `Ruling:`, and each one git did not parse comes back marked `outside`. The key is kept (no `valueonly`): with it, a bare
+// starts `Ruling:` (spaces or tabs allowed before the colon), and each one git did not parse comes back marked `outside`. The key is kept (no `valueonly`): with it, a bare
 // `Ruling:` trailer and no trailer at all print the same empty string, and the empty
 // one would pass unchecked (rr-rulings-ledger-14). git matches the key case-insensitively,
 // so the prefix is stripped the same way, and every value, empty ones included, goes to
@@ -1568,7 +1569,10 @@ export function readRulingTrailers(base, head, cwd = REPO_ROOT) {
     ['log', '--format=%H%x00%(trailers:key=Ruling,unfold,separator=%x1f)%x00%B%x01', `${base}..${head}`],
     { cwd, maxBuffer: 64 * 1024 * 1024 },
   ).toString();
-  const strip = (line) => line.replace(/^ruling:[ \t]?/i, '');
+  // git also reads `Ruling : x` in the block (and prints it `Ruling: x`), so the strip and
+  // the line scan take the same spacing; a narrower strip would leave such a line
+  // matching no trailer and refuse a valid one (rr-rulings-ledger-34).
+  const strip = (line) => line.replace(/^ruling[ \t]*:[ \t]?/i, '');
   const entries = [];
   for (const rec of out.split('\x01')) {
     const [sha, trailers, body = ''] = rec.replace(/^\n/, '').split('\x00');
@@ -1576,14 +1580,15 @@ export function readRulingTrailers(base, head, cwd = REPO_ROOT) {
     const values = trailers ? trailers.split('\x1f').map(strip) : [];
     for (const value of values) entries.push({ sha, value });
     // Each parsed trailer accounts for one message line: the same value once trimmed
-    // (git trims it), or its first line when `unfold` joined a folded one. Exact matches
+    // (git trims it), or its first line when `unfold` joined a folded one (an empty first
+    // line when the value starts on the continuation line). Exact matches
     // are taken over every line first, so a prefix match never takes another line's
-    // trailer (`rr-x-1` in the body above an `rr-x-12` trailer). A line left over sat
-    // outside the block.
+    // trailer (`rr-x-1` in the body above an `rr-x-12` trailer), and an empty line takes
+    // only a trailer no other line could. A line left over sat outside the block.
     const unread = values.map((v) => v.trim());
-    const lines = body.split('\n').filter((l) => /^ruling:/i.test(l)).map((l) => strip(l).trim());
+    const lines = body.split('\n').filter((l) => /^ruling[ \t]*:/i.test(l)).map((l) => strip(l).trim());
     const left = lines.map(() => true);
-    for (const matches of [(u, v) => u === v, (u, v) => v !== '' && u.startsWith(v)]) {
+    for (const matches of [(u, v) => u === v, (u, v) => v !== '' && u.startsWith(v), (u, v) => v === '']) {
       lines.forEach((v, i) => {
         const j = left[i] ? unread.findIndex((u) => matches(u, v)) : -1;
         if (j >= 0) {
