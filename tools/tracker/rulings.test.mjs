@@ -65,6 +65,11 @@ const LEDGER = `# Rulings ledger
 ### rr-only-a-section-9 — a heading with no row
 
 - **Date:** 2026-11-06
+- **Decision:** a table inside a section is not the summary table:
+
+| Id | Note |
+|---|---|
+| rr-only-a-later-table-5 | not a row |
 `;
 
 const sha = (n) => String(n).repeat(40);
@@ -79,6 +84,7 @@ const CASES = [
   ['a dotted track and a letter suffix', ['gortyn-8.5-16', 'rr-avf-binding-spike-1a'], [], 2],
   ['an id with no row', ['rr-ledger-2'], ['rr-ledger-2'], 1],
   ['an id only in a section heading', ['rr-only-a-section-9'], ['rr-only-a-section-9'], 1],
+  ['an id only in a later table', ['rr-only-a-later-table-5'], ['rr-only-a-later-table-5'], 1],
   ['surrounding whitespace', ['  rr-ledger-1 '], [], 1],
   ['several, one missing', ['rr-ledger-1', 'rr-missing-3', 'gortyn-8.5-16'], ['rr-missing-3'], 3],
   // A trailer is exactly one id: every other value is refused, none skipped.
@@ -162,7 +168,10 @@ test('a Ruling: line git does not read as a trailer is refused', (t) => {
   git('commit', '-q', '--allow-empty', '-m', 'prefix\n\nRuling: rr-ledger-1\n\nCo-Authored-By: A <a@a>\nRuling: rr-ledger-12');
   const prefix = git('rev-parse', 'HEAD');
   // Real trailers that git trims, folds and matches lowercase: none of them is outside.
+  // The fold is read as git joins it, with a space, so an id split across the fold
+  // reaches the check as two words and is refused there, not outside.
   git('commit', '-q', '--allow-empty', '-m', 'fine\n\n  Ruling: indented prose is not read\n\nRuling:   rr-ledger-1\nruling: gortyn-8.5-16\nRuling: rr-avf-binding-\n spike-1a');
+  const fine = git('rev-parse', 'HEAD');
   const all = readRulingTrailers(base, 'HEAD', dir);
   assert.deepEqual(
     all.filter((e) => e.outside).map((e) => [e.sha, e.value]).sort(),
@@ -171,6 +180,10 @@ test('a Ruling: line git does not read as a trailer is refused', (t) => {
   const r = runRulings(base, 'HEAD', dir);
   assert.equal(r.code, 1);
   assert.deepEqual(r.err.filter((l) => l.includes('outside the trailer block')).length, 3);
+  assert.deepEqual(
+    r.err.filter((l) => l.startsWith(fine.slice(0, 12))),
+    [`${fine.slice(0, 12)}: Ruling: rr-avf-binding- spike-1a is not one ruling id (one id per trailer line)`],
+  );
   assert.equal(
     checkRulingTrailers([{ sha: sha(0), value: 'rr-ledger-1', outside: true }], LEDGER).findings[0],
     `${sha(0).slice(0, 12)}: a \`Ruling:\` line outside the trailer block (git does not read it): Ruling: rr-ledger-1`,
@@ -245,6 +258,22 @@ test('runRulings: no trailers passes without a ledger; trailers without one fail
   const missing = runRulings(base, 'HEAD', dir);
   assert.equal(missing.code, 1);
   assert.match(missing.err[0], /^docs\/decisions\/rulings\.md does not exist at HEAD, but the range carries 1 Ruling trailer/);
+});
+
+// An end of the range that names no commit (a typo, or a base CI never fetched) is an
+// instrument error with one line, exit 2, never a stack trace or a "no ledger" refusal.
+test('runRulings: an unresolvable base or head exits 2 with one line', (t) => {
+  const { dir, git } = fixtureRepo(t, 'rulings-badref-');
+  mkdirSync(path.join(dir, 'docs', 'decisions'), { recursive: true });
+  writeFileSync(path.join(dir, 'docs', 'decisions', 'rulings.md'), LEDGER);
+  git('add', '.');
+  git('commit', '-q', '-m', 'base');
+  git('commit', '-q', '--allow-empty', '-m', 'one\n\nRuling: rr-ledger-1');
+  assert.deepEqual(runRulings('nosuchref', 'HEAD', dir), { code: 2, out: [], err: ['tracker rulings: cannot resolve nosuchref'] });
+  assert.deepEqual(runRulings('HEAD~1', 'HEAD~999', dir), { code: 2, out: [], err: ['tracker rulings: cannot resolve HEAD~999'] });
+  // A ref that resolves, but not to a commit (a tree), names no commit either.
+  assert.deepEqual(runRulings('HEAD~1', 'HEAD^{tree}', dir), { code: 2, out: [], err: ['tracker rulings: cannot resolve HEAD^{tree}'] });
+  assert.equal(runRulings('HEAD~1', 'HEAD', dir).code, 0);
 });
 
 // The ledger's rule 4, scanned part (scanRulingsPrivacy): one hit and one near miss

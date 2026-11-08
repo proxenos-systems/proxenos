@@ -288,26 +288,31 @@ starts `Ruling:` (any case, spaces or tabs allowed before the colon) which git
 did not parse as a trailer, one in the body or in a last paragraph mixed with
 prose, is refused as outside the trailer block (rr-rulings-ledger-28), since
 the commit-msg hook accepts it and git's trailer read never shows it. git
-itself parses `Ruling : x` and a value folded onto the next line as trailers,
-so both pass (rr-rulings-ledger-34). An indented line is prose and is not read.
+itself parses `Ruling : x` as a trailer, and a value that starts on the
+continuation line (`Ruling:`, then ` <id>`) is read whole, so both pass
+(rr-rulings-ledger-34). git joins a fold with a space, so an id split across
+the fold reaches the check as two words and is refused as not one id. An
+indented line is prose and is not read.
 
 Every trailer value must be exactly one id shaped `<track>-<n>` (lowercase
 track, optional letter suffix: `rr-ledger-1`, `gortyn-8.5-16`,
 `rr-avf-binding-spike-1a`); any other value (two ids, a note, a trailing
 period) is refused, never skipped. Each id needs a row in the ledger's summary
 table as `<head>` has it (`git show <head>:docs/decisions/rulings.md`, never
-the working tree); a section heading alone does not count. A range with no
-`Ruling:` lines passes without reading the ledger; trailers with no ledger at
-`<head>` fail. CI's docs-tracker job runs it on every PR and queue entry
-against the same base as `evidence.mjs touched`, and pushes have none. It reads
-only the range (operator ruling rr-rulings-ledger-1; the strict grammar and the
-head read are rr-rulings-ledger-9): every `Ruling:` line in the range's
-messages is judged, and history's few free-text `Ruling:` lines predate every
-range, so there is no grandfather set. Measured with this reader between main
-at d0a2417e and beta-2 at d04b9e0f: beta-2 to main holds 18 commits and 5
-trailers, main to beta-2 holds 132 commits and 8 trailers, none outside the
-trailer block in either. The decision is table-tested in `rulings.test.mjs`,
-which rides `lint`'s fixtures.
+the working tree); a section heading alone does not count, nor a first cell in
+any later table. A range with no `Ruling:` lines passes without reading the
+ledger; trailers with no ledger at `<head>` fail. A `<base>` or `<head>` that
+names no commit exits 2 (`tracker rulings: cannot resolve <ref>`), an
+instrument error. CI's docs-tracker job runs it on every PR and queue entry
+against the same base as `evidence.mjs touched`, and pushes have none. It
+reads only the range (operator ruling rr-rulings-ledger-1; the strict grammar
+and the head read are rr-rulings-ledger-9): every `Ruling:` line in the
+range's messages is judged, and history's few free-text `Ruling:` lines
+predate every range, so there is no grandfather set. Measured with this reader
+between main at d0a2417e and beta-2 at d04b9e0f: beta-2 to main holds 18
+commits and 5 trailers, main to beta-2 holds 132 commits and 8 trailers, none
+outside the trailer block in either. The decision is table-tested in
+`rulings.test.mjs`, which rides `lint`'s fixtures.
 
 `lint` also scans the ledger for seven classes of its rule 4's private values
 (`scanRulingsPrivacy`, operator ruling rr-rulings-ledger-10): a line holding an

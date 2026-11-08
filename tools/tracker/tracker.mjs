@@ -1534,8 +1534,19 @@ const RULINGS_LEDGER = 'docs/decisions/rulings.md';
 // entries: [{ sha, value, outside? }] in log order (`outside`: a `Ruling:` line git did not
 // read as a trailer); ledgerText: the ledger at the range's head. Returns { findings, ids }.
 export function checkRulingTrailers(entries, ledgerText) {
+  // Rows come from the summary table alone (its header and separator, then every row up
+  // to the first line that is not a table line), so an id-shaped first cell in any later
+  // table never counts as a row.
   const rows = new Set();
-  for (const m of ledgerText.matchAll(/^\| ([^|\s]+) \|/gm)) rows.add(m[1]);
+  const lines = ledgerText.split('\n');
+  const header = lines.findIndex((l) => l.trim() === '| Id | Date | Decision | Lands in |');
+  if (header >= 0) {
+    for (const l of lines.slice(header + 2)) {
+      if (!l.startsWith('|')) break;
+      const m = l.match(/^\| ([^|\s]+) \|/);
+      if (m) rows.add(m[1]);
+    }
+  }
   const findings = [];
   let ids = 0;
   for (const { sha, value, outside } of entries) {
@@ -1649,6 +1660,15 @@ async function lintRulingsPrivacy(findings) {
 // The whole check for one range, returning the exit code and the lines to print, so a
 // fixture repo can drive it (the CLI below only prints).
 export function runRulings(base, head = 'HEAD', cwd = REPO_ROOT) {
+  // Both ends must name a commit before git log or git show runs: a ref that resolves to
+  // nothing is an instrument error (exit 2), not a refusal and not a missing ledger.
+  for (const ref of [base, head]) {
+    try {
+      execFileSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { cwd, stdio: 'ignore' });
+    } catch {
+      return { code: 2, out: [], err: [`tracker rulings: cannot resolve ${ref}`] };
+    }
+  }
   const entries = readRulingTrailers(base, head, cwd);
   if (entries.length === 0) return { code: 0, out: ['tracker rulings: OK (no Ruling trailers in the range)'], err: [] };
   // A line outside the trailer block is refused without the ledger.
