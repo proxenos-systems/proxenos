@@ -73,21 +73,47 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
-| rr-ledger-1 | 2026-11-06 | Operator: every cited ruling id resolves in one public file, docs/decisions/rulings.md, ordered newest first, with immutable entries, a `Ruling:` commit trailer, and a backfill of the ids already cited. [§](#rr-ledger-1--a-public-rulings-ledger-so-cited-ruling-ids-resolve-in-tree) | the ledger's first PR |
-| rr-rulings-ledger-31 | 2026-11-06 | Spent. Operator: approved the full invariant text's wording for the citation lint's corpus, which names the rulings ledger as excepted (rr-rulings-ledger-30); the arbiter approved #821's round-1 fix commit. | the ledger's first PR |
-| rr-rulings-ledger-30 | 2026-11-06 | Operator: the citation lint no longer reads docs/decisions/rulings.md, since a later rename of a name an immutable entry cites could never be fixed there; the docs-tracker scope headline says so. [§](#rr-rulings-ledger-30--the-citation-lint-does-not-read-the-ledger) | the ledger's first PR |
-| rr-rulings-ledger-29 | 2026-11-06 | Operator: ratified two arbiter rulings that each replaced part of an earlier ruling, rr-rulings-ledger-9's strict trailer grammar and rr-rulings-ledger-3's status and row markers; they, and rr-rulings-ledger-6, now name what they replace. [§](#rr-rulings-ledger-29--the-strict-grammar-and-the-status-markers-are-ratified-and-marked) | the ledger's first PR |
-| rr-rulings-ledger-28 | 2026-11-06 | Operator: the trailer check also refuses a line starting `Ruling:` that git does not read as a trailer, in the body or in a last paragraph mixed with prose, since the commit-msg hook accepts it and the check could not see it. [§](#rr-rulings-ledger-28--a-ruling-line-outside-the-trailer-block-is-refused) | the ledger's first PR |
-| rr-rulings-ledger-27 | 2026-11-06 | Spent. Arbiter: triaged #821's first review: the trailer check's blind spot, the ledger's unmarked partial supersessions and the citation lint's reach into the ledger went to the operator (rr-rulings-ledger-28 to -30); the fixtures' git env, bare phase names, two missed path forms, the multi-id Status form, one row's order and the lint summary are fixed in the same commit. | the ledger's first PR |
-| rr-rulings-ledger-21 | 2026-11-06 | Operator: the ledger's privacy scan drops its time-of-day, zone and timestamp classes, since every commit already publishes its times and entries are dated by day. [§](#rr-rulings-ledger-21--the-privacy-scan-does-not-scan-times) | the ledger's first PR |
-| rr-rulings-ledger-20 | 2026-11-06 | Spent. Arbiter: loop 2's findings: the unpushed commit's false pre-push claim is fixed by amending its message (same tree), the macOS temp-directory path form the scan missed and the README's overclaim are fixed in the next commit, and the time-class MAJOR went to the operator (rr-rulings-ledger-21), so no third loop runs. | the ledger's first PR |
-| rr-rulings-ledger-16 | 2026-11-06 | Operator: approved the two review-rule lines as drafted: a privacy read of each added or corrected entry in its PR's review round, and the matching pre-check lens line in the review process. [§](#rr-rulings-ledger-16--the-privacy-read-wording-for-new-entries) | the ledger's first PR |
-| rr-rulings-ledger-14 | 2026-11-06 | Operator: the trailer check reads each trailer with its key and strips it, so a bare `Ruling:` trailer reaches the check and is refused; the ledger is read only when the range has trailers, and a missing ledger at head is one finding. [§](#rr-rulings-ledger-14--a-bare-ruling-trailer-is-refused-not-dropped) | the ledger's first PR |
-| rr-rulings-ledger-10 | 2026-11-06 | Operator: the ledger gets an in-repo scan for value-shaped private details in `tracker lint`, plus a privacy read of each new or corrected entry in its PR's review. [§](#rr-rulings-ledger-10--an-in-repo-privacy-scan-plus-a-review-read) | the ledger's first PR |
-| rr-rulings-ledger-9 | 2026-11-06 | Arbiter, ratified by the operator (rr-rulings-ledger-29): the trailer check fails a missing row and any trailer value that is not exactly one id, and reads the ledger at the range's head, not the working tree. [§](#rr-rulings-ledger-9--the-trailer-check-is-strict-and-reads-the-ledger-at-head) | the ledger's first PR |
-| rr-rulings-ledger-6 | 2026-11-06 | Operator: a merged entry that misstates its own source record gets an appended, dated correction note; a changed decision is still a new entry. [§](#rr-rulings-ledger-6--a-dated-correction-note-for-a-misstated-summary) | the ledger's first PR |
-| rr-rulings-ledger-3 | 2026-11-06 | Arbiter, ratified by the operator (rr-rulings-ledger-29): the ledger gains a `partly superseded by <id>` status for a ruling that replaces only part of an earlier one, with Supersedes naming the replaced part; a row-only entry carries its status as the Decision cell's leading marker; every id an entry names has its own entry. [§](#rr-rulings-ledger-3--a-status-for-partial-supersession) | the ledger's first PR |
-| rr-rulings-ledger-1 | 2026-11-06 | Operator: the ledger's plan as proposed: ids cited only on the beta-2 branch are backfilled now, the trailer is documented in CONTRIBUTING.md, a range-scoped check requires a row for every `Ruling:` trailer, and CLAUDE.md gains one workflow line. [§](#rr-rulings-ledger-1--the-ledgers-plan-backfill-scope-trailer-docs-and-a-trailer-check) | the ledger's first PR |
+| rr-beta2-sync-13 | 2026-11-06 | Operator: set the four re-root ceremony items' severities and gates as recommended (t1/03 and t1/06 medium and W3-blocking, t1/04 low and gating W2's saga step, t1/05 low with its compose-request refusal deferred to the first phone-driven revocation ceremony), with every runbook wording shown first and all four fixed in one PR into beta-2. [§](#rr-beta2-sync-13--severities-gates-and-fixes-for-owed-t103-to-t106) | #820 (reaches main with #759) |
+| rr-ledger-1 | 2026-11-06 | Operator: every cited ruling id resolves in one public file, docs/decisions/rulings.md, ordered newest first, with immutable entries, a `Ruling:` commit trailer, and a backfill of the ids already cited. [§](#rr-ledger-1--a-public-rulings-ledger-so-cited-ruling-ids-resolve-in-tree) | #821 |
+| rr-release-env-27 | 2026-11-06 | Operator: approved h9's text as shown: the release list in release.md's §2 draft check and §3's delete loop reads up to 1000 entries, and §3 says a re-run waits for the `desktop-release` approval again, so §1's checks are repeated before approving it. [§](#rr-release-env-27--the-release-list-reads-up-to-1000-entries-and-a-re-run-repeats-1s-checks) | #819 |
+| rr-release-env-25 | 2026-11-06 | Spent. Operator: #819's two MAJOR regressions are fixed now, h1 (the widened release rules kept the old version marker, so an older checkout's hook could again silence the user-scope copy) and h2 (the delta's path anchoring dropped the numeric `/repositories/<id>/` form), and h9 is fixed now with its exact text shown first (approved in rr-release-env-27); the arbiter folded h8 into the same fix, filed the minors as owed t13/62 (low, before 1.0/GA) and ran no further round. | #819 |
+| rr-release-env-24 | 2026-11-06 | Spent. Arbiter: in #819's scoped review, h1 and h2 are MAJOR, as regressions of round 1's MAJOR fixes (f2 and f3) caused by the delta's own fixes, and went to the operator (rr-release-env-25); h3 to h7 and h10 are minors for owed t13/62, h8 (the hook header's contract for the same rules) folds into the fix, and h9, in operator-approved text, is the operator's. | #819 |
+| rr-release-env-20 | 2026-11-06 | Arbiter: #819's delta, at its cap, has no MAJOR; seven small fixes complete round 1's (among them a numeric version compare before the project hook silences the user-scope copy, and the HTTP guard anchored to the repo path), one GHES gap is a stated known miss and one is not changed. Operator: approved the new §3 recovery text and one more scoped review whose minors become one owed item. [§](#rr-release-env-20--819s-at-cap-fixes-the-3-recovery-section-and-one-more-scoped-review) | #819 |
+| rr-release-env-16 | 2026-11-06 | Operator: every finding of #819's first review is fixed except one false positive; curl, wget, http and xh are refused on a GitHub API host plus a guarded path whatever the method; release.md §2 gains a delete-the-drafts line before a re-run; severity for #819's rounds is the arbiter's, who ruled f2 and f3 MAJOR. [§](#rr-release-env-16--819-round-1-every-finding-fixed-other-http-clients-refused-severity-delegated) | #819 |
+| rr-release-env-10 | 2026-11-06 | Operator: release.md §0 checks that no signing secret is a repository secret or a shared organization secret, and the hook refuses agent writes to the repo's rulesets, environments, and Actions secrets and variables (API and CLI forms), allowing only `gh secret list` and `gh variable list`. [§](#rr-release-env-10--the-0-secret-scope-check-and-agents-may-not-change-the-releases-own-settings) | #819 |
+| rr-release-env-4 | 2026-11-06 | Operator: approved the release text bundle after the arbiter's factual corrections, with one followups sentence in the operator's wording, and the tag-policy job also refuses a tag that is not exactly `v` plus the tagged tree's Cargo.toml version. [§](#rr-release-env-4--the-release-text-bundle-and-every-tag-matches-the-cargotoml-version) | #819 |
+| rr-release-env-1 | 2026-11-06 | Operator: a production tag must be on main, which a new secret-less CI job checks, while a pre-release tag may come from beta-2 and is never published; the hook's release rules apply in both scopes; verifier B is checked in; the manual dispatch is dropped; owed t13/60 and t13/61 get their kinds. [§](#rr-release-env-1--tag-classes-both-hook-scopes-verifier-b-in-tree-and-no-manual-dispatch) | #819 |
+| rr-rulings-ledger-32 | 2026-11-06 | Spent. Arbiter: swept the 14 entries for the ids #819 cites: accurate against their records and clean on the privacy read, with rr-release-env-4's followups item reduced to rule 4's neutral form. | #821 |
+| rr-rulings-ledger-31 | 2026-11-06 | Spent. Operator: approved the full invariant text's wording for the citation lint's corpus, which names the rulings ledger as excepted (rr-rulings-ledger-30); the arbiter approved #821's round-1 fix commit. | #821 |
+| rr-rulings-ledger-30 | 2026-11-06 | Operator: the citation lint no longer reads docs/decisions/rulings.md, since a later rename of a name an immutable entry cites could never be fixed there; the docs-tracker scope headline says so. [§](#rr-rulings-ledger-30--the-citation-lint-does-not-read-the-ledger) | #821 |
+| rr-rulings-ledger-29 | 2026-11-06 | Operator: ratified two arbiter rulings that each replaced part of an earlier ruling, rr-rulings-ledger-9's strict trailer grammar and rr-rulings-ledger-3's status and row markers; they, and rr-rulings-ledger-6, now name what they replace. [§](#rr-rulings-ledger-29--the-strict-grammar-and-the-status-markers-are-ratified-and-marked) | #821 |
+| rr-rulings-ledger-28 | 2026-11-06 | Operator: the trailer check also refuses a line starting `Ruling:` that git does not read as a trailer, in the body or in a last paragraph mixed with prose, since the commit-msg hook accepts it and the check could not see it. [§](#rr-rulings-ledger-28--a-ruling-line-outside-the-trailer-block-is-refused) | #821 |
+| rr-rulings-ledger-27 | 2026-11-06 | Spent. Arbiter: triaged #821's first review: the trailer check's blind spot, the ledger's unmarked partial supersessions and the citation lint's reach into the ledger went to the operator (rr-rulings-ledger-28 to -30); the fixtures' git env, bare phase names, two missed path forms, the multi-id Status form, one row's order and the lint summary are fixed in the same commit. | #821 |
+| rr-rulings-ledger-26 | 2026-11-06 | Spent. Arbiter: swept the 13 entries for the ids #820 cites: accurate against their records, with rr-w3-ceremony-fixes-8 marked as partly superseding -1 and -7, since a later ruling that replaces approved text supersedes it in part. | #821 |
+| rr-rulings-ledger-21 | 2026-11-06 | Operator: the ledger's privacy scan drops its time-of-day, zone and timestamp classes, since every commit already publishes its times and entries are dated by day. [§](#rr-rulings-ledger-21--the-privacy-scan-does-not-scan-times) | #821 |
+| rr-rulings-ledger-20 | 2026-11-06 | Spent. Arbiter: loop 2's findings: the unpushed commit's false pre-push claim is fixed by amending its message (same tree), the macOS temp-directory path form the scan missed and the README's overclaim are fixed in the next commit, and the time-class MAJOR went to the operator (rr-rulings-ledger-21), so no third loop runs. | #821 |
+| rr-rulings-ledger-16 | 2026-11-06 | Operator: approved the two review-rule lines as drafted: a privacy read of each added or corrected entry in its PR's review round, and the matching pre-check lens line in the review process. [§](#rr-rulings-ledger-16--the-privacy-read-wording-for-new-entries) | #821 |
+| rr-rulings-ledger-14 | 2026-11-06 | Operator: the trailer check reads each trailer with its key and strips it, so a bare `Ruling:` trailer reaches the check and is refused; the ledger is read only when the range has trailers, and a missing ledger at head is one finding. [§](#rr-rulings-ledger-14--a-bare-ruling-trailer-is-refused-not-dropped) | #821 |
+| rr-rulings-ledger-10 | 2026-11-06 | Operator: the ledger gets an in-repo scan for value-shaped private details in `tracker lint`, plus a privacy read of each new or corrected entry in its PR's review. [§](#rr-rulings-ledger-10--an-in-repo-privacy-scan-plus-a-review-read) | #821 |
+| rr-rulings-ledger-9 | 2026-11-06 | Arbiter, ratified by the operator (rr-rulings-ledger-29): the trailer check fails a missing row and any trailer value that is not exactly one id, and reads the ledger at the range's head, not the working tree. [§](#rr-rulings-ledger-9--the-trailer-check-is-strict-and-reads-the-ledger-at-head) | #821 |
+| rr-rulings-ledger-6 | 2026-11-06 | Operator: a merged entry that misstates its own source record gets an appended, dated correction note; a changed decision is still a new entry. [§](#rr-rulings-ledger-6--a-dated-correction-note-for-a-misstated-summary) | #821 |
+| rr-rulings-ledger-3 | 2026-11-06 | Arbiter, ratified by the operator (rr-rulings-ledger-29): the ledger gains a `partly superseded by <id>` status for a ruling that replaces only part of an earlier one, with Supersedes naming the replaced part; a row-only entry carries its status as the Decision cell's leading marker; every id an entry names has its own entry. [§](#rr-rulings-ledger-3--a-status-for-partial-supersession) | #821 |
+| rr-rulings-ledger-1 | 2026-11-06 | Operator: the ledger's plan as proposed: ids cited only on the beta-2 branch are backfilled now, the trailer is documented in CONTRIBUTING.md, a range-scoped check requires a row for every `Ruling:` trailer, and CLAUDE.md gains one workflow line. [§](#rr-rulings-ledger-1--the-ledgers-plan-backfill-scope-trailer-docs-and-a-trailer-check) | #821 |
+| rr-w1-9 | 2026-11-06 | Operator: owed t13/60 is fixed before the first release, so every updater signature carries the app version and the app requires it; the release-env PR stays on main with a sync to beta-2 before the first tag; freeze protection is a separate owed item. Another part of the same record concerns distribution and is not summarized here. [§](#rr-w1-9--the-updater-signature-binds-the-app-version-before-the-first-release) | #819 |
+| rr-w1-8 | 2026-11-06 | Arbiter: from agents the hook refuses every `gh release` subcommand except `view`, `list` and `download`, and every non-GET `gh api` call on a repo's releases or below, so an agent cannot publish a draft or change its assets after the operator's check. [§](#rr-w1-8--agents-may-only-read-releases) | #819 |
+| rr-w1-7 | 2026-11-06 | Operator: the updater signature is rehearsed by hand on both platforms' real artifacts before the first live release, and the first `v*` release is a draft the operator publishes after checking its signatures. [§](#rr-w1-7--the-updater-signature-is-rehearsed-by-hand-and-the-first-release-is-a-draft) | #819 |
+| rr-w3-ceremony-fixes-14 | 2026-11-06 | Operator: approved the exact E2 lines with one wording fix: §7 records E2 once, §10 reads and prints it, and a first link before any ssh requires a verified snapshot at exactly E2, above the genesis epoch. Arbiter: approved filing owed t1/07 (ten minors, low, gated before W3). [§](#rr-w3-ceremony-fixes-14--the-approved-e2-lines-recorded-once-checked-above-the-genesis-epoch) | #820 (reaches main with #759) |
+| rr-w3-ceremony-fixes-13 | 2026-11-06 | Operator: the k1 MAJOR is fixed now in #820: before fsn1 changes, §10 verifies the snapshot under the new root and matches its epoch to E2, which is set once at §7 and shown on screen; the exact lines first, no further round. [§](#rr-w3-ceremony-fixes-13--the-relay-step-verifies-the-snapshots-epoch-before-fsn1-changes) | #820 (reaches main with #759) |
+| rr-w3-ceremony-fixes-12 | 2026-11-06 | Spent. Arbiter: in #820's small delta round, k1 (with k2 and k3) is a MAJOR, because a wrong all-digit E2 naming an old-root snapshot passes every §10 check and agora refuses it only after the install and restart; it went to the operator (rr-w3-ceremony-fixes-13), two minors went to owed t1/07, one rides the fix and one is not changed. | #820 (reaches main with #759) |
+| rr-w3-ceremony-fixes-11 | 2026-11-06 | Spent. Operator: approved as shown the §10 text for the g9 fix that rr-w3-ceremony-fixes-10 ruled (the digits-only E2 guard and its quoting), so it was committed and sent to the small delta review. | #820 (reaches main with #759) |
+| rr-w3-ceremony-fixes-10 | 2026-11-06 | Operator: g9 is fixed in #820 with a small delta round, so §10 refuses an E2 that is not all digits before any ssh and quotes the snapshot's name for fsn1's shell; owed t1/07, the round's minors, is gated before W3. [§](#rr-w3-ceremony-fixes-10--e2-is-digits-only-before-any-ssh-and-t107-gates-w3) | #820 (reaches main with #759) |
+| rr-w3-ceremony-fixes-9 | 2026-11-06 | Spent. Arbiter: triaged #820's narrow review: eight minors go to owed t1/07 (three of them in operator-approved text, whose new wording returns to the operator), one is not changed because the dated-note rule binds only merged records, and g9 (an unguarded E2 on the one-way step) went to the operator, ruled in rr-w3-ceremony-fixes-10. | #820 (reaches main with #759) |
+| rr-w3-ceremony-fixes-8 | 2026-11-06 | Arbiter: #820's delta at its cap found no MAJOR and its small findings are fixed with no further round: the pre-R4b condition stated, the config path C required absolute and quoted, §3.6 deriving it like §10, and 8b checking the cache. Operator: approved the wording, including §3.6 carrying §10's guard, and one more narrow delta. [§](#rr-w3-ceremony-fixes-8--the-config-path-is-derived-and-guarded-at-both-steps-and-c-is-quoted) | #820 (reaches main with #759) |
+| rr-w3-ceremony-fixes-7 | 2026-11-06 | Operator: approved #820's round-1 fix set as proposed: the rehearsal puts the old voucher back before 8b, §10 derives the config path from the unit and refuses before fsn1 changes, §14's revoked check fails on a missing field, and the rehearsal is recorded as the T1-03 transcript. [§](#rr-w3-ceremony-fixes-7--round-1s-fixes-8b-keeps-the-old-voucher-c-is-derived-the-revoked-check-fails-on-a-missing-field) | #820 (reaches main with #759) |
+| rr-w3-ceremony-fixes-6 | 2026-11-06 | Spent. Arbiter: #820's first review had no MAJOR; all ten findings are fixed under the operator's wording approval (rr-w3-ceremony-fixes-7), F1 (the rehearsal's 8b ran with no voucher, so it did not measure its stated claim) is required before final, and the head re-run is committed as an in-tree transcript. | #820 (reaches main with #759) |
+| rr-w3-ceremony-fixes-3 | 2026-11-06 | Operator: §10 derives R and S from §3.6's path record, prints them and refuses an empty one, and gains a recovery line: after a failed read-back, re-run the installs and the read-back, and restart only once it passes. [§](#rr-w3-ceremony-fixes-3--r-and-s-are-read-from-the-path-record-and-a-failed-read-back-is-reinstalled-before-any-restart) | #820 (reaches main with #759) |
+| rr-w3-ceremony-fixes-2 | 2026-11-06 | Operator: §10's checked note gains a dated re-check sentence, and a fix-forward restores the condition the approved voucher texts dropped: before R4b, the seat was admitted in the old slot only with the entitlement service unreachable. [§](#rr-w3-ceremony-fixes-2--the-pre-r4b-old-slot-admission-needed-the-entitlement-service-unreachable) | #820 (reaches main with #759) |
+| rr-w3-ceremony-fixes-1 | 2026-11-06 | Operator: approved the seven W3 ceremony texts for owed t1/03 to t1/06 as written, kept §10's added first step that diffs the live config against §3.6's record before fsn1 changes, and allowed t1/04's guard outputs to be measured on mjolnir. [§](#rr-w3-ceremony-fixes-1--the-w3-ceremony-texts-for-owed-t103-to-t106) | #820 (reaches main with #759) |
 | grant-plane-ci-9 | 2026-11-05 | Arbiter: a union merge's added blank separator or structural delimiter, which carries no content, is accepted and named in the merge message; any other new line stays zero-tolerance. [§](#grant-plane-ci-9--a-union-merge-may-add-bare-separator-lines) | #808 |
 | grant-plane-ci-6 | 2026-11-05 | Spent. Arbiter: triaged #808's delta review: the shared disk-cleanup lines gain a row in the existing CI gate-table lint, the cleanup step stays as it is with corrected comments, five findings patched and three not changed, and an owed item records the self-hosted runner's disk floor (owed t13/58). | #808 |
 | rr-beta2-sync-8 | 2026-11-05 | Spent. Arbiter: all nine findings of #817's first review concern beta-2's existing content, so none is changed in the sync; a MAJOR suspends the sync's merge words only when it is in what the PR changes; two re-root runbook findings go to the operator, and the rest become owed items or notes. | beta-2 78cfe913 (reaches main with #759) |
@@ -98,6 +124,9 @@ Field meanings:
 | rr-iroh-bump-6 | 2026-11-05 | Spent. Arbiter: approved the docs commit filing owed t13/59 (the bundles ship third-party licence texts for Firecracker only) after two scope edits: the iOS app is in the item's bounds, and the item's gate recommendation was restated for the operator to rule. | #816 |
 | rr-iroh-bump-2 | 2026-11-05 | Arbiter: T13n's cross-version iroh interop matrix is proven by a panoptest suite that wraps the harness and fails unless exactly the expected cells pass, the expected controls fail, and each cell's peers report the versions it names. [§](#rr-iroh-bump-2--the-iroh-interop-matrix-is-a-panoptest-suite-with-exact-counts) | #816 |
 | rr-licence-1 | 2026-11-05 | A legal matter, recorded neutrally. | #816 |
+| rr-w1-4 | 2026-11-05 | Operator: the release-env PR's hook commit also refuses, from agents, the call that approves a waiting deployment, with self-test rows; it stops mistakes, and a separate agent identity stays the go-public fix. [§](#rr-w1-4--agents-may-not-approve-a-waiting-release-deployment) | #819 |
+| rr-w1-3 | 2026-11-05 | Operator: all three guards against a bad `v*` tag: an on-main check at the deployment approval, a tag ruleset with no bypass, and a hook that refuses tagging and release creation from agents; a separate agent identity joins the go-public list. [§](#rr-w1-3--three-guards-against-a-stray-release-tag) | #819 |
+| rr-w1-2 | 2026-11-05 | Operator: the nine signing secrets are environment secrets only, in a `desktop-release` environment that admits only `v*` tags and requires the operator's approval, with no admin bypass and none at repo level. [§](#rr-w1-2--the-signing-secrets-live-only-in-a-tag-only-desktop-release-environment) | #819 |
 | advlane-15 | 2026-11-04 | Operator: future/0325's entitlementd check refuses any crypto-bigint older than 0.7.10, not only 0.5.x; the arbiter approved the delta round's six other fixes. [§](#advlane-15--0325s-check-refuses-any-crypto-bigint-older-than-0710) | #809 |
 | advlane-14 | 2026-11-04 | Operator: future/0325's strings check states version floors (crypto-bigint 0.7.10 or later, tokio 1.53.3 or later) instead of exact versions; the arbiter approved the round's six other fixes. [§](#advlane-14--0325s-version-check-accepts-a-later-build) | #809 |
 | advlane-7 | 2026-11-04 | Operator: after the tauri-plugin-dialog 2.8.4 bump, the Linux folder picker is checked on KDE and GNOME as a release-checklist gate, not before merge (future/0326). [§](#advlane-7--the-linux-folder-picker-is-checked-on-kde-and-gnome-before-release) | #807; applied in #809 |
@@ -425,6 +454,22 @@ Field meanings:
 - **Supersedes:** none | <id>
 -->
 
+### rr-beta2-sync-13 — severities, gates and fixes for owed t1/03 to t1/06
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Four re-root ceremony items on beta-2 needed a severity, a gate and a fix shape: t1/03 (the loopback rehearsal's step 8a predates R4b), t1/04 (the saga placeholder check), t1/05 (#817's finding that §14's certs-only re-mint passes members as `--existing` with no revoked check) and t1/06 (#817's finding that §3.6 and §10 assume fsn1's relay paths). How severe is each, what does it block, and how is it fixed?
+- **Decision:** The operator accepted the arbiter's recommendations as written:
+  1. t1/03: medium, blocks W3. Step 8a changes to R4b's outcome (no old-slot admission, the WARN line, a `missing voucher` deny); steps 8b to 11 are re-run and recorded; runbook §8 and §15 are rewritten from the new measurement; the rig's cleanup removes its socket directory.
+  2. t1/04: low; it gates W2's saga step, not W3. The check guards the path with `Test-Path -LiteralPath`, prints MISSING when it is absent, and otherwise prints the count.
+  3. t1/05: low, not W3-blocking by itself. §14 gains a stop line: if §3.2 recorded any revoked device uuids, stop. A refusal in compose-request itself is deferred to the first phone-driven revocation ceremony, the trigger already recorded for the phone's side.
+  4. t1/06: medium, blocks W3. §3.6 reads the relay's `--config` path from its systemd unit, then the root key and boot snapshot paths from that file; §10 installs to the recorded paths and checks them before the restart.
+  5. Each runbook wording goes to the operator before commit, and all four ride one fixes PR into beta-2.
+- **Why:** Not recorded for each severity. The single PR was timed so t1/04 lands before W2 and the other three before W3.
+- **Lands in:** #820 (reaches main with #759)
+- **Supersedes:** none
+
 ### rr-ledger-1 — a public rulings ledger so cited ruling ids resolve in-tree
 
 - **Date:** 2026-11-06
@@ -439,8 +484,111 @@ Field meanings:
   5. Entries are paraphrases only, and nothing is invented: a missing record reads source not recovered. Sensitive subjects get a neutral row with no reasons. The four older free-text `Ruling:` lines stay as history.
   6. This replaces the earlier practice of keeping record ids out of public text. A lint that a cited id exists in the ledger is optional, left to the operator at plan time.
 - **Why:** A commit that cites a record nobody can produce, because it lives only in a private record, confuses the reader.
-- **Lands in:** the ledger's first PR
+- **Lands in:** #821
 - **Supersedes:** none
+
+### rr-release-env-27 — the release list reads up to 1000 entries, and a re-run repeats §1's checks
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** rr-release-env-25 had h9, a finding in the release runbook's recovery text (docs/build/release.md §3, operator-approved wording), fixed now with its exact text shown to the operator first. Is the drafted text approved?
+- **Decision:** Operator: approved as shown:
+  1. the `gh release list` command in §2's draft check and in §3's delete loop gains `--limit 1000`;
+  2. §3 gains a sentence: the re-run waits for the `desktop-release` approval again, so §1's checks are repeated before approving it.
+- **Why:** Not recorded.
+- **Lands in:** #819
+- **Supersedes:** none
+
+### rr-release-env-20 — #819's at-cap fixes, the §3 recovery section and one more scoped review
+
+- **Date:** 2026-11-06
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** #819's delta review, at its cap of one pass plus one delta, found ten items, nine of them in round 1's own fixes to the release-path hook. Which are MAJOR, how is each handled, and does another review run?
+- **Decision:**
+  1. Arbiter (severity delegated in rr-release-env-16): no MAJOR; each corrects or completes a round-1 fix, and the small ones are fixed now with no further round:
+     - d1: the release rules' version marker is compared numerically, and a project copy of the hook silences the user-scope copy only when its version is at least the user-scope copy's;
+     - d2: any `$` after `tag` in `git push <remote> tag <name>` is refused;
+     - d3: a `$` in a `git/refs/tags/` API path counts as a tag ref;
+     - d5: the version gate-table row also checks that `--app-version` and latest.json's version argument use `$VERSION`;
+     - d6: the GitHub API host match is case-insensitive and allows a port;
+     - d7: the HTTP clients' guarded paths are anchored to the repo path (and the org path), as gh api's are;
+     - d9: the curl GraphQL `createRef` refusal applies only to tag refs, with a hint to use `gh api`.
+     d4 (the GHES GraphQL and uploads paths) is a known miss stated in the hook's header, since no GHES is in use. d10 (the hook reads the whole file per call) is not changed: the cost is negligible and d1 needs the version read anyway.
+  2. Operator: approved d8's live-step text: release.md gains §3, for a tag's run that failed partway or a failed check, which deletes the tag's drafts until the release list shows none and then re-runs the jobs; §2's failure line points to §3.
+  3. Operator: one more scoped review of #819, over the at-cap fix commit only. A MAJOR goes to the operator; its minors are not fixed in #819 but filed as one owed item for the hook.
+- **Why:** None of the findings opens a new way to a publish without the operator: tag-policy, the environment review and the planned tag ruleset stand behind each. The extra review was asked because each fix round's own code had drawn the next findings, on the one agent-side guard of the publish step.
+- **Lands in:** #819
+- **Supersedes:** rr-release-env-16 (in part: f6's delete-the-drafts line in §2's failure note, which now points to §3)
+
+### rr-release-env-16 — #819 round 1: every finding fixed, other HTTP clients refused, severity delegated
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** partly superseded by rr-release-env-20
+- **Question:** #819's first review returned ten findings on the release-path hook, the release workflow and the release docs. The arbiter and the builder disagreed on the severity of f2 and f3 (the builder proposed fix options for f3). Which are fixed, how is f3 fixed, is f6's new runbook line approved, and who sets the severities?
+- **Decision:**
+  1. Operator: every finding is fixed except f4, a false positive of the review workflow.
+  2. Operator: f3 takes fix A: curl, wget, http and xh are refused when a token names a GitHub API host (api.github.com, uploads.github.com, or an `/api/v3/` path) together with a guarded path (releases, git refs, rulesets, environments, Actions secrets or variables), whatever the method.
+  3. Operator: approved f6's line in release.md §2's failure note: delete every draft for the tag before re-running the jobs.
+  4. Operator: severity for #819's review rounds is delegated to the arbiter. The arbiter ruled:
+     - f2 MAJOR: the user-scope copy of the hook deferred to any project copy, even an older one without the release rules, so an ordinary command in any worktree based on beta-2 could publish a draft. It is fixed so that the user-scope copy defers only to a project copy that carries the release rules.
+     - f3 MAJOR, raised from minor: until agents have their own identity the hook is the only agent-side guard on the publish step, and an agent falling back to curl with gh's token is a likely mistake, not only an attack.
+     - f1 minor: a `$` is refused in a `git tag` name, in a push side starting `v$`, `tags/$` or `refs/tags/$`, and in a gh api tag `ref=`; a push side that is only a quoted variable stays a stated residual, since refusing it would deny ordinary branch pushes.
+     - f5 to f10 minor: dated notes on closed texts, the GHES REST prefix stripped (f8), a gate-table row that every version read uses the same expression (f9), and docs fixes.
+  5. One fix commit, then one delta review.
+- **Why:** f2 broke the hook's both-scopes property for the most consequential step, and f3 has the same consequence. f1 is bounded: a stray tag still waits at tag-policy and the operator's environment review.
+- **Lands in:** #819
+- **Supersedes:** none
+
+### rr-release-env-10 — the §0 secret-scope check, and agents may not change the release's own settings
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** After #819's local pre-check, two items went to the operator: the new release.md §0 text checking where the signing secrets live, and whether the release-path hook should also refuse agent changes to the repo's rulesets and environments (the operator's own question). Are both approved, and in what scope?
+- **Decision:** Operator: both approved.
+  1. release.md §0 gains the check that none of the nine signing secrets is a repository secret or an organization secret shared with the repo (read through the organization-secrets API), with its widened lead and Why lines.
+  2. The hook's guard is extended in one small commit with its own splices. From agents, in both hook scopes, it refuses:
+     - a non-GET `gh api` call on the repo's rulesets, its environments (their secrets, variables and deployment-branch policies included), its Actions secrets and variables, and the organization's Actions secrets and variables;
+     - every `gh secret` and `gh variable` subcommand except `list`.
+     `gh ruleset` view, list and check stay allowed. The builder widened the CLI rule to an allow-list; the arbiter added the API forms, so the allow-list cannot be bypassed through `gh api`.
+- **Why:** A non-GET call on the rulesets lets an agent switch off the planned `v*` tag lock, and one on the environments lets it drop `desktop-release`'s required reviewer or its tag-only policy, which the release design rests on; `gh secret set --env desktop-release` could swap the updater signing key for an agent's own. Under the both-scopes rule the refusal also applies in other repos' agents; the operator keeps direct shell commands and the web UI.
+- **Lands in:** #819
+- **Supersedes:** none
+
+### rr-release-env-4 — the release text bundle, and every tag matches the Cargo.toml version
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The release-env PR's text bundle (the new release page, owed t13/60 and t13/61, the changelog, the followups, the PRD annotations and the release workflow's header) is the operator's wording to approve. Is it approved, and should the tag-policy job also check the tag against the version?
+- **Decision:**
+  1. Operator: the bundle is approved as corrected. The arbiter's factual corrections, applied before approval: release.md §1 says a tag without the release-env merge fails (its jobs name no environment, get no signing secrets and stop before any upload) instead of saying it publishes an unbound signature; §2.1 lists nine assets, not ten; the t13/60 rehearsal table's mismatch row is backed by the logged runs with the switch on and off; the tag-policy job's comment says every job needs it; and §0's probe deletes a release that does not exist instead of creating one.
+  2. Operator: one followups sentence takes the operator's wording.
+  3. Operator: the tag-policy job also refuses a tag that is not exactly `v` followed by the tagged tree's root Cargo.toml version, with gate-table rows for a matching and a mismatched tag. So a pre-release rehearsal tag needs a matching pre-release version committed on its tree; that versioning call is the operator's when the rehearsal is scheduled.
+- **Why:** The corrections made the texts true to the tree. A probe must be harmless if the hook is missing: an unrefused create would publish a release, and its tag would become permanent under the ruleset. The reason for the version check is not recorded.
+- **Lands in:** #819
+- **Supersedes:** none
+
+### rr-release-env-1 — tag classes, both hook scopes, verifier B in tree and no manual dispatch
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The release-env plan left five questions for the operator: how much of a release can be tested before beta-2 merges to main (and what the prior art is); whether the hook's release rules apply in the user-scope copy too; whether verifier B is checked in; whether the workflow's manual dispatch is dropped; and the kind and severity of owed t13/60 and t13/61.
+- **Decision:**
+  1. Operator, Q1: the deployment-approval check accepts a tag whose commit is on main or on the beta-2 branch, and a beta-2 tag must carry a SemVer pre-release suffix (`vX.Y.Z-rc.N`). The publish check requires main, so beta-2 runs stay drafts and are never published, and the first public release waits for beta-2 to merge to main (#759). A later split into testing and production releases (a second environment and update feed) is additive. The operator also approved a new CI step: a tag without a pre-release suffix fails unless its commit is on main.
+  2. The arbiter's shape for that step: a secret-less first job, `tag-policy`, that the signing jobs depend on, so a violation stops the run before the environment review is requested and before any secret is exposed. `vX.Y.Z` is a production tag; `vX.Y.Z-<suffix>` is a pre-release, checked by CI for shape only (its branch is the operator's check); any other shape fails.
+  3. Operator, Q2: the release rules apply in both hook scopes, the repo's and the user-scope copy.
+  4. Operator, Q3: verifier B is checked in at tools/release/updater-verify, outside the workspace with its own lock, on dependencies already at the same versions in the root lock.
+  5. Operator, Q4: the manual workflow dispatch is dropped.
+  6. Operator, Q5: t13/60 is a defect of medium severity; t13/61 is hardening with no severity, blocking before 1.0/GA.
+  7. Arbiter, plan shape: the Linux AppImage job keeps its attestation permissions and loses only its write access to the repo contents; verifier B's header names the updater plugin version it mirrors, and release.md says a plugin bump re-checks it.
+- **Why:** The operator prefers main-only as the end state and kept a later testing/production split open. The secret-less first job makes a refused tag fail before the review and before any secret.
+- **Lands in:** #819
+- **Supersedes:** rr-w1-3 (in part: the approval check's main-only rule, which now also admits a pre-release tag on beta-2)
 
 ### rr-rulings-ledger-30 — the citation lint does not read the ledger
 
@@ -450,7 +598,7 @@ Field meanings:
 - **Question:** #821's first review found that the citation lint's scope, every doc under docs/decisions, takes in the rulings ledger. An entry that cites a test or a constant would turn lint red once that name is renamed, and the entry can never be edited. Should the ledger leave the lint's scope?
 - **Decision:** Yes. `tracker.mjs cite` skips docs/decisions/rulings.md. The tracker README and the full invariant text say so, and the docs-tracker rules file's scope headline names the ledger as excepted because its entries are immutable.
 - **Why:** The citation lint catches drift in a doc that is re-read before a change and can be fixed. The ledger is a dated record that is never rewritten, like the PRDs the scope already leaves out.
-- **Lands in:** the ledger's first PR
+- **Lands in:** #821
 - **Supersedes:** none
 
 ### rr-rulings-ledger-29 — the strict grammar and the status markers are ratified, and marked
@@ -464,7 +612,7 @@ Field meanings:
   2. rr-rulings-ledger-9 supersedes rr-rulings-ledger-1 in part (the skip). rr-rulings-ledger-3 and rr-rulings-ledger-6 each supersede rr-ledger-1 in part (the only-allowed-edit rule). The older entries' Status lines say so.
   3. Arbiter: rr-rulings-ledger-3's and rr-rulings-ledger-6's sentences calling their change an extension now say that it replaces that one sentence of rr-ledger-1. This is a paraphrase fix, not a new decision.
 - **Why:** Not recorded for the ratification. The marks follow rule 3, so a reader of the older entry learns which part no longer stands.
-- **Lands in:** the ledger's first PR
+- **Lands in:** #821
 - **Supersedes:** none
 
 ### rr-rulings-ledger-28 — a Ruling line outside the trailer block is refused
@@ -478,7 +626,7 @@ Field meanings:
   2. A fixture covers both shapes, plus real trailers that git trims, folds or matches lowercase. A new splice drops the refusal and is predicted to fail.
   3. No grandfather set: history's few body-prose lines lie outside every PR's range. Measured: no such line in the beta-2 branch's range, this PR's or #819's.
 - **Why:** It was a fail-open path against rule 8, the same class as rr-rulings-ledger-14's bare trailer.
-- **Lands in:** the ledger's first PR
+- **Lands in:** #821
 - **Supersedes:** none
 
 ### rr-rulings-ledger-21 — the privacy scan does not scan times
@@ -489,7 +637,7 @@ Field meanings:
 - **Question:** A local pre-check found that the privacy scan's time-of-day class (rr-rulings-ledger-10) missed common forms, such as a time followed by am or pm and a time range. Widen the class, or drop it?
 - **Decision:** Drop the time-of-day, time-zone and ISO-timestamp classes from the scan. The scan keeps seven classes: an email, a long hex run, a Team-ID-shaped token, a home path, a private agent-directory path, a tmp path, and a chat or session link.
 - **Why:** Every commit already publishes its author and commit times with their zone offset, so a time in a ledger entry adds almost nothing, and entries are dated by day.
-- **Lands in:** the ledger's first PR
+- **Lands in:** #821
 - **Supersedes:** rr-rulings-ledger-10 (in part: the time-of-day and timestamp classes)
 
 ### rr-rulings-ledger-16 — the privacy-read wording for new entries
@@ -500,7 +648,7 @@ Field meanings:
 - **Question:** rr-rulings-ledger-10 adds a review rule beside the scan. What exactly do the ledger header and the review process say?
 - **Decision:** Both lines as drafted. Rule 4 gains: a PR that adds or corrects an entry gets a privacy read of each such entry in its review round, and the lint catches value-shaped leaks only, never paraphrase. The review process's local-round section gains: for a PR touching the ledger, the pre-check's lens includes a privacy read of each added or corrected entry.
 - **Why:** Not recorded.
-- **Lands in:** the ledger's first PR
+- **Lands in:** #821
 - **Supersedes:** none
 
 ### rr-rulings-ledger-14 — a bare Ruling trailer is refused, not dropped
@@ -514,7 +662,7 @@ Field meanings:
   2. The ledger is read only when the range carries trailers. If it is missing at the head, the check reports one finding naming the path and the head.
   3. A table case for the empty value, and fixture cases for a bare trailer, a lowercase key and a missing ledger. A new frozen splice batch is run by a fresh non-author verifier.
 - **Why:** The bare trailer was a fail-open path against the check's own stated contract, and a missing ledger should read as a finding, not a crash.
-- **Lands in:** the ledger's first PR
+- **Lands in:** #821
 - **Supersedes:** none
 
 ### rr-rulings-ledger-10 — an in-repo privacy scan plus a review read
@@ -527,7 +675,7 @@ Field meanings:
   1. `tracker lint` scans the ledger for value-shaped private details: an email, a 16+ character hex run, a Team-ID-shaped token, a home or tmp path, a path into the private part of the repo's agent directory (its tracked hooks, rules, skills and settings are allowed), a chat or session link, a time of day or a timestamp. There is no exemption list.
   2. Each added or corrected entry gets a privacy read in its PR's review round, worded in rr-rulings-ledger-16.
 - **Why:** The scan catches the value-shaped leaks with no false hits on the backfilled ledger, and only a reader catches paraphrase. The full pre-sweep's quote and process-word checks would hit ordinary doc text.
-- **Lands in:** the ledger's first PR
+- **Lands in:** #821
 - **Supersedes:** none
 
 ### rr-rulings-ledger-9 — the trailer check is strict and reads the ledger at head
@@ -544,7 +692,7 @@ Field meanings:
 
   Ratified by the operator (rr-rulings-ledger-29).
 - **Why:** Measured on main and the beta-2 branch: neither holds a single `Ruling:` trailer, because the older lines are body prose. A skip path would protect no history and would only let a new malformed trailer pass. The row must ride the commits under check, which a working-tree read cannot show.
-- **Lands in:** the ledger's first PR
+- **Lands in:** #821
 - **Supersedes:** rr-rulings-ledger-1 (in part: a `Ruling:` value that is not one id is skipped as history)
 
 ### rr-rulings-ledger-6 — a dated correction note for a misstated summary
@@ -555,7 +703,7 @@ Field meanings:
 - **Question:** Most entries were backfilled in bulk, paraphrased from private records, so a few summaries may misstate their source. Under rr-ledger-1 a merged entry is immutable apart from its Status, so the only fix would be a new entry that supersedes it, though a correction is not a ruling. Add a correction path, accept the risk, or allow corrections for backfilled entries only?
 - **Decision:** A correction path for every entry. When an entry misstates its own source record, an appended line `- **Correction (YYYY-MM-DD):** <what the record actually says>` goes at the end of its section, or a dated sentence at the end of a row-only entry's Decision cell. The original text stays. A correction never records a changed decision, which is still a new entry. It replaces only that sentence of rr-ledger-1, the one allowed edit, and changes nothing else in it.
 - **Why:** It follows the repo's rule for closed close texts, which are amended by dated notes and never rewritten (gortyn-8.5-16).
-- **Lands in:** the ledger's first PR
+- **Lands in:** #821
 - **Supersedes:** rr-ledger-1 (in part: the only-allowed-edit rule)
 
 ### rr-rulings-ledger-3 — a status for partial supersession
@@ -571,7 +719,7 @@ Field meanings:
 
   Items 1 and 2 replace only rr-ledger-1's only-allowed-edit sentence, and item 3 adds a rule; the rest of that ruling is unchanged. Ratified by the operator (rr-rulings-ledger-29).
 - **Why:** Retiring a whole entry when part of it stands would mislead a reader, and stating the relation only in prose gives a reader of the older entry no signal. Without a marker, a row-only entry could not be superseded without editing an immutable cell.
-- **Lands in:** the ledger's first PR
+- **Lands in:** #821
 - **Supersedes:** rr-ledger-1 (in part: the only-allowed-edit rule)
 
 ### rr-rulings-ledger-1 — the ledger's plan: backfill scope, trailer docs and a trailer check
@@ -587,7 +735,158 @@ Field meanings:
   4. CLAUDE.md's workflow conventions gain the one-line rule, as drafted.
   5. The backfill is drafted on Opus 5.5 at high effort.
 - **Why:** The ledger is complete when the beta-2 branch reaches main. A check that reads only a PR's own commits protects the convention going forward without depending on older history's free-text spellings.
-- **Lands in:** the ledger's first PR
+- **Lands in:** #821
+- **Supersedes:** none
+
+### rr-w1-9 — the updater signature binds the app version before the first release
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Owed t13/60 found that the updater signatures carry no app version, so the updater plugin's signed-version check never runs and an older validly signed artifact could be served under a newer version. Is it fixed now, in which PR, and what of freeze attacks? Separately, the release-env PR targets main while the first `v*` tag was to be cut from beta-2: which base does it take?
+- **Decision:**
+  1. Operator: t13/60 is fixed now, before the first `v*` tag, in the release-env PR. The arbiter's shape: both signing sites pass `--app-version` with `$VERSION`, from the same source as latest.json's version; the app config sets `requireSignedVersion` to true (the operator's pick) and leaves `allowDowngrades` unset; a throwaway-key rehearsal shows the signature's trusted comment carries the version and a mismatched announced version fails; a static check covers every `signer sign` call and the config flag; and at the first draft, verifier B runs with the mismatch negative on the draft's signatures before publishing.
+  2. Arbiter: the fix must not be split out of the PR that adds the release environment.
+  3. Operator: the release-env PR stays on main, and a small main-to-beta-2 sync PR follows right after it merges, before the first `v*` tag. The pre-publish check gains a line that the tagged commit contains the release-env merge, its wording shown to the operator first.
+  4. Operator: freeze-attack protection is a separate owed item (t13/61), gated before 1.0/GA, not part of this PR. As explained to the operator, it would mean a signed, expiring manifest with a separate timestamp key, a scheduled re-sign, and a staleness warning in the app, never a block.
+  Another part of the same record concerns distribution and is not summarized here.
+- **Why:** No release exists yet, so binding the version now breaks no installed app; the plugin asks that every release users can still update from be re-signed before the flag is enabled, and there are none. The secrets live only in the tag-only environment and the workflow named no environment yet, so a `v*` tag cut before the fix gets no secrets and fails before any upload; that fail-closed state holds only while the version fix rides in the same PR as the environment keys.
+- **Lands in:** #819
+- **Supersedes:** none
+
+### rr-w1-8 — agents may only read releases
+
+- **Date:** 2026-11-06
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The planned hook refused tagging, `gh release create` and the deployment-approval call from agents, but not publishing an existing draft or changing its assets. Should it refuse those too, and how?
+- **Decision:** Arbiter: from agents the hook refuses every `gh release` subcommand except the read-only `view`, `list` and `download`, and every non-GET `gh api` call on a repo's releases or below (releases, assets, and a release's PATCH to `draft:false`). The method of a `gh api` call is taken from `-X`/`--method`, else POST when any field or input flag is given, else GET, with a refused row for the implicit POST and a plain GET as a near-miss. The same parsing and the same stops-mistakes-not-attacks comment apply. The operator noted that a later release-readiness step moves agents to their own identity; that stays the real fix, on the go-public list.
+- **Why:** The first draft exists while agents still act as the operator's GitHub login, so the hook is the only guard in that window. Checking a draft and then publishing it also needs its assets unchanged between the operator's signature check and the publish, which an agent's `gh release upload --clobber` or `delete-asset` would break. Allowing reads is simpler and safer than listing writes one by one.
+- **Lands in:** #819
+- **Supersedes:** none
+
+### rr-w1-7 — the updater signature is rehearsed by hand, and the first release is a draft
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Neither platform's updater signature had been rehearsed, the updater key had never signed a CI release, branch runs cannot read the tag-only environment, and the release workflow published non-draft releases. How is the signature checked before the first live release?
+- **Decision:** Operator: both of the arbiter's options.
+  1. An attended sign-and-verify at the notarization retry, on thor: both updater tarballs are made exactly as the release workflow and the AppImage script make them, the operator signs them in their own terminal with the key's password entered there (it never passes through an agent), and each signature is verified against the app config's pubkey. The operator then picked verifier B, a scratch program on the minisign-verify crate already in the lock, which mirrors the plugin's signature and signed-version checks and takes the announced version as an argument; only exit 0 with the OK lines passes, and any other exit, a panic included, fails.
+  2. The first `v*` release publishes as a draft: the operator publishes it by hand after checking the CI-made signatures against the pubkey, so no client sees latest.json before then. Its mechanism is the release-env PR's plan, and the runbook text it changes is the operator's wording.
+  Part 1 has run: the key signs, and both platforms' real artifacts verify against the pinned pubkey, while one-byte-flipped copies fail. It also confirmed owed t13/60: the signer wrote no version into the signature.
+- **Why:** The attended run proves that the key file, its password and the pubkey match; it does not test the GitHub secret copies, which the draft-first release covers.
+- **Lands in:** #819
+- **Supersedes:** none
+
+### rr-w3-ceremony-fixes-14 — the approved E2 lines: recorded once, checked above the genesis epoch
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** rr-w3-ceremony-fixes-13 had §10 check the snapshot's epoch before fsn1 changes, with the exact lines shown first. Are the drafted lines approved, and is the owed item for #820's late minors filed?
+- **Decision:**
+  1. Operator: approved the lines with one wording fix, so §10's lead-in says E2 comes from §7's record and none is typed at §10. The approved lines: §7 step 5 records E2 once; §10 reads and prints it; a new first link, before any ssh, runs §7's snapshot verifier on the E2 snapshot under the new root and requires a verified result, an epoch equal to E2, and E2 above the genesis epoch from §6's record; the refusal prose, the re-check note and owed t1/06's note name the check.
+  2. Arbiter: approved filing owed t1/07 with ten minors from #820's late rounds, severity low, gated before W3.
+- **Why:** Stand-ins showed that without the check a wrong epoch partly overwrites fsn1's files and restarts, while with it an old-root epoch and the genesis epoch are refused and the right one passes with one restart.
+- **Lands in:** #820 (reaches main with #759)
+- **Supersedes:** none
+
+### rr-w3-ceremony-fixes-13 — the relay step verifies the snapshot's epoch before fsn1 changes
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #820's small delta round found (k1, with k2 and k3) that a wrong but all-digit E2 naming a snapshot already on hand from the old root passes every §10 check, and agora refuses that boot snapshot only after the install and restart. The arbiter ruled it a MAJOR. Is it fixed now, and how?
+- **Decision:** Operator: fix it now in #820. Before anything on fsn1 changes, §10 verifies the snapshot under the new root with §7's verifier and matches its epoch to E2; E2 is set once at §7 step 5 and shown on screen at §10. The exact lines go to the operator before commit (approved in rr-w3-ceremony-fixes-14), and no further review round runs.
+- **Why:** Measured: agora given an old-root snapshot under the new root key exits at boot, so the only refusal came after the one-way step, a relay outage past the point of no return with recovery only by re-running §10.
+- **Lands in:** #820 (reaches main with #759)
+- **Supersedes:** none
+
+### rr-w3-ceremony-fixes-10 — E2 is digits only before any ssh, and t1/07 gates W3
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #820's narrow review found (g9) that §10 splices the operator-set E2 into the snapshot's name with no guard. The arbiter sent it to the operator as a MAJOR candidate, together with the gate for owed t1/07, which holds that round's minors. How is each handled?
+- **Decision:** Operator:
+  1. g9 is fixed in #820 with a small delta round: §10's first links refuse an E2 that is not all digits, before any ssh, and the snapshot's name is quoted for fsn1's shell; the EXPECT lines, the prose and the re-check note name E2.
+  2. Owed t1/07 is gated before W3. The arbiter set its severity low and filed it in #820 after the round's triage.
+  The builder also checked that §7 and §8 use E2 only on the Mac, so §10 is its one use on fsn1.
+- **Why:** In zsh, the Mac's shell, a quoted E2 holding a space installed the new root, failed the snapshot install and did not restart: a partial overwrite on the one-way step (bash stopped at the copy). Stand-ins with an unguarded control showed empty, space-holding, command-bearing and non-numeric values refused by the guard.
+- **Lands in:** #820 (reaches main with #759)
+- **Supersedes:** none
+
+### rr-w3-ceremony-fixes-8 — the config path is derived and guarded at both steps, and C is quoted
+
+- **Date:** 2026-11-06
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** #820's delta review, at its cap, found eight more items, among them: the PRD's pre-R4b sentence omitted its condition (e2), §10 spliced the unit's config path C unquoted into fsn1's root shell without requiring it absolute (e4), §3.6 had the operator type the config path that §10 derives (e5), and 8b never checked that the re-planted voucher left the cache (e6). How is each handled?
+- **Decision:**
+  1. Arbiter: no MAJOR, and the small ones are fixed now with no further round. e2 states the condition (admitted on the old voucher with the service unreachable, then kept there). e4 requires an absolute C and quotes it in the remote command. e5 has §3.6 derive the path the same way §10 does. e6 adds a rehearsal assert and a re-run. e7 and e8 are wording fixes, e8 a dated note pointing at the T1-03 transcript. e1 is a false positive of the review workflow, and e3 is no defect if the committed texts equal the approved ones, checked by diff.
+  2. Operator: approved all of the wording, including the revised e5, where §3.6 carries §10's guard (an absolute path of letters, digits and `._/-` only, on one line), and one more narrow delta over the new fix commits only, its minors becoming one owed item.
+- **Why:** e5's first draft only required C to be non-empty, and a stand-in showed that a command substitution in the unit's start line then ran in fsn1's root shell. The arbiter judged it not a MAJOR, since editing that root-owned unit already takes root on fsn1, but a real correctness fault on the root ceremony.
+- **Lands in:** #820 (reaches main with #759)
+- **Supersedes:** rr-w3-ceremony-fixes-1 (in part: §3.6's typed config path, e5); rr-w3-ceremony-fixes-7 (in part: the pre-R4b sticky-slot sentence, e2)
+
+### rr-w3-ceremony-fixes-7 — round 1's fixes: 8b keeps the old voucher, C is derived, the revoked check fails on a missing field
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** partly superseded by rr-w3-ceremony-fixes-8
+- **Question:** #820's first review found ten minor items (rr-w3-ceremony-fixes-6). Is the proposed fix set approved?
+- **Decision:** Operator: approved the set as proposed:
+  1. the rehearsal puts the old voucher back before 8b, and 8b's wording says so;
+  2. §8.3's and the PRD's sticky-slot sentences are corrected;
+  3. §10 derives the config path C from the relay's unit, as it does R and S, refuses at its first link before fsn1 changes, and diffs the unit;
+  4. §14's revoked check uses `jq -e` over an array, so a missing field fails instead of printing 0;
+  5. §3.6's heading is corrected;
+  6. future/0215 gains a dated note;
+  7. the rehearsal after R4b is committed as the T1-03 transcript, cited by tree.
+  The arbiter accepted the builder's reasoning that no extra read of fsn1's unit is needed: a start line of another form yields an empty C, which the first link refuses.
+- **Why:** The cited rehearsal ran 8b with no voucher, so it did not measure the claim the approved texts made. A typed C, or a duplicate key giving a multi-line path, could install wrongly on the one-way step given a second fault; an empty C made the remote search hang; and the earlier check printed 0 for an empty object or null.
+- **Lands in:** #820 (reaches main with #759)
+- **Supersedes:** rr-w3-ceremony-fixes-1 (in part: the 8b wording and §14's revoked check)
+
+### rr-w3-ceremony-fixes-3 — R and S are read from the path record, and a failed read-back is reinstalled before any restart
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Two gaps in the re-root runbook's §10: R and S, the root key and boot snapshot install paths, were typed by hand with nothing tying them to §3.6's record; and a failed read-back stopped the chain with no restart but gave no recovery step, though the files at those paths were already overwritten. How is each closed?
+- **Decision:** Operator:
+  1. §10 derives R and S from §3.6's path record (the absolute, double-quoted form only), prints them, and its first link refuses an empty R or S.
+  2. §10 gains a recovery line: if the read-back fails, do not restart or reload; re-run the two installs from the staged copies and the read-back, and restart only once it passes. Agora keeps serving the old root from memory meanwhile, but an unplanned restart would boot on the bad files.
+- **Why:** A typo in a hand-typed R installs elsewhere, the read-back passes at the typo, and agora restarts on the old root, which is t1/06's own failure. Without the recovery step, a crash or host reboot before the files were fixed would leave the relay down until they were.
+- **Lands in:** #820 (reaches main with #759)
+- **Supersedes:** none
+
+### rr-w3-ceremony-fixes-2 — the pre-R4b old-slot admission needed the entitlement service unreachable
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Two wording items: should §10's checked note gain a dated re-check sentence, and should the texts approved in rr-w3-ceremony-fixes-1 regain a condition they had dropped?
+- **Decision:** Operator: yes to both.
+  1. §10's checked note gains a 2026-11-06 re-check sentence: a moved config stops at the diff, a corrupted staged file stops before any overwrite, and wrong bytes at the installed paths stop at the read-back with no restart, though those files were already overwritten.
+  2. A fix-forward commit restores the condition that the entitlement service was unreachable to §8 step 3, the PRD README's W3 paragraph and the rehearsal's step-8 comment.
+- **Why:** Before R4b, step 8a admitted the seat in the old slot only while the entitlement service was unreachable; the approved texts stated the admission without that condition.
+- **Lands in:** #820 (reaches main with #759)
+- **Supersedes:** rr-w3-ceremony-fixes-1 (in part: the voucher texts that dropped the pre-R4b condition)
+
+### rr-w3-ceremony-fixes-1 — the W3 ceremony texts for owed t1/03 to t1/06
+
+- **Date:** 2026-11-06
+- **Decided by:** operator
+- **Status:** partly superseded by rr-w3-ceremony-fixes-2; rr-w3-ceremony-fixes-7; rr-w3-ceremony-fixes-8
+- **Question:** rr-beta2-sync-13 sent the exact wording of the W3 fixes to the operator first. Are the seven texts approved? Does §10 keep an added first step that goes beyond the ruled pre-restart check? May t1/04's guard outputs be measured on mjolnir?
+- **Decision:** Operator:
+  1. All seven texts are approved as written: runbook §8 step 3, §15 step 8 and the PRD README's W3 voucher sentences, rewritten from the R4b loopback measurement (8a: the WARN line, a `missing voucher` deny, no admission, the voucher removed; 8b: admitted in slot B), dropping two unmeasured sentences; the saga line's path guard; a §14 stop paragraph that expects zero revoked device uuids; §3.6 reading the config path from the relay's unit and then the root key and boot snapshot paths from that file into its path record; and §10 installing to the recorded paths with a pre-restart sha256 read-back.
+  2. §10 keeps its added first step: re-read the live config and diff it against §3.6's record before anything on fsn1 changes.
+  3. t1/04's two guard outputs may be measured on mjolnir.
+- **Why:** Not recorded.
+- **Lands in:** #820 (reaches main with #759)
 - **Supersedes:** none
 
 ### grant-plane-ci-9 — a union merge may add bare separator lines
@@ -615,6 +914,47 @@ Field meanings:
   5. The committed harness is not a workspace member and carries SPDX headers. If its old lock makes the advisories lane or the dependency graph report the old crates, the PR says so.
 - **Why:** The exit code is all the parser reads, so the script must make a wrong count fail. Without version attribution, a cross-version claim could rest on a same-version run.
 - **Lands in:** #816
+- **Supersedes:** none
+
+### rr-w1-4 — agents may not approve a waiting release deployment
+
+- **Date:** 2026-11-05
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** An agent acting as the operator's GitHub login can also approve a waiting release build, since GitHub sees one reviewer. Should the planned hook refuse that call too?
+- **Decision:** Operator: yes, in the same PR. The release-env PR's hook commit also refuses, from agents, the call that approves a waiting deployment (the REST `pending_deployments` POST, through `gh api` or any other form visible in the command), with self-test rows. It stops mistakes, not a deliberate bypass; a separate agent identity remains the go-public fix.
+- **Why:** Not recorded beyond the question: the approval click is the release's real guard, and an agent holding the operator's login could make it.
+- **Lands in:** #819
+- **Supersedes:** none
+
+### rr-w1-3 — three guards against a stray release tag
+
+- **Date:** 2026-11-05
+- **Decided by:** operator
+- **Status:** partly superseded by rr-release-env-1
+- **Question:** Anyone able to push a `v*` tag can point it at any commit, whose own workflow file then runs, and agents act as the operator's GitHub login, so a tag rule's bypass for the operator also covers every agent. No tag ruleset and no `v*` tag existed yet. Which guards are added?
+- **Decision:** Operator: all three.
+  1. The release runbook's deployment-approval step checks that the tagged commit is on main; the runbook wording is the operator's to approve.
+  2. A tag ruleset on `refs/tags/v*` restricts updates and deletions, with no bypass; the operator creates it at the console or runs a prepared call in their own terminal.
+  3. The git guard hook refuses `git tag v*`, pushing a `v*` tag, and `gh release create` from agents, with self-test rows.
+  The operator also asked whether a separate agent identity was tracked for going public; it was not, so it was added to the go-public list in docs/release-engineering-followups.md, together with approval of outside contributors' fork PRs.
+- **Why:** The deployment approval is the real guard, and the tag ruleset and hook narrow what reaches it, given that a tag-creation bypass cannot tell the operator from an agent.
+- **Lands in:** #819
+- **Supersedes:** none
+
+### rr-w1-2 — the signing secrets live only in a tag-only desktop-release environment
+
+- **Date:** 2026-11-05
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Where do the release workflow's nine signing secrets live, so that only a release build can read them?
+- **Decision:** Operator: in a GitHub environment that only `v*` tags may deploy to, with the operator as required reviewer; all nine are environment secrets and none is a repository secret.
+  1. The operator named the environment `desktop-release`, since the nine secrets sign the desktop app only (the Developer ID DMG, notarization and the updater key); a later iOS upload or a beta desktop ring gets its own environment.
+  2. Admins cannot bypass it, so the approval binds the operator's own account too; self-review is allowed, and there is no wait timer.
+  3. The release workflow's jobs that read the secrets name the environment, in a small CI PR to main. Creating the environment and its rules is a repo-settings action the operator takes at the console.
+  4. Since a branch run cannot read the environment, W1's rehearsal used the local build scripts, not a branch dispatch.
+- **Why:** Not recorded beyond the naming reason above.
+- **Lands in:** #819
 - **Supersedes:** none
 
 ### advlane-15 — 0325's check refuses any crypto-bigint older than 0.7.10
