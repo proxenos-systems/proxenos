@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+[package]
+name = "updater-verify"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "AGPL-3.0-only"
+
+# Out of the workspace on purpose: an operator tool for the release's publish
+# check (docs/build/release.md), built on demand with --offline.
+[workspace]
+
+[dependencies]
+# Each pin is the version the root Cargo.lock resolves (tauri-plugin-updater
+# 2.14.1's own verify stack), so this tool adds no crate version to the tree.
+minisign-verify = "=0.3.0"
+base64 = "=0.23.1"
+semver = "=1.0.28"

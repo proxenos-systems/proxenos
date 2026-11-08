@@ -232,9 +232,14 @@ if [[ "${CREATE_UPDATER_ARTIFACTS:-0}" == "1" ]]; then
     : "${TAURI_SIGNING_PRIVATE_KEY:?CREATE_UPDATER_ARTIFACTS=1 requires TAURI_SIGNING_PRIVATE_KEY}"
     TARBALL="${APPIMAGE}.tar.gz"
     tar -czf "${TARBALL}" -C "$(dirname "${APPIMAGE}")" "$(basename "${APPIMAGE}")"
+    # --app-version binds the signature to this release; the app refuses a
+    # tarball signed for another version (requireSignedVersion, owed t13/60).
+    # Same source as release.yml's latest.json version.
+    VERSION="$(grep -m1 '^version = ' "${REPO_ROOT}/Cargo.toml" | cut -d'"' -f2)"
     KEYFILE="$(mktemp)"
     printf '%s' "${TAURI_SIGNING_PRIVATE_KEY}" > "${KEYFILE}"
-    ( cd "${REPO_ROOT}/app" && bun tauri signer sign -f "${KEYFILE}" "${TARBALL}" )
+    ( cd "${REPO_ROOT}/app" && bun tauri signer sign -f "${KEYFILE}" \
+        --app-version "${VERSION}" "${TARBALL}" )
     rm -f "${KEYFILE}"
 fi
 

@@ -155,7 +155,10 @@ Each criterion is numbered so it can close with a close-text line
   (all nine secrets set; Actions minutes checked first) or, if minutes are
   blocked, the local scripts: `scripts/build-app-dmg-macos.sh` for the DMG,
   with the notarization ticket stapled, and
-  `scripts/build-app-appimage-linux.sh` for the AppImage.
+  `scripts/build-app-appimage-linux.sh` for the AppImage. *(2026-11-06: the
+  dispatch is gone. The secrets live in the `v*`-only `desktop-release`
+  environment (rr-w1-2), so the local scripts are the path, or a
+  `vX.Y.Z-rc.N` tag's unpublished draft, `docs/build/release.md`.)*
 - **BETA-5** The house fleet runs under the new root, every running seat
   re-paired, mjolnir included (§W3), with W2 step 7's Touch ID probe on each
   Mac seat that has a Touch ID enrollment recorded: `ready`, or
@@ -298,7 +301,9 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
   separate relay box; the alternative is a second IP on fsn1 (R3 asks).
 - **The production entitlement hostname is comp-only** through the beta. Its
   production App Store rail switches on at RELEASE (T12).
-- **Desktop builds to testers:** one `release.yml` dispatch; updates are
+- **Desktop builds to testers:** the local build scripts (a `release.yml`
+  dispatch can no longer sign, rr-w1-2; a `vX.Y.Z-rc.N` tag makes an
+  unpublished draft, `docs/build/release.md`); updates are
   manual while the repository is private (the updater endpoint is a GitHub
   release URL on the private repository, `app/src-tauri/tauri.conf.json:45`,
   H13).
@@ -629,6 +634,8 @@ all nine `release.yml` secrets (`release.yml:20-31`, including
 the first real `release.yml` dispatch from a branch (artifacts only — the
 upload is tag-gated) or the local fallback · read the installed house app's
 bundle id. The DSA trader declaration is optional now and required at T12.
+*(2026-11-06: the nine secrets are now `desktop-release` environment secrets, and
+the dispatch is gone (rr-w1-2); see `docs/build/release.md`.)*
 
 **W2 — the beta ring, the Mac seats, the rehearsal (~2.5 h,
 after W1 and R1–R4 are integrated and green on the beta branch).**
@@ -5066,6 +5073,10 @@ on odin, under fleet-lock, and on mac-dev, under its lock.)*
     is tag-gated), or record that the local
     `scripts/build-app-dmg-macos.sh` and `scripts/build-app-appimage-linux.sh`
     paths will be used.
+    *(2026-11-06, steps 9-10: the nine secrets are now `desktop-release`
+    environment secrets (`gh secret set --env desktop-release <NAME>`), never
+    repository secrets, and the branch dispatch is gone (rr-w1-2). See
+    `docs/build/release.md`.)*
 11. Optional now, required at T12: the DSA trader declaration.
 
 ## Appendix B — the hoisted `future/` items
