@@ -73,6 +73,7 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
+| rr-rulings-ledger-35 | 2026-11-08 | Arbiter, ratified by the operator: a later partial supersession appends its id to the Status value, in date order (`partly superseded by <id>[; <id>…]`), by the same one allowed edit, since an entry can be partly replaced more than once; rr-rulings-ledger-3's single id is replaced. [§](#rr-rulings-ledger-35--a-later-partial-supersession-appends-its-id-to-the-status) | #821 |
 | rr-rulings-ledger-34 | 2026-11-08 | Spent. Arbiter: triaged #821's delta review, at its cap. The reader now reads a `Ruling` trailer as git does when its value starts on the continuation line or blanks precede the colon, and refuses such a spaced line outside the trailer block; the citation lint compares its ledger exclusion as a `/`-spelled path; stale comments, one bare phase name and one wrap are fixed, and the reader and lint fixes each have a fixture. Two findings are not changed, with the reasons in their replies, and one went to the operator. | #821 |
 | rr-beta2-sync-13 | 2026-11-06 | Operator: set the four re-root ceremony items' severities and gates as recommended (t1/03 and t1/06 medium and W3-blocking, t1/04 low and gating W2's saga step, t1/05 low with its compose-request refusal deferred to the first phone-driven revocation ceremony), with every runbook wording shown first and all four fixed in one PR into beta-2. [§](#rr-beta2-sync-13--severities-gates-and-fixes-for-owed-t103-to-t106) | #820 (reaches main with #759) |
 | rr-ledger-1 | 2026-11-06 | Operator: every cited ruling id resolves in one public file, docs/decisions/rulings.md, ordered newest first, with immutable entries, a `Ruling:` commit trailer, and a backfill of the ids already cited. [§](#rr-ledger-1--a-public-rulings-ledger-so-cited-ruling-ids-resolve-in-tree) | #821 |
@@ -455,6 +456,21 @@ Field meanings:
 - **Supersedes:** none | <id>
 -->
 
+### rr-rulings-ledger-35 — a later partial supersession appends its id to the Status
+
+- **Date:** 2026-11-08
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** #821's delta review found that rule 3 lets a later partial supersession append its id to an entry's Status (`partly superseded by <id>[; <id>…]`), and rr-ledger-1's Status already uses that list, but no ruling decided it. The arbiter's triage of #821's first review (rr-rulings-ledger-27, a spent row) made the change, while rr-rulings-ledger-3 still describes a single id reached by the one allowed edit. Should the list form stand, and how is it recorded?
+- **Decision:**
+  1. The list form stands. A later partial supersession appends its id to the Status value, in date order (`partly superseded by <id>[; <id>…]`), by the same one allowed edit.
+  2. rr-rulings-ledger-3's Status says that this entry replaces part of it.
+
+  Ratified by the operator.
+- **Why:** An entry can be partly replaced more than once (rr-ledger-1 is, by rr-rulings-ledger-3 and rr-rulings-ledger-6), and a single id would lose one of them. Left unmarked, rr-rulings-ledger-3 would give its reader no sign that its single id no longer stands, the kind of unmarked partial supersession rr-rulings-ledger-29 was made to fix.
+- **Lands in:** #821
+- **Supersedes:** rr-rulings-ledger-3 (in part: item 1's single id)
+
 ### rr-beta2-sync-13 — severities, gates and fixes for owed t1/03 to t1/06
 
 - **Date:** 2026-11-06
@@ -711,7 +727,7 @@ Field meanings:
 
 - **Date:** 2026-11-06
 - **Decided by:** arbiter
-- **Status:** in force
+- **Status:** partly superseded by rr-rulings-ledger-35
 - **Question:** Several backfilled rulings replace only part of an earlier ruling, and the rest of the earlier one still stands. The ledger's only supersede status, `superseded by <id>`, would mark the whole earlier entry retired. How is a partial replacement recorded?
 - **Decision:**
   1. The Status vocabulary gains `partly superseded by <id>`, reached by the same one allowed edit, and the newer entry's Supersedes reads `<id> (in part: <what>)`. It is applied to grant-plane-12/14, grant-plane-14/15, grant-plane-23/25 and advlane-14/15.
