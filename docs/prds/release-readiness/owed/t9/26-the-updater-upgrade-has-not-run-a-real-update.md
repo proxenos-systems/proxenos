@@ -24,6 +24,13 @@ bare `src/updater.rs` and `Cargo.toml` anchors below name:
   must match the version `latest.json` announces (`src/updater.rs:1925-1959`). One that records none passes
   unless `requireSignedVersion` is set; it defaults to false and we don't set it. Both of our signing paths
   omit `--app-version` (`release.yml:280`, `scripts/build-app-appimage-linux.sh:237`).
+  *(2026-11-06, owed/release-readiness/t13/60: both signing paths now pass `--app-version` and the app
+  sets `requireSignedVersion: true`. The check applies to every update run by a build that carries
+  that setting, from this change on. Builds made earlier, the hand-built beta builds on macOS and
+  Linux included, read their own config and still skip it. A hand-signed tarball for this item's
+  real-update test, updating from a build that carries the setting, must be signed with
+  `--app-version <the version latest.json announces>` (`docs/build/updater.md` §3), or that app
+  refuses it.)*
 - **The verifier accepts our signer:** `minisign-verify` 0.3.0 accepts a signature from our locked
   tauri-cli 2.12.3 and rejects the same file with one byte added. This used a throwaway key in a scratch
   program, directly against the crate and not through the plugin.

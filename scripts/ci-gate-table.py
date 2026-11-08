@@ -1043,16 +1043,184 @@ def job_permissions(block):
     return match.group(1) if match else ""
 
 
+RELEASE_WORKFLOW = Path(".github/workflows/release.yml")
+TAURI_CONF = Path("app/src-tauri/tauri.conf.json")
+# release.yml's nine signing secrets: environment secrets of `desktop-release`
+# (v* tags, operator review; rr-w1-2), never repo secrets.
+SIGNING_SECRETS = ("APPLE_CERTIFICATE_P12_BASE64", "APPLE_CERTIFICATE_PASSWORD", "KEYCHAIN_PASSWORD",
+                   "APPLE_SIGNING_IDENTITY", "APPLE_ID", "APPLE_APP_SPECIFIC_PASSWORD", "APPLE_TEAM_ID",
+                   "TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD")
+SIGNING_JOBS = {"release", "appimage-linux"}
+
+
+def names_signing_secret(text):
+    return any(re.search(rf"secrets\.{name}\b", text) for name in SIGNING_SECRETS)
+
+
+def release_rows():
+    """release.yml's release path: the signing secrets are read only in
+    `desktop-release` jobs, which cannot write the Release; ONE secret-less
+    job writes it, as a draft; every updater signature binds its version and
+    the app requires that binding (owed t13/60)."""
+    text = RELEASE_WORKFLOW.read_text()
+    release_jobs = jobs(text)
+    on_block = re.search(r"^on:\n((?:[ #].*\n|\n)*)", text, flags=re.M)
+    triggers = [line for line in (on_block.group(1) if on_block else "").splitlines()
+                if line.strip() and not line.lstrip().startswith("#")]
+    check("release-triggers-tag-push-only", triggers == ["  push:", '    tags: ["v*"]'],
+          "\n".join(triggers))
+    secret_jobs = {name for name, block in release_jobs.items() if names_signing_secret(block)}
+    check("release-signing-jobs-found", secret_jobs == SIGNING_JOBS, f"jobs naming a secret: {sorted(secret_jobs)}")
+    check("release-no-secret-outside-jobs", not names_signing_secret(text.split("\njobs:\n", 1)[0]))
+    for name, block in release_jobs.items():
+        env = job_key(block, "environment")
+        want = "desktop-release" if name in secret_jobs else None
+        check(f"release-environment-{name}", env == want, f"environment: {env!r}, want {want!r}")
+    check("release-workflow-permissions-read",
+          re.search(r"^permissions:\n  contents: read\n(?!  )", text, flags=re.M) is not None)
+    writers = {name for name, block in release_jobs.items()
+               if re.search(r"^      contents: write$", job_permissions(block), flags=re.M)}
+    check("release-one-writer-holds-no-secret", writers == {"updater-manifest"} and not writers & secret_jobs,
+          f"contents:write in {sorted(writers)}")
+    check("release-appimage-permissions",
+          job_permissions(release_jobs["appimage-linux"])
+          == "      contents: read\n      id-token: write\n      attestations: write\n",
+          job_permissions(release_jobs["appimage-linux"]))
+    check("release-macos-permissions-default", job_permissions(release_jobs["release"]) == "")
+    uploads = [name for name, block in release_jobs.items()
+               for _ in re.finditer(r"uses: softprops/action-gh-release@", block)]
+    manifest = release_jobs["updater-manifest"]
+    check("release-one-draft-write",
+          uploads == ["updater-manifest"]
+          and re.search(r"^          draft: true$", manifest, flags=re.M) is not None
+          and set(needs_of(manifest)) >= SIGNING_JOBS,
+          f"release writes in {uploads}; needs {needs_of(manifest)}")
+    signs = []
+    for path in sorted(Path(".github/workflows").glob("*.yml")) + sorted(Path("scripts").rglob("*.sh")):
+        body = path.read_text()
+        for match in re.finditer(r"signer sign", body):
+            end = match.end()
+            while True:  # the command runs on through backslash-continued lines
+                newline = body.find("\n", end)
+                if newline == -1 or not body[:newline].rstrip().endswith("\\"):
+                    break
+                end = newline + 1
+            command = body[match.start():newline if newline != -1 else len(body)]
+            signs.append((path, command))
+    check("release-signer-sign-sites-found", len(signs) >= 2, f"{len(signs)} site(s)")
+    for path, command in signs:
+        check(f"release-signer-sign-binds-version {path}", "--app-version" in command, command)
+    # #819 f9: the signed version (--app-version) and the announced one
+    # (latest.json, tag-policy) must come from one expression, or a change to
+    # one copy makes every client refuse the update (SignedVersionMismatch).
+    version_reads = [(path, line.strip()) for path in (RELEASE_WORKFLOW, Path("scripts/build-app-appimage-linux.sh"))
+                     for line in path.read_text().splitlines() if re.match(r"\s*VERSION=", line)]
+    same = re.compile(r"""VERSION="\$\(grep -m1 '\^version = ' (?:Cargo\.toml|"\$\{REPO_ROOT\}/Cargo\.toml") \| cut -d'"' -f2\)"$""")
+    check("release-version-reads-one-expression",
+          len(version_reads) == 4 and all(same.fullmatch(line) for _, line in version_reads),
+          "\n".join(f"{path}: {line}" for path, line in version_reads))
+    # ...and the signed and announced versions are that variable (#819 d5):
+    # every --app-version argument and latest.json's --arg v.
+    app_versions = [m.group(1) for path in (RELEASE_WORKFLOW, Path("scripts/build-app-appimage-linux.sh"))
+                    for line in path.read_text().splitlines() if not line.lstrip().startswith("#")
+                    for m in re.finditer(r"--app-version (\S+)", line)]
+    announced = re.findall(r"--arg v (\S+)", RELEASE_WORKFLOW.read_text())
+    check("release-signed-and-announced-version-is-VERSION",
+          len(app_versions) == 2 and set(app_versions) <= {'"$VERSION"', '"${VERSION}"'}
+          and announced == ['"$VERSION"'],
+          f"--app-version args: {app_versions}; --arg v: {announced}")
+    updater = json.loads(TAURI_CONF.read_text())["plugins"]["updater"]
+    check("release-app-requires-signed-version",
+          updater.get("requireSignedVersion") is True and "allowDowngrades" not in updater, json.dumps(updater))
+
+
+def tag_policy_rows(root):
+    """release.yml's tag-policy job (operator ruling rr-release-env-1 Q1): it
+    holds no secret, both signing jobs need it, and its step, run as written
+    against a fixture origin, passes a production tag only on main's history,
+    passes any well-formed pre-release tag, and fails every other shape."""
+    release_jobs = jobs(RELEASE_WORKFLOW.read_text())
+    policy = release_jobs.get("tag-policy", "")
+    check("tag-policy-holds-no-secret",
+          bool(policy) and not names_signing_secret(policy) and "secrets." not in policy
+          and job_key(policy, "environment") is None and job_permissions(policy) == "      contents: read\n",
+          policy[:400])
+    for name in sorted(SIGNING_JOBS):
+        check(f"tag-policy-gates-{name}", "tag-policy" in needs_of(release_jobs[name]),
+              f"needs {needs_of(release_jobs[name])}")
+
+    def reaches(name, seen=()):
+        deps = needs_of(release_jobs.get(name, ""))
+        return "tag-policy" in deps or any(reaches(d, seen + (name,)) for d in deps if d not in seen)
+
+    unreached = [name for name in release_jobs if name != "tag-policy" and not reaches(name)]
+    check("tag-policy-gates-every-job", not unreached, f"no path to tag-policy: {unreached}")
+    script = run_script(step(policy, "- name: Check the tag against the release policy"))
+    env = git_env(root)
+    origin, work = root / "tag-origin", root / "tag-work"
+
+    def git(cwd, *args):
+        return subprocess.run(["git", "-C", str(cwd), *args], env=env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit(version, message):
+        (origin / "Cargo.toml").write_text(f'[workspace.package]\nversion = "{version}"\n')
+        (origin / "log").write_text(message + "\n")
+        git(origin, "add", "Cargo.toml", "log"); git(origin, "commit", "-q", "-m", message)
+        return git(origin, "rev-parse", "HEAD")
+
+    # main: two commits at 1.2.3. Off main: a 1.2.3 commit, beta-2's rc.1
+    # commit, and a dotted pre-release commit, each branched off main's first.
+    origin.mkdir()
+    git(origin, "init", "-q", "-b", "main")
+    old_main = commit("1.2.3", "one")
+    main = commit("1.2.3", "two")
+    off_main = {}
+    for branch, version in (("side", "1.2.3"), ("release-readiness/beta-2", "1.2.3-rc.1"),
+                            ("dotted", "1.2.3-beta.2.x-y")):
+        git(origin, "checkout", "-q", "-b", branch, old_main)
+        off_main[version] = commit(version, branch)
+    git(origin, "checkout", "-q", "main")
+    subprocess.run(["git", "clone", "-q", str(origin), str(work)], env=env, check=True, capture_output=True)
+
+    def row(name, tag, sha, want_pass, says):
+        git(work, "checkout", "-q", "--detach", sha)  # CI checks out the tagged commit
+        result = subprocess.run(["bash", "-c", script], cwd=work, capture_output=True, text=True,
+                                env=dict(env, GITHUB_REF_NAME=tag, GITHUB_SHA=sha))
+        out = result.stdout + result.stderr
+        check(f"tag-policy {name}", (result.returncode == 0) == want_pass and says in out,
+              f"exit {result.returncode}\n{out}")
+
+    beta, side = off_main["1.2.3-rc.1"], off_main["1.2.3"]
+    row("production tag on main's tip passes", "v1.2.3", main, True, "is on main")
+    row("production tag on main's history passes", "v1.2.3", old_main, True, "is on main")
+    row("production tag off main fails", "v1.2.3", side, False, "not on main")
+    row("pre-release tag off main passes", "v1.2.3-rc.1", beta, True, "pre-release tag")
+    row("pre-release dotted suffix passes", "v1.2.3-beta.2.x-y", off_main["1.2.3-beta.2.x-y"], True,
+        "pre-release tag")
+    row("production tag not matching Cargo.toml fails", "v1.2.4", main, False, "does not match")
+    row("pre-release tag not matching Cargo.toml fails", "v1.2.3-rc.2", beta, False, "does not match")
+    row("pre-release tag on a production version fails", "v1.2.3-rc.1", main, False, "does not match")
+    row("production tag on a pre-release version fails", "v1.2.3", beta, False, "does not match")
+    row("build metadata fails", "v1.2.3+build.5", main, False, "neither")
+    row("pre-release with build metadata fails", "v1.2.3-rc.1+b", beta, False, "neither")
+    row("empty pre-release fails", "v1.2.3-", main, False, "neither")
+    row("two-part version fails", "v1.2", main, False, "neither")
+    row("four-part version fails", "v1.2.3.4", main, False, "neither")
+    row("other v-word fails", "vendor", main, False, "neither")
+
 def main():
     text = WORKFLOW.read_text()
     all_jobs = jobs(text)
     structure(text, all_jobs)
     verdict_rows(all_jobs["ci-gate"])
     sbom_rows()
+    release_rows()
     with tempfile.TemporaryDirectory() as temp:
         preflight_rows(all_jobs, Path(temp))
         directive_rows(all_jobs, Path(temp))
         firecracker_embed_rows(text, all_jobs, Path(temp))
+        tag_policy_rows(Path(temp))
     print(f"{'FAILED' if failures else 'ok'}: {failures} failing row(s)")
     return int(failures != 0)
 
