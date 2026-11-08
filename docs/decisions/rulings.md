@@ -3,7 +3,17 @@
 Commit messages and docs cite rulings by id (`rr-process-4`, `grant-plane-19`,
 `rr-avf-port-s1-7`). A ruling is a decision on one question that came up during
 the work: a design choice, a review finding's fate, a process rule. It is
-smaller than an ADR. This file is where every cited id resolves.
+smaller than an ADR. This file is where every cited id resolves. A ruling
+records the call made at the time, on what was known then. Its Why is the reason
+given, not a claim that it was right. Many were close calls, and any of them may
+be superseded by a later ruling.
+
+This file is a record, not a spec. An entry's Status says whether it still
+binds; a spent or superseded entry binds nothing. Where docs or code carry what
+a ruling requires, read them for the current text; if they disagree with an
+in-force entry, raise it rather than pick one. Look up one id by its row or its
+`### <id>` heading; to add an entry, read these rules and the top of the table
+and sections. Don't read the whole file into context.
 
 ## Rules for this file
 
@@ -73,6 +83,8 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
+| rr-rulings-ledger-38 | 2026-11-08 | Spent. Operator: a second header paragraph says the file is a record, not a spec. An entry's Status says whether it still binds; where docs or code carry what a ruling requires, they give the current text, and a disagreement with an in-force entry is raised, not picked; look up one id rather than read the whole file. CLAUDE.md's ruling-trailer bullet gains the same advice in one clause. | #821 |
+| rr-rulings-ledger-37 | 2026-11-08 | Spent. Operator: the opening paragraph gains one framing sentence. A ruling records the call made at the time, on what was known then; its Why is the reason given, not a claim that it was right; any ruling may be superseded. | #821 |
 | rr-rulings-ledger-35 | 2026-11-08 | Arbiter, ratified by the operator: a later partial supersession appends its id to the Status value, in date order (`partly superseded by <id>[; <id>…]`), by the same one allowed edit, since an entry can be partly replaced more than once; rr-rulings-ledger-3's single id is replaced. [§](#rr-rulings-ledger-35--a-later-partial-supersession-appends-its-id-to-the-status) | #821 |
 | rr-rulings-ledger-34 | 2026-11-08 | Spent. Arbiter: triaged #821's delta review, at its cap. The reader now reads a `Ruling` trailer as git does when its value starts on the continuation line or blanks precede the colon, and refuses such a spaced line outside the trailer block; the citation lint compares its ledger exclusion as a `/`-spelled path; stale comments, one bare phase name and one wrap are fixed, and the reader and lint fixes each have a fixture. Two findings are not changed, with the reasons in their replies, and one went to the operator. | #821 |
 | rr-beta2-sync-13 | 2026-11-06 | Operator: set the four re-root ceremony items' severities and gates as recommended (t1/03 and t1/06 medium and W3-blocking, t1/04 low and gating W2's saga step, t1/05 low with its compose-request refusal deferred to the first phone-driven revocation ceremony), with every runbook wording shown first and all four fixed in one PR into beta-2. [§](#rr-beta2-sync-13--severities-gates-and-fixes-for-owed-t103-to-t106) | #820 (reaches main with #759) |
