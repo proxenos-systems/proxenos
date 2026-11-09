@@ -1045,6 +1045,10 @@ async function cmdSync({ dryRun, expectClean }) {
 // pins the wrong shape. Grammar + scope rationale in tools/tracker/README.md.
 
 const CITE_SCOPE = ['CLAUDE.md', '.claude/rules', 'docs/architecture', 'docs/decisions'];
+// The rulings ledger's entries are immutable (its rule 3), so a later rename of a name one
+// cites could never be fixed there: it is a dated record, like the PRDs outside this scope
+// (operator ruling rr-rulings-ledger-30).
+const CITE_EXCLUDE = new Set(['docs/decisions/rulings.md']);
 
 // CLAUDE.md is loaded into every agent session, so its checklist has a shape,
 // not a byte budget (a budget fails whoever touches the file last): a closed
@@ -1236,7 +1240,8 @@ async function runCite(findings) {
   const docs = [];
   for (const entry of CITE_SCOPE) {
     if (entry.endsWith('.md')) docs.push(entry);
-    else docs.push(...(await walkFiles(entry, ['.md'])));
+    // walkFiles joins with the platform separator; the exclusion is spelled with '/'.
+    else docs.push(...(await walkFiles(entry, ['.md'])).filter((rel) => !CITE_EXCLUDE.has(rel.split(path.sep).join('/'))));
   }
 
   const stats = { docs: docs.length, cited: 0, viaTest: 0, viaSymbol: 0, consts: 0, skipped: 0, enforcers: 0, tokens: 0 };
@@ -1425,7 +1430,8 @@ async function cmdLint() {
   const cite = await runCite(findings);
   await lintClaudeMdShape(findings);
   lintChangelog(REPO_ROOT, findings);
-  // The shape, changelog, index, owed, sync and context-footprint fixtures ride this
+  await lintRulingsPrivacy(findings);
+  // The shape, changelog, index, owed, sync, rulings and context-footprint fixtures ride this
   // command so the CI docs-tracker job runs them; output is shown only when
   // one fails.
   for (const [cmd, args] of [
@@ -1434,6 +1440,7 @@ async function cmdLint() {
     ['node', ['--test', 'tools/tracker/index.test.mjs']],
     ['node', ['--test', 'tools/tracker/owed.test.mjs']],
     ['node', ['--test', 'tools/tracker/sync.test.mjs']],
+    ['node', ['--test', 'tools/tracker/rulings.test.mjs']],
     ['python3', ['-B', '-m', 'unittest', 'discover', '-s', 'tools/context-footprint', '-p', 'test_*.py']],
   ]) {
     try {
@@ -1445,7 +1452,7 @@ async function cmdLint() {
   }
   if (findings.length > 0) {
     report(findings);
-    console.error(`\ntracker lint: ${findings.length} finding(s) across ${SCOPES.join(', ')}, owed, cite, claude-md shape, changelog`);
+    console.error(`\ntracker lint: ${findings.length} finding(s) across ${SCOPES.join(', ')}, owed, cite, claude-md shape, changelog, rulings privacy`);
     process.exit(1);
   }
   console.log(`tracker lint: OK (${total} docs across ${SCOPES.join(', ')}; ${owedItems} owed item(s) in ${owed.length} phase dir(s))`);
@@ -1453,7 +1460,7 @@ async function cmdLint() {
   console.log('tracker claude-md shape: OK');
   const fragments = (await readdir(path.join(REPO_ROOT, FRAGMENT_DIR)).catch(() => [])).filter((n) => n !== 'README.md');
   console.log(`tracker changelog: OK (${fragments.length} fragment(s) in ${FRAGMENT_DIR}/)`);
-  console.log('tracker fixtures: OK (shape.test.mjs, changelog.test.mjs, index.test.mjs, owed.test.mjs, sync.test.mjs, tools/context-footprint/test_*.py)');
+  console.log('tracker fixtures: OK (shape.test.mjs, changelog.test.mjs, index.test.mjs, owed.test.mjs, sync.test.mjs, rulings.test.mjs, tools/context-footprint/test_*.py)');
 }
 
 async function cmdCite() {
@@ -1512,12 +1519,200 @@ async function cmdTriage(target) {
   }
 }
 
+// `Ruling: <id>` trailers (docs/decisions/rulings.md, rule 8). A commit that rests on a
+// ruling names it in a trailer, and the PR carrying the change adds the ruling's row, so
+// every trailer in a PR's range must be exactly one id with a summary-table row in the
+// ledger at the range's head (operator ruling rr-rulings-ledger-1; the strict grammar and
+// the head read are rr-rulings-ledger-9). A line that starts `Ruling:` but that git does
+// not parse as a trailer (in the body, or in a last paragraph mixed with prose) is refused
+// too (rr-rulings-ledger-28): the commit-msg hook accepts it, and git's trailer read would
+// never show it. History's few prose `Ruling:` lines sit outside every PR's range, so no
+// value is skipped or grandfathered.
+export const RULING_ID_RE = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*-\d+[a-z]?$/;
+const RULINGS_LEDGER = 'docs/decisions/rulings.md';
+
+// entries: [{ sha, value, outside? }] in log order (`outside`: a `Ruling:` line git did not
+// read as a trailer); ledgerText: the ledger at the range's head. Returns { findings, ids }.
+export function checkRulingTrailers(entries, ledgerText) {
+  // Rows come from the summary table alone (its header and separator, then every row up
+  // to the first line that is not a table line), so an id-shaped first cell in any later
+  // table never counts as a row.
+  const rows = new Set();
+  const lines = ledgerText.split('\n');
+  const header = lines.findIndex((l) => l.trim() === '| Id | Date | Decision | Lands in |');
+  if (header >= 0) {
+    for (const l of lines.slice(header + 2)) {
+      if (!l.startsWith('|')) break;
+      const m = l.match(/^\| ([^|\s]+) \|/);
+      if (m) rows.add(m[1]);
+    }
+  }
+  const findings = [];
+  let ids = 0;
+  for (const { sha, value, outside } of entries) {
+    const v = value.trim();
+    const at = sha.slice(0, 12);
+    if (outside) {
+      findings.push(`${at}: a \`Ruling:\` line outside the trailer block (git does not read it): Ruling: ${v}`);
+      continue;
+    }
+    if (!RULING_ID_RE.test(v)) {
+      findings.push(`${at}: Ruling: ${v || '(empty)'} is not one ruling id (one id per trailer line)`);
+      continue;
+    }
+    ids += 1;
+    if (!rows.has(v)) {
+      findings.push(`${at}: Ruling: ${v} has no row in ${RULINGS_LEDGER} (an entry rides the PR that carries the ruling)`);
+    }
+  }
+  return { findings, ids };
+}
+
+// git's own trailer parser gives the trailers; the full message (%B) gives every line that
+// starts `Ruling:` (spaces or tabs allowed before the colon), and each one git did not parse comes back marked `outside`. The key is kept (no `valueonly`): with it, a bare
+// `Ruling:` trailer and no trailer at all print the same empty string, and the empty
+// one would pass unchecked (rr-rulings-ledger-14). git matches the key case-insensitively,
+// so the prefix is stripped the same way, and every value, empty ones included, goes to
+// checkRulingTrailers.
+export function readRulingTrailers(base, head, cwd = REPO_ROOT) {
+  const out = execFileSync(
+    'git',
+    ['log', '--format=%H%x00%(trailers:key=Ruling,unfold,separator=%x1f)%x00%B%x01', `${base}..${head}`],
+    { cwd, maxBuffer: 64 * 1024 * 1024 },
+  ).toString();
+  // git also reads `Ruling : x` in the block (and prints it `Ruling: x`), so the strip and
+  // the line scan take the same spacing; a narrower strip would leave such a line
+  // matching no trailer and refuse a valid one (rr-rulings-ledger-34).
+  const strip = (line) => line.replace(/^ruling[ \t]*:[ \t]?/i, '');
+  const entries = [];
+  for (const rec of out.split('\x01')) {
+    const [sha, trailers, body = ''] = rec.replace(/^\n/, '').split('\x00');
+    if (!sha) continue;
+    const values = trailers ? trailers.split('\x1f').map(strip) : [];
+    for (const value of values) entries.push({ sha, value });
+    // Each parsed trailer accounts for one message line: the same value once trimmed
+    // (git trims it), or its first line when `unfold` joined a folded one (an empty first
+    // line when the value starts on the continuation line). Exact matches
+    // are taken over every line first, so a prefix match never takes another line's
+    // trailer (`rr-x-1` in the body above an `rr-x-12` trailer), and an empty line takes
+    // only a trailer no other line could. A line left over sat outside the block.
+    const unread = values.map((v) => v.trim());
+    const lines = body.split('\n').filter((l) => /^ruling[ \t]*:/i.test(l)).map((l) => strip(l).trim());
+    const left = lines.map(() => true);
+    for (const matches of [(u, v) => u === v, (u, v) => v !== '' && u.startsWith(v), (u, v) => v === '']) {
+      lines.forEach((v, i) => {
+        const j = left[i] ? unread.findIndex((u) => matches(u, v)) : -1;
+        if (j >= 0) {
+          unread.splice(j, 1);
+          left[i] = false;
+        }
+      });
+    }
+    lines.forEach((v, i) => left[i] && entries.push({ sha, value: v, outside: true }));
+  }
+  return entries;
+}
+
+// The ledger as the range's head has it, never the working tree: the row must ride the
+// commits under check.
+export function readLedgerAt(head, cwd = REPO_ROOT) {
+  return execFileSync('git', ['show', `${head}:${RULINGS_LEDGER}`], { cwd, maxBuffer: 64 * 1024 * 1024 }).toString();
+}
+
+// Part of the ledger's rule 4 (no private values): a line holding an email, a
+// key/cert-shaped hex run, a Team-ID-shaped token, a home, private-.claude or tmp path,
+// or a chat or session link is refused (operator ruling rr-rulings-ledger-10). Times of
+// day are not scanned (rr-rulings-ledger-21: every commit already publishes its times).
+// LAN address literals are scripts/check-private-addresses.py's, over every tracked
+// file. Hostnames, key bytes, account ids, keychain names and paraphrase (quoted words,
+// a sensitive subject) are the review's privacy read. No exemption list: a legitimate
+// hit is rephrased. Measured at zero hits on the backfilled ledger.
+export const RULINGS_PRIVACY = [
+  ['an email address', /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}\b/],
+  ['a 16+ character hex run (a key, certificate or fingerprint)', /(?<![0-9A-Fa-f])[0-9A-Fa-f]{16,}(?![0-9A-Fa-f])/],
+  ['a Team-ID-shaped token', /(?<![A-Za-z0-9])(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{10}(?![A-Za-z0-9])/],
+  ['a home-directory path', /\/Users\/|\/home\/[a-z]|\/var\/home\/[a-z]|(?<![\w.])\/root\/|[A-Za-z]:\\Users\\|~\//],
+  // Tracked, public .claude/ paths are allowed; the rest of .claude/ is private.
+  ['a private .claude/ path', /\.claude\/(?!(?:hooks|rules|skills)\/|settings\.json\b)/],
+  ['a tmp path', /\/private\/var\/|\/private\/tmp\/|(?<![\w.])\/var\/(?:folders|tmp)\/|(?<![\w.])\/tmp\//],
+  ['a chat or session link', /claude\.ai\/|chatgpt\.com\/|\/chat\/|\/session\//],
+];
+
+// text: the ledger; returns [{ line, msg }] for every line holding a private value.
+export function scanRulingsPrivacy(text) {
+  const hits = [];
+  text.split('\n').forEach((l, i) => {
+    for (const [what, re] of RULINGS_PRIVACY) {
+      if (re.test(l)) hits.push({ line: i + 1, msg: `${what} (rule 4: no private values in the ledger)` });
+    }
+  });
+  return hits;
+}
+
+async function lintRulingsPrivacy(findings) {
+  const text = await readFile(path.join(REPO_ROOT, RULINGS_LEDGER), 'utf8').catch(() => null);
+  if (text === null) return;
+  const hits = scanRulingsPrivacy(text);
+  for (const h of hits) findings.push({ rel: RULINGS_LEDGER, line: h.line, msg: h.msg });
+  if (hits.length === 0) console.log(`tracker rulings privacy: OK (${text.split('\n').length} lines of ${RULINGS_LEDGER})`);
+}
+
+// The whole check for one range, returning the exit code and the lines to print, so a
+// fixture repo can drive it (the CLI below only prints).
+export function runRulings(base, head = 'HEAD', cwd = REPO_ROOT) {
+  // Both ends must name a commit before git log or git show runs: a ref that resolves to
+  // nothing is an instrument error (exit 2), not a refusal and not a missing ledger.
+  for (const ref of [base, head]) {
+    try {
+      execFileSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { cwd, stdio: 'ignore' });
+    } catch {
+      return { code: 2, out: [], err: [`tracker rulings: cannot resolve ${ref}`] };
+    }
+  }
+  const entries = readRulingTrailers(base, head, cwd);
+  if (entries.length === 0) return { code: 0, out: ['tracker rulings: OK (no Ruling trailers in the range)'], err: [] };
+  // A line outside the trailer block is refused without the ledger.
+  let ledger = '';
+  try {
+    if (entries.some((e) => !e.outside)) ledger = readLedgerAt(head, cwd);
+  } catch {
+    return {
+      code: 1,
+      out: [],
+      err: [
+        `${RULINGS_LEDGER} does not exist at ${head}, but the range carries ${entries.length} Ruling trailer(s)`,
+        'tracker rulings: FAILED (no ledger to check the trailers against)',
+      ],
+    };
+  }
+  const { findings, ids } = checkRulingTrailers(entries, ledger);
+  if (findings.length) {
+    return { code: 1, out: [], err: [...findings, `tracker rulings: FAILED (${findings.length} Ruling line(s) refused)`] };
+  }
+  const commits = new Set(entries.map((e) => e.sha)).size;
+  return { code: 0, out: [`tracker rulings: OK (${ids} trailer id(s) in ${commits} commit(s))`], err: [] };
+}
+
+function cmdRulings(base, head = 'HEAD') {
+  if (!base) {
+    console.error('usage: tracker.mjs rulings <base> [<head>]');
+    process.exit(2);
+  }
+  const { code, out, err } = runRulings(base, head);
+  for (const line of out) console.log(line);
+  for (const line of err) console.error(line);
+  if (code) process.exit(code);
+}
+
 const USAGE = `tracker — docs-as-source-of-truth tracker (see tools/tracker/README.md)
 
 USAGE
   node tools/tracker/tracker.mjs lint     validate doc schemas + index freshness + citations (CI: docs-tracker)
   node tools/tracker/tracker.mjs cite     citation/containment/constant checks alone (runs inside lint)
   node tools/tracker/tracker.mjs index    regenerate the README index regions in place
+  node tools/tracker/tracker.mjs rulings <base> [<head>]
+                                          every \`Ruling:\` trailer in base..head is one id with a row in
+                                          docs/decisions/rulings.md at head (CI: docs-tracker, PR and queue)
   node tools/tracker/tracker.mjs triage <track>/<phase>
                                           print one phase-owed dir's items and fates (the close triage)
   node tools/tracker/tracker.mjs sync [--dry-run] [--expect-clean]
@@ -1540,6 +1735,7 @@ if (!isMain) {
 } else if (cmd === 'lint') await cmdLint();
 else if (cmd === 'cite') await cmdCite();
 else if (cmd === 'index') await cmdIndex();
+else if (cmd === 'rulings') cmdRulings(flags[0], flags[1]);
 else if (cmd === 'triage') await cmdTriage(flags[0]);
 else if (cmd === 'sync')
   await cmdSync({ dryRun: flags.includes('--dry-run'), expectClean: flags.includes('--expect-clean') });

@@ -28,6 +28,7 @@ enforced by `node tools/tracker/tracker.mjs lint` in CI. See
 - **ADRs** are tactical: a single decision with a clear rationale.
 - **Amendments** (`docs/architecture/amendments/`) are strategic: they refine the principles that govern the system.
 - **PRDs** (`docs/prds/` and `docs/foundation/`) are constructive: they specify what to build.
+- **Rulings** ([`rulings.md`](./rulings.md)) are operational: one decision on one question raised during the work, cited by id in commit messages (`Ruling: <id>`); one ledger, newest first, entries immutable.
 
 When the same change touches all three, write the ADR first (decision + rationale), then update the principles via amendment if needed, then update affected PRDs.
 
