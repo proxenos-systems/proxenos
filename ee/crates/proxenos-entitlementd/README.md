@@ -226,14 +226,14 @@ clock. Each sweep logs one `retention_sweep` line with counts per rail and
 nothing that names a root. A host deletes nothing until it runs a build with
 the sweep; that line at start is how to tell.
 
-**Rows the sweep holds.** An `app_store` row past its 180 days is kept and counted (`held_still_active`), and the line is a WARN, when it is still marked `active` and the newest Apple-signed event stored on it is dated before its period end. Apple never told this service that such a row ended. While a period is really running, everything Apple has signed about it is dated inside it, so no host clock, however wrong, deletes a paying subscriber's row. A held row is one whose `EXPIRED` never reached this service. Check it, then delete it by hand:
+**Rows the sweep holds.** An `app_store` row past its 180 days is kept and counted (`held_still_active`), and the line is a WARN, when it is still marked `active` and the newest Apple-signed event stored on it is dated before its period end. Apple never told this service that such a row ended. While a period is really running, everything Apple has signed about it is dated inside it, and whenever this service stores an Apple event on a row it leaves active, it stores any later period that event carries. So no host clock, however wrong, deletes the row of a subscription this service knows to be running. A held row is one whose `EXPIRED` never reached this service. Check it, then delete it by hand:
 
 ```
 docker compose exec entitlementd proxenos-entitlementd comp list
 docker compose exec entitlementd proxenos-entitlementd root delete <hash> --yes
 ```
 
-A row is not held once this service has stored anything Apple signed about it at or after its period end. That includes a row its own mesh marked `active` again by presenting a strictly newer copy of an ended purchase. It also means that under a host clock 180 days fast, a subscription in Apple's billing retry whose phone presented again in that window can be deleted; it returns when the subscriber taps Restore.
+A row is not held once this service has stored anything Apple signed about it at or after its period end. That includes a row its own mesh marked `active` again by presenting a strictly newer copy of an ended purchase. It also means that under a host clock 180 days fast, a subscription in Apple's billing retry whose phone presented again in that window can be deleted; it returns when the subscriber taps Restore. The sweep cannot protect what this service was never told. A subscription that lapsed and then resumed at Apple, when no Apple event since the resume has reached this service, has a row that looks ended: it is deleted at its 180 days and returns when the subscriber taps Restore. And a row whose renewal never reached this service is judged by the period it last stored, so after its `EXPIRED` it can be deleted sooner than 180 days after the real end, never later.
 
 A dated `comp` grant has no `inactive` state and is not protected this way: a
 clock 180 days ahead deletes it, and `comp add` restores it.

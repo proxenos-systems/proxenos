@@ -84,6 +84,8 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
+| rr-rust-privacy-16 | 2026-11-09 | Operator: a renewal-status notification whose transaction names a later period than the row holds folds that period with its stamp, so the sweep's hold never reads a stamp stored without its period. [§](#rr-rust-privacy-16--a-renewal-status-notification-folds-the-later-period-it-names) | (this PR) |
+| rr-rust-privacy-15 | 2026-11-09 | Spent. Operator: this PR gets a medium review of the whole change plus one narrow adversarial read of the deletion rule and the sweep by a fresh reader given no design history. | (this PR) |
 | rr-rust-privacy-14 | 2026-11-09 | Operator: the sweep holds an `app_store` row past its deadline only when it is marked active and the newest Apple-signed artifact folded into it is dated before its period end; every other due row is deleted. [§](#rr-rust-privacy-14--the-sweep-holds-a-row-only-when-apple-signed-nothing-after-its-period-end) | (this PR) |
 | rr-rust-privacy-13 | 2026-11-09 | Operator: before the first paid public release, production's entitlement database gets a short-retention encrypted backup, kept at most a stated number of days, and a restore drill (owed t13/73). The app presenting its purchase at launch was considered and dropped. [§](#rr-rust-privacy-13--production-gets-a-backup-and-a-restore-drill-before-the-first-paid-release) | (this PR) |
 | rr-rust-privacy-12 | 2026-11-09 | Spent. Operator: approved wording in the release-readiness data inventory: one sentence under the table replaces the production backup row, and the beta comp rows' retention cell states the 180-day rule. The beta subscription rows' cell was held there; its final text is rr-rust-privacy-14's. | (this PR) |
@@ -493,11 +495,22 @@ Field meanings:
 - **Supersedes:** none | <id>
 -->
 
-### rr-rust-privacy-14 — the sweep holds a row only when Apple signed nothing after its period end
+### rr-rust-privacy-16 — a renewal-status notification folds the later period it names
 
 - **Date:** 2026-11-09
 - **Decided by:** operator
 - **Status:** in force
+- **Question:** The local pre-check found that rr-rust-privacy-14's hold compares Apple's stamp with the row's stored period end, and the stored period can lag: a renewal-status notification was folded as a touch, storing its stamp without the later period it carried. A renewed, paid subscription whose renewal notice was not folded yet could then be deleted. Change the fold, weaken the stated promise, or leave such an event unstamped?
+- **Decision:** Change the fold: a fresher renewal-status notification carrying a later period is folded as a renewal. One commit, before the first push. The README's wording of the hold was approved with it: the promise is stated for a subscription the service knows to be running, and two cases it cannot protect are named (a resume no Apple event has reported, and a row judged by a stale stored period).
+- **Why:** The operator approved the commit without adding reasons. The reasons on record are the builder's: it removes the cause (a stamp stored without its period), and a lost renewal notice then heals at the next renewal-status change too, not only at the next renewal or when the phone presents the purchase.
+- **Lands in:** (this PR)
+- **Supersedes:** rr-rust-privacy-14 (in part: the fold is changed)
+
+### rr-rust-privacy-14 — the sweep holds a row only when Apple signed nothing after its period end
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** partly superseded by rr-rust-privacy-16
 - **Question:** rr-rust-privacy-9's hold read the active mark alone. The subscribe route marks an ended row active again when the same root presents a strictly newer, unrevoked copy of the same purchase, so such a row would be held indefinitely, and a root's holder could cause it on purpose. Keep the hold as ruled, narrow it, or change the bind path?
 - **Decision:** Narrow the hold: marked active AND the newest Apple-signed artifact dated before the period end. A row with no stamp stays held. The bind path and the fold are not changed. Accepted residual: under a host clock 180 or more days fast, a row in Apple's billing retry whose phone presented again can be deleted, and returns by Restore.
 - **Why:** The operator picked the recommended option and gave no reasons of their own. The reasons on record are the builder's argument, its code claims confirmed by the arbiter's fact check: Apple does not sign in the future, so a period that has not really ended has only in-period stamps and its row is held under any host clock; an artifact dated at or after the period end shows, by Apple's clock, that the period ended unrenewed.

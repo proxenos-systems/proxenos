@@ -509,3 +509,53 @@ async fn a_row_its_own_mesh_re_marked_active_is_still_deleted() {
     assert_eq!(ids(&repo).await, vec![never_told]);
     assert!(!ids(&repo).await.contains(&re_marked));
 }
+
+/// A renewal the service learns of only through a renewal-status change: the
+/// `DID_RENEW` is not folded yet, and the status change that overtakes it
+/// carries the renewed period. The fold moves the period with the stamp, so
+/// the row is not due at its OLD deadline, and at any clock it is held.
+/// (Before that fold rule the row kept its old period with a stamp dated after
+/// it, and the sweep deleted a subscription that was paid up.)
+#[tokio::test]
+async fn a_renewal_seen_only_through_a_status_change_keeps_its_row() {
+    let (_dir, repo) = temp_repo().await;
+    let id = bind(&repo, &root('a'), "txn-renewed", END).await;
+    let renewed_end = END + 365 * 86_400;
+    let txn = transaction("txn-renewed", END * 1000 + 1_800_000, renewed_end);
+    let status_change = notification("DID_CHANGE_RENEWAL_STATUS");
+    let applied = repo
+        .apply_notification(
+            &NotificationEvent {
+                notification: &status_change,
+                transaction: Some(&txn),
+            },
+            END + 1_800,
+        )
+        .await
+        .expect("fold");
+    assert!(matches!(applied.mutation, RowMutation::Renew { .. }));
+    let row = repo
+        .rows_for_root(&root('a'))
+        .await
+        .expect("rows")
+        .remove(0);
+    assert_eq!(row.current_period_end, Some(renewed_end));
+    assert_eq!(row.last_event_signed_date, Some(END * 1000 + 1_800_000));
+
+    // The old period's deadline: the row is not even due.
+    let at_old_deadline = repo.sweep_ended_rows(DEADLINE).await.expect("sweep");
+    assert_eq!(
+        (
+            at_old_deadline.deleted_app_store,
+            at_old_deadline.held_still_active
+        ),
+        (0, 0)
+    );
+    // Any clock at all: due, and held, because its stamp is inside its period.
+    let far_ahead = repo.sweep_ended_rows(i64::MAX).await.expect("sweep");
+    assert_eq!(
+        (far_ahead.deleted_app_store, far_ahead.held_still_active),
+        (0, 1)
+    );
+    assert_eq!(ids(&repo).await, vec![id]);
+}
