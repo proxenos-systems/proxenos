@@ -51,9 +51,22 @@ Before any of the affected artifacts goes outside the PBC:
    kernel's `COPYING`, and the bundled libraries' texts); and
 2. each bundle's source for those components is published beside it.
 
-The fix is engineering work, a later build session that proxenos-cf plans. That session's plan
-sizes the per-build source archive (the kernel source at the exact version, with our config and
-build script; the Debian source packages for the installed set; the AppImage's bundled
-libraries), and says where it is hosted. It is not part of `owed/release-readiness/t13/59`'s
-change. Counsel reviews the result in the single pre-launch review,
-`owed/release-readiness/t13/71`; the gate does not wait for that review.
+The fix is engineering work, a later build session that proxenos-cf plans. It is not part of
+`owed/release-readiness/t13/59`'s change. The session works in this order (rr-licence-texts-5):
+
+1. Its plan carries four measurements before any build work: the AppImage's bundled libraries,
+   listed and sized; whether the build can fetch the exact source versions it just installed
+   (the Ubuntu-built AppImage especially); the real archive size; and what the `node` and `bun`
+   binaries bundle (their own third-party components and licences) and where each one's source
+   comes from.
+2. The build records a manifest per artifact: its packages and their versions, the kernel with
+   its config, and every binary copied in from outside a package manager (`node`, `bun`) with
+   its image digest and version.
+3. Each bundle that goes outside the PBC carries its full source archive beside it; an artifact
+   whose manifest is identical to an earlier one's reuses that archive.
+
+The source of the MPL-2.0 crates in each artifact's graph joins that archive too. Until then each
+artifact's licence file names where their source is published (rr-licence-texts-9). Pinning the
+packages' versions is `owed/release-readiness/t9/03`'s, not this item's. Counsel reviews the
+result in the single pre-launch review, `owed/release-readiness/t13/71`; the gate does not wait
+for that review.
