@@ -84,6 +84,8 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
+| rr-licence-texts-5 | 2026-11-09 | Operator: owed t13/72 gates only the proxd bundles, the AppImage and the DMG, not an external TestFlight build of LLM Root; it is cleared by shipping the components' licence texts and a written source offer, with counsel reviewing the result under t13/71; PRD DIST-10 says so. | (this PR) |
+| rr-licence-texts-4 | 2026-11-09 | Operator: the guest images and the AppImage's bundled host libraries become their own owed item (t13/72), gating outside distribution; t13/59's change makes no claim about them. | (this PR) |
 | rr-licence-texts-2 | 2026-11-09 | Operator: DIST-1 names every outside-distributed artifact (the proxd bundles, the Linux AppImage, the macOS DMG and LLM Root) and the licence texts of its Rust crates and npm packages, plus `NOTICE`; no Appendix B line is added. | (this PR) |
 | rr-t10-android-3 | 2026-11-09 | Operator: the Android root app's minimum is Android 11 (API 30). Custody is stamped from `getSecurityLevel()` from API 31, and on API 30 from the StrongBox request's outcome plus `isInsideSecureHardware()`, refusing a key outside secure hardware. [§](#rr-t10-android-3--the-android-minimum-is-api-30-with-two-path-custody-stamping) | #825 |
 | rr-owed-filing-8 | 2026-11-09 | Operator: no issuer-key overlap on either ring at the US move. Each relay switches to the new key alone, and the gap in new relay connections is accepted. [§](#rr-owed-filing-8--no-issuer-key-overlap-at-the-us-move) | #827 |

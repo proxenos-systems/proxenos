@@ -145,7 +145,7 @@
 
 **[71](./71-counsel-reviews-the-terms-and-privacy-text.md)** counsel reviews the terms and privacy text — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/72: unfiled -->
+**[72](./72-the-guest-images-and-the-appimages-host-libraries-ship-without-their-source-or-texts.md)** the guest images and the AppImage's host libraries ship without their source or texts — Owed · defect · medium · cost.
 
 <!-- owed/release-readiness/t13/73: unfiled -->
 

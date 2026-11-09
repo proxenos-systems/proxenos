@@ -203,6 +203,11 @@ beta bundle for anyone outside the PBC.** Gate BETA, and done when:
   are deployed, after DIST-2.
 - **DIST-9** The patent and trademark re-check is done (see "Not needed for
   BETA").
+- **DIST-10** `owed/release-readiness/t13/72` is Fixed, before any proxd
+  bundle, AppImage or DMG goes outside the PBC: the guest images and the
+  AppImage's bundled host libraries ship their licence texts and a source
+  offer. It does not gate an external TestFlight build of LLM Root, which
+  carries none of them.
 
 Not on this list: `owed/release-readiness/t13/69` (Gate RELEASE; external
 TestFlight proceeds on the premise that TestFlight is outside Texas SB
