@@ -178,8 +178,10 @@ Windows seat is source-only, and the tester notice says so.
 **Before outside distribution — the first external TestFlight build, or a
 beta bundle for anyone outside the PBC.** Gate BETA, and done when:
 
-- **DIST-1** `owed/release-readiness/t13/59` is Fixed: the proxd bundles and
-  the Linux AppImage ship every third-party licence text (rr-licence-1).
+- **DIST-1** `owed/release-readiness/t13/59` is Fixed: every
+  outside-distributed artifact (the proxd bundles, the Linux AppImage, the
+  macOS DMG and LLM Root) ships the licence texts of its Rust crates and npm
+  packages, and `NOTICE` (rr-licence-1).
 - **DIST-2** `owed/release-readiness/t13/64`'s beta part is done: every
   beta relay runs in a US region, and the beta entitlement host has moved
   to the US. Its production part closes at the `future/0325` redeploy

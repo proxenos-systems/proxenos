@@ -84,6 +84,7 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
+| rr-licence-texts-2 | 2026-11-09 | Operator: DIST-1 names every outside-distributed artifact (the proxd bundles, the Linux AppImage, the macOS DMG and LLM Root) and the licence texts of its Rust crates and npm packages, plus `NOTICE`; no Appendix B line is added. | (this PR) |
 | rr-t10-android-3 | 2026-11-09 | Operator: the Android root app's minimum is Android 11 (API 30). Custody is stamped from `getSecurityLevel()` from API 31, and on API 30 from the StrongBox request's outcome plus `isInsideSecureHardware()`, refusing a key outside secure hardware. [§](#rr-t10-android-3--the-android-minimum-is-api-30-with-two-path-custody-stamping) | #825 |
 | rr-owed-filing-8 | 2026-11-09 | Operator: no issuer-key overlap on either ring at the US move. Each relay switches to the new key alone, and the gap in new relay connections is accepted. [§](#rr-owed-filing-8--no-issuer-key-overlap-at-the-us-move) | #827 |
 | rr-owed-filing-5 | 2026-11-09 | Operator: REL-2's home re-number and scrub gate the repository going public, not an external TestFlight build; REL-2's order stands unchanged. [§](#rr-owed-filing-5--rel-2s-re-number-and-scrub-gate-the-repository-going-public) | #827 |
