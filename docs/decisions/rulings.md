@@ -84,6 +84,8 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
+| rr-t10-android-3 | 2026-11-09 | Operator: the Android root app's minimum is Android 11 (API 30). Custody is stamped from `getSecurityLevel()` from API 31, and on API 30 from the StrongBox request's outcome plus `isInsideSecureHardware()`, refusing a key outside secure hardware. [§](#rr-t10-android-3--the-android-minimum-is-api-30-with-two-path-custody-stamping) | #825 |
+| rr-t10-android-1 | 2026-11-08 | Spent. Operator: greenlit the T10 Android research plan: the research note lives in the repo beside the PRD skeleton, the store-distribution licensing question appears there as one neutral open line, no prototype code, and one read-only Fable 5.1 adversarial pass over the finished draft. | #825 |
 | rr-team-id-swap-2 | 2026-11-08 | Operator: archive.sh refuses every team but the PBC team. A project team that is any other id, the personal team included, is refused by an archive and reported by `--print`. Raised by the arbiter's review of #823's prose commit, since the shape check alone would archive on the personal team. [§](#rr-team-id-swap-2--the-archive-script-refuses-every-team-but-the-pbc-team) | #823 (reaches main with #759) |
 | rr-rulings-ledger-40 | 2026-11-08 | Spent. Arbiter: triaged #821's whole-PR review. The trailer check reads rows from the summary table alone, and a range end that names no commit is one line and exit 2, not a stack trace; a fixture pins that an id split across a folded trailer is refused; the citation lint's scope in future/0079 and the offload README's trailer example are brought up to date. Two findings are not changed, with the reasons in their replies. | #821 |
 | rr-rulings-ledger-38 | 2026-11-08 | Spent. Operator: a second header paragraph says the file is a record, not a spec. An entry's Status says whether it still binds; where docs or code carry what a ruling requires, they give the current text, and a disagreement with what an entry still binds is raised, not picked; look up one id rather than read the whole file. CLAUDE.md's ruling-trailer bullet gains the same advice in one clause. | #821 |
@@ -470,6 +472,17 @@ Field meanings:
 - **Lands in:** #NNN
 - **Supersedes:** none | <id>
 -->
+
+### rr-t10-android-3 — the Android minimum is API 30, with two-path custody stamping
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The Android research note's draft (`docs/prds/android/research-2026-11.md`) set an Android 12 (API 31) minimum for the Android root app, because `KeyInfo.getSecurityLevel()`, which tells a StrongBox key from a TEE key, arrived in API 31. Should the minimum instead be Android 11 (API 30), with a second stamping path for API 30?
+- **Decision:** The minimum is API 30. From API 31 the custody token is stamped from `getSecurityLevel()`. On API 30 it is stamped from the StrongBox request's outcome (a key that generates with StrongBox requested is StrongBox) and, when that request is refused, from `isInsideSecureHardware()` on a key generated without it; a key outside secure hardware is refused.
+- **Why:** The builder's reasons, which the operator accepted: the floor admits roughly ten more points of active devices for one extra code branch; the API 30 path's one inference can fail only as an under-claim, never an over-claim; and below API 30 a per-use key loses the PIN fallback.
+- **Lands in:** #825
+- **Supersedes:** none
 
 ### rr-team-id-swap-2 — the archive script refuses every team but the PBC team
 
