@@ -1,0 +1,479 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+// Third-party licence texts for every outside-distributed artifact
+// (owed/release-readiness/t13/59; rulings rr-licence-texts-1, -6, -7).
+//
+//   node tools/licences/licences.mjs generate --artifact <name> --out <file>
+//        [--js-packages <file>]
+//   node tools/licences/licences.mjs check [--artifact <name>]...
+//        [--js-packages <file>]
+//
+// cargo-about (pinned: CARGO_ABOUT_VERSION) matches each Rust crate's licence
+// files to the licence it was chosen under. Some cases it passes silently, and
+// this wrapper fails the build on them. Each finding is one of:
+//
+//   canonical-text      the generic SPDX text stands in for a crate's own file.
+//                       Accepted for Apache-2.0 only, when the crate ships no
+//                       licence file or an Apache-named one. Apache-2.0's text
+//                       names no copyright holder; cargo-about misses the
+//                       APPENDIX-less LICENSE-APACHE most crates ship
+//                       (rr-licence-texts-6). For any other licence the
+//                       generic text drops the copyright line.
+//   undeclared-licence  a file named for a licence outside the crate's
+//                       metadata expression, e.g. iroh 1.4.1's LICENSE-BSD3
+//                       beside "MIT OR Apache-2.0".
+//   unshipped-file      a licence file whose text this artifact doesn't
+//                       carry, unless it is the unchosen half of an OR
+//                       (LICENSE-MIT when Apache-2.0 was picked). This catches
+//                       component-named files like crossbeam-channel's
+//                       LICENSE-THIRD-PARTY.
+//   notice-not-carried  a NOTICE file (Apache-2.0 section 4(d)); cargo-about
+//                       never emits one.
+//   no-text             nothing at all to ship for a package.
+//
+// A finding clears only through tools/licences/exceptions.json: `ship` adds a
+// file the package ships, `texts` adds a checked-in text (both replace the text
+// cargo-about chose for that id), and `waive` clears one finding by its rule
+// AND its subject, with a reason: `{ "<rule>": { "<subject>": "<reason>" } }`,
+// the subject being the file (undeclared-licence, unshipped-file,
+// notice-not-carried), the licence id (canonical-text) or `*` (no-text). A
+// waiver never covers a file it doesn't name.
+// Each entry is keyed `name@version` and each file is sha256-pinned, so a
+// version bump or a changed file fails again. Accepted residual
+// (rr-licence-texts-1): extra licence text inside a generically named file
+// that IS shipped is not seen.
+//
+// The npm side (rr-licence-texts-7) reads the package directories the app's
+// Vite build actually bundled (`--js-packages`, written by the inline plugin
+// in app/vite.config.ts) and applies the same rules to each package's own
+// files.
+
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const CARGO_ABOUT_VERSION = '0.9.3';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = resolve(HERE, '..', '..');
+
+// What each artifact links, from its build script. A Rust entry is one
+// cargo-about run: the binary crate's manifest, its features and the target the
+// artifact is built for.
+export const ARTIFACTS = {
+  // scripts/package-proxd-bundle.sh --os linux (ci.yml proxd-artifact-linux).
+  'proxd-linux': {
+    target: 'x86_64-unknown-linux-gnu',
+    rust: [
+      { manifest: 'crates/proxenos-daemon/Cargo.toml' },
+      { manifest: 'crates/proxenos-test-client/Cargo.toml' },
+      { manifest: 'crates/proxenos-ssh/Cargo.toml' },
+      { manifest: 'crates/proxenos-factor/Cargo.toml' },
+    ],
+  },
+  // --os macos; proxenos-approval links macos/proxenos-factor-ffi's own lock.
+  'proxd-macos': {
+    target: 'aarch64-apple-darwin',
+    rust: [
+      { manifest: 'crates/proxenos-daemon/Cargo.toml' },
+      { manifest: 'crates/proxenos-test-client/Cargo.toml' },
+      { manifest: 'crates/proxenos-ssh/Cargo.toml' },
+      { manifest: 'macos/proxenos-factor-ffi/Cargo.toml' },
+    ],
+  },
+  // --os windows. Not distributed outside the PBC in the beta; it carries the
+  // file anyway (rr-licence-texts-1's plan).
+  'proxd-windows': {
+    target: 'x86_64-pc-windows-msvc',
+    rust: [
+      { manifest: 'crates/proxenos-daemon/Cargo.toml' },
+      { manifest: 'crates/proxenos-test-client/Cargo.toml' },
+      { manifest: 'crates/proxenos-ssh/Cargo.toml' },
+      { manifest: 'crates/proxenos-hcs-helper/Cargo.toml' },
+    ],
+  },
+  // scripts/build-app-appimage-linux.sh.
+  appimage: {
+    target: 'x86_64-unknown-linux-gnu',
+    js: true,
+    rust: [
+      { manifest: 'crates/proxenos-daemon/Cargo.toml' },
+      { manifest: 'crates/proxenos-factor/Cargo.toml' },
+      { manifest: 'app/src-tauri/Cargo.toml', features: 'desktop' },
+    ],
+  },
+  // scripts/build-app-dmg-macos.sh (proxd and proxenos-approval inside the app).
+  dmg: {
+    target: 'aarch64-apple-darwin',
+    js: true,
+    rust: [
+      { manifest: 'crates/proxenos-daemon/Cargo.toml' },
+      { manifest: 'app/src-tauri/Cargo.toml', features: 'desktop' },
+      { manifest: 'macos/proxenos-factor-ffi/Cargo.toml' },
+    ],
+  },
+  // LLM Root links ios/mesh-cert-ffi (ios/mesh-cert-ffi/build-ios.sh).
+  root: {
+    target: 'aarch64-apple-ios',
+    rust: [{ manifest: 'ios/mesh-cert-ffi/Cargo.toml' }],
+  },
+};
+
+// ---- pure rules (table-tested in licences.test.mjs) -------------------------
+
+// A licence file by name. `.spdx` files are SPDX documents, not licence text.
+export function isLicenceFile(name) {
+  return (
+    /^(licen[cs]e|copying|unlicense|notice)/i.test(name) &&
+    !/\.(spdx|rs|ya?ml|toml|json|[ch]|cc|py|sh|js|ts)$/i.test(name)
+  );
+}
+
+export function isNoticeFile(name) {
+  return /^notice/i.test(name);
+}
+
+// The licence ids a file's NAME points at, or [] when the name is generic
+// (LICENSE, COPYING) or names a component (LICENSE-THIRD-PARTY).
+const NAME_IDS = [
+  [/apache/i, 'Apache-2.0'],
+  [/(^|[-_.])a2llvm($|[-_.])/i, 'Apache-2.0 WITH LLVM-exception'],
+  [/(^|[-_.])a2($|[-_.])/i, 'Apache-2.0'],
+  [/mit-?0/i, 'MIT-0'],
+  [/(^|[-_.])mit($|[-_.])/i, 'MIT'],
+  [/0bsd/i, '0BSD'],
+  [/bsd-?3|bsd3/i, 'BSD-3-Clause'],
+  [/bsd-?2|bsd2/i, 'BSD-2-Clause'],
+  [/(^|[-_.])isc($|[-_.])/i, 'ISC'],
+  [/zlib/i, 'Zlib'],
+  [/^unlicense/i, 'Unlicense'],
+  [/mpl/i, 'MPL-2.0'],
+  [/cc0/i, 'CC0-1.0'],
+  [/boost|bsl/i, 'BSL-1.0'],
+  [/unicode/i, 'Unicode-3.0'],
+];
+
+export function nameIds(name) {
+  const out = new Set();
+  for (const [re, id] of NAME_IDS) if (re.test(name)) out.add(id);
+  if (out.has('MIT-0')) out.delete('MIT');
+  if (out.has('0BSD')) {
+    out.delete('BSD-3-Clause');
+    out.delete('BSD-2-Clause');
+  }
+  // A bare "BSD" name (LICENSE-BSD) points at a BSD licence of unstated clauses.
+  if (out.size === 0 && /(^|[-_.])bsd($|[-_.])/i.test(name)) out.add('BSD-*');
+  return [...out];
+}
+
+// The licence ids an SPDX expression names (the WITH exception kept attached).
+export function expressionIds(expr) {
+  if (!expr) return [];
+  const toks = expr.replace(/[()]/g, ' ').split(/\s+|\//).filter(Boolean);
+  const ids = [];
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (t === 'OR' || t === 'AND') continue;
+    if (t === 'WITH') {
+      ids[ids.length - 1] = `${ids[ids.length - 1]} WITH ${toks[++i]}`;
+      continue;
+    }
+    ids.push(t);
+  }
+  return ids;
+}
+
+function idCovered(id, exprIds) {
+  if (id === 'BSD-*') return exprIds.some((e) => e.startsWith('BSD-') || e === '0BSD');
+  return exprIds.some((e) => e === id || e.startsWith(`${id} WITH `));
+}
+
+export const norm = (t) => t.replace(/\s+/g, ' ').trim();
+
+// One package's findings. `pkg` = { key, expression, files: [{ rel, name,
+// text }], emitted: [{ id, text }] }: `files` are the package's own licence
+// files, `emitted` the texts this artifact ships for it (cargo-about's, plus
+// any exception's). `exception` is that package's exceptions.json entry.
+export function findings(pkg, exception = {}) {
+  const out = [];
+  const exprIds = expressionIds(pkg.expression);
+  const waived = exception.waive ?? {};
+  const add = (rule, subject, detail) => {
+    if (!waived[rule]?.[subject]) out.push({ key: pkg.key, rule, subject, detail });
+  };
+  const own = new Map(pkg.files.map((f) => [f.rel, norm(f.text)]));
+  const emittedNorm = new Set(pkg.emitted.map((e) => norm(e.text)));
+  const licenceFiles = pkg.files.filter((f) => !isNoticeFile(f.name));
+  const fromCheckedIn = new Set((exception.texts ?? []).map((t) => t.id));
+
+  if (pkg.emitted.length === 0) add('no-text', '*', 'no licence text to ship');
+
+  for (const e of pkg.emitted) {
+    if (e.checkedIn || fromCheckedIn.has(e.id)) continue;
+    const isOwn = [...own.values()].some((t) => t === norm(e.text));
+    if (isOwn) continue;
+    const apacheOk =
+      e.id === 'Apache-2.0' &&
+      (licenceFiles.length === 0 || licenceFiles.some((f) => nameIds(f.name).includes('Apache-2.0')));
+    if (!apacheOk) add('canonical-text', e.id, `${e.id}: the text shipped is none of the package's own licence files`);
+  }
+
+  const chosen = new Set(pkg.emitted.map((e) => e.id));
+  for (const f of pkg.files) {
+    const ids = nameIds(f.name);
+    const outside = ids.filter((id) => !idCovered(id, exprIds));
+    if (outside.length) add('undeclared-licence', f.rel, `${f.rel} names ${outside.join(', ')}, outside "${pkg.expression}"`);
+    if (emittedNorm.has(own.get(f.rel))) continue;
+    if (isNoticeFile(f.name)) {
+      add('notice-not-carried', f.rel, `${f.rel} is not carried`);
+      continue;
+    }
+    if (outside.length) continue; // already a finding
+    // The unchosen half of an OR, or a chosen Apache-2.0 file the canonical
+    // text stands in for (canonical-text's exemption).
+    const unchosenHalf = ids.length > 0 && ids.every((id) => !chosen.has(id));
+    const apacheStandIn = ids.length > 0 && ids.every((id) => id === 'Apache-2.0') && chosen.has('Apache-2.0');
+    if (!unchosenHalf && !apacheStandIn) add('unshipped-file', f.rel, `${f.rel} is not carried`);
+  }
+  return out;
+}
+
+// Exception files must still be what was reviewed.
+export function exceptionFindings(key, exception, pkgDir) {
+  const out = [];
+  for (const s of exception.ship ?? []) {
+    const p = join(pkgDir, s.path);
+    if (!existsSync(p)) out.push({ key, rule: 'exception', detail: `ship ${s.path}: missing` });
+    else if (sha256(readFileSync(p)) !== s.sha256) out.push({ key, rule: 'exception', detail: `ship ${s.path}: sha256 changed` });
+  }
+  for (const t of exception.texts ?? []) {
+    const p = join(ROOT, t.path);
+    if (!existsSync(p)) out.push({ key, rule: 'exception', detail: `text ${t.path}: missing` });
+    else if (sha256(readFileSync(p)) !== t.sha256) out.push({ key, rule: 'exception', detail: `text ${t.path}: sha256 changed` });
+  }
+  for (const [rule, subjects] of Object.entries(exception.waive ?? {})) {
+    if (typeof subjects !== 'object' || subjects === null) {
+      out.push({ key, rule: 'exception', detail: `waive ${rule}: must map each subject to its reason` });
+      continue;
+    }
+    for (const [subject, why] of Object.entries(subjects)) {
+      if (!why) out.push({ key, rule: 'exception', detail: `waive ${rule} ${subject}: no reason` });
+    }
+  }
+  return out;
+}
+
+export const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
+
+// ---- I/O --------------------------------------------------------------------
+
+function walkLicenceFiles(dir) {
+  const out = [];
+  const walk = (d) => {
+    for (const ent of readdirSync(d, { withFileTypes: true })) {
+      if (ent.isDirectory()) {
+        if (ent.name.startsWith('.') || ent.name === 'target' || ent.name === 'node_modules') continue;
+        walk(join(d, ent.name));
+      } else if (ent.isFile() && isLicenceFile(ent.name)) {
+        const p = join(d, ent.name);
+        out.push({ rel: relative(dir, p), name: ent.name, text: readFileSync(p, 'utf8') });
+      }
+    }
+  };
+  walk(dir);
+  return out.sort((a, b) => a.rel.localeCompare(b.rel));
+}
+
+function rootLicenceFiles(dir) {
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.isFile() && isLicenceFile(e.name))
+    .map((e) => ({ rel: e.name, name: e.name, text: readFileSync(join(dir, e.name), 'utf8') }))
+    .sort((a, b) => a.rel.localeCompare(b.rel));
+}
+
+function cargoAbout(bin) {
+  const v = execFileSync(bin, ['--version'], { encoding: 'utf8' }).trim();
+  if (v !== `cargo-about ${CARGO_ABOUT_VERSION}`) {
+    throw new Error(`${bin} is "${v}"; this wrapper is pinned to cargo-about ${CARGO_ABOUT_VERSION} (cargo install --locked cargo-about --version ${CARGO_ABOUT_VERSION} --features cli)`);
+  }
+  return bin;
+}
+
+function rustPackages(bin, artifact) {
+  const pkgs = new Map();
+  for (const r of artifact.rust) {
+    const args = ['generate', '--format', 'json', '--locked', '-c', join(ROOT, 'about.toml'),
+      '-m', join(ROOT, r.manifest), '--target', artifact.target];
+    if (process.env.PROXENOS_LICENCES_OFFLINE === '1') args.push('--offline');
+    if (r.features) args.push('--features', r.features);
+    const json = JSON.parse(execFileSync(bin, args, { encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'inherit'] }));
+    for (const c of json.crates) {
+      const p = c.package;
+      const key = `${p.name}@${p.version}`;
+      if (!pkgs.has(key)) {
+        const dir = dirname(p.manifest_path);
+        pkgs.set(key, { key, label: `${p.name} ${p.version}`, dir, expression: c.license, files: walkLicenceFiles(dir), emitted: [] });
+      }
+    }
+    for (const l of json.licenses) {
+      for (const u of l.used_by) {
+        const pkg = pkgs.get(`${u.crate.name}@${u.crate.version}`);
+        if (pkg && !pkg.emitted.some((e) => e.id === l.id && norm(e.text) === norm(l.text))) {
+          pkg.emitted.push({ id: l.id, text: l.text });
+        }
+      }
+    }
+  }
+  return pkgs;
+}
+
+const ACCEPTED_ORDER = ['Apache-2.0', 'MIT', 'BSD-3-Clause', 'BSD-2-Clause', 'ISC', 'Zlib', '0BSD', 'BSL-1.0', 'Unicode-3.0', 'CC0-1.0', 'MPL-2.0'];
+
+function jsPackages(listFile) {
+  const pkgs = new Map();
+  const dirs = JSON.parse(readFileSync(listFile, 'utf8'));
+  const canonicalApache = readFileSync(join(HERE, 'canonical', 'Apache-2.0.txt'), 'utf8');
+  for (const dir of dirs) {
+    const pj = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+    const key = `npm:${pj.name}@${pj.version}`;
+    const files = rootLicenceFiles(dir);
+    const exprIds = expressionIds(pj.license);
+    // An AND names every id; an OR takes the first accepted id, as cargo-about does.
+    const ids = /\bOR\b/.test(pj.license ?? '')
+      ? [ACCEPTED_ORDER.find((a) => exprIds.includes(a)) ?? exprIds[0]]
+      : exprIds;
+    const emitted = [];
+    for (const id of ids) {
+      const named = files.filter((f) => !isNoticeFile(f.name) && nameIds(f.name).includes(id));
+      const generic = files.filter((f) => !isNoticeFile(f.name) && nameIds(f.name).length === 0);
+      const pick = named.length ? named : exprIds.length === 1 ? generic : [];
+      if (pick.length) for (const f of pick) emitted.push({ id, text: f.text });
+      else if (id === 'Apache-2.0') emitted.push({ id, text: canonicalApache });
+    }
+    pkgs.set(key, { key, label: `${pj.name} ${pj.version} (npm)`, dir, expression: pj.license, files, emitted });
+  }
+  return pkgs;
+}
+
+function loadExceptions() {
+  return JSON.parse(readFileSync(join(HERE, 'exceptions.json'), 'utf8')).packages;
+}
+
+function applyException(pkg, ex) {
+  // `ship` and `texts` replace the text cargo-about chose for the same id (a
+  // generic text, or none), so the reviewed file is what ships.
+  const replaced = new Set([...(ex.ship ?? []), ...(ex.texts ?? [])].map((x) => x.id));
+  pkg.emitted = pkg.emitted.filter((e) => !replaced.has(e.id));
+  for (const s of ex.ship ?? []) {
+    const p = join(pkg.dir, s.path);
+    if (existsSync(p)) pkg.emitted.push({ id: s.id, text: readFileSync(p, 'utf8') });
+  }
+  for (const t of ex.texts ?? []) {
+    const p = join(ROOT, t.path);
+    if (existsSync(p)) pkg.emitted.push({ id: t.id, text: readFileSync(p, 'utf8'), checkedIn: true });
+  }
+}
+
+export function collect(name, opts) {
+  const artifact = ARTIFACTS[name];
+  if (!artifact) throw new Error(`unknown artifact ${name}; known: ${Object.keys(ARTIFACTS).join(', ')}`);
+  const pkgs = rustPackages(opts.bin, artifact);
+  if (artifact.js) {
+    if (!opts.jsPackages) throw new Error(`${name} bundles the app's frontend: pass --js-packages (app/vite.config.ts writes it)`);
+    for (const [k, v] of jsPackages(opts.jsPackages)) pkgs.set(k, v);
+  }
+  const exceptions = loadExceptions();
+  const out = [];
+  for (const pkg of pkgs.values()) {
+    const ex = exceptions[pkg.key] ?? {};
+    applyException(pkg, ex);
+    out.push(...exceptionFindings(pkg.key, ex, pkg.dir), ...findings(pkg, ex));
+  }
+  return { pkgs, findings: out, used: new Set([...pkgs.keys()].filter((k) => exceptions[k])) };
+}
+
+export function render(name, pkgs) {
+  const groups = new Map();
+  for (const pkg of pkgs.values()) {
+    for (const e of pkg.emitted) {
+      const k = `${e.id}\u0000${norm(e.text)}`;
+      if (!groups.has(k)) groups.set(k, { id: e.id, text: e.text.replace(/\r\n/g, '\n').trimEnd(), users: new Set() });
+      groups.get(k).users.add(pkg.label);
+    }
+  }
+  const sorted = [...groups.values()]
+    .map((g) => ({ ...g, users: [...g.users].sort() }))
+    .sort((a, b) => a.id.localeCompare(b.id) || a.users[0].localeCompare(b.users[0]));
+  const rule = '='.repeat(80);
+  const lines = [
+    `Third-party licences: ${name}`,
+    '',
+    'This artifact contains the third-party software listed below, each under the',
+    'licence whose text follows its name. See NOTICE for the attributions that',
+    'accompany these texts. Generated by tools/licences/licences.mjs (cargo-about',
+    `${CARGO_ABOUT_VERSION}).`,
+  ];
+  for (const g of sorted) {
+    lines.push('', rule, `${g.id}, used by:`, ...g.users.map((u) => `  ${u}`), rule, '', g.text);
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+function parseArgs(argv) {
+  const opts = { artifacts: [], bin: process.env.CARGO_ABOUT ?? 'cargo-about' };
+  const cmd = argv.shift();
+  while (argv.length) {
+    const a = argv.shift();
+    if (a === '--artifact') opts.artifacts.push(argv.shift());
+    else if (a === '--out') opts.out = argv.shift();
+    else if (a === '--js-packages') opts.jsPackages = resolve(argv.shift());
+    else throw new Error(`unknown argument ${a}`);
+  }
+  return { cmd, opts };
+}
+
+function report(found) {
+  for (const f of found) console.error(`licences: ${f.key}: ${f.rule}: ${f.detail}`);
+}
+
+function main() {
+  const { cmd, opts } = parseArgs(process.argv.slice(2));
+  opts.bin = cargoAbout(opts.bin);
+  if (cmd === 'generate') {
+    if (opts.artifacts.length !== 1 || !opts.out) throw new Error('generate takes one --artifact and --out');
+    const { pkgs, findings: found } = collect(opts.artifacts[0], opts);
+    if (found.length) {
+      report(found);
+      console.error(`licences: ${found.length} finding(s); nothing written (exceptions: tools/licences/exceptions.json)`);
+      process.exit(1);
+    }
+    writeFileSync(opts.out, render(opts.artifacts[0], pkgs));
+    console.error(`licences: wrote ${opts.out} (${pkgs.size} packages)`);
+  } else if (cmd === 'check') {
+    const names = opts.artifacts.length ? opts.artifacts : Object.keys(ARTIFACTS).filter((n) => !ARTIFACTS[n].js || opts.jsPackages);
+    const found = [];
+    const used = new Set();
+    for (const n of names) {
+      const r = collect(n, opts);
+      found.push(...r.findings.map((f) => ({ ...f, key: `${n}: ${f.key}` })));
+      for (const k of r.used) used.add(k);
+    }
+    // An exception no checked graph uses is stale: a bump moved past it.
+    if (!opts.artifacts.length && opts.jsPackages) {
+      for (const k of Object.keys(loadExceptions())) if (!used.has(k)) found.push({ key: k, rule: 'exception', detail: 'stale: no checked artifact has this package version' });
+    }
+    if (found.length) {
+      report(found);
+      console.error(`licences: ${found.length} finding(s) across ${names.join(', ')}`);
+      process.exit(1);
+    }
+    console.error(`licences: OK (${names.join(', ')})`);
+  } else {
+    throw new Error('usage: licences.mjs generate|check (see the header)');
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

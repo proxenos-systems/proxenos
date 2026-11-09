@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+#
+# cargo-about's configuration for the third-party licence texts every
+# outside-distributed artifact ships (owed/release-readiness/t13/59). Run it
+# only through tools/licences/licences.mjs: that wrapper pins the cargo-about
+# version and fails the build on the cases cargo-about passes silently
+# (rr-licence-texts-1, -6). Read its header before editing this file.
+#
+# `accepted` is deny.toml's allow-list. Its order is the order cargo-about picks
+# an OR branch in, and Apache-2.0 comes first on purpose. cargo-about misses the
+# APPENDIX-less LICENSE-APACHE most crates ship and falls back to the canonical
+# text, which is complete for Apache-2.0 because that licence names no holder.
+# The wrapper accepts that fallback for Apache-2.0 only (rr-licence-texts-6).
+accepted = [
+    "Apache-2.0",
+    "MIT",
+    "BSD-3-Clause",
+    "BSD-2-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "BSL-1.0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "MPL-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+]
+
+# Build scripts and dev-dependencies never reach a shipped binary.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+# Our own crates (publish = false) are AGPL-3.0-only and ship under LICENSE,
+# not this file.
+private = { ignore = true }

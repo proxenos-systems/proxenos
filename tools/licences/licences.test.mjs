@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+// Table tests for licences.mjs's pure rules (node --test tools/licences/).
+// Each row is a package as the wrapper sees it after cargo-about: its own
+// licence files, its metadata expression, and the texts the artifact would
+// ship. The rows pin the cases rr-licence-texts-1 and -6 name.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { expressionIds, findings, isLicenceFile, nameIds } from './licences.mjs';
+
+const APACHE = 'Apache License Version 2.0, January 2004 ... canonical';
+const MIT_CANON = 'MIT License Copyright (c) <year> <copyright holders> Permission is hereby granted';
+const MIT_OWN = 'MIT License Copyright (c) 2019 Real Author Permission is hereby granted';
+const BSD3_OWN = 'Copyright (c) 2020 Tailscale Inc & AUTHORS. Redistribution and use ... Neither the name';
+const file = (rel, text) => ({ rel, name: rel.split('/').pop(), text });
+const rules = (pkg, ex) => findings({ key: 'k@1', ...pkg }, ex).map((f) => f.rule).sort();
+
+const ROWS = [
+  {
+    name: 'a dual crate shipping its own Apache file, emitted: clean',
+    pkg: { expression: 'MIT OR Apache-2.0', files: [file('LICENSE-APACHE', APACHE), file('LICENSE-MIT', MIT_OWN)], emitted: [{ id: 'Apache-2.0', text: APACHE }] },
+    want: [],
+  },
+  {
+    name: 'canonical Apache standing in for an Apache-named file cargo-about missed: accepted (rr-licence-texts-6)',
+    pkg: { expression: 'MIT OR Apache-2.0', files: [file('LICENSE-APACHE', `${APACHE} (no appendix)`), file('LICENSE-MIT', MIT_OWN)], emitted: [{ id: 'Apache-2.0', text: APACHE }] },
+    want: [],
+  },
+  {
+    name: 'canonical Apache for a crate with no licence file: accepted',
+    pkg: { expression: 'MIT OR Apache-2.0', files: [], emitted: [{ id: 'Apache-2.0', text: APACHE }] },
+    want: [],
+  },
+  {
+    name: 'canonical MIT for a crate with no licence file: the copyright line is lost',
+    pkg: { expression: 'MIT', files: [], emitted: [{ id: 'MIT', text: MIT_CANON }] },
+    want: ['canonical-text'],
+  },
+  {
+    name: 'canonical MIT standing in for the crate own MIT file',
+    pkg: { expression: 'MIT', files: [file('LICENSE-MIT', MIT_OWN)], emitted: [{ id: 'MIT', text: MIT_CANON }] },
+    want: ['canonical-text', 'unshipped-file'],
+  },
+  {
+    name: 'the iroh 1.4.1 trap: only LICENSE-BSD3 beside "MIT OR Apache-2.0"',
+    pkg: { expression: 'MIT OR Apache-2.0', files: [file('LICENSE-BSD3', BSD3_OWN)], emitted: [{ id: 'Apache-2.0', text: APACHE }] },
+    want: ['canonical-text', 'undeclared-licence'],
+  },
+  {
+    name: 'an extra licence file beside a full set (iroh with MIT and Apache files added)',
+    pkg: { expression: 'MIT OR Apache-2.0', files: [file('LICENSE-APACHE', APACHE), file('LICENSE-MIT', MIT_OWN), file('LICENSE-BSD3', BSD3_OWN)], emitted: [{ id: 'Apache-2.0', text: APACHE }] },
+    want: ['undeclared-licence'],
+  },
+  {
+    name: 'a component-named file left unshipped (crossbeam-channel LICENSE-THIRD-PARTY)',
+    pkg: { expression: 'MIT OR Apache-2.0', files: [file('LICENSE-APACHE', APACHE), file('LICENSE-THIRD-PARTY', 'Creative Commons Legal Code Attribution 3.0')], emitted: [{ id: 'Apache-2.0', text: APACHE }] },
+    want: ['unshipped-file'],
+  },
+  {
+    name: 'the unchosen half of an OR is rightly unshipped',
+    pkg: { expression: 'MIT OR Apache-2.0', files: [file('LICENSE-APACHE', APACHE), file('LICENSE-MIT', MIT_OWN)], emitted: [{ id: 'Apache-2.0', text: APACHE }] },
+    want: [],
+  },
+  {
+    name: 'a NOTICE file is never emitted by cargo-about',
+    pkg: { expression: 'Apache-2.0', files: [file('LICENSE', APACHE), file('NOTICE', 'Foo Project Copyright 2024 Foo Corp')], emitted: [{ id: 'Apache-2.0', text: APACHE }] },
+    want: ['notice-not-carried'],
+  },
+  {
+    name: 'nothing to ship at all',
+    pkg: { expression: 'MIT', files: [], emitted: [] },
+    want: ['no-text'],
+  },
+  {
+    name: 'a nested licence file is judged too (ring once_cell polyfill)',
+    pkg: { expression: 'Apache-2.0 AND ISC', files: [file('LICENSE-BoringSSL', APACHE), file('LICENSE-other-bits', 'ISC own'), file('src/polyfill/once_cell/LICENSE-MIT', MIT_OWN)], emitted: [{ id: 'Apache-2.0', text: APACHE }, { id: 'ISC', text: 'ISC own' }] },
+    want: ['undeclared-licence'],
+  },
+];
+
+for (const row of ROWS) {
+  test(row.name, () => assert.deepEqual(rules(row.pkg), row.want));
+}
+
+test('a waive clears exactly the named rule', () => {
+  const pkg = ROWS.find((r) => r.name.startsWith('the iroh')).pkg;
+  assert.deepEqual(rules(pkg, { waive: { 'undeclared-licence': { 'LICENSE-BSD3': 'shipped; NOTICE carries it' } } }), ['canonical-text']);
+});
+
+test('a waiver never covers a file it does not name', () => {
+  const pkg = ROWS.find((r) => r.name.startsWith('a component-named')).pkg;
+  const ex = { waive: { 'unshipped-file': { 'LICENSE-OTHER': 'a different file' } } };
+  assert.deepEqual(rules(pkg, ex), ['unshipped-file']);
+});
+
+test('a checked-in text satisfies canonical-text for its id', () => {
+  const pkg = { expression: 'MIT', files: [], emitted: [{ id: 'MIT', text: MIT_OWN, checkedIn: true }] };
+  assert.deepEqual(rules(pkg), []);
+});
+
+test('licence file names', () => {
+  for (const n of ['LICENSE', 'LICENSE-MIT', 'license', 'COPYING', 'UNLICENSE', 'NOTICE', 'LICENSE.txt', 'LICENSE-THIRD-PARTY', 'LICENSE_A2LLVM'])
+    assert.ok(isLicenceFile(n), n);
+  for (const n of ['LICENSE.spdx', 'copying.rs', 'license.yml', 'README.md', 'licensing.h'])
+    assert.ok(!isLicenceFile(n), n);
+});
+
+test('the ids a file name points at', () => {
+  const table = {
+    'LICENSE-APACHE': ['Apache-2.0'],
+    'LICENSE-APACHE-2.0': ['Apache-2.0'],
+    LICENSE_A2: ['Apache-2.0'],
+    LICENSE_A2LLVM: ['Apache-2.0 WITH LLVM-exception'],
+    'LICENSE-MIT': ['MIT'],
+    LICENSE_MIT: ['MIT'],
+    'LICENSE-MIT0': ['MIT-0'],
+    'LICENSE-BSD3': ['BSD-3-Clause'],
+    'LICENSE-BSD': ['BSD-*'],
+    'LICENSE-0BSD': ['0BSD'],
+    'LICENSE-ZLIB': ['Zlib'],
+    'LICENSE-BOOST': ['BSL-1.0'],
+    'LICENSE-UNICODE': ['Unicode-3.0'],
+    UNLICENSE: ['Unlicense'],
+    LICENSE: [],
+    COPYING: [],
+    'LICENSE-THIRD-PARTY': [],
+  };
+  for (const [n, want] of Object.entries(table)) assert.deepEqual(nameIds(n), want, n);
+});
+
+test('expression ids', () => {
+  assert.deepEqual(expressionIds('MIT OR Apache-2.0'), ['MIT', 'Apache-2.0']);
+  assert.deepEqual(expressionIds('MIT/Apache-2.0'), ['MIT', 'Apache-2.0']);
+  assert.deepEqual(expressionIds('(MIT OR Apache-2.0) AND Unicode-3.0'), ['MIT', 'Apache-2.0', 'Unicode-3.0']);
+  assert.deepEqual(expressionIds('Apache-2.0 WITH LLVM-exception OR MIT'), ['Apache-2.0 WITH LLVM-exception', 'MIT']);
+  assert.deepEqual(expressionIds(undefined), []);
+});
