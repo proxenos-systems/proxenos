@@ -85,7 +85,9 @@ Field meanings:
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
 | rr-t10-android-3 | 2026-11-09 | Operator: the Android root app's minimum is Android 11 (API 30). Custody is stamped from `getSecurityLevel()` from API 31, and on API 30 from the StrongBox request's outcome plus `isInsideSecureHardware()`, refusing a key outside secure hardware. [§](#rr-t10-android-3--the-android-minimum-is-api-30-with-two-path-custody-stamping) | #825 |
+| rr-owed-filing-5 | 2026-11-09 | Operator: REL-2's home re-number and scrub gate the repository going public, not an external TestFlight build; REL-2's order stands unchanged. [§](#rr-owed-filing-5--rel-2s-re-number-and-scrub-gate-the-repository-going-public) | #827 |
 | rr-owed-filing-3 | 2026-11-09 | A distribution-region matter, recorded neutrally. | #827 |
+| rr-owed-filing-1 | 2026-11-09 | Spent. Operator: the list of what must be done before outside distribution goes into the release-readiness PRD, in the owed-filing PR. | #827 |
 | rr-addr-check-1 | 2026-11-08 | Spent. Operator: the address check's `--diff` arm passing on empty input, found on #821, is filed as an owed item (owed/release-readiness/t13/63), not fixed in #821. | #827 |
 | rr-t10-android-1 | 2026-11-08 | Spent. Operator: greenlit the T10 Android research plan: the research note lives in the repo beside the PRD skeleton, the store-distribution licensing question appears there as one neutral open line, no prototype code, and one read-only Fable 5.1 adversarial pass over the finished draft. | #825 |
 | rr-rulings-ledger-40 | 2026-11-08 | Spent. Arbiter: triaged #821's whole-PR review. The trailer check reads rows from the summary table alone, and a range end that names no commit is one line and exit 2, not a stack trace; a fixture pins that an id split across a folded trailer is refused; the citation lint's scope in future/0079 and the offload README's trailer example are brought up to date. Two findings are not changed, with the reasons in their replies. | #821 |
@@ -473,6 +475,17 @@ Field meanings:
 - **Lands in:** #NNN
 - **Supersedes:** none | <id>
 -->
+
+### rr-owed-filing-5 — REL-2's re-number and scrub gate the repository going public
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** REL-2 says the home re-number and the repository scrub gate any public or external release. Is the first external TestFlight build such a release, so that the re-number and the scrub must land before it?
+- **Decision:** No. The release REL-2 means is the repository going public: the home re-number need only happen before the repository goes public. An external TestFlight build is not gated by the re-number or the scrub, and REL-2's order (re-number, then the scrub, then the public flip, with minimal daylight between the last two) stands unchanged.
+- **Why:** Not stated beyond the decision: the operator said the two senses of "release" had been confused.
+- **Lands in:** #827
+- **Supersedes:** none
 
 ### rr-t10-android-3 — the Android minimum is API 30, with two-path custody stamping
 

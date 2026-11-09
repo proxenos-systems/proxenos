@@ -45,5 +45,7 @@ The production key gets the same read at the `future/0325` redeploy.
    (`FORCED_REFRESH_MIN_INTERVAL_SECS = 600`, `crates/proxenos-mesh/src/supervisor.rs:1121`).
 5. A seat that stays stuck gets a proxd restart.
 
-Whether the relays pin both keys for a window, avoiding step 4's gap, is the plan's call; relay
-support for two pins is unchecked.
+Relays admit a voucher signed by ANY pinned issuer (`issuer_pubs`,
+`crates/proxenos-agora/src/config.rs:119-129`; admission under two pins is tested at
+`crates/proxenos-agora/src/access.rs:839-850`), so pinning both keys before the DNS repoint can
+avoid step 4's gap; that sequence has not been run live, and whether to use it is the plan's call.
