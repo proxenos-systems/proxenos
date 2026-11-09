@@ -98,6 +98,10 @@ Field meanings:
 | rr-licence-texts-5 | 2026-11-09 | Operator: owed t13/72 gates only the proxd bundles, the AppImage and the DMG, not an external TestFlight build of LLM Root; it is cleared by shipping the components' licence texts in each artifact and publishing each bundle's source for them beside it, with counsel reviewing the result under t13/71; PRD DIST-10 says so. The later session measures first (the AppImage's bundled libraries, whether the exact source versions can be fetched, the archive size), records a manifest per artifact, and carries full source beside each outside bundle, reusing it for an identical manifest. | (this PR) |
 | rr-licence-texts-4 | 2026-11-09 | Operator: the guest images and the AppImage's bundled host libraries become their own owed item (t13/72), gating outside distribution; t13/59's change makes no claim about them. | (this PR) |
 | rr-licence-texts-2 | 2026-11-09 | Operator: DIST-1 names every outside-distributed artifact (the proxd bundles, the Linux AppImage, the macOS DMG and LLM Root) and the licence texts of its Rust crates and npm packages, plus `NOTICE`; no Appendix B line is added. | (this PR) |
+| rr-android-s0-5 | 2026-11-09 | Operator: the Android sessions build on main, not on the release integration branch. The one session that must edit the iOS app as built runs on that branch and ends with a single PR into main carrying only its fixture and vector files and their Rust tests. [§](#rr-android-s0-5--the-android-sessions-build-on-main-and-one-sessions-test-files-cross-from-the-beta-branch-once) | #831 |
+| rr-android-s0-2 | 2026-11-09 | Operator: a root key made on a sideloaded Android build is the user's own risk; it may not survive a move to the Google Play build, and the session plan does not change for it. [§](#rr-android-s0-2--a-root-made-on-a-sideloaded-android-build-is-throwaway) | #831 |
+| rr-android-s0-1 | 2026-11-09 | Operator: greenlit the Android root app's design plan. The ceremony logic is a shared Rust crate under the gate, not a Kotlin port; the first build's key uses a time window opened by one prompt, to be ruled again after two device tests; the first build has no subscription and no network permission; the warning and loss text is approved as drafted. [§](#rr-android-s0-1--the-android-root-app-a-shared-rust-ceremony-crate-a-time-window-key-for-now-no-network-in-the-first-build) | #831 |
+| rr-android-build-1 | 2026-11-09 | Operator: the Android root app's first build keeps the root key in StrongBox only and refuses other phones, and a TEE custody token gates the public Google Play release; the binding is hand-written JNI glue in an FFI shim moved to a folder both apps share; a destroyed key means a new root and re-pairing, with a warning. [§](#rr-android-build-1--the-android-root-app-strongbox-only-at-first-jni-glue-in-a-shared-shim-a-destroyed-key-means-a-new-root) | #831 |
 | rr-t10-android-3 | 2026-11-09 | Operator: the Android root app's minimum is Android 11 (API 30). Custody is stamped from `getSecurityLevel()` from API 31, and on API 30 from the StrongBox request's outcome plus `isInsideSecureHardware()`, refusing a key outside secure hardware. [§](#rr-t10-android-3--the-android-minimum-is-api-30-with-two-path-custody-stamping) | #825 |
 | rr-owed-filing-8 | 2026-11-09 | Operator: no issuer-key overlap on either ring at the US move. Each relay switches to the new key alone, and the gap in new relay connections is accepted. [§](#rr-owed-filing-8--no-issuer-key-overlap-at-the-us-move) | #827 |
 | rr-owed-filing-5 | 2026-11-09 | Operator: REL-2's home re-number and scrub gate the repository going public, not an external TestFlight build; REL-2's order stands unchanged. [§](#rr-owed-filing-5--rel-2s-re-number-and-scrub-gate-the-repository-going-public) | #827 |
@@ -493,6 +497,59 @@ Field meanings:
 - **Supersedes:** none | <id>
 -->
 
+### rr-android-s0-5 — the Android sessions build on main, and one session's test files cross from the beta branch once
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The Android session plan put one session (the render fixture grown and the Swift-emitted ceremony vectors, which edits the iOS app's approval-screen code) on `release-readiness/beta-2`, where the iOS app as built lives, and the sessions after it on main, which need that session's vector files. The plan said the coordinator would carry them across with the integration branch's syncs, but syncs go from main to that branch only, and the branch's own merge into main has no date. Should the Android sessions build on the integration branch instead of main?
+- **Decision:** No. The Android sessions build on main. The session that edits the iOS app runs on `release-readiness/beta-2` and ends with one small PR into main that carries only its fixture and vector files and the Rust tests that read them; its Swift edit reaches main with the branch. The shim's move lands on main, and the one script that exists only on the integration branch and names the shim's path is corrected there with the next sync or right after it. The earlier ruling that the shared crate's first session builds on main at once is unchanged.
+- **Why:** The operator chose the recommended option without adding reasons. The reasons on record are the builder's: one file set crosses once, and main, where the gate and the queue run, holds the Android code as it is written; building everything on the integration branch would put a new crate, the shim's move and an Android project on the branch the iOS release is cut from, and keep them off main until a merge with no date.
+- **Lands in:** #831
+- **Supersedes:** none
+
+### rr-android-s0-2 — a root made on a sideloaded Android build is throwaway
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Android replaces an installed app only with a build signed by the same app signing key; otherwise the old app is uninstalled first, which the plan treats as destroying the root key, pending a device test. Debug, sideloaded and Google Play builds often differ in that key, so a root made on a sideloaded build may not carry over to the Play build. The plan and kickoffs did not cover this. Does it change the plan?
+- **Decision:** No. A root made on a sideloaded build is the user's own risk and may be lost in a move to the Play build. The builder places the app signing key question, including whether Google Play holds it, in the Play release session, before any root meant to be kept; that decision is still the operator's to make.
+- **Why:** The operator's reason: sideloading is something a person does on their own. The placement of the signing-key decision is the builder's, accepted by the arbiter.
+- **Lands in:** #831
+- **Supersedes:** none
+
+### rr-android-s0-1 — the Android root app: a shared Rust ceremony crate, a time-window key for now, no network in the first build
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The Android root app's design plan (`docs/prds/android/README.md`) put four questions. (1) The iOS app as built holds its ceremony logic in Swift (the request decoder, the epoch and replay rules, the diffs, the baseline guard), not in the Rust core, so Android needs that logic again: a Kotlin port, or a shared Rust crate? (2) One approval makes many signatures: a per-use key with one system prompt per signature, or a key that stays usable for a few seconds after one prompt? (3) Does the first build carry the relay subscription, and so a network permission? (4) What does the app say when the key is created, in its standing text, and when the key cannot be created or has been destroyed?
+- **Decision:**
+  1. A shared Rust crate in the main workspace, covered by the gate, holds the ceremony logic; Android uses it from its first build, and the iOS app is not moved onto it by this plan. The crate's first session may build at once, and its PR merges after the release-readiness W3 ceremony.
+  2. The first build's key is a time-window key: one prompt opens a window of a few seconds in which the batch signs, and a lapse mid-batch prompts again. The window's length is derived from signing times measured on the test device. The question returns to the operator once two device tests have results: whether a plain screen unlock opens the window, and whether the hardware enforces it. Nothing is frozen before the public release.
+  3. The first build is the ceremony tool only, with no subscription and no network permission. The subscription is a later session.
+  4. The five drafted texts (the creation dialog, the standing text, the no-StrongBox refusal, the no-screen-lock refusal, the destroyed-key state) are approved as drafted; the PRD carries them, and any change returns to the operator. The claim that uninstalling the app or clearing its storage destroys the key is tested on a device before the text ships.
+  5. With those answers the plan's session order is greenlit.
+- **Why:** The operator chose the recommended option on each question without adding reasons. The reasons on record are the builder's and the arbiter's: a shared crate keeps the rules that decide what may be signed under the gate and in one place, where a port would be a second hand-kept copy; a window opened by one prompt is the closest match to the iOS app's single evaluation per batch, and a run of prompts trains a person to stop reading, while the screen-unlock question decides how strong the window is; leaving the subscription out keeps billing and entitlement changes out of the first build.
+- **Lands in:** #831
+- **Supersedes:** none
+
+### rr-android-build-1 — the Android root app: StrongBox only at first, JNI glue in a shared shim, a destroyed key means a new root
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The Android research note (`docs/prds/android/research-2026-11.md`) left three decisions for the Android root app's build. Does the app hold the root key in StrongBox only, or in the TEE too, which needs a new permanent custody token? Which binding joins Kotlin to the Rust core, and where does its `unsafe` live? What happens when Android destroys the key?
+- **Decision:**
+  1. The first build is StrongBox only: no TEE custody token, and a phone without StrongBox is refused with the reason. On API 30 the app requests StrongBox and refuses when the request is refused. Adding the TEE token, with its verifier arm and every seat updated first, gates the public Google Play release (`owed/release-readiness/t10/01`).
+  2. The binding is hand-written JNI glue through the `jni` crate, a new dependency of the FFI shim's own workspace. The shim moves from `ios/mesh-cert-ffi` to a platform-neutral folder shared by both apps, after the release-readiness W3 ceremony. The wording of the two project rules that name the shim's path stays the operator's.
+  3. A destroyed key means a new root and re-pairing, with a warning when the key is created and in the app's standing text. A recovery mechanism is left for later.
+  4. Whether removing an iPhone's passcode destroys the iOS root is checked on the test mesh's iPad, outside W3.
+- **Why:** The operator's reasons: TEE support can be added later rather than at the start, and the test phone has StrongBox; once shown that most phones lack StrongBox, the operator made the TEE token a gate on the public release rather than part of the first build. Logic shared by the two apps, critical code above all, should live in a common folder. On the binding the operator accepted the recommendation as given. A key that a screen lock protects breaking when the lock is removed is expected behaviour, so a warning is a reasonable answer for now.
+- **Lands in:** #831
+- **Supersedes:** rr-t10-android-3 (in part: the API 30 arm that stamps a key from `isInsideSecureHardware()` when the StrongBox request is refused; until a TEE token exists that arm refuses)
+
 ### rr-owed-filing-8 — no issuer-key overlap at the US move
 
 - **Date:** 2026-11-09
@@ -530,7 +587,7 @@ Field meanings:
 
 - **Date:** 2026-11-09
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-android-build-1
 - **Question:** The Android research note's draft (`docs/prds/android/research-2026-11.md`) set an Android 12 (API 31) minimum for the Android root app, because `KeyInfo.getSecurityLevel()`, which tells a StrongBox key from a TEE key, arrived in API 31. Should the minimum instead be Android 11 (API 30), with a second stamping path for API 30?
 - **Decision:** The minimum is API 30. From API 31 the custody token is stamped from `getSecurityLevel()`. On API 30 it is stamped from the StrongBox request's outcome (a key that generates with StrongBox requested is StrongBox) and, when that request is refused, from `isInsideSecureHardware()` on a key generated without it; a key outside secure hardware is refused.
 - **Why:** The builder's reasons, which the operator accepted: the floor admits roughly ten more points of active devices for one extra code branch; the API 30 path's one inference can fail only as an under-claim, never an over-claim; and below API 30 a per-use key loses the PIN fallback.
