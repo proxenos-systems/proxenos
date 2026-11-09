@@ -23,7 +23,8 @@
 #   scripts/package-proxd-bundle.sh --os linux --arch x86_64 \
 #       --binary proxd --binary proxenos-test-client \
 #       [--from <dir>] [--out <dir>] [--extra <path>] [--signed <json>] \
-#       [--firecracker <dir>] [--sbom <cargo-sbom spdx json>]
+#       [--firecracker <dir>] [--sbom <cargo-sbom spdx json>] \
+#       [--licences <third-party licence texts>]
 #
 #   --os/--arch  REQUIRED. Bundle identity; `selfhost` refuses a bundle whose
 #                manifest does not match the running host. That check happens
@@ -51,8 +52,19 @@
 #                and shipped as sbom.spdx.json instead of running cargo-sbom
 #                here (CI's `bundle-sbom` job makes it; see the SBOM block).
 #
+#   --licences   The third-party licence texts for this bundle's crates,
+#                made by `node tools/licences/licences.mjs generate
+#                --artifact proxd-<os>` (CI's `licence-texts` job; owed
+#                release-readiness t13/59). Shipped as
+#                licenses/THIRD-PARTY-LICENSES.txt beside NOTICE. Without
+#                it, the script generates the file itself when cargo-about
+#                and node are on PATH.
+#
 # Environment: PROXENOS_REQUIRE_SPDX_SBOM=1 requires --sbom and refuses to
 # fall back to the lockfile SBOM (every CI producer sets it).
+# PROXENOS_REQUIRE_LICENCES=1 requires the licence texts (from --licences or
+# generated here) and refuses a bundle without them: every bundle that may go
+# outside the PBC is made with it set (rr-licence-1).
 #
 # Output: <out>/proxd-<os>-<arch>-<sha>.tar.zst
 #         plus SHA256SUMS + manifest.json INSIDE the tarball, and a sidecar
@@ -62,7 +74,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-OS="" ARCH="" FROM="" OUT="" SIGNED="null" FC_DIR="" SBOM_IN=""
+OS="" ARCH="" FROM="" OUT="" SIGNED="null" FC_DIR="" SBOM_IN="" LICENCES_IN=""
 BINARIES=() EXTRAS=()
 
 die() { echo "package-proxd-bundle.sh: $*" >&2; exit 1; }
@@ -92,6 +104,7 @@ while [[ $# -gt 0 ]]; do
         --extra)  EXTRAS+=("${2:?--extra needs a value}"); shift 2 ;;
         --firecracker) FC_DIR="${2:?--firecracker needs a value}"; shift 2 ;;
         --sbom)   SBOM_IN="${2:?--sbom needs a value}"; shift 2 ;;
+        --licences) LICENCES_IN="${2:?--licences needs a value}"; shift 2 ;;
         *) die "unknown argument: $1" ;;
     esac
 done
@@ -250,6 +263,30 @@ if [[ -n "$FC_DIR" ]]; then
 }
 SPDX
     echo "    sbom    ${SBOM_THIRD_PARTY} (firecracker)"
+fi
+
+# Third-party licence texts (owed release-readiness t13/59) and NOTICE. NOTICE
+# always ships. The generated texts come from --licences, or from
+# tools/licences/licences.mjs run here when cargo-about and node are on PATH.
+# PROXENOS_REQUIRE_LICENCES=1 turns their absence into a refusal; without it
+# an internal bundle ships with a warning instead.
+mkdir -p "${PAYLOAD}/licenses"
+cp "${REPO_ROOT}/NOTICE" "${PAYLOAD}/NOTICE"
+echo "    notice  NOTICE"
+LICENCES_OUT="${PAYLOAD}/licenses/THIRD-PARTY-LICENSES.txt"
+if [[ -n "$LICENCES_IN" ]]; then
+    [[ -s "$LICENCES_IN" ]] || die "--licences ${LICENCES_IN}: missing or empty"
+    cp "$LICENCES_IN" "$LICENCES_OUT"
+elif command -v node >/dev/null 2>&1 && command -v "${CARGO_ABOUT:-cargo-about}" >/dev/null 2>&1; then
+    node "${REPO_ROOT}/tools/licences/licences.mjs" generate --artifact "proxd-${OS}" --out "$LICENCES_OUT" \
+        || die "tools/licences/licences.mjs refused proxd-${OS}'s licence texts (see above)"
+elif [[ "${PROXENOS_REQUIRE_LICENCES:-}" == "1" ]]; then
+    die "PROXENOS_REQUIRE_LICENCES=1: no --licences and no cargo-about/node to generate them"
+fi
+if [[ -s "$LICENCES_OUT" ]]; then
+    echo "    licence licenses/THIRD-PARTY-LICENSES.txt"
+else
+    echo "package-proxd-bundle.sh: WARNING: no third-party licence texts; this bundle must not leave the PBC (t13/59)" >&2
 fi
 
 # `selfhost` travels WITH the bundle so an artifact-only seat needs no checkout

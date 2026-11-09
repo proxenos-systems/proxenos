@@ -141,6 +141,31 @@ echo "==> bundled app: ${APP}"
 #     the helper's FILE name is what the Touch ID sheet shows the operator.
 cp "${REPO_ROOT}/target/release/proxenos-approval" "${APP}/Contents/MacOS/proxenos-approval"
 
+# 3c. Third-party licence texts (owed release-readiness t13/59) and NOTICE in
+#     Contents/Resources, before signing so the seal covers them: the crates in
+#     proxd, the app core and proxenos-approval's FFI, plus the npm packages
+#     this build's Vite bundle carries (app/vite.config.ts lists them).
+#     PROXENOS_THIRD_PARTY_LICENCES names a file made elsewhere (release.yml's
+#     producer job); otherwise it is generated here. PROXENOS_REQUIRE_LICENCES=1
+#     (a DMG for anyone outside the PBC) refuses a DMG without them.
+cp "${REPO_ROOT}/NOTICE" "${APP}/Contents/Resources/NOTICE"
+LICENCES_OUT="${APP}/Contents/Resources/THIRD-PARTY-LICENSES.txt"
+if [[ -n "${PROXENOS_THIRD_PARTY_LICENCES:-}" ]]; then
+    [[ -s "${PROXENOS_THIRD_PARTY_LICENCES}" ]] || {
+        echo "build-app-dmg-macos.sh: PROXENOS_THIRD_PARTY_LICENCES=${PROXENOS_THIRD_PARTY_LICENCES}: missing or empty" >&2
+        exit 1
+    }
+    cp "${PROXENOS_THIRD_PARTY_LICENCES}" "${LICENCES_OUT}"
+elif command -v node >/dev/null 2>&1 && command -v "${CARGO_ABOUT:-cargo-about}" >/dev/null 2>&1; then
+    node "${REPO_ROOT}/tools/licences/licences.mjs" generate --artifact dmg \
+        --js-packages "${REPO_ROOT}/target/licences/app-js-packages.json" --out "${LICENCES_OUT}"
+elif [[ "${PROXENOS_REQUIRE_LICENCES:-}" == "1" ]]; then
+    echo "build-app-dmg-macos.sh: PROXENOS_REQUIRE_LICENCES=1: no PROXENOS_THIRD_PARTY_LICENCES and no cargo-about/node to generate them" >&2
+    exit 1
+else
+    echo "build-app-dmg-macos.sh: WARNING: no third-party licence texts; this DMG must not leave the PBC (t13/59)" >&2
+fi
+
 # 4. Inside-out signing: nested proxd (with its entitlements) FIRST, then
 #    re-seal the app wrapper over it (no --deep — that would re-sign proxd
 #    WITHOUT the entitlements, the exact bug we are avoiding).

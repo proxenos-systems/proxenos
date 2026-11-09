@@ -265,6 +265,18 @@ app_desktop_gates() {
   else
     echo "SKIP  app (frontend unit): needs Node 22.18+ or 23.6+ on PATH for node --test over TypeScript (CI's app job runs it and fails on a too-old Node)"
   fi
+  # The third-party licence rules' table tests (tools/licences, owed
+  # release-readiness t13/59): plain JavaScript, so no type-stripping floor,
+  # only a node on PATH. They ride the frontend half's bun guard above (the
+  # licence texts cover the app's npm packages). `licences.mjs check` itself
+  # is NOT run here: it needs the pinned cargo-about 0.9.3, which the gate
+  # does not install; CI's `licence-texts` job runs it on every PR and queue
+  # entry.
+  if command -v node >/dev/null 2>&1; then
+    run "licences (table tests)" bash -c 'ls tools/licences/*.test.mjs >/dev/null && node --test tools/licences/*.test.mjs'
+  else
+    echo "SKIP  licences (table tests): no node on PATH (CI's licence-texts job runs them)"
+  fi
 }
 
 if [ "$tier" = app ]; then

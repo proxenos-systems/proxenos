@@ -29,3 +29,19 @@ xcodebuild -create-xcframework \
     -output "$OUT"
 
 echo "built $OUT"
+
+# LLM Root's third-party licence texts (owed release-readiness t13/59): the
+# crates this staticlib links, for the app's Settings.bundle acknowledgments
+# page (rr-licence-texts-3; wired on the beta branch, where Root's project
+# lives). Generated when cargo-about and node are on PATH; an external
+# TestFlight build is cut only with them (PROXENOS_REQUIRE_LICENCES=1).
+LICENCES=target/THIRD-PARTY-LICENSES.txt
+if command -v node >/dev/null 2>&1 && command -v "${CARGO_ABOUT:-cargo-about}" >/dev/null 2>&1; then
+    node ../../tools/licences/licences.mjs generate --artifact root --out "$LICENCES"
+    echo "built $LICENCES"
+elif [ "${PROXENOS_REQUIRE_LICENCES:-}" = "1" ]; then
+    echo "build-ios.sh: PROXENOS_REQUIRE_LICENCES=1: no cargo-about/node to generate $LICENCES" >&2
+    exit 1
+else
+    echo "build-ios.sh: WARNING: no third-party licence texts; this build must not leave the PBC (t13/59)" >&2
+fi
