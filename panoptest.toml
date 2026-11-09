@@ -255,6 +255,21 @@ expect = "pass"
 timeout = "30m"
 description = "the `discriminate` twin for a DOCTEST pin (a `compile_fail` guard), which nextest cannot run, so neither nextest suite can select one. `cargo test --doc -p {package} -- {filter}`, {package} being one cargo package name and {filter} ONE non-empty, whitespace-free token, matched as a substring of the doctest name `<path> - <item> (line N)` (the ` - compile fail` libtest prints after a name is display only). The doctest runner splits a filter on whitespace and selects any word's match, an empty filter selects every doctest, and so does one libtest takes for an option (a leading `-`), so each prints an `INSTRUMENT:` line and SIGKILLs before cargo runs, as does a package that is empty, holds whitespace or starts with `-`. The generic parser sees only how the process ended, so the check is in scripts/discriminate-doc.sh: it exits 0 (MET: the splice was caught) only when libtest selected at least one doctest and at least one FAILED, summed over every `test result:` line (edition 2024 runs merged and standalone doctests as two libtest passes, each with its own line), and exits 1 (VIOLATED) on `selected N, failed 0`, the control. Zero selected, no `test result:` line (a build that broke), counts that do not parse, or a cargo exit status that disagrees with them (nonzero with no failure counted, 0 with one), prints an `INSTRUMENT:` line and then SIGKILLs itself, which panoptest records as instrument_error with reason `tool_error` (the generic parser has no instrument exit code): the INSTRUMENT line names the fault, and the metrics' instrument errors by reason count it with real tool faults. Unix only (a shell script and a POSIX signal): run doctest proofs on the Mac or a Linux box. Cite the `discriminate-doc: selected N, failed M` line for every run, and for a MET the failing doctest's name from stdout"
 
+[suite.discriminate-licences]
+cmd = ["scripts/discriminate-licences.sh", "{filter}"]
+params = ["filter"]
+parser = "generic"
+expect = "pass"
+timeout = "5m"
+description = "the `discriminate` twin for the licence tool's table tests (tools/licences/licences.test.mjs, plain node:test, which nextest cannot run), in discriminate-doc's form (rr-licence-texts-15): `node --test --test-name-pattern={filter}` over that one file. scripts/discriminate-licences.sh exits 0 (MET: the splice was caught) only when the filter selected at least one test and at least one FAILED, and exits 1 (VIOLATED) on `selected N, failed 0`, the control. node counts the file itself as a test even when the filter selects none of its tests, so the script counts the selected tests from the TAP result lines minus the file's own. An empty or `-`-led filter, zero tests selected, counts that do not parse, or a node exit status that disagrees with them prints an `INSTRUMENT:` line and SIGKILLs, which panoptest records as instrument_error. Cite the `discriminate-licences: selected N, failed M` line"
+
+[suite.discriminate-licences-check]
+cmd = ["scripts/discriminate-licences-check.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "30m"
+description = "the `discriminate` twin for the licence tool's real-graph check (`node tools/licences/licences.mjs check` over all six artifacts, the CI licence-texts job's verdict), in discriminate-doc's form (rr-licence-texts-15). scripts/discriminate-licences-check.sh exits 0 (MET: the splice was caught) only when the check exits 1 with its `N finding(s) across` line, and exits 1 (VIOLATED) when it passes with `licences: OK`, the control. Prerequisites are refused loudly, never a silent pass: the pinned cargo-about 0.9.3 on PATH or in $CARGO_ABOUT, and target/licences/app-js-packages.json from the app's Vite build. A missing one, a crash, or an exit that matches neither line prints an `INSTRUMENT:` line and SIGKILLs (instrument_error). Set PROXENOS_LICENCES_OFFLINE=1 for a run from the local registry. Cite the `discriminate-licences-check:` line"
+
 [suite.discriminate-doc-table]
 cmd = ["scripts/discriminate-doc-table.sh"]
 parser = "generic"
