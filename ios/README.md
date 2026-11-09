@@ -97,14 +97,14 @@ One ring per run: `production` archives the `ProxenosRoot` scheme's Release
 configuration, `beta` the `ProxenosRoot Beta` scheme's Beta configuration.
 The script reads the resolved bundle id and compilation conditions back from
 `xcodebuild` and refuses a mismatch with the ring, a dirty tree, and any team
-other than one real team id on every configuration (so it refuses a
-placeholder or any value that is not a team id). It builds the xcframework,
-archives, and exports an `.ipa` for App Store Connect (`destination export`:
-it never uploads),
+other than the PBC team's id, `UFJ6SAQ6QR`, on every configuration (so it
+refuses a placeholder, any value that is not a team id, and the personal team
+or any other team). It builds the xcframework, archives, and exports an
+`.ipa` for App Store Connect (`destination export`: it never uploads),
 then writes `archive-record.txt` beside it (ring, scheme, configuration,
 commit, version and build number, bundle id, Xcode, the `.ipa`'s SHA-256; no
 signing material). `--print` resolves and checks everything and prints the
-commands without building; it reports a team value that is not a team id
+commands without building; it reports a team that is not the PBC team's id
 instead of refusing, so it still runs on such a project.
 
 The build number defaults to `git rev-list --count HEAD`, passed on the

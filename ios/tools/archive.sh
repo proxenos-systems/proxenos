@@ -16,10 +16,10 @@
 #   against the ring before anything builds, so a scheme edit that
 #   archives the wrong configuration refuses here rather than in App Store
 #   Connect.
-# - The team must be ONE real team id, because automatic signing registers
-#   App IDs on whatever team a device build names and App IDs never move
-#   between teams. Threat model: ACCIDENTAL misconfiguration (an Xcode click,
-#   a cleared field, a stray override), not a hostile project file: the
+# - The team must be the PBC team's id (UFJ6SAQ6QR), because automatic signing
+#   registers App IDs on whatever team a device build names and App IDs never
+#   move between teams. Threat model: ACCIDENTAL misconfiguration (an Xcode
+#   click, a cleared field, a stray override), not a hostile project file: the
 #   repository is single-author and every pbxproj byte is operator-reviewed
 #   (operator, 2026-10-12). The project is read DECODED, as Xcode reads it
 #   (`plutil -convert json`): every configuration carries a plain
@@ -32,7 +32,8 @@
 #   refuses even under --print. What this guards is THIS script's archive:
 #   an Xcode device build run any other way is not checked here (the project
 #   names the PBC team: ios/README.md, "Signing team"); an archive refuses a
-#   value that is not a team id, --print only reports it.
+#   value that is not a team id and any team id other than the PBC team's
+#   (the personal team included), --print only reports it.
 # - The build number defaults to `git rev-list --count HEAD`: fixed per
 #   commit, and strictly larger on any descendant, so archives taken in
 #   order along one line upload in order. It is passed as
@@ -53,7 +54,7 @@
 #   --out DIR   must be absent or empty; relative to the caller's directory
 #               (default: a fresh temp directory)
 #   --print     resolve and check the settings, print the commands, build
-#               nothing; a team value that is not a team id is reported,
+#               nothing; a team that is not the PBC team's id is reported,
 #               not refused, and a dirty tree is allowed
 # Env:
 #   DEVELOPER_DIR   defaulted to /Applications/Xcode.app when xcode-select
@@ -65,6 +66,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PROJECT="$REPO_ROOT/ios/ProxenosRoot/ProxenosRoot.xcodeproj"
 PBXPROJ="$PROJECT/project.pbxproj"
 RING_FLAG="PROXENOS_RING_BETA"
+PBC_TEAM="UFJ6SAQ6QR"
 
 FAIL_TAG="archive"
 # shellcheck source=ios/tools/lib.sh
@@ -153,8 +155,11 @@ teams="$(printf '%s\n' "$values" | sort -u)"
     || fail "the project names more than one team (every DEVELOPMENT_TEAM value, conditional ones and DevelopmentTeam attributes included): $(printf '%s' "$teams" | tr '\n' ' ')"
 TEAM="$teams"
 team_problem=""
-printf '%s' "$TEAM" | grep -qE '^[A-Z0-9]{10}$' \
-    || team_problem="DEVELOPMENT_TEAM is '$TEAM', not a team id (every configuration should name the PBC team, UFJ6SAQ6QR; ios/README.md \"Signing team\")"
+if ! printf '%s' "$TEAM" | grep -qE '^[A-Z0-9]{10}$'; then
+    team_problem="DEVELOPMENT_TEAM is '$TEAM', not a team id (every configuration should name the PBC team, $PBC_TEAM; ios/README.md \"Signing team\")"
+elif [ "$TEAM" != "$PBC_TEAM" ]; then
+    team_problem="DEVELOPMENT_TEAM is '$TEAM', not the PBC team ($PBC_TEAM; ios/README.md \"Signing team\")"
+fi
 if [ -n "$team_problem" ]; then
     $PRINT_ONLY || fail "$team_problem"
 fi
