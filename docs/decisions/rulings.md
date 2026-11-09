@@ -84,7 +84,9 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
+| rr-t1-07-3 | 2026-11-09 | Spent. Operator: owed t1/07's shell proofs (the two harnesses, the splice patches and their outputs), which lived only in the builder's worktree, are committed under the release-readiness results before #830 merges, with t1/07's close text pointing there and one delta review of that commit before the PR is final. | #830 (reaches main with #759) |
 | rr-ios-subscription-period-2 | 2026-11-09 | Spent. Operator, by selection: three calls on the iOS purchase-screen PR. The hand-run splice proofs stand for this PR, and an owed item is filed for a Swift discriminate suite; the introductory line's missing eligibility check is an owed item gating the first App Store release and is not widened into this PR; the three app strings that said "Apple ID" now say "Apple Account", changed here. | #828 |
+| rr-t1-07-1 | 2026-11-09 | Operator: owed t1/07's fixes go ahead as planned, with a low-effort review: the PRD and runbook state the pre-R4b voucher measurements apart, 8b's new-slot admission as a race the boot refresh won, not a rule; §3.6 renames an earlier paths record, gives the new one its name only after a two-line count and refuses aloud; §10 names each empty value's cause and dates the E2 stand-in rounds; the T1-03 record cites the coordinator's lock grant; a hand harness with saved outputs proves the rig fixes. [§](#rr-t1-07-1--owed-t107s-fixes-the-pre-r4b-measurements-apart-and-36-refuses-aloud) | #830 (reaches main with #759) |
 | rr-ios-subscription-period-1 | 2026-11-09 | Spent. Operator: approved the wording and scope of owed t13/68 on the iOS purchase screen. The price shows its subscription period; one auto-renew sentence names the subscription settings of the Apple Account, the name iOS 26 uses; the introductory line says "free" only for a free-trial offer, and a paid introductory offer shows no line (the two paid strings are not built); the PR is reviewed once at low effort on Opus 5.5. | #828 |
 | rr-t10-android-3 | 2026-11-09 | Operator: the Android root app's minimum is Android 11 (API 30). Custody is stamped from `getSecurityLevel()` from API 31, and on API 30 from the StrongBox request's outcome plus `isInsideSecureHardware()`, refusing a key outside secure hardware. [§](#rr-t10-android-3--the-android-minimum-is-api-30-with-two-path-custody-stamping) | #825 |
 | rr-owed-filing-8 | 2026-11-09 | Operator: no issuer-key overlap on either ring at the US move. Each relay switches to the new key alone, and the gap in new relay connections is accepted. [§](#rr-owed-filing-8--no-issuer-key-overlap-at-the-us-move) | #827 |
@@ -481,6 +483,22 @@ Field meanings:
 - **Lands in:** #NNN
 - **Supersedes:** none | <id>
 -->
+
+### rr-t1-07-1 — owed t1/07's fixes: the pre-R4b measurements apart, and §3.6 refuses aloud
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Owed t1/07 holds ten minors from #820's last review rounds in the re-root runbook, the PRD's W3 paragraph, the loopback rehearsal and its T1-03 record, gated before W3. After the arbiter's check found seven defects in the builder's first mock-ups, the builder redrafted them. Is the four-commit plan approved; are the redrafted texts approved, several of them in passages approved on 2026-11-06; does the T1-03 record keep its claim that the run was inside the coordinator's lock window; and does a hand harness with saved outputs prove the rehearsal-rig fixes, since no test suite covers the re-root tools?
+- **Decision:** Operator, on every point as the arbiter recommended:
+  1. The plan goes ahead, with a low-effort review on the PR.
+  2. The PRD's W3 paragraph and runbook §8 step 3 state the pre-R4b measurements apart, in R4's rehearsal and with no run count: with the service unreachable, a seat restarted on the new root with the old voucher was admitted in the old root's slot (8a); with the new root comp'd and the service reachable, it was admitted in the new root's slot because the boot refresh minted the new voucher first, an outcome of a race, not a rule (8b); in R4b's repro, a new-root voucher installed directly did not move an admitted seat within 20 s. Whether a slower refresh leaves a seat in the old slot is stated as not measured; after the pre-push check found the two passages scoped differently, the operator had the PRD say "not re-measured on this branch", as the runbook does.
+  3. §3.6 renames an earlier paths record first, reads into a separate file, gives the record its name only after a two-line count, and otherwise prints a refusal and fails; §10's EXPECT names a cause for each empty value; §10's checked note gives the E2 stand-in rounds their own dated sentence, with the zsh control result and the dev-software verify substitution; §15 step 8 names 8b's cache check. The §10 checked note and §15 step 8 were approved on 2026-11-06 (rr-w3-ceremony-fixes-11 and -1); this entry edits those passages without replacing what those entries decide.
+  4. The T1-03 record keeps its lock-window claim, citing the coordinator's session ledger, which is outside the repository.
+  5. The saved-output hand harness is this PR's proof for the rig fixes, with no owed item for a test suite.
+- **Why:** Not stated by the operator. The arbiter's recommendation rested on: these are texts the operator reads and runs at the W3 ceremony, so the wording returns for approval; the redrafted §3.6 chain was measured under bash and zsh with stand-ins: every malformed or failed read is refused and leaves no record under the record's name, where the earlier text printed nothing and could leave a stale, empty or wrong-length record; and the harness runs the rig's own lines and turns red with each old line restored.
+- **Lands in:** #830 (reaches main with #759)
+- **Supersedes:** rr-w3-ceremony-fixes-8 (in part: the pre-R4b sticky-slot sentence, e2)
 
 ### rr-owed-filing-8 — no issuer-key overlap at the US move
 
@@ -919,7 +937,7 @@ Field meanings:
 
 - **Date:** 2026-11-06
 - **Decided by:** arbiter
-- **Status:** in force
+- **Status:** partly superseded by rr-t1-07-1
 - **Question:** #820's delta review, at its cap, found eight more items, among them: the PRD's pre-R4b sentence omitted its condition (e2), §10 spliced the unit's config path C unquoted into fsn1's root shell without requiring it absolute (e4), §3.6 had the operator type the config path that §10 derives (e5), and 8b never checked that the re-planted voucher left the cache (e6). How is each handled?
 - **Decision:**
   1. Arbiter: no MAJOR, and the small ones are fixed now with no further round. e2 states the condition (admitted on the old voucher with the service unreachable, then kept there). e4 requires an absolute C and quotes it in the remote command. e5 has §3.6 derive the path the same way §10 does. e6 adds a rehearsal assert and a re-run. e7 and e8 are wording fixes, e8 a dated note pointing at the T1-03 transcript. e1 is a false positive of the review workflow, and e3 is no defect if the committed texts equal the approved ones, checked by diff.

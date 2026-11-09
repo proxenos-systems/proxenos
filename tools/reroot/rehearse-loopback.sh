@@ -34,7 +34,8 @@
 #    admits it in neither slot, and the seat removes the withheld voucher;
 #    with the old voucher put back, B comp'd and the service reachable, it
 #    withholds it again and is admitted in B's slot (the boot refresh minted
-#    B's voucher); the kit's restore puts
+#    B's voucher), and the re-planted A voucher leaves its cache (removed or
+#    replaced); the kit's restore puts
 #    a seat back in A; agora's root + boot-snapshot swap LAST seats the
 #    switched seats as members of the boot slot B; removing A's comp row
 #    stops A's minting (W3's cutoff check).
@@ -119,8 +120,9 @@ entitlement_denied() { # endpoint, reason, from line
   tail -n +"$3" "$EVENTS" 2>/dev/null | jq -e --arg e "$1" --arg d "$2" \
     'select(.event == "entitlement_deny" and .endpoint_id == $e and .detail == $d)' >/dev/null
 }
-# The second file is absent or differs from the first.
-not_same_file() { ! cmp -s "$1" "$2"; }
+# The first file (the reference) is readable, and the second is absent or
+# differs from it: a missing reference is a failure, never a pass.
+not_same_file() { [ -r "$1" ] && ! cmp -s "$1" "$2"; }
 mark() { if [ -f "$EVENTS" ]; then echo $(($(wc -l < "$EVENTS") + 1)); else echo 1; fi; }
 # A seat log's line offset, and a fixed-string match on one line after it.
 seat_mark() { if [ -f "$RUN/seat$1.log" ]; then echo $(($(wc -l < "$RUN/seat$1.log") + 1)); else echo 1; fi; }
@@ -324,7 +326,13 @@ KIT2=$(find "$W/kits2" -maxdepth 1 -name 'mesh.*')
 "$KITS/seat-switch.sh" --state-dir "$W/seat2" --kit "$KIT2" --root-pub "$W/B/root-pub.sec1" \
   --snapshot "$W/B/snapshot-1.bin" --no-grant-set > "$RUN/kit2-switch.log"
 mv "$W/seat2/mesh/snapshot.bin" "$W/seat2/mesh/snapshot.bin.rig-bootstrap"
-cp "$KIT2"/displaced-switch-*/voucher "$W/seat2/mesh/voucher.b64" # the forgotten clear
+# A's voucher, as the switch moved it into the kit: resolved once for 8a and
+# 8b, and exactly one non-empty file, so neither step plants a wrong or empty one.
+A_VOUCHERS2=("$KIT2"/displaced-switch-*/voucher)
+{ [ "${#A_VOUCHERS2[@]}" -eq 1 ] && [ -s "${A_VOUCHERS2[0]}" ]; } \
+  || die "8: expected exactly one non-empty displaced voucher in $KIT2, found: ${A_VOUCHERS2[*]}"
+A_VOUCHER2=${A_VOUCHERS2[0]}
+cp "$A_VOUCHER2" "$W/seat2/mesh/voucher.b64" # the forgotten clear
 cp "$W/seat2/config.toml" "$RUN/seat2-config.reachable"
 sed "s|http://127.0.0.1:$ENT_PORT|http://127.0.0.1:9|" "$RUN/seat2-config.reachable" > "$W/seat2/config.toml"
 from=$(mark)
@@ -339,7 +347,6 @@ if allowed_in "$EP2" "$HASH_B" "$from"; then die "8a: seat2 reached slot B with 
 ok "8a: no admission in slot A or slot B after the restart"
 stop_seat 2
 cp "$RUN/seat2-config.reachable" "$W/seat2/config.toml"
-A_VOUCHER2=$(find "$KIT2" -path '*/displaced-switch-*/voucher' | head -n 1)
 cp "$A_VOUCHER2" "$W/seat2/mesh/voucher.b64" # forgotten again
 from=$(mark)
 log_from=$(seat_mark 2)

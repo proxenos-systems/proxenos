@@ -788,12 +788,17 @@ Measured on loopback after R4b (R4's rehearsal, step 8, re-run 2026-11-06,
 entitlement service unreachable, a seat restarted on the new root with the
 old voucher was denied `missing voucher` and admitted in neither slot (8a);
 with the new root comp'd and the service reachable, it withheld the old
-voucher again and was admitted in the new root's slot (8b). Before R4b, a
-seat admitted on the old voucher with the entitlement service unreachable
-(8a's case) stayed in the old root's slot: in R4b's own repro, a later
-new-root voucher did not move it within 20 s; with the service reachable it
-was admitted in the new root's slot instead (`future/0215`). The clear stays
-for older binaries and rollback.
+voucher again and was admitted in the new root's slot (8b). Before R4b
+(`future/0215`; not re-measured on this branch): in R4's rehearsal, with
+the entitlement service unreachable, a seat restarted on the new root with
+the old voucher was admitted in the old root's slot (8a); with the new root
+comp'd and the service reachable, the boot refresh minted the new-root
+voucher before the relay connected and the seat was admitted in the new
+root's slot (8b), an outcome that raced the refresh, not a rule; and in
+R4b's own repro, once a seat was admitted on the old voucher, a new-root
+voucher installed directly (`RelayAuthClient::set`) did not move it within
+20 s. Whether a slower refresh leaves a seat in the old root's slot was not
+measured. The clear stays for older binaries and rollback.
 Keep existing local secrets on that seat. Verify console
 access and offline copies on Thor, Odin and Mjolnir before moving any seat.
 OP installs the PBC production app, built from a pushed, CI-green
