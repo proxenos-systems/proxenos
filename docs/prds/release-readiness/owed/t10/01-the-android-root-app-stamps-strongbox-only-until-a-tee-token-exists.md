@@ -7,7 +7,9 @@
 > rr-android-build-1, 2026-11-09): the app is not released publicly on Google Play until a
 > TEE-held root key has its own custody token and every seat accepts it. Building the app, and
 > testing it on phones that have StrongBox, are not gated.
-> **Filed:** 2026-11-09 — the Android build's S0 plan (rr-android-s0); number assigned by proxenos-cf
+> **Filed:** 2026-11-09 — the Android root app's design session (the builder session named
+> rr-android-s0, which is a session name and not a ruling id; the gate is operator ruling
+> rr-android-build-1); number assigned by proxenos-cf
 
 ## The gap
 
