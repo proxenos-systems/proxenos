@@ -68,7 +68,7 @@
 
 **[32](./32-splice-batches-as-one-multi-patch-file.md)** splice batches as one multi-patch file per batch — Owed · design-input · cost.
 
-**[33](./33-a-long-lived-integration-branch-takes-main-weekly.md)** a long-lived integration branch takes main weekly — Fixed · hardening · cost. Fixed: 39b2deeae02ec6833f45e5a7c6a2cb9ddd5ea022 (2026-11-09) — `docs/parallel-batch-protocol.md` §"A long-lived integration branch takes main weekly": such a branch takes main at least once a week, and sooner when main merges build, release or lockfile inputs, by merge commit. Deviation: none. The rule follows the operator's 2026-11-06 decision that a week is the longest delay; the kickoff's "at most weekly" misphrased it. The operator approved the wording on 2026-11-09. No pin: a process rule with no reminder workflow, by the operator's decision.
+**[33](./33-a-long-lived-integration-branch-takes-main-weekly.md)** a long-lived integration branch takes main weekly — Fixed · hardening · cost. Fixed: 39b2deeae02ec6833f45e5a7c6a2cb9ddd5ea022 (2026-11-09) — `docs/parallel-batch-protocol.md` §"A long-lived integration branch takes main weekly": such a branch takes main at least once a week, and sooner when main merges build, release or lockfile inputs, by merge commit. Deviation: the kickoff's "at most weekly" became "at least once a week", to follow the operator's 2026-11-06 decision that a week is the longest delay; the operator approved the wording on 2026-11-09. No pin: a prose process rule has nothing executable to splice, and there is no reminder workflow, by the operator's decision.
 
 <!-- owed/release-readiness/t9/34: unfiled -->
 

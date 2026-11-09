@@ -5,7 +5,8 @@
 > **Owed-because:** cost
 > **Blocking:** **Gate BETA, outside distribution** (PRD DIST-2): before the first distribution
 > outside the PBC (external TestFlight, outside beta bundles), every beta relay runs in a US
-> region and the beta entitlement host has moved.
+> region and the beta entitlement host has moved. Its production part (the production
+> entitlement host and relays) closes at the `future/0325` redeploy (Gate RELEASE).
 > **Filed:** 2026-11-09 — the rr-owed-filing builder, from the operator's decisions of 2026-11-08 (scope widened that evening by the operator's picks and the arbiter's wording notes); the US-only beta relays by the operator's word of 2026-11-09; number assigned by proxenos-cf
 
 ## What is owed
@@ -45,7 +46,8 @@ The production key gets the same read at the `future/0325` redeploy.
    (`FORCED_REFRESH_MIN_INTERVAL_SECS = 600`, `crates/proxenos-mesh/src/supervisor.rs:1121`).
 5. A seat that stays stuck gets a proxd restart.
 
-Relays admit a voucher signed by ANY pinned issuer (`issuer_pubs`,
-`crates/proxenos-agora/src/config.rs:119-129`; admission under two pins is tested at
-`crates/proxenos-agora/src/access.rs:839-850`), so pinning both keys before the DNS repoint can
-avoid step 4's gap; that sequence has not been run live, and whether to use it is the plan's call.
+No key overlap, on either ring (operator, 2026-11-09): each relay switches to the new key alone,
+and step 4's gap is accepted. Relays could admit two pinned issuers (`issuer_pubs`,
+`crates/proxenos-agora/src/config.rs:119-129`; tested at `crates/proxenos-agora/src/access.rs:839-850`),
+but that overlap is not used. This matches `future/0325` step 4 (operator ruling, 2026-11-04),
+which removes the old key's file, with no overlap, for a possibly exposed key.

@@ -17,6 +17,6 @@ Counsel reviews two things:
 
 ## Bounds
 
-- That legal-pages change merges as a step before the first public TestFlight build, after
+- That legal-pages change merges as a step before the first external TestFlight build, after
   `owed/release-readiness/t13/64`. Counsel's review is not a condition of that merge.
 - This item gates the product's public launch only.

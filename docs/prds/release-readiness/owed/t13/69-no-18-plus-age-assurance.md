@@ -4,8 +4,8 @@
 > **Kind:** deferred-feature
 > **Owed-because:** cost
 > **Blocking:** **Gate RELEASE.** Not a line before the first external TestFlight build: external
-> TestFlight proceeds on the premise that TestFlight is outside Texas SB 2420, which counsel
-> confirms under `owed/release-readiness/t13/71`.
+> TestFlight proceeds on the premise that TestFlight is outside Texas SB 2420, a premise counsel
+> is to confirm under `owed/release-readiness/t13/71`, before the product's public launch.
 > **Filed:** 2026-11-09 — the rr-owed-filing builder, from the operator's decisions of 2026-11-08 and the arbiter's reading of TestFlight's place that evening; number assigned by proxenos-cf
 
 ## What is owed

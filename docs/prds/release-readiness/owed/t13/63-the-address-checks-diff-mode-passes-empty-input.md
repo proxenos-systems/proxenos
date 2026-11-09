@@ -32,8 +32,10 @@ piped into it. A later message and the PR body corrected the claim.
 
 ## Candidate fix (not built)
 
-The fix must tell no input apart from an empty diff. For example, the caller passes an explicit
-flag, or a range, when an empty diff is expected, and `--diff` refuses empty stdin otherwise.
+The fix must tell no input apart from an empty diff, and the pre-push hook cannot know ahead of
+time whether its range is empty. One shape: the hook passes the range (`--diff-range A..B`) and
+the script runs the pinned `git diff -U0` itself, so an empty result is a real empty diff, while
+`--diff` on stdin refuses empty input.
 Before choosing, check every caller, the pre-push hook and `.githooks/pre-push-table.sh`'s
 fixtures, for a legitimately empty diff: an empty push range, or a merge that changes no content.
 Add a self-test row for each arm.
