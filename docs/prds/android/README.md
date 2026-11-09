@@ -3,8 +3,8 @@
 > **Status:** PLANNED (design, 2026-11-09). The skeleton was written by the release-readiness
 > T10 session (Opus 5.5, 2026-11-08) from the research note
 > [`research-2026-11.md`](research-2026-11.md); the design session S0 (Fable 5.2) filled its
-> open blocks on 2026-11-09 from the operator's rulings rr-android-build-1, rr-android-s0-1
-> and rr-android-s0-2.
+> open blocks on 2026-11-09 from the operator's rulings rr-android-build-1, rr-android-s0-1,
+> rr-android-s0-2 and rr-android-s0-5.
 > No app code exists yet. The research note stays as written: where it and this file differ,
 > this file holds the decision.
 > **Track name:** open. Generation codenames are the operator's (`docs/naming.md`); this
@@ -304,11 +304,15 @@ classified `scripts/prose-grep.sh` sweep.
 
 ### Session plan
 
-Each session lands its own PR, in order, with no stacked PRs. The PRs go into `main`, except
-that S3 is based where the iOS app as built lives: `release-readiness/beta-2` until that
-branch merges into `main`, as the coordinator decides when S3 starts. S3 needs S1's crate on
-its base, and S4 needs S3's vectors on `main`; the coordinator carries each across with the
-integration branch's syncs before the dependent session starts. A session that pushes
+Each session lands its own PR, in order, with no stacked PRs. The PRs go into `main`, with one
+exception (operator ruling rr-android-s0-5). S3 is based on `release-readiness/beta-2`, where
+the iOS app as built lives. That branch takes `main` at least weekly, which brings S1's crate
+to it, but nothing goes the other way before the branch itself merges into `main`, and that
+merge has no date. So S3 ends with one small PR into `main` that carries only its fixture and
+vector files and the Rust tests that read them; the Swift edit reaches `main` with the branch.
+S2's move lands on `main`. One script that exists only on `release-readiness/beta-2`,
+`ios/tools/archive.sh`, names the shim's path in two lines and is corrected there with the
+next sync or right after it. A session that pushes
 a branch another session will continue opens its PR as a draft at the first push. An evidence
 record is collected only after every lane is green on the head it pins. No session starts a
 background loop without a stated end. Each session's kickoff is written by this design session
@@ -317,9 +321,9 @@ and amended by the session before it.
 | Session | Goal | Starts | Why the cut is here |
 |---|---|---|---|
 | S1 | The shared ceremony crate, pure part: decoder, baseline rules, preflight, diffs, rows | Now; its PR merges after W3 | It touches neither iOS nor the shim, so it does not wait for W3 |
-| S2 | The shim's move to a platform-neutral folder | After W3 | The move touches the iOS build and CI paths; it is mechanical and reviewed alone |
-| S3 | The render fixture grown, and Swift-emitted ceremony vectors; iOS judges first, then the crate | After W3 and S1 | It edits the iOS app's approval-screen code, so it is reviewed alone |
-| S4 | The staged signing plan and the JNI entry points; the DER to r‖s vector; the Android library build | After S2 and S3 | The first `unsafe` for Android; its own review |
+| S2 | The shim's move to a platform-neutral folder, on `main`; `ios/tools/archive.sh` on `release-readiness/beta-2` corrected with the next sync | After W3 | The move touches the iOS build and CI paths; it is mechanical and reviewed alone |
+| S3 | The render fixture grown, and Swift-emitted ceremony vectors; iOS judges first, then the crate. On `release-readiness/beta-2`, then one PR carrying the fixture, the vectors and their Rust tests to `main` | After W3 and S1 | It edits the iOS app's approval-screen code, so it is reviewed alone |
+| S4 | The staged signing plan and the JNI entry points; the DER to r‖s vector; the Android library build | After S2 and S3's PR into `main` | The first `unsafe` for Android; its own review |
 | S5 | The Android project: the StrongBox signer, the warning, detection and recovery screens, the `android` CI lane; device tests 1 to 8 | After S4 | The first session that needs the device; its results return Q2 to the operator |
 | S6 | The approval screen, a ceremony signed on the device from import to export, the egress check | After S5 | The approval surface is reviewed against the fixture, apart from custody |
 | S7 | The first build's close: device test 9, the evidence record, this file's as-built | After S6, on a green head | The record pins an accepted head |

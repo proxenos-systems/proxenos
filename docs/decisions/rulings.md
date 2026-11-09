@@ -84,6 +84,7 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
+| rr-android-s0-5 | 2026-11-09 | Operator: the Android sessions build on main, not on the release integration branch. The one session that must edit the iOS app as built runs on that branch and ends with a single PR into main carrying only its fixture and vector files and their Rust tests. [§](#rr-android-s0-5--the-android-sessions-build-on-main-and-one-sessions-test-files-cross-from-the-beta-branch-once) | #831 |
 | rr-android-s0-2 | 2026-11-09 | Operator: a root key made on a sideloaded Android build is the user's own risk; it may not survive a move to the Google Play build, and the session plan does not change for it. [§](#rr-android-s0-2--a-root-made-on-a-sideloaded-android-build-is-throwaway) | #831 |
 | rr-android-s0-1 | 2026-11-09 | Operator: greenlit the Android root app's design plan. The ceremony logic is a shared Rust crate under the gate, not a Kotlin port; the first build's key uses a time window opened by one prompt, to be ruled again after two device tests; the first build has no subscription and no network permission; the warning and loss text is approved as drafted. [§](#rr-android-s0-1--the-android-root-app-a-shared-rust-ceremony-crate-a-time-window-key-for-now-no-network-in-the-first-build) | #831 |
 | rr-android-build-1 | 2026-11-09 | Operator: the Android root app's first build keeps the root key in StrongBox only and refuses other phones, and a TEE custody token gates the public Google Play release; the binding is hand-written JNI glue in an FFI shim moved to a folder both apps share; a destroyed key means a new root and re-pairing, with a warning. [§](#rr-android-build-1--the-android-root-app-strongbox-only-at-first-jni-glue-in-a-shared-shim-a-destroyed-key-means-a-new-root) | #831 |
@@ -481,6 +482,17 @@ Field meanings:
 - **Lands in:** #NNN
 - **Supersedes:** none | <id>
 -->
+
+### rr-android-s0-5 — the Android sessions build on main, and one session's test files cross from the beta branch once
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The Android session plan put one session (the render fixture grown and the Swift-emitted ceremony vectors, which edits the iOS app's approval-screen code) on `release-readiness/beta-2`, where the iOS app as built lives, and the sessions after it on main, which need that session's vector files. The plan said the coordinator would carry them across with the integration branch's syncs, but syncs go from main to that branch only, and the branch's own merge into main has no date. Should the Android sessions build on the integration branch instead of main?
+- **Decision:** No. The Android sessions build on main. The session that edits the iOS app runs on `release-readiness/beta-2` and ends with one small PR into main that carries only its fixture and vector files and the Rust tests that read them; its Swift edit reaches main with the branch. The shim's move lands on main, and the one script that exists only on the integration branch and names the shim's path is corrected there with the next sync or right after it. The earlier ruling that the shared crate's first session builds on main at once is unchanged.
+- **Why:** The operator chose the recommended option without adding reasons. The reasons on record are the builder's: one file set crosses once, and main, where the gate and the queue run, holds the Android code as it is written; building everything on the integration branch would put a new crate, the shim's move and an Android project on the branch the iOS release is cut from, and keep them off main until a merge with no date.
+- **Lands in:** #831
+- **Supersedes:** none
 
 ### rr-android-s0-2 — a root made on a sideloaded Android build is throwaway
 
