@@ -4666,6 +4666,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   ways, read what moved in `noq*` and `iroh-relay`, and show that the new
   version interoperates with the fleet's deployed seats and relays (panoptest
   `iroh-interop-matrix`, `tools/iroh-interop`, re-pinned to the two versions).
+- **The mesh endpoint resolves names through the system's nameservers only:
+  iroh's public resolver fallback is off, and a system resolver failure is a
+  resolution failure.**
 - **The relay ceiling is enforced seat-side (byzantion/5.3, ADR 0019).** A
   seat's effective relay set = the snapshot's authorized set ∩
   `relay_selection` (absent = all-authorized — the transparency default;

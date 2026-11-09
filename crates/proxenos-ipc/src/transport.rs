@@ -591,6 +591,19 @@ impl IrohTransport {
             .secret_key(secret)
             .alpns(alpns)
             .relay_mode(relay)
+            // owed/release-readiness/t13/66: system nameservers ONLY. iroh's
+            // default resolver keeps a tier of public resolvers (Cloudflare,
+            // Google, Quad9) behind the system's and asks them once the
+            // system's fail — a relay's hostname, from this seat's address,
+            // sent to a third party nobody chose. With the tier off a system
+            // resolver failure is a resolution failure: relayed paths wait
+            // for DNS, direct paths are unaffected.
+            .dns_resolver(
+                iroh::dns::DnsResolver::builder()
+                    .with_system_defaults()
+                    .disable_fallback()
+                    .build(),
+            )
             .hooks(admission);
         if let Some(service_name) = lan_discovery {
             builder = builder.address_lookup(
@@ -1428,6 +1441,84 @@ mod tests {
             .unwrap();
         let denied = try_roundtrip(&b, a.local_id(), &a.bound_sockets()).await;
         assert!(denied.is_err(), "deny-all boot posture admitted a peer");
+    }
+
+    /// What the endpoint's resolver would query, as its `Debug` prints it.
+    fn resolver_shape(transport: &IrohTransport) -> String {
+        let endpoint = transport.current();
+        format!(
+            "{:?}",
+            endpoint
+                .dns_resolver()
+                .expect("a live endpoint has a resolver")
+        )
+    }
+
+    /// owed/release-readiness/t13/66: the endpoint's resolver reads the
+    /// system's nameservers and has NO fallback tier, on the first bind and
+    /// on a rebind (one constructor serves both).
+    ///
+    /// Read through `Debug` because iroh exposes no nameserver getter. The two
+    /// POSITIVE anchors are the pin; they also make an upstream change to the
+    /// `Debug` shape fail here rather than pass unseen. Not observed: that the
+    /// system read yields a nameserver on this host (the ignored test below).
+    #[tokio::test]
+    async fn the_endpoint_resolver_has_no_public_fallback() {
+        let empty = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let t = IrohTransport::bind_local(
+            random_secret(),
+            vec![ALPN.to_vec()],
+            AdmissionHook::new(empty),
+        )
+        .await
+        .unwrap();
+        let first = resolver_shape(&t);
+        t.rebind(RelayMode::Disabled).await.unwrap();
+        let rebound = resolver_shape(&t);
+
+        for (which, shape) in [("bind", first), ("rebind", rebound)] {
+            assert!(
+                shape.contains("use_system_config: true"),
+                "{which}: the resolver does not read the system configuration: {shape}"
+            );
+            assert!(
+                shape.contains("fallback_nameservers: []"),
+                "{which}: the resolver has a fallback tier: {shape}"
+            );
+            for public in ["1.1.1.1", "8.8.8.8", "9.9.9.9"] {
+                assert!(
+                    !shape.contains(public),
+                    "{which}: the resolver names the public resolver {public}: {shape}"
+                );
+            }
+        }
+    }
+
+    /// The positive half of t13/66: with the fallback off, a name resolves
+    /// only if the system read yielded a nameserver that answers. Ignored
+    /// because it queries the host's real nameservers; run by hand on each OS
+    /// (`--run-ignored only`), cited in the T13p record.
+    #[tokio::test]
+    #[ignore = "queries the host's system nameservers for a public name"]
+    async fn the_endpoint_resolver_resolves_through_the_system_nameservers() {
+        let empty = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let t = IrohTransport::bind_local(
+            random_secret(),
+            vec![ALPN.to_vec()],
+            AdmissionHook::new(empty),
+        )
+        .await
+        .unwrap();
+        let endpoint = t.current();
+        let addrs: Vec<_> = endpoint
+            .dns_resolver()
+            .expect("a live endpoint has a resolver")
+            .lookup_ipv4_ipv6("example.com", Duration::from_secs(10))
+            .await
+            .expect("the system nameservers resolve a public name")
+            .collect();
+        assert!(!addrs.is_empty(), "the lookup returned no address");
+        println!("example.com resolved to {addrs:?}");
     }
 
     #[tokio::test]

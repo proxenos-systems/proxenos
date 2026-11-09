@@ -84,6 +84,9 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
+| rr-rust-privacy-3 | 2026-11-09 | Operator: the mesh endpoint's name resolution is normative text, a mesh-rules headline and an invariants bullet: system nameservers only, iroh's public resolver fallback off, a system resolver failure a resolution failure. [§](#rr-rust-privacy-3--the-mesh-endpoint-resolves-names-through-the-system-nameservers-only) | (this PR) |
+| rr-rust-privacy-2 | 2026-11-09 | Spent. Operator: the proof for owed t13/66 is the Linux capture on odin. macOS and Windows rest on the all-lane pin plus a test run by hand on one seat of each OS, showing the fixed build resolves a name through the system's nameservers; no machine's DNS is changed for a proof. | (this PR) |
+| rr-rust-privacy-1 | 2026-11-09 | Spent. Operator: greenlit the plan for owed t13/66 and t13/67 as one PR into main carrying both items. The desktop-app capture is replaced by the fact that the app links no resolver. | (this PR) |
 | rr-t10-android-3 | 2026-11-09 | Operator: the Android root app's minimum is Android 11 (API 30). Custody is stamped from `getSecurityLevel()` from API 31, and on API 30 from the StrongBox request's outcome plus `isInsideSecureHardware()`, refusing a key outside secure hardware. [§](#rr-t10-android-3--the-android-minimum-is-api-30-with-two-path-custody-stamping) | #825 |
 | rr-owed-filing-8 | 2026-11-09 | Operator: no issuer-key overlap on either ring at the US move. Each relay switches to the new key alone, and the gap in new relay connections is accepted. [§](#rr-owed-filing-8--no-issuer-key-overlap-at-the-us-move) | #827 |
 | rr-owed-filing-5 | 2026-11-09 | Operator: REL-2's home re-number and scrub gate the repository going public, not an external TestFlight build; REL-2's order stands unchanged. [§](#rr-owed-filing-5--rel-2s-re-number-and-scrub-gate-the-repository-going-public) | #827 |
@@ -478,6 +481,17 @@ Field meanings:
 - **Lands in:** #NNN
 - **Supersedes:** none | <id>
 -->
+
+### rr-rust-privacy-3 — the mesh endpoint resolves names through the system nameservers only
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Owed t13/66 turns off iroh's public DNS resolver fallback in the mesh endpoint. Should that rule also be normative text (a headline in the mesh rules and a bullet in the invariants), or code and its pinning test only?
+- **Decision:** Normative text, with the proposed sentence taken as worded: the endpoint resolves names through the system's nameservers only, the public resolver fallback is off, and a system resolver failure is a resolution failure. Any other word added to either file goes back to the operator.
+- **Why:** The reason given with the option: an iroh version move could turn the default back on. The pin would catch that, and the text says why the fallback must stay off.
+- **Lands in:** (this PR)
+- **Supersedes:** none
 
 ### rr-owed-filing-8 — no issuer-key overlap at the US move
 
