@@ -127,23 +127,23 @@
 
 **[62](./62-the-release-path-hooks-remaining-spelling-and-consistency-gaps.md)** the release-path hook's remaining spelling and consistency gaps — Owed · hardening · low · later-phase.
 
-<!-- owed/release-readiness/t13/63: unfiled -->
+**[63](./63-the-address-checks-diff-mode-passes-empty-input.md)** the address check's `--diff` mode passes empty input — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t13/64: unfiled -->
+**[64](./64-public-relays-and-entitlement-hosts-move-to-us-regions.md)** public relays and the entitlement hosts move to US regions — Owed · deferred-feature · cost.
 
-<!-- owed/release-readiness/t13/65: unfiled -->
+**[65](./65-public-relay-logging-and-metrics.md)** public-relay logging and metrics — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/66: unfiled -->
+**[66](./66-irohs-public-dns-fallback-is-on.md)** iroh's public DNS resolver fallback is on — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/67: unfiled -->
+**[67](./67-entitlementd-never-deletes-ended-subscription-rows.md)** entitlementd never deletes ended subscription rows — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/68: unfiled -->
+**[68](./68-the-subscription-view-omits-the-period-and-renewal-terms.md)** the subscription view omits the period and the renewal terms — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t13/69: unfiled -->
+**[69](./69-no-18-plus-age-assurance.md)** no 18+ age assurance — Owed · deferred-feature · cost.
 
-<!-- owed/release-readiness/t13/70: unfiled -->
+**[70](./70-the-beta-docs-privacy-text-has-drifted.md)** the beta docs' privacy text has drifted — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t13/71: unfiled -->
+**[71](./71-counsel-reviews-the-terms-and-privacy-text.md)** counsel reviews the terms and privacy text — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t13/72: unfiled -->
 
@@ -162,5 +162,25 @@
 <!-- owed/release-readiness/t13/79: unfiled -->
 
 <!-- owed/release-readiness/t13/80: unfiled -->
+
+<!-- owed/release-readiness/t13/81: unfiled -->
+
+<!-- owed/release-readiness/t13/82: unfiled -->
+
+<!-- owed/release-readiness/t13/83: unfiled -->
+
+<!-- owed/release-readiness/t13/84: unfiled -->
+
+<!-- owed/release-readiness/t13/85: unfiled -->
+
+<!-- owed/release-readiness/t13/86: unfiled -->
+
+<!-- owed/release-readiness/t13/87: unfiled -->
+
+<!-- owed/release-readiness/t13/88: unfiled -->
+
+<!-- owed/release-readiness/t13/89: unfiled -->
+
+<!-- owed/release-readiness/t13/90: unfiled -->
 
 <!-- tracker:index:end -->
