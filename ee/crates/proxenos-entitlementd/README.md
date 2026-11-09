@@ -233,7 +233,7 @@ docker compose exec entitlementd proxenos-entitlementd comp list
 docker compose exec entitlementd proxenos-entitlementd root delete <hash> --yes
 ```
 
-A row is not held once this service has stored anything Apple signed about it at or after its period end. That includes a row its own mesh marked `active` again by presenting a strictly newer copy of an ended purchase. It also means that under a host clock 180 days fast, a subscription in Apple's billing retry whose phone presented again in that window can be deleted; it returns when the subscriber taps Restore. The sweep cannot protect what this service was never told. A subscription that lapsed and then resumed at Apple, when no Apple event since the resume has reached this service, has a row that looks ended: it is deleted at its 180 days and returns when the subscriber taps Restore. And a row whose renewal never reached this service is judged by the period it last stored, so after its `EXPIRED` it can be deleted sooner than 180 days after the real end, never later.
+A row is not held once this service has stored anything Apple signed about it at or after its period end. That includes a row its own mesh marked `active` again by presenting a strictly newer copy of an ended purchase. It also means that under a host clock 180 days fast, a subscription in Apple's billing retry can be deleted once this service has stored anything Apple signed about it at or after its period end (such as its phone presenting again, or a renewal-status change); it returns when the subscriber taps Restore. The sweep cannot protect what this service was never told. A subscription that lapsed and then resumed at Apple, when no Apple event since the resume has reached this service, has a row that looks ended: it is deleted at its 180 days and returns when the subscriber taps Restore. And a row whose renewal never reached this service is judged by the period it last stored, so after its `EXPIRED` it can be deleted sooner than 180 days after the real end, never later.
 
 A dated `comp` grant has no `inactive` state and is not protected this way: a
 clock 180 days ahead deletes it, and `comp add` restores it.
@@ -249,7 +249,8 @@ this.
 **What a delete leaves behind.** Every connection sets `secure_delete`, so
 SQLite zeroes a deleted row's bytes in the database file, indexes included,
 and each sweep and each operator delete then empties the write-ahead log,
-which held the older page images. Two limits: bytes freed by a build from
+which held the older page images, and says so when it could not (the next
+daily sweep tries again). Two limits: bytes freed by a build from
 before this rule were not zeroed and stay until that page is reused, and
 nothing here reaches below SQLite (the filesystem, the disk, a host snapshot).
 

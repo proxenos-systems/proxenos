@@ -535,6 +535,9 @@ pub enum RootDelete {
         rows: u64,
         /// How many of them entitled at the time.
         live: u64,
+        /// Whether the write-ahead log was emptied afterwards (see
+        /// [`SweepOutcome::wal_truncated`]).
+        wal_truncated: bool,
     },
     /// Nothing was deleted: the root holds rows that entitle right now and the
     /// caller did not ask to include them.
@@ -1061,29 +1064,38 @@ impl SqliteSubscriptionRepo {
 
     /// Hard-delete a root's comp rows (comp rows carry no billing history —
     /// the operator is the record; app_store rows are never touched here).
-    /// Returns the number removed.
+    /// Returns the number removed. The caller follows it with
+    /// [`Self::truncate_wal`] and reports that result (`comp remove` does).
     pub async fn delete_comp_rows(&self, root_pub_hash: &str) -> Result<u64, StoreError> {
         let result =
             sqlx::query("DELETE FROM subscriptions WHERE rail = 'comp' AND root_pub_hash = ?")
                 .bind(root_pub_hash)
                 .execute(&self.pool)
                 .await?;
-        self.truncate_wal().await?;
         Ok(result.rows_affected())
     }
 
     /// Empty the write-ahead log, so the page images it holds from before a
     /// delete are gone too. `secure_delete` zeroes the database file only.
     ///
-    /// Returns whether the log was emptied: SQLite reports `busy` when a
-    /// reader still holds it after the busy timeout, and nothing is lost then
-    /// but the truncation — every sweep runs this again.
-    async fn truncate_wal(&self) -> Result<bool, StoreError> {
-        let row = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+    /// Returns whether the log was emptied, and never fails its caller: it
+    /// runs AFTER a delete has committed, so an error here must not turn a
+    /// delete that happened into one that reads as failed. SQLite reports
+    /// `busy` when a reader still holds the log after the busy timeout; that
+    /// and a checkpoint error both return `false` (the error is logged), and
+    /// nothing is lost but the truncation — every sweep runs this again.
+    pub async fn truncate_wal(&self) -> bool {
+        let checkpoint = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
             .fetch_one(&self.pool)
-            .await?;
-        let busy: i64 = row.try_get(0)?;
-        Ok(busy == 0)
+            .await
+            .and_then(|row| row.try_get::<i64, _>(0));
+        match checkpoint {
+            Ok(busy) => busy == 0,
+            Err(error) => {
+                tracing::warn!(%error, "the write-ahead log checkpoint failed");
+                false
+            }
+        }
     }
 
     /// The retention sweep (owed/release-readiness/t13/67): delete every row
@@ -1096,40 +1108,31 @@ impl SqliteSubscriptionRepo {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         // The NULL filter is not the rule (a row with no period end is `Keep`
         // there too); it only spares reading rows that can never be due.
-        let rows = sqlx::query(
-            "SELECT id, rail, status, current_period_end, last_event_signed_date \
-             FROM subscriptions WHERE current_period_end IS NOT NULL",
-        )
+        let rows = sqlx::query(&format!(
+            "SELECT {SUBSCRIPTION_COLUMNS} FROM subscriptions \
+             WHERE current_period_end IS NOT NULL"
+        ))
         .fetch_all(&mut *tx)
         .await?;
 
         let mut outcome = SweepOutcome::default();
         for row in &rows {
-            let id: i64 = row.try_get("id")?;
-            let rail_str: String = row.try_get("rail")?;
-            let rail = Rail::parse(&rail_str)
-                .ok_or(StoreError::UnknownDiscriminant { id, column: "rail" })?;
-            let status_str: String = row.try_get("status")?;
-            let status =
-                SubscriptionStatus::parse(&status_str).ok_or(StoreError::UnknownDiscriminant {
-                    id,
-                    column: "status",
-                })?;
+            let row = row_to_subscription(row)?;
             match retention(
-                rail,
-                status,
-                row.try_get("current_period_end")?,
-                row.try_get("last_event_signed_date")?,
+                row.rail,
+                row.status,
+                row.current_period_end,
+                row.last_event_signed_date,
                 now_unix,
             ) {
                 Retention::Keep => {}
                 Retention::HeldStillActive => outcome.held_still_active += 1,
                 Retention::Delete => {
                     sqlx::query("DELETE FROM subscriptions WHERE id = ?")
-                        .bind(id)
+                        .bind(row.id)
                         .execute(&mut *tx)
                         .await?;
-                    match rail {
+                    match row.rail {
                         Rail::AppStore => outcome.deleted_app_store += 1,
                         Rail::Comp => outcome.deleted_comp += 1,
                     }
@@ -1137,7 +1140,7 @@ impl SqliteSubscriptionRepo {
             }
         }
         tx.commit().await?;
-        outcome.wal_truncated = self.truncate_wal().await?;
+        outcome.wal_truncated = self.truncate_wal().await;
         Ok(outcome)
     }
 
@@ -1176,10 +1179,10 @@ impl SqliteSubscriptionRepo {
             .await?
             .rows_affected();
         tx.commit().await?;
-        self.truncate_wal().await?;
         Ok(RootDelete::Deleted {
             rows: deleted,
             live,
+            wal_truncated: self.truncate_wal().await,
         })
     }
 }

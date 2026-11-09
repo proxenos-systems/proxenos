@@ -614,10 +614,19 @@ async fn run_comp(db: PathBuf, cmd: CompCmd) -> anyhow::Result<()> {
         CompCmd::Remove { root_pub_hash } => {
             let removed = comp::remove(&repo, &root_pub_hash).await?;
             println!("removed {removed} comp row(s)");
+            if removed > 0 && !repo.truncate_wal().await {
+                eprintln!("{WAL_NOT_EMPTIED}");
+            }
         }
     }
     Ok(())
 }
+
+/// What an operator delete says when the rows are gone from the database file
+/// but the write-ahead log could not be emptied behind them.
+const WAL_NOT_EMPTIED: &str = "note: the rows are deleted, but the write-ahead log was not emptied \
+     (the running service held it); it still holds their earlier bytes until the service\'s \
+     next daily sweep empties it";
 
 async fn run_root(db: PathBuf, cmd: RootCmd) -> anyhow::Result<()> {
     let RootCmd::Delete {
@@ -660,8 +669,15 @@ async fn run_root(db: PathBuf, cmd: RootCmd) -> anyhow::Result<()> {
     }
 
     match repo.delete_root_rows(&root, include_live, now).await? {
-        RootDelete::Deleted { rows, live } => {
+        RootDelete::Deleted {
+            rows,
+            live,
+            wal_truncated,
+        } => {
             println!("deleted {rows} row(s) for this root ({live} were live)");
+            if rows > 0 && !wal_truncated {
+                eprintln!("{WAL_NOT_EMPTIED}");
+            }
             Ok(())
         }
         RootDelete::RefusedLive { live } => anyhow::bail!(

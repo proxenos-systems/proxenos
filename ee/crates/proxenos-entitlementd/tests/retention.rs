@@ -296,7 +296,14 @@ async fn root_delete_refuses_a_live_row_without_the_flag() {
         .delete_root_rows(&root('a'), true, now)
         .await
         .expect("delete");
-    assert_eq!(deleted, RootDelete::Deleted { rows: 3, live: 1 });
+    assert_eq!(
+        deleted,
+        RootDelete::Deleted {
+            rows: 3,
+            live: 1,
+            wal_truncated: true
+        }
+    );
     assert!(
         repo.rows_for_root(&root('a'))
             .await
@@ -317,13 +324,27 @@ async fn root_delete_takes_ended_rows_without_the_second_flag() {
         .delete_root_rows(&root('a'), false, END)
         .await
         .expect("delete");
-    assert_eq!(deleted, RootDelete::Deleted { rows: 1, live: 0 });
+    assert_eq!(
+        deleted,
+        RootDelete::Deleted {
+            rows: 1,
+            live: 0,
+            wal_truncated: true
+        }
+    );
 
     let nothing = repo
         .delete_root_rows(&root('a'), false, END)
         .await
         .expect("delete");
-    assert_eq!(nothing, RootDelete::Deleted { rows: 0, live: 0 });
+    assert_eq!(
+        nothing,
+        RootDelete::Deleted {
+            rows: 0,
+            live: 0,
+            wal_truncated: true
+        }
+    );
 }
 
 /// The loop `serve` spawns sweeps at once, without waiting a full interval:
@@ -558,4 +579,59 @@ async fn a_renewal_seen_only_through_a_status_change_keeps_its_row() {
         (0, 1)
     );
     assert_eq!(ids(&repo).await, vec![id]);
+}
+
+/// The operator's deletes leave no bytes either. `root delete` empties the
+/// log itself, so its row's bytes are gone as soon as it returns; `comp
+/// remove`'s bytes are gone once the command's own truncation has run.
+#[tokio::test]
+async fn an_operator_delete_leaves_no_bytes_in_the_store_files() {
+    let (dir, repo) = temp_repo().await;
+    let db = dir.path().join("test.db");
+    let deleted_root = "0ddba11c".repeat(8);
+    let comp_root = "c0ffee11".repeat(8);
+    let marked_txn = "7300000000000077";
+    bind(&repo, &root('b'), "txn-neighbour", END).await;
+    bind(&repo, &deleted_root, marked_txn, END).await;
+    repo.insert_comp(&comp_root, Some(END), 1_000)
+        .await
+        .expect("comp");
+
+    let before = store_bytes(&db);
+    for marker in [deleted_root.as_str(), comp_root.as_str(), marked_txn] {
+        assert!(contains(&before, marker), "instrument: {marker} not found");
+    }
+
+    // `root delete`: nothing else truncates the log before the bytes are read.
+    let outcome = repo
+        .delete_root_rows(&deleted_root, true, END - 1)
+        .await
+        .expect("delete");
+    assert_eq!(
+        outcome,
+        RootDelete::Deleted {
+            rows: 1,
+            live: 1,
+            wal_truncated: true
+        }
+    );
+    let after_root_delete = store_bytes(&db);
+    for marker in [deleted_root.as_str(), marked_txn] {
+        assert!(
+            !contains(&after_root_delete, marker),
+            "{marker} is still in the files after root delete"
+        );
+    }
+    assert!(
+        contains(&after_root_delete, &comp_root),
+        "instrument: the comp row should still be there"
+    );
+
+    // `comp remove`, as the command runs it: the delete, then the truncation.
+    assert_eq!(repo.delete_comp_rows(&comp_root).await.expect("remove"), 1);
+    assert!(repo.truncate_wal().await);
+    assert!(
+        !contains(&store_bytes(&db), &comp_root),
+        "the comp row's root hash is still in the files"
+    );
 }

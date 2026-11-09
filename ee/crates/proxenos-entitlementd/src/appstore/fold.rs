@@ -29,8 +29,9 @@
 //!    keeps what they paid for until `current_period_end`. "Cancellation stops
 //!    minting" is realized by the `EXPIRED` that follows (≈5 minutes later under
 //!    accelerated sandbox renewals, a month later in production). It CAN
-//!    advance the period: its transaction is the subscription's latest, and
-//!    when that names a later period than the row holds, the period is folded
+//!    advance the period of an ACTIVE row: its transaction is the
+//!    subscription's latest, and when that names a later period than the row
+//!    holds, the period is folded
 //!    with the stamp (a stamp that would advance the row is never stored
 //!    without its period).
 //! 3. **Ordering is by the transaction's own `signedDate`, and it governs what
@@ -226,12 +227,7 @@ pub fn fold(event: &NotificationEvent, row: Option<&Subscription>) -> RowMutatio
             },
             Some(expires_ms) => {
                 let current_period_end = expires_ms.div_euclid(1000);
-                // The SAME rule as `store::period_advances`. The two must agree:
-                // one writer resetting the rebind budget on a different notion
-                // of "advance" than the other is a revenue drift.
-                let advances = row
-                    .current_period_end
-                    .is_none_or(|prior| current_period_end > prior);
+                let advances = advances_past(row, current_period_end);
                 let renew = || RowMutation::Renew {
                     current_period_end,
                     plan: transaction.product_id.clone(),
@@ -272,30 +268,34 @@ pub fn fold(event: &NotificationEvent, row: Option<&Subscription>) -> RowMutatio
         //
         // But the transaction it carries is the subscription's LATEST one, so it
         // can name a period the row has not folded yet (the DID_RENEW it
-        // followed is still in Apple's retries, or was lost). Stamping the row
-        // without that period would leave a stamp dated after the row's own
+        // followed is still in Apple's retries, or was lost). Stamping an ACTIVE
+        // row without that period would leave a stamp dated after the row's own
         // period end on a subscription that is paid up — and the retention
         // sweep reads exactly that as "ended, by Apple's clock"
-        // (`store::retention`). So a fresher event that carries a later period
-        // folds the period too. The rule this keeps: no stamp that would advance
-        // the row is stored without the period its artifact carries (a
-        // deactivation aside: that row is deleted on its stored period).
+        // (`store::retention`). So on an active row a fresher event that
+        // carries a later period folds the period too: no stamp that would
+        // advance an active row is stored without the period its artifact
+        // carries.
+        //
+        // An INACTIVE row is only touched, as before. This type says nothing
+        // about whether a subscription Apple ended has started again, so it
+        // must not revive one (and refill its rebind budget): that takes a
+        // `SUBSCRIBED`, a `DID_RENEW` or the phone presenting the purchase.
         kind::DID_CHANGE_RENEWAL_STATUS => {
-            let carried = transaction
+            let carried_later = transaction
                 .expires_date
-                .map(|expires_ms| expires_ms.div_euclid(1000));
-            // The SAME advance rule as the renewal arm above and as
-            // `store::period_advances`.
-            let advanced =
-                carried.filter(|end| row.current_period_end.is_none_or(|prior| *end > prior));
-            match (fresher, advanced) {
-                (true, Some(current_period_end)) => RowMutation::Renew {
-                    current_period_end,
-                    plan: transaction.product_id.clone(),
-                    last_event_signed_date: stamp,
-                },
-                (true, None) => RowMutation::Touch,
-                (false, _) => stale(),
+                .map(|expires_ms| expires_ms.div_euclid(1000))
+                .filter(|end| advances_past(row, *end));
+            match (fresher, carried_later, row.status) {
+                (true, Some(current_period_end), SubscriptionStatus::Active) => {
+                    RowMutation::Renew {
+                        current_period_end,
+                        plan: transaction.product_id.clone(),
+                        last_event_signed_date: stamp,
+                    }
+                }
+                (true, _, _) => RowMutation::Touch,
+                (false, _, _) => stale(),
             }
         }
         _ => RowMutation::None {
@@ -304,10 +304,18 @@ pub fn fold(event: &NotificationEvent, row: Option<&Subscription>) -> RowMutatio
     }
 }
 
+/// Does a period ending at `end` advance past the one `row` holds?
+///
+/// The SAME rule as `store::period_advances`, and the fold's one copy of it.
+/// The two must agree: one writer resetting the rebind budget on a different
+/// notion of "advance" than the other is a revenue drift.
+fn advances_past(row: &Subscription, end: i64) -> bool {
+    row.current_period_end.is_none_or(|prior| end > prior)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::SubscriptionStatus;
 
     const SIGNED_MS: i64 = 1_750_000_000_000;
     const EXPIRES_MS: i64 = 1_760_000_000_000;
@@ -411,8 +419,8 @@ mod tests {
     }
 
     /// A renewal-status change carries the subscription's LATEST transaction.
-    /// When that names a later period than the row holds (the `DID_RENEW` it
-    /// followed has not been folded), the period is folded with the stamp:
+    /// When that names a later period than an ACTIVE row holds (the `DID_RENEW`
+    /// it followed has not been folded), the period is folded with the stamp:
     /// a stamp that would advance the row is never stored without the period
     /// its artifact carries, which is what the retention sweep's hold relies on. It still never
     /// deactivates, and a stale one still writes nothing.
@@ -439,10 +447,11 @@ mod tests {
         assert!(behind.current_period_end < Some(EXPIRES_MS / 1000));
         assert_eq!(decide(&behind), folded);
 
-        // An inactive row is no different: Apple names a later period.
+        // An INACTIVE row is only touched: this type never revives a row
+        // Apple ended, whatever period its transaction names.
         let mut lapsed = row(Some(SIGNED_MS - 1));
         lapsed.status = SubscriptionStatus::Inactive;
-        assert_eq!(decide(&lapsed), folded);
+        assert_eq!(decide(&lapsed), RowMutation::Touch);
 
         // Not newer than what the row folded: nothing is written, no stamp.
         assert_eq!(
