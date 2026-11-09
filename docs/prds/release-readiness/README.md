@@ -178,6 +178,9 @@ Windows seat is source-only, and the tester notice says so.
 **Before outside distribution — the first external TestFlight build, or a
 beta bundle for anyone outside the PBC.** Gate BETA, and done when:
 
+An item on this list counts as done only when every artifact or host an
+outside user reaches runs a build that holds it.
+
 - **DIST-1** `owed/release-readiness/t13/59` is Fixed: the proxd bundles and
   the Linux AppImage ship every third-party licence text (rr-licence-1).
 - **DIST-2** `owed/release-readiness/t13/64`'s beta part is done: every
@@ -189,9 +192,9 @@ beta bundle for anyone outside the PBC.** Gate BETA, and done when:
   purged, unless an open owed item or a W2 or W3 step still reads them,
   which t13/65 then names.
 - **DIST-4** `owed/release-readiness/t13/66` is Fixed: iroh's public DNS
-  fallback is off on desktop and proxd.
-- **DIST-5** `owed/release-readiness/t13/67` is Fixed: entitlementd prunes
-  ended subscription rows and expired comp rows.
+  fallback is off in proxd and the agora. The desktop app links no resolver.
+- **DIST-5** `owed/release-readiness/t13/67` is Fixed: entitlementd deletes
+  ended subscription rows and expired comp rows after 180 days.
 - **DIST-6** `owed/release-readiness/t13/68` is Fixed: the subscription
   screen shows the period beside the price, and the renewal and cancel
   terms.
@@ -397,16 +400,17 @@ Other tracks carry their own inventories in their PRDs.
 
 | Stream | What's in it | Where it flows | Where it's stored | Retention (how long; what ends it) |
 |---|---|---|---|---|
-| Beta subscription rows | root-pub hash, `originalTransactionId`, environment Sandbox, status, rebind bookkeeping | Proxenos Root (beta) → beta entitlementd; Apple → the notification route | the `entitlement-beta-data` SQLite volume | Until the beta ring is decommissioned; the volume is destroyed ≤ 30 days after the beta ends |
-| Beta comp rows | a tester's root hash, `--until` | the operator's on-box `comp` CLI | same volume | Until `--until` (≤ 90 days) or `comp remove` |
+| Beta subscription rows | root-pub hash, `originalTransactionId`, environment Sandbox, status, rebind bookkeeping | Proxenos Root (beta) → beta entitlementd; Apple → the notification route | the `entitlement-beta-data` SQLite volume | 180 days after the paid period ends (the retention sweep; a row still marked active whose newest Apple-signed event is dated before its period end is held until the operator deletes it); the volume is destroyed ≤ 30 days after the beta ends |
+| Beta comp rows | a tester's root hash, `--until` | the operator's on-box `comp` CLI | same volume | 180 days after `--until` (≤ 90 days), or `comp remove` |
 | Tester ↔ root-hash mapping | a name or email beside a hash | tester → operator | the operator's notes, never the repository | Ends with the beta |
 | Beta box access and notification logs | client IP (via the proxy), routes, JWS lifecycle events | Caddy and the container log | the entitlement host | Docker log rotation set in `compose.beta.yaml` (`max-size` / `max-file`; R3 sets and states the values) |
 | Beta relay (agora-beta) | slots in RAM; `events.jsonl` with endpoint ids and root hashes | seats → the beta relay | RAM; the events file | RAM: process lifetime. Events file: the same rotation as production — H14 until R3 reads fsn1's setting |
 | TestFlight | tester identities, crash logs, feedback screenshots | device → Apple | Apple | Apple's policy; the app adds no analytics |
 | New sandbox fixtures | JWS for the refund and expired lifecycles | App Store Server API → the repository | `ee/crates/proxenos-entitlementd/tests/fixtures/appstore/` | Permanent; sandbox ids only, never a key |
 | Production DB archive | the throwaway rehearsal rows and the house comp row | box → the operator's archive | the operator's archive | Until RELEASE, then deleted |
-| Production DB backup | the house root's `--until never` comp row | box → the operator's backup | the operator's backup | Rolling; replaced at each backup, deleted at decommission |
 | Re-root identity map and rollback kits | verified old/new seat ids and public keys; old config, certs and snapshots; any existing local secrets stay local | coordinator and operator → each seat's local kit | operator notes and access-restricted per-seat files, never the repository | Keep through W4 and any rollback; then delete superseded kits and identity notes, retaining the redacted ceremony record |
+
+The entitlement database is not backed up today on either ring, and the host provider's backups and snapshots stay off; `ee/crates/proxenos-entitlementd/README.md` (Retention and deletion) says how a lost host is recovered (production before the first paid release: `owed/release-readiness/t13/73`).
 
 ### Custody table — the beta ring and the cutover
 

@@ -253,6 +253,13 @@ which held the older page images. Two limits: bytes freed by a build from
 before this rule were not zeroed and stay until that page is reused, and
 nothing here reaches below SQLite (the filesystem, the disk, a host snapshot).
 
+**No backups.** The entitlement database is not backed up today, on either ring, and the host provider's backups and snapshots stay off. A backup would keep rows this service has already deleted. If a host or its database is lost:
+- operator grants are re-added with `comp add`;
+- a paid subscription's row returns when its subscriber opens the subscription screen in the app and taps Restore: Apple confirms the purchase and the row is created again. It does not return by itself. The app presents a purchase only on Restore, on a new purchase, or at a renewal delivered while that screen has been opened. Until then that mesh has no relay entitlement;
+- the issuer key is not in the database (Runbook 2).
+
+Production gets a short-retention backup, proved by a restore drill, before the first paid release: `owed/release-readiness/t13/73`.
+
 **What changes once a row is gone.** Within the 180 days, nothing. After:
 - a lapsed root answers `404 unknown_root`, no longer `403
   subscription_inactive`;

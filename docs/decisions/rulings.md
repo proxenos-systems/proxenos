@@ -85,8 +85,14 @@ Field meanings:
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
 | rr-rust-privacy-14 | 2026-11-09 | Operator: the sweep holds an `app_store` row past its deadline only when it is marked active and the newest Apple-signed artifact folded into it is dated before its period end; every other due row is deleted. [§](#rr-rust-privacy-14--the-sweep-holds-a-row-only-when-apple-signed-nothing-after-its-period-end) | (this PR) |
+| rr-rust-privacy-13 | 2026-11-09 | Operator: before the first paid public release, production's entitlement database gets a short-retention encrypted backup, kept at most a stated number of days, and a restore drill (owed t13/73). The app presenting its purchase at launch was considered and dropped. [§](#rr-rust-privacy-13--production-gets-a-backup-and-a-restore-drill-before-the-first-paid-release) | (this PR) |
+| rr-rust-privacy-12 | 2026-11-09 | Spent. Operator: approved wording in the release-readiness data inventory: one sentence under the table replaces the production backup row, and the beta comp rows' retention cell states the 180-day rule. The beta subscription rows' cell was held there; its final text is rr-rust-privacy-14's. | (this PR) |
+| rr-rust-privacy-11 | 2026-11-09 | Arbiter: discrimination proofs for pins in the `ee/` workspace run through a new `discriminate-ee` panoptest suite, the twin of `discriminate-spike`; provisional until this PR's review round. [§](#rr-rust-privacy-11--a-discriminate-ee-suite-for-proofs-in-the-ee-workspace) | (this PR) |
+| rr-rust-privacy-10 | 2026-11-09 | Spent. Operator: approved the entitlementd README's no-backups paragraph as worded. | (this PR) |
 | rr-rust-privacy-9 | 2026-11-09 | Operator: the retention sweep never deletes an `app_store` row still marked active. Such a row past its deadline is counted at WARN and removed by the operator with `root delete`; dated comp grants stay on the clock. [§](#rr-rust-privacy-9--the-retention-sweep-never-deletes-a-row-still-marked-active) | (this PR) |
+| rr-rust-privacy-8 | 2026-11-09 | Operator: the outside-distribution list gains a head sentence: an item counts as done only when every artifact or host an outside user reaches runs a build that holds it. DIST-4 and DIST-5 take factual corrections only. [§](#rr-rust-privacy-8--the-outside-distribution-list-counts-an-item-done-only-when-it-is-deployed) | (this PR) |
 | rr-rust-privacy-7 | 2026-11-09 | Spent. Operator: after a row is pruned, three effects are accepted as stated residuals, and nothing is kept past the deadline: a renewal notice that arrives before the phone presents the purchase is dropped, a lapsed root answers `unknown_root`, and old rebinds are no longer visible. | (this PR) |
+| rr-rust-privacy-6 | 2026-11-09 | Operator: no backup of the entitlement database on either ring, and the host provider's backups and snapshots stay off; the README says how a lost host is recovered. This replaces an earlier, unrecorded decision to keep one rolling copy. [§](#rr-rust-privacy-6--no-backup-of-the-entitlement-database-on-either-ring) | (this PR) |
 | rr-rust-privacy-5 | 2026-11-09 | Operator: `root delete` refuses a row that still entitles unless a second flag is given, and the refusal states the reason and names the flag. [§](#rr-rust-privacy-5--root-delete-refuses-a-live-row-without-a-second-flag) | (this PR) |
 | rr-rust-privacy-4 | 2026-11-09 | Operator: a subscription row is deleted 180 days after its period end, for every row that has one, with no migration; this replaces the earlier later-of-two-dates rule. [§](#rr-rust-privacy-4--a-row-is-deleted-180-days-after-its-period-end) | (this PR) |
 | rr-rust-privacy-3 | 2026-11-09 | Operator: the mesh endpoint's name resolution is normative text, a mesh-rules headline and an invariants bullet: system nameservers only, iroh's public resolver fallback off, a system resolver failure a resolution failure. [§](#rr-rust-privacy-3--the-mesh-endpoint-resolves-names-through-the-system-nameservers-only) | (this PR) |
@@ -498,6 +504,28 @@ Field meanings:
 - **Lands in:** (this PR)
 - **Supersedes:** rr-rust-privacy-9 (in part: which rows are held)
 
+### rr-rust-privacy-13 — production gets a backup and a restore drill before the first paid release
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** With no backup on either ring, how is a lost or wrongly deleted production row recovered once subscriptions are paid?
+- **Decision:** Before the first paid public release, production's entitlement database gets a short-retention encrypted backup, kept at most a stated number of days, and a restore drill that proves a backup restores (owed t13/73). The beta ring stays without a backup. The app presenting its purchase by itself at launch was considered and dropped.
+- **Why:** The operator gave no reasons of their own. The facts and reasons on record are the coordinator's, offered with the options: the phone presents a purchase again only on Restore or at a renewal seen with its subscription screen open, and the service cannot rebuild a row without the transaction id the lost database held. The launch-time presentation was dropped because a bind needs the root's signature: a Face ID prompt and a service contact at every launch.
+- **Lands in:** (this PR)
+- **Supersedes:** rr-rust-privacy-6 (in part: production before the first paid release)
+
+### rr-rust-privacy-11 — a discriminate-ee suite for proofs in the ee workspace
+
+- **Date:** 2026-11-09
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** No panoptest suite reached the `ee/` workspace, so owed t13/67's splices could not be proved in the required form. Add a suite, or close on hand-run reds?
+- **Decision:** Add `discriminate-ee`, the twin of `discriminate-spike`, and one line for it in the testing skill; prove the suite on first use (a control, a splice, an empty selection). Provisional until this PR's review round.
+- **Why:** A discrimination proof must be a cited panoptest run, and the per-workspace twin already had a precedent.
+- **Lands in:** (this PR)
+- **Supersedes:** none
+
 ### rr-rust-privacy-9 — the retention sweep never deletes a row still marked active
 
 - **Date:** 2026-11-09
@@ -508,6 +536,28 @@ Field meanings:
 - **Why:** A row turns inactive only on an Apple-signed expiry or refund or on a rebind, so no clock error can delete a row that nothing ended. The cost is one stated exception to rr-rust-privacy-4's ceiling: a row whose expiry notice never arrived stays until the operator deletes it.
 - **Lands in:** (this PR)
 - **Supersedes:** rr-rust-privacy-4 (in part: the ceiling holds for every row except an `app_store` row still marked active)
+
+### rr-rust-privacy-8 — the outside-distribution list counts an item done only when it is deployed
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Merging a fix does not make a published statement true on a host still running an older build. Where does the deploy condition live in the outside-distribution list?
+- **Decision:** One sentence at the head of the list: an item counts as done only when every artifact or host an outside user reaches runs a build that holds it. No deploy clause on each line; DIST-4 and DIST-5 take factual corrections only.
+- **Why:** The operator gave no reasons of their own. The reason on record is the arbiter's, offered with the option: the same gap applies to every line of the list, so one sentence covers them all.
+- **Lands in:** (this PR)
+- **Supersedes:** none
+
+### rr-rust-privacy-6 — no backup of the entitlement database on either ring
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** partly superseded by rr-rust-privacy-13
+- **Question:** What backup does the entitlement database get, and how often is it replaced?
+- **Decision:** None, on either ring, and the host provider's backups and snapshots stay off. The README says so and says how a lost host is recovered. This replaces an earlier decision, never recorded here, to keep one rolling copy.
+- **Why:** The operator's own consideration was that paid subscriptions can be rebuilt without a backup if needed. The builder and the arbiter added that a backup would keep rows the service has already deleted.
+- **Lands in:** (this PR)
+- **Supersedes:** none
 
 ### rr-rust-privacy-5 — root delete refuses a live row without a second flag
 

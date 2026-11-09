@@ -147,7 +147,7 @@
 
 <!-- owed/release-readiness/t13/72: unfiled -->
 
-<!-- owed/release-readiness/t13/73: unfiled -->
+**[73](./73-production-subscription-rows-have-no-durable-copy.md)** production subscription rows have no durable copy — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t13/74: unfiled -->
 
