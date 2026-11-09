@@ -31,6 +31,11 @@
 //   notice-not-carried  a NOTICE file (Apache-2.0 section 4(d)); cargo-about
 //                       never emits one.
 //   no-text             nothing at all to ship for a package.
+//   no-source-location  a package shipped under MPL-2.0 whose source has no
+//                       known public location. Each MPL-2.0 package's licence
+//                       file entry is followed by a "Source for" line naming
+//                       its registry page at the exact version
+//                       (rr-licence-texts-9).
 //
 // A finding clears only through tools/licences/exceptions.json: `ship` adds a
 // file the package ships, `texts` adds a checked-in text (both replace the text
@@ -56,6 +61,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const CARGO_ABOUT_VERSION = '0.9.3';
+const CRATES_IO = 'registry+https://github.com/rust-lang/crates.io-index';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..', '..');
@@ -266,6 +272,16 @@ export function exceptionFindings(key, exception, pkgDir) {
   return out;
 }
 
+// Where an MPL-2.0 package's source is published, at its exact version, or
+// null when the package came from anywhere but a public registry.
+export function sourceLocation(pkg) {
+  if (pkg.registry === 'crates.io') return `https://crates.io/crates/${pkg.name}/${pkg.version}`;
+  if (pkg.registry === 'npm') return `https://www.npmjs.com/package/${pkg.name}/v/${pkg.version}`;
+  return null;
+}
+
+export const isMpl = (pkg) => pkg.emitted.some((e) => e.id.startsWith('MPL-'));
+
 export const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 
 // ---- I/O --------------------------------------------------------------------
@@ -315,7 +331,11 @@ function rustPackages(bin, artifact) {
       const key = `${p.name}@${p.version}`;
       if (!pkgs.has(key)) {
         const dir = dirname(p.manifest_path);
-        pkgs.set(key, { key, label: `${p.name} ${p.version}`, dir, expression: c.license, files: walkLicenceFiles(dir), emitted: [] });
+        pkgs.set(key, {
+          key, label: `${p.name} ${p.version}`, name: p.name, version: p.version,
+          registry: p.source === CRATES_IO ? 'crates.io' : null,
+          dir, expression: c.license, files: walkLicenceFiles(dir), emitted: [],
+        });
       }
     }
     for (const l of json.licenses) {
@@ -353,7 +373,7 @@ function jsPackages(listFile) {
       if (pick.length) for (const f of pick) emitted.push({ id, text: f.text });
       else if (id === 'Apache-2.0') emitted.push({ id, text: canonicalApache });
     }
-    pkgs.set(key, { key, label: `${pj.name} ${pj.version} (npm)`, dir, expression: pj.license, files, emitted });
+    pkgs.set(key, { key, label: `${pj.name} ${pj.version} (npm)`, name: pj.name, version: pj.version, registry: 'npm', dir, expression: pj.license, files, emitted });
   }
   return pkgs;
 }
@@ -391,6 +411,9 @@ export function collect(name, opts) {
     const ex = exceptions[pkg.key] ?? {};
     applyException(pkg, ex);
     out.push(...exceptionFindings(pkg.key, ex, pkg.dir), ...findings(pkg, ex));
+    if (isMpl(pkg) && !sourceLocation(pkg)) {
+      out.push({ key: pkg.key, rule: 'no-source-location', subject: '*', detail: 'MPL-2.0, and its source has no known public location' });
+    }
   }
   return { pkgs, findings: out, used: new Set([...pkgs.keys()].filter((k) => exceptions[k])) };
 }
@@ -419,6 +442,11 @@ export function render(name, pkgs) {
   for (const g of sorted) {
     lines.push('', rule, `${g.id}, used by:`, ...g.users.map((u) => `  ${u}`), rule, '', g.text);
   }
+  const sources = [...pkgs.values()]
+    .filter((p) => isMpl(p) && sourceLocation(p))
+    .map((p) => `Source for ${p.name} ${p.version}: ${sourceLocation(p)}`)
+    .sort();
+  if (sources.length) lines.push('', rule, 'Source locations', rule, '', ...sources);
   return `${lines.join('\n')}\n`;
 }
 

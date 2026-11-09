@@ -8,7 +8,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { expressionIds, findings, isLicenceFile, nameIds } from './licences.mjs';
+import { expressionIds, findings, isLicenceFile, nameIds, render, sourceLocation } from './licences.mjs';
 
 const APACHE = 'Apache License Version 2.0, January 2004 ... canonical';
 const MIT_CANON = 'MIT License Copyright (c) <year> <copyright holders> Permission is hereby granted';
@@ -136,4 +136,20 @@ test('expression ids', () => {
   assert.deepEqual(expressionIds('(MIT OR Apache-2.0) AND Unicode-3.0'), ['MIT', 'Apache-2.0', 'Unicode-3.0']);
   assert.deepEqual(expressionIds('Apache-2.0 WITH LLVM-exception OR MIT'), ['Apache-2.0 WITH LLVM-exception', 'MIT']);
   assert.deepEqual(expressionIds(undefined), []);
+});
+
+test('an MPL-2.0 package gets a "Source for" line at its exact version; others do not', () => {
+  const pkgs = new Map([
+    ['attohttpc@0.30.1', { key: 'attohttpc@0.30.1', label: 'attohttpc 0.30.1', name: 'attohttpc', version: '0.30.1', registry: 'crates.io', emitted: [{ id: 'MPL-2.0', text: 'Mozilla Public License Version 2.0' }] }],
+    ['serde@1.0.0', { key: 'serde@1.0.0', label: 'serde 1.0.0', name: 'serde', version: '1.0.0', registry: 'crates.io', emitted: [{ id: 'Apache-2.0', text: APACHE }] }],
+  ]);
+  const out = render('proxd-linux', pkgs);
+  assert.match(out, /^Source for attohttpc 0\.30\.1: https:\/\/crates\.io\/crates\/attohttpc\/0\.30\.1$/m);
+  assert.doesNotMatch(out, /Source for serde/);
+});
+
+test('source locations: crates.io and npm at the exact version, none for a path crate', () => {
+  assert.equal(sourceLocation({ registry: 'crates.io', name: 'selectors', version: '0.38.0' }), 'https://crates.io/crates/selectors/0.38.0');
+  assert.equal(sourceLocation({ registry: 'npm', name: 'dompurify', version: '3.4.17' }), 'https://www.npmjs.com/package/dompurify/v/3.4.17');
+  assert.equal(sourceLocation({ registry: null, name: 'p9', version: '0.3.2' }), null);
 });
