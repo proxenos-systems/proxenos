@@ -12,7 +12,9 @@
 ## One root cause, two symptoms
 
 `tracker.mjs cite` checks doc citations against the tree over `CLAUDE.md`,
-`docs/architecture/**` and `docs/decisions/**`. It never *requires* a citation to
+`.claude/rules/**`, `docs/architecture/**` and `docs/decisions/**`, bar the
+rulings ledger (`docs/decisions/rulings.md`, whose entries are immutable;
+rr-rulings-ledger-30). It never *requires* a citation to
 exist — it validates the ones it can recognise. Recognition is the limit:
 
 ```js
