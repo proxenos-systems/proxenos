@@ -474,10 +474,15 @@ While mac-dev is down, watch from odin-dev. Per seat, at its console:
    admitted in neither root's slot, and the cached voucher was gone (8a).
    With the new root comp'd and the service reachable, it withheld the old
    voucher again and was admitted in the new root's slot (8b). Before R4b
-   (`future/0215`; not re-measured on this branch), a seat admitted on the
-   old voucher with the service unreachable stayed in the old root's slot:
-   in R4b's repro, a later new-root voucher did not move it within 20 s, and
-   what it could reach while another seat held the new root's slot was not
+   (`future/0215`; not re-measured on this branch), in R4's rehearsal: with
+   the service unreachable, a seat restarted on the new root with the old
+   voucher was admitted in the old root's slot (8a); with the new root comp'd
+   and the service reachable, the boot refresh minted the new-root voucher
+   before the relay connected and it was admitted in the new root's slot
+   (8b), an outcome that raced the refresh, not a rule. In R4b's repro, once
+   a seat was admitted on the old voucher, a new-root voucher installed
+   directly did not move it within 20 s. What a seat held in the old root's
+   slot could reach while another seat held the new root's slot was not
    measured. So clear it anyway.
 4. **Start** with the same verb. On mjolnir, then confirm ONE runner with
    ONE `proxd.exe` under it (§3's row); a second runner means step 2 missed

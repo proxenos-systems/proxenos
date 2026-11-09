@@ -84,6 +84,7 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
+| rr-t1-07-1 | 2026-11-09 | Operator: owed t1/07's fixes go ahead as planned, with a low-effort review: the PRD and runbook state the pre-R4b voucher measurements apart, 8b's new-slot admission as a race the boot refresh won, not a rule; §3.6 renames an earlier paths record, gives the new one its name only after a two-line count and refuses aloud; §10 names each empty value's cause and dates the E2 stand-in rounds; the T1-03 record cites the coordinator's lock grant; a hand harness with saved outputs proves the rig fixes. [§](#rr-t1-07-1--owed-t107s-fixes-the-pre-r4b-measurements-apart-and-36-refuses-aloud) | (this PR) (reaches main with #759) |
 | rr-t10-android-3 | 2026-11-09 | Operator: the Android root app's minimum is Android 11 (API 30). Custody is stamped from `getSecurityLevel()` from API 31, and on API 30 from the StrongBox request's outcome plus `isInsideSecureHardware()`, refusing a key outside secure hardware. [§](#rr-t10-android-3--the-android-minimum-is-api-30-with-two-path-custody-stamping) | #825 |
 | rr-t10-android-1 | 2026-11-08 | Spent. Operator: greenlit the T10 Android research plan: the research note lives in the repo beside the PRD skeleton, the store-distribution licensing question appears there as one neutral open line, no prototype code, and one read-only Fable 5.1 adversarial pass over the finished draft. | #825 |
 | rr-team-id-swap-2 | 2026-11-08 | Operator: archive.sh refuses every team but the PBC team. A project team that is any other id, the personal team included, is refused by an archive and reported by `--print`. Raised by the arbiter's review of #823's prose commit, since the shape check alone would archive on the personal team. [§](#rr-team-id-swap-2--the-archive-script-refuses-every-team-but-the-pbc-team) | #823 (reaches main with #759) |
@@ -472,6 +473,22 @@ Field meanings:
 - **Lands in:** #NNN
 - **Supersedes:** none | <id>
 -->
+
+### rr-t1-07-1 — owed t1/07's fixes: the pre-R4b measurements apart, and §3.6 refuses aloud
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Owed t1/07 holds ten minors from #820's last review rounds in the re-root runbook, the PRD's W3 paragraph, the loopback rehearsal and its T1-03 record, gated before W3. After the arbiter's check found seven defects in the builder's first mock-ups, the builder redrafted them. Is the four-commit plan approved; are the redrafted texts approved, several of them in passages approved on 2026-11-06; does the T1-03 record keep its claim that the run was inside the coordinator's lock window; and does a hand harness with saved outputs prove the rehearsal-rig fixes, since no test suite covers the re-root tools?
+- **Decision:** Operator, on every point as the arbiter recommended:
+  1. The plan goes ahead, with a low-effort review on the PR.
+  2. The PRD's W3 paragraph and runbook §8 step 3 state the pre-R4b measurements apart, in R4's rehearsal and with no run count: with the service unreachable, a seat restarted on the new root with the old voucher was admitted in the old root's slot (8a); with the new root comp'd and the service reachable, it was admitted in the new root's slot because the boot refresh minted the new voucher first, an outcome of a race, not a rule (8b); in R4b's repro, a new-root voucher installed directly did not move an admitted seat within 20 s. Whether a slower refresh leaves a seat in the old slot is stated as not measured.
+  3. §3.6 renames an earlier paths record first, reads into a separate file, gives the record its name only after a two-line count, and otherwise prints a refusal and fails; §10's EXPECT names a cause for each empty value; §10's checked note gives the E2 stand-in rounds their own dated sentence, with the zsh control result and the dev-software verify substitution; §15 step 8 names 8b's cache check.
+  4. The T1-03 record keeps its lock-window claim, citing the coordinator's session ledger, which is outside the repository.
+  5. The saved-output hand harness is this PR's proof for the rig fixes, with no owed item for a test suite.
+- **Why:** These are texts the operator reads and runs at the W3 ceremony, so the wording returns for approval. The redrafted §3.6 chain was measured under bash and zsh with stand-ins: every malformed or failed read is refused and leaves no record under the record's name, where the earlier text printed nothing and could leave a stale, empty or wrong-length record. The harness runs the rig's own lines and turns red with each old line restored.
+- **Lands in:** (this PR) (reaches main with #759)
+- **Supersedes:** rr-w3-ceremony-fixes-8 (in part: the pre-R4b sticky-slot sentence, e2)
 
 ### rr-t10-android-3 — the Android minimum is API 30, with two-path custody stamping
 
@@ -877,7 +894,7 @@ Field meanings:
 
 - **Date:** 2026-11-06
 - **Decided by:** arbiter
-- **Status:** in force
+- **Status:** partly superseded by rr-t1-07-1
 - **Question:** #820's delta review, at its cap, found eight more items, among them: the PRD's pre-R4b sentence omitted its condition (e2), §10 spliced the unit's config path C unquoted into fsn1's root shell without requiring it absolute (e4), §3.6 had the operator type the config path that §10 derives (e5), and 8b never checked that the re-planted voucher left the cache (e6). How is each handled?
 - **Decision:**
   1. Arbiter: no MAJOR, and the small ones are fixed now with no further round. e2 states the condition (admitted on the old voucher with the service unreachable, then kept there). e4 requires an absolute C and quotes it in the remote command. e5 has §3.6 derive the path the same way §10 does. e6 adds a rehearsal assert and a re-run. e7 and e8 are wording fixes, e8 a dated note pointing at the T1-03 transcript. e1 is a false positive of the review workflow, and e3 is no defect if the committed texts equal the approved ones, checked by diff.
