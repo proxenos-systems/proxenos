@@ -100,7 +100,7 @@ struct SubscriptionView: View {
                 Text(
                     """
                     Apple is never told which mesh this is, and we never learn \
-                    your name, email or Apple ID — your subscription is \
+                    your name, email or Apple Account — your subscription is \
                     tied only to this mesh's root public key. The two are \
                     matched only here, on this phone, by a signature from the \
                     mesh root — which is why Face ID is asked for once the \
@@ -117,6 +117,11 @@ struct SubscriptionView: View {
             Section {
                 Text(
                     "By subscribing you agree to Proxenos Systems PBC's Terms of Service and Privacy Policy."
+                )
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                Text(
+                    "Your subscription renews automatically unless you cancel at least 24 hours before the current period ends. Manage or cancel it in the subscription settings of your Apple Account."
                 )
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -174,32 +179,53 @@ struct SubscriptionView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(product.displayName)
-                    if let offer = product.subscription?.introductoryOffer {
-                        Text(introductoryDescription(offer))
+                    if let offer = product.subscription?.introductoryOffer,
+                        let line = introductoryDescription(offer)
+                    {
+                        Text(line)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
-                Text(product.displayPrice).foregroundStyle(.secondary)
+                Text(priceText(product)).foregroundStyle(.secondary)
             }
         }
         .disabled(store.busy || !rootExists)
     }
 
+    private func priceText(_ product: Product) -> String {
+        let period = product.subscription?.subscriptionPeriod
+        return PeriodText.price(
+            product.displayPrice, unit: period?.unit.text, value: period?.value ?? 1)
+    }
+
     private func introductoryDescription(
         _ offer: Product.SubscriptionOffer
-    ) -> String {
-        let unit: String
-        switch offer.period.unit {
-        case .day: unit = "day"
-        case .week: unit = "week"
-        case .month: unit = "month"
-        case .year: unit = "year"
-        @unknown default: unit = "period"
+    ) -> String? {
+        guard let unit = offer.period.unit.text else { return nil }
+        let mode: PeriodText.OfferMode
+        switch offer.paymentMode {
+        case .freeTrial: mode = .freeTrial
+        case .payAsYouGo: mode = .payAsYouGo
+        case .payUpFront: mode = .payUpFront
+        default: return nil
         }
-        let count = offer.period.value
-        return "\(count) \(unit)\(count == 1 ? "" : "s") free, then renews"
+        return PeriodText.introLine(mode: mode, unit: unit, value: offer.period.value)
+    }
+}
+
+extension Product.SubscriptionPeriod.Unit {
+    /// nil for a unit StoreKit adds later: the price then shows alone and the
+    /// introductory line is left out, rather than guessing a word.
+    fileprivate var text: PeriodText.Unit? {
+        switch self {
+        case .day: .day
+        case .week: .week
+        case .month: .month
+        case .year: .year
+        @unknown default: nil
+        }
     }
 }
 
