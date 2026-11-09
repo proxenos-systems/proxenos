@@ -1,0 +1,65 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Copyright 2026 Proxenos Systems PBC -->
+
+# tools/licences: third-party licence texts
+
+Every artifact that may go outside the PBC (the proxd bundles, the AppImage, the DMG and LLM
+Root) carries the licence texts of the Rust crates and npm packages it ships, beside `NOTICE`
+(owed release-readiness t13/59). `licences.mjs` generates them. It runs a pinned cargo-about
+(0.9.3, configured by the repository's `about.toml`) and fails the build on the cases cargo-about
+passes silently. Its header lists the findings.
+
+    cargo install --locked cargo-about --version 0.9.3 --features cli
+    node tools/licences/licences.mjs check [--js-packages target/licences/app-js-packages.json]
+    node tools/licences/licences.mjs generate --artifact <name> --out <file> [--js-packages <file>]
+
+The app's Vite build writes `target/licences/app-js-packages.json`, the npm packages it bundles.
+CI's `licence-texts` job runs `check` on every pull request. `node --test
+tools/licences/*.test.mjs` runs the rules' table tests.
+
+## When `cargo update` moves a crate
+
+- **Its licence files are byte-identical:** nothing to do. An entry is keyed by the package's
+  name, so it carries over to the new version.
+- **A pinned file changed, or a new crate has a finding:** `check` fails, names the finding, and
+  prints the entry to review and paste into `exceptions.json`, with every licence file's current
+  sha256. Read the files, decide, then drop the `files_now` and `todo` fields before pasting.
+- **The crate has a checked-in upstream text (`texts`):** the entry is tied to its exact
+  `version`. A bump fails until someone reads the new release's files: the release may now ship
+  its own licence file, or the checked-in text may need a newer source.
+
+## Who may add an entry
+
+The maintainers' rule (rulings rr-licence-texts-8, -6). A maintainer adds or updates an entry
+without a ruling when it:
+
+- ships a licence file the package itself carries;
+- waives a file that holds no licence text (a pointer to other files), or an alternative of an
+  OR that the package's own files offer and whose other branch ships; or
+- checks in the upstream licence file for the exact version, with its URL.
+
+These go to the operator first:
+
+- accepting a licence that is not on `about.toml`'s accepted list (as for the netlink crates'
+  MITNFA);
+- shipping text from another version or another source (as for prctl and the objc2 crates);
+- waiving licence text because the code it covers is not compiled (a `features_off` guard, or a
+  file-scope fact like crossbeam-channel's).
+
+## `exceptions.json`
+
+    "<name>" | "<name>@<version>" | "npm:<name>": {
+      "licence": "<what the package's files actually show, in words>",
+      "version": "<exact version; required with texts>",
+      "ship":  [{ "id": "<SPDX id>", "path": "<file in the package>", "sha256": "<hex>", "replaces": "<id>"? }],
+      "texts": [{ "id": "<SPDX id>", "path": "tools/licences/texts/...", "sha256": "<hex>", "source": "<URL or how it was made>" }],
+      "waive": { "<rule>": { "<file>": { "why": "<fact>", "sha256": "<hex>" }, "<licence id or *>": "<fact>" } },
+      "features_off": ["<cargo feature that must stay off>"]
+    }
+
+- An exact `name@version` key overrides the name key. Use it only when two versions of one crate
+  ship together and differ.
+- `ship` and `texts` replace the text cargo-about chose for the same id. `replaces` names another
+  id that the reviewed file stands in for.
+- A waiver clears one finding for one subject, never a whole rule.
+- A reason states a fact about the files, never a licence argument.

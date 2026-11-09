@@ -41,13 +41,17 @@
 //                       its registry page at the exact version
 //                       (rr-licence-texts-9).
 //
-// A finding clears only through tools/licences/exceptions.json: `ship` adds a
-// file the package ships, `texts` adds a checked-in text (both replace the text
-// cargo-about chose for that id), and `waive` clears one finding by its rule
-// AND its subject, with a reason: `{ "<rule>": { "<subject>": "<reason>" } }`,
-// the subject being the file (undeclared-licence, unshipped-file,
-// notice-not-carried), the licence id (canonical-text) or `*` (no-text). A
-// waiver never covers a file it doesn't name.
+// A finding clears only through tools/licences/exceptions.json (its schema,
+// and the maintainers' rule for who may add an entry: tools/licences/README.md).
+// An entry is keyed by package name (`npm:<name>` for npm), and an exact
+// `name@version` key overrides it. `ship` adds a file the package ships,
+// `texts` a checked-in text; both replace the text cargo-about chose for that
+// id. `waive` clears one finding by its rule AND its subject (a file, a licence
+// id, or `*`), never a whole rule. Every file an entry ships or waives is
+// sha256-pinned, so the entry survives a version bump while those bytes are
+// unchanged and fails once they change. A `texts` entry is the one kind tied
+// to an exact `version`: it records upstream text for that release. Each
+// failure prints the entry to review and paste (rr-licence-texts-8).
 // Each entry is keyed `name@version` and each file is sha256-pinned, so a
 // version bump or a changed file fails again. Accepted residual
 // (rr-licence-texts-1): extra licence text inside a generically named file
@@ -203,6 +207,16 @@ function idCovered(id, exprIds) {
 
 export const norm = (t) => t.replace(/\s+/g, ' ').trim();
 
+// A waiver holds when it gives a reason and, for a file subject, the file's
+// bytes are still the ones reviewed.
+const FILE_RULES = new Set(['undeclared-licence', 'unshipped-file', 'notice-not-carried']);
+function waiverHolds(w, subject, pkg) {
+  if (!w) return false;
+  if (typeof w === 'string') return true;
+  const f = pkg.files?.find((x) => x.rel === subject);
+  return Boolean(w.why) && (!w.sha256 || !f || f.sha === w.sha256);
+}
+
 // One package's findings. `pkg` = { key, expression, files: [{ rel, name,
 // text }], emitted: [{ id, text }] }: `files` are the package's own licence
 // files, `emitted` the texts this artifact ships for it (cargo-about's, plus
@@ -212,7 +226,7 @@ export function findings(pkg, exception = {}) {
   const exprIds = expressionIds(pkg.expression);
   const waived = exception.waive ?? {};
   const add = (rule, subject, detail) => {
-    if (!waived[rule]?.[subject]) out.push({ key: pkg.key, rule, subject, detail });
+    if (!waiverHolds(waived[rule]?.[subject], subject, pkg)) out.push({ key: pkg.key, rule, subject, detail });
   };
   const own = new Map(pkg.files.map((f) => [f.rel, norm(f.text)]));
   const emittedNorm = new Set(pkg.emitted.map((e) => norm(e.text)));
@@ -252,12 +266,15 @@ export function findings(pkg, exception = {}) {
 }
 
 // Exception files must still be what was reviewed.
-export function exceptionFindings(key, exception, pkgDir) {
+export function exceptionFindings(key, exception, pkgDir, pkg = {}) {
   const out = [];
+  if (exception.texts?.length && exception.version !== pkg.version) {
+    out.push({ key, rule: 'exception', subject: 'version', detail: `its checked-in text is for version ${exception.version ?? '(none recorded)'}, not ${pkg.version}: review the new release's licence file` });
+  }
   for (const s of exception.ship ?? []) {
     const p = join(pkgDir, s.path);
     if (!existsSync(p)) out.push({ key, rule: 'exception', detail: `ship ${s.path}: missing` });
-    else if (sha256(readFileSync(p)) !== s.sha256) out.push({ key, rule: 'exception', detail: `ship ${s.path}: sha256 changed` });
+    else if (sha256(readFileSync(p)) !== s.sha256) out.push({ key, rule: 'exception', subject: s.path, detail: `ship ${s.path}: its bytes changed since review` });
   }
   for (const t of exception.texts ?? []) {
     const p = join(ROOT, t.path);
@@ -269,8 +286,16 @@ export function exceptionFindings(key, exception, pkgDir) {
       out.push({ key, rule: 'exception', detail: `waive ${rule}: must map each subject to its reason` });
       continue;
     }
-    for (const [subject, why] of Object.entries(subjects)) {
+    for (const [subject, w] of Object.entries(subjects)) {
+      const why = typeof w === 'string' ? w : w?.why;
       if (!why) out.push({ key, rule: 'exception', detail: `waive ${rule} ${subject}: no reason` });
+      if (FILE_RULES.has(rule) && typeof w === 'string') {
+        out.push({ key, rule: 'exception', detail: `waive ${rule} ${subject}: a file waiver needs {"why", "sha256"}` });
+      }
+      const f = pkg.files?.find((x) => x.rel === subject);
+      if (FILE_RULES.has(rule) && f && typeof w === 'object' && w.sha256 !== f.sha) {
+        out.push({ key, rule: 'exception', subject, detail: `waive ${rule} ${subject}: its bytes changed since review` });
+      }
     }
   }
   return out;
@@ -299,7 +324,8 @@ function walkLicenceFiles(dir) {
         walk(join(d, ent.name));
       } else if (ent.isFile() && isLicenceFile(ent.name)) {
         const p = join(d, ent.name);
-        out.push({ rel: relative(dir, p), name: ent.name, text: readFileSync(p, 'utf8') });
+        const buf = readFileSync(p);
+        out.push({ rel: relative(dir, p), name: ent.name, text: buf.toString('utf8'), sha: sha256(buf) });
       }
     }
   };
@@ -310,7 +336,10 @@ function walkLicenceFiles(dir) {
 function rootLicenceFiles(dir) {
   return readdirSync(dir, { withFileTypes: true })
     .filter((e) => e.isFile() && isLicenceFile(e.name))
-    .map((e) => ({ rel: e.name, name: e.name, text: readFileSync(join(dir, e.name), 'utf8') }))
+    .map((e) => {
+      const buf = readFileSync(join(dir, e.name));
+      return { rel: e.name, name: e.name, text: buf.toString('utf8'), sha: sha256(buf) };
+    })
     .sort((a, b) => a.rel.localeCompare(b.rel));
 }
 
@@ -380,6 +409,34 @@ function jsPackages(listFile) {
     pkgs.set(key, { key, label: `${pj.name} ${pj.version} (npm)`, name: pj.name, version: pj.version, registry: 'npm', dir, expression: pj.license, files, emitted });
   }
   return pkgs;
+}
+
+// The entry for a package: its exact `name@version` key, else its name.
+export function exceptionKey(exceptions, pkg) {
+  const prefix = pkg.registry === 'npm' ? 'npm:' : '';
+  for (const k of [`${prefix}${pkg.name}@${pkg.version}`, `${prefix}${pkg.name}`]) if (exceptions[k]) return k;
+  return null;
+}
+
+// The entry a failing package needs, to review and paste: the existing entry
+// with every licence file's current sha256, and a placeholder where a reason
+// or a choice is the reviewer's.
+export function suggestEntry(pkg, ex = {}, exKey = null) {
+  const key = exKey ?? `${pkg.registry === 'npm' ? 'npm:' : ''}${pkg.name}`;
+  const entry = structuredClone(ex);
+  for (const s of entry.ship ?? []) {
+    const f = pkg.files.find((x) => x.rel === s.path);
+    if (f) s.sha256 = f.sha;
+  }
+  for (const [rule, subjects] of Object.entries(entry.waive ?? {})) {
+    for (const [subject, w] of Object.entries(subjects)) {
+      const f = pkg.files.find((x) => x.rel === subject);
+      if (FILE_RULES.has(rule) && f) subjects[subject] = { why: typeof w === 'string' ? w : w.why, sha256: f.sha };
+    }
+  }
+  entry.files_now = Object.fromEntries(pkg.files.map((f) => [f.rel, f.sha]));
+  entry.todo = 'ship the files whose text belongs in the artifact, waive the rest with a reason, then delete files_now and todo';
+  return `${JSON.stringify(key)}: ${JSON.stringify(entry, null, 2)}`;
 }
 
 function loadExceptions() {
@@ -452,10 +509,15 @@ export function collect(name, opts) {
   }
   const exceptions = loadExceptions();
   const out = [];
+  const used = new Set();
   for (const pkg of pkgs.values()) {
-    const ex = exceptions[pkg.key] ?? {};
+    const exKey = exceptionKey(exceptions, pkg);
+    if (exKey) used.add(exKey);
+    const ex = exKey ? exceptions[exKey] : {};
     applyException(pkg, ex);
-    out.push(...exceptionFindings(pkg.key, ex, pkg.dir), ...findings(pkg, ex));
+    const found = [...exceptionFindings(pkg.key, ex, pkg.dir, pkg), ...findings(pkg, ex)];
+    if (found.length) found[0].hint = suggestEntry(pkg, ex, exKey);
+    out.push(...found);
     if (ex.features_off?.length) {
       const [crate, version] = pkg.key.split('@');
       out.push(...featureFindings(pkg.key, ex, enabledFeatures(artifact, crate, version)));
@@ -464,7 +526,7 @@ export function collect(name, opts) {
       out.push({ key: pkg.key, rule: 'no-source-location', subject: '*', detail: 'MPL-2.0, and its source has no known public location' });
     }
   }
-  return { pkgs, findings: out, used: new Set([...pkgs.keys()].filter((k) => exceptions[k])) };
+  return { pkgs, findings: out, used };
 }
 
 export function render(name, pkgs) {
@@ -514,6 +576,11 @@ function parseArgs(argv) {
 
 function report(found) {
   for (const f of found) console.error(`licences: ${f.key}: ${f.rule}: ${f.detail}`);
+  const hints = [...new Set(found.filter((f) => f.hint).map((f) => f.hint))];
+  if (hints.length) {
+    console.error('licences: entries to review and paste into tools/licences/exceptions.json (tools/licences/README.md says who may add which):');
+    for (const h of hints) console.error(h);
+  }
 }
 
 function main() {
@@ -540,7 +607,7 @@ function main() {
     }
     // An exception no checked graph uses is stale: a bump moved past it.
     if (!opts.artifacts.length && opts.jsPackages) {
-      for (const k of Object.keys(loadExceptions())) if (!used.has(k)) found.push({ key: k, rule: 'exception', detail: 'stale: no checked artifact has this package version' });
+      for (const k of Object.keys(loadExceptions())) if (!used.has(k)) found.push({ key: k, rule: 'exception', detail: 'stale: no checked artifact has this package' });
     }
     if (found.length) {
       report(found);

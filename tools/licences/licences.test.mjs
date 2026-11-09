@@ -8,7 +8,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { expressionIds, featureFindings, findings, treeFailure, isLicenceFile, nameIds, render, sourceLocation } from './licences.mjs';
+import { exceptionFindings, exceptionKey, expressionIds, featureFindings, findings, suggestEntry, treeFailure, isLicenceFile, nameIds, render, sourceLocation } from './licences.mjs';
 
 const APACHE = 'Apache License Version 2.0, January 2004 ... canonical';
 const MIT_CANON = 'MIT License Copyright (c) <year> <copyright holders> Permission is hereby granted';
@@ -167,4 +167,47 @@ test('a failed cargo tree is a skip only when the crate is outside the graph', (
   assert.equal(treeFailure('error: package ID specification `libdbus-sys@0.2.7` did not match any packages'), 'skip');
   assert.equal(treeFailure('error: failed to download `libdbus-sys v0.2.7`\nCaused by: attempting to make an HTTP request, but --offline was specified'), 'fail');
   assert.equal(treeFailure(''), 'fail');
+});
+
+const pinned = (sha) => ({ waive: { 'unshipped-file': { COPYING: { why: 'a pointer, no licence text', sha256: sha } } } });
+const pointerPkg = (sha) => ({
+  key: 'memchr@2.9.0', name: 'memchr', version: '2.9.0', registry: 'crates.io', expression: 'Unlicense OR MIT',
+  files: [{ rel: 'COPYING', name: 'COPYING', text: 'see LICENSE-MIT', sha }, { rel: 'LICENSE-MIT', name: 'LICENSE-MIT', text: MIT_OWN, sha: 'm' }],
+  emitted: [{ id: 'MIT', text: MIT_OWN }],
+});
+
+test('a file waiver survives a version bump while the file is byte-identical, and fails once it changes', () => {
+  assert.deepEqual(rules(pointerPkg('aaa'), pinned('aaa')), []);
+  assert.deepEqual(rules(pointerPkg('bbb'), pinned('aaa')), ['unshipped-file']);
+  const ex = exceptionFindings('memchr@2.9.0', pinned('aaa'), '/nonexistent', pointerPkg('bbb'));
+  assert.deepEqual(ex.map((f) => f.subject), ['COPYING']);
+});
+
+test('a file waiver must carry its sha256', () => {
+  const ex = { waive: { 'unshipped-file': { COPYING: 'a pointer' } } };
+  assert.equal(exceptionFindings('memchr@2.9.0', ex, '/nonexistent', pointerPkg('aaa')).length, 1);
+});
+
+test('a checked-in text is tied to its exact version', () => {
+  const ex = { version: '1.0.0', texts: [] };
+  ex.texts.push({ id: 'MIT', path: 'tools/licences/texts/prctl-1.0.0/LICENSE', sha256: 'x' });
+  const atBump = exceptionFindings('prctl@1.0.1', ex, '/nonexistent', { version: '1.0.1' });
+  assert.ok(atBump.some((f) => f.subject === 'version'));
+  const atPin = exceptionFindings('prctl@1.0.0', ex, '/nonexistent', { version: '1.0.0' });
+  assert.ok(!atPin.some((f) => f.subject === 'version'));
+});
+
+test('an exact name@version key overrides the name key', () => {
+  const ex = { 'curve25519-dalek': {}, 'curve25519-dalek@4.1.3': {}, 'npm:svelte': {} };
+  assert.equal(exceptionKey(ex, { name: 'curve25519-dalek', version: '4.1.3', registry: 'crates.io' }), 'curve25519-dalek@4.1.3');
+  assert.equal(exceptionKey(ex, { name: 'curve25519-dalek', version: '5.0.0', registry: 'crates.io' }), 'curve25519-dalek');
+  assert.equal(exceptionKey(ex, { name: 'svelte', version: '5.55.5', registry: 'npm' }), 'npm:svelte');
+  assert.equal(exceptionKey(ex, { name: 'serde', version: '1.0.0', registry: 'crates.io' }), null);
+});
+
+test('a failure suggests the entry with every licence file\'s current sha256', () => {
+  const hint = suggestEntry(pointerPkg('bbb'), pinned('aaa'), 'memchr');
+  const entry = JSON.parse(`{${hint}}`).memchr;
+  assert.equal(entry.waive['unshipped-file'].COPYING.sha256, 'bbb');
+  assert.deepEqual(entry.files_now, { COPYING: 'bbb', 'LICENSE-MIT': 'm' });
 });
