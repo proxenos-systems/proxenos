@@ -100,7 +100,7 @@ struct SubscriptionView: View {
                 Text(
                     """
                     Apple is never told which mesh this is, and we never learn \
-                    your name, email or Apple ID — your subscription is \
+                    your name, email or Apple Account — your subscription is \
                     tied only to this mesh's root public key. The two are \
                     matched only here, on this phone, by a signature from the \
                     mesh root — which is why Face ID is asked for once the \

@@ -116,7 +116,7 @@ struct EntitlementClient {
             case "subscription_not_live":
                 return "The App Store does not report an active subscription for this "
                     + "purchase — it may have been refunded, expired, or belong to a "
-                    + "different Apple ID. Check Subscriptions in Settings; nothing was "
+                    + "different Apple Account. Check Subscriptions in Settings; nothing was "
                     + "charged again."
             default:
                 return nil

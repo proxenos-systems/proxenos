@@ -172,7 +172,7 @@ final class SubscriptionStore {
             await handle(entitlement)
         }
         if !found {
-            status = "The App Store has no active subscription for this Apple ID."
+            status = "The App Store has no active subscription for this Apple Account."
         } else if status == restoring {
             // Every entitlement was superseded: no handling replaced the line.
             status = nil
