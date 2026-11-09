@@ -24,6 +24,8 @@ allowed edge direction (ADR 0010).
   per-source-IP fixed-window rate limit (the H4 tail).
 - **`comp`** — the on-box operator CLI semantics (`add | list | remove`),
   direct store writes, deliberately no admin HTTP endpoint.
+- **retention** — `store::retention` and the daily sweep `serve` runs, plus
+  the on-box `root delete`; see "Retention and deletion".
 - **`appstore`** — the Apple rail (10.4): the pinned-chain JWS predicate
   (`jws`, H6), the decision table folding Server Notifications into rows
   (`fold`), the outbound App Store Server API client (`client`), and the
@@ -207,6 +209,59 @@ connections until its 7-day ceiling (a relay verifies vouchers offline and
 cannot revoke one), and live ones last a day more: ~8 days worst case, as
 byzantion/phase-10 decision 7 recorded. An
 open-ended `comp` row is not clamped.
+
+---
+
+## Retention and deletion
+
+**The rule.** A row is deleted 180 days after its paid period ends
+(`store::retention`, `RETENTION_AFTER_PERIOD_END_SECS`). It is one rule for both
+rails and it reads the period end alone, so 180 days is a ceiling: later Apple
+events about an ended subscription do not extend it. A row with no period end
+(an open-ended `comp` grant) is never due; it leaves by `comp remove` or
+`root delete`.
+
+**The sweep.** `serve` runs it at start and then once a day, on the host's
+clock. Each sweep logs one `retention_sweep` line with counts per rail and
+nothing that names a root. A host deletes nothing until it runs a build with
+the sweep; that line at start is how to tell.
+
+**Rows the sweep holds.** An `app_store` row past its 180 days is kept and counted (`held_still_active`), and the line is a WARN, when it is still marked `active` and the newest Apple-signed event stored on it is dated before its period end. Apple never told this service that such a row ended. While a period is really running, everything Apple has signed about it is dated inside it, so no host clock, however wrong, deletes a paying subscriber's row. A held row is one whose `EXPIRED` never reached this service. Check it, then delete it by hand:
+
+```
+docker compose exec entitlementd proxenos-entitlementd comp list
+docker compose exec entitlementd proxenos-entitlementd root delete <hash> --yes
+```
+
+A row is not held once this service has stored anything Apple signed about it at or after its period end. That includes a row its own mesh marked `active` again by presenting a strictly newer copy of an ended purchase. It also means that under a host clock 180 days fast, a subscription in Apple's billing retry whose phone presented again in that window can be deleted; it returns when the subscriber taps Restore.
+
+A dated `comp` grant has no `inactive` state and is not protected this way: a
+clock 180 days ahead deletes it, and `comp add` restores it.
+
+**Deleting a root's rows on request.** `root delete <hash>` lists the root's
+rows on both rails and deletes nothing. `--yes` deletes them all, superseded
+rows included. If one of them entitles right now the command refuses and says
+why: deleting a live row cancels nothing at Apple, the mesh loses its relay
+entitlement, and the row returns when the phone next presents the purchase.
+`--yes --include-live` deletes it anyway. There is no HTTP route for any of
+this.
+
+**What a delete leaves behind.** Every connection sets `secure_delete`, so
+SQLite zeroes a deleted row's bytes in the database file, indexes included,
+and each sweep and each operator delete then empties the write-ahead log,
+which held the older page images. Two limits: bytes freed by a build from
+before this rule were not zeroed and stay until that page is reused, and
+nothing here reaches below SQLite (the filesystem, the disk, a host snapshot).
+
+**What changes once a row is gone.** Within the 180 days, nothing. After:
+- a lapsed root answers `404 unknown_root`, no longer `403
+  subscription_inactive`;
+- an old artifact for that transaction is a first bind, which Apple's own
+  answer refuses (expired or revoked);
+- a subscription that resumes after more than 180 days gets a fresh row when
+  the phone presents it. A renewal notice that arrives first is dropped
+  (`unknown_transaction`), because a notification never creates a row;
+- rebinds older than that are no longer visible in `comp list`.
 
 # Runbook 2 — the issuer ceremony
 

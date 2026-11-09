@@ -84,6 +84,11 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
+| rr-rust-privacy-14 | 2026-11-09 | Operator: the sweep holds an `app_store` row past its deadline only when it is marked active and the newest Apple-signed artifact folded into it is dated before its period end; every other due row is deleted. [§](#rr-rust-privacy-14--the-sweep-holds-a-row-only-when-apple-signed-nothing-after-its-period-end) | (this PR) |
+| rr-rust-privacy-9 | 2026-11-09 | Operator: the retention sweep never deletes an `app_store` row still marked active. Such a row past its deadline is counted at WARN and removed by the operator with `root delete`; dated comp grants stay on the clock. [§](#rr-rust-privacy-9--the-retention-sweep-never-deletes-a-row-still-marked-active) | (this PR) |
+| rr-rust-privacy-7 | 2026-11-09 | Spent. Operator: after a row is pruned, three effects are accepted as stated residuals, and nothing is kept past the deadline: a renewal notice that arrives before the phone presents the purchase is dropped, a lapsed root answers `unknown_root`, and old rebinds are no longer visible. | (this PR) |
+| rr-rust-privacy-5 | 2026-11-09 | Operator: `root delete` refuses a row that still entitles unless a second flag is given, and the refusal states the reason and names the flag. [§](#rr-rust-privacy-5--root-delete-refuses-a-live-row-without-a-second-flag) | (this PR) |
+| rr-rust-privacy-4 | 2026-11-09 | Operator: a subscription row is deleted 180 days after its period end, for every row that has one, with no migration; this replaces the earlier later-of-two-dates rule. [§](#rr-rust-privacy-4--a-row-is-deleted-180-days-after-its-period-end) | (this PR) |
 | rr-rust-privacy-3 | 2026-11-09 | Operator: the mesh endpoint's name resolution is normative text, a mesh-rules headline and an invariants bullet: system nameservers only, iroh's public resolver fallback off, a system resolver failure a resolution failure. [§](#rr-rust-privacy-3--the-mesh-endpoint-resolves-names-through-the-system-nameservers-only) | (this PR) |
 | rr-rust-privacy-2 | 2026-11-09 | Spent. Operator: the proof for owed t13/66 is the Linux capture on odin. macOS and Windows rest on the all-lane pin plus a test run by hand on one seat of each OS, showing the fixed build resolves a name through the system's nameservers; no machine's DNS is changed for a proof. | (this PR) |
 | rr-rust-privacy-1 | 2026-11-09 | Spent. Operator: greenlit the plan for owed t13/66 and t13/67 as one PR into main carrying both items. The desktop-app capture is replaced by the fact that the app links no resolver. | (this PR) |
@@ -481,6 +486,50 @@ Field meanings:
 - **Lands in:** #NNN
 - **Supersedes:** none | <id>
 -->
+
+### rr-rust-privacy-14 — the sweep holds a row only when Apple signed nothing after its period end
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** rr-rust-privacy-9's hold read the active mark alone. The subscribe route marks an ended row active again when the same root presents a strictly newer, unrevoked copy of the same purchase, so such a row would be held indefinitely, and a root's holder could cause it on purpose. Keep the hold as ruled, narrow it, or change the bind path?
+- **Decision:** Narrow the hold: marked active AND the newest Apple-signed artifact dated before the period end. A row with no stamp stays held. The bind path and the fold are not changed. Accepted residual: under a host clock 180 or more days fast, a row in Apple's billing retry whose phone presented again can be deleted, and returns by Restore.
+- **Why:** The operator picked the recommended option and gave no reasons of their own. The reasons on record are the builder's argument, its code claims confirmed by the arbiter's fact check: Apple does not sign in the future, so a period that has not really ended has only in-period stamps and its row is held under any host clock; an artifact dated at or after the period end shows, by Apple's clock, that the period ended unrenewed.
+- **Lands in:** (this PR)
+- **Supersedes:** rr-rust-privacy-9 (in part: which rows are held)
+
+### rr-rust-privacy-9 — the retention sweep never deletes a row still marked active
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** partly superseded by rr-rust-privacy-14
+- **Question:** The retention sweep judges rows by the host clock and deletes with `secure_delete`. A clock 180 days or more ahead would make every dated row look long-ended, with no backup to restore from and no way for a subscriber's row to return but the subscriber's own Restore. Should the sweep guard against that, and how?
+- **Decision:** The sweep never deletes an `app_store` row still marked active. A row past its deadline in that state is counted in the sweep's log line at WARN, and the operator removes it with `root delete`. Dated comp grants get no such guard. No owed item for having the sweep ask Apple about such a row.
+- **Why:** A row turns inactive only on an Apple-signed expiry or refund or on a rebind, so no clock error can delete a row that nothing ended. The cost is one stated exception to rr-rust-privacy-4's ceiling: a row whose expiry notice never arrived stays until the operator deletes it.
+- **Lands in:** (this PR)
+- **Supersedes:** rr-rust-privacy-4 (in part: the ceiling holds for every row except an `app_store` row still marked active)
+
+### rr-rust-privacy-5 — root delete refuses a live row without a second flag
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Should the operator's delete-by-root command delete a row that still entitles once the confirming flag is given, with a warning, or refuse it without a second flag?
+- **Decision:** Refuse without a second flag. Run without it, the command says why it refused and which flag is required.
+- **Why:** not recorded.
+- **Lands in:** (this PR)
+- **Supersedes:** none
+
+### rr-rust-privacy-4 — a row is deleted 180 days after its period end
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** partly superseded by rr-rust-privacy-9
+- **Question:** The retention rule was first stated as 180 days after the later of the period end and the day the row went inactive. The store has no column for that day; its last-write stamp moves on later Apple events about an ended subscription. Which clock does the rule read?
+- **Decision:** The period end alone: a row is deleted 180 days after its period end, for every row that has one. No migration. A row that expired after Apple's billing retry is deleted up to about 60 days sooner than under the earlier rule.
+- **Why:** It is the one option without a migration where the published 180 days is a ceiling.
+- **Lands in:** (this PR)
+- **Supersedes:** none
 
 ### rr-rust-privacy-3 — the mesh endpoint resolves names through the system nameservers only
 

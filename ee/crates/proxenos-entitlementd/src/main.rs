@@ -24,7 +24,7 @@ use proxenos_entitlementd::routes::{AppState, AppStoreConfig, RateLimitConfig, r
 use proxenos_entitlementd::signer::{
     SoftwareVoucherSigner, VoucherSigner as _, generate_key_file, write_public_key_file,
 };
-use proxenos_entitlementd::store::SqliteSubscriptionRepo;
+use proxenos_entitlementd::store::{RootDelete, SqliteSubscriptionRepo};
 use proxenos_entitlementd::{comp, encode_hex, store};
 
 /// The Proxenos entitlement service (the ee/ commercial tier,
@@ -117,6 +117,15 @@ enum Cmd {
         db: PathBuf,
         #[command(subcommand)]
         cmd: CompCmd,
+    },
+    /// Delete every row of one mesh root (a deletion request) — a direct
+    /// store write like `comp`, with no HTTP endpoint.
+    Root {
+        /// SQLite store path (shared with `serve`).
+        #[arg(long, env = "PROXENOS_ENTITLEMENT_DB")]
+        db: PathBuf,
+        #[command(subcommand)]
+        cmd: RootCmd,
     },
     /// Generate an issuer seed file (0600; refuses to overwrite) and print
     /// the public half.
@@ -227,6 +236,24 @@ enum CompCmd {
     },
 }
 
+#[derive(Subcommand)]
+enum RootCmd {
+    /// Delete every subscription row of one mesh root, on both rails.
+    ///
+    /// Without `--yes` it lists the rows and deletes nothing.
+    Delete {
+        /// 64 hex chars — SHA-256 of the root's 65-byte SEC1 key.
+        root_pub_hash: String,
+        /// Delete the listed rows.
+        #[arg(long)]
+        yes: bool,
+        /// Also delete rows that entitle right now. Deleting one cancels
+        /// nothing at Apple: see the refusal's text.
+        #[arg(long, requires = "yes")]
+        include_live: bool,
+    },
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     match Cli::parse().cmd {
@@ -261,6 +288,7 @@ async fn main() -> anyhow::Result<()> {
             .await
         }
         Cmd::Comp { db, cmd } => run_comp(db, cmd).await,
+        Cmd::Root { db, cmd } => run_root(db, cmd).await,
         Cmd::Keygen { out, pub_out } => {
             let signer = generate_key_file(&out)?;
             println!("issuer key written: {} (mode 0600)", out.display());
@@ -339,6 +367,13 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
 
     let pool = store::open(&db).await?;
     let repo = SqliteSubscriptionRepo::new(pool);
+    // owed/release-readiness/t13/67: ended rows are deleted 180 days after
+    // their period end. Detached, like the key probe: the listener never
+    // waits on a sweep.
+    tokio::spawn(store::run_retention_sweeps(
+        repo.clone(),
+        store::RETENTION_SWEEP_INTERVAL,
+    ));
     let signer = SoftwareVoucherSigner::load(&issuer_key_file)?;
     tracing::info!(
         %listen,
@@ -582,6 +617,60 @@ async fn run_comp(db: PathBuf, cmd: CompCmd) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+async fn run_root(db: PathBuf, cmd: RootCmd) -> anyhow::Result<()> {
+    let RootCmd::Delete {
+        root_pub_hash,
+        yes,
+        include_live,
+    } = cmd;
+    let Some(root) = comp::normalize_hash_hex(&root_pub_hash) else {
+        anyhow::bail!("root_pub_hash must be 64 hex characters");
+    };
+    let pool = store::open(&db).await?;
+    let repo = SqliteSubscriptionRepo::new(pool);
+    let now = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_secs(),
+    )?;
+
+    if !yes {
+        let rows = repo.rows_for_root(&root).await?;
+        if rows.is_empty() {
+            println!("no rows for this root");
+            return Ok(());
+        }
+        for row in &rows {
+            println!(
+                "id={}  rail={}  status={}  until={}{}",
+                row.id,
+                row.rail.as_str(),
+                row.status.as_str(),
+                row.current_period_end
+                    .map_or_else(|| "never".to_string(), format_rfc3339),
+                if row.active_at(now) { "  LIVE" } else { "" },
+            );
+        }
+        anyhow::bail!(
+            "nothing deleted: re-run with --yes to delete these {} row(s)",
+            rows.len()
+        );
+    }
+
+    match repo.delete_root_rows(&root, include_live, now).await? {
+        RootDelete::Deleted { rows, live } => {
+            println!("deleted {rows} row(s) for this root ({live} were live)");
+            Ok(())
+        }
+        RootDelete::RefusedLive { live } => anyhow::bail!(
+            "nothing deleted: {live} row(s) of this root entitle right now. Deleting a live \
+             row cancels nothing: for an App Store subscription Apple keeps billing, the \
+             mesh loses its relay entitlement, and the row comes back when the phone next \
+             presents the purchase. To delete them anyway, re-run with --yes --include-live"
+        ),
+    }
 }
 
 /// The environment flag's vocabulary, shared by `serve` and `appstore` so the
