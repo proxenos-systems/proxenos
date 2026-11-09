@@ -71,16 +71,33 @@ import the key without calling `setIsStrongBoxBacked(true)`"
 So falling back to the TEE is the app's own decision, and the token it stamps must come from
 what the key actually is (`KeyInfo.getSecurityLevel()`), never from what was requested. That
 matches `future/0038`'s "stamps what it actually got". `getSecurityLevel()` arrived in API 31;
-the older `isInsideSecureHardware()` cannot tell the TEE from StrongBox, so below API 31 the only
-signal is whether the StrongBox request threw
-([KeyInfo](https://developer.android.com/reference/android/security/keystore/KeyInfo)). Honest
-stamping therefore sets the app's minimum at API 31 (Android 12). Its return set also holds
-`UNKNOWN`, `UNKNOWN_SECURE` and `SOFTWARE`: only `STRONGBOX` and `TRUSTED_ENVIRONMENT` map to a
-token, and anything else is refused, so a level added later never becomes a stamp.
+the older `isInsideSecureHardware()` "returns `true` if the key resides inside secure hardware
+(e.g., Trusted Execution Environment (TEE) or Secure Element (SE))" and cannot tell the two apart
+([KeyInfo](https://developer.android.com/reference/android/security/keystore/KeyInfo), retrieved
+2026-11-09). Honest stamping still works below API 31, by construction:
+- **API 31 and later:** stamp from `getSecurityLevel()`. Its return set also holds `UNKNOWN`,
+  `UNKNOWN_SECURE` and `SOFTWARE`: only `STRONGBOX` (→ token 2) and `TRUSTED_ENVIRONMENT` (→ `tee`)
+  map to a token, and anything else is refused, so a level added later never becomes a stamp.
+- **API 30 (Android 11):** request StrongBox; a key that generates is StrongBox (the request
+  throws otherwise), so it is stamped 2. On the throw, generate without the flag and read
+  `isInsideSecureHardware()`: `true` is stamped `tee`, `false` is refused. That a key lands in
+  StrongBox only when StrongBox is requested is inference (no reference page states the flag's
+  default). If a device ever did otherwise, the key would be stamped `tee` while in StrongBox: an
+  under-claim, never an over-claim, which keeps ADR 0016's honesty rule.
+
+**Minimum Android version: API 30 (Android 11).** Google's device data of 2026-10-01 puts
+Android 12 and later at 77.7% of active devices and Android 11 and later at 88.2%
+([heise, 2026-10](https://www.heise.de/en/news/Android-version-distribution-in-October-2026-Android-16-leads-11504842.html),
+retrieved 2026-11-09; these count Play-connected devices only). The two-path stamping above admits
+Android 11 for one extra code branch. Below API 30 the floor would cost more than it gains: a
+per-use key accepts biometrics only (the deprecated
+`setUserAuthenticationValidityDurationSeconds` text; **unverified** verbatim), which brings back
+enrollment invalidation, excludes phones without a strong biometric, and loses the PIN fallback
+that matches iOS. (Operator, 2026-11-09: the API 30 floor with this stamping, over API 31.)
 
 **User presence.** The match for iOS's `.userPresence` (biometry or passcode, on every use) is
-`setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG | AUTH_DEVICE_CREDENTIAL)` (API 30, inside
-the API 31 minimum above); a timeout of 0 means authentication on every use of the key, through
+`setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG | AUTH_DEVICE_CREDENTIAL)` (API 30, the
+minimum above); a timeout of 0 means authentication on every use of the key, through
 `BiometricPrompt.authenticate` with a `CryptoObject`
 ([KeyGenParameterSpec.Builder](https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec.Builder)).
 Other points from the same reference:
@@ -354,7 +371,8 @@ holds `INTERNET`) are invisible to it; resisting a deliberate evasion stays the 
   the field and reject-unknown are the one-way door, not the token list; not a `format_version`
   bump). The intent is already recorded in `future/0038`: the signer requests StrongBox first,
   stamps what `KeyInfo.getSecurityLevel()` reports (`STRONGBOX` → 2, `TRUSTED_ENVIRONMENT` →
-  `tee`, anything else refused; API 31 minimum), and `Production` accepts `tee`.
+  `tee`, anything else refused; on API 30 the StrongBox-request-then-`isInsideSecureHardware()`
+  path of section 1; minimum API 30), and `Production` accepts `tee`.
 - *Why B:* the CDD requires a TEE-backed keystore on secure-lock-screen devices and only
   recommends StrongBox. Without attestation (the sovereign rule), custody is self-attested on
   either tier; the token is an honest label, not a proof. Option A buys no stronger guarantee for
@@ -408,7 +426,8 @@ holds `INTERNET`) are invisible to it; resisting a deliberate evasion stays the 
   deadline (2027-02-01). None is load-bearing in the recommendations above, by design.
 - **The mid-range phone.** The claims most likely to be wrong on a phone without StrongBox:
   that the platform falls back on its own (it throws); that recent phones all have StrongBox (the
-  CDD only recommends it); and that per-use PIN fallback works everywhere (API 30+ only).
+  CDD only recommends it); and that per-use PIN fallback works everywhere (API 30+ only, which is
+  why the minimum is API 30).
 - **Batch approval UX.** If per-use keys force one prompt per signature, a large grant set is N
   prompts. The fix is a design choice (a short auth window, or per-use with a CryptoObject per
   signature), and it changes what the approval surface promises; it is for the build to measure.

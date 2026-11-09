@@ -25,8 +25,9 @@ provisioning tool and nothing else, like the iOS app.
 
 Open decisions (the research note's "Decisions for the operator"):
 - **StrongBox only, or the TEE too** (OPERATOR; permanent if a `KEY_PROVENANCE_TEE` token is
-  added); either way, honest stamping reads `KeyInfo.getSecurityLevel()`, which sets
-  the app's minimum at API 31).
+  added); either way the minimum is API 30 (Android 11): stamping reads
+  `KeyInfo.getSecurityLevel()` from API 31, and on API 30 the StrongBox request's outcome plus
+  `isInsideSecureHardware()` (research note, section 1)).
 - **The binding, and where its `unsafe` lives** (OPERATOR; the allow-list in CLAUDE.md is a
   project rule).
 - **Play Store distribution of an AGPL-3.0-only app:** open (OPERATOR).
