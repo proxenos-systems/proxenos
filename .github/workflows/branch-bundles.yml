@@ -116,7 +116,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          # cargo-about's build scripts run below: leave no token in .git/config.
+          # Installing cargo-about below runs its dependencies' build scripts: leave no token in .git/config.
           persist-credentials: false
       - name: Rust toolchain (rust-toolchain.toml)
         shell: bash
