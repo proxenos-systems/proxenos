@@ -35,6 +35,10 @@
 //                       that this artifact's build turns on. A waiver for
 //                       vendored sources that only that feature compiles holds
 //                       only while it is off (rr-licence-texts-8).
+//   unsupported-expression  an expression with an AND inside an OR group, or
+//                       AND and OR side by side without parentheses: the
+//                       tool's reader can't tell which texts it requires
+//                       (rr-licence-texts-14).
 //   no-source-location  a package shipped under MPL-2.0 whose source has no
 //                       known public location. Each MPL-2.0 package's licence
 //                       file entry is followed by a "Source for" line naming
@@ -52,8 +56,7 @@
 // unchanged and fails once they change. A `texts` entry is the one kind tied
 // to an exact `version`: it records upstream text for that release. Each
 // failure prints the entry to review and paste (rr-licence-texts-8).
-// Each entry is keyed `name@version` and each file is sha256-pinned, so a
-// version bump or a changed file fails again. Accepted residual
+// Accepted residual
 // (rr-licence-texts-1): extra licence text inside a generically named file
 // that IS shipped is not seen.
 //
@@ -76,11 +79,16 @@ const ROOT = resolve(HERE, '..', '..');
 
 // What each artifact links, from its build script. A Rust entry is one
 // cargo-about run: the binary crate's manifest, its features and the target the
-// artifact is built for.
+// artifact is built for. A bundle's `binaries` are the executables its texts
+// cover: the generated file names them on its "Covers:" line, and
+// package-proxd-bundle.sh refuses a --binary that line doesn't name, so a
+// binary added to a bundle without an entry here fails at packaging instead
+// of shipping without its texts.
 export const ARTIFACTS = {
   // scripts/package-proxd-bundle.sh --os linux (ci.yml proxd-artifact-linux).
   'proxd-linux': {
     target: 'x86_64-unknown-linux-gnu',
+    binaries: ['proxd', 'proxenos-test-client', 'proxenos-ssh', 'proxenos-factor'],
     rust: [
       { manifest: 'crates/proxenos-daemon/Cargo.toml' },
       { manifest: 'crates/proxenos-test-client/Cargo.toml' },
@@ -91,6 +99,7 @@ export const ARTIFACTS = {
   // --os macos; proxenos-approval links macos/proxenos-factor-ffi's own lock.
   'proxd-macos': {
     target: 'aarch64-apple-darwin',
+    binaries: ['proxd', 'proxenos-test-client', 'proxenos-ssh', 'proxenos-approval'],
     rust: [
       { manifest: 'crates/proxenos-daemon/Cargo.toml' },
       { manifest: 'crates/proxenos-test-client/Cargo.toml' },
@@ -102,6 +111,7 @@ export const ARTIFACTS = {
   // file anyway (rr-licence-texts-1's plan).
   'proxd-windows': {
     target: 'x86_64-pc-windows-msvc',
+    binaries: ['proxd', 'proxenos-test-client', 'proxenos-ssh', 'proxenos-hcs-helper'],
     rust: [
       { manifest: 'crates/proxenos-daemon/Cargo.toml' },
       { manifest: 'crates/proxenos-test-client/Cargo.toml' },
@@ -164,9 +174,9 @@ const NAME_IDS = [
   [/(^|[-_.])isc($|[-_.])/i, 'ISC'],
   [/zlib/i, 'Zlib'],
   [/^unlicense/i, 'Unlicense'],
-  [/mpl/i, 'MPL-2.0'],
+  [/(^|[-_.])mpl/i, 'MPL-2.0'],
   [/cc0/i, 'CC0-1.0'],
-  [/boost|bsl/i, 'BSL-1.0'],
+  [/boost|(^|[-_.])bsl/i, 'BSL-1.0'],
   [/unicode/i, 'Unicode-3.0'],
 ];
 
@@ -198,6 +208,53 @@ export function expressionIds(expr) {
     ids.push(t);
   }
   return ids;
+}
+
+// The expression shapes this tool reads: ids joined by OR (or the legacy
+// "/"), by AND, or AND-joined OR groups in parentheses ("(MIT OR Apache-2.0)
+// AND Unicode-3.0"). An AND inside an OR group ("(MIT AND BSD-3-Clause) OR
+// ISC"), or AND and OR side by side without parentheses ("MIT AND
+// BSD-3-Clause OR Apache-2.0", where AND binds tighter), is refused: reading
+// it as OR groups could pick one id and drop the text its AND requires.
+// Whether to move onto a full SPDX parser is owed before the repository goes
+// public (rr-licence-texts-14).
+export function unsupportedExpression(expr) {
+  if (!expr) return false;
+  const toks = expr.replace(/\(/g, ' ( ').replace(/\)/g, ' ) ').split(/\s+/).filter(Boolean);
+  let depth = 0;
+  const atTop = new Set();
+  for (const t of toks) {
+    if (t === '(') depth++;
+    else if (t === ')') depth--;
+    else if (t === 'AND' && depth > 0) return true;
+    else if (depth === 0 && (t === 'AND' || t === 'OR')) atTop.add(t);
+    else if (depth === 0 && t.includes('/')) atTop.add('OR');
+  }
+  return atTop.has('AND') && atTop.has('OR');
+}
+
+// An SPDX expression of a supported shape as its AND conjuncts, each an OR
+// group of ids: "(MIT OR Apache-2.0) AND Unicode-3.0" -> [["MIT",
+// "Apache-2.0"], ["Unicode-3.0"]]. Callers refuse an unsupportedExpression
+// first; on one, the groups are not meaningful.
+export function orGroups(expr) {
+  if (!expr) return [];
+  const conjuncts = [];
+  let depth = 0;
+  let cur = '';
+  const toks = expr.replace(/\(/g, ' ( ').replace(/\)/g, ' ) ').split(/\s+/).filter(Boolean);
+  for (const t of toks) {
+    if (t === '(') depth++;
+    else if (t === ')') depth--;
+    if (t === 'AND' && depth === 0) {
+      conjuncts.push(cur);
+      cur = '';
+    } else cur += ` ${t}`;
+  }
+  conjuncts.push(cur);
+  return conjuncts
+    .map((c) => expressionIds(c.replace(/\bAND\b/g, 'OR')))
+    .filter((g) => g.length);
 }
 
 function idCovered(id, exprIds) {
@@ -234,6 +291,9 @@ export function findings(pkg, exception = {}) {
   const fromCheckedIn = new Set((exception.texts ?? []).map((t) => t.id));
 
   if (pkg.emitted.length === 0) add('no-text', '*', 'no licence text to ship');
+  if (unsupportedExpression(pkg.expression)) {
+    add('unsupported-expression', '*', `"${pkg.expression}" nests an AND inside an OR group, or mixes AND and OR without parentheses; this tool cannot tell which texts it requires`);
+  }
 
   for (const e of pkg.emitted) {
     if (e.checkedIn || fromCheckedIn.has(e.id)) continue;
@@ -258,7 +318,12 @@ export function findings(pkg, exception = {}) {
     if (outside.length) continue; // already a finding
     // The unchosen half of an OR, or a chosen Apache-2.0 file the canonical
     // text stands in for (canonical-text's exemption).
-    const unchosenHalf = ids.length > 0 && ids.every((id) => !chosen.has(id));
+    // The unchosen half: each of the file's ids sits in an OR group in which
+    // another member was emitted. An id an AND requires is never one.
+    const groups = orGroups(pkg.expression);
+    const unchosenHalf = ids.length > 0 && ids.every((id) =>
+      groups.some((g) => g.length > 1 && idCovered(id, g) && g.some((o) => !idCovered(id, [o]) && chosen.has(o))) &&
+      ![...chosen].some((c) => idCovered(id, [c])));
     const apacheStandIn = ids.length > 0 && ids.every((id) => id === 'Apache-2.0') && chosen.has('Apache-2.0');
     if (!unchosenHalf && !apacheStandIn) add('unshipped-file', f.rel, `${f.rel} is not carried`);
   }
@@ -293,8 +358,10 @@ export function exceptionFindings(key, exception, pkgDir, pkg = {}) {
         out.push({ key, rule: 'exception', detail: `waive ${rule} ${subject}: a file waiver needs {"why", "sha256"}` });
       }
       const f = pkg.files?.find((x) => x.rel === subject);
-      if (FILE_RULES.has(rule) && f && typeof w === 'object' && w.sha256 !== f.sha) {
-        out.push({ key, rule: 'exception', subject, detail: `waive ${rule} ${subject}: its bytes changed since review` });
+      if (FILE_RULES.has(rule) && typeof w === 'object' && w !== null) {
+        if (!w.sha256) out.push({ key, rule: 'exception', subject, detail: `waive ${rule} ${subject}: no sha256` });
+        else if (pkg.files && !f) out.push({ key, rule: 'exception', subject, detail: `waive ${rule} ${subject}: this version ships no such file; drop the waiver` });
+        else if (f && w.sha256 !== f.sha) out.push({ key, rule: 'exception', subject, detail: `waive ${rule} ${subject}: its bytes changed since review` });
       }
     }
   }
@@ -351,6 +418,8 @@ function cargoAbout(bin) {
   return bin;
 }
 
+const ABOUT_RUNS = new Map();
+
 function rustPackages(bin, artifact) {
   const pkgs = new Map();
   for (const r of artifact.rust) {
@@ -358,7 +427,11 @@ function rustPackages(bin, artifact) {
       '-m', join(ROOT, r.manifest), '--target', artifact.target];
     if (process.env.PROXENOS_LICENCES_OFFLINE === '1') args.push('--offline');
     if (r.features) args.push('--features', r.features);
-    const json = JSON.parse(execFileSync(bin, args, { encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'inherit'] }));
+    // `check` runs several artifacts that share a (manifest, target, features)
+    // run, proxd's above all: cargo-about runs once per distinct one.
+    const runKey = args.join('\0');
+    if (!ABOUT_RUNS.has(runKey)) ABOUT_RUNS.set(runKey, execFileSync(bin, args, { encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'inherit'] }));
+    const json = JSON.parse(ABOUT_RUNS.get(runKey));
     for (const c of json.crates) {
       const p = c.package;
       const key = `${p.name}@${p.version}`;
@@ -383,7 +456,11 @@ function rustPackages(bin, artifact) {
   return pkgs;
 }
 
-const ACCEPTED_ORDER = ['Apache-2.0', 'MIT', 'BSD-3-Clause', 'BSD-2-Clause', 'ISC', 'Zlib', '0BSD', 'BSL-1.0', 'Unicode-3.0', 'CC0-1.0', 'MPL-2.0'];
+// about.toml's `accepted`, in its order: the order cargo-about picks an OR
+// branch in, so the npm side picks the same one.
+const ACCEPTED_ORDER = [...(/^accepted\s*=\s*\[([^\]]*)\]/m.exec(readFileSync(join(ROOT, 'about.toml'), 'utf8'))?.[1] ?? '')
+  .matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+if (ACCEPTED_ORDER.length === 0) throw new Error('about.toml: no `accepted` list read');
 
 function jsPackages(listFile) {
   const pkgs = new Map();
@@ -394,10 +471,9 @@ function jsPackages(listFile) {
     const key = `npm:${pj.name}@${pj.version}`;
     const files = rootLicenceFiles(dir);
     const exprIds = expressionIds(pj.license);
-    // An AND names every id; an OR takes the first accepted id, as cargo-about does.
-    const ids = /\bOR\b/.test(pj.license ?? '')
-      ? [ACCEPTED_ORDER.find((a) => exprIds.includes(a)) ?? exprIds[0]]
-      : exprIds;
+    // Every AND conjunct is kept; within an OR group the first accepted id
+    // is picked, as cargo-about does.
+    const ids = orGroups(pj.license).map((g) => (g.length === 1 ? g[0] : ACCEPTED_ORDER.find((a) => g.includes(a)) ?? g[0]));
     const emitted = [];
     for (const id of ids) {
       const named = files.filter((f) => !isNoticeFile(f.name) && nameIds(f.name).includes(id));
@@ -529,7 +605,7 @@ export function collect(name, opts) {
   return { pkgs, findings: out, used };
 }
 
-export function render(name, pkgs) {
+export function render(name, pkgs, binaries = []) {
   const groups = new Map();
   for (const pkg of pkgs.values()) {
     for (const e of pkg.emitted) {
@@ -550,6 +626,7 @@ export function render(name, pkgs) {
     'accompany these texts. Generated by tools/licences/licences.mjs (cargo-about',
     `${CARGO_ABOUT_VERSION}).`,
   ];
+  if (binaries.length) lines.push('', `Covers: ${binaries.join(' ')}`);
   for (const g of sorted) {
     lines.push('', rule, `${g.id}, used by:`, ...g.users.map((u) => `  ${u}`), rule, '', g.text);
   }
@@ -594,7 +671,7 @@ function main() {
       console.error(`licences: ${found.length} finding(s); nothing written (exceptions: tools/licences/exceptions.json)`);
       process.exit(1);
     }
-    writeFileSync(opts.out, render(opts.artifacts[0], pkgs));
+    writeFileSync(opts.out, render(opts.artifacts[0], pkgs, ARTIFACTS[opts.artifacts[0]].binaries));
     console.error(`licences: wrote ${opts.out} (${pkgs.size} packages)`);
   } else if (cmd === 'check') {
     const names = opts.artifacts.length ? opts.artifacts : Object.keys(ARTIFACTS).filter((n) => !ARTIFACTS[n].js || opts.jsPackages);

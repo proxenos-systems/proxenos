@@ -10,10 +10,8 @@ import { fileURLToPath } from 'node:url'
 // --js-packages; rr-licence-texts-7). It reads the bundle, not package.json:
 // `svelte` is a devDependency whose runtime ships, while `marked` and
 // `dompurify` ship only if something imports them.
-const JS_PACKAGES = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  '../target/licences/app-js-packages.json',
-)
+const APP_DIR = dirname(fileURLToPath(import.meta.url))
+const JS_PACKAGES = resolve(APP_DIR, '../target/licences/app-js-packages.json')
 
 function bundledPackages() {
   return {
@@ -23,6 +21,11 @@ function bundledPackages() {
       for (const chunk of Object.values(bundle)) {
         if (chunk.type !== 'chunk') continue
         for (const id of chunk.moduleIds ?? []) {
+          // Vite and Rolldown inject their own runtime as virtual modules
+          // ("\0vite/modulepreload-polyfill.js"), which name no node_modules
+          // path: the package that ships that code is the bundler itself.
+          if (id.startsWith('\0vite/')) dirs.add(resolve(APP_DIR, 'node_modules/vite'))
+          if (id.startsWith('\0rolldown')) dirs.add(resolve(APP_DIR, 'node_modules/rolldown'))
           // The package root: the path up to the LAST node_modules segment
           // (the greedy `.*`) plus the package name, two segments when scoped.
           const m = /^(.*[\\/]node_modules[\\/](?:@[^\\/]+[\\/])?[^\\/]+)/.exec(id.replace(/^\0/, ''))

@@ -8,7 +8,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { exceptionFindings, exceptionKey, expressionIds, featureFindings, findings, suggestEntry, treeFailure, isLicenceFile, nameIds, render, sourceLocation } from './licences.mjs';
+import { ARTIFACTS, exceptionFindings, orGroups, unsupportedExpression, exceptionKey, expressionIds, featureFindings, findings, suggestEntry, treeFailure, isLicenceFile, nameIds, render, sourceLocation } from './licences.mjs';
 
 const APACHE = 'Apache License Version 2.0, January 2004 ... canonical';
 const MIT_CANON = 'MIT License Copyright (c) <year> <copyright holders> Permission is hereby granted';
@@ -62,6 +62,36 @@ const ROWS = [
     name: 'the unchosen half of an OR is rightly unshipped',
     pkg: { expression: 'MIT OR Apache-2.0', files: [file('LICENSE-APACHE', APACHE), file('LICENSE-MIT', MIT_OWN)], emitted: [{ id: 'Apache-2.0', text: APACHE }] },
     want: [],
+  },
+  {
+    name: 'a file for a licence an AND requires, left without text, is unshipped (no OR to be the unchosen half of)',
+    pkg: { expression: 'MIT AND BSD-3-Clause', files: [file('LICENSE-MIT', MIT_OWN), file('LICENSE-BSD3', BSD3_OWN)], emitted: [{ id: 'MIT', text: MIT_OWN }] },
+    want: ['unshipped-file'],
+  },
+  {
+    name: 'a mixed expression: the AND-required file left without text is unshipped, never "the unchosen half"',
+    pkg: { expression: '(MIT OR Apache-2.0) AND BSD-3-Clause', files: [file('LICENSE-APACHE', APACHE), file('LICENSE-MIT', MIT_OWN), file('LICENSE-BSD3', BSD3_OWN)], emitted: [{ id: 'Apache-2.0', text: APACHE }] },
+    want: ['unshipped-file'],
+  },
+  {
+    name: 'a mixed expression: the unchosen OR member stays exempt when the AND part ships',
+    pkg: { expression: '(MIT OR Apache-2.0) AND BSD-3-Clause', files: [file('LICENSE-APACHE', APACHE), file('LICENSE-MIT', MIT_OWN), file('LICENSE-BSD3', BSD3_OWN)], emitted: [{ id: 'Apache-2.0', text: APACHE }, { id: 'BSD-3-Clause', text: BSD3_OWN }] },
+    want: [],
+  },
+  {
+    name: 'a bare LICENSE-BSD that is the unchosen half of a three-way OR (zerocopy)',
+    pkg: { expression: 'BSD-2-Clause OR Apache-2.0 OR MIT', files: [file('LICENSE-APACHE', APACHE), file('LICENSE-BSD', 'Redistribution and use ... BSD 2'), file('LICENSE-MIT', MIT_OWN)], emitted: [{ id: 'Apache-2.0', text: APACHE }] },
+    want: [],
+  },
+  {
+    name: 'an AND inside an OR group is refused (Rust side: the unchosen-half test cannot read it)',
+    pkg: { expression: '(MIT AND BSD-3-Clause) OR ISC', files: [file('LICENSE-MIT', MIT_OWN), file('LICENSE-BSD3', BSD3_OWN)], emitted: [{ id: 'MIT', text: MIT_OWN }] },
+    want: ['unsupported-expression'],
+  },
+  {
+    name: 'AND and OR side by side without parentheses is refused',
+    pkg: { expression: 'MIT AND BSD-3-Clause OR Apache-2.0', files: [], emitted: [{ id: 'Apache-2.0', text: APACHE }] },
+    want: ['unsupported-expression'],
   },
   {
     name: 'a NOTICE file is never emitted by cargo-about',
@@ -125,6 +155,10 @@ test('the ids a file name points at', () => {
     UNLICENSE: ['Unlicense'],
     LICENSE: [],
     COPYING: [],
+    'LICENSE.template': [],
+    'license-sample.txt': [],
+    'LICENSE-MPL2': ['MPL-2.0'],
+    'LICENSE-BSL': ['BSL-1.0'],
     'LICENSE-THIRD-PARTY': [],
   };
   for (const [n, want] of Object.entries(table)) assert.deepEqual(nameIds(n), want, n);
@@ -210,4 +244,38 @@ test('a failure suggests the entry with every licence file\'s current sha256', (
   const entry = JSON.parse(`{${hint}}`).memchr;
   assert.equal(entry.waive['unshipped-file'].COPYING.sha256, 'bbb');
   assert.deepEqual(entry.files_now, { COPYING: 'bbb', 'LICENSE-MIT': 'm' });
+});
+
+test('a file waiver without its sha256, or for a file this version lacks, is named for what it is', () => {
+  const noSha = { waive: { 'unshipped-file': { COPYING: { why: 'a pointer' } } } };
+  assert.match(exceptionFindings('memchr@2.9.0', noSha, '/nonexistent', pointerPkg('aaa'))[0].detail, /no sha256/);
+  const gone = { waive: { 'unshipped-file': { 'COPYING.old': { why: 'a pointer', sha256: 'aaa' } } } };
+  assert.match(exceptionFindings('memchr@2.9.0', gone, '/nonexistent', pointerPkg('aaa'))[0].detail, /ships no such file/);
+});
+
+test('a bundle\'s licence file names the executables it covers', () => {
+  const out = render('proxd-linux', new Map(), ARTIFACTS['proxd-linux'].binaries);
+  assert.match(out, /^Covers: proxd proxenos-test-client proxenos-ssh proxenos-factor$/m);
+  for (const n of ['proxd-linux', 'proxd-macos', 'proxd-windows']) assert.ok(ARTIFACTS[n].binaries.includes('proxd'), n);
+});
+
+test('an expression\'s AND conjuncts and OR groups', () => {
+  assert.deepEqual(orGroups('(MIT OR Apache-2.0) AND Unicode-3.0'), [['MIT', 'Apache-2.0'], ['Unicode-3.0']]);
+  assert.deepEqual(orGroups('MIT OR Apache-2.0'), [['MIT', 'Apache-2.0']]);
+  assert.deepEqual(orGroups('MIT/Apache-2.0'), [['MIT', 'Apache-2.0']]);
+  assert.deepEqual(orGroups('Apache-2.0 AND ISC'), [['Apache-2.0'], ['ISC']]);
+  assert.deepEqual(orGroups('Apache-2.0 WITH LLVM-exception OR MIT'), [['Apache-2.0 WITH LLVM-exception', 'MIT']]);
+  assert.deepEqual(orGroups(undefined), []);
+});
+
+test('expression shapes the reader accepts and refuses', () => {
+  for (const ok of ['MIT', 'MIT OR Apache-2.0', 'MIT/Apache-2.0', 'Apache-2.0 AND ISC', '(MIT OR Apache-2.0) AND Unicode-3.0',
+    'Apache-2.0 WITH LLVM-exception OR MIT', '(Apache-2.0 OR MIT) AND Unicode-3.0', undefined]) assert.equal(unsupportedExpression(ok), false, ok);
+  for (const bad of ['(MIT AND BSD-3-Clause) OR ISC', 'MIT AND BSD-3-Clause OR Apache-2.0', 'ISC OR (MIT AND Zlib)', 'MIT/Apache-2.0 AND Zlib'])
+    assert.equal(unsupportedExpression(bad), true, bad);
+});
+
+test('the npm side refuses the same shapes (one shared rule)', () => {
+  const pkg = { key: 'npm:x@1.0.0', expression: '(MIT AND BSD-3-Clause) OR ISC', files: [], emitted: [{ id: 'MIT', text: MIT_OWN }] };
+  assert.ok(findings(pkg).some((f) => f.rule === 'unsupported-expression'));
 });

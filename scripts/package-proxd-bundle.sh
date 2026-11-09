@@ -287,6 +287,14 @@ elif [[ "${PROXENOS_ALLOW_NO_LICENCES:-}" != "1" || "${PROXENOS_REQUIRE_LICENCES
     die "a bundle ships its third-party licence texts: no --licences and no cargo-about/node to generate them (cargo install --locked cargo-about --version 0.9.3 --features cli; PROXENOS_ALLOW_NO_LICENCES=1 for a bundle bound for the house's own seats only)"
 fi
 if [[ -s "$LICENCES_OUT" ]]; then
+    # The texts cover the executables their "Covers:" line names
+    # (tools/licences/licences.mjs ARTIFACTS); a --binary it doesn't name
+    # would ship without its crates' texts.
+    covers=" $(sed -n 's/^Covers: //p' "$LICENCES_OUT" | head -1) "
+    for bin in "${BINARIES[@]}"; do
+        [[ "$covers" == *" ${bin%.exe} "* ]] \
+            || die "the licence texts do not cover --binary ${bin} (Covers:${covers}); add it to tools/licences/licences.mjs ARTIFACTS proxd-${OS}"
+    done
     echo "    licence licenses/THIRD-PARTY-LICENSES.txt"
 else
     echo "package-proxd-bundle.sh: WARNING: no third-party licence texts; this bundle must not leave the PBC (t13/59)" >&2

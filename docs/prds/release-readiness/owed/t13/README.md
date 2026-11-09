@@ -155,7 +155,7 @@
 
 <!-- owed/release-readiness/t13/76: unfiled -->
 
-<!-- owed/release-readiness/t13/77: unfiled -->
+**[77](./77-decide-whether-the-licence-tool-moves-onto-an-spdx-parser.md)** decide whether the licence tool moves onto an SPDX parser — Owed · design-input · later-phase.
 
 <!-- owed/release-readiness/t13/78: unfiled -->
 

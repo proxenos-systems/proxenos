@@ -36,6 +36,8 @@ echo "built $OUT"
 # lives). Generated when cargo-about and node are on PATH; an external
 # TestFlight build is cut only with them (PROXENOS_REQUIRE_LICENCES=1).
 LICENCES=target/THIRD-PARTY-LICENSES.txt
+# A file left by an earlier run describes an older graph: never let it stand in.
+rm -f "$LICENCES"
 if command -v node >/dev/null 2>&1 && command -v "${CARGO_ABOUT:-cargo-about}" >/dev/null 2>&1; then
     node ../../tools/licences/licences.mjs generate --artifact root --out "$LICENCES"
     echo "built $LICENCES"
