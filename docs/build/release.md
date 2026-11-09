@@ -24,6 +24,11 @@ A DMG or AppImage built by hand with the local scripts (`scripts/build-app-dmg-m
 
 A notarized DMG (`NOTARIZE=1`) and every AppImage refuse to build without it.
 
+The first `vX.Y.Z-rc.N` tag is the first run of release.yml's licence wiring: its
+`licence-texts` job, and the DMG and AppImage jobs that download its files. Before publishing
+that draft, check that `Proxenos.app/Contents/Resources/THIRD-PARTY-LICENSES.txt` and the
+AppImage's `usr/share/licenses/proxenos/THIRD-PARTY-LICENSES.txt` are present and non-empty.
+
 ## Tags
 
 - **Production, `vX.Y.Z`:** its commit must be on `main`. CI enforces this: the `tag-policy`
