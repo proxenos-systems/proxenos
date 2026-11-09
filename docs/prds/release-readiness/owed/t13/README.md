@@ -127,29 +127,29 @@
 
 **[62](./62-the-release-path-hooks-remaining-spelling-and-consistency-gaps.md)** the release-path hook's remaining spelling and consistency gaps — Owed · hardening · low · later-phase.
 
-<!-- owed/release-readiness/t13/63: unfiled -->
+**[63](./63-the-address-checks-diff-mode-passes-empty-input.md)** the address check's `--diff` mode passes empty input — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t13/64: unfiled -->
+**[64](./64-public-relays-and-entitlement-hosts-move-to-us-regions.md)** public relays and the entitlement hosts move to US regions — Owed · deferred-feature · cost.
 
-<!-- owed/release-readiness/t13/65: unfiled -->
+**[65](./65-public-relay-logging-and-metrics.md)** public-relay logging and metrics — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/66: unfiled -->
+**[66](./66-irohs-public-dns-fallback-is-on.md)** iroh's public DNS resolver fallback is on — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/67: unfiled -->
+**[67](./67-entitlementd-never-deletes-ended-subscription-rows.md)** entitlementd never deletes ended subscription rows — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/68: unfiled -->
+**[68](./68-the-subscription-view-omits-the-period-and-renewal-terms.md)** the subscription view omits the period and the renewal terms — Fixed · defect · medium · cost. Fixed: #828 (2026-11-09) — the purchase screen shows the price with its period ("$9.99 / year"; the price alone for a product with no subscription period) and one auto-renew sentence under the consent sentence (it renews automatically unless cancelled at least 24 hours before the current period ends; manage or cancel it in the subscription settings of the Apple Account), and says "free" only for a free-trial offer, a paid introductory offer showing no line; the wording and scope are operator-ruled (rr-ios-subscription-period-1, -2), and the three user-facing "Apple ID" strings became "Apple Account" in the same PR; deviations: the candidate fix said "the App Store account settings" and the ruled sentence names the Apple Account's subscription settings, and a free trial in a unit StoreKit adds later now shows no intro line; pinned by seven `@Test`s in `PeriodTextTests` (the period words, the price with and without a period, the free-trial line, no line for a paid offer), each red under at least one of six hand splices: patches `git apply`'d to `PeriodText.swift` and run through `ios/tools/simulator-tests.sh`, control 202 of 202, each splice failing only its named tests (A 2, B 4, C 1, D 2, E 1, F 1 of 202), outputs saved outside the repository (in the builder's worktree, not retained); these are xcodebuild results, NOT panoptest runs, since no Swift suite exists: the operator accepted them for this PR and ruled the suite owed (rr-ios-subscription-period-2, owed/release-readiness/t9/34); residuals: the wiring is unpinned (no test shows that `SubscriptionView` calls `PeriodText`, maps `paymentMode` or shows the new sentence; one simulator screenshot with `Proxenos.storekit` shows the yearly product with a free trial), and whether a returning subscriber is eligible for the introductory offer is not checked (owed/release-readiness/t13/74).
 
-<!-- owed/release-readiness/t13/69: unfiled -->
+**[69](./69-no-18-plus-age-assurance.md)** no 18+ age assurance — Owed · deferred-feature · cost.
 
-<!-- owed/release-readiness/t13/70: unfiled -->
+**[70](./70-the-beta-docs-privacy-text-has-drifted.md)** the beta docs' privacy text has drifted — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t13/71: unfiled -->
+**[71](./71-counsel-reviews-the-terms-and-privacy-text.md)** counsel reviews the terms and privacy text — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t13/72: unfiled -->
 
 <!-- owed/release-readiness/t13/73: unfiled -->
 
-<!-- owed/release-readiness/t13/74: unfiled -->
+**[74](./74-the-intro-line-is-shown-without-an-eligibility-check.md)** the introductory line is shown without an eligibility check — Owed · defect · moderate · later-phase.
 
 <!-- owed/release-readiness/t13/75: unfiled -->
 
@@ -162,5 +162,25 @@
 <!-- owed/release-readiness/t13/79: unfiled -->
 
 <!-- owed/release-readiness/t13/80: unfiled -->
+
+<!-- owed/release-readiness/t13/81: unfiled -->
+
+<!-- owed/release-readiness/t13/82: unfiled -->
+
+<!-- owed/release-readiness/t13/83: unfiled -->
+
+<!-- owed/release-readiness/t13/84: unfiled -->
+
+<!-- owed/release-readiness/t13/85: unfiled -->
+
+<!-- owed/release-readiness/t13/86: unfiled -->
+
+<!-- owed/release-readiness/t13/87: unfiled -->
+
+<!-- owed/release-readiness/t13/88: unfiled -->
+
+<!-- owed/release-readiness/t13/89: unfiled -->
+
+<!-- owed/release-readiness/t13/90: unfiled -->
 
 <!-- tracker:index:end -->

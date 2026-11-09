@@ -84,8 +84,17 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
+| rr-ios-subscription-period-2 | 2026-11-09 | Spent. Operator, by selection: three calls on the iOS purchase-screen PR. The hand-run splice proofs stand for this PR, and an owed item is filed for a Swift discriminate suite; the introductory line's missing eligibility check is an owed item gating the first App Store release and is not widened into this PR; the three app strings that said "Apple ID" now say "Apple Account", changed here. | #828 |
 | rr-t1-07-1 | 2026-11-09 | Operator: owed t1/07's fixes go ahead as planned, with a low-effort review: the PRD and runbook state the pre-R4b voucher measurements apart, 8b's new-slot admission as a race the boot refresh won, not a rule; §3.6 renames an earlier paths record, gives the new one its name only after a two-line count and refuses aloud; §10 names each empty value's cause and dates the E2 stand-in rounds; the T1-03 record cites the coordinator's lock grant; a hand harness with saved outputs proves the rig fixes. [§](#rr-t1-07-1--owed-t107s-fixes-the-pre-r4b-measurements-apart-and-36-refuses-aloud) | #830 (reaches main with #759) |
+| rr-ios-subscription-period-1 | 2026-11-09 | Spent. Operator: approved the wording and scope of owed t13/68 on the iOS purchase screen. The price shows its subscription period; one auto-renew sentence names the subscription settings of the Apple Account, the name iOS 26 uses; the introductory line says "free" only for a free-trial offer, and a paid introductory offer shows no line (the two paid strings are not built); the PR is reviewed once at low effort on Opus 5.5. | #828 |
 | rr-t10-android-3 | 2026-11-09 | Operator: the Android root app's minimum is Android 11 (API 30). Custody is stamped from `getSecurityLevel()` from API 31, and on API 30 from the StrongBox request's outcome plus `isInsideSecureHardware()`, refusing a key outside secure hardware. [§](#rr-t10-android-3--the-android-minimum-is-api-30-with-two-path-custody-stamping) | #825 |
+| rr-owed-filing-8 | 2026-11-09 | Operator: no issuer-key overlap on either ring at the US move. Each relay switches to the new key alone, and the gap in new relay connections is accepted. [§](#rr-owed-filing-8--no-issuer-key-overlap-at-the-us-move) | #827 |
+| rr-owed-filing-5 | 2026-11-09 | Operator: REL-2's home re-number and scrub gate the repository going public, not an external TestFlight build; REL-2's order stands unchanged. [§](#rr-owed-filing-5--rel-2s-re-number-and-scrub-gate-the-repository-going-public) | #827 |
+| rr-owed-filing-4 | 2026-11-09 | Operator: a long-lived integration branch takes main at least once a week, and sooner when main merges build, release or lockfile inputs. [§](#rr-owed-filing-4--a-long-lived-integration-branch-takes-main-at-least-weekly) | #827 |
+| rr-owed-filing-3 | 2026-11-09 | A distribution-region matter, recorded neutrally. | #827 |
+| rr-owed-filing-2 | 2026-11-09 | Spent. Operator: the PRD's outside-distribution lines are numbered DIST-n. | #827 |
+| rr-owed-filing-1 | 2026-11-09 | Spent. Operator: the list of what must be done before outside distribution goes into the release-readiness PRD, in the owed-filing PR. | #827 |
+| rr-addr-check-1 | 2026-11-08 | Spent. Operator: the address check's `--diff` arm passing on empty input, found on #821, is filed as an owed item (owed/release-readiness/t13/63), not fixed in #821. | #827 |
 | rr-t10-android-1 | 2026-11-08 | Spent. Operator: greenlit the T10 Android research plan: the research note lives in the repo beside the PRD skeleton, the store-distribution licensing question appears there as one neutral open line, no prototype code, and one read-only Fable 5.1 adversarial pass over the finished draft. | #825 |
 | rr-team-id-swap-2 | 2026-11-08 | Operator: archive.sh refuses every team but the PBC team. A project team that is any other id, the personal team included, is refused by an archive and reported by `--print`. Raised by the arbiter's review of #823's prose commit, since the shape check alone would archive on the personal team. [§](#rr-team-id-swap-2--the-archive-script-refuses-every-team-but-the-pbc-team) | #823 (reaches main with #759) |
 | rr-rulings-ledger-40 | 2026-11-08 | Spent. Arbiter: triaged #821's whole-PR review. The trailer check reads rows from the summary table alone, and a range end that names no commit is one line and exit 2, not a stack trace; a fixture pins that an id split across a folded trailer is refused; the citation lint's scope in future/0079 and the offload README's trailer example are brought up to date. Two findings are not changed, with the reasons in their replies. | #821 |
@@ -489,6 +498,39 @@ Field meanings:
 - **Why:** Not stated by the operator. The arbiter's recommendation rested on: these are texts the operator reads and runs at the W3 ceremony, so the wording returns for approval; the redrafted §3.6 chain was measured under bash and zsh with stand-ins: every malformed or failed read is refused and leaves no record under the record's name, where the earlier text printed nothing and could leave a stale, empty or wrong-length record; and the harness runs the rig's own lines and turns red with each old line restored.
 - **Lands in:** #830 (reaches main with #759)
 - **Supersedes:** rr-w3-ceremony-fixes-8 (in part: the pre-R4b sticky-slot sentence, e2)
+
+### rr-owed-filing-8 — no issuer-key overlap at the US move
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** When the entitlement hosts move to the US with new issuer keys (owed/release-readiness/t13/64), do the relays trust the old and the new key together for a window, which they support, so seats see no gap in new relay connections?
+- **Decision:** No overlap, on either ring. Each relay switches to the new key alone, and the gap in new relay connections, until each seat's forced refresh and rebind, is accepted.
+- **Why:** The operator did not want relays to trust the old and the new key at once, and accepted a drop in new relay connections for a while instead.
+- **Lands in:** #827
+- **Supersedes:** none
+
+### rr-owed-filing-5 — REL-2's re-number and scrub gate the repository going public
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** REL-2 says the home re-number and the repository scrub gate any public or external release. Is the first external TestFlight build such a release, so that the re-number and the scrub must land before it?
+- **Decision:** No. The release REL-2 means is the repository going public: the home re-number need only happen before the repository goes public. An external TestFlight build is not gated by the re-number or the scrub, and REL-2's order (re-number, then the scrub, then the public flip, with minimal daylight between its steps) stands unchanged.
+- **Why:** Not stated beyond the decision: the operator said the two senses of "release" had been confused.
+- **Lands in:** #827
+- **Supersedes:** none
+
+### rr-owed-filing-4 — a long-lived integration branch takes main at least weekly
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** How often does a long-lived integration branch, such as release-readiness/beta-2, take main? The assigned wording said "at most weekly, and sooner when main merges build, release or lockfile inputs", which contradicts itself.
+- **Decision:** At least once a week, and sooner when main merges a change to build, release or lockfile inputs, by merge commit. The rule is written in `docs/parallel-batch-protocol.md`; no reminder workflow.
+- **Why:** The operator's earlier decision (2026-11-06) set a week as the longest delay; the assigned "at most weekly" misphrased it.
+- **Lands in:** #827
+- **Supersedes:** none
 
 ### rr-t10-android-3 — the Android minimum is API 30, with two-path custody stamping
 

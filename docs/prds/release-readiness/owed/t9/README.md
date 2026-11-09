@@ -66,11 +66,11 @@
 
 **[31](./31-the-artifact-actions-still-target-node-20.md)** the artifact actions still target Node 20 — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/32: unfiled -->
+**[32](./32-splice-batches-as-one-multi-patch-file.md)** splice batches as one multi-patch file per batch — Owed · design-input · cost.
 
-<!-- owed/release-readiness/t9/33: unfiled -->
+**[33](./33-a-long-lived-integration-branch-takes-main-weekly.md)** a long-lived integration branch takes main weekly — Fixed · hardening · cost. Fixed: 39b2deeae02ec6833f45e5a7c6a2cb9ddd5ea022 (2026-11-09) — `docs/parallel-batch-protocol.md` §"A long-lived integration branch takes main weekly": such a branch takes main at least once a week, and sooner when main merges build, release or lockfile inputs, by merge commit. Deviation: the kickoff's "at most weekly" became "at least once a week", to follow the operator's 2026-11-06 decision that a week is the longest delay; the operator approved the wording on 2026-11-09. No pin: a prose process rule has nothing executable to splice, and there is no reminder workflow, by the operator's decision.
 
-<!-- owed/release-readiness/t9/34: unfiled -->
+**[34](./34-a-swift-test-has-no-discriminate-suite-so-a-pin-cannot-cite-a-run-id.md)** a Swift test has no discriminate suite, so its pin cannot cite a run id — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/35: unfiled -->
 

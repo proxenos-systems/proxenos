@@ -93,6 +93,14 @@ The general principle: **an integration branch makes the tree a controlled
 variable.** A failure on it is attributable, which is what makes both real
 regressions and flakes diagnosable.
 
+## A long-lived integration branch takes main weekly
+
+An integration branch that lives for weeks (`release-readiness/beta-2`, PR
+#759) merges main into itself at least once a week, and sooner when main
+merges a change to build, release or lockfile inputs. It takes main by merge
+commit, never by rebase (the release-readiness PRD's integration rule). No
+workflow reminds anyone of the cadence.
+
 ## Mechanics that are easy to get wrong
 
 Every one of these was hit or nearly hit on the first run.
