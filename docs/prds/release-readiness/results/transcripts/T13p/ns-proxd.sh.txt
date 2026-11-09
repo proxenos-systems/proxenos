@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -u
+W=$HOME/fleet/rr-rust-privacy-capture
+label=$1; mode=$2; bin=$3
+for a in 1.1.1.1 1.0.0.1 8.8.8.8 8.8.4.4 9.9.9.9 149.112.112.112; do ip addr add "$a/32" dev lo; done
+ip link set lo up
+for a in 2606:4700:4700::1111 2606:4700:4700::1001 2001:4860:4860::8888 2001:4860:4860::8844 2620:fe::fe 2620:fe::9; do ip -6 addr add "$a/128" dev lo nodad; done
+ip addr add 192.0.2.53/32 dev lo
+R=$(mktemp); chmod 644 "$R"
+[ "$mode" = closed ] && echo "nameserver 192.0.2.53" > "$R"
+mount --bind "$R" "$(readlink -f /etc/resolv.conf)" || { echo "$label: could not replace resolv.conf"; exit 9; }
+mount -t tmpfs -o mode=0700 tmpfs "/run/user/$(id -u)" || { echo "$label: could not isolate the runtime dir"; exit 9; }
+S=$(mktemp -d "$W/state-XXXXXX"); chmod 700 "$S"; mkdir -p "$S/mesh"; cp "$W/root-pub.sec1" "$S/mesh/root-pub.sec1"
+printf '[mesh]\nrelay_urls = ["https://relay.capture-test.example.com"]\nlan_discovery = false\n' > "$S/config.toml"
+tcpdump -i lo -U -nn -w "$W/cap/$label.pcap" '(port 53 or port 853 or port 443)' 2>"$W/cap/$label.tcpdump.err" & TD=$!
+sleep 2
+timeout 45 "$bin" --state-dir "$S" --backend memory --log-level debug > "$W/cap/$label.driver.log" 2>&1; echo "DRIVER $label exit=$? uid=$(id -u)"
+sleep 2; kill -INT $TD 2>/dev/null; wait $TD 2>/dev/null

@@ -84,6 +84,7 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
+| rr-rust-privacy-18 | 2026-11-09 | Operator: owed t13/76 (a renewal-status notice that overtakes a resubscribe leaves the row inactive) blocks Gate RELEASE: it is fixed before the first paid public App Store release, not before outside distribution. | #832 |
 | rr-rust-privacy-17 | 2026-11-09 | Spent. Operator: approved the README's billing-retry sentence naming two routes of the accepted residual, and the renewal-status fold applying to an active row only, with the inactive-row gap filed as owed t13/76. | #832 |
 | rr-rust-privacy-16 | 2026-11-09 | Operator: a renewal-status notification whose transaction names a later period than an active row holds folds that period with its stamp, so the sweep's hold never reads a stamp stored without its period. [§](#rr-rust-privacy-16--a-renewal-status-notification-folds-the-later-period-it-names) | #832 |
 | rr-rust-privacy-15 | 2026-11-09 | Spent. Operator: this PR gets a medium review of the whole change plus one narrow adversarial read of the deletion rule and the sweep by a fresh reader given no design history. | #832 |
