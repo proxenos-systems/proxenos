@@ -394,6 +394,10 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   `Introduced-in: #NNN` trailer (the PR, or a commit when no PR; the scope
   stays as usual). `git log --grep '^Introduced-in:'` counts escaped bugs,
   which panoptest's metrics cannot: they measure tests getting stronger.
+- **A commit resting on a ruling names it in a `Ruling: <id>` trailer**, and the PR
+  carrying the change adds the ruling's entry to `docs/decisions/rulings.md` (newest
+  first; entries immutable; paraphrase only). The ledger is a record, not a spec:
+  look up one id, never read it whole.
 - **Draft commit messages on a local model by default**: the `local-draft`
   skill (the user's `/draft-commit`); a kept local draft adds a
   `Draft-Provenance:` trailer; `Co-Authored-By` stays for the code

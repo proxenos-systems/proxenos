@@ -4130,8 +4130,9 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   anywhere and no red anywhere — the same end state as an invariant that was
   never enforced, reached more quietly. Three mechanical checks therefore run
   over the normative corpus (`CLAUDE.md`, `.claude/rules/**.md`,
-  `docs/architecture/**.md` including this file, `docs/decisions/**.md`;
-  fenced code blocks stripped first).
+  `docs/architecture/**.md` including this file, `docs/decisions/**.md` except
+  the rulings ledger, whose entries are immutable; fenced code blocks stripped
+  first).
   **(1)** Every backticked `lower_snake` identifier inside a citation clause
   must resolve — first against the `#[test]`/`#[tokio::test]` index, else
   against a whole-word token scan of the tree. **(2)** Where a bullet cites an
