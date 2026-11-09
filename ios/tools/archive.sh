@@ -30,10 +30,9 @@
 #   all refuse. The team xcodebuild resolves for the archive's own
 #   invocation must equal it too. A missing, empty, mixed or diverging team
 #   refuses even under --print. What this guards is THIS script's archive:
-#   an Xcode device build run any other way is not checked here, and until
-#   W1 records the PBC team the project's `__PBC_TEAM_ID__` placeholder is
-#   what makes such a build fail (ios/README.md, "Signing team"); an archive
-#   refuses on the placeholder, --print only reports it.
+#   an Xcode device build run any other way is not checked here (the project
+#   names the PBC team: ios/README.md, "Signing team"); an archive refuses a
+#   value that is not a team id, --print only reports it.
 # - The build number defaults to `git rev-list --count HEAD`: fixed per
 #   commit, and strictly larger on any descendant, so archives taken in
 #   order along one line upload in order. It is passed as
@@ -54,8 +53,8 @@
 #   --out DIR   must be absent or empty; relative to the caller's directory
 #               (default: a fresh temp directory)
 #   --print     resolve and check the settings, print the commands, build
-#               nothing; works before W1 (the placeholder team is reported,
-#               not refused) and on a dirty tree
+#               nothing; a team value that is not a team id is reported,
+#               not refused, and a dirty tree is allowed
 # Env:
 #   DEVELOPER_DIR   defaulted to /Applications/Xcode.app when xcode-select
 #                   points at the Command Line Tools
@@ -155,7 +154,7 @@ teams="$(printf '%s\n' "$values" | sort -u)"
 TEAM="$teams"
 team_problem=""
 printf '%s' "$TEAM" | grep -qE '^[A-Z0-9]{10}$' \
-    || team_problem="DEVELOPMENT_TEAM is '$TEAM', not a team id (W1 records the PBC team; ios/README.md \"Signing team\")"
+    || team_problem="DEVELOPMENT_TEAM is '$TEAM', not a team id (every configuration should name the PBC team, UFJ6SAQ6QR; ios/README.md \"Signing team\")"
 if [ -n "$team_problem" ]; then
     $PRINT_ONLY || fail "$team_problem"
 fi

@@ -547,6 +547,12 @@ pinned its issuer.
   before W3's relay swap, STOP and the operator re-rules.
   *(Rewritten 2026-10-26: until the App ID rename this bullet allowed a
   wildcard-signed rebuild of the house app.)*
+  *(Reading note, 2026-11-08: the `__PBC_TEAM_ID__` placeholder above is
+  replaced by the PBC team id on beta-2, so head now builds on the PBC team,
+  not the placeholder. That is still not the house app's team, so a head
+  build still would not install over it; the instruction not to rebuild the
+  house app and its reasons stand, and only the placeholder detail is
+  stale.)*
 - **Coexistence through the re-root** holds only if the installed house app's
   bundle id differs from the new production id. W1 reads the installed app's
   id (Xcode ▸ Devices) and records it. The house app's builds carry
