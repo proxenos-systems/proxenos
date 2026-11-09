@@ -84,6 +84,7 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
+| rr-team-id-swap-2 | 2026-11-08 | Operator: archive.sh refuses every team but the PBC team. A project team that is any other id, the personal team included, is refused by an archive and reported by `--print`. Raised by the arbiter's review of #823's prose commit, since the shape check alone would archive on the personal team. [§](#rr-team-id-swap-2--the-archive-script-refuses-every-team-but-the-pbc-team) | #823 (reaches main with #759) |
 | rr-rulings-ledger-40 | 2026-11-08 | Spent. Arbiter: triaged #821's whole-PR review. The trailer check reads rows from the summary table alone, and a range end that names no commit is one line and exit 2, not a stack trace; a fixture pins that an id split across a folded trailer is refused; the citation lint's scope in future/0079 and the offload README's trailer example are brought up to date. Two findings are not changed, with the reasons in their replies. | #821 |
 | rr-rulings-ledger-38 | 2026-11-08 | Spent. Operator: a second header paragraph says the file is a record, not a spec. An entry's Status says whether it still binds; where docs or code carry what a ruling requires, they give the current text, and a disagreement with what an entry still binds is raised, not picked; look up one id rather than read the whole file. CLAUDE.md's ruling-trailer bullet gains the same advice in one clause. | #821 |
 | rr-rulings-ledger-37 | 2026-11-08 | Spent. Operator: the opening paragraph gains one framing sentence. A ruling records the call made at the time, on what was known then; its Why is the reason given, not a claim that it was right; any ruling may be superseded. | #821 |
@@ -469,6 +470,17 @@ Field meanings:
 - **Lands in:** #NNN
 - **Supersedes:** none | <id>
 -->
+
+### rr-team-id-swap-2 — the archive script refuses every team but the PBC team
+
+- **Date:** 2026-11-08
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** After the PBC team's id was recorded in the iOS project (#823), the archive script's team check still accepted any well-formed team id, the personal team's included, although App IDs never move between Apple teams, automatic signing registers one on whatever team a device build names, and the iOS README says every configuration names the PBC team, never the personal one. The arbiter's review of #823's prose commit raised it: should the script pin the PBC team's id, as a small third commit in that PR (a behaviour change beyond the swap's mechanical scope), or keep the shape check plus review as the guard?
+- **Decision:** Pin it, as a third commit in #823: a project team other than the PBC team's id is refused by an archive and reported by `--print`.
+- **Why:** The arbiter's reason, which the operator accepted: an App ID registered on the wrong team never moves, and a one-line pin closes that one-way hazard now that the PBC team's id is known.
+- **Lands in:** #823 (reaches main with #759)
+- **Supersedes:** none
 
 ### rr-rulings-ledger-35 — a later partial supersession appends its id to the Status
 

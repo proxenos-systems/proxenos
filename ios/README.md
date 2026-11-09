@@ -75,17 +75,12 @@ fine; changing the name is not.
 **Signing team.** App IDs never move between Apple teams, and automatic
 signing registers one on whatever team a device build uses. So every
 configuration names the Proxenos Systems PBC team, never the personal one.
-Until that team's id is recorded (W1 in
-`docs/prds/release-readiness/README.md`, Appendix A), the project carries
-the placeholder `__PBC_TEAM_ID__`, so device signing fails rather than
-falling back to some other team. Build for the simulator only until then
-(`CODE_SIGNING_ALLOWED=NO`, `ARCHS=arm64`: the xcframework has no x86_64
-simulator slice). After W1 registers both App IDs on the PBC team:
-
-```
-perl -pi -e 's/__PBC_TEAM_ID__/<PBC team id>/g' \
-  ios/ProxenosRoot/ProxenosRoot.xcodeproj/project.pbxproj
-```
+The project records that team's id, `UFJ6SAQ6QR`, on every configuration,
+so a device build signs on the PBC team; W1
+(`docs/prds/release-readiness/README.md`, Appendix A) registered both App IDs
+on it. The id is not a secret: it ships in every signed build. A simulator
+build still needs `CODE_SIGNING_ALLOWED=NO` and `ARCHS=arm64` (the
+xcframework has no x86_64 simulator slice).
 
 Never install a build from this layout on a device that holds the old
 personal-team app outside the cutover windows (W2/W3): iOS refuses a
@@ -102,14 +97,15 @@ One ring per run: `production` archives the `ProxenosRoot` scheme's Release
 configuration, `beta` the `ProxenosRoot Beta` scheme's Beta configuration.
 The script reads the resolved bundle id and compilation conditions back from
 `xcodebuild` and refuses a mismatch with the ring, a dirty tree, and any team
-other than one real team id on every configuration (so it refuses on
-`__PBC_TEAM_ID__` until W1). It builds the xcframework, archives, and exports
-an `.ipa` for App Store Connect (`destination export`: it never uploads),
+other than the PBC team's id, `UFJ6SAQ6QR`, on every configuration (so it
+refuses a placeholder, any value that is not a team id, and the personal team
+or any other team). It builds the xcframework, archives, and exports an
+`.ipa` for App Store Connect (`destination export`: it never uploads),
 then writes `archive-record.txt` beside it (ring, scheme, configuration,
 commit, version and build number, bundle id, Xcode, the `.ipa`'s SHA-256; no
 signing material). `--print` resolves and checks everything and prints the
-commands without building; it reports the placeholder team instead of
-refusing, so it runs before W1.
+commands without building; it reports a team that is not the PBC team's id
+instead of refusing, so it still runs on such a project.
 
 The build number defaults to `git rev-list --count HEAD`, passed on the
 command line as `CURRENT_PROJECT_VERSION` (no file is rewritten). It only
