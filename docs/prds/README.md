@@ -19,9 +19,12 @@ prds/
 ├── byzantion/           generation Β — mesh + paid tiers (formerly labeled v2.0)
 │   ├── README.md        Byzantion phase plan (phases 1–10 closed)
 │   └── phase-N-*.md     per-phase PRDs (lands as each is written)
-└── gortyn/              generation Γ — the factor-grant plane + fleet SSH (open-ended)
-    ├── README.md        Gortyn phase plan (phases 1–6 closed; later phases append)
-    └── phase-N-*.md     per-phase PRDs
+├── gortyn/              generation Γ — the factor-grant plane + fleet SSH (open-ended)
+│   ├── README.md        Gortyn phase plan (phases 1–6 closed; later phases append)
+│   └── phase-N-*.md     per-phase PRDs
+└── android/             the Android root app (PLANNED; track name open)
+    ├── README.md        the PRD skeleton
+    └── research-2026-11.md   the T10 research note
 ```
 
 Major product generations are code-named after Greek poleis in Greek-alphabet order
