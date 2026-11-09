@@ -84,6 +84,7 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
+| rr-licence-texts-11 | 2026-11-09 | Operator: a notarized DMG and every AppImage refuse to build without their third-party licence texts; only CI's two internal AppImage builds opt out, with PROXENOS_ALLOW_NO_LICENCES=1; the release doc gives the pinned cargo-about install. | (this PR) |
 | rr-licence-texts-10 | 2026-11-09 | Spent. Operator: the t13/59 PR's first review is `/review high opus`, one round plus one delta. | (this PR) |
 | rr-licence-texts-9 | 2026-11-09 | Operator: each artifact's licence file names where the source of each MPL-2.0 package it carries is published, at the exact version; later, those packages' source joins t13/72's archive beside each bundle. | (this PR) |
 | rr-licence-texts-7 | 2026-11-09 | Operator: the app's npm licence texts come from the packages its Vite build actually bundles, listed by an inline build hook, and are checked by the same wrapper and rules as the Rust crates; no new dependency. | (this PR) |

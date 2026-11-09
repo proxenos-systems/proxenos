@@ -1585,6 +1585,11 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: "1"
           APPIMAGE_OUT: ${{ github.workspace }}/appimage-out
           PROXENOS_APPIMAGE_UNOPTIMIZED: ${{ github.event_name != 'push' && '1' || '0' }}
+          # An internal build (a check or a main artifact for the house, never
+          # a tester's): it carries no third-party licence texts, which
+          # build-app-appimage-linux.sh otherwise refuses (owed t13/59,
+          # rr-licence-texts-11).
+          PROXENOS_ALLOW_NO_LICENCES: "1"
         run: |
           scripts/ci-app-exec.sh scripts/build-app-appimage-linux.sh
           if [ "$PROXENOS_APPIMAGE_UNOPTIMIZED" = 1 ]; then

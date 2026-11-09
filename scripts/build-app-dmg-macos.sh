@@ -146,8 +146,10 @@ cp "${REPO_ROOT}/target/release/proxenos-approval" "${APP}/Contents/MacOS/proxen
 #     proxd, the app core and proxenos-approval's FFI, plus the npm packages
 #     this build's Vite bundle carries (app/vite.config.ts lists them).
 #     PROXENOS_THIRD_PARTY_LICENCES names a file made elsewhere (release.yml's
-#     producer job); otherwise it is generated here. PROXENOS_REQUIRE_LICENCES=1
-#     (a DMG for anyone outside the PBC) refuses a DMG without them.
+#     producer job); otherwise it is generated here. A notarized DMG
+#     (NOTARIZE=1) is the one testers get, so it refuses without them by
+#     construction, as does PROXENOS_REQUIRE_LICENCES=1 (rr-licence-texts-11);
+#     a local ad-hoc build only warns.
 cp "${REPO_ROOT}/NOTICE" "${APP}/Contents/Resources/NOTICE"
 LICENCES_OUT="${APP}/Contents/Resources/THIRD-PARTY-LICENSES.txt"
 if [[ -n "${PROXENOS_THIRD_PARTY_LICENCES:-}" ]]; then
@@ -159,8 +161,8 @@ if [[ -n "${PROXENOS_THIRD_PARTY_LICENCES:-}" ]]; then
 elif command -v node >/dev/null 2>&1 && command -v "${CARGO_ABOUT:-cargo-about}" >/dev/null 2>&1; then
     node "${REPO_ROOT}/tools/licences/licences.mjs" generate --artifact dmg \
         --js-packages "${REPO_ROOT}/target/licences/app-js-packages.json" --out "${LICENCES_OUT}"
-elif [[ "${PROXENOS_REQUIRE_LICENCES:-}" == "1" ]]; then
-    echo "build-app-dmg-macos.sh: PROXENOS_REQUIRE_LICENCES=1: no PROXENOS_THIRD_PARTY_LICENCES and no cargo-about/node to generate them" >&2
+elif [[ "${NOTARIZE}" == "1" || "${PROXENOS_REQUIRE_LICENCES:-}" == "1" ]]; then
+    echo "build-app-dmg-macos.sh: a notarized DMG ships its third-party licence texts: no PROXENOS_THIRD_PARTY_LICENCES and no cargo-about/node to generate them (cargo install --locked cargo-about --version 0.9.3 --features cli)" >&2
     exit 1
 else
     echo "build-app-dmg-macos.sh: WARNING: no third-party licence texts; this DMG must not leave the PBC (t13/59)" >&2

@@ -200,8 +200,10 @@ install -m 0755 "${TARGET_DIR}/release/proxenos-factor" "${APPDIR}/usr/bin/proxe
 # Vite bundle carries (app/vite.config.ts lists them), beside NOTICE under
 # usr/share/licenses/proxenos/. PROXENOS_THIRD_PARTY_LICENCES names a file
 # made elsewhere (release.yml's producer job); otherwise it is generated here.
-# PROXENOS_REQUIRE_LICENCES=1 (an AppImage for anyone outside the PBC) refuses
-# an AppImage without them.
+# Without them the build refuses by construction (rr-licence-texts-11): an
+# AppImage carries no marker of whether it goes outside the PBC.
+# PROXENOS_ALLOW_NO_LICENCES=1 is the opt-out, set only by CI's two internal
+# AppImage builds (ci.yml's app job, nightly-cache-refresh.yml).
 echo "==> adding the third-party licence texts and NOTICE"
 install -d "${APPDIR}/usr/share/licenses/proxenos"
 install -m 0644 "${REPO_ROOT}/NOTICE" "${APPDIR}/usr/share/licenses/proxenos/NOTICE"
@@ -215,11 +217,11 @@ if [[ -n "${PROXENOS_THIRD_PARTY_LICENCES:-}" ]]; then
 elif command -v node >/dev/null 2>&1 && command -v "${CARGO_ABOUT:-cargo-about}" >/dev/null 2>&1; then
     node "${REPO_ROOT}/tools/licences/licences.mjs" generate --artifact appimage \
         --js-packages "${REPO_ROOT}/target/licences/app-js-packages.json" --out "${LICENCES_OUT}"
-elif [[ "${PROXENOS_REQUIRE_LICENCES:-}" == "1" ]]; then
-    echo "build-app-appimage-linux.sh: PROXENOS_REQUIRE_LICENCES=1: no PROXENOS_THIRD_PARTY_LICENCES and no cargo-about/node to generate them" >&2
-    exit 1
+elif [[ "${PROXENOS_ALLOW_NO_LICENCES:-}" == "1" && "${PROXENOS_REQUIRE_LICENCES:-}" != "1" ]]; then
+    echo "build-app-appimage-linux.sh: WARNING: PROXENOS_ALLOW_NO_LICENCES=1: no third-party licence texts; this AppImage must not leave the PBC (t13/59)" >&2
 else
-    echo "build-app-appimage-linux.sh: WARNING: no third-party licence texts; this AppImage must not leave the PBC (t13/59)" >&2
+    echo "build-app-appimage-linux.sh: an AppImage ships its third-party licence texts: no PROXENOS_THIRD_PARTY_LICENCES and no cargo-about/node to generate them (cargo install --locked cargo-about --version 0.9.3 --features cli; PROXENOS_ALLOW_NO_LICENCES=1 for an internal build only)" >&2
+    exit 1
 fi
 
 # The AppArmor profile template for proxd (docs/future/0278). The app fills in
