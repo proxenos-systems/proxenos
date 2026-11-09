@@ -149,7 +149,7 @@
 
 <!-- owed/release-readiness/t13/73: unfiled -->
 
-<!-- owed/release-readiness/t13/74: unfiled -->
+**[74](./74-the-intro-line-is-shown-without-an-eligibility-check.md)** the introductory line is shown without an eligibility check — Owed · defect · moderate · later-phase.
 
 <!-- owed/release-readiness/t13/75: unfiled -->
 
@@ -162,5 +162,25 @@
 <!-- owed/release-readiness/t13/79: unfiled -->
 
 <!-- owed/release-readiness/t13/80: unfiled -->
+
+<!-- owed/release-readiness/t13/81: unfiled -->
+
+<!-- owed/release-readiness/t13/82: unfiled -->
+
+<!-- owed/release-readiness/t13/83: unfiled -->
+
+<!-- owed/release-readiness/t13/84: unfiled -->
+
+<!-- owed/release-readiness/t13/85: unfiled -->
+
+<!-- owed/release-readiness/t13/86: unfiled -->
+
+<!-- owed/release-readiness/t13/87: unfiled -->
+
+<!-- owed/release-readiness/t13/88: unfiled -->
+
+<!-- owed/release-readiness/t13/89: unfiled -->
+
+<!-- owed/release-readiness/t13/90: unfiled -->
 
 <!-- tracker:index:end -->

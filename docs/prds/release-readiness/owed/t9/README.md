@@ -70,7 +70,7 @@
 
 <!-- owed/release-readiness/t9/33: unfiled -->
 
-<!-- owed/release-readiness/t9/34: unfiled -->
+**[34](./34-a-swift-test-has-no-discriminate-suite-so-a-pin-cannot-cite-a-run-id.md)** a Swift test has no discriminate suite, so its pin cannot cite a run id — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/35: unfiled -->
 
