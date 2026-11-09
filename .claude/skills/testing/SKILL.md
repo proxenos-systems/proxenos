@@ -294,7 +294,8 @@ build the same way before it re-verifies.
   failed. Name the pin by an anchored regex (`test(/(^|::)<name>$/)`; a bare
   `<name>$` also selects a `…_<name>` sibling, whose failure would read MET) or
   by its full path (`test(=<module>::tests::<name>)`). A feature-gated
-  crate's pin takes `discriminate-package`. Name the failing test
+  crate's pin takes `discriminate-package`. A pin in `ee/` (its own
+  workspace) takes `discriminate-ee`. Name the failing test
   from `panoptest output`, not `verdict.violations`.
 - **A doctest pin** (a `compile_fail` guard; nextest runs no doctests) takes
   `discriminate-doc --param package=<crate> --param filter=<token>`: ONE

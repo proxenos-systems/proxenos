@@ -232,6 +232,14 @@ expect = "fail"
 timeout = "30m"
 description = "the `discriminate` twin for the ceremony tools in `spikes/iroh-mesh`, their own workspace, which a `--workspace` run never builds, so the plain suite would select zero tests and instrument-error. Same contract: expect = fail, zero-selected is an instrument error"
 
+[suite.discriminate-ee]
+cmd = ["cargo", "nextest", "run", "--manifest-path", "ee/Cargo.toml", "-E", "{filter}"]
+params = ["filter"]
+parser = "nextest"
+expect = "fail"
+timeout = "30m"
+description = "the `discriminate` twin for the commercial tier in `ee/`, its own workspace, which a `--workspace` run never builds, so the plain suite would select zero tests and instrument-error. Same contract: expect = fail, zero-selected is an instrument error"
+
 [suite.discriminate-ignored]
 cmd = ["cargo", "nextest", "run", "-p", "{package}", "--run-ignored", "only", "-E", "{filter}"]
 params = ["package", "filter"]
