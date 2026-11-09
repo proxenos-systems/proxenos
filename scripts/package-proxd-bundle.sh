@@ -62,9 +62,11 @@
 #
 # Environment: PROXENOS_REQUIRE_SPDX_SBOM=1 requires --sbom and refuses to
 # fall back to the lockfile SBOM (every CI producer sets it).
-# PROXENOS_REQUIRE_LICENCES=1 requires the licence texts (from --licences or
-# generated here) and refuses a bundle without them: every bundle that may go
-# outside the PBC is made with it set (rr-licence-1).
+# Without the licence texts (from --licences or generated here) the script
+# refuses (rr-licence-texts-12): a bundle carries no marker of where it goes.
+# PROXENOS_ALLOW_NO_LICENCES=1 opts out, for a hand-packaged bundle bound for
+# one of the house's own seats only; PROXENOS_REQUIRE_LICENCES=1 (every CI
+# producer) overrides it.
 #
 # Output: <out>/proxd-<os>-<arch>-<sha>.tar.zst
 #         plus SHA256SUMS + manifest.json INSIDE the tarball, and a sidecar
@@ -268,8 +270,9 @@ fi
 # Third-party licence texts (owed release-readiness t13/59) and NOTICE. NOTICE
 # always ships. The generated texts come from --licences, or from
 # tools/licences/licences.mjs run here when cargo-about and node are on PATH.
-# PROXENOS_REQUIRE_LICENCES=1 turns their absence into a refusal; without it
-# an internal bundle ships with a warning instead.
+# Their absence is a refusal, unless PROXENOS_ALLOW_NO_LICENCES=1 (and not
+# PROXENOS_REQUIRE_LICENCES=1) marks an internal bundle, which then ships with
+# a warning (rr-licence-texts-12).
 mkdir -p "${PAYLOAD}/licenses"
 cp "${REPO_ROOT}/NOTICE" "${PAYLOAD}/NOTICE"
 echo "    notice  NOTICE"
@@ -280,8 +283,8 @@ if [[ -n "$LICENCES_IN" ]]; then
 elif command -v node >/dev/null 2>&1 && command -v "${CARGO_ABOUT:-cargo-about}" >/dev/null 2>&1; then
     node "${REPO_ROOT}/tools/licences/licences.mjs" generate --artifact "proxd-${OS}" --out "$LICENCES_OUT" \
         || die "tools/licences/licences.mjs refused proxd-${OS}'s licence texts (see above)"
-elif [[ "${PROXENOS_REQUIRE_LICENCES:-}" == "1" ]]; then
-    die "PROXENOS_REQUIRE_LICENCES=1: no --licences and no cargo-about/node to generate them"
+elif [[ "${PROXENOS_ALLOW_NO_LICENCES:-}" != "1" || "${PROXENOS_REQUIRE_LICENCES:-}" == "1" ]]; then
+    die "a bundle ships its third-party licence texts: no --licences and no cargo-about/node to generate them (cargo install --locked cargo-about --version 0.9.3 --features cli; PROXENOS_ALLOW_NO_LICENCES=1 for a bundle bound for the house's own seats only)"
 fi
 if [[ -s "$LICENCES_OUT" ]]; then
     echo "    licence licenses/THIRD-PARTY-LICENSES.txt"
