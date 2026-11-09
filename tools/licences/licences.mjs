@@ -31,6 +31,10 @@
 //   notice-not-carried  a NOTICE file (Apache-2.0 section 4(d)); cargo-about
 //                       never emits one.
 //   no-text             nothing at all to ship for a package.
+//   feature-on          an exception whose `features_off` names a cargo feature
+//                       that this artifact's build turns on. A waiver for
+//                       vendored sources that only that feature compiles holds
+//                       only while it is off (rr-licence-texts-8).
 //   no-source-location  a package shipped under MPL-2.0 whose source has no
 //                       known public location. Each MPL-2.0 package's licence
 //                       file entry is followed by a "Source for" line naming
@@ -385,7 +389,10 @@ function loadExceptions() {
 function applyException(pkg, ex) {
   // `ship` and `texts` replace the text cargo-about chose for the same id (a
   // generic text, or none), so the reviewed file is what ships.
-  const replaced = new Set([...(ex.ship ?? []), ...(ex.texts ?? [])].map((x) => x.id));
+  // `replaces` names a different id the reviewed file stands in for: a
+  // crate whose metadata says MIT but whose file is MITNFA ships its file
+  // under its real name, in place of the generic MIT text.
+  const replaced = new Set([...(ex.ship ?? []), ...(ex.texts ?? [])].flatMap((x) => [x.id, ...(x.replaces ? [x.replaces] : [])]));
   pkg.emitted = pkg.emitted.filter((e) => !replaced.has(e.id));
   for (const s of ex.ship ?? []) {
     const p = join(pkg.dir, s.path);
@@ -395,6 +402,44 @@ function applyException(pkg, ex) {
     const p = join(ROOT, t.path);
     if (existsSync(p)) pkg.emitted.push({ id: t.id, text: readFileSync(p, 'utf8'), checkedIn: true });
   }
+}
+
+// What a failed `cargo tree -i <crate>` means. Only "not in this manifest's
+// graph" is a skip; any other failure (a cold offline registry, say) would
+// leave a feature guard unread, so it stops the check. Table-tested here; the
+// exec call that feeds it goes unobserved by that pin.
+export function treeFailure(stderr) {
+  return /did not match any packages/.test(stderr) ? 'skip' : 'fail';
+}
+
+// The cargo features a crate is built with in this artifact: the union over
+// its Rust entries whose graph holds the crate.
+function enabledFeatures(artifact, name, version) {
+  const on = new Set();
+  for (const r of artifact.rust) {
+    const args = ['tree', '--offline', '--locked', '-e', 'features', '-i', `${name}@${version}`,
+      '--target', artifact.target, '--manifest-path', join(ROOT, r.manifest), '--prefix', 'none'];
+    if (r.features) args.push('--features', r.features);
+    let out;
+    try {
+      out = execFileSync('cargo', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (e) {
+      if (treeFailure(String(e.stderr)) === 'skip') continue;
+      throw new Error(`cargo tree -e features for ${name}@${version} (${r.manifest}) failed: ${String(e.stderr).trim()}`);
+    }
+    const re = new RegExp(`^${name.replace(/[-]/g, '\\-')} feature "([^"]+)"`);
+    for (const line of out.split('\n')) {
+      const m = re.exec(line);
+      if (m) on.add(m[1]);
+    }
+  }
+  return on;
+}
+
+export function featureFindings(key, exception, enabled) {
+  return (exception.features_off ?? [])
+    .filter((f) => enabled.has(f))
+    .map((f) => ({ key, rule: 'feature-on', subject: f, detail: `feature "${f}" is on, and this package's exception holds only while it is off` }));
 }
 
 export function collect(name, opts) {
@@ -411,6 +456,10 @@ export function collect(name, opts) {
     const ex = exceptions[pkg.key] ?? {};
     applyException(pkg, ex);
     out.push(...exceptionFindings(pkg.key, ex, pkg.dir), ...findings(pkg, ex));
+    if (ex.features_off?.length) {
+      const [crate, version] = pkg.key.split('@');
+      out.push(...featureFindings(pkg.key, ex, enabledFeatures(artifact, crate, version)));
+    }
     if (isMpl(pkg) && !sourceLocation(pkg)) {
       out.push({ key: pkg.key, rule: 'no-source-location', subject: '*', detail: 'MPL-2.0, and its source has no known public location' });
     }

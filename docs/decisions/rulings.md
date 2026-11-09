@@ -84,6 +84,7 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
+| rr-licence-texts-8 | 2026-11-09 | Operator, in part: an exception for vendored sources holds only while the cargo feature that compiles them stays off, and the check fails once it is on; crossbeam-channel's third-party file is waived as a file-scope fact; the five netlink crates ship their own licence file under its real name, MITNFA, accepted for those crates only. | (this PR) |
 | rr-licence-texts-12 | 2026-11-09 | Operator: a proxd bundle refuses to package without its third-party licence texts unless PROXENOS_ALLOW_NO_LICENCES=1 marks it for the house's own seats; no CI job sets it. | (this PR) |
 | rr-licence-texts-11 | 2026-11-09 | Operator: a notarized DMG and every AppImage refuse to build without their third-party licence texts; only CI's two internal AppImage builds opt out, with PROXENOS_ALLOW_NO_LICENCES=1; the release doc gives the pinned cargo-about install. | (this PR) |
 | rr-licence-texts-10 | 2026-11-09 | Spent. Operator: the t13/59 PR's first review is `/review high opus`, one round plus one delta. | (this PR) |

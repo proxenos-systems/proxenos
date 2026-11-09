@@ -8,7 +8,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { expressionIds, findings, isLicenceFile, nameIds, render, sourceLocation } from './licences.mjs';
+import { expressionIds, featureFindings, findings, treeFailure, isLicenceFile, nameIds, render, sourceLocation } from './licences.mjs';
 
 const APACHE = 'Apache License Version 2.0, January 2004 ... canonical';
 const MIT_CANON = 'MIT License Copyright (c) <year> <copyright holders> Permission is hereby granted';
@@ -152,4 +152,19 @@ test('source locations: crates.io and npm at the exact version, none for a path 
   assert.equal(sourceLocation({ registry: 'crates.io', name: 'selectors', version: '0.38.0' }), 'https://crates.io/crates/selectors/0.38.0');
   assert.equal(sourceLocation({ registry: 'npm', name: 'dompurify', version: '3.4.17' }), 'https://www.npmjs.com/package/dompurify/v/3.4.17');
   assert.equal(sourceLocation({ registry: null, name: 'p9', version: '0.3.2' }), null);
+});
+
+test('a feature-guarded exception fails once a named feature is on', () => {
+  const ex = { features_off: ['sqlcipher', 'bundled-sqlcipher'] };
+  assert.deepEqual(featureFindings('libsqlite3-sys@0.30.1', ex, new Set(['bundled', 'cc'])), []);
+  assert.deepEqual(
+    featureFindings('libsqlite3-sys@0.30.1', ex, new Set(['bundled', 'bundled-sqlcipher'])).map((f) => [f.rule, f.subject]),
+    [['feature-on', 'bundled-sqlcipher']],
+  );
+});
+
+test('a failed cargo tree is a skip only when the crate is outside the graph', () => {
+  assert.equal(treeFailure('error: package ID specification `libdbus-sys@0.2.7` did not match any packages'), 'skip');
+  assert.equal(treeFailure('error: failed to download `libdbus-sys v0.2.7`\nCaused by: attempting to make an HTTP request, but --offline was specified'), 'fail');
+  assert.equal(treeFailure(''), 'fail');
 });
