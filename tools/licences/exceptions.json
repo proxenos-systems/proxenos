@@ -1,3 +1,670 @@
 {
-  "packages": {}
+  "packages": {
+    "aho-corasick": {
+      "licence": "Unlicense OR MIT",
+      "waive": {
+        "unshipped-file": {
+          "COPYING": {
+            "why": "COPYING says only that the project is dual-licensed under the Unlicense and MIT and that either may be used; it holds no licence text (LICENSE-MIT is shipped).",
+            "sha256": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f"
+          }
+        }
+      }
+    },
+    "alloc-stdlib": {
+      "licence": "BSD-3-Clause",
+      "texts": [
+        {
+          "id": "BSD-3-Clause",
+          "path": "tools/licences/texts/alloc-stdlib-0.3.0/LICENSE",
+          "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae",
+          "source": "https://raw.githubusercontent.com/dropbox/rust-alloc-no-stdlib/0a81fd6928ea3b33c8cd484aa4575d50ffb98012/LICENSE"
+        }
+      ],
+      "version": "0.3.0"
+    },
+    "atomic-waker": {
+      "licence": "Apache-2.0 OR MIT",
+      "ship": [
+        {
+          "id": "Apache-2.0",
+          "path": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "id": "notice",
+          "path": "LICENSE-THIRD-PARTY",
+          "sha256": "6226d0632e2e1a80c23597e964da9812ae193c535fe058154afb034e94167aa5"
+        }
+      ]
+    },
+    "block2": {
+      "licence": "MIT (metadata); neither the crate nor its upstream repository at the packaged commit carries an MIT text or a copyright line",
+      "version": "0.6.2",
+      "texts": [
+        {
+          "id": "MIT",
+          "path": "tools/licences/texts/objc2/LICENSE-MIT-mads-marquart",
+          "sha256": "491a508d3e0d44a190392042569c79c62391c40d8af978085f7578c4dd6c8389",
+          "source": "the standard MIT text, with no copyright line invented; its header names the authors the crate metadata lists"
+        }
+      ]
+    },
+    "brotli-decompressor": {
+      "licence": "BSD-3-Clause OR MIT",
+      "ship": [
+        {
+          "id": "BSD-3-Clause",
+          "path": "LICENSE",
+          "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae"
+        }
+      ],
+      "waive": {
+        "canonical-text": {
+          "MIT": "Neither the crate nor its upstream repository at the packaged commit has an MIT file; its only licence file is the BSD-3-Clause LICENSE, shipped with the same copyright holder."
+        }
+      }
+    },
+    "byteorder": {
+      "licence": "Unlicense OR MIT",
+      "waive": {
+        "unshipped-file": {
+          "COPYING": {
+            "why": "COPYING says only that the project is dual-licensed under the Unlicense and MIT and that either may be used; it holds no licence text (LICENSE-MIT is shipped).",
+            "sha256": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f"
+          }
+        }
+      }
+    },
+    "crossbeam-channel": {
+      "licence": "MIT OR Apache-2.0",
+      "waive": {
+        "unshipped-file": {
+          "LICENSE-THIRD-PARTY": {
+            "why": "LICENSE-THIRD-PARTY names no crate files and src/ carries no such attribution; the examples/ and tests/ code it relates to is not built into the library.",
+            "sha256": "b16db96b93b1d7cf7bea533f572091ec6bca3234fbe0a83038be772ff391a44c"
+          }
+        }
+      }
+    },
+    "curve25519-dalek@4.1.3": {
+      "licence": "BSD-3-Clause",
+      "ship": [
+        {
+          "id": "BSD-3-Clause",
+          "path": "LICENSE",
+          "sha256": "cca0bd3c4fcdba74145ef9d49c62337e2c9fbf9368288f11d0547f1b0273219f"
+        }
+      ]
+    },
+    "dlopen2": {
+      "licence": "MIT",
+      "texts": [
+        {
+          "id": "MIT",
+          "path": "tools/licences/texts/dlopen2-0.8.2/LICENSE",
+          "sha256": "39fa265207450e77c62e90c5594a06c085b655d8374c7ced4bf7894b6bd95dd2",
+          "source": "https://raw.githubusercontent.com/OpenByteDev/dlopen2/cc80e4a0a90d499b677fdf7743699b4b3a43a989/LICENSE"
+        }
+      ],
+      "version": "0.8.2"
+    },
+    "dlopen2_derive": {
+      "licence": "MIT",
+      "texts": [
+        {
+          "id": "MIT",
+          "path": "tools/licences/texts/dlopen2_derive-0.4.3/LICENSE",
+          "sha256": "39fa265207450e77c62e90c5594a06c085b655d8374c7ced4bf7894b6bd95dd2",
+          "source": "https://raw.githubusercontent.com/OpenByteDev/dlopen2/cc80e4a0a90d499b677fdf7743699b4b3a43a989/LICENSE"
+        }
+      ],
+      "version": "0.4.3"
+    },
+    "dpi": {
+      "licence": "Apache-2.0 AND MIT",
+      "ship": [
+        {
+          "id": "MIT",
+          "path": "LICENSE-LIBM-MIT",
+          "sha256": "9eff396a99bafd208e7126602420d6864f6066c08b84485a5b032320a9c01997"
+        }
+      ]
+    },
+    "dunce": {
+      "licence": "CC0-1.0 OR MIT-0 OR Apache-2.0",
+      "waive": {
+        "canonical-text": {
+          "Apache-2.0": "The crate ships no Apache-2.0 file (its one licence file is the CC0-1.0 text), and Apache-2.0's text names no copyright holder."
+        },
+        "unshipped-file": {
+          "LICENSE": {
+            "why": "LICENSE is the CC0-1.0 text, an unchosen alternative of the OR (Apache-2.0 is chosen).",
+            "sha256": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
+          }
+        }
+      }
+    },
+    "futures-lite": {
+      "licence": "Apache-2.0 OR MIT",
+      "ship": [
+        {
+          "id": "Apache-2.0",
+          "path": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "id": "notice",
+          "path": "LICENSE-THIRD-PARTY",
+          "sha256": "6226d0632e2e1a80c23597e964da9812ae193c535fe058154afb034e94167aa5"
+        }
+      ]
+    },
+    "ident_case": {
+      "licence": "MIT OR Apache-2.0",
+      "waive": {
+        "canonical-text": {
+          "Apache-2.0": "The crate ships no Apache-2.0 file (its one licence file is the MIT text, which names no holder), and Apache-2.0's text names no copyright holder."
+        },
+        "unshipped-file": {
+          "LICENSE": {
+            "why": "LICENSE is the MIT text, the unchosen half of the OR (Apache-2.0 is chosen).",
+            "sha256": "508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1"
+          }
+        }
+      }
+    },
+    "iroh": {
+      "licence": "(MIT OR Apache-2.0) AND BSD-3-Clause",
+      "ship": [
+        {
+          "id": "BSD-3-Clause",
+          "path": "LICENSE-BSD3",
+          "sha256": "7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a"
+        }
+      ],
+      "waive": {
+        "canonical-text": {
+          "Apache-2.0": "The crate ships no Apache-2.0 or MIT file, and Apache-2.0's text names no copyright holder."
+        },
+        "undeclared-licence": {
+          "LICENSE-BSD3": {
+            "why": "LICENSE-BSD3 (the Tailscale-derived code) is shipped; the crate's metadata omits it, and the project's root NOTICE also carries the attribution.",
+            "sha256": "7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a"
+          }
+        }
+      }
+    },
+    "iroh-relay": {
+      "licence": "(MIT OR Apache-2.0) AND BSD-3-Clause",
+      "ship": [
+        {
+          "id": "BSD-3-Clause",
+          "path": "LICENSE-BSD3",
+          "sha256": "bcaa9acadee6c20991d4b5eb56e226191411a3f6ceb92587b272f2ef0221ed71"
+        }
+      ],
+      "waive": {
+        "canonical-text": {
+          "Apache-2.0": "The crate ships no Apache-2.0 or MIT file, and Apache-2.0's text names no copyright holder."
+        },
+        "undeclared-licence": {
+          "LICENSE-BSD3": {
+            "why": "LICENSE-BSD3 (the Tailscale-derived code) is shipped; the crate's metadata omits it, and the project's root NOTICE also carries the attribution.",
+            "sha256": "bcaa9acadee6c20991d4b5eb56e226191411a3f6ceb92587b272f2ef0221ed71"
+          }
+        }
+      }
+    },
+    "libdbus-sys": {
+      "licence": "Apache-2.0 OR MIT",
+      "waive": {
+        "unshipped-file": {
+          "vendor/dbus/COPYING": {
+            "why": "vendor/dbus/ is compiled only under the crate's `vendored` feature, off in every artifact (the system libdbus is linked); features_off fails the check if it turns on.",
+            "sha256": "e61807cd1c32ff4e7bd5b4b61dd21997c6dc5642cf19316124fe38d50e1f9fa3"
+          },
+          "vendor/dbus/cmake/modules/COPYING-CMAKE-SCRIPTS": {
+            "why": "vendor/dbus/ is compiled only under the crate's `vendored` feature, off in every artifact (the system libdbus is linked); features_off fails the check if it turns on.",
+            "sha256": "c666ec2313dba24523ccad88f4c04ea4b24fad6545263a35b1d4ab2b08efe50a"
+          }
+        }
+      },
+      "features_off": [
+        "vendored"
+      ]
+    },
+    "libm": {
+      "licence": "MIT (metadata); LICENSE.txt carries the MIT text plus Apache-2.0 and musl notices",
+      "ship": [
+        {
+          "id": "MIT",
+          "path": "LICENSE.txt",
+          "sha256": "3823dda7cf046602f4b4e77ec8e227863dc4736037cc85bb33d9f19febe16bb7"
+        }
+      ]
+    },
+    "libseccomp": {
+      "licence": "MIT OR Apache-2.0",
+      "waive": {
+        "unshipped-file": {
+          "LICENSE": {
+            "why": "LICENSE says only that the crate is licensed under Apache-2.0 or MIT and names LICENSE-APACHE and LICENSE-MIT; it holds no licence text.",
+            "sha256": "0b7dbe2016b4c3d88905c8d8bc502ea15b86eb6f33222a44f450165c00033d88"
+          }
+        }
+      }
+    },
+    "libseccomp-sys": {
+      "licence": "MIT OR Apache-2.0",
+      "waive": {
+        "unshipped-file": {
+          "LICENSE": {
+            "why": "LICENSE says only that the crate is licensed under Apache-2.0 or MIT and names LICENSE-APACHE and LICENSE-MIT; it holds no licence text.",
+            "sha256": "0b7dbe2016b4c3d88905c8d8bc502ea15b86eb6f33222a44f450165c00033d88"
+          }
+        }
+      }
+    },
+    "libsqlite3-sys": {
+      "licence": "MIT",
+      "waive": {
+        "unshipped-file": {
+          "sqlcipher/LICENSE": {
+            "why": "sqlcipher/ is read only under the `sqlcipher` and `bundled-sqlcipher` features, both off in every artifact (`bundled` compiles sqlite3/ instead); features_off fails the check if either turns on.",
+            "sha256": "ea4fcb309f14a22065e1ea45362d494d320012249ed865fe9c7c0946db754131"
+          }
+        }
+      },
+      "features_off": [
+        "sqlcipher",
+        "bundled-sqlcipher"
+      ]
+    },
+    "memchr": {
+      "licence": "Unlicense OR MIT",
+      "waive": {
+        "unshipped-file": {
+          "COPYING": {
+            "why": "COPYING says only that the project is dual-licensed under the Unlicense and MIT and that either may be used; it holds no licence text (LICENSE-MIT is shipped).",
+            "sha256": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f"
+          }
+        }
+      }
+    },
+    "minisign-verify": {
+      "licence": "MIT",
+      "ship": [
+        {
+          "id": "MIT",
+          "path": "LICENSE",
+          "sha256": "42c8695fbc468866d9756be99af0ba4e37d733f8daa3c8827c8d80b8bec1b2f9"
+        }
+      ]
+    },
+    "miniz_oxide": {
+      "licence": "MIT OR Zlib OR Apache-2.0",
+      "waive": {
+        "unshipped-file": {
+          "LICENSE": {
+            "why": "LICENSE is the MIT text, one unchosen alternative of the three-way OR (Apache-2.0 is chosen).",
+            "sha256": "4108245a1f2df9d4e94df8abed5b4ba0759bb2f9b40a6b939f1be141077ae50b"
+          }
+        }
+      }
+    },
+    "netlink-packet-core": {
+      "licence": "MITNFA (the crate's file); its metadata says MIT",
+      "ship": [
+        {
+          "id": "MITNFA",
+          "path": "LICENSE-MIT",
+          "sha256": "964a53330f9cd970c1790311024281a994644f9b554ff6d37e233672287bf767",
+          "replaces": "MIT"
+        }
+      ]
+    },
+    "netlink-proto": {
+      "licence": "MITNFA (the crate's file); its metadata says MIT",
+      "ship": [
+        {
+          "id": "MITNFA",
+          "path": "LICENSE-MIT",
+          "sha256": "964a53330f9cd970c1790311024281a994644f9b554ff6d37e233672287bf767",
+          "replaces": "MIT"
+        }
+      ]
+    },
+    "netlink-sys": {
+      "licence": "MITNFA (the crate's file); its metadata says MIT",
+      "ship": [
+        {
+          "id": "MITNFA",
+          "path": "LICENSE-MIT",
+          "sha256": "964a53330f9cd970c1790311024281a994644f9b554ff6d37e233672287bf767",
+          "replaces": "MIT"
+        }
+      ]
+    },
+    "objc2": {
+      "licence": "MIT (metadata); neither the crate nor its upstream repository at the packaged commit carries an MIT text or a copyright line",
+      "version": "0.6.4",
+      "texts": [
+        {
+          "id": "MIT",
+          "path": "tools/licences/texts/objc2/LICENSE-MIT-mads-marquart",
+          "sha256": "491a508d3e0d44a190392042569c79c62391c40d8af978085f7578c4dd6c8389",
+          "source": "the standard MIT text, with no copyright line invented; its header names the authors the crate metadata lists"
+        }
+      ]
+    },
+    "objc2-encode": {
+      "licence": "MIT (metadata); neither the crate nor its upstream repository at the packaged commit carries an MIT text or a copyright line",
+      "version": "4.1.0",
+      "texts": [
+        {
+          "id": "MIT",
+          "path": "tools/licences/texts/objc2/LICENSE-MIT-mads-marquart",
+          "sha256": "491a508d3e0d44a190392042569c79c62391c40d8af978085f7578c4dd6c8389",
+          "source": "the standard MIT text, with no copyright line invented; its header names the authors the crate metadata lists"
+        }
+      ]
+    },
+    "objc2-foundation": {
+      "licence": "MIT (metadata); neither the crate nor its upstream repository at the packaged commit carries an MIT text or a copyright line",
+      "version": "0.3.2",
+      "texts": [
+        {
+          "id": "MIT",
+          "path": "tools/licences/texts/objc2/LICENSE-MIT-no-authors",
+          "sha256": "d952fc5a26ee2eb97efda12af41ee361b59943a200c514855bc331d37eaf1abd",
+          "source": "the standard MIT text, with no copyright line invented; its header names the authors the crate metadata lists"
+        }
+      ]
+    },
+    "parking": {
+      "licence": "Apache-2.0 OR MIT",
+      "ship": [
+        {
+          "id": "Apache-2.0",
+          "path": "LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "id": "notice",
+          "path": "LICENSE-THIRD-PARTY",
+          "sha256": "9a6d7a3c1b8edcc706c4b6c37f8dae9a77f02c7f9051df603f975db136b55419"
+        }
+      ]
+    },
+    "pathrs": {
+      "licence": "MPL-2.0 OR LGPL-3.0-or-later",
+      "waive": {
+        "unshipped-file": {
+          "COPYING.md": {
+            "why": "LICENSE.LGPL-3.0 and LICENSE.GPL-3.0 are the unchosen LGPL side of the OR (MPL-2.0 is chosen; LICENSE.MPL-2.0 is shipped), and COPYING.md is a per-file licence map that repeats those LGPL-3.0 and MPL-2.0 texts.",
+            "sha256": "4d55ad406fdb46294eba8dd392a9cb66b76e0756809418ef0c8c2a60a83f78ab"
+          },
+          "LICENSE.GPL-3.0": {
+            "why": "LICENSE.LGPL-3.0 and LICENSE.GPL-3.0 are the unchosen LGPL side of the OR (MPL-2.0 is chosen; LICENSE.MPL-2.0 is shipped), and COPYING.md is a per-file licence map that repeats those LGPL-3.0 and MPL-2.0 texts.",
+            "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+          },
+          "LICENSE.LGPL-3.0": {
+            "why": "LICENSE.LGPL-3.0 and LICENSE.GPL-3.0 are the unchosen LGPL side of the OR (MPL-2.0 is chosen; LICENSE.MPL-2.0 is shipped), and COPYING.md is a per-file licence map that repeats those LGPL-3.0 and MPL-2.0 texts.",
+            "sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118"
+          }
+        }
+      }
+    },
+    "pcsc": {
+      "licence": "MIT",
+      "texts": [
+        {
+          "id": "MIT",
+          "path": "tools/licences/texts/pcsc-2.9.0/LICENSE-MIT",
+          "sha256": "5198f413095be5be4c33d800a1087cd85f208c05ae4b24396ef6b8a64f1fd2aa",
+          "source": "https://raw.githubusercontent.com/bluetech/pcsc-rust/822b83e15bb0cfc0f492a17ec9eeb4c4355b3089/LICENSE-MIT"
+        }
+      ],
+      "version": "2.9.0"
+    },
+    "pcsc-sys": {
+      "licence": "MIT",
+      "texts": [
+        {
+          "id": "MIT",
+          "path": "tools/licences/texts/pcsc-sys-1.3.0/LICENSE-MIT",
+          "sha256": "5198f413095be5be4c33d800a1087cd85f208c05ae4b24396ef6b8a64f1fd2aa",
+          "source": "https://raw.githubusercontent.com/bluetech/pcsc-rust/822b83e15bb0cfc0f492a17ec9eeb4c4355b3089/LICENSE-MIT"
+        }
+      ],
+      "version": "1.3.0"
+    },
+    "prctl": {
+      "licence": "MIT (metadata); the 1.0.0 release predates the repository's LICENSE file",
+      "version": "1.0.0",
+      "texts": [
+        {
+          "id": "MIT",
+          "path": "tools/licences/texts/prctl-1.0.0/LICENSE",
+          "sha256": "fb93b8425ba0f9d77b59b460e1c49daa3d7072748c45f7a02eee8659b4a46ce3",
+          "source": "https://raw.githubusercontent.com/viraptor/prctl-rs/f36da7907c00fd08d81f6e1c3b373466ef86ca87/LICENSE (a 2017 commit, later than the 1.0.0 release)"
+        }
+      ]
+    },
+    "protobuf-support": {
+      "licence": "MIT",
+      "texts": [
+        {
+          "id": "MIT",
+          "path": "tools/licences/texts/protobuf-support-3.2.0/LICENSE.txt",
+          "sha256": "97647e63047ef75a82ee2928b335df94f45c87e08777dc033393c73294f3a57a",
+          "source": "https://raw.githubusercontent.com/stepancheg/rust-protobuf/7155092f3df112159d55132081937e1fe5c30490/LICENSE.txt"
+        }
+      ],
+      "version": "3.2.0"
+    },
+    "regex-syntax": {
+      "licence": "(MIT OR Apache-2.0) AND Unicode-DFS-2016",
+      "ship": [
+        {
+          "id": "Unicode-DFS-2016",
+          "path": "src/unicode_tables/LICENSE-UNICODE",
+          "sha256": "74db5baf44a41b1000312c673544b3374e4198af5605c7f9080a402cec42cfa3"
+        }
+      ],
+      "waive": {
+        "undeclared-licence": {
+          "src/unicode_tables/LICENSE-UNICODE": {
+            "why": "src/unicode_tables/LICENSE-UNICODE (the Unicode-DFS-2016 text, covering the generated Unicode tables) is shipped; the crate's metadata omits it.",
+            "sha256": "74db5baf44a41b1000312c673544b3374e4198af5605c7f9080a402cec42cfa3"
+          }
+        }
+      }
+    },
+    "ring": {
+      "licence": "Apache-2.0 AND ISC AND (MIT OR Apache-2.0)",
+      "ship": [
+        {
+          "id": "Apache-2.0",
+          "path": "LICENSE-BoringSSL",
+          "sha256": "005fc765ddc5115da796cca915baa9557abae13ff35e0a47c47affc56f6c414d"
+        },
+        {
+          "id": "Apache-2.0",
+          "path": "src/polyfill/once_cell/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+        },
+        {
+          "id": "Apache-2.0",
+          "path": "third_party/fiat/LICENSE",
+          "sha256": "9eacbcb81be660840c714a560a9d65ba07913db98dd4baf969f78dd499fdd60f"
+        },
+        {
+          "id": "MIT",
+          "path": "src/polyfill/once_cell/LICENSE-MIT",
+          "sha256": "6ee2ed6c77710de911761acd5fc1ad1da00f476beb1a7ef27e78c2d1858deafc"
+        }
+      ],
+      "waive": {
+        "canonical-text": {
+          "ISC": "The ISC texts cargo-about emits besides LICENSE-other-bits are ring's own source-file headers (Brian Smith, Intel Corporation, Trent Clarke), not the generic text."
+        },
+        "undeclared-licence": {
+          "src/polyfill/once_cell/LICENSE-MIT": {
+            "why": "src/polyfill/once_cell/ is compiled and carries the MIT and Apache-2.0 texts, both shipped; ring's metadata omits them.",
+            "sha256": "6ee2ed6c77710de911761acd5fc1ad1da00f476beb1a7ef27e78c2d1858deafc"
+          }
+        },
+        "unshipped-file": {
+          "LICENSE": {
+            "why": "LICENSE points at LICENSE-other-bits, LICENSE-BoringSSL and the once_cell files and holds no licence text; third_party/fiat/LICENSE is shipped.",
+            "sha256": "b3d734001a94efff3579978d953391aa7115f877657d25eb54037a43875d078a"
+          }
+        }
+      }
+    },
+    "rustls-native-certs": {
+      "licence": "Apache-2.0 OR ISC OR MIT",
+      "waive": {
+        "unshipped-file": {
+          "LICENSE": {
+            "why": "LICENSE says only that the crate is available under Apache-2.0, MIT or ISC and names LICENSE-APACHE, LICENSE-MIT and LICENSE-ISC; it holds no licence text.",
+            "sha256": "d75967ce788187f83c3bd3328210974acfc443d4dc44909f1d7e34f21623a0c6"
+          }
+        }
+      }
+    },
+    "same-file": {
+      "licence": "Unlicense OR MIT",
+      "waive": {
+        "unshipped-file": {
+          "COPYING": {
+            "why": "COPYING says only that the project is dual-licensed under the Unlicense and MIT and that either may be used; it holds no licence text (LICENSE-MIT is shipped).",
+            "sha256": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f"
+          }
+        }
+      }
+    },
+    "schemars_derive": {
+      "licence": "MIT",
+      "ship": [
+        {
+          "id": "MIT",
+          "path": "LICENSE",
+          "sha256": "1954992a2b32e8a2af24a4c11b726902e344c1934b947a77f04d404908f8db30"
+        }
+      ]
+    },
+    "selectors": {
+      "licence": "MPL-2.0 (metadata); neither the crate nor its upstream repository at the packaged commit carries a licence file",
+      "waive": {
+        "canonical-text": {
+          "MPL-2.0": "The crate ships no licence file; the standard MPL-2.0 text, which names no copyright holder, is shipped, and the licence file names where its source is published."
+        }
+      }
+    },
+    "sha1_smol": {
+      "licence": "BSD-3-Clause (metadata); its LICENSE also carries an MIT notice for src/simd.rs",
+      "ship": [
+        {
+          "id": "BSD-3-Clause",
+          "path": "LICENSE",
+          "sha256": "282a21b0710441c364025461a447362daf18f5798a7b72ae2f801a2aa536da51"
+        }
+      ]
+    },
+    "siphasher": {
+      "licence": "MIT OR Apache-2.0",
+      "waive": {
+        "canonical-text": {
+          "Apache-2.0": "Neither the crate nor its upstream repository at the packaged commit has an Apache-2.0 or MIT file, and Apache-2.0's text names no copyright holder."
+        },
+        "unshipped-file": {
+          "COPYING": {
+            "why": "COPYING holds two copyright lines and names LICENSE-APACHE and LICENSE-MIT, which neither the crate nor its upstream repository contains; it holds no licence text.",
+            "sha256": "c962ee4d1d05ddc138b202b2540219ebc57893fcf97b364852094a9a94ce1365"
+          }
+        }
+      }
+    },
+    "sync_wrapper": {
+      "licence": "Apache-2.0",
+      "ship": [
+        {
+          "id": "Apache-2.0",
+          "path": "LICENSE",
+          "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+        }
+      ]
+    },
+    "termcolor": {
+      "licence": "Unlicense OR MIT",
+      "waive": {
+        "unshipped-file": {
+          "COPYING": {
+            "why": "COPYING says only that the project is dual-licensed under the Unlicense and MIT and that either may be used; it holds no licence text (LICENSE-MIT is shipped).",
+            "sha256": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f"
+          }
+        }
+      }
+    },
+    "ts-rs": {
+      "licence": "MIT",
+      "texts": [
+        {
+          "id": "MIT",
+          "path": "tools/licences/texts/ts-rs-12.0.1/LICENSE",
+          "sha256": "db7f7f8e7236a2d0b41b855b2501b7b913caebbcda6ce498637a304ad1706ce1",
+          "source": "https://raw.githubusercontent.com/Aleph-Alpha/ts-rs/7182ad8289596097235406b715fa04506443b4ad/LICENSE"
+        }
+      ],
+      "version": "12.0.1"
+    },
+    "ts-rs-macros": {
+      "licence": "MIT",
+      "texts": [
+        {
+          "id": "MIT",
+          "path": "tools/licences/texts/ts-rs-macros-12.0.1/LICENSE",
+          "sha256": "db7f7f8e7236a2d0b41b855b2501b7b913caebbcda6ce498637a304ad1706ce1",
+          "source": "https://raw.githubusercontent.com/Aleph-Alpha/ts-rs/7182ad8289596097235406b715fa04506443b4ad/LICENSE"
+        }
+      ],
+      "version": "12.0.1"
+    },
+    "typenum": {
+      "licence": "MIT OR Apache-2.0",
+      "waive": {
+        "unshipped-file": {
+          "LICENSE": {
+            "why": "LICENSE is the 17-byte string \"MIT OR Apache-2.0\"; it holds no licence text.",
+            "sha256": "db11fec9946737df39ca3898d9cd8c10ec6f6c3a884a6802b0ad0b81b4e8f23a"
+          }
+        }
+      }
+    },
+    "walkdir": {
+      "licence": "Unlicense OR MIT",
+      "waive": {
+        "unshipped-file": {
+          "COPYING": {
+            "why": "COPYING says only that the project is dual-licensed under the Unlicense and MIT and that either may be used; it holds no licence text (LICENSE-MIT is shipped).",
+            "sha256": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f"
+          }
+        }
+      }
+    },
+    "zstd-sys": {
+      "licence": "BSD-3-Clause (metadata); the vendored zstd/ offers BSD-3-Clause or GPL-2.0",
+      "waive": {
+        "unshipped-file": {
+          "zstd/COPYING": {
+            "why": "zstd/COPYING is the GPL-2.0 text; zstd/LICENSE (BSD-3-Clause), matching the crate's metadata, is the one shipped.",
+            "sha256": "f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505"
+          }
+        }
+      }
+    }
+  }
 }

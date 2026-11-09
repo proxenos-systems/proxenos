@@ -151,7 +151,7 @@
 
 <!-- owed/release-readiness/t13/74: unfiled -->
 
-<!-- owed/release-readiness/t13/75: unfiled -->
+**[75](./75-some-shipped-crates-publish-no-licence-text-of-their-own.md)** some shipped crates publish no licence text of their own — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t13/76: unfiled -->
 
