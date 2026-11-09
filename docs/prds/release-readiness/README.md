@@ -753,9 +753,9 @@ entitlement service unreachable, a seat restarted on the new root with the
 old voucher was denied `missing voucher` and admitted in neither slot (8a);
 with the new root comp'd and the service reachable, it withheld the old
 voucher again and was admitted in the new root's slot (8b). Before R4b
-(`future/0215`; not re-measured since): in R4's rehearsal, with the
-entitlement service unreachable, a seat restarted on the new root with the
-old voucher was admitted in the old root's slot (8a); with the new root
+(`future/0215`; not re-measured on this branch): in R4's rehearsal, with
+the entitlement service unreachable, a seat restarted on the new root with
+the old voucher was admitted in the old root's slot (8a); with the new root
 comp'd and the service reachable, the boot refresh minted the new-root
 voucher before the relay connected and the seat was admitted in the new
 root's slot (8b), an outcome that raced the refresh, not a rule; and in
