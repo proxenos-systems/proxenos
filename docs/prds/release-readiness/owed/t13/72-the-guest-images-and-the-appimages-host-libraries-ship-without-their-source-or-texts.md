@@ -45,12 +45,15 @@ The repository is private, so the recipes in it are not available to an outside 
 
 ## The fix (chosen, rr-licence-texts-5)
 
-Before any of the affected artifacts goes outside the PBC, each one ships:
+Before any of the affected artifacts goes outside the PBC:
 
-1. the licence texts of the components above (the Debian `copyright` files, the kernel's
-   `COPYING`, and the bundled libraries' texts); and
-2. a written offer for their source.
+1. each one ships the licence texts of the components above (the Debian `copyright` files, the
+   kernel's `COPYING`, and the bundled libraries' texts); and
+2. each bundle's source for those components is published beside it.
 
-The fix is engineering work, a later build session that proxenos-cf plans. It is not part of
-`owed/release-readiness/t13/59`'s change. Counsel reviews the result in the single pre-launch
-review, `owed/release-readiness/t13/71`; the gate does not wait for that review.
+The fix is engineering work, a later build session that proxenos-cf plans. That session's plan
+sizes the per-build source archive (the kernel source at the exact version, with our config and
+build script; the Debian source packages for the installed set; the AppImage's bundled
+libraries), and says where it is hosted. It is not part of `owed/release-readiness/t13/59`'s
+change. Counsel reviews the result in the single pre-launch review,
+`owed/release-readiness/t13/71`; the gate does not wait for that review.
