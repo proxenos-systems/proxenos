@@ -1095,6 +1095,7 @@ Integrity device recall for the free tier; a JNI or UniFFI binding of
 `ios/mesh-cert-ffi`'s functions in a quarantined workspace; a single-screen
 Compose twin of `ContentView`; a bounded-egress tripwire equivalent. Output:
 a decision note and a PRD skeleton.
+The note and the skeleton: [`../android/`](../android/README.md).
 
 ## T11 — hygiene and the decision re-check
 
