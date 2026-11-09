@@ -84,7 +84,7 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
-| rr-rust-privacy-18 | 2026-11-09 | Operator: owed t13/76 (a renewal-status notice that overtakes a resubscribe leaves the row inactive) blocks Gate RELEASE: it is fixed before the first paid public App Store release, not before outside distribution. | #832 |
+| rr-rust-privacy-18 | 2026-11-09 | Operator: owed t13/76 (a renewal-status notice that overtakes a resubscribe leaves the row inactive) blocks Gate RELEASE: it is fixed before the first paid public App Store release, not before outside distribution. [§](#rr-rust-privacy-18--owed-t1376-blocks-gate-release) | #832 |
 | rr-rust-privacy-17 | 2026-11-09 | Spent. Operator: approved the README's billing-retry sentence naming two routes of the accepted residual, and the renewal-status fold applying to an active row only, with the inactive-row gap filed as owed t13/76. | #832 |
 | rr-rust-privacy-16 | 2026-11-09 | Operator: a renewal-status notification whose transaction names a later period than an active row holds folds that period with its stamp, so the sweep's hold never reads a stamp stored without its period. [§](#rr-rust-privacy-16--a-renewal-status-notification-folds-the-later-period-it-names) | #832 |
 | rr-rust-privacy-15 | 2026-11-09 | Spent. Operator: this PR gets a medium review of the whole change plus one narrow adversarial read of the deletion rule and the sweep by a fresh reader given no design history. | #832 |
@@ -496,6 +496,17 @@ Field meanings:
 - **Lands in:** #NNN
 - **Supersedes:** none | <id>
 -->
+
+### rr-rust-privacy-18 — owed t13/76 blocks Gate RELEASE
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Which gate does owed t13/76 block (a renewal-status notice that overtakes a lapsed subscriber's purchase notice leaves the row inactive): outside distribution, the first paid public release, or none?
+- **Decision:** Gate RELEASE: it is fixed before the first paid public App Store release. It is not a line before outside distribution.
+- **Why:** The operator picked the recommended option and gave no reasons of their own. The reasons on record are the builder's: no paying customer exists before the release, and a beta tester who hits it taps Restore.
+- **Lands in:** #832
+- **Supersedes:** none
 
 ### rr-rust-privacy-16 — a renewal-status notification folds the later period it names
 
