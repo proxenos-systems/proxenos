@@ -205,12 +205,24 @@ Per proxd seat:
    ```sh
    C=$(sed -n 's/^ExecStart=.*[[:space:]]--config[[:space:]][[:space:]]*\([^[:space:]]*\).*$/\1/p' ~/reroot-evidence/fsn1-agora-unit.txt)
    printf 'C=%s\n' "$C"
-   [ -n "$C" ] && ! printf '%s\n' "$C" | grep -qvE '^/[A-Za-z0-9._/-]+$' \
+   { [ ! -e ~/reroot-evidence/fsn1-agora-paths.txt ] || mv ~/reroot-evidence/fsn1-agora-paths.txt \
+       ~/reroot-evidence/fsn1-agora-paths.txt.stale-$(date +%Y%m%dT%H%M%S); } \
+   && [ -n "$C" ] && ! printf '%s\n' "$C" | grep -qvE '^/[A-Za-z0-9._/-]+$' \
    && [ "$(printf '%s\n' "$C" | wc -l)" -eq 1 ] \
    && ssh root@<fsn1> 'grep -E "^(root_pub|boot_snapshot) *=" "'"$C"'"' \
-     > ~/reroot-evidence/fsn1-agora-paths.txt
+     > ~/reroot-evidence/fsn1-agora-paths.txt.new \
+   && [ "$(wc -l < ~/reroot-evidence/fsn1-agora-paths.txt.new)" -eq 2 ] \
+   && mv ~/reroot-evidence/fsn1-agora-paths.txt.new ~/reroot-evidence/fsn1-agora-paths.txt \
+   || { echo 'REFUSED: stop and ask'; false; }
    ```
-   EXPECT two lines, each an absolute path; anything else: stop and ask.
+   EXPECT no `REFUSED` line, and `fsn1-agora-paths.txt` (`cat` it) holding
+   two lines, each an absolute path; anything else: stop and ask. The chain
+   first renames an earlier record `…stale-<time>`, and the new one takes the
+   record's name only when the read returned exactly two lines. A refused
+   read leaves no record (its output, if any, stays in
+   `fsn1-agora-paths.txt.new`, which nothing reads), so §10 refuses until
+   §3.6 passes; only a failed rename leaves the earlier record in place, and
+   that prints `REFUSED` too.
    §10 installs the new root and boot snapshot AT THESE PATHS, and checks
    them again before it restarts. Also record the live `[relay.entitlement]`
    voucher/grace settings from the same file (§12 needs them). No restore
@@ -585,9 +597,12 @@ printf 'C=%s\nR=%s\nS=%s\nE2=%s\n' "$C" "$R" "$S" "$E2"
 
 EXPECT one config path and the two absolute paths §3.6 showed, each made of
 letters, digits, `.`, `_`, `-` and `/` only, and `E2` (§7's new epoch)
-digits only. An empty one means a record is not in the expected form
-(`--config <path>` on `ExecStart`; `key = "/absolute/path"`); the chain
-below refuses that, and any other character: stop and ask.
+digits only. An empty `C` means §3.6's unit record is missing or has no
+`--config <path>` on `ExecStart`; an empty `R` or `S`, that §3.6's paths
+record is missing (a refused §3.6 leaves none) or not in the expected form
+(`key = "/absolute/path"`); an empty `E2`, that §7's record (`E2.txt`) is
+missing or empty. The chain below refuses each, and any other character: stop
+and ask.
 
 ```sh
 [ -n "$C" ] && [ -n "$R" ] && [ -n "$S" ] && [ -n "$E2" ] \
@@ -641,12 +656,20 @@ after the path change, the same way, with `sha256sum` also a stand-in: a
 config that moved since §3.6 stopped at the diff, a record with a
 single-quoted or relative path (no `R` or `S`), an empty `C`, a duplicated
 path line, a unit that changed since §3.6, a `$`, `;` or space in `C` or
-`R`, an empty, two-line or non-digit `E2` (a space, a `;`, letters), and an
-`E2` naming the old root's snapshot or the genesis at the first links, a
-corrupted staged file before any overwrite, and wrong bytes at the installed
-paths at the read-back, with no restart, though the files at those paths
-were already overwritten.) There is no exit back to the old root (§13):
-recovery goes forward on the new root (operator, 2026-10-29).
+`R` at the first links, a corrupted staged file before any overwrite, and
+wrong bytes at the installed paths at the read-back, with no restart, though
+the files at those paths were already overwritten. Re-checked 2026-11-06 for
+`E2` in two later stand-in rounds, under bash and zsh: with the `E2` guard,
+an empty, two-line or non-digit `E2` (a space, a `;`, letters) stopped at the
+first links, fsn1 untouched, where the block without it, given `E2='3 2'`,
+installed the new root under zsh and failed the snapshot install with no
+restart (a partial overwrite; bash stopped at `scp`); with the verify link,
+run as `verify_snapshot … allow-dev-software` because the stand-in roots are
+software-custody (this block says `production`), an `E2` naming the old
+root's snapshot or the genesis stopped at the first links, fsn1 untouched,
+where the block without it installed the new root beside the old root's
+snapshot and restarted, in both shells.) There is no exit back to the old
+root (§13): recovery goes forward on the new root (operator, 2026-10-29).
 
 If the read-back fails: don't restart or reload. Re-run the two installs from
 /root/reroot-new/ and the read-back; the restart waits until it passes. Agora
@@ -763,7 +786,8 @@ slot is still A; 8. seat 2 switched but keeping its A voucher: it withheld
 that voucher at its first bind (R4b), and with the entitlement service
 unreachable agora denied it `missing voucher`, it was admitted in neither
 slot, and the voucher was removed (8a); with it put back, B comp'd and the
-service reachable, it withheld it again and was admitted in slot B (8b) —
+service reachable, it withheld it again and was admitted in slot B, and
+the re-planted A voucher left its cache (removed or replaced) (8b) —
 see §8.3; 9. seat 1 restored with its kit is seated in A, then moves forward
 again; 10. agora's swap to B's root and boot snapshot seats both as members
 of the boot slot B; 11. `comp remove` A: A's voucher request answers 404,
