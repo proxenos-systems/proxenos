@@ -171,9 +171,42 @@ Each criterion is numbered so it can close with a close-text line
 
 Not needed for BETA: the public-flip items, the free tier (testers ride
 time-boxed `comp` rows on the beta ring), the patent and trademark filings
-(an internal TestFlight is not a public disclosure — re-check before any
-EXTERNAL TestFlight link). There are no Windows testers: the Windows seat is
-source-only, and the tester notice says so.
+(an internal TestFlight is not a public disclosure — re-check at DIST-9,
+before any EXTERNAL TestFlight link). There are no Windows testers: the
+Windows seat is source-only, and the tester notice says so.
+
+**Before outside distribution — the first external TestFlight build, or a
+beta bundle for anyone outside the PBC.** Gate BETA, and done when:
+
+- **DIST-1** `owed/release-readiness/t13/59` is Fixed: the proxd bundles and
+  the Linux AppImage ship every third-party licence text (rr-licence-1).
+- **DIST-2** `owed/release-readiness/t13/64`'s beta part is done: every
+  beta relay runs in a US region, and the beta entitlement host has moved
+  to the US. Its production part closes at the `future/0325` redeploy
+  (Gate RELEASE).
+- **DIST-3** `owed/release-readiness/t13/65` is Fixed: each public relay's
+  journal is memory-only, with no events file, and fsn1's old logs are
+  purged, unless an open owed item or a W2 or W3 step still reads them,
+  which t13/65 then names.
+- **DIST-4** `owed/release-readiness/t13/66` is Fixed: iroh's public DNS
+  fallback is off on desktop and proxd.
+- **DIST-5** `owed/release-readiness/t13/67` is Fixed: entitlementd prunes
+  ended subscription rows and expired comp rows.
+- **DIST-6** `owed/release-readiness/t13/68` is Fixed: the subscription
+  screen shows the period beside the price, and the renewal and cancel
+  terms.
+- **DIST-7** `owed/release-readiness/t13/70` is Fixed: the beta docs' privacy
+  text matches the runbook and the code.
+- **DIST-8** The website repository's /terms/ and /privacy/ app sections
+  are deployed, after DIST-2.
+- **DIST-9** The patent and trademark re-check is done (see "Not needed for
+  BETA").
+
+Not on this list: `owed/release-readiness/t13/69` (Gate RELEASE; external
+TestFlight proceeds on the premise that TestFlight is outside Texas SB
+2420, a premise counsel is to confirm under
+`owed/release-readiness/t13/71`, before the product's public launch) and
+t13/71 (before the product's public launch).
 
 **Gate RELEASE — public flip and first tagged release.** Done when:
 
@@ -183,6 +216,9 @@ source-only, and the tester notice says so.
   public flip is executed with minimal daylight between its steps. The
   re-number is the operator's, in a separate session; the re-number and the
   scrub gate ANY public or external release (operator, 2026-10-05).
+  *(2026-11-09: "release" here means the repository going public. An
+  external TestFlight build is not gated by the re-number or the scrub;
+  rr-owed-filing-5.)*
 - **REL-3** The self-hosted runner cutover passes the pre-flip acceptance
   list in the follow-ups doc.
 - **REL-4** Patent and trademark are filed; the CLA is armed; the
