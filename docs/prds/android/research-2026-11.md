@@ -126,8 +126,18 @@ Two open points for the build:
   key must be individually authorized by the user"
   ([Keystore](https://developer.android.com/privacy-and-security/keystore)), so N signatures mean
   N prompts; a key with a time window can't take a `CryptoObject` with device-credential auth
-  ([biometric auth guide](https://developer.android.com/training/sign-in/biometric-auth)). How
-  that feels to the approver, and whether it changes the design, needs a device.
+  ([biometric auth guide](https://developer.android.com/training/sign-in/biometric-auth)). The
+  count is not small: one approval signs a cert for every member, existing and new (each ceremony
+  re-mints them all; `:486-497`), and the snapshot, and, when the ceremony replaces the grant set,
+  each grant record and the set itself
+  (beta-2:`ios/ProxenosRoot/ProxenosRoot/CeremonyEngine.swift:465-478`, `:511`; the grant
+  signatures sit under `if case .replace` at `:524`, `:530-536`, `:544-546`). A request covering
+  10 devices that replaces a grant set of 8 is 20 signatures, and 20 prompts with a per-use key;
+  adding one phone to a ten-member mesh signs 11 certs. The alternative, a key that stays usable
+  for a few seconds after one prompt, spares the approver but no longer ties each signature to one
+  approval (the prompt is then not bound to a `CryptoObject`, per the guide above). Which one the
+  app uses shapes the approval screen, so the build plan decides it in its approval-surface
+  review; how each feels needs a device.
 - **StrongBox with per-use auth (unverified).** No stated limit was found, and a StrongBox may rely on the TEE
   to enforce biometric auth (IKeyMintDevice.aidl). The build should read
   `KeyInfo.isUserAuthenticationRequirementEnforcedBySecureHardware()` on real devices.
@@ -428,6 +438,9 @@ holds `INTERNET`) are invisible to it; resisting a deliberate evasion stays the 
   that the platform falls back on its own (it throws); that recent phones all have StrongBox (the
   CDD only recommends it); and that per-use PIN fallback works everywhere (API 30+ only, which is
   why the minimum is API 30).
-- **Batch approval UX.** If per-use keys force one prompt per signature, a large grant set is N
-  prompts. The fix is a design choice (a short auth window, or per-use with a CryptoObject per
-  signature), and it changes what the approval surface promises; it is for the build to measure.
+- **Batch approval UX.** Per-use keys mean one prompt per signature, and one approval signs a cert
+  for every member, existing and new, and the snapshot, plus each grant record and the set when it
+  replaces the grant set (section 1), so a modest request is a run of prompts, and a person
+  tapping through a run tends to stop reading. The choice (a short auth window, or per-use with a
+  `CryptoObject` per signature) changes what the approval surface promises; the build plan decides
+  it in its approval-surface review and measures it on a device.
