@@ -55,10 +55,11 @@ recommendation is rewritten to follow it, never left standing above it as a
 footnote.
 
 **A check on what third parties publish about their packages answers three
-more lines.** A dependency's metadata, its packaging, its licence and notice
-files, and what an upstream tool reports about them vary without limit and
-change on someone else's schedule, so a check over them does not converge the
-way a check on our own code does. Before any design:
+more lines, though the repo could remove it later.** A dependency's metadata,
+its packaging, its licence and notice files, and what an upstream tool reports
+about them vary without limit and change on someone else's schedule, so a
+check over them does not converge the way a check on our own code does. Before
+any design:
 
 - **Worst case if we take it as published:** what happens, who notices, and
   how long the fix takes once someone reports it.
