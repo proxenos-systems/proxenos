@@ -44,6 +44,7 @@ test('sync plans issues for futures and never for owed items', (t) => {
   mkdirSync(path.join(dir, 'tools/release'), { recursive: true });
   copyFileSync(trackerSource, path.join(dir, 'tools/tracker/tracker.mjs'));
   copyFileSync(changelogSource, path.join(dir, 'tools/release/changelog.mjs'));
+  copyFileSync(path.join(here, '..', 'release', 'rulings-fold.mjs'), path.join(dir, 'tools/release/rulings-fold.mjs'));
   write(dir, 'stub.mjs', STUB);
   write(dir, 'docs/decisions/README.md', `# Decisions\n\n${marked}`);
   write(dir, 'docs/decisions/0001-one.md', '# ADR 0001 — One\n\n> **Status:** Accepted\n> **Date:** 2026-01-01\n');

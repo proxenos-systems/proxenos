@@ -71,6 +71,9 @@ standing `verify_snapshot`/`dump_members` pair.
 - [ ] Tree at ≥ the commit adding this runbook; phone runs the Chunk-E
       build ON THE REAL DEVICE (`ios/mesh-cert-ffi/build-ios.sh`, then
       deploy via Xcode — all Chunk-E testing before this is simulator).
+      Without cargo-about on PATH the script refuses; a ceremony build for
+      the operator's own phone sets `PROXENOS_ALLOW_NO_LICENCES=1`
+      (rr-licence-texts-36).
 - [ ] Fleet healthy at the current epoch: `proxenos-test-client fleet
       status` shows the expected members and `installed_epoch`; capture it
       (it is also the compose input's cross-check).

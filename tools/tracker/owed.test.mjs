@@ -59,6 +59,7 @@ async function lint(t, { files = WORKED, phase = 'Open', closedAt = null, versio
   mkdirSync(path.join(dir, 'tools/release'), { recursive: true });
   copyFileSync(trackerSource, path.join(dir, 'tools/tracker/tracker.mjs'));
   copyFileSync(changelogSource, path.join(dir, 'tools/release/changelog.mjs'));
+  copyFileSync(path.join(here, '..', 'release', 'rulings-fold.mjs'), path.join(dir, 'tools/release/rulings-fold.mjs'));
   write(dir, 'Cargo.toml', `[workspace.package]\nversion = "${version}"\n`);
   write(dir, 'docs/versioning.md', `| Version | What it marks |\n|---|---|\n| \`0.29.0\` | gortyn/phase-6 close (Touch ID) |\n${rows}`);
   write(dir, 'docs/decisions/README.md', `# Decisions\n\n${marked}`);

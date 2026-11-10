@@ -42,7 +42,9 @@ full re-pair costs the personal mesh nothing. Stood up 2026-09-30 for the
   iPad by UDID:
   1. `ios/mesh-cert-ffi/build-ios.sh`. Set
      `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` if
-     `xcode-select` points at the command-line tools.
+     `xcode-select` points at the command-line tools. Without cargo-about it
+     refuses unless `PROXENOS_ALLOW_NO_LICENCES=1`, which a test-mesh build
+     may set: it never leaves the PBC.
   2. `xcodebuild -project ios/ProxenosRoot/ProxenosRoot.xcodeproj -scheme
      ProxenosRoot -destination id=<udid> -allowProvisioningUpdates build`.
   3. `xcrun devicectl device install app --device <udid> <.app>`.
