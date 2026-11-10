@@ -241,6 +241,18 @@ app_desktop_gates() {
     run "app (bindings drift vs synced tree)" diff -ru "$bindings_snapshot" app/src/lib/bindings
     rm -rf "$bindings_snapshot"
   fi
+  # The third-party licence rules' table tests (tools/licences, owed
+  # release-readiness t13/59): plain JavaScript, so no type-stripping floor,
+  # only a node on PATH. They run before the frontend's bun guards, whose
+  # early returns would otherwise skip them unnamed. `licences.mjs check` itself
+  # is NOT run here: it needs the pinned cargo-about 0.9.3, which the gate
+  # does not install; CI's `licence-texts` job runs it on every PR and queue
+  # entry.
+  if command -v node >/dev/null 2>&1; then
+    run "licences (table tests)" bash -c 'ls tools/licences/*.test.mjs >/dev/null && node --test tools/licences/*.test.mjs'
+  else
+    echo "SKIP  licences (table tests): no node on PATH (CI's licence-texts job runs them)"
+  fi
   local frontend_where="platform-neutral: the Mac gate and CI's app job run it"
   if ! command -v bun >/dev/null 2>&1; then
     echo "SKIP  app (frontend): bun is not installed — svelte-check + tsc + the frontend tests + the production build did not run here ($frontend_where)"
@@ -264,18 +276,6 @@ app_desktop_gates() {
     run "app (frontend unit)" bash -c 'ls app/tests/*.test.mjs >/dev/null && node --test app/tests/*.test.mjs'
   else
     echo "SKIP  app (frontend unit): needs Node 22.18+ or 23.6+ on PATH for node --test over TypeScript (CI's app job runs it and fails on a too-old Node)"
-  fi
-  # The third-party licence rules' table tests (tools/licences, owed
-  # release-readiness t13/59): plain JavaScript, so no type-stripping floor,
-  # only a node on PATH. They ride the frontend half's bun guard above (the
-  # licence texts cover the app's npm packages). `licences.mjs check` itself
-  # is NOT run here: it needs the pinned cargo-about 0.9.3, which the gate
-  # does not install; CI's `licence-texts` job runs it on every PR and queue
-  # entry.
-  if command -v node >/dev/null 2>&1; then
-    run "licences (table tests)" bash -c 'ls tools/licences/*.test.mjs >/dev/null && node --test tools/licences/*.test.mjs'
-  else
-    echo "SKIP  licences (table tests): no node on PATH (CI's licence-texts job runs them)"
   fi
 }
 

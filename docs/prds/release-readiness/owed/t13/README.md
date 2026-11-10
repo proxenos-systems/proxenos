@@ -157,7 +157,7 @@
 
 **[77](./77-decide-whether-the-licence-tool-moves-onto-an-spdx-parser.md)** decide whether the licence tool moves onto an SPDX parser — Owed · design-input · later-phase.
 
-<!-- owed/release-readiness/t13/78: unfiled -->
+**[78](./78-the-release-jobs-sign-the-same-frontend-build-the-licence-texts-list.md)** the release jobs sign the same frontend build the licence texts list — Owed · hardening · low · cost.
 
 <!-- owed/release-readiness/t13/79: unfiled -->
 

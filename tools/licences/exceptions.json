@@ -67,14 +67,10 @@
         {
           "id": "BSD-3-Clause",
           "path": "LICENSE",
-          "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae"
+          "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae",
+          "replaces": "MIT"
         }
-      ],
-      "waive": {
-        "canonical-text": {
-          "MIT": "Neither the crate nor its upstream repository at the packaged commit has an MIT file; its only licence file is the BSD-3-Clause LICENSE, shipped with the same copyright holder."
-        }
-      }
+      ]
     },
     "byteorder": {
       "licence": "Unlicense OR MIT",

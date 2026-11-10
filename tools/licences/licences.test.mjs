@@ -8,7 +8,10 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ARTIFACTS, exceptionFindings, orGroups, unlistedDependencies, unsupportedExpression, exceptionKey, expressionIds, featureFindings, findings, suggestEntry, treeFailure, isLicenceFile, nameIds, render, sourceLocation } from './licences.mjs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ARTIFACTS, scanPackage, exceptionFindings, orGroups, unlistedDependencies, unsupportedExpression, exceptionKey, expressionIds, featureFindings, findings, suggestEntry, treeFailure, isLicenceFile, nameIds, render, sourceLocation } from './licences.mjs';
 
 const APACHE = 'Apache License Version 2.0, January 2004 ... canonical';
 const MIT_CANON = 'MIT License Copyright (c) <year> <copyright holders> Permission is hereby granted';
@@ -36,12 +39,12 @@ const ROWS = [
   {
     name: 'canonical MIT for a crate with no licence file: the copyright line is lost',
     pkg: { expression: 'MIT', files: [], emitted: [{ id: 'MIT', text: MIT_CANON }] },
-    want: ['canonical-text'],
+    want: ['canonical-text', 'template-text'],
   },
   {
     name: 'canonical MIT standing in for the crate own MIT file',
     pkg: { expression: 'MIT', files: [file('LICENSE-MIT', MIT_OWN)], emitted: [{ id: 'MIT', text: MIT_CANON }] },
-    want: ['canonical-text', 'unshipped-file'],
+    want: ['canonical-text', 'template-text', 'unshipped-file'],
   },
   {
     name: 'the iroh 1.4.1 trap: only LICENSE-BSD3 beside "MIT OR Apache-2.0"',
@@ -66,12 +69,12 @@ const ROWS = [
   {
     name: 'a file for a licence an AND requires, left without text, is unshipped (no OR to be the unchosen half of)',
     pkg: { expression: 'MIT AND BSD-3-Clause', files: [file('LICENSE-MIT', MIT_OWN), file('LICENSE-BSD3', BSD3_OWN)], emitted: [{ id: 'MIT', text: MIT_OWN }] },
-    want: ['unshipped-file'],
+    want: ['no-text', 'unshipped-file'],
   },
   {
     name: 'a mixed expression: the AND-required file left without text is unshipped, never "the unchosen half"',
     pkg: { expression: '(MIT OR Apache-2.0) AND BSD-3-Clause', files: [file('LICENSE-APACHE', APACHE), file('LICENSE-MIT', MIT_OWN), file('LICENSE-BSD3', BSD3_OWN)], emitted: [{ id: 'Apache-2.0', text: APACHE }] },
-    want: ['unshipped-file'],
+    want: ['no-text', 'unshipped-file'],
   },
   {
     name: 'a mixed expression: the unchosen OR member stays exempt when the AND part ships',
@@ -345,4 +348,51 @@ test('a COPYRIGHT naming a licence by its SPDX id is read like its full name (ca
   for (const id of ['Apache-2.0', '0BSD', 'Zlib', 'BSL-1.0', 'CDLA-Permissive-2.0', 'CC-BY-4.0', 'GPL-2.0-only', 'LGPL-2.1', 'MPL-2.0']) {
     assert.deepEqual(rules(withCopyright('MIT', stanza(`MIT and ${id}`))), ['foreign-terms'], id);
   }
+});
+
+test('a COPYRIGHT file in a vendored subfolder is read like a root one; target/ and dot folders are not', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'licences-scan-'));
+  mkdirSync(join(dir, 'vendor', 'x'), { recursive: true });
+  mkdirSync(join(dir, 'target'));
+  writeFileSync(join(dir, 'LICENSE-MIT'), MIT_OWN);
+  writeFileSync(join(dir, 'COPYRIGHT'), 'Copyright 2020 A. MIT');
+  writeFileSync(join(dir, 'vendor', 'x', 'COPYRIGHT'), 'Portions under the GNU General Public License');
+  writeFileSync(join(dir, 'target', 'COPYRIGHT'), 'build output');
+  try {
+    const scan = scanPackage(dir);
+    assert.deepEqual(scan.copyrights.map((c) => c.rel), ['COPYRIGHT', join('vendor', 'x', 'COPYRIGHT')]);
+    assert.deepEqual(scan.files.map((f) => f.rel), ['LICENSE-MIT']);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test('the LGPL\'s old name, "GNU Library General Public License", is read as the LGPL', () => {
+  assert.deepEqual(rules(withCopyright('MIT', 'Licensed under MIT. Portions under the GNU Library General Public License')), ['foreign-terms']);
+  assert.deepEqual(rules(withCopyright('MIT OR LGPL-2.0-or-later', 'MIT, or the GNU Library General Public License')), []);
+});
+
+// rr-licence-texts-22 (arbiter, provisional): every AND conjunct needs a text,
+// and no shipped text may keep a template placeholder.
+test('an AND conjunct with no text is no-text, on any expression shape (the npm side drops it otherwise)', () => {
+  const npm = (expression, files, emitted) => rules({ expression, files, emitted });
+  assert.deepEqual(npm('MIT AND Zlib', [file('LICENSE-MIT', MIT_OWN)], [{ id: 'MIT', text: MIT_OWN }]), ['no-text']);
+  assert.deepEqual(npm('(MIT OR Apache-2.0) AND BSD-3-Clause', [file('LICENSE-MIT', MIT_OWN), file('LICENSE-APACHE', APACHE)], [{ id: 'MIT', text: MIT_OWN }]), ['no-text']);
+  assert.deepEqual(npm('MIT OR Apache-2.0', [file('LICENSE-MIT', MIT_OWN)], [{ id: 'MIT', text: MIT_OWN }]), []);
+  assert.deepEqual(npm('Apache-2.0 WITH LLVM-exception OR MIT', [file('LICENSE-MIT', MIT_OWN)], [{ id: 'MIT', text: MIT_OWN }]), []);
+  assert.deepEqual(npm('Apache-2.0 WITH LLVM-exception', [file('LICENSE-APACHE', APACHE)], [{ id: 'Apache-2.0 WITH LLVM-exception', text: APACHE }]), []);
+  assert.deepEqual(npm('Unknown', [file('LICENSE', MIT_OWN)], [{ id: 'MIT', text: MIT_OWN }]), []);
+});
+
+test('a reviewed file that replaces an id covers that conjunct (the netlink crates\' MITNFA for MIT)', () => {
+  const pkg = { expression: 'MIT', files: [file('LICENSE', 'MITNFA text')], emitted: [{ id: 'MITNFA', text: 'MITNFA text' }] };
+  assert.deepEqual(rules(pkg), ['no-text']);
+  assert.deepEqual(rules(pkg, { ship: [{ id: 'MITNFA', path: 'LICENSE', sha256: 'x', replaces: 'MIT' }] }), []);
+});
+
+test('a shipped text that keeps a template placeholder is template-text (brotli-decompressor\'s canonical MIT)', () => {
+  const pkg = (text) => ({ expression: 'BSD-3-Clause OR MIT', files: [], emitted: [{ id: 'BSD-3-Clause', text }] });
+  assert.ok(rules(pkg('Copyright (c) <year> <owner>. Redistribution and use')).includes('template-text'));
+  assert.ok(!rules(pkg(BSD3_OWN)).includes('template-text'));
+  assert.ok(!rules({ expression: 'Apache-2.0', files: [], emitted: [{ id: 'Apache-2.0', text: 'APPENDIX: Copyright [yyyy] [name of copyright owner]' }] }).includes('template-text'));
 });

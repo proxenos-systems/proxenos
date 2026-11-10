@@ -30,7 +30,14 @@
 //                       LICENSE-THIRD-PARTY.
 //   notice-not-carried  a NOTICE file (Apache-2.0 section 4(d)); cargo-about
 //                       never emits one.
-//   no-text             nothing at all to ship for a package.
+//   no-text             nothing at all to ship for a package, or an AND
+//                       conjunct of its expression with no text: none of its
+//                       OR group's ids ships and no reviewed file `replaces`
+//                       one (rr-licence-texts-22).
+//   template-text       a shipped text that keeps a licence template's
+//                       placeholder ("<year>", "<copyright holders>",
+//                       "<owner>"): its copyright line was never filled in
+//                       (rr-licence-texts-22).
 //   feature-on          an exception whose `features_off` names a cargo feature
 //                       that this artifact's build turns on. A waiver for
 //                       vendored sources that only that feature compiles holds
@@ -44,6 +51,14 @@
 //                       file entry is followed by a "Source for" line naming
 //                       its registry page at the exact version
 //                       (rr-licence-texts-9).
+//   foreign-terms       a COPYRIGHT file (each ships as a notice) that names a
+//                       licence outside the expression, or grants terms
+//                       naming none on MENTIONS' list (rr-licence-texts-17).
+//   unbundled-dependency  a runtime dependency in app/package.json that the
+//                       Vite build's bundled list doesn't hold and
+//                       `npm_not_bundled` doesn't name (rr-licence-texts-18).
+//   exception           an entry whose pinned bytes changed, whose version
+//                       tie broke, or that has gone stale.
 //
 // A finding clears only through tools/licences/exceptions.json (its schema,
 // and the maintainers' rule for who may add an entry: tools/licences/README.md).
@@ -149,7 +164,7 @@ export const ARTIFACTS = {
 // ---- pure rules (table-tested in licences.test.mjs) -------------------------
 
 // A licence file by name. `.spdx` files are SPDX documents, not licence text.
-// walkLicenceFiles also takes every text file in a REUSE-style `LICENSES/`
+// scanPackage also takes every text file in a REUSE-style `LICENSES/`
 // directory (crc-catalog's LICENSES/MIT.txt), whose names are the ids.
 export function isLicenceFile(name) {
   return (
@@ -172,7 +187,7 @@ const MENTIONS = [
   [/Apache License|\bApache[- ]2(\.0)?\b/i, 'Apache-2.0'],
   [/\bMIT\b/, 'MIT'],
   [/\bBSD\b|\b0BSD\b/, 'BSD-*'],
-  [/GNU Lesser General Public License|\bLGPL\b/i, 'LGPL'],
+  [/GNU (Lesser|Library) General Public License|\bLGPL\b/i, 'LGPL'],
   [/GNU Free Documentation License|\bGFDL\b/i, 'GFDL'],
   [/GNU (Affero )?General Public License|\b(A?GPL)\b/, 'GPL'],
   [/Mozilla Public License|\bMPL\b/, 'MPL'],
@@ -325,6 +340,10 @@ function idCovered(id, exprIds) {
 
 export const norm = (t) => t.replace(/\s+/g, ' ').trim();
 
+// SPDX template placeholders for the copyright line (MIT's "<year> <copyright
+// holders>", BSD's and ISC's "<year> <owner>").
+const PLACEHOLDER = /<year>|<copyright holders>|<owner>/i;
+
 // A waiver holds when it gives a reason and, for a file subject, the file's
 // bytes are still the ones reviewed.
 const FILE_RULES = new Set(['undeclared-licence', 'unshipped-file', 'notice-not-carried', 'foreign-terms']);
@@ -355,9 +374,31 @@ export function findings(pkg, exception = {}) {
   const licenceFiles = pkg.files.filter((f) => !isNoticeFile(f.name));
   const fromCheckedIn = new Set((exception.texts ?? []).map((t) => t.id));
 
-  if (pkg.emitted.filter((e) => !e.copyright).length === 0) add('no-text', '*', 'no licence text to ship');
+  const nothingShips = pkg.emitted.filter((e) => !e.copyright).length === 0;
+  if (nothingShips) add('no-text', '*', 'no licence text to ship');
   if (unsupportedExpression(pkg.expression)) {
     add('unsupported-expression', '*', `"${pkg.expression}" nests an AND inside an OR group, or mixes AND and OR without parentheses; this tool cannot tell which texts it requires`);
+  } else if (pkg.expression !== 'Unknown' && !nothingShips) {
+    // Every AND conjunct needs a text: one id of its OR group shipped, or a
+    // reviewed file that `replaces` one (rr-licence-texts-22). Without this, a
+    // kept id that matched no file would drop out unseen, while `no-text`
+    // above fires only when nothing at all ships. ("Unknown" is cargo-about's
+    // expression for a crate that names a licence file instead, rust-criu's
+    // `license-file`: there is no conjunct to check.)
+    const shipped = pkg.emitted.filter((e) => !e.copyright && e.id !== 'notice').map((e) => e.id);
+    const standIns = new Set([...(exception.ship ?? []), ...(exception.texts ?? [])].map((x) => x.replaces).filter(Boolean));
+    const covers = (e, id) => e === id || id.startsWith(`${e} WITH `) || e.startsWith(`${id} WITH `);
+    for (const g of orGroups(pkg.expression)) {
+      if (!g.some((id) => standIns.has(id) || shipped.some((e) => covers(e, id)))) {
+        add('no-text', g.join(' OR '), `the expression requires ${g.join(' or ')}, and no text for it ships`);
+      }
+    }
+  }
+
+  // A licence template's placeholder in a shipped text means the copyright
+  // line was never filled in: the text names no holder (rr-licence-texts-22).
+  for (const e of pkg.emitted) {
+    if (!e.copyright && PLACEHOLDER.test(e.text)) add('template-text', e.id, `${e.id}: the shipped text still holds a template placeholder (${PLACEHOLDER.exec(e.text)[0]})`);
   }
 
   for (const e of pkg.emitted) {
@@ -464,33 +505,36 @@ export const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 
 // ---- I/O --------------------------------------------------------------------
 
-function walkLicenceFiles(dir) {
-  const out = [];
+// A package folder's licence files and COPYRIGHT notices, at any depth (a
+// vendored component's files are judged too; rr-licence-texts-17 ships every
+// COPYRIGHT file). Scanned once per folder: `check` sees the shared proxd
+// graph in five artifacts.
+const SCANS = new Map();
+export function scanPackage(dir) {
+  if (SCANS.has(dir)) return SCANS.get(dir);
+  const files = [];
+  const copyrights = [];
+  const read = (p, name) => {
+    const buf = readFileSync(p);
+    return { rel: relative(dir, p), name, text: buf.toString('utf8'), sha: sha256(buf) };
+  };
   const walk = (d) => {
     for (const ent of readdirSync(d, { withFileTypes: true })) {
       if (ent.isDirectory()) {
         if (ent.name.startsWith('.') || ent.name === 'target' || ent.name === 'node_modules') continue;
         walk(join(d, ent.name));
       } else if (ent.isFile() && (isLicenceFile(ent.name) || (basename(d) === 'LICENSES' && /\.(txt|md)$|^[^.]+$/i.test(ent.name)))) {
-        const p = join(d, ent.name);
-        const buf = readFileSync(p);
-        out.push({ rel: relative(dir, p), name: ent.name, text: buf.toString('utf8'), sha: sha256(buf) });
+        files.push(read(join(d, ent.name), ent.name));
+      } else if (ent.isFile() && isCopyrightFile(ent.name)) {
+        copyrights.push(read(join(d, ent.name), ent.name));
       }
     }
   };
   walk(dir);
-  return out.sort((a, b) => a.rel.localeCompare(b.rel));
-}
-
-// A package's COPYRIGHT notices at its root, which always ship (rr-licence-texts-17).
-function copyrightFiles(dir) {
-  return readdirSync(dir, { withFileTypes: true })
-    .filter((e) => e.isFile() && isCopyrightFile(e.name))
-    .map((e) => {
-      const buf = readFileSync(join(dir, e.name));
-      return { rel: e.name, name: e.name, text: buf.toString('utf8'), sha: sha256(buf) };
-    })
-    .sort((a, b) => a.rel.localeCompare(b.rel));
+  const byRel = (x, y) => x.rel.localeCompare(y.rel);
+  const scan = { files: files.sort(byRel), copyrights: copyrights.sort(byRel) };
+  SCANS.set(dir, scan);
+  return scan;
 }
 
 function rootLicenceFiles(dir) {
@@ -512,13 +556,24 @@ function cargoAbout(bin) {
 }
 
 const ABOUT_RUNS = new Map();
+const FETCHED = new Set();
 
 function rustPackages(bin, artifact) {
   const pkgs = new Map();
   for (const r of artifact.rust) {
-    const args = ['generate', '--format', 'json', '--locked', '-c', join(ROOT, 'about.toml'),
-      '-m', join(ROOT, r.manifest), '--target', artifact.target];
-    if (process.env.PROXENOS_LICENCES_OFFLINE === '1') args.push('--offline');
+    // cargo-about always runs --offline. Online, it crawls a crate's git
+    // repository for licence files the package lacks, so the texts would
+    // depend on the network at generation time. Offline, they depend only on
+    // Cargo.lock and the pinned binary. `cargo fetch --locked` downloads the
+    // lock's crates first (by checksum); PROXENOS_LICENCES_OFFLINE=1 says the
+    // local registry already holds them.
+    const manifest = join(ROOT, r.manifest);
+    if (process.env.PROXENOS_LICENCES_OFFLINE !== '1' && !FETCHED.has(manifest)) {
+      execFileSync('cargo', ['fetch', '--locked', '--manifest-path', manifest], { stdio: ['ignore', 'inherit', 'inherit'] });
+      FETCHED.add(manifest);
+    }
+    const args = ['generate', '--format', 'json', '--locked', '--offline', '-c', join(ROOT, 'about.toml'),
+      '-m', manifest, '--target', artifact.target];
     if (r.features) args.push('--features', r.features);
     // `check` runs several artifacts that share a (manifest, target, features)
     // run, proxd's above all: cargo-about runs once per distinct one.
@@ -533,7 +588,7 @@ function rustPackages(bin, artifact) {
         pkgs.set(key, {
           key, label: `${p.name} ${p.version}`, name: p.name, version: p.version,
           registry: p.source === CRATES_IO ? 'crates.io' : null,
-          dir, expression: c.license, files: walkLicenceFiles(dir), copyrights: copyrightFiles(dir), emitted: [],
+          dir, expression: c.license, ...scanPackage(dir), emitted: [],
         });
       }
     }
@@ -568,7 +623,7 @@ function jsPackages(listFile) {
     const pj = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
     const key = `npm:${pj.name}@${pj.version}`;
     const files = rootLicenceFiles(dir);
-    const copyrights = copyrightFiles(dir);
+    const { copyrights } = scanPackage(dir);
     const exprIds = expressionIds(pj.license);
     // Every AND conjunct is kept; within an OR group the first accepted id
     // is picked, as cargo-about does.
