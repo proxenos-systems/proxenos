@@ -84,6 +84,7 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
+| rr-process-11 | 2026-11-09 | Operator: a check on what third parties publish about their packages answers three more Warrant lines before any design and gates only a deal breaker (plan-template); a review finding in that area that nothing we ship reaches is fixed or filed, never a MAJOR unless it would be a deal breaker (review-process); neither text lowers a security or privacy matter. [§](#rr-process-11--checks-on-what-third-parties-publish-about-their-packages-gate-only-a-deal-breaker) | #NNN |
 | rr-rust-privacy-21 | 2026-11-09 | Spent. Arbiter: on #832's review delta, the in-place edits of the unmerged entries rr-rust-privacy-14 and -16 stand (an entry is immutable from its merge), the -16 row is reworded, and a review run that marks itself incomplete does not count as the PR's delta: it is run again over the whole range. | #832 |
 | rr-rust-privacy-20 | 2026-11-09 | Spent. Arbiter, applying the operator's standing approval for delta rounds after an approved first review: #832 gets one review delta. | #832 |
 | rr-rust-privacy-18 | 2026-11-09 | Operator: owed t13/76 (a renewal-status notice that overtakes a resubscribe leaves the row inactive) blocks Gate RELEASE: it is fixed before the first paid public App Store release, not before outside distribution. [§](#rr-rust-privacy-18--owed-t1376-blocks-gate-release) | #832 |
@@ -502,6 +503,17 @@ Field meanings:
 - **Lands in:** #NNN
 - **Supersedes:** none | <id>
 -->
+
+### rr-process-11 — checks on what third parties publish about their packages gate only a deal breaker
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** After the retrospective on the third-party licence checker (#833), what process text records its lesson, and how far does that text reach?
+- **Decision:** Two texts, each approved word for word. The first is a new paragraph in `docs/plan-template.md`'s Warrant block, after the cheapest-alternative paragraph: a check on what third parties publish about their packages (a dependency's metadata, packaging, licence and notice files, and an upstream tool's report on them) answers three more lines before any design (the worst case if it is taken as published, a named comparable project, the cost to keep it), and gates only a deal breaker; anything else is taken as published, reported without blocking anyone, and fixed on report. The second is a new paragraph in `docs/build/review-process.md`, after the severity floor: a finding in that area that nothing we ship reaches is fixed if the fix is small or filed as an owed item, is not a MAJOR, and never extends a cap, unless it would be a deal breaker if it fired. Both leave a security or privacy matter at its own severity, with its fix taking priority, and leave out how our code handles untrusted input at run time. Before approval the scope was narrowed twice at the operator's direction: first from every new gate or checker to input we do not control, then to what third parties publish about their packages, so that it never masks a security or privacy matter. The first text's Why sentence was corrected before it landed: the review rounds counted on the PR, and the crates cargo-deny's licence gate covers; and its self-reference was changed so the safeguard covers the whole block. A second pick adds one pointer line to the two texts in the builder and arbiter agent instructions, which the coordinator makes after this PR merges.
+- **Why:** The operator wanted the lesson of the licence work written down, limited to what we cannot control, without letting it mask security or privacy issues. The reasons on record for the wording are the arbiter's: other people's packaging and metadata vary without limit and change on their own schedule, so a check over them never converges the way a gate on our own code does.
+- **Lands in:** #NNN
+- **Supersedes:** none
 
 ### rr-rust-privacy-18 — owed t13/76 blocks Gate RELEASE
 
