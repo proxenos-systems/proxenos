@@ -9,11 +9,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ARTIFACTS, staleCopyrightHashes, npmKeyName, unreadCopyrights, staleExceptions, scanPackage, templatePlaceholder, isCopyrightFile, exceptionFindings, orGroups, unlistedDependencies, unsupportedExpression, exceptionKey, expressionIds, featureFindings, findings, suggestEntry, treeFailure, isLicenceFile, nameIds, render, sourceLocation } from './licences.mjs';
+import { ARTIFACTS, staleCopyrightHashes, npmKeyName, unreadCopyrights, staleExceptions, scanPackage, isCopyrightFile, exceptionFindings, orGroups, unlistedDependencies, unsupportedExpression, exceptionKey, expressionIds, featureFindings, findings, suggestEntry, treeFailure, isLicenceFile, nameIds, render, sourceLocation } from './licences.mjs';
 
 const APACHE = 'Apache License Version 2.0, January 2004 ... canonical';
+const APACHE_LLVM = `${APACHE} --- LLVM Exceptions to the Apache 2.0 License ---`;
 const MIT_CANON = 'MIT License Copyright (c) <year> <copyright holders> Permission is hereby granted';
 const MIT_OWN = 'MIT License Copyright (c) 2019 Real Author Permission is hereby granted';
 const BSD3_OWN = 'Copyright (c) 2020 Tailscale Inc & AUTHORS. Redistribution and use ... Neither the name';
@@ -39,17 +41,17 @@ const ROWS = [
   {
     name: 'canonical MIT for a crate with no licence file: the copyright line is lost',
     pkg: { expression: 'MIT', files: [], emitted: [{ id: 'MIT', text: MIT_CANON }] },
-    want: ['canonical-text', 'template-text'],
+    want: ['canonical-text'],
   },
   {
     name: 'canonical MIT standing in for the crate own MIT file',
     pkg: { expression: 'MIT', files: [file('LICENSE-MIT', MIT_OWN)], emitted: [{ id: 'MIT', text: MIT_CANON }] },
-    want: ['canonical-text', 'template-text', 'unshipped-file'],
+    want: ['canonical-text', 'unshipped-file'],
   },
   {
     name: 'the iroh 1.4.1 trap: only LICENSE-BSD3 beside "MIT OR Apache-2.0"',
     pkg: { expression: 'MIT OR Apache-2.0', files: [file('LICENSE-BSD3', BSD3_OWN)], emitted: [{ id: 'Apache-2.0', text: APACHE }] },
-    want: ['canonical-text', 'undeclared-licence'],
+    want: ['undeclared-licence'],
   },
   {
     name: 'an extra licence file beside a full set (iroh with MIT and Apache files added)',
@@ -119,7 +121,7 @@ for (const row of ROWS) {
 
 test('a waive clears exactly the named rule', () => {
   const pkg = ROWS.find((r) => r.name.startsWith('the iroh')).pkg;
-  assert.deepEqual(rules(pkg, { waive: { 'undeclared-licence': { 'LICENSE-BSD3': 'shipped; NOTICE carries it' } } }), ['canonical-text']);
+  assert.deepEqual(rules(pkg, { waive: { 'undeclared-licence': { 'LICENSE-BSD3': 'shipped; NOTICE carries it' } } }), []);
 });
 
 test('a waiver never covers a file it does not name', () => {
@@ -372,15 +374,14 @@ test('the LGPL\'s old name, "GNU Library General Public License", is read as the
   assert.deepEqual(rules(withCopyright('MIT OR LGPL-2.0-or-later', 'MIT, or the GNU Library General Public License')), []);
 });
 
-// rr-licence-texts-22 (arbiter, provisional): every AND conjunct needs a text,
-// and no shipped text may keep a template placeholder.
+// rr-licence-texts-22: every AND conjunct needs a text.
 test('an AND conjunct with no text is no-text, on any expression shape (the npm side drops it otherwise)', () => {
   const npm = (expression, files, emitted) => rules({ expression, files, emitted });
   assert.deepEqual(npm('MIT AND Zlib', [file('LICENSE-MIT', MIT_OWN)], [{ id: 'MIT', text: MIT_OWN }]), ['no-text']);
   assert.deepEqual(npm('(MIT OR Apache-2.0) AND BSD-3-Clause', [file('LICENSE-MIT', MIT_OWN), file('LICENSE-APACHE', APACHE)], [{ id: 'MIT', text: MIT_OWN }]), ['no-text']);
   assert.deepEqual(npm('MIT OR Apache-2.0', [file('LICENSE-MIT', MIT_OWN)], [{ id: 'MIT', text: MIT_OWN }]), []);
   assert.deepEqual(npm('Apache-2.0 WITH LLVM-exception OR MIT', [file('LICENSE-MIT', MIT_OWN)], [{ id: 'MIT', text: MIT_OWN }]), []);
-  assert.deepEqual(npm('Apache-2.0 WITH LLVM-exception', [file('LICENSE-APACHE', APACHE)], [{ id: 'Apache-2.0 WITH LLVM-exception', text: APACHE }]), []);
+  assert.deepEqual(npm('Apache-2.0 WITH LLVM-exception', [file('LICENSE-APACHE', APACHE_LLVM)], [{ id: 'Apache-2.0 WITH LLVM-exception', text: APACHE_LLVM }]), []);
   assert.deepEqual(npm('Unknown', [file('LICENSE', MIT_OWN)], [{ id: 'MIT', text: MIT_OWN }]), []);
 });
 
@@ -390,29 +391,13 @@ test('a reviewed file that replaces an id covers that conjunct (the netlink crat
   assert.deepEqual(rules(pkg, { ship: [{ id: 'MITNFA', path: 'LICENSE', sha256: 'x', replaces: 'MIT' }] }), []);
 });
 
-test('a shipped text that keeps a template placeholder is template-text (brotli-decompressor\'s canonical MIT)', () => {
-  const pkg = (text) => ({ expression: 'BSD-3-Clause OR MIT', files: [], emitted: [{ id: 'BSD-3-Clause', text }] });
-  assert.ok(rules(pkg('Copyright (c) <year> <owner>. Redistribution and use')).includes('template-text'));
-  assert.ok(!rules(pkg(BSD3_OWN)).includes('template-text'));
-  assert.ok(!rules({ expression: 'Apache-2.0', files: [], emitted: [{ id: 'Apache-2.0', text: 'END OF TERMS AND CONDITIONS\n\nAPPENDIX: How to apply the Apache License to your work.\n\n   Copyright [yyyy] [name of copyright owner]' }] }).includes('template-text'));
-});
-
-test('placeholders are read everywhere but a how-to-apply appendix\'s own sample notice, in every common template form', () => {
-  const GPL = 'GNU GENERAL PUBLIC LICENSE Version 2 ... END OF TERMS AND CONDITIONS\n\n            How to Apply These Terms to Your New Programs\n ...\n    Copyright (C) <year>  <name of author>';
-  assert.equal(templatePlaceholder(GPL), null);
-  for (const t of ['Copyright (c) [year] [fullname]', 'Copyright (c) <dates>, <Copyright Holder>', 'Copyright (C) <name of author>', 'Copyright <year> <owner>', 'Copyright (c) [yyyy] Someone']) {
-    assert.notEqual(templatePlaceholder(t), null, t);
-  }
-  assert.equal(templatePlaceholder(MIT_OWN), null);
-});
-
 test('a COPYRIGHT notice is named COPYRIGHT, with a text extension or none; a source or markup file is not one', () => {
   for (const n of ['COPYRIGHT', 'COPYRIGHT.txt', 'copyright.md', 'COPYRIGHT-RUST.txt', 'COPYRIGHT_NOTICE']) assert.ok(isCopyrightFile(n), n);
   for (const n of ['copyright.mjs', 'copyright.cjs', 'copyright.html', 'copyright.css', 'copyright.svelte', 'copyright.rs', 'copyrights.json']) assert.ok(!isCopyrightFile(n), n);
 });
 
 test('a WITH conjunct needs its WITH text: a plain base text does not cover it, while a WITH text covers its base', () => {
-  const pkg = (expression, id) => ({ expression, files: [file('LICENSE-APACHE', APACHE), file('LICENSE-MIT', MIT_OWN)], emitted: [{ id: 'MIT', text: MIT_OWN }, { id, text: APACHE }] });
+  const pkg = (expression, id) => ({ expression, files: [file('LICENSE-APACHE', APACHE_LLVM), file('LICENSE-MIT', MIT_OWN)], emitted: [{ id: 'MIT', text: MIT_OWN }, { id, text: APACHE_LLVM }] });
   assert.deepEqual(rules(pkg('MIT AND Apache-2.0 WITH LLVM-exception', 'Apache-2.0')), ['no-text']);
   assert.deepEqual(rules(pkg('MIT AND Apache-2.0', 'Apache-2.0 WITH LLVM-exception')), []);
 });
@@ -430,38 +415,35 @@ test('a COPYRIGHT file whose sha256 nobody has listed is copyright-unread; a lis
   assert.deepEqual(unreadCopyrights(pkg('c1', '0.18.0'), { c1: 'procfs@0.17.0 COPYRIGHT.txt' }), []);
   const unread = unreadCopyrights(pkg('c2'), { c1: 'procfs@0.17.0 COPYRIGHT.txt' });
   assert.deepEqual(unread.map((f) => [f.rule, f.subject]), [['copyright-unread', 'COPYRIGHT.txt']]);
-  assert.match(unread[0].detail, /"c2": "procfs 0\.17\.0 COPYRIGHT\.txt"/);
+  assert.match(unread[0].detail, /"c2": "procfs@0\.17\.0 COPYRIGHT\.txt"/);
 });
 
 // The narrow delta (rr-licence-texts-23's review of a54ddafc).
-test('a root file named like a COPYRIGHT notice that the tool does not read fails closed as copyright-unclassified', () => {
+test('a file at any depth whose name contains "copyright" is a notice the tool reads, or fails closed as copyright-unclassified (rr-licence-texts-31)', () => {
   const dir = mkdtempSync(join(tmpdir(), 'licences-unclassified-'));
-  mkdirSync(join(dir, 'dist'));
+  for (const d of ['dist', 'vendor/zlib', 'third_party/foo']) mkdirSync(join(dir, d), { recursive: true });
   writeFileSync(join(dir, 'COPYRIGHTS'), 'Copyright 2020 A.');
   writeFileSync(join(dir, 'Copyright.html'), '<p>Copyright 2020 A.</p>');
   writeFileSync(join(dir, 'copyright-header.js'), '// tool');
   writeFileSync(join(dir, 'dist', 'copyright.mjs'), 'export {}');
+  writeFileSync(join(dir, 'vendor', 'zlib', 'COPYRIGHT-1.2.txt'), 'Copyright 1995 J. Gailly');
+  writeFileSync(join(dir, 'third_party', 'foo', 'Copyright.html'), '<p>Copyright B.</p>');
+  writeFileSync(join(dir, 'third_party', 'foo', 'COPYRIGHT.BSD'), 'Copyright C.');
   try {
     const scan = scanPackage(dir);
     assert.deepEqual(scan.copyrights.map((c) => c.rel), ['COPYRIGHTS']);
-    assert.deepEqual(scan.unclassified.map((c) => c.rel).sort(), ['Copyright.html', 'copyright-header.js'].sort());
+    const want = ['Copyright.html', 'copyright-header.js', 'dist/copyright.mjs', 'vendor/zlib/COPYRIGHT-1.2.txt', 'third_party/foo/Copyright.html', 'third_party/foo/COPYRIGHT.BSD'];
+    assert.deepEqual(scan.unclassified.map((c) => c.rel).sort(), want.sort());
     const pkg = { expression: 'MIT', files: [file('LICENSE-MIT', MIT_OWN)], emitted: [{ id: 'MIT', text: MIT_OWN }], unclassified: scan.unclassified };
-    assert.deepEqual(rules(pkg), ['copyright-unclassified', 'copyright-unclassified']);
+    assert.equal(rules(pkg).filter((r) => r === 'copyright-unclassified').length, 6);
+    // Shipping one through a ship entry clears it (R3).
+    const shipped = rules(pkg, { ship: [{ id: 'notice', path: 'vendor/zlib/COPYRIGHT-1.2.txt', sha256: 'x' }] });
+    assert.equal(shipped.filter((r) => r === 'copyright-unclassified').length, 5);
   } finally {
     rmSync(dir, { recursive: true });
   }
   for (const n of ['COPYRIGHT-gen.rs', 'copyright_check.py', 'copyright-header.js']) assert.ok(!isCopyrightFile(n), n);
   for (const n of ['COPYRIGHTS', 'COPYRIGHT.markdown', 'COPYRIGHT.adoc', 'COPYRIGHT-RUST.txt']) assert.ok(isCopyrightFile(n), n);
-});
-
-test('a placeholder after a first licence\'s appendix is still read (the full Apache-2.0 text, then an unfilled MIT template)', () => {
-  const apache = readFileSync(new URL('./canonical/Apache-2.0.txt', import.meta.url), 'utf8');
-  assert.match(apache, /APPENDIX: How to apply/);
-  assert.equal(templatePlaceholder(apache), null);
-  assert.equal(templatePlaceholder(`${apache}\nMIT License\n\nCopyright (c) <year> <copyright holders>\n\nPermission is hereby granted`), '<year>');
-  const gpl = 'How to Apply These Terms to Your New Programs\n    <one line to give the program\'s name and a brief idea of what it does.>\n    Copyright (C) <year>  <name of author>\n    <program>  Copyright (C) <year>  <name of author>';
-  assert.equal(templatePlaceholder(gpl), null);
-  assert.equal(templatePlaceholder(`${gpl}\nCopyright (c) [year] [fullname]`), '[year]');
 });
 
 test('for a single-licence npm package, only a root-level generic file stands for its licence', () => {
@@ -487,27 +469,61 @@ test('an npm_not_bundled exemption holds only while no checked build bundles the
   assert.deepEqual(staleCopyrightHashes(reviewed, new Set(), nb, new Set(['dompurify'])), ['h1', 'h2']);
 });
 
-test('a template-text waiver is pinned to the package\'s own file and can never clear a text the tool supplies', () => {
-  const own = 'MIT License Copyright (c) [year] [fullname] Permission is hereby granted';
-  const pkg = (text, sha = 'g1') => ({ key: 'getset@0.1.7', expression: 'MIT', files: [{ ...file('LICENSE', own), sha }], emitted: [{ id: 'MIT', text }] });
-  const ex = { waive: { 'template-text': { LICENSE: { why: 'its own LICENSE, shipped as carried', sha256: 'g1' } } } };
-  assert.deepEqual(rules(pkg(own), ex), []);
-  assert.deepEqual(rules(pkg(own, 'g2'), ex), ['template-text']);
-  assert.ok(rules(pkg(MIT_CANON), ex).includes('template-text'));
-  const str = { waive: { 'template-text': { MIT: 'a bare string' } } };
-  assert.ok(rules(pkg(MIT_CANON), str).includes('template-text'));
+test('a WITH conjunct is covered only by a text that carries the exception: a checked-in text, or a stand-in, never a plain X text', () => {
+  const base = { expression: 'MIT AND Apache-2.0 WITH LLVM-exception', files: [file('LICENSE-MIT', MIT_OWN)] };
+  // Control: cargo-about's plain Apache-2.0 text alone does not cover it.
+  assert.deepEqual(rules({ ...base, emitted: [{ id: 'MIT', text: MIT_OWN }, { id: 'Apache-2.0', text: APACHE }] }), ['no-text']);
+  // A checked-in text under the full WITH id that carries the exception does.
+  const checked = { ...base, emitted: [{ id: 'MIT', text: MIT_OWN }, { id: 'Apache-2.0 WITH LLVM-exception', text: APACHE_LLVM, checkedIn: true }] };
+  assert.deepEqual(rules(checked, { texts: [{ id: 'Apache-2.0 WITH LLVM-exception', path: 'x', sha256: 'y' }] }), []);
+  // The same id over a plain Apache text (the npm side's label, R9) does not.
+  assert.deepEqual(rules({ ...base, emitted: [{ id: 'MIT', text: MIT_OWN }, { id: 'Apache-2.0 WITH LLVM-exception', text: APACHE, checkedIn: true }] }), ['no-text']);
+  // A ship whose replaces names the WITH id covers it only if the file carries the exception.
+  const ship = (text) => ({ ...base, files: [...base.files, file('LICENSE-A2LLVM', text)], emitted: [{ id: 'MIT', text: MIT_OWN }, { id: 'Apache-2.0', text }] });
+  const ex = { ship: [{ id: 'Apache-2.0', path: 'LICENSE-A2LLVM', sha256: 'z', replaces: 'Apache-2.0 WITH LLVM-exception' }] };
+  assert.deepEqual(rules(ship(APACHE_LLVM), ex), []);
+  assert.deepEqual(rules(ship(APACHE), ex), ['no-text']);
 });
 
-test('a WITH conjunct is covered by a checked-in text or a stand-in carrying the full WITH id', () => {
-  const pkg = { expression: 'MIT AND Apache-2.0 WITH LLVM-exception', files: [file('LICENSE-MIT', MIT_OWN)], emitted: [{ id: 'MIT', text: MIT_OWN }, { id: 'Apache-2.0 WITH LLVM-exception', text: APACHE, checkedIn: true }] };
-  assert.deepEqual(rules(pkg, { texts: [{ id: 'Apache-2.0 WITH LLVM-exception', path: 'x', sha256: 'y' }] }), []);
+
+test('the tool supplies a generic text only for Apache-2.0 and MPL-2.0; any other id fails canonical-text, and no waiver clears it (rr-licence-texts-31)', () => {
+  const pkg = (id, text) => ({ expression: id, files: [], emitted: [{ id, text }] });
+  assert.deepEqual(rules(pkg('Apache-2.0', APACHE)), []);
+  assert.deepEqual(rules(pkg('MPL-2.0', 'Mozilla Public License Version 2.0')), []);
+  assert.deepEqual(rules(pkg('MIT', MIT_CANON)), ['canonical-text']);
+  assert.deepEqual(rules(pkg('ISC', 'ISC License')), ['canonical-text']);
+  assert.deepEqual(rules(pkg('MIT', MIT_CANON), { waive: { 'canonical-text': { MIT: 'a reason' } } }), ['canonical-text']);
+  assert.match(exceptionFindings('x@1', { waive: { 'canonical-text': { MIT: 'a reason' } } }, '/nonexistent', {})[0].detail, /not waivable/);
+  // The package's own file under its own id is not a tool-supplied text.
+  assert.deepEqual(rules({ expression: 'MIT', files: [file('LICENSE', MIT_OWN)], emitted: [{ id: 'MIT', text: MIT_OWN }] }), []);
 });
 
-test('an appendix heading exempts only its own licence\'s sample line, once (rr-licence-texts-30)', () => {
-  const apache = readFileSync(new URL('./canonical/Apache-2.0.txt', import.meta.url), 'utf8');
-  const gpl = 'How to Apply These Terms to Your New Programs\n    Copyright (C) <year>  <name of author>';
-  assert.equal(templatePlaceholder(gpl), null);
-  assert.equal(templatePlaceholder(`${gpl}\n\n   Copyright [yyyy] [name of copyright owner]`), '[yyyy]');
-  assert.equal(templatePlaceholder(`${apache}\n\n   Copyright [yyyy] [name of copyright owner]`), '[yyyy]');
-  assert.equal(templatePlaceholder(`${apache}\n${apache}`), null);
+test('the copyright-unread paste line names npm packages as npm:<name>@<version>, the form the stale rule reads', () => {
+  const pkg = { key: 'npm:dompurify@3.4.17', label: 'dompurify 3.4.17 (npm)', name: 'dompurify', version: '3.4.17', registry: 'npm', copyrights: [{ rel: 'COPYRIGHT', sha: 'h9' }] };
+  const line = /"h9": "([^"]+)"/.exec(unreadCopyrights(pkg, {})[0].detail)[1];
+  assert.equal(line, 'npm:dompurify@3.4.17 COPYRIGHT');
+  assert.deepEqual(staleCopyrightHashes({ h9: line }, new Set(), { dompurify: 'Critic pane only' }, new Set()), []);
+});
+
+test('a checked-in file of extracted notices holds only notices a file of the package carries verbatim (rr-licence-texts-32)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'licences-extracted-'));
+  const ROOTDIR = new URL('../../', import.meta.url).pathname;
+  const rel = `target/licences-test-${process.pid}.txt`;
+  mkdirSync(join(ROOTDIR, 'target'), { recursive: true });
+  writeFileSync(join(dir, 'a.rs'), '// Copyright 2016 A. Smith.\n//\n// Permission to use...\nfn main() {}\n');
+  const write = (notices) => {
+    const text = `intro line\n\n${notices.join('\n\n----------------------------------------------------------------------\n\n')}\n`;
+    writeFileSync(join(ROOTDIR, rel), text);
+    return createHash('sha256').update(text).digest('hex');
+  };
+  try {
+    let sha = write(['// Copyright 2016 A. Smith.\n//\n// Permission to use...']);
+    const ex = (h) => ({ version: '1', texts: [{ id: 'ISC', path: rel, sha256: h, source: 's', extracted: true }] });
+    assert.deepEqual(exceptionFindings('a@1', ex(sha), dir, { version: '1' }), []);
+    sha = write(['// Copyright 2016 A. Smith.\n//\n// Permission to use...', '// Copyright 2099 Nobody.']);
+    assert.match(exceptionFindings('a@1', ex(sha), dir, { version: '1' })[0].detail, /occurs in no file/);
+  } finally {
+    rmSync(dir, { recursive: true });
+    rmSync(join(ROOTDIR, rel));
+  }
 });

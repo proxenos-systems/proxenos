@@ -39,11 +39,7 @@ without a ruling when it:
 - checks in the upstream licence file for the exact version, with its URL;
 - adds a COPYRIGHT file's sha256 to `copyright_reviewed` after reading the file
   (rr-licence-texts-26); or
-- waives a `template-text` finding on the package's own licence file, which ships exactly as
-  the package carries it. The waiver is a file waiver, keyed by that file and pinned by its
-  sha256, and states that fact; nothing is invented. Template text the tool itself supplies
-  (a generic licence text) names no package file, so no waiver can clear it
-  (rr-licence-texts-24).
+- checks in notices that the package's own source files carry, for the exact version, exactly as extracted (rr-licence-texts-32).
 
 These go to the operator first:
 
@@ -61,7 +57,7 @@ These go to the operator first:
       "licence": "<what the package's files actually show, in words>",
       "version": "<exact version; required with texts>",
       "ship":  [{ "id": "<SPDX id>", "path": "<file in the package>", "sha256": "<hex>", "replaces": "<id>"? }],
-      "texts": [{ "id": "<SPDX id>", "path": "tools/licences/texts/...", "sha256": "<hex>", "source": "<URL or how it was made>" }],
+      "texts": [{ "id": "<SPDX id>", "path": "tools/licences/texts/...", "sha256": "<hex>", "source": "<URL or how it was made>", "extracted": true? }],
       "waive": { "<rule>": { "<file>": { "why": "<fact>", "sha256": "<hex>" }, "<licence id or *>": "<fact>" } },
       "features_off": ["<cargo feature that must stay off>"]
     }
@@ -70,6 +66,9 @@ These go to the operator first:
 
 - An exact `name@version` key overrides the name key. Use it only when two versions of one crate
   ship together and differ.
+- `extracted: true` marks a file of notices extracted from the package's own sources (an intro
+  paragraph, then notices separated by a line of dashes): each must occur verbatim in a file of
+  that package version, and the version tie fails at a bump (rr-licence-texts-32).
 - `ship` and `texts` replace the text cargo-about chose for the same id. `replaces` names another
   id that the reviewed file stands in for.
 - A waiver clears one finding for one subject, never a whole rule.
@@ -81,13 +80,22 @@ These go to the operator first:
   bump. A file that also names a licence outside the package's expression, or grants terms the
   tool cannot classify, is a `foreign-terms` finding; its waiver is a file waiver, pinned by
   sha256.
-- A file at a package's root whose name starts "copyright" but which the tool does not read as
-  a notice (only COPYRIGHT or COPYRIGHTS, with no extension or a text one) is a
-  `copyright-unclassified` finding: read it, then ship it through `ship` or waive it
-  (rr-licence-texts-29).
+- A file at any depth whose name contains "copyright" but which the tool does not read as a
+  notice (only COPYRIGHT or COPYRIGHTS, with no extension or a text one) is a
+  `copyright-unclassified` finding: read it, then ship it through a `ship` entry, which clears
+  the finding, or waive it (rr-licence-texts-29, -31).
 - An AND conjunct "X WITH Y" needs the exception's text too. cargo-about emits only X's text,
   so such a crate fails `no-text` until an entry checks in the full text under the id
-  "X WITH Y" (`texts`), or ships a file of the package whose `replaces` names it.
+  "X WITH Y" (`texts`), or ships a file of the package whose `replaces` names it. Either way
+  the text must carry the exception, read by its name ("LLVM exception"); a plain X text
+  under the WITH id covers nothing.
+- What the check judges is our own handling, not the content of a package's own licence
+  files: those ship as the package carries them (rr-licence-texts-31). So getset 0.1.7's own
+  LICENSE, GitHub's MIT template with its copyright line unfilled, ships as carried (and is
+  on owed t13/75's upstream asks). The tool supplies a generic text only for Apache-2.0 and
+  MPL-2.0, whose texts name no copyright holder. For any other licence, a text that is none
+  of the package's own files is a `canonical-text` finding no waiver can clear: ship the
+  package's own file, or check in its upstream text (`texts`).
 - Every runtime dependency in `app/package.json` is either in the build's bundled list or named
   under `npm_not_bundled` (rr-licence-texts-18). A CSS- or font-only package the build hook
   misses fails the check, as `unbundled-dependency`; a name the app no longer depends on fails

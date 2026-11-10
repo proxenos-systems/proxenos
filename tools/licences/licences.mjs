@@ -13,13 +13,16 @@
 // files to the licence it was chosen under. Some cases it passes silently, and
 // this wrapper fails the build on them. Each finding is one of:
 //
-//   canonical-text      the generic SPDX text stands in for a crate's own file.
-//                       Accepted for Apache-2.0 only, when the crate ships no
-//                       licence file or an Apache-named one. Apache-2.0's text
-//                       names no copyright holder; cargo-about misses the
-//                       APPENDIX-less LICENSE-APACHE most crates ship
-//                       (rr-licence-texts-6). For any other licence the
-//                       generic text drops the copyright line.
+//   canonical-text      a text the tool supplies (none of the package's own
+//                       files, and not checked in) for a licence other than
+//                       Apache-2.0 or MPL-2.0. Not waivable: ship the package's
+//                       file, or check in its upstream text (rr-licence-texts-31).
+//                       Apache-2.0's and MPL-2.0's texts name no copyright
+//                       holder, so the generic text is complete; cargo-about
+//                       misses the APPENDIX-less LICENSE-APACHE most crates ship
+//                       (rr-licence-texts-6). The tool does not judge the
+//                       content of a package's own licence files: they ship as
+//                       the package carries them (rr-licence-texts-31).
 //   undeclared-licence  a file named for a licence outside the crate's
 //                       metadata expression, e.g. iroh 1.4.1's LICENSE-BSD3
 //                       beside "MIT OR Apache-2.0".
@@ -34,12 +37,6 @@
 //                       conjunct of its expression with no text: none of its
 //                       OR group's ids ships and no reviewed file `replaces`
 //                       one (rr-licence-texts-22).
-//   template-text       a shipped text that keeps a licence template's
-//                       placeholder ("<year>", "[year] [fullname]", ...): its
-//                       copyright line was never filled in (rr-licence-texts-22).
-//                       Its subject is the package's own file, so a waiver is
-//                       pinned to those bytes; a text the tool supplies can't be
-//                       waived (rr-licence-texts-24).
 //   feature-on          an exception whose `features_off` names a cargo feature
 //                       that this artifact's build turns on. A waiver for
 //                       vendored sources that only that feature compiles holds
@@ -182,16 +179,15 @@ export function isLicenceFile(name) {
 
 // A COPYRIGHT file is an attribution notice: it always ships beside its
 // package's licence text (rr-licence-texts-17).
-// An allow-list, since the scan walks whole package trees: COPYRIGHT or
-// COPYRIGHTS with no extension or a text one, optionally suffixed with no dot
-// (COPYRIGHT-RUST.txt), never a source or markup file such as copyright.mjs
-// or copyright-header.js. It fails closed at a package's root: any other file
-// there whose name starts "copyright" is a `copyright-unclassified` finding,
-// never skipped (rr-licence-texts-17, -26).
+// The notice names the tool reads: COPYRIGHT or COPYRIGHTS, with no extension
+// or a text one, optionally suffixed with no dot (COPYRIGHT-RUST.txt). Any
+// other file, at any depth, whose name contains "copyright" fails closed as a
+// `copyright-unclassified` finding, never skipped (rr-licence-texts-17, -26,
+// -31): no table of extensions decides what to ignore.
 export function isCopyrightFile(name) {
   return /^copyrights?([-_][\w-]*)?(\.(txt|text|md|markdown|rst|adoc|asciidoc))?$/i.test(name);
 }
-export const looksLikeCopyright = (name) => /^copyright/i.test(name);
+export const looksLikeCopyright = (name) => /copyright/i.test(name);
 
 // The licences a notice's TEXT names, by their standard names, as id
 // families: ["GFDL", "GPL", ...]. A COPYRIGHT file that names one outside the
@@ -347,6 +343,15 @@ export function orGroups(expr) {
     .filter((g) => g.length);
 }
 
+// Whether a text carries the exception an "X WITH Y" id names: Y's name, its
+// hyphens read as spaces ("LLVM-exception" as "LLVM exception"), case-blind.
+export function mentionsException(text, withId) {
+  const y = withId.split(' WITH ')[1];
+  if (!y) return true;
+  const words = y.split('-').map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return new RegExp(words.join('[-\\s]+'), 'i').test(text);
+}
+
 function idCovered(id, exprIds) {
   if (id === 'BSD-*') return exprIds.some((e) => e.startsWith('BSD-') || e === '0BSD');
   return exprIds.some((e) => e === id || e.startsWith(`${id} WITH `));
@@ -354,42 +359,13 @@ function idCovered(id, exprIds) {
 
 export const norm = (t) => t.replace(/\s+/g, ' ').trim();
 
-// Template placeholders for an unfilled copyright line: SPDX's (MIT's "<year>
-// <copyright holders>", BSD's and ISC's "<year> <owner>"), GitHub's ("[year]
-// [fullname]"), the OFL's ("<dates>, <Copyright Holder>") and the GPL's
-// ("<name of author>"). A how-to-apply appendix's own sample notice is
-// licence wording, not a copyright line, so each appendix heading exempts its
-// own licence's sample lines, once each, matched as whole lines: Apache's
-// heading ("APPENDIX: How to apply") its "Copyright [yyyy] [name of copyright
-// owner]"; the GPL family's ("How to Apply These Terms") its "Copyright (C)
-// <year>  <name of author>" and GPL-3.0's "<program>  Copyright (C) <year>
-// <name of author>". Every other line is read wherever it sits, so a template
-// appended after a licence, or a second sample line with no heading of its
-// own, is found (rr-licence-texts-29, -30: in 280 local Apache texts the
-// appendix ends 23 or 24 lines below its heading, so no line window works).
-const PLACEHOLDER = /<year>|<copyright holders?>|<owner>|<dates>|<name of author>|\[year\]|\[yyyy\]|\[fullname\]|\[name of copyright owner\]/i;
-const APPENDIX = /How to Apply These Terms|APPENDIX: How to apply/i;
-const SAMPLES = [
-  { heading: /APPENDIX: How to apply/i, line: /^\s*Copyright \[yyyy\] \[name of copyright owner\]\s*$/i },
-  { heading: /How to Apply These Terms/i, line: /^\s*Copyright \(C\) <year>\s+<name of author>\s*$/i },
-  { heading: /How to Apply These Terms/i, line: /^\s*<program>\s+Copyright \(C\) <year>\s+<name of author>\s*$/i },
-];
-export function templatePlaceholder(text) {
-  const left = SAMPLES.map(() => 0);
-  for (const line of text.split(/\r?\n/)) {
-    if (APPENDIX.test(line)) SAMPLES.forEach((smp, i) => { if (smp.heading.test(line)) left[i] = 1; });
-    const m = PLACEHOLDER.exec(line);
-    if (!m) continue;
-    const i = SAMPLES.findIndex((smp, k) => left[k] > 0 && smp.line.test(line));
-    if (i >= 0) { left[i] -= 1; continue; }
-    return m[0];
-  }
-  return null;
-}
 
 // A waiver holds when it gives a reason and, for a file subject, the file's
 // bytes are still the ones reviewed.
-const FILE_RULES = new Set(['undeclared-licence', 'unshipped-file', 'notice-not-carried', 'foreign-terms', 'template-text', 'copyright-unclassified']);
+// The licences whose generic text the tool may supply: their texts name no
+// copyright holder, so the generic text is complete (rr-licence-texts-31).
+const TOOL_TEXT_ALLOWED = new Set(['Apache-2.0', 'MPL-2.0']);
+const FILE_RULES = new Set(['undeclared-licence', 'unshipped-file', 'notice-not-carried', 'foreign-terms', 'copyright-unclassified']);
 // A file subject is one of the package's licence files or its COPYRIGHT notices.
 function subjectFile(pkg, subject) {
   return [...(pkg.files ?? []), ...(pkg.copyrights ?? []), ...(pkg.unclassified ?? [])].find((x) => x.rel === subject);
@@ -420,7 +396,8 @@ export function findings(pkg, exception = {}) {
   const nothingShips = pkg.emitted.filter((e) => !e.copyright).length === 0;
   if (nothingShips) add('no-text', '*', 'no licence text to ship');
   for (const u of pkg.unclassified ?? []) {
-    add('copyright-unclassified', u.rel, `${u.rel} at the package's root is named like a COPYRIGHT notice but is not one this tool reads (COPYRIGHT or COPYRIGHTS, no extension or a text one): read it, then ship it or waive it`);
+    if ((exception.ship ?? []).some((x) => x.path === u.rel)) continue;
+    add('copyright-unclassified', u.rel, `${u.rel}'s name contains "copyright" but it is not a notice this tool reads (COPYRIGHT or COPYRIGHTS, no extension or a text one): read it, then ship it through a ship entry or waive it`);
   }
   if (unsupportedExpression(pkg.expression)) {
     add('unsupported-expression', '*', `"${pkg.expression}" nests an AND inside an OR group, or mixes AND and OR without parentheses; this tool cannot tell which texts it requires`);
@@ -431,8 +408,14 @@ export function findings(pkg, exception = {}) {
     // above fires only when nothing at all ships. ("Unknown" is cargo-about's
     // expression for a crate that names a licence file instead, rust-criu's
     // `license-file`: there is no conjunct to check.)
-    const shipped = pkg.emitted.filter((e) => !e.copyright && e.id !== 'notice').map((e) => e.id);
-    const standIns = new Set([...(exception.ship ?? []), ...(exception.texts ?? [])].map((x) => x.replaces).filter(Boolean));
+    // A text counts for an "X WITH Y" id only if it carries Y's text, read by
+    // Y's name (rr-licence-texts-31, R9): a plain X text labelled with the
+    // WITH id, or a stand-in file without Y, covers nothing.
+    const texts = pkg.emitted.filter((e) => !e.copyright && e.id !== 'notice');
+    const shipped = texts.filter((e) => !e.id.includes(' WITH ') || mentionsException(e.text, e.id)).map((e) => e.id);
+    const standIns = new Set([...(exception.ship ?? []), ...(exception.texts ?? [])]
+      .filter((x) => x.replaces && (!x.replaces.includes(' WITH ') || texts.some((e) => e.id === x.id && mentionsException(e.text, x.replaces))))
+      .map((x) => x.replaces));
     // A shipped "X WITH Y" text covers X; a plain X text never covers
     // "X WITH Y", whose exception text it lacks.
     for (const g of orGroups(pkg.expression)) {
@@ -442,27 +425,12 @@ export function findings(pkg, exception = {}) {
     }
   }
 
-  // A licence template's placeholder in a shipped text means the copyright
-  // line was never filled in: the text names no holder (rr-licence-texts-22).
-  for (const e of pkg.emitted) {
-    const ph = e.copyright ? null : templatePlaceholder(e.text);
-    if (!ph) continue;
-    // The subject is the package's own file that holds the text, so a waiver
-    // is pinned to its bytes (rr-licence-texts-24). A text the tool supplies
-    // names no package file, so no waiver can hold for it.
-    const ownFile = pkg.files.find((f) => norm(f.text) === norm(e.text));
-    const subject = ownFile ? ownFile.rel : `${e.id} (a text the tool supplies)`;
-    add('template-text', subject, `${e.id}: the shipped text${ownFile ? ` (${ownFile.rel})` : ''} still holds a template placeholder (${ph})`);
-  }
-
   for (const e of pkg.emitted) {
     if (e.checkedIn || e.copyright || fromCheckedIn.has(e.id)) continue;
     const isOwn = [...own.values()].some((t) => t === norm(e.text));
-    if (isOwn) continue;
-    const apacheOk =
-      e.id === 'Apache-2.0' &&
-      (licenceFiles.length === 0 || licenceFiles.some((f) => nameIds(f.name).includes('Apache-2.0')));
-    if (!apacheOk) add('canonical-text', e.id, `${e.id}: the text shipped is none of the package's own licence files`);
+    if (isOwn || TOOL_TEXT_ALLOWED.has(e.id)) continue;
+    // Not through add(): no waiver can clear it (rr-licence-texts-31).
+    out.push({ key: pkg.key, rule: 'canonical-text', subject: e.id, detail: `${e.id}: the text shipped is none of the package's own files, and the tool supplies a text only for ${[...TOOL_TEXT_ALLOWED].join(' or ')}; ship the package's own file, or check in its upstream text` });
   }
 
   for (const c of pkg.copyrights ?? []) {
@@ -498,8 +466,31 @@ export function findings(pkg, exception = {}) {
 }
 
 // Exception files must still be what was reviewed.
+// A checked-in file of extracted notices: an intro paragraph, then the
+// notices, each separated by a line of dashes.
+export const NOTICE_SEPARATOR = '\n\n----------------------------------------------------------------------\n\n';
+export function extractedNotices(text) {
+  const body = text.slice(text.indexOf('\n\n') + 2);
+  return body.split(NOTICE_SEPARATOR).map((n) => n.replace(/\n+$/, '')).filter(Boolean);
+}
+function packageHolds(dir, notice) {
+  const walk = (d) => {
+    for (const ent of readdirSync(d, { withFileTypes: true })) {
+      if (ent.isDirectory()) {
+        if (ent.name.startsWith('.') || ent.name === 'target' || ent.name === 'node_modules') continue;
+        if (walk(join(d, ent.name))) return true;
+      } else if (ent.isFile() && readFileSync(join(d, ent.name), 'utf8').includes(notice)) return true;
+    }
+    return false;
+  };
+  return existsSync(dir) && walk(dir);
+}
+
 export function exceptionFindings(key, exception, pkgDir, pkg = {}) {
   const out = [];
+  if (exception.waive?.['canonical-text']) {
+    out.push({ key, rule: 'exception', subject: 'canonical-text', detail: 'waive canonical-text: not waivable; ship the package\'s own file, or check in its upstream text (rr-licence-texts-31)' });
+  }
   if (exception.texts?.length && exception.version !== pkg.version) {
     out.push({ key, rule: 'exception', subject: 'version', detail: `its checked-in text is for version ${exception.version ?? '(none recorded)'}, not ${pkg.version}: review the new release's licence file` });
   }
@@ -512,6 +503,14 @@ export function exceptionFindings(key, exception, pkgDir, pkg = {}) {
     const p = join(ROOT, t.path);
     if (!existsSync(p)) out.push({ key, rule: 'exception', detail: `text ${t.path}: missing` });
     else if (sha256(readFileSync(p)) !== t.sha256) out.push({ key, rule: 'exception', detail: `text ${t.path}: sha256 changed` });
+    else if (t.extracted) {
+      // Notices checked in "exactly as extracted" from the package's own
+      // source files (rr-licence-texts-32): each must occur verbatim in a file
+      // of this package version, so a hand error in the copy fails closed.
+      for (const n of extractedNotices(readFileSync(p, 'utf8'))) {
+        if (!packageHolds(pkgDir, n)) out.push({ key, rule: 'exception', subject: t.path, detail: `text ${t.path}: a notice it holds occurs in no file of this package version: "${n.slice(0, 60)}…"` });
+      }
+    }
   }
   for (const [rule, subjects] of Object.entries(exception.waive ?? {})) {
     if (typeof subjects !== 'object' || subjects === null) {
@@ -561,19 +560,16 @@ export function unlistedDependencies(dependencies, bundledNames, notBundled = {}
 export const npmKeyName = (k) => /^npm:(@?[^@]+)(@.+)?$/.exec(k)?.[1] ?? null;
 // Exempt only while the package is absent from every checked graph: once a
 // build bundles it, a stale entry for it is stale.
+const absentNotBundled = (name, notBundled, presentNpm) => name !== null && Object.hasOwn(notBundled, name) && !presentNpm.has(name);
 export function staleExceptions(keys, used, notBundled = {}, presentNpm = new Set()) {
-  const someBuildsOnly = (k) => {
-    const name = npmKeyName(k);
-    return name !== null && Object.hasOwn(notBundled, name) && !presentNpm.has(name);
-  };
-  return keys.filter((k) => !used.has(k) && !someBuildsOnly(k));
+  return keys.filter((k) => !used.has(k) && !absentNotBundled(npmKeyName(k), notBundled, presentNpm));
 }
 // A reviewed COPYRIGHT hash no checked graph ships is stale, unless every
 // package its note names is an absent `npm_not_bundled` one ("npm:<name>@<v> <path>").
 export function staleCopyrightHashes(reviewed, usedHashes, notBundled = {}, presentNpm = new Set()) {
   const absentOnly = (note) => {
     const names = note.split(';').map((x) => npmKeyName(x.trim().split(' ')[0]));
-    return names.length > 0 && names.every((n) => n !== null && Object.hasOwn(notBundled, n) && !presentNpm.has(n));
+    return names.length > 0 && names.every((n) => absentNotBundled(n, notBundled, presentNpm));
   };
   return Object.keys(reviewed).filter((h) => !usedHashes.has(h) && !absentOnly(reviewed[h]));
 }
@@ -587,7 +583,7 @@ export function staleCopyrightHashes(reviewed, usedHashes, notBundled = {}, pres
 export function unreadCopyrights(pkg, reviewed = {}) {
   return (pkg.copyrights ?? [])
     .filter((c) => !Object.hasOwn(reviewed, c.sha))
-    .map((c) => ({ key: pkg.key, rule: 'copyright-unread', subject: c.rel, detail: `${c.rel} has not been read: read it, then add under copyright_reviewed in tools/licences/exceptions.json: "${c.sha}": "${pkg.label} ${c.rel}"` }));
+    .map((c) => ({ key: pkg.key, rule: 'copyright-unread', subject: c.rel, detail: `${c.rel} has not been read: read it, then add under copyright_reviewed in tools/licences/exceptions.json: "${c.sha}": "${pkg.registry === 'npm' ? 'npm:' : ''}${pkg.name}@${pkg.version} ${c.rel}"` }));
 }
 
 export const isMpl = (pkg) => pkg.emitted.some((e) => e.id.startsWith('MPL-'));
@@ -620,7 +616,7 @@ export function scanPackage(dir) {
         files.push(read(join(d, ent.name), ent.name));
       } else if (ent.isFile() && isCopyrightFile(ent.name)) {
         copyrights.push(read(join(d, ent.name), ent.name));
-      } else if (ent.isFile() && d === dir && looksLikeCopyright(ent.name)) {
+      } else if (ent.isFile() && looksLikeCopyright(ent.name)) {
         unclassified.push(read(join(d, ent.name), ent.name));
       }
     }
@@ -760,7 +756,7 @@ export function suggestEntry(pkg, ex = {}, exKey = null) {
       if (FILE_RULES.has(rule) && f) subjects[subject] = { why: typeof w === 'string' ? w : w.why, sha256: f.sha };
     }
   }
-  entry.files_now = Object.fromEntries([...pkg.files, ...(pkg.copyrights ?? [])].map((f) => [f.rel, f.sha]));
+  entry.files_now = Object.fromEntries([...pkg.files, ...(pkg.copyrights ?? []), ...(pkg.unclassified ?? [])].map((f) => [f.rel, f.sha]));
   entry.todo = 'ship the files whose text belongs in the artifact, waive the rest with a reason, then delete files_now and todo';
   return `${JSON.stringify(key)}: ${JSON.stringify(entry, null, 2)}`;
 }

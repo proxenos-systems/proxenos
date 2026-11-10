@@ -152,9 +152,6 @@
     "dunce": {
       "licence": "CC0-1.0 OR MIT-0 OR Apache-2.0",
       "waive": {
-        "canonical-text": {
-          "Apache-2.0": "The crate ships no Apache-2.0 file (its one licence file is the CC0-1.0 text), and Apache-2.0's text names no copyright holder."
-        },
         "unshipped-file": {
           "LICENSE": {
             "why": "LICENSE is the CC0-1.0 text, an unchosen alternative of the OR (Apache-2.0 is chosen).",
@@ -207,24 +204,6 @@
           "COPYRIGHT": {
             "why": "The file says the gtk-rs Project is licensed under MIT, as declared. It says the project distributes no part of the GNOME libraries it interoperates with, and that distributing compiled libraries and executables that link to them may be subject to the GNU LGPL or other licences. The file holds no licence text and ships in full. The GNOME libraries the AppImage bundles are owed t13/72.",
             "sha256": "dae402989de65164815b7e2b6bc2b9576285434c3785934c8b6ece0fa055960d"
-          }
-        }
-      }
-    },
-    "getset": {
-      "licence": "MIT",
-      "ship": [
-        {
-          "id": "MIT",
-          "path": "LICENSE",
-          "sha256": "002c2696d92b5c8cf956c11072baa58eaf9f6ade995c031ea635c6a1ee342ad1"
-        }
-      ],
-      "waive": {
-        "template-text": {
-          "LICENSE": {
-            "why": "getset 0.1.7's own LICENSE is GitHub's MIT template with the copyright line unfilled ('[year] [fullname]'); it is the crate's only licence file, and it ships as the crate carries it.",
-            "sha256": "002c2696d92b5c8cf956c11072baa58eaf9f6ade995c031ea635c6a1ee342ad1"
           }
         }
       }
@@ -287,9 +266,6 @@
     "ident_case": {
       "licence": "MIT OR Apache-2.0",
       "waive": {
-        "canonical-text": {
-          "Apache-2.0": "The crate ships no Apache-2.0 file (its one licence file is the MIT text, which names no holder), and Apache-2.0's text names no copyright holder."
-        },
         "unshipped-file": {
           "LICENSE": {
             "why": "LICENSE is the MIT text, the unchosen half of the OR (Apache-2.0 is chosen).",
@@ -308,9 +284,6 @@
         }
       ],
       "waive": {
-        "canonical-text": {
-          "Apache-2.0": "The crate ships no Apache-2.0 or MIT file, and Apache-2.0's text names no copyright holder."
-        },
         "undeclared-licence": {
           "LICENSE-BSD3": {
             "why": "LICENSE-BSD3 (the Tailscale-derived code) is shipped; the crate's metadata omits it, and the project's root NOTICE also carries the attribution.",
@@ -329,9 +302,6 @@
         }
       ],
       "waive": {
-        "canonical-text": {
-          "Apache-2.0": "The crate ships no Apache-2.0 or MIT file, and Apache-2.0's text names no copyright holder."
-        },
         "undeclared-licence": {
           "LICENSE-BSD3": {
             "why": "LICENSE-BSD3 (the Tailscale-derived code) is shipped; the crate's metadata omits it, and the project's root NOTICE also carries the attribution.",
@@ -672,12 +642,14 @@
           "id": "MIT",
           "path": "src/polyfill/once_cell/LICENSE-MIT",
           "sha256": "6ee2ed6c77710de911761acd5fc1ad1da00f476beb1a7ef27e78c2d1858deafc"
+        },
+        {
+          "id": "ISC",
+          "path": "LICENSE-other-bits",
+          "sha256": "f025ccfb7dfb6bdfedc75ca0f67acc69e6fb4998143d834f7c2f38a29989680f"
         }
       ],
       "waive": {
-        "canonical-text": {
-          "ISC": "The ISC texts cargo-about emits besides LICENSE-other-bits are ring's own source-file headers (Brian Smith, Intel Corporation, Trent Clarke), not the generic text."
-        },
         "undeclared-licence": {
           "src/polyfill/once_cell/LICENSE-MIT": {
             "why": "src/polyfill/once_cell/ is compiled and carries the MIT and Apache-2.0 texts, both shipped; ring's metadata omits them.",
@@ -690,7 +662,17 @@
             "sha256": "b3d734001a94efff3579978d953391aa7115f877657d25eb54037a43875d078a"
           }
         }
-      }
+      },
+      "version": "0.17.14",
+      "texts": [
+        {
+          "id": "ISC",
+          "path": "tools/licences/texts/ring-0.17.14/ISC-source-headers.txt",
+          "sha256": "b901340cf7c3175e15965700e3c7b062cb9ba9b59599e67760cbe3851af05498",
+          "source": "ring 0.17.14's source-file headers (crates.io package): the 20 distinct ISC notices cargo-about 0.9.3 extracts (one Intel Corporation notice, 19 Brian Smith notices), not every header the sources carry",
+          "extracted": true
+        }
+      ]
     },
     "rustls-native-certs": {
       "licence": "Apache-2.0 OR ISC OR MIT",
@@ -724,14 +706,6 @@
         }
       ]
     },
-    "selectors": {
-      "licence": "MPL-2.0 (metadata); neither the crate nor its upstream repository at the packaged commit carries a licence file",
-      "waive": {
-        "canonical-text": {
-          "MPL-2.0": "The crate ships no licence file; the standard MPL-2.0 text, which names no copyright holder, is shipped, and the licence file names where its source is published."
-        }
-      }
-    },
     "sha1_smol": {
       "licence": "BSD-3-Clause (metadata); its LICENSE also carries an MIT notice for src/simd.rs",
       "ship": [
@@ -745,9 +719,6 @@
     "siphasher": {
       "licence": "MIT OR Apache-2.0",
       "waive": {
-        "canonical-text": {
-          "Apache-2.0": "Neither the crate nor its upstream repository at the packaged commit has an Apache-2.0 or MIT file, and Apache-2.0's text names no copyright holder."
-        },
         "unshipped-file": {
           "COPYING": {
             "why": "COPYING holds two copyright lines and names LICENSE-APACHE and LICENSE-MIT, which neither the crate nor its upstream repository contains; it holds no licence text.",
