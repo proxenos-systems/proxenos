@@ -229,21 +229,22 @@ they measure tests getting stronger, not bugs prevented (that is the
 `Introduced-in:` trailer, CLAUDE.md).
 Strict `closed` matches the argv byte for byte, and a `mutants-diff` argv
 holds the `{diff}` path as passed (panoptest's `same_scope`, `src/metrics.rs`
-at 804cc6b; measured 2026-11-10): re-sweep from the SAME path string (an
-absolute one is safest), or a fix counts only in `closed_any_scope`. When
-the fix moves its hunks, regenerate the file in place, in a path git ignores
-(`.claude/runs/`, not the tracked `.claude/skills/` or `.claude/rules/`) or
-outside the tree: a file git sees is in the tree fingerprint, so
+at 804cc6b; measured 2026-11-10): re-sweep from the SAME path string, in
+the same tree (an absolute path differs between worktrees), or a fix counts
+only in `closed_any_scope`. When the fix moves its hunks, regenerate the
+file in place, in a path git ignores (e.g. `.claude/sweep-diffs/`, apart
+from the cited-run store `.claude/runs/`; `.claude/skills/`, `rules/`,
+`agents/`, `hooks/` and `settings.json` are not ignored) or outside the
+tree: an unignored file, tracked or not, is in the tree fingerprint, so
 regenerating it alone reads as a content change. A fix that moves the
 mutated line itself counts only in `closed_any_scope` anyway: strict also
 needs the same line:col. A relative path resolves from the config root
 (CLI measured, MCP not), which, per the worktree footgun below, can be the
-MAIN checkout. All this matters only in a
-tree with `.git` (a checkout or worktree, e.g. on mac-dev): in a tree
-without one (odin's, mjolnir's) a re-sweep counts in neither total, whatever
-the path (`unverified` from the same one, `caught_other_scope` from another,
-which joins `closed_any_scope` only after a fingerprinted content change),
-and its ledger does not survive, as above. Any sweep with more than one job,
+MAIN checkout. All this matters only in a tree with `.git` (a checkout or
+worktree, e.g. on mac-dev): in a tree without one (odin's, mjolnir's) a
+re-sweep counts in neither total, whatever the path (`unverified` from the
+same one, `caught_other_scope` from another), and its ledger does not
+survive, as above. Any sweep with more than one job,
 by `CARGO_MUTANTS_JOBS` or `--jobs`, can overcount `closed`: a load-killed
 test reads as a same-scope catch, and a re-run with the same jobs can be
 load-killed again. A closure whose sweep the attribution check flags is no
