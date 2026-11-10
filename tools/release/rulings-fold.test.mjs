@@ -163,8 +163,9 @@ test('fold: a fragment synced into a release branch and back names its original 
   assert.match(ledger(dir), /^\| rr-j-1 \| 2026-11-09 \| New rr-j-1\. \| #5 \|$/m);
 });
 
-// At a phase close the fold runs with --main <integration branch>, as assemble does, and
-// names the PR that merged into that branch.
+// --main names another ref, as assemble takes it (rr-process-12-7), and the fold names the
+// PR that merged onto that ref. Nobody folds on an integration branch: a bump made on one
+// leaves the fold to the next bump on main (rr-process-12-10).
 test('fold: --main names the ref; a PR into an integration branch gets its own number', (t) => {
   const dir = fixture(t);
   git(dir, 'branch', 'phase');
@@ -273,6 +274,8 @@ const LINT = [
   ['a four-column row', { 'x.md': '| Id | Date | Decision |\n|---|---|---|\n| rr-i-1 | 2026-11-09 | d | #4 |\n' },
     [`${PENDING}/x.md:3: a row has three cells`]],
   ['an unspaced pipe in the decision', { 'x.md': '| Id | Date | Decision |\n|---|---|---|\n| rr-i-1 | 2026-11-09 | a|b choice |\n' },
+    [`${PENDING}/x.md:3: a row has three cells`]],
+  ['an escaped backslash before a pipe', { 'x.md': '| Id | Date | Decision |\n|---|---|---|\n| rr-i-1 | 2026-11-09 | C:\\\\|other |\n' },
     [`${PENDING}/x.md:3: a row has three cells`]],
   ['an escaped pipe in the decision', { 'x.md': '| Id | Date | Decision |\n|---|---|---|\n| rr-i-1 | 2026-11-09 | a\\|b choice |\n' }, []],
   ['not one id', { 'x.md': frag([['rr-i', '2026-11-09']]) }, [`${PENDING}/x.md:3: \`rr-i\` is not one ruling id`]],

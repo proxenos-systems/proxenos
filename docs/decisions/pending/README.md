@@ -42,7 +42,7 @@ rulings`) refuses a PR that adds an id to a fragment already at its base.
   A section's `Date` equals its row's, and `Supersedes` is required.
 - **No PR number, ever.** The fold fills each entry's `Lands in` from git with
   one number: the PR whose merge brought the fragment onto the branch the fold
-  runs against (`main`, or the ref `--main` names), exactly
+  runs against (`main`), exactly
   as `changelog.mjs assemble` links a changelog fragment.
 - **Every other rule is `rulings.md`'s:** one entry per id, across the ledger
   and every fragment (the lint refuses a duplicate); paraphrase only, no private

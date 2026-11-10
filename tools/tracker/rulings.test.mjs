@@ -256,6 +256,8 @@ test('tracker cite skips the rulings ledger and its fragments, and only those', 
   copyFileSync(path.join(here, '..', 'release', 'rulings-fold.mjs'), path.join(dir, 'tools/release/rulings-fold.mjs'));
   writeFileSync(path.join(dir, 'docs/decisions/rulings.md'), `${LEDGER}\nPinned by \`ledger_only_name\`.\n`);
   writeFileSync(path.join(dir, 'docs/decisions/pending/a-pr.md'), `${FRAGMENT}\nPinned by \`fragment_only_name\`.\n`);
+  // The directory's README is the format spec, not a fragment: it stays in scope.
+  writeFileSync(path.join(dir, 'docs/decisions/pending/README.md'), '# Format\n\nPinned by `readme_only_name`.\n');
   writeFileSync(path.join(dir, 'docs/decisions/0001-one.md'), '# ADR 0001 — One\n\nPinned by `adr_only_name`.\n');
   writeFileSync(path.join(dir, 'CLAUDE.md'), '# Guide\n');
   git('add', '.');
@@ -263,7 +265,7 @@ test('tracker cite skips the rulings ledger and its fragments, and only those', 
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.deepEqual(
     r.stderr.split('\n').filter((l) => l.includes('resolves to nothing')).map((l) => l.replace(/:\d+: .*`(\w+)`.*/, ' $1')),
-    ['docs/decisions/0001-one.md adr_only_name'],
+    ['docs/decisions/0001-one.md adr_only_name', 'docs/decisions/pending/README.md readme_only_name'],
   );
 });
 
