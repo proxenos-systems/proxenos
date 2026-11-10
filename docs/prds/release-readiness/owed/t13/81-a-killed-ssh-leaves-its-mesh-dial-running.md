@@ -24,10 +24,18 @@ and the target's sshd connection until the target next sends a byte or closes. A
 - **The only other local notice is a failed write** (`dial.rs:365-374`). The relay races the
   daemon read against the stdout worker's exit, and the worker exits only when a write to stdout
   fails, so a dead ssh is noticed at the target's next byte, not before.
-- **The docs say nothing lingers.** `dial.rs:11-12` and the crate README ("Not a netcat",
-  `crates/proxenos-ssh/README.md:251-252`) say "Under OpenSSH the ProxyCommand's lifetime is
-  signal-terminated at session end, so nothing lingers". That holds for an ssh that exits or is
-  TERM'd, not for one that is killed.
+- **The docs say nothing lingers.** Four sites say so, each true only for an ssh that exits or
+  is TERM'd, not for one that is killed:
+  - `dial.rs:11-12` and the crate README ("Not a netcat", `crates/proxenos-ssh/README.md:251-252`):
+    "Under OpenSSH the ProxyCommand's lifetime is signal-terminated at session end, so nothing
+    lingers".
+  - `relay`'s doc, `dial.rs:254-257`: ssh going away (stdout EPIPE) "ends the relay at once even
+    when the target is silent". The EPIPE needs a write, and a write needs a byte from the target.
+  - The test doc at `dial.rs:506-510`: "ssh going away is noticed WITHOUT the target's help". The
+    test drops the stdout worker's receiver by hand, which production does only after a failed
+    write, so it proves the race arm, not the notice.
+- **`future/0146`'s Blocking line** reads "Not blocking OpenSSH, which ends a `ProxyCommand` at
+  session end"; a killed ssh ends nothing. It now carries a dated pointer here.
 
 ## Why a low item gates the beta
 
@@ -72,6 +80,9 @@ stopped by hand on 2026-11-10, before it was inspected. What ended its ssh was n
   `crates/proxenos-mesh/src/agent.rs:206-208`).
 - **The target's sshd connection.** The target-side relay to its sshd stays open while the
   stream does, so the sshd session is held (from the code; not measured on the target).
+- **The same relay as `owed/release-readiness/t13/14`.** The tag-102 relay checks its `SshDial`
+  capability once, at the dial; a leftover dial is that relay with no live driver, so it also
+  outlives a revoke made from another session until t13/14 is fixed.
 
 ## Bounds
 
@@ -81,15 +92,19 @@ stopped by hand on 2026-11-10, before it was inspected. What ended its ssh was n
 - The bound: until the target next sends a byte or closes. The code ends the relay at the first
   failed write to stdout (`dial.rs:365-374`), so any byte from the target ends it; the run
   measured only the end of the target's command (arm A), not a lone byte.
+- Not the only ends: a revoked member's connections are swept by the mesh supervisor
+  (`.claude/rules/mesh.md`, `invariants.md` §Mesh coordinator & device identity), closing the
+  stream with them. Not measured here.
 
 ## The Windows precedent, and why it does not carry over as is
 
 On Windows the dial ends the relay at stdin EOF or a stdin read error (#767, 2026-10-26: EOF in
-22f6457d, the read error in its delta 3d5f38c2; `dial.rs:16-26`, `future/0146`), recorded under `owed/gortyn/phase-8/04`, since
-promoted to `future/0322`. No signal reaches a ProxyCommand whose ssh.exe died, and
-Win32-OpenSSH closes the ProxyCommand's stdin only when ssh.exe is exiting or dead, so the
-shipped driver loses no byte it still wants. A piped manual driver there loses whatever the
-target sends after its input ends, with exit 0 (README "Not a netcat").
+22f6457d, the read error in its delta 3d5f38c2; `dial.rs:16-26`, `future/0146`), recorded
+under `owed/gortyn/phase-8/04`, since promoted to `future/0322`. No signal reaches a
+ProxyCommand whose ssh.exe died, and Win32-OpenSSH closes the ProxyCommand's stdin only when
+ssh.exe is exiting or dead, so the shipped driver loses no byte it still wants. A piped manual
+driver there loses whatever the target sends after its input ends, with exit 0 (README "Not a
+netcat").
 
 On Unix the same rule would end a piped driver's relay at its input's end
 (`printf … | proxenos-ssh dial host`), discarding the reply that the Unix design keeps
@@ -113,9 +128,10 @@ ended.
   closed; with `POLLOUT` it reports `POLLHUP` once the reader is closed, but `POLLOUT` at once on
   a live, empty pipe. Linux not measured. Stdout may also be a file or a terminal, which never
   reports a gone reader.
-- Either fix is pinned by a relay test whose driver is gone while the target stays silent, the
-  shape of `relay_ends_when_the_stdout_worker_dies_under_a_silent_target` (`dial.rs:506-512`).
-  The fix also corrects "nothing lingers" in `dial.rs:11-12` and the README.
+- Either fix is pinned by a relay test whose driver is really gone (its pipe's reader closed)
+  while the target stays silent. `relay_ends_when_the_stdout_worker_dies_under_a_silent_target`
+  (`dial.rs:506-512`) is the shape, but it drops the receiver by hand (above), so it does not
+  pin the notice. The fix also corrects the four sites under "The docs say nothing lingers".
 
 ## Until the fix
 
