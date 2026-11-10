@@ -145,19 +145,19 @@
 
 **[71](./71-counsel-reviews-the-terms-and-privacy-text.md)** counsel reviews the terms and privacy text — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/72: unfiled -->
+**[72](./72-the-guest-images-and-the-appimages-host-libraries-ship-without-their-source-or-texts.md)** the guest images and the AppImage's host libraries ship without their source or texts — Owed · defect · medium · cost.
 
 **[73](./73-production-subscription-rows-have-no-durable-copy.md)** production subscription rows have no durable copy — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t13/74: unfiled -->
 
-<!-- owed/release-readiness/t13/75: unfiled -->
+**[75](./75-some-shipped-crates-publish-no-licence-text-of-their-own.md)** some shipped crates publish no licence text of their own — Owed · hardening · later-phase.
 
 **[76](./76-a-renewal-status-notice-that-overtakes-a-resubscribe-leaves-the-row-inactive.md)** a renewal-status notice that overtakes a resubscribe leaves the row inactive — Owed · defect · medium · later-phase.
 
 <!-- owed/release-readiness/t13/77: unfiled -->
 
-<!-- owed/release-readiness/t13/78: unfiled -->
+**[78](./78-the-release-jobs-sign-the-same-frontend-build-the-licence-texts-list.md)** the release jobs sign the same frontend build the licence texts list — Owed · hardening · low · cost.
 
 <!-- owed/release-readiness/t13/79: unfiled -->
 
