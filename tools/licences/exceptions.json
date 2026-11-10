@@ -23,6 +23,17 @@
       ],
       "version": "0.3.0"
     },
+    "atk": {
+      "licence": "MIT",
+      "waive": {
+        "foreign-terms": {
+          "COPYRIGHT": {
+            "why": "The file says the gtk-rs Project is licensed under MIT, as declared. It says the project distributes no part of the GNOME libraries it interoperates with, and that distributing compiled libraries and executables that link to them may be subject to the GNU LGPL or other licences. The file holds no licence text and ships in full. The GNOME libraries the AppImage bundles are owed t13/72.",
+            "sha256": "dae402989de65164815b7e2b6bc2b9576285434c3785934c8b6ece0fa055960d"
+          }
+        }
+      }
+    },
     "atomic-waker": {
       "licence": "Apache-2.0 OR MIT",
       "ship": [
@@ -72,6 +83,17 @@
           "COPYING": {
             "why": "COPYING says only that the project is dual-licensed under the Unlicense and MIT and that either may be used; it holds no licence text (LICENSE-MIT is shipped).",
             "sha256": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f"
+          }
+        }
+      }
+    },
+    "cairo-rs": {
+      "licence": "MIT",
+      "waive": {
+        "foreign-terms": {
+          "COPYRIGHT": {
+            "why": "The file says the gtk-rs Project is licensed under MIT, as declared. It says the project distributes no part of the GNOME libraries it interoperates with, and that distributing compiled libraries and executables that link to them may be subject to the GNU LGPL or other licences. The file holds no licence text and ships in full. The GNOME libraries the AppImage bundles are owed t13/72.",
+            "sha256": "dae402989de65164815b7e2b6bc2b9576285434c3785934c8b6ece0fa055960d"
           }
         }
       }
@@ -159,6 +181,94 @@
           "sha256": "6226d0632e2e1a80c23597e964da9812ae193c535fe058154afb034e94167aa5"
         }
       ]
+    },
+    "gdk": {
+      "licence": "MIT",
+      "waive": {
+        "foreign-terms": {
+          "COPYRIGHT": {
+            "why": "The file says the gtk-rs Project is licensed under MIT, as declared. It says the project distributes no part of the GNOME libraries it interoperates with, and that distributing compiled libraries and executables that link to them may be subject to the GNU LGPL or other licences. The file holds no licence text and ships in full. The GNOME libraries the AppImage bundles are owed t13/72.",
+            "sha256": "dae402989de65164815b7e2b6bc2b9576285434c3785934c8b6ece0fa055960d"
+          }
+        }
+      }
+    },
+    "gdk-pixbuf": {
+      "licence": "MIT",
+      "waive": {
+        "foreign-terms": {
+          "COPYRIGHT": {
+            "why": "The file says the gtk-rs Project is licensed under MIT, as declared. It says the project distributes no part of the GNOME libraries it interoperates with, and that distributing compiled libraries and executables that link to them may be subject to the GNU LGPL or other licences. The file holds no licence text and ships in full. The GNOME libraries the AppImage bundles are owed t13/72.",
+            "sha256": "dae402989de65164815b7e2b6bc2b9576285434c3785934c8b6ece0fa055960d"
+          }
+        }
+      }
+    },
+    "gdkx11": {
+      "licence": "MIT",
+      "waive": {
+        "foreign-terms": {
+          "COPYRIGHT": {
+            "why": "The file says the gtk-rs Project is licensed under MIT, as declared. It says the project distributes no part of the GNOME libraries it interoperates with, and that distributing compiled libraries and executables that link to them may be subject to the GNU LGPL or other licences. The file holds no licence text and ships in full. The GNOME libraries the AppImage bundles are owed t13/72.",
+            "sha256": "dae402989de65164815b7e2b6bc2b9576285434c3785934c8b6ece0fa055960d"
+          }
+        }
+      }
+    },
+    "gio": {
+      "licence": "MIT",
+      "waive": {
+        "foreign-terms": {
+          "COPYRIGHT": {
+            "why": "The file says the gtk-rs Project is licensed under MIT, as declared. It says the project distributes no part of the GNOME libraries it interoperates with, and that distributing compiled libraries and executables that link to them may be subject to the GNU LGPL or other licences. The file holds no licence text and ships in full. The GNOME libraries the AppImage bundles are owed t13/72.",
+            "sha256": "dae402989de65164815b7e2b6bc2b9576285434c3785934c8b6ece0fa055960d"
+          }
+        }
+      }
+    },
+    "glib": {
+      "licence": "MIT",
+      "waive": {
+        "foreign-terms": {
+          "COPYRIGHT": {
+            "why": "The file says the gtk-rs Project is licensed under MIT, as declared. It says the project distributes no part of the GNOME libraries it interoperates with, and that distributing compiled libraries and executables that link to them may be subject to the GNU LGPL or other licences. The file holds no licence text and ships in full. The GNOME libraries the AppImage bundles are owed t13/72.",
+            "sha256": "dae402989de65164815b7e2b6bc2b9576285434c3785934c8b6ece0fa055960d"
+          }
+        }
+      }
+    },
+    "glib-macros": {
+      "licence": "MIT",
+      "waive": {
+        "foreign-terms": {
+          "COPYRIGHT": {
+            "why": "The file says the gtk-rs Project is licensed under MIT, as declared. It says the project distributes no part of the GNOME libraries it interoperates with, and that distributing compiled libraries and executables that link to them may be subject to the GNU LGPL or other licences. The file holds no licence text and ships in full. The GNOME libraries the AppImage bundles are owed t13/72.",
+            "sha256": "dae402989de65164815b7e2b6bc2b9576285434c3785934c8b6ece0fa055960d"
+          }
+        }
+      }
+    },
+    "gtk": {
+      "licence": "MIT",
+      "waive": {
+        "foreign-terms": {
+          "COPYRIGHT": {
+            "why": "The file says the gtk-rs Project is licensed under MIT, as declared. It says the project distributes no part of the GNOME libraries it interoperates with, and that distributing compiled libraries and executables that link to them may be subject to the GNU LGPL or other licences. The file holds no licence text and ships in full. The GNOME libraries the AppImage bundles are owed t13/72.",
+            "sha256": "dae402989de65164815b7e2b6bc2b9576285434c3785934c8b6ece0fa055960d"
+          }
+        }
+      }
+    },
+    "gtk3-macros": {
+      "licence": "MIT",
+      "waive": {
+        "foreign-terms": {
+          "COPYRIGHT": {
+            "why": "The file says the gtk-rs Project is licensed under MIT, as declared. It says the project distributes no part of the GNOME libraries it interoperates with, and that distributing compiled libraries and executables that link to them may be subject to the GNU LGPL or other licences. The file holds no licence text and ships in full. The GNOME libraries the AppImage bundles are owed t13/72.",
+            "sha256": "dae402989de65164815b7e2b6bc2b9576285434c3785934c8b6ece0fa055960d"
+          }
+        }
+      }
     },
     "ident_case": {
       "licence": "MIT OR Apache-2.0",
@@ -381,6 +491,17 @@
           "source": "the standard MIT text, with no copyright line invented; its header names the authors the crate metadata lists"
         }
       ]
+    },
+    "pango": {
+      "licence": "MIT",
+      "waive": {
+        "foreign-terms": {
+          "COPYRIGHT": {
+            "why": "The file says the gtk-rs Project is licensed under MIT, as declared. It says the project distributes no part of the GNOME libraries it interoperates with, and that distributing compiled libraries and executables that link to them may be subject to the GNU LGPL or other licences. The file holds no licence text and ships in full. The GNOME libraries the AppImage bundles are owed t13/72.",
+            "sha256": "dae402989de65164815b7e2b6bc2b9576285434c3785934c8b6ece0fa055960d"
+          }
+        }
+      }
     },
     "parking": {
       "licence": "Apache-2.0 OR MIT",
@@ -662,6 +783,17 @@
           "LICENSE": {
             "why": "LICENSE is the 17-byte string \"MIT OR Apache-2.0\"; it holds no licence text.",
             "sha256": "db11fec9946737df39ca3898d9cd8c10ec6f6c3a884a6802b0ad0b81b4e8f23a"
+          }
+        }
+      }
+    },
+    "utf8_iter": {
+      "licence": "Apache-2.0 OR MIT",
+      "waive": {
+        "foreign-terms": {
+          "COPYRIGHT": {
+            "why": "The file states a licence of Apache-2.0 or MIT, as declared. It says test code is dedicated to the public domain where so designated, with the dedicated sections marked as public domain or CC0 in the individual files. It says Utf8CharIndices was adapted from the Rust standard library, and quotes an excerpt of Rust's COPYRIGHT naming Apache-2.0 or MIT. The file holds no licence text and ships in full.",
+            "sha256": "c30152c94a6d75e021adbc52b3a52470366a46edb917e17deae3259251af244c"
           }
         }
       }
