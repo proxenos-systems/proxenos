@@ -84,6 +84,8 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
+| rr-owed-t13-80-2 | 2026-11-09 | Operator: website PR #4's beta subscription-records row keeps its wording, deletion on request included; before owed t13/80's fix, a deletion request on any entitlement host, every one on a beta host, is done by hand with the procedure written in that item. No runbook step, no backport to beta-2, no separate owed item. [§](#rr-owed-t13-80-2--a-deletion-request-before-owed-t1380s-fix-uses-its-by-hand-procedure) | #NNN |
+| rr-owed-t13-80-1 | 2026-11-09 | Operator: owed t13/80 (a deletion request misses a moved subscriber's older row) is filed at severity medium, the fix not built, and blocks Gate RELEASE: it is fixed before the first paid public App Store release, whose privacy text promises deletion on request. Website PR #4 is not held for it. [§](#rr-owed-t13-80-1--owed-t1380-blocks-gate-release) | #NNN |
 | rr-rust-privacy-21 | 2026-11-09 | Spent. Arbiter: on #832's review delta, the in-place edits of the unmerged entries rr-rust-privacy-14 and -16 stand (an entry is immutable from its merge), the -16 row is reworded, and a review run that marks itself incomplete does not count as the PR's delta: it is run again over the whole range. | #832 |
 | rr-rust-privacy-20 | 2026-11-09 | Spent. Arbiter, applying the operator's standing approval for delta rounds after an approved first review: #832 gets one review delta. | #832 |
 | rr-rust-privacy-18 | 2026-11-09 | Operator: owed t13/76 (a renewal-status notice that overtakes a resubscribe leaves the row inactive) blocks Gate RELEASE: it is fixed before the first paid public App Store release, not before outside distribution. [§](#rr-rust-privacy-18--owed-t1376-blocks-gate-release) | #832 |
@@ -502,6 +504,28 @@ Field meanings:
 - **Lands in:** #NNN
 - **Supersedes:** none | <id>
 -->
+
+### rr-owed-t13-80-2 — a deletion request before owed t13/80's fix uses its by-hand procedure
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The beta entitlement hosts run builds from `release-readiness/beta-2`, which have no `root delete`: their only delete removes comp rows. Website PR #4's privacy page says beta subscription records are kept until the person asks for deletion. Add a by-hand step to the beta runbook, reword that row, or backport `root delete` to beta-2 before PR #4 merges?
+- **Decision:** None of them: the row keeps its wording. Until owed t13/80 is fixed, a deletion request on any entitlement host is done by hand with the SQL procedure written once in that item's text ("Until the fix"), which also reaches a moved subscriber's older rows. On a beta host every request uses it. No runbook step, no backport, no change to PR #4 and no separate owed item for the beta hosts.
+- **Why:** The operator picked the recommended option and gave no reasons of their own. The reasons on record are the arbiter's: the page's rights section lets a person ask for deletion whatever the beta row says, so a by-hand delete is needed either way and rewording the row would not reduce the work.
+- **Lands in:** #NNN
+- **Supersedes:** none
+
+### rr-owed-t13-80-1 — owed t13/80 blocks Gate RELEASE
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** File owed t13/80 (`root delete` deletes only the requested root's rows, so a subscriber who moved their purchase from an earlier mesh root keeps an older row holding the Apple purchase id), at what severity, and which gate does it block: website PR #4's merge, whose privacy page promises deletion on request, or the first paid public release?
+- **Decision:** File it as a defect at severity medium; the fix is not built. It blocks Gate RELEASE: it is fixed before the first paid public App Store release, whose privacy text promises deletion on request for production records. Website PR #4 is not held for it; until the fix a deletion request is done by hand (rr-owed-t13-80-2).
+- **Why:** The operator picked the recommended options and gave no reasons of their own. The reasons on record are the builder's and the arbiter's: production has no paying subscribers before that release, the gap matters once a public text promises deletion for production records, and a beta request is cured by hand in minutes.
+- **Lands in:** #NNN
+- **Supersedes:** none
 
 ### rr-rust-privacy-18 — owed t13/76 blocks Gate RELEASE
 
