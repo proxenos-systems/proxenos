@@ -59,6 +59,8 @@ node tools/release/rulings-fold.mjs fold
 
 The second command folds the rulings-ledger fragments the same way
 ([`docs/decisions/pending/README.md`](../docs/decisions/pending/README.md)).
+A bump made on an integration branch leaves the fold to the next bump on `main`
+(`docs/decisions/pending/README.md`).
 
 It inserts `## <version> — <date>` above the newest version, with its
 sections in the order above and the newest PR first within each. Then it

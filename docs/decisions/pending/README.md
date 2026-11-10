@@ -42,7 +42,7 @@ rulings`) refuses a PR that adds an id to a fragment already at its base.
   A section's `Date` equals its row's, and `Supersedes` is required.
 - **No PR number, ever.** The fold fills each entry's `Lands in` from git with
   one number: the PR whose merge brought the fragment onto the branch the fold
-  runs against (`main`, or the integration branch at a phase close), exactly
+  runs against (`main`, or the ref `--main` names), exactly
   as `changelog.mjs assemble` links a changelog fragment.
 - **Every other rule is `rulings.md`'s:** one entry per id, across the ledger
   and every fragment (the lint refuses a duplicate); paraphrase only, no private
@@ -59,7 +59,7 @@ rulings`) refuses a PR that adds an id to a fragment already at its base.
 
 ## Integration branches
 
-Nobody folds on an integration or release branch between bumps. A PR into one
+Nobody folds on an integration or release branch. A PR into one
 (`release-readiness/beta-2`) adds its own fragment there; the fragment reaches
 `main` with the branch's PR and folds at the next bump, named by the PR that
 brought it onto `main`. A fragment a fold deleted on `main` leaves an
@@ -70,8 +70,8 @@ integration branch with the next main-to-branch sync, as any deletion does.
 - **With `--main <another branch>`**, a fragment that `main` merged and has not
   yet folded gets the PR that brought it onto that branch (a sync PR's number),
   or is refused if it arrived by a plain merge, exactly as `assemble` treats a
-  changelog fragment. Fold on `main` first, or leave the ledger fold for the
-  next bump made on `main`.
+  changelog fragment. So a bump made on an integration branch (a phase close)
+  leaves the ledger fold for the next bump made on `main`.
 - **Never fold the same fragment on two branches:** the two folds collide in
   `rulings.md` at the next merge.
 
