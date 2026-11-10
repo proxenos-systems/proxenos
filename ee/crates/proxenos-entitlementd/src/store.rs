@@ -55,9 +55,10 @@ impl Rail {
     }
 }
 
-/// Row status. `Inactive` rows are kept, not deleted, on the app_store rail
-/// (the H5 rebind bookkeeping needs the prior row); comp removal hard-deletes
-/// (the operator is the record there).
+/// Row status. An `Inactive` app_store row is kept while the H5 rebind
+/// bookkeeping can still need it, and deleted by the retention sweep 180 days
+/// after its period ended ([`retention`]); comp removal hard-deletes (the
+/// operator is the record there).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SubscriptionStatus {
     /// The row grants entitlement while `current_period_end` covers `now`.
@@ -395,6 +396,168 @@ fn period_advances(presented: Option<i64>, prior: Option<i64>) -> bool {
     }
 }
 
+/// How long a row is kept after its paid period ended: 180 days
+/// (owed/release-readiness/t13/67; the number the privacy policy publishes).
+pub const RETENTION_AFTER_PERIOD_END_SECS: i64 = 180 * 86_400;
+
+/// What the retention sweep does with one row at `now`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Retention {
+    /// Not yet due, or a row with no period end (an open-ended comp grant):
+    /// that one leaves only by `comp remove` or `root delete`.
+    Keep,
+    /// The period ended at least [`RETENTION_AFTER_PERIOD_END_SECS`] ago.
+    Delete,
+    /// Due by the clock, but an `app_store` row Apple never told us had ended:
+    /// still marked active, and the newest Apple-signed artifact folded into
+    /// it is dated BEFORE its period end.
+    ///
+    /// This arm is what keeps a wrong HOST clock from deleting a paying
+    /// subscriber: a clock half a year ahead makes every dated row look due,
+    /// and a delete under `secure_delete` does not come back. Apple does not
+    /// sign in the future, so while a period has not really ended every
+    /// artifact about it is dated before its end, and the row lands here
+    /// whatever the host clock reads. The price is a row whose `EXPIRED`
+    /// never reached us; the sweep counts it and the operator removes it with
+    /// `root delete`.
+    HeldStillActive,
+}
+
+/// The ONE retention rule, for both rails: a row is due once `now` reaches its
+/// period end plus [`RETENTION_AFTER_PERIOD_END_SECS`].
+///
+/// Deliberately the period end alone, never `updated_at`: later Apple events
+/// about an ended subscription move that stamp, and the published number has
+/// to be a ceiling. The addition is checked; a period end too large to add to
+/// is never due.
+///
+/// `last_event_signed_date` (Apple's milliseconds) decides only the hold. The
+/// `active` mark alone would not do: `/v1/subscribe` re-marks an ENDED row
+/// active when its own mesh presents a strictly newer copy of the same
+/// purchase, and such a row would then be held for ever. That copy is signed
+/// after the `EXPIRED` it had to be newer than, so after the period end, and
+/// it is the evidence, by Apple's clock, that the period ended unrenewed. A
+/// row with no stamp is held: nothing Apple signed says it ended.
+pub fn retention(
+    rail: Rail,
+    status: SubscriptionStatus,
+    current_period_end: Option<i64>,
+    last_event_signed_date: Option<i64>,
+    now_unix: i64,
+) -> Retention {
+    let Some(period_end) = current_period_end else {
+        return Retention::Keep;
+    };
+    let due = period_end
+        .checked_add(RETENTION_AFTER_PERIOD_END_SECS)
+        .is_some_and(|deadline| now_unix >= deadline);
+    if !due {
+        return Retention::Keep;
+    }
+    // Whole seconds, floored: `ms / 1000 < end` is `ms < end * 1000` without
+    // the multiplication that could overflow.
+    let signed_in_period = last_event_signed_date.is_none_or(|ms| ms.div_euclid(1000) < period_end);
+    match (rail, status) {
+        (Rail::AppStore, SubscriptionStatus::Active) if signed_in_period => {
+            Retention::HeldStillActive
+        }
+        _ => Retention::Delete,
+    }
+}
+
+/// What one retention sweep did. Counts only — no root hash and no transaction
+/// id leaves the store through this (the future/0189 rule for the log line).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SweepOutcome {
+    /// `app_store` rows deleted.
+    pub deleted_app_store: u64,
+    /// `comp` rows deleted.
+    pub deleted_comp: u64,
+    /// Rows left in place as [`Retention::HeldStillActive`].
+    pub held_still_active: u64,
+    /// Whether the write-ahead log was emptied afterwards. `false` means a
+    /// reader held it past the busy timeout, or the checkpoint failed (that
+    /// error is logged at WARN on its own line); the next sweep tries again.
+    pub wal_truncated: bool,
+}
+
+/// How often `serve` sweeps: once a day, after the sweep at start.
+pub const RETENTION_SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(86_400);
+
+/// Sweep now, then every `every`, for the life of the process (`serve` spawns
+/// this once). The clock is the host's, the one the voucher mint reads.
+///
+/// One line per sweep, counts only. It is a WARN when rows were held or the
+/// log was not emptied, because both are an operator's to look at; a failed
+/// sweep is a WARN too, and the next tick tries again.
+pub async fn run_retention_sweeps(repo: SqliteSubscriptionRepo, every: std::time::Duration) {
+    let mut tick = tokio::time::interval(every);
+    loop {
+        tick.tick().await;
+        let Ok(now) = i64::try_from(crate::routes::now_unix()) else {
+            continue;
+        };
+        match repo.sweep_ended_rows(now).await {
+            Ok(outcome) if outcome.held_still_active > 0 || !outcome.wal_truncated => {
+                tracing::warn!(
+                    event = "retention_sweep",
+                    deleted_app_store = outcome.deleted_app_store,
+                    deleted_comp = outcome.deleted_comp,
+                    held_still_active = outcome.held_still_active,
+                    wal_truncated = outcome.wal_truncated,
+                    "retention sweep needs a look: rows past 180 days that nothing ever \
+                     ended were kept, or the write-ahead log was not emptied \
+                     (README: Retention and deletion)"
+                );
+            }
+            Ok(outcome) => tracing::info!(
+                event = "retention_sweep",
+                deleted_app_store = outcome.deleted_app_store,
+                deleted_comp = outcome.deleted_comp,
+                held_still_active = outcome.held_still_active,
+                wal_truncated = outcome.wal_truncated,
+                "retention sweep done"
+            ),
+            Err(error) => tracing::warn!(
+                event = "retention_sweep_failed",
+                %error,
+                "retention sweep failed; the next one retries"
+            ),
+        }
+    }
+}
+
+/// What [`SqliteSubscriptionRepo::delete_comp_rows`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompDelete {
+    /// How many comp rows were removed.
+    pub rows: u64,
+    /// Whether the write-ahead log was emptied afterwards (see
+    /// [`SweepOutcome::wal_truncated`]).
+    pub wal_truncated: bool,
+}
+
+/// What [`SqliteSubscriptionRepo::delete_root_rows`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootDelete {
+    /// Every row of the root is gone.
+    Deleted {
+        /// How many rows were removed.
+        rows: u64,
+        /// How many of them entitled at the time.
+        live: u64,
+        /// Whether the write-ahead log was emptied afterwards (see
+        /// [`SweepOutcome::wal_truncated`]).
+        wal_truncated: bool,
+    },
+    /// Nothing was deleted: the root holds rows that entitle right now and the
+    /// caller did not ask to include them.
+    RefusedLive {
+        /// How many rows entitle right now.
+        live: u64,
+    },
+}
+
 /// Store faults. `UnknownDiscriminant` means a row written by a NEWER schema
 /// vocabulary reached this binary — refuse the row loudly, never coerce.
 #[derive(Debug, thiserror::Error)]
@@ -428,7 +591,12 @@ pub async fn open(path: &Path) -> Result<SqlitePool, StoreError> {
     let opts = SqliteConnectOptions::new()
         .filename(path)
         .create_if_missing(true)
-        .journal_mode(SqliteJournalMode::Wal);
+        .journal_mode(SqliteJournalMode::Wal)
+        // owed/release-readiness/t13/67: a deleted row's bytes are zeroed in
+        // the database file, not left in a free cell. Per connection, so it is
+        // set here, on the one door every pooled connection comes through.
+        // The write-ahead log is the other copy: see `truncate_wal`.
+        .pragma("secure_delete", "ON");
     let pool = SqlitePoolOptions::new().connect_with(opts).await?;
     sqlx::migrate!("./migrations").run(&pool).await?;
     Ok(pool)
@@ -872,9 +1040,10 @@ impl SqliteSubscriptionRepo {
                 }
                 RowMutation::Deactivate => {
                     // `rail_subscription_id` is deliberately left in place: only
-                    // a REBIND moves it aside, and a lapsed row must keep
-                    // answering `subscription_inactive` rather than reverting to
-                    // `unknown_root`.
+                    // a REBIND moves it aside, and a lapsed row keeps answering
+                    // `subscription_inactive` rather than `unknown_root` for as
+                    // long as it exists (the retention sweep deletes it 180
+                    // days after its period ended).
                     sqlx::query(
                         "UPDATE subscriptions SET status = 'inactive', \
                          last_event_signed_date = ?, updated_at = ? WHERE id = ?",
@@ -905,15 +1074,130 @@ impl SqliteSubscriptionRepo {
     }
 
     /// Hard-delete a root's comp rows (comp rows carry no billing history —
-    /// the operator is the record; app_store rows are never touched here).
-    /// Returns the number removed.
-    pub async fn delete_comp_rows(&self, root_pub_hash: &str) -> Result<u64, StoreError> {
+    /// the operator is the record; app_store rows are never touched here),
+    /// then empty the write-ahead log behind the delete, like every other
+    /// delete in this store.
+    pub async fn delete_comp_rows(&self, root_pub_hash: &str) -> Result<CompDelete, StoreError> {
         let result =
             sqlx::query("DELETE FROM subscriptions WHERE rail = 'comp' AND root_pub_hash = ?")
                 .bind(root_pub_hash)
                 .execute(&self.pool)
                 .await?;
-        Ok(result.rows_affected())
+        Ok(CompDelete {
+            rows: result.rows_affected(),
+            wal_truncated: self.truncate_wal().await,
+        })
+    }
+
+    /// Empty the write-ahead log, so the page images it holds from before a
+    /// delete are gone too. `secure_delete` zeroes the database file only.
+    ///
+    /// Returns whether the log was emptied, and never fails its caller: it
+    /// runs AFTER a delete has committed, so an error here must not turn a
+    /// delete that happened into one that reads as failed. SQLite reports
+    /// `busy` when a reader still holds the log after the busy timeout; that
+    /// and a checkpoint error both return `false` (the error is logged), and
+    /// nothing is lost but the truncation — every sweep runs this again.
+    async fn truncate_wal(&self) -> bool {
+        let checkpoint = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+            .fetch_one(&self.pool)
+            .await
+            .and_then(|row| row.try_get::<i64, _>(0));
+        match checkpoint {
+            Ok(busy) => busy == 0,
+            Err(error) => {
+                tracing::warn!(%error, "the write-ahead log checkpoint failed");
+                false
+            }
+        }
+    }
+
+    /// The retention sweep (owed/release-readiness/t13/67): delete every row
+    /// [`retention`] judges due at `now`, on both rails.
+    ///
+    /// IMMEDIATE for the reason on [`Self::bind_app_store_transaction`]: the
+    /// rows are judged on the snapshot they are deleted from, so a renewal
+    /// that landed a moment earlier is judged on its NEW period.
+    pub async fn sweep_ended_rows(&self, now_unix: i64) -> Result<SweepOutcome, StoreError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        // The NULL filter is not the rule (a row with no period end is `Keep`
+        // there too); it only spares reading rows that can never be due.
+        let rows = sqlx::query(&format!(
+            "SELECT {SUBSCRIPTION_COLUMNS} FROM subscriptions \
+             WHERE current_period_end IS NOT NULL"
+        ))
+        .fetch_all(&mut *tx)
+        .await?;
+
+        let mut outcome = SweepOutcome::default();
+        for row in &rows {
+            let row = row_to_subscription(row)?;
+            match retention(
+                row.rail,
+                row.status,
+                row.current_period_end,
+                row.last_event_signed_date,
+                now_unix,
+            ) {
+                Retention::Keep => {}
+                Retention::HeldStillActive => outcome.held_still_active += 1,
+                Retention::Delete => {
+                    sqlx::query("DELETE FROM subscriptions WHERE id = ?")
+                        .bind(row.id)
+                        .execute(&mut *tx)
+                        .await?;
+                    match row.rail {
+                        Rail::AppStore => outcome.deleted_app_store += 1,
+                        Rail::Comp => outcome.deleted_comp += 1,
+                    }
+                }
+            }
+        }
+        tx.commit().await?;
+        outcome.wal_truncated = self.truncate_wal().await;
+        Ok(outcome)
+    }
+
+    /// Delete EVERY row of one root, on both rails, superseded rows included —
+    /// the operator's answer to a deletion request (`root delete`).
+    ///
+    /// A row that entitles at `now` ([`Subscription::active_at`]) is deleted
+    /// only with `include_live`; without it nothing is deleted at all. The
+    /// rows are judged and deleted in one transaction, so a bind that lands
+    /// in between cannot slip a live row past the refusal.
+    pub async fn delete_root_rows(
+        &self,
+        root_pub_hash: &str,
+        include_live: bool,
+        now_unix: i64,
+    ) -> Result<RootDelete, StoreError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let rows = sqlx::query(&format!(
+            "SELECT {SUBSCRIPTION_COLUMNS} FROM subscriptions WHERE root_pub_hash = ?"
+        ))
+        .bind(root_pub_hash)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut live = 0;
+        for row in &rows {
+            if row_to_subscription(row)?.active_at(now_unix) {
+                live += 1;
+            }
+        }
+        if live > 0 && !include_live {
+            return Ok(RootDelete::RefusedLive { live });
+        }
+        let deleted = sqlx::query("DELETE FROM subscriptions WHERE root_pub_hash = ?")
+            .bind(root_pub_hash)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        tx.commit().await?;
+        Ok(RootDelete::Deleted {
+            rows: deleted,
+            live,
+            wal_truncated: self.truncate_wal().await,
+        })
     }
 }
 
