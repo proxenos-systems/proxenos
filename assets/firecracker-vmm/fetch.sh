@@ -18,10 +18,11 @@
 #         <out-dir>/LICENSE, NOTICE, THIRD-PARTY
 #         <out-dir>/component.env        the pins, for package-proxd-bundle.sh
 #
-# The pins. FC_VERSION must stay inside FIRECRACKER_PINNED_VERSION_LINE (the
-# daemon's startup probe and proxenos-doctor both refuse any other release
-# line); tests in proxenos-daemon and proxenos-doctor read FC_VERSION from
-# this file and fail when it leaves the line, and a proxenos-sandbox test
+# The pins. FC_VERSION must stay inside FIRECRACKER_PINNED_VERSION_LINE at or
+# above FIRECRACKER_MIN_PATCH (the daemon's startup probe and proxenos-doctor
+# both refuse any other release line and anything below the floor); tests in
+# proxenos-daemon and proxenos-doctor read FC_VERSION from this file and fail
+# when the probe would refuse it, and a proxenos-sandbox test
 # (non_ascii_carry_is_measured_on_the_pinned_vmm) fails on ANY change to it.
 # FC_TGZ_SHA256 is upstream's own published checksum (the release's
 # `.sha256.txt` asset, which GitHub's server-side asset digest matches);

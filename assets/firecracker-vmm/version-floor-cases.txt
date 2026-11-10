@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+#
+# The Firecracker version floor's table: `accept` or `refuse`, a TAB, then
+# the first line of `firecracker --version`. Both binaries run every row
+# over the one rule (proxenos-sandbox's backend/firecracker_version.rs, which
+# the doctor compiles in via `#[path]`): proxenos-sandbox's
+# `version_pin_accepts_the_line_and_refuses_others` and proxenos-doctor's
+# `firecracker_version_floor_matches_the_shared_table`.
+# The floor is v1.16.2: v1.16.0 and v1.16.1 carry CVE-2026-122192 /
+# GHSA-48ww-rqpp-2mgm (FIRECRACKER_MIN_PATCH's doc says why our VMs do not
+# meet its conditions). Lines starting with `#` and empty lines are skipped.
+#
+# Below the floor.
+refuse	Firecracker v1.16.0
+refuse	Firecracker v1.16.1
+refuse	Firecracker v1.16.1-dev
+# At or above it.
+accept	Firecracker v1.16.2
+accept	Firecracker v1.16.3
+accept	Firecracker v1.16.10
+accept	Firecracker v1.16.2 (fc-fake-vmm)
+# A pre-release passes only above the floor: SemVer puts v1.16.2-dev before
+# v1.16.2, so it may predate the fix.
+accept	Firecracker v1.16.4-dev
+refuse	Firecracker v1.16.2-dev
+# Another release line: its own flagged decision (ADR 0023 decision 7).
+refuse	Firecracker v1.17.0
+refuse	Firecracker v1.15.9
+# Malformed (the empty line is asserted in each test: a row cannot hold it
+# without trailing whitespace).
+refuse	Firecracker
+refuse	Firecracker v1.16.
+refuse	Firecracker v1.16.x
+refuse	Firecracker v1.16.2x
+refuse	Firecracker v1.16.2.1
+refuse	Firecracker v1.16.99999999999
+# A leading zero and SemVer build metadata refuse (rr-fc-version-floor-4).
+refuse	Firecracker v1.16.02
+refuse	Firecracker v1.16.2+build

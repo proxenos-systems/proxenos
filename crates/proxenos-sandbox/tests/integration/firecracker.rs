@@ -4477,3 +4477,13 @@ async fn live_fc_exec_caller_stop() {
         .await
         .unwrap();
 }
+
+/// The fake VMM's REAL `--version` output passes the startup probe's floor
+/// check. The shared table pins a literal copy of its line; this pins the
+/// binary, so an edit to its `println!` (a `-fake` suffix AT the floor reads
+/// as a pre-release) cannot leave a daemon-level rig that probes it refused.
+#[test]
+fn fake_vmm_version_passes_the_probe() {
+    proxenos_sandbox::backend::firecracker::probe_binary_version(std::path::Path::new(FAKE_VMM))
+        .expect("fc-fake-vmm --version must pass the probe's floor");
+}

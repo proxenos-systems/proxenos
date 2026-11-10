@@ -44,8 +44,9 @@ fn main() {
 
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--version") {
-        // Must carry the pinned line the probe checks for.
-        println!("Firecracker v1.16.1-fake");
+        // Must pass the probe's check: the pinned line at or above its
+        // floor (a `-fake` suffix AT the floor would read as a pre-release).
+        println!("Firecracker v1.16.2 (fc-fake-vmm)");
         return;
     }
 
