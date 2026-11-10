@@ -86,6 +86,8 @@ Field meanings:
 |---|---|---|---|
 | rr-licence-texts-36 | 2026-11-09 | Operator: `ios/mesh-cert-ffi/build-ios.sh` refuses before building when cargo-about or node is missing; `PROXENOS_ALLOW_NO_LICENCES=1` opts out for a build that stays inside the PBC (CI's ios lane, the simulator tests). Arbiter: every run removes the script's own earlier XCFramework and generates the texts before building, so a run that cannot produce them leaves nothing to link. The archive-time check on the beta branch stays the real guard. [§](#rr-licence-texts-36--llm-roots-build-refuses-without-its-licence-texts) | #836 |
 | rr-licence-texts-35 | 2026-11-09 | Spent. Arbiter: the replace built under rr-licence-texts-34 was accepted as inside that ruling (ring without a clarification, the shared-slice pin for curve25519-dalek, the one dropped cargo-about diagnostic, the tag line in docs/build/release.md), and the fresh PR's ledger form was approved with four fixes. | #836 |
+| rr-owed-t13-80-2 | 2026-11-09 | Operator: website PR #4's beta subscription-records row keeps its wording, deletion on request included; before owed t13/80's fix, a deletion request on any entitlement host, every one on a beta host, is done by hand with the procedure written in that item. No runbook step, no backport to beta-2, no separate owed item. [§](#rr-owed-t13-80-2--a-deletion-request-before-owed-t1380s-fix-uses-its-by-hand-procedure) | #834 |
+| rr-owed-t13-80-1 | 2026-11-09 | Operator: owed t13/80 (a deletion request misses a moved subscriber's older row) is filed at severity medium, the fix not built, and blocks Gate RELEASE: it is fixed before the first paid public App Store release, whose privacy text promises deletion on request. Website PR #4 is not held for it. [§](#rr-owed-t13-80-1--owed-t1380-blocks-gate-release) | #834 |
 | rr-licence-texts-34 | 2026-11-09 | Operator: the third-party licence texts come from cargo-about, run with --fail over each artifact's manifests under about.toml's accepted list and sha256-pinned clarifications naming crates' own licence files, plus each bundled npm package's root licence files; the checker, its exceptions, the checked-in texts, the COPYRIGHT handling, its tests and its splice suites go; a lapsed clarification is listed in CI's job summary and read at every tag, never failing a build; a runtime npm dependency missing from the full build's bundled list fails the check; a fresh PR from main, with #833 closed unmerged as its archive. The arbiter added the npm licence check and the README's statement of what ships. [§](#rr-licence-texts-34--the-licence-texts-come-from-plain-cargo-about-with-clarifications-and-the-checker-goes) | #836 |
 | rr-licence-texts-33 | 2026-11-09 | Spent. Arbiter: the t13/59 PR's -31 and -32 ledger entries were approved with three fixes; -32 stands with the corrected count of 20 notices, which the arbiter reports to the operator. | #833 |
 | rr-licence-texts-32 | 2026-11-09 | Superseded by rr-licence-texts-34. Operator: ring 0.17.14's ISC notices from its own source-file headers are checked in exactly as cargo-about extracts them, with its LICENSE-other-bits shipped and the entry tied to the exact version; checking in notices a package's own source files carry, for the exact version, exactly as extracted, is a maintainer entry. (Text: #833, closed unmerged.) | #833 |
@@ -548,6 +550,28 @@ Field meanings:
 - **Decision:** It refuses now, before building anything, when cargo-about or node is missing. `PROXENOS_ALLOW_NO_LICENCES=1` opts out for a build that stays inside the PBC, as CI's ios lane and the simulator tests set, and `PROXENOS_REQUIRE_LICENCES=1` overrides that opt-out. The builder's addition, approved by the arbiter as a reversible internal for the operator's veto: every run first removes the XCFramework at the script's own output path, `target/ProxenosMeshCertFFI.xcframework`, and the texts an earlier run left, then generates the texts before building. So a run that cannot produce them (missing tools, or a failed generation) refuses with nothing in `target/` for Xcode to link. Under the opt-out the texts are still generated when the tools are present, and a failure only warns.
 - **Why:** The operator picked the builder's recommendation without further reasons of their own. The reason on record is the builder's, as corrected before merge: the XCFramework Root links comes out of this script, so the refusal stops a build without the tools. It is not a guard by construction: Xcode links whatever XCFramework sits in `target/`, so one built by an opt-out run (the simulator tests, a CI-style build) can still be archived without its texts. The real guard is the archive-time check on the beta branch's Settings-page PR, and until it lands the first external TestFlight cut checks the archive for `THIRD-PARTY-LICENSES.txt` by hand (both carried by proxenos-cf).
 - **Lands in:** #836
+- **Supersedes:** none
+
+### rr-owed-t13-80-2 — a deletion request before owed t13/80's fix uses its by-hand procedure
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The beta entitlement hosts run builds from `release-readiness/beta-2`, which have no `root delete`: their only delete removes comp rows. Website PR #4's privacy page says beta subscription records are kept until the person asks for deletion. Add a by-hand step to the beta runbook, reword that row, or backport `root delete` to beta-2 before PR #4 merges?
+- **Decision:** None of them: the row keeps its wording. Until owed t13/80 is fixed, a deletion request on any entitlement host is done by hand with the SQL procedure written once in that item's text ("Until the fix"), which also reaches a moved subscriber's older rows. On a beta host every request uses it. No runbook step, no backport, no change to PR #4 and no separate owed item for the beta hosts.
+- **Why:** The operator picked the recommended option and gave no reasons of their own. The reasons on record are the arbiter's: the page's rights section lets a person ask for deletion whatever the beta row says, so a by-hand delete is needed either way and rewording the row would not reduce the work.
+- **Lands in:** #834
+- **Supersedes:** none
+
+### rr-owed-t13-80-1 — owed t13/80 blocks Gate RELEASE
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** File owed t13/80 (`root delete` deletes only the requested root's rows, so a subscriber who moved their purchase from an earlier mesh root keeps an older row holding the Apple purchase id), at what severity, and which gate does it block: website PR #4's merge, whose privacy page promises deletion on request, or the first paid public release?
+- **Decision:** File it as a defect at severity medium; the fix is not built. It blocks Gate RELEASE: it is fixed before the first paid public App Store release, whose privacy text promises deletion on request for production records. Website PR #4 is not held for it; until the fix a deletion request is done by hand (rr-owed-t13-80-2).
+- **Why:** The operator picked the recommended options and gave no reasons of their own. The reasons on record are the builder's and the arbiter's: production has no paying subscribers before that release, the gap matters once a public text promises deletion for production records, and a beta request is cured by hand in minutes.
+- **Lands in:** #834
 - **Supersedes:** none
 
 ### rr-licence-texts-34 — the licence texts come from plain cargo-about with clarifications, and the checker goes
