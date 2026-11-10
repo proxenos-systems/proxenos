@@ -18,6 +18,12 @@
 #   attempt and then edited in place twice with sed, to add `--backend memory` and
 #   `lan_discovery = false`; the second sed is the one in proxd-leg.sh.txt. To run the leg
 #   again, use ns-proxd.sh.txt as it is and skip that sed (it would add the key a second time).
+# The 240-second control run has no script file: it was one command after the 45-second legs,
+#   on the same binaries, with a fresh throwaway root-pub.sec1:
+#     sed "s|timeout 45 |timeout 240 |" ns-proxd.sh > ns-proxd-long.sh
+#     unshare --user --map-user=$(id -u) --map-group=$(id -g) --keep-caps --net --mount \
+#       bash ns-proxd-long.sh proxd3-control-closed-240s closed proxd3-control
+#   and its packets were counted with the same tcpdump -r and grep lines as proxd-leg.sh.txt.
 # Two earlier real-proxd attempts are not counted: with the keyring backend proxd stopped at
 #   the credential check (the namespace does not share the session bus), and with LAN
 #   discovery on it stopped at the mesh bind (a loopback-only namespace has no multicast

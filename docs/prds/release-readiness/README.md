@@ -5073,10 +5073,10 @@ the Windows leg on mjolnir under its token.)*
 the item below is indexed by `results/T13q.jsonl`, registered in
 `results/evidence-registry.json`. Branch `release-readiness/rust-privacy-t13-66-67` from main
 50acd12c, PR #832. The item's fate is recorded in its own header. panoptest 0.6.0-dev on
-mac-dev, suite `discriminate-ee`, on the review delta's fix.)*
+mac-dev, suite `discriminate-ee`, on the review re-run's fix.)*
 
 - **owed/release-readiness/t13/67 — entitlementd deletes a subscription row 180 days after its paid period ends, with one stated hold**
-  - **What shipped** (rr-rust-privacy, 2fda287b, b3b55b5e, 07fd82f7 and the review delta's fix): `store::retention`, one
+  - **What shipped** (rr-rust-privacy, 2fda287b, b3b55b5e, 07fd82f7, f5e6cac5 and the review re-run's fix): `store::retention`, one
     pure rule for both rails: a row is due at its period end plus 180 days (rr-rust-privacy-4).
     `serve` sweeps at start and daily; one `retention_sweep` log line with counts only.
     `secure_delete` on every pooled connection, and the write-ahead log emptied after each
@@ -5092,26 +5092,26 @@ mac-dev, suite `discriminate-ee`, on the review delta's fix.)*
     that names no later period still stores its stamp alone: that is the billing-retry residual
     below.
   - **The pins, proved to discriminate** (panoptest `discriminate-ee`, mac-dev, on the review
-    delta's fix, `ee/` tree b506f305; the runs ran on the staged tree, whose `ee/` is the fix
-    commit's): control `20261110-000305Z-80535-000000` VIOLATED, 11 selected / 11 passed.
-    Splices, each MET: E1 (`447587ab0b62fd20`: the pragma removed)
-    `20261110-000308Z-80748-000000`, 2 / 2 failed; E2 (`f653c3765c3ed5e4`: the sweep's log
-    truncation skipped) `20261110-000311Z-80888-000000`, 1 / 1; E3 (`9d047753d1867d21`: the
-    hold ignores the stamp) `20261110-000314Z-81055-000000`, 2 / 2; E4 (`1a6b70037fdccf8a`: the
-    hold dropped) `20261110-000317Z-81199-000000`, 2 / 2; E5 (`770722f52a574fb8`: the deadline
-    one second late) `20261110-000319Z-81353-000000`, 2 / 2; E6 (`8210708c51be27c6`: the live
-    refusal off) `20261110-000321Z-81501-000000`, 2 / 2; E7 (`69a70a733cc1ee86`: the
-    status-change arm only touches) `20261110-000324Z-81645-000000`, 2 / 2; E8
-    (`a8aa74ab9b491e42`: that arm revives an inactive row) `20261110-000327Z-81805-000000`,
-    1 / 1; E9 (`0607e5aa806c5437`: `root delete`'s truncation skipped)
-    `20261110-000329Z-81956-000000`, 1 / 1; E10 (`01ba96fafd2445fc`: `comp remove`'s truncation
-    skipped) `20261110-000332Z-82099-000000`, 1 / 1. The bytes pins read the database file and
+    re-run's fix, `ee/` tree 5ba58f20; the runs ran on the staged tree, whose `ee/` is that
+    commit's): control `20261110-001152Z-10362-000000` VIOLATED, 11 selected / 11 passed.
+    Splices, each MET: E1 (`84aca807e522e571`: the pragma removed)
+    `20261110-001155Z-10753-000000`, 2 / 2 failed; E2 (`755fbb1067fda24d`: the sweep's log
+    truncation skipped) `20261110-001159Z-10885-000000`, 1 / 1; E3 (`364743be73e0c5e7`: the
+    hold ignores the stamp) `20261110-001203Z-11077-000000`, 2 / 2; E4 (`51fba60658cd09e1`: the
+    hold dropped) `20261110-001207Z-11305-000000`, 2 / 2; E5 (`d4b39815a9ed181b`: the deadline
+    one second late) `20261110-001209Z-11479-000000`, 2 / 2; E6 (`df510b38bef15e2f`: the live
+    refusal off) `20261110-001212Z-11629-000000`, 2 / 2; E7 (`69a70a733cc1ee86`: the
+    status-change arm only touches) `20261110-001215Z-11804-000000`, 2 / 2; E8
+    (`a8aa74ab9b491e42`: that arm revives an inactive row) `20261110-001219Z-11975-000000`,
+    1 / 1; E9 (`6c41182bbdfc5714`: `root delete`'s truncation skipped)
+    `20261110-001222Z-12189-000000`, 1 / 1; E10 (`aa2d5be8364fa6fb`: `comp remove`'s truncation
+    skipped) `20261110-001225Z-12342-000000`, 1 / 1. The bytes pins read the database file and
     its `-wal` and find the markers before the delete. The binary-level `comp remove` test does
     not pin that truncation (SQLite empties the log when the command's last connection closes);
     the store-level test does, with the pool open.
   - **The suite's own proof** (rr-rust-privacy-11): `discriminate-ee` is new in this PR. Beside
     the control and the splices above, a filter that selects nothing reads
-    `20261110-000308Z-80686-000000` INSTRUMENT ERROR (`zero_selected`).
+    `20261110-001155Z-10660-000000` INSTRUMENT ERROR (`zero_selected`).
   - **Residuals, accepted** (rr-rust-privacy-7, -14, -16): after a row is deleted a lapsed root
     answers `unknown_root`, a renewal notice that arrives before the phone presents the
     purchase is dropped, and old rebinds are no longer listed. A row whose `EXPIRED` never

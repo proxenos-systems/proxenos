@@ -476,7 +476,8 @@ pub struct SweepOutcome {
     /// Rows left in place as [`Retention::HeldStillActive`].
     pub held_still_active: u64,
     /// Whether the write-ahead log was emptied afterwards. `false` means a
-    /// reader held it; the next sweep tries again.
+    /// reader held it past the busy timeout, or the checkpoint failed (that
+    /// error is logged at WARN on its own line); the next sweep tries again.
     pub wal_truncated: bool,
 }
 
@@ -1097,7 +1098,7 @@ impl SqliteSubscriptionRepo {
     /// `busy` when a reader still holds the log after the busy timeout; that
     /// and a checkpoint error both return `false` (the error is logged), and
     /// nothing is lost but the truncation — every sweep runs this again.
-    pub async fn truncate_wal(&self) -> bool {
+    async fn truncate_wal(&self) -> bool {
         let checkpoint = sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
             .fetch_one(&self.pool)
             .await
