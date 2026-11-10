@@ -65,6 +65,9 @@ Nobody folds on an integration or release branch. A PR into one
 brought it onto `main`. A fragment a fold deleted on `main` leaves an
 integration branch with the next main-to-branch sync, as any deletion does.
 
+A ruling made on an integration branch therefore names the branch's closing PR;
+`git log --grep 'Ruling: <id>'` finds the PR that carried it.
+
 - **Fold from a bump made on `main`.** Run `preview` first and read each
   fragment's PR before folding.
 - **With `--main <another branch>`**, a fragment that `main` merged and has not
