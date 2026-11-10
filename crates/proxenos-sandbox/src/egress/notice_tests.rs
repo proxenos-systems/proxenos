@@ -25,6 +25,11 @@ async fn armed(rig: &Rig, notice: EgressNotice) -> Armed {
 }
 
 /// A CONNECT served on its own task, without waiting for the answer.
+///
+/// The request is written into the duplex BEFORE `serve` is spawned: an
+/// unregistered sandbox is dropped unread (the proxy's first step), and a
+/// write racing that drop would meet `BrokenPipe` instead of the empty answer
+/// the caller asserts. The 64 KiB buffer holds the request until it is read.
 async fn start(
     rig: &Rig,
     sandbox: SandboxId,
@@ -32,6 +37,10 @@ async fn start(
     port: u16,
 ) -> (DuplexStream, tokio::task::JoinHandle<()>) {
     let (mut client, server) = tokio::io::duplex(64 * 1024);
+    client
+        .write_all(format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
     let permit = rig
         .proxy
         .try_acquire_connection()
@@ -40,10 +49,6 @@ async fn start(
     let task = tokio::spawn(async move {
         super::proxy::serve(&proxy, sandbox, server, permit).await;
     });
-    client
-        .write_all(format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes())
-        .await
-        .unwrap();
     (client, task)
 }
 
