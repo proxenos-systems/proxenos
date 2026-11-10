@@ -45,6 +45,9 @@ only cross-cutting rules.
   pin. Each iroh version move is a security review: the ignored spin repro
   both ways (`discriminate-ignored`), the lock diffed by edges, and the
   mixed-version interop matrix (`iroh-interop-matrix`).
+- The mesh endpoint resolves names through the system's nameservers only:
+  iroh's public resolver fallback is off, and a system resolver failure is a
+  resolution failure.
 - Cert/snapshot formats are v3 (ADRs 0019/0030), strict v3-only verifiers;
   the byzantion/1.2 freeze discipline stands; verifier policy is
   strictness-only.

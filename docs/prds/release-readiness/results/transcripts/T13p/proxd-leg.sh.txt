@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# odin, under fleet-lock, in ~/fleet/proxenos: the real proxd, fix and control,
+# `--backend memory` (the keyring needs the session bus, which the namespace
+# must not share), LAN discovery off (a loopback-only namespace has no
+# multicast interface), a relay named by hostname.
+set -uo pipefail
+W=$HOME/fleet/rr-rust-privacy-capture; F=crates/proxenos-ipc/src/transport.rs
+GOOD=91a12c67fc803db3d8b3e02d88999dbd88404a3c93a33eec27ebc95848692a32
+BAD=aca993e63af17c88daa6141a8815848c01bd6839801c0fa2c31470bd8d7122c6
+sha() { sha256sum "$1" | cut -d' ' -f1; }
+[ "$(sha $F)" = "$GOOD" ] || { echo "tree is not the unspliced head"; exit 2; }
+touch $F; cargo build --locked -p proxenos-daemon --bin proxd 2>&1 | tail -1; cp target/debug/proxd "$W/proxd3-fix"
+git apply "$W/S1.patch"; [ "$(sha $F)" = "$BAD" ] || { echo "SPLICE SHA MISMATCH"; git apply -R "$W/S1.patch"; exit 3; }
+cargo build --locked -p proxenos-daemon --bin proxd 2>&1 | tail -1; cp target/debug/proxd "$W/proxd3-control"
+git apply -R "$W/S1.patch"; touch $F; [ "$(sha $F)" = "$GOOD" ] || { echo "RESTORE FAILED"; exit 4; }
+cargo build --locked -p proxenos-daemon --bin proxd 2>&1 | tail -1
+echo "BUILT proxd fix $(sha "$W/proxd3-fix" | cut -c1-16) control $(sha "$W/proxd3-control" | cut -c1-16) (differ: $([ "$(sha "$W/proxd3-fix")" != "$(sha "$W/proxd3-control")" ] && echo yes || echo NO)); tree restored and rebuilt at $(sha $F | cut -c1-16)"
+sed -i 's|relay_urls = \["https://relay.capture-test.example.com"\]\\n|relay_urls = ["https://relay.capture-test.example.com"]\\nlan_discovery = false\\n|' "$W/ns-proxd.sh"
+grep -c "lan_discovery" "$W/ns-proxd.sh"
+for mode in closed empty; do for who in fix control; do
+  unshare --user --map-user="$(id -u)" --map-group="$(id -g)" --keep-caps --net --mount bash "$W/ns-proxd.sh" "proxd3-$who-$mode" "$mode" "$W/proxd3-$who" 2>&1 | tail -2
+done; done
+PUB="(1\.1\.1\.1|1\.0\.0\.1|8\.8\.8\.8|8\.8\.4\.4|9\.9\.9\.9|149\.112\.112\.112|2606:4700:4700::1111|2606:4700:4700::1001|2001:4860:4860::8888|2001:4860:4860::8844|2620:fe::fe|2620:fe::9)"
+cd "$W/cap"
+for mode in closed empty; do for who in fix control; do f=proxd3-$who-$mode
+  tcpdump -nn -r $f.pcap > $f.txt 2>/dev/null
+  echo "CAPTURE $f packets_to_public_resolvers=$(grep -cE " > $PUB\.(53|853|443)[: ]" $f.txt) packets_to_system_nameserver=$(grep -cE " > 192\.0\.2\.53\.53[: ]" $f.txt) total=$(wc -l < $f.txt) pcap_sha=$(sha256sum $f.pcap | cut -c1-16) queries=$(grep -oE "(A|AAAA)\? [a-z0-9.-]+" $f.txt | sort -u | tr '\n' ',')"
+done; done
+for f in proxd3-fix-closed proxd3-fix-empty; do echo "== $f: WARN/ERROR lines and lines naming dns or the relay host"; sed 's/\x1b\[[0-9;]*m//g' $f.driver.log | grep -E " WARN | ERROR |capture-test|nameserver|Dns|dns" | grep -v "sqlx::query" | cut -c1-280 | sort -u -k3 | head -10; echo "   last: $(tail -1 $f.driver.log | sed 's/\x1b\[[0-9;]*m//g' | cut -c1-200)"; done

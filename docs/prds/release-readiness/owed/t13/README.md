@@ -133,9 +133,9 @@
 
 **[65](./65-public-relay-logging-and-metrics.md)** public-relay logging and metrics — Owed · hardening · cost.
 
-**[66](./66-irohs-public-dns-fallback-is-on.md)** iroh's public DNS resolver fallback is on — Owed · hardening · cost.
+**[66](./66-irohs-public-dns-fallback-is-on.md)** iroh's public DNS resolver fallback is on — Fixed · hardening · cost. Fixed: f38093b2, #832 (2026-11-09) — the mesh endpoint's resolver is built with the system configuration and iroh's public fallback tier off, for proxd and the agora's coordinator endpoint; the rule is normative (`invariants.md`, `.claude/rules/mesh.md`). Close text, proofs and the odin capture: the release-readiness PRD's T13p block (`results/T13p.jsonl`). True on a seat or relay once it runs a build that holds the change.
 
-**[67](./67-entitlementd-never-deletes-ended-subscription-rows.md)** entitlementd never deletes ended subscription rows — Owed · hardening · cost.
+**[67](./67-entitlementd-never-deletes-ended-subscription-rows.md)** entitlementd never deletes ended subscription rows — Fixed · hardening · cost. Fixed: 2fda287b, b3b55b5e, 07fd82f7, #832 (2026-11-09) — entitlementd deletes a row 180 days after its paid period ends, on both rails, with `secure_delete` and the write-ahead log emptied after each delete; the sweep holds an `app_store` row Apple never reported as ended; `root delete <hash>` deletes one root's rows on request. Close text and proofs: the release-readiness PRD's T13q block (`results/T13q.jsonl`). True on a host once it runs a build that holds the change; production at the `future/0325` redeploy.
 
 **[68](./68-the-subscription-view-omits-the-period-and-renewal-terms.md)** the subscription view omits the period and the renewal terms — Owed · defect · medium · cost.
 
@@ -147,13 +147,13 @@
 
 <!-- owed/release-readiness/t13/72: unfiled -->
 
-<!-- owed/release-readiness/t13/73: unfiled -->
+**[73](./73-production-subscription-rows-have-no-durable-copy.md)** production subscription rows have no durable copy — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t13/74: unfiled -->
 
 <!-- owed/release-readiness/t13/75: unfiled -->
 
-<!-- owed/release-readiness/t13/76: unfiled -->
+**[76](./76-a-renewal-status-notice-that-overtakes-a-resubscribe-leaves-the-row-inactive.md)** a renewal-status notice that overtakes a resubscribe leaves the row inactive — Owed · defect · medium · later-phase.
 
 <!-- owed/release-readiness/t13/77: unfiled -->
 

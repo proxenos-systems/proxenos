@@ -178,6 +178,9 @@ Windows seat is source-only, and the tester notice says so.
 **Before outside distribution — the first external TestFlight build, or a
 beta bundle for anyone outside the PBC.** Gate BETA, and done when:
 
+An item on this list counts as done only when every artifact or host an
+outside user reaches runs a build that holds it.
+
 - **DIST-1** `owed/release-readiness/t13/59` is Fixed: the proxd bundles and
   the Linux AppImage ship every third-party licence text (rr-licence-1).
 - **DIST-2** `owed/release-readiness/t13/64`'s beta part is done: every
@@ -189,9 +192,9 @@ beta bundle for anyone outside the PBC.** Gate BETA, and done when:
   purged, unless an open owed item or a W2 or W3 step still reads them,
   which t13/65 then names.
 - **DIST-4** `owed/release-readiness/t13/66` is Fixed: iroh's public DNS
-  fallback is off on desktop and proxd.
-- **DIST-5** `owed/release-readiness/t13/67` is Fixed: entitlementd prunes
-  ended subscription rows and expired comp rows.
+  fallback is off in proxd and the agora. The desktop app links no resolver.
+- **DIST-5** `owed/release-readiness/t13/67` is Fixed: entitlementd deletes
+  ended subscription rows and expired comp rows after 180 days.
 - **DIST-6** `owed/release-readiness/t13/68` is Fixed: the subscription
   screen shows the period beside the price, and the renewal and cancel
   terms.
@@ -397,16 +400,17 @@ Other tracks carry their own inventories in their PRDs.
 
 | Stream | What's in it | Where it flows | Where it's stored | Retention (how long; what ends it) |
 |---|---|---|---|---|
-| Beta subscription rows | root-pub hash, `originalTransactionId`, environment Sandbox, status, rebind bookkeeping | Proxenos Root (beta) → beta entitlementd; Apple → the notification route | the `entitlement-beta-data` SQLite volume | Until the beta ring is decommissioned; the volume is destroyed ≤ 30 days after the beta ends |
-| Beta comp rows | a tester's root hash, `--until` | the operator's on-box `comp` CLI | same volume | Until `--until` (≤ 90 days) or `comp remove` |
+| Beta subscription rows | root-pub hash, `originalTransactionId`, environment Sandbox, status, rebind bookkeeping | Proxenos Root (beta) → beta entitlementd; Apple → the notification route | the `entitlement-beta-data` SQLite volume | 180 days after the paid period ends (the retention sweep; a row still marked active whose newest Apple-signed event is dated before its period end is held until the operator deletes it); the volume is destroyed ≤ 30 days after the beta ends |
+| Beta comp rows | a tester's root hash, `--until` | the operator's on-box `comp` CLI | same volume | 180 days after `--until` (≤ 90 days), or `comp remove` |
 | Tester ↔ root-hash mapping | a name or email beside a hash | tester → operator | the operator's notes, never the repository | Ends with the beta |
 | Beta box access and notification logs | client IP (via the proxy), routes, JWS lifecycle events | Caddy and the container log | the entitlement host | Docker log rotation set in `compose.beta.yaml` (`max-size` / `max-file`; R3 sets and states the values) |
 | Beta relay (agora-beta) | slots in RAM; `events.jsonl` with endpoint ids and root hashes | seats → the beta relay | RAM; the events file | RAM: process lifetime. Events file: the same rotation as production — H14 until R3 reads fsn1's setting |
 | TestFlight | tester identities, crash logs, feedback screenshots | device → Apple | Apple | Apple's policy; the app adds no analytics |
 | New sandbox fixtures | JWS for the refund and expired lifecycles | App Store Server API → the repository | `ee/crates/proxenos-entitlementd/tests/fixtures/appstore/` | Permanent; sandbox ids only, never a key |
 | Production DB archive | the throwaway rehearsal rows and the house comp row | box → the operator's archive | the operator's archive | Until RELEASE, then deleted |
-| Production DB backup | the house root's `--until never` comp row | box → the operator's backup | the operator's backup | Rolling; replaced at each backup, deleted at decommission |
 | Re-root identity map and rollback kits | verified old/new seat ids and public keys; old config, certs and snapshots; any existing local secrets stay local | coordinator and operator → each seat's local kit | operator notes and access-restricted per-seat files, never the repository | Keep through W4 and any rollback; then delete superseded kits and identity notes, retaining the redacted ceremony record |
+
+The entitlement database is not backed up today on either ring, and the host provider's backups and snapshots stay off; `ee/crates/proxenos-entitlementd/README.md` (Retention and deletion) says how a lost host is recovered (production before the first paid release: `owed/release-readiness/t13/73`).
 
 ### Custody table — the beta ring and the cutover
 
@@ -5002,6 +5006,143 @@ on odin, under fleet-lock, and on mac-dev, under its lock.)*
     iroh 1.4.1. It passes on main 1624ec3b's path-patched lock. Transcript:
     `results/transcripts/T13n/deny-fixture.txt`.
   - `p9` stays vendored and invisible to the lane: the note stays Open for it.
+
+*Close texts (2026-11-09, release-readiness/T13p — the referenced form, as T13n's block above:
+the item below is indexed by `results/T13p.jsonl`, registered in
+`results/evidence-registry.json`. Branch `release-readiness/rust-privacy-t13-66-67` from main
+50acd12c, PR #832. The item's fate is recorded in its own header. This block records what
+shipped and the evidence. panoptest 0.6.0-dev on mac-dev; the capture on odin under fleet-lock;
+the Windows leg on mjolnir under its token.)*
+
+- **owed/release-readiness/t13/66 — the mesh endpoint resolves names through the system's nameservers only**
+  - **What shipped** (rr-rust-privacy, f38093b2): `IrohTransport::build_endpoint` hands iroh a
+    resolver built with `DnsResolver::builder().with_system_defaults().disable_fallback()`. `bind`
+    and `rebind` share that constructor, and so do proxd's supervisor and the agora's
+    coordinator endpoint. iroh 1.4.1's default kept Cloudflare, Google and Quad9 behind the
+    system's nameservers. Normative text: `invariants.md` and `.claude/rules/mesh.md`, the
+    operator's sentence (rr-rust-privacy-3). A system resolver failure is now a resolution
+    failure: relayed paths wait for DNS, direct paths are unaffected, proxd still starts.
+  - **The pin, proved to discriminate** (`the_endpoint_resolver_has_no_public_fallback`, panoptest
+    `discriminate-package`, `proxenos-ipc` with `mesh`, mac-dev, at b3b55b5e; `transport.rs` is
+    byte-identical at this record's rev): splice S1 (`3ab42fa250d35c46`: `.disable_fallback()`
+    removed): discriminate `20261109-230241Z-64707-000000` MET, 1 selected / 1 failed; splice S2
+    (`e15451f6bdef807a`: the resolver not handed to the builder): discriminate
+    `20261109-230244Z-64844-000000` MET, 1 selected / 1 failed; control
+    `20261109-230231Z-64284-000000` VIOLATED, 1 selected / 1 passed. The pin reads the BUILT
+    resolver through `Debug`, on every lane; it does not show that the system read yields a
+    nameserver (the positive leg below).
+  - **The capture** (odin, kernel 7.2.15, a rootless loopback-only namespace with the twelve
+    public resolver addresses on `lo` and a system nameserver that does not answer; fix =
+    b3b55b5e, control = b3b55b5e + splice S1, sha-checked on the box; transcript and scripts:
+    `results/transcripts/T13p/`). Packets to public resolvers, fix against control:
+    - the `proxenos-ipc` test binary, one 10-second lookup: nameserver's port closed, 0 against
+      42; nameserver silent, 0 against 42; no nameserver listed, 0 against 84. The control's went
+      to 1.1.1.1, 8.8.8.8 and 9.9.9.9 on ports 53 and 443. The fixed build still asked the system
+      nameserver (14 packets), so the capture was measuring.
+    - the real proxd (45 s, a relay named by hostname): no nameserver listed, 0 against 1606;
+      nameserver's port closed, 0 against 0.
+  - **Stated plainly:** for the real daemon, the old build sent lookups to public resolvers only
+    when the system configuration listed no nameserver. With a nameserver that does not answer,
+    the control's resolver had the public tier configured (its log lists it) but proxd's callers
+    gave up each lookup before that tier was tried: no public packet in 45 s, nor in a 240-second
+    run. The leak in that case is shown at the resolver, by the test binary's longer lookup. The
+    fixed build sent none in any leg.
+  - **The positive leg** (the ignored
+    `the_endpoint_resolver_resolves_through_the_system_nameservers`, the fixed build on each
+    host's own network, by hand): passed on mac-dev (macOS), odin (Linux) and mjolnir (Windows).
+    With the fallback off a name resolves only if the system read yielded a nameserver.
+  - **What an operator sees** when the system has no usable nameserver: DEBUG lines from
+    `n0_dns_resolver::resolver` (`lookup failed … reason=no nameservers configured to query`)
+    and a relay that never connects. Nothing at WARN is ours; none was added.
+  - **Deviations:** no capture of the desktop app: it links no iroh resolver (`cargo tree -p
+    proxenos-app --features desktop -i n0-dns-resolver` matches no package), so the filed
+    Bounds were wrong and are corrected in the item (rr-rust-privacy-1). The real proxd ran with
+    `--backend memory` (the keyring needs the session bus, which the namespace does not share)
+    and `lan_discovery = false` (a loopback-only namespace has no multicast interface). No DNS
+    change was made on any machine (rr-rust-privacy-2).
+  - **The sweep** (`scripts/prose-grep.sh` for `dns_resolver`, `public resolver`, `public DNS`,
+    `DNS fallback`, `DnsResolver`, `system nameservers`, `resolver fallback` over `crates/`,
+    `docs/`, `ee/`, `app/src-tauri/src`, `.claude/rules`): the item's own Bounds and candidate
+    fix (the desktop app, a desktop capture): corrected here. `owed/…/t13/02`'s mention of
+    `DnsResolver::reset()`: true as written. Kernel-log `dns_resolver` lines in transcripts and
+    gortyn/phase-5's ".mesh is not a DNS name": other subjects. Every other hit is this PR's.
+  - **Merged is not deployed:** a seat or relay keeps the fallback until it runs a build that
+    holds this change (the outside-distribution list's head sentence, rr-rust-privacy-8).
+
+*Close texts (2026-11-09, release-readiness/T13q — the referenced form, as T13p's block above:
+the item below is indexed by `results/T13q.jsonl`, registered in
+`results/evidence-registry.json`. Branch `release-readiness/rust-privacy-t13-66-67` from main
+50acd12c, PR #832. The item's fate is recorded in its own header. panoptest 0.6.0-dev on
+mac-dev, suite `discriminate-ee`, on the review re-run's fix.)*
+
+- **owed/release-readiness/t13/67 — entitlementd deletes a subscription row 180 days after its paid period ends, with one stated hold**
+  - **What shipped** (rr-rust-privacy, 2fda287b, b3b55b5e, 07fd82f7, f5e6cac5 and the review re-run's fix): `store::retention`, one
+    pure rule for both rails: a row is due at its period end plus 180 days (rr-rust-privacy-4).
+    `serve` sweeps at start and daily; one `retention_sweep` log line with counts only.
+    `secure_delete` on every pooled connection, and the write-ahead log emptied after each
+    sweep and operator delete. `proxenos-entitlementd root delete <hash>`: lists, deletes with
+    `--yes`, refuses a row that entitles without `--include-live` (rr-rust-privacy-5). No
+    migration, no new dependency.
+  - **The hold** (rr-rust-privacy-9, -14): the sweep keeps a due `app_store` row that is marked
+    active and whose newest Apple-signed stamp is dated before its period end; it is counted at
+    WARN and removed with `root delete`. A subscription the service knows to be running is
+    therefore safe from a wrong host clock. The fold now stores a later period with the stamp
+    when a renewal-status notice names one on an active row (rr-rust-privacy-16, -17), so on a
+    row left active a stamp is never stored without the later period its event names. A notice
+    that names no later period still stores its stamp alone: that is the billing-retry residual
+    below.
+  - **The pins, proved to discriminate** (panoptest `discriminate-ee`, mac-dev, on the review
+    re-run's fix, `ee/` tree 5ba58f20; the runs ran on the staged tree, whose `ee/` is that
+    commit's): control `20261110-001152Z-10362-000000` VIOLATED, 11 selected / 11 passed.
+    Splices, each MET: E1 (`84aca807e522e571`: the pragma removed)
+    `20261110-001155Z-10753-000000`, 2 / 2 failed; E2 (`755fbb1067fda24d`: the sweep's log
+    truncation skipped) `20261110-001159Z-10885-000000`, 1 / 1; E3 (`364743be73e0c5e7`: the
+    hold ignores the stamp) `20261110-001203Z-11077-000000`, 2 / 2; E4 (`51fba60658cd09e1`: the
+    hold dropped) `20261110-001207Z-11305-000000`, 2 / 2; E5 (`d4b39815a9ed181b`: the deadline
+    one second late) `20261110-001209Z-11479-000000`, 2 / 2; E6 (`df510b38bef15e2f`: the live
+    refusal off) `20261110-001212Z-11629-000000`, 2 / 2; E7 (`69a70a733cc1ee86`: the
+    status-change arm only touches) `20261110-001215Z-11804-000000`, 2 / 2; E8
+    (`a8aa74ab9b491e42`: that arm revives an inactive row) `20261110-001219Z-11975-000000`,
+    1 / 1; E9 (`6c41182bbdfc5714`: `root delete`'s truncation skipped)
+    `20261110-001222Z-12189-000000`, 1 / 1; E10 (`aa2d5be8364fa6fb`: `comp remove`'s truncation
+    skipped) `20261110-001225Z-12342-000000`, 1 / 1. The bytes pins read the database file and
+    its `-wal` and find the markers before the delete. The binary-level `comp remove` test does
+    not pin that truncation (SQLite empties the log when the command's last connection closes);
+    the store-level test does, with the pool open.
+  - **The suite's own proof** (rr-rust-privacy-11): `discriminate-ee` is new in this PR. Beside
+    the control and the splices above, a filter that selects nothing reads
+    `20261110-001155Z-10660-000000` INSTRUMENT ERROR (`zero_selected`).
+  - **Residuals, accepted** (rr-rust-privacy-7, -14, -16): after a row is deleted a lapsed root
+    answers `unknown_root`, a renewal notice that arrives before the phone presents the
+    purchase is dropped, and old rebinds are no longer listed. A row whose `EXPIRED` never
+    arrived is held until the operator deletes it. Under a host clock 180 days fast, a row in
+    Apple's billing retry can be deleted once anything Apple signed at or after its period end
+    is stored on it. A resumed subscription no Apple event has reported looks ended; a row
+    judged by a stale stored period can go sooner than 180 days after the real end, never
+    later. Dated comp grants have no hold.
+  - **Three byzantion/phase-10 close claims are bounded by this item,** and that closed record
+    is not edited: a lapsed row answers `403 subscription_inactive` only until the sweep deletes
+    it, then `404 unknown_root`; once a refunded row is deleted, the stale-artifact guard for
+    its transaction is Apple's first-bind answer, no longer the row's stamp; and a cancel
+    (renewal-status) notice folds `touched` unless it names a later period than an active row
+    holds, in which case it now folds `renewed`.
+  - **Deviations:** no property test: the rule is one checked addition and one comparison,
+    covered by its table at the boundaries, the overflow and the no-period-end rows. The fold
+    changed, though the plan left it alone (rr-rust-privacy-16, from this PR's pre-check). Not
+    pinned: the one `tokio::spawn` line in `serve`, and the checkpoint-error path. No backup of
+    the database today (rr-rust-privacy-6); production's is owed t13/73. The gap a
+    renewal-status notice leaves on an inactive row predates this PR and is owed t13/76.
+  - **The sweep** (`scripts/prose-grep.sh` for `kept, not deleted`, `never deleted`, `not
+    deleted`, `never pruned`, `hard-delete`, `dead row`, `keeps answering`, `prior row`,
+    `retention`, `expired comp` over `ee/` and `docs/`): `store.rs`'s two comments and the
+    item's own text: corrected here. Migration 0002's comment ("keeping the dead row"), the
+    phase-10 PRD and `tests/entitlementd.rs`'s "the dead row keeps its history": history, true
+    of a row inside its 180 days; a migration and a closed record are never edited. The
+    release-readiness data inventory's backup and beta retention rows: corrected in this PR
+    (rr-rust-privacy-12). ADR 0028 and the free-tier PRD's `retention` hits concern relay logs
+    and the free registration row: other subjects.
+  - **Merged is not deployed:** a host deletes nothing until it runs this build; its
+    `retention_sweep` line at start shows it. Production: the future/0325 redeploy.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

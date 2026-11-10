@@ -84,6 +84,26 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
+| rr-rust-privacy-21 | 2026-11-09 | Spent. Arbiter: on #832's review delta, the in-place edits of the unmerged entries rr-rust-privacy-14 and -16 stand (an entry is immutable from its merge), the -16 row is reworded, and a review run that marks itself incomplete does not count as the PR's delta: it is run again over the whole range. | #832 |
+| rr-rust-privacy-20 | 2026-11-09 | Spent. Arbiter, applying the operator's standing approval for delta rounds after an approved first review: #832 gets one review delta. | #832 |
+| rr-rust-privacy-18 | 2026-11-09 | Operator: owed t13/76 (a renewal-status notice that overtakes a resubscribe leaves the row inactive) blocks Gate RELEASE: it is fixed before the first paid public App Store release, not before outside distribution. [§](#rr-rust-privacy-18--owed-t1376-blocks-gate-release) | #832 |
+| rr-rust-privacy-17 | 2026-11-09 | Spent. Operator: approved the README's billing-retry sentence naming two routes of the accepted residual, and the renewal-status fold applying to an active row only, with the inactive-row gap filed as owed t13/76. | #832 |
+| rr-rust-privacy-16 | 2026-11-09 | Operator: a renewal-status notification whose transaction names a later period than an active row holds folds that period with its stamp, closing the one case where a stamp was stored on an active row without the later period its event named. [§](#rr-rust-privacy-16--a-renewal-status-notification-folds-the-later-period-it-names) | #832 |
+| rr-rust-privacy-15 | 2026-11-09 | Spent. Operator: this PR gets a medium review of the whole change plus one narrow adversarial read of the deletion rule and the sweep by a fresh reader given no design history. | #832 |
+| rr-rust-privacy-14 | 2026-11-09 | Operator: the sweep holds an `app_store` row past its deadline only when it is marked active and the newest Apple-signed artifact folded into it is dated before its period end; every other due row is deleted. [§](#rr-rust-privacy-14--the-sweep-holds-a-row-only-when-apple-signed-nothing-after-its-period-end) | #832 |
+| rr-rust-privacy-13 | 2026-11-09 | Operator: before the first paid public release, production's entitlement database gets a short-retention encrypted backup, kept at most a stated number of days, and a restore drill (owed t13/73). The app presenting its purchase at launch was considered and dropped. [§](#rr-rust-privacy-13--production-gets-a-backup-and-a-restore-drill-before-the-first-paid-release) | #832 |
+| rr-rust-privacy-12 | 2026-11-09 | Spent. Operator: approved wording in the release-readiness data inventory: one sentence under the table replaces the production backup row, and the beta comp rows' retention cell states the 180-day rule. The beta subscription rows' cell was held there; its final text is rr-rust-privacy-14's. | #832 |
+| rr-rust-privacy-11 | 2026-11-09 | Arbiter: discrimination proofs for pins in the `ee/` workspace run through a new `discriminate-ee` panoptest suite, the twin of `discriminate-spike`; provisional until this PR's review round. [§](#rr-rust-privacy-11--a-discriminate-ee-suite-for-proofs-in-the-ee-workspace) | #832 |
+| rr-rust-privacy-10 | 2026-11-09 | Spent. Operator: approved the entitlementd README's no-backups paragraph as worded. | #832 |
+| rr-rust-privacy-9 | 2026-11-09 | Operator: the retention sweep never deletes an `app_store` row still marked active. Such a row past its deadline is counted at WARN and removed by the operator with `root delete`; dated comp grants stay on the clock. [§](#rr-rust-privacy-9--the-retention-sweep-never-deletes-a-row-still-marked-active) | #832 |
+| rr-rust-privacy-8 | 2026-11-09 | Operator: the outside-distribution list gains a head sentence: an item counts as done only when every artifact or host an outside user reaches runs a build that holds it. DIST-4 and DIST-5 take factual corrections only. [§](#rr-rust-privacy-8--the-outside-distribution-list-counts-an-item-done-only-when-it-is-deployed) | #832 |
+| rr-rust-privacy-7 | 2026-11-09 | Spent. Operator: after a row is pruned, three effects are accepted as stated residuals, and nothing is kept past the deadline: a renewal notice that arrives before the phone presents the purchase is dropped, a lapsed root answers `unknown_root`, and old rebinds are no longer visible. | #832 |
+| rr-rust-privacy-6 | 2026-11-09 | Operator: no backup of the entitlement database on either ring, and the host provider's backups and snapshots stay off; the README says how a lost host is recovered. This replaces an earlier, unrecorded decision to keep one rolling copy. [§](#rr-rust-privacy-6--no-backup-of-the-entitlement-database-on-either-ring) | #832 |
+| rr-rust-privacy-5 | 2026-11-09 | Operator: `root delete` refuses a row that still entitles unless a second flag is given, and the refusal states the reason and names the flag. [§](#rr-rust-privacy-5--root-delete-refuses-a-live-row-without-a-second-flag) | #832 |
+| rr-rust-privacy-4 | 2026-11-09 | Operator: a subscription row is deleted 180 days after its period end, for every row that has one, with no migration; this replaces the earlier later-of-two-dates rule. [§](#rr-rust-privacy-4--a-row-is-deleted-180-days-after-its-period-end) | #832 |
+| rr-rust-privacy-3 | 2026-11-09 | Operator: the mesh endpoint's name resolution is normative text, a mesh-rules headline and an invariants bullet: system nameservers only, iroh's public resolver fallback off, a system resolver failure a resolution failure. [§](#rr-rust-privacy-3--the-mesh-endpoint-resolves-names-through-the-system-nameservers-only) | #832 |
+| rr-rust-privacy-2 | 2026-11-09 | Spent. Operator: the proof for owed t13/66 is the Linux capture on odin. macOS and Windows rest on the all-lane pin plus a test run by hand on one seat of each OS, showing the fixed build resolves a name through the system's nameservers; no machine's DNS is changed for a proof. | #832 |
+| rr-rust-privacy-1 | 2026-11-09 | Spent. Operator: greenlit the plan for owed t13/66 and t13/67 as one PR into main carrying both items. The desktop-app capture is replaced by the fact that the app links no resolver. | #832 |
 | rr-android-s0-5 | 2026-11-09 | Operator: the Android sessions build on main, not on the release integration branch. The one session that must edit the iOS app as built runs on that branch and ends with a single PR into main carrying only its fixture and vector files and their Rust tests. [§](#rr-android-s0-5--the-android-sessions-build-on-main-and-one-sessions-test-files-cross-from-the-beta-branch-once) | #831 |
 | rr-android-s0-2 | 2026-11-09 | Operator: a root key made on a sideloaded Android build is the user's own risk; it may not survive a move to the Google Play build, and the session plan does not change for it. [§](#rr-android-s0-2--a-root-made-on-a-sideloaded-android-build-is-throwaway) | #831 |
 | rr-android-s0-1 | 2026-11-09 | Operator: greenlit the Android root app's design plan. The ceremony logic is a shared Rust crate under the gate, not a Kotlin port; the first build's key uses a time window opened by one prompt, to be ruled again after two device tests; the first build has no subscription and no network permission; the warning and loss text is approved as drafted. [§](#rr-android-s0-1--the-android-root-app-a-shared-rust-ceremony-crate-a-time-window-key-for-now-no-network-in-the-first-build) | #831 |
@@ -482,6 +502,127 @@ Field meanings:
 - **Lands in:** #NNN
 - **Supersedes:** none | <id>
 -->
+
+### rr-rust-privacy-18 — owed t13/76 blocks Gate RELEASE
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Which gate does owed t13/76 block (a renewal-status notice that overtakes a lapsed subscriber's purchase notice leaves the row inactive): outside distribution, the first paid public release, or none?
+- **Decision:** Gate RELEASE: it is fixed before the first paid public App Store release. It is not a line before outside distribution.
+- **Why:** The operator picked the recommended option and gave no reasons of their own. The reasons on record are the builder's: no paying customer exists before the release, and a beta tester who hits it taps Restore.
+- **Lands in:** #832
+- **Supersedes:** none
+
+### rr-rust-privacy-16 — a renewal-status notification folds the later period it names
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The local pre-check found that rr-rust-privacy-14's hold compares Apple's stamp with the row's stored period end, and the stored period can lag: a renewal-status notification was folded as a touch, storing its stamp without the later period it carried. A renewed, paid subscription whose renewal notice was not folded yet could then be deleted. Change the fold, weaken the stated promise, or leave such an event unstamped?
+- **Decision:** Change the fold: a fresher renewal-status notification carrying a later period is folded as a renewal, on an active row only. The fold change was one commit before the first push; the active-row limit came from this PR's review and was approved under rr-rust-privacy-17. An inactive row is only touched, as before: this type never revives a row Apple ended. The README's wording of the hold was approved with it: the promise is stated for a subscription the service knows to be running, and two cases it cannot protect are named (a resume no Apple event has reported, and a row judged by a stale stored period).
+- **Why:** The operator approved the commit without adding reasons. The reasons on record are the builder's: it removes the cause (a stamp stored without its period), and a lost renewal notice then heals at the next renewal-status change too, not only at the next renewal or when the phone presents the purchase.
+- **Lands in:** #832
+- **Supersedes:** rr-rust-privacy-14 (in part: the fold is changed)
+
+### rr-rust-privacy-14 — the sweep holds a row only when Apple signed nothing after its period end
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** partly superseded by rr-rust-privacy-16
+- **Question:** rr-rust-privacy-9's hold read the active mark alone. The subscribe route marks an ended row active again when the same root presents a strictly newer, unrevoked copy of the same purchase, so such a row would be held indefinitely, and a root's holder could cause it on purpose. Keep the hold as ruled, narrow it, or change the bind path?
+- **Decision:** Narrow the hold: marked active AND the newest Apple-signed artifact dated before the period end. A row with no stamp stays held. The bind path and the fold are not changed. Accepted residual: under a host clock 180 or more days fast, a row in Apple's billing retry can be deleted once the service has stored anything Apple signed about it at or after its period end (the phone presenting again, or a renewal-status change, for example), and returns by Restore.
+- **Why:** The operator picked the recommended option and gave no reasons of their own. The reasons on record are the builder's argument, its code claims confirmed by the arbiter's fact check: Apple does not sign in the future, so a period that has not really ended has only in-period stamps and its row is held under any host clock; an artifact dated at or after the period end shows, by Apple's clock, that the period ended unrenewed.
+- **Lands in:** #832
+- **Supersedes:** rr-rust-privacy-9 (in part: which rows are held)
+
+### rr-rust-privacy-13 — production gets a backup and a restore drill before the first paid release
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** With no backup on either ring, how is a lost or wrongly deleted production row recovered once subscriptions are paid?
+- **Decision:** Before the first paid public release, production's entitlement database gets a short-retention encrypted backup, kept at most a stated number of days, and a restore drill that proves a backup restores (owed t13/73). The beta ring stays without a backup. The app presenting its purchase by itself at launch was considered and dropped.
+- **Why:** The operator gave no reasons of their own. The facts and reasons on record are the coordinator's, offered with the options: the phone presents a purchase again only on Restore or at a renewal seen with its subscription screen open, and the service cannot rebuild a row without the transaction id the lost database held. The launch-time presentation was dropped because a bind needs the root's signature: a Face ID prompt and a service contact at every launch.
+- **Lands in:** #832
+- **Supersedes:** rr-rust-privacy-6 (in part: production before the first paid release)
+
+### rr-rust-privacy-11 — a discriminate-ee suite for proofs in the ee workspace
+
+- **Date:** 2026-11-09
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** No panoptest suite reached the `ee/` workspace, so owed t13/67's splices could not be proved in the required form. Add a suite, or close on hand-run reds?
+- **Decision:** Add `discriminate-ee`, the twin of `discriminate-spike`, and one line for it in the testing skill; prove the suite on first use (a control, a splice, an empty selection). Provisional until this PR's review round.
+- **Why:** A discrimination proof must be a cited panoptest run, and the per-workspace twin already had a precedent.
+- **Lands in:** #832
+- **Supersedes:** none
+
+### rr-rust-privacy-9 — the retention sweep never deletes a row still marked active
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** partly superseded by rr-rust-privacy-14
+- **Question:** The retention sweep judges rows by the host clock and deletes with `secure_delete`. A clock 180 days or more ahead would make every dated row look long-ended, with no backup to restore from and no way for a subscriber's row to return but the subscriber's own Restore. Should the sweep guard against that, and how?
+- **Decision:** The sweep never deletes an `app_store` row still marked active. A row past its deadline in that state is counted in the sweep's log line at WARN, and the operator removes it with `root delete`. Dated comp grants get no such guard. No owed item for having the sweep ask Apple about such a row.
+- **Why:** A row turns inactive only on an Apple-signed expiry or refund or on a rebind, so no clock error can delete a row that nothing ended. The cost is one stated exception to rr-rust-privacy-4's ceiling: a row whose expiry notice never arrived stays until the operator deletes it.
+- **Lands in:** #832
+- **Supersedes:** rr-rust-privacy-4 (in part: the ceiling holds for every row except an `app_store` row still marked active)
+
+### rr-rust-privacy-8 — the outside-distribution list counts an item done only when it is deployed
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Merging a fix does not make a published statement true on a host still running an older build. Where does the deploy condition live in the outside-distribution list?
+- **Decision:** One sentence at the head of the list: an item counts as done only when every artifact or host an outside user reaches runs a build that holds it. No deploy clause on each line; DIST-4 and DIST-5 take factual corrections only.
+- **Why:** The operator gave no reasons of their own. The reason on record is the arbiter's, offered with the option: the same gap applies to every line of the list, so one sentence covers them all.
+- **Lands in:** #832
+- **Supersedes:** none
+
+### rr-rust-privacy-6 — no backup of the entitlement database on either ring
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** partly superseded by rr-rust-privacy-13
+- **Question:** What backup does the entitlement database get, and how often is it replaced?
+- **Decision:** None, on either ring, and the host provider's backups and snapshots stay off. The README says so and says how a lost host is recovered. This replaces an earlier decision, never recorded here, to keep one rolling copy.
+- **Why:** The operator's own consideration was that paid subscriptions can be rebuilt without a backup if needed. The builder and the arbiter added that a backup would keep rows the service has already deleted.
+- **Lands in:** #832
+- **Supersedes:** none
+
+### rr-rust-privacy-5 — root delete refuses a live row without a second flag
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Should the operator's delete-by-root command delete a row that still entitles once the confirming flag is given, with a warning, or refuse it without a second flag?
+- **Decision:** Refuse without a second flag. Run without it, the command says why it refused and which flag is required.
+- **Why:** not recorded.
+- **Lands in:** #832
+- **Supersedes:** none
+
+### rr-rust-privacy-4 — a row is deleted 180 days after its period end
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** partly superseded by rr-rust-privacy-9
+- **Question:** The retention rule was first stated as 180 days after the later of the period end and the day the row went inactive. The store has no column for that day; its last-write stamp moves on later Apple events about an ended subscription. Which clock does the rule read?
+- **Decision:** The period end alone: a row is deleted 180 days after its period end, for every row that has one. No migration. A row that expired after Apple's billing retry is deleted up to about 60 days sooner than under the earlier rule.
+- **Why:** It is the one option without a migration where the published 180 days is a ceiling.
+- **Lands in:** #832
+- **Supersedes:** none
+
+### rr-rust-privacy-3 — the mesh endpoint resolves names through the system nameservers only
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Owed t13/66 turns off iroh's public DNS resolver fallback in the mesh endpoint. Should that rule also be normative text (a headline in the mesh rules and a bullet in the invariants), or code and its pinning test only?
+- **Decision:** Normative text, with the proposed sentence taken as worded: the endpoint resolves names through the system's nameservers only, the public resolver fallback is off, and a system resolver failure is a resolution failure. Any other word added to either file goes back to the operator.
+- **Why:** The reason given with the option: an iroh version move could turn the default back on. The pin would catch that, and the text says why the fallback must stay off.
+- **Lands in:** #832
+- **Supersedes:** none
 
 ### rr-android-s0-5 — the Android sessions build on main, and one session's test files cross from the beta branch once
 
