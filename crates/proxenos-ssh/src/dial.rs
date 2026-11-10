@@ -814,6 +814,37 @@ mod relay_tests {
         }
     }
 
+    /// Arming the watch leaves stdout's pipe BLOCKING. `O_NONBLOCK` lives on
+    /// the open file the stdout worker writes through, so a registration that
+    /// set it (tokio's checked `Sender::from_owned_fd` does) would turn a
+    /// write into a pipe ssh is slow to drain into a `WouldBlock` failure and
+    /// end a healthy session. The unchecked constructor's docs leave the mode
+    /// to the caller, so this pins it rather than trusting a later tokio. The
+    /// probe is a dup: same open file, same flags.
+    #[tokio::test]
+    async fn arming_the_watch_leaves_the_pipe_blocking() {
+        let blocking = |fd: &std::os::fd::OwnedFd| {
+            !rustix::fs::fcntl_getfl(fd)
+                .unwrap()
+                .contains(rustix::fs::OFlags::NONBLOCK)
+        };
+        let (reader, writer) = pipe();
+        let probe = writer.try_clone().unwrap();
+        assert!(blocking(&probe), "a fresh pipe starts blocking");
+        let watch = tokio::spawn(stdout_reader_gone(Some(writer)));
+        tokio::time::sleep(SETTLE).await;
+        assert!(!watch.is_finished(), "fired with a live reader");
+        assert!(
+            blocking(&probe),
+            "arming the watch set O_NONBLOCK on stdout's open file"
+        );
+        drop(reader);
+        tokio::time::timeout(PATIENCE, watch)
+            .await
+            .expect("the reader's close was never reported")
+            .unwrap();
+    }
+
     /// A healthy reader is never mistaken for a gone one: writable edges from
     /// a draining reader are cleared and awaited again, and a full pipe with
     /// its reader alive (a slow ssh) reports nothing. Then the same watch
