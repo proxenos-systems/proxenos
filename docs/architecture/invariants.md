@@ -3753,7 +3753,8 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   (the allowed set is unchanged); the two flagged deps are `seccompiler`
   (guest-entrypoint-only, x86_64) and `nix =0.29.0` (default-features off —
   libcgroups' `add_task` takes `nix::unistd::Pid`; zero new compiled code).
-  The VMM binary is an external process and version-pinned (`v1.16.x`);
+  The VMM binary is an external process and version-pinned (`v1.16.x`, floor
+  `v1.16.2`: GHSA-48ww-rqpp-2mgm);
   since 2026-10-01 Linux bundles and the release AppImage carry the pinned
   upstream release beside `proxd` (ADR 0023 decision 7, as built;
   sha256-pinned by the fetch script in `assets/firecracker-vmm/`). Resolution is

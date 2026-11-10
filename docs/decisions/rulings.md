@@ -84,6 +84,7 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
+| rr-fc-version-floor-1 | 2026-11-10 | Operator: the daemon's startup probe and `proxenos-doctor` raise the accepted Firecracker VMM floor to v1.16.2 now, and invariants.md's pin sentence states that floor beside the unchanged `v1.16.x` line, naming GHSA-48ww-rqpp-2mgm. Arbiter: a pre-release at the floor (`v1.16.2-dev`) is refused, and 1.17.x stays refused. [§](#rr-fc-version-floor-1--firecrackers-accepted-floor-is-v1162-and-the-invariants-say-so) | #842 |
 | rr-owed-t13-80-2 | 2026-11-09 | Operator: website PR #4's beta subscription-records row keeps its wording, deletion on request included; before owed t13/80's fix, a deletion request on any entitlement host, every one on a beta host, is done by hand with the procedure written in that item. No runbook step, no backport to beta-2, no separate owed item. [§](#rr-owed-t13-80-2--a-deletion-request-before-owed-t1380s-fix-uses-its-by-hand-procedure) | #834 |
 | rr-owed-t13-80-1 | 2026-11-09 | Operator: owed t13/80 (a deletion request misses a moved subscriber's older row) is filed at severity medium, the fix not built, and blocks Gate RELEASE: it is fixed before the first paid public App Store release, whose privacy text promises deletion on request. Website PR #4 is not held for it. [§](#rr-owed-t13-80-1--owed-t1380-blocks-gate-release) | #834 |
 | rr-rust-privacy-21 | 2026-11-09 | Spent. Arbiter: on #832's review delta, the in-place edits of the unmerged entries rr-rust-privacy-14 and -16 stand (an entry is immutable from its merge), the -16 row is reworded, and a review run that marks itself incomplete does not count as the PR's delta: it is run again over the whole range. | #832 |
@@ -504,6 +505,17 @@ Field meanings:
 - **Lands in:** #NNN
 - **Supersedes:** none | <id>
 -->
+
+### rr-fc-version-floor-1 — Firecracker's accepted floor is v1.16.2, and the invariants say so
+
+- **Date:** 2026-11-10
+- **Decided by:** operator (raise the floor now; the invariants sentence states it); arbiter (a pre-release at the floor is refused; 1.17.x stays refused)
+- **Status:** in force
+- **Question:** Firecracker v0.23.0 through v1.16.1 carry CVE-2026-122192 / GHSA-48ww-rqpp-2mgm, a guest access to the Firecracker process's memory, reported as an escape, fixed in v1.16.2. It needs a VM restored from a snapshot with the File memory backend and a balloon or virtio-mem device. Our VMs meet none of those conditions, so any change here is hardening. Bundles already ship v1.16.2, but the daemon's startup probe and `proxenos-doctor` accepted any `v1.16.` release, so a host-supplied v1.16.0 or v1.16.1 passed. Two things were asked. First, should the accepted floor be raised to v1.16.2 now, filed as an owed item, or left alone? Second, should the normative Firecracker paragraph in `docs/architecture/invariants.md`, which says only that the VMM is version-pinned to `v1.16.x`, state the floor?
+- **Decision:** The floor is raised now in both the probe and the doctor, which keep lockstep copies of the check. The invariants sentence reads version-pinned to `v1.16.x` with floor `v1.16.2`, naming GHSA-48ww-rqpp-2mgm; nothing else in the paragraph changes. The arbiter ruled the two details while greenlighting the plan: a pre-release at the floor such as `v1.16.2-dev` is refused, while one above it (`v1.16.4-dev`) still passes, and a 1.17.x release stays refused.
+- **Why:** The operator picked the options and gave no reasons of their own. On the first point the arbiter had recommended an owed item; the operator chose to fix it now. The reasons on record for the two details are the arbiter's: SemVer puts a 1.16.2 pre-release before 1.16.2, so it may lack the fix, and a new release line is its own flagged decision. The reason for the sentence is the builder's: the normative text should say what the probe now refuses.
+- **Lands in:** #842
+- **Supersedes:** none
 
 ### rr-owed-t13-80-2 — a deletion request before owed t13/80's fix uses its by-hand procedure
 
