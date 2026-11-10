@@ -10,6 +10,7 @@
 
 use std::time::Duration;
 
+use proxenos_audit::AuditQuery;
 use proxenos_ipc::Connection;
 use proxenos_proto::sandbox_control::SandboxControlFrame;
 use proxenos_proto::sandbox_control::sandbox_control_frame::Body as ScfBody;
@@ -263,10 +264,27 @@ async fn the_slot_reaches_the_guest_as_tag_21_until_unregistered() {
         answer.is_empty(),
         "an unregistered sandbox is dropped unanswered"
     );
+    // Every denied row in the rig's log, attributed to a sandbox or not: only
+    // the first refusal's.
+    let denied = rig
+        .audit
+        .query(AuditQuery {
+            event_kind: Some("network.connection_denied".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        denied.len(),
+        1,
+        "the unregistered CONNECT writes no denied row, attributed or not"
+    );
+    // ...and that one row is the first refusal's, so a lost first row plus a
+    // stray second row cannot also count to one.
     assert_eq!(
         denial_reasons(&rig, a.sandbox).await,
         ["destination_not_in_policy"],
-        "the unregistered CONNECT writes no denied row (only the first refusal's)"
+        "the one denied row is the first refusal's"
     );
 
     channel
