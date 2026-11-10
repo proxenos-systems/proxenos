@@ -50,7 +50,9 @@ admitted set with confirmation words). The loopback dress rehearsal rig is
       survives its binary swap).
 - [ ] Phone runs the B3 build ON THE REAL DEVICE: run
       `ios/mesh-cert-ffi/build-ios.sh` (the xcframework is a gitignored
-      build artifact), then deploy via Xcode to the iPhone. All prior B3
+      build artifact; without cargo-about on PATH, set
+      `PROXENOS_ALLOW_NO_LICENCES=1` for this build of the operator's own
+      phone, rr-licence-texts-36), then deploy via Xcode to the iPhone. All prior B3
       testing was simulator — this is the first real Secure-Enclave +
       Face-ID exercise.
 - [ ] Bitwarden vault UNLOCKED before any SSH (a locked vault presents as
