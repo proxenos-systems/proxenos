@@ -295,8 +295,8 @@ LM Studio is the proven local engine there.
 | Windows | `protoc` on `PATH`; system Z3 only if building `proxenos-prover` |
 
 One Linux *runtime* prerequisite is separate from the build: the virtualized
-(micro-VM) tier runs an external `firecracker` binary (v1.16.x — version-checked at
-daemon startup, checksum-verified at install; resolved via
+(micro-VM) tier runs an external `firecracker` binary (v1.16.2 or a later v1.16.x —
+version-checked at daemon startup, checksum-verified at install; resolved via
 `PROXENOS_FIRECRACKER_BINARY`, then the daemon config's `firecracker_binary`, then
 `PATH`). Recipes and the CLI request this virtualized tier by default; without the
 binary — or without `/dev/kvm` — a micro-VM launch refuses with a typed error. The

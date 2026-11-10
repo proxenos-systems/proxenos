@@ -54,6 +54,38 @@ twice ever; no released build produces it"), it goes into the Warrant line and t
 recommendation is rewritten to follow it, never left standing above it as a
 footnote.
 
+**A check on what third parties publish about their packages answers three
+more lines, though the repo could remove it later.** A dependency's metadata,
+its packaging, its licence and notice files, and what an upstream tool reports
+about them vary without limit and change on someone else's schedule, so a
+check over them does not converge the way a check on our own code does. Before
+any design:
+
+- **Worst case if we take it as published:** what happens, who notices, and
+  how long the fix takes once someone reports it.
+- **What a comparable project does:** one named project of similar shape, read
+  from its repository, with its mechanism's size.
+- **What it costs to keep:** how often it would have failed a PR over the last
+  60 days of real changes, and who must act when it does.
+
+Gate only a deal breaker: an outcome that a day or two cannot cure once it is
+reported, such as an unacceptable licence in what we ship. For anything else
+the default is to take it as published, print a report that blocks nobody, and
+fix on report. A plan that builds a gate anyway puts that choice to the
+operator with the no-gate option beside it.
+
+This rule never lowers a security or privacy matter: those keep their own
+severity, and their fix takes priority. How our code handles untrusted input
+at run time (a peer's message, a relay's frame, a service's response) is our
+own code and is outside this rule, as is every check on our own code and
+formats.
+
+**Why:** the third-party licence checker (#833) grew to 986 lines, 65
+hand-kept entries and five review rounds on the PR before anyone asked. The
+closest comparable project does the job in about 150 lines, and cargo-deny
+already gated unacceptable licences for the Rust crates of the main workspace
+and `ee/`.
+
 A prescription in a kickoff or a `future/NNNN` note is a hypothesis, not a
 warrant. Any kickoff that prescribes an item, inside a session plan or not,
 carries that item's Warrant line with the evidence behind its answers (the

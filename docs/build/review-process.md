@@ -28,8 +28,9 @@ severity floor and ONE rule-level lens. Only an answer of exactly `CLEAN` is
 a clean round; an empty or malformed one is void. A MAJOR stops the loop and
 goes to the operator; minors are fixed and committed before round 2.
 
-A PR touching docs/decisions/rulings.md: the pre-check's lens includes a
-privacy read of each added or corrected entry (rule 4).
+A PR touching docs/decisions/rulings.md or docs/decisions/pending/: the
+pre-check's lens includes a privacy read of each added or corrected entry
+(rule 4).
 
 **Why `medium` wherever findings are applied or posted.** The CLI's recipes
 (read from the binary the review job pins, 2.1.293): `low` targets min(files
@@ -45,6 +46,16 @@ report only behaviour, security or documented-contract defects; wording, line
 width, comment polish and restatements of settled findings are not findings;
 an empty list is a valid result. A super-minor is dropped, not fixed and not
 tracked.
+
+**Findings about third-party packaging and metadata.** A finding about how we
+handle what third parties publish about their packages (a dependency's
+metadata, packaging, licence or notice files, or an upstream tool's report on
+them) that nothing we ship reaches today is fixed if the fix is small, or
+filed as an owed item. It is not a MAJOR and never extends a cap, unless it
+would be a deal breaker if it fired (plan-template §Warrant). A security or
+privacy finding is never covered by this paragraph, and neither is how our
+code handles untrusted input at run time. "Passes silently" says how such a
+defect would be noticed, not how bad it is.
 
 **The closed-phase question** rides every on-demand review: the request in
 `claude-code-review.yml` asks whether the diff weakens or contradicts any

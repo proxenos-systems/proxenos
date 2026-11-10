@@ -9,7 +9,7 @@
 //! The functions here are the CLI's whole logic — main.rs only parses args
 //! and prints — so the round-trip tests drive this module, not a subprocess.
 
-use crate::store::{Rail, SqliteSubscriptionRepo, StoreError, Subscription};
+use crate::store::{CompDelete, Rail, SqliteSubscriptionRepo, StoreError, Subscription};
 
 /// A comp grant's end: open-ended or a dated exclusive bound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,8 +99,12 @@ pub async fn list(repo: &SqliteSubscriptionRepo) -> Result<Vec<Subscription>, Co
 
 /// Revoke a root's comp grants (hard delete — see the store docs). Returns
 /// the number of rows removed (0 = nothing to remove; not an error, the
-/// operator's intent is already true).
-pub async fn remove(repo: &SqliteSubscriptionRepo, root_pub_hash: &str) -> Result<u64, CompError> {
+/// operator's intent is already true) and whether the write-ahead log was
+/// emptied behind the delete.
+pub async fn remove(
+    repo: &SqliteSubscriptionRepo,
+    root_pub_hash: &str,
+) -> Result<CompDelete, CompError> {
     let hash = normalize_hash_hex(root_pub_hash).ok_or(CompError::BadHash)?;
     Ok(repo.delete_comp_rows(&hash).await?)
 }
@@ -180,8 +184,8 @@ mod tests {
         .await
         .expect("seed app_store row");
 
-        assert_eq!(remove(&repo, &hash).await.expect("remove"), 1);
-        assert_eq!(remove(&repo, &hash).await.expect("idempotent"), 0);
+        assert_eq!(remove(&repo, &hash).await.expect("remove").rows, 1);
+        assert_eq!(remove(&repo, &hash).await.expect("idempotent").rows, 0);
         let rows = repo.rows_for_root(&hash).await.expect("rows");
         assert_eq!(rows.len(), 1, "the app_store row survives");
         assert_eq!(rows[0].rail, Rail::AppStore);

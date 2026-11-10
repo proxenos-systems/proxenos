@@ -15,6 +15,7 @@ mod egress_seams;
 mod egress_uds;
 mod exec_stop;
 mod exec_wall_clock;
+mod fc_version_floor_proptest;
 mod firecracker;
 mod guest_mount_path_proptest;
 mod guest_mount_path_table;

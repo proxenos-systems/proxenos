@@ -91,10 +91,10 @@ pub enum SandboxError {
     /// [`SandboxKindRequest::NativeVm`](crate::SandboxKindRequest::NativeVm)
     /// floor on a host where the separate-kernel tier is absent. The
     /// string names the missing prerequisite (no KVM, no firecracker
-    /// binary, version mismatch) and the remedy. A typed refusal by
-    /// design — never a silent container downgrade (ADR 0008:
-    /// degraded hosts are observable). Maps to the `unavailable`
-    /// wire code, unlike [`FeatureUnsupported`].
+    /// binary, a version outside the pinned line or below its floor)
+    /// and the remedy. A typed refusal by design — never a silent
+    /// container downgrade (ADR 0008: degraded hosts are observable).
+    /// Maps to the `unavailable` wire code, unlike [`FeatureUnsupported`].
     ///
     /// [`FeatureUnsupported`]: SandboxError::FeatureUnsupported
     #[error("isolation tier unavailable: {0}")]

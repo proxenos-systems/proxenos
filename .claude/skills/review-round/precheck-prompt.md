@@ -34,4 +34,7 @@ behaviour say what the other platforms do in the same state?
     fix: <one line>
 
 MAJOR = a behaviour or security defect, or a broken documented contract.
+Before rating a finding about how we handle what third parties publish about
+their packages, read the third-party paragraph in docs/build/review-process.md
+and rate by it.
 Nothing else: no summary, no praise, no style notes.

@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Runs INSIDE `unshare -Urnm`: a loopback-only network namespace with the public
+# resolvers' addresses on lo, a system nameserver that does not answer, and a
+# capture on lo. Usage: ns.sh <label> <closed|silent|empty> <driver...>
+set -u
+W=$HOME/fleet/rr-rust-privacy-capture
+label=$1; mode=$2; shift 2
+V4="1.1.1.1 1.0.0.1 8.8.8.8 8.8.4.4 9.9.9.9 149.112.112.112"
+V6="2606:4700:4700::1111 2606:4700:4700::1001 2001:4860:4860::8888 2001:4860:4860::8844 2620:fe::fe 2620:fe::9"
+ip link set lo up
+for a in $V4; do ip addr add "$a/32" dev lo; done
+for a in $V6; do ip -6 addr add "$a/128" dev lo nodad; done
+ip addr add 192.0.2.53/32 dev lo
+R=$(mktemp); chmod 644 "$R"
+case "$mode" in
+  closed) echo "nameserver 192.0.2.53" > "$R" ;;
+  silent) echo "nameserver 192.0.2.53" > "$R"
+          python3 -c 'import socket,time
+s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); s.bind(("192.0.2.53",53))
+while True: s.recvfrom(4096)' & SINK=$! ;;
+  empty)  : > "$R" ;;
+esac
+mount --bind "$R" "$(readlink -f /etc/resolv.conf)" || { echo "$label: could not replace resolv.conf"; exit 9; }
+mkdir -p "$W/cap"
+tcpdump -Z root -i lo -U -nn -w "$W/cap/$label.pcap" '(port 53 or port 853 or port 443)' 2>"$W/cap/$label.tcpdump.err" & TD=$!
+sleep 2
+timeout 60 "$@" > "$W/cap/$label.driver.log" 2>&1; drc=$?
+sleep 2; kill -INT $TD 2>/dev/null; wait $TD 2>/dev/null
+[ -n "${SINK:-}" ] && kill $SINK 2>/dev/null
+tcpdump -nn -r "$W/cap/$label.pcap" > "$W/cap/$label.txt" 2>/dev/null
+pub=$(grep -cE ' > (1\.1\.1\.1|1\.0\.0\.1|8\.8\.8\.8|8\.8\.4\.4|9\.9\.9\.9|149\.112\.112\.112|2606:4700:4700::1111|2606:4700:4700::1001|2001:4860:4860::8888|2001:4860:4860::8844|2620:fe::fe|2620:fe::9)\.(53|853|443)[: ]' "$W/cap/$label.txt")
+sys=$(grep -cE ' > 192\.0\.2\.53\.53[: ]' "$W/cap/$label.txt")
+echo "CAPTURE $label mode=$mode driver_exit=$drc packets_to_public_resolvers=$pub packets_to_system_nameserver=$sys total_packets=$(wc -l < "$W/cap/$label.txt") resolv=$(tr '\n' ';' < /etc/resolv.conf)"

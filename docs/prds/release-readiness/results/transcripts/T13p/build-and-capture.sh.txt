@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Runs on odin, under fleet-lock, in ~/fleet/proxenos (the promoted tree).
+set -uo pipefail
+W=$HOME/fleet/rr-rust-privacy-capture
+F=crates/proxenos-ipc/src/transport.rs
+GOOD=91a12c67fc803db3d8b3e02d88999dbd88404a3c93a33eec27ebc95848692a32
+BAD=aca993e63af17c88daa6141a8815848c01bd6839801c0fa2c31470bd8d7122c6
+sha() { sha256sum "$1" | cut -d' ' -f1; }
+ipc_bin() { cargo test --locked -p proxenos-ipc --features mesh --lib --no-run --message-format=json 2>/dev/null | python3 -c 'import sys,json
+for l in sys.stdin:
+    try: m=json.loads(l)
+    except Exception: continue
+    if m.get("reason")=="compiler-artifact" and m.get("executable") and m["target"]["name"]=="proxenos_ipc" and m["profile"]["test"]: print(m["executable"])' | tail -1; }
+build() { # label
+  cargo build --locked -p proxenos-daemon --bin proxd 2>&1 | tail -2
+  cp target/debug/proxd "$W/proxd-$1"
+  b=$(ipc_bin); [ -n "$b" ] || { echo "no ipc test binary"; exit 3; }
+  cp "$b" "$W/ipc-$1"; echo "BUILT $1: proxd $(sha "$W/proxd-$1" | cut -c1-16) ipc-test $(sha "$W/ipc-$1" | cut -c1-16)"
+}
+echo "HOST $(hostname -s) kernel $(uname -r) $(rustc --version) tcpdump $(tcpdump --version 2>&1 | head -1)"
+echo "TREE transport.rs $(sha $F)"; [ "$(sha $F)" = "$GOOD" ] || { echo "tree is not the unspliced head"; exit 2; }
+build fix
+T=transport::tests::the_endpoint_resolver_resolves_through_the_system_nameservers
+echo "== POSITIVE LEG on odin's own network (fix build)"
+"$W/ipc-fix" --ignored --exact $T --nocapture 2>&1 | grep -E "resolved to|test result|panicked" | cut -c1-200
+echo "== SPLICE S1 on the box"
+git apply "$W/S1.patch" && echo "spliced transport.rs $(sha $F)"
+if [ "$(sha $F)" = "$BAD" ]; then build control; else echo "SPLICE SHA MISMATCH"; fi
+git apply -R "$W/S1.patch"; echo "restored transport.rs $(sha $F)"; [ "$(sha $F)" = "$GOOD" ] || { echo "RESTORE FAILED"; exit 4; }
+[ -x "$W/ipc-control" ] || exit 5
+echo "== CAPTURES (driver: the ipc test binary, same test, loopback-only namespace)"
+for mode in closed silent empty; do for who in fix control; do
+  unshare -Urnm bash "$W/ns.sh" "ipc-$who-$mode" "$mode" "$W/ipc-$who" --ignored --exact $T --nocapture 2>&1 | grep CAPTURE
+done; done
+echo "== DRIVER LOG LINES (fix, closed)"; grep -E "panicked|nameserver|resolve|Dns|dns" "$W/cap/ipc-fix-closed.driver.log" | cut -c1-260 | head -6
+echo "== DRIVER LOG LINES (fix, empty)"; grep -E "panicked|nameserver|resolve|Dns|dns" "$W/cap/ipc-fix-empty.driver.log" | cut -c1-260 | head -6
+echo "DONE"
