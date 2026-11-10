@@ -274,6 +274,8 @@ const LINT = [
     [`${PENDING}/x.md:3: a row has three cells`]],
   ['not one id', { 'x.md': frag([['rr-i', '2026-11-09']]) }, [`${PENDING}/x.md:3: \`rr-i\` is not one ruling id`]],
   ['a bad date', { 'x.md': frag([['rr-i-1', '11/09']]) }, [`${PENDING}/x.md:3: \`11/09\` is not a YYYY-MM-DD date`]],
+  ['a mistyped later heading', { 'x.md': `${frag([['rr-i-2', '2026-11-09'], ['rr-i-1', '2026-11-09']], ['rr-i-2'])}\n### rr-i-1 - t\n` },
+    [`${PENDING}/x.md:12: a heading is`]],
   ['a section with no row', { 'x.md': `${frag([['rr-i-1', '2026-11-09']])}\n${section('rr-i-2', '2026-11-09')}` },
     [`${PENDING}/x.md:5: section \`rr-i-2\` has no row`]],
   ['a section dated unlike its row', { 'x.md': GOOD.replace('- **Date:** 2026-11-09', '- **Date:** 2026-11-08') },

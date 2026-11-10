@@ -1623,11 +1623,12 @@ export function readLedgerAt(head, cwd = REPO_ROOT) {
 export function readFragmentsAt(head, cwd = REPO_ROOT) {
   let names;
   try {
-    names = execFileSync('git', ['ls-tree', '--name-only', `${head}:${PENDING_DIR}`], { cwd, stdio: ['ignore', 'pipe', 'ignore'] }).toString();
+    // -z: an unquoted name, so a non-ASCII one reaches `git show` as spelled.
+    names = execFileSync('git', ['ls-tree', '-z', '--name-only', `${head}:${PENDING_DIR}`], { cwd, stdio: ['ignore', 'pipe', 'ignore'] }).toString();
   } catch {
     return [];
   }
-  return names.split('\n').filter((n) => n.endsWith('.md') && n !== 'README.md')
+  return names.split('\0').filter((n) => n.endsWith('.md') && n !== 'README.md')
     .map((name) => ({ name, text: execFileSync('git', ['show', `${head}:${PENDING_DIR}/${name}`], { cwd, maxBuffer: 64 * 1024 * 1024 }).toString() }));
 }
 

@@ -60,6 +60,8 @@ export function parseRulingsFragment(text) {
   for (; i < lines.length; i += 1) {
     const m = lines[i].match(SECTION);
     if (!m) {
+      // A mistyped heading would otherwise ride inside the section above, unchecked.
+      if (lines[i].startsWith('#')) return { error: 'a heading is `### <id> — <title>` (an em dash)', line: i + 1 };
       if (sections.length > 0) sections[sections.length - 1].lines.push(lines[i]);
       else if (lines[i].trim()) return { error: 'after the table, only `### <id> — <title>` sections', line: i + 1 };
       continue;
