@@ -599,9 +599,11 @@ pins don't move and no relay restarts.
 The live database starts over **empty**, holding only the house root's
 `--until never` comp row. The old database, with the rehearsal rows, leaves
 the host as the **archive** (kept until the release, then deleted). No backup
-is taken afterwards ("No backups" above). Production is down for the few
-minutes of steps 2–5: vouchers refuse, seats retry, and every seat keeps its
-cached seven-day voucher meanwhile.
+is taken afterwards: the database is not backed up today, and production's
+backup comes only with `owed/release-readiness/t13/73` ("No backups", under
+Retention and deletion). Production is down for the few minutes of steps 2–5:
+vouchers refuse, seats retry, and every seat keeps its cached seven-day
+voucher meanwhile.
 
 The operator runs this on the host (`49.13.74.86`). Every compose command
 names production's project and file, as Runbook 4 asks: `<P>` and `<F>` are
