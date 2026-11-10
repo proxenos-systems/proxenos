@@ -526,6 +526,16 @@ pub async fn run_retention_sweeps(repo: SqliteSubscriptionRepo, every: std::time
     }
 }
 
+/// What [`SqliteSubscriptionRepo::delete_comp_rows`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompDelete {
+    /// How many comp rows were removed.
+    pub rows: u64,
+    /// Whether the write-ahead log was emptied afterwards (see
+    /// [`SweepOutcome::wal_truncated`]).
+    pub wal_truncated: bool,
+}
+
 /// What [`SqliteSubscriptionRepo::delete_root_rows`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RootDelete {
@@ -1063,16 +1073,19 @@ impl SqliteSubscriptionRepo {
     }
 
     /// Hard-delete a root's comp rows (comp rows carry no billing history —
-    /// the operator is the record; app_store rows are never touched here).
-    /// Returns the number removed. The caller follows it with
-    /// [`Self::truncate_wal`] and reports that result (`comp remove` does).
-    pub async fn delete_comp_rows(&self, root_pub_hash: &str) -> Result<u64, StoreError> {
+    /// the operator is the record; app_store rows are never touched here),
+    /// then empty the write-ahead log behind the delete, like every other
+    /// delete in this store.
+    pub async fn delete_comp_rows(&self, root_pub_hash: &str) -> Result<CompDelete, StoreError> {
         let result =
             sqlx::query("DELETE FROM subscriptions WHERE rail = 'comp' AND root_pub_hash = ?")
                 .bind(root_pub_hash)
                 .execute(&self.pool)
                 .await?;
-        Ok(result.rows_affected())
+        Ok(CompDelete {
+            rows: result.rows_affected(),
+            wal_truncated: self.truncate_wal().await,
+        })
     }
 
     /// Empty the write-ahead log, so the page images it holds from before a

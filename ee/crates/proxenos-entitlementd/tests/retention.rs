@@ -581,9 +581,9 @@ async fn a_renewal_seen_only_through_a_status_change_keeps_its_row() {
     assert_eq!(ids(&repo).await, vec![id]);
 }
 
-/// The operator's deletes leave no bytes either. `root delete` empties the
-/// log itself, so its row's bytes are gone as soon as it returns; `comp
-/// remove`'s bytes are gone once the command's own truncation has run.
+/// The operator's deletes leave no bytes either: `root delete` and `comp
+/// remove` each empty the log themselves, so a row's bytes are gone as soon as
+/// the delete returns.
 #[tokio::test]
 async fn an_operator_delete_leaves_no_bytes_in_the_store_files() {
     let (dir, repo) = temp_repo().await;
@@ -627,11 +627,62 @@ async fn an_operator_delete_leaves_no_bytes_in_the_store_files() {
         "instrument: the comp row should still be there"
     );
 
-    // `comp remove`, as the command runs it: the delete, then the truncation.
-    assert_eq!(repo.delete_comp_rows(&comp_root).await.expect("remove"), 1);
-    assert!(repo.truncate_wal().await);
+    // `comp remove`: the delete empties the log itself, like `root delete`.
+    assert_eq!(
+        repo.delete_comp_rows(&comp_root).await.expect("remove"),
+        store::CompDelete {
+            rows: 1,
+            wal_truncated: true
+        }
+    );
     assert!(
         !contains(&store_bytes(&db), &comp_root),
         "the comp row's root hash is still in the files"
+    );
+}
+
+/// `comp remove` through the real binary: the grant's root hash is gone from
+/// the store's files when the command returns, and the command says nothing
+/// about the log when it emptied it.
+///
+/// This does NOT pin the delete's own log truncation: the command holds the
+/// only connection here, and SQLite checkpoints and removes the log when the
+/// last connection closes, so the bytes go either way. The store-level test
+/// above pins the truncation, with the pool still open.
+#[tokio::test]
+async fn the_comp_remove_command_leaves_no_bytes_in_the_store_files() {
+    let (dir, repo) = temp_repo().await;
+    let db = dir.path().join("test.db");
+    let comp_root = "c0ffee22".repeat(8);
+    repo.insert_comp(&root('b'), None, 1_000)
+        .await
+        .expect("comp");
+    repo.insert_comp(&comp_root, Some(END), 1_000)
+        .await
+        .expect("comp");
+    // Release this process's connections: the command is the only one open,
+    // as on a box where the operator runs it against a stopped service.
+    repo.pool().close().await;
+    assert!(
+        contains(&store_bytes(&db), &comp_root),
+        "instrument: the grant is not in the files before the remove"
+    );
+
+    let removed = std::process::Command::new(env!("CARGO_BIN_EXE_proxenos-entitlementd"))
+        .args(["comp", "--db"])
+        .arg(&db)
+        .args(["remove", &comp_root])
+        .output()
+        .expect("run proxenos-entitlementd");
+    assert!(removed.status.success());
+    assert!(String::from_utf8_lossy(&removed.stdout).contains("removed 1 comp row(s)"));
+    assert!(
+        !String::from_utf8_lossy(&removed.stderr).contains("write-ahead log"),
+        "the command reported the log not emptied: {}",
+        String::from_utf8_lossy(&removed.stderr)
+    );
+    assert!(
+        !contains(&store_bytes(&db), &comp_root),
+        "the removed grant's root hash is still in the store's files"
     );
 }

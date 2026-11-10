@@ -613,8 +613,8 @@ async fn run_comp(db: PathBuf, cmd: CompCmd) -> anyhow::Result<()> {
         }
         CompCmd::Remove { root_pub_hash } => {
             let removed = comp::remove(&repo, &root_pub_hash).await?;
-            println!("removed {removed} comp row(s)");
-            if removed > 0 && !repo.truncate_wal().await {
+            println!("removed {} comp row(s)", removed.rows);
+            if !removed.wal_truncated {
                 eprintln!("{WAL_NOT_EMPTIED}");
             }
         }
@@ -624,9 +624,10 @@ async fn run_comp(db: PathBuf, cmd: CompCmd) -> anyhow::Result<()> {
 
 /// What an operator delete says when the rows are gone from the database file
 /// but the write-ahead log could not be emptied behind them.
-const WAL_NOT_EMPTIED: &str = "note: the rows are deleted, but the write-ahead log was not emptied \
-     (the running service held it); it still holds their earlier bytes until the service\'s \
-     next daily sweep empties it";
+const WAL_NOT_EMPTIED: &str = "note: the write-ahead log could not be emptied (a reader held it, or \
+     the checkpoint failed), so it may still hold deleted rows\' earlier bytes. A running \
+     service tries again at its next daily sweep; with no service running, run this command \
+     again";
 
 async fn run_root(db: PathBuf, cmd: RootCmd) -> anyhow::Result<()> {
     let RootCmd::Delete {
@@ -675,7 +676,7 @@ async fn run_root(db: PathBuf, cmd: RootCmd) -> anyhow::Result<()> {
             wal_truncated,
         } => {
             println!("deleted {rows} row(s) for this root ({live} were live)");
-            if rows > 0 && !wal_truncated {
+            if !wal_truncated {
                 eprintln!("{WAL_NOT_EMPTIED}");
             }
             Ok(())

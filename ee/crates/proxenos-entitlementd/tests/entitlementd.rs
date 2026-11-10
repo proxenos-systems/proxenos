@@ -369,7 +369,10 @@ async fn comp_cli_round_trip() {
     let (status, _) = post_voucher(&h.router, &root_hex).await;
     assert_eq!(status, StatusCode::OK, "granted");
 
-    assert_eq!(comp::remove(&h.repo, &hash_hex).await.expect("remove"), 1);
+    assert_eq!(
+        comp::remove(&h.repo, &hash_hex).await.expect("remove").rows,
+        1
+    );
     let (status, body) = post_voucher(&h.router, &root_hex).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "revoked: {body}");
 }

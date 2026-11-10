@@ -13,6 +13,15 @@
 #   silent = a UDP socket that never answers; empty = resolv.conf lists no nameserver.
 # Capture: tcpdump -i lo -U -nn -w <file> '(port 53 or port 853 or port 443)'.
 # Scripts beside this file: build-and-capture.sh.txt, ns.sh.txt, proxd-leg.sh.txt, ns-proxd.sh.txt.
+# The scripts are copies of what ran, and two of them are not a clean pair: ns-proxd.sh.txt is
+#   the namespace script AS RUN in the final real-proxd leg. It was written by an earlier
+#   attempt and then edited in place twice with sed, to add `--backend memory` and
+#   `lan_discovery = false`; the second sed is the one in proxd-leg.sh.txt. To run the leg
+#   again, use ns-proxd.sh.txt as it is and skip that sed (it would add the key a second time).
+# Two earlier real-proxd attempts are not counted: with the keyring backend proxd stopped at
+#   the credential check (the namespace does not share the session bus), and with LAN
+#   discovery on it stopped at the mesh bind (a loopback-only namespace has no multicast
+#   interface). Neither reached a name lookup.
 #
 # DRIVER 1: the proxenos-ipc mesh test binary, one test, one 10-second lookup of example.com:
 #   transport::tests::the_endpoint_resolver_resolves_through_the_system_nameservers
