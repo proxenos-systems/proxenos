@@ -204,6 +204,11 @@ outside user reaches runs a build that holds it.
   are deployed, after DIST-2.
 - **DIST-9** The patent and trademark re-check is done (see "Not needed for
   BETA").
+- **DIST-12** `owed/release-readiness/t13/81` is Fixed, before a macOS or
+  Linux proxd bundle goes outside the PBC: a `proxenos-ssh dial` whose ssh
+  died without signalling it ends without waiting for the target to send. It
+  does not gate the AppImage, the DMG or an external TestFlight build of LLM
+  Root, which do not carry `proxenos-ssh`.
 
 Not on this list: `owed/release-readiness/t13/69` (Gate RELEASE; external
 TestFlight proceeds on the premise that TestFlight is outside Texas SB

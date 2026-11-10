@@ -163,7 +163,7 @@
 
 **[80](./80-a-deletion-request-misses-a-moved-subscribers-older-row.md)** a deletion request misses a moved subscriber's older row — Owed · defect · medium · later-phase.
 
-<!-- owed/release-readiness/t13/81: unfiled -->
+**[81](./81-a-killed-ssh-leaves-its-mesh-dial-running.md)** a killed ssh leaves its mesh dial running on Unix — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t13/82: unfiled -->
 
