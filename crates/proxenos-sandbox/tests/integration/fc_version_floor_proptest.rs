@@ -6,11 +6,11 @@
 //! passes the startup probe iff the tail ends the patch (nothing or
 //! whitespace) and `n >= FIRECRACKER_MIN_PATCH`, or the tail is a `-`
 //! pre-release suffix and `n > FIRECRACKER_MIN_PATCH`; any other character
-//! after the digits refuses, and so does a leading zero (only the form
-//! upstream prints passes, rr-fc-version-floor-4). The table twin is
+//! after the digits refuses, and so does a leading zero
+//! (rr-fc-version-floor-4). The table twin is
 //! `assets/firecracker-vmm/version-floor-cases.txt`, run by
 //! `backend::firecracker::tests::version_pin_accepts_the_line_and_refuses_others`
-//! (and by the doctor's lockstep copy).
+//! (and by the doctor, over the same `#[path]`-compiled rule).
 
 #![cfg(target_os = "linux")]
 
@@ -30,7 +30,7 @@ enum Tail {
 fn tail() -> impl Strategy<Value = Tail> {
     prop_oneof![
         Just(Tail::End),
-        "[ \t][ -~]{0,12}".prop_map(Tail::Space),
+        "[ \t\u{a0}\u{3000}][ -~]{0,12}".prop_map(Tail::Space),
         "-[0-9A-Za-z.]{1,8}".prop_map(Tail::PreRelease),
         (
             any::<char>().prop_filter("ends no patch", |c| {

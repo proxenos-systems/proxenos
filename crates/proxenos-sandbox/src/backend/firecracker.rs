@@ -90,28 +90,11 @@ use tokio::net::UnixListener;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
-/// The pinned Firecracker release line the doctor and the startup
-/// probe verify against (`--version`'s first line must carry this
-/// substring, followed by a patch number at or above
-/// [`FIRECRACKER_MIN_PATCH`]; ADR 0023 decision 7 — the spike validated
-/// v1.16.1). Bumping it is a flagged external-dependency decision, not a
-/// routine edit. `proxenos-doctor`'s Linux `virtualization` arm carries
-/// its own copy (that binary is deliberately backend-crate-free, the
-/// Windows-arm precedent) — keep the two in lockstep.
-pub const FIRECRACKER_PINNED_VERSION_LINE: &str = "v1.16.";
-
-/// The lowest patch of [`FIRECRACKER_PINNED_VERSION_LINE`] the probe
-/// accepts: v1.16.0 and v1.16.1 carry CVE-2026-122192 /
-/// GHSA-48ww-rqpp-2mgm, fixed in v1.16.2. That escape needs a VM restored
-/// from a snapshot with the File memory backend AND a balloon or virtio-mem
-/// device; this backend configures none of them (machine-config,
-/// boot-source, drives, vsock and pmem only), so the floor is hardening
-/// against a host-supplied VMM, not a fix. Any work that adds snapshot
-/// restore, a balloon or virtio-mem re-opens that advisory before it lands.
-/// A pre-release AT the floor (`v1.16.2-dev`) is refused: it sorts before
-/// v1.16.2 and may predate the fix. `proxenos-doctor` carries a LOCKSTEP
-/// COPY; both run `assets/firecracker-vmm/version-floor-cases.txt`.
-pub const FIRECRACKER_MIN_PATCH: u32 = 2;
+// The pinned line, its floor and the pure check live in `firecracker_version`,
+// which `proxenos-doctor` compiles in via `#[path]`: one rule, two binaries.
+pub use super::firecracker_version::{
+    FIRECRACKER_MIN_PATCH, FIRECRACKER_PINNED_VERSION_LINE, version_line_matches_pin,
+};
 
 /// The remedy for a missing or wrong `firecracker` binary. A LOCKSTEP COPY
 /// lives in `proxenos-doctor`'s Linux `virtualization` arm (that binary is
@@ -292,49 +275,6 @@ pub fn probe_binary_version(binary: &Path) -> Result<(), FirecrackerProbeError> 
             path: binary.to_path_buf(),
             found,
         }),
-    }
-}
-
-/// Pure half of the version check: `--version`'s first line must carry
-/// the pinned line followed by a patch at or above the floor (e.g.
-/// `Firecracker v1.16.2`). Returns the offending first line on refusal.
-/// Public so the daemon's bundled-pin test runs the same rule.
-pub fn version_line_matches_pin(stdout: &str) -> Result<(), String> {
-    let first = stdout.lines().next().unwrap_or_default();
-    if version_meets_floor(first) {
-        Ok(())
-    } else {
-        Err(first.to_string())
-    }
-}
-
-/// A substring match cannot express a floor, so the patch is parsed: the
-/// ASCII digits right after the first [`FIRECRACKER_PINNED_VERSION_LINE`],
-/// ended by the line's end, whitespace, or a `-` pre-release suffix. A
-/// suffix passes only above the floor (SemVer puts `v1.16.2-dev` before
-/// `v1.16.2`). Anything else — no digits, an overflowing patch, `v1.16.2x`,
-/// `v1.16.2.1` — refuses, and so do a leading zero (`v1.16.02`) and SemVer
-/// build metadata (`v1.16.2+build`): only the form upstream prints passes
-/// (rr-fc-version-floor-4).
-fn version_meets_floor(first: &str) -> bool {
-    let Some(at) = first.find(FIRECRACKER_PINNED_VERSION_LINE) else {
-        return false;
-    };
-    let rest = &first[at + FIRECRACKER_PINNED_VERSION_LINE.len()..];
-    let digits = rest
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(rest.len());
-    if digits > 1 && rest.starts_with('0') {
-        return false;
-    }
-    let Ok(patch) = rest[..digits].parse::<u32>() else {
-        return false;
-    };
-    match rest[digits..].chars().next() {
-        None => patch >= FIRECRACKER_MIN_PATCH,
-        Some(c) if c.is_whitespace() => patch >= FIRECRACKER_MIN_PATCH,
-        Some('-') => patch > FIRECRACKER_MIN_PATCH,
-        Some(_) => false,
     }
 }
 
@@ -3572,8 +3512,8 @@ mod tests {
         assert_eq!(FirecrackerBackend::AGENT_PORT, crate::agent::AGENT_PORT);
     }
 
-    /// The floor's table, shared with `proxenos-doctor`'s lockstep copy
-    /// (each runs its own predicate over every row).
+    /// The floor's table, which `proxenos-doctor` also runs over the same
+    /// `#[path]`-compiled rule.
     #[test]
     fn version_pin_accepts_the_line_and_refuses_others() {
         let table = include_str!("../../../../assets/firecracker-vmm/version-floor-cases.txt");

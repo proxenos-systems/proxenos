@@ -1224,8 +1224,8 @@ pub fn resolve(matches: &ArgMatches, args: &Args, file: FileConfig) -> ResolvedL
 /// override still wins, and a source build with no sibling falls through to
 /// `PATH` as before. The startup probe's version-line check applies to
 /// whichever arm wins. `proxenos-doctor`'s `resolve_firecracker_binary` is a
-/// lockstep copy (that binary is backend-crate-free, like its copy of
-/// `FIRECRACKER_PINNED_VERSION_LINE`); change the two together.
+/// lockstep copy (that binary is backend-crate-free); change the two
+/// together.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn resolve_firecracker_binary(
     env: Option<std::ffi::OsString>,

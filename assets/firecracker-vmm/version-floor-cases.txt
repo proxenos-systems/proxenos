@@ -2,9 +2,11 @@
 # Copyright 2026 Proxenos Systems PBC
 #
 # The Firecracker version floor's table: `accept` or `refuse`, a TAB, then
-# the first line of `firecracker --version`. Both copies of the check run
-# every row: proxenos-sandbox's `version_pin_accepts_the_line_and_refuses_others`
-# and proxenos-doctor's `firecracker_version_floor_matches_the_shared_table`.
+# the first line of `firecracker --version`. Both binaries run every row
+# over the one rule (proxenos-sandbox's backend/firecracker_version.rs, which
+# the doctor compiles in via `#[path]`): proxenos-sandbox's
+# `version_pin_accepts_the_line_and_refuses_others` and proxenos-doctor's
+# `firecracker_version_floor_matches_the_shared_table`.
 # The floor is v1.16.2: v1.16.0 and v1.16.1 carry CVE-2026-122192 /
 # GHSA-48ww-rqpp-2mgm (FIRECRACKER_MIN_PATCH's doc says why our VMs do not
 # meet its conditions). Lines starting with `#` and empty lines are skipped.
@@ -33,7 +35,6 @@ refuse	Firecracker v1.16.x
 refuse	Firecracker v1.16.2x
 refuse	Firecracker v1.16.2.1
 refuse	Firecracker v1.16.99999999999
-# Only the form upstream prints passes (rr-fc-version-floor-4): a leading zero
-# and SemVer build metadata refuse.
+# A leading zero and SemVer build metadata refuse (rr-fc-version-floor-4).
 refuse	Firecracker v1.16.02
 refuse	Firecracker v1.16.2+build

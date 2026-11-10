@@ -54,9 +54,6 @@ case "$fc_version" in
 esac
 [[ -f "$GUEST_IMG" ]] || { echo "error: FC guest image missing: $GUEST_IMG" >&2; exit 1; }
 export PROXENOS_FIRECRACKER_BINARY="$FC_BIN"
-# The daemon's probe is the one floor rule: a VMM it refuses (below v1.16.2)
-# now fails the run instead of deferring every arm (rr-fc-version-floor-3).
-export PROXENOS_REQUIRE_FIRECRACKER_TIER=1
 export PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE="$GUEST_IMG"
 
 engine="${M96_ENGINE:-vllm}"

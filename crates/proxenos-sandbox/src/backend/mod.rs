@@ -74,6 +74,9 @@ pub mod fc_supervisor_task;
 // two-backend target); the registry dispatches by kind.
 #[cfg(target_os = "linux")]
 pub mod firecracker;
+// The VMM version rule, shared with `proxenos-doctor` via `#[path]`.
+#[cfg(target_os = "linux")]
+mod firecracker_version;
 pub mod gate;
 // The recipe's harness image, host side (release-readiness harness image):
 // the shared format/token half and the Unix open/check/lock.
