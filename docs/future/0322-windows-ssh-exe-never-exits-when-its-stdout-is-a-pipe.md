@@ -69,6 +69,9 @@ pipe-gone codes as EOF, so it could fail on this fix's own main path. Its pins w
   new code: it is the stdin reader's `Ok(0) | Err(_) => return`, identical to 439f3d6e's
   (2026-08-24; round 1 changed it, 3d5f38c2 restored it), now ending the relay on Windows. It is
   inherited and UNPINNED by this PR; only EOF is pinned (below).
+  (2026-11-10: when the driver also closes the dial's stdout and a write of the target's bytes
+  fails, the dial can instead print one `stdout:` line and exit 255; measured with a stub driver,
+  not with Win32-OpenSSH: `owed/release-readiness/t13/82`.)
 - **The deviation.** The fix is Windows-only (shape B, arbiter PROCEED `rr-ph8-04-2`, provisional
   until #767's review). Unix keeps future/0146's contract that the relay outlives stdin EOF. The
   hang itself is NOT fixed: see the measurement below.

@@ -17,8 +17,9 @@ of its stdout, the dial ends in one of two ways:
   (`crates/proxenos-ssh/src/dial.rs:488-489`, `:379`), and no write to stdout failed.
 - **Exit 255 and one stderr line**, `proxenos-ssh: stdout: The pipe is being closed. (os error
   232)`. A write of the target's bytes to stdout failed (`dial.rs:369`). The worker that writes
-  stdout also drains its queue after the relay has ended (`dial.rs:307-317`), so the failed write
-  can come before or after the relay notices stdin's end.
+  stdout keeps draining its queue after the relay has ended (the worker's loop, `dial.rs:287-293`;
+  the relay joins it after its own end, `:307-317`), so the failed write can come before or after
+  the relay notices stdin's end.
 
 Which of the two a session gets depends on timing, and on whether bytes from the target are on
 their way to stdout at the close: a failed write needs a byte to write (from the code).
@@ -34,7 +35,10 @@ pipe (`dial.rs:302-303`), so the silent arm never applies. The race predates #84
 built from 473cbf7a (#843's final head) ran against a stub daemon on a named pipe that streamed
 64 KiB output chunks. Its parent was a Rust test process holding std anonymous pipes. After
 256 KiB had reached the parent, the parent closed the dial's stdout reader and its stdin. Six
-arms, 100 trials each. The probe and its output are not committed.
+arms, 100 trials each. The probe and its output are not committed. The probe was a test file
+added to the crate's tests for the run and removed after it; its source and output files are kept
+by the coordinator outside the repository (sha256 of the output: 834f4939…; of the probe:
+7a8ea391…). A fix that needs the Windows measurement re-runs or replaces it.
 
 Trials that printed the line, of 100, by the order of the two closes:
 

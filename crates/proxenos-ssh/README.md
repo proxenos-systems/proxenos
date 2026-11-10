@@ -224,7 +224,9 @@ What `enable` itself does and does not do:
 ## Exit codes and stderr
 
 - `0` — the target closed cleanly (`closed{eof}`); on Windows, also the
-  end of the driver's input, EOF or a stdin read error ("Not a netcat");
+  end of the driver's input, EOF or a stdin read error ("Not a netcat";
+  2026-11-10: that end can instead exit 255 with one `stdout:` line,
+  `owed/release-readiness/t13/82`);
   for `known-hosts`,
   also "no pin yet" (empty output is a state, never an error) and a plain
   token that is not ours (OpenSSH may ask for names this hook does not own;
@@ -269,6 +271,10 @@ driver there loses whatever the target sends after its input ends, and
 the exit is still 0: on Windows exit 0 means the input ended, not that
 the reply is complete. Any end of the driver's input counts, EOF and a
 stdin read error alike.
+(2026-11-10: when the driver also closes the dial's stdout and a write of
+the target's bytes fails, the dial can instead print one `stdout:` line and
+exit 255; measured with a stub driver, not with Win32-OpenSSH:
+`owed/release-readiness/t13/82`.)
 
 ## Daemon discovery
 
