@@ -349,7 +349,8 @@ const FIRECRACKER_MIN_PATCH: u32 = 2;
 /// Whether `--version`'s first line passes the floor: a LOCKSTEP COPY of the
 /// sandbox crate's `version_meets_floor` (the patch digits right after the
 /// pinned line, ended by the line's end, whitespace, or a `-` pre-release
-/// suffix that passes only above the floor). Both copies run
+/// suffix that passes only above the floor; a leading zero or `+build`
+/// refuses). Both copies run
 /// `assets/firecracker-vmm/version-floor-cases.txt`.
 #[cfg(target_os = "linux")]
 fn firecracker_version_meets_floor(first: &str) -> bool {
@@ -360,6 +361,9 @@ fn firecracker_version_meets_floor(first: &str) -> bool {
     let digits = rest
         .find(|c: char| !c.is_ascii_digit())
         .unwrap_or(rest.len());
+    if digits > 1 && rest.starts_with('0') {
+        return false;
+    }
     let Ok(patch) = rest[..digits].parse::<u32>() else {
         return false;
     };
@@ -960,6 +964,23 @@ mod tests {
                 "{decl} drifted from the daemon's copy"
             );
         }
+        // The floor predicate's body, too: the shared table pins only the rows
+        // someone wrote, so a branch no row reaches could drift unseen. The
+        // first match of each signature is the definition (this test's
+        // literals come later in this file).
+        let body = |src: &'static str, sig: &str| -> &'static str {
+            let start = src.find(sig).unwrap_or_else(|| panic!("`{sig}` not found")) + sig.len();
+            let rest = &src[start..];
+            &rest[..rest.find("\n}\n").expect("the fn's closing brace")]
+        };
+        assert_eq!(
+            body(
+                include_str!("main.rs"),
+                "fn firecracker_version_meets_floor(first: &str) -> bool {"
+            ),
+            body(source, "fn version_meets_floor(first: &str) -> bool {"),
+            "firecracker_version_meets_floor drifted from the daemon's version_meets_floor"
+        );
     }
 
     /// The floor's table, shared with the sandbox crate's

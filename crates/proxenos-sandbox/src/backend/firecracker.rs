@@ -313,7 +313,9 @@ pub fn version_line_matches_pin(stdout: &str) -> Result<(), String> {
 /// ended by the line's end, whitespace, or a `-` pre-release suffix. A
 /// suffix passes only above the floor (SemVer puts `v1.16.2-dev` before
 /// `v1.16.2`). Anything else — no digits, an overflowing patch, `v1.16.2x`,
-/// `v1.16.2.1` — refuses.
+/// `v1.16.2.1` — refuses, and so do a leading zero (`v1.16.02`) and SemVer
+/// build metadata (`v1.16.2+build`): only the form upstream prints passes
+/// (rr-fc-version-floor-4).
 fn version_meets_floor(first: &str) -> bool {
     let Some(at) = first.find(FIRECRACKER_PINNED_VERSION_LINE) else {
         return false;
@@ -322,6 +324,9 @@ fn version_meets_floor(first: &str) -> bool {
     let digits = rest
         .find(|c: char| !c.is_ascii_digit())
         .unwrap_or(rest.len());
+    if digits > 1 && rest.starts_with('0') {
+        return false;
+    }
     let Ok(patch) = rest[..digits].parse::<u32>() else {
         return false;
     };

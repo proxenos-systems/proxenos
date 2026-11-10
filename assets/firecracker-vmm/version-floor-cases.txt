@@ -33,3 +33,7 @@ refuse	Firecracker v1.16.x
 refuse	Firecracker v1.16.2x
 refuse	Firecracker v1.16.2.1
 refuse	Firecracker v1.16.99999999999
+# Only the form upstream prints passes (rr-fc-version-floor-4): a leading zero
+# and SemVer build metadata refuse.
+refuse	Firecracker v1.16.02
+refuse	Firecracker v1.16.2+build
