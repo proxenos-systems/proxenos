@@ -50,6 +50,9 @@ rulings`) refuses a PR that adds an id to a fragment already at its base.
 - **An edit to an older entry stays in place.** A `Status` change or a dated
   `Correction` (rule 3) is made wherever that entry lives now: in `rulings.md`,
   or in the fragment that still holds it (arbiter ruling rr-process-12-1).
+- **A merged fragment is not renamed, and no entry is removed from it**
+  (rule 3). The reuse check matches fragments by file name, and nothing checks
+  a row's `[§]` link against its section: check that by eye.
 
 `node tools/tracker/tracker.mjs lint` checks every fragment (CI:
 `docs-tracker`).

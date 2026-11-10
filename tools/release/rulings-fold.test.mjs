@@ -223,6 +223,10 @@ const REFUSALS = [
   ['an id the ledger already has', (dir) => {
     mergePr(dir, 12, { [`${PENDING}/dup.md`]: frag([['rr-a-2', '2026-11-09']]) });
   }, /dup\.md: `rr-a-2` already has an entry in docs\/decisions\/rulings\.md/],
+  // A fragment kept at the branch's own path (its `/` kept) is refused, never skipped.
+  ['a fragment under a sub-directory', (dir) => {
+    mergePr(dir, 16, { [`${PENDING}/release-readiness/p16.md`]: frag([['rr-g-1', '2026-11-09']]) });
+  }, /docs\/decisions\/pending\/release-readiness: a fragment is `<slug>\.md`/],
   ['a fragment that does not parse', (dir) => {
     mergePr(dir, 13, { [`${PENDING}/bad.md`]: '| Id | Date |\n' });
   }, /bad\.md:1: the first two lines are the table header/],
@@ -264,6 +268,7 @@ const LINT = [
     [`${PENDING}/dup.md:0: \`rr-a-2\` already has an entry in docs/decisions/rulings.md`]],
   ['an id in two fragments', { 'a.md': GOOD, 'b.md': GOOD }, [`${PENDING}/b.md:0: \`rr-i-1\` already has an entry in ${PENDING}/a.md`]],
   ['a bad slug', { 'Bad.md': GOOD }, [`${PENDING}/Bad.md:0: a fragment is`]],
+  ['a fragment under a sub-directory', { 'release-readiness/p.md': GOOD }, [`${PENDING}/release-readiness:0: a fragment is`]],
   ['no table header', { 'x.md': '### rr-i-1 — t\n' }, [`${PENDING}/x.md:1: the first two lines are the table header`]],
   ['a four-column row', { 'x.md': '| Id | Date | Decision |\n|---|---|---|\n| rr-i-1 | 2026-11-09 | d | #4 |\n' },
     [`${PENDING}/x.md:3: a row has three cells`]],

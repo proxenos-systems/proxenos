@@ -141,9 +141,10 @@ export function lintRulingsFragments(root, findings) {
 
 // --- the fold -------------------------------------------------------------------
 
+// An id outside RULING_ID_RE (a hand-edited ledger heading) is its own track.
 const idKey = (id) => {
   const m = id.match(/^(.*)-(\d+)([a-z]?)$/);
-  return { track: m[1], n: Number(m[2]), suffix: m[3] };
+  return m ? { track: m[1], n: Number(m[2]), suffix: m[3] } : { track: id, n: 0, suffix: '' };
 };
 
 // Where an entry dated `date` with id `id` goes in `list` ([{ id, date }], newest first):
@@ -182,7 +183,7 @@ export function foldLedger(ledgerText, fragments) {
     const m = l.match(/^\| (\S+) \| (\S+) \|/);
     return { id: m?.[1] ?? '', date: m?.[2] ?? '—', text: [l] };
   });
-  const rulingsAt = lines.findIndex((l, i) => i > tableEnd && l === '## Rulings');
+  const rulingsAt = lines.findIndex((l, i) => i >= tableEnd && l === '## Rulings');
   if (rulingsAt < 0) throw new Refusal(`${LEDGER}: no \`## Rulings\` heading after the summary table`);
   // The section template sits in an HTML comment under the heading; its `### <id> — …`
   // line is not a section.

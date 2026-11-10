@@ -262,7 +262,7 @@ LF and CRLF are equivalent. It checks shape, never a byte budget.
 `node --test tools/tracker/changelog.test.mjs` (the next section's),
 `node --test tools/tracker/index.test.mjs` (the slot-stable index, below),
 `node --test tools/tracker/owed.test.mjs` (the phase-owed corpus, above),
-`node --test tools/tracker/sync.test.mjs` (the mirror skips it), `node --test tools/tracker/rulings.test.mjs` (the rulings ledger's trailer check and privacy scan, below) and `python3 -m unittest discover -s tools/context-footprint -p 'test_*.py'`.
+`node --test tools/tracker/sync.test.mjs` (the mirror skips it), `node --test tools/tracker/rulings.test.mjs tools/release/rulings-fold.test.mjs` (the rulings ledger's trailer check and privacy scan, below, and its fragments' lint and fold) and `python3 -m unittest discover -s tools/context-footprint -p 'test_*.py'`.
 
 ## Files many PRs add to
 
@@ -288,9 +288,10 @@ included.
 ## Ruling trailers (`rulings`)
 
 A commit that rests on a ruling names it in a `Ruling: <id>` trailer, and the
-PR carrying the ruling's change adds its entry to
-[`docs/decisions/rulings.md`](../../docs/decisions/rulings.md) (that file's
-header holds the rules). `rulings <base> [<head>]` reads the range's trailers
+PR carrying the ruling's change adds its entry as a fragment under
+`docs/decisions/pending/`, folded into
+[`docs/decisions/rulings.md`](../../docs/decisions/rulings.md) at the bump (that
+file's header holds the rules). `rulings <base> [<head>]` reads the range's trailers
 with git's own parser (`%(trailers:key=Ruling,unfold)`). The key is kept and
 stripped case-insensitively, not dropped with `valueonly`, so a bare `Ruling:`
 trailer reaches the check as an empty value and is refused

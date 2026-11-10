@@ -1051,7 +1051,9 @@ const CITE_SCOPE = ['CLAUDE.md', '.claude/rules', 'docs/architecture', 'docs/dec
 // (operator ruling rr-rulings-ledger-30). Its pending fragments are the same entries before
 // the fold (rr-process-12).
 const CITE_EXCLUDE = new Set(['docs/decisions/rulings.md']);
-const citeExcluded = (rel) => CITE_EXCLUDE.has(rel) || rel.startsWith(`${PENDING_DIR}/`);
+// A fragment is a direct child of pending/ (a nested path is refused by the fragment lint).
+const citeExcluded = (rel) => CITE_EXCLUDE.has(rel)
+  || (path.posix.dirname(rel) === PENDING_DIR && rel !== `${PENDING_DIR}/README.md`);
 
 // CLAUDE.md is loaded into every agent session, so its checklist has a shape,
 // not a byte budget (a budget fails whoever touches the file last): a closed
@@ -1705,13 +1707,14 @@ export function runRulings(base, head = 'HEAD', cwd = REPO_ROOT) {
     }
   }
   // The reuse check reads the fragments, not the trailers, so it runs on every range.
-  const reuse = checkFragmentReuse(readFragmentsAt(base, cwd), readFragmentsAt(head, cwd));
-  const r = checkTrailerRange(base, head, cwd);
+  const headFragments = readFragmentsAt(head, cwd);
+  const reuse = checkFragmentReuse(readFragmentsAt(base, cwd), headFragments);
+  const r = checkTrailerRange(base, head, cwd, headFragments);
   if (reuse.length === 0) return r;
   return { code: 1, out: [], err: [...reuse, ...r.err, `tracker rulings: FAILED (${reuse.length} merged fragment(s) gained entries)`] };
 }
 
-function checkTrailerRange(base, head, cwd) {
+function checkTrailerRange(base, head, cwd, headFragments) {
   const entries = readRulingTrailers(base, head, cwd);
   if (entries.length === 0) return { code: 0, out: ['tracker rulings: OK (no Ruling trailers in the range)'], err: [] };
   // A line outside the trailer block is refused without the ledger.
@@ -1728,7 +1731,7 @@ function checkTrailerRange(base, head, cwd) {
       ],
     };
   }
-  const { findings, ids } = checkRulingTrailers(entries, ledger, readFragmentsAt(head, cwd).map((f) => f.text));
+  const { findings, ids } = checkRulingTrailers(entries, ledger, headFragments.map((f) => f.text));
   if (findings.length) {
     return { code: 1, out: [], err: [...findings, `tracker rulings: FAILED (${findings.length} Ruling line(s) refused)`] };
   }
