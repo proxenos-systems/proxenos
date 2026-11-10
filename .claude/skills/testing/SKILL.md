@@ -223,7 +223,12 @@ would have read green while measuring nothing), and mutation gaps:
 line:col after the content changed; `gaps.closed_any_scope` adds catches by
 another suite or at another position. Quote the two together — the strict
 one runs low by design — and remember they measure tests getting stronger,
-not bugs prevented (that is the `Introduced-in:` trailer, CLAUDE.md). Any
+not bugs prevented (that is the `Introduced-in:` trailer, CLAUDE.md).
+Strict `closed` matches the argv byte for byte, and a `mutants-diff` argv
+holds the `{diff}` path as passed (panoptest's `src/metrics.rs:893`; measured
+2026-11-10): re-sweep from the SAME path string, regenerating the file in
+place when the fix moves its hunks, or a fix counts only in
+`closed_any_scope`. A relative path resolves from the config root. Any
 sweep with more than one job, by `CARGO_MUTANTS_JOBS` or `--jobs`, can
 overcount `closed`: a load-killed test reads as a same-scope catch, and a
 re-run with the same jobs can be load-killed again. A closure whose sweep
