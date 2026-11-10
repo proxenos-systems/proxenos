@@ -34,6 +34,16 @@ every license its source carries:
   Text:     the crate's own LICENSE-BSD3 (the one license file the 1.4.1
             crate ships)
 
+- iroh-relay  (crates.io, version 1.4.1 or later; a dependency, not vendored)
+  Iroh's relay server and client.
+  Upstream: https://github.com/n0-computer/iroh
+  License:  MIT OR Apache-2.0 (its Cargo metadata); the parts derived from
+            Tailscale are BSD-3-Clause
+  Copyright 2025 N0, INC.
+  Copyright (c) 2020 Tailscale Inc & AUTHORS (the Tailscale-derived parts)
+  Text:     the crate's own LICENSE-BSD3 (the one license file the 1.4.1
+            crate ships)
+
 ================================================================================
 Third-party binaries in Proxenos distribution artifacts
 ================================================================================
