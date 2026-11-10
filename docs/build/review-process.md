@@ -47,6 +47,16 @@ width, comment polish and restatements of settled findings are not findings;
 an empty list is a valid result. A super-minor is dropped, not fixed and not
 tracked.
 
+**Findings about third-party packaging and metadata.** A finding about how we
+handle what third parties publish about their packages (a dependency's
+metadata, packaging, licence or notice files, or an upstream tool's report on
+them) that nothing we ship reaches today is fixed if the fix is small, or
+filed as an owed item. It is not a MAJOR and never extends a cap, unless it
+would be a deal breaker if it fired (plan-template §Warrant). A security or
+privacy finding is never covered by this paragraph, and neither is how our
+code handles untrusted input at run time. "Passes silently" says how such a
+defect would be noticed, not how bad it is.
+
 **The closed-phase question** rides every on-demand review: the request in
 `claude-code-review.yml` asks whether the diff weakens or contradicts any
 claim a phase or milestone close made (its close texts, its evidence record),
