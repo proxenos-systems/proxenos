@@ -84,8 +84,8 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
-| rr-owed-t13-81-3 | 2026-11-10 | Spent. Operator: approved owed t13/81's Blocking line and the PRD's DIST-12 line as worded. | #NNN |
-| rr-owed-t13-81-2 | 2026-11-10 | Operator: owed t13/81 (a killed ssh leaves its mesh dial running on Unix) is filed at severity low and blocks Gate BETA for outside distribution (DIST-12): it is fixed before a macOS or Linux proxd bundle goes outside the PBC. [§](#rr-owed-t13-81-2--owed-t1381-blocks-gate-beta-for-outside-distribution) | #NNN |
+| rr-owed-t13-81-3 | 2026-11-10 | Spent. Operator: approved owed t13/81's Blocking line and the PRD's DIST-12 line as worded. | #840 |
+| rr-owed-t13-81-2 | 2026-11-10 | Operator: owed t13/81 (a killed ssh leaves its mesh dial running on Unix) is filed at severity low and blocks Gate BETA for outside distribution (DIST-12): it is fixed before a macOS or Linux proxd bundle goes outside the PBC. [§](#rr-owed-t13-81-2--owed-t1381-blocks-gate-beta-for-outside-distribution) | #840 |
 | rr-process-11-7 | 2026-11-09 | Spent. Arbiter: on #835's review delta, three ledger findings are fixed before merge rather than by later Correction lines: the -3 row records the summary line it approved, the rr-process-11 Decision names the commit that holds the approved wording and where its corrections are listed, and the -6 row follows; the delta's other findings were answered without a change. | #835 |
 | rr-process-11-6 | 2026-11-09 | Spent. Operator: on #835's review, the review-round pre-check line stops summarizing the review-process third-party paragraph and becomes a pointer that tells the pre-check to read that paragraph and rate by it. Arbiter: the review-round skill's other MAJOR wording and the PR review request stay unchanged, fixed on report, since review-process is the authority; the rr-process-11 Decision states which wording was approved. | #835 |
 | rr-process-11-5 | 2026-11-09 | Spent. Operator: approved a wording of the review-round pre-check line that carried the review-process third-party paragraph's limit to findings that nothing we ship reaches today; rr-process-11-6 replaced that line before it merged. Arbiter: the -2 and -3 rows name the two documents instead of the kickoff's labels; the plan-template's Warrant line template and checklist stay unchanged, fixed on report if a plan slips past; the round's other points were not findings. | #835 |
@@ -523,7 +523,7 @@ Field meanings:
 - **Question:** File owed t13/81 (on Unix, an ssh to a `.mesh` host that dies without signalling its ProxyCommand leaves its `proxenos-ssh dial` running, holding the mesh stream and the target's session until the target next sends a byte or closes), and which gate does it block: none, Gate BETA for outside distribution, or Gate RELEASE?
 - **Decision:** File it as a defect at severity low. It blocks Gate BETA for outside distribution (DIST-12): it is fixed before a macOS or Linux proxd bundle, the artifacts that ship `proxenos-ssh` for Unix, goes outside the PBC. It does not gate the AppImage, the DMG, LLM Root or the Windows bundle.
 - **Why:** The operator picked this option and gave no reasons of their own; the builder and the arbiter had recommended no gate. The reason on record is the one the option was posed with: a beta tester whose ssh crashes would keep a hidden process holding a mesh stream, and nothing tells them.
-- **Lands in:** #NNN
+- **Lands in:** #840
 - **Supersedes:** none
 
 ### rr-process-11 — checks on what third parties publish about their packages gate only a deal breaker
