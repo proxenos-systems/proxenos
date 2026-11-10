@@ -188,7 +188,7 @@ impl MeshDialSeam for ScriptedSeam {
 pub(super) struct Rig {
     _tmp: TempDir,
     store: Store,
-    audit: Arc<dyn AuditLog>,
+    pub(super) audit: Arc<dyn AuditLog>,
     engine: Arc<dyn CapabilityEngine>,
     pub(super) proxy: Arc<EgressProxy>,
     seam: Arc<ScriptedSeam>,

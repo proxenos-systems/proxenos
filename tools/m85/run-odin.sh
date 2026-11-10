@@ -14,7 +14,11 @@
 #   tools/m85/run-odin.sh [--gate-hosted=pass|fail] [--gate-odin=pass|fail]
 #
 # Env (defaults match the Odin dev loop; see the phase-8 PRD Odin runbook):
-#   PROXENOS_FIRECRACKER_BINARY                (~/fc-spike/bin/firecracker)
+#   PROXENOS_FIRECRACKER_BINARY                (~/fc-spike/bin/firecracker; that
+#                                              spike VMM is v1.16.1, below the
+#                                              daemon's v1.16.2 floor, so set this
+#                                              to a fetch.sh output or the seat's
+#                                              bundled VMM)
 #   PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE  (~/fc-guest-out/proxenos-firecracker-guest.tar.zst)
 #   PROXENOS_PREBUILT_BASE_IMAGE               (unset => the youki half of the
 #                                              coexistence arm self-skips => DEFERRED)

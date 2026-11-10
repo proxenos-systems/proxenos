@@ -10,6 +10,7 @@
 
 use std::time::Duration;
 
+use proxenos_audit::AuditQuery;
 use proxenos_ipc::Connection;
 use proxenos_proto::sandbox_control::SandboxControlFrame;
 use proxenos_proto::sandbox_control::sandbox_control_frame::Body as ScfBody;
@@ -25,6 +26,11 @@ async fn armed(rig: &Rig, notice: EgressNotice) -> Armed {
 }
 
 /// A CONNECT served on its own task, without waiting for the answer.
+///
+/// The request is written into the duplex BEFORE `serve` is spawned: an
+/// unregistered sandbox is dropped before its head is read, and a
+/// write racing that drop would meet `BrokenPipe` instead of the empty answer
+/// the caller asserts. The 64 KiB buffer holds the request until it is read.
 async fn start(
     rig: &Rig,
     sandbox: SandboxId,
@@ -32,6 +38,10 @@ async fn start(
     port: u16,
 ) -> (DuplexStream, tokio::task::JoinHandle<()>) {
     let (mut client, server) = tokio::io::duplex(64 * 1024);
+    client
+        .write_all(format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
     let permit = rig
         .proxy
         .try_acquire_connection()
@@ -40,10 +50,6 @@ async fn start(
     let task = tokio::spawn(async move {
         super::proxy::serve(&proxy, sandbox, server, permit).await;
     });
-    client
-        .write_all(format!("CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes())
-        .await
-        .unwrap();
     (client, task)
 }
 
@@ -257,6 +263,28 @@ async fn the_slot_reaches_the_guest_as_tag_21_until_unregistered() {
     assert!(
         answer.is_empty(),
         "an unregistered sandbox is dropped unanswered"
+    );
+    // Every denied row in the rig's log, attributed to a sandbox or not: only
+    // the first refusal's.
+    let denied = rig
+        .audit
+        .query(AuditQuery {
+            event_kind: Some("network.connection_denied".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        denied.len(),
+        1,
+        "the unregistered CONNECT writes no denied row, attributed or not"
+    );
+    // ...and that one row is the first refusal's, so a lost first row plus a
+    // stray second row cannot also count to one.
+    assert_eq!(
+        denial_reasons(&rig, a.sandbox).await,
+        ["destination_not_in_policy"],
+        "the one denied row is the first refusal's"
     );
 
     channel

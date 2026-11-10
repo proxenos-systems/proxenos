@@ -90,14 +90,11 @@ use tokio::net::UnixListener;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
-/// The pinned Firecracker release line the doctor and the startup
-/// probe verify against (`--version` must carry this substring; ADR
-/// 0023 decision 7 — the spike validated v1.16.1). Bumping it is a
-/// flagged external-dependency decision, not a routine edit.
-/// `proxenos-doctor`'s Linux `virtualization` arm carries its own copy
-/// (that binary is deliberately backend-crate-free, the Windows-arm
-/// precedent) — keep the two in lockstep.
-pub const FIRECRACKER_PINNED_VERSION_LINE: &str = "v1.16.";
+// The pinned line, its floor and the pure check live in `firecracker_version`,
+// which `proxenos-doctor` compiles in via `#[path]`: one rule, two binaries.
+pub use super::firecracker_version::{
+    FIRECRACKER_MIN_PATCH, FIRECRACKER_PINNED_VERSION_LINE, version_line_matches_pin,
+};
 
 /// The remedy for a missing or wrong `firecracker` binary. A LOCKSTEP COPY
 /// lives in `proxenos-doctor`'s Linux `virtualization` arm (that binary is
@@ -156,10 +153,14 @@ pub enum FirecrackerProbeError {
         /// The failing call and its error.
         detail: String,
     },
-    /// The binary runs but reports a version outside the pinned line.
+    /// The binary runs but reports a version outside the pinned line, or
+    /// below its floor.
     #[error(
-        "firecracker version mismatch: `{path}` reports {found:?}, the pinned line is \
-         {FIRECRACKER_PINNED_VERSION_LINE}x ({FIRECRACKER_BINARY_REMEDY})"
+        "firecracker version refused: `{path}` reports {found:?}; the micro-VM tier \
+         requires {FIRECRACKER_PINNED_VERSION_LINE}{FIRECRACKER_MIN_PATCH} or a later \
+         {FIRECRACKER_PINNED_VERSION_LINE}x (releases before \
+         {FIRECRACKER_PINNED_VERSION_LINE}{FIRECRACKER_MIN_PATCH} carry CVE-2026-122192 / \
+         GHSA-48ww-rqpp-2mgm) ({FIRECRACKER_BINARY_REMEDY})"
     )]
     Version {
         /// The binary that answered `--version`.
@@ -257,7 +258,8 @@ pub fn probe_pidfd() -> Result<(), FirecrackerProbeError> {
     }
 }
 
-/// The pinned `firecracker` binary runs and reports the pinned version line.
+/// The pinned `firecracker` binary runs and reports a version the floor
+/// accepts ([`version_line_matches_pin`]).
 pub fn probe_binary_version(binary: &Path) -> Result<(), FirecrackerProbeError> {
     let output = std::process::Command::new(binary)
         .arg("--version")
@@ -273,18 +275,6 @@ pub fn probe_binary_version(binary: &Path) -> Result<(), FirecrackerProbeError> 
             path: binary.to_path_buf(),
             found,
         }),
-    }
-}
-
-/// Pure half of the version check: `--version`'s first line must carry
-/// the pinned line (e.g. `Firecracker v1.16.1`). Returns the offending
-/// first line on mismatch.
-fn version_line_matches_pin(stdout: &str) -> Result<(), String> {
-    let first = stdout.lines().next().unwrap_or_default();
-    if first.contains(FIRECRACKER_PINNED_VERSION_LINE) {
-        Ok(())
-    } else {
-        Err(first.to_string())
     }
 }
 
@@ -3522,14 +3512,40 @@ mod tests {
         assert_eq!(FirecrackerBackend::AGENT_PORT, crate::agent::AGENT_PORT);
     }
 
+    /// The floor's table, which `proxenos-doctor` also runs over the same
+    /// `#[path]`-compiled rule.
     #[test]
     fn version_pin_accepts_the_line_and_refuses_others() {
-        assert!(version_line_matches_pin("Firecracker v1.16.1\n").is_ok());
-        assert!(version_line_matches_pin("Firecracker v1.16.4-dev").is_ok());
+        let table = include_str!("../../../../assets/firecracker-vmm/version-floor-cases.txt");
+        let (mut accepted, mut refused) = (0, 0);
+        for row in table
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        {
+            let (verdict, line) = row.split_once('\t').expect("`verdict<TAB>line`");
+            match verdict {
+                "accept" => {
+                    accepted += 1;
+                    assert_eq!(version_line_matches_pin(line), Ok(()), "{line:?}");
+                }
+                "refuse" => {
+                    refused += 1;
+                    assert_eq!(
+                        version_line_matches_pin(line),
+                        Err(line.to_string()),
+                        "{line:?}"
+                    );
+                }
+                other => panic!("unknown verdict {other:?} in {row:?}"),
+            }
+        }
+        assert!(accepted > 0 && refused > 0, "{accepted} / {refused}");
+        assert_eq!(version_line_matches_pin(""), Err(String::new()));
+        // Only the first line counts (upstream prints more after it).
+        assert!(version_line_matches_pin("Firecracker v1.16.2\n\nmore").is_ok());
         assert_eq!(
-            version_line_matches_pin("Firecracker v1.17.0\n"),
-            Err("Firecracker v1.17.0".to_string())
+            version_line_matches_pin("Firecracker v1.16.1\nFirecracker v1.16.2"),
+            Err("Firecracker v1.16.1".to_string())
         );
-        assert!(version_line_matches_pin("").is_err());
     }
 }

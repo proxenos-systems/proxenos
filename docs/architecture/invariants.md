@@ -3753,7 +3753,8 @@ and all four backends; frozen means changed only by a recorded ruling, as here.
   (the allowed set is unchanged); the two flagged deps are `seccompiler`
   (guest-entrypoint-only, x86_64) and `nix =0.29.0` (default-features off —
   libcgroups' `add_task` takes `nix::unistd::Pid`; zero new compiled code).
-  The VMM binary is an external process and version-pinned (`v1.16.x`);
+  The VMM binary is an external process and version-pinned (`v1.16.x`, floor
+  `v1.16.2`: GHSA-48ww-rqpp-2mgm);
   since 2026-10-01 Linux bundles and the release AppImage carry the pinned
   upstream release beside `proxd` (ADR 0023 decision 7, as built;
   sha256-pinned by the fetch script in `assets/firecracker-vmm/`). Resolution is
@@ -4131,8 +4132,8 @@ CLAUDE.md "Versioning conventions" carries the short rule).
   never enforced, reached more quietly. Three mechanical checks therefore run
   over the normative corpus (`CLAUDE.md`, `.claude/rules/**.md`,
   `docs/architecture/**.md` including this file, `docs/decisions/**.md` except
-  the rulings ledger, whose entries are immutable; fenced code blocks stripped
-  first).
+  the rulings ledger and its `pending/` fragments, whose entries are immutable;
+  fenced code blocks stripped first).
   **(1)** Every backticked `lower_snake` identifier inside a citation clause
   must resolve — first against the `#[test]`/`#[tokio::test]` index, else
   against a whole-word token scan of the tree. **(2)** Where a bullet cites an
@@ -4684,6 +4685,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   ways, read what moved in `noq*` and `iroh-relay`, and show that the new
   version interoperates with the fleet's deployed seats and relays (panoptest
   `iroh-interop-matrix`, `tools/iroh-interop`, re-pinned to the two versions).
+- **The mesh endpoint resolves names through the system's nameservers only:
+  iroh's public resolver fallback is off, and a system resolver failure is a
+  resolution failure.**
 - **The relay ceiling is enforced seat-side (byzantion/5.3, ADR 0019).** A
   seat's effective relay set = the snapshot's authorized set ∩
   `relay_selection` (absent = all-authorized — the transparency default;

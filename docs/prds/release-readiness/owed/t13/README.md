@@ -133,9 +133,9 @@
 
 **[65](./65-public-relay-logging-and-metrics.md)** public-relay logging and metrics — Owed · hardening · cost.
 
-**[66](./66-irohs-public-dns-fallback-is-on.md)** iroh's public DNS resolver fallback is on — Owed · hardening · cost.
+**[66](./66-irohs-public-dns-fallback-is-on.md)** iroh's public DNS resolver fallback is on — Fixed · hardening · cost. Fixed: f38093b2, #832 (2026-11-09) — the mesh endpoint's resolver is built with the system configuration and iroh's public fallback tier off, for proxd and the agora's coordinator endpoint; the rule is normative (`invariants.md`, `.claude/rules/mesh.md`). Close text, proofs and the odin capture: the release-readiness PRD's T13p block (`results/T13p.jsonl`). True on a seat or relay once it runs a build that holds the change.
 
-**[67](./67-entitlementd-never-deletes-ended-subscription-rows.md)** entitlementd never deletes ended subscription rows — Owed · hardening · cost.
+**[67](./67-entitlementd-never-deletes-ended-subscription-rows.md)** entitlementd never deletes ended subscription rows — Fixed · hardening · cost. Fixed: 2fda287b, b3b55b5e, 07fd82f7, #832 (2026-11-09) — entitlementd deletes a row 180 days after its paid period ends, on both rails, with `secure_delete` and the write-ahead log emptied after each delete; the sweep holds an `app_store` row Apple never reported as ended; `root delete <hash>` deletes one root's rows on request. Close text and proofs: the release-readiness PRD's T13q block (`results/T13q.jsonl`). True on a host once it runs a build that holds the change; production at the `future/0325` redeploy.
 
 **[68](./68-the-subscription-view-omits-the-period-and-renewal-terms.md)** the subscription view omits the period and the renewal terms — Fixed · defect · medium · cost. Fixed: #828 (2026-11-09) — the purchase screen shows the price with its period ("$9.99 / year"; the price alone for a product with no subscription period) and one auto-renew sentence under the consent sentence (it renews automatically unless cancelled at least 24 hours before the current period ends; manage or cancel it in the subscription settings of the Apple Account), and says "free" only for a free-trial offer, a paid introductory offer showing no line; the wording and scope are operator-ruled (rr-ios-subscription-period-1, -2), and the three user-facing "Apple ID" strings became "Apple Account" in the same PR; deviations: the candidate fix said "the App Store account settings" and the ruled sentence names the Apple Account's subscription settings, and a free trial in a unit StoreKit adds later now shows no intro line; pinned by seven `@Test`s in `PeriodTextTests` (the period words, the price with and without a period, the free-trial line, no line for a paid offer), each red under at least one of six hand splices: patches `git apply`'d to `PeriodText.swift` and run through `ios/tools/simulator-tests.sh`, control 202 of 202, each splice failing only its named tests (A 2, B 4, C 1, D 2, E 1, F 1 of 202), outputs saved outside the repository (in the builder's worktree, not retained); these are xcodebuild results, NOT panoptest runs, since no Swift suite exists: the operator accepted them for this PR and ruled the suite owed (rr-ios-subscription-period-2, owed/release-readiness/t9/34); residuals: the wiring is unpinned (no test shows that `SubscriptionView` calls `PeriodText`, maps `paymentMode` or shows the new sentence; one simulator screenshot with `Proxenos.storekit` shows the yearly product with a free trial), and whether a returning subscriber is eligible for the introductory offer is not checked (owed/release-readiness/t13/74).
 
@@ -145,25 +145,25 @@
 
 **[71](./71-counsel-reviews-the-terms-and-privacy-text.md)** counsel reviews the terms and privacy text — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t13/72: unfiled -->
+**[72](./72-the-guest-images-and-the-appimages-host-libraries-ship-without-their-source-or-texts.md)** the guest images and the AppImage's host libraries ship without their source or texts — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t13/73: unfiled -->
+**[73](./73-production-subscription-rows-have-no-durable-copy.md)** production subscription rows have no durable copy — Owed · hardening · later-phase.
 
 **[74](./74-the-intro-line-is-shown-without-an-eligibility-check.md)** the introductory line is shown without an eligibility check — Owed · defect · moderate · later-phase.
 
-<!-- owed/release-readiness/t13/75: unfiled -->
+**[75](./75-some-shipped-crates-publish-no-licence-text-of-their-own.md)** some shipped crates publish no licence text of their own — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t13/76: unfiled -->
+**[76](./76-a-renewal-status-notice-that-overtakes-a-resubscribe-leaves-the-row-inactive.md)** a renewal-status notice that overtakes a resubscribe leaves the row inactive — Owed · defect · medium · later-phase.
 
 <!-- owed/release-readiness/t13/77: unfiled -->
 
-<!-- owed/release-readiness/t13/78: unfiled -->
+**[78](./78-the-release-jobs-sign-the-same-frontend-build-the-licence-texts-list.md)** the release jobs sign the same frontend build the licence texts list — Owed · hardening · low · cost.
 
 <!-- owed/release-readiness/t13/79: unfiled -->
 
-<!-- owed/release-readiness/t13/80: unfiled -->
+**[80](./80-a-deletion-request-misses-a-moved-subscribers-older-row.md)** a deletion request misses a moved subscriber's older row — Owed · defect · medium · later-phase.
 
-<!-- owed/release-readiness/t13/81: unfiled -->
+**[81](./81-a-killed-ssh-leaves-its-mesh-dial-running.md)** a killed ssh leaves its mesh dial running on Unix — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t13/82: unfiled -->
 
@@ -182,5 +182,23 @@
 <!-- owed/release-readiness/t13/89: unfiled -->
 
 <!-- owed/release-readiness/t13/90: unfiled -->
+
+<!-- owed/release-readiness/t13/91: unfiled -->
+
+<!-- owed/release-readiness/t13/92: unfiled -->
+
+<!-- owed/release-readiness/t13/93: unfiled -->
+
+<!-- owed/release-readiness/t13/94: unfiled -->
+
+<!-- owed/release-readiness/t13/95: unfiled -->
+
+<!-- owed/release-readiness/t13/96: unfiled -->
+
+<!-- owed/release-readiness/t13/97: unfiled -->
+
+<!-- owed/release-readiness/t13/98: unfiled -->
+
+<!-- owed/release-readiness/t13/99: unfiled -->
 
 <!-- tracker:index:end -->

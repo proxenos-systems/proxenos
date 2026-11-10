@@ -1,0 +1,97 @@
+# T13p capture, odin, 2026-11-09 (owed/release-readiness/t13/66)
+#
+# Host: odin, kernel 7.2.15-200.fc44.x86_64, rustc 1.98.0, tcpdump 4.99.6, under fleet-lock.
+# Tree: the worktree at b3b55b5e synced into the gate tree (no .git).
+#   fix     = b3b55b5e                      transport.rs sha256 91a12c67fc803db3d8b3e02d88999dbd88404a3c93a33eec27ebc95848692a32
+#   control = b3b55b5e + splice S1          transport.rs sha256 aca993e63af17c88daa6141a8815848c01bd6839801c0fa2c31470bd8d7122c6
+#   (S1 = .disable_fallback() removed; applied with git apply, sha checked, reversed, sha checked.)
+# Binaries (sha256, first 16): ipc test fix 0c6f721d91039b28, control 2b1f8000d7e626c3;
+#   proxd fix 2c7b7e89f96b6a18, control 2bb4593ca8d8a934.
+# Namespace: unshare, user + net + mount; loopback only; the twelve public resolver addresses
+#   added to lo, so a query to one is a real packet; /etc/resolv.conf replaced by a bind mount.
+#   System nameserver: 192.0.2.53 (a documentation address on lo). closed = nothing listens;
+#   silent = a UDP socket that never answers; empty = resolv.conf lists no nameserver.
+# Capture: tcpdump -i lo -U -nn -w <file> '(port 53 or port 853 or port 443)'.
+# Scripts beside this file: build-and-capture.sh.txt, ns.sh.txt, proxd-leg.sh.txt, ns-proxd.sh.txt.
+# The scripts are copies of what ran, and two of them are not a clean pair: ns-proxd.sh.txt is
+#   the namespace script AS RUN in the final real-proxd leg. It was written by an earlier
+#   attempt and then edited in place twice with sed, to add `--backend memory` and
+#   `lan_discovery = false`; the second sed is the one in proxd-leg.sh.txt. To run the leg
+#   again, use ns-proxd.sh.txt as it is and skip that sed (it would add the key a second time).
+# The 240-second control run has no script file: it was one command after the 45-second legs,
+#   on the same binaries, with a fresh throwaway root-pub.sec1:
+#     sed "s|timeout 45 |timeout 240 |" ns-proxd.sh > ns-proxd-long.sh
+#     unshare --user --map-user=$(id -u) --map-group=$(id -g) --keep-caps --net --mount \
+#       bash ns-proxd-long.sh proxd3-control-closed-240s closed proxd3-control
+#   and its packets were counted with the same tcpdump -r and grep lines as proxd-leg.sh.txt.
+# Two earlier real-proxd attempts are not counted: with the keyring backend proxd stopped at
+#   the credential check (the namespace does not share the session bus), and with LAN
+#   discovery on it stopped at the mesh bind (a loopback-only namespace has no multicast
+#   interface). Neither reached a name lookup.
+#
+# DRIVER 1: the proxenos-ipc mesh test binary, one test, one 10-second lookup of example.com:
+#   transport::tests::the_endpoint_resolver_resolves_through_the_system_nameservers
+# DRIVER 2: the real proxd, --backend memory (the keyring needs the session bus, which the
+#   namespace does not share), a throwaway state dir, config.toml:
+#     [mesh]  relay_urls = ["https://relay.capture-test.example.com"]  lan_discovery = false
+#   45 seconds per run; one control run of 240 seconds.
+#
+# label                          to_public  to_system_ns  total  pcap sha256 (first 16)
+ipc-fix-closed                           0            14     16  99ccd329c4c33c1f
+ipc-control-closed                      42            14     70  7611c51fa11692b4
+ipc-fix-silent                           0            14     16  40ad06c7bee480f5
+ipc-control-silent                      42            14     70  03d9e5127d68cdf7
+ipc-fix-empty                            0             0      0  704e5e5b3234433c
+ipc-control-empty                       84             0    102  8b6e098448b2f614
+proxd3-fix-closed                        0           547    643  dc927be897e75430
+proxd3-control-closed                    0           549    646  c5ea31f4b43d4e2d
+proxd3-fix-empty                         0             0      0  704e5e5b3234433c
+proxd3-control-empty                  1606             0   1902  92b66043dd61f589
+proxd3-control-closed-240s               0          2544   2985  8e849d10a08e9ac1
+#
+# Destinations, control builds (count, address.port):
+# ipc-control-closed
+#     14  > 192.0.2.53.53
+#     12  > 9.9.9.9.53
+#     12  > 8.8.8.8.53
+#     12  > 1.1.1.1.53
+#      2  > 9.9.9.9.443
+#      2  > 8.8.8.8.443
+#      2  > 1.1.1.1.443
+# ipc-control-empty
+#     14  > 9.9.9.9.53
+#     14  > 8.8.8.8.53
+#     14  > 1.1.1.1.53
+#     12  > 2620:fe::fe.53
+#     12  > 2606:4700:4700::1111.53
+#     12  > 2001:4860:4860::8888.53
+#      2  > 9.9.9.9.443
+#      2  > 8.8.8.8.443
+#      2  > 1.1.1.1.443
+# proxd3-control-empty
+#    553  > 1.1.1.1.53
+#    528  > 8.8.8.8.53
+#    509  > 9.9.9.9.53
+#      6  > 9.9.9.9.443
+#      6  > 8.8.8.8.443
+#      4  > 1.1.1.1.443
+# Destinations, fix builds: only 192.0.2.53.53 (closed, silent), nothing (empty).
+#
+# Names queried: example.com (driver 1); relay.capture-test.example.com (driver 2).
+#
+# What the fixed proxd logs (DEBUG, n0_dns_resolver::resolver), empty resolv.conf:
+#   configured DNS resolver nameservers=[] primary_count=0
+#   lookup failed name=relay.capture-test.example.com kind=A reason=no nameservers configured to query
+# and with the closed-port nameserver:
+#   configured DNS resolver nameservers=[Nameserver { addr: 192.0.2.53:53, protocol: Udp, .. }] primary_count=1
+#   UDP unanswered, joining with TCP addr=192.0.2.53:53 / TCP query failed addr=192.0.2.53:53
+# The control proxd, closed-port nameserver, logs its resolver configured with the public tier
+# behind the system nameserver (192.0.2.53:53, then 1.1.1.1:53, 8.8.8.8:53, ...), and sent
+# nothing to it in 45 s or in 240 s: each caller gave up its lookup first.
+#
+# POSITIVE LEG (the same ignored test on the host's real network, fixed build):
+#   odin:    example.com resolved (4 addresses); test result: ok. 1 passed
+#   mac-dev: test result: ok. 1 passed (nextest, --run-ignored)
+#   mjolnir (Windows 10.0.26300, rustc 1.98.0; the tree at 07fd82f7, transport.rs sha256 as fix
+#            above): example.com resolved (4 addresses); nextest Summary: 2 tests run: 2 passed
+#            (the pin and the resolve test)

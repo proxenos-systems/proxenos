@@ -741,6 +741,20 @@ mod control_dir_tests {
             .collect()
     }
 
+    /// The positive control for `dot_names`: the tests below assert it reads
+    /// empty ("no staging name is left"), which a helper that sees nothing
+    /// would pass vacuously. A planted staging name is listed; the notice
+    /// file beside it is not. Placed after the helper so its swept line
+    /// keeps its position.
+    #[test]
+    fn dot_names_sees_a_staging_name_and_ignores_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let staged = format!(".{EGRESS_REFUSAL_FILENAME}.0123abcd");
+        std::fs::write(dir.path().join(&staged), b"partial").unwrap();
+        std::fs::write(dir.path().join(EGRESS_REFUSAL_FILENAME), b"whole").unwrap();
+        assert_eq!(dot_names(dir.path()), [staged]);
+    }
+
     /// The container tier: the file lands as `egress-refusal`, 0644, the
     /// whole render; a byte-identical render is coalesced (inode unchanged);
     /// a new key replaces the file with both lines. No staging name is left.

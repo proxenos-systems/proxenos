@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 // `tracker.mjs rulings`: every `Ruling:` trailer in a range is exactly one ruling
-// id with a row in docs/decisions/rulings.md at the range's head. The decision
-// (checkRulingTrailers) is table-tested; fixture repos pin that the reader takes
-// git's trailers, refuses a Ruling: line git does not read, and reads the ledger at
-// head, and that `tracker cite` skips the ledger alone.
+// id with a row in docs/decisions/rulings.md or a docs/decisions/pending/ fragment at the
+// range's head. The decision (checkRulingTrailers) is table-tested; fixture repos pin that
+// the reader takes git's trailers, refuses a Ruling: line git does not read, and reads the
+// ledger and its fragments at head, and that `tracker cite` skips the ledger and its
+// fragments alone. The fragment format and fold: tools/release/rulings-fold.test.mjs.
 // TRACKER_SOURCE can point at a spliced tracker.mjs for discrimination.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -46,7 +47,7 @@ function fixtureRepo(t, prefix) {
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const trackerSource = process.env.TRACKER_SOURCE || path.join(here, 'tracker.mjs');
-const { checkRulingTrailers, readLedgerAt, readRulingTrailers, runRulings, scanRulingsPrivacy } = await import(
+const { checkRulingTrailers, lintRulingsPrivacy, readLedgerAt, readRulingTrailers, runRulings, scanRulingsPrivacy } = await import(
   pathToFileURL(trackerSource).href
 );
 
@@ -70,6 +71,14 @@ const LEDGER = `# Rulings ledger
 | Id | Note |
 |---|---|
 | rr-only-a-later-table-5 | not a row |
+`;
+
+// A pending fragment (rr-process-12): three columns, no Lands in.
+const FRAGMENT = `| Id | Date | Decision |
+|---|---|---|
+| rr-pending-4 | 2026-11-09 | Operator: a fragment's entry. |
+
+### rr-pending-section-only-2 — a heading with no row
 `;
 
 const sha = (n) => String(n).repeat(40);
@@ -112,9 +121,18 @@ for (const [name, values, refused, ids] of CASES) {
   });
 }
 
+// rr-process-12: the ledger is rulings.md plus its pending fragments, read as one.
+test('checkRulingTrailers: an id in a pending fragment\'s table has a row; one only in its section does not', () => {
+  const entries = ['rr-pending-4', 'rr-ledger-1', 'rr-pending-section-only-2'].map((value, i) => ({ sha: sha(i), value }));
+  const r = checkRulingTrailers(entries, LEDGER, [FRAGMENT]);
+  assert.deepEqual(r.findings.map(refusal), ['rr-pending-section-only-2']);
+  assert.equal(r.ids, 3);
+  assert.deepEqual(checkRulingTrailers(entries.slice(0, 1), LEDGER).findings.map(refusal), ['rr-pending-4']);
+});
+
 test('a finding names the commit, the value and what is wrong', () => {
   const [missing, notOne] = run(['rr-ledger-2', 'rr-ledger-1.']).findings;
-  assert.equal(missing, `${sha(0).slice(0, 12)}: Ruling: rr-ledger-2 has no row in docs/decisions/rulings.md (an entry rides the PR that carries the ruling)`);
+  assert.equal(missing, `${sha(0).slice(0, 12)}: Ruling: rr-ledger-2 has no row in docs/decisions/rulings.md or docs/decisions/pending/ (an entry rides the PR that carries the ruling)`);
   assert.equal(notOne, `${sha(1).slice(0, 12)}: Ruling: rr-ledger-1. is not one ruling id (one id per trailer line)`);
 });
 
@@ -228,13 +246,18 @@ test('folded and spaced trailers are read; a spaced body line is refused', (t) =
 });
 
 // rr-rulings-ledger-30: `tracker cite` skips the ledger (its entries are immutable, so a
-// renamed name could never be fixed there) and nothing else under docs/decisions/.
-test('tracker cite skips the rulings ledger and only the ledger', (t) => {
+// renamed name could never be fixed there) and, by rr-process-12, its pending fragments,
+// and nothing else under docs/decisions/.
+test('tracker cite skips the rulings ledger and its fragments, and only those', (t) => {
   const { dir, git } = fixtureRepo(t, 'rulings-cite-');
-  for (const d of ['tools/tracker', 'tools/release', 'docs/decisions']) mkdirSync(path.join(dir, d), { recursive: true });
+  for (const d of ['tools/tracker', 'tools/release', 'docs/decisions/pending']) mkdirSync(path.join(dir, d), { recursive: true });
   copyFileSync(trackerSource, path.join(dir, 'tools/tracker/tracker.mjs'));
   copyFileSync(path.join(here, '..', 'release', 'changelog.mjs'), path.join(dir, 'tools/release/changelog.mjs'));
+  copyFileSync(path.join(here, '..', 'release', 'rulings-fold.mjs'), path.join(dir, 'tools/release/rulings-fold.mjs'));
   writeFileSync(path.join(dir, 'docs/decisions/rulings.md'), `${LEDGER}\nPinned by \`ledger_only_name\`.\n`);
+  writeFileSync(path.join(dir, 'docs/decisions/pending/a-pr.md'), `${FRAGMENT}\nPinned by \`fragment_only_name\`.\n`);
+  // The directory's README is the format spec, not a fragment: it stays in scope.
+  writeFileSync(path.join(dir, 'docs/decisions/pending/README.md'), '# Format\n\nPinned by `readme_only_name`.\n');
   writeFileSync(path.join(dir, 'docs/decisions/0001-one.md'), '# ADR 0001 — One\n\nPinned by `adr_only_name`.\n');
   writeFileSync(path.join(dir, 'CLAUDE.md'), '# Guide\n');
   git('add', '.');
@@ -242,8 +265,71 @@ test('tracker cite skips the rulings ledger and only the ledger', (t) => {
   assert.equal(r.status, 1, r.stdout + r.stderr);
   assert.deepEqual(
     r.stderr.split('\n').filter((l) => l.includes('resolves to nothing')).map((l) => l.replace(/:\d+: .*`(\w+)`.*/, ' $1')),
-    ['docs/decisions/0001-one.md adr_only_name'],
+    ['docs/decisions/0001-one.md adr_only_name', 'docs/decisions/pending/README.md readme_only_name'],
   );
+});
+
+// The fragment must ride the range too: one only in the working tree is not read.
+test('runRulings: a trailer naming an id in a fragment committed at head passes; an uncommitted one fails', (t) => {
+  const { dir, git } = fixtureRepo(t, 'rulings-pending-');
+  mkdirSync(path.join(dir, 'docs', 'decisions', 'pending'), { recursive: true });
+  writeFileSync(path.join(dir, 'docs', 'decisions', 'rulings.md'), LEDGER);
+  writeFileSync(path.join(dir, 'docs', 'decisions', 'pending', 'README.md'), '| Id | Date | Decision |\n|---|---|---|\n| rr-readme-1 | 2026-11-09 | not a fragment |\n');
+  git('add', '.');
+  git('commit', '-q', '-m', 'base');
+  const base = git('rev-parse', 'HEAD');
+  git('commit', '-q', '--allow-empty', '-m', 'one\n\nRuling: rr-pending-4');
+  writeFileSync(path.join(dir, 'docs', 'decisions', 'pending', 'a-pr.md'), FRAGMENT);
+  const unread = runRulings(base, 'HEAD', dir);
+  assert.equal(unread.code, 1);
+  assert.match(unread.err[0], /Ruling: rr-pending-4 has no row/);
+  git('add', '.');
+  git('commit', '-q', '-m', 'two\n\nRuling: rr-pending-4');
+  assert.deepEqual(runRulings(base, 'HEAD', dir), { code: 0, out: ['tracker rulings: OK (2 trailer id(s) in 2 commit(s))'], err: [] });
+  git('commit', '-q', '--allow-empty', '-m', 'three\n\nRuling: rr-readme-1');
+  assert.match(runRulings(base, 'HEAD', dir).err[0], /Ruling: rr-readme-1 has no row/);
+});
+
+// rr-process-12-6: a fragment merged at the base gains no id, trailers or none; an
+// in-place edit of its entry (rule 3) passes.
+test('runRulings: new ids in a fragment already at the base are refused; an in-place edit passes', (t) => {
+  const { dir, git } = fixtureRepo(t, 'rulings-reuse-');
+  const frag = path.join(dir, 'docs', 'decisions', 'pending', 'a-pr.md');
+  mkdirSync(path.dirname(frag), { recursive: true });
+  writeFileSync(path.join(dir, 'docs', 'decisions', 'rulings.md'), LEDGER);
+  writeFileSync(frag, FRAGMENT);
+  git('add', '.');
+  git('commit', '-q', '-m', 'base');
+  const base = git('rev-parse', 'HEAD');
+  writeFileSync(frag, FRAGMENT.replace('Operator: a fragment\'s entry.', 'Spent. Operator: a fragment\'s entry.'));
+  git('commit', '-q', '-am', 'a status edit in place');
+  assert.equal(runRulings(base, 'HEAD', dir).code, 0);
+  writeFileSync(frag, FRAGMENT.replace('|---|---|---|\n', '|---|---|---|\n| rr-pending-5 | 2026-11-10 | Appended. |\n'));
+  git('commit', '-q', '-am', 'append');
+  assert.deepEqual(runRulings(base, 'HEAD', dir), { code: 1, out: [], err: [
+    'docs/decisions/pending/a-pr.md: adds rr-pending-5 to a fragment already merged at the base; a PR\'s new entries go in a new fragment',
+    'tracker rulings: FAILED (1 merged fragment(s) gained entries)',
+  ] });
+  // Both checks report in one run: the reuse findings first, then a refused trailer.
+  git('commit', '-q', '--allow-empty', '-m', 'typo\n\nRuling: rr-typo-1');
+  const both = runRulings(base, 'HEAD', dir);
+  assert.equal(both.code, 1);
+  assert.equal(both.err.length, 4);
+  assert.match(both.err[0], /^docs\/decisions\/pending\/a-pr\.md: adds rr-pending-5 /);
+  assert.match(both.err[1], /: Ruling: rr-typo-1 has no row /);
+  assert.equal(both.err[2], 'tracker rulings: FAILED (1 Ruling line(s) refused)');
+  assert.equal(both.err[3], 'tracker rulings: FAILED (1 merged fragment(s) gained entries)');
+});
+
+test('lintRulingsPrivacy scans the pending fragments too', async (t) => {
+  const { dir } = fixtureRepo(t, 'rulings-fragprivacy-');
+  mkdirSync(path.join(dir, 'docs', 'decisions', 'pending'), { recursive: true });
+  writeFileSync(path.join(dir, 'docs', 'decisions', 'rulings.md'), LEDGER);
+  writeFileSync(path.join(dir, 'docs', 'decisions', 'pending', 'README.md'), 'mail someone@example.org\n');
+  writeFileSync(path.join(dir, 'docs', 'decisions', 'pending', 'a-pr.md'), `${FRAGMENT}see /Users/someone/notes\n`);
+  const findings = [];
+  await lintRulingsPrivacy(findings, dir);
+  assert.deepEqual(findings.map((f) => `${f.rel}:${f.line}: ${f.msg.split(' (')[0]}`), ['docs/decisions/pending/a-pr.md:6: a home-directory path']);
 });
 
 test('runRulings: no trailers passes without a ledger; trailers without one fail with a finding', (t) => {

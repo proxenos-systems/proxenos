@@ -328,13 +328,18 @@ fn virtualization(state_dir: Option<std::path::PathBuf>) -> Result<()> {
     }
 }
 
-/// The pinned Firecracker release line the micro-VM tier requires
-/// (`--version` must carry it). Kept in lockstep with
-/// `proxenos_sandbox::backend::firecracker::FIRECRACKER_PINNED_VERSION_LINE`
-/// — this binary is deliberately backend-crate-free (the Windows-arm
-/// precedent), so the constant is duplicated rather than imported.
+/// The Firecracker version rule (the pinned line, its v1.16.2 floor and the
+/// pure check), compiled in from the daemon's own source via `#[path]` so
+/// the doctor and the startup probe run ONE function (rr-fc-version-floor-6,
+/// the `sandbox.rs` / `host_posture.rs` precedent; this binary stays
+/// backend-crate-free).
 #[cfg(target_os = "linux")]
-const FIRECRACKER_PINNED_VERSION_LINE: &str = "v1.16.";
+#[path = "../../proxenos-sandbox/src/backend/firecracker_version.rs"]
+mod firecracker_version;
+#[cfg(target_os = "linux")]
+use firecracker_version::{
+    FIRECRACKER_MIN_PATCH, FIRECRACKER_PINNED_VERSION_LINE, version_line_matches_pin,
+};
 
 /// The remedy for a missing or wrong `firecracker` binary. A LOCKSTEP COPY of
 /// `proxenos_sandbox::backend::firecracker::FIRECRACKER_BINARY_REMEDY`, the
@@ -359,8 +364,7 @@ const KVM_MISSING_REASON: &str = "/dev/kvm does not exist on this host (the kern
 /// `firecracker` beside the running executable ▸ the bare `PATH` name.
 ///
 /// A LOCKSTEP COPY of `proxenos-daemon`'s `config::resolve_firecracker_binary`
-/// (this binary is backend- and daemon-crate-free, the reason
-/// `FIRECRACKER_PINNED_VERSION_LINE` is duplicated too). Change the two
+/// (this binary is backend- and daemon-crate-free). Change the two
 /// together; both carry the same precedence table test. The beside-the-
 /// executable arm looks next to THIS binary, which matches the daemon's
 /// answer when the doctor sits beside `proxd`.
@@ -416,9 +420,10 @@ fn firecracker_binary_from_config(body: &str) -> Result<Option<String>> {
 
 /// The Linux probe body (byzantion/8.1): the two capability checks that gate the
 /// micro-VM tier — `/dev/kvm` opens read-write AND the pinned `firecracker` binary
-/// resolves and reports the pinned version line. On a capable host it prints `OK:`
-/// and exits 0; otherwise `FAIL:` with the remediation and exits 1. Self-contained
-/// (`std::fs` + a `--version` shell-out); no `proxenos-sandbox` dependency.
+/// resolves and reports a version at or above the pinned line's floor. On a
+/// capable host it prints `OK:` and exits 0; otherwise `FAIL:` with the
+/// remediation and exits 1. Self-contained (`std::fs` + a `--version`
+/// shell-out); no `proxenos-sandbox` dependency.
 #[cfg(target_os = "linux")]
 fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
     use std::process::Command as ProcCommand;
@@ -486,16 +491,19 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
                 .next()
                 .unwrap_or_default()
                 .to_string();
-            if first.contains(FIRECRACKER_PINNED_VERSION_LINE) {
+            if version_line_matches_pin(&first).is_ok() {
                 println!("  firecracker `{}`: {first} (OK)", binary.display());
             } else {
                 println!(
-                    "  firecracker `{}`: {first:?} (version mismatch)",
+                    "  firecracker `{}`: {first:?} (version refused)",
                     binary.display()
                 );
                 failures.push(format!(
-                    "firecracker at `{}` reports {first:?}, but the pinned line is \
-                     {FIRECRACKER_PINNED_VERSION_LINE}x — {FIRECRACKER_BINARY_REMEDY}",
+                    "firecracker at `{}` reports {first:?}, but the micro-VM tier requires \
+                     {FIRECRACKER_PINNED_VERSION_LINE}{FIRECRACKER_MIN_PATCH} or a later \
+                     {FIRECRACKER_PINNED_VERSION_LINE}x (releases before \
+                     {FIRECRACKER_PINNED_VERSION_LINE}{FIRECRACKER_MIN_PATCH} carry \
+                     CVE-2026-122192 / GHSA-48ww-rqpp-2mgm) — {FIRECRACKER_BINARY_REMEDY}",
                     binary.display()
                 ));
             }
@@ -913,6 +921,36 @@ mod tests {
         }
     }
 
+    /// The floor's table, shared with the sandbox crate's
+    /// `version_pin_accepts_the_line_and_refuses_others`, run through the
+    /// `#[path]`-compiled rule as this binary builds it.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn firecracker_version_floor_matches_the_shared_table() {
+        let table = include_str!("../../../assets/firecracker-vmm/version-floor-cases.txt");
+        let (mut accepted, mut refused) = (0, 0);
+        for row in table
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        {
+            let (verdict, line) = row.split_once('\t').expect("`verdict<TAB>line`");
+            let want = match verdict {
+                "accept" => {
+                    accepted += 1;
+                    true
+                }
+                "refuse" => {
+                    refused += 1;
+                    false
+                }
+                other => panic!("unknown verdict {other:?} in {row:?}"),
+            };
+            assert_eq!(version_line_matches_pin(line).is_ok(), want, "{line:?}");
+        }
+        assert!(accepted > 0 && refused > 0, "{accepted} / {refused}");
+        assert!(version_line_matches_pin("").is_err());
+    }
+
     /// Lockstep with the daemon's test of the same name: the bundled VMM's
     /// pin must sit inside this binary's copy of the probe line.
     #[cfg(target_os = "linux")]
@@ -925,8 +963,10 @@ mod tests {
             .and_then(|v| v.strip_suffix('"'))
             .expect("fetch.sh pins FC_VERSION=\"vX.Y.Z\"");
         assert!(
-            version.starts_with(FIRECRACKER_PINNED_VERSION_LINE),
-            "fetch.sh pins {version}, outside the doctor's {FIRECRACKER_PINNED_VERSION_LINE}x line"
+            version_line_matches_pin(&format!("Firecracker {version}")).is_ok(),
+            "fetch.sh pins {version}, which the doctor's floor refuses \
+             ({FIRECRACKER_PINNED_VERSION_LINE}{FIRECRACKER_MIN_PATCH} or a later \
+             {FIRECRACKER_PINNED_VERSION_LINE}x)"
         );
     }
 

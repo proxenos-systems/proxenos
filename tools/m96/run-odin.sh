@@ -16,7 +16,11 @@
 #   tools/m96/run-odin.sh
 #
 # Env (defaults match the Odin dev loop; see the phase-9 PRD Odin runbook):
-#   PROXENOS_FIRECRACKER_BINARY                (~/fc-spike/bin/firecracker)
+#   PROXENOS_FIRECRACKER_BINARY                (~/fc-spike/bin/firecracker; that
+#                                              spike VMM is v1.16.1, below the
+#                                              daemon's v1.16.2 floor, so set this
+#                                              to a fetch.sh output or the seat's
+#                                              bundled VMM)
 #   PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE  (~/fc-guest-out/proxenos-firecracker-guest.tar.zst)
 #   M96_ENGINE=vllm|lmstudio                   (default vllm — the flagship arm's engine)
 #   PROXENOS_LIVE_VLLM_MODEL / PROXENOS_LIVE_LMSTUDIO_MODEL
