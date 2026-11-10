@@ -28,8 +28,9 @@ severity floor and ONE rule-level lens. Only an answer of exactly `CLEAN` is
 a clean round; an empty or malformed one is void. A MAJOR stops the loop and
 goes to the operator; minors are fixed and committed before round 2.
 
-A PR touching docs/decisions/rulings.md: the pre-check's lens includes a
-privacy read of each added or corrected entry (rule 4).
+A PR touching docs/decisions/rulings.md or docs/decisions/pending/: the
+pre-check's lens includes a privacy read of each added or corrected entry
+(rule 4).
 
 **Why `medium` wherever findings are applied or posted.** The CLI's recipes
 (read from the binary the review job pins, 2.1.293): `low` targets min(files

@@ -264,6 +264,16 @@ LF and CRLF are equivalent. It checks shape, never a byte budget.
 `node --test tools/tracker/owed.test.mjs` (the phase-owed corpus, above),
 `node --test tools/tracker/sync.test.mjs` (the mirror skips it), `node --test tools/tracker/rulings.test.mjs` (the rulings ledger's trailer check and privacy scan, below) and `python3 -m unittest discover -s tools/context-footprint -p 'test_*.py'`.
 
+## Files many PRs add to
+
+**A file that many PRs add to in the same place** (the changelog, the rulings
+ledger) **takes its new entries as per-PR fragments.** Each PR adds one new file
+in a folder beside it; one writer folds them in the version-bump commit, with
+the PR number read from git; lint checks the fragments as it checks the file. A
+new file of this kind reuses the changelog tool's lookup and staging and names
+each fragment's PR exactly as its `assemble` does, adding no label or branch
+guard of its own. Count the collisions first: a few a month are merged by hand.
+
 ## CHANGELOG fragments (`lint`)
 
 `lint` also runs `lintChangelog` from `tools/release/changelog.mjs` (the
