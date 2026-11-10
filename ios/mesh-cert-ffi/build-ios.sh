@@ -28,7 +28,9 @@ rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 # phone): the texts are then generated if possible, and their absence or
 # failure only warns. PROXENOS_REQUIRE_LICENCES=1 overrides the opt-out. An
 # opt-out build's XCFramework has no texts beside it, and Xcode links whatever
-# sits in target/: the archive step checks for the texts file.
+# sits in target/. Nothing checks an archive for the texts file yet: the
+# beta-branch Settings-page PR adds that check, and until it lands the first
+# external TestFlight cut is checked by hand.
 OUT=target/ProxenosMeshCertFFI.xcframework
 LICENCES=target/THIRD-PARTY-LICENSES.txt
 rm -rf "$OUT"
