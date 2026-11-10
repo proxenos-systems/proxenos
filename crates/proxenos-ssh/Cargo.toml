@@ -26,8 +26,10 @@ proxenos-store.workspace = true
 # proxenos-capabilities; direct so the alias names its home.
 proxenos-types.workspace = true
 # `macros` for select!, `sync` for the stdin pump's mpsc, `time` for the
-# pre-switch deadline. No `signal`, no raw mode: ssh owns the terminal.
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+# pre-switch deadline, `net` for the Unix stdout-reader watch
+# (`net::unix::pipe::Sender`, owed t13/81). No `signal`, no raw mode: ssh
+# owns the terminal.
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 uuid.workspace = true
 
 # `geteuid`, for `enable --identity-agent`: the host agent door must be THIS
