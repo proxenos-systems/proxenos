@@ -37,8 +37,10 @@ built from 473cbf7a (#843's final head) ran against a stub daemon on a named pip
 256 KiB had reached the parent, the parent closed the dial's stdout reader and its stdin. Six
 arms, 100 trials each. The probe and its output are not committed. The probe was a test file
 added to the crate's tests for the run and removed after it; its source and output files are kept
-by the coordinator outside the repository (sha256 of the output: 834f4939…; of the probe:
-7a8ea391…). A fix that needs the Windows measurement re-runs or replaces it.
+by the coordinator outside the repository. Their sha256 values: the output,
+`834f4939a06e1d6c3abc06d77d0ae7aee21116f213a16c940a468437db7420eb`; the probe,
+`7a8ea3910f0521f82cee4b0bce3839e11317b04417f8059ad5d69f649a826573`. A fix that needs the Windows
+measurement re-runs or replaces it.
 
 Trials that printed the line, of 100, by the order of the two closes:
 
@@ -92,3 +94,5 @@ Across the 600 trials:
 - Whether the end should be silent on Windows at all is a decision: on Unix it rests on a
   measurement that OpenSSH closes the pipe at every normal exit (rr-dial-leak-fix-3), and the
   matching Windows measurement is the first item under "What was not measured".
+
+Line references in this item are as of a544eb1d.
