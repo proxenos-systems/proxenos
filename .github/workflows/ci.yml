@@ -1585,6 +1585,11 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: "1"
           APPIMAGE_OUT: ${{ github.workspace }}/appimage-out
           PROXENOS_APPIMAGE_UNOPTIMIZED: ${{ github.event_name != 'push' && '1' || '0' }}
+          # An internal build (a check or a main artifact for the house, never
+          # a tester's): it carries no third-party licence texts, which
+          # build-app-appimage-linux.sh otherwise refuses (owed t13/59,
+          # rr-licence-texts-11).
+          PROXENOS_ALLOW_NO_LICENCES: "1"
         run: |
           scripts/ci-app-exec.sh scripts/build-app-appimage-linux.sh
           if [ "$PROXENOS_APPIMAGE_UNOPTIMIZED" = 1 ]; then
@@ -1607,11 +1612,11 @@ jobs:
           retention-days: ${{ github.event_name == 'push' && 14 || 3 }}
 
   # DRIFT CONTRACT: .github/workflows/branch-bundles.yml carries dispatch-
-  # triggered COPIES of the seven producer jobs below (bundle-sbom, then
-  # guest-image-firecracker through proxd-artifact-windows). A change to any of
-  # them must be mirrored there; its header enumerates the deliberate deltas (no
-  # ref gates, NO attestation, cache-read-only, 7-day retention, branch-flavored
-  # summaries).
+  # triggered COPIES of the eight producer jobs below (bundle-sbom,
+  # licence-texts, then guest-image-firecracker through proxd-artifact-windows).
+  # A change to any of them must be mirrored there; its header enumerates the
+  # deliberate deltas (no ref gates, NO attestation, cache-read-only, 7-day
+  # retention, branch-flavored summaries, licence-texts' generation steps only).
   bundle-sbom:
     # The SPDX document every proxd bundle carries, made HERE and nowhere else.
     # `cargo install` builds cargo-sbom and its whole dependency tree from
@@ -1647,6 +1652,110 @@ jobs:
         with:
           name: bundle-sbom
           path: ${{ runner.temp }}/bundle-sbom/cargo-sbom.spdx.json
+          if-no-files-found: error
+          # Consumed by this run's producers only.
+          retention-days: 1
+
+  licence-texts:
+    # The third-party licence texts every proxd bundle carries (owed
+    # release-readiness t13/59; rulings rr-licence-texts-1 and -34), made HERE
+    # and nowhere else: tools/licences/licences.mjs over a pinned cargo-about,
+    # plus the npm packages the app's Vite build bundles.
+    #
+    # A SEPARATE JOB for bundle-sbom's reason: `cargo install` builds
+    # cargo-about and its whole dependency tree from crates.io and runs their
+    # build scripts, and a job that holds `id-token: write` (the producers
+    # attest their bundles) must run none of that, or a compromised crate could
+    # sign provenance under this repository's identity. So this job holds
+    # contents:read and nothing else, and the producers only download its
+    # output and package it (scripts/package-proxd-bundle.sh --licences).
+    #
+    # It is ALSO the CI check: `licences.mjs check` generates every artifact's
+    # texts and fails when cargo-about cannot determine a shipped crate's
+    # licence or it has none on about.toml's accepted list, or a bundled npm
+    # package's licence is off that list (tools/licences/README.md). So, unlike bundle-sbom, it runs on every pull_request, merge_group and
+    # push, and ci-gate requires it. It is gated like guest-image-firecracker,
+    # not like the lanes behind preflight: a producer's needs chain must not
+    # reach preflight (scripts/ci-gate-table.py pins that), so this job runs
+    # on every event but a dispatch off main, which builds nothing.
+    #
+    # cargo-about is cached by version, saved from `main` only (a PR or queue
+    # run restores main's entry and writes none), so the binary a producer's
+    # texts come from was built by a reviewed revision; licences.mjs re-checks
+    # the binary's version on every run.
+    #
+    # The Vite build runs with VITE_PROXENOS_CRITIC=1, the dev AppImage's
+    # default (scripts/build-app-appimage-linux.sh): the dev-only Critic pane
+    # bundles marked and dompurify, which a build without it leaves out, so the
+    # check covers the larger set. release.yml's twin builds with the
+    # releases' "0".
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      # tools/licences/licences.mjs's CARGO_ABOUT_VERSION; it refuses any other.
+      CARGO_ABOUT_VERSION: "0.9.3"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # Installing cargo-about below runs its dependencies' build scripts: leave no token in .git/config.
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+      - name: Restore cargo-about
+        id: cargo-about-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cargo/bin/cargo-about
+          key: cargo-about-${{ runner.os }}-${{ env.CARGO_ABOUT_VERSION }}
+      - name: Install cargo-about
+        if: steps.cargo-about-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked cargo-about --version "$CARGO_ABOUT_VERSION" --features cli
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: github.ref == 'refs/heads/main' && steps.cargo-about-cache.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cargo/bin/cargo-about
+          key: ${{ steps.cargo-about-cache.outputs.cache-primary-key }}
+      - name: Fetch the crates every artifact links
+        # The workspace, plus the two out-of-workspace FFI shims with their own
+        # lockfiles (proxenos-approval's and LLM Root's).
+        run: |
+          cargo fetch --locked --manifest-path Cargo.toml
+          cargo fetch --locked --manifest-path macos/proxenos-factor-ffi/Cargo.toml
+          cargo fetch --locked --manifest-path ios/mesh-cert-ffi/Cargo.toml
+      - name: Build the app frontend (writes target/licences/app-js-packages.json)
+        env:
+          VITE_PROXENOS_CRITIC: "1"
+        run: (cd app && bun install --frozen-lockfile && bunx vite build)
+      - name: Check every artifact's licence texts
+        run: node tools/licences/licences.mjs check --js-packages target/licences/app-js-packages.json
+      - name: Generate the proxd bundles' licence texts
+        # Only the producers consume these, and they run on a dispatch alone
+        # (this job runs no dispatch off main): a PR, queue entry or push
+        # would re-run cargo-about three times for an upload nobody reads.
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          mkdir -p "${RUNNER_TEMP}/licence-texts"
+          for artifact in proxd-linux proxd-macos proxd-windows; do
+            node tools/licences/licences.mjs generate --artifact "$artifact" \
+              --out "${RUNNER_TEMP}/licence-texts/${artifact}.txt"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: licence-texts
+          path: |
+            ${{ runner.temp }}/licence-texts/proxd-linux.txt
+            ${{ runner.temp }}/licence-texts/proxd-macos.txt
+            ${{ runner.temp }}/licence-texts/proxd-windows.txt
           if-no-files-found: error
           # Consumed by this run's producers only.
           retention-days: 1
@@ -1858,7 +1967,7 @@ jobs:
     # 2026-10-01), so the bundle offers the micro-VM tier on any seat with
     # read-write /dev/kvm.
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
-    needs: [guest-image-firecracker, bundle-sbom]
+    needs: [guest-image-firecracker, bundle-sbom, licence-texts]
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     permissions:
@@ -1943,6 +2052,11 @@ jobs:
         with:
           name: bundle-sbom
           path: ${{ runner.temp }}/bundle-sbom
+      - name: Fetch this commit's licence texts (made by licence-texts, which holds no id-token)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: licence-texts
+          path: ${{ runner.temp }}/licence-texts
       - name: Package the bundle
         # Into RUNNER_TEMP, never a path inside the checkout. dist/ is
         # gitignored, and an ignored directory survives `git clean -ffd` — so on
@@ -1953,8 +2067,10 @@ jobs:
         run: |
           out="${RUNNER_TEMP}/proxd-bundle"
           rm -rf "$out"
+          PROXENOS_REQUIRE_LICENCES=1 \
           PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
             --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
+            --licences "${RUNNER_TEMP}/licence-texts/proxd-linux.txt" \
             --os linux --arch x86_64 \
             --binary proxd --binary proxenos-test-client \
             --binary proxenos-ssh --binary proxenos-factor \
@@ -2083,7 +2199,7 @@ jobs:
     # per-platform job name. branch-bundles.yml carries the same job id
     # under the same contract for `run:`/`branch:`.
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
-    needs: [guest-image-macos, bundle-sbom]
+    needs: [guest-image-macos, bundle-sbom, licence-texts]
     runs-on: macos-15
     timeout-minutes: 60
     permissions:
@@ -2142,6 +2258,11 @@ jobs:
         with:
           name: bundle-sbom
           path: ${{ runner.temp }}/bundle-sbom
+      - name: Fetch this commit's licence texts (made by licence-texts, which holds no id-token)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: licence-texts
+          path: ${{ runner.temp }}/licence-texts
       - name: Package the bundle
         # Into RUNNER_TEMP, never a path inside the checkout (see the linux
         # twin). --os macos also stages codesign-proxd-macos.sh +
@@ -2150,8 +2271,10 @@ jobs:
         run: |
           out="${RUNNER_TEMP}/proxd-bundle"
           rm -rf "$out"
+          PROXENOS_REQUIRE_LICENCES=1 \
           PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
             --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
+            --licences "${RUNNER_TEMP}/licence-texts/proxd-macos.txt" \
             --os macos --arch arm64 \
             --binary proxd --binary proxenos-test-client \
             --binary proxenos-ssh --binary proxenos-approval \
@@ -2335,7 +2458,7 @@ jobs:
     # per-platform job name. branch-bundles.yml carries the same job id
     # under the same contract for `run:`/`branch:`.
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
-    needs: [guest-image-windows, bundle-sbom]
+    needs: [guest-image-windows, bundle-sbom, licence-texts]
     runs-on: windows-latest
     # Hosted Windows release builds are the slowest of the three producers;
     # tighten after the first measured runs.
@@ -2391,6 +2514,11 @@ jobs:
         with:
           name: bundle-sbom
           path: ${{ runner.temp }}/bundle-sbom
+      - name: Fetch this commit's licence texts (made by licence-texts, which holds no id-token)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: licence-texts
+          path: ${{ runner.temp }}/licence-texts
       - name: Package the bundle
         # Git-Bash supplies GNU tar + sha256sum, so the packaging script's
         # deterministic-tar contract holds unchanged. Into RUNNER_TEMP,
@@ -2401,8 +2529,10 @@ jobs:
         run: |
           out="${RUNNER_TEMP}/proxd-bundle"
           rm -rf "$out"
+          PROXENOS_REQUIRE_LICENCES=1 \
           PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
             --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
+            --licences "${RUNNER_TEMP}/licence-texts/proxd-windows.txt" \
             --os windows --arch x86_64 \
             --binary proxd.exe --binary proxenos-test-client.exe \
             --binary proxenos-ssh.exe --binary proxenos-hcs-helper.exe \
@@ -3394,7 +3524,7 @@ jobs:
     # answers run=false) and merges nothing, so there is no verdict to give;
     # skipping the job is simpler than teaching the verdict a third shape
     # whose push lanes are skipped too. A dispatch's outcome is its producers'.
-    needs: [preflight, guest-image-firecracker, linux, macos, windows, app, linux-app-check, linux-app-build, license, ee, msrv, docs-tracker, agent-hooks, fuzz, review-probe, ios, factor-helper]
+    needs: [preflight, guest-image-firecracker, licence-texts, linux, macos, windows, app, linux-app-check, linux-app-build, license, ee, msrv, docs-tracker, agent-hooks, fuzz, review-probe, ios, factor-helper]
     if: always() && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
@@ -3403,9 +3533,9 @@ jobs:
         # exception is preflight's own skip of a post-merge push to main
         # (`run` exactly "false"), where the queue or the PR already tested the
         # tree: there the lanes behind preflight may be skipped, never failed
-        # or cancelled. preflight, the guest image, and the five lanes that run
-        # on every main push (app, license, ee, linux-app-check,
-        # linux-app-build) still have to succeed. `msrv` does not run on pull
+        # or cancelled. preflight, the guest image, licence-texts, and the five
+        # lanes that run on every main push (app, license, ee,
+        # linux-app-check, linux-app-build) still have to succeed. `msrv` does not run on pull
         # requests: there it may be skipped, never failed or cancelled.
         env:
           NEEDS: ${{ toJSON(needs) }}

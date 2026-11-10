@@ -35,7 +35,7 @@ PRODUCERS = {"proxd-artifact-linux", "proxd-artifact-macos", "proxd-artifact-win
 PUSH_LANES = ("app", "license", "ee", "linux-app-check", "linux-app-build")
 # The Firecracker guest is mandatory there too: its push run saves main's
 # kernel cache, which every PR and queue entry restores.
-MANDATORY_ON_PUSH = ("preflight", "guest-image-firecracker") + PUSH_LANES
+MANDATORY_ON_PUSH = ("preflight", "guest-image-firecracker", "licence-texts") + PUSH_LANES
 # May be skipped on that push, never failed or cancelled.
 MAY_SKIP_ON_PUSH = ("linux", "macos", "windows", "msrv", "docs-tracker", "agent-hooks", "fuzz",
                     "review-probe", "ios", "factor-helper")
@@ -185,7 +185,7 @@ def structure(text, all_jobs):
     # Every lane behind preflight keeps `needs: preflight`, so a failed
     # preflight skips it (red at ci-gate). Only the PUSH_LANES admit a push.
     for name in NEEDS:
-        if name in ("preflight", "guest-image-firecracker"):
+        if name in ("preflight", "guest-image-firecracker", "licence-texts"):
             continue
         block = all_jobs[name]
         guard = job_key(block, "if") or ""
@@ -201,6 +201,9 @@ def structure(text, all_jobs):
     guest = all_jobs["guest-image-firecracker"]
     check("guard-guest-image-all-but-dispatch-off-main", job_key(guest, "if") == GUEST_IMAGE_GUARD
           and needs_of(guest) == [], f"needs {needs_of(guest)}, if: {job_key(guest, 'if')}")
+    licences = all_jobs["licence-texts"]
+    check("guard-licence-texts-all-but-dispatch-off-main", job_key(licences, "if") == GUEST_IMAGE_GUARD
+          and needs_of(licences) == [], f"needs {needs_of(licences)}, if: {job_key(licences, 'if')}")
 
     # A dispatch never cancels another dispatch's in-flight producers; every
     # other run keeps newest-wins within its group, and main's group is per
