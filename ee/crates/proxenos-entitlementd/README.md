@@ -598,8 +598,8 @@ pins don't move and no relay restarts.
 
 The live database starts over **empty**, holding only the house root's
 `--until never` comp row. The old database, with the rehearsal rows, leaves
-the host as the **archive** (kept until the release, then deleted). From then
-on every **backup** holds only the house row. Production is down for the few
+the host as the **archive** (kept until the release, then deleted). No backup
+is taken afterwards ("No backups" above). Production is down for the few
 minutes of steps 2–5: vouchers refuse, seats retry, and every seat keeps its
 cached seven-day voucher meanwhile.
 
@@ -666,9 +666,9 @@ the two values step 1 prints, and `<V>` is the data volume.
    - the subscribe route answers `404`: without a bundle id it is not
      mounted at all.
 
-   **Undo (only before step 8):** stop production, remove the new database
+   **Undo (only before step 7):** stop production, remove the new database
    (its `-wal` must not meet the old file), put the archive back, restore
-   the compose file and start. After step 7, copy the archive back from
+   the compose file and start. After step 6, copy the archive back from
    your Mac first. The
    service runs as uid 10001 in a 0700 directory, so the restored files
    must be 10001's, or it cannot write its database.
@@ -679,43 +679,23 @@ the two values step 1 prints, and `<V>` is the data volume.
 
    Expect the old rows back in `comp list`.
 
-   **After step 8** the restored compose file would mount a shredded key
+   **After step 7** the restored compose file would mount a shredded key
    and name a revoked one, so the rail can't come back. Rolling back then
    means the old database under the CURRENT comp-only file: run the same
    line without `cp -a <F>.pre-comp-only <F> &&`. The rail itself returns
    only at the release, with its own key.
 
-6. **The first backup.** It holds only the house row. Later backups repeat
-   this step and step 7's second line, replacing the previous backup. The
-   copy runs only once the stop succeeded, so it never reads a live
-   database; `start` runs however the stop or copy ends, so production
-   never stays stopped.
-
-   ```
-   ! ssh root@49.13.74.86 'B=/root/prod-backup && if [ -e $B ]; then echo "$B exists: clear it with step 7s second line first" >&2; exit 1; fi && install -d -m 0700 $B && docker compose -p <P> -f <F> stop entitlementd && docker cp -a $(docker compose -p <P> -f <F> ps -aq entitlementd):/var/lib/proxenos/. $B/; rc=$?; docker compose -p <P> -f <F> start entitlementd; exit $rc'
-   ! scp -rp root@49.13.74.86:/root/prod-backup ~/<your backup>/prod-backup-<YYYY-MM-DD>
-   ```
-
-   A backup is ONE cycle's `entitlement.db` with that cycle's own `-wal`
-   and `-shm`, never files mixed across cycles. So each cycle lands in a
-   fresh dated directory on your Mac (scp creates it), and the host
-   refuses to start a cycle while the last one's copy is still there.
-   Delete the previous dated backup only once the new one is complete.
-
-7. **Clear the host's old copies.** Only after step 5 passes and the Mac's
+6. **Clear the host's old copy.** Only after step 5 passes and the Mac's
    archive hashes matched in step 2:
 
    ```
    ! ssh root@49.13.74.86 'find /root/prod-db-<date> -type f -exec shred -u {} + && rmdir /root/prod-db-<date>'
-   ! ssh root@49.13.74.86 'find /root/prod-backup -type f -exec shred -u {} + && rmdir /root/prod-backup'
    ```
 
-   The first line runs once, here. After it, the old rows' only home is
-   your archive, as the PRD's data inventory says. The second line clears
-   the host's backup copy; every later backup cycle repeats it after its
-   `scp`.
+   After it, the old rows' only home is your archive, as the PRD's data
+   inventory says.
 
-8. **Retire the rehearsal key.** Delete the host's copy, then ⚠ revoke the
+7. **Retire the rehearsal key.** Delete the host's copy, then ⚠ revoke the
    key `GGX4Z26KZB` in App Store Connect and delete its copy on your Mac.
    Revocation is irreversible, so the rail can't come back with that key;
    the release brings its own.

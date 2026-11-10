@@ -561,6 +561,9 @@ pinned its issuer.
   signed on an entitlementd built before #807's merge, production or beta,
   is replaced: each ring's new entitlementd runs its own `keygen`, and its
   relays pin only the new public key.)
+  (Reading note, 2026-11-10: no backup is taken. The operator ruled on
+  2026-11-09 that the entitlement database is not backed up on either ring.
+  The archive of the old database stays.)
 - Facts this rests on, verified at `106b22ac`: agora gives any root with a
   valid voucher its own slot in hosted mode
   (`crates/proxenos-agora/src/slots.rs:4-40`), so the re-root does not have
