@@ -211,6 +211,21 @@
         }
       }
     },
+    "getset": {
+      "licence": "MIT",
+      "ship": [
+        {
+          "id": "MIT",
+          "path": "LICENSE",
+          "sha256": "002c2696d92b5c8cf956c11072baa58eaf9f6ade995c031ea635c6a1ee342ad1"
+        }
+      ],
+      "waive": {
+        "template-text": {
+          "MIT": "getset 0.1.7's own LICENSE is GitHub's MIT template with the copyright line unfilled ('[year] [fullname]'); it is the crate's only licence file, and it ships as the crate carries it."
+        }
+      }
+    },
     "gio": {
       "licence": "MIT",
       "waive": {
@@ -451,6 +466,17 @@
           "replaces": "MIT"
         }
       ]
+    },
+    "npm:dompurify": {
+      "licence": "(MPL-2.0 OR Apache-2.0)",
+      "waive": {
+        "unshipped-file": {
+          "src/license_header": {
+            "why": "dompurify 3.4.17's src/license_header is a one-line banner naming the two licences and pointing at the LICENSE file, with no licence text; the line carries a copyright notice (\"(c) Cure53 and other contributors\").",
+            "sha256": "5803fa925ae1703b9c752921c95a321570e6cabf06fcf2de895ddaf1687cebef"
+          }
+        }
+      }
     },
     "objc2": {
       "licence": "MIT (metadata); neither the crate nor its upstream repository at the packaged commit carries an MIT text or a copyright line",
@@ -820,5 +846,20 @@
   "npm_not_bundled": {
     "marked": "only the Critic pane (app/src/lib/panes/CriticPane.svelte) imports it, and the build bundles that pane only when VITE_PROXENOS_CRITIC=1; then the bundled list holds it and its texts ship.",
     "dompurify": "only the Critic pane (app/src/lib/panes/CriticPane.svelte) imports it, and the build bundles that pane only when VITE_PROXENOS_CRITIC=1; then the bundled list holds it and its texts ship."
+  },
+  "copyright_reviewed": {
+    "dae402989de65164815b7e2b6bc2b9576285434c3785934c8b6ece0fa055960d": "atk@0.18.2 COPYRIGHT; cairo-rs@0.18.5 COPYRIGHT; gdk-pixbuf@0.18.5 COPYRIGHT; gdk@0.18.2 COPYRIGHT; gdkx11@0.18.2 COPYRIGHT; gio@0.18.4 COPYRIGHT; glib-macros@0.18.5 COPYRIGHT; glib@0.18.5 COPYRIGHT; gtk@0.18.2 COPYRIGHT; gtk3-macros@0.18.2 COPYRIGHT; pango@0.18.3 COPYRIGHT",
+    "32503066dd56522da425119348fc84e68cc354629d2a85d1137fda83e244a74a": "caps@0.5.6 COPYRIGHT",
+    "ec82b96487e9e778ee610c7ab245162464782cfa1f555c2299333f8dbe5c036a": "core-graphics@0.25.0 COPYRIGHT",
+    "7429802d3e67e3308471b91fbea341e484c4e0a23d0fb230a8636c38184cec79": "group@0.13.0 COPYRIGHT; group@0.14.0 COPYRIGHT",
+    "779951f48fee980e71c6bb48815f343929ec5e99cfda7e741856eb4e25c2624c": "landlock@0.4.4 COPYRIGHT",
+    "3290ae0fbc9ddb77d2239121d710f0bb9d31b3b4744e6d97fe01e652b4c1870b": "linux-raw-sys@0.12.1 COPYRIGHT; linux-raw-sys@0.4.15 COPYRIGHT",
+    "9f595add2d755fc897ea3045cccbf7146acf51f8b5cf5d2669aee18634eef4bf": "procfs-core@0.17.0 COPYRIGHT.txt; procfs@0.17.0 COPYRIGHT.txt",
+    "90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5": "rand_chacha@0.3.1 COPYRIGHT; rand_core@0.6.4 COPYRIGHT; rand_pcg@0.10.2 COPYRIGHT; rand@0.10.1 COPYRIGHT; rand@0.8.6 COPYRIGHT",
+    "92b81db30f7ab6d693e0af5661a40d273ca1947e891123ed823924192c10cbc7": "rand_core@0.10.1 COPYRIGHT",
+    "377c2e7c53250cc5905c0b0532d35973392af16ffb9596a41d99d202cf3617c9": "rustix@0.38.44 COPYRIGHT; rustix@1.1.4 COPYRIGHT",
+    "edb20b474f6cbd4f4db066b54a9e0f687d0009d309412a63431189b59b8e2a07": "unicode-bidi@0.3.18 COPYRIGHT",
+    "23860c2a7b5d96b21569afedf033469bab9fe14a1b24a35068b8641c578ce24d": "unicode-normalization@0.1.25 COPYRIGHT; unicode-segmentation@1.13.3 COPYRIGHT; unicode-xid@0.2.6 COPYRIGHT",
+    "c30152c94a6d75e021adbc52b3a52470366a46edb917e17deae3259251af244c": "utf8_iter@1.0.4 COPYRIGHT"
   }
 }

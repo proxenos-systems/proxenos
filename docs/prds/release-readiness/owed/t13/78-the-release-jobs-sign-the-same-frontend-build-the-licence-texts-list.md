@@ -4,15 +4,15 @@
 > **Kind:** hardening
 > **Severity:** low
 > **Owed-because:** cost
-> **Blocking:** Gate: proposed, not yet ruled — Gate BETA, before the first tagged release that ships an outside artifact (filer's proposal; the severity is also the filer's proposal)
+> **Blocking:** **Gate BETA, outside distribution** (operator ruling rr-licence-texts-22, 2026-11-09; PRD DIST-11, rr-licence-texts-25): fixed before the first tagged release whose DMG or AppImage goes outside the PBC. It does not gate a hand-built beta DMG or AppImage, an external TestFlight build of LLM Root, or the tag's proxd bundle.
 > **Filed:** 2026-11-09 — the rr-licence-texts builder, from #833's `/review high opus` round (finding `.github/workflows/release.yml:345`); number assigned by proxenos-cf
 
 ## The gap
 
 In `release.yml`, the `licence-texts` job builds the app's frontend with Vite to learn which npm
 packages the bundle holds (`target/licences/app-js-packages.json`), and generates the DMG's and
-the AppImage's licence texts from that list. The signing jobs (`release`, the macOS DMG, and
-`appimage-linux`) then build the frontend again, through tauri's `beforeBuildCommand`, on their
+the AppImage's licence texts from that list. The two signing jobs, `release` (the macOS DMG) and
+`appimage-linux`, then build the frontend again, through tauri's `beforeBuildCommand`, on their
 own runners. Each compares its own build's package list with the `licence-texts` job's and fails
 on any difference.
 

@@ -18,7 +18,7 @@ Counsel reviews four things:
   file. The proxd Linux bundle and the AppImage ship that file in full
   (`owed/release-readiness/t13/59`, ruling rr-licence-texts-17);
 - the gtk-rs crates' COPYRIGHT files, which name the LGPL for the GNOME libraries they bind
-  (rr-licence-texts-19, arbiter, provisional).
+  (rr-licence-texts-19, ratified by the operator under rr-licence-texts-26).
 
 ## Bounds
 

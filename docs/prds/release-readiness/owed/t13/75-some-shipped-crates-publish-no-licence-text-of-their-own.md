@@ -38,5 +38,8 @@ closest real text, tied to the exact version:
   dropbox/rust-alloc-no-stdlib, bluetech/pcsc-rust, stepancheg/rust-protobuf: package the
   repository's licence file in each published crate (and, for objc2 and stylo, add one).
 - youki (`libcontainer`): replace the `prctl` crate, whose repository is inactive.
+- getset (jbaublitz/getset): fill in the copyright line of the LICENSE it publishes, which is
+  GitHub's MIT template left as "[year] [fullname]" (getset 0.1.7, the proxd Linux bundle and
+  the AppImage; added under rr-licence-texts-24).
 - Once a new release carries its own file, the exception's version tie fails at the bump. The
   entry then becomes a plain `ship` of the crate's own file, or goes away.

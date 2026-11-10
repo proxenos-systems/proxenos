@@ -211,6 +211,13 @@ outside user reaches runs a build that holds it.
   AppImage's bundled host libraries ship their licence texts, and each
   bundle's source for them is published beside it. It does not gate an
   external TestFlight build of LLM Root, which carries none of them.
+- **DIST-11** `owed/release-readiness/t13/78` is Fixed, before the first
+  tagged release whose DMG or AppImage goes outside the PBC: the release
+  jobs package the frontend build the licence texts were generated from,
+  with no second build to compare. It does not gate a hand-built beta DMG
+  or AppImage or an external TestFlight build of LLM Root, which the tag
+  workflow does not build, nor the tag's proxd bundle, which carries no
+  frontend build.
 
 Not on this list: `owed/release-readiness/t13/69` (Gate RELEASE; external
 TestFlight proceeds on the premise that TestFlight is outside Texas SB

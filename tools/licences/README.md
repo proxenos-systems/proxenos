@@ -35,8 +35,14 @@ without a ruling when it:
 
 - ships a licence file the package itself carries;
 - waives a file that holds no licence text (a pointer to other files), or an alternative of an
-  OR that the package's own files offer and whose other branch ships; or
-- checks in the upstream licence file for the exact version, with its URL.
+  OR that the package's own files offer and whose other branch ships;
+- checks in the upstream licence file for the exact version, with its URL;
+- adds a COPYRIGHT file's sha256 to `copyright_reviewed` after reading the file
+  (rr-licence-texts-26); or
+- waives a `template-text` finding on the package's own licence file, which ships exactly as
+  the package carries it, hash-pinned. The waiver states that fact; nothing is invented.
+  Template text the tool itself supplies (a generic licence text) stays refused
+  (rr-licence-texts-24).
 
 These go to the operator first:
 
@@ -59,6 +65,7 @@ These go to the operator first:
       "features_off": ["<cargo feature that must stay off>"]
     }
     "npm_not_bundled": { "<npm name>": "<why app/package.json lists it but the build bundles none of it>" }
+    "copyright_reviewed": { "<sha256>": "<the packages and paths whose COPYRIGHT file has these bytes>" }
 
 - An exact `name@version` key overrides the name key. Use it only when two versions of one crate
   ship together and differ.
@@ -66,9 +73,13 @@ These go to the operator first:
   id that the reviewed file stands in for.
 - A waiver clears one finding for one subject, never a whole rule.
 - A reason states a fact about the files, never a licence argument.
-- A package's COPYRIGHT files always ship (rulings rr-licence-texts-17). One that names a licence
-  outside the package's expression, or grants terms the tool cannot classify, is a
-  `foreign-terms` finding; its waiver is a file waiver, pinned by sha256.
+- A package's COPYRIGHT files always ship (rulings rr-licence-texts-17), and each one has been
+  read: its sha256 is listed under `copyright_reviewed` (rr-licence-texts-26). A new or changed
+  file fails as `copyright-unread`, printing the line to add once someone has read it; a listed
+  hash no shipped file has fails as stale. Keyed by hash, an unchanged file survives a version
+  bump. A file that also names a licence outside the package's expression, or grants terms the
+  tool cannot classify, is a `foreign-terms` finding; its waiver is a file waiver, pinned by
+  sha256.
 - Every runtime dependency in `app/package.json` is either in the build's bundled list or named
   under `npm_not_bundled` (rr-licence-texts-18). A CSS- or font-only package the build hook
   misses fails the check, as `unbundled-dependency`; a name the app no longer depends on fails
