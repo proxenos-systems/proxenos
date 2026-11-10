@@ -93,6 +93,8 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
+| rr-owed-t13-81-3 | 2026-11-10 | Spent. Operator: approved owed t13/81's Blocking line and the PRD's DIST-12 line as worded. | #840 |
+| rr-owed-t13-81-2 | 2026-11-10 | Operator: owed t13/81 (a killed ssh leaves its mesh dial running on Unix) is filed at severity low and blocks Gate BETA for outside distribution (DIST-12): it is fixed before a macOS or Linux proxd bundle goes outside the PBC. [§](#rr-owed-t13-81-2--owed-t1381-blocks-gate-beta-for-outside-distribution) | #840 |
 | rr-licence-texts-36 | 2026-11-09 | Operator: `ios/mesh-cert-ffi/build-ios.sh` refuses before building when cargo-about or node is missing; `PROXENOS_ALLOW_NO_LICENCES=1` opts out for a build that stays inside the PBC (CI's ios lane, the simulator tests). Arbiter: every run removes the script's own earlier XCFramework and generates the texts before building, so a run that cannot produce them leaves nothing to link. The real guard is an archive-time check the beta-branch Settings-page PR adds; until then the first external TestFlight cut is checked by hand. [§](#rr-licence-texts-36--llm-roots-build-refuses-without-its-licence-texts) | #836 |
 | rr-process-11-7 | 2026-11-09 | Spent. Arbiter: on #835's review delta, three ledger findings are fixed before merge rather than by later Correction lines: the -3 row records the summary line it approved, the rr-process-11 Decision names the commit that holds the approved wording and where its corrections are listed, and the -6 row follows; the delta's other findings were answered without a change. | #835 |
 | rr-process-11-6 | 2026-11-09 | Spent. Operator: on #835's review, the review-round pre-check line stops summarizing the review-process third-party paragraph and becomes a pointer that tells the pre-check to read that paragraph and rate by it. Arbiter: the review-round skill's other MAJOR wording and the PR review request stay unchanged, fixed on report, since review-process is the authority; the rr-process-11 Decision states which wording was approved. | #835 |
@@ -557,6 +559,17 @@ Field meanings:
 - **Lands in:** #NNN
 - **Supersedes:** none | <id>
 -->
+
+### rr-owed-t13-81-2 — owed t13/81 blocks Gate BETA for outside distribution
+
+- **Date:** 2026-11-10
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** File owed t13/81 (on Unix, an ssh to a `.mesh` host that dies without signalling its ProxyCommand leaves its `proxenos-ssh dial` running, holding the mesh stream and the target's session until the target next sends a byte or closes), and which gate does it block: none, Gate BETA for outside distribution, or Gate RELEASE?
+- **Decision:** File it as a defect at severity low. It blocks Gate BETA for outside distribution (DIST-12): it is fixed before a macOS or Linux proxd bundle, the artifacts that ship `proxenos-ssh` for Unix, goes outside the PBC. It does not gate the AppImage, the DMG, LLM Root or the Windows bundle.
+- **Why:** The operator picked this option and gave no reasons of their own; the builder and the arbiter had recommended no gate. The reason on record is the one the option was posed with: a beta tester whose ssh crashes would keep a hidden process holding a mesh stream, and nothing tells them.
+- **Lands in:** #840
+- **Supersedes:** none
 
 ### rr-licence-texts-36 — LLM Root's build refuses without its licence texts
 
