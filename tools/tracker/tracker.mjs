@@ -1709,15 +1709,16 @@ export function runRulings(base, head = 'HEAD', cwd = REPO_ROOT) {
       return { code: 2, out: [], err: [`tracker rulings: cannot resolve ${ref}`] };
     }
   }
-  // The reuse check reads the fragments, not the trailers, so it runs on every range, and
-  // first: its refusal stands alone.
+  // The reuse check reads the fragments, not the trailers, so it runs on every range; its
+  // findings lead every refusal below, and its own FAILED line ends it.
   const headFragments = readFragmentsAt(head, cwd);
   const reuse = checkFragmentReuse(readFragmentsAt(base, cwd), headFragments);
-  if (reuse.length > 0) {
-    return { code: 1, out: [], err: [...reuse, `tracker rulings: FAILED (${reuse.length} merged fragment(s) gained entries)`] };
-  }
+  const reuseFailed = reuse.length > 0 ? [`tracker rulings: FAILED (${reuse.length} merged fragment(s) gained entries)`] : [];
   const entries = readRulingTrailers(base, head, cwd);
-  if (entries.length === 0) return { code: 0, out: ['tracker rulings: OK (no Ruling trailers in the range)'], err: [] };
+  if (entries.length === 0) {
+    if (reuse.length > 0) return { code: 1, out: [], err: [...reuse, ...reuseFailed] };
+    return { code: 0, out: ['tracker rulings: OK (no Ruling trailers in the range)'], err: [] };
+  }
   // A line outside the trailer block is refused without the ledger.
   let ledger = '';
   try {
@@ -1727,15 +1728,18 @@ export function runRulings(base, head = 'HEAD', cwd = REPO_ROOT) {
       code: 1,
       out: [],
       err: [
+        ...reuse,
         `${RULINGS_LEDGER} does not exist at ${head}, but the range carries ${entries.length} Ruling trailer(s)`,
         'tracker rulings: FAILED (no ledger to check the trailers against)',
+        ...reuseFailed,
       ],
     };
   }
   const { findings, ids } = checkRulingTrailers(entries, ledger, headFragments.map((f) => f.text));
   if (findings.length) {
-    return { code: 1, out: [], err: [...findings, `tracker rulings: FAILED (${findings.length} Ruling line(s) refused)`] };
+    return { code: 1, out: [], err: [...reuse, ...findings, `tracker rulings: FAILED (${findings.length} Ruling line(s) refused)`, ...reuseFailed] };
   }
+  if (reuse.length > 0) return { code: 1, out: [], err: [...reuse, ...reuseFailed] };
   const commits = new Set(entries.map((e) => e.sha)).size;
   return { code: 0, out: [`tracker rulings: OK (${ids} trailer id(s) in ${commits} commit(s))`], err: [] };
 }

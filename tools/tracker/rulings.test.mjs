@@ -308,6 +308,15 @@ test('runRulings: new ids in a fragment already at the base are refused; an in-p
     'docs/decisions/pending/a-pr.md: adds rr-pending-5 to a fragment already merged at the base; a PR\'s new entries go in a new fragment',
     'tracker rulings: FAILED (1 merged fragment(s) gained entries)',
   ] });
+  // Both checks report in one run: the reuse findings first, then a refused trailer.
+  git('commit', '-q', '--allow-empty', '-m', 'typo\n\nRuling: rr-typo-1');
+  const both = runRulings(base, 'HEAD', dir);
+  assert.equal(both.code, 1);
+  assert.equal(both.err.length, 4);
+  assert.match(both.err[0], /^docs\/decisions\/pending\/a-pr\.md: adds rr-pending-5 /);
+  assert.match(both.err[1], /: Ruling: rr-typo-1 has no row /);
+  assert.equal(both.err[2], 'tracker rulings: FAILED (1 Ruling line(s) refused)');
+  assert.equal(both.err[3], 'tracker rulings: FAILED (1 merged fragment(s) gained entries)');
 });
 
 test('lintRulingsPrivacy scans the pending fragments too', async (t) => {
