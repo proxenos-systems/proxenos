@@ -222,31 +222,34 @@ and instrument errors from a box.
 would have read green while measuring nothing), and mutation gaps:
 `gaps.closed` = the same suite and args caught a missed mutant at the same
 line:col after the content changed; `gaps.closed_any_scope` adds catches by
-another suite or at another position. Quote the two together — the strict
-one runs low by design — and remember they measure tests getting stronger,
-not bugs prevented (that is the `Introduced-in:` trailer, CLAUDE.md).
+another suite or at another position, also only after the content changed
+(`ClosureTally::add`, `src/metrics.rs` at 804cc6b; read, not measured).
+Quote the two together — the strict one runs low by design — and remember
+they measure tests getting stronger, not bugs prevented (that is the
+`Introduced-in:` trailer, CLAUDE.md).
 Strict `closed` matches the argv byte for byte, and a `mutants-diff` argv
 holds the `{diff}` path as passed (panoptest's `same_scope`, `src/metrics.rs`
-at 804cc6b; measured 2026-11-10): re-sweep from the SAME path string,
-regenerating the file in place when the fix moves its hunks (keep it in an
-ignored path such as `.claude/`, or outside the tree: an unignored file in the
-tree is in the fingerprint, so regenerating it alone reads as a content
-change), or a fix counts
-only in `closed_any_scope` (a fix that moves the mutated line itself counts
-only there anyway: strict also needs the same line:col). This matters only
-in a tree with `.git` (mac-dev): on odin or mjolnir (no tree fingerprint)
-a re-sweep counts in neither total, whatever the path (`unverified` from the
-same one, `caught_other_scope` with no tree from another), and its ledger
-does not survive, as above. A relative path
-resolves from the config root (CLI measured, MCP not) — which, per the
-worktree footgun below, can be the MAIN checkout. Any
-sweep with more than one job, by `CARGO_MUTANTS_JOBS` or `--jobs`, can
-overcount `closed`: a load-killed test reads as a same-scope catch, and a
-re-run with the same jobs can be load-killed again. A closure whose sweep
-the attribution check flags is no fix until its re-run alone reports it
-caught. After
-upgrading panoptest, check `skipped_lines` reads 0. `PANOPTEST_METRICS=off`
-records nothing for one run. Every machine that reads this registry needs
+at 804cc6b; measured 2026-11-10): re-sweep from the SAME path string (an
+absolute one is safest), or a fix counts only in `closed_any_scope`. When
+the fix moves its hunks, regenerate the file in place, in a path git ignores
+(`.claude/runs/`, not the tracked `.claude/skills/` or `.claude/rules/`) or
+outside the tree: a file git sees is in the tree fingerprint, so
+regenerating it alone reads as a content change. A fix that moves the
+mutated line itself counts only in `closed_any_scope` anyway: strict also
+needs the same line:col. A relative path resolves from the config root
+(CLI measured, MCP not), which, per the worktree footgun below, can be the
+MAIN checkout. All this matters only in a
+tree with `.git` (a checkout or worktree, e.g. on mac-dev): in a tree
+without one (odin's, mjolnir's) a re-sweep counts in neither total, whatever
+the path (`unverified` from the same one, `caught_other_scope` from another,
+which joins `closed_any_scope` only after a fingerprinted content change),
+and its ledger does not survive, as above. Any sweep with more than one job,
+by `CARGO_MUTANTS_JOBS` or `--jobs`, can overcount `closed`: a load-killed
+test reads as a same-scope catch, and a re-run with the same jobs can be
+load-killed again. A closure whose sweep the attribution check flags is no
+fix until its re-run alone reports it caught. After upgrading panoptest,
+check `skipped_lines` reads 0. `PANOPTEST_METRICS=off` records nothing for
+one run. Every machine that reads this registry needs
 panoptest 0.6.0-dev or later — the Mac, odin and mjolnir run it
 (`tools/fleet/README.md`); 0.5.0 refuses the `[metrics]` table and, with it,
 every suite. CI never runs panoptest.
@@ -385,9 +388,10 @@ before the first `/review`; operator, standing, 2026-10-29):
    build). In the PR body, map each listed mutant to the pin that kills it, or
    "no pin" (a gap to fix or file as owed).
 2. When the sweep is relevant, `panoptest run mutants-diff --root <abs> --param
-   diff=<diff file>` on odin, wrapped EXPLICITLY in `tools/fleet/fleet-lock.sh
-   --name <tab> --eta <min> --` (neither cargo-mutants nor panoptest takes the
-   lock; it then queues with the gates like any odin job), with
+   diff=<diff file>` on odin (where a re-sweep moves neither closure total:
+   the metrics note above), wrapped EXPLICITLY in `tools/fleet/fleet-lock.sh
+   --name <tab> --eta <min> --` (neither cargo-mutants nor panoptest takes
+   the lock; it then queues with the gates like any odin job), with
    `TMPDIR=$HOME/fleet/mutants-tmp`. Set `CARGO_MUTANTS_JOBS=1` EXPLICITLY
    (the box env exports 8) for a diff in any crate that `cargo tree -i
    proxenos-sandbox --workspace --target all` names, or one that owns a
