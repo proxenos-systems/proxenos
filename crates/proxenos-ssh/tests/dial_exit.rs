@@ -34,13 +34,9 @@ const UNIX_HOLD: Duration = Duration::from_millis(500);
 /// What the silent target says once, after the switch.
 const BANNER: &[u8] = b"SSH-2.0-stub\r\n";
 
-/// Answers OpenSession, IssueCapability and SshDial, sends `BANNER`, reports
-/// the switch, then stays silent until the client hangs up and reports that.
-async fn serve_silent_target(
-    mut conn: Connection,
-    switched: tokio::sync::oneshot::Sender<()>,
-    hung_up: tokio::sync::oneshot::Sender<()>,
-) {
+/// Answers OpenSession, IssueCapability and SshDial: the three pre-switch
+/// RPCs every stub here plays.
+async fn answer_preswitch(conn: &mut Connection) {
     for _ in 0..3 {
         let frame = conn
             .recv::<proto::ClientFrame>()
@@ -68,6 +64,16 @@ async fn serve_silent_target(
         .await
         .expect("answer a pre-switch request");
     }
+}
+
+/// Answers the pre-switch RPCs, sends `BANNER`, reports the switch, then
+/// stays silent until the client hangs up and reports that.
+async fn serve_silent_target(
+    mut conn: Connection,
+    switched: tokio::sync::oneshot::Sender<()>,
+    hung_up: tokio::sync::oneshot::Sender<()>,
+) {
+    answer_preswitch(&mut conn).await;
     conn.send(&proto::SshServerFrame {
         body: Some(proto::ssh_server_frame::Body::OutputChunk(BANNER.to_vec())),
     })
@@ -77,6 +83,27 @@ async fn serve_silent_target(
     // The silent target: read (and drop) whatever the dial relays, never
     // answer, until the dial's side of the connection goes away.
     while let Ok(Some(_)) = conn.recv::<proto::SshClientFrame>().await {}
+    let _ = hung_up.send(());
+}
+
+/// Answers the pre-switch RPCs, reports the switch, then STREAMS full-size
+/// output chunks until the dial's side of the connection goes away.
+#[cfg(unix)]
+async fn serve_streaming_target(
+    mut conn: Connection,
+    switched: tokio::sync::oneshot::Sender<()>,
+    hung_up: tokio::sync::oneshot::Sender<()>,
+) {
+    answer_preswitch(&mut conn).await;
+    let _ = switched.send(());
+    let chunk = vec![b'x'; proxenos_types::SSH_CHUNK_MAX];
+    while conn
+        .send(&proto::SshServerFrame {
+            body: Some(proto::ssh_server_frame::Body::OutputChunk(chunk.clone())),
+        })
+        .await
+        .is_ok()
+    {}
     let _ = hung_up.send(());
 }
 
@@ -235,4 +262,74 @@ async fn stdin_eof_under_a_silent_target_ends_the_dial_on_windows_only() {
             .expect("the stub daemon ended without reporting");
         server.await.unwrap();
     }
+}
+
+/// The race end to end (#843 review): the reader of the dial's stdout goes
+/// away while the target is STREAMING, so the stdout worker's write fails
+/// with a broken pipe at about the moment the watch sees the reader's close.
+/// Whichever arm wins, the end is silent, exit 255 (rr-dial-leak-fix-4/-5),
+/// and the daemon connection closes. Deterministic because both arms must
+/// give the same result.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_streaming_target_whose_reader_goes_away_ends_the_dial_silently() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let listener = Listener::bind(socket.clone(), dir.path().join("socket-path"))
+        .await
+        .expect("bind the stub daemon's socket");
+    let (switched_tx, switched_rx) = tokio::sync::oneshot::channel();
+    let (hung_up_tx, hung_up_rx) = tokio::sync::oneshot::channel();
+    let server = tokio::spawn(async move {
+        let (_, conn) = listener.accept().await.expect("accept the dial");
+        serve_streaming_target(conn, switched_tx, hung_up_tx).await;
+    });
+
+    let mut child = spawn_dial("--socket", socket.to_str().unwrap(), dir.path());
+    if !matches!(tokio::time::timeout(BOUND, switched_rx).await, Ok(Ok(()))) {
+        let _ = child.kill();
+        panic!("the dial never reached the relay");
+    }
+    // Read some of the stream so output is in flight, then drop the reader.
+    let mut stdout = child.stdout.take().expect("piped stdout");
+    let read = tokio::time::timeout(
+        BOUND,
+        tokio::task::spawn_blocking(move || {
+            use std::io::Read as _;
+            let mut got = vec![0u8; 1 << 20];
+            stdout.read_exact(&mut got).map(|()| stdout)
+        }),
+    )
+    .await;
+    let Ok(read) = read else {
+        let _ = child.kill();
+        panic!("the stream never reached the dial's stdout within {BOUND:?}");
+    };
+    drop(
+        read.unwrap()
+            .expect("read the stream from the dial's stdout"),
+    );
+
+    let status = exited_within(&mut child, BOUND).await;
+    if status.is_none() {
+        let _ = child.kill();
+    }
+    let out = child.wait_with_output().expect("collect the dial's output");
+    assert_eq!(
+        status.and_then(|s| s.code()),
+        Some(255),
+        "the reader going away mid-stream must end the dial (exit 255) within {BOUND:?}: \
+         {status:?}, stderr {:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        out.stderr.is_empty(),
+        "the end must be silent whichever arm saw it: stderr {:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    tokio::time::timeout(BOUND, hung_up_rx)
+        .await
+        .expect("the dial's exit must close its daemon connection")
+        .expect("the stub daemon ended without reporting");
+    server.await.unwrap();
 }

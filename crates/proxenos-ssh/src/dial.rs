@@ -334,49 +334,59 @@ enum StdoutEnd {
 }
 
 /// The exit code and the stderr line, if any, for how the relay ended, how
-/// the stdout worker finished, and whether stdout is a pipe: the fstat that
-/// arms the watch, not whether the watch's registration succeeded, since
-/// EPIPE on a pipe is the same event either way. Pure, so a table pins it.
+/// the stdout worker finished, and whether stdout is a pipe. Pure, so a
+/// table pins it. `stdout_is_pipe` is `stdout_watch_fd().is_some()`: the
+/// fstat that arms the watch AND its dup; a failed dup (EMFILE) counts as
+/// not a pipe, so that path keeps its `stdout: Broken pipe` line
+/// (rr-dial-leak-fix-4). It does not depend on the watch's registration.
 ///
-/// "No process holds the read end of stdout's pipe" ends a session SILENTLY,
-/// exit 255: OpenSSH closes the pipe before it signals the ProxyCommand at
-/// every normal exit, so it is the usual end of a Unix session, and a line
-/// there would follow every ssh (rr-dial-leak-fix-3). The event reaches the
-/// relay two ways, and whichever arm wins the race it stays silent
-/// (rr-dial-leak-fix-4): the watch (`ReaderGone`), or a stdout write failing
-/// with a broken pipe while stdout is a pipe, which on a pipe means exactly
-/// that no reader is left. Only a broken pipe is silenced: any other write
-/// error keeps its line on every end, and so does a broken pipe on a stdout
-/// that is not a pipe; a worker panic is always reported.
+/// "No process holds the read end of stdout's pipe" ends a session
+/// SILENTLY, exit 255: OpenSSH closes the pipe before it signals the
+/// ProxyCommand at every normal exit, so it is the usual end of a Unix
+/// session, and a line there would follow every ssh (rr-dial-leak-fix-3).
+/// It reaches the relay as the watch (`ReaderGone`) or as the stdout worker
+/// stopping on a broken pipe (`StdoutStopped`), whichever arm wins the race
+/// (rr-dial-leak-fix-4); a clean target close racing it is silent too. A
+/// broken pipe on a pipe is silenced only on those ends: a relay fault or a
+/// target error that coincides with it prints its OWN line, the diagnosis
+/// (rr-dial-leak-fix-5). Any other write error keeps `stdout: <e>`, so does
+/// a broken pipe on a stdout that is not a pipe, and a worker panic is
+/// always reported.
 fn relay_exit(end: &RelayEnd, stdout: &StdoutEnd, stdout_is_pipe: bool) -> (i32, Option<String>) {
-    let reader_gone = matches!(end, RelayEnd::ReaderGone);
-    match (end, stdout) {
-        (_, StdoutEnd::Panicked) => (EXIT_FAILURE, Some("stdout worker panicked".into())),
-        (
-            _,
-            StdoutEnd::Failed {
-                kind: std::io::ErrorKind::BrokenPipe,
-                ..
-            },
-        ) if reader_gone || stdout_is_pipe => (EXIT_FAILURE, None),
-        (_, StdoutEnd::Failed { message, .. }) => {
-            (EXIT_FAILURE, Some(format!("stdout: {message}")))
-        }
-        (RelayEnd::ReaderGone, StdoutEnd::Drained) => (EXIT_FAILURE, None),
-        (RelayEnd::Closed(closed), StdoutEnd::Drained) if closed.reason == CLOSE_EOF => {
-            (EXIT_OK, None)
-        }
+    match stdout {
+        StdoutEnd::Panicked => (EXIT_FAILURE, Some("stdout worker panicked".into())),
+        StdoutEnd::Drained => end_exit(end),
+        StdoutEnd::Failed {
+            kind: std::io::ErrorKind::BrokenPipe,
+            ..
+        } if stdout_is_pipe => match end {
+            // ssh went away, by either arm, or a clean close raced it.
+            RelayEnd::ReaderGone | RelayEnd::StdoutStopped => (EXIT_FAILURE, None),
+            RelayEnd::Closed(closed) if closed.reason == CLOSE_EOF => (EXIT_FAILURE, None),
+            // A fault end: its own line, the diagnosis, not the stdout one.
+            _ => end_exit(end),
+        },
+        StdoutEnd::Failed { message, .. } => (EXIT_FAILURE, Some(format!("stdout: {message}"))),
+    }
+}
+
+/// How the relay's own end maps to an exit, as if stdout had drained.
+fn end_exit(end: &RelayEnd) -> (i32, Option<String>) {
+    match end {
+        RelayEnd::Closed(closed) if closed.reason == CLOSE_EOF => (EXIT_OK, None),
         // The driver's input ended (EOF or a read error): a finished
         // driver, not a fault (module docs).
-        (RelayEnd::LocalEof, StdoutEnd::Drained) => (EXIT_OK, None),
-        (RelayEnd::Closed(closed), StdoutEnd::Drained) => (
+        RelayEnd::LocalEof => (EXIT_OK, None),
+        RelayEnd::ReaderGone => (EXIT_FAILURE, None),
+        RelayEnd::StdoutStopped => (EXIT_FAILURE, Some("stdout worker stopped".into())),
+        RelayEnd::Closed(closed) => (
             EXIT_FAILURE,
             Some(format!(
                 "relay closed: {} ({} B up, {} B down)",
                 closed.reason, closed.bytes_up, closed.bytes_down
             )),
         ),
-        (RelayEnd::Failed(message), StdoutEnd::Drained) => (EXIT_FAILURE, Some(message.clone())),
+        RelayEnd::Failed(message) => (EXIT_FAILURE, Some(message.clone())),
     }
 }
 
@@ -386,6 +396,9 @@ enum RelayEnd {
     /// Windows only: local stdin input ended, EOF or a read error alike
     /// (module docs).
     LocalEof,
+    /// The stdout worker stopped: its write failed, so it dropped its
+    /// receiver. `relay_exit` decides by the failure's kind.
+    StdoutStopped,
     /// Unix only: no process holds the read end of stdout's pipe any more
     /// (module docs). Silent, exit 255 (`relay_exit`).
     ReaderGone,
@@ -488,9 +501,7 @@ async fn relay_directions(
             // the receiver is gone, which only the worker's error path does.
             let received = tokio::select! {
                 biased;
-                () = stdout_tx.closed() => {
-                    return RelayEnd::Failed("stdout worker stopped".into());
-                }
+                () = stdout_tx.closed() => return RelayEnd::StdoutStopped,
                 received = daemon_rx.recv::<proto::SshServerFrame>() => received,
             };
             match received {
@@ -504,7 +515,7 @@ async fn relay_directions(
                             return RelayEnd::Failed(message);
                         }
                         if stdout_tx.send(chunk).await.is_err() {
-                            return RelayEnd::Failed("stdout worker stopped".into());
+                            return RelayEnd::StdoutStopped;
                         }
                     }
                     Some(proto::ssh_server_frame::Body::Closed(closed)) => {
@@ -658,7 +669,8 @@ mod relay_tests {
             .expect("a dead stdout worker must end the relay while the target is silent")
             .unwrap();
         match end {
-            RelayEnd::Failed(message) => assert_eq!(message, "stdout worker stopped"),
+            RelayEnd::StdoutStopped => {}
+            RelayEnd::Failed(message) => panic!("ended as a fault: {message}"),
             RelayEnd::Closed(_) => panic!("the silent server never sent a closed frame"),
             RelayEnd::LocalEof => unreachable!("stdin EOF is not a relay end on Unix"),
             RelayEnd::ReaderGone => panic!("no watch is armed here"),
@@ -709,6 +721,7 @@ mod relay_tests {
             RelayEnd::Closed(_) => panic!("the server never sent a closed frame"),
             RelayEnd::LocalEof => unreachable!("stdin EOF is not a relay end on Unix"),
             RelayEnd::ReaderGone => panic!("no watch is armed here"),
+            RelayEnd::StdoutStopped => panic!("the stdout worker is alive here"),
         }
         // `Disconnected` is reported only for an EMPTY queue whose senders
         // are gone: the oversize chunk was never queued.
@@ -775,6 +788,7 @@ mod relay_tests {
             RelayEnd::Failed(message) => panic!("exact-limit chunk refused: {message}"),
             RelayEnd::LocalEof => unreachable!("stdin EOF is not a relay end on Unix"),
             RelayEnd::ReaderGone => panic!("no watch is armed here"),
+            RelayEnd::StdoutStopped => panic!("the stdout worker is alive here"),
         }
         server.await.unwrap();
     }
@@ -972,6 +986,7 @@ mod relay_tests {
         match end {
             RelayEnd::ReaderGone => {}
             RelayEnd::Failed(message) => panic!("ended as a fault, not reader-gone: {message}"),
+            RelayEnd::StdoutStopped => panic!("the stdout worker is alive here"),
             RelayEnd::Closed(_) => panic!("the silent server never sent a closed frame"),
             RelayEnd::LocalEof => unreachable!("stdin EOF is not a relay end on Unix"),
         }
@@ -1050,6 +1065,7 @@ mod relay_tests {
             RelayEnd::Failed(message) => panic!("ended under a live reader: {message}"),
             RelayEnd::LocalEof => unreachable!("stdin EOF is not a relay end on Unix"),
             RelayEnd::ReaderGone => panic!("no watch is armed here"),
+            RelayEnd::StdoutStopped => panic!("the stdout worker is alive here"),
         }
         drop(reader);
         server.await.unwrap();
@@ -1072,10 +1088,11 @@ mod tests {
         assert!(message.contains("maximum is 65536"), "{message}");
     }
 
-    /// rr-dial-leak-fix-3/-4: "no reader left" is SILENT, exit 255, whichever
-    /// arm saw it (the watch, or a broken-pipe write while stdout is a pipe);
-    /// only a broken pipe is silenced, and only then; every other end keeps
-    /// the exit and the line it had.
+    /// rr-dial-leak-fix-3/-4/-5: a broken pipe on a stdout pipe is SILENT,
+    /// exit 255, only when the relay itself ended because ssh went away
+    /// (either arm) or the target closed cleanly; a fault end prints its own
+    /// line; any other write error, or a stdout that is not a pipe, keeps the
+    /// stdout line; a panic is always reported. One row per end.
     #[test]
     fn relay_exit_table() {
         use std::io::ErrorKind;
@@ -1092,10 +1109,13 @@ mod tests {
         };
         let broken = || failed(ErrorKind::BrokenPipe, "Broken pipe (os error 32)");
         let eio = || failed(ErrorKind::Other, "Input/output error (os error 5)");
-        let stopped = || RelayEnd::Failed("stdout worker stopped".into());
+        let fault = || RelayEnd::Failed("relay: connection reset".into());
         const PIPE: bool = true;
         const NOT_PIPE: bool = false;
+        const BROKEN_LINE: Option<&str> = Some("stdout: Broken pipe (os error 32)");
+        const EIO_LINE: Option<&str> = Some("stdout: Input/output error (os error 5)");
         let rows = vec![
+            // Drained: each end's own exit.
             (
                 "reader gone",
                 RelayEnd::ReaderGone,
@@ -1105,56 +1125,8 @@ mod tests {
                 None,
             ),
             (
-                "reader gone, its broken pipe",
-                RelayEnd::ReaderGone,
-                broken(),
-                PIPE,
-                EXIT_FAILURE,
-                None,
-            ),
-            (
-                "reader gone, any other write error keeps its line",
-                RelayEnd::ReaderGone,
-                eio(),
-                PIPE,
-                EXIT_FAILURE,
-                Some("stdout: Input/output error (os error 5)"),
-            ),
-            (
-                "reader gone, a panic still reported",
-                RelayEnd::ReaderGone,
-                StdoutEnd::Panicked,
-                PIPE,
-                EXIT_FAILURE,
-                Some("stdout worker panicked"),
-            ),
-            (
-                "EPIPE arm won the race on a pipe: silent",
-                stopped(),
-                broken(),
-                PIPE,
-                EXIT_FAILURE,
-                None,
-            ),
-            (
-                "EPIPE on a stdout that is not a pipe keeps its line",
-                stopped(),
-                broken(),
-                NOT_PIPE,
-                EXIT_FAILURE,
-                Some("stdout: Broken pipe (os error 32)"),
-            ),
-            (
-                "other write error on a pipe keeps its line",
-                stopped(),
-                eio(),
-                PIPE,
-                EXIT_FAILURE,
-                Some("stdout: Input/output error (os error 5)"),
-            ),
-            (
                 "worker stopped, drained",
-                stopped(),
+                RelayEnd::StdoutStopped,
                 StdoutEnd::Drained,
                 PIPE,
                 EXIT_FAILURE,
@@ -1169,14 +1141,6 @@ mod tests {
                 None,
             ),
             (
-                "target eof, stdout not a pipe, broken pipe",
-                closed(CLOSE_EOF),
-                broken(),
-                NOT_PIPE,
-                EXIT_FAILURE,
-                Some("stdout: Broken pipe (os error 32)"),
-            ),
-            (
                 "target error",
                 closed("error"),
                 StdoutEnd::Drained,
@@ -1185,12 +1149,113 @@ mod tests {
                 Some("relay closed: error (1 B up, 2 B down)"),
             ),
             (
+                "relay fault",
+                fault(),
+                StdoutEnd::Drained,
+                PIPE,
+                EXIT_FAILURE,
+                Some("relay: connection reset"),
+            ),
+            (
                 "windows input end",
                 RelayEnd::LocalEof,
                 StdoutEnd::Drained,
                 NOT_PIPE,
                 EXIT_OK,
                 None,
+            ),
+            // Broken pipe on a pipe: silent on the ssh-gone and clean ends…
+            (
+                "reader gone + broken pipe",
+                RelayEnd::ReaderGone,
+                broken(),
+                PIPE,
+                EXIT_FAILURE,
+                None,
+            ),
+            (
+                "EPIPE arm won the race on a pipe: silent",
+                RelayEnd::StdoutStopped,
+                broken(),
+                PIPE,
+                EXIT_FAILURE,
+                None,
+            ),
+            (
+                "clean close raced the reader's close: silent",
+                closed(CLOSE_EOF),
+                broken(),
+                PIPE,
+                EXIT_FAILURE,
+                None,
+            ),
+            // …and a fault end prints ITS line, not the stdout one.
+            (
+                "target error + broken pipe on a pipe: the end's line",
+                closed("error"),
+                broken(),
+                PIPE,
+                EXIT_FAILURE,
+                Some("relay closed: error (1 B up, 2 B down)"),
+            ),
+            (
+                "relay fault + broken pipe on a pipe: the end's line",
+                fault(),
+                broken(),
+                PIPE,
+                EXIT_FAILURE,
+                Some("relay: connection reset"),
+            ),
+            // Broken pipe on a stdout that is not a pipe keeps the stdout line.
+            (
+                "EPIPE on a stdout that is not a pipe keeps its line",
+                RelayEnd::StdoutStopped,
+                broken(),
+                NOT_PIPE,
+                EXIT_FAILURE,
+                BROKEN_LINE,
+            ),
+            (
+                "target eof, not a pipe, broken pipe",
+                closed(CLOSE_EOF),
+                broken(),
+                NOT_PIPE,
+                EXIT_FAILURE,
+                BROKEN_LINE,
+            ),
+            // Any other write error keeps the stdout line on every end.
+            (
+                "reader gone, any other write error keeps its line",
+                RelayEnd::ReaderGone,
+                eio(),
+                PIPE,
+                EXIT_FAILURE,
+                EIO_LINE,
+            ),
+            (
+                "other write error on a pipe keeps its line",
+                RelayEnd::StdoutStopped,
+                eio(),
+                PIPE,
+                EXIT_FAILURE,
+                EIO_LINE,
+            ),
+            (
+                "target error + other write error",
+                closed("error"),
+                eio(),
+                PIPE,
+                EXIT_FAILURE,
+                EIO_LINE,
+            ),
+            // A panic is always reported.
+            (
+                "reader gone, a panic still reported",
+                RelayEnd::ReaderGone,
+                StdoutEnd::Panicked,
+                PIPE,
+                EXIT_FAILURE,
+                Some("stdout worker panicked"),
             ),
         ];
         for (what, end, stdout, is_pipe, code, line) in rows {
