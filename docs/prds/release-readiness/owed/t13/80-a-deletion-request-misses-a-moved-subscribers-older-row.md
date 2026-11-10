@@ -22,9 +22,11 @@ purchase's Apple id.
   `UNIQUE(rail, rail_subscription_id)` slot. The row keeps its `current_period_end`. The new
   root gets a new row that holds the same id, so every row in a chain of moves carries one id.
 - **Nothing changes the old row again.** Apple's notifications are matched on
-  `rail_subscription_id`, which is NULL there. No code reads the superseded id outside the
-  rebind write (`grep -rn superseded ee/crates/proxenos-entitlementd/src/`: the write, its
-  doc comments and one test fixture).
+  `rail_subscription_id`, which is NULL there. No code changes a row by its superseded id:
+  `grep -rn superseded ee/crates/proxenos-entitlementd/src/` finds the rebind's write (`:916`),
+  doc comments (`:715`, `:912`, `:1161`), the column list and the struct field that carry it
+  (`:28`, `:117`), the row mapping that reads it into that field (`:1295`), and one test
+  fixture (`appstore/fold.rs:358`); no query matches on it.
 - **The delete is by root** (`store.rs:1161-1203`). `delete_root_rows` selects and deletes
   `WHERE root_pub_hash = ?` (`:1176`, `:1190`). Its doc says "superseded rows included", which is
   true only of the requested root's own superseded rows. The entitlementd README's "Deleting a
@@ -65,35 +67,56 @@ purchase's Apple id.
 For an operator answering a deletion request on any entitlement host before the fix ships
 (operator ruling rr-owed-t13-80-2). The beta hosts run builds from `release-readiness/beta-2`,
 which has no `root delete` at all (at f83c5b85, its tip on 2026-11-09): its only delete is
-`comp remove`, comp rows only (`store.rs:910-912` there). So today every deletion request on a beta host uses this
-procedure. A host that has `root delete` uses it too, because `root delete` has this item's miss.
+`comp remove`, comp rows only (`store.rs:910-912` there). So today every deletion request on a
+beta host uses this procedure. A host that has `root delete` uses it too, because `root delete`
+has this item's miss.
 
-The entitlementd image has no `sqlite3` and no shell tooling
-(`ee/crates/proxenos-entitlementd/Dockerfile:45-49`, the same on beta-2), so run it from the
-host, with the host's `sqlite3`, against the database file on the service's volume. `<hash>` is the requested root's 64-hex fingerprint. Every row in a chain
-of moves carries the same Apple id, so one level of matching reaches the whole chain.
+The entitlementd image installs nothing beyond CA certificates, so it has no `sqlite3`
+(`ee/crates/proxenos-entitlementd/Dockerfile:45-49`, the same on beta-2): the procedure runs on
+the host, with the host's `sqlite3`. Every row in a chain of moves carries the same Apple id, so
+one level of matching reaches the whole chain.
 
-First list what the delete will take:
+1. **The hash.** `<hash>` is the requested root's fingerprint as the store holds it: 64
+   characters, `0-9` and lowercase `a-f` (the CLI lowercases and checks it the same way,
+   `comp.rs` `normalize_hash_hex`). Lowercase it and count it first: a wrong hash lists nothing
+   and deletes nothing, so an empty listing proves nothing until the hash is checked.
+2. **Stop the service** (the `entitlementd` container; `entitlementd-beta` on the beta host), so
+   no bind or Apple notification writes a row between the listing and the delete. Start it again
+   at the end.
+3. **Open the database as the service's uid**, 10001 (`Dockerfile`, its `useradd`), so any file
+   `sqlite3` leaves beside it is one the service can open: `sudo -u '#10001' -g '#10001' sqlite3
+   <volume path>/entitlement.db`, where `docker volume inspect` on the service's data volume
+   gives the path.
+4. **List, inside one transaction.** In that one session:
 
 ```sql
+PRAGMA secure_delete = ON;
+BEGIN IMMEDIATE;
 WITH ids(i) AS (
   SELECT rail_subscription_id FROM subscriptions
    WHERE root_pub_hash = '<hash>' AND rail_subscription_id IS NOT NULL
   UNION SELECT superseded_rail_subscription_id FROM subscriptions
    WHERE root_pub_hash = '<hash>' AND superseded_rail_subscription_id IS NOT NULL)
-SELECT id, root_pub_hash, rail, status, current_period_end FROM subscriptions
+SELECT id, root_pub_hash, rail, status, current_period_end,
+       status = 'active' AND (current_period_end IS NULL
+         OR CAST(strftime('%s', 'now') AS INTEGER) < current_period_end) AS live
+  FROM subscriptions
  WHERE root_pub_hash = '<hash>'
     OR (rail = 'app_store' AND (rail_subscription_id IN (SELECT i FROM ids)
                              OR superseded_rail_subscription_id IN (SELECT i FROM ids)));
 ```
 
-Read every row it lists. A row under ANOTHER root hash whose status is `active` is another mesh's
-current purchase, and deleting it ends that mesh's relay entitlement ("Bounds"). If one is
-listed, stop: the request reaches another mesh's paid entitlement, and whether to delete it is
-the operator's decision ("Bounds"). Otherwise delete and empty the write-ahead log:
+5. **Read every row it lists.** `live` is 1 for a row that entitles now: the CLI's `LIVE`, the
+   store's `active_at`. A live row stops the procedure until the operator decides:
+   - under ANOTHER root hash, it is another mesh's current purchase: deleting it ends that mesh's
+     paid relay entitlement, a root the request did not prove ("Bounds");
+   - under the requested root, deleting it cancels nothing at Apple: Apple keeps billing, the mesh
+     loses its relay entitlement, and the row comes back when the phone next presents the
+     purchase. These are `root delete`'s reasons for refusing a live row without `--include-live`.
+
+   To stop, run `ROLLBACK;`. Otherwise, in the same session:
 
 ```sql
-PRAGMA secure_delete = ON;
 WITH ids(i) AS (
   SELECT rail_subscription_id FROM subscriptions
    WHERE root_pub_hash = '<hash>' AND rail_subscription_id IS NOT NULL
@@ -103,16 +126,20 @@ DELETE FROM subscriptions
  WHERE root_pub_hash = '<hash>'
     OR (rail = 'app_store' AND (rail_subscription_id IN (SELECT i FROM ids)
                              OR superseded_rail_subscription_id IN (SELECT i FROM ids)));
+COMMIT;
 PRAGMA wal_checkpoint(TRUNCATE);
 ```
 
+6. Quit `sqlite3` and start the service.
+
 - Measured (2026-11-09, sqlite 3.54.0, a scratch database built from the two migrations in WAL
-  mode): one Apple id moved from root A to B to C, plus a comp row on C, another purchase and a
-  comp row on A, and an unrelated root. A request for C listed and deleted C's two rows and the
-  A and B chain rows (4); A's other purchase, A's comp row and the unrelated root stayed.
-- Assumed, not tested: that writing from the host while the service runs is safe (WAL on a local
-  volume), and that the checkpoint empties the log while the service holds the file open. If
-  `wal_checkpoint` returns a busy first column, run it again, or with the service stopped.
+  mode, no service running): one Apple id moved from root A to B to C, plus a comp row on C,
+  another purchase and a comp row on A, and an unrelated root. A request for C listed C's two
+  rows and the A and B chain rows with the right `live` values, deleted exactly those 4, and left
+  A's other purchase, A's comp row and the unrelated root; a `ROLLBACK` after the listing deleted
+  nothing.
+- Assumed, not tested: the host has (or can install) `sqlite3`; `sudo -u '#10001'` and the
+  volume path as described; the service starts cleanly on the file afterwards.
 
 ## Candidate fix (unverified)
 
