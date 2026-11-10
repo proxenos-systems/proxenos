@@ -31,7 +31,8 @@ function bundledPackages() {
         // An emitted asset (a font or image a package's CSS pulls in through
         // url()) names its source files: their package ships too.
         if (chunk.type === 'asset') {
-          for (const f of chunk.originalFileNames ?? []) addPackageOf(f)
+          // The bundler names them relative to the project root ("node_modules/x/a.woff2").
+          for (const f of chunk.originalFileNames ?? []) addPackageOf(resolve(APP_DIR, f))
           continue
         }
         if (chunk.type !== 'chunk') continue

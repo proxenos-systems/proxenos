@@ -113,6 +113,9 @@ jobs:
     env:
       # tools/licences/licences.mjs's CARGO_ABOUT_VERSION; it refuses any other.
       CARGO_ABOUT_VERSION: "0.9.3"
+      # The "Fetch the crates every artifact links" step fills the registry, so
+      # licences.mjs skips its own per-lock `cargo fetch --locked`.
+      PROXENOS_LICENCES_OFFLINE: "1"
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:

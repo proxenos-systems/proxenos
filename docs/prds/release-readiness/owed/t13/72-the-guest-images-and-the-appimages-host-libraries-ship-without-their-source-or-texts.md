@@ -28,6 +28,9 @@ beside the artifact's own:
   `/usr/share/doc/*` (`assets/base-image/Containerfile` ~:110-111), which holds each Debian
   package's `copyright` file. Whether the Firecracker and macOS guest rootfs keep those files is
   unchecked.
+- **musl libc in each guest's agent.** `proxenos-agent-entrypoint`, which every guest image
+  carries, is linked statically against musl (`assets/*/build.sh`). Its Rust crates' texts ship
+  with t13/59's; musl's (MIT) does not.
 - **The AppImage's bundled host libraries.** `tauri build` bundles the build host's (Ubuntu
   22.04) webkit2gtk-4.1 and GTK libraries and their dependencies into the AppImage
   (`scripts/build-app-appimage-linux.sh` header; the repack removes only `libwayland-*` and

@@ -12,6 +12,27 @@
 set -eu
 cd "$(dirname "$0")"
 
+# LLM Root's third-party licence texts (owed release-readiness t13/59): the
+# crates this staticlib links, for the app's Settings.bundle acknowledgments
+# page (rr-licence-texts-3; wired on the beta branch, where Root's project
+# lives). Without cargo-about and node to generate them the script refuses
+# BEFORE building (rr-licence-texts-36), so no XCFramework is built that an
+# archive could ship without its texts. PROXENOS_ALLOW_NO_LICENCES=1 opts out
+# for a build that stays inside the PBC (CI's ios lane, the simulator tests);
+# PROXENOS_REQUIRE_LICENCES=1 overrides it.
+LICENCES=target/THIRD-PARTY-LICENSES.txt
+# A file left by an earlier run describes an older graph: never let it stand in.
+rm -f "$LICENCES"
+if command -v node >/dev/null 2>&1 && command -v "${CARGO_ABOUT:-cargo-about}" >/dev/null 2>&1; then
+    GENERATE_LICENCES=1
+elif [ "${PROXENOS_ALLOW_NO_LICENCES:-}" = "1" ] && [ "${PROXENOS_REQUIRE_LICENCES:-}" != "1" ]; then
+    GENERATE_LICENCES=0
+    echo "build-ios.sh: WARNING: PROXENOS_ALLOW_NO_LICENCES=1: no third-party licence texts; this build must not leave the PBC (t13/59)" >&2
+else
+    echo "build-ios.sh: LLM Root ships its third-party licence texts: no cargo-about/node to generate $LICENCES (cargo install --locked cargo-about --version 0.9.3 --features cli; PROXENOS_ALLOW_NO_LICENCES=1 for a build that stays inside the PBC)" >&2
+    exit 1
+fi
+
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 # --locked: scripts/check-lockfiles.sh keeps Cargo.lock current, so a build
 # that would rewrite it is building something no gate has checked. Without
@@ -30,20 +51,7 @@ xcodebuild -create-xcframework \
 
 echo "built $OUT"
 
-# LLM Root's third-party licence texts (owed release-readiness t13/59): the
-# crates this staticlib links, for the app's Settings.bundle acknowledgments
-# page (rr-licence-texts-3; wired on the beta branch, where Root's project
-# lives). Generated when cargo-about and node are on PATH; an external
-# TestFlight build is cut only with them (PROXENOS_REQUIRE_LICENCES=1).
-LICENCES=target/THIRD-PARTY-LICENSES.txt
-# A file left by an earlier run describes an older graph: never let it stand in.
-rm -f "$LICENCES"
-if command -v node >/dev/null 2>&1 && command -v "${CARGO_ABOUT:-cargo-about}" >/dev/null 2>&1; then
+if [ "$GENERATE_LICENCES" = "1" ]; then
     node ../../tools/licences/licences.mjs generate --artifact root --out "$LICENCES"
     echo "built $LICENCES"
-elif [ "${PROXENOS_REQUIRE_LICENCES:-}" = "1" ]; then
-    echo "build-ios.sh: PROXENOS_REQUIRE_LICENCES=1: no cargo-about/node to generate $LICENCES" >&2
-    exit 1
-else
-    echo "build-ios.sh: WARNING: no third-party licence texts; this build must not leave the PBC (t13/59)" >&2
 fi

@@ -31,39 +31,45 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..', '..');
 
 // What each artifact links, from its build script: one cargo-about run per
-// (manifest, features), for the target the artifact is built for. A bundle's
-// `binaries` go on the "Covers:" line, which package-proxd-bundle.sh checks
-// each --binary against.
+// (manifest, features, target), for the artifact's target unless the entry
+// names its own. A bundle's `binaries` go on the "Covers:" line, which
+// package-proxd-bundle.sh checks each --binary against.
+//
+// Every proxd carries guest images (crates/proxenos-sandbox/build.rs), and each
+// guest holds proxenos-agent-entrypoint, built static against musl by
+// assets/*/build.sh: its crates ship too.
+const AGENT_X86 = ['crates/proxenos-agent-entrypoint', null, 'x86_64-unknown-linux-musl'];
+const AGENT_ARM = ['crates/proxenos-agent-entrypoint', null, 'aarch64-unknown-linux-musl'];
 export const ARTIFACTS = {
   // scripts/package-proxd-bundle.sh --os linux (ci.yml proxd-artifact-linux).
   'proxd-linux': {
     target: 'x86_64-unknown-linux-gnu',
     binaries: ['proxd', 'proxenos-test-client', 'proxenos-ssh', 'proxenos-factor'],
-    rust: ['crates/proxenos-daemon', 'crates/proxenos-test-client', 'crates/proxenos-ssh', 'crates/proxenos-factor'],
+    rust: ['crates/proxenos-daemon', 'crates/proxenos-test-client', 'crates/proxenos-ssh', 'crates/proxenos-factor', AGENT_X86],
   },
   // --os macos; proxenos-approval links macos/proxenos-factor-ffi's own lock.
   'proxd-macos': {
     target: 'aarch64-apple-darwin',
     binaries: ['proxd', 'proxenos-test-client', 'proxenos-ssh', 'proxenos-approval'],
-    rust: ['crates/proxenos-daemon', 'crates/proxenos-test-client', 'crates/proxenos-ssh', 'macos/proxenos-factor-ffi'],
+    rust: ['crates/proxenos-daemon', 'crates/proxenos-test-client', 'crates/proxenos-ssh', 'macos/proxenos-factor-ffi', AGENT_ARM],
   },
   // --os windows. Not distributed outside the PBC in the beta; it carries the file anyway.
   'proxd-windows': {
     target: 'x86_64-pc-windows-msvc',
     binaries: ['proxd', 'proxenos-test-client', 'proxenos-ssh', 'proxenos-hcs-helper'],
-    rust: ['crates/proxenos-daemon', 'crates/proxenos-test-client', 'crates/proxenos-ssh', 'crates/proxenos-hcs-helper'],
+    rust: ['crates/proxenos-daemon', 'crates/proxenos-test-client', 'crates/proxenos-ssh', 'crates/proxenos-hcs-helper', AGENT_X86],
   },
   // scripts/build-app-appimage-linux.sh.
   appimage: {
     target: 'x86_64-unknown-linux-gnu',
     js: true,
-    rust: ['crates/proxenos-daemon', 'crates/proxenos-factor', ['app/src-tauri', 'desktop']],
+    rust: ['crates/proxenos-daemon', 'crates/proxenos-factor', ['app/src-tauri', 'desktop'], AGENT_X86],
   },
   // scripts/build-app-dmg-macos.sh (proxd and proxenos-approval inside the app).
   dmg: {
     target: 'aarch64-apple-darwin',
     js: true,
-    rust: ['crates/proxenos-daemon', ['app/src-tauri', 'desktop'], 'macos/proxenos-factor-ffi'],
+    rust: ['crates/proxenos-daemon', ['app/src-tauri', 'desktop'], 'macos/proxenos-factor-ffi', AGENT_ARM],
   },
   // LLM Root links ios/mesh-cert-ffi (ios/mesh-cert-ffi/build-ios.sh).
   root: { target: 'aarch64-apple-ios', rust: ['ios/mesh-cert-ffi'] },
@@ -161,8 +167,8 @@ export function collect(name, opts) {
     groups.get(k).users.add(label);
   };
   for (const r of a.rust) {
-    const [dir, features] = Array.isArray(r) ? r : [r];
-    const json = cargoAbout(opts.bin, join(ROOT, dir, 'Cargo.toml'), a.target, features);
+    const [dir, features, target] = Array.isArray(r) ? r : [r];
+    const json = cargoAbout(opts.bin, join(ROOT, dir, 'Cargo.toml'), target ?? a.target, features);
     for (const l of json.licenses) {
       for (const u of l.used_by) {
         add(l.id, l.text, `${u.crate.name} ${u.crate.version}`);

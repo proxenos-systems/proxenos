@@ -1697,6 +1697,9 @@ jobs:
     env:
       # tools/licences/licences.mjs's CARGO_ABOUT_VERSION; it refuses any other.
       CARGO_ABOUT_VERSION: "0.9.3"
+      # The "Fetch the crates every artifact links" step fills the registry, so
+      # licences.mjs skips its own per-lock `cargo fetch --locked`.
+      PROXENOS_LICENCES_OFFLINE: "1"
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -3472,6 +3475,10 @@ jobs:
         # step cannot drift from it; the test step's own call then finds the
         # builds fresh.
         if: steps.filter.outputs.run == 'true'
+        env:
+          # A test build that never leaves CI: no cargo-about here, and
+          # build-ios.sh otherwise refuses (owed t13/59, rr-licence-texts-36).
+          PROXENOS_ALLOW_NO_LICENCES: "1"
         run: ios/mesh-cert-ffi/build-ios.sh
       - name: Sweep simulators a killed run left (self-hosted)
         # simulator-tests.sh deletes its device on exit, but a cancelled or

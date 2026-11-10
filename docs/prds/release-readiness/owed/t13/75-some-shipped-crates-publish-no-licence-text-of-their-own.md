@@ -11,8 +11,9 @@
 ## The gap
 
 Some crates in the shipped graphs publish no licence text of their own, or only one that is not
-for the released version. For each of them the artifacts ship SPDX's generic MIT or
-BSD-3-Clause text, with its copyright line unfilled (`tools/licences/README.md`):
+for the released version. For each of them the artifacts ship SPDX's generic text: for the
+thirteen MIT and BSD-3-Clause crates `tools/licences/README.md` names, with its copyright line
+unfilled; for selectors, the canonical MPL-2.0 text, which names no holder:
 
 - **block2, objc2, objc2-encode, objc2-foundation** (repository madsmtm/objc2; the macOS bundle
   and the DMG). The crates' metadata says MIT. Neither the crates nor the repository at the
