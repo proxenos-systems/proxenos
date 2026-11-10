@@ -144,3 +144,18 @@ leftover: a persisted master's dial has it too. `lsof -a -p <pid> -d 0,1` does: 
 two pipes show no peer (arm A after the kill), while a live dial's show a `->` peer: the ssh,
 or the forked master, holds the other end.
 SIGTERM ends a leftover.
+
+## Progress (2026-11-10)
+
+The fix landed in #843: on Unix the dial also ends its relay once no process holds the read end of
+its stdout pipe. It was measured on macOS over the mesh with real OpenSSH (a killed ssh, a
+ControlPersist session, 100 MB each way) and on Linux without the mesh (the odin gate's
+`dial_exit.rs`, the pins, the splices and a 100 MB relay run). Before this item is Fixed, the Linux
+kill and bulk leg over the mesh with real OpenSSH still has to run, after W2/W3, once an
+ssh-admission grant with odin-dev as the dialer exists (rr-dial-leak-fix-2).
+
+After the live leg, #843's review narrowed what ends silently: a broken pipe on a stdout pipe, and
+only when the relay itself ended because its reader went away or the target closed cleanly
+(rr-dial-leak-fix-4, -5).
+
+Line references in this item's body are as of #840 (e1c13aa6).

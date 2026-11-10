@@ -233,24 +233,33 @@ What `enable` itself does and does not do:
   failed dial, a relay fault, an unreachable daemon (deliberately loud for
   `known-hosts` too — a silent empty answer would degrade the pin to
   trust-on-first-use), and on both doors a host argument that is not a
-  plain hostname.
+  plain hostname; on Unix, also the silent end of a relay whose stdout pipe
+  has lost its reader, the usual end of an OpenSSH session, whose status
+  ssh no longer reads ("Not a netcat").
 - `2` — clap usage, a second host argument included (after `--`, an appended
   `--pipe=…` is one). `1` — a refused `enable` (an existing
   `config.d/proxenos` with other content; `--force` overwrites it and
   never applies to `config`).
 
-Every failure but a clap usage error (exit 2) is one stderr line (after
-`dial`'s stale-include warning, if any), `proxenos-ssh: <code>: <message>`
-for a daemon refusal. ssh inherits the ProxyCommand's stderr, so that line
-is what the operator sees when a dial is refused.
+Every failure but a clap usage error (exit 2) and that silent end is one
+stderr line (after `dial`'s stale-include warning, if any),
+`proxenos-ssh: <code>: <message>` for a daemon refusal. ssh inherits the
+ProxyCommand's stderr, so that line is what the operator sees when a dial
+is refused.
 
 ## Not a netcat
 
 On Unix, `dial` keeps relaying after local stdin EOF: the wire has no
 half-close frame, so dropping on EOF would discard the target's last
-bytes. Under OpenSSH the ProxyCommand's lifetime is signal-terminated at
-session end, so nothing lingers; a manual `proxenos-ssh dial … < file`
-does not exit on its own (`docs/future/0146`).
+bytes. `dial` ends, silently with exit 255, once no process holds the read
+end of its stdout pipe, whichever process held it (ssh, or under
+ControlPersist its mux master; the parent is not consulted). That is how a
+session usually ends, since OpenSSH closes the pipe before it signals its
+ProxyCommand, and it also ends the dial of an ssh that was killed or
+crashed and signals nothing.
+A manual `proxenos-ssh dial … < file` still does not exit when its input
+ends; on the local side only a stdout pipe losing its reader ends it
+(`docs/future/0146`).
 
 On Windows (since 2026-10-26, owed/gortyn/phase-8/04) local stdin EOF
 ends the relay, exit 0. No signal reaches a ProxyCommand whose ssh.exe
