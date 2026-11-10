@@ -33,8 +33,11 @@ Within `0.x`:
   CLAUDE.md citation in the same commit (see "CI lockstep"), assemble the
   `changelog.d/` fragments into the version's CHANGELOG section in the same commit
   (`node tools/release/changelog.mjs assemble <version> <date>`; `tracker.mjs lint`
-  is red until that section exists), leave the closing merge's bundle producers
-  green (below), and, at release time, match a `v<version>` git tag.
+  is red until that section exists) and fold the rulings-ledger fragments beside it
+  (`node tools/release/rulings-fold.mjs fold`; a bump made on an integration branch
+  leaves this fold to the next bump on `main`; `docs/decisions/pending/README.md`),
+  leave the closing merge's bundle producers green (below), and, at release time,
+  match a `v<version>` git tag.
 - **A version rev's close includes its artifacts** (rule added 2026-08-23). The three
   bundle producer chains (`proxd-artifact-linux`, `guest-image-macos` →
   `proxd-artifact-macos`, `guest-image-windows` → `proxd-artifact-windows`) run on

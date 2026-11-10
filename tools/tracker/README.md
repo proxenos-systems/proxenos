@@ -176,8 +176,9 @@ promotion with its tombstone, and every rule above in a throwaway repo.
 A separate corpus and a separate grammar from the header lint above; it shares
 only the findings/report/exit-code machinery. Scope is the **normative** docs —
 `CLAUDE.md`, `.claude/rules/**.md` (CLAUDE.md's path-scoped overflow),
-`docs/architecture/**.md`, `docs/decisions/**.md` (the rulings ledger excepted:
-its entries are immutable, rr-rulings-ledger-30). PRDs,
+`docs/architecture/**.md`, `docs/decisions/**.md` (the rulings ledger and its
+`pending/` fragments excepted: their entries are immutable, rr-rulings-ledger-30,
+rr-process-12). PRDs,
 `docs/foundation/` and `docs/future/` are deliberately out: a PRD is a dated
 record of what was planned and built, not a contract re-read before a change,
 and stale citations there are history, not drift. That exclusion holds only
@@ -261,7 +262,17 @@ LF and CRLF are equivalent. It checks shape, never a byte budget.
 `node --test tools/tracker/changelog.test.mjs` (the next section's),
 `node --test tools/tracker/index.test.mjs` (the slot-stable index, below),
 `node --test tools/tracker/owed.test.mjs` (the phase-owed corpus, above),
-`node --test tools/tracker/sync.test.mjs` (the mirror skips it), `node --test tools/tracker/rulings.test.mjs` (the rulings ledger's trailer check and privacy scan, below) and `python3 -m unittest discover -s tools/context-footprint -p 'test_*.py'`.
+`node --test tools/tracker/sync.test.mjs` (the mirror skips it), `node --test tools/tracker/rulings.test.mjs tools/release/rulings-fold.test.mjs` (the rulings ledger's trailer check and privacy scan, below, and its fragments' lint and fold) and `python3 -m unittest discover -s tools/context-footprint -p 'test_*.py'`.
+
+## Files many PRs add to
+
+**A file that many PRs add to in the same place** (the changelog, the rulings
+ledger) **takes its new entries as per-PR fragments.** Each PR adds one new file
+in a folder beside it; one writer folds them in the version-bump commit, with
+the PR number read from git; lint checks the fragments as it checks the file. A
+new file of this kind reuses the changelog tool's lookup and staging and names
+each fragment's PR exactly as its `assemble` does, adding no label or branch
+guard of its own. Count the collisions first: a few a month are merged by hand.
 
 ## CHANGELOG fragments (`lint`)
 
@@ -277,9 +288,10 @@ included.
 ## Ruling trailers (`rulings`)
 
 A commit that rests on a ruling names it in a `Ruling: <id>` trailer, and the
-PR carrying the ruling's change adds its entry to
-[`docs/decisions/rulings.md`](../../docs/decisions/rulings.md) (that file's
-header holds the rules). `rulings <base> [<head>]` reads the range's trailers
+PR carrying the ruling's change adds its entry as a fragment under
+`docs/decisions/pending/`, folded into
+[`docs/decisions/rulings.md`](../../docs/decisions/rulings.md) at the bump (that
+file's header holds the rules). `rulings <base> [<head>]` reads the range's trailers
 with git's own parser (`%(trailers:key=Ruling,unfold)`). The key is kept and
 stripped case-insensitively, not dropped with `valueonly`, so a bare `Ruling:`
 trailer reaches the check as an empty value and is refused
@@ -329,6 +341,19 @@ lint's: hostnames, key or certificate bytes, account ids, keychain names, and
 paraphrase (quoted words, a sensitive subject). The citation lint (`cite`) does
 not read the ledger: its entries are immutable, so a later rename of a name one
 cites could never be fixed there (rr-rulings-ledger-30).
+
+**Pending fragments** (rr-process-12;
+[`docs/decisions/pending/README.md`](../../docs/decisions/pending/README.md)): a
+PR writes its new entries to its own file under `docs/decisions/pending/`, and
+the version bump folds them in (`tools/release/rulings-fold.mjs`). Until then
+the ledger is `rulings.md` plus every fragment: a trailer's id may have its row
+in either at `<head>`; the privacy scan covers fragments (not the directory's
+README); `lint` refuses a fragment that does not parse and an id with two
+entries across them; `cite` skips them. `rulings <base> <head>` also refuses,
+with or without trailers, a fragment that exists at `<base>` and has gained an
+id by `<head>` (rr-process-12-6): the fold names a fragment's PR from the
+commit that created it, so appended entries would take the earlier PR's
+number. An in-place edit of an entry adds no id and passes.
 
 ## Generated index regions
 

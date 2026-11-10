@@ -138,6 +138,10 @@ jobs:
         # cache warm for the morning) is the product; the PR lane uploads.
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
+          # An internal build (a cache warm, never distributed): it carries no
+          # third-party licence texts, which build-app-appimage-linux.sh
+          # otherwise refuses (owed t13/59, rr-licence-texts-11).
+          PROXENOS_ALLOW_NO_LICENCES: "1"
         run: scripts/ci-app-exec.sh scripts/build-app-appimage-linux.sh
       - name: Report build-cache disk usage
         if: always()

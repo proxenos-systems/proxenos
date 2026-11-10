@@ -181,8 +181,10 @@ beta bundle for anyone outside the PBC.** Gate BETA, and done when:
 An item on this list counts as done only when every artifact or host an
 outside user reaches runs a build that holds it.
 
-- **DIST-1** `owed/release-readiness/t13/59` is Fixed: the proxd bundles and
-  the Linux AppImage ship every third-party licence text (rr-licence-1).
+- **DIST-1** `owed/release-readiness/t13/59` is Fixed: every
+  outside-distributed artifact (the proxd bundles, the Linux AppImage, the
+  macOS DMG and LLM Root) ships the licence texts of its Rust crates and npm
+  packages, and `NOTICE` (rr-licence-1).
 - **DIST-2** `owed/release-readiness/t13/64`'s beta part is done: every
   beta relay runs in a US region, and the beta entitlement host has moved
   to the US. Its production part closes at the `future/0325` redeploy
@@ -204,6 +206,23 @@ outside user reaches runs a build that holds it.
   are deployed, after DIST-2.
 - **DIST-9** The patent and trademark re-check is done (see "Not needed for
   BETA").
+- **DIST-10** `owed/release-readiness/t13/72` is Fixed, before any proxd
+  bundle, AppImage or DMG goes outside the PBC: the guest images and the
+  AppImage's bundled host libraries ship their licence texts, and each
+  bundle's source for them is published beside it. It does not gate an
+  external TestFlight build of LLM Root, which carries none of them.
+- **DIST-11** `owed/release-readiness/t13/78` is Fixed, before the first
+  tagged release whose DMG or AppImage goes outside the PBC: the release
+  jobs package the frontend build the licence texts were generated from,
+  with no second build to compare. It does not gate a hand-built beta DMG
+  or AppImage or an external TestFlight build of LLM Root, which the tag
+  workflow does not build, nor the tag's proxd bundle, which carries no
+  frontend build.
+- **DIST-12** `owed/release-readiness/t13/81` is Fixed, before a macOS or
+  Linux proxd bundle goes outside the PBC: a `proxenos-ssh dial` whose ssh
+  died without signalling it ends without waiting for the target to send. It
+  does not gate the AppImage, the DMG or an external TestFlight build of LLM
+  Root, which do not carry `proxenos-ssh`.
 
 Not on this list: `owed/release-readiness/t13/69` (Gate RELEASE; external
 TestFlight proceeds on the premise that TestFlight is outside Texas SB

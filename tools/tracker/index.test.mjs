@@ -61,6 +61,7 @@ function repo(t, newest) {
   }
   copyFileSync(trackerSource, path.join(dir, 'tools/tracker/tracker.mjs'));
   copyFileSync(changelogSource, path.join(dir, 'tools/release/changelog.mjs'));
+  copyFileSync(path.join(here, '..', 'release', 'rulings-fold.mjs'), path.join(dir, 'tools/release/rulings-fold.mjs'));
   writeFileSync(path.join(dir, 'docs/future/README.md'), `# Futures\n\n${marked}`);
   writeFileSync(path.join(dir, 'docs/decisions/README.md'), `# Decisions\n\n${marked}`);
   writeFileSync(

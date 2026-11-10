@@ -1,0 +1,160 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Proxenos Systems PBC
+#
+# cargo-about's configuration for the third-party licence texts every
+# outside-distributed artifact ships (owed/release-readiness/t13/59). Run it
+# through tools/licences/licences.mjs, which pins cargo-about's version, runs
+# it with --fail over each artifact's manifests, and adds the npm packages
+# (rr-licence-texts-34).
+#
+# `accepted` matches deny.toml's allow-list for third-party code. Its order is
+# the order cargo-about picks an OR branch in, and Apache-2.0 comes first on
+# purpose: its text names no copyright holder, so cargo-about's generic text is
+# complete when it misses a crate's own LICENSE-APACHE.
+accepted = [
+    "Apache-2.0",
+    "MIT",
+    "BSD-3-Clause",
+    "BSD-2-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "BSL-1.0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "MPL-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+]
+
+# Build scripts and dev-dependencies never reach a shipped binary.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+# Our own crates (publish = false) are AGPL-3.0-only and ship under LICENSE,
+# not this file.
+private = { ignore = true }
+
+# Clarifications: where cargo-about would ship a generic text (or none) but the
+# crate carries its own licence file, name the file. Each is pinned by sha256.
+# If an update changes the file, cargo-about warns, skips the clarification and
+# ships what it finds unaided; the build does not fail (rr-licence-texts-34).
+# To add one: `shasum -a 256` the file in ~/.cargo/registry/src/*/<crate>-<version>/.
+
+# Its own LICENSE_A2 names the holders; the generic Apache-2.0 text does not.
+[blake3.clarify]
+license = "Apache-2.0"
+[[blake3.clarify.files]]
+path = "LICENSE_A2"
+checksum = "00fcc7a934ddbc9ece2a7cc063ac788e284b703b1d705ccbba72d462aa97921e"
+
+# "BSD-3-Clause OR MIT", but the crate carries only the BSD-3-Clause file.
+[brotli-decompressor.clarify]
+license = "BSD-3-Clause"
+[[brotli-decompressor.clarify.files]]
+path = "LICENSE"
+checksum = "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae"
+
+# Two versions ship (4.1.3 and 5.0.0-rc.0), and a clarification is per crate
+# name. The pinned part is the two holders' BSD-3-Clause text, which both
+# versions' LICENSE begin with; 4.1.3's further Go Authors section does not ship.
+[curve25519-dalek.clarify]
+license = "BSD-3-Clause"
+[[curve25519-dalek.clarify.files]]
+path = "LICENSE"
+start = "Copyright (c) 2016-2021 isis agora lovecruft."
+end = "SUCH DAMAGE."
+checksum = "db7e563b03fa70fa9998fbcae9b432057b7430740a58672c9a8df17af6e078d7"
+
+[dpi.clarify]
+license = "Apache-2.0 AND MIT"
+[[dpi.clarify.files]]
+path = "LICENSE"
+license = "Apache-2.0"
+checksum = "6dc0e068dcf3a5bc8e054205b85b7720e1d49265bbc64bf515d2cf79197df69a"
+[[dpi.clarify.files]]
+path = "LICENSE-LIBM-MIT"
+license = "MIT"
+checksum = "9eff396a99bafd208e7126602420d6864f6066c08b84485a5b032320a9c01997"
+
+# LICENSE-BSD3 covers code derived from tailscale, beside "MIT OR Apache-2.0".
+[iroh.clarify]
+license = "(MIT OR Apache-2.0) AND BSD-3-Clause"
+[[iroh.clarify.files]]
+path = "LICENSE-BSD3"
+license = "BSD-3-Clause"
+checksum = "7c6c032bf8c84fb4cd99784965a39be9e836fb7f244b3cf40c42faf4b211c10a"
+
+[iroh-relay.clarify]
+license = "(MIT OR Apache-2.0) AND BSD-3-Clause"
+[[iroh-relay.clarify.files]]
+path = "LICENSE-BSD3"
+license = "BSD-3-Clause"
+checksum = "bcaa9acadee6c20991d4b5eb56e226191411a3f6ceb92587b272f2ef0221ed71"
+
+[libm.clarify]
+license = "MIT"
+[[libm.clarify.files]]
+path = "LICENSE.txt"
+checksum = "3823dda7cf046602f4b4e77ec8e227863dc4736037cc85bb33d9f19febe16bb7"
+
+[minisign-verify.clarify]
+license = "MIT"
+[[minisign-verify.clarify.files]]
+path = "LICENSE"
+checksum = "42c8695fbc468866d9756be99af0ba4e37d733f8daa3c8827c8d80b8bec1b2f9"
+
+# The netlink crates' LICENSE-MIT is MIT with a no-false-attribution clause.
+[netlink-packet-core.clarify]
+license = "MIT"
+[[netlink-packet-core.clarify.files]]
+path = "LICENSE-MIT"
+checksum = "964a53330f9cd970c1790311024281a994644f9b554ff6d37e233672287bf767"
+
+[netlink-proto.clarify]
+license = "MIT"
+[[netlink-proto.clarify.files]]
+path = "LICENSE-MIT"
+checksum = "964a53330f9cd970c1790311024281a994644f9b554ff6d37e233672287bf767"
+
+[netlink-sys.clarify]
+license = "MIT"
+[[netlink-sys.clarify.files]]
+path = "LICENSE-MIT"
+checksum = "964a53330f9cd970c1790311024281a994644f9b554ff6d37e233672287bf767"
+
+# The Unicode tables carry the Unicode data licence.
+[regex-syntax.clarify]
+license = "(MIT OR Apache-2.0) AND Unicode-DFS-2016"
+[[regex-syntax.clarify.files]]
+path = "LICENSE-APACHE"
+license = "Apache-2.0"
+checksum = "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+[[regex-syntax.clarify.files]]
+path = "LICENSE-MIT"
+license = "MIT"
+checksum = "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+[[regex-syntax.clarify.files]]
+path = "src/unicode_tables/LICENSE-UNICODE"
+license = "Unicode-DFS-2016"
+checksum = "74db5baf44a41b1000312c673544b3374e4198af5605c7f9080a402cec42cfa3"
+
+# No licence field in its manifest; its LICENSE is MIT.
+[rust-criu.clarify]
+license = "MIT"
+[[rust-criu.clarify.files]]
+path = "LICENSE"
+checksum = "ca017e007a235b1e5defe0a571eacffc1e9be1c11f64b9a32c42d090636a794e"
+
+[sha1_smol.clarify]
+license = "BSD-3-Clause"
+[[sha1_smol.clarify.files]]
+path = "LICENSE"
+checksum = "282a21b0710441c364025461a447362daf18f5798a7b72ae2f801a2aa536da51"
+
+[sync_wrapper.clarify]
+license = "Apache-2.0"
+[[sync_wrapper.clarify.files]]
+path = "LICENSE"
+checksum = "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"

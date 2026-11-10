@@ -1,0 +1,47 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only
+     Copyright 2026 Proxenos Systems PBC -->
+
+# tools/licences: third-party licence texts
+
+Every artifact that may go outside the PBC (the proxd bundles, the AppImage, the DMG and LLM
+Root) carries the licence texts of the Rust crates and npm packages it ships, beside `NOTICE`
+(owed release-readiness t13/59). `licences.mjs` generates them (rr-licence-texts-34).
+
+    cargo install --locked cargo-about --version 0.9.3 --features cli
+    node tools/licences/licences.mjs generate --artifact <name> --out <file> [--js-packages <file>]
+    node tools/licences/licences.mjs check [--js-packages target/licences/app-js-packages.json]
+
+The app's Vite build writes `target/licences/app-js-packages.json`, the npm packages it bundles.
+CI's `licence-texts` job runs `check`, which generates every artifact and writes nothing.
+
+**What ships.** For Rust crates, what cargo-about 0.9.3 finds, run with `--fail` over each
+artifact's manifests and configured by `about.toml`: each crate's licence files, the licence
+notices it extracts from source-file headers (ring's), and SPDX's generic text where a crate
+carries no file it recognises. For npm packages, each bundled package's root licence files. The
+three Tauri plugins carry only `LICENSE.spdx`, so they ship the generic Apache-2.0 text. MPL-2.0
+crates get a line naming their source on crates.io.
+
+**What does not ship.** COPYRIGHT and NOTICE-style files beside the licence. Thirteen crates that
+publish no licence file of their own ship SPDX's generic text, with its copyright line unfilled:
+alloc-stdlib, block2, dlopen2, dlopen2_derive, objc2, objc2-encode, objc2-foundation, pcsc,
+pcsc-sys, prctl, protobuf-support, ts-rs and ts-rs-macros. ring 0.17.14's `third_party/fiat/LICENSE`
+and `src/polyfill/once_cell/LICENSE-MIT` do not ship: a clarification would drop the notices
+cargo-about extracts from ring's source headers, so ring has none (its own `LICENSE-BoringSSL`
+ships). curve25519-dalek 4.1.3 ships its LICENSE without the Go Authors section at its end: its
+clarification pins the part that 5.0.0-rc.0's LICENSE also holds. A gap someone reports is fixed
+when reported.
+
+**What fails the build.** A crate whose licence cargo-about cannot determine, or that has none on
+`about.toml`'s accepted list, and a bundled npm package whose `license` string names a licence
+that is not on that list (however the string joins or brackets them). `check` also fails when a
+runtime dependency in `app/package.json` is missing from the full build's bundled list, as a font-
+or CSS-only package the Vite hook misses would be (CI checks the `VITE_PROXENOS_CRITIC=1` build,
+which bundles them all). cargo-deny (`deny.toml`) separately gates every PR's Rust licences.
+
+**Clarifications.** Where cargo-about would ship a generic text but the crate carries its own
+licence file, `about.toml` names the file, pinned by sha256 (`shasum -a 256` it in
+`~/.cargo/registry/src/*/<crate>-<version>/`). A clarification applies to every version of the
+crate. When an update changes the file, cargo-about skips the clarification and ships what it
+finds unaided. The build does not fail: CI annotates a warning and lists the crate under "Lapsed
+licence clarifications" in the job summary, which the release procedure reads at every tag
+(`docs/build/release.md`). Re-pin the file or drop the entry.

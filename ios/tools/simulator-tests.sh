@@ -127,7 +127,9 @@ expected="$(find "$REPO_ROOT/ios/ProxenosRoot/$TEST_TARGET" -type f -name '*.swi
     | grep -cE '^[[:space:]]*@Test\b' || true)"
 [ "${expected:-0}" -gt 0 ] || fail "found no @Test functions under ios/ProxenosRoot/$TEST_TARGET"
 
-"$REPO_ROOT/ios/mesh-cert-ffi/build-ios.sh" || fail "ios/mesh-cert-ffi/build-ios.sh failed"
+# A simulator build never leaves the machine, so it may build without the
+# licence texts (rr-licence-texts-36); with cargo-about present they generate.
+PROXENOS_ALLOW_NO_LICENCES=1 "$REPO_ROOT/ios/mesh-cert-ffi/build-ios.sh" || fail "ios/mesh-cert-ffi/build-ios.sh failed"
 
 udid="$(xcrun simctl create "$DEVICE_PREFIX${GITHUB_RUN_ID:-local}-$(date +%Y%m%dT%H%M%S)-$$" "$devtype" "$runtime")" \
     || fail "could not create a simulator ($DEVICE, $runtime)"

@@ -5,8 +5,8 @@
 # exact-name contract the ci.yml producers carry for `latest`).
 name: Branch bundles
 
-# DRIFT CONTRACT (mirror in ci.yml, above bundle-sbom): the seven jobs below
-# are COPIES of ci.yml's producer chains — bundle-sbom,
+# DRIFT CONTRACT (mirror in ci.yml, above bundle-sbom): the eight jobs below
+# are COPIES of ci.yml's producer chains — bundle-sbom, licence-texts,
 # guest-image-firecracker, proxd-artifact-linux, guest-image-macos,
 # proxd-artifact-macos, guest-image-windows, proxd-artifact-windows — same
 # order, same job ids, same artifact names, same hosted runners. Deliberate
@@ -19,8 +19,8 @@ name: Branch bundles
 #   2. NO attest steps and NO id-token/attestations permissions ANYWHERE in
 #      this file — branch bundles are UNATTESTED by operator decision, enforced
 #      structurally (the workflow-level contents:read below is this file's only
-#      permissions block, so bundle-sbom drops ci.yml's job-level
-#      contents:read, which says the same). Attestations are a permanent public provenance
+#      permissions block, so bundle-sbom and licence-texts drop ci.yml's
+#      job-level contents:read, which says the same). Attestations are a permanent public provenance
 #      record; unmerged branch heads do not belong in it. Nothing unattested
 #      can reach a seat through `latest`/release — those verify fail-closed
 #      exactly as before; installing from here requires selfhost's explicit
@@ -33,7 +33,12 @@ name: Branch bundles
 #      its review cycle;
 #   5. the summary names the branch and prints the
 #      `--from run:<id> --accept-unattested` install command instead of
-#      `--from latest`.
+#      `--from latest`;
+#   6. licence-texts keeps its GENERATION steps only: no bun or Vite build
+#      and no `licences.mjs check` (ci.yml's copy is also the PR check; a
+#      branch dispatch only feeds its producers, and `generate` fails as
+#      `check` does for the artifact it writes), and its cargo-about cache is
+#      restore-only (delta 3).
 # Any change to a producer job in ci.yml must be mirrored here minus these
 # deltas. Job-header prose is NOT duplicated — each job points at its ci.yml
 # original for the full WHY; step-level comments that still apply are kept
@@ -92,6 +97,66 @@ jobs:
         with:
           name: bundle-sbom
           path: ${{ runner.temp }}/bundle-sbom/cargo-sbom.spdx.json
+          if-no-files-found: error
+          # Consumed by this run's producers only.
+          retention-days: 1
+
+  licence-texts:
+    # Copy of ci.yml's licence-texts (see its header for the WHY: owed
+    # release-readiness t13/59, and a separate job because `cargo install`
+    # runs crates.io build scripts, which no job that could hold an id-token
+    # may do). Branch-lane deltas are in the DRIFT CONTRACT at the top of this
+    # file; here specifically: generation steps only (delta 6) and a
+    # restore-only cargo-about cache (delta 3).
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # tools/licences/licences.mjs's CARGO_ABOUT_VERSION; it refuses any other.
+      CARGO_ABOUT_VERSION: "0.9.3"
+      # The "Fetch the crates every artifact links" step fills the registry, so
+      # licences.mjs skips its own per-lock `cargo fetch --locked`.
+      PROXENOS_LICENCES_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # Installing cargo-about below runs its dependencies' build scripts: leave no token in .git/config.
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - name: Restore cargo-about
+        # Restore main's entry, save nothing (DRIFT CONTRACT delta 3).
+        id: cargo-about-cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cargo/bin/cargo-about
+          key: cargo-about-${{ runner.os }}-${{ env.CARGO_ABOUT_VERSION }}
+      - name: Install cargo-about
+        if: steps.cargo-about-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked cargo-about --version "$CARGO_ABOUT_VERSION" --features cli
+      - name: Fetch the crates every artifact links
+        # The workspace, plus the two out-of-workspace FFI shims with their own
+        # lockfiles (proxenos-approval's and LLM Root's).
+        run: |
+          cargo fetch --locked --manifest-path Cargo.toml
+          cargo fetch --locked --manifest-path macos/proxenos-factor-ffi/Cargo.toml
+          cargo fetch --locked --manifest-path ios/mesh-cert-ffi/Cargo.toml
+      - name: Generate the proxd bundles' licence texts
+        run: |
+          mkdir -p "${RUNNER_TEMP}/licence-texts"
+          for artifact in proxd-linux proxd-macos proxd-windows; do
+            node tools/licences/licences.mjs generate --artifact "$artifact" \
+              --out "${RUNNER_TEMP}/licence-texts/${artifact}.txt"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: licence-texts
+          path: |
+            ${{ runner.temp }}/licence-texts/proxd-linux.txt
+            ${{ runner.temp }}/licence-texts/proxd-macos.txt
+            ${{ runner.temp }}/licence-texts/proxd-windows.txt
           if-no-files-found: error
           # Consumed by this run's producers only.
           retention-days: 1
@@ -167,7 +232,7 @@ jobs:
     # Copy of ci.yml's proxd-artifact-linux (see its header for the full WHY:
     # trust tier, hosted-runner security call, bundle contract). Branch-lane
     # deltas are enumerated in the DRIFT CONTRACT at the top of this file.
-    needs: [guest-image-firecracker, bundle-sbom]
+    needs: [guest-image-firecracker, bundle-sbom, licence-texts]
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:
@@ -249,6 +314,11 @@ jobs:
         with:
           name: bundle-sbom
           path: ${{ runner.temp }}/bundle-sbom
+      - name: Fetch this commit's licence texts (made by licence-texts, which holds no id-token)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: licence-texts
+          path: ${{ runner.temp }}/licence-texts
       - name: Package the bundle
         # Into RUNNER_TEMP, never a path inside the checkout. dist/ is
         # gitignored, and an ignored directory survives `git clean -ffd` — so on
@@ -259,8 +329,10 @@ jobs:
         run: |
           out="${RUNNER_TEMP}/proxd-bundle"
           rm -rf "$out"
+          PROXENOS_REQUIRE_LICENCES=1 \
           PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
             --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
+            --licences "${RUNNER_TEMP}/licence-texts/proxd-linux.txt" \
             --os linux --arch x86_64 \
             --binary proxd --binary proxenos-test-client \
             --binary proxenos-ssh --binary proxenos-factor \
@@ -351,7 +423,7 @@ jobs:
     # Copy of ci.yml's proxd-artifact-macos (see its header for the full WHY:
     # hosted macos-15 never the self-hosted mac, the seat-signs contract).
     # Branch-lane deltas are in the DRIFT CONTRACT at the top of this file.
-    needs: [guest-image-macos, bundle-sbom]
+    needs: [guest-image-macos, bundle-sbom, licence-texts]
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -407,6 +479,11 @@ jobs:
         with:
           name: bundle-sbom
           path: ${{ runner.temp }}/bundle-sbom
+      - name: Fetch this commit's licence texts (made by licence-texts, which holds no id-token)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: licence-texts
+          path: ${{ runner.temp }}/licence-texts
       - name: Package the bundle
         # Into RUNNER_TEMP, never a path inside the checkout (see the linux
         # twin). --os macos also stages codesign-proxd-macos.sh +
@@ -415,8 +492,10 @@ jobs:
         run: |
           out="${RUNNER_TEMP}/proxd-bundle"
           rm -rf "$out"
+          PROXENOS_REQUIRE_LICENCES=1 \
           PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
             --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
+            --licences "${RUNNER_TEMP}/licence-texts/proxd-macos.txt" \
             --os macos --arch arm64 \
             --binary proxd --binary proxenos-test-client \
             --binary proxenos-ssh --binary proxenos-approval \
@@ -534,7 +613,7 @@ jobs:
     # WHY: hosted windows-latest, never a self-hosted gate runner; the hcs-helper seat
     # contract). Branch-lane deltas are in the DRIFT CONTRACT at the top of
     # this file.
-    needs: [guest-image-windows, bundle-sbom]
+    needs: [guest-image-windows, bundle-sbom, licence-texts]
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -587,6 +666,11 @@ jobs:
         with:
           name: bundle-sbom
           path: ${{ runner.temp }}/bundle-sbom
+      - name: Fetch this commit's licence texts (made by licence-texts, which holds no id-token)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: licence-texts
+          path: ${{ runner.temp }}/licence-texts
       - name: Package the bundle
         # Git-Bash supplies GNU tar + sha256sum, so the packaging script's
         # deterministic-tar contract holds unchanged. Into RUNNER_TEMP,
@@ -597,8 +681,10 @@ jobs:
         run: |
           out="${RUNNER_TEMP}/proxd-bundle"
           rm -rf "$out"
+          PROXENOS_REQUIRE_LICENCES=1 \
           PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
             --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
+            --licences "${RUNNER_TEMP}/licence-texts/proxd-windows.txt" \
             --os windows --arch x86_64 \
             --binary proxd.exe --binary proxenos-test-client.exe \
             --binary proxenos-ssh.exe --binary proxenos-hcs-helper.exe \

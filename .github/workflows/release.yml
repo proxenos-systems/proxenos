@@ -262,7 +262,7 @@ jobs:
 
   release:
     name: Build + sign + notarize DMG (macOS)
-    needs: [tag-policy, guest-image]
+    needs: [tag-policy, guest-image, licence-texts]
     # macos-15, not 14: build-app-dmg-macos.sh builds the approval helper,
     # which needs Swift 6 and the macOS 15 SDK.
     runs-on: macos-15
@@ -288,6 +288,11 @@ jobs:
         with:
           name: macos-guest-image
           path: ${{ runner.temp }}/guest
+      - name: Fetch this commit's licence texts (made by licence-texts, which holds no secret)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: licence-texts
+          path: ${{ runner.temp }}/licence-texts
       - name: Import Developer ID signing certificate
         env:
           APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
@@ -310,6 +315,10 @@ jobs:
       - name: Build + sign + notarize the DMG
         env:
           PROXENOS_PREBUILT_MACOS_GUEST_IMAGE: ${{ runner.temp }}/guest/proxenos-macos-guest.tar.zst
+          # The DMG's third-party licence texts, from licence-texts (no
+          # cargo-about in a job that holds signing secrets).
+          PROXENOS_THIRD_PARTY_LICENCES: ${{ runner.temp }}/licence-texts/dmg.txt
+          PROXENOS_REQUIRE_LICENCES: "1"
           SIGN_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           NOTARIZE: "1"
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -333,6 +342,14 @@ jobs:
           # release paths symmetric.)
           VITE_PROXENOS_CRITIC: "0"
         run: scripts/build-app-dmg-macos.sh
+      - name: Same npm packages as the licence texts' list
+        # licence-texts made the JS half of the texts from its own Vite build;
+        # this job's build (build-app-dmg-macos.sh's beforeBuildCommand) must
+        # have bundled the same packages, or the shipped texts are wrong.
+        run: |
+          names() { jq -r '.[] | sub("^.*/node_modules/"; "")' "$1" | sort; }
+          diff <(names "${RUNNER_TEMP}/licence-texts/app-js-packages.json") \
+            <(names target/licences/app-js-packages.json)
       - name: Upload the DMG as a build artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -410,9 +427,91 @@ jobs:
           # Consumed by this run's producers only.
           retention-days: 1
 
+  licence-texts:
+    # Every job waits on the tag policy, so a refused tag fails in seconds.
+    needs: tag-policy
+    # The third-party licence texts the DMG, the AppImage and the standalone
+    # proxd bundle ship (owed release-readiness t13/59; rulings
+    # rr-licence-texts-1 and -34), made HERE and nowhere else: the same
+    # steps as ci.yml's licence-texts. A separate job for bundle-sbom's
+    # reason: `cargo install` builds cargo-about and its dependency tree from
+    # crates.io and runs their build scripts, and `release` and
+    # `appimage-linux` hold the signing secrets (and appimage-linux an
+    # id-token), so neither may run any of that. This job holds no secret, no
+    # environment and contents:read only; those two only download its files
+    # (PROXENOS_THIRD_PARTY_LICENCES, package-proxd-bundle.sh --licences).
+    # cargo-about is installed fresh, never restored from a cache.
+    #
+    # THE JS HALF: the texts for dmg and appimage name the npm packages THIS
+    # job's Vite build bundled, not the signing jobs' own builds (tauri's
+    # beforeBuildCommand). Both build the same commit with the same lockfile,
+    # so they bundle the same packages ONLY while the build environment
+    # matches: VITE_PROXENOS_CRITIC decides whether the Critic pane, and with
+    # it marked and dompurify, ships. So this build pins the "0" both signing
+    # jobs pin, and each of them compares its own build's package list with
+    # this one's and fails on any difference.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      # tools/licences/licences.mjs's CARGO_ABOUT_VERSION; it refuses any other.
+      CARGO_ABOUT_VERSION: "0.9.3"
+      # The "Fetch the crates every artifact links" step fills the registry, so
+      # licences.mjs skips its own per-lock `cargo fetch --locked`.
+      PROXENOS_LICENCES_OFFLINE: "1"
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # Installing cargo-about below runs its dependencies' build scripts: leave no token in .git/config.
+          persist-credentials: false
+      - name: Rust toolchain (rust-toolchain.toml)
+        shell: bash
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustc -vV
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+      - name: Install cargo-about
+        run: cargo install --locked cargo-about --version "$CARGO_ABOUT_VERSION" --features cli
+      - name: Fetch the crates every artifact links
+        # The workspace, plus the two out-of-workspace FFI shims with their own
+        # lockfiles (proxenos-approval's and LLM Root's).
+        run: |
+          cargo fetch --locked --manifest-path Cargo.toml
+          cargo fetch --locked --manifest-path macos/proxenos-factor-ffi/Cargo.toml
+          cargo fetch --locked --manifest-path ios/mesh-cert-ffi/Cargo.toml
+      - name: Build the app frontend (writes target/licences/app-js-packages.json)
+        env:
+          # The signing jobs' value (THE JS HALF in this job's header).
+          VITE_PROXENOS_CRITIC: "0"
+        run: (cd app && bun install --frozen-lockfile && bunx vite build)
+      - name: Generate the shipped artifacts' licence texts
+        run: |
+          out="${RUNNER_TEMP}/licence-texts"
+          mkdir -p "$out"
+          node tools/licences/licences.mjs generate --artifact proxd-linux --out "$out/proxd-linux.txt"
+          for artifact in dmg appimage; do
+            node tools/licences/licences.mjs generate --artifact "$artifact" \
+              --js-packages target/licences/app-js-packages.json --out "$out/${artifact}.txt"
+          done
+          cp target/licences/app-js-packages.json "$out/app-js-packages.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: licence-texts
+          path: |
+            ${{ runner.temp }}/licence-texts/proxd-linux.txt
+            ${{ runner.temp }}/licence-texts/dmg.txt
+            ${{ runner.temp }}/licence-texts/appimage.txt
+            ${{ runner.temp }}/licence-texts/app-js-packages.json
+          if-no-files-found: error
+          # Consumed by this run's producers only.
+          retention-days: 1
+
   appimage-linux:
     name: Build + sign AppImage (Linux)
-    needs: [tag-policy, guest-image-firecracker, bundle-sbom]
+    needs: [tag-policy, guest-image-firecracker, bundle-sbom, licence-texts]
     runs-on: ubuntu-22.04
     environment: desktop-release
     # Job-scoped: attesting the proxd bundle needs the two OIDC/attestation
@@ -486,6 +585,11 @@ jobs:
         run: |
           assets/firecracker-vmm/fetch.sh "${RUNNER_TEMP}/fc-vmm"
           echo "PROXENOS_FIRECRACKER_VMM_DIR=${RUNNER_TEMP}/fc-vmm" >> "$GITHUB_ENV"
+      - name: Fetch this commit's licence texts (made by licence-texts, which holds no secret)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: licence-texts
+          path: ${{ runner.temp }}/licence-texts
       - name: Build + sign the AppImage (real embedded base image + Firecracker guest)
         # CREATE_UPDATER_ARTIFACTS emits the signed .AppImage.tar.gz + .sig (the
         # Linux half of latest.json); tauri auto-signs via the env key. No
@@ -493,6 +597,10 @@ jobs:
         # Docker (preinstalled) so the bundled proxd can create sandboxes.
         env:
           CREATE_UPDATER_ARTIFACTS: "1"
+          # The AppImage's third-party licence texts, from licence-texts (no
+          # cargo-about in a job that holds signing secrets or an id-token).
+          PROXENOS_THIRD_PARTY_LICENCES: ${{ runner.temp }}/licence-texts/appimage.txt
+          PROXENOS_REQUIRE_LICENCES: "1"
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPIMAGE_EXTRACT_AND_RUN: "1"
@@ -508,6 +616,14 @@ jobs:
           # to 0 explicitly (PR #41 review — a dev pane must not ship in a tag).
           VITE_PROXENOS_CRITIC: "0"
         run: scripts/build-app-appimage-linux.sh
+      - name: Same npm packages as the licence texts' list
+        # licence-texts made the JS half of the texts from its own Vite build;
+        # this job's build (build-app-appimage-linux.sh's beforeBuildCommand) must
+        # have bundled the same packages, or the shipped texts are wrong.
+        run: |
+          names() { jq -r '.[] | sub("^.*/node_modules/"; "")' "$1" | sort; }
+          diff <(names "${RUNNER_TEMP}/licence-texts/app-js-packages.json") \
+            <(names target/licences/app-js-packages.json)
       - name: Fetch this commit's SBOM (made by bundle-sbom, which holds no id-token)
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -544,8 +660,10 @@ jobs:
           cargo build --release -p proxenos-test-client
           out="${RUNNER_TEMP}/proxd-bundle"
           rm -rf "$out"
+          PROXENOS_REQUIRE_LICENCES=1 \
           PROXENOS_REQUIRE_SPDX_SBOM=1 scripts/package-proxd-bundle.sh \
             --sbom "${RUNNER_TEMP}/bundle-sbom/cargo-sbom.spdx.json" \
+            --licences "${RUNNER_TEMP}/licence-texts/proxd-linux.txt" \
             --os linux --arch x86_64 \
             --binary proxd --binary proxenos-test-client --binary proxenos-factor \
             --firecracker "${RUNNER_TEMP}/fc-vmm" \
