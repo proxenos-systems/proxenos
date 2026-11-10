@@ -23,10 +23,14 @@ goes HERE, never into CLAUDE.md; CLAUDE.md keeps only cross-cutting rules.
   milestone/phase status lives in the phase summary / PRD header + `git log`.
 - Doc citations are checked against the tree (`tracker.mjs cite`, run from
   `tracker.mjs lint`; scope CLAUDE.md + `.claude/rules/**` +
-  `docs/architecture/**` + `docs/decisions/**` (the rulings ledger excepted:
-  its entries are immutable)): cited snake_case names must resolve, a cited
-  `.sh` enforcer must contain its bullet's tokens, a doc-cited
-  `` `CONST = N` `` must equal the code's. It never REQUIRES a citation.
+  `docs/architecture/**` + `docs/decisions/**` (the rulings ledger and its
+  `pending/` fragments excepted: their entries are immutable)): cited
+  snake_case names must resolve, a cited `.sh` enforcer must contain its
+  bullet's tokens, a doc-cited `` `CONST = N` `` must equal the code's. It
+  never REQUIRES a citation.
+- A file many PRs add to in one place takes per-PR fragments, folded at the
+  version bump: `tools/tracker/README.md`, "Files many PRs add to"
+  (rr-process-12).
 - Every checked-in `Cargo.lock` resolves `--locked` at its own workspace root
   (`scripts/check-lockfiles.sh`, FIRST in the gate and CI `license`, before
   any cargo step that would rewrite a stale lock); skips named with reasons.

@@ -3,31 +3,35 @@
 Commit messages and docs cite rulings by id (`rr-process-4`, `grant-plane-19`,
 `rr-avf-port-s1-7`). A ruling is a decision on one question that came up during
 the work: a design choice, a review finding's fate, a process rule. It is
-smaller than an ADR. This file is where every cited id resolves. A ruling
-records the call made at the time, on what was known then. Its Why is the reason
-given, not a claim that it was right. Many were close calls, and any of them may
-be superseded by a later ruling.
+smaller than an ADR. This file, with the fragments under `pending/` that the
+next version bump folds in, is where every cited id resolves. A ruling records
+the call made at the time, on what was known then. Its Why is the reason given,
+not a claim that it was right. Many were close calls, and any of them may be
+superseded by a later ruling.
 
 This file is a record, not a spec. An entry's Status says whether it still
 binds; a spent or wholly superseded entry binds nothing, and a partly superseded
 one binds only what remains. Where docs or code carry what a ruling requires,
 read them for the current text; if they disagree with what an entry still binds,
 raise it rather than pick one. Look up one id by its row or its `### <id>`
-heading; to add an entry, read these rules and the top of the table and
-sections. Don't read the whole file into context.
+heading, here or in `pending/`; to add an entry, read these rules and
+`pending/README.md`. Don't read the whole file into context.
 
 ## Rules for this file
 
 1. **One entry per ruling id, newest first.** The summary table and the
    sections are both ordered by the ruling's date, newest at the top; within one
-   track on one date, the higher number goes first.
+   track on one date, the higher number goes first. The fold places a
+   fragment's entries the same way; where date and track leave the order open,
+   a later merge goes above an earlier one.
 2. **Every id gets a table row**: every id cited anywhere, and every id an
    entry names (a supersede target, say), cited or not. **A section only where
    the decision still matters**, meaning it still constrains code, docs or process. A spent ruling
    (a plan greenlight, a commit-message approval, merge words, a one-round
    review triage) is a row only, and the row's Decision cell carries it.
-3. **Entries are immutable once merged.** The one allowed edit is the `Status`
-   value, from `in force` to `superseded by <id>`, or to `partly superseded by
+3. **Entries are immutable once merged**, a fragment's from its merge; the
+   edits below are made wherever the entry lives. The one allowed edit is the
+   `Status` value, from `in force` to `superseded by <id>`, or to `partly superseded by
    <id>` when the new ruling replaces only part of the old one; a later partial
    supersession appends its id by the same edit (`partly superseded by <id>[;
    <id>…]`, in date order). A changed decision is a new entry whose `Supersedes` names the old id
@@ -53,19 +57,22 @@ sections. Don't read the whole file into context.
    that record is missing, the row says `source not recovered` and gives
    nothing else.
 6. **An entry rides the PR that carries the ruling's change.** The PR that
-   implements a ruling adds its entry; no later catch-up PR. The 2026-11 backfill
-   of every id already cited in history is the one exception.
-7. **Two PRs adding entries at once conflict at the top of the table and the
-   sections.** Resolve by keeping both, newest above.
+   implements a ruling adds its entry, as a fragment (rule 7); no later catch-up
+   PR. The 2026-11 backfill of every id already cited in history is the one
+   exception.
+7. **New entries land as fragments.** A PR writes its new entries to a new file
+   of its own under `pending/` (its README has the format), never to a fragment
+   already on main. The version-bump commit folds them in, filling each Lands
+   in from git; until then this file and `pending/` are one ledger.
 8. **A commit that rests on a ruling names it in a trailer**: `Ruling: <id>`,
    exactly one id per line, repeated for several. It goes after
    `Co-Authored-By:` and before `Draft-Provenance:` (which stays the last line,
    `.githooks/commit-msg`). CI's docs-tracker job runs `node
    tools/tracker/tracker.mjs rulings` on every PR and queue entry, which fails
-   when a trailer is not exactly one id, when its id has no row here at the
-   PR's head, or when a line starting `Ruling:` sits outside the trailer block,
-   where git does not read it. Older commits' few body-prose `Ruling:` lines lie
-   outside every PR's range and stay as history.
+   when a trailer is not exactly one id, when its id has no row here or in
+   `pending/` at the PR's head, or when a line starting `Ruling:` sits outside
+   the trailer block, where git does not read it. Older commits' few body-prose
+   `Ruling:` lines lie outside every PR's range and stay as history.
 
 Field meanings:
 - **Decided by:** `operator` (the maintainer) or `arbiter` (the delegated
@@ -77,8 +84,10 @@ Field meanings:
   recovered`.
 - **Correction:** a dated, appended note fixing a summary that misstates its
   source record (rule 3); the original text stays above it.
-- **Lands in:** the PR(s) that carry the change. For a ruling first applied
-  on a release branch: that PR, plus "reaches main with #NNN".
+- **Lands in:** the PR(s) that carry the change. An entry folded from a
+  fragment names one PR, the one that brought the fragment onto the branch the
+  fold ran against. An earlier entry for a ruling first applied on a release
+  branch names that PR, plus "reaches main with #NNN".
 
 ## Summary
 
@@ -499,7 +508,7 @@ Field meanings:
 
 ## Rulings
 
-<!-- New sections go directly below this line, newest first:
+<!-- Sections, newest first (the fold inserts them; a new one goes in a fragment, without its Lands in line, rule 7):
 
 ### <id> — <short title>
 
