@@ -2958,9 +2958,11 @@ jobs:
         run: node tools/evidence/evidence.mjs touched "$BASE" HEAD
       - name: ruling trailers
         # Every `Ruling:` trailer in the range is exactly one id with a row in
-        # docs/decisions/rulings.md at the range's head: the entry rides the PR
-        # that carries the ruling (the ledger's rule 8; rulings
-        # rr-rulings-ledger-1 and -9). It reads only this range's commits:
+        # docs/decisions/rulings.md or a docs/decisions/pending/ fragment at the
+        # range's head: the entry rides the PR that carries the ruling (the
+        # ledger's rule 8; rulings rr-rulings-ledger-1 and -9, rr-process-12).
+        # With or without trailers, a fragment already at the base that gains an
+        # id is refused (rr-process-12-6). It reads only this range's commits:
         # git's trailers, plus each message's column-0 Ruling: lines, and a
         # line git did not parse as a trailer is refused (rr-rulings-ledger-28;
         # history's older free-text lines predate every range, measured in

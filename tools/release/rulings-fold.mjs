@@ -50,7 +50,7 @@ export function parseRulingsFragment(text) {
     const m = lines[i].match(/^\| (\S+) \| (\S+) \| (.+) \|$/);
     if (!m) return { error: 'a row is `| <id> | <YYYY-MM-DD> | <decision> |`', line: i + 1 };
     if (!RULING_ID_RE.test(m[1])) return { error: `\`${m[1]}\` is not one ruling id`, line: i + 1 };
-    if (m[3].includes(' | ')) return { error: 'a row has three cells (the fold adds Lands in)', line: i + 1 };
+    if (/(?<!\\)\|/.test(m[3])) return { error: 'a row has three cells, no unescaped `|` in the decision (the fold adds Lands in)', line: i + 1 };
     if (!DATE.test(m[2])) return { error: `\`${m[2]}\` is not a YYYY-MM-DD date`, line: i + 1 };
     if (rows.some((r) => r.id === m[1])) return { error: `\`${m[1]}\` has two rows`, line: i + 1 };
     rows.push({ id: m[1], date: m[2], cells: lines[i].slice(0, -1) });

@@ -1051,9 +1051,6 @@ const CITE_SCOPE = ['CLAUDE.md', '.claude/rules', 'docs/architecture', 'docs/dec
 // (operator ruling rr-rulings-ledger-30). Its pending fragments are the same entries before
 // the fold (rr-process-12).
 const CITE_EXCLUDE = new Set(['docs/decisions/rulings.md']);
-// A fragment is a direct child of pending/ (a nested path is refused by the fragment lint).
-const citeExcluded = (rel) => CITE_EXCLUDE.has(rel)
-  || (path.posix.dirname(rel) === PENDING_DIR && rel !== `${PENDING_DIR}/README.md`);
 
 // CLAUDE.md is loaded into every agent session, so its checklist has a shape,
 // not a byte budget (a budget fails whoever touches the file last): a closed
@@ -1246,7 +1243,12 @@ async function runCite(findings) {
   for (const entry of CITE_SCOPE) {
     if (entry.endsWith('.md')) docs.push(entry);
     // walkFiles joins with the platform separator; the exclusion is spelled with '/'.
-    else docs.push(...(await walkFiles(entry, ['.md'])).filter((rel) => !citeExcluded(rel.split(path.sep).join('/'))));
+    else {
+      // A fragment is a direct child of pending/ (a nested path is refused by the fragment
+      // lint); the directory's README is the format spec and stays in scope.
+      docs.push(...(await walkFiles(entry, ['.md'])).map((rel) => rel.split(path.sep).join('/'))
+        .filter((rel) => !CITE_EXCLUDE.has(rel) && !(path.posix.dirname(rel) === PENDING_DIR && rel !== `${PENDING_DIR}/README.md`)));
+    }
   }
 
   const stats = { docs: docs.length, cited: 0, viaTest: 0, viaSymbol: 0, consts: 0, skipped: 0, enforcers: 0, tokens: 0 };
@@ -1707,15 +1709,13 @@ export function runRulings(base, head = 'HEAD', cwd = REPO_ROOT) {
       return { code: 2, out: [], err: [`tracker rulings: cannot resolve ${ref}`] };
     }
   }
-  // The reuse check reads the fragments, not the trailers, so it runs on every range.
+  // The reuse check reads the fragments, not the trailers, so it runs on every range, and
+  // first: its refusal stands alone.
   const headFragments = readFragmentsAt(head, cwd);
   const reuse = checkFragmentReuse(readFragmentsAt(base, cwd), headFragments);
-  const r = checkTrailerRange(base, head, cwd, headFragments);
-  if (reuse.length === 0) return r;
-  return { code: 1, out: [], err: [...reuse, ...r.err, `tracker rulings: FAILED (${reuse.length} merged fragment(s) gained entries)`] };
-}
-
-function checkTrailerRange(base, head, cwd, headFragments) {
+  if (reuse.length > 0) {
+    return { code: 1, out: [], err: [...reuse, `tracker rulings: FAILED (${reuse.length} merged fragment(s) gained entries)`] };
+  }
   const entries = readRulingTrailers(base, head, cwd);
   if (entries.length === 0) return { code: 0, out: ['tracker rulings: OK (no Ruling trailers in the range)'], err: [] };
   // A line outside the trailer block is refused without the ledger.
@@ -1759,7 +1759,8 @@ USAGE
   node tools/tracker/tracker.mjs index    regenerate the README index regions in place
   node tools/tracker/tracker.mjs rulings <base> [<head>]
                                           every \`Ruling:\` trailer in base..head is one id with a row in
-                                          docs/decisions/rulings.md at head (CI: docs-tracker, PR and queue)
+                                          docs/decisions/rulings.md or a pending/ fragment at head, and no
+                                          fragment at base gains an id (CI: docs-tracker, PR and queue)
   node tools/tracker/tracker.mjs triage <track>/<phase>
                                           print one phase-owed dir's items and fates (the close triage)
   node tools/tracker/tracker.mjs sync [--dry-run] [--expect-clean]
