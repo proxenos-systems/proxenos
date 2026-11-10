@@ -239,12 +239,15 @@ A dated `comp` grant has no `inactive` state and is not protected this way: a
 clock 180 days ahead deletes it, and `comp add` restores it.
 
 **Deleting a root's rows on request.** `root delete <hash>` lists the root's
-rows on both rails and deletes nothing. `--yes` deletes them all, superseded
-rows included. If one of them entitles right now the command refuses and says
+rows on both rails and deletes nothing. `--yes` deletes them all, this root's
+superseded rows included. If one of them entitles right now the command refuses and says
 why: deleting a live row cancels nothing at Apple, the mesh loses its relay
 entitlement, and the row returns when the phone next presents the purchase.
 `--yes --include-live` deletes it anyway. There is no HTTP route for any of
-this.
+this. It misses one case: a subscriber who moved their purchase from an earlier
+root keeps that root's row, which holds the purchase's Apple id. Until that is
+fixed, answer a deletion request with the by-hand procedure in
+`docs/prds/release-readiness/owed/t13/80-a-deletion-request-misses-a-moved-subscribers-older-row.md`.
 
 **What a delete leaves behind.** Every connection sets `secure_delete`, so
 SQLite zeroes a deleted row's bytes in the database file, indexes included,
