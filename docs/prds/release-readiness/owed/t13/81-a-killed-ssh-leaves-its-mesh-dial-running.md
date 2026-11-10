@@ -24,16 +24,18 @@ and the target's sshd connection until the target next sends a byte or closes. A
 - **The only other local notice is a failed write** (`dial.rs:365-374`). The relay races the
   daemon read against the stdout worker's exit, and the worker exits only when a write to stdout
   fails, so a dead ssh is noticed at the target's next byte, not before.
-- **The docs say nothing lingers.** Four sites say so, each true only for an ssh that exits or
-  is TERM'd, not for one that is killed:
-  - `dial.rs:11-12` and the crate README ("Not a netcat", `crates/proxenos-ssh/README.md:251-252`):
-    "Under OpenSSH the ProxyCommand's lifetime is signal-terminated at session end, so nothing
-    lingers".
-  - `relay`'s doc, `dial.rs:254-257`: ssh going away (stdout EPIPE) "ends the relay at once even
-    when the target is silent". The EPIPE needs a write, and a write needs a byte from the target.
-  - The test doc at `dial.rs:506-510`: "ssh going away is noticed WITHOUT the target's help". The
-    test drops the stdout worker's receiver by hand, which production does only after a failed
-    write, so it proves the race arm, not the notice.
+- **The docs say nothing lingers.** Four sites say so, in two ways:
+  - True for an ssh that exits or is TERM'd, not for one that is killed: `dial.rs:11-12` and the
+    crate README ("Not a netcat", `crates/proxenos-ssh/README.md:251-252`), "Under OpenSSH the
+    ProxyCommand's lifetime is signal-terminated at session end, so nothing lingers".
+  - False for every ssh: `relay`'s doc, `dial.rs:254-257`, says ssh going away (stdout EPIPE)
+    "ends the relay at once even when the target is silent", and the test doc at
+    `dial.rs:506-510` says "ssh going away is noticed WITHOUT the target's help". The EPIPE needs
+    a write, and a write needs a byte from the target: the notice comes at the target's next
+    byte. The test drops the stdout worker's receiver by hand; while the relay is live,
+    production drops it only after a failed write (the worker's other exit, on the sender's
+    drop, comes after the relay ends, `dial.rs:281-285`). So the test proves the race arm, not
+    the notice.
 - **`future/0146`'s Blocking line** reads "Not blocking OpenSSH, which ends a `ProxyCommand` at
   session end"; a killed ssh ends nothing. It now carries a dated pointer here.
 
@@ -92,9 +94,9 @@ stopped by hand on 2026-11-10, before it was inspected. What ended its ssh was n
 - The bound: until the target next sends a byte or closes. The code ends the relay at the first
   failed write to stdout (`dial.rs:365-374`), so any byte from the target ends it; the run
   measured only the end of the target's command (arm A), not a lone byte.
-- Not the only ends: a revoked member's connections are swept by the mesh supervisor
-  (`.claude/rules/mesh.md`, `invariants.md` §Mesh coordinator & device identity), closing the
-  stream with them. Not measured here.
+- The other ends: SIGTERM to the dial by hand (`proxenos-ssh` installs no signal handler, so
+  the default action ends it; "Until the fix"), and proxd stopping, which ends the relay it
+  serves (the end `owed/release-readiness/t13/14`'s Bounds names for the same relay).
 
 ## The Windows precedent, and why it does not carry over as is
 
@@ -128,10 +130,11 @@ ended.
   closed; with `POLLOUT` it reports `POLLHUP` once the reader is closed, but `POLLOUT` at once on
   a live, empty pipe. Linux not measured. Stdout may also be a file or a terminal, which never
   reports a gone reader.
-- Either fix is pinned by a relay test whose driver is really gone (its pipe's reader closed)
-  while the target stays silent. `relay_ends_when_the_stdout_worker_dies_under_a_silent_target`
-  (`dial.rs:506-512`) is the shape, but it drops the receiver by hand (above), so it does not
-  pin the notice. The fix also corrects the four sites under "The docs say nothing lingers".
+- The fix's pin drives `relay` (or its stdout worker) over a real pipe whose read end is
+  closed, while the target stays silent, and asserts the relay ends. That is a different rig
+  from `relay_ends_when_the_stdout_worker_dies_under_a_silent_target` (`dial.rs:506-512`),
+  which drives `relay_directions` over channels and never sees a pipe; it stays the shape of a
+  silent target only. The fix also corrects the four sites under "The docs say nothing lingers".
 
 ## Until the fix
 
