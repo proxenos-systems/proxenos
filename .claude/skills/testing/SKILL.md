@@ -225,10 +225,17 @@ another suite or at another position. Quote the two together — the strict
 one runs low by design — and remember they measure tests getting stronger,
 not bugs prevented (that is the `Introduced-in:` trailer, CLAUDE.md).
 Strict `closed` matches the argv byte for byte, and a `mutants-diff` argv
-holds the `{diff}` path as passed (panoptest's `src/metrics.rs:893`; measured
-2026-11-10): re-sweep from the SAME path string, regenerating the file in
-place when the fix moves its hunks, or a fix counts only in
-`closed_any_scope`. A relative path resolves from the config root. Any
+holds the `{diff}` path as passed (panoptest's `same_scope`, `src/metrics.rs`
+at 804cc6b; measured 2026-11-10): re-sweep from the SAME path string,
+regenerating the file in place when the fix moves its hunks, or a fix counts
+only in `closed_any_scope` (a fix that moves the mutated line itself counts
+only there anyway: strict also needs the same line:col). This matters only
+in a tree with `.git` (mac-dev): on odin or mjolnir (no tree fingerprint)
+a re-sweep counts in neither total, whatever the path (`unverified` from the
+same one, `caught_other_scope` with no tree from another), and its ledger
+does not survive, as above. A relative path
+resolves from the config root (CLI measured, MCP not) — which, per the
+worktree footgun below, can be the MAIN checkout. Any
 sweep with more than one job, by `CARGO_MUTANTS_JOBS` or `--jobs`, can
 overcount `closed`: a load-killed test reads as a same-scope catch, and a
 re-run with the same jobs can be load-killed again. A closure whose sweep
