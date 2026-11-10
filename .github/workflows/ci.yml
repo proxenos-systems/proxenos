@@ -1744,6 +1744,10 @@ jobs:
       - name: Check every artifact's licence texts
         run: node tools/licences/licences.mjs check --js-packages target/licences/app-js-packages.json
       - name: Generate the proxd bundles' licence texts
+        # Only the producers consume these, and they run on a dispatch alone
+        # (this job runs no dispatch off main): a PR, queue entry or push
+        # would re-run cargo-about three times for an upload nobody reads.
+        if: github.event_name == 'workflow_dispatch'
         run: |
           mkdir -p "${RUNNER_TEMP}/licence-texts"
           for artifact in proxd-linux proxd-macos proxd-windows; do
@@ -1751,6 +1755,7 @@ jobs:
               --out "${RUNNER_TEMP}/licence-texts/${artifact}.txt"
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: licence-texts
           path: |

@@ -452,6 +452,28 @@
         }
       ]
     },
+    "procfs": {
+      "licence": "MIT OR Apache-2.0",
+      "waive": {
+        "foreign-terms": {
+          "COPYRIGHT.txt": {
+            "why": "The file states that the source code is under MIT or Apache-2.0, as declared. It says the library's documentation is derived from documentation written by others (proc(5), other manual pages, a Linux Documentation Project text), states those works' terms, and reproduces a GPL notice for free documentation and the GNU Free Documentation License 1.2. The file ships in full.",
+            "sha256": "9f595add2d755fc897ea3045cccbf7146acf51f8b5cf5d2669aee18634eef4bf"
+          }
+        }
+      }
+    },
+    "procfs-core": {
+      "licence": "MIT OR Apache-2.0",
+      "waive": {
+        "foreign-terms": {
+          "COPYRIGHT.txt": {
+            "why": "The file states that the source code is under MIT or Apache-2.0, as declared. It says the library's documentation is derived from documentation written by others (proc(5), other manual pages, a Linux Documentation Project text), states those works' terms, and reproduces a GPL notice for free documentation and the GNU Free Documentation License 1.2. The file ships in full.",
+            "sha256": "9f595add2d755fc897ea3045cccbf7146acf51f8b5cf5d2669aee18634eef4bf"
+          }
+        }
+      }
+    },
     "protobuf-support": {
       "licence": "MIT",
       "texts": [
@@ -666,5 +688,9 @@
         }
       }
     }
+  },
+  "npm_not_bundled": {
+    "marked": "only the Critic pane (app/src/lib/panes/CriticPane.svelte) imports it, and the build bundles that pane only when VITE_PROXENOS_CRITIC=1; then the bundled list holds it and its texts ship.",
+    "dompurify": "only the Critic pane (app/src/lib/panes/CriticPane.svelte) imports it, and the build bundles that pane only when VITE_PROXENOS_CRITIC=1; then the bundled list holds it and its texts ship."
   }
 }

@@ -317,6 +317,9 @@ extra_sources+=("${EXTRAS[@]+"${EXTRAS[@]}"}")
 
 for src in "${extra_sources[@]}"; do
     [[ -f "$src" ]] || die "extra file not found: $src"
+    # An --extra is staged at its basename; one named NOTICE would silently
+    # replace the project's NOTICE staged above.
+    [[ "$(basename "$src")" != "NOTICE" ]] || die "extra file ${src} would replace the bundle's NOTICE; rename it"
     cp "$src" "${PAYLOAD}/$(basename "$src")"
     echo "    extra   $(basename "$src")"
 done

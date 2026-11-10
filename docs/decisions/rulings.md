@@ -84,20 +84,27 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
-| rr-licence-texts-16 | 2026-11-09 | Operator: the producer half is tested before it is needed: one branch-bundles.yml dispatch on the PR branch at its green head, one local DMG and one local AppImage build with licence texts required, and the first rc tag's run as the test of release.yml's wiring, said in the PR and the release checklist. | (this PR) |
-| rr-licence-texts-15 | 2026-11-09 | Arbiter, provisional until the PR's review round: the licence tool's discrimination proofs run through two panoptest suites in discriminate-doc's form (expect=pass, exit 0 only when the splice is caught, the control VIOLATED, an empty selection or a missing prerequisite an instrument error): discriminate-licences over the table tests and discriminate-licences-check over the real-graph check. The coordinator proposed the form on the precedent of the ee workspace's discrimination suite and the arbiter agreed; a pass-expecting suite read backwards was declined for consistency. | (this PR) |
-| rr-licence-texts-14 | 2026-11-09 | Operator: the licence tool's npm side keeps every AND conjunct and picks within each OR group, the unchosen-half exemption holds only inside an OR group whose other member ships, and an expression with an AND inside an OR group, or AND and OR side by side without parentheses, is refused; whether the tool moves onto an SPDX parser is decided before the repository goes public (owed t13/77). | (this PR) |
-| rr-licence-texts-8 | 2026-11-09 | Operator: the routine exception entries land, and a maintainer adds future entries of the same kinds without a ruling (shipping a file the package carries; waiving a file with no licence text, or an alternative the package offers; an upstream text at the exact version), while a licence outside the accepted list, text from another version or source, or a waiver for code that is not compiled goes to the operator; an entry survives a version bump while its pinned files are byte-identical, and a failure prints the entry to paste; an exception for vendored sources holds only while the cargo feature that compiles them stays off; crossbeam-channel's third-party file is waived as a file-scope fact; the five netlink crates ship their own licence file under its real name, MITNFA, accepted for those crates only. Arbiter, not objected to by the operator: the six crates with no licence text of their own ship the closest real text, and asking upstream is a follow-up that blocks nothing. | (this PR) |
-| rr-licence-texts-12 | 2026-11-09 | Operator: a proxd bundle refuses to package without its third-party licence texts unless PROXENOS_ALLOW_NO_LICENCES=1 marks it for the house's own seats; no CI job sets it. | (this PR) |
-| rr-licence-texts-11 | 2026-11-09 | Operator: a notarized DMG and every AppImage refuse to build without their third-party licence texts; only CI's two internal AppImage builds opt out, with PROXENOS_ALLOW_NO_LICENCES=1; the release doc gives the pinned cargo-about install. | (this PR) |
+| rr-licence-texts-21 | 2026-11-09 | Spent. Arbiter: the t13/59 PR's ledger sections were approved with five wording fixes, and the licence tool's COPYRIGHT detector reads each licence family on its list by its SPDX id form too, before the push. | (this PR) |
+| rr-licence-texts-20 | 2026-11-09 | Spent. Arbiter: the t13/59 PR's ledger entries were not approved as first drafted: every binding row gets a section and a spent one its `Spent.` marker, -17's and -14's additions are attributed to the arbiter and the builder, and -16 gains the review-clear wait from a standing direction. | (this PR) |
+| rr-licence-texts-19 | 2026-11-09 | Arbiter, provisional until the PR's review round and the operator's confirmation on return: for now every foreign-terms waiver goes to the operator first; procfs and procfs-core get hash-pinned foreign-terms waivers with facts-only reasons, under -17's pick; the 11 gtk-rs crates and utf8_iter (whose COPYRIGHT names a public-domain and CC0 dedication the detector's name list lacked, now added) get the same, not ruled by the operator, in their own commit with the gtk-rs line for counsel's list (t13/71), ratified or struck before any merge words. [§](#rr-licence-texts-19--foreign-terms-waivers-go-to-the-operator-first-and-fourteen-are-written-provisionally) | (this PR) |
+| rr-licence-texts-18 | 2026-11-09 | Operator: the licence check refuses a runtime dependency in `app/package.json` that the Vite build's bundled-package list omits, unless the exceptions file's not-bundled list names it with a reason, so a CSS- or font-only package fails loudly; three loud or fail-closed residuals (the feature guard's false positive on build and dev edges, release.yml's late npm comparison, and ci-app-exec.sh seeing only the mounted workspace) are stated in the PR. [§](#rr-licence-texts-18--a-runtime-npm-dependency-the-build-does-not-bundle-must-be-named-or-the-check-fails) | (this PR) |
+| rr-licence-texts-17 | 2026-11-09 | Operator: every COPYRIGHT file of a shipped package ships as a notice beside its licence text; the check flags one that names a licence outside the package's declared expression, and such a file needs a reviewed exception pinned to its bytes; procfs's documentation terms join counsel's list (t13/71). Arbiter, provisional until the PR's review round: the check must also not pass silently on a COPYRIGHT file it cannot classify. [§](#rr-licence-texts-17--every-copyright-file-ships-and-one-naming-foreign-terms-needs-a-pinned-exception) | (this PR) |
+| rr-licence-texts-16 | 2026-11-09 | Operator: the producer half is tested before it is needed: one branch-bundles.yml dispatch on the PR branch at its green head, one local DMG and one local AppImage build with licence texts required, and the first rc tag's run as the test of release.yml's wiring, said in the PR and the release checklist. The dispatch also waits until the PR's review is CLEAR: a standing direction (2026-10-14) the arbiter applied, not part of this pick. [§](#rr-licence-texts-16--the-producer-half-is-tested-before-it-is-needed) | (this PR) |
+| rr-licence-texts-15 | 2026-11-09 | Arbiter, provisional until the PR's review round: the licence tool's discrimination proofs run through two panoptest suites in discriminate-doc's form (expect=pass, exit 0 only when the splice is caught, the control VIOLATED, an empty selection or a missing prerequisite an instrument error): discriminate-licences over the table tests and discriminate-licences-check over the real-graph check. The coordinator proposed the form on the precedent of the ee workspace's discrimination suite and the arbiter agreed; a pass-expecting suite read backwards was declined for consistency. [§](#rr-licence-texts-15--the-licence-tools-splice-proofs-run-as-two-discriminate-doc-form-panoptest-suites) | (this PR) |
+| rr-licence-texts-14 | 2026-11-09 | Operator: the licence tool's npm side keeps every AND conjunct and picks within each OR group, the unchosen-half exemption holds only inside an OR group whose other member ships, and an expression with an AND inside an OR group is refused; whether the tool moves onto an SPDX parser is decided before the repository goes public (owed t13/77). The builder also refuses AND and OR side by side without parentheses, a shape beyond what the operator was shown. [§](#rr-licence-texts-14--mixed-npm-licence-expressions-keep-every-and-part-and-nested-shapes-are-refused) | (this PR) |
+| rr-licence-texts-13 | 2026-11-09 | Operator: CI's licence-texts job runs on every pull request, queue entry and push to main for now; a self-hosted runner for its pull-request runs is possible through the linux lane's pull-request-only runner variable, and is not applied. [§](#rr-licence-texts-13--the-licence-texts-ci-job-runs-on-every-pull-request-for-now) | (this PR) |
+| rr-licence-texts-12 | 2026-11-09 | Operator: a proxd bundle refuses to package without its third-party licence texts unless PROXENOS_ALLOW_NO_LICENCES=1 marks it for the house's own seats; no CI job sets it. [§](#rr-licence-texts-12--a-proxd-bundle-refuses-to-package-without-its-licence-texts-unless-opted-out) | (this PR) |
+| rr-licence-texts-11 | 2026-11-09 | Operator: a notarized DMG and every AppImage refuse to build without their third-party licence texts; only CI's two internal AppImage builds opt out, with PROXENOS_ALLOW_NO_LICENCES=1; the release doc gives the pinned cargo-about install. [§](#rr-licence-texts-11--a-notarized-dmg-and-every-appimage-refuse-to-build-without-their-licence-texts) | (this PR) |
 | rr-licence-texts-10 | 2026-11-09 | Spent. Operator: the t13/59 PR's first review is `/review high opus`, one round plus one delta. | (this PR) |
-| rr-licence-texts-9 | 2026-11-09 | Operator: each artifact's licence file names where the source of each MPL-2.0 package it carries is published, at the exact version; later, those packages' source joins t13/72's archive beside each bundle. | (this PR) |
-| rr-licence-texts-7 | 2026-11-09 | Operator: the app's npm licence texts come from the packages its Vite build actually bundles, listed by an inline build hook, and are checked by the same wrapper and rules as the Rust crates; no new dependency. | (this PR) |
-| rr-licence-texts-6 | 2026-11-09 | Operator: cargo-about stays, with Apache-2.0 first in its order. The wrapper's generic-text rule holds for every licence except Apache-2.0, whose canonical text is accepted when the crate ships no licence file or an Apache-named one; a crate shipping a NOTICE file fails until it is carried; the remaining MIT and BSD misses and the no-file MIT and BSD crates get checked-in exceptions. | (this PR) |
-| rr-licence-texts-1 | 2026-11-09 | Operator: owed t13/59's licence texts come from cargo-about, pinned by version and installed in a separate producer job, never the signing job, under an in-repo wrapper that fails the build in three cases: canonical licence text standing in for a crate that ships a licence file; a file named for a licence outside the crate's metadata expression; a licence file left unshipped that is not the unchosen half of a dual licence. Text inside a generically named file the tool does ship is an accepted residual. iroh-relay's attribution joins iroh's in `NOTICE` in the same PR. | (this PR) |
-| rr-licence-texts-5 | 2026-11-09 | Operator: owed t13/72 gates only the proxd bundles, the AppImage and the DMG, not an external TestFlight build of LLM Root; it is cleared by shipping the components' licence texts in each artifact and publishing each bundle's source for them beside it, with counsel reviewing the result under t13/71; PRD DIST-10 says so. The later session measures first (the AppImage's bundled libraries, whether the exact source versions can be fetched, the archive size), records a manifest per artifact, and carries full source beside each outside bundle, reusing it for an identical manifest. | (this PR) |
-| rr-licence-texts-4 | 2026-11-09 | Operator: the guest images and the AppImage's bundled host libraries become their own owed item (t13/72), gating outside distribution; t13/59's change makes no claim about them. | (this PR) |
-| rr-licence-texts-2 | 2026-11-09 | Operator: DIST-1 names every outside-distributed artifact (the proxd bundles, the Linux AppImage, the macOS DMG and LLM Root) and the licence texts of its Rust crates and npm packages, plus `NOTICE`; no Appendix B line is added. | (this PR) |
+| rr-licence-texts-9 | 2026-11-09 | Operator: each artifact's licence file names where the source of each MPL-2.0 package it carries is published, at the exact version; later, those packages' source joins t13/72's archive beside each bundle. [§](#rr-licence-texts-9--each-artifacts-licence-file-names-where-its-mpl-20-packages-source-is) | (this PR) |
+| rr-licence-texts-8 | 2026-11-09 | Operator: the routine exception entries land, and a maintainer adds future entries of the same kinds without a ruling (shipping a file the package carries; waiving a file with no licence text, or an alternative the package offers; an upstream text at the exact version), while a licence outside the accepted list, text from another version or source, or a waiver for code that is not compiled goes to the operator; an entry survives a version bump while its pinned files are byte-identical, and a failure prints the entry to paste; an exception for vendored sources holds only while the cargo feature that compiles them stays off; crossbeam-channel's third-party file is waived as a file-scope fact; the five netlink crates ship their own licence file under its real name, MITNFA, accepted for those crates only. Arbiter, not objected to by the operator: the six crates with no licence text of their own ship the closest real text, and asking upstream is a follow-up that blocks nothing. [§](#rr-licence-texts-8--the-licence-exceptions-who-settles-them-bump-proof-entries-feature-guarded-waivers) | (this PR) |
+| rr-licence-texts-7 | 2026-11-09 | Operator: the app's npm licence texts come from the packages its Vite build actually bundles, listed by an inline build hook, and are checked by the same wrapper and rules as the Rust crates; no new dependency. [§](#rr-licence-texts-7--the-apps-npm-licence-texts-come-from-what-the-vite-build-bundles) | (this PR) |
+| rr-licence-texts-6 | 2026-11-09 | Operator: cargo-about stays, with Apache-2.0 first in its order. The wrapper's generic-text rule holds for every licence except Apache-2.0, whose canonical text is accepted when the crate ships no licence file or an Apache-named one; a crate shipping a NOTICE file fails until it is carried; the remaining MIT and BSD misses and the no-file MIT and BSD crates get checked-in exceptions. [§](#rr-licence-texts-6--cargo-abouts-generic-apache-20-text-is-accepted-and-a-notice-file-must-be-carried) | (this PR) |
+| rr-licence-texts-5 | 2026-11-09 | Operator: owed t13/72 gates only the proxd bundles, the AppImage and the DMG, not an external TestFlight build of LLM Root; it is cleared by shipping the components' licence texts in each artifact and publishing each bundle's source for them beside it, with counsel reviewing the result under t13/71; PRD DIST-10 says so. The later session measures first (the AppImage's bundled libraries, whether the exact source versions can be fetched, the archive size), records a manifest per artifact, and carries full source beside each outside bundle, reusing it for an identical manifest. Arbiter, not objected to by the operator: the manifest also lists the Node and Bun binaries copied into the guests, and the plan measures what they bundle. [§](#rr-licence-texts-5--t1372-gates-the-bundles-the-appimage-and-the-dmg-cleared-by-texts-and-published-source) | (this PR) |
+| rr-licence-texts-4 | 2026-11-09 | Operator: the guest images and the AppImage's bundled host libraries become their own owed item (t13/72), gating outside distribution; t13/59's change makes no claim about them. [§](#rr-licence-texts-4--the-guest-images-and-the-appimages-host-libraries-become-their-own-owed-item) | (this PR) |
+| rr-licence-texts-3 | 2026-11-09 | Operator: LLM Root shows its third-party licence texts on a Settings.bundle page, not an in-app screen; this PR's `build-ios.sh` generates the text, and the page is wired in its own PR on the beta branch, where the app as built lives. [§](#rr-licence-texts-3--llm-roots-licence-texts-go-on-a-settings-page-wired-on-the-beta-branch) | (this PR) |
+| rr-licence-texts-2 | 2026-11-09 | Operator: DIST-1 names every outside-distributed artifact (the proxd bundles, the Linux AppImage, the macOS DMG and LLM Root) and the licence texts of its Rust crates and npm packages, plus `NOTICE`; no Appendix B line is added. [§](#rr-licence-texts-2--dist-1-names-each-outside-distributed-artifact-and-no-appendix-b-line-is-added) | (this PR) |
+| rr-licence-texts-1 | 2026-11-09 | Operator: owed t13/59's licence texts come from cargo-about, pinned by version and installed in a separate producer job, never the signing job, under an in-repo wrapper that fails the build in three cases: canonical licence text standing in for a crate that ships a licence file; a file named for a licence outside the crate's metadata expression; a licence file left unshipped that is not the unchosen half of a dual licence. Text inside a generically named file the tool does ship is an accepted residual. iroh-relay's attribution joins iroh's in `NOTICE` in the same PR. [§](#rr-licence-texts-1--cargo-about-under-a-strict-wrapper-produces-the-third-party-licence-texts) | (this PR) |
 | rr-android-s0-5 | 2026-11-09 | Operator: the Android sessions build on main, not on the release integration branch. The one session that must edit the iOS app as built runs on that branch and ends with a single PR into main carrying only its fixture and vector files and their Rust tests. [§](#rr-android-s0-5--the-android-sessions-build-on-main-and-one-sessions-test-files-cross-from-the-beta-branch-once) | #831 |
 | rr-android-s0-2 | 2026-11-09 | Operator: a root key made on a sideloaded Android build is the user's own risk; it may not survive a move to the Google Play build, and the session plan does not change for it. [§](#rr-android-s0-2--a-root-made-on-a-sideloaded-android-build-is-throwaway) | #831 |
 | rr-android-s0-1 | 2026-11-09 | Operator: greenlit the Android root app's design plan. The ceremony logic is a shared Rust crate under the gate, not a Kotlin port; the first build's key uses a time window opened by one prompt, to be ruled again after two device tests; the first build has no subscription and no network permission; the warning and loss text is approved as drafted. [§](#rr-android-s0-1--the-android-root-app-a-shared-rust-ceremony-crate-a-time-window-key-for-now-no-network-in-the-first-build) | #831 |
@@ -496,6 +503,235 @@ Field meanings:
 - **Lands in:** #NNN
 - **Supersedes:** none | <id>
 -->
+
+### rr-licence-texts-19 — foreign-terms waivers go to the operator first, and fourteen are written provisionally
+
+- **Date:** 2026-11-09
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** rr-licence-texts-17's check flagged 13 crates (15 findings, two distinct texts). procfs and procfs-core share one COPYRIGHT file. It states that the source code is under MIT or Apache-2.0, as declared. It also says the documentation derives from others' works and reproduces their terms, a GPL notice and the GFDL 1.2. Eleven gtk-rs crates share another COPYRIGHT file. It states MIT, as declared, and says that distributing what links to the GNOME libraries may be subject to the LGPL or other licences. Who may add a foreign-terms waiver: the operator first, maintainers when the named terms cover something other than the package's code, or nobody until counsel answers, which would block the PR? And may these 13 be added now? The operator was away.
+- **Decision:** Provisional until the PR's review round and the operator's confirmation on return; these are not the operator's words.
+  1. For now the licence tool's README sends every foreign-terms waiver to the operator first.
+  2. procfs and procfs-core get hash-pinned foreign-terms waivers now, since rr-licence-texts-17's picked option names them. Their reason states facts only (what the file says), not a conclusion about what its terms cover.
+  3. The 11 gtk-rs crates get the same kind of waiver, with a facts-only reason, but the operator has not ruled on them, because the operator was shown only procfs. They go in their own commit, so a veto is one revert. Its message, the PR body and this entry say they are the arbiter's and provisional. The operator ratifies or strikes them before any merge words. The line for counsel's list (t13/71) on the gtk-rs notice rides in the same commit, on the coordinator's direction.
+  4. A detector miss, found by the independent read and confirmed by the arbiter, is fixed before the push. utf8_iter 1.0.4's COPYRIGHT file dedicates some test code to the public domain and CC0, which the detector's list of licence names lacked. The builder adds those patterns with a table row, and utf8_iter gets a 14th waiver under item 3's conditions, in the same commit.
+- **Why:** The operator was away. The arbiter decided after consulting one fresh Fable 5.2 subagent, which agreed on every part. The reasons on record are the arbiter's. -17's pick names procfs, so its waivers follow from that pick. Every other waiver goes beyond what the operator was shown, so those waivers are kept apart, one revert from removal. A silent pass is fixed before the push, as under rr-licence-texts-18. Separately, the arbiter plans to re-ask -17 when the operator returns: 14 of the 33 COPYRIGHT files now need entries, which changes the trade against pinning every COPYRIGHT file. That plan is not part of this decision.
+- **Lands in:** (this PR)
+- **Supersedes:** none
+
+### rr-licence-texts-18 — a runtime npm dependency the build does not bundle must be named, or the check fails
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The builder's local review round left four gaps it meant to state in the PR as residuals. One was a silent pass: the Vite build hook does not list a package that adds only CSS or font assets, so that package's licence text would not ship and the check would still pass (no such package today). The other three fail loudly or closed: the feature guard also sees build and dev edges (a false positive); release.yml compares the npm lists only after notarization; and `ci-app-exec.sh` cannot see a licence file outside the mounted workspace. Should the silent one be fixed before the push, with the other three stated as residuals?
+- **Decision:** Yes. Before the push, the check refuses a runtime dependency in `app/package.json` that the build's bundled-package list does not hold, unless the exceptions file's `npm_not_bundled` list names it with a reason. So a CSS- or font-only package fails loudly. The other three go in the PR body as stated residuals, each with what makes it loud or fail closed. The arbiter's reading: the refusal's exact form is the builder's design, provisional until the PR's review round, and a table row or a splice proves the loud failure. The builder's addition, also provisional for that round: a name under `npm_not_bundled` that `app/package.json` no longer depends on fails as a stale exception.
+- **Why:** The operator chose the recommended option without adding reasons. The reasons on record are the arbiter's: a refusal keyed to `app/package.json` does not depend on how the bundler reports assets, and the other three findings fail loudly or closed on the builder's descriptions. The arbiter had first told the builder, on its own reading, that all four could be stated residuals, and withdrew that before any push.
+- **Lands in:** (this PR)
+- **Supersedes:** none
+
+### rr-licence-texts-17 — every COPYRIGHT file ships, and one naming foreign terms needs a pinned exception
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The licence wrapper read only files named LICENSE, LICENCE, COPYING, UNLICENSE or NOTICE. So the COPYRIGHT files of the shipped crates (the builder counted 29; a later census found 33 files) were neither shipped nor judged. The builder called them attribution notices holding no licence text and recommended shipping all of them automatically. The alternatives were to treat them like NOTICE files (a finding until an exception ships or waives each) or to leave them unread as a stated residual. The arbiter read five of them and told the operator that four are short notices naming the crate's own licences; that was wrong for gtk's file, which also names the LGPL (the arbiter had read only the start of each file; see rr-licence-texts-19). procfs 0.17.0's file also reproduces terms for the crate's documentation: a verbatim-copying notice, a GPL notice for a manual and the full GFDL 1.2.
+- **Decision:** Every COPYRIGHT file of a shipped package ships as a notice beside its licence text. The check flags a COPYRIGHT file that names a licence outside the package's declared expression. That file needs a reviewed exception pinned to its bytes (procfs today, probably procfs-core). procfs's documentation terms join counsel's list under t13/71. The arbiter's addition, provisional until the PR's review round: how the check detects such a file is the builder's design, but it must not pass silently on a COPYRIGHT file it cannot classify. An exception's text states facts only (what the file contains and says), and any legal conclusion is counsel's.
+- **Why:** The operator chose the recommended option without adding reasons. That option was the arbiter's and differs from the builder's by the flag. The reason on record is the arbiter's reading of procfs's file, which showed that a COPYRIGHT file can carry terms beyond the crate's declared licence.
+- **Lands in:** (this PR)
+- **Supersedes:** none
+
+### rr-licence-texts-16 — the producer half is tested before it is needed
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** On a pull request, CI runs only the new `licence-texts` job. The steps that consume its output are also new in this PR, and they run elsewhere: in ci.yml's proxd-artifact jobs, on a dispatch from main, and in release.yml's signed DMG and AppImage jobs, on a version tag only. A mistake there would first show after merge. The options: dispatch `branch-bundles.yml` on the PR branch once CI is green, since it carries copies of the bundle producer jobs; dispatch ci.yml's producers from main after merge; or state that the first rc tag's run tests release.yml's path. The builder recommended the first and the third together. The arbiter added a local build of the DMG and the AppImage with licence texts required.
+- **Decision:** The builder dispatches `branch-bundles.yml` once on the PR branch at its green head and cites the run. It also runs the DMG and AppImage scripts once locally (unsigned) with licence texts required, and cites the results. The PR body and the release checklist say that the first rc tag's run tests release.yml's wiring. A further condition, from a standing direction (2026-10-14) that the arbiter applied, not from this pick: the dispatch waits until the PR's review is CLEAR (the round and its delta complete, no code change pending) and the head is green. Under the same direction the arbiter also decided, as its own call, that the two local builds already run are kept. They are re-run only if the review changes something on their path.
+- **Why:** The operator chose the recommended option without adding reasons. The reasons on record are the builder's and the arbiter's. The dispatch and the rc line together cover both halves. The DMG and the AppImage are the artifacts outside users get, so running them locally leaves only release.yml's job wiring to the rc tag, and that wiring fails closed when licence texts are required. The arbiter's reason for the wait: a bundle built before the review's fixes is stale.
+- **Lands in:** (this PR)
+- **Supersedes:** none
+
+### rr-licence-texts-15 — the licence tool's splice proofs run as two discriminate-doc-form panoptest suites
+
+- **Date:** 2026-11-09
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** panoptest had no suite for `tools/licences`, so the licence tool's splice proofs had no route to a cited run. What evidence form do they take?
+- **Decision:** Two suites in the repository's existing `discriminate-doc` form (generic parser, expect pass). `discriminate-licences` runs the table tests under a filter, and `discriminate-licences-check` runs the check over the real graphs. Each script exits 0 only when the splice is caught, so a splice reads MET and the control VIOLATED. An empty selection or a missing prerequisite (cargo-about, the Vite output) is an instrument error. Each suite proves itself on first use (control, splice, and the empty or missing case), cited by run id and counts in the PR, with no owed item. Provisional until the PR's review round.
+- **Why:** Not an operator question. The coordinator proposed the form on the precedent of the `ee` workspace's discrimination suite, and the arbiter agreed for three reasons: it follows that precedent; it follows the repository's proof rule (a cited panoptest run, where zero selected reads as an instrument error); and it registers reversible test tooling in the repository's own `panoptest.toml`. The coordinator's first form expected failure. It corrected that because panoptest refuses an expect-fail suite with a generic parser. The builder's alternative was declined for consistency: a pass-expecting suite whose VIOLATED verdict is read as caught. The arbiter listed this call for the operator's veto on return.
+- **Lands in:** (this PR)
+- **Supersedes:** none
+
+### rr-licence-texts-14 — mixed npm licence expressions keep every AND part, and nested shapes are refused
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The builder's local review round found a MAJOR in its own tool. On the npm side, an expression holding an OR kept a single id. So `(MIT OR Apache-2.0) AND BSD-3-Clause` dropped the BSD-3-Clause text the AND requires, and the check called that file an unchosen half because an OR appeared somewhere in the expression; both check and generate would pass. No bundled npm package has such an expression today. The builder proposed parsing an expression into AND conjuncts, each an OR group. The arbiter found that the fix still mishandles an AND nested inside an OR group, and recommended refusing that shape. Before picking, the operator asked what an SPDX parser would cost.
+- **Decision:** The builder's fix and the round's three minor fixes are applied. The npm side keeps every AND conjunct and picks within each OR group, and the unchosen-half exemption holds only inside an OR group whose other member ships. Check and generate refuse, naming the package, an expression with an AND nested inside an OR group. The builder also refuses AND and OR side by side without parentheses, on both the npm and the Rust side; that shape is the builder's addition, beyond what the operator was shown. No new dependency. Whether the tool moves onto an SPDX parser is a decision owed before the repository goes public (owed t13/77, numbered by the coordinator).
+- **Why:** The operator first made the pick conditional: a parser if a known high-quality dependency handles this, otherwise the arbiter's recommendation. The arbiter measured the known parser (`spdx-expression-parse`). It parses any nesting but selects nothing, so the selection walk stays ours, and it would end the tool's zero-dependency property across its callers. The operator then took the recommendation and added a requirement of their own: decide the parser question before the repository's public release. t13/77's gate line is the arbiter's reading of that requirement.
+- **Lands in:** (this PR)
+- **Supersedes:** none
+
+### rr-licence-texts-13 — the licence-texts CI job runs on every pull request for now
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Posed in the builder's own tab, not through the arbiter. CI's new required `licence-texts` job runs on every pull request, queue entry and push to main, at an estimated six to eight hosted minutes a run (not measured). Keep it on every pull request, or run it only when the Cargo or bun locks, `app/`, `about.toml` or `tools/licences` change?
+- **Decision:** It runs on every pull request, queue entry and push to main for now; nothing changes in the PR. The operator also asked whether it could run on a self-hosted runner. The builder answered that its pull-request runs could, through the linux lane's pull-request-only runner variable. Queue and main runs would stay hosted, because main's run feeds the bundle producers. None of this is applied unless the operator asks.
+- **Why:** The operator kept the builder's lean without giving reasons. The builder had leaned to keeping the job on every pull request and gave the month's Actions use; no other reason is on record. The answer on the self-hosted runner is the builder's.
+- **Lands in:** (this PR)
+- **Supersedes:** none
+
+### rr-licence-texts-12 — a proxd bundle refuses to package without its licence texts unless opted out
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** A hand-packaged proxd bundle had the same gap as rr-licence-texts-11's apps. `scripts/package-proxd-bundle.sh` generates the licence texts only when cargo-about and node are present. Otherwise it warns and ships, unless `PROXENOS_REQUIRE_LICENCES=1` is set. A bundle carries no marker of where it goes. Refuse unless opted out, or keep the warning and add a checklist line?
+- **Decision:** Without licence texts the script refuses, unless `PROXENOS_ALLOW_NO_LICENCES=1` marks the bundle for one of the house's own seats. No CI job sets it.
+- **Why:** The operator chose the recommended option without adding reasons. The reasons on record are the builder's: no CI lane needs the opt-out, since all three producers already pass the texts, and the rule matches the AppImage script's. The question rested on the builder's description of the script; the arbiter said it had not read the script.
+- **Lands in:** (this PR)
+- **Supersedes:** none
+
+### rr-licence-texts-11 — a notarized DMG and every AppImage refuse to build without their licence texts
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Beta DMGs and AppImages are built by hand with the local scripts. As built, those scripts added the licence file only when cargo-about and node were on the PATH; otherwise they warned and finished. Only `PROXENOS_REQUIRE_LICENCES=1`, which CI and release jobs set, made a missing file a refusal, and cargo-about was not on the operator's PATH. Refuse by construction, add a release-checklist step, or both?
+- **Decision:** The DMG script refuses to build a notarized DMG without the licence texts. The AppImage script refuses by default, and only CI's two internal AppImage builds opt out, with `PROXENOS_ALLOW_NO_LICENCES=1`. `docs/build/release.md` gives the pinned cargo-about 0.9.3 install.
+- **Why:** The operator chose the recommended option without adding reasons. The reasons on record are the builder's: a notarized DMG is the one that reaches testers, and a checklist step relies on someone remembering it. The question rested on the builder's description of the scripts.
+- **Lands in:** (this PR)
+- **Supersedes:** none
+
+### rr-licence-texts-9 — each artifact's licence file names where its MPL-2.0 packages' source is
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Seven MPL-2.0 crates ship in the artifacts: attohttpc, pathrs (with its MPL-2.0 alternative chosen), selectors, cssparser, cssparser-macros, dtoa-short and option-ext. All are unmodified crates.io releases, and no owed item named where their source is. The options: the generated licence file names each crate's source location now; their source joins t13/72's later archive; a new owed item; or leave it to counsel under t13/71.
+- **Decision:** The first two together. Each artifact's licence file names, for each MPL-2.0 package it carries, its crates.io page at the exact version, derived by the tool; the line states the location only. Later, t13/72's session adds those packages' source to the archive beside each bundle. The arbiter's reading: t13/72 names the MPL-2.0 packages as derived from the graphs, not a fixed list of seven.
+- **Why:** The operator chose the recommended option without adding reasons. The reasons on record are the builder's: about ten lines of tool code derive the lines automatically, and the archive is left to t13/72's session.
+- **Lands in:** (this PR)
+- **Supersedes:** none
+
+### rr-licence-texts-8 — the licence exceptions: who settles them, bump-proof entries, feature-guarded waivers
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The wrapper's first full run over all six artifacts had 78 findings in about 45 packages. That is several times the roughly 14 exceptions shown when cargo-about was picked. The builder proposed which kinds of exception it settles and which go to the operator. Four questions followed:
+  - waivers for vendored sources that compile only under a cargo feature;
+  - five netlink crates whose own licence file is an MIT variant with a no-false-attribution clause (MITNFA), not on the accepted list;
+  - the 40 routine entries, and who settles future ones;
+  - six crates (four objc2-family crates, prctl and selectors) with no licence text of their own.
+- **Decision:**
+  1. An exception for vendored sources (libdbus-sys's vendored dbus, libsqlite3-sys's sqlcipher) holds only while the cargo feature that compiles them stays off; the check reads the build's features. crossbeam-channel's third-party file is waived as a file-scope fact.
+  2. The netlink crates ship their own licence file under its real name, MITNFA, accepted for those five crates only. A new netlink version needs its entry renewed.
+  3. The routine entries land. A maintainer adds future entries of the same kinds without a ruling: shipping a file the package carries; waiving a file with no licence text, or an alternative the package offers; checking in the upstream text at the exact version. Three kinds go to the operator: a licence outside the accepted list, text from another version or source, and a waiver for code that is not compiled. An entry survives a version bump while its pinned files are byte-identical, and a failure prints the entry to paste.
+  4. The arbiter's reading, not objected to by the operator: the six crates are not held. They ship the closest real text: the standard MIT text with no invented copyright line for the objc2 family, the repository's later licence file for prctl, and the standard MPL-2.0 text for selectors. Asking upstream to package a licence file is a follow-up that blocks nothing (owed t13/75). No one asks upstream without the operator's go.
+- **Why:** On 1, 2 and 3 the operator chose the recommended options without giving reasons for the picks. They added a direction of their own: the process must stay workable for development, and a flagged crate may point to a poorly maintained one, worth replacing where it is a direct dependency. On 4 the operator chose no option. They asked for the upstream repositories so they could judge how active each is, and said upstreaming should be the plan without blocking anything. After looking, they found two repositories stale or nearly so and the rest active. The reasons on record for 1 and 3 are the builder's. Without the feature check, turning a feature on later would pass silently. Keying entries so that an unchanged file survives a bump keeps a routine `cargo update` free of edits.
+- **Lands in:** (this PR)
+- **Supersedes:** none
+
+### rr-licence-texts-7 — the app's npm licence texts come from what the Vite build bundles
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** How are the app's npm licence texts collected? A probe build of `app/` showed the bundle carrying exactly eight npm packages. Svelte was among them: a devDependency that a `node_modules` scan would miss. Two listed dependencies were not in the bundle. The options: an inline Vite build hook that lists the bundled packages, checked by the same wrapper and rules as the Rust crates; an off-the-shelf collector (a new dependency, its Rolldown support unverified, with no consistency check); or a `node_modules` scan.
+- **Decision:** An inline hook of about 25 lines in `app/vite.config.ts` lists what the bundle contains, and the same wrapper applies the Rust side's rules to it. No new dependency. The builder later found that the two unlisted dependencies do ship in CI's dev build, where `VITE_PROXENOS_CRITIC` is set; the check runs under both builds.
+- **Why:** The operator chose the recommended option without adding reasons. The reasons on record are the builder's: only the build knows what it bundles, so a scan both misses a shipped package and lists unshipped ones; and an outside collector adds a dependency without the wrapper's checks.
+- **Lands in:** (this PR)
+- **Supersedes:** none
+
+### rr-licence-texts-6 — cargo-about's generic Apache-2.0 text is accepted, and a NOTICE file must be carried
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The first real cargo-about runs showed that the wrapper's first rule, as ruled under rr-licence-texts-1, would fail about 76 crates on cargo-about's own match misses. About 70 of them ship a standard LICENSE-APACHE that cargo-about fails to match at any threshold; a few ship MIT or BSD files it misses. The options:
+  - accept the canonical Apache-2.0 text, with a new rule for NOTICE files;
+  - keep the rule, with about 76 pinned exceptions renewed at each bump;
+  - go back to an in-repo script;
+  - put MIT first in cargo-about's order, which moves the misses onto dual-licensed crates that ship no file.
+- **Decision:** cargo-about stays, with Apache-2.0 first in its order. The generic-text rule holds for every licence except Apache-2.0, whose canonical text is accepted when the crate ships no licence file or an Apache-named one. iroh and iroh-relay still fail under the filename rule. A crate that ships a NOTICE file fails until its NOTICE is carried (none today). The remaining MIT and BSD misses, and the MIT and BSD crates with no file, get checked-in exceptions.
+- **Why:** The operator chose the recommended option without adding reasons. The reasons on record are the builder's. The Apache-2.0 text names no copyright holder, so the canonical text is complete; a canonical MIT or BSD text would lack the copyright line. MIT first would give about 19 dual-licensed crates with no file a canonical MIT text with no copyright line. The arbiter noted that this weakens the reason it had given the operator for cargo-about: that the maintained tool does the text matching.
+- **Lands in:** (this PR)
+- **Supersedes:** rr-licence-texts-1 (in part: canonical text standing in for a crate's own licence file no longer fails when the licence is Apache-2.0 and the file is Apache-named)
+
+### rr-licence-texts-5 — t13/72 gates the bundles, the AppImage and the DMG, cleared by texts and published source
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** rr-licence-texts-4's new owed item, t13/72, needed a line in the PRD's list of what must be done before outside distribution. As drafted, it gated every outside distribution, an external TestFlight build of LLM Root included, though that app carries no guest image. The question was re-posed with a scoped line: which artifacts does it gate, and how is it cleared?
+- **Decision:** t13/72 gates only the proxd bundles, the AppImage and the DMG, not an external TestFlight build of LLM Root. It must be cleared before any of them goes outside the PBC: the guest images and the AppImage's bundled host libraries ship their licence texts, and each bundle's source for them is published beside it. Counsel reviews the result under t13/71. DIST-10 says so. The later session:
+  - measures first: the AppImage's bundled libraries, whether the build can fetch the exact source versions, and the archive size;
+  - records a manifest per artifact;
+  - carries full source beside each outside bundle, reusing it when the manifest is identical.
+
+  Pinning package versions is not part of that session. The arbiter's addition, not objected to by the operator: the manifest also lists the Node and Bun binaries copied into the guests, with their image digest and version, and the plan measures what they bundle and where that source comes from. Under this id, the first pick had the source offered in writing; the operator replaced that with source published beside each bundle, and DIST-10's text changed with it.
+- **Why:** The operator chose the scoped line as recommended. Replacing the written offer was the operator's own call. The session direction followed the operator's concern about the storage cost of a source archive per release, and a weighing of cost, regret and reversibility that they asked for. They picked the recommended route without adding reasons. The reasons on record are the arbiter's: the route is reversible.
+- **Lands in:** (this PR)
+- **Supersedes:** rr-licence-texts-4 (in part: the gate's scope, now only the proxd bundles, the AppImage and the DMG; and its route, now an engineering fix that counsel reviews rather than counsel's position first)
+
+### rr-licence-texts-4 — the guest images and the AppImage's host libraries become their own owed item
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** partly superseded by rr-licence-texts-5
+- **Question:** The builder found a gap outside t13/59's scope: the guest images in the Linux proxd bundles, the AppImage and the DMG hold a GPL-2.0 kernel and a Debian rootfs with node and bun. The arbiter found it wider: the macOS guest installs Debian's kernel, the native base image deletes the Debian copyright files, and the AppImage bundles the build host's webkit2gtk and GTK libraries. The options: a new owed item gating outside distribution, with only a pointer here; widen this PR; or accept it for the beta and decide at release.
+- **Decision:** The guest images (both kernels, the Debian rootfs and its deleted copyright files) and the AppImage's bundled host libraries become their own owed item, t13/72 (numbered by the coordinator), gating outside distribution. The position goes to counsel as facts plus options. t13/59's change makes no claim about these components.
+- **Why:** The operator accepted the arbiter's recommendations, as posed, without adding reasons on this point. The reasons on record are the builder's and the arbiter's: designing the source route is outside t13/59's scope, and public text about it stays neutral, with the position left to counsel.
+- **Lands in:** (this PR)
+- **Supersedes:** none
+
+### rr-licence-texts-3 — LLM Root's licence texts go on a Settings page, wired on the beta branch
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Where does LLM Root show its third-party licence texts: in an in-app Acknowledgments screen with a UI test (the builder's recommendation), or on a Settings.bundle page? Root has no third-party Swift dependencies; `ios/mesh-cert-ffi/build-ios.sh` generates its text over the FFI shim's lock.
+- **Decision:** A Settings.bundle page, not an in-app screen. This PR's `build-ios.sh` generates the text. The page is wired in its own PR on the beta branch, where the app as built lives.
+- **Why:** The operator accepted the arbiter's recommendations, as posed, without adding reasons on this point. The reason on record is the arbiter's: Root has no Settings or About screen to hang an in-app page on.
+- **Lands in:** (this PR); the page lands with the beta-branch PR
+- **Supersedes:** none
+
+### rr-licence-texts-2 — DIST-1 names each outside-distributed artifact, and no Appendix B line is added
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** How does the PRD record t13/59? The question had two parts: whether to add a line to Appendix B's Gate BETA list, and how DIST-1's text should name each outside-distributed artifact. The operator had directed earlier that DIST-1 widen to the macOS DMG and LLM Root, with the wording theirs to approve.
+- **Decision:** No Appendix B line. DIST-1 says t13/59 is Fixed when every outside-distributed artifact (the proxd bundles, the Linux AppImage, the macOS DMG and LLM Root) ships the licence texts of its Rust crates and npm packages, and `NOTICE` (rr-licence-1).
+- **Why:** The operator accepted the arbiter's recommendations without adding reasons on this point. DIST-1's wording is the arbiter's draft, which the operator approved. The reasons on record are the arbiter's. None of the other new outside-distribution items sits in Appendix B's Gate BETA line, so t13/59 would stand alone there, and the internal gate could read as waiting on it. The builder's draft named an acknowledgments screen, which would have decided rr-licence-texts-3 in advance. It also claimed the third-party texts, while rr-licence-texts-4's components carry none.
+- **Lands in:** (this PR)
+- **Supersedes:** none
+
+### rr-licence-texts-1 — cargo-about under a strict wrapper produces the third-party licence texts
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** partly superseded by rr-licence-texts-6
+- **Question:** Owed t13/59's plan ships one generated third-party licence file plus `NOTICE` in the proxd bundles, the AppImage, the DMG and LLM Root, with a CI check. Which tool produces the texts? The candidates were:
+  - cargo-about, which emits canonical text, with no signal, where iroh declares MIT or Apache-2.0 but ships only a BSD-3 file;
+  - cargo-bundle-licenses, which writes a not-found marker and matches by filename;
+  - the builder's recommended in-repo script, which classifies content.
+
+  Measured while the question was open: cargo-about names each text's source, so a wrapper can catch its canonical fallback. A filename rule over the shipped graphs flagged exactly iroh and iroh-relay, and `NOTICE` named only iroh's part. crossbeam-channel's third-party file would still be dropped with no signal unless a third rule caught it.
+- **Decision:** cargo-about, pinned by version and installed in a separate producer job, never the signing job. An in-repo wrapper fails the build in three cases:
+  - canonical text standing in for a crate that ships a licence file;
+  - a file named for a licence outside the crate's metadata expression;
+  - a licence file left unshipped that is not the unchosen half of a dual licence.
+
+  Extra text inside a generically named file the tool ships is an accepted residual. iroh-relay's attribution joins iroh's in `NOTICE` in the same PR, as a fix of #816. With the plan greenlit, the Windows bundle carries the file too (not a gate item), and the work splits: the Rust and npm half lands on main, and LLM Root's surface lands in its own PR on the beta branch.
+- **Why:** The operator gave a reason of their own: cargo-about is the usual tool for this job. Before picking, they asked what its drawback costs and whether it would confuse crates dual-licensed under MIT and Apache-2.0. The arbiter answered, then corrected that answer to the operator before the pick: two iroh crates and crossbeam-channel's file were exposed, not one crate. The operator then chose the recommended cargo-about-plus-wrapper option; the reasons on record for the wrapper's rules are the builder's measurements above. The split and the Windows file were the arbiter's recommendations, accepted without reasons. The coordinator had recommended the split because LLM Root as built lives on the beta branch.
+- **Lands in:** (this PR)
+- **Supersedes:** none
 
 ### rr-android-s0-5 — the Android sessions build on main, and one session's test files cross from the beta branch once
 

@@ -8,7 +8,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ARTIFACTS, exceptionFindings, orGroups, unsupportedExpression, exceptionKey, expressionIds, featureFindings, findings, suggestEntry, treeFailure, isLicenceFile, nameIds, render, sourceLocation } from './licences.mjs';
+import { ARTIFACTS, exceptionFindings, orGroups, unlistedDependencies, unsupportedExpression, exceptionKey, expressionIds, featureFindings, findings, suggestEntry, treeFailure, isLicenceFile, nameIds, render, sourceLocation } from './licences.mjs';
 
 const APACHE = 'Apache License Version 2.0, January 2004 ... canonical';
 const MIT_CANON = 'MIT License Copyright (c) <year> <copyright holders> Permission is hereby granted';
@@ -266,11 +266,14 @@ test('an expression\'s AND conjuncts and OR groups', () => {
   assert.deepEqual(orGroups('Apache-2.0 AND ISC'), [['Apache-2.0'], ['ISC']]);
   assert.deepEqual(orGroups('Apache-2.0 WITH LLVM-exception OR MIT'), [['Apache-2.0 WITH LLVM-exception', 'MIT']]);
   assert.deepEqual(orGroups(undefined), []);
+  // Parentheses around the whole expression hold no OR group.
+  assert.deepEqual(orGroups('(MIT AND Zlib)'), [['MIT'], ['Zlib']]);
+  assert.deepEqual(orGroups('(MIT OR Apache-2.0) AND (Unicode-3.0)'), [['MIT', 'Apache-2.0'], ['Unicode-3.0']]);
 });
 
 test('expression shapes the reader accepts and refuses', () => {
   for (const ok of ['MIT', 'MIT OR Apache-2.0', 'MIT/Apache-2.0', 'Apache-2.0 AND ISC', '(MIT OR Apache-2.0) AND Unicode-3.0',
-    'Apache-2.0 WITH LLVM-exception OR MIT', '(Apache-2.0 OR MIT) AND Unicode-3.0', undefined]) assert.equal(unsupportedExpression(ok), false, ok);
+    'Apache-2.0 WITH LLVM-exception OR MIT', '(Apache-2.0 OR MIT) AND Unicode-3.0', '(MIT AND Zlib)', '((MIT OR Apache-2.0) AND Unicode-3.0)', undefined]) assert.equal(unsupportedExpression(ok), false, ok);
   for (const bad of ['(MIT AND BSD-3-Clause) OR ISC', 'MIT AND BSD-3-Clause OR Apache-2.0', 'ISC OR (MIT AND Zlib)', 'MIT/Apache-2.0 AND Zlib'])
     assert.equal(unsupportedExpression(bad), true, bad);
 });
@@ -278,4 +281,68 @@ test('expression shapes the reader accepts and refuses', () => {
 test('the npm side refuses the same shapes (one shared rule)', () => {
   const pkg = { key: 'npm:x@1.0.0', expression: '(MIT AND BSD-3-Clause) OR ISC', files: [], emitted: [{ id: 'MIT', text: MIT_OWN }] };
   assert.ok(findings(pkg).some((f) => f.rule === 'unsupported-expression'));
+});
+
+test('a REUSE LICENSES/ file names its licence like LICENSE-<id> does', () => {
+  assert.deepEqual(nameIds('Apache-2.0.txt'), ['Apache-2.0']);
+  assert.deepEqual(nameIds('MIT.txt'), ['MIT']);
+  assert.deepEqual(nameIds('BSD-3-Clause.txt'), ['BSD-3-Clause']);
+});
+
+test('a runtime dependency the bundle does not list fails unless named as not bundled (a CSS- or font-only package the hook missed)', () => {
+  const deps = { svelte: '^5', 'some-font': '^1', marked: '^18' };
+  assert.deepEqual(unlistedDependencies(deps, new Set(['svelte']), {}), ['marked', 'some-font']);
+  assert.deepEqual(unlistedDependencies(deps, new Set(['svelte']), { marked: 'only the Critic pane imports it' }), ['some-font']);
+  assert.deepEqual(unlistedDependencies(deps, new Set(['svelte', 'some-font', 'marked']), {}), []);
+});
+
+// rr-licence-texts-17: a COPYRIGHT file ships as a notice, and one naming terms
+// outside the expression is flagged for review, never passed.
+const PROCFS_COPYRIGHT = 'Permission is granted to copy, distribute and/or modify this document under the terms of the GNU Free Documentation License, Version 1.2 ... the GNU General Public License';
+const GTK_COPYRIGHT = 'The gtk-rs Project Developers. Linking GNOME libraries may be subject to terms of the GNU LGPL';
+const withCopyright = (expression, text, sha = 'c1') => ({
+  key: 'procfs@0.17.0', name: 'procfs', version: '0.17.0', registry: 'crates.io', expression,
+  files: [{ ...file('LICENSE-MIT', MIT_OWN), sha: 'm' }],
+  copyrights: [{ rel: 'COPYRIGHT.txt', name: 'COPYRIGHT.txt', text, sha }],
+  emitted: [{ id: 'MIT', text: MIT_OWN }, { id: 'notice', text, copyright: true }],
+});
+
+test('a COPYRIGHT naming a licence outside the expression is foreign-terms (procfs: GFDL, GPL; gtk-rs: LGPL)', () => {
+  assert.deepEqual(rules(withCopyright('MIT OR Apache-2.0', PROCFS_COPYRIGHT)), ['foreign-terms']);
+  assert.deepEqual(rules(withCopyright('MIT', GTK_COPYRIGHT)), ['foreign-terms']);
+});
+
+test('a COPYRIGHT naming only licences inside the expression, or granting nothing, is clean', () => {
+  assert.deepEqual(rules(withCopyright('MIT OR Apache-2.0', 'Copyright 2020 A. Licensed under the MIT license or the Apache License')), []);
+  assert.deepEqual(rules(withCopyright('MIT', 'Copyright 2020 The Authors')), []);
+});
+
+test('a COPYRIGHT granting terms under no licence this tool can name is foreign-terms', () => {
+  assert.deepEqual(rules(withCopyright('MIT', 'Copyright 2020 A. Permission is hereby granted to use this file only on Tuesdays')), ['foreign-terms']);
+});
+
+test('a foreign-terms waiver is pinned to the COPYRIGHT file\'s bytes, and the suggested entry lists that file', () => {
+  const ex = { waive: { 'foreign-terms': { 'COPYRIGHT.txt': { why: 'the GFDL and GPL notices concern documentation', sha256: 'c1' } } } };
+  assert.deepEqual(rules(withCopyright('MIT OR Apache-2.0', PROCFS_COPYRIGHT, 'c1'), ex), []);
+  assert.deepEqual(rules(withCopyright('MIT OR Apache-2.0', PROCFS_COPYRIGHT, 'c2'), ex), ['foreign-terms']);
+  const changed = exceptionFindings('procfs@0.17.0', ex, '/nonexistent', withCopyright('MIT OR Apache-2.0', PROCFS_COPYRIGHT, 'c2'));
+  assert.match(changed[0].detail, /bytes changed/);
+  const unpinned = { waive: { 'foreign-terms': { 'COPYRIGHT.txt': 'documentation terms' } } };
+  assert.match(exceptionFindings('procfs@0.17.0', unpinned, '/nonexistent', withCopyright('MIT', PROCFS_COPYRIGHT))[0].detail, /needs \{"why", "sha256"\}/);
+  const entry = JSON.parse(`{${suggestEntry(withCopyright('MIT', PROCFS_COPYRIGHT, 'c2'), ex, 'procfs')}}`).procfs;
+  assert.deepEqual(entry.files_now, { 'COPYRIGHT.txt': 'c2', 'LICENSE-MIT': 'm' });
+});
+
+test('a COPYRIGHT dedicating parts to the public domain or CC0 is foreign-terms (utf8_iter 1.0.4)', () => {
+  const UTF8_ITER = 'Licensed under the Apache License (Version 2.0), or the MIT license. Test code is dedicated to the Public Domain when so designated (see the individual files for PD/CC0-dedicated sections).';
+  assert.deepEqual(rules(withCopyright('Apache-2.0 OR MIT', UTF8_ITER)), ['foreign-terms']);
+  assert.deepEqual(rules(withCopyright('MIT OR CC0-1.0', 'Licensed under MIT or CC0')), []);
+});
+
+test('a COPYRIGHT naming a licence by its SPDX id is read like its full name (caps\'s Debian stanza)', () => {
+  const stanza = (lic) => `Files: *\nCopyright: 2017-2019, Project contributors\nLicense: ${lic}`;
+  assert.deepEqual(rules(withCopyright('MIT OR Apache-2.0', stanza('MIT or Apache-2.0'))), []);
+  for (const id of ['Apache-2.0', '0BSD', 'Zlib', 'BSL-1.0', 'CDLA-Permissive-2.0', 'CC-BY-4.0', 'GPL-2.0-only', 'LGPL-2.1', 'MPL-2.0']) {
+    assert.deepEqual(rules(withCopyright('MIT', stanza(`MIT and ${id}`))), ['foreign-terms'], id);
+  }
 });

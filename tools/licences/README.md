@@ -45,6 +45,8 @@ These go to the operator first:
 - shipping text from another version or another source (as for prctl and the objc2 crates);
 - waiving licence text because the code it covers is not compiled (a `features_off` guard, or a
   file-scope fact like crossbeam-channel's).
+- waiving a `foreign-terms` finding: a COPYRIGHT file naming terms outside the package's
+  expression (rr-licence-texts-19, an interim rule).
 
 ## `exceptions.json`
 
@@ -56,6 +58,7 @@ These go to the operator first:
       "waive": { "<rule>": { "<file>": { "why": "<fact>", "sha256": "<hex>" }, "<licence id or *>": "<fact>" } },
       "features_off": ["<cargo feature that must stay off>"]
     }
+    "npm_not_bundled": { "<npm name>": "<why app/package.json lists it but the build bundles none of it>" }
 
 - An exact `name@version` key overrides the name key. Use it only when two versions of one crate
   ship together and differ.
@@ -63,3 +66,10 @@ These go to the operator first:
   id that the reviewed file stands in for.
 - A waiver clears one finding for one subject, never a whole rule.
 - A reason states a fact about the files, never a licence argument.
+- A package's COPYRIGHT files always ship (rulings rr-licence-texts-17). One that names a licence
+  outside the package's expression, or grants terms the tool cannot classify, is a
+  `foreign-terms` finding; its waiver is a file waiver, pinned by sha256.
+- Every runtime dependency in `app/package.json` is either in the build's bundled list or named
+  under `npm_not_bundled` (rr-licence-texts-18). A CSS- or font-only package the build hook
+  misses fails the check, as `unbundled-dependency`; a name the app no longer depends on fails
+  as stale.

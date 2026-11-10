@@ -9,11 +9,14 @@
 
 ## What is owed
 
-Counsel reviews two things:
+Counsel reviews three things:
 - the finished `/terms/` and `/privacy/` text, which the website repository's legal-pages change
   adds;
 - the open counsel points that `owed/release-readiness/t13/69` names, among them whether
-  TestFlight is outside Texas SB 2420.
+  TestFlight is outside Texas SB 2420;
+- procfs's documentation terms (GFDL 1.2, a GPL manual notice) in a shipped crate's COPYRIGHT
+  file. The proxd Linux bundle and the AppImage ship that file in full
+  (`owed/release-readiness/t13/59`, ruling rr-licence-texts-17).
 
 ## Bounds
 

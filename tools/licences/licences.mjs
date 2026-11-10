@@ -149,11 +149,55 @@ export const ARTIFACTS = {
 // ---- pure rules (table-tested in licences.test.mjs) -------------------------
 
 // A licence file by name. `.spdx` files are SPDX documents, not licence text.
+// walkLicenceFiles also takes every text file in a REUSE-style `LICENSES/`
+// directory (crc-catalog's LICENSES/MIT.txt), whose names are the ids.
 export function isLicenceFile(name) {
   return (
     /^(licen[cs]e|copying|unlicense|notice)/i.test(name) &&
     !/\.(spdx|rs|ya?ml|toml|json|[ch]|cc|py|sh|js|ts)$/i.test(name)
   );
+}
+
+// A COPYRIGHT file is an attribution notice: it always ships beside its
+// package's licence text (rr-licence-texts-17).
+export function isCopyrightFile(name) {
+  return /^copyright/i.test(name) && !/\.(rs|ya?ml|toml|json|[ch]|cc|py|sh|js|ts)$/i.test(name);
+}
+
+// The licences a notice's TEXT names, by their standard names, as id
+// families: ["GFDL", "GPL", ...]. A COPYRIGHT file that names one outside the
+// package's expression, or grants terms without naming any licence this list
+// knows, is flagged for review (foreign-terms), never passed.
+const MENTIONS = [
+  [/Apache License|\bApache[- ]2(\.0)?\b/i, 'Apache-2.0'],
+  [/\bMIT\b/, 'MIT'],
+  [/\bBSD\b|\b0BSD\b/, 'BSD-*'],
+  [/GNU Lesser General Public License|\bLGPL\b/i, 'LGPL'],
+  [/GNU Free Documentation License|\bGFDL\b/i, 'GFDL'],
+  [/GNU (Affero )?General Public License|\b(A?GPL)\b/, 'GPL'],
+  [/Mozilla Public License|\bMPL\b/, 'MPL'],
+  [/Creative Commons|\bCC-BY\b/i, 'CC'],
+  [/\bCC0\b/, 'CC0'],
+  [/public domain/i, 'public-domain'],
+  [/\bUnlicense\b/i, 'Unlicense'],
+  [/\bISC\b/, 'ISC'],
+  [/Boost Software License|\bBSL-1\.0\b/i, 'BSL-1.0'],
+  [/zlib License/i, 'Zlib'],
+  [/\bZlib\b/, 'Zlib'],
+  [/Community Data License Agreement|\bCDLA\b/, 'CDLA'],
+  [/Unicode/, 'Unicode'],
+];
+const GRANT = /permission is (hereby )?granted|redistribution and use|licensed under|terms and conditions/i;
+
+export function noticeMentions(text) {
+  return [...new Set(MENTIONS.filter(([re]) => re.test(text)).map(([, id]) => id))];
+}
+
+function familyCovered(fam, exprIds) {
+  if (fam === 'BSD-*') return idCovered('BSD-*', exprIds);
+  if (fam === 'GPL') return exprIds.some((e) => /^(A?GPL)-/.test(e));
+  if (fam === 'Unicode') return exprIds.some((e) => e.startsWith('Unicode-'));
+  return exprIds.some((e) => e === fam || e.startsWith(`${fam}-`) || e.startsWith(`${fam} `));
 }
 
 export function isNoticeFile(name) {
@@ -218,9 +262,27 @@ export function expressionIds(expr) {
 // it as OR groups could pick one id and drop the text its AND requires.
 // Whether to move onto a full SPDX parser is owed before the repository goes
 // public (rr-licence-texts-14).
+// The expression's tokens, without parentheses that wrap the WHOLE
+// expression: npm writes "(MIT AND Zlib)", which holds no OR group.
+function exprTokens(expr) {
+  let toks = expr.replace(/\(/g, ' ( ').replace(/\)/g, ' ) ').split(/\s+/).filter(Boolean);
+  const wrapsAll = (t) => {
+    if (t[0] !== '(' || t[t.length - 1] !== ')') return false;
+    let depth = 0;
+    for (let i = 0; i < t.length - 1; i++) {
+      if (t[i] === '(') depth++;
+      else if (t[i] === ')') depth--;
+      if (depth === 0) return false;
+    }
+    return true;
+  };
+  while (toks.length > 2 && wrapsAll(toks)) toks = toks.slice(1, -1);
+  return toks;
+}
+
 export function unsupportedExpression(expr) {
   if (!expr) return false;
-  const toks = expr.replace(/\(/g, ' ( ').replace(/\)/g, ' ) ').split(/\s+/).filter(Boolean);
+  const toks = exprTokens(expr);
   let depth = 0;
   const atTop = new Set();
   for (const t of toks) {
@@ -242,8 +304,7 @@ export function orGroups(expr) {
   const conjuncts = [];
   let depth = 0;
   let cur = '';
-  const toks = expr.replace(/\(/g, ' ( ').replace(/\)/g, ' ) ').split(/\s+/).filter(Boolean);
-  for (const t of toks) {
+  for (const t of exprTokens(expr)) {
     if (t === '(') depth++;
     else if (t === ')') depth--;
     if (t === 'AND' && depth === 0) {
@@ -266,11 +327,15 @@ export const norm = (t) => t.replace(/\s+/g, ' ').trim();
 
 // A waiver holds when it gives a reason and, for a file subject, the file's
 // bytes are still the ones reviewed.
-const FILE_RULES = new Set(['undeclared-licence', 'unshipped-file', 'notice-not-carried']);
+const FILE_RULES = new Set(['undeclared-licence', 'unshipped-file', 'notice-not-carried', 'foreign-terms']);
+// A file subject is one of the package's licence files or its COPYRIGHT notices.
+function subjectFile(pkg, subject) {
+  return [...(pkg.files ?? []), ...(pkg.copyrights ?? [])].find((x) => x.rel === subject);
+}
 function waiverHolds(w, subject, pkg) {
   if (!w) return false;
   if (typeof w === 'string') return true;
-  const f = pkg.files?.find((x) => x.rel === subject);
+  const f = subjectFile(pkg, subject);
   return Boolean(w.why) && (!w.sha256 || !f || f.sha === w.sha256);
 }
 
@@ -290,19 +355,26 @@ export function findings(pkg, exception = {}) {
   const licenceFiles = pkg.files.filter((f) => !isNoticeFile(f.name));
   const fromCheckedIn = new Set((exception.texts ?? []).map((t) => t.id));
 
-  if (pkg.emitted.length === 0) add('no-text', '*', 'no licence text to ship');
+  if (pkg.emitted.filter((e) => !e.copyright).length === 0) add('no-text', '*', 'no licence text to ship');
   if (unsupportedExpression(pkg.expression)) {
     add('unsupported-expression', '*', `"${pkg.expression}" nests an AND inside an OR group, or mixes AND and OR without parentheses; this tool cannot tell which texts it requires`);
   }
 
   for (const e of pkg.emitted) {
-    if (e.checkedIn || fromCheckedIn.has(e.id)) continue;
+    if (e.checkedIn || e.copyright || fromCheckedIn.has(e.id)) continue;
     const isOwn = [...own.values()].some((t) => t === norm(e.text));
     if (isOwn) continue;
     const apacheOk =
       e.id === 'Apache-2.0' &&
       (licenceFiles.length === 0 || licenceFiles.some((f) => nameIds(f.name).includes('Apache-2.0')));
     if (!apacheOk) add('canonical-text', e.id, `${e.id}: the text shipped is none of the package's own licence files`);
+  }
+
+  for (const c of pkg.copyrights ?? []) {
+    const fams = noticeMentions(c.text);
+    const outside = fams.filter((f) => !familyCovered(f, exprIds));
+    if (outside.length) add('foreign-terms', c.rel, `${c.rel} names ${outside.join(', ')}, outside "${pkg.expression}"`);
+    else if (fams.length === 0 && GRANT.test(c.text)) add('foreign-terms', c.rel, `${c.rel} grants terms under no licence this tool can name`);
   }
 
   const chosen = new Set(pkg.emitted.map((e) => e.id));
@@ -357,7 +429,7 @@ export function exceptionFindings(key, exception, pkgDir, pkg = {}) {
       if (FILE_RULES.has(rule) && typeof w === 'string') {
         out.push({ key, rule: 'exception', detail: `waive ${rule} ${subject}: a file waiver needs {"why", "sha256"}` });
       }
-      const f = pkg.files?.find((x) => x.rel === subject);
+      const f = subjectFile(pkg, subject);
       if (FILE_RULES.has(rule) && typeof w === 'object' && w !== null) {
         if (!w.sha256) out.push({ key, rule: 'exception', subject, detail: `waive ${rule} ${subject}: no sha256` });
         else if (pkg.files && !f) out.push({ key, rule: 'exception', subject, detail: `waive ${rule} ${subject}: this version ships no such file; drop the waiver` });
@@ -376,6 +448,16 @@ export function sourceLocation(pkg) {
   return null;
 }
 
+// The app's runtime dependencies that the bundle does not list, minus the
+// ones exceptions.json names under `npm_not_bundled` with a reason. Any left
+// is a finding (rr-licence-texts-18): a package whose code or assets ship
+// without the Vite hook seeing it would otherwise ship without its texts.
+export function unlistedDependencies(dependencies, bundledNames, notBundled = {}) {
+  return Object.keys(dependencies ?? {})
+    .filter((d) => !bundledNames.has(d) && !notBundled[d])
+    .sort();
+}
+
 export const isMpl = (pkg) => pkg.emitted.some((e) => e.id.startsWith('MPL-'));
 
 export const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
@@ -389,7 +471,7 @@ function walkLicenceFiles(dir) {
       if (ent.isDirectory()) {
         if (ent.name.startsWith('.') || ent.name === 'target' || ent.name === 'node_modules') continue;
         walk(join(d, ent.name));
-      } else if (ent.isFile() && isLicenceFile(ent.name)) {
+      } else if (ent.isFile() && (isLicenceFile(ent.name) || (basename(d) === 'LICENSES' && /\.(txt|md)$|^[^.]+$/i.test(ent.name)))) {
         const p = join(d, ent.name);
         const buf = readFileSync(p);
         out.push({ rel: relative(dir, p), name: ent.name, text: buf.toString('utf8'), sha: sha256(buf) });
@@ -398,6 +480,17 @@ function walkLicenceFiles(dir) {
   };
   walk(dir);
   return out.sort((a, b) => a.rel.localeCompare(b.rel));
+}
+
+// A package's COPYRIGHT notices at its root, which always ship (rr-licence-texts-17).
+function copyrightFiles(dir) {
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((e) => e.isFile() && isCopyrightFile(e.name))
+    .map((e) => {
+      const buf = readFileSync(join(dir, e.name));
+      return { rel: e.name, name: e.name, text: buf.toString('utf8'), sha: sha256(buf) };
+    })
+    .sort((a, b) => a.rel.localeCompare(b.rel));
 }
 
 function rootLicenceFiles(dir) {
@@ -440,7 +533,7 @@ function rustPackages(bin, artifact) {
         pkgs.set(key, {
           key, label: `${p.name} ${p.version}`, name: p.name, version: p.version,
           registry: p.source === CRATES_IO ? 'crates.io' : null,
-          dir, expression: c.license, files: walkLicenceFiles(dir), emitted: [],
+          dir, expression: c.license, files: walkLicenceFiles(dir), copyrights: copyrightFiles(dir), emitted: [],
         });
       }
     }
@@ -465,11 +558,17 @@ if (ACCEPTED_ORDER.length === 0) throw new Error('about.toml: no `accepted` list
 function jsPackages(listFile) {
   const pkgs = new Map();
   const dirs = JSON.parse(readFileSync(listFile, 'utf8'));
+  // An empty list, or one without svelte (whose runtime every build bundles),
+  // means the bundler hook measured nothing: refuse rather than pass.
+  if (!Array.isArray(dirs) || !dirs.some((d) => /[\\/]node_modules[\\/]svelte$/.test(d))) {
+    throw new Error(`${listFile} lists no svelte package: the app's Vite build hook (app/vite.config.ts) measured nothing`);
+  }
   const canonicalApache = readFileSync(join(HERE, 'canonical', 'Apache-2.0.txt'), 'utf8');
   for (const dir of dirs) {
     const pj = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
     const key = `npm:${pj.name}@${pj.version}`;
     const files = rootLicenceFiles(dir);
+    const copyrights = copyrightFiles(dir);
     const exprIds = expressionIds(pj.license);
     // Every AND conjunct is kept; within an OR group the first accepted id
     // is picked, as cargo-about does.
@@ -482,7 +581,7 @@ function jsPackages(listFile) {
       if (pick.length) for (const f of pick) emitted.push({ id, text: f.text });
       else if (id === 'Apache-2.0') emitted.push({ id, text: canonicalApache });
     }
-    pkgs.set(key, { key, label: `${pj.name} ${pj.version} (npm)`, name: pj.name, version: pj.version, registry: 'npm', dir, expression: pj.license, files, emitted });
+    pkgs.set(key, { key, label: `${pj.name} ${pj.version} (npm)`, name: pj.name, version: pj.version, registry: 'npm', dir, expression: pj.license, files, copyrights, emitted });
   }
   return pkgs;
 }
@@ -506,11 +605,11 @@ export function suggestEntry(pkg, ex = {}, exKey = null) {
   }
   for (const [rule, subjects] of Object.entries(entry.waive ?? {})) {
     for (const [subject, w] of Object.entries(subjects)) {
-      const f = pkg.files.find((x) => x.rel === subject);
+      const f = subjectFile(pkg, subject);
       if (FILE_RULES.has(rule) && f) subjects[subject] = { why: typeof w === 'string' ? w : w.why, sha256: f.sha };
     }
   }
-  entry.files_now = Object.fromEntries(pkg.files.map((f) => [f.rel, f.sha]));
+  entry.files_now = Object.fromEntries([...pkg.files, ...(pkg.copyrights ?? [])].map((f) => [f.rel, f.sha]));
   entry.todo = 'ship the files whose text belongs in the artifact, waive the rest with a reason, then delete files_now and todo';
   return `${JSON.stringify(key)}: ${JSON.stringify(entry, null, 2)}`;
 }
@@ -579,24 +678,38 @@ export function collect(name, opts) {
   const artifact = ARTIFACTS[name];
   if (!artifact) throw new Error(`unknown artifact ${name}; known: ${Object.keys(ARTIFACTS).join(', ')}`);
   const pkgs = rustPackages(opts.bin, artifact);
+  const extra = [];
   if (artifact.js) {
     if (!opts.jsPackages) throw new Error(`${name} bundles the app's frontend: pass --js-packages (app/vite.config.ts writes it)`);
-    for (const [k, v] of jsPackages(opts.jsPackages)) pkgs.set(k, v);
+    const js = jsPackages(opts.jsPackages);
+    for (const [k, v] of js) pkgs.set(k, v);
+    const appPkg = JSON.parse(readFileSync(join(ROOT, 'app', 'package.json'), 'utf8'));
+    const notBundled = JSON.parse(readFileSync(join(HERE, 'exceptions.json'), 'utf8')).npm_not_bundled ?? {};
+    for (const d of unlistedDependencies(appPkg.dependencies, new Set([...js.values()].map((p) => p.name)), notBundled)) {
+      extra.push({ key: `npm:${d}`, rule: 'unbundled-dependency', subject: '*', detail: `app/package.json depends on ${d}, but the build's bundled list does not hold it; name it under npm_not_bundled in tools/licences/exceptions.json with why, or find what ships it` });
+    }
+    // A not-bundled name the app no longer depends on would excuse it unseen if it came back.
+    for (const d of Object.keys(notBundled).filter((n) => !(n in (appPkg.dependencies ?? {})))) {
+      extra.push({ key: `npm:${d}`, rule: 'exception', subject: 'npm_not_bundled', detail: `npm_not_bundled names ${d}, which app/package.json no longer depends on; drop it` });
+    }
   }
   const exceptions = loadExceptions();
-  const out = [];
+  const out = [...extra];
   const used = new Set();
   for (const pkg of pkgs.values()) {
     const exKey = exceptionKey(exceptions, pkg);
     if (exKey) used.add(exKey);
     const ex = exKey ? exceptions[exKey] : {};
     applyException(pkg, ex);
+    for (const c of pkg.copyrights ?? []) pkg.emitted.push({ id: 'notice', text: c.text, copyright: true });
     const found = [...exceptionFindings(pkg.key, ex, pkg.dir, pkg), ...findings(pkg, ex)];
     if (found.length) found[0].hint = suggestEntry(pkg, ex, exKey);
     out.push(...found);
     if (ex.features_off?.length) {
-      const [crate, version] = pkg.key.split('@');
-      out.push(...featureFindings(pkg.key, ex, enabledFeatures(artifact, crate, version)));
+      // `features_off` names cargo features; on an npm entry no guard could
+      // ever be read, so the waiver it qualifies must not stand.
+      if (pkg.registry === 'npm') out.push({ key: pkg.key, rule: 'exception', detail: 'features_off names cargo features; an npm entry cannot carry it' });
+      else out.push(...featureFindings(pkg.key, ex, enabledFeatures(artifact, pkg.name, pkg.version)));
     }
     if (isMpl(pkg) && !sourceLocation(pkg)) {
       out.push({ key: pkg.key, rule: 'no-source-location', subject: '*', detail: 'MPL-2.0, and its source has no known public location' });

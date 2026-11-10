@@ -9,7 +9,7 @@
 # check exits 1 having reported findings ("finding(s) across"), and exits 1
 # (VIOLATED) when the check passes ("licences: OK"), the unspliced control.
 # A missing prerequisite (the pinned cargo-about on PATH or in $CARGO_ABOUT;
-# target/licences/app-js-packages.json from the app's Vite build), a crash, or
+# bun for this run's own CRITIC=1 Vite build of the npm list), a crash, or
 # an exit status that matches neither prints an `INSTRUMENT:` line and
 # SIGKILLs itself, which panoptest records as instrument_error, never a pass.
 set -uo pipefail
@@ -25,8 +25,13 @@ command -v node >/dev/null 2>&1 || instrument "node is not on PATH"
 bin="${CARGO_ABOUT:-cargo-about}"
 version="$("$bin" --version 2>/dev/null)" || instrument "cargo-about not found ($bin): cargo install --locked cargo-about --version 0.9.3 --features cli"
 [ "$version" = "cargo-about 0.9.3" ] || instrument "cargo-about is '$version', not the pinned 0.9.3"
+# The npm list comes from this run's own Vite build, with the Critic pane on
+# as in CI's licence-texts job, never from an earlier build's leftover file.
+command -v bun >/dev/null 2>&1 || instrument "bun is not on PATH (the app's Vite build writes the npm list)"
 js=target/licences/app-js-packages.json
-[ -s "$js" ] || instrument "$js is missing: run the app's Vite build first (cd app && bunx vite build)"
+rm -f "$js"
+( cd app && VITE_PROXENOS_CRITIC=1 bunx vite build >/dev/null 2>&1 ) || instrument "the app's Vite build failed"
+[ -s "$js" ] || instrument "$js was not written by the Vite build"
 
 err="$(PROXENOS_LICENCES_OFFLINE="${PROXENOS_LICENCES_OFFLINE:-0}" node tools/licences/licences.mjs check --js-packages "$js" 2>&1 >/dev/null)"
 rc=$?
