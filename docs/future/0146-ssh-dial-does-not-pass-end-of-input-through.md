@@ -18,8 +18,9 @@
 > gortyn/phase-5's egress branch does not need transport half-close
 > (corrected 2026-09-24 at the phase-5 draft; this item first said it did).
 > (2026-11-10: a separate gap on OpenSSH's own path, not a half-close
-> need: an ssh killed without signalling its ProxyCommand ends nothing, and
-> its dial lingers on Unix; tracked in owed/release-readiness/t13/81.)
+> need: an ssh killed without signalling its ProxyCommand ended nothing,
+> and its dial lingered on Unix until #843; owed/release-readiness/t13/81
+> stays open for that fix's Linux mesh leg.)
 > **Trigger:** any non-OpenSSH driver of `dial` (a piped tool, a netcat-style
 > use).
 > **Related:** `crates/proxenos-ssh/src/dial.rs` (module docs, and the

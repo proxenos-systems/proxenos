@@ -259,12 +259,12 @@ fn daemon_error(e: proto::Error) -> anyhow::Error {
 }
 
 /// The post-switch pump. Runs until the daemon's `closed` frame, the
-/// daemon closing the connection, a relay error, or ssh going away
-/// (stdout EPIPE: the writer thread's exit is raced against the daemon
-/// read, so it ends the relay at once even when the target is silent), on
-/// Unix stdout's pipe losing its last reader (no write needed; module
-/// docs) — and on Windows the end of stdin input (EOF or a read error),
-/// which is NOT an end on Unix (module docs).
+/// daemon closing the connection, a relay error, or ssh going away: on
+/// Unix a stdout pipe losing its last reader, noticed with no write
+/// (module docs); anywhere a stdout write failing (EPIPE: the writer
+/// thread's exit is raced against the daemon read, but the write that
+/// fails needs a byte from the target) — and on Windows the end of stdin
+/// input (EOF or a read error), which is NOT an end on Unix (module docs).
 async fn relay(conn: &mut Connection) -> i32 {
     let (stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(STDIN_QUEUE);
     std::thread::spawn(move || {
@@ -593,11 +593,12 @@ mod relay_tests {
         server.await.unwrap();
     }
 
-    /// ssh going away is noticed WITHOUT the target's help: the stdout
-    /// worker's receiver is dropped while the server stays silent and stdin
-    /// is at EOF (the upstream future is pending forever), and the relay
-    /// must still end. A relay that only learns at the next `OutputChunk`
-    /// would hold the admitted mesh stream until the target next spoke.
+    /// The race arm, not the notice: once the stdout worker's receiver is
+    /// gone, the relay ends while the server stays silent and stdin is at
+    /// EOF (the upstream future pending forever). In production the worker
+    /// drops it only after a failed write, which needs a target byte, so a
+    /// dead ssh is noticed by the reader-gone watch instead
+    /// (`relay_ends_when_stdout_s_reader_closes_under_a_silent_target`).
     #[tokio::test]
     async fn relay_ends_when_the_stdout_worker_dies_under_a_silent_target() {
         let dir = tempfile::tempdir().unwrap();
