@@ -36,7 +36,7 @@ const UNRELEASED = /^##[ \t]+unreleased\b/i;
 const VERSION_HEADING = /^## (\d+)\.(\d+)\.(\d+) — /;
 const LINK_LINE = /^  \(\[#(\d+)\]\((\S+)\)\)$/;
 
-class Refusal extends Error {}
+export class Refusal extends Error {}
 
 // Returns { section, lines, pr } or { error, line }. `lines` is the entry as it
 // appears in CHANGELOG.md, without the PR link line; `pr` is set only when the
@@ -172,7 +172,7 @@ const GIT_ENV = (() => {
   return env;
 })();
 
-function git(root, args, { allowFail = false, env = {} } = {}) {
+export function git(root, args, { allowFail = false, env = {} } = {}) {
   const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', env: { ...GIT_ENV, ...env }, maxBuffer: 1 << 28 });
   if (r.status !== 0 && !allowFail) {
     throw new Refusal(`git ${args.join(' ')}: ${(r.stderr || r.stdout).trim()}`);
@@ -180,7 +180,7 @@ function git(root, args, { allowFail = false, env = {} } = {}) {
   return r;
 }
 
-function mainRef(root, flag) {
+export function mainRef(root, flag) {
   if (flag) {
     git(root, ['rev-parse', '--verify', '--quiet', `${flag}^{commit}`]);
     return flag;
@@ -191,12 +191,14 @@ function mainRef(root, flag) {
   throw new Refusal('neither origin/main nor main resolves; pass --main <ref>');
 }
 
-function isAncestor(root, a, b) {
+export function isAncestor(root, a, b) {
   return git(root, ['merge-base', '--is-ancestor', a, b], { allowFail: true }).status === 0;
 }
 
-// The PR that brought `rel` onto `ref`, or a reason it has none.
-function resolvePr(root, ref, chain, rel) {
+// The PR that brought `rel` onto `ref` (with `at`, its merge's index in `chain`, `merge` and
+// `added`, the commit that added `rel`), or a reason it has none. `chain` is `ref`'s first-parent line, oldest first. Shared with the
+// rulings fold, which orders fragments by `at`.
+export function resolvePr(root, ref, chain, rel) {
   const adds = git(root, ['log', '--diff-filter=A', '--format=%H', ref, '--', rel]).stdout.split('\n').filter(Boolean);
   const localAdd = git(root, ['log', '-1', '--diff-filter=A', '--format=%H', 'HEAD', '--', rel]).stdout.trim();
   const onMain = git(root, ['rev-parse', '--verify', `${ref}:${rel}`], { allowFail: true });
@@ -236,7 +238,54 @@ function resolvePr(root, ref, chain, rel) {
   const subject = git(root, ['log', '-1', '--format=%s', landed]).stdout.trim();
   const m = subject.match(/^Merge pull request #(\d+) from /);
   if (!m) return { reason: `reached ${ref} in ${landed.slice(0, 12)} ("${subject}"), not a "Merge pull request #N" merge` };
-  return { pr: Number(m[1]) };
+  return { pr: Number(m[1]), at: lo, merge: landed, added };
+}
+
+// Write `rel` as `text`, `git rm` each of `removed`, and stage `rel`, all or nothing: on any
+// failure every file is restored and the index is untouched. Shared with the rulings fold
+// (tools/release/rulings-fold.mjs), which stages its ledger and fragments the same way.
+export function stageReplacing(root, rel, text, removed) {
+  const backups = [rel, ...removed].map((r) => {
+    const target = path.join(root, r);
+    const stat = lstatSync(target);
+    if (!stat.isFile()) throw new Refusal(`${r}: must be a regular file`);
+    return { target, data: readFileSync(target), mode: stat.mode };
+  });
+  // Hold the real index lock while git operates on a private copy. A failed
+  // rm/add must neither publish partial staging nor erase unrelated staging.
+  const index = path.resolve(root, git(root, ['rev-parse', '--git-path', 'index']).stdout.trim());
+  const lock = `${index}.lock`;
+  try {
+    writeFileSync(lock, '', { flag: 'wx' });
+  } catch (e) {
+    throw new Refusal(`cannot lock ${lock}: ${e.message}`);
+  }
+  let scratch;
+  let touched = false;
+  let ownsLock = true;
+  try {
+    scratch = mkdtempSync(`${index}.changelog-`);
+    const privateIndex = path.join(scratch, 'index');
+    writeFileSync(privateIndex, readFileSync(index));
+    const env = { GIT_INDEX_FILE: privateIndex };
+    touched = true;
+    writeFileSync(path.join(root, rel), text);
+    git(root, ['rm', '--quiet', '--', ...removed], { env });
+    git(root, ['add', '--', rel], { env });
+    writeFileSync(lock, readFileSync(privateIndex));
+    rmSync(scratch, { recursive: true, force: true });
+    scratch = null;
+    renameSync(lock, index);
+    ownsLock = false;
+  } catch (e) {
+    if (touched) {
+      for (const { target, data, mode } of backups) writeFileSync(target, data, { mode });
+    }
+    throw new Refusal(e.message);
+  } finally {
+    if (scratch) rmSync(scratch, { recursive: true, force: true });
+    if (ownsLock) rmSync(lock, { force: true });
+  }
 }
 
 // --- assembly -------------------------------------------------------------------
@@ -332,47 +381,8 @@ function cmdAssemble(root, version, date, flag) {
   }
   const cr = original.match(/\r?\n/)?.[0] === '\r\n' ? '\r' : '';
   const section = [`## ${version} — ${date}`, '', ...render(entries)].map((line) => line + cr);
-  const backups = ['CHANGELOG.md', ...entries.map((e) => e.rel)].map((rel) => {
-    const target = path.join(root, rel);
-    const stat = lstatSync(target);
-    if (!stat.isFile()) throw new Refusal(`${rel}: must be a regular file`);
-    return { target, data: readFileSync(target), mode: stat.mode };
-  });
-  // Hold the real index lock while git operates on a private copy. A failed
-  // rm/add must neither publish partial staging nor erase unrelated staging.
-  const index = path.resolve(root, git(root, ['rev-parse', '--git-path', 'index']).stdout.trim());
-  const lock = `${index}.lock`;
-  try {
-    writeFileSync(lock, '', { flag: 'wx' });
-  } catch (e) {
-    throw new Refusal(`cannot lock ${lock}: ${e.message}`);
-  }
-  let scratch;
-  let touched = false;
-  let ownsLock = true;
-  try {
-    scratch = mkdtempSync(`${index}.changelog-`);
-    const privateIndex = path.join(scratch, 'index');
-    writeFileSync(privateIndex, readFileSync(index));
-    const env = { GIT_INDEX_FILE: privateIndex };
-    touched = true;
-    writeFileSync(file, [...lines.slice(0, at), ...section, ...lines.slice(at)].join('\n'));
-    git(root, ['rm', '--quiet', '--', ...entries.map((e) => e.rel)], { env });
-    git(root, ['add', '--', 'CHANGELOG.md'], { env });
-    writeFileSync(lock, readFileSync(privateIndex));
-    rmSync(scratch, { recursive: true, force: true });
-    scratch = null;
-    renameSync(lock, index);
-    ownsLock = false;
-  } catch (e) {
-    if (touched) {
-      for (const { target, data, mode } of backups) writeFileSync(target, data, { mode });
-    }
-    throw new Refusal(e.message);
-  } finally {
-    if (scratch) rmSync(scratch, { recursive: true, force: true });
-    if (ownsLock) rmSync(lock, { force: true });
-  }
+  stageReplacing(root, 'CHANGELOG.md', [...lines.slice(0, at), ...section, ...lines.slice(at)].join('\n'),
+    entries.map((e) => e.rel));
   console.log(`changelog: ${version} — ${entries.length} entr${entries.length === 1 ? 'y' : 'ies'} assembled; `
     + `CHANGELOG.md and the ${FRAGMENT_DIR}/ deletions are staged for the bump commit`);
 }
