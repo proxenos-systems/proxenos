@@ -71,75 +71,63 @@ which has no `root delete` at all (at f83c5b85, its tip on 2026-11-09): its only
 beta host uses this procedure. A host that has `root delete` uses it too, because `root delete`
 has this item's miss.
 
-The entitlementd image installs nothing beyond CA certificates, so it has no `sqlite3`
-(`ee/crates/proxenos-entitlementd/Dockerfile:45-49`, the same on beta-2): the procedure runs on
-the host, with the host's `sqlite3`. Every row in a chain of moves carries the same Apple id, so
-one level of matching reaches the whole chain.
+**Which rows.** The requested root's rows, plus every `app_store` row whose
+`rail_subscription_id` or `superseded_rail_subscription_id` equals an Apple id those rows hold.
+Every row in a chain of moves carries the same Apple id, so one level of matching reaches the
+whole chain.
 
-1. **The hash.** `<hash>` is the requested root's fingerprint as the store holds it: 64
-   characters, `0-9` and lowercase `a-f` (the CLI lowercases and checks it the same way,
-   `comp.rs` `normalize_hash_hex`). Lowercase it and count it first: a wrong hash lists nothing
-   and deletes nothing, so an empty listing proves nothing until the hash is checked.
-2. **Stop the service** (the `entitlementd` container; `entitlementd-beta` on the beta host), so
-   no bind or Apple notification writes a row between the listing and the delete. Start it again
-   at the end.
-3. **Open the database as the service's uid**, 10001 (`Dockerfile`, its `useradd`), so any file
-   `sqlite3` leaves beside it is one the service can open: `sudo -u '#10001' -g '#10001' sqlite3
-   <volume path>/entitlement.db`, where `docker volume inspect` on the service's data volume
-   gives the path.
-4. **List, inside one transaction.** In that one session:
+**The listing.** `<hash>` is the root's fingerprint as the store holds it: 64 characters, `0-9`
+and lowercase `a-f` (`comp.rs` `normalize_hash_hex`). A wrong hash lists nothing, so an empty
+listing proves nothing until the hash is checked. The hash is set once:
 
 ```sql
-PRAGMA secure_delete = ON;
-BEGIN IMMEDIATE;
+.parameter set @h '<hash>'
 WITH ids(i) AS (
   SELECT rail_subscription_id FROM subscriptions
-   WHERE root_pub_hash = '<hash>' AND rail_subscription_id IS NOT NULL
+   WHERE root_pub_hash = @h AND rail_subscription_id IS NOT NULL
   UNION SELECT superseded_rail_subscription_id FROM subscriptions
-   WHERE root_pub_hash = '<hash>' AND superseded_rail_subscription_id IS NOT NULL)
+   WHERE root_pub_hash = @h AND superseded_rail_subscription_id IS NOT NULL)
 SELECT id, root_pub_hash, rail, status, current_period_end,
        status = 'active' AND (current_period_end IS NULL
          OR CAST(strftime('%s', 'now') AS INTEGER) < current_period_end) AS live
   FROM subscriptions
- WHERE root_pub_hash = '<hash>'
+ WHERE root_pub_hash = @h
     OR (rail = 'app_store' AND (rail_subscription_id IN (SELECT i FROM ids)
                              OR superseded_rail_subscription_id IN (SELECT i FROM ids)));
 ```
 
-5. **Read every row it lists.** `live` is 1 for a row that entitles now: the CLI's `LIVE`, the
-   store's `active_at`. A live row stops the procedure until the operator decides:
-   - under ANOTHER root hash, it is another mesh's current purchase: deleting it ends that mesh's
-     paid relay entitlement, a root the request did not prove ("Bounds");
-   - under the requested root, deleting it cancels nothing at Apple: Apple keeps billing, the mesh
-     loses its relay entitlement, and the row comes back when the phone next presents the
-     purchase. These are `root delete`'s reasons for refusing a live row without `--include-live`.
+**Live rows are the operator's decision.** `live` is 1 for a row that entitles now (the store's
+`active_at`, the CLI's `LIVE`). Under another root hash, it is another mesh's current purchase:
+deleting it ends that mesh's paid relay entitlement, a root the request did not prove ("Bounds").
+Under the requested root, deleting an App Store row cancels nothing at Apple: Apple keeps
+billing, the mesh loses its relay entitlement, and the row comes back when the phone next
+presents the purchase; a comp row comes back only by `comp add`. These are `root delete`'s
+reasons for refusing a live row without `--include-live`.
 
-   To stop, run `ROLLBACK;`. Otherwise, in the same session:
+**The delete names the ids the operator kept from the listing**, nothing else:
 
 ```sql
-WITH ids(i) AS (
-  SELECT rail_subscription_id FROM subscriptions
-   WHERE root_pub_hash = '<hash>' AND rail_subscription_id IS NOT NULL
-  UNION SELECT superseded_rail_subscription_id FROM subscriptions
-   WHERE root_pub_hash = '<hash>' AND superseded_rail_subscription_id IS NOT NULL)
-DELETE FROM subscriptions
- WHERE root_pub_hash = '<hash>'
-    OR (rail = 'app_store' AND (rail_subscription_id IN (SELECT i FROM ids)
-                             OR superseded_rail_subscription_id IN (SELECT i FROM ids)));
-COMMIT;
+PRAGMA secure_delete = ON;
+DELETE FROM subscriptions WHERE id IN (<ids>);
 PRAGMA wal_checkpoint(TRUNCATE);
 ```
 
-6. Quit `sqlite3` and start the service.
+The checkpoint's first column must read 0; anything else means a reader still held the log,
+which may still hold the deleted rows' earlier bytes (the CLI's `WAL_NOT_EMPTIED` case,
+`main.rs:627`): run it again once nothing else has the file open.
 
 - Measured (2026-11-09, sqlite 3.54.0, a scratch database built from the two migrations in WAL
-  mode, no service running): one Apple id moved from root A to B to C, plus a comp row on C,
-  another purchase and a comp row on A, and an unrelated root. A request for C listed C's two
-  rows and the A and B chain rows with the right `live` values, deleted exactly those 4, and left
-  A's other purchase, A's comp row and the unrelated root; a `ROLLBACK` after the listing deleted
-  nothing.
-- Assumed, not tested: the host has (or can install) `sqlite3`; `sudo -u '#10001'` and the
-  volume path as described; the service starts cleanly on the file afterwards.
+  mode, no service): the listing and the delete above, on an A→B→C chain with C live, comp rows
+  on A and C, another purchase on A and an unrelated root. The listing showed C's two rows
+  (`live` 1) and the A and B chain rows (`live` 0); deleting the four listed ids left the other
+  three rows; the checkpoint read `0|0|0`.
+- **Not covered, untested:** how to reach the database file on a host. The image has no
+  `sqlite3` (it installs nothing beyond CA certificates,
+  `ee/crates/proxenos-entitlementd/Dockerfile:45-49`, the same on beta-2), so the file is opened
+  from outside the container. Stop the service first,
+  so nothing writes between the listing and the delete, and leave no file beside the database
+  that the service's uid (10001) cannot open. The commands for both depend on the host and its
+  Docker setup.
 
 ## Candidate fix (unverified)
 
