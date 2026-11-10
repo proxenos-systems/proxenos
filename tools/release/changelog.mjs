@@ -191,12 +191,12 @@ export function mainRef(root, flag) {
   throw new Refusal('neither origin/main nor main resolves; pass --main <ref>');
 }
 
-export function isAncestor(root, a, b) {
+function isAncestor(root, a, b) {
   return git(root, ['merge-base', '--is-ancestor', a, b], { allowFail: true }).status === 0;
 }
 
-// The PR that brought `rel` onto `ref` (with `at`, its merge's index in `chain`, `merge` and
-// `added`, the commit that added `rel`), or a reason it has none. `chain` is `ref`'s first-parent line, oldest first. Shared with the
+// The PR that brought `rel` onto `ref` (with `at`, its merge's index in `chain`), or a
+// reason it has none. `chain` is `ref`'s first-parent line, oldest first. Shared with the
 // rulings fold, which orders fragments by `at`.
 export function resolvePr(root, ref, chain, rel) {
   const adds = git(root, ['log', '--diff-filter=A', '--format=%H', ref, '--', rel]).stdout.split('\n').filter(Boolean);
@@ -238,7 +238,7 @@ export function resolvePr(root, ref, chain, rel) {
   const subject = git(root, ['log', '-1', '--format=%s', landed]).stdout.trim();
   const m = subject.match(/^Merge pull request #(\d+) from /);
   if (!m) return { reason: `reached ${ref} in ${landed.slice(0, 12)} ("${subject}"), not a "Merge pull request #N" merge` };
-  return { pr: Number(m[1]), at: lo, merge: landed, added };
+  return { pr: Number(m[1]), at: lo };
 }
 
 // Write `rel` as `text`, `git rm` each of `removed`, and stage `rel`, all or nothing: on any

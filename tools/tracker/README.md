@@ -176,8 +176,9 @@ promotion with its tombstone, and every rule above in a throwaway repo.
 A separate corpus and a separate grammar from the header lint above; it shares
 only the findings/report/exit-code machinery. Scope is the **normative** docs —
 `CLAUDE.md`, `.claude/rules/**.md` (CLAUDE.md's path-scoped overflow),
-`docs/architecture/**.md`, `docs/decisions/**.md` (the rulings ledger excepted:
-its entries are immutable, rr-rulings-ledger-30). PRDs,
+`docs/architecture/**.md`, `docs/decisions/**.md` (the rulings ledger and its
+`pending/` fragments excepted: their entries are immutable, rr-rulings-ledger-30,
+rr-process-12). PRDs,
 `docs/foundation/` and `docs/future/` are deliberately out: a PRD is a dated
 record of what was planned and built, not a contract re-read before a change,
 and stale citations there are history, not drift. That exclusion holds only
@@ -329,6 +330,19 @@ lint's: hostnames, key or certificate bytes, account ids, keychain names, and
 paraphrase (quoted words, a sensitive subject). The citation lint (`cite`) does
 not read the ledger: its entries are immutable, so a later rename of a name one
 cites could never be fixed there (rr-rulings-ledger-30).
+
+**Pending fragments** (rr-process-12;
+[`docs/decisions/pending/README.md`](../../docs/decisions/pending/README.md)): a
+PR writes its new entries to its own file under `docs/decisions/pending/`, and
+the version bump folds them in (`tools/release/rulings-fold.mjs`). Until then
+the ledger is `rulings.md` plus every fragment: a trailer's id may have its row
+in either at `<head>`; the privacy scan covers fragments (not the directory's
+README); `lint` refuses a fragment that does not parse and an id with two
+entries across them; `cite` skips them. `rulings <base> <head>` also refuses,
+with or without trailers, a fragment that exists at `<base>` and has gained an
+id by `<head>` (rr-process-12-6): the fold names a fragment's PR from the
+commit that created it, so appended entries would take the earlier PR's
+number. An in-place edit of an entry adds no id and passes.
 
 ## Generated index regions
 
