@@ -27,7 +27,7 @@ async fn armed(rig: &Rig, notice: EgressNotice) -> Armed {
 /// A CONNECT served on its own task, without waiting for the answer.
 ///
 /// The request is written into the duplex BEFORE `serve` is spawned: an
-/// unregistered sandbox is dropped unread (the proxy's first step), and a
+/// unregistered sandbox is dropped before its head is read, and a
 /// write racing that drop would meet `BrokenPipe` instead of the empty answer
 /// the caller asserts. The 64 KiB buffer holds the request until it is read.
 async fn start(
@@ -262,6 +262,11 @@ async fn the_slot_reaches_the_guest_as_tag_21_until_unregistered() {
     assert!(
         answer.is_empty(),
         "an unregistered sandbox is dropped unanswered"
+    );
+    assert_eq!(
+        denial_reasons(&rig, a.sandbox).await,
+        ["destination_not_in_policy"],
+        "the unregistered CONNECT writes no denied row (only the first refusal's)"
     );
 
     channel
