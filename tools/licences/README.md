@@ -38,8 +38,7 @@ without a ruling when it:
   OR that the package's own files offer and whose other branch ships;
 - checks in the upstream licence file for the exact version, with its URL;
 - adds a COPYRIGHT file's sha256 to `copyright_reviewed` after reading the file
-  (rr-licence-texts-26); or
-- checks in notices that the package's own source files carry, for the exact version, exactly as extracted (rr-licence-texts-32).
+  (rr-licence-texts-26).
 
 These go to the operator first:
 
@@ -57,7 +56,7 @@ These go to the operator first:
       "licence": "<what the package's files actually show, in words>",
       "version": "<exact version; required with texts>",
       "ship":  [{ "id": "<SPDX id>", "path": "<file in the package>", "sha256": "<hex>", "replaces": "<id>"? }],
-      "texts": [{ "id": "<SPDX id>", "path": "tools/licences/texts/...", "sha256": "<hex>", "source": "<URL or how it was made>", "extracted": true? }],
+      "texts": [{ "id": "<SPDX id>", "path": "tools/licences/texts/...", "sha256": "<hex>", "source": "<URL or how it was made>" }],
       "waive": { "<rule>": { "<file>": { "why": "<fact>", "sha256": "<hex>" }, "<licence id or *>": "<fact>" } },
       "features_off": ["<cargo feature that must stay off>"]
     }
@@ -66,9 +65,6 @@ These go to the operator first:
 
 - An exact `name@version` key overrides the name key. Use it only when two versions of one crate
   ship together and differ.
-- `extracted: true` marks a file of notices extracted from the package's own sources (an intro
-  paragraph, then notices separated by a line of dashes): each must occur verbatim in a file of
-  that package version, and the version tie fails at a bump (rr-licence-texts-32).
 - `ship` and `texts` replace the text cargo-about chose for the same id. `replaces` names another
   id that the reviewed file stands in for.
 - A waiver clears one finding for one subject, never a whole rule.
@@ -89,6 +85,11 @@ These go to the operator first:
   "X WITH Y" (`texts`), or ships a file of the package whose `replaces` names it. Either way
   the text must carry the exception, read by its name ("LLVM exception"); a plain X text
   under the WITH id covers nothing.
+- What ships for each package: its own licence and notice files, as it carries them, and the
+  notices the generator extracts from its sources (cargo-about reads some source-file headers,
+  ring's ISC notices among them). A text the generator emits counts as the package's own when it
+  occurs verbatim in one of the package's files. A notice in a source file the generator does
+  not extract does not ship (rr-licence-texts-34).
 - What the check judges is our own handling, not the content of a package's own licence
   files: those ship as the package carries them (rr-licence-texts-31). So getset 0.1.7's own
   LICENSE, GitHub's MIT template with its copyright line unfilled, ships as carried (and is

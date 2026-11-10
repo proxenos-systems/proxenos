@@ -642,11 +642,6 @@
           "id": "MIT",
           "path": "src/polyfill/once_cell/LICENSE-MIT",
           "sha256": "6ee2ed6c77710de911761acd5fc1ad1da00f476beb1a7ef27e78c2d1858deafc"
-        },
-        {
-          "id": "ISC",
-          "path": "LICENSE-other-bits",
-          "sha256": "f025ccfb7dfb6bdfedc75ca0f67acc69e6fb4998143d834f7c2f38a29989680f"
         }
       ],
       "waive": {
@@ -662,17 +657,7 @@
             "sha256": "b3d734001a94efff3579978d953391aa7115f877657d25eb54037a43875d078a"
           }
         }
-      },
-      "version": "0.17.14",
-      "texts": [
-        {
-          "id": "ISC",
-          "path": "tools/licences/texts/ring-0.17.14/ISC-source-headers.txt",
-          "sha256": "b901340cf7c3175e15965700e3c7b062cb9ba9b59599e67760cbe3851af05498",
-          "source": "ring 0.17.14's source-file headers (crates.io package): the 20 distinct ISC notices cargo-about 0.9.3 extracts (one Intel Corporation notice, 19 Brian Smith notices), not every header the sources carry",
-          "extracted": true
-        }
-      ]
+      }
     },
     "rustls-native-certs": {
       "licence": "Apache-2.0 OR ISC OR MIT",
@@ -718,14 +703,13 @@
     },
     "siphasher": {
       "licence": "MIT OR Apache-2.0",
-      "waive": {
-        "unshipped-file": {
-          "COPYING": {
-            "why": "COPYING holds two copyright lines and names LICENSE-APACHE and LICENSE-MIT, which neither the crate nor its upstream repository contains; it holds no licence text.",
-            "sha256": "c962ee4d1d05ddc138b202b2540219ebc57893fcf97b364852094a9a94ce1365"
-          }
+      "ship": [
+        {
+          "id": "notice",
+          "path": "COPYING",
+          "sha256": "c962ee4d1d05ddc138b202b2540219ebc57893fcf97b364852094a9a94ce1365"
         }
-      }
+      ]
     },
     "sync_wrapper": {
       "licence": "Apache-2.0",

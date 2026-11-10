@@ -9,10 +9,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ARTIFACTS, staleCopyrightHashes, npmKeyName, unreadCopyrights, staleExceptions, scanPackage, isCopyrightFile, exceptionFindings, orGroups, unlistedDependencies, unsupportedExpression, exceptionKey, expressionIds, featureFindings, findings, suggestEntry, treeFailure, isLicenceFile, nameIds, render, sourceLocation } from './licences.mjs';
+import { ARTIFACTS, packageCarries, staleCopyrightHashes, npmKeyName, unreadCopyrights, staleExceptions, scanPackage, isCopyrightFile, exceptionFindings, orGroups, unlistedDependencies, unsupportedExpression, exceptionKey, expressionIds, featureFindings, findings, suggestEntry, treeFailure, isLicenceFile, nameIds, render, sourceLocation } from './licences.mjs';
 
 const APACHE = 'Apache License Version 2.0, January 2004 ... canonical';
 const APACHE_LLVM = `${APACHE} --- LLVM Exceptions to the Apache 2.0 License ---`;
@@ -505,25 +504,25 @@ test('the copyright-unread paste line names npm packages as npm:<name>@<version>
   assert.deepEqual(staleCopyrightHashes({ h9: line }, new Set(), { dompurify: 'Critic pane only' }, new Set()), []);
 });
 
-test('a checked-in file of extracted notices holds only notices a file of the package carries verbatim (rr-licence-texts-32)', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'licences-extracted-'));
-  const ROOTDIR = new URL('../../', import.meta.url).pathname;
-  const rel = `target/licences-test-${process.pid}.txt`;
-  mkdirSync(join(ROOTDIR, 'target'), { recursive: true });
-  writeFileSync(join(dir, 'a.rs'), '// Copyright 2016 A. Smith.\n//\n// Permission to use...\nfn main() {}\n');
-  const write = (notices) => {
-    const text = `intro line\n\n${notices.join('\n\n----------------------------------------------------------------------\n\n')}\n`;
-    writeFileSync(join(ROOTDIR, rel), text);
-    return createHash('sha256').update(text).digest('hex');
-  };
+test('a generator text the package carries verbatim in any of its files is its own, whatever its id (rr-licence-texts-34, S)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'licences-carries-'));
+  const header = '// Copyright 2016 A. Smith.\n//\n// Permission to use, copy, modify, and/or distribute this software for any';
+  mkdirSync(join(dir, 'src'));
+  writeFileSync(join(dir, 'src', 'a.rs'), `${header}\n// purpose...\nfn main() {}\n`);
   try {
-    let sha = write(['// Copyright 2016 A. Smith.\n//\n// Permission to use...']);
-    const ex = (h) => ({ version: '1', texts: [{ id: 'ISC', path: rel, sha256: h, source: 's', extracted: true }] });
-    assert.deepEqual(exceptionFindings('a@1', ex(sha), dir, { version: '1' }), []);
-    sha = write(['// Copyright 2016 A. Smith.\n//\n// Permission to use...', '// Copyright 2099 Nobody.']);
-    assert.match(exceptionFindings('a@1', ex(sha), dir, { version: '1' })[0].detail, /occurs in no file/);
+    const pkg = (text) => ({ expression: 'ISC', dir, files: [], emitted: [{ id: 'ISC', text: `\n${text}\n` }] });
+    assert.ok(packageCarries(dir, header));
+    assert.deepEqual(rules(pkg(header)), []);
+    // Control: a text the package does not carry is still a tool-supplied text, refused.
+    assert.deepEqual(rules(pkg('// Copyright 2099 Nobody.\n// Permission to use')), ['canonical-text']);
   } finally {
-    rmSync(dir, { recursive: true });
-    rmSync(join(ROOTDIR, rel));
+    rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('a ship of a file that is not a licence file is allowed only as a notice, which replaces nothing (rr-licence-texts-34, lens 2)', () => {
+  const ex = (id) => ({ ship: [{ id, path: 'Copyright.html', sha256: 'x' }] });
+  assert.match(exceptionFindings('a@1', ex('Apache-2.0'), '/nonexistent', {}).map((f) => f.detail).join(' '), /not a licence file/);
+  assert.ok(!exceptionFindings('a@1', ex('notice'), '/nonexistent', {}).some((f) => /not a licence file/.test(f.detail)));
+  assert.ok(!exceptionFindings('a@1', { ship: [{ id: 'Apache-2.0', path: 'LICENSE-APACHE', sha256: 'x' }] }, '/nonexistent', {}).some((f) => /not a licence file/.test(f.detail)));
 });

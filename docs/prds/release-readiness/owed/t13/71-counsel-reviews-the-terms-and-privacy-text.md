@@ -9,7 +9,7 @@
 
 ## What is owed
 
-Counsel reviews five things:
+Counsel reviews four things:
 - the finished `/terms/` and `/privacy/` text, which the website repository's legal-pages change
   adds;
 - the open counsel points that `owed/release-readiness/t13/69` names, among them whether
@@ -18,11 +18,7 @@ Counsel reviews five things:
   file. The proxd Linux bundle and the AppImage ship that file in full
   (`owed/release-readiness/t13/59`, ruling rr-licence-texts-17);
 - the gtk-rs crates' COPYRIGHT files, which name the LGPL for the GNOME libraries they bind
-  (rr-licence-texts-19, ratified by the operator under rr-licence-texts-26);
-- the licence check's scope: it does not judge the content of a package's own licence files,
-  which ship as the package carries them (getset 0.1.7 ships an unfilled MIT template as
-  carried), and ring 0.17.14's ISC notices from its source-file headers ship exactly as
-  extracted, 20 notices (rr-licence-texts-31, -32).
+  (rr-licence-texts-19, ratified by the operator under rr-licence-texts-26).
 
 ## Bounds
 

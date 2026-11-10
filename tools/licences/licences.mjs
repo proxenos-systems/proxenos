@@ -390,7 +390,6 @@ export function findings(pkg, exception = {}) {
   };
   const own = new Map(pkg.files.map((f) => [f.rel, norm(f.text)]));
   const emittedNorm = new Set(pkg.emitted.map((e) => norm(e.text)));
-  const licenceFiles = pkg.files.filter((f) => !isNoticeFile(f.name));
   const fromCheckedIn = new Set((exception.texts ?? []).map((t) => t.id));
 
   const nothingShips = pkg.emitted.filter((e) => !e.copyright).length === 0;
@@ -428,7 +427,10 @@ export function findings(pkg, exception = {}) {
   for (const e of pkg.emitted) {
     if (e.checkedIn || e.copyright || fromCheckedIn.has(e.id)) continue;
     const isOwn = [...own.values()].some((t) => t === norm(e.text));
-    if (isOwn || TOOL_TEXT_ALLOWED.has(e.id)) continue;
+    // A text the package carries verbatim in any of its files is its own: the
+    // generator's extract of a source-file notice, or a file a `ship` entry
+    // ships (rr-licence-texts-34).
+    if (isOwn || TOOL_TEXT_ALLOWED.has(e.id) || (pkg.dir && packageCarries(pkg.dir, e.text))) continue;
     // Not through add(): no waiver can clear it (rr-licence-texts-31).
     out.push({ key: pkg.key, rule: 'canonical-text', subject: e.id, detail: `${e.id}: the text shipped is none of the package's own files, and the tool supplies a text only for ${[...TOOL_TEXT_ALLOWED].join(' or ')}; ship the package's own file, or check in its upstream text` });
   }
@@ -466,24 +468,29 @@ export function findings(pkg, exception = {}) {
 }
 
 // Exception files must still be what was reviewed.
-// A checked-in file of extracted notices: an intro paragraph, then the
-// notices, each separated by a line of dashes.
-export const NOTICE_SEPARATOR = '\n\n----------------------------------------------------------------------\n\n';
-export function extractedNotices(text) {
-  const body = text.slice(text.indexOf('\n\n') + 2);
-  return body.split(NOTICE_SEPARATOR).map((n) => n.replace(/\n+$/, '')).filter(Boolean);
-}
-function packageHolds(dir, notice) {
+// Every file's text in a package folder, read once: the generator's extract
+// of a source-file notice (ring's ISC headers) counts as the package's own
+// text when it occurs verbatim in one of them (rr-licence-texts-34). target/,
+// node_modules/ and dot folders are skipped, as in scanPackage.
+const CONTENTS = new Map();
+function packageContents(dir) {
+  if (CONTENTS.has(dir)) return CONTENTS.get(dir);
+  const out = [];
   const walk = (d) => {
     for (const ent of readdirSync(d, { withFileTypes: true })) {
       if (ent.isDirectory()) {
         if (ent.name.startsWith('.') || ent.name === 'target' || ent.name === 'node_modules') continue;
-        if (walk(join(d, ent.name))) return true;
-      } else if (ent.isFile() && readFileSync(join(d, ent.name), 'utf8').includes(notice)) return true;
+        walk(join(d, ent.name));
+      } else if (ent.isFile()) out.push(readFileSync(join(d, ent.name), 'utf8'));
     }
-    return false;
   };
-  return existsSync(dir) && walk(dir);
+  if (dir && existsSync(dir)) walk(dir);
+  CONTENTS.set(dir, out);
+  return out;
+}
+export function packageCarries(dir, text) {
+  const t = text.replace(/^\n+|\n+$/g, '');
+  return t.length > 0 && packageContents(dir).some((x) => x.includes(t));
 }
 
 export function exceptionFindings(key, exception, pkgDir, pkg = {}) {
@@ -495,6 +502,12 @@ export function exceptionFindings(key, exception, pkgDir, pkg = {}) {
     out.push({ key, rule: 'exception', subject: 'version', detail: `its checked-in text is for version ${exception.version ?? '(none recorded)'}, not ${pkg.version}: review the new release's licence file` });
   }
   for (const s of exception.ship ?? []) {
+    // A file that is not a licence file (a COPYRIGHT-like or unclassified name)
+    // ships only as a notice: under a licence id it would replace that id's
+    // real text (rr-licence-texts-34, lens 2).
+    if (s.id !== 'notice' && !isLicenceFile(basename(s.path)) && basename(dirname(s.path)) !== 'LICENSES') {
+      out.push({ key, rule: 'exception', subject: s.path, detail: `ship ${s.path}: not a licence file, so it ships only under the id "notice", which replaces nothing` });
+    }
     const p = join(pkgDir, s.path);
     if (!existsSync(p)) out.push({ key, rule: 'exception', detail: `ship ${s.path}: missing` });
     else if (sha256(readFileSync(p)) !== s.sha256) out.push({ key, rule: 'exception', subject: s.path, detail: `ship ${s.path}: its bytes changed since review` });
@@ -503,14 +516,6 @@ export function exceptionFindings(key, exception, pkgDir, pkg = {}) {
     const p = join(ROOT, t.path);
     if (!existsSync(p)) out.push({ key, rule: 'exception', detail: `text ${t.path}: missing` });
     else if (sha256(readFileSync(p)) !== t.sha256) out.push({ key, rule: 'exception', detail: `text ${t.path}: sha256 changed` });
-    else if (t.extracted) {
-      // Notices checked in "exactly as extracted" from the package's own
-      // source files (rr-licence-texts-32): each must occur verbatim in a file
-      // of this package version, so a hand error in the copy fails closed.
-      for (const n of extractedNotices(readFileSync(p, 'utf8'))) {
-        if (!packageHolds(pkgDir, n)) out.push({ key, rule: 'exception', subject: t.path, detail: `text ${t.path}: a notice it holds occurs in no file of this package version: "${n.slice(0, 60)}…"` });
-      }
-    }
   }
   for (const [rule, subjects] of Object.entries(exception.waive ?? {})) {
     if (typeof subjects !== 'object' || subjects === null) {

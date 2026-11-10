@@ -159,7 +159,7 @@
 
 **[78](./78-the-release-jobs-sign-the-same-frontend-build-the-licence-texts-list.md)** the release jobs sign the same frontend build the licence texts list — Owed · hardening · low · cost.
 
-<!-- owed/release-readiness/t13/79: unfiled -->
+**[79](./79-the-licence-tools-latent-gaps-from-833s-last-review-rounds.md)** the licence tool's latent gaps from #833's last review rounds — Owed · hardening · low · cost.
 
 <!-- owed/release-readiness/t13/80: unfiled -->
 

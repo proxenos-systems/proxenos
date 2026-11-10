@@ -11,7 +11,8 @@
 # an OR branch in, and Apache-2.0 comes first on purpose. cargo-about misses the
 # APPENDIX-less LICENSE-APACHE most crates ship and falls back to the canonical
 # text, which is complete for Apache-2.0 because that licence names no holder.
-# The wrapper accepts that fallback for Apache-2.0 only (rr-licence-texts-6).
+# The wrapper accepts a generic fallback text only for Apache-2.0 and MPL-2.0,
+# whose texts name no holder (rr-licence-texts-6, -31).
 accepted = [
     "Apache-2.0",
     "MIT",
