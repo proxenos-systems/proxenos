@@ -161,7 +161,7 @@
 
 <!-- owed/release-readiness/t13/79: unfiled -->
 
-<!-- owed/release-readiness/t13/80: unfiled -->
+**[80](./80-a-deletion-request-misses-a-moved-subscribers-older-row.md)** a deletion request misses a moved subscriber's older row — Owed · defect · medium · later-phase.
 
 <!-- owed/release-readiness/t13/81: unfiled -->
 
@@ -182,5 +182,23 @@
 <!-- owed/release-readiness/t13/89: unfiled -->
 
 <!-- owed/release-readiness/t13/90: unfiled -->
+
+<!-- owed/release-readiness/t13/91: unfiled -->
+
+<!-- owed/release-readiness/t13/92: unfiled -->
+
+<!-- owed/release-readiness/t13/93: unfiled -->
+
+<!-- owed/release-readiness/t13/94: unfiled -->
+
+<!-- owed/release-readiness/t13/95: unfiled -->
+
+<!-- owed/release-readiness/t13/96: unfiled -->
+
+<!-- owed/release-readiness/t13/97: unfiled -->
+
+<!-- owed/release-readiness/t13/98: unfiled -->
+
+<!-- owed/release-readiness/t13/99: unfiled -->
 
 <!-- tracker:index:end -->
