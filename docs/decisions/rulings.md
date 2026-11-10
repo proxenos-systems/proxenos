@@ -84,6 +84,8 @@ Field meanings:
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
+| rr-licence-texts-30 | 2026-11-09 | Spent. Arbiter: the t13/59 PR's -29 ledger entry was approved with three fixes, and the narrow-delta round's placeholder fix bounded so each appendix heading exempts only its own licence's sample lines, once. | #833 |
+| rr-licence-texts-29 | 2026-11-09 | Operator: all ten findings of #833's narrow delta are fixed in one commit, each failing closed where it can, then read by one more narrow review delta over that commit and by one read with a single lens: find an input that passes silently. Arbiter's additions: the placeholder fix may not depend on position, and each silent-pass shaped fix gets a table row. [§](#rr-licence-texts-29--the-narrow-deltas-ten-findings-are-fixed-in-one-commit-with-one-more-delta) | #833 |
 | rr-licence-texts-28 | 2026-11-09 | Spent. Arbiter: the t13/59 PR's ledger entries for -25 and -26, and the changed -17, -19 and -22 entries, were approved with four fixes and five small ones. | #833 |
 | rr-licence-texts-27 | 2026-11-09 | Spent. Arbiter: the t13/59 PR's ledger entries for -22, -23 and -24 were approved with three fixes. | #833 |
 | rr-licence-texts-26 | 2026-11-09 | Operator: every COPYRIGHT file a shipped package carries is pinned by a checked-in sha256 after a person reads it, so a new or changed one fails the check and prints the line to paste; the licence-name list stays as a second signal, deciding which files also need a written reason; the twelve provisional waivers of rr-licence-texts-19 are ratified; built in #833 and read by its narrow delta. [§](#rr-licence-texts-26--every-shipped-copyright-file-is-pinned-by-sha256-and-the-twelve-waivers-are-ratified) | #833 |
@@ -530,6 +532,17 @@ Field meanings:
 - **Lands in:** #NNN
 - **Supersedes:** none | <id>
 -->
+
+### rr-licence-texts-29 — the narrow delta's ten findings are fixed in one commit, with one more delta
+
+- **Date:** 2026-11-09
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The narrow review delta over #833's delta-round commit found ten things in the licence tool, all latent. Two were rated MAJOR by doubt: the COPYRIGHT name allow-list skipped a notice spelled any other way, unread and unshipped; and the template-placeholder check stopped reading at a licence's first how-to-apply appendix, so an unfilled template after it passed. Others were of the same silent-pass shape: a nested generic file shipped as a single-licence npm package's text, an npm exemption that ignored whether the build bundles the package, and a template-text waiver keyed by an id rather than the file. The review cap was spent. Fix all in one commit with one more narrow delta, or record some as residuals?
+- **Decision:** The operator took the recommendation and both its conditions: all ten are fixed in one commit, each failing closed where it can (an unrecognised COPYRIGHT-like name at a package's root becomes a finding), and one more narrow review delta reads that commit, with one lens: find an input that passes silently. The review comment takes no brief, so the lens runs as one separate read-only read beside the delta (the coordinator's plan, confirmed by the arbiter, not ruled by the operator). The arbiter's additions: the placeholder fix may not depend on where the text sits (an unfilled template after a full Apache-2.0 text, appendix included, must fail, proved by a table row and a splice); the silent-pass shaped fixes each get a table row; and, carried over from rr-licence-texts-23 rather than restated by the operator, a further MAJOR returns to the operator.
+- **Why:** The operator gave no reasons of their own. The reasons on record are the arbiter's: there were five distinct silent passes among the ten findings, and three review rounds in a row each found one in the tool's matchers while the number of findings had not fallen (ten in each round). The arbiter also measured that a fixed window of lines after the appendix heading would miss the MAJOR's own case.
+- **Lands in:** #833
+- **Supersedes:** none
 
 ### rr-licence-texts-26 — every shipped COPYRIGHT file is pinned by sha256, and the twelve waivers are ratified
 

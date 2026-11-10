@@ -40,8 +40,9 @@ without a ruling when it:
 - adds a COPYRIGHT file's sha256 to `copyright_reviewed` after reading the file
   (rr-licence-texts-26); or
 - waives a `template-text` finding on the package's own licence file, which ships exactly as
-  the package carries it, hash-pinned. The waiver states that fact; nothing is invented.
-  Template text the tool itself supplies (a generic licence text) stays refused
+  the package carries it. The waiver is a file waiver, keyed by that file and pinned by its
+  sha256, and states that fact; nothing is invented. Template text the tool itself supplies
+  (a generic licence text) names no package file, so no waiver can clear it
   (rr-licence-texts-24).
 
 These go to the operator first:
@@ -80,6 +81,13 @@ These go to the operator first:
   bump. A file that also names a licence outside the package's expression, or grants terms the
   tool cannot classify, is a `foreign-terms` finding; its waiver is a file waiver, pinned by
   sha256.
+- A file at a package's root whose name starts "copyright" but which the tool does not read as
+  a notice (only COPYRIGHT or COPYRIGHTS, with no extension or a text one) is a
+  `copyright-unclassified` finding: read it, then ship it through `ship` or waive it
+  (rr-licence-texts-29).
+- An AND conjunct "X WITH Y" needs the exception's text too. cargo-about emits only X's text,
+  so such a crate fails `no-text` until an entry checks in the full text under the id
+  "X WITH Y" (`texts`), or ships a file of the package whose `replaces` names it.
 - Every runtime dependency in `app/package.json` is either in the build's bundled list or named
   under `npm_not_bundled` (rr-licence-texts-18). A CSS- or font-only package the build hook
   misses fails the check, as `unbundled-dependency`; a name the app no longer depends on fails

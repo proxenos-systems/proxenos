@@ -222,7 +222,10 @@
       ],
       "waive": {
         "template-text": {
-          "MIT": "getset 0.1.7's own LICENSE is GitHub's MIT template with the copyright line unfilled ('[year] [fullname]'); it is the crate's only licence file, and it ships as the crate carries it."
+          "LICENSE": {
+            "why": "getset 0.1.7's own LICENSE is GitHub's MIT template with the copyright line unfilled ('[year] [fullname]'); it is the crate's only licence file, and it ships as the crate carries it.",
+            "sha256": "002c2696d92b5c8cf956c11072baa58eaf9f6ade995c031ea635c6a1ee342ad1"
+          }
         }
       }
     },
