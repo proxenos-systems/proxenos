@@ -97,6 +97,8 @@ Field meanings:
 | rr-fc-version-floor-5 | 2026-11-10 | Spent. Arbiter: on #842's review delta, the byzantion/8.5 and byzantion/9.6 evidence runners' require-tier export (rr-fc-version-floor-3, in part) is withdrawn, since it recorded an absent or refused tier as a failed arm instead of deferred; the runners keep main's preflight, with a header comment naming the floor. | #842 |
 | rr-fc-version-floor-4 | 2026-11-10 | Spent. Arbiter: on #842's review, the Firecracker version check refuses a leading-zero patch (`v1.16.02`) and keeps refusing SemVer build metadata (`v1.16.2+build`); both shapes get table rows and a sentence in the predicate's doc, and the property test encodes the rule. Both shapes are hypothetical. | #842 |
 | rr-fc-version-floor-3 | 2026-11-10 | Partly superseded by rr-fc-version-floor-5. Arbiter: on #842's review, the byzantion/8.5 and byzantion/9.6 evidence runners go back to their coarse `v1.16.x` preflight and export `PROXENOS_REQUIRE_FIRECRACKER_TIER=1`, so the daemon's probe is the one floor rule and a VMM it refuses fails the run instead of deferring every arm. | #842 |
+| rr-owed-t13-81-3 | 2026-11-10 | Spent. Operator: approved owed t13/81's Blocking line and the PRD's DIST-12 line as worded. | #840 |
+| rr-owed-t13-81-2 | 2026-11-10 | Operator: owed t13/81 (a killed ssh leaves its mesh dial running on Unix) is filed at severity low and blocks Gate BETA for outside distribution (DIST-12): it is fixed before a macOS or Linux proxd bundle goes outside the PBC. [§](#rr-owed-t13-81-2--owed-t1381-blocks-gate-beta-for-outside-distribution) | #840 |
 | rr-fc-version-floor-1 | 2026-11-10 | Operator: the daemon's startup probe and `proxenos-doctor` raise the accepted Firecracker VMM floor to v1.16.2 now, and invariants.md's pin sentence states that floor beside the unchanged `v1.16.x` line, naming GHSA-48ww-rqpp-2mgm. Arbiter: a pre-release at the floor (`v1.16.2-dev`) is refused, and 1.17.x stays refused. [§](#rr-fc-version-floor-1--firecrackers-accepted-floor-is-v1162-and-the-invariants-say-so) | #842 |
 | rr-licence-texts-36 | 2026-11-09 | Operator: `ios/mesh-cert-ffi/build-ios.sh` refuses before building when cargo-about or node is missing; `PROXENOS_ALLOW_NO_LICENCES=1` opts out for a build that stays inside the PBC (CI's ios lane, the simulator tests). Arbiter: every run removes the script's own earlier XCFramework and generates the texts before building, so a run that cannot produce them leaves nothing to link. The real guard is an archive-time check the beta-branch Settings-page PR adds; until then the first external TestFlight cut is checked by hand. [§](#rr-licence-texts-36--llm-roots-build-refuses-without-its-licence-texts) | #836 |
 | rr-process-11-7 | 2026-11-09 | Spent. Arbiter: on #835's review delta, three ledger findings are fixed before merge rather than by later Correction lines: the -3 row records the summary line it approved, the rr-process-11 Decision names the commit that holds the approved wording and where its corrections are listed, and the -6 row follows; the delta's other findings were answered without a change. | #835 |
@@ -562,6 +564,17 @@ Field meanings:
 - **Lands in:** #NNN
 - **Supersedes:** none | <id>
 -->
+
+### rr-owed-t13-81-2 — owed t13/81 blocks Gate BETA for outside distribution
+
+- **Date:** 2026-11-10
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** File owed t13/81 (on Unix, an ssh to a `.mesh` host that dies without signalling its ProxyCommand leaves its `proxenos-ssh dial` running, holding the mesh stream and the target's session until the target next sends a byte or closes), and which gate does it block: none, Gate BETA for outside distribution, or Gate RELEASE?
+- **Decision:** File it as a defect at severity low. It blocks Gate BETA for outside distribution (DIST-12): it is fixed before a macOS or Linux proxd bundle, the artifacts that ship `proxenos-ssh` for Unix, goes outside the PBC. It does not gate the AppImage, the DMG, LLM Root or the Windows bundle.
+- **Why:** The operator picked this option and gave no reasons of their own; the builder and the arbiter had recommended no gate. The reason on record is the one the option was posed with: a beta tester whose ssh crashes would keep a hidden process holding a mesh stream, and nothing tells them.
+- **Lands in:** #840
+- **Supersedes:** none
 
 ### rr-fc-version-floor-1 — Firecracker's accepted floor is v1.16.2, and the invariants say so
 
