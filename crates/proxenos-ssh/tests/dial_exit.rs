@@ -13,8 +13,9 @@
 //! keep relaying (the "not a netcat" contract, future/0146), so the same rig
 //! pins both arms of the platform split. On Unix the driver then goes away
 //! entirely (owed release-readiness/t13/81): the read end of the dial's
-//! stdout pipe closes, nothing is signalled, and the dial must exit 255 and
-//! close its daemon connection on its own while the target stays silent.
+//! stdout pipe closes, nothing is signalled, and the dial must exit 255,
+//! print nothing, and close its daemon connection on its own while the
+//! target stays silent.
 
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -219,6 +220,13 @@ async fn stdin_eof_under_a_silent_target_ends_the_dial_on_windows_only() {
             Some(255),
             "on Unix, stdout's reader closing must end the dial (exit 255) within {BOUND:?}, \
              with the target silent: {status:?}, stderr {:?}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // Silent (rr-dial-leak-fix-3): this is every normal OpenSSH session's
+        // end too, so a line here would follow every ssh.
+        assert!(
+            out.stderr.is_empty(),
+            "the reader-gone end must be silent: stderr {:?}",
             String::from_utf8_lossy(&out.stderr)
         );
         tokio::time::timeout(BOUND, hung_up_rx)

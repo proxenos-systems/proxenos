@@ -9,14 +9,16 @@
 //! On Unix it KEEPS relaying after local stdin EOF: the wire has no
 //! half-close frame, and tearing down on EOF would discard the target's
 //! last bytes for a piped driver; the consequence for a manual driver is
-//! that `dial` is not a netcat (README, future/0146). Under OpenSSH the
-//! ProxyCommand is signalled at session end. An ssh that dies without
-//! signalling it (SIGKILL, a crash) is noticed through stdout instead: when
-//! stdout is a pipe and no process holds its read end any more (mio's
-//! write-closed readiness: `EPOLLERR` on Linux, kqueue `EV_EOF` on macOS),
-//! the relay ends, exit 255. Whichever process held that read end counts
+//! that `dial` is not a netcat (README, future/0146). The relay ends,
+//! silently with exit 255, when stdout is a pipe and no process holds its
+//! read end any more (mio's write-closed readiness: `EPOLLERR` on Linux,
+//! kqueue `EV_EOF` on macOS). At a normal exit OpenSSH closes that pipe
+//! before it signals the ProxyCommand (measured on macOS 2026-11-10), so
+//! this is the usual end of a session; it also ends, without waiting for
+//! the target, the dial of an ssh that was killed or crashed and signals
+//! nothing (owed t13/81). Whichever process held that read end counts
 //! (ssh, or under ControlPersist its mux master); the dial's parent is not
-//! consulted, so a healthy session is not cut (owed t13/81).
+//! consulted, so a healthy session is not cut.
 //!
 //! On Windows (2026-10-26, owed/gortyn/phase-8/04) local stdin EOF ENDS the
 //! relay. No signal reaches a ProxyCommand whose ssh.exe died, so EOF is the
@@ -299,34 +301,52 @@ async fn relay(conn: &mut Connection) -> i32 {
     // `relay_directions` dropped its sender before returning. Drain every
     // queued output chunk before interpreting the final `closed` frame, so
     // the process never exits ahead of bytes that preceded it on the wire.
-    match stdout_thread.join() {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => {
-            eprintln!("proxenos-ssh: stdout: {e}");
-            return EXIT_FAILURE;
-        }
-        Err(_) => {
-            eprintln!("proxenos-ssh: stdout worker panicked");
-            return EXIT_FAILURE;
-        }
+    let stdout = match stdout_thread.join() {
+        Ok(Ok(())) => StdoutEnd::Drained,
+        Ok(Err(e)) => StdoutEnd::Failed(e.to_string()),
+        Err(_) => StdoutEnd::Panicked,
+    };
+    let (code, line) = relay_exit(&end, &stdout);
+    if let Some(line) = line {
+        eprintln!("proxenos-ssh: {line}");
     }
+    code
+}
 
-    match end {
-        RelayEnd::Closed(closed) if closed.reason == CLOSE_EOF => EXIT_OK,
+/// How the stdout worker finished.
+enum StdoutEnd {
+    Drained,
+    Failed(String),
+    Panicked,
+}
+
+/// The exit code and the stderr line, if any, for how the relay ended and
+/// how the stdout worker finished. Pure, so a table pins it. The reader-gone
+/// end is SILENT, exit 255: OpenSSH closes the pipe before it signals the
+/// ProxyCommand at every normal exit, so it is the usual end of a Unix
+/// session, and a line there would follow every ssh (rr-dial-leak-fix-3). A
+/// worker write failing then is expected (its reader is gone), so its
+/// `Broken pipe` line is suppressed on that end only; the EPIPE end without
+/// the watch keeps its line, and a panic is always reported.
+fn relay_exit(end: &RelayEnd, stdout: &StdoutEnd) -> (i32, Option<String>) {
+    match (end, stdout) {
+        (_, StdoutEnd::Panicked) => (EXIT_FAILURE, Some("stdout worker panicked".into())),
+        (RelayEnd::ReaderGone, _) => (EXIT_FAILURE, None),
+        (_, StdoutEnd::Failed(e)) => (EXIT_FAILURE, Some(format!("stdout: {e}"))),
+        (RelayEnd::Closed(closed), StdoutEnd::Drained) if closed.reason == CLOSE_EOF => {
+            (EXIT_OK, None)
+        }
         // The driver's input ended (EOF or a read error): a finished
         // driver, not a fault (module docs).
-        RelayEnd::LocalEof => EXIT_OK,
-        RelayEnd::Closed(closed) => {
-            eprintln!(
-                "proxenos-ssh: relay closed: {} ({} B up, {} B down)",
+        (RelayEnd::LocalEof, StdoutEnd::Drained) => (EXIT_OK, None),
+        (RelayEnd::Closed(closed), StdoutEnd::Drained) => (
+            EXIT_FAILURE,
+            Some(format!(
+                "relay closed: {} ({} B up, {} B down)",
                 closed.reason, closed.bytes_up, closed.bytes_down
-            );
-            EXIT_FAILURE
-        }
-        RelayEnd::Failed(message) => {
-            eprintln!("proxenos-ssh: {message}");
-            EXIT_FAILURE
-        }
+            )),
+        ),
+        (RelayEnd::Failed(message), StdoutEnd::Drained) => (EXIT_FAILURE, Some(message.clone())),
     }
 }
 
@@ -336,10 +356,10 @@ enum RelayEnd {
     /// Windows only: local stdin input ended, EOF or a read error alike
     /// (module docs).
     LocalEof,
+    /// Unix only: no process holds the read end of stdout's pipe any more
+    /// (module docs). Silent, exit 255 (`relay_exit`).
+    ReaderGone,
 }
-
-/// The relay end when stdout's pipe has no reader left (Unix; module docs).
-const STDOUT_READER_GONE: &str = "ssh went away (stdout's reader closed)";
 
 /// Whether stdout's kind can report its reader gone: a pipe only. A file,
 /// `/dev/null`, a terminal or a socket arms nothing, which is the behaviour
@@ -478,7 +498,7 @@ async fn relay_directions(
         biased;
         end = &mut downstream => end,
         end = &mut upstream => end,
-        () = &mut reader_gone => RelayEnd::Failed(STDOUT_READER_GONE.into()),
+        () = &mut reader_gone => RelayEnd::ReaderGone,
     }
 }
 
@@ -610,6 +630,7 @@ mod relay_tests {
             RelayEnd::Failed(message) => assert_eq!(message, "stdout worker stopped"),
             RelayEnd::Closed(_) => panic!("the silent server never sent a closed frame"),
             RelayEnd::LocalEof => unreachable!("stdin EOF is not a relay end on Unix"),
+            RelayEnd::ReaderGone => panic!("no watch is armed here"),
         }
         release_tx.send(()).unwrap();
         server.await.unwrap();
@@ -656,6 +677,7 @@ mod relay_tests {
             }
             RelayEnd::Closed(_) => panic!("the server never sent a closed frame"),
             RelayEnd::LocalEof => unreachable!("stdin EOF is not a relay end on Unix"),
+            RelayEnd::ReaderGone => panic!("no watch is armed here"),
         }
         // `Disconnected` is reported only for an EMPTY queue whose senders
         // are gone: the oversize chunk was never queued.
@@ -721,6 +743,7 @@ mod relay_tests {
             RelayEnd::Closed(closed) => assert_eq!(closed.reason, CLOSE_EOF),
             RelayEnd::Failed(message) => panic!("exact-limit chunk refused: {message}"),
             RelayEnd::LocalEof => unreachable!("stdin EOF is not a relay end on Unix"),
+            RelayEnd::ReaderGone => panic!("no watch is armed here"),
         }
         server.await.unwrap();
     }
@@ -916,7 +939,8 @@ mod relay_tests {
             .expect("stdout's reader closing must end the relay while the target is silent")
             .unwrap();
         match end {
-            RelayEnd::Failed(message) => assert_eq!(message, STDOUT_READER_GONE),
+            RelayEnd::ReaderGone => {}
+            RelayEnd::Failed(message) => panic!("ended as a fault, not reader-gone: {message}"),
             RelayEnd::Closed(_) => panic!("the silent server never sent a closed frame"),
             RelayEnd::LocalEof => unreachable!("stdin EOF is not a relay end on Unix"),
         }
@@ -994,6 +1018,7 @@ mod relay_tests {
             RelayEnd::Closed(closed) => assert_eq!(closed.reason, CLOSE_EOF),
             RelayEnd::Failed(message) => panic!("ended under a live reader: {message}"),
             RelayEnd::LocalEof => unreachable!("stdin EOF is not a relay end on Unix"),
+            RelayEnd::ReaderGone => panic!("no watch is armed here"),
         }
         drop(reader);
         server.await.unwrap();
@@ -1014,6 +1039,94 @@ mod tests {
         let message = output_chunk_bound_error(CHUNK_MAX + 1).expect("one byte over must refuse");
         assert!(message.contains("65537 bytes"), "{message}");
         assert!(message.contains("maximum is 65536"), "{message}");
+    }
+
+    /// rr-dial-leak-fix-3: the reader-gone end is SILENT, exit 255, whatever
+    /// the stdout worker saw (bar a panic); every other end keeps the exit
+    /// and the line it had, the EPIPE end without the watch included.
+    #[test]
+    fn relay_exit_table() {
+        let closed = |reason: &str| {
+            RelayEnd::Closed(proto::SshClosed {
+                reason: reason.into(),
+                bytes_up: 1,
+                bytes_down: 2,
+            })
+        };
+        let broken = || StdoutEnd::Failed("Broken pipe (os error 32)".into());
+        let stopped = || RelayEnd::Failed("stdout worker stopped".into());
+        let rows = vec![
+            (
+                "reader gone",
+                RelayEnd::ReaderGone,
+                StdoutEnd::Drained,
+                EXIT_FAILURE,
+                None,
+            ),
+            (
+                "reader gone, its broken pipe suppressed",
+                RelayEnd::ReaderGone,
+                broken(),
+                EXIT_FAILURE,
+                None,
+            ),
+            (
+                "reader gone, a panic still reported",
+                RelayEnd::ReaderGone,
+                StdoutEnd::Panicked,
+                EXIT_FAILURE,
+                Some("stdout worker panicked"),
+            ),
+            (
+                "EPIPE end keeps the worker's line",
+                stopped(),
+                broken(),
+                EXIT_FAILURE,
+                Some("stdout: Broken pipe (os error 32)"),
+            ),
+            (
+                "worker stopped, drained",
+                stopped(),
+                StdoutEnd::Drained,
+                EXIT_FAILURE,
+                Some("stdout worker stopped"),
+            ),
+            (
+                "target eof",
+                closed(CLOSE_EOF),
+                StdoutEnd::Drained,
+                EXIT_OK,
+                None,
+            ),
+            (
+                "target eof, stdout failed",
+                closed(CLOSE_EOF),
+                broken(),
+                EXIT_FAILURE,
+                Some("stdout: Broken pipe (os error 32)"),
+            ),
+            (
+                "target error",
+                closed("error"),
+                StdoutEnd::Drained,
+                EXIT_FAILURE,
+                Some("relay closed: error (1 B up, 2 B down)"),
+            ),
+            (
+                "windows input end",
+                RelayEnd::LocalEof,
+                StdoutEnd::Drained,
+                EXIT_OK,
+                None,
+            ),
+        ];
+        for (what, end, stdout, code, line) in rows {
+            assert_eq!(
+                relay_exit(&end, &stdout),
+                (code, line.map(String::from)),
+                "{what}"
+            );
+        }
     }
 
     const UUID: &str = "6f2a1c3e-9b4d-4e8f-8a1b-2c3d4e5f6a7b";
