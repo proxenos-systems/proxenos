@@ -214,8 +214,9 @@ silently, until it merges `main`) — is tallied in `.git/panoptest/metrics/`
 mjolnir, whose trees have no `.git`, it goes to that tree's
 `.panoptest/metrics/` instead: outside this history, deleted by the next
 `remote-gate` promote (`rsync --delete`) or when `remote-sh` exits, and with
-no git there is no tree fingerprint, so every catch there reads
-`unverified` — quote only runs and instrument errors from a box.
+no git there is no tree fingerprint, so no catch there counts as a closure
+(`unverified`, or `caught_other_scope` from another scope) — quote only runs
+and instrument errors from a box.
 `panoptest metrics [--since DATE] [--json]` or MCP
 `get_metrics` reports runs by verdict, instrument errors by reason (runs that
 would have read green while measuring nothing), and mutation gaps:
@@ -227,7 +228,10 @@ not bugs prevented (that is the `Introduced-in:` trailer, CLAUDE.md).
 Strict `closed` matches the argv byte for byte, and a `mutants-diff` argv
 holds the `{diff}` path as passed (panoptest's `same_scope`, `src/metrics.rs`
 at 804cc6b; measured 2026-11-10): re-sweep from the SAME path string,
-regenerating the file in place when the fix moves its hunks, or a fix counts
+regenerating the file in place when the fix moves its hunks (keep it in an
+ignored path such as `.claude/`, or outside the tree: an unignored file in the
+tree is in the fingerprint, so regenerating it alone reads as a content
+change), or a fix counts
 only in `closed_any_scope` (a fix that moves the mutated line itself counts
 only there anyway: strict also needs the same line:col). This matters only
 in a tree with `.git` (mac-dev): on odin or mjolnir (no tree fingerprint)
