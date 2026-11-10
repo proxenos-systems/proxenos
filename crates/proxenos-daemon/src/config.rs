@@ -3232,8 +3232,8 @@ mod tests {
     }
 
     /// The bundled VMM's pinned release (assets/firecracker-vmm/fetch.sh)
-    /// must stay inside the line the startup probe accepts, or every bundle
-    /// would ship a VMM its own daemon refuses.
+    /// must pass the startup probe's version check (the pinned line and its
+    /// floor), or every bundle would ship a VMM its own daemon refuses.
     #[cfg(target_os = "linux")]
     #[test]
     fn bundled_firecracker_pin_is_inside_the_probe_line() {
@@ -3243,10 +3243,12 @@ mod tests {
             .find_map(|l| l.strip_prefix("FC_VERSION=\""))
             .and_then(|v| v.strip_suffix('"'))
             .expect("fetch.sh pins FC_VERSION=\"vX.Y.Z\"");
-        let line = proxenos_sandbox::backend::firecracker::FIRECRACKER_PINNED_VERSION_LINE;
-        assert!(
-            version.starts_with(line),
-            "fetch.sh pins {version}, outside the probe's {line}x line"
+        assert_eq!(
+            proxenos_sandbox::backend::firecracker::version_line_matches_pin(&format!(
+                "Firecracker {version}"
+            )),
+            Ok(()),
+            "fetch.sh pins {version}, which the startup probe's floor refuses"
         );
     }
 }

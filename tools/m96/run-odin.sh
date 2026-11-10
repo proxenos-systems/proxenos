@@ -44,9 +44,13 @@ FC_BIN="${PROXENOS_FIRECRACKER_BINARY:-$HOME/fc-spike/bin/firecracker}"
 GUEST_IMG="${PROXENOS_PREBUILT_FIRECRACKER_GUEST_IMAGE:-$HOME/fc-guest-out/proxenos-firecracker-guest.tar.zst}"
 [[ -x "$FC_BIN" ]] || { echo "error: firecracker binary not executable: $FC_BIN" >&2; exit 1; }
 fc_version="$("$FC_BIN" --version | head -1)"
+# The daemon's floor (FIRECRACKER_MIN_PATCH): v1.16.2 or a later v1.16.x. A
+# VMM below it would pass a bare v1.16.x check here, then every live arm would
+# defer on the absent tier; the probe's full rule (pre-release suffixes,
+# malformed lines) stays the daemon's, so a refusal it adds still defers loudly.
 case "$fc_version" in
-  *v1.16.*) ;;
-  *) echo "error: firecracker version pin mismatch (want v1.16.x): $fc_version" >&2; exit 1 ;;
+  *v1.16.[2-9]|*v1.16.[2-9][!0-9]*|*v1.16.[1-9][0-9]*) ;;
+  *) echo "error: firecracker version below the floor (want v1.16.2 or a later v1.16.x; assets/firecracker-vmm/fetch.sh fetches the pin): $fc_version" >&2; exit 1 ;;
 esac
 [[ -f "$GUEST_IMG" ]] || { echo "error: FC guest image missing: $GUEST_IMG" >&2; exit 1; }
 export PROXENOS_FIRECRACKER_BINARY="$FC_BIN"

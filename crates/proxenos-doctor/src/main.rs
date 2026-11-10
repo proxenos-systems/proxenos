@@ -329,12 +329,47 @@ fn virtualization(state_dir: Option<std::path::PathBuf>) -> Result<()> {
 }
 
 /// The pinned Firecracker release line the micro-VM tier requires
-/// (`--version` must carry it). Kept in lockstep with
+/// (`--version` must carry it, followed by a patch at or above
+/// [`FIRECRACKER_MIN_PATCH`]). Kept in lockstep with
 /// `proxenos_sandbox::backend::firecracker::FIRECRACKER_PINNED_VERSION_LINE`
 /// — this binary is deliberately backend-crate-free (the Windows-arm
 /// precedent), so the constant is duplicated rather than imported.
 #[cfg(target_os = "linux")]
 const FIRECRACKER_PINNED_VERSION_LINE: &str = "v1.16.";
+
+/// The lowest accepted patch of the pinned line: v1.16.0 and v1.16.1 carry
+/// CVE-2026-122192 / GHSA-48ww-rqpp-2mgm (fixed in v1.16.2). A LOCKSTEP COPY
+/// of `proxenos_sandbox::backend::firecracker::FIRECRACKER_MIN_PATCH`, whose
+/// doc says why our VMs do not meet the advisory's conditions; any work that
+/// adds snapshot restore, a balloon or virtio-mem re-opens it before it
+/// lands. `tier_texts_are_the_daemons` fails if the two drift.
+#[cfg(target_os = "linux")]
+const FIRECRACKER_MIN_PATCH: u32 = 2;
+
+/// Whether `--version`'s first line passes the floor: a LOCKSTEP COPY of the
+/// sandbox crate's `version_meets_floor` (the patch digits right after the
+/// pinned line, ended by the line's end, whitespace, or a `-` pre-release
+/// suffix that passes only above the floor). Both copies run
+/// `assets/firecracker-vmm/version-floor-cases.txt`.
+#[cfg(target_os = "linux")]
+fn firecracker_version_meets_floor(first: &str) -> bool {
+    let Some(at) = first.find(FIRECRACKER_PINNED_VERSION_LINE) else {
+        return false;
+    };
+    let rest = &first[at + FIRECRACKER_PINNED_VERSION_LINE.len()..];
+    let digits = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
+    let Ok(patch) = rest[..digits].parse::<u32>() else {
+        return false;
+    };
+    match rest[digits..].chars().next() {
+        None => patch >= FIRECRACKER_MIN_PATCH,
+        Some(c) if c.is_whitespace() => patch >= FIRECRACKER_MIN_PATCH,
+        Some('-') => patch > FIRECRACKER_MIN_PATCH,
+        Some(_) => false,
+    }
+}
 
 /// The remedy for a missing or wrong `firecracker` binary. A LOCKSTEP COPY of
 /// `proxenos_sandbox::backend::firecracker::FIRECRACKER_BINARY_REMEDY`, the
@@ -416,9 +451,10 @@ fn firecracker_binary_from_config(body: &str) -> Result<Option<String>> {
 
 /// The Linux probe body (byzantion/8.1): the two capability checks that gate the
 /// micro-VM tier — `/dev/kvm` opens read-write AND the pinned `firecracker` binary
-/// resolves and reports the pinned version line. On a capable host it prints `OK:`
-/// and exits 0; otherwise `FAIL:` with the remediation and exits 1. Self-contained
-/// (`std::fs` + a `--version` shell-out); no `proxenos-sandbox` dependency.
+/// resolves and reports a version at or above the pinned line's floor. On a
+/// capable host it prints `OK:` and exits 0; otherwise `FAIL:` with the
+/// remediation and exits 1. Self-contained (`std::fs` + a `--version`
+/// shell-out); no `proxenos-sandbox` dependency.
 #[cfg(target_os = "linux")]
 fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
     use std::process::Command as ProcCommand;
@@ -486,16 +522,19 @@ fn virtualization_linux(state_dir: Option<std::path::PathBuf>) -> Result<()> {
                 .next()
                 .unwrap_or_default()
                 .to_string();
-            if first.contains(FIRECRACKER_PINNED_VERSION_LINE) {
+            if firecracker_version_meets_floor(&first) {
                 println!("  firecracker `{}`: {first} (OK)", binary.display());
             } else {
                 println!(
-                    "  firecracker `{}`: {first:?} (version mismatch)",
+                    "  firecracker `{}`: {first:?} (version refused)",
                     binary.display()
                 );
                 failures.push(format!(
-                    "firecracker at `{}` reports {first:?}, but the pinned line is \
-                     {FIRECRACKER_PINNED_VERSION_LINE}x — {FIRECRACKER_BINARY_REMEDY}",
+                    "firecracker at `{}` reports {first:?}, but the micro-VM tier requires \
+                     {FIRECRACKER_PINNED_VERSION_LINE}{FIRECRACKER_MIN_PATCH} or a later \
+                     {FIRECRACKER_PINNED_VERSION_LINE}x (releases before \
+                     {FIRECRACKER_PINNED_VERSION_LINE}{FIRECRACKER_MIN_PATCH} carry \
+                     CVE-2026-122192 / GHSA-48ww-rqpp-2mgm) — {FIRECRACKER_BINARY_REMEDY}",
                     binary.display()
                 ));
             }
@@ -911,6 +950,46 @@ mod tests {
                 "{name} drifted from the daemon's copy"
             );
         }
+        let line = format!(
+            "pub const FIRECRACKER_PINNED_VERSION_LINE: &str = \"{FIRECRACKER_PINNED_VERSION_LINE}\";"
+        );
+        let floor = format!("pub const FIRECRACKER_MIN_PATCH: u32 = {FIRECRACKER_MIN_PATCH};");
+        for decl in [line, floor] {
+            assert!(
+                joined.contains(&decl),
+                "{decl} drifted from the daemon's copy"
+            );
+        }
+    }
+
+    /// The floor's table, shared with the sandbox crate's
+    /// `version_pin_accepts_the_line_and_refuses_others`: this binary's
+    /// lockstep copy of the predicate must give every row's verdict.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn firecracker_version_floor_matches_the_shared_table() {
+        let table = include_str!("../../../assets/firecracker-vmm/version-floor-cases.txt");
+        let (mut accepted, mut refused) = (0, 0);
+        for row in table
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        {
+            let (verdict, line) = row.split_once('\t').expect("`verdict<TAB>line`");
+            let want = match verdict {
+                "accept" => {
+                    accepted += 1;
+                    true
+                }
+                "refuse" => {
+                    refused += 1;
+                    false
+                }
+                other => panic!("unknown verdict {other:?} in {row:?}"),
+            };
+            assert_eq!(firecracker_version_meets_floor(line), want, "{line:?}");
+        }
+        assert!(accepted > 0 && refused > 0, "{accepted} / {refused}");
+        assert!(!firecracker_version_meets_floor(""));
     }
 
     /// Lockstep with the daemon's test of the same name: the bundled VMM's
@@ -925,8 +1004,10 @@ mod tests {
             .and_then(|v| v.strip_suffix('"'))
             .expect("fetch.sh pins FC_VERSION=\"vX.Y.Z\"");
         assert!(
-            version.starts_with(FIRECRACKER_PINNED_VERSION_LINE),
-            "fetch.sh pins {version}, outside the doctor's {FIRECRACKER_PINNED_VERSION_LINE}x line"
+            firecracker_version_meets_floor(&format!("Firecracker {version}")),
+            "fetch.sh pins {version}, which the doctor's floor refuses \
+             ({FIRECRACKER_PINNED_VERSION_LINE}{FIRECRACKER_MIN_PATCH} or a later \
+             {FIRECRACKER_PINNED_VERSION_LINE}x)"
         );
     }
 
