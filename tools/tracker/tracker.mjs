@@ -34,6 +34,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import process from 'node:process';
 import { FRAGMENT_DIR, lintChangelog, workspaceVersion } from '../release/changelog.mjs';
+import { PENDING_DIR, RULING_ID_RE, fragmentIds, fragmentNames, ledgerIds, lintRulingsFragments } from '../release/rulings-fold.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
@@ -1047,7 +1048,8 @@ async function cmdSync({ dryRun, expectClean }) {
 const CITE_SCOPE = ['CLAUDE.md', '.claude/rules', 'docs/architecture', 'docs/decisions'];
 // The rulings ledger's entries are immutable (its rule 3), so a later rename of a name one
 // cites could never be fixed there: it is a dated record, like the PRDs outside this scope
-// (operator ruling rr-rulings-ledger-30).
+// (operator ruling rr-rulings-ledger-30). Its pending fragments are the same entries before
+// the fold (rr-process-12).
 const CITE_EXCLUDE = new Set(['docs/decisions/rulings.md']);
 
 // CLAUDE.md is loaded into every agent session, so its checklist has a shape,
@@ -1241,7 +1243,12 @@ async function runCite(findings) {
   for (const entry of CITE_SCOPE) {
     if (entry.endsWith('.md')) docs.push(entry);
     // walkFiles joins with the platform separator; the exclusion is spelled with '/'.
-    else docs.push(...(await walkFiles(entry, ['.md'])).filter((rel) => !CITE_EXCLUDE.has(rel.split(path.sep).join('/'))));
+    else {
+      // A fragment is a direct child of pending/ (a nested path is refused by the fragment
+      // lint); the directory's README is the format spec and stays in scope.
+      docs.push(...(await walkFiles(entry, ['.md'])).map((rel) => rel.split(path.sep).join('/'))
+        .filter((rel) => !CITE_EXCLUDE.has(rel) && !(path.posix.dirname(rel) === PENDING_DIR && rel !== `${PENDING_DIR}/README.md`)));
+    }
   }
 
   const stats = { docs: docs.length, cited: 0, viaTest: 0, viaSymbol: 0, consts: 0, skipped: 0, enforcers: 0, tokens: 0 };
@@ -1431,6 +1438,7 @@ async function cmdLint() {
   await lintClaudeMdShape(findings);
   lintChangelog(REPO_ROOT, findings);
   await lintRulingsPrivacy(findings);
+  lintRulingsFragments(REPO_ROOT, findings);
   // The shape, changelog, index, owed, sync, rulings and context-footprint fixtures ride this
   // command so the CI docs-tracker job runs them; output is shown only when
   // one fails.
@@ -1440,7 +1448,7 @@ async function cmdLint() {
     ['node', ['--test', 'tools/tracker/index.test.mjs']],
     ['node', ['--test', 'tools/tracker/owed.test.mjs']],
     ['node', ['--test', 'tools/tracker/sync.test.mjs']],
-    ['node', ['--test', 'tools/tracker/rulings.test.mjs']],
+    ['node', ['--test', 'tools/tracker/rulings.test.mjs', 'tools/release/rulings-fold.test.mjs']],
     ['python3', ['-B', '-m', 'unittest', 'discover', '-s', 'tools/context-footprint', '-p', 'test_*.py']],
   ]) {
     try {
@@ -1452,7 +1460,7 @@ async function cmdLint() {
   }
   if (findings.length > 0) {
     report(findings);
-    console.error(`\ntracker lint: ${findings.length} finding(s) across ${SCOPES.join(', ')}, owed, cite, claude-md shape, changelog, rulings privacy`);
+    console.error(`\ntracker lint: ${findings.length} finding(s) across ${SCOPES.join(', ')}, owed, cite, claude-md shape, changelog, rulings privacy, rulings fragments`);
     process.exit(1);
   }
   console.log(`tracker lint: OK (${total} docs across ${SCOPES.join(', ')}; ${owedItems} owed item(s) in ${owed.length} phase dir(s))`);
@@ -1460,7 +1468,7 @@ async function cmdLint() {
   console.log('tracker claude-md shape: OK');
   const fragments = (await readdir(path.join(REPO_ROOT, FRAGMENT_DIR)).catch(() => [])).filter((n) => n !== 'README.md');
   console.log(`tracker changelog: OK (${fragments.length} fragment(s) in ${FRAGMENT_DIR}/)`);
-  console.log('tracker fixtures: OK (shape.test.mjs, changelog.test.mjs, index.test.mjs, owed.test.mjs, sync.test.mjs, rulings.test.mjs, tools/context-footprint/test_*.py)');
+  console.log('tracker fixtures: OK (shape.test.mjs, changelog.test.mjs, index.test.mjs, owed.test.mjs, sync.test.mjs, rulings.test.mjs, rulings-fold.test.mjs, tools/context-footprint/test_*.py)');
 }
 
 async function cmdCite() {
@@ -1523,30 +1531,23 @@ async function cmdTriage(target) {
 // ruling names it in a trailer, and the PR carrying the change adds the ruling's row, so
 // every trailer in a PR's range must be exactly one id with a summary-table row in the
 // ledger at the range's head (operator ruling rr-rulings-ledger-1; the strict grammar and
-// the head read are rr-rulings-ledger-9). A line that starts `Ruling:` but that git does
+// the head read are rr-rulings-ledger-9). The ledger is rulings.md plus every pending
+// fragment under docs/decisions/pending/, read as one (rr-process-12). A line that starts `Ruling:` but that git does
 // not parse as a trailer (in the body, or in a last paragraph mixed with prose) is refused
 // too (rr-rulings-ledger-28): the commit-msg hook accepts it, and git's trailer read would
 // never show it. History's few prose `Ruling:` lines sit outside every PR's range, so no
 // value is skipped or grandfathered.
-export const RULING_ID_RE = /^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*-\d+[a-z]?$/;
+export { RULING_ID_RE };
 const RULINGS_LEDGER = 'docs/decisions/rulings.md';
 
 // entries: [{ sha, value, outside? }] in log order (`outside`: a `Ruling:` line git did not
-// read as a trailer); ledgerText: the ledger at the range's head. Returns { findings, ids }.
-export function checkRulingTrailers(entries, ledgerText) {
-  // Rows come from the summary table alone (its header and separator, then every row up
+// read as a trailer); ledgerText: the ledger at the range's head; fragmentTexts: its pending
+// fragments there. Returns { findings, ids }.
+export function checkRulingTrailers(entries, ledgerText, fragmentTexts = []) {
+  // Rows come from each summary table alone (its header and separator, then every row up
   // to the first line that is not a table line), so an id-shaped first cell in any later
   // table never counts as a row.
-  const rows = new Set();
-  const lines = ledgerText.split('\n');
-  const header = lines.findIndex((l) => l.trim() === '| Id | Date | Decision | Lands in |');
-  if (header >= 0) {
-    for (const l of lines.slice(header + 2)) {
-      if (!l.startsWith('|')) break;
-      const m = l.match(/^\| ([^|\s]+) \|/);
-      if (m) rows.add(m[1]);
-    }
-  }
+  const rows = new Set([...ledgerIds(ledgerText), ...fragmentTexts.flatMap(fragmentIds)]);
   const findings = [];
   let ids = 0;
   for (const { sha, value, outside } of entries) {
@@ -1562,7 +1563,7 @@ export function checkRulingTrailers(entries, ledgerText) {
     }
     ids += 1;
     if (!rows.has(v)) {
-      findings.push(`${at}: Ruling: ${v} has no row in ${RULINGS_LEDGER} (an entry rides the PR that carries the ruling)`);
+      findings.push(`${at}: Ruling: ${v} has no row in ${RULINGS_LEDGER} or ${PENDING_DIR}/ (an entry rides the PR that carries the ruling)`);
     }
   }
   return { findings, ids };
@@ -1619,6 +1620,37 @@ export function readLedgerAt(head, cwd = REPO_ROOT) {
   return execFileSync('git', ['show', `${head}:${RULINGS_LEDGER}`], { cwd, maxBuffer: 64 * 1024 * 1024 }).toString();
 }
 
+// Every pending fragment at `head` as { name, text } (README.md aside); no pending/ there
+// is none.
+export function readFragmentsAt(head, cwd = REPO_ROOT) {
+  let names;
+  try {
+    // -z: an unquoted name, so a non-ASCII one reaches `git show` as spelled.
+    names = execFileSync('git', ['ls-tree', '-z', '--name-only', `${head}:${PENDING_DIR}`], { cwd, stdio: ['ignore', 'pipe', 'ignore'] }).toString();
+  } catch {
+    return [];
+  }
+  return names.split('\0').filter((n) => n.endsWith('.md') && n !== 'README.md')
+    .map((name) => ({ name, text: execFileSync('git', ['show', `${head}:${PENDING_DIR}/${name}`], { cwd, maxBuffer: 64 * 1024 * 1024 }).toString() }));
+}
+
+// A fragment already at `base` gains no id by `head` (operator ruling rr-process-12-6): the
+// fold names a fragment's PR from the commit that created it, so entries a later PR appended
+// would get the earlier PR's number. An in-place edit of an entry (rule 3) adds no id.
+export function checkFragmentReuse(baseFragments, headFragments) {
+  const findings = [];
+  for (const { name, text } of headFragments) {
+    const before = baseFragments.find((f) => f.name === name);
+    if (!before) continue;
+    const had = new Set(fragmentIds(before.text));
+    const added = fragmentIds(text).filter((id) => !had.has(id));
+    if (added.length > 0) {
+      findings.push(`${PENDING_DIR}/${name}: adds ${added.join(', ')} to a fragment already merged at the base; a PR's new entries go in a new fragment`);
+    }
+  }
+  return findings;
+}
+
 // Part of the ledger's rule 4 (no private values): a line holding an email, a
 // key/cert-shaped hex run, a Team-ID-shaped token, a home, private-.claude or tmp path,
 // or a chat or session link is refused (operator ruling rr-rulings-ledger-10). Times of
@@ -1649,12 +1681,20 @@ export function scanRulingsPrivacy(text) {
   return hits;
 }
 
-async function lintRulingsPrivacy(findings) {
-  const text = await readFile(path.join(REPO_ROOT, RULINGS_LEDGER), 'utf8').catch(() => null);
-  if (text === null) return;
-  const hits = scanRulingsPrivacy(text);
-  for (const h of hits) findings.push({ rel: RULINGS_LEDGER, line: h.line, msg: h.msg });
-  if (hits.length === 0) console.log(`tracker rulings privacy: OK (${text.split('\n').length} lines of ${RULINGS_LEDGER})`);
+// The ledger and its pending fragments (rr-process-12).
+export async function lintRulingsPrivacy(findings, root = REPO_ROOT) {
+  let lines = 0;
+  let hits = 0;
+  for (const rel of [RULINGS_LEDGER, ...fragmentNames(root).map((n) => `${PENDING_DIR}/${n}`)]) {
+    const text = await readFile(path.join(root, rel), 'utf8').catch(() => null);
+    if (text === null) continue;
+    lines += text.split('\n').length;
+    for (const h of scanRulingsPrivacy(text)) {
+      findings.push({ rel, line: h.line, msg: h.msg });
+      hits += 1;
+    }
+  }
+  if (hits === 0) console.log(`tracker rulings privacy: OK (${lines} lines of ${RULINGS_LEDGER} and ${PENDING_DIR}/)`);
 }
 
 // The whole check for one range, returning the exit code and the lines to print, so a
@@ -1669,8 +1709,16 @@ export function runRulings(base, head = 'HEAD', cwd = REPO_ROOT) {
       return { code: 2, out: [], err: [`tracker rulings: cannot resolve ${ref}`] };
     }
   }
+  // The reuse check reads the fragments, not the trailers, so it runs on every range; its
+  // findings lead every refusal below, and its own FAILED line ends it.
+  const headFragments = readFragmentsAt(head, cwd);
+  const reuse = checkFragmentReuse(readFragmentsAt(base, cwd), headFragments);
+  const reuseFailed = reuse.length > 0 ? [`tracker rulings: FAILED (${reuse.length} merged fragment(s) gained entries)`] : [];
   const entries = readRulingTrailers(base, head, cwd);
-  if (entries.length === 0) return { code: 0, out: ['tracker rulings: OK (no Ruling trailers in the range)'], err: [] };
+  if (entries.length === 0) {
+    if (reuse.length > 0) return { code: 1, out: [], err: [...reuse, ...reuseFailed] };
+    return { code: 0, out: ['tracker rulings: OK (no Ruling trailers in the range)'], err: [] };
+  }
   // A line outside the trailer block is refused without the ledger.
   let ledger = '';
   try {
@@ -1680,15 +1728,18 @@ export function runRulings(base, head = 'HEAD', cwd = REPO_ROOT) {
       code: 1,
       out: [],
       err: [
+        ...reuse,
         `${RULINGS_LEDGER} does not exist at ${head}, but the range carries ${entries.length} Ruling trailer(s)`,
         'tracker rulings: FAILED (no ledger to check the trailers against)',
+        ...reuseFailed,
       ],
     };
   }
-  const { findings, ids } = checkRulingTrailers(entries, ledger);
+  const { findings, ids } = checkRulingTrailers(entries, ledger, headFragments.map((f) => f.text));
   if (findings.length) {
-    return { code: 1, out: [], err: [...findings, `tracker rulings: FAILED (${findings.length} Ruling line(s) refused)`] };
+    return { code: 1, out: [], err: [...reuse, ...findings, `tracker rulings: FAILED (${findings.length} Ruling line(s) refused)`, ...reuseFailed] };
   }
+  if (reuse.length > 0) return { code: 1, out: [], err: [...reuse, ...reuseFailed] };
   const commits = new Set(entries.map((e) => e.sha)).size;
   return { code: 0, out: [`tracker rulings: OK (${ids} trailer id(s) in ${commits} commit(s))`], err: [] };
 }
@@ -1712,7 +1763,8 @@ USAGE
   node tools/tracker/tracker.mjs index    regenerate the README index regions in place
   node tools/tracker/tracker.mjs rulings <base> [<head>]
                                           every \`Ruling:\` trailer in base..head is one id with a row in
-                                          docs/decisions/rulings.md at head (CI: docs-tracker, PR and queue)
+                                          docs/decisions/rulings.md or a pending/ fragment at head, and no
+                                          fragment at base gains an id (CI: docs-tracker, PR and queue)
   node tools/tracker/tracker.mjs triage <track>/<phase>
                                           print one phase-owed dir's items and fates (the close triage)
   node tools/tracker/tracker.mjs sync [--dry-run] [--expect-clean]
