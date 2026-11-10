@@ -248,9 +248,13 @@ is what the operator sees when a dial is refused.
 
 On Unix, `dial` keeps relaying after local stdin EOF: the wire has no
 half-close frame, so dropping on EOF would discard the target's last
-bytes. Under OpenSSH the ProxyCommand's lifetime is signal-terminated at
-session end, so nothing lingers; a manual `proxenos-ssh dial … < file`
-does not exit on its own (`docs/future/0146`).
+bytes. Under OpenSSH the ProxyCommand is signalled at session end. If ssh
+dies without signalling it (SIGKILL, a crash), `dial` ends, exit 255, once
+no process holds the read end of its stdout pipe, whichever process held it
+(ssh, or under ControlPersist its mux master; the parent is not consulted).
+A manual `proxenos-ssh dial … < file` still does not exit when its input
+ends; on the local side only a stdout pipe losing its reader ends it
+(`docs/future/0146`).
 
 On Windows (since 2026-10-26, owed/gortyn/phase-8/04) local stdin EOF
 ends the relay, exit 0. No signal reaches a ProxyCommand whose ssh.exe

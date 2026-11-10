@@ -8,10 +8,15 @@
 //! (ssh owns the terminal; this process sees only ssh's transport bytes).
 //! On Unix it KEEPS relaying after local stdin EOF: the wire has no
 //! half-close frame, and tearing down on EOF would discard the target's
-//! last bytes for a piped driver. Under OpenSSH the ProxyCommand's lifetime
-//! is signal-terminated at session end, so nothing lingers; the consequence
-//! for a manual driver is that `dial` is not a netcat (README,
-//! future/0146).
+//! last bytes for a piped driver; the consequence for a manual driver is
+//! that `dial` is not a netcat (README, future/0146). Under OpenSSH the
+//! ProxyCommand is signalled at session end. An ssh that dies without
+//! signalling it (SIGKILL, a crash) is noticed through stdout instead: when
+//! stdout is a pipe and no process holds its read end any more (mio's
+//! write-closed readiness: `EPOLLERR` on Linux, kqueue `EV_EOF` on macOS),
+//! the relay ends, exit 255. Whichever process held that read end counts
+//! (ssh, or under ControlPersist its mux master); the dial's parent is not
+//! consulted, so a healthy session is not cut (owed t13/81).
 //!
 //! On Windows (2026-10-26, owed/gortyn/phase-8/04) local stdin EOF ENDS the
 //! relay. No signal reaches a ProxyCommand whose ssh.exe died, so EOF is the
@@ -254,9 +259,10 @@ fn daemon_error(e: proto::Error) -> anyhow::Error {
 /// The post-switch pump. Runs until the daemon's `closed` frame, the
 /// daemon closing the connection, a relay error, or ssh going away
 /// (stdout EPIPE: the writer thread's exit is raced against the daemon
-/// read, so it ends the relay at once even when the target is silent) —
-/// and on Windows the end of stdin input (EOF or a read error), which is
-/// NOT an end on Unix (module docs).
+/// read, so it ends the relay at once even when the target is silent), on
+/// Unix stdout's pipe losing its last reader (no write needed; module
+/// docs) — and on Windows the end of stdin input (EOF or a read error),
+/// which is NOT an end on Unix (module docs).
 async fn relay(conn: &mut Connection) -> i32 {
     let (stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(STDIN_QUEUE);
     std::thread::spawn(move || {
@@ -285,7 +291,11 @@ async fn relay(conn: &mut Connection) -> i32 {
         Ok(())
     });
 
-    let end = relay_directions(conn, stdin_rx, stdout_tx).await;
+    #[cfg(unix)]
+    let reader_gone = stdout_reader_gone(stdout_watch_fd());
+    #[cfg(not(unix))]
+    let reader_gone = std::future::pending::<()>();
+    let end = relay_directions(conn, stdin_rx, stdout_tx, reader_gone).await;
     // `relay_directions` dropped its sender before returning. Drain every
     // queued output chunk before interpreting the final `closed` frame, so
     // the process never exits ahead of bytes that preceded it on the wire.
@@ -328,6 +338,61 @@ enum RelayEnd {
     LocalEof,
 }
 
+/// The relay end when stdout's pipe has no reader left (Unix; module docs).
+const STDOUT_READER_GONE: &str = "ssh went away (stdout's reader closed)";
+
+/// Whether stdout's kind can report its reader gone: a pipe only. A file,
+/// `/dev/null`, a terminal or a socket arms nothing, which is the behaviour
+/// before owed t13/81: its measurements cover pipes only, and OpenSSH
+/// hands its ProxyCommand pipes.
+#[cfg(unix)]
+fn watches_reader_of(file_type: std::fs::FileType) -> bool {
+    use std::os::unix::fs::FileTypeExt as _;
+    file_type.is_fifo()
+}
+
+/// A close-on-exec dup of fd 1 when stdout is a pipe, else `None` (and on
+/// any error: the watch is then unarmed, as before owed t13/81).
+#[cfg(unix)]
+fn stdout_watch_fd() -> Option<std::os::fd::OwnedFd> {
+    use std::os::fd::AsFd as _;
+    let file = std::fs::File::from(std::io::stdout().as_fd().try_clone_to_owned().ok()?);
+    let kind = file.metadata().ok()?.file_type();
+    watches_reader_of(kind).then(|| file.into())
+}
+
+/// Completes once no process holds the read end of the pipe whose write
+/// end is `fd`; never for `None`, nor while a reader holds it, however full
+/// the pipe. The registration is tokio's pipe `Sender`: WRITE interest only,
+/// and the `_unchecked` constructor, because the checked one sets
+/// `O_NONBLOCK`, which is per open file and would turn the stdout worker's
+/// blocking writes into `WouldBlock` failures. The fd is never written
+/// (`watches_reader_of` already checked it is a pipe). Every wake that is
+/// not write-closed is cleared and awaited again: a wake per drained chunk,
+/// not a spin. Clearing goes through `try_io` returning `WouldBlock`, the
+/// one door tokio offers for it; it never clears a closed state (tokio keeps
+/// `WRITE_CLOSED` as final). A failed registration leaves the watch unarmed.
+#[cfg(unix)]
+async fn stdout_reader_gone(fd: Option<std::os::fd::OwnedFd>) {
+    use tokio::io::Interest;
+    use tokio::net::unix::pipe::Sender;
+    let Some(fd) = fd else {
+        return std::future::pending().await;
+    };
+    let Ok(watch) = Sender::from_owned_fd_unchecked(fd) else {
+        return std::future::pending().await;
+    };
+    loop {
+        let Ok(ready) = watch.ready(Interest::WRITABLE).await else {
+            return std::future::pending().await;
+        };
+        if ready.is_write_closed() {
+            return;
+        }
+        let _ = watch.try_io(|| Err::<(), _>(std::io::ErrorKind::WouldBlock.into()));
+    }
+}
+
 fn output_chunk_bound_error(size: usize) -> Option<String> {
     (size > CHUNK_MAX).then(|| {
         format!("relay: proxd sent an output chunk of {size} bytes; maximum is {CHUNK_MAX}")
@@ -337,10 +402,13 @@ fn output_chunk_bound_error(size: usize) -> Option<String> {
 /// Pump each relay direction independently. Output backpressure may stop
 /// further daemon reads (preserving frame order and a bounded queue), but it
 /// cannot stop stdin frames from being sent in the other direction.
+/// `reader_gone` completing ends the relay too: stdout's reader is gone
+/// (`stdout_reader_gone` on Unix; never on Windows).
 async fn relay_directions(
     conn: &mut Connection,
     mut stdin_rx: tokio::sync::mpsc::Receiver<Vec<u8>>,
     stdout_tx: tokio::sync::mpsc::Sender<Vec<u8>>,
+    reader_gone: impl Future<Output = ()>,
 ) -> RelayEnd {
     let (mut daemon_tx, mut daemon_rx) = conn.split();
     let upstream = async {
@@ -405,11 +473,12 @@ async fn relay_directions(
             }
         }
     };
-    tokio::pin!(upstream, downstream);
+    tokio::pin!(upstream, downstream, reader_gone);
     tokio::select! {
         biased;
         end = &mut downstream => end,
         end = &mut upstream => end,
+        () = &mut reader_gone => RelayEnd::Failed(STDOUT_READER_GONE.into()),
     }
 }
 
@@ -478,8 +547,9 @@ mod relay_tests {
         let (stdin_tx, stdin_rx) = tokio::sync::mpsc::channel(1);
         let (stdout_tx, mut stdout_rx) = tokio::sync::mpsc::channel(1);
         let stdout_probe = stdout_tx.clone();
-        let relay =
-            tokio::spawn(async move { relay_directions(&mut conn, stdin_rx, stdout_tx).await });
+        let relay = tokio::spawn(async move {
+            relay_directions(&mut conn, stdin_rx, stdout_tx, std::future::pending()).await
+        });
 
         tokio::time::timeout(PATIENCE, async {
             while stdout_probe.capacity() != 0 {
@@ -527,8 +597,9 @@ mod relay_tests {
         let (stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
         drop(stdin_tx);
         let (stdout_tx, stdout_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
-        let relay =
-            tokio::spawn(async move { relay_directions(&mut conn, stdin_rx, stdout_tx).await });
+        let relay = tokio::spawn(async move {
+            relay_directions(&mut conn, stdin_rx, stdout_tx, std::future::pending()).await
+        });
 
         drop(stdout_rx);
         let end = tokio::time::timeout(PATIENCE, relay)
@@ -572,9 +643,12 @@ mod relay_tests {
         let mut conn = Connection::connect(&socket).await.unwrap();
         let (_stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
         let (stdout_tx, mut stdout_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(STDOUT_QUEUE);
-        let end = tokio::time::timeout(PATIENCE, relay_directions(&mut conn, stdin_rx, stdout_tx))
-            .await
-            .expect("an oversize chunk must end the relay");
+        let end = tokio::time::timeout(
+            PATIENCE,
+            relay_directions(&mut conn, stdin_rx, stdout_tx, std::future::pending()),
+        )
+        .await
+        .expect("an oversize chunk must end the relay");
         match end {
             RelayEnd::Failed(message) => {
                 assert!(message.contains("65537 bytes"), "{message}");
@@ -629,8 +703,9 @@ mod relay_tests {
         let mut conn = Connection::connect(&socket).await.unwrap();
         let (_stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
         let (stdout_tx, mut stdout_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(STDOUT_QUEUE);
-        let relay =
-            tokio::spawn(async move { relay_directions(&mut conn, stdin_rx, stdout_tx).await });
+        let relay = tokio::spawn(async move {
+            relay_directions(&mut conn, stdin_rx, stdout_tx, std::future::pending()).await
+        });
 
         let chunk = tokio::time::timeout(PATIENCE, stdout_rx.recv())
             .await
@@ -647,6 +722,249 @@ mod relay_tests {
             RelayEnd::Failed(message) => panic!("exact-limit chunk refused: {message}"),
             RelayEnd::LocalEof => unreachable!("stdin EOF is not a relay end on Unix"),
         }
+        server.await.unwrap();
+    }
+
+    // owed t13/81: stdout's reader gone. Every pin below runs the watch on a
+    // pipe the TEST owns; the one real `fstat` + dup of fd 1 in `relay()`
+    // (`stdout_watch_fd`) goes unobserved by them — the process-wide line.
+
+    fn pipe() -> (std::io::PipeReader, std::os::fd::OwnedFd) {
+        let (reader, writer) = std::io::pipe().unwrap();
+        (reader, writer.into())
+    }
+
+    /// Fill the pipe until a write would block. Sets `O_NONBLOCK` on the
+    /// shared open file, harmless here: the watch never writes.
+    fn fill(writer: &std::os::fd::OwnedFd) -> usize {
+        rustix::fs::fcntl_setfl(writer, rustix::fs::OFlags::NONBLOCK).unwrap();
+        let chunk = [0u8; 4096];
+        let mut total = 0;
+        loop {
+            match rustix::io::write(writer, &chunk) {
+                Ok(n) => total += n,
+                Err(rustix::io::Errno::AGAIN) => return total,
+                Err(e) => panic!("fill: {e}"),
+            }
+        }
+    }
+
+    fn drain(reader: &mut std::io::PipeReader) {
+        use std::io::Read as _;
+        let mut buf = vec![0u8; 1 << 20];
+        let _ = reader.read(&mut buf).unwrap();
+    }
+
+    /// Long enough for the spawned watch to register and park.
+    const SETTLE: Duration = Duration::from_millis(50);
+
+    /// Only a pipe arms the watch; every other stdout kind keeps the
+    /// pre-t13/81 behaviour. A terminal is a character device, the
+    /// `/dev/null` row's kind.
+    #[test]
+    fn the_watch_arms_for_a_pipe_and_nothing_else() {
+        let kind =
+            |fd: std::os::fd::OwnedFd| std::fs::File::from(fd).metadata().unwrap().file_type();
+        let (_reader, writer) = pipe();
+        let dir = tempfile::tempdir().unwrap();
+        let file = std::fs::File::create(dir.path().join("out")).unwrap();
+        let (socket, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let cases = [
+            ("pipe", kind(writer), true),
+            ("regular file", kind(file.into()), false),
+            (
+                "character device (/dev/null)",
+                std::fs::metadata("/dev/null").unwrap().file_type(),
+                false,
+            ),
+            ("socket", kind(socket.into()), false),
+            (
+                "directory",
+                std::fs::metadata(dir.path()).unwrap().file_type(),
+                false,
+            ),
+        ];
+        for (what, file_type, armed) in cases {
+            assert_eq!(watches_reader_of(file_type), armed, "{what}");
+        }
+    }
+
+    /// The last reader's close is reported with no write: on an empty pipe
+    /// (Linux `EPOLLOUT|EPOLLERR`) and on a full one (`EPOLLERR` alone, a
+    /// dead ssh that left bytes unread), the watch registered and parked
+    /// first.
+    #[tokio::test]
+    async fn the_watch_fires_when_the_last_reader_closes_an_empty_or_full_pipe() {
+        for full in [false, true] {
+            let (reader, writer) = pipe();
+            if full {
+                assert!(fill(&writer) > 0);
+            }
+            let watch = tokio::spawn(stdout_reader_gone(Some(writer)));
+            tokio::time::sleep(SETTLE).await;
+            assert!(
+                !watch.is_finished(),
+                "full={full}: fired with a live reader"
+            );
+            drop(reader);
+            tokio::time::timeout(PATIENCE, watch)
+                .await
+                .unwrap_or_else(|_| panic!("full={full}: the reader's close was never reported"))
+                .unwrap();
+        }
+    }
+
+    /// A healthy reader is never mistaken for a gone one: writable edges from
+    /// a draining reader are cleared and awaited again, and a full pipe with
+    /// its reader alive (a slow ssh) reports nothing. Then the same watch
+    /// fires on the close, so the quiet is not an unarmed watch.
+    #[tokio::test]
+    async fn the_watch_stays_quiet_while_a_reader_holds_the_pipe() {
+        let (mut reader, writer) = pipe();
+        let feed = writer.try_clone().unwrap();
+        let watch = tokio::spawn(stdout_reader_gone(Some(writer)));
+        for _ in 0..3 {
+            fill(&feed);
+            drain(&mut reader);
+            tokio::time::sleep(SETTLE).await;
+            assert!(!watch.is_finished(), "a writable edge ended the watch");
+        }
+        fill(&feed);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(
+            !watch.is_finished(),
+            "a full pipe with a live reader ended the watch"
+        );
+        drop(reader);
+        tokio::time::timeout(PATIENCE, watch)
+            .await
+            .expect("the reader's close was never reported")
+            .unwrap();
+    }
+
+    /// The t13/81 leak, at the relay: a silent target, stdin at EOF (the
+    /// upstream future pending forever on Unix), the stdout worker ALIVE (so
+    /// the EPIPE end cannot fire) — only the reader's close is left to end
+    /// the relay, and it must.
+    #[tokio::test]
+    async fn relay_ends_when_stdout_s_reader_closes_under_a_silent_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let listener = Listener::bind(socket.clone(), dir.path().join("socket-path"))
+            .await
+            .unwrap();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            let (_, conn) = listener.accept().await.unwrap();
+            let _ = release_rx.await;
+            drop(conn);
+        });
+
+        let mut conn = Connection::connect(&socket).await.unwrap();
+        let (stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
+        drop(stdin_tx);
+        let (stdout_tx, _stdout_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
+        let (reader, writer) = pipe();
+        let relay = tokio::spawn(async move {
+            relay_directions(
+                &mut conn,
+                stdin_rx,
+                stdout_tx,
+                stdout_reader_gone(Some(writer)),
+            )
+            .await
+        });
+        tokio::time::sleep(SETTLE).await;
+        assert!(
+            !relay.is_finished(),
+            "the relay ended before the reader closed"
+        );
+        drop(reader);
+        let end = tokio::time::timeout(PATIENCE, relay)
+            .await
+            .expect("stdout's reader closing must end the relay while the target is silent")
+            .unwrap();
+        match end {
+            RelayEnd::Failed(message) => assert_eq!(message, STDOUT_READER_GONE),
+            RelayEnd::Closed(_) => panic!("the silent server never sent a closed frame"),
+            RelayEnd::LocalEof => unreachable!("stdin EOF is not a relay end on Unix"),
+        }
+        release_tx.send(()).unwrap();
+        server.await.unwrap();
+    }
+
+    /// future/0146's guarantee with the watch ARMED: stdin at EOF, the
+    /// target silent for a beat while writable edges pass through stdout's
+    /// pipe, and a reader still holding it — a later target byte still
+    /// reaches stdout and the relay goes on to the target's own close.
+    #[tokio::test]
+    async fn an_armed_watch_does_not_end_a_relay_whose_stdout_still_has_a_reader() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let listener = Listener::bind(socket.clone(), dir.path().join("socket-path"))
+            .await
+            .unwrap();
+        let (speak_tx, speak_rx) = tokio::sync::oneshot::channel::<()>();
+        let (close_tx, close_rx) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            let (_, mut conn) = listener.accept().await.unwrap();
+            speak_rx.await.unwrap();
+            conn.send(&proto::SshServerFrame {
+                body: Some(proto::ssh_server_frame::Body::OutputChunk(b"late".to_vec())),
+            })
+            .await
+            .unwrap();
+            close_rx.await.unwrap();
+            conn.send(&proto::SshServerFrame {
+                body: Some(proto::ssh_server_frame::Body::Closed(proto::SshClosed {
+                    reason: CLOSE_EOF.into(),
+                    bytes_up: 0,
+                    bytes_down: 4,
+                })),
+            })
+            .await
+            .unwrap();
+        });
+
+        let mut conn = Connection::connect(&socket).await.unwrap();
+        let (stdin_tx, stdin_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
+        drop(stdin_tx);
+        let (stdout_tx, mut stdout_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
+        let (mut reader, writer) = pipe();
+        let feed = writer.try_clone().unwrap();
+        let relay = tokio::spawn(async move {
+            relay_directions(
+                &mut conn,
+                stdin_rx,
+                stdout_tx,
+                stdout_reader_gone(Some(writer)),
+            )
+            .await
+        });
+        for _ in 0..3 {
+            fill(&feed);
+            drain(&mut reader);
+            tokio::time::sleep(SETTLE).await;
+        }
+        assert!(!relay.is_finished(), "the relay ended under a live reader");
+        speak_tx.send(()).unwrap();
+        let chunk = tokio::time::timeout(PATIENCE, stdout_rx.recv())
+            .await
+            .expect("the target's late byte never reached stdout")
+            .expect("the relay ended before the target's late byte");
+        assert_eq!(chunk, b"late");
+        assert!(!relay.is_finished(), "the relay ended under a live reader");
+        close_tx.send(()).unwrap();
+        match tokio::time::timeout(PATIENCE, relay)
+            .await
+            .unwrap()
+            .unwrap()
+        {
+            RelayEnd::Closed(closed) => assert_eq!(closed.reason, CLOSE_EOF),
+            RelayEnd::Failed(message) => panic!("ended under a live reader: {message}"),
+            RelayEnd::LocalEof => unreachable!("stdin EOF is not a relay end on Unix"),
+        }
+        drop(reader);
         server.await.unwrap();
     }
 }

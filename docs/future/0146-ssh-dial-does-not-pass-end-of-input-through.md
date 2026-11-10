@@ -3,7 +3,10 @@
 > **Status:** Open
 > **Kind:** limitation
 > **Blocking:** Not blocking OpenSSH, which ends a `ProxyCommand` at
-> session end. On Unix it blocks every other driver: `dial` keeps relaying
+> session end. On Unix, an ssh that dies without signalling its
+> `ProxyCommand` ends `dial` too, once no process holds the read end of its
+> stdout pipe (owed release-readiness/t13/81, 2026-11-10); stdin EOF still
+> does not. On Unix it blocks every other driver: `dial` keeps relaying
 > after its stdin reaches EOF, because the `proxenos/ssh/1` wire has no
 > half-close frame, so `dial` is not a netcat — a piped client (`… | dial
 > host`) never sees the far side close, and a tool that signals "done

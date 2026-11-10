@@ -11,7 +11,10 @@
 //! stdout before its stdin closes), and then never speaks. On Windows the
 //! dial must then exit 0 and close its daemon connection; on Unix it must
 //! keep relaying (the "not a netcat" contract, future/0146), so the same rig
-//! pins both arms of the platform split.
+//! pins both arms of the platform split. On Unix the driver then goes away
+//! entirely (owed release-readiness/t13/81): the read end of the dial's
+//! stdout pipe closes, nothing is signalled, and the dial must exit 255 and
+//! close its daemon connection on its own while the target stays silent.
 
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -203,9 +206,25 @@ async fn stdin_eof_under_a_silent_target_ends_the_dial_on_windows_only() {
             hung_up_rx.try_recv().is_err(),
             "on Unix the dial must still hold its daemon connection"
         );
-        child.kill().expect("stop the held dial");
-        let _ = child.wait();
+        // The driver dies without a signal (a SIGKILLed ssh): the last
+        // reader of the dial's stdout pipe goes away, and nothing else.
         drop(stdout);
+        let status = exited_within(&mut child, BOUND).await;
+        if status.is_none() {
+            let _ = child.kill();
+        }
+        let out = child.wait_with_output().expect("collect the dial's output");
+        assert_eq!(
+            status.and_then(|s| s.code()),
+            Some(255),
+            "on Unix, stdout's reader closing must end the dial (exit 255) within {BOUND:?}, \
+             with the target silent: {status:?}, stderr {:?}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        tokio::time::timeout(BOUND, hung_up_rx)
+            .await
+            .expect("the dial's exit must close its daemon connection")
+            .expect("the stub daemon ended without reporting");
         server.await.unwrap();
     }
 }
