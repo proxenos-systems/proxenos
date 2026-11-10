@@ -27,7 +27,7 @@ ios/mesh-cert-ffi/build-ios.sh    # → ios/mesh-cert-ffi/target/ProxenosMeshCer
 It also writes `target/THIRD-PARTY-LICENSES.txt`, the licence texts Root ships, and refuses
 before building without cargo-about and node to generate them (`cargo install --locked
 cargo-about --version 0.9.3 --features cli`). `PROXENOS_ALLOW_NO_LICENCES=1` lets a build that
-stays inside the PBC skip them (rr-licence-texts-36).
+stays inside the PBC skip them (rr-licence-texts-36); a build made that way has no texts beside its XCFramework, so it must not be archived for testers outside the PBC.
 
 The project links a **static file reference** —
 `../mesh-cert-ffi/target/ProxenosMeshCertFFI.xcframework` in

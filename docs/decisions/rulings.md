@@ -78,13 +78,13 @@ Field meanings:
 - **Correction:** a dated, appended note fixing a summary that misstates its
   source record (rule 3); the original text stays above it.
 - **Lands in:** the PR(s) that carry the change. For a ruling first applied
-  on a release branch: that PR, plus "reaches main with #836".
+  on a release branch: that PR, plus "reaches main with #NNN".
 
 ## Summary
 
 | Id | Date | Decision | Lands in |
 |---|---|---|---|
-| rr-licence-texts-36 | 2026-11-09 | Operator: `ios/mesh-cert-ffi/build-ios.sh` refuses before building when cargo-about or node is missing, so no XCFramework an archive could ship is built without LLM Root's licence texts; `PROXENOS_ALLOW_NO_LICENCES=1` opts out for a build that stays inside the PBC (CI's ios lane, the simulator tests). [§](#rr-licence-texts-36--llm-roots-build-refuses-without-its-licence-texts) | #836 |
+| rr-licence-texts-36 | 2026-11-09 | Operator: `ios/mesh-cert-ffi/build-ios.sh` refuses before building when cargo-about or node is missing; `PROXENOS_ALLOW_NO_LICENCES=1` opts out for a build that stays inside the PBC (CI's ios lane, the simulator tests). Arbiter: every run removes the script's own earlier XCFramework and generates the texts before building, so a run that cannot produce them leaves nothing to link. The archive-time check on the beta branch stays the real guard. [§](#rr-licence-texts-36--llm-roots-build-refuses-without-its-licence-texts) | #836 |
 | rr-licence-texts-35 | 2026-11-09 | Spent. Arbiter: the replace built under rr-licence-texts-34 was accepted as inside that ruling (ring without a clarification, the shared-slice pin for curve25519-dalek, the one dropped cargo-about diagnostic, the tag line in docs/build/release.md), and the fresh PR's ledger form was approved with four fixes. | #836 |
 | rr-licence-texts-34 | 2026-11-09 | Operator: the third-party licence texts come from cargo-about, run with --fail over each artifact's manifests under about.toml's accepted list and sha256-pinned clarifications naming crates' own licence files, plus each bundled npm package's root licence files; the checker, its exceptions, the checked-in texts, the COPYRIGHT handling, its tests and its splice suites go; a lapsed clarification is listed in CI's job summary and read at every tag, never failing a build; a runtime npm dependency missing from the full build's bundled list fails the check; a fresh PR from main, with #833 closed unmerged as its archive. The arbiter added the npm licence check and the README's statement of what ships. [§](#rr-licence-texts-34--the-licence-texts-come-from-plain-cargo-about-with-clarifications-and-the-checker-goes) | #836 |
 | rr-licence-texts-33 | 2026-11-09 | Spent. Arbiter: the t13/59 PR's -31 and -32 ledger entries were approved with three fixes; -32 stands with the corrected count of 20 notices, which the arbiter reports to the operator. | #833 |
@@ -535,18 +535,18 @@ Field meanings:
 - **Question:** <what was asked, self-contained>
 - **Decision:** <what was decided, paraphrased>
 - **Why:** <the deciding reason>
-- **Lands in:** #836
+- **Lands in:** #NNN
 - **Supersedes:** none | <id>
 -->
 
 ### rr-licence-texts-36 — LLM Root's build refuses without its licence texts
 
 - **Date:** 2026-11-09
-- **Decided by:** operator
+- **Decided by:** operator (refuse by default); arbiter (the order: remove, generate, then build)
 - **Status:** in force
 - **Question:** #836's review (finding F3) found that `ios/mesh-cert-ffi/build-ios.sh` only warned when cargo-about or node was missing, so a Root build could be archived without `THIRD-PARTY-LICENSES.txt`, unlike the DMG, the AppImage and the proxd bundles, which refuse by construction (rr-licence-texts-11, -12). The script is also run by CI's ios lane and `ios/tools/simulator-tests.sh`, neither of which has cargo-about. Should it refuse now, or keep warning until the beta-branch Settings-page PR refuses an archive without the texts?
-- **Decision:** It refuses now, before building anything, when cargo-about or node is missing. `PROXENOS_ALLOW_NO_LICENCES=1` opts out for a build that stays inside the PBC, as CI's ios lane and the simulator tests set, and `PROXENOS_REQUIRE_LICENCES=1` overrides that opt-out.
-- **Why:** The operator picked the builder's recommendation without further reasons of their own. The reason on record is the builder's: the XCFramework Root links comes out of this script, so refusing there blocks an archive without the texts by construction, instead of relying on a later PR or a manual check before the first external TestFlight build.
+- **Decision:** It refuses now, before building anything, when cargo-about or node is missing. `PROXENOS_ALLOW_NO_LICENCES=1` opts out for a build that stays inside the PBC, as CI's ios lane and the simulator tests set, and `PROXENOS_REQUIRE_LICENCES=1` overrides that opt-out. The builder's addition, approved by the arbiter as a reversible internal for the operator's veto: every run first removes the XCFramework at the script's own output path, `target/ProxenosMeshCertFFI.xcframework`, and the texts an earlier run left, then generates the texts before building. So a run that cannot produce them (missing tools, or a failed generation) refuses with nothing in `target/` for Xcode to link. Under the opt-out the texts are still generated when the tools are present, and a failure only warns.
+- **Why:** The operator picked the builder's recommendation without further reasons of their own. The reason on record is the builder's, as corrected before merge: the XCFramework Root links comes out of this script, so the refusal stops a build without the tools. It is not a guard by construction: Xcode links whatever XCFramework sits in `target/`, so one built by an opt-out run (the simulator tests, a CI-style build) can still be archived without its texts. The real guard is the archive-time check on the beta branch's Settings-page PR, and until it lands the first external TestFlight cut checks the archive for `THIRD-PARTY-LICENSES.txt` by hand (both carried by proxenos-cf).
 - **Lands in:** #836
 - **Supersedes:** none
 

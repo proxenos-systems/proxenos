@@ -14,8 +14,14 @@ const APP_DIR = dirname(fileURLToPath(import.meta.url))
 const JS_PACKAGES = resolve(APP_DIR, '../target/licences/app-js-packages.json')
 
 function bundledPackages() {
+  // Vite's resolved root, which asset names are relative to (APP_DIR unless
+  // the build runs from elsewhere with --config).
+  let root = APP_DIR
   return {
     name: 'proxenos-bundled-packages',
+    configResolved(config: { root: string }) {
+      root = config.root
+    },
     generateBundle(
       _options: unknown,
       bundle: Record<string, { type: string; moduleIds?: string[]; originalFileNames?: string[] }>,
@@ -31,8 +37,8 @@ function bundledPackages() {
         // An emitted asset (a font or image a package's CSS pulls in through
         // url()) names its source files: their package ships too.
         if (chunk.type === 'asset') {
-          // The bundler names them relative to the project root ("node_modules/x/a.woff2").
-          for (const f of chunk.originalFileNames ?? []) addPackageOf(resolve(APP_DIR, f))
+          // The bundler names them relative to the root ("node_modules/x/a.woff2").
+          for (const f of chunk.originalFileNames ?? []) addPackageOf(resolve(root, f))
           continue
         }
         if (chunk.type !== 'chunk') continue
