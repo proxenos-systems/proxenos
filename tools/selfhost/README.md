@@ -528,14 +528,17 @@ localStorage).
   always wins, and an empty one counts as unset). A Mac that holds another
   identity, or none, fails at the sign step before anything is swapped: import
   the identity or name one it holds. Two valid company Developer ID certificates
-  in one keychain make the name ambiguous; name one by its SHA-1. The first boot
-  triggers **one** "Always Allow" prompt; thereafter the stable signature is
-  recognized silently. A change of identity (a seat moving from another
-  Developer ID to this default) prompts once more on the first boot under the
-  new one. Approve it at once: while it is open, the 120 s health wait can roll
-  the update back. The approval helper's existing enrollment read `ready` after
-  such a change, measured on one Mac; if it reads `key_invalidated`, enroll
-  again ([`macos/proxenos-approval/README.md`](../../macos/proxenos-approval/README.md)).
+  in one keychain (an overlapping renewal) match the name twice; codesign is
+  documented to refuse such a name as ambiguous (not measured here), so name
+  one by its SHA-1. The first boot triggers **one** "Always Allow" prompt;
+  thereafter the stable signature is recognized silently. A change of identity
+  (a seat moving from another Developer ID to this default) prompts once more,
+  on the first boot under the new one. Approve that prompt outside `selfhost
+  update`, whose 120 s health wait can roll the update back while it is open:
+  boot the new proxd once in the foreground first, as the release-readiness
+  runbook does ([`docs/prds/release-readiness/README.md`](../../docs/prds/release-readiness/README.md),
+  W2 step 7). The approval helper keeps its identifier, `proxenos-approval`, and
+  its existing enrollment read `ready` after such a change, measured on one Mac.
   **Linux:** a running systemd `--user` manager (the default on a logged-in
   desktop session); `loginctl enable-linger $USER` if you want it up before
   login. No signing.

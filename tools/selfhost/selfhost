@@ -1291,7 +1291,7 @@ stamp() {
         # helper beside it too (identifier proxenos-approval, no entitlements)
         # and runs the helper check, so a mis-signed helper fails here.
         "$codesign_sh" "$build_dir/proxd" >/dev/null \
-            || die "codesign failed for $build_dir with PROXD_SIGN_ID='$PROXD_SIGN_ID'; the lines above name the cause. current, lkg and the running daemon are untouched, and the unsigned build left in $build_dir is neither current nor lkg, so nothing runs it. If the cause is the identity (missing from this Mac's keychain, or the name matching more than one: security find-identity -v -p codesigning), import it, or name exactly one this Mac holds: PROXD_SIGN_ID=<identity or its SHA-1> selfhost update; or sign ad-hoc with PROXD_SIGN_ID=- (the keychain then prompts on every update, and an open prompt can outlast the ${HEALTH_WAIT_SECS} s health wait, which rolls the update back)"
+            || die "codesign failed for $build_dir with PROXD_SIGN_ID='$PROXD_SIGN_ID'; the error above names the cause. The swap had not started: current, lkg and the service are as they were. If the cause is the identity (missing from this Mac's keychain, or the name matching more than one: security find-identity -v -p codesigning), import it, or re-run with PROXD_SIGN_ID set to exactly one identity this Mac holds (its name or SHA-1), or to - for ad-hoc (the keychain then prompts on every update, and an open prompt can outlast the ${HEALTH_WAIT_SECS} s health wait, which rolls the update back)"
     fi
     printf '%s' "$stamped"
 }
