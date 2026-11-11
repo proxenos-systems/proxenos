@@ -108,9 +108,17 @@ PROFILE="${SELFHOST_PROFILE:-release}"
 FEATURES="${SELFHOST_FEATURES:-}"
 KEEP="${SELFHOST_KEEP:-5}"
 # Default to STABLE signing (the whole point — keychain recognizes proxd across
-# updates, one "Always Allow" becomes permanent). Override PROXD_SIGN_ID to
-# change identity, or set it to '-' for ad-hoc.
-export PROXD_SIGN_ID="${PROXD_SIGN_ID:-Developer ID Application: Dustin Douglas (9ZFZ9363G2)}"
+# updates, one "Always Allow" becomes permanent), with the company's Developer
+# ID. The name carries no team ID: codesign matches an identity by a substring
+# of its name, and the "Developer ID Application:" prefix keeps it from also
+# matching the company's other certificate types. Two valid company Developer
+# ID certificates in one keychain (an overlapping renewal) match it twice, and
+# codesign is documented to refuse such a name as ambiguous (not measured
+# here); name one by its SHA-1 then. A Mac that lacks it fails at the sign
+# step, before anything is swapped. Override PROXD_SIGN_ID to change identity,
+# or set it to '-' for ad-hoc; a non-empty value always wins (an empty one
+# counts as unset).
+export PROXD_SIGN_ID="${PROXD_SIGN_ID:-Developer ID Application: Proxenos Systems PBC}"
 
 BUILT="$REPO_ROOT/target/$PROFILE/proxd"
 TEST_CLIENT="$REPO_ROOT/target/$PROFILE/proxenos-test-client"
@@ -1283,7 +1291,7 @@ stamp() {
         # helper beside it too (identifier proxenos-approval, no entitlements)
         # and runs the helper check, so a mis-signed helper fails here.
         "$codesign_sh" "$build_dir/proxd" >/dev/null \
-            || die "codesign failed for $build_dir"
+            || die "codesign failed for $build_dir with PROXD_SIGN_ID='$PROXD_SIGN_ID'; the error above names the cause. The swap had not started: current, lkg and the service are as they were. If the cause is the identity (missing from this Mac's keychain, or the name matching more than one: security find-identity -v -p codesigning), import it, or re-run with PROXD_SIGN_ID set to exactly one identity this Mac holds (its name or SHA-1), or to - for ad-hoc (the keychain then prompts on every update, and an open prompt can outlast the ${HEALTH_WAIT_SECS} s health wait, which rolls the update back)"
     fi
     printf '%s' "$stamped"
 }
