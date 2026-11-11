@@ -521,11 +521,13 @@ localStorage).
 
 ## Prerequisites
 
-- **macOS:** a **stable signing identity** in the keychain (default `Developer ID
-  Application: Dustin Douglas (9ZFZ9363G2)`; override with `PROXD_SIGN_ID`, or `-`
-  for ad-hoc, accepting per-rebuild keychain re-prompts). The first boot triggers
-  **one** "Always Allow" prompt; thereafter the stable signature is recognized
-  silently. **Linux:** a running systemd `--user` manager (the default on a
+- **macOS:** a **stable signing identity** in the keychain (default the company's
+  `Developer ID Application: Proxenos Systems PBC`; override with `PROXD_SIGN_ID`,
+  or `-` for ad-hoc, accepting per-rebuild keychain re-prompts; an explicit value
+  always wins). A Mac that holds another identity, or none, fails at the sign
+  step before anything is swapped: import the identity or name one it holds.
+  The first boot triggers **one** "Always Allow" prompt; thereafter the stable
+  signature is recognized silently. **Linux:** a running systemd `--user` manager (the default on a
   logged-in desktop session); `loginctl enable-linger $USER` if you want it up
   before login. No signing.
 - **A running inference engine, registered as a backend,** for inference to actually
@@ -550,7 +552,7 @@ target/release/proxenos-test-client --state-dir ~/.proxenos/selfhost/state \
 | Var | Default | Meaning |
 |---|---|---|
 | `SELFHOST_HOME` | `~/.proxenos/selfhost` | Root for `bin/`, `state/`, `logs/` |
-| `PROXD_SIGN_ID` | the stable Developer ID | Code-signing identity, **macOS only** (`-` = ad-hoc; ignored on Linux) |
+| `PROXD_SIGN_ID` | the company Developer ID | Code-signing identity, **macOS only** (`-` = ad-hoc; ignored on Linux) |
 | `SELFHOST_PROFILE` | `release` | `release` or `debug` (debug compiles faster) |
 | `SELFHOST_HTTP_LISTEN` | `127.0.0.1:8645` | Host endpoint address (written to `config.toml`) |
 | `SELFHOST_SMOKE_PORT` | `8646` | Throwaway port for the isolated smoke boot |

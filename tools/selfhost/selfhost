@@ -108,9 +108,13 @@ PROFILE="${SELFHOST_PROFILE:-release}"
 FEATURES="${SELFHOST_FEATURES:-}"
 KEEP="${SELFHOST_KEEP:-5}"
 # Default to STABLE signing (the whole point — keychain recognizes proxd across
-# updates, one "Always Allow" becomes permanent). Override PROXD_SIGN_ID to
-# change identity, or set it to '-' for ad-hoc.
-export PROXD_SIGN_ID="${PROXD_SIGN_ID:-Developer ID Application: Dustin Douglas (9ZFZ9363G2)}"
+# updates, one "Always Allow" becomes permanent), with the company's Developer
+# ID. The name carries no team ID: codesign matches an identity by a substring
+# of its name, and the "Developer ID Application:" prefix keeps it from also
+# matching the company's other identities. A Mac that lacks it fails at the
+# sign step, before anything is swapped. Override PROXD_SIGN_ID to change
+# identity, or set it to '-' for ad-hoc; an explicit value always wins.
+export PROXD_SIGN_ID="${PROXD_SIGN_ID:-Developer ID Application: Proxenos Systems PBC}"
 
 BUILT="$REPO_ROOT/target/$PROFILE/proxd"
 TEST_CLIENT="$REPO_ROOT/target/$PROFILE/proxenos-test-client"
@@ -1283,7 +1287,7 @@ stamp() {
         # helper beside it too (identifier proxenos-approval, no entitlements)
         # and runs the helper check, so a mis-signed helper fails here.
         "$codesign_sh" "$build_dir/proxd" >/dev/null \
-            || die "codesign failed for $build_dir"
+            || die "codesign failed for $build_dir with PROXD_SIGN_ID='$PROXD_SIGN_ID' (nothing was swapped; the running daemon is untouched). If that identity is not in this Mac's keychain (security find-identity -v -p codesigning), import it, or name one it holds: PROXD_SIGN_ID=<identity> selfhost update; or sign ad-hoc with PROXD_SIGN_ID=- (the keychain then prompts on every update, and an open prompt can outlast the ${HEALTH_WAIT_SECS} s health wait, which rolls the update back)"
     fi
     printf '%s' "$stamped"
 }
