@@ -165,7 +165,7 @@
 
 **[81](./81-a-killed-ssh-leaves-its-mesh-dial-running.md)** a killed ssh leaves its mesh dial running on Unix — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t13/82: unfiled -->
+**[82](./82-a-windows-dial-can-end-a-session-with-a-stdout-error-line.md)** on Windows a dial can end a session with a `stdout:` error line and exit 255 — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t13/83: unfiled -->
 
