@@ -167,9 +167,9 @@
 
 **[82](./82-a-windows-dial-can-end-a-session-with-a-stdout-error-line.md)** on Windows a dial can end a session with a `stdout:` error line and exit 255 — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t13/83: unfiled -->
+**[83](./83-adding-a-mesh-member-needs-its-private-keys-on-the-composing-machine.md)** adding a mesh member needs that member's private keys on the composing machine — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t13/84: unfiled -->
+**[84](./84-a-seat-started-on-lapsed-certs-stayed-unreachable-after-a-hot-installed-epoch.md)** a seat that started on lapsed certs stayed unreachable after a hot-installed epoch — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t13/85: unfiled -->
 
