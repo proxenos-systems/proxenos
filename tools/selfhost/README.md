@@ -27,8 +27,9 @@ So this daemon is a **fully separate artifact**:
   audit log, and discovery file) — survives binary updates.
 - **macOS: signed with a stable identity** (`Developer ID Application: …`, not
   ad-hoc), so the keychain recognizes proxd across updates — one "Always Allow"
-  becomes permanent. **Linux has no per-binary signing step** (the Secret Service
-  keys by service name, not binary identity), so the copy is run as-is.
+  becomes permanent, until the identity changes (see Prerequisites). **Linux has
+  no per-binary signing step** (the Secret Service keys by service name, not
+  binary identity), so the copy is run as-is.
 - **Fleet member** (2026-07-16, the ADR 0012 dogfood-topology decision): each
   selfhost is an ordinary phone-ceremonied member of the operator's fleet.
   Mesh is the workspace default since 2026-08-07 (the ADR 0015 addendum), so
@@ -523,13 +524,21 @@ localStorage).
 
 - **macOS:** a **stable signing identity** in the keychain (default the company's
   `Developer ID Application: Proxenos Systems PBC`; override with `PROXD_SIGN_ID`,
-  or `-` for ad-hoc, accepting per-rebuild keychain re-prompts; an explicit value
-  always wins). A Mac that holds another identity, or none, fails at the sign
-  step before anything is swapped: import the identity or name one it holds.
-  The first boot triggers **one** "Always Allow" prompt; thereafter the stable
-  signature is recognized silently. **Linux:** a running systemd `--user` manager (the default on a
-  logged-in desktop session); `loginctl enable-linger $USER` if you want it up
-  before login. No signing.
+  or `-` for ad-hoc, accepting per-rebuild keychain re-prompts; a non-empty value
+  always wins, and an empty one counts as unset). A Mac that holds another
+  identity, or none, fails at the sign step before anything is swapped: import
+  the identity or name one it holds. Two valid company Developer ID certificates
+  in one keychain make the name ambiguous; name one by its SHA-1. The first boot
+  triggers **one** "Always Allow" prompt; thereafter the stable signature is
+  recognized silently. A change of identity (a seat moving from another
+  Developer ID to this default) prompts once more on the first boot under the
+  new one. Approve it at once: while it is open, the 120 s health wait can roll
+  the update back. The approval helper's existing enrollment read `ready` after
+  such a change, measured on one Mac; if it reads `key_invalidated`, enroll
+  again ([`macos/proxenos-approval/README.md`](../../macos/proxenos-approval/README.md)).
+  **Linux:** a running systemd `--user` manager (the default on a logged-in
+  desktop session); `loginctl enable-linger $USER` if you want it up before
+  login. No signing.
 - **A running inference engine, registered as a backend,** for inference to actually
   route (see [Backends](#backends-selfhost_backends)). The daemon and endpoint serve
   `/v1/models` and `/healthz` even while it is down.

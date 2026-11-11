@@ -111,9 +111,13 @@ KEEP="${SELFHOST_KEEP:-5}"
 # updates, one "Always Allow" becomes permanent), with the company's Developer
 # ID. The name carries no team ID: codesign matches an identity by a substring
 # of its name, and the "Developer ID Application:" prefix keeps it from also
-# matching the company's other identities. A Mac that lacks it fails at the
-# sign step, before anything is swapped. Override PROXD_SIGN_ID to change
-# identity, or set it to '-' for ad-hoc; an explicit value always wins.
+# matching the company's other certificate types. Two valid company Developer
+# ID certificates in one keychain (an overlapping renewal) match it twice, and
+# codesign is documented to refuse such a name as ambiguous (not measured
+# here); name one by its SHA-1 then. A Mac that lacks it fails at the sign
+# step, before anything is swapped. Override PROXD_SIGN_ID to change identity,
+# or set it to '-' for ad-hoc; a non-empty value always wins (an empty one
+# counts as unset).
 export PROXD_SIGN_ID="${PROXD_SIGN_ID:-Developer ID Application: Proxenos Systems PBC}"
 
 BUILT="$REPO_ROOT/target/$PROFILE/proxd"
@@ -1287,7 +1291,7 @@ stamp() {
         # helper beside it too (identifier proxenos-approval, no entitlements)
         # and runs the helper check, so a mis-signed helper fails here.
         "$codesign_sh" "$build_dir/proxd" >/dev/null \
-            || die "codesign failed for $build_dir with PROXD_SIGN_ID='$PROXD_SIGN_ID' (nothing was swapped; the running daemon is untouched). If that identity is not in this Mac's keychain (security find-identity -v -p codesigning), import it, or name one it holds: PROXD_SIGN_ID=<identity> selfhost update; or sign ad-hoc with PROXD_SIGN_ID=- (the keychain then prompts on every update, and an open prompt can outlast the ${HEALTH_WAIT_SECS} s health wait, which rolls the update back)"
+            || die "codesign failed for $build_dir with PROXD_SIGN_ID='$PROXD_SIGN_ID'; the lines above name the cause. current, lkg and the running daemon are untouched, and the unsigned build left in $build_dir is neither current nor lkg, so nothing runs it. If the cause is the identity (missing from this Mac's keychain, or the name matching more than one: security find-identity -v -p codesigning), import it, or name exactly one this Mac holds: PROXD_SIGN_ID=<identity or its SHA-1> selfhost update; or sign ad-hoc with PROXD_SIGN_ID=- (the keychain then prompts on every update, and an open prompt can outlast the ${HEALTH_WAIT_SECS} s health wait, which rolls the update back)"
     fi
     printf '%s' "$stamped"
 }
