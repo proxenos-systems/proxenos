@@ -27,8 +27,9 @@ So this daemon is a **fully separate artifact**:
   audit log, and discovery file) — survives binary updates.
 - **macOS: signed with a stable identity** (`Developer ID Application: …`, not
   ad-hoc), so the keychain recognizes proxd across updates — one "Always Allow"
-  becomes permanent. **Linux has no per-binary signing step** (the Secret Service
-  keys by service name, not binary identity), so the copy is run as-is.
+  becomes permanent, until the identity changes (see Prerequisites). **Linux has
+  no per-binary signing step** (the Secret Service keys by service name, not
+  binary identity), so the copy is run as-is.
 - **Fleet member** (2026-07-16, the ADR 0012 dogfood-topology decision): each
   selfhost is an ordinary phone-ceremonied member of the operator's fleet.
   Mesh is the workspace default since 2026-08-07 (the ADR 0015 addendum), so
@@ -521,13 +522,28 @@ localStorage).
 
 ## Prerequisites
 
-- **macOS:** a **stable signing identity** in the keychain (default `Developer ID
-  Application: Dustin Douglas (9ZFZ9363G2)`; override with `PROXD_SIGN_ID`, or `-`
-  for ad-hoc, accepting per-rebuild keychain re-prompts). The first boot triggers
-  **one** "Always Allow" prompt; thereafter the stable signature is recognized
-  silently. **Linux:** a running systemd `--user` manager (the default on a
-  logged-in desktop session); `loginctl enable-linger $USER` if you want it up
-  before login. No signing.
+- **macOS:** a **stable signing identity** in the keychain (default the
+  company's `Developer ID Application: Proxenos Systems PBC`; override with
+  `PROXD_SIGN_ID`, or `-` for ad-hoc, accepting per-rebuild keychain re-prompts;
+  a non-empty value always wins, and an empty one counts as unset). A Mac that
+  holds another identity, or none, fails at the sign step before anything is
+  swapped: import the identity or name one it holds. Two valid company Developer
+  ID certificates in one keychain (an overlapping renewal) match the name twice;
+  codesign is documented to refuse such a name as ambiguous (not measured here),
+  so name one by its SHA-1. The first boot triggers **one** "Always Allow"
+  prompt; thereafter the stable signature is recognized silently. A change of
+  identity (a seat moving from another Developer ID to this default) can prompt
+  once more (one such prompt was seen on one Mac, by the operator's account), on
+  the first boot under the new one. Approve that prompt outside `selfhost
+  update`, whose 120 s health wait can roll the update back while it is open:
+  boot the new proxd once in the foreground first, as the release-readiness
+  runbook does
+  ([`docs/prds/release-readiness/README.md`](../../docs/prds/release-readiness/README.md),
+  W2 step 7). The approval helper keeps its identifier, `proxenos-approval`, and
+  its existing enrollment read `ready` after such a change, measured on one Mac.
+  **Linux:** a running systemd `--user` manager (the default on a logged-in
+  desktop session); `loginctl enable-linger $USER` if you want it up before
+  login. No signing.
 - **A running inference engine, registered as a backend,** for inference to actually
   route (see [Backends](#backends-selfhost_backends)). The daemon and endpoint serve
   `/v1/models` and `/healthz` even while it is down.
@@ -550,7 +566,7 @@ target/release/proxenos-test-client --state-dir ~/.proxenos/selfhost/state \
 | Var | Default | Meaning |
 |---|---|---|
 | `SELFHOST_HOME` | `~/.proxenos/selfhost` | Root for `bin/`, `state/`, `logs/` |
-| `PROXD_SIGN_ID` | the stable Developer ID | Code-signing identity, **macOS only** (`-` = ad-hoc; ignored on Linux) |
+| `PROXD_SIGN_ID` | the company Developer ID | Code-signing identity, **macOS only** (`-` = ad-hoc; ignored on Linux) |
 | `SELFHOST_PROFILE` | `release` | `release` or `debug` (debug compiles faster) |
 | `SELFHOST_HTTP_LISTEN` | `127.0.0.1:8645` | Host endpoint address (written to `config.toml`) |
 | `SELFHOST_SMOKE_PORT` | `8646` | Throwaway port for the isolated smoke boot |
