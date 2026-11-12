@@ -21,4 +21,4 @@ managed_suffixes = ["relay.beta.proxenos.systems"]
 # seat can reach a coordinator by it.
 [[mesh.coordinators]]
 endpoint_id = "0000000000000000000000000000000000000000000000000000000000000000"
-relay_url = "https://fsn1.relay.beta.proxenos.systems"
+relay_url = "https://usw1-1.relay.beta.proxenos.systems"

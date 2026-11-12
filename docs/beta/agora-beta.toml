@@ -17,20 +17,23 @@
 root_pub = "/etc/proxenos-agora-beta/root-pub.sec1"
 boot_snapshot = "/etc/proxenos-agora-beta/snapshot.bin"
 
-# The operational event stream: endpoint ids and root hashes, appended one
-# open-write-close per event, so a rename-based logrotate needs no signal.
-# Its retention is the runbook's rotation stanza (Part B, step B5).
-events_jsonl = "/var/lib/proxenos-agora-beta/events.jsonl"
+# events_jsonl is UNSET: the beta relay keeps no events file. Every relay
+# access event is also traced, at `debug` (crates/proxenos-agora/src/events.rs),
+# so the unit's RUST_LOG=info keeps them out of the journal (Part B, step B5:
+# memory only). Even at debug the journal prints only allow-listed fields, so
+# the ids stay out (crates/proxenos-agora/src/logging.rs); it adds the event's
+# kind and reason.
 
 [relay]
-http_bind = "0.0.0.0:3340"
+# Port 80, as on the production relay.
+http_bind = "0.0.0.0:80"
 
 # ACME TLS-ALPN-01 is agora's only TLS mode: it validates on :443 of the
 # address `domain` resolves to, so this relay needs a public IP whose :443
 # nothing else holds (Q1).
 [relay.tls]
 https_bind = "0.0.0.0:443"
-domain = "fsn1.relay.beta.proxenos.systems"
+domain = "usw1-1.relay.beta.proxenos.systems"
 contact = "<the ACME contact email, as on production>"
 prod_acme = true
 cache_dir = "/var/lib/proxenos-agora-beta/acme"
@@ -45,5 +48,5 @@ issuer_pubs = ["/etc/proxenos-agora-beta/issuer.pub"]
 # agora-beta's member transport secret from the B3 ceremony, 0600.
 [coordinator]
 transport_key = "/etc/proxenos-agora-beta/transport.key"
-relay_urls = ["https://fsn1.relay.beta.proxenos.systems"]
+relay_urls = ["https://usw1-1.relay.beta.proxenos.systems"]
 lan_discovery = false
