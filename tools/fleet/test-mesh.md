@@ -155,6 +155,12 @@ full re-pair costs the personal mesh nothing. Stood up 2026-09-30 for the
   (`test-client --state-dir <state> fleet status`) is the trusted source for a
   seat's installed epoch. A seat's installed grant seq is in its
   `grant_set_installed` log line.
+- **Except on a seat whose certificates had lapsed before the install:
+  restart proxd after it.** A seat that started after the lapse has an
+  empty membership (its `mesh_started` line reads `members=0`); one on
+  0.28.0 took a fresh epoch by hot install and stayed unreachable from both
+  peers until it was restarted. The precaution stands until
+  `owed/release-readiness/t13/84`'s measurement.
 - **Test grant ids carry a `test-` prefix.** `grant_use_ledger` is keyed by
   id, and a test id must never collide with a production one.
 - **The grant-set aging WARN fires on every fresh install** while the certs
