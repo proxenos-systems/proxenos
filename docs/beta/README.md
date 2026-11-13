@@ -8,7 +8,7 @@ section is short; read them all before you start.
 
 The beta runs on its own servers, with its own keys: an entitlement service at
 `entitlement.beta.proxenos.systems` and a relay at
-`fsn1.relay.beta.proxenos.systems`. Your beta mesh is not part of any
+`usw1-1.relay.beta.proxenos.systems`. Your beta mesh is not part of any
 production mesh. A beta pass doesn't work on a production relay, and a
 production pass doesn't work on a beta relay.
 
@@ -28,12 +28,11 @@ renew.
 | What | What's in it | Where it's kept | For how long |
 |---|---|---|---|
 | Your subscription or grant | your root's fingerprint (a hash of its public key), the grant's end date, and for a sandbox purchase Apple's transaction id and its status | the beta entitlement service's database | until the beta ends; the database is destroyed within 30 days after that |
-| The entitlement service's log | your root's fingerprint each time your machines fetch their daily pass, and Apple's notifications about your purchase; never your IP address, and the web proxy keeps no access log | the service's container log | at most about 7 days: the log is deleted weekly |
-| The web proxy's error log | your IP address, only if a request fails at the proxy (for example during the few seconds of the weekly restart) | the entitlement host's system journal | that host's journal retention, not yet confirmed |
+| The entitlement service's log | a note each time your machines fetch their daily pass, and one each time Apple sends a notification about your purchase. Neither names your root, your machines or your purchase; never your IP address, and the web proxy keeps no access log | the service's container log | at most about 7 days: the log is deleted weekly |
+| The web proxy's error log | your IP address, only if a request fails at the proxy (for example during the few seconds of the weekly restart) | the entitlement host's system journal, kept in memory only and never written to disk | at most about 8 days, or until the entitlement host restarts |
 | Who you are ↔ your root's fingerprint | your name or email beside your fingerprint | the operator's private notes, never the repository | until the beta ends |
 | The relay's memory | which meshes and machines are connected | memory only | while the relay runs |
-| The relay's event file | your machines' mesh ids and your root's fingerprint, each time one connects or is refused | a file on the relay host | rotated daily, seven old files kept: at most about 8 days |
-| The relay's system log | your machines' IP addresses beside their mesh ids | the relay host's system journal, kept in memory only and never written to disk | at most about 8 days, or until the relay host restarts |
+| The relay's system log | the relay's own status messages, and notes of connections it failed to set up. Your machines' IP addresses, their mesh ids and your root's fingerprint are not written there, though an error message is not filtered and could include an IP address or a mesh id | the relay host's system journal, kept in memory only and never written to disk | at most about 8 days, or until the relay host restarts |
 | TestFlight | your Apple identity as a tester, crash logs, and any feedback or screenshots you send | Apple | Apple's policy |
 
 **TestFlight sends crash reports and feedback to Apple.** That is Apple's

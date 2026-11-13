@@ -7,8 +7,10 @@
 
 [Unit]
 Description=Proxenos agora-beta: the beta ring's relay + coordinator
-Wants=network-online.target
-After=network-online.target
+# time-sync.target as on the production relay (a drop-in there): vouchers and
+# member certs are time-bound.
+Wants=network-online.target time-sync.target
+After=network-online.target time-sync.target
 
 [Service]
 User=proxenos

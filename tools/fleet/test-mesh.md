@@ -14,18 +14,28 @@ full re-pair costs the personal mesh nothing. Stood up 2026-09-30 for the
 
 ## Topology
 
-- **LAN-only.** Every ceremony is composed with `--lan-only`, so the signed
-  relay set is empty. There is no coordinator. Each seat sets
-  `lan_discovery = true` and finds peer addresses over mDNS.
-- **Static peers are required.** Dial targets come only from `[[mesh.peers]]`
-  and a coordinator's directory, and mDNS resolves addresses for a dial that
-  something else starts. So with no coordinator, every seat names each of its
-  peers by `endpoint_id` (no `relay_url`, no `direct_hints`). Without these
-  entries the seats start cleanly and never connect.
-- **Admin access is LAN ssh on :22, by FQDN,** not the mesh. The seats set
-  `serve_ssh = false` and `[grants] enforce = "off"`; the test mesh carries no
-  ssh and its grants are inert. A test mesh with no dialer can't be an admin
-  path, and a re-pair takes the whole mesh down.
+- **The beta ring's relay and coordinator (since W2, 2026-11-11).** The
+  signed relay set names the beta relay `usw1-1`
+  (`usw1-1.relay.beta.proxenos.systems`), and agora-beta, a member, is the
+  coordinator; the seats carry `docs/beta/seat-config.toml`'s tables with
+  agora-beta's endpoint id. The root is the LLM Root Beta app on the same
+  iPad (development-signed), re-rooted in W2's rehearsal. Each seat still
+  sets `lan_discovery = true` and finds LAN peers over mDNS. Before W2 the
+  mesh was LAN-only (`--lan-only`, an empty relay set, no coordinator).
+- **Static peers.** Dial targets come only from `[[mesh.peers]]` and a
+  coordinator's directory, and mDNS resolves addresses for a dial that
+  something else starts. The seats keep naming each peer by `endpoint_id`
+  (no `relay_url`, no `direct_hints`) from the LAN-only days; without a
+  coordinator they would be the only dial targets.
+- **Admin access is LAN ssh on :22, by FQDN,** not the mesh: a re-pair takes
+  the whole mesh down, so the mesh is never the admin path.
+- **frigg enforces grants and serves ssh; the others don't.** frigg sets
+  `serve_ssh = true` and `[grants] enforce = "on"`, and keeps them: it is a
+  standing grant-admission check (operator, W2). The grant set carries one
+  record, `test-ssh-frigg-from-saga-r1`: saga may ssh to frigg over the mesh,
+  until 2027-02-09. saga's key on frigg is restricted to one forced command
+  that prints a fixed word, and stays so. fulla and saga set
+  `serve_ssh = false` and `[grants] enforce = "off"`.
 - **Firewalls admit the peers explicitly.** iroh picks a random UDP port, and
   on the personal mesh the relay hole-punched around the host firewalls.
   - frigg's firewalld admits `mdns` plus UDP from the other seats' addresses.
@@ -115,11 +125,24 @@ full re-pair costs the personal mesh nothing. Stood up 2026-09-30 for the
 
 - **Re-sign before the certs lapse, or the test mesh goes dark.** Every
   ceremony re-mints every cert: at +30 days from an iPad build before
-  `future/0130`'s 2026-10-11 change, +90 days from one after it. A lapsed
-  test mesh harms nothing else. A certs-only ceremony looks like this:
+  `future/0130`'s 2026-10-11 change, +90 days from one after it (the W2
+  root's certs run to 2027-02-09T21:46:12Z). A cert lapse darkens the test
+  mesh and harms nothing outside it.
+- **frigg's grants run out separately, and a certs-only ceremony renews
+  neither date.** The test record `test-ssh-frigg-from-saga-r1` ends
+  2027-02-09T00:00:00Z; after it, saga's dial is refused at frigg. And the
+  installed grant set goes stale 90 days after it was signed
+  (2027-02-09T21:46:12Z for the W2 set; `[grants] max_set_staleness_secs`,
+  default 90 days, or the set's own refresh interval if shorter); after
+  that, under `enforce = "on"`, every new operation at frigg is refused. Only
+  a ceremony that carries a renewed grant manifest (`--grants`) moves either.
+- A certs-only ceremony keeps the relay set and leaves the grant plane
+  untouched (`--grants-none` composes the grants-untouched op,
+  `{"op":"none"}`, `spikes/iroh-mesh/src/bin/mesh_root.rs`):
   ```sh
   mesh-root compose-request --installed <installed snapshot> \
-    --existing <uuid> … --lan-only --grants-none --out request.json
+    --existing <uuid> … --relay 'usw1-1=https://usw1-1.relay.beta.proxenos.systems|us-west' \
+    --grants-none --out request.json
   ```
   Read the installed snapshot's uuids with `dump_members`.
 - **Install without a restart.** Copy the new file beside the old one, then

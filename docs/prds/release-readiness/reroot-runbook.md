@@ -137,7 +137,7 @@ never from memory.
 |---|---|---|---|
 | mac-dev | Thor console | selfhost launchd: `tools/selfhost/selfhost stop` / `start` | the selfhost state dir |
 | odin-dev | Odin console | selfhost systemd --user: `tools/selfhost/selfhost stop` / `start` | the selfhost state dir |
-| mjolnir | Mjolnir console | task `proxenos-seat`: `Stop-ScheduledTask -TaskName proxenos-seat`; then `Stop-Process -Force` the seat's runner, each `powershell.exe` whose `CommandLine` names `C:\Users\dustin\proxenos-seat\run-seat.ps1`; then `Stop-Process -Force` each `proxd.exe` whose `ExecutablePath` is under the seat's `bin\`; confirm that no runner and no proxd remains / `Start-ScheduledTask -TaskName proxenos-seat`, then confirm ONE runner with ONE proxd under it. The stop is seat-only, never a host-wide kill by name (`Stop-Process -Name proxd`, or every powershell). The task's chain is conhost → powershell `run-seat.ps1` → cmd → proxd (`../gortyn/results/transcripts/M8.4-mjolnir.txt`), and `run-seat.ps1` is a loop that starts proxd again 10 s after it exits. **The task stop ends only the conhost** (measured 2026-10-29 PDT, 2026-10-30 UTC, `results/transcripts/T1-02/`, `owed/release-readiness/t1/02`): the runner, its cmd and proxd all survive it, and a `Start-ScheduledTask` while that chain lives adds a second runner beside the first. After a kill of its proxd, the surviving runner logs one relaunch 10 s later and then nothing more; in the 3 such stops where the state lock was free and proxd.log was read, no proxd started from that relaunch (`T1-02/06-history.txt`, `07-proxd-log-windows.txt`). Why it dies there is not known, so the runner is ended explicitly rather than relied on. gortyn/8.5's as-built stop (`../gortyn/results/transcripts/M8.5/scripts/l3-install.ps1`) lacked this step. The kits refuse while `daemon.lock` is held (§8 step 2) | `C:\Users\dustin\proxenos-seat\state` (the same script; its log is `C:\Users\dustin\proxenos-seat\proxd.log`) |
+| mjolnir | Mjolnir console | task `proxenos-seat`: `Stop-ScheduledTask -TaskName proxenos-seat`; then `Stop-Process -Force` the seat's runner, each `powershell.exe` whose `CommandLine` names `C:\Users\dustin\proxenos-seat\run-seat.ps1`; then `Stop-Process -Force` each `proxd.exe` whose `ExecutablePath` is under the seat's `bin\`; confirm that no runner and no proxd remains / `Start-ScheduledTask -TaskName proxenos-seat`, then confirm ONE runner with ONE proxd under it. The stop is seat-only, never a host-wide kill by name (`Stop-Process -Name proxd`, or every powershell). The task's chain is conhost → powershell `run-seat.ps1` → cmd → proxd (`../gortyn/results/transcripts/M8.4-mjolnir.txt`), and `run-seat.ps1` is a loop that starts proxd again 10 s after it exits. **The task stop ends only the conhost** (measured 2026-10-29 PDT, 2026-10-30 UTC, `results/transcripts/T1-02/`, `owed/release-readiness/t1/02`): the runner, its cmd and proxd all survive it, and a `Start-ScheduledTask` while that chain lives adds a second runner beside the first. After a kill of its proxd, the surviving runner logs one relaunch 10 s later and then nothing more; in the 3 such stops where the state lock was free and proxd.log was read, no proxd started from that relaunch (`T1-02/06-history.txt`, `07-proxd-log-windows.txt`). Why it dies there is not known, so the runner is ended explicitly rather than relied on. gortyn/8.5's as-built stop (`../gortyn/results/transcripts/M8.5/scripts/l3-install.ps1`) lacked this step. The kits refuse while `daemon.lock` is held (§8 step 2). The same order was run on the test mesh's Windows seat in W2 (2026-11-11): right after `Stop-ScheduledTask` its runner and its proxd were both still running, as on mjolnir; each was ended by PID with `-Force`, the runner first, and a listing 3 s later showed neither. Take each PID from a `Get-CimInstance Win32_Process` listing, and check the runner's `CommandLine` names the seat's `run-seat.ps1` and proxd's `ExecutablePath` is under the seat's `bin\` before stopping it. Trust a listing only if it shows the reading session's own `powershell.exe` (its `$PID`): an empty listing is a broken query, not a stopped seat (a quoting slip in W2 produced one, and a count of 0 from it). A count is not the proof of stopped: the kit's `daemon.lock` check is. Where this order has run: on mjolnir by script over ssh (2026-11-10 PST, the seat update before W2: the task stop, then the runner and proxd by `Stop-Process -Force`, then a wait of up to 10 s until neither remained; it did not count between the task stop and the kills, so whether either outlived the task stop alone was not recorded there, and its listing was not checked for its own session); on the test mesh's Windows seat by hand over ssh, one line (2026-11-11); at mjolnir's console, not yet. | `C:\Users\dustin\proxenos-seat\state` (the same script; its log is `C:\Users\dustin\proxenos-seat\proxd.log`) |
 | agora | fsn1 | `systemctl restart proxenos-agora` — §10 only | `/etc/proxenos-agora/` |
 | pub | Thor | none (`coord-publish` CLI) — §11 only | `~/m24-artifacts/` |
 
@@ -151,7 +151,7 @@ Per proxd seat:
    copy first: `dump_members snapshot.bin > ~/reroot-evidence/dump-old.json`
    (once, from any seat). Record `revoked_device_uuids`: those members are
    still in `members[]` (the unfiltered view), but the new-root genesis
-   leaves them out by construction (§5.2) and `identity-map.sh` reports
+   leaves them out by construction (§5.1) and `identity-map.sh` reports
    them as not carried (§6). Nothing is stripped by hand.
 3. **The seat's resolved paths:** `config.toml` presence; `[mesh]`
    `root_pub_path` / `snapshot_path` and `[grants]` `set_path` overrides
@@ -232,27 +232,20 @@ Per proxd seat:
 ## 4. The new root, and the phone gate
 
 1. Install the PBC app (§2) and **Create root**. Record its fingerprint
-   ("Show root key QR + fingerprint"), and AirDrop its `root-pub.sec1` to the
-   Mac once the first export exists; until then the phone's displayed
-   fingerprint is the record.
-2. `NEW_HASH` = the full SHA-256 of the new `root-pub.sec1` (`shasum -a 256`);
-   `NEW_FP` = its first 16 hex. Record both, and the old pair
-   (`9ed016bec53df028…` for W3).
+   ("Show root key QR + fingerprint") as `NEW_FP`: the app shows the first
+   16 hex of the SHA-256 of its public key, in four groups of four. AirDrop
+   its `root-pub.sec1` to the Mac once the first export exists.
+2. `NEW_HASH` = the full SHA-256 of the new `root-pub.sec1` (`shasum -a
+   256`), after §5's first export; its first 16 hex must equal `NEW_FP`
+   (a mismatch: STOP). Record both, and the old pair (`9ed016bec53df028…`
+   for W3).
 3. **Gate, before every import from here on:** the app you are about to
    import on shows `NEW_FP`. The composer prints the OLD fingerprint on
    every `--new-root` run; if the phone in your hand shows that one, STOP.
 
-## 5. `comp add` the new root, then signing 1 (the genesis)
+## 5. Signing 1 (the genesis), then `comp add` the new root
 
-1. **On the entitlement box, BEFORE any seat moves** (W3: production; W2:
-   beta). Operator-run (`!` line):
-   ```sh
-   docker compose exec entitlementd proxenos-entitlementd comp add <NEW_HASH> --until never
-   ```
-   Check it mints: `curl -s https://<entitlement host>/v1/voucher -H
-   'content-type: application/json' -d '{"root_pub_sec1":"<130-hex of the
-   new root-pub.sec1>"}'` → 200. (Rehearsed on loopback, §15 step 5.)
-2. **Compose** from the installed snapshot (B4 §5's never-overwrite rule:
+1. **Compose** from the installed snapshot (B4 §5's never-overwrite rule:
    a fresh `--out` path):
    ```sh
    "$SPIKE/mesh-root" compose-request --installed <installed snapshot.bin> \
@@ -270,7 +263,7 @@ Per proxd seat:
    against §3's record. `--transition` is NOT the tool here: its
    request carries the installed epoch, and a fresh phone refuses it
    (`epochBehindFleet`).
-3. **Import on the NEW app** (§4's gate). EXPECT: the fresh root's
+2. **Import on the NEW app** (§4's gate). EXPECT: the fresh root's
    baseline (nothing signed yet; the test mesh's 2026-09-30 genesis went
    through this screen, test-mesh.md §Setup 4 **(verify)** — a fresh root
    that asks for "last signed" numbers is answered 0 and 0, because it has
@@ -278,17 +271,28 @@ Per proxd seat:
    per member, each with
    "Will enroll as …<uuid> · <words>" and "endpoint <8 hex>…"; the relay set
    as composed; the grant plane untouched.
-4. **The inventory check, at each member's seat, before signing.** For
+3. **The inventory check, at each member's seat, before signing.** For
    each row, at that seat: `proxenos-test-client fleet status | jq -r
    .endpoint_id` begins with the row's 8 hex. agora's row matches fsn1's
    coordinator key (its `endpoint_id` in `dump-old.json` under agora's old
    uuid), pub's matches `~/m24-artifacts/` (B4 §10). Record each row's
    "Will enroll as" uuid fragment and words (photo is fine). Edit the
    petnames to the names you use (they are phone-local).
-5. **Sign** (Touch ID / Face ID), **Share** the epoch-1 files back.
+4. **Sign** (Touch ID / Face ID), **Share** the epoch-1 files back.
    B4 §6's phantom class applies (a sign failure, then the retry refusing
    as already signed → a fresh `--out`, the next epoch); set `$G` to the
    epoch the phone signed (1 unless that happened).
+5. **On the entitlement box, after the first export and BEFORE any seat
+   moves** (§8; W3: production; W2: beta). `NEW_HASH` is §4 step 2's hash of
+   the `root-pub.sec1` that this export brings back; it does not exist
+   earlier. Operator-run (`!` line):
+   ```sh
+   docker compose exec entitlementd proxenos-entitlementd comp add <NEW_HASH> --until never
+   ```
+   (W3: `never`; W2 used a 90-day bound, Part A9's beta limit.)
+   Check it mints: `curl -s https://<entitlement host>/v1/voucher -H
+   'content-type: application/json' -d '{"root_pub_sec1":"<130-hex of the
+   new root-pub.sec1>"}'` → 200. (Rehearsed on loopback, §15 step 5.)
 
 ## 6. Offline check and the identity map (before ANY install)
 
@@ -309,7 +313,7 @@ and one-to-one on `endpoint_id` with an identical `capability_pubkey` and a
 fresh uuid for every member; its rows are `old_uuid new_uuid endpoint_id`,
 built from the verified snapshots and the preserved keys, never from
 petnames. **Words cross-check:** for every member, `verify_snapshot`'s
-`confirmation_words` for its new uuid equal the words recorded at §5.4.
+`confirmation_words` for its new uuid equal the words recorded at §5.3.
 
 ## 7. Signing 2 (epoch 2, grant seq 1), verified before any seat moves
 
@@ -459,9 +463,27 @@ While mac-dev is down, watch from odin-dev. Per seat, at its console:
      --grant-set ~/reroot-evidence/grant-set-1.bin --staged ~/reroot-stage-<seat>
    ```
    Windows: `reroot-kit.ps1 -Mode Switch -StateDir … -Kit … -RootPub … -Snapshot …
-   -GrantSet … -Staged …`, then fix ownership if the files were copied in
-   by another account (`icacls <seat dir> /setowner <seat user> /T /C /Q`;
-   proxd refuses keys it does not own).
+   -GrantSet … -Staged …`. On success it prints `switched; the cached
+   voucher is cleared. …` and sets no `$LASTEXITCODE` (W2 read it empty,
+   with `$?` True, on PowerShell 5.1); the `switched` line is the signal. A
+   refusal prints `reroot-kit: <reason>` on stderr and exits 1 (none was
+   seen on Windows in W2). Then read the custody of what it installed:
+   `(Get-Acl <file>).Owner` for the root-pub, the snapshot and the grant
+   set, `(Get-Acl <state>\mesh).Owner`, and `icacls <state>\mesh /T`. PASS:
+   the owner of `mesh\` and of each file is the seat's account, SYSTEM or
+   `BUILTIN\Administrators`, and `mesh\` and each file grant exactly the
+   seat's account and SYSTEM. proxd applies that rule to a file it trusts
+   and to the directory holding it, at every read it trusts
+   (`crates/proxenos-ipc/src/dir_custody.rs`), and refuses to read it
+   otherwise; an Administrators GRANT is refused even though an
+   Administrators OWNER is admitted. A wrong owner: `icacls <path>
+   /setowner <seat account>`; a wrong entry: `icacls <path> /reset`
+   (inherit the directory's entries; proxd's own refusal names this fix).
+   In W2 the kit ran over ssh as the seat's account and the three files came
+   out owned by `BUILTIN\Administrators`, with only the seat's account and
+   SYSTEM granted (inherited): admitted by that rule. At W3 the kit runs at
+   mjolnir's console as the seat's user; the owner there has not been
+   measured.
    It refuses before its first write unless the lock is free, the kit is
    this seat's and still matches it, the root differs, the snapshot and the
    grant set each CLAIM `--root-pub` as their authority (a root-binding
@@ -523,6 +545,21 @@ While mac-dev is down, watch from odin-dev. Per seat, at its console:
      task's first pass minted it under the new root) and `tier_expiry` is
      about 7 days out. fsn1 creates the new root's slot from that voucher while its
      configured slot is still the old root (rehearsed, §15 step 7).
+   - the first bind's lines, once per seat (W2, 2026-11-11, all three seats;
+     proxd 0.31.0 and 0.27.2): `relay voucher refreshed` at start; a few
+     seconds later `entitlement deny on a managed relay; forcing one voucher
+     refresh` and the rebind line (`managed relay gated and the fresh
+     credential is unpresentable on the live endpoint; rebinding`); a second
+     `relay voucher refreshed`, the forced one; and one `ERROR …
+     relay_recv_channel closed` about 3 s after the deny. Two refresh lines
+     and one deny per first bind is the normal shape; the rollback seat logged
+     it once for each forward bind. The Windows seat logged two of those ERROR
+     lines at its earlier first bind on the beta relay the same day. The seat
+     on 0.27.2 also logged about ten `WARN … The relay denied our
+     authentication (entitlement: missing voucher)` in the same seconds. No
+     deny came back through the next day's read. No cause is named for the
+     ERROR line. A deny after the rebind, or a `relay_recv_channel` ERROR
+     later than the first bind, is a failure: read it before going on.
 6. **Reissue the `state.db` references** through the owner-session RPCs
    (they need the running daemon): re-arm agent forwarding for the
    key-holding seat's NEW uuid (`proxenos-test-client cap arm-agent-forward
@@ -676,6 +713,11 @@ If the read-back fails: don't restart or reload. Re-run the two installs from
 keeps serving the old root from memory meanwhile, but an unplanned restart
 would boot on the bad files.
 
+After the relay's restart each seat dropped its coordinator connection about
+30 s later and reconnected within about 1.2 s (W2, all three seats, once
+each; two on proxd 0.31.0, one on 0.27.2, which also logged three
+relay-connection WARN lines at the restart itself). Expected once per seat.
+
 ## 11. Validation (B4 §10) and the phone backup
 
 - **pub:** `coord-publish` fetch-probe with pub's keys against fsn1 → `fetch
@@ -688,27 +730,68 @@ would boot on the bad files.
   (`owed/release-readiness/t8/01`). Check the vantage seat's log for
   `snapshot cert dropped: verification failed`
   (`behind_signer_at_least_secs`) and fix its clock; it heals on its own.
+  A relay's agora member reads presence `gone` on tag 98 while the seat's
+  coordinator connection to it is up: presence comes only from
+  presence-kind connections, and agora holds none (seen on the test mesh
+  and on production, 2026-11-11). Read the coordinator's `connected`, not
+  agora's presence.
 - Selfhost `lkg` is untouched by this runbook (no binary changed).
-- **D+1:** tomorrow's tag 98 shows `tier_expiry` advanced about a day on
-  every seat (the new root's comp row renewing).
+- **D+1:** read each seat's `tier_expiry` after its last restart of the
+  sitting and record it, with the daemon's start time, as the
+  before-figure. A seat fetches a voucher at start and then every
+  `[entitlement] refresh_secs` (default 86400), so its next scheduled
+  refresh is due about a day after the mint that figure implies. After
+  that, tag 98 shows `tier_expiry` moved to about a day past the
+  before-figure: the new root's comp row renewing, unattended (W2 read it
+  on all three seats, §15). A read before the refresh is due shows the
+  same figure and proves nothing. The read counts only from the same
+  daemon process as the before-figure; read it per platform. Linux: the
+  unit's `ActiveEnterTimestamp` (`systemctl --user show <unit> -p MainPID
+  -p ActiveEnterTimestamp`). macOS: the process's start time; in the
+  selfhost layout the daemon runs as `selfhost/bin/current`, so a match
+  on `proxd` finds nothing (`ps -axo pid,lstart,etime,comm | grep
+  "[s]elfhost/bin/current"`; `lstart` is local time). Windows: the proxd
+  whose path is under the seat's `bin\`, so a second `proxd.exe` on the
+  box is told apart (`Get-Process proxd | Where-Object { $_.Path -like
+  "<seat>\bin\*" } | Select-Object Id, StartTime, Path`; `StartTime` is
+  local time). Do not restart a seat to force a
+  mint: that shows the root mints, which §8 showed, not that the
+  scheduled renewal fires. A seat whose figure did not move is read for a
+  refusal or an unreachable service first.
 - **Phone backup NOW**, on the new app's baseline at `$E2` (B4 §11: restore
   only from a backup at the current epoch).
 
 ## 12. W3's mint cutoff, then W4's measured retirement
 
-After §11 passes end to end:
+The cutoff is a D+1 step, never the day of the switch: §11 has not passed
+until its D+1 read shows `tier_expiry` moving on every seat, and the
+removal is one-way. Then:
 
-1. **Stop old-root minting** on the entitlement box: `comp remove <OLD_HASH>`
-   (`!` line), then confirm no other active entitlement mints for it — a
-   `/v1/voucher` request with the old root's SEC1 key answers 404
-   `unknown_root` or 403 `subscription_inactive`, never 200 (rehearsed on
-   loopback, §15 step 11: 404).
+1. **Stop old-root minting** on the entitlement box: list the comp rows,
+   `comp remove <OLD_HASH>` (`!` line), and list them again (the new
+   root's row stays), then confirm no other active entitlement mints for
+   it — a `/v1/voucher` request with the old root's SEC1 key answers 404
+   `unknown_root` or 403 `subscription_inactive`, never 200, while the new
+   root's still answers 200 (rehearsed on loopback, §15 step 11: 404; and
+   on W2's beta service: 404). Send no old-root request before the
+   removal: a 200 there mints a fresh old-root voucher and moves the
+   horizon.
 2. **Record** the cutoff = the removal time plus the longest in-flight
-   request (the service's request timeout), the voucher horizon = cutoff +
-   the live voucher validity (7 days by default), and the relay's live
-   connection grace and sweep settings (`[relay.entitlement]`, 1 day of
-   grace by default) — read them from the live config (§3.6), not from
-   these defaults.
+   request. The service sets no request timeout of its own, so bound it from
+   the service's log where the build allows. A build from before
+   `future/0189`'s fix (production, until `future/0325`'s redeploy) names the
+   root on each mint line: read on the box, count and time only, the time of
+   the last old-root mint and that none follows the removal, with the new
+   root's mint count as the control, and record that time. A build that
+   carries the fix (the beta ring) names no root on its mint line, so its log
+   cannot date the last old-root mint: record the bound as unmeasured, not as
+   a number (W2 did, §15). The voucher horizon = the last old-root mint (or,
+   where that is unmeasured, the cutoff) + the voucher validity: 7 days, a
+   constant in the service, not config (clamped to the subscription's period
+   end + 48 h, which a comp row's `until` does not reach). And the relay's
+   live connection grace and sweep settings (`[relay.entitlement]`, 1 day of
+   grace by default) — read them from the live config (§3.6), not from these
+   defaults.
 3. **Delete the old personal-team app and each seat's kit** (W3's close,
    after steps 1 and 2; the kit is §3 step 5's directory). One-way; nothing
    after §10 needs them (operator, 2026-10-29).
@@ -809,3 +892,15 @@ composer path, both signings, the kits on frigg, fulla and saga, the
 rollback on one seat, and the beta relay's swap last, §10's digest check
 included (its first run on a relay). It answers
 `future/0067` (the rollback drill on a dedicated testing fleet).
+
+*As run, 2026-11-11 and 12:* the switch and the relay swap on 11-11; the
+D+1 read on 11-12 after each seat's refresh was due, each `tier_expiry`
+one day past its before-figure on the same process: frigg (Linux)
+2026-11-18T21:56:18Z → 2026-11-19T21:56:18Z, unit active since
+2026-11-11T21:56:13Z; fulla (macOS) 2026-11-18T21:54:01Z →
+2026-11-19T21:54:01Z, pid 4207 started 2026-11-11T21:53:54Z; saga
+(Windows) 2026-11-18T22:01:29Z → 2026-11-19T22:01:30Z, pid 4076 started
+2026-11-11T22:01:23Z. §12 on 11-12: the old test root's comp row was
+removed at 22:31:35Z; the old root's voucher request then answered 404 and
+the new root's 200; the in-flight bound unmeasured (the beta's mint line
+names no root).

@@ -13,12 +13,40 @@ ring's pieces:
 | Piece | Where | Name |
 |---|---|---|
 | Issuer key | `/srv/proxenos-beta/issuer.key` on the entitlement host | new, beta only |
-| entitlementd | `proxenos-entitlement-1`, compose project `entitlementd-beta` | `https://entitlement.beta.proxenos.systems` |
-| Relay | agora-beta on its own public IP (Part B) | `fsn1.relay.beta.proxenos.systems` |
+| entitlementd | `proxenos-entitlement-1`, compose project `entitlementd-beta` (W2: the dedicated `proxenos-entitlement-beta-1`, below) | `https://entitlement.beta.proxenos.systems` |
+| Relay | agora-beta on its own public IP (Part B) | `usw1-1.relay.beta.proxenos.systems` (relay set entry `usw1-1`, region `us-west`) |
 | App | LLM Root Beta, `systems.proxenos.Root.beta` | sandbox product `systems.proxenos.beta.relay.yearly` |
 
 The release-readiness PRD's §Rings and its data inventory and custody tables
 are the contract. This runbook must match them.
+
+### As run in W2: two dedicated US hosts
+
+W2 (2026-11-10 and 11) built the beta ring on two new Debian 13 hosts in
+Hetzner's US West location, not on the existing entitlement host and not on
+fsn1: `proxenos-entitlement-beta-1` for Part A and `proxenos-relay-beta-1`
+for Part B (B0a). Read Part A with these differences:
+- **Which host.** Part A's commands name the existing entitlement host's
+  address; W2 ran each of them on `proxenos-entitlement-beta-1`, and B4's
+  issuer-key copy reads from that host too (`<beta entitlement host>`).
+- **What a dedicated entitlement host does not have.** There is no
+  production beside the beta, so the lines that guard production do not
+  apply: the second compose project's naming rule still holds but nothing
+  else answers to the production name, A7's "below production's block"
+  becomes the whole Caddyfile (replacing the package's default `:80` site),
+  and the production `/healthz` checks (A6, A7) have nothing to check.
+- **What a fresh host needs first:** Debian's own `docker.io`, `docker-cli`,
+  `docker-compose`, `docker-buildx` and `caddy` packages, installed before
+  A2.
+- **Login:** password login is off from the first boot (a cloud-config
+  `ssh_pwauth: false` at create), and an `sshd_config.d` drop-in keeps sshd
+  key-only (`PasswordAuthentication no`, `KbdInteractiveAuthentication no`,
+  `PermitRootLogin prohibit-password`), checked with `sshd -T`.
+- **Memory for A2's on-host build:** the smallest host type needed a
+  temporary swapfile for the build. It was removed, and read back as gone,
+  before A3's `keygen`, so no swap holds the issuer key's pages.
+- **The entitlement host's journal** is set like B5's (memory only, seven
+  days), for the web proxy's error lines (Part D).
 
 **Before you start (W1 outputs):**
 - the beta App Store Connect key `entitlementd-beta`, downloaded once to
@@ -185,7 +213,10 @@ younger than 7 days, and the journal must show `ok`, never `FAILED`:
 ```
 
 If it failed, or the container is NOT RUNNING, run the recreate by hand
-(the line above the check) and fix the cause before the next Monday.
+(the line above the check) and fix the cause before the next Monday. On a
+host whose journal is memory only, the `weekly recreate ok` lines do not
+survive a reboot: the container's `created` time is then the evidence that
+lasts.
 
 **Undo:** delete `/etc/cron.d/entitlementd-beta-log`.
 
@@ -228,8 +259,10 @@ environment from the container's environment, so it needs no flags:
 ```
 
 Run the second line a few seconds after the first, with the token the first
-one printed. Expect Apple to report a successful delivery. **Undo:** clear
-the URL field.
+one printed. Expect Apple to report a successful delivery. Apple can take a
+while to see a newly saved URL: in W2 (measured once) it took between 11 and
+21 minutes, and the round trip answered error `4040007` until then. **Undo:**
+clear the URL field.
 
 ### A9. Comp grants
 
@@ -306,7 +339,7 @@ the alternative is a second IP on fsn1 (B0b). The operator rules before W2.
 
 ### B0a. A separate box (the default)
 
-A Hetzner cx22-class Debian 13 box in fsn1, named (and so with hostname)
+A small Debian 13 box (W2: Hetzner `cpx11` in US West), named (and so with hostname)
 `proxenos-relay-beta-1`: B5 checks that name before it deletes anything.
 Its firewall admits tcp/22, tcp/443 and the `http_bind` port. Create user
 `proxenos`, with no login shell:
@@ -324,16 +357,18 @@ narrow PRODUCTION's binds to the primary address. That is a production edit
 and restart, so stage its rollback first:
 
 ```
-! ssh root@178.105.149.60 'cp -a /etc/proxenos-agora/config.toml /root/agora-config.pre-beta-ip.toml'
+! ssh root@<fsn1> 'systemctl cat proxenos-agora | grep ExecStart'
 ```
 
-In `/etc/proxenos-agora/config.toml`, change `https_bind` and `http_bind`
+The `--config` path that line names is production's agora config (read it
+there; don't assume the file's name). Copy it to
+`/root/agora-config.pre-beta-ip.toml` with `cp -a`, then in it change `https_bind` and `http_bind`
 from `0.0.0.0:…` to `<primary IPv4>:…`, then `systemctl restart
 proxenos-agora`. Expect the B4 boot line (`boot-seeded slot loaded (hosted)
 members=… policy=Production`) and house seats rejoining within a minute.
 agora-beta's config then binds `<second IPv4>:443` and `<second IPv4>:<http
 port>`, and its unit runs beside production's. **Undo:** `install -o root
--m 0644 /root/agora-config.pre-beta-ip.toml /etc/proxenos-agora/config.toml
+-m 0644 /root/agora-config.pre-beta-ip.toml <production's config path>
 && systemctl restart proxenos-agora`, then detach the IP.
 
 The rest of Part B is the same for both options. On fsn1, user `proxenos`
@@ -345,12 +380,12 @@ and its `bin/` already exist; create only the config directory:
 
 ### B1. DNS
 
-`fsn1.relay.beta.proxenos.systems` A `<beta relay IP>`, DNS only. Its suffix
+`usw1-1.relay.beta.proxenos.systems` A `<beta relay IP>`, DNS only. Its suffix
 `relay.beta.proxenos.systems` is the beta seats' `managed_suffixes`, which
 is disjoint from production's `relay.proxenos.systems`.
 
 ```
-! dig +short fsn1.relay.beta.proxenos.systems @1.1.1.1
+! dig +short usw1-1.relay.beta.proxenos.systems @1.1.1.1
 ```
 
 **Undo:** delete the record.
@@ -401,18 +436,21 @@ R4's runbook lays it out:
    member:
 
    ```
-   ! cd ~/workspace/proxenos/spikes/iroh-mesh && target/debug/mesh-root compose-request --installed <installed test-mesh snapshot.bin> $(jq -r '.members[] | "--existing \(.device_uuid)"' ~/rr-beta-artifacts/installed.json) --new agora-beta --artifacts ~/rr-beta-artifacts --relay 'beta=https://fsn1.relay.beta.proxenos.systems|fsn1' --grants-none --out ~/rr-beta-artifacts/request.json
+   ! cd ~/workspace/proxenos/spikes/iroh-mesh && target/debug/mesh-root compose-request --installed <installed test-mesh snapshot.bin> $(jq -r '.members[] | "--existing \(.device_uuid)"' ~/rr-beta-artifacts/installed.json) --new agora-beta --mint agora-beta --artifacts ~/rr-beta-artifacts --relay 'usw1-1=https://usw1-1.relay.beta.proxenos.systems|us-west' --grants-none --out ~/rr-beta-artifacts/request.json
    ! jq '{existing: (.existing | length), new: (.new | length)}' ~/rr-beta-artifacts/request.json; jq .member_count ~/rr-beta-artifacts/installed.json
    ```
 
    Before the iPad signs, `existing` must equal `member_count`, and `new`
    must be `1`.
 
-   This writes `agora-beta.secret` (the transport key, 0600) and
-   `agora-beta.endpoint-id` into `~/rr-beta-artifacts`. Record the endpoint
+   `--mint` states that agora-beta's keys are new (the composer refuses a
+   `--new` without `--mint` or `--adopt`). This writes `agora-beta.secret`
+   (the transport key, 0600), `agora-beta.capability.key` (0600; nothing on
+   the relay reads it) and `agora-beta.endpoint-id` into
+   `~/rr-beta-artifacts`. Record the endpoint
    id: it fills the seat snippet's `[[mesh.coordinators]] endpoint_id`.
 3. **Sign on the iPad.** The review shows one "New machine" row
-   (agora-beta), the relay set changing from empty to `beta`, and the grant
+   (agora-beta), the relay set changing from empty to `usw1-1`, and the grant
    plane untouched. Verify the snapshot offline before installing it
    anywhere:
 
@@ -448,13 +486,12 @@ it is already installed, the next ceremony composes `--lan-only` again.
 ! scp ~/rr-beta-artifacts/agora-beta.secret root@<beta relay IP>:/etc/proxenos-agora-beta/transport.key
 ! scp <test-mesh root-pub.sec1> root@<beta relay IP>:/etc/proxenos-agora-beta/root-pub.sec1
 ! scp <new snapshot.bin> root@<beta relay IP>:/etc/proxenos-agora-beta/snapshot.bin
-! ssh root@49.13.74.86 'cat /srv/proxenos-beta/issuer.pub' | ssh root@<beta relay IP> 'cat > /etc/proxenos-agora-beta/issuer.pub'
+! ssh root@<beta entitlement host> 'cat /srv/proxenos-beta/issuer.pub' | ssh root@<beta relay IP> 'cat > /etc/proxenos-agora-beta/issuer.pub'
 ! ssh root@<beta relay IP> 'cd /etc/proxenos-agora-beta && chown proxenos:proxenos transport.key && chmod 0600 transport.key && chmod 0644 root-pub.sec1 snapshot.bin issuer.pub && wc -c root-pub.sec1 issuer.pub && ls -l'
-! shred -u ~/rr-beta-artifacts/agora-beta.secret
 ```
 
-Expect `65` bytes for both public keys. The transport secret now has exactly
-one home, the relay. Delete the artifacts copy as the last line does. Copy
+Expect `65` bytes for both public keys. The Mac's copies of agora-beta's two
+private keys are deleted after B6 shows the relay running on the key. Copy
 the config from the recorded sha and fill in the ACME contact:
 
 ```
@@ -468,7 +505,7 @@ agora binds the wildcard address:
 
 ```
 ! ssh root@<beta relay IP> 'grep -c "<the " /etc/proxenos-agora-beta/config.toml; grep -nE "_bind" /etc/proxenos-agora-beta/config.toml'
-! ssh root@178.105.149.60 'grep -nE "_bind" /etc/proxenos-agora/config.toml /etc/proxenos-agora-beta/config.toml | grep -c 0.0.0.0'
+! ssh root@<fsn1> 'grep -nE "_bind" <production's config path> /etc/proxenos-agora-beta/config.toml | grep -c 0.0.0.0'
 ```
 
 Expect `0` from the first count. On B0b, expect `0` from the second line:
@@ -479,18 +516,23 @@ production binds the primary IPv4 (B0b) and agora-beta the second one.
 
 ### B5. Retention, before the first start
 
-Set both of these before agora-beta starts for the first time, so no tester's
-address is ever written to disk. Both bounds are the operator's ruling
-(2026-10-11), not measurements; neither is observable at stand-up, and W2
+Set this before agora-beta starts for the first time, so no tester's
+address is ever written to disk. The bound is the operator's ruling
+(2026-10-11), not a measurement; it is not observable at stand-up, and W2
 checks only the storage location.
 
-**The journal: memory only, at most about 8 days.** agora's journal lines
-carry client IP addresses beside endpoint ids at `info`, whatever
-`events_jsonl` says (`docs/future/0188`). `Storage=volatile` keeps the journal
-in `/run`, so it is gone at every reboot. A relay can run for months between
-reboots, so a time limit bounds it too. journald deletes only whole files, and
-by default starts a new one monthly; `MaxFileSec=1day` starts one daily, so
-`MaxRetentionSec=7day` removes a line within about 8 days.
+**The journal: memory only, at most about 8 days.** At `info` agora's journal
+holds the relay's own startup, snapshot and sweep lines and connection-failure
+error lines from its network library, and no client IP, no seat's endpoint id
+and no root hash: access events trace at `debug`, and the journal prints only
+allow-listed fields (`docs/future/0188`, resolved; measured on the beta relay
+2026-11-12). An error line's message text is not filtered and could carry a
+client address or id, so the journal is kept in memory only.
+`Storage=volatile` keeps the journal in `/run`, so it is gone at every reboot.
+A relay can run for months between reboots, so a time limit bounds it too.
+journald deletes only whole files, and by default starts a new one monthly;
+`MaxFileSec=1day` starts one daily, so `MaxRetentionSec=7day` removes a line
+within about 8 days.
 
 ```
 [Journal]
@@ -525,29 +567,12 @@ production's retention decision as well as the beta's. If you don't set it
 there, change the notice's "relay's system log" row to fsn1's actual
 retention **before any tester sees the notice**.
 
-**The events file: on disk, at most about 8 days.** It records endpoint ids
-and root hashes. agora never trims it, but it opens, appends and closes the
-file once per event, so rotating it by renaming needs no signal. Rotated
-daily with seven old files kept, a line is deleted within about 8 days.
-Whether this matches production's own rotation (H14) is still to be read on
-fsn1; the beta's value does not depend on it.
+**No events file.** `agora-beta.toml` leaves `events_jsonl` unset, so the
+relay writes no events file and needs no rotation. Every relay access event
+is traced at `debug` (`crates/proxenos-agora/src/events.rs`), below the
+unit's `RUST_LOG=info`.
 
-```
-/var/lib/proxenos-agora-beta/events.jsonl {
-    daily
-    rotate 7
-    missingok
-    notifempty
-    compress
-    create 0640 proxenos proxenos
-}
-```
-
-```
-! ssh -t root@<beta relay IP> 'editor /etc/logrotate.d/proxenos-agora-beta && logrotate --debug /etc/logrotate.d/proxenos-agora-beta'
-```
-
-**Undo:** delete both files and restart journald.
+**Undo:** delete the drop-in and restart journald.
 
 ### B6. The unit, and start
 
@@ -563,13 +588,28 @@ The diff should show only names and paths. Expect all of these:
 - `boot-seeded slot loaded (hosted) members=<N> epoch=<the B3 epoch>
   policy=Production`, where N is the test mesh's seats plus agora-beta;
 - no `ZERO authorized endpoints` warning;
-- the ACME certificate for `fsn1.relay.beta.proxenos.systems`.
+- the ACME certificate for `usw1-1.relay.beta.proxenos.systems`.
 
 Then, from the Mac:
 
 ```
-! curl -sI https://fsn1.relay.beta.proxenos.systems/ | head -1
+! curl -sI https://usw1-1.relay.beta.proxenos.systems/ | head -1
 ```
+
+Once the relay is running on its key, delete the Mac's copies of
+agora-beta's two private keys, by exact name, with a listing before and
+after:
+
+```
+! ls -l ~/rr-beta-artifacts/
+! rm ~/rr-beta-artifacts/agora-beta.secret ~/rr-beta-artifacts/agora-beta.capability.key
+! ls -l ~/rr-beta-artifacts/
+```
+
+This is a plain removal, not `shred`: on the Mac's copy-on-write disk an
+overwrite lands in new blocks, so `shred` would not erase the old ones
+either. Check first that the disk is encrypted (`fdesetup status` reads
+`FileVault is On.`). The transport secret then has one home, the relay.
 
 **Undo:** `systemctl disable --now proxenos-agora-beta`.
 
@@ -599,7 +639,7 @@ moves last:
 ## Part C — decommission the relay (when the beta ends)
 
 ```
-! ssh root@<beta relay IP> 'systemctl disable --now proxenos-agora-beta && shred -u /etc/proxenos-agora-beta/transport.key && rm -r /etc/proxenos-agora-beta /var/lib/proxenos-agora-beta /etc/systemd/system/proxenos-agora-beta.service /etc/logrotate.d/proxenos-agora-beta && systemctl daemon-reload && systemctl status proxenos-agora-beta --no-pager 2>&1 | head -2'
+! ssh root@<beta relay IP> 'systemctl disable --now proxenos-agora-beta && shred -u /etc/proxenos-agora-beta/transport.key && rm -r /etc/proxenos-agora-beta /var/lib/proxenos-agora-beta /etc/systemd/system/proxenos-agora-beta.service && systemctl daemon-reload && systemctl status proxenos-agora-beta --no-pager 2>&1 | head -2'
 ```
 
 Expect "could not be found". agora-beta's own TLS material (its ACME
@@ -632,14 +672,16 @@ every check below passes.** If one fails and you can't fix it, edit the
 notice's matching row first, so it says what is actually true.
 
 ```
-! ssh root@<beta relay IP> 'systemd-analyze cat-config systemd/journald.conf | grep -E "^(Storage|MaxRetentionSec|MaxFileSec)="; journalctl --header | grep "File path" | grep -vc "/run/log/journal/"; systemctl is-active rsyslog syslog-ng; cat /etc/logrotate.d/proxenos-agora-beta'
-! ssh root@49.13.74.86 'systemctl is-active cron; cat /etc/cron.d/entitlementd-beta-log; journalctl -t entitlementd-beta-log --since "-8 days" --no-pager; c=$(docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml ps -q); if [ -z "$c" ]; then echo "entitlementd-beta container NOT RUNNING"; else docker inspect --format "created {{.Created}}" $c; fi'
+! ssh root@<beta relay IP> 'systemd-analyze cat-config systemd/journald.conf | grep -E "^(Storage|MaxRetentionSec|MaxFileSec)="; journalctl --header | grep "File path" | grep -vc "/run/log/journal/"; systemctl is-active rsyslog syslog-ng; grep -c "^events_jsonl" /etc/proxenos-agora-beta/config.toml'
+! ssh root@<beta entitlement host> 'systemctl is-active cron; cat /etc/cron.d/entitlementd-beta-log; journalctl -t entitlementd-beta-log --since "-8 days" --no-pager; c=$(docker compose -p entitlementd-beta -f /root/entitlementd-beta/compose.beta.yaml ps -q); if [ -z "$c" ]; then echo "entitlementd-beta container NOT RUNNING"; else docker inspect --format "created {{.Created}}" $c; fi'
+! ssh root@<beta entitlement host> 'systemd-analyze cat-config systemd/journald.conf | grep -E "^(Storage|MaxRetentionSec|MaxFileSec)="; journalctl --header | grep "File path" | grep -vc "/run/log/journal/"'
 ```
 
 | The notice's row | The check |
 |---|---|
 | The relay's system log: memory only, about 8 days | `Storage=volatile`, `MaxRetentionSec=7day` and `MaxFileSec=1day` are printed; the file count outside `/run` is `0` (on fsn1, only files that predate agora-beta); both syslog daemons are inactive |
-| The relay's event file: about 8 days | the logrotate stanza is printed |
+| (no relay event file) | the `events_jsonl` count is `0` |
+| The web proxy's error log: memory only, about 8 days | on the entitlement host, the same three journald settings and a `0` count outside `/run` |
 | The entitlement service's log: about 7 days | `cron` is `active`; the cron line is printed; no `FAILED` in its journal; after the first Monday, a `weekly recreate ok` line and a container `Created` under 7 days old |
 
 On B0b (fsn1), without the B5 drop-in the first row is false. Keeping the
