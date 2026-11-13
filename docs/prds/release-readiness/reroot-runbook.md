@@ -232,13 +232,13 @@ Per proxd seat:
 ## 4. The new root, and the phone gate
 
 1. Install the PBC app (§2) and **Create root**. Record its fingerprint
-   ("Show root key QR + fingerprint"), and AirDrop its `root-pub.sec1` to the
-   Mac once the first export exists; until then the phone's displayed
-   fingerprint is the record.
-2. `NEW_HASH` = the full SHA-256 of the new `root-pub.sec1` (`shasum -a 256`),
-   after §5's first export;
-   `NEW_FP` = its first 16 hex. Record both, and the old pair
-   (`9ed016bec53df028…` for W3).
+   ("Show root key QR + fingerprint") as `NEW_FP`: the app shows the first
+   16 hex of the SHA-256 of its public key, in four groups of four. AirDrop
+   its `root-pub.sec1` to the Mac once the first export exists.
+2. `NEW_HASH` = the full SHA-256 of the new `root-pub.sec1` (`shasum -a
+   256`), after §5's first export; its first 16 hex must equal `NEW_FP`
+   (a mismatch: STOP). Record both, and the old pair (`9ed016bec53df028…`
+   for W3).
 3. **Gate, before every import from here on:** the app you are about to
    import on shows `NEW_FP`. The composer prints the OLD fingerprint on
    every `--new-root` run; if the phone in your hand shows that one, STOP.

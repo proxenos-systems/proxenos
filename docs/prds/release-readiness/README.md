@@ -357,6 +357,11 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
   through its built-in ACME TLS-ALPN-01 (`crates/proxenos-agora/src/
   config.rs:84`), so two units cannot share fsn1's `:443`. Default: a small
   separate relay box; the alternative is a second IP on fsn1 (R3 asks).
+  As built in W2 (2026-11-10), both run on dedicated hosts in Hetzner's US
+  West location instead: `proxenos-entitlement-beta-1` (compose project
+  `entitlementd-beta`, a memory-only journal) and `proxenos-relay-beta-1`
+  (`docs/beta/operator-runbook.md`, "As run in W2"; `future/0325`: the
+  operator's 2026-11-04 ruling expects each ring on new hosts).
 - **The production entitlement hostname is comp-only** through the beta. Its
   production App Store rail switches on at RELEASE (T12).
 - **Desktop builds to testers:** the local build scripts (a `release.yml`

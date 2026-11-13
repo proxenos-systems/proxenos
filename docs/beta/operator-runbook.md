@@ -13,7 +13,7 @@ ring's pieces:
 | Piece | Where | Name |
 |---|---|---|
 | Issuer key | `/srv/proxenos-beta/issuer.key` on the entitlement host | new, beta only |
-| entitlementd | `proxenos-entitlement-1`, compose project `entitlementd-beta` | `https://entitlement.beta.proxenos.systems` |
+| entitlementd | `proxenos-entitlement-1`, compose project `entitlementd-beta` (W2: the dedicated `proxenos-entitlement-beta-1`, below) | `https://entitlement.beta.proxenos.systems` |
 | Relay | agora-beta on its own public IP (Part B) | `usw1-1.relay.beta.proxenos.systems` (relay set entry `usw1-1`, region `us-west`) |
 | App | LLM Root Beta, `systems.proxenos.Root.beta` | sandbox product `systems.proxenos.beta.relay.yearly` |
 
@@ -26,6 +26,9 @@ W2 (2026-11-10 and 11) built the beta ring on two new Debian 13 hosts in
 Hetzner's US West location, not on the existing entitlement host and not on
 fsn1: `proxenos-entitlement-beta-1` for Part A and `proxenos-relay-beta-1`
 for Part B (B0a). Read Part A with these differences:
+- **Which host.** Part A's commands name the existing entitlement host's
+  address; W2 ran each of them on `proxenos-entitlement-beta-1`, and B4's
+  issuer-key copy reads from that host too (`<beta entitlement host>`).
 - **What a dedicated entitlement host does not have.** There is no
   production beside the beta, so the lines that guard production do not
   apply: the second compose project's naming rule still holds but nothing
@@ -483,7 +486,7 @@ it is already installed, the next ceremony composes `--lan-only` again.
 ! scp ~/rr-beta-artifacts/agora-beta.secret root@<beta relay IP>:/etc/proxenos-agora-beta/transport.key
 ! scp <test-mesh root-pub.sec1> root@<beta relay IP>:/etc/proxenos-agora-beta/root-pub.sec1
 ! scp <new snapshot.bin> root@<beta relay IP>:/etc/proxenos-agora-beta/snapshot.bin
-! ssh root@49.13.74.86 'cat /srv/proxenos-beta/issuer.pub' | ssh root@<beta relay IP> 'cat > /etc/proxenos-agora-beta/issuer.pub'
+! ssh root@<beta entitlement host> 'cat /srv/proxenos-beta/issuer.pub' | ssh root@<beta relay IP> 'cat > /etc/proxenos-agora-beta/issuer.pub'
 ! ssh root@<beta relay IP> 'cd /etc/proxenos-agora-beta && chown proxenos:proxenos transport.key && chmod 0600 transport.key && chmod 0644 root-pub.sec1 snapshot.bin issuer.pub && wc -c root-pub.sec1 issuer.pub && ls -l'
 ```
 
