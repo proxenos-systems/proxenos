@@ -110,9 +110,13 @@ esac
 # device.udid. A check-then-use emptiness test would race a second run
 # handed the same fresh path. Past this point, any device.udid is this run's.
 work="${2:-$REPO/target/discriminate-ios/$(date -u +%Y%m%dT%H%M%SZ)-$$}"
+# The parent's own failure shows up as the claim's error below.
 mkdir -p -- "$(dirname -- "$work")" 2>/dev/null
-if ! mkdir -- "$work" 2>/dev/null; then
-  instrument "the work dir $work already exists (or cannot be made): pass a path that does not exist yet (a dir another run may share holds its device.udid, never this run's to delete)"
+if ! claim_err="$(mkdir -- "$work" 2>&1)"; then
+  if [ -e "$work" ] || [ -L "$work" ]; then
+    instrument "the work dir $work already exists: pass a path that does not exist yet (a dir another run may share holds its device.udid, never this run's to delete)"
+  fi
+  instrument "the work dir $work cannot be made: $claim_err"
 fi
 WORK="$work"
 
@@ -139,6 +143,9 @@ for n in "$rc" "$total" "$passed" "$failed" "$skipped" "$xfail"; do
 done
 [ -z "$extra" ] || instrument "could not read the counts from $WORK/counts: $(cat "$WORK/counts")"
 
+# An empty result (simulator-tests.sh writes it as `-`) is a summary that
+# cannot say how its run ended; the whole run refuses it too.
+if [ "$outcome" = "-" ]; then instrument "the result summary's result is empty: a bundle that cannot say how its run ended proves nothing"; fi
 if [ "$total" -eq 0 ]; then instrument "test id '$1' selected zero tests (result $outcome; a function needs its type name and its '()')"; fi
 if [ "$skipped" -ne 0 ]; then instrument "$skipped selected test(s) skipped: a test that never ran proves nothing"; fi
 if [ "$xfail" -ne 0 ]; then instrument "$xfail expected failure(s) (withKnownIssue): neither a pass nor a failure"; fi

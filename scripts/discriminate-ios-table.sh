@@ -52,7 +52,9 @@ for tool in python3 jq; do
 done
 
 T="$(mktemp -d)"
-trap 'rm -rf "$T"' EXIT
+# u+rwx first: a row makes a mode-000 dir, and an interrupt mid-row must not
+# leave the scratch tree undeletable.
+trap 'chmod -R u+rwx "$T" 2>/dev/null; rm -rf "$T"' EXIT
 R="$T/repo"
 mkdir -p "$R/scripts" "$R/ios/tools" "$R/ios/mesh-cert-ffi" \
   "$R/ios/ProxenosRoot/ProxenosRoot.xcodeproj" "$R/ios/ProxenosRoot/ProxenosRootTests" "$T/bin" "$T/state"
@@ -205,6 +207,11 @@ check() {
   fi
 }
 
+# The wrapper's refusal of a work dir that already exists, for the dir $1.
+exists_msg() {
+  printf '%s' "INSTRUMENT: the work dir $1 already exists: pass a path that does not exist yet (a dir another run may share holds its device.udid, never this run's to delete)"
+}
+
 # A refusal row: the row, then its OWN call log must be empty (each row
 # starts from an empty log, so this is checked per row, never in aggregate).
 refusal() {
@@ -290,8 +297,12 @@ reset_fakes
 FAKE_SUMMARY="$(summary "Expected Failure" 1 0 0 0 1)" row "a two-word result (Expected Failure): the expected-failure SIGKILL, not a misread" "killed by signal 9" \
   "INSTRUMENT: 1 expected failure(s) (withKnownIssue): neither a pass nor a failure" deleted "$TEST_ID" "$TEST_ID" "$W"
 reset_fakes
-FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary "" 1 0 1 0 0)" row "an EMPTY result: the counts still read in place (MET)" "exited 0" \
-  "discriminate-ios: selected 1, failed 1" deleted "$TEST_ID" "$TEST_ID" "$W"
+FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary "" 1 0 1 0 0)" row "an EMPTY result: SIGKILL (a summary that cannot say how its run ended), never MET" "killed by signal 9" \
+  "INSTRUMENT: the result summary's result is empty: a bundle that cannot say how its run ended proves nothing" deleted "$TEST_ID" "$TEST_ID" "$W"
+reset_fakes
+FAKE_TEST_RC=65 FAKE_SUMMARY='{"result":{"status":"Expected Failure"},"totalTestCount":1,"passedTests":0,"failedTests":1,"skippedTests":0,"expectedFailures":0}' \
+  row "a result that is not a string (an object): SIGKILL, an unreadable summary, never split into tokens" "killed by signal 9" \
+  "INSTRUMENT: simulator-tests.sh --select exited 1 (the FAIL line above names the step: *" deleted "$TEST_ID" "$TEST_ID" "$W"
 reset_fakes
 FAKE_SUMMARY="$(summary Passed 2 1 0 0 0)" row "counts that do not add up: SIGKILL" "killed by signal 9" \
   "INSTRUMENT: the bundle counts 2 tests but 1 passed and 0 failed" deleted "$TEST_ID" "$TEST_ID" "$W"
@@ -304,22 +315,29 @@ FAKE_TEST_RC=0 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" row "xcodebuild succee
 reset_fakes
 mkdir -p "$W" && touch "$W/stale"
 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" FAKE_TEST_RC=65 refusal "a work dir that is not empty: SIGKILL, nothing built" "killed by signal 9" \
-  "INSTRUMENT: the work dir $W already exists (or cannot be made): pass a path that does not exist yet (a dir another run may share holds its device.udid, never this run's to delete)" \
+  "$(exists_msg "$W")" \
   none "" "$TEST_ID" "$W"
 reset_fakes
 mkdir -p "$W"
 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" FAKE_TEST_RC=65 refusal "an existing EMPTY work dir (a second run handed the same fresh path): SIGKILL, nothing built" "killed by signal 9" \
-  "$(printf '%s' "INSTRUMENT: the work dir $W already exists (or cannot be made): pass a path that does not exist yet (a dir another run may share holds its device.udid, never this run's to delete)")" none "" "$TEST_ID" "$W"
+  "$(exists_msg "$W")" none "" "$TEST_ID" "$W"
 reset_fakes
 mkdir -p "$W" && chmod 000 "$W"
 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" FAKE_TEST_RC=65 refusal "an existing UNREADABLE work dir: SIGKILL with 'already exists', not a phantom simulator" "killed by signal 9" \
-  "$(printf '%s' "INSTRUMENT: the work dir $W already exists (or cannot be made): pass a path that does not exist yet (a dir another run may share holds its device.udid, never this run's to delete)")" none "" "$TEST_ID" "$W"
+  "$(exists_msg "$W")" none "" "$TEST_ID" "$W"
 chmod 700 "$W"
+# A work dir that cannot be made (its parent read-only) is not "already
+# exists": the claim's own error is shown.
+reset_fakes
+mkdir -p "$T/ro-$n" && chmod 555 "$T/ro-$n"
+refusal "a work dir that cannot be made (read-only parent): SIGKILL naming the mkdir error, not a collision" "killed by signal 9" \
+  "INSTRUMENT: the work dir $T/ro-$n/work cannot be made: *ermission denied*" none "" "$TEST_ID" "$T/ro-$n/work"
+chmod 755 "$T/ro-$n"
 # Another run's device: its udid in the reused work dir, and still live.
 reset_fakes
 mkdir -p "$W" && echo FAKE-OTHER >"$W/device.udid" && echo FAKE-OTHER >"$FAKE_STATE/live"
 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" FAKE_TEST_RC=65 refusal "a reused work dir naming ANOTHER run's live device: SIGKILL, that device untouched" "killed by signal 9" \
-  "INSTRUMENT: the work dir $W already exists (or cannot be made): pass a path that does not exist yet (a dir another run may share holds its device.udid, never this run's to delete)" \
+  "$(exists_msg "$W")" \
   none "" "$TEST_ID" "$W"
 if [ "$(cat "$FAKE_STATE/live" 2>/dev/null)" != FAKE-OTHER ] || grep -q '^delete' "$FAKE_LOG"; then
   echo "FAIL another run's device was touched: live '$(cat "$FAKE_STATE/live" 2>/dev/null)', log: $(tr '\n' ' ' <"$FAKE_LOG")"
@@ -378,6 +396,16 @@ CARGO_TARGET_DIR=ios/mesh-cert-ffi/target row "a RELATIVE CARGO_TARGET_DIR 'ios/
   "killed by signal 9" "INSTRUMENT: simulator-tests.sh --select exited 1 (the FAIL line above names the step: *" none "" "$TEST_ID" "$W"
 prebuild_refusal "a relative CARGO_TARGET_DIR that cargo would nest" \
   "FAIL: CARGO_TARGET_DIR is 'ios/mesh-cert-ffi/target': unset it or set it to $R/ios/mesh-cert-ffi/target (build-ios.sh links from that literal path)"
+# A `..` after a symlink is resolved through the link, as cargo and the OS
+# resolve it: ios/mesh-cert-ffi/link -> elsewhere, so link/../target is
+# elsewhere's parent's target, not the FFI's.
+reset_fakes
+mkdir -p "$T/elsewhere/x" && ln -sfn "$T/elsewhere/x" "$R/ios/mesh-cert-ffi/link"
+CARGO_TARGET_DIR=link/../target row "CARGO_TARGET_DIR through a symlink and then '..': SIGKILL, no device made" \
+  "killed by signal 9" "INSTRUMENT: simulator-tests.sh --select exited 1 (the FAIL line above names the step: *" none "" "$TEST_ID" "$W"
+prebuild_refusal "a symlink-then-'..' CARGO_TARGET_DIR" \
+  "FAIL: CARGO_TARGET_DIR is 'link/../target': unset it or set it to $R/ios/mesh-cert-ffi/target (build-ios.sh links from that literal path)"
+rm -f "$R/ios/mesh-cert-ffi/link"
 reset_fakes
 CARGO_TARGET_DIR="" row "CARGO_TARGET_DIR set but empty: SIGKILL, no device made" "killed by signal 9" \
   "INSTRUMENT: simulator-tests.sh --select exited 1 (the FAIL line above names the step: *" none "" "$TEST_ID" "$W"
@@ -420,6 +448,10 @@ FAKE_SUMMARY="$(summary "Expected\\tFailure" 2 1 0 0 1)" wrow "whole run, a resu
 reset_fakes
 FAKE_SUMMARY="$(summary "" 2 2 0 0 0)" wrow "whole run, an EMPTY result: exits 1 on the result alone, every count read in place" "exited 1" \
   "FAIL: result is -; result bundle: *"
+reset_fakes
+FAKE_SUMMARY='{"result":{"status":"Expected Failure"},"totalTestCount":2,"passedTests":1,"failedTests":0,"skippedTests":0,"expectedFailures":1}' \
+  wrow "whole run, a result that is not a string (an object): exits 1, an unreadable summary" "exited 1" \
+  "FAIL: unreadable result summary in *"
 reset_fakes
 FAKE_SUMMARY="$(summary Passed 2 2 0 0 0)" wrow "whole run, clean: exits 0, -only-testing the whole target" "exited 0" \
   "simulator-tests: all 2 passed, 0 failed, 0 skipped"

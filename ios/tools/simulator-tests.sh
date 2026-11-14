@@ -100,7 +100,8 @@ esac
 # probe or build. A relative value is resolved from ios/mesh-cert-ffi, as
 # cargo will resolve it (build-ios.sh cds there before it builds), never from
 # this script's working directory. The comparison takes the parent's physical
-# path plus the last component, so a symlinked spelling or a trailing slash of
+# path (`cd -P`: a `..` after a symlink is resolved through the link, as the
+# OS and cargo resolve it, never folded away as text) plus the last component, so a symlinked spelling or a trailing slash of
 # that same directory passes, even before it exists. Not for --check-prereqs,
 # which builds nothing (the runner's box assertion calls it).
 if ! "$CHECK_ONLY" && [ -n "${CARGO_TARGET_DIR+set}" ]; then
@@ -109,7 +110,7 @@ if ! "$CHECK_ONLY" && [ -n "${CARGO_TARGET_DIR+set}" ]; then
     ctd="$CARGO_TARGET_DIR"
     while [ "${ctd%/}" != "$ctd" ]; do ctd="${ctd%/}"; done
     case "$ctd" in /*) ;; *) ctd="$REPO_ROOT/ios/mesh-cert-ffi/$ctd" ;; esac
-    parent="$(CDPATH='' cd -- "$(dirname -- "$ctd")" 2>/dev/null && pwd -P)" || parent=""
+    parent="$(CDPATH='' cd -P -- "$(dirname -- "$ctd")" 2>/dev/null && pwd -P)" || parent=""
     [ -n "$ctd" ] && [ -n "$parent" ] && [ "$parent/$(basename -- "$ctd")" = "$ffi_target" ] \
         || fail "CARGO_TARGET_DIR is '$CARGO_TARGET_DIR': unset it or set it to $ffi_target (build-ios.sh links from that literal path)"
 fi
@@ -233,8 +234,10 @@ summary="$(xcrun xcresulttool get test-results summary --path "$result")" \
 # A missing key is an error, never a zero. The fields are space-joined and
 # read back by position, so the result must be exactly one token: a run of
 # whitespace (a space in "Expected Failure", a tab, a newline) rides as one
-# underscore, and an empty result as `-`, instead of shifting every count.
-counts="$(printf '%s\n' "$summary" | jq -r '[(.result | if type != "string" then . elif . == "" then "-" else gsub("\\s+"; "_") end), .totalTestCount, .passedTests, .failedTests, .skippedTests, .expectedFailures]
+# underscore, and an empty result as `-`, instead of shifting every count. A
+# result that is not a string (an object, an array) is an unreadable summary,
+# like a missing one, never stringified into tokens.
+counts="$(printf '%s\n' "$summary" | jq -r '[(.result | if . == null then null elif type != "string" then error("summary result is not a string: \(tojson)") elif . == "" then "-" else gsub("\\s+"; "_") end), .totalTestCount, .passedTests, .failedTests, .skippedTests, .expectedFailures]
     | if any(. == null) then error("summary lacks a count: \(.)") else map(tostring) | join(" ") end')" \
     || fail "unreadable result summary in $result"
 read -r outcome total passed failed skipped xfail <<<"$counts"
