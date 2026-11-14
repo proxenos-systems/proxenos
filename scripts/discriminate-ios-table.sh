@@ -451,6 +451,25 @@ reset_fakes
 FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 2 1 1 0 0)" wrow "whole run, a failure: exits 1" "exited 1" \
   "FAIL: xcodebuild exited 65; result is Failed; 1 failed; *"
 
+# simulator-tests.sh's OWN emptiness check (a previous run's verdict, result
+# bundle or fixture must never pass for this run's), reached directly: the
+# wrapper claims its dir before the script runs, so no wrapper row gets here.
+# Refused after the box probes, before the FFI build and any device.
+for mode in whole select; do
+  reset_fakes
+  mkdir -p "$W" && echo "passed 2" >"$W/verdict"
+  rows=$((rows + 1))
+  if [ "$mode" = whole ]; then out="$(FAKE_SUMMARY="$(summary Passed 2 2 0 0 0)" ending "$R/ios/tools/simulator-tests.sh" "$W")"
+  else out="$(FAKE_SUMMARY="$(summary Passed 1 1 0 0 0)" ending "$R/ios/tools/simulator-tests.sh" --select "$TEST_ID" "$W")"; fi
+  want="FAIL: the work dir $W is not empty: pass a fresh one (a previous run's result bundle, verdict or fixture would pass for this run's)"
+  if [ "$(printf '%s\n' "$out" | tail -1)" = "exited 1" ] && [ "$(printf '%s\n' "$out" | tail -2 | head -1)" = "$want" ] \
+    && ! grep -qE '^(build-ios\.sh|create)$' "$FAKE_LOG" && [ ! -e "$W/counts" ]; then
+    echo "PASS simulator-tests.sh ($mode) refuses a work dir holding a previous run's verdict: exits 1, nothing built, no device"
+  else
+    echo "FAIL simulator-tests.sh ($mode), a stale work dir: $(printf '%s\n' "$out" | tail -2 | tr '\n' '|') calls: $(tr '\n' ';' <"$FAKE_LOG")"; fails=$((fails + 1))
+  fi
+done
+
 # The whole run's own CARGO_TARGET_DIR guard: refused before any probe or
 # build; the FFI's own target through a symlinked spelling passes; and
 # --check-prereqs (the runner's box assertion) builds nothing, so it is not
