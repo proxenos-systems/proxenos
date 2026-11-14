@@ -290,6 +290,9 @@ reset_fakes
 FAKE_SUMMARY="$(summary "Expected Failure" 1 0 0 0 1)" row "a two-word result (Expected Failure): the expected-failure SIGKILL, not a misread" "killed by signal 9" \
   "INSTRUMENT: 1 expected failure(s) (withKnownIssue): neither a pass nor a failure" deleted "$TEST_ID" "$TEST_ID" "$W"
 reset_fakes
+FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary "" 1 0 1 0 0)" row "an EMPTY result: the counts still read in place (MET)" "exited 0" \
+  "discriminate-ios: selected 1, failed 1" deleted "$TEST_ID" "$TEST_ID" "$W"
+reset_fakes
 FAKE_SUMMARY="$(summary Passed 2 1 0 0 0)" row "counts that do not add up: SIGKILL" "killed by signal 9" \
   "INSTRUMENT: the bundle counts 2 tests but 1 passed and 0 failed" deleted "$TEST_ID" "$TEST_ID" "$W"
 reset_fakes
@@ -402,6 +405,12 @@ wrow() {
 reset_fakes
 FAKE_SUMMARY="$(summary "Expected Failure" 2 1 0 0 1)" wrow "whole run, a two-word result (Expected Failure): exits 1, every count read in place" "exited 1" \
   "FAIL: result is Expected_Failure; 1 expected failures; 1 of 2 passed, but the sources declare 2 @Test functions; result bundle: *"
+reset_fakes
+FAKE_SUMMARY="$(summary "Expected\\tFailure" 2 1 0 0 1)" wrow "whole run, a result holding a TAB: exits 1, every count read in place" "exited 1" \
+  "FAIL: result is Expected_Failure; 1 expected failures; 1 of 2 passed, but the sources declare 2 @Test functions; result bundle: *"
+reset_fakes
+FAKE_SUMMARY="$(summary "" 2 2 0 0 0)" wrow "whole run, an EMPTY result: exits 1 on the result alone, every count read in place" "exited 1" \
+  "FAIL: result is -; result bundle: *"
 reset_fakes
 FAKE_SUMMARY="$(summary Passed 2 2 0 0 0)" wrow "whole run, clean: exits 0, -only-testing the whole target" "exited 0" \
   "simulator-tests: all 2 passed, 0 failed, 0 skipped"

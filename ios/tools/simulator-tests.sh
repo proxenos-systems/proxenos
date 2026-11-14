@@ -231,9 +231,10 @@ xcodebuild test-without-building -parallel-testing-enabled NO \
 summary="$(xcrun xcresulttool get test-results summary --path "$result")" \
     || fail "xcresulttool could not read the summary of $result"
 # A missing key is an error, never a zero. The fields are space-joined and
-# read back by position, so a result of more than one word ("Expected
-# Failure") rides with underscores instead of shifting every count after it.
-counts="$(printf '%s\n' "$summary" | jq -r '[(.result | if type == "string" then gsub(" "; "_") else . end), .totalTestCount, .passedTests, .failedTests, .skippedTests, .expectedFailures]
+# read back by position, so the result must be exactly one token: a run of
+# whitespace (a space in "Expected Failure", a tab, a newline) rides as one
+# underscore, and an empty result as `-`, instead of shifting every count.
+counts="$(printf '%s\n' "$summary" | jq -r '[(.result | if type != "string" then . elif . == "" then "-" else gsub("\\s+"; "_") end), .totalTestCount, .passedTests, .failedTests, .skippedTests, .expectedFailures]
     | if any(. == null) then error("summary lacks a count: \(.)") else map(tostring) | join(" ") end')" \
     || fail "unreadable result summary in $result"
 read -r outcome total passed failed skipped xfail <<<"$counts"
