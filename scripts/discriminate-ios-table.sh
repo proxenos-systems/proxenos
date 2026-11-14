@@ -5,7 +5,7 @@
 # The table over scripts/discriminate-ios.sh's OWN logic and the
 # `--select` mode of ios/tools/simulator-tests.sh it runs: how the process
 # ends for each simulator outcome, which is all panoptest's generic parser
-# sees. An instrument fault (a refused test id or CARGO_TARGET_DIR, a failed
+# sees. An instrument fault (a refused test id, work dir or CARGO_TARGET_DIR, a failed
 # FFI or app build, no result bundle, a summary that does not parse, zero
 # selected, a skip, an expected failure, counts that do not add up, an
 # xcodebuild exit status that disagrees with them) must end by SIGKILL,
@@ -239,9 +239,21 @@ reset_fakes
 refusal "a third argument: SIGKILL before any build" "killed by signal 9" \
   "INSTRUMENT: usage: scripts/discriminate-ios.sh <test-id> \\[WORK_DIR\\] (3 arguments given)" none "" "$TEST_ID" "$W" extra
 reset_fakes
-CARGO_TARGET_DIR="$T/elsewhere" refusal "a CARGO_TARGET_DIR other than the FFI's own: SIGKILL before any build" "killed by signal 9" \
-  "INSTRUMENT: CARGO_TARGET_DIR is '$T/elsewhere': unset it or set it to $R/ios/mesh-cert-ffi/target (build-ios.sh links from that literal path)" \
-  none "" "$TEST_ID" "$W"
+# CARGO_TARGET_DIR is simulator-tests.sh's guard (both callers get it): the
+# wrapper reports its refusal as an instrument fault, and nothing past the
+# wrapper's own xcode-select read may have run (no probe, no build).
+prebuild_refusal() { # <row name> <want FAIL line>
+  rows=$((rows + 1))
+  if ! grep -vqx 'xcode-select -p' "$FAKE_LOG" && printf '%s\n' "$LAST_OUT" | grep -qxF -- "$2"; then
+    echo "PASS $1: simulator-tests.sh refused it before any probe or build"
+  else
+    echo "FAIL $1: want '$2' and no probe or build; calls: $(tr '\n' ';' <"$FAKE_LOG")"; fails=$((fails + 1))
+  fi
+}
+CARGO_TARGET_DIR="$T/elsewhere" row "a CARGO_TARGET_DIR other than the FFI's own: SIGKILL, no device made" "killed by signal 9" \
+  "INSTRUMENT: simulator-tests.sh --select exited 1 (the FAIL line above names the step: *" none "" "$TEST_ID" "$W"
+prebuild_refusal "a foreign CARGO_TARGET_DIR" \
+  "FAIL: CARGO_TARGET_DIR is '$T/elsewhere': unset it or set it to $R/ios/mesh-cert-ffi/target (build-ios.sh links from that literal path)"
 
 # --- faults after the run starts --------------------------------------------
 
@@ -342,8 +354,10 @@ CARGO_TARGET_DIR="$T/repo-link/ios/mesh-cert-ffi/target" FAKE_TEST_RC=65 FAKE_SU
   row "CARGO_TARGET_DIR spelled through a symlinked checkout is the FFI's own target (MET)" "exited 0" \
   "discriminate-ios: selected 1, failed 1" deleted "$TEST_ID" "$TEST_ID" "$W"
 reset_fakes
-CARGO_TARGET_DIR="" refusal "CARGO_TARGET_DIR set but empty: SIGKILL before any build" "killed by signal 9" \
-  "INSTRUMENT: CARGO_TARGET_DIR is set but empty: unset it or set it to $R/ios/mesh-cert-ffi/target" none "" "$TEST_ID" "$W"
+CARGO_TARGET_DIR="" row "CARGO_TARGET_DIR set but empty: SIGKILL, no device made" "killed by signal 9" \
+  "INSTRUMENT: simulator-tests.sh --select exited 1 (the FAIL line above names the step: *" none "" "$TEST_ID" "$W"
+prebuild_refusal "an empty CARGO_TARGET_DIR" \
+  "FAIL: CARGO_TARGET_DIR is set but empty: unset it or set it to $R/ios/mesh-cert-ffi/target"
 reset_fakes
 CARGO_TARGET_DIR="$R/ios/mesh-cert-ffi/target" FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" \
   row "CARGO_TARGET_DIR set to the FFI's own target is accepted (MET)" "exited 0" \
@@ -405,6 +419,34 @@ FAKE_SUMMARY="$(summary Passed 1 1 0 0 0)" wrow "whole run, fewer than the sourc
 reset_fakes
 FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 2 1 1 0 0)" wrow "whole run, a failure: exits 1" "exited 1" \
   "FAIL: xcodebuild exited 65; result is Failed; 1 failed; *"
+
+# The whole run's own CARGO_TARGET_DIR guard: refused before any probe or
+# build; the FFI's own target through a symlinked spelling passes; and
+# --check-prereqs (the runner's box assertion) builds nothing, so it is not
+# refused.
+reset_fakes
+rows=$((rows + 1))
+out="$(CARGO_TARGET_DIR="$T/elsewhere" ending "$R/ios/tools/simulator-tests.sh" "$W")"
+want="FAIL: CARGO_TARGET_DIR is '$T/elsewhere': unset it or set it to $R/ios/mesh-cert-ffi/target (build-ios.sh links from that literal path)"
+if [ "$(printf '%s\n' "$out" | tail -1)" = "exited 1" ] && [ "$(printf '%s\n' "$out" | tail -2 | head -1)" = "$want" ] && [ ! -s "$FAKE_LOG" ]; then
+  echo "PASS whole run, a foreign CARGO_TARGET_DIR: exits 1 before any probe or build"
+else
+  echo "FAIL whole run, a foreign CARGO_TARGET_DIR: $(printf '%s\n' "$out" | tail -2 | tr '\n' '|') calls: $(tr '\n' ';' <"$FAKE_LOG")"; fails=$((fails + 1))
+fi
+reset_fakes
+out="$(CARGO_TARGET_DIR="$T/repo-link/ios/mesh-cert-ffi/target" FAKE_SUMMARY="$(summary Passed 2 2 0 0 0)" ending "$R/ios/tools/simulator-tests.sh" "$W")"
+rows=$((rows + 1))
+check "whole run, the FFI's own CARGO_TARGET_DIR through a symlinked spelling: exits 0" "$out" "exited 0" \
+  "simulator-tests: all 2 passed, 0 failed, 0 skipped" deleted "ProxenosRootTests"
+reset_fakes
+rows=$((rows + 1))
+out="$(CARGO_TARGET_DIR="$T/elsewhere" ending "$R/ios/tools/simulator-tests.sh" --check-prereqs)"
+if [ "$(printf '%s\n' "$out" | tail -1)" = "exited 0" ] \
+  && [ "$(printf '%s\n' "$out" | tail -2 | head -1)" = "simulator: iPhone 17 on iOS 26.5 (fake-runtime), iphonesimulator SDK 27.2" ]; then
+  echo "PASS --check-prereqs with a foreign CARGO_TARGET_DIR: not refused (it builds nothing)"
+else
+  echo "FAIL --check-prereqs with a foreign CARGO_TARGET_DIR: $(printf '%s\n' "$out" | tail -2 | tr '\n' '|')"; fails=$((fails + 1))
+fi
 
 if [ "$fails" -gt 0 ]; then
   echo "discriminate-ios-table: $fails check(s) failed"

@@ -27,8 +27,8 @@
 # derived data and the result bundle. It defaults to a fresh
 # target/discriminate-ios/<UTC stamp>-<pid> in this tree, which git ignores.
 # The FFI's cargo build stays in ios/mesh-cert-ffi/target: build-ios.sh links
-# from that literal path, so a CARGO_TARGET_DIR set anywhere else would link
-# a stale library or none, and is refused.
+# from that literal path, so simulator-tests.sh refuses a CARGO_TARGET_DIR set
+# anywhere else, before any probe or build (here, an instrument fault).
 #
 # The suite's parser is generic: panoptest sees only how this process ended.
 # An instrument fault (a refused identifier, a build that broke, no result
@@ -98,19 +98,6 @@ case "$1" in
   ProxenosRootTests/?*) ;;
   *) instrument "test id '$1' is not under ProxenosRootTests/ (the bare target selects every test)" ;;
 esac
-if [ -n "${CARGO_TARGET_DIR+set}" ]; then
-  ffi_target="$REPO/ios/mesh-cert-ffi/target"
-  [ -n "$CARGO_TARGET_DIR" ] || instrument "CARGO_TARGET_DIR is set but empty: unset it or set it to $ffi_target"
-  # Its parent's physical path plus its last component, so a symlinked
-  # spelling or a trailing slash of the FFI's own target passes, even before
-  # target/ exists.
-  ctd="$CARGO_TARGET_DIR"
-  while [ "${ctd%/}" != "$ctd" ]; do ctd="${ctd%/}"; done
-  parent="$(CDPATH='' cd -- "$(dirname -- "$ctd")" 2>/dev/null && pwd -P)"
-  if [ -z "$ctd" ] || [ -z "$parent" ] || [ "$parent/$(basename -- "$ctd")" != "$ffi_target" ]; then
-    instrument "CARGO_TARGET_DIR is '$CARGO_TARGET_DIR': unset it or set it to $ffi_target (build-ios.sh links from that literal path)"
-  fi
-fi
 
 
 # Refused HERE, with WORK still empty, rather than by simulator-tests.sh: a
@@ -135,7 +122,7 @@ ios/tools/simulator-tests.sh --select "$1" "$WORK"
 src=$?
 delete_device
 if [ "$src" -ne 0 ]; then
-  instrument "simulator-tests.sh --select exited $src (the FAIL line above names the step: the FFI build, the app build, the result bundle or its summary)"
+  instrument "simulator-tests.sh --select exited $src (the FAIL line above names the step: CARGO_TARGET_DIR, the FFI build, the app build, the result bundle or its summary)"
 fi
 [ -f "$WORK/counts" ] || instrument "no counts file at $WORK/counts"
 read -r rc outcome total passed failed skipped xfail extra <"$WORK/counts"
