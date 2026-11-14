@@ -1,13 +1,20 @@
 # PRD: the join ceremony (a phone-driven add of a machine)
 
-> **Status:** DRAFT, BOTH PARTS (design, 2026-11-13). **Greenlit for its first step only:**
-> the host spike, J1 (`‹cf: ruling id›`). Nothing else is built until the two plans of the session after
-> it return to the operator by name, and no rule change in this file is approved. Written by
-> the rr-join-ceremony-design session (Fable 5.2). Part 1 is the trust and transfer model;
+> **Status:** DRAFT, BOTH PARTS, WITH THE TWO PLANS (design, 2026-11-13). **Greenlit for its
+> first step only:** the host spike, J1 (`‹cf: ruling id›`), which has run. Nothing else is
+> built until the two plans in §Three plans (the config write and the relay door) have the
+> operator's answer by name, and no rule change in this file is approved. Written by
+> the rr-join-ceremony-design session (Fable 5.2); the two plans and the fold of the spike's
+> findings by the rr-join-p1 session (Fable 5.2). Part 1 is the trust and transfer model;
 > Part 2 is the add itself: the screens, grants, the never-installed signing, three plans the
 > operator asked for, the size by path and the session plan. The arbiter read both parts and
 > the operator answered both sets of questions the same day (§The operator's answers). No
-> code exists.
+> product code exists.
+> **The host spike (J1):** `spikes/join-ceremony/RESULTS.md` at
+> `ec20d556dfe1be768fd7ddb3ac1699f9f82e02a6` on `spike/join-j1` (a backup branch, not
+> merged). It found no contradiction of this plan. Where a line below says **RUN**, the spike
+> ran it on one machine over loopback: a demonstration, not a pin. No test of the spike has
+> been shown to fail on weakened code.
 > **Read at:** `main` `7fb7e168e7947024f1fe5ba64e38dec84a4a2393`, and
 > `release-readiness/beta-2` `0b80cedaf5b2139e752667cc10ffdcb026a2c734` for the runbooks and
 > the iOS app as built. Line numbers are `main`'s unless a line says `beta-2`.
@@ -98,17 +105,20 @@ Four facts from that read shape everything below.
    daemon makes no key. With a mesh table and no root key it creates the transport key
    (supervisor :4766), then fails the required root read (:4799), and that failure stops the
    daemon (`crates/proxenos-daemon/src/main.rs` :1915-1917). It never makes a capability key
-   (`crates/proxenos-mesh/src/keyfile.rs` :186-203).
+   (`crates/proxenos-mesh/src/keyfile.rs` :186-203). **RUN** (the spike's row F2), and in
+   that state the machine never prints its endpoint id either.
 3. **Only the desktop app shows a seat's root fingerprint**
    (`app/src-tauri/src/ceremony.rs` :357; `FleetPane.svelte` :810). The daemon and the test
    client print none (by search, not a full read). A headless machine has `shasum`.
 4. **A fresh machine admits nobody.** With no snapshot the membership set is empty and the
    admission hook rejects every peer, on dials too
-   (`crates/proxenos-ipc/src/transport.rs`, `after_handshake`; `config.rs` :187-188). Read as
-   coded, a fresh machine therefore cannot fetch its first snapshot from a coordinator. A
-   comment at `coordinator.rs` :63-65 speaks of a window in which a fresh seat reaches its
-   coordinator over a relay; no test of a first fetch was found. **Unrun: the host spike's
-   first item.** Both branches are carried below.
+   (`crates/proxenos-ipc/src/transport.rs`, `after_handshake`; `config.rs` :187-188). A
+   fresh machine therefore cannot fetch its first snapshot from a coordinator. **RUN** (the
+   spike's cases 1 and 1r, watched for 35 seconds): the refusal is the joining machine's
+   OWN hook, on its dial. With a real daemon the relay admitted the machine and its
+   connections reached the coordinator; each was then rejected locally. The window the
+   comment at `coordinator.rs` :63-65 speaks of is the relay posture (config relays
+   honoured, the voucher fetched), not admission.
 
 ### Warrant
 
@@ -123,8 +133,8 @@ build produces a state any of them repairs.
 | A registered file type in the root app | Anyone who receives the identity by mail, a message or a nearby transfer (`‹cf: ruling id›`) | A type identifier and extension that other apps and mail clients learn; permanent once files of that type exist in the wild | The person saves the attachment to Files and picks it in the app. Kept as the fallback |
 | A link form that opens the root app with an identity (for a code read by the system camera) | People whose machine has a screen or a terminal and no mail client | A registered scheme or link; a new way for other apps and pages to hand the root app input | Paste. Kept as the fallback |
 | A camera and a scanner in the root app | The same people, with the read done by the app itself | A permission, a scanner framework in the process that holds the root, and a reversed recorded choice (`RootQR.swift` :8-11; `docs/future/0041` §2) | The system camera and the link form above, or paste |
-| The machine writes its own config at the join | Everyone who adds a machine: three tables are typed by hand today | A wider write surface on the one sanctioned config file; today it is two named keys, written by the app only (`docs/architecture/invariants.md` :3257, :3337) | The join step prints the exact lines to paste. Zero mechanism; this plan's interim |
-| The new snapshot reaches the relay without a by-hand copy to an existing machine (three ways compared in §After the join) | Every mesh on a managed relay, at every add | Depends on the way: a second request from the phone (the bounded-egress rule), or a second door into the relay's ingest, which amends ADR 0028 decision 7 and leaves admission unchanged (§Three plans) | The person sends the snapshot file to one machine that is already a member. Zero mechanism; this plan's interim |
+| The machine writes its own config at the join | Everyone who adds a machine: three tables are typed by hand today | A second writer of the one sanctioned config file, with its keys enumerated; today it is two named keys, written by the app only (`docs/architecture/invariants.md` :3257, :3337). A second ring's entitlement address and relay suffix built into the daemon (§Three plans, 1) | The join step prints the exact lines to paste. Zero mechanism; this plan's interim |
+| The new snapshot reaches the relay without a by-hand copy to an existing machine (three ways compared in §After the join) | Every mesh on a managed relay that keeps a member list (the paid relays, and the testers' ring), at every add. **Not** a mesh on a free relay, which keeps none (§Three plans, 2) | Depends on the way: a second request from the phone (the bounded-egress rule), or a door into the relay's ingest on its own listener, which amends ADR 0028 decision 7, leaves admission unchanged, and adds one protocol name and one inbound port for good (§Three plans, 2) | The person sends the snapshot file to one machine that is already a member. Zero mechanism; this plan's interim |
 | A first-snapshot fetch by a machine that holds only the root key | The same people, if the phone-to-machine transfer is to shrink to the root key alone | A change to what an empty membership set admits; that set is the mesh's one door | The snapshot travels with the root key, as below. Zero mechanism; this plan's interim |
 | Peers found from membership on a mesh with no relay | People who run a mesh on one network with no coordinator | A change to how a seat picks whom to dial | Peer entries pasted into each existing machine's config, as today |
 | A join code and a list of pending adds on the phone (§The never-installed signing) | Everyone who adds a machine: it is how a forgotten install stops being carried silently | Stored state on the phone, in a new file; a short rendering both sides compute | A name in a list the person has to notice, which is what phone-compose's slice A accepts |
@@ -136,7 +146,8 @@ build produces a state any of them repairs.
 **Warrant:** the seat-made key, the join step and the registered file type are new capabilities
 that this plan targets, each named again in its builder's kickoff. The entry adds nothing
 permanent. The operator has since asked for plans for the config write, the relay rule and
-membership-derived peers (§Three plans); each still returns before any code. The camera forms
+membership-derived peers (§Three plans). The first two are written out there and wait for
+the operator's answer; the third is a later session. None is approved. The camera forms
 are deferred to after the first attended add; the phone's upload was sized and not chosen.
 The join code with pending adds is taken by the operator's answer. The sealed envelope is
 deferred with the camera. The grants work and grant-set delivery wait until the hold's path
@@ -151,19 +162,18 @@ part stay on the default.
 | Phone → machine | The root's public key | 65 bytes | That the root the machine is about to pin is this person's root |
 | Phone → machine | The signed snapshot that names the machine | 1,581 bytes at 5 members (measured: `docs/prds/gortyn/results/transcripts/M8-ops/e31/artifacts/snapshot-31.bin`) | Nothing: it verifies against the pinned root |
 | Phone → machine, enforcing seats only | The signed grant set | 4,224 bytes at 11 records (measured: `grant-set-13.bin`, same folder) | Nothing: it verifies against the pinned root |
-| Phone → machine, meshes on a relay | The relay's coordinates: the coordinator's endpoint id, its relay address, the entitlement address and its relay suffixes. Unsigned | Under 300 bytes of text (computed from the field lengths in `beta-2` `docs/beta/seat-config.toml`) | Nothing by eye, as read: a wrong coordinator id is refused unless it is a member of the verified snapshot (admission applies to dials), and a wrong entitlement address yields no voucher, which fails visibly. It does disclose the root's public key and the machine's address to that host. Unrun |
+| Phone → machine, meshes on a relay | The relay's coordinates: the coordinator's endpoint id and its relay address. Unsigned. (The entitlement address and its relay suffix do not travel if the config-write plan is approved: the machine picks them from the signed relay address, §Three plans, 1) | Under 150 bytes of text (computed from the field lengths in `beta-2` `docs/beta/seat-config.toml`) | Nothing by eye. **RUN** (the spike's case 8): a wrong coordinator id that is not a member is refused by the machine's own hook, and the host at that id learns the machine's endpoint id, its address and that it runs a Proxenos mesh, with zero stream bytes; one that is a member and not a coordinator receives a fetch and nothing installs. A wrong entitlement address receives the root's full public key and the machine's address, at start, hourly, and once per relay refusal; the machine keeps running and logs a warning |
 
 **Where the relay's coordinates come from.** The relay addresses are in the signed snapshot.
 The coordinator's id is a member of the snapshot but is not marked as the coordinator there.
 The phone holds both from phone-compose's slice A (the per-ring constant, or a presented
-file), and the entitlement address is the root app's own build constant. The target is that
-they ride the phone's share beside the signed files, so they cost no extra hop. **That is
-not shown yet.** Nothing read here shows the phone holds the relay suffixes, or that the root
-app can export its entitlement address past the guard script, which pins that constant on
-`beta-2`. The suffix can be derived on the machine (attach the voucher to the coordinator's
-relay host only). The entitlement address cannot. Until the host spike shows the phone can
-share it, the person pastes it once per machine from the ring's published snippet, and that
-is counted as a by-hand act (§Size).
+file), and they ride the phone's share beside the signed files, so they cost no extra hop.
+The entitlement address and the relay suffix it applies to are a pair per ring. **RUN** (the
+spike's case 10): the root app can share its entitlement address from a new file, by symbol,
+with no guard edit (a literal is refused on `beta-2`); the beta ring's relay suffix is on no
+phone and is not the daemon's default. The config-write plan takes neither from the phone:
+the join step holds the pairs and picks one by the coordinator's relay address, which the
+snapshot signs (§Three plans, 1). Nothing is pasted per machine on a Proxenos ring.
 
 - **Only two things need a person: 64 bytes one way and 65 the other.** Everything else is
   self-authenticating once the root is pinned. The comparisons are the security; the channel
@@ -172,10 +182,10 @@ is counted as a by-hand act (§Size).
   member and per grant record is not measured; a member certificate vector is 280 bytes
   (`crates/proxenos-mesh-cert/tests/vectors/cert-v3.bin`). A carrier is therefore chosen for
   how few steps it costs a person, not for what it can carry.
-- **If a fresh machine can fetch its first snapshot (fact 4, unrun),** the phone-to-machine
-  transfer could shrink to the root key and the relay's coordinates. If it cannot, that needs
-  a rule change (the Warrant table). This plan's interim sends the snapshot with the root key
-  either way.
+- **A fresh machine cannot fetch its first snapshot (fact 4, RUN).** Shrinking the
+  phone-to-machine transfer to the root key and the relay's coordinates therefore needs a
+  rule change on the joining machine's own admission (the Warrant table). It is not asked
+  for: the snapshot travels with the root key.
 
 ### The machine's own key and identity (kickoff item 1)
 
@@ -218,8 +228,12 @@ key-binding words over its two keys. These are the existing words
 `confirmation-words-keybinding-v1.json`), not a new rendering. The phone shows the same words
 on the new machine's row. As read, that needs no guarded edit: the row is drawn in
 `ContentView.swift`, the words come from `DeviceIdentity.swift`, and the guarded
-`MembershipDiff.swift` already carries both keys in its new-machine row (:72-86). The host
-spike confirms it against the guard script on `beta-2`.
+`MembershipDiff.swift` already carries both keys in its new-machine row (:72-86). **RUN**
+(the spike's row S and cases 4 and 5): with the words added to that row in a scratch copy
+of `beta-2`, the guard script passes with the nine files byte-unchanged; and a pair made
+on a machine with no root installed renders the same eight words in the Rust library, the
+daemon's log line and Swift. How the row renders is unrun (no UI test). The generator has
+to own the seed bytes: the capability key type exports none.
 
 ### How the identity reaches the phone (kickoff items 2, 3, 4, 6)
 
@@ -237,10 +251,11 @@ build time; (3) a peer transport inside a process.
 | M5. The endpoint app receives the identity over a peer transport and hands the root app a file (shape A) | 2 | 1 in the root app; 3 in the endpoint app | Machines on the same network, or through a relay the machine may use before it is a member (none today) | Everything; the endpoint app does not exist |
 | M6. A networked extension inside the root app receives it (§The one-app question) | 1 | 1 in the app process; 3 in the bundle | As M5 | Everything |
 
-- **M1's file read may need a guard edit by name.** The guard script's check 1b allows the
-  file-read idiom only in `CeremonyRequest.swift`, on `main` and on `beta-2`. New intake code
-  needs a read path that avoids the idiom, or an edit to that check's list, which goes to the
-  operator by name. Phone-compose's host spike reports on the same point for its relay file.
+- **M1 needs no guard edit. RUN** (the spike's case 7, on `main` and `beta-2`). The
+  registered file type rides a partial Info.plist that Xcode merges with the generated one;
+  the guard script scans the new plist and passes. The intake reads through a file handle,
+  which check 1b admits; the one-call file-read idiom fails it, as phone-compose's spike
+  found. **Unrun:** whether a tapped attachment opens the app on a device.
 - **M1 to M4 differ in what they prove.** A file, pasted text and a link opened by the system
   camera all arrive as bytes of unknown origin: any app or page can hand them over. They rest
   wholly on the words comparison. Only M4 lets the app say "this is what my camera saw", and
@@ -451,14 +466,24 @@ On a mesh with a managed relay the new machine is admitted only when the relay's
 snapshot names it (`crates/proxenos-agora/src/slots.rs` :14-39): admission is a paid voucher
 and membership, and a non-member on a filled slot is denied. The new machine holds the new
 snapshot but is not yet in the relay's copy, so it cannot be the one to deliver it. Someone
-already admitted must. **Read from the module's documentation and tests, not run: the host
-spike's second item.**
+already admitted must. **RUN** (the spike's case 2, over real relay connections on
+loopback): the first machine is admitted through the empty slot's window and its publish
+fills the slot; a machine with a voucher that the relay's copy does not name is denied; the
+joining machine is denied until a member publishes the snapshot that names it, and admitted
+after.
+
+**This is true of relays that keep a member list.** Those are the paid relays and the
+testers' ring (`beta-2` `docs/beta/operator-runbook.md` Part B: the beta relay is also the
+ring's coordinator). A free relay, by ADR 0028's amendment of 2026-10-15 (decision 12),
+keeps no member list and never coordinates: it admits a machine on its voucher and its own
+certificate. Free admission is not in the relay's sources at this file's base (by search;
+release-readiness T8 builds it). §Three plans, 2 says what an add costs there.
 
 | Way | What a person does | Cost |
 |---|---|---|
 | D1. A by-hand copy to one existing member | Sends the snapshot file to one machine that is already a member; it publishes | None. One more transfer per add |
 | D2. The phone uploads the snapshot | Nothing | Class 2 on the phone (two clauses of the bounded-egress rule); a new ingest path on the relay or the entitlement service, whose paths are append-only; the Android root app's first build has no network permission |
-| D3. The relay admits a voucher-valid machine that presents a newer snapshot, under the slot's root, that names it | Nothing | An amendment to ADR 0028 decision 7, which sets admission as voucher and membership with one bounded relaxation (the warming window) and declined a second admission branch as the precedent for a relay-side allowlist. D3 stays voucher-gated and adds no allowlist. As planned in §Three plans it is a second door into the ingest, and the admission rule itself does not change. No phone egress; the snapshot is self-authenticating, so the relay learns nothing it would not verify anyway |
+| D3. The relay admits a voucher-valid machine that presents a newer snapshot, under the slot's root, that names it | Nothing | An amendment to ADR 0028 decision 7, which sets admission as voucher and membership with one bounded relaxation (the warming window) and declined a second admission branch as the precedent for a relay-side allowlist. D3 stays voucher-gated and adds no allowlist. As planned in §Three plans it is a door into the ingest on its own listener, and the admission rule itself does not change. No phone egress; the snapshot is self-authenticating, so the relay learns nothing it would not verify anyway. It costs one protocol name and one inbound port on each relay that keeps a member list, for good |
 
 - **The first mesh is already covered:** an empty slot admits any voucher-valid machine for
   a short window so it can publish (`slots.rs` :19-27; 120 seconds and 2 machines by default,
@@ -488,7 +513,8 @@ something between two devices.
 | Android phone | As above with Quick Share where the machine has it | The same | The Android root app has no source yet; it takes files from the system picker and shares by the share sheet, so the model fits its first build |
 | The first machine of a first mesh | The same | The same | No existing member, so no D1 copy: the relay's warming window admits the first machine. The root must be entitled first |
 | A mesh with no relay | The same | The same | A peer entry on every existing machine and a firewall entry per host; the snapshot to every machine by hand |
-| A machine not yet a member, on a managed relay | — | — | It can hold a voucher once it has the root, but the relay denies it until the relay's snapshot names it: D1, D2 or D3 |
+| A machine not yet a member, on a managed relay that keeps a member list | — | — | It can hold a voucher once it has the root, but the relay denies it until the relay's snapshot names it: D1, D2 or D3 |
+| A mesh on a free relay (not built yet; as read of the ADR, unrun) | The same | The same | The relay would admit the new machine on its own certificate, so nothing is delivered to the relay. The other machines still learn of it only from a member: one copy to an existing member, as D1. The relay door does not apply (§Three plans, 2) |
 
 ### Development stances this design touches (kickoff item 12)
 
@@ -499,13 +525,14 @@ something between two devices.
 | No camera or scanning in the root app | Camera and parser surface in the app that holds the root, where the file flow works (`RootQR.swift` :8-11; `docs/future/0041` §2, about requests) | Partly: weaker for a 64-byte identity than for a request; the permission and framework cost is unchanged | A permission, a scanner, a guarded file's comment (`RootQR.swift` is guarded, so even the comment is an edit by name) | No |
 | The root app's bounded network | Ceremony isolation is load-bearing; one client to one build-time origin (`invariants.md` :4561-4571; ADR 0028 decision 5) | Yes | Unchanged by the target. D2 and any extension change it, on their own ADR | D2's server path is append-only |
 | Nothing written to a seat's config beyond two named keys | The file is the one sanctioned daemon-behaviour addition, written key by key (`invariants.md` :3257, :3337) | Yes for an app acting on a running daemon; a person-run join step on the machine itself is a different actor | C2: a normative change | No |
-| Relay names are config, never compiled into the daemon | Stated at `config.rs` :196-197; no further reason found | Not examined: only C3 touches it, and C3 is not recommended | — | — |
+| Relay names are config, never compiled into the daemon | Stated at `config.rs` :196-197, about the bootstrap relay list; no further reason found. One entitlement address and one relay suffix are already built in as defaults a config key overrides (`crates/proxenos-daemon/src/entitlement.rs` :43-48) | Yes for relay names. The config-write plan adds a second ring's address and suffix beside the built-in pair, and no relay name | A table of rings in the daemon; a new ring is a daemon release (§Three plans, 1) | No: a later build can drop a ring |
 | A seat dials only its listed peers and a coordinator's directory | Addressing by directory; membership stays the gate (supervisor :90-92) | Yes on a relayed mesh. On one network with no coordinator it makes every add a config edit on every machine | A change to dial-target derivation; its own plan | No |
 | A fresh machine admits nobody | Symmetric admission is structural (`crates/proxenos-mesh/src/endpoint.rs` :17-18) | Yes | P4 only; not in the target | — |
 | A grant's seat must be a member the request carries forward | A new member's identity does not exist until allocation (`CeremonyEngine.swift` :374-378) | Not for a request the phone composes after allocating; yes, by construction, for an imported one | One guarded file, both sites, by name (§Grants); or two signings | Not in bytes; the approval statement changes |
 | A member must present a capability key (a validation rule; the field is optional at decode) | `CeremonyRequest.swift` :116-118, :167-169, decoded at :576-577; the desktop composer's types require it (`app/src-tauri/src/ceremony.rs` :88, :101) | Yes for a machine: it always makes both keys | Not touched here. The keyless coordinator is phone-compose's | — |
 | A file is the only source of a grant set | The other two sources are reserved values; an emission bound must exist before either is wired (`install.rs` :51-82) | Yes: the precondition stands | Its own plan (§Grant-set delivery) | A wire addition is append-only |
-| A relay admits only voucher and membership, with one bounded relaxation | ADR 0028 decision 7 declined a second admission branch | Yes. The relay rule adds a second door into the ingest and leaves admission alone | An ADR amendment (§Three plans) | No |
+| A relay admits only voucher and membership, with one bounded relaxation | ADR 0028 decision 7 declined a second admission branch | Yes. The relay rule adds a door into the ingest and leaves admission alone | An ADR amendment (§Three plans) | No |
+| Only a member of the relay's installed snapshot can hand the relay a newer one | A coordinator session publishes only after a fetch binds it, and a fetch is admitted only for a peer the slot knows (`docs/future/0058`, which records this as a structural fact with two accepted residuals) | No, for a machine the newer snapshot names: `future/0058` itself names the guard under which it can be relaxed (the publisher must be in the view it proposes) | The relay door (§Three plans, 2) | The door's protocol name is permanent once seats use it |
 | The root app imports a request composed elsewhere, and the standing review is the gate | The app never composes; the phone's diff and replay ledger are the gate (`app/src-tauri/src/ceremony.rs` :7-9) | Less, once the phone composes: an imported request is then the one way a machine is signed in without the words | Ruled: O2 first (about half a session), O3 the end, once phone-compose's next slice composes renewals and relay changes (§The screens) | No: the importer is unguarded code and can return |
 
 ### The screens (kickoff item 8)
@@ -554,7 +581,7 @@ spike runs it). Grants cannot ride a genesis under today's rule (§Grants).
   | Option | What it closes | Cost |
   |---|---|---|
   | O1. Keep the importer; label an imported new-machine or key-change row "imported: not compared with the machine" | Nothing; it says so | None |
-  | O2. Builds that testers install refuse an imported request that adds a machine or changes a member's keys; those go through the add screen. Renewals, relay changes and grant sets still import. Development builds keep the full importer for the runbooks | The uncompared-machine door, for testers | A check in the import model and a build-configuration difference; whether the guard script on `beta-2` admits that difference is unrun. About half a session in the phone's builder |
+  | O2. Builds that testers install refuse an imported request that adds a machine or changes a member's keys; those go through the add screen. Renewals, relay changes and grant sets still import. Development builds keep the full importer for the runbooks | The uncompared-machine door, for testers | A check in the import model and a build-configuration difference. **RUN** (the spike's case 9): the guard script on `beta-2` admits a check compiled only into development builds with no guard edit, and the testers' build compiles the other arm. About half a session in the phone's builder |
   | O3. Builds that testers install have no request importer at all | The whole class of request composed off the phone: every request a tester signs is composed by the app from its own record | Everything in the first table must first be composable on the phone: a renewal, relay changes, removals, and grants. A renewal and relay edits are phone-compose's engine and are not in its slices as written: a boundary question for the arbiter. Grants are §Grants |
 
   **Ruled (`‹cf: ruling id›`):** O2 in the first build, and O3 as the stated end. O3 is taken when the
@@ -572,8 +599,8 @@ spike runs it). Grants cannot ride a genesis under today's rule (§Grants).
 
 **Build notes.** None of the nine guarded files is edited, as read: the word list and both
 word functions are in `DeviceIdentity.swift`, the engine already takes the identities and
-names the screen chose (`CeremonyEngine.swift` :240-250). The host spike confirms it against
-the guard script. Every string a person reads on these screens goes to the operator before it
+names the screen chose (`CeremonyEngine.swift` :240-250). **RUN** for the two concrete
+hunks (the spike's row S, on `beta-2`); the words-entry screen itself is unbuilt. Every string a person reads on these screens goes to the operator before it
 ships. The Android root app gets the same steps from its shared ceremony crate when it has
 source; nothing here is built for it.
 
@@ -646,11 +673,17 @@ was a change to the request schema and several guarded files (`CeremonyRequest.s
   cannot name. The Android root app's shared ceremony crate has no source on any branch
   (checked on `android/s0-plan`); when it is written it carries whichever rule stands, with
   vectors.
-- **Unrun:** all of it. The host spike runs both shapes and writes the exact lines.
+- **RUN** (the spike's case 6): shape (a) signs through the unchanged engine, and the dialer
+  set carries no membership check at all (a dialer in no ceremony also signs); shape (b) is
+  refused at both sites. The spike's record holds the exact lines a change would need:
+  `CeremonyEngine.swift` only (both sites and the import-time check's inputs), plus one
+  call site in the unguarded `ContentView.swift`; `Baseline.swift`, `GrantDiff.swift` and
+  `CeremonyRequest.swift` need none. They are applied to nothing and wait for the grants
+  plan (G1).
 
-So the full cost, as read: **one guarded file, `CeremonyEngine.swift`, both sites and the
-inputs of the import-time check**, put to the operator by name with the exact lines after the
-host spike. It is not one-way in bytes: sets signed under the wider rule are ordinary grant
+So the full cost, as run: **one guarded file, `CeremonyEngine.swift`, both sites and the
+inputs of the import-time check**, put to the operator by name with the exact lines when the
+grants work starts. It is not one-way in bytes: sets signed under the wider rule are ordinary grant
 sets, and a later build can narrow it again. What does change for good is a statement the
 approval rested on: "a grant's seat was a member before this signing".
 
@@ -722,62 +755,466 @@ so the check does not depend on those files still being there.
 ### Three plans the operator asked for
 
 Each returns to the operator before any code. The config write and the relay rule are on
-the path the onboarding hold waits for (`‹cf: ruling id›`).
+the path the onboarding hold waits for (`‹cf: ruling id›`). Plans 1 and 2 are written out
+below as they return, after the host spike; plan 3 is still its own later session (L1).
 
 **1. The join step writes its config (`‹cf: ruling id›`).**
 
 - **Warrant:** not a fix. Needed by everyone who adds a machine. It commits us to a second
   writer of the one sanctioned config file, with its keys enumerated in the invariant.
   Cheapest alternative: printed lines to paste, which stay (the step still prints them).
-- **What it writes,** only when the key is absent, and never another key:
-  - the mesh table. Its presence enables the mesh at the daemon's next start
-    (`docs/architecture/invariants.md` :3267-3268), so this is the consequential write;
-  - one coordinator entry: the endpoint id and its relay address;
-  - the entitlement table: the address and its relay suffixes;
-  - on a mesh with no relay: the local-discovery key and this machine's own peer entries.
-- **What it checks first:** the coordinator's id is a member of the verified snapshot; its
-  relay address is in the snapshot's signed relay set. The entitlement address has nothing
-  signed to check against. **Direction (`‹cf: ruling id›`):** a short list of Proxenos's own entitlement
-  addresses is built into the join step, one per ring, and any other address is shown and
-  must be confirmed. That sets a few addresses into the daemon, against the recorded choice
-  that relay names are never compiled in; the plan states that cost when it returns by name.
-- **How:** format-preserving, as the app's writer is; it refuses a malformed file; it refuses
-  and prints the difference when a key exists with another value; it prints what it wrote.
-  The daemon gains no write call and no re-read: the write applies at the next start.
-- **Proposed invariant wording,** for the plan to bring by name: the config file's write
-  surface has two enumerated writers. The app's is unchanged. The second is the join step,
-  run by a person on the machine as the daemon's account, which writes exactly the keys
-  above, only when absent.
+- **Status:** the plan, as it returns to the operator by name. Nothing normative is edited:
+  the invariant's wording below is proposed text. It is reviewed by a reviewer from another
+  model family before the operator's answer (`‹cf: ruling id›`).
+
+**The keys, exactly.** The join step writes these three items and never another key.
+
+| Item | Written when | Where the value comes from | Checked before any byte is written |
+|---|---|---|---|
+| The `[mesh]` table itself, with no key of its own | No `[mesh]` table exists | — | — |
+| One `[[mesh.coordinators]]` entry: `endpoint_id` and `relay_url` | The phone sent coordinates, and no coordinator entry exists | The relay's coordinates from the phone, which are unsigned | The id is 64 hex characters, is a member of the snapshot the join just verified, and is not this machine. The relay address equals, in the canonical form the snapshot uses, an entry of that snapshot's signed relay set |
+| The `[mesh.entitlement]` table: `url` and `managed_suffixes` | No such table exists, and the pair to write differs from the pair the daemon already defaults to | A pair built into the join step, picked by the coordinator's relay address (below); or a pair the person gave and confirmed | Below |
+
+- The `[mesh]` table is the consequential write: its presence turns the mesh on at the
+  daemon's next start (`docs/architecture/invariants.md` :3267-3268).
+- **Never written,** by name: `relay_urls` (a joined machine holds a snapshot, so the signed
+  relay set governs and that list is ignored, `config.rs` :191-197), `relay_selection` (the
+  app's key), `verifier_policy`, `lan_discovery`, `[[mesh.peers]]`, every `serve_*` key,
+  and anything outside `[mesh]`.
+- **A narrowing of what the operator was shown.** This plan's first text also listed, for a
+  mesh with no relay, the local-discovery key and this machine's peer entries. They are
+  printed here, not written. Peer entries name every other machine and go stale at the next
+  add, which is the every-machine edit the peers-from-membership plan exists to remove, and
+  that plan changes where they come from. The path the onboarding hold waits for has a
+  relay and needs neither. Writing them too is the alternative: two more enumerated keys
+  now, rewritten by that later plan.
+- **A key that already exists.** With the same value: nothing is written for it. With
+  another value: the whole write is refused, nothing is written, and the step prints both
+  values. The join itself (the root key and the snapshot, already installed) stands, and
+  the person edits the file by hand.
+
+**The entitlement address** (the direction, `‹cf: ruling id›`: a short built-in list, one
+per ring; any other address shown and confirmed).
+
+- **What a wrong one costs. RUN** (the spike's case 8): the machine sends the root's full
+  public key to that host, with its own address, at start, every hour, and once more each
+  time a relay refuses it. A wrong relay suffix hands the voucher to a relay that is not
+  Proxenos's; the voucher is not a secret, and is useless without membership.
+- **The list is pairs:** each ring is one entitlement address with the one relay suffix its
+  vouchers go to. Today the daemon builds in one pair, production's, as defaults a config
+  key overrides (`crates/proxenos-daemon/src/entitlement.rs` :43-48). The beta ring's pair
+  is disjoint from it on purpose (`beta-2` `docs/beta/seat-config.toml`). Keeping them as
+  pairs settles the spike's open point: the beta ring's suffix comes from the list.
+- **The ring is picked from a signed relay address.** The coordinator's relay address has
+  just been checked against the snapshot's signed relay set. If its host ends, label by
+  label, in a listed ring's suffix, that ring's pair is used. The phone's unsigned
+  coordinates can only choose among relay addresses the snapshot signs, so where the
+  root's public key is sent is always a built-in pair or an address the person typed to
+  confirm. The phone does not share the entitlement address at all (one reviewed hunk
+  fewer in the phone's builder).
+- **Four cases, and what is written in each.**
+
+  | The mesh | Coordinator entry | Entitlement table |
+  |---|---|---|
+  | On a Proxenos ring: the coordinator's relay address matches a listed suffix | Written | The ring's pair, written only when it differs from the daemon's default pair |
+  | On a relay of the person's own, with their own entitlement service: no listed suffix matches, and the person gave an address and a suffix as arguments | Written | The given pair, after the typed confirmation below |
+  | On a relay of the person's own with no entitlement service: no listed suffix matches and no arguments were given | Written | Nothing. The daemon's default pair stays in force and makes no request, because no relay of the mesh matches its suffix (`entitlement.rs` :7-15, as read) |
+  | No relay: the phone sent no coordinates | Nothing | Nothing. Only the `[mesh]` table is written, and the no-relay lines are printed |
+
+- **The typed confirmation,** for a pair the person gave: the join step shows the address
+  and the suffix, says in one sentence what that host will receive, and goes on only when
+  the person types the address's host back. The address must be an `https` origin: a
+  host, an optional port, and no user, path or query. For an unattended install the
+  confirmation is an argument, as the fingerprint is; the same limit applies (a
+  procedure, not a control).
+- **What stays unsigned: the coordinator's id.** The snapshot does not mark which member is
+  the coordinator. A wrong id that is not a member is refused before the write. A wrong id
+  that is a member and not a coordinator passes the check; the machine then asks that
+  member for snapshots and gets none, so later adds do not reach it until the entry is
+  corrected. It discloses nothing new: a member already holds the root key (RUN, case 8).
+
+**The direction's cost, stated as asked.** The recorded choice (`config.rs` :196-197) is
+"relay names are config, never compiled in"; it is written about the bootstrap relay list.
+One entitlement address and one relay suffix are compiled in already. What this adds:
+
+- a second ring's address and suffix in every daemon build, the released one included;
+- a table of rings in the daemon, so a new ring means a new daemon release before a
+  machine on it can join without the typed confirmation;
+- no relay name: a relay is still named only by the signed snapshot.
+
+The alternatives are: only production's pair built in, with every beta machine typing the
+confirmation once (no new constant; one more typed step per tester machine); or the pairs
+in a file shipped beside the daemon (nothing compiled in, but then a file on disk chooses
+where the root's public key goes, which is weaker than a constant).
+
+**How it writes.**
+
+- **Who.** The join step only: a subcommand of the daemon binary that a person runs on the
+  machine, as the daemon's account. The running daemon gains no write call and no re-read.
+  The write applies at the daemon's next start, and the step says so.
+- **When.** After the snapshot verified, the root-key confirmation passed and the files
+  were installed. A refused fingerprint writes nothing. Every check passes before the
+  first byte is written, and the three items land in one replacement of the file.
+- **The same protocol as the app's writer** (`app/src-tauri/src/config_write.rs` :1-40): an
+  exclusive lock on the sidecar `config.toml.lock`, a re-read under the lock, a
+  format-preserving edit (comments, layout and every other key unchanged), then a synced
+  temporary file renamed over the target. It refuses a file that does not parse and a
+  dangling link. Both writers take the same lock, so neither loses the other's update.
+- **Custody.** A file the step creates gets the custody the daemon judges when it reads it
+  (on Windows, owner and access list on the read handle).
+- **It still prints** every line it wrote, and the lines it did not write (the no-relay
+  entries), so the person can see and copy them.
+- **Leaving.** The reverse step removes these three items only when the `[mesh]` table
+  holds nothing else; otherwise it refuses and prints what to remove by hand.
+- **For the builder (J2), flagged:** the guarded writer lives in the app's crate today and
+  gains a second user, so it moves to where both can call it; the daemon crate gains an
+  edge to `toml_edit`, which the workspace already registers and the root lockfile already
+  holds (by read; no build was run).
+
+**Proposed wording, three places.** None is edited until the operator approves.
+
+1. `docs/architecture/invariants.md`, the launch-defaults bullet (near :3337). The sentences
+   from "The app's config-file write surface is KEY-SCOPED and enumerated" to "No new
+   authority, no audit kind." become:
+
+   > The config file's write surface is KEY-SCOPED and enumerated, with exactly TWO
+   > writers. **The app core:** `http_listen` (v1.0/8.6) and `[mesh].relay_selection`
+   > (byzantion/6.3, ADR 0021). **The join step** (a subcommand of `proxd` that a person
+   > runs on the machine as the daemon's account; never the running daemon): the `[mesh]`
+   > table itself, ONE `[[mesh.coordinators]]` entry (`endpoint_id`, `relay_url`), and
+   > `[mesh.entitlement]`'s `url` and `managed_suffixes`. The join step writes an item only
+   > when it is ABSENT; a present key with another value refuses the whole write. It writes
+   > only after the root-key confirmation and the snapshot's verification, and only values
+   > it has checked: the coordinator's id is a member of that snapshot and not this
+   > machine; its relay address is in the snapshot's signed relay set; the entitlement pair
+   > is a built-in ring's, picked by that signed relay address, or one the person typed to
+   > confirm. Both writers are format-preserving (`toml_edit`), refuse a malformed file,
+   > never touch another key, and share ONE lock and atomic-replace protocol (the sidecar
+   > `config.toml.lock`). Both are launch-defaults semantics: the write applies at the
+   > daemon's next start, and the daemon gains no write RPC and no config re-read
+   > (`future/0045` records the live-reload upgrade + its triggers). No new authority, no
+   > audit kind.
+
+2. `CLAUDE.md`, the checklist headline under Audit & identity:
+
+   > ```
+   > - `<state_dir>/config.toml` is the ONE sanctioned daemon-behaviour addition
+   >   (flag ▸ env ▸ file ▸ default; launch-defaults only); its write surface is
+   >   KEY-SCOPED: the app core writes `http_listen` + `[mesh].relay_selection`;
+   >   the join step, when absent: `[mesh]`, one coordinator, the entitlement pair.
+   > ```
+
+   It is given as it would be wrapped, because that file's checklist holds a bullet to
+   four lines. The full rule, the checks and the shared lock are in the invariant's text.
+
+3. `.claude/rules/mesh.md`: its headline "`[mesh]` config is file-only" stays true and is
+   not edited; `.claude/rules/app-distribution.md`'s "their one write" is about the app's
+   panes and stays true.
+
 - **Starting the daemon is still an act.** On macOS and Linux it is the service manager's
   verb. On Windows a seat is a hand-built task today (`tools/fleet/test-mesh.md` :100-112;
   the stop order in the re-root runbook §3), so a Windows join is not one step until that
-  seat has an installer. Stated, not solved here.
+  seat has an installer. Stated, not solved here; ruled not a condition of the hold and
+  filed as an owed item (§Deferrals).
+- **What the builder pins,** each proved to discriminate: every refusal above (a
+  non-member id, this machine's own id, a relay address outside the signed set, an
+  unlisted address without the typed host, a non-`https` address, a present key with
+  another value, a malformed file), that a refused write leaves the file's bytes
+  unchanged, that an unrelated key and its comments survive a write byte for byte, and
+  that the daemon loads the written file.
 
-**2. The relay rule (`‹cf: ruling id›`).**
+**2. The relay rule: a snapshot door (`‹cf: ruling id›`).**
 
-- **Warrant:** not a fix. Needed by every mesh on a managed relay at every add. It commits us
-  to an amendment of ADR 0028 decision 7 and a relay behaviour. Cheapest alternative: the
-  by-hand copy to an existing member, which is the first build.
-- **A finding that changes the mechanism, flagged to the arbiter.** The operator was shown
-  "the relay admits a machine that presents a newer snapshot". The voucher reaches the relay
-  as a bearer token on the relay connection, and admission decides from that token and the
-  endpoint id (`crates/proxenos-agora/src/access.rs` :223-256, :417;
-  `crates/proxenos-mesh/src/endpoint.rs` :95-103). A snapshot cannot ride that exchange. So
-  the rule is built as a second door into the existing ingest, and **the admission rule
-  itself does not change:**
-  - a machine with a valid voucher for a root submits a snapshot to the relay host;
-  - the relay runs the standing ingest on it for that root's existing slot: verify against
-    the slot's root, install only if greater. It never creates a slot;
-  - the machine then connects in the ordinary way, and is admitted because the relay's copy
-    now names it.
-- **Why that is safe to offer to a non-member.** Vouchers are not secret by ADR 0028's own
-  design, so anyone can submit. Only a snapshot signed by that root, newer than the relay's,
-  installs. What a submitter can cost the relay is verification work, bounded by a size cap,
-  a rate per root and a bounded refusal record.
-- **Unread:** whether the relay's server can carry another route or the door is its own
-  listener. **Unrun:** the denial this rule answers. Both are the host spike's.
-- **It returns after the host spike,** with the amendment's text. That is one round trip on
-  the hold's path, so the spike runs first.
+- **Warrant:** not a fix. Needed at every add by every mesh on a managed relay that keeps a
+  member list: the paid relays and the testers' ring. Not by a mesh on a free relay
+  (below). It commits us to an amendment of ADR 0028 decision 7; one protocol name in an
+  append-only registry; one request and its reply; one inbound port on each such relay;
+  and a relay behaviour that seats come to rely on. Cheapest alternative: the by-hand copy
+  to an existing member, which is the first build and stays as the fallback.
+- **Status:** the plan, as it returns to the operator by name. The amendment and the
+  invariant wording below are proposed text; no ADR, invariant or rule file is edited. It
+  is reviewed by a reviewer from another model family before the operator's answer
+  (`‹cf: ruling id›`).
+- **Why the first wording changed.** The operator was first shown "the relay admits a
+  machine that presents a newer snapshot". The voucher reaches the relay as a bearer token
+  on the relay connection, and admission decides from that token and the endpoint id
+  (`crates/proxenos-agora/src/access.rs` :223-256, :417;
+  `crates/proxenos-mesh/src/endpoint.rs` :95-103). A snapshot cannot ride that exchange.
+  So the rule is a door into the existing ingest, and admission does not change.
+
+**What the spike ran (its case 3), and what it left unrun.**
+
+- **A route on the relay's own server is closed** without a fork of the relay library. Read:
+  its routes are fixed, its route builder is not public, and a handler cannot await a
+  request body. Run: every would-be door path answers 404.
+- **A door on its own listener works, with admission unchanged.** The joining machine
+  submitted the snapshot that names it; the slot installed it; the machine then connected
+  in the ordinary way and was admitted. Run beside it, each refused: an oversized request,
+  an undecodable voucher, a voucher whose root has no slot, another root's snapshot, an
+  older snapshot.
+- **Unrun:** anything off loopback (the spike dialed by loopback address); that the other
+  members then receive the installed snapshot from the coordinator (as coded, every
+  install runs the hook that notifies them, `crates/proxenos-agora/src/store.rs` :546); a
+  read deadline; a connection bound.
+
+**The rule, in one sentence.** Today only a member of the snapshot the relay HOLDS can hand
+it a newer one. The door also takes a newer snapshot from a machine that the SUBMITTED
+snapshot names, once that snapshot verifies under the mesh's root.
+
+`docs/future/0058` already records the first half as a structural fact with two accepted
+residuals, and names the guard for relaxing it: a seat correcting the relay's view must be
+in the view it proposes. The door is that relaxation, on its own listener, for a slot that
+is already filled. Admission is not relaxed.
+
+**How one submission is decided,** in this order, cheapest first:
+
+1. The connection counts against one bound for the whole relay box; over the bound, it is
+   refused. One request per connection, under one read deadline.
+2. The request is a voucher and a snapshot. Its size is capped before anything is parsed.
+3. The voucher verifies against the relay's pinned issuers: the standing check for a paid
+   voucher.
+4. The voucher's root names a slot that EXISTS and is FILLED.
+5. If the bytes are exactly the snapshot the slot already holds, the answer is "already
+   current" when that snapshot names the submitter, and the refusal when it does not.
+   Nothing is verified again.
+6. The root's signature over the whole snapshot verifies under that slot's own root. It is
+   checked before any member's certificate (`crates/proxenos-mesh-cert/src/lib.rs`
+   :1905-1920, read).
+7. The snapshot's epoch is strictly greater than the slot's.
+8. Its certificates verify, and the verified member set names the submitter: the endpoint
+   id the door's own handshake proved.
+9. The slot's standing gate installs it, and the answer is "installed".
+
+**There are two answers that say anything: "installed" and "already current".** Each goes
+only to a machine the snapshot in question names, and each tells it an epoch it already
+holds. Every refusal, at any step, is one identical answer. So the door never says whether
+a root has a slot, and never says what epoch a slot holds. That order matters for a
+machine the mesh has removed: it still holds an older snapshot that the root signed and
+that names it, and it gets the same refusal as a stranger, at step 7. Timing differences
+between refusals are not closed.
+
+What a refused submission costs the relay, by what the sender holds (all unmeasured):
+bytes the root did not sign, or a genuine older snapshot: a decode and two signature
+checks (the voucher's and the root's). A genuine snapshot NEWER than the slot's that does
+not name its sender: the full pass over its certificates, up to the size cap. Only someone
+who read the join files before the joining machine submitted them can send that.
+
+An install is followed by nothing of the door's own: the standing hook notifies the
+members, the standing sweep evicts anyone the new snapshot removed, and the submitter
+connects in the ordinary way.
+
+**What the door never does.** It admits nobody, to the relay or to a coordinator session.
+It never creates a slot (that stays purchase-gated on the relay's own path). It never fills
+an empty slot (the warming window is the path for that, with its own guard). It never
+extends a slot's entitlement. It never answers a read: no fetch, no directory, no epoch
+that the submitter does not already hold. It keeps nothing durable. It does not exist unless the relay's config
+turns it on.
+
+**The spike's four inputs, answered.**
+
+- **(a) A route or a listener:** its own listener. The fork is declined: a patched pin of
+  the relay library is a security review at every version move, by the standing rule, and
+  a route's handler could not read the request anyway.
+- **(b) The standing gate alone installs from anyone:** choice 1 below.
+- **(c) A rate charged before the signature can be spent by anyone:** choice 3 below.
+- **(d) No read deadline and no connection bound:** both are steps of the rule (1 and 2).
+  Their numbers are in §Bounds, unmeasured.
+
+**Four choices in this plan.** The recommendation is the first row of each.
+
+*Choice 1: who may submit.*
+
+| | The rule | What it gives | What it costs |
+|---|---|---|---|
+| 1a | Only an endpoint the submitted snapshot names, proven by the handshake | The root vouches for the submitter in the very bytes submitted. A copy of the join files sitting in a mail service cannot be played into the relay by whoever reads the mailbox. It is `future/0058`'s guard. It is what lets the door say "installed" or "already current" to someone: the machine those bytes name | An authenticated submitter (choice 2), and one check on the verified snapshot |
+| 1b | Anyone who holds the bytes: the standing gate alone | Any transport will do | **RUN:** an outsider's newer, root-signed snapshot installed. What installs is still only what the root signed; who may trigger it is anyone who saw the file |
+
+*Choice 2: how the submitter is proven, and how a machine the relay refuses reaches the
+door.* A joining machine has no relay path, and a coordinator entry carries no direct
+address, so the door needs an address of its own in every form.
+
+| | The door | What the joining machine needs | Not run, or not read |
+|---|---|---|---|
+| 2a | A second endpoint of the mesh transport on a fixed UDP port of the relay host, under the coordinator's own identity, with one protocol name. Its handshake accepts any endpoint; the handshake proves the submitter's id with no new signed format | Nothing new. The coordinator's id is already in its config and checked against the snapshot. The address is the relay host the snapshot signs, resolved by the system resolver, at a port fixed in the protocol. Its ordinary admission over the snapshot it just verified allows the dial, because the coordinator is a member: no endpoint without the admission hook is built on a seat | **A hypothesis.** The spike ran a door with its own key only. Unrun: two endpoints under one key in one process; that no seat ever learns the door's address as a path to the coordinator. The same identity would complete handshakes with strangers on the door's socket, while the coordinator's own endpoint and admission stay untouched. The relay builder's first act runs it; if it fails, 2b |
+| 2b | The same, under a key of the door's own. **RUN** on loopback | To be told the door's id for each relay box: one more unsigned coordinate from the phone (which then holds it per box), or a list in the daemon per box. And an endpoint on the seat whose hook admits one machine that is not a member | Off loopback |
+| 2c | An HTTPS listener on its own TCP port, taking a request signed by the machine's transport key | The relay host and a port | A new signed format with its own label and vectors. A certificate for a second listener: the relay's is obtained inside the relay library (`crates/proxenos-agora/src/relay.rs` :37-48), and whether another listener can use it was not read |
+
+2a and 2b share two costs. The transport needs a fixed bind address (it binds an
+operating-system-chosen port today, `crates/proxenos-ipc/src/transport.rs` :583-622). And a
+machine on a network that blocks outbound UDP cannot reach the door; it falls back to the
+by-hand copy. How common that is: unmeasured.
+
+*Choice 3: the rate.* Nothing before the root's signature tells a member from a stranger:
+anyone who knows a root's public key can fetch that root's voucher (the request carries
+only the key, `crates/proxenos-daemon/src/entitlement.rs` :357-362).
+
+| | The scheme | What a stranger can deny, and how cheaply |
+|---|---|---|
+| 3a | No charge per root. The box-wide connection bound and the read deadline only | Every mesh's door on that box, for as long as the stranger holds the bound's worth of connections open. It needs a sustained flood and no voucher. The relay and the coordinator are not touched: the door has its own listener and its own bound. What one refused submission costs is stated under the steps above |
+| 3b | The spike's: a charge per root once a slot is named, before the signature | One chosen mesh's door for the rate's window, with as few submissions as the rate allows (two in the spike), by anyone who knows that root's public key. And everything in 3a, since the listener still accepts strangers |
+| 3c | A charge per root only after the root's signature verifies | The same lockout as 3b, by anyone who holds any genuine snapshot of that mesh, old ones included. A removed machine holds one |
+
+A door that is flooded, locked or unreachable degrades to the by-hand copy. It never
+blocks the join itself: the machine has already installed its files.
+
+*Choice 4: when the seat submits.*
+
+| | Who submits | Failure path |
+|---|---|---|
+| 4a | The join step, once, after it has installed the files. It reads the coordinator and the entitlement address from the machine's config file, exactly as the daemon will at its start. With the config write, the join step has just written that file; without it (the two plans are approved separately), the person pastes the printed lines first and then runs the submission as its own command. It fetches the voucher itself (the request the daemon would make at its first start: the root's public key to that address) and saves it where the daemon reads it. It resolves the relay host, submits, and prints the answer. The daemon never submits | A root with no subscription: it says so and stops; there is no managed relay to tell. The entitlement service or the door unreachable, UDP blocked, or a refusal: the join stands, and the step prints the by-hand copy and one command that retries the submission alone. "Already current" is success. Nothing retries by itself |
+| 4b | The daemon, when a relay refuses it for membership while it holds a snapshot that names it | It retries by itself and covers a join made offline. It costs a new state in the running daemon and a bounded retry, and only 2a lets the daemon's standing admission make the dial. The later upgrade, if attended adds show the retry command is needed often |
+
+**Bounds.** Every number is **unmeasured**. The relay builder measures each, and the
+measured number is what the ADR records; a number that moves from the one below is named
+in that session's close text.
+
+| Bound | Provisional | Basis | What the builder measures |
+|---|---|---|---|
+| Request size, before any parse | 16 KiB | The spike's number. Measured: a 5-member snapshot is 1,581 bytes and one certificate vector is 280 bytes (§The model). Computed from those: about 50 members. The coordinator's own publish accepts a frame of 4 MiB (`crates/proxenos-mesh/src/coord.rs` :47) | Bytes per member, the voucher's size, and so the mesh size a submission supports |
+| Read deadline, accept to complete request | 10 seconds | None. The coordinator's two deadlines are 30 seconds (`crates/proxenos-mesh/src/coord_server.rs` :67, :78); their basis was not read | A submission's time over a real relay path |
+| Concurrent connections, box-wide | 16 | None. The coordinator's accept loop has no bound (as read, `crates/proxenos-agora/src/coord.rs` :102-141); a warming slot holds 2 endpoints | Handshake and verification cost per connection |
+| Rate per root | None (choice 3a) | — | — |
+| Refusal record | A count per reason; no entries | The spike kept the last 32 refusals as entries; counts hold less | — |
+
+**What a new listening port on the relay means for the fleet and for retention.**
+
+| | What |
+|---|---|
+| It receives | Per connection: the source address and port; the submitter's endpoint id (the handshake); the voucher (the root's full public key, the tier, the expiry); the snapshot (every member's device uuid, endpoint id and capability public key, the relay names and addresses, validity dates). A member's publish already brings the same snapshot to this relay. New: the address and id of a machine the relay has not admitted, and bytes for a root with no filled slot, which are dropped |
+| It keeps | Memory only. On an install, the slot's snapshot, as after any publish. On a refusal, one count per reason for the box: no id, no root, no address, no bytes. Gone at restart |
+| It logs | One line per decision in the relay's standing event stream. Such a line names an endpoint and a slot, so it stays at `debug`, and the JSONL sink stays opt-in (`crates/proxenos-agora/src/events.rs` :11-18; `docs/future/0188`). At `info`: counts only. A new source value tells a door install from a member's publish |
+| Unread | Whether the transport library logs a remote address for the door's endpoint under the relay's journal filter. The builder checks it against the filter's fixed lines before the door is deployed anywhere |
+| The fleet | Each relay box that keeps a member list (the house fleet's and the beta ring's) opens one more inbound UDP port: a rule on the host and at the provider, run by the operator. The relay's config gains one table for the door; absent means off and byte-identical. That config refuses unknown keys, so the new binary is deployed before the table is written; rollback is removing the table. Seats open no listener: a join makes one outbound exchange |
+
+No durable record, no accounting per address, nothing new at `info`. The relay's
+zero-retention position holds if the unread line above holds.
+
+**What is permanent.**
+
+- One protocol name in the append-only registry (`crates/proxenos-mesh/src/lib.rs` :37-48).
+  Proposed: `proxenos/submit/1`. A name is forever once a seat speaks it, so it is the
+  operator's to change now.
+- One request and one reply. The reply is one of three: installed, already current, or
+  the one refusal.
+- A fixed UDP port number that seats derive the address from, chosen by the relay builder
+  and recorded in the ADR. Unrun: whether UDP 443 on the relay's address is free (the
+  relay's HTTPS is TCP, and its QUIC address discovery is deliberately off,
+  `crates/proxenos-agora/src/relay.rs` :10-12).
+- ADR 0028's consequence "zero new wire surface" (:306) is revised for relays that keep a
+  member list. Audit kinds, IPC tags, grants and migrations are untouched.
+- Two event names and one source value in the relay's operational event stream, which is
+  not the audit chain.
+
+**Proposed amendment** to ADR 0028, as a dated section after the 2026-10-15 one. Written
+for choices 1a, 2a, 3a and 4a; another choice changes rules 3, 7 or 9.
+
+> ## Amendment: a snapshot door on relays that keep a member list
+>
+> Where this section and decision 7 disagree, this section governs. Decision 7's admission
+> rule does not change.
+>
+> 1. **What it is.** In hosted mode a relay box may run a snapshot door: a second endpoint
+>    whose one service takes a paid voucher and a signed snapshot for that voucher's root,
+>    and offers the snapshot to that root's slot through the slot's standing install gate.
+>    It is off unless configured, and a config without it is byte-identical to before.
+> 2. **It admits nobody.** Admission stays voucher AND membership, with the warming window
+>    and the entitlement horizon as its only relaxations. A submission grants no relay
+>    transit and binds no coordinator session; the submitter connects afterwards in the
+>    ordinary way and is admitted, or not, by the standing rule. This is not the second
+>    admission branch decision 7 declined: no endpoint is admitted that the slot's verified
+>    snapshot does not name, and none without a paid voucher.
+> 3. **Who may submit.** An endpoint that the SUBMITTED snapshot, verified under the slot's
+>    root, names as a member, proven by the door's own handshake. A publisher on the
+>    coordinator path must be a member of the INSTALLED snapshot; the door asks the same of
+>    the candidate (`future/0058`'s guard).
+> 4. **What installs.** Only what the standing gate installs: verified against the slot's
+>    own root, at a strictly greater epoch. Into a FILLED slot only. The door never creates
+>    a slot and never fills an empty one.
+> 5. **What it never does.** Serve a read (no fetch, no directory, no epoch a submitter
+>    does not already hold); extend an entitlement horizon; relay; keep anything durable.
+> 6. **Two answers, one refusal.** "Installed" answers a snapshot that passed every check.
+>    "Already current" answers bytes identical to the slot's installed snapshot, when that
+>    snapshot names the submitter. Every other outcome is ONE identical refusal: a bad
+>    voucher, no slot, an empty slot, a signature that fails, an equal or older epoch, a
+>    submitter the snapshot does not name. So the door is no oracle for a slot's existence
+>    or its epoch, to a stranger or to a removed member holding an older snapshot.
+> 7. **Order and bounds.** The request's size is capped before any parse; one request per
+>    connection, under a read deadline; one bound on concurrent door connections for the
+>    box. The root's signature and then the epoch are checked before any certificate, so
+>    only a root-signed, strictly newer snapshot costs the per-certificate pass. No charge
+>    per root before the root's signature: nothing before it tells a member from a
+>    stranger, so such a charge is a lockout any holder of the root's public key can pull.
+>    The numbers are measured at the build and recorded here.
+> 8. **Logging and state.** A line that names an endpoint or a slot is `debug` only, and the
+>    JSONL sink stays opt-in. Refusals are counted by reason; there is no record per
+>    submitter or per address. Memory only.
+> 9. **Wire.** One protocol name, append-only, and one request and reply. The door's
+>    endpoint presents the coordinator's identity and offers that one name; the
+>    coordinator's own endpoint and its admission are unchanged. This revises "zero new
+>    wire surface" for hosted relays; audit kinds, IPC tags, grants and migrations are
+>    untouched.
+> 10. **Free boxes** hold no slot and so have no door. Decision 12 stands.
+
+**Proposed invariant wording.** None is edited until the operator approves.
+
+1. `docs/architecture/invariants.md`, the hosted-relay bullet (near :5084), after "the
+   coordinator only ever fills an existing one":
+
+   > A hosted relay may also run the **snapshot door** (ADR 0028's door amendment): a
+   > second endpoint that admits NOBODY. A paid voucher plus a root-signed, strictly newer
+   > snapshot that names the handshake-proven submitter installs into a FILLED slot through
+   > the slot's standing gate. The door never creates or fills a slot and never serves a
+   > read. It has two answers, "installed" and "already current", each only to a submitter
+   > the snapshot names; EVERY refusal is one identical answer, an equal or older epoch
+   > included. It checks the root's signature and the epoch before any certificate,
+   > charges nothing per root before the root's signature, and holds counts only, in memory.
+
+2. `.claude/rules/mesh.md`, a new headline under Mesh coordinator & device identity:
+
+   > The hosted relay's snapshot door admits nobody: paid voucher + a root-signed, strictly
+   > newer snapshot naming the handshake-proven submitter, into a FILLED slot via the
+   > standing gate; never creates or fills a slot, never serves a read; EVERY refusal is
+   > one answer (an older epoch included); no per-root charge before the signature; RAM-only.
+
+3. The registry table in `crates/proxenos-mesh/src/lib.rs` gains the door's row. The
+   headline "paid voucher AND verified-snapshot membership, NO exempt path" is not edited:
+   it stays true.
+
+**Where the door does not apply.**
+
+- **A mesh on a free relay.** A free relay keeps no member list, so there is nothing to
+  deliver to it: it admits the new machine on its voucher and its own certificate. The
+  other machines learn of the new one from a coordinator that is one of the mesh's own
+  machines, and that machine's admission refuses the new one until it holds the new
+  snapshot: the hook of fact 4, from the other side. **So on a free mesh one by-hand copy
+  to an existing member remains at every add.** As read of the ADR and that hook; unrun,
+  since no free relay is built. Closing it means changing what a seat's own admission
+  accepts, which is the mesh's security boundary and not a relay rule. It is not designed
+  here; the arbiter has it as a question for the free-tier track.
+- **A relay of one's own, in single-mesh mode.** It takes no vouchers, and the door as
+  proposed is hosted-mode only. The by-hand copy remains.
+- **The first machine of a first mesh** needs no door: the empty slot's window admits it
+  (RUN, the spike's case 2).
+- **After a relay restart** every slot is empty and the door refuses. The standing path
+  covers it, as read and unrun for a joining machine: the window admits any voucher
+  holder, the joining machine included, and its publish names itself.
+
+**Stated, not closed.**
+
+- A snapshot the root signed and the person never sent out can be installed at the relay
+  by a machine it names. Today that needs a member. It is the never-installed signing seen
+  from the relay.
+- `future/0058`'s second residual (a seat stranded outside a relay's stale view) would be
+  correctable through the door by a seat the newer snapshot names. Unrun, and not claimed.
+
+**What the builder pins,** each proved to discriminate: the order of the steps (the root's
+signature and the epoch before any certificate); that every refusal is byte-identical, an
+older snapshot from a machine it names included; that "already current" goes only to a
+machine the installed snapshot names; that the door never creates and never
+fills a slot; a submitter the snapshot does not name; that a member connected to the
+coordinator installs the epoch the door installed; that a machine the new snapshot removed
+is evicted; that the bound's permit and the deadline are released on every exit path; and
+that a relay without the door's config is unchanged.
 
 **3. Peers from membership on a mesh with no relay (`‹cf: ruling id›`).**
 
@@ -799,7 +1236,9 @@ the path the onboarding hold waits for (`‹cf: ruling id›`).
 | The signed snapshot | Every member's device uuid, endpoint id and capability public key, the relay names and addresses, validity dates | Phone to machine, the same channels; then seat to coordinator as today | The machine's state directory; the coordinator's memory (unchanged); any service used | On a seat: until a newer snapshot replaces it. Coordinator: memory only, as today. In a service: that service's retention. It maps the mesh but holds no secret |
 | The signed grant set (enforcing seats) | Grant records: seats, subjects, bindings such as host names and key fingerprints | Phone to machine, the same channels | The machine's state directory; any service used | On a seat: until a newer set replaces it. In a service: that service's retention. It is never in the default join files (§Keeping the mesh's map away from a mail service) |
 | The fingerprint a person types | 16 hex characters | Phone screen to the machine's keyboard | Nowhere; compared and discarded | The length of the step |
-| The relay's coordinates | The coordinator's id, relay and entitlement addresses | Phone to machine with the signed files | The machine's config file; any service used | On the machine: until the person edits the config. In a service: that service's retention |
+| The relay's coordinates | The coordinator's id and its relay address | Phone to machine with the signed files | The machine's config file; any service used | On the machine: until the person edits the config. In a service: that service's retention |
+| The join step's voucher request (only if the config write and the door are approved) | The root's full public key; the machine's address as the sender | Machine to the entitlement address the join step picked from the signed relay address, or the one the person typed to confirm | The voucher, in the machine's state directory. At the service: whatever it records of a fetch today (`docs/future/0189`); this plan adds nothing there | The voucher: until it expires or is refreshed. The same request the daemon makes at its first start |
+| A submission to the relay's door (only if the door is approved) | The voucher; the signed snapshot; the submitter's endpoint id; its address as the sender | Machine to the relay that keeps the mesh's member list | The relay's memory: the snapshot, when it installs, as after any publish; one count per reason when it is refused | The snapshot: until a newer one replaces it or the relay restarts. The counts: until restart. Nothing durable, nothing per address, and no line above `debug` that names a machine or a mesh |
 | The join code | A few characters derived from the installed snapshot and the machine's endpoint id | Machine screen to the phone's keyboard | Nowhere; compared and discarded | The length of the step |
 | Pending adds | For each add signed and not yet confirmed: the machine's identity, its name and the epoch | Nowhere: it stays on the phone | The root app's storage, in a new file | Until the person enters the join code or removes the machine |
 | A join file in a password manager or a messenger (if the person chooses one) | The same bytes as the mailed files | To that vendor, encrypted by its design | That vendor | That vendor's retention; outside our control and unverified by us |
@@ -816,6 +1255,7 @@ exported epochs was not read).
 | The machine's transport and capability keys: generation | The machine's memory, from the system's random source | Plaintext seed, zeroized after use, never logged | The join step's process, as the daemon's account |
 | The machine's keys: at rest | `<state_dir>/mesh/` on that machine | Plaintext hex, owner-only from creation (mode 0600; on Windows an owner-only DACL), as the transport key is today | The daemon's account and the machine's administrators |
 | The machine's keys: transit | **Never.** Only the public halves leave | — | — |
+| The machine's transport key: use at the join (only if the door is approved) | The join step's memory, for one outbound exchange with the relay's door, under the machine's ordinary admission | As loaded from the key file; never sent | The join step's process, as the daemon's account. On a first join the daemon is not running the mesh yet. On a retry while it is, two processes each hold an endpoint under the key for that exchange (unrun) |
 | The machine's keys: backup and recovery | Wherever that machine is backed up, as today | Plaintext in the backup: the standing named residual for the transport key now covers both (`keyfile.rs` :28-36) | Whoever holds the backup. Recovery is retirement: a new identity, never the old one (ADR 0030) |
 | The public identity | The machine, the channel, the phone | Public | Anyone on the channel; substitution is bounded by the comparison only |
 | The root key | The phone's secure hardware | Hardware-held, unchanged | The root app, with the person present |
@@ -835,7 +1275,10 @@ for seats; the relay coordinator's case stays in phone-compose's slice A.
 | Where does human-readable naming come from? | The phone's local names. The machine's proposed name is untrusted input shown as an editable suggestion, as today |
 
 On the machine the person authorizes one thing: pinning a root. What they see is the
-fingerprint; what they type is the phone's.
+fingerprint; what they type is the phone's. With the config write, a person whose relay is
+not on a Proxenos ring authorizes a second thing: the address that will receive the root's
+public key. They see the address and the suffix, and type the address's host. On a
+Proxenos ring nothing is asked: the signed relay address picks the pair.
 
 **With grants on the add** (when that work ships): a template produces an ordinary grant
 record, so it renders as the standing grant card, marked added, through the same diff as an
@@ -854,7 +1297,9 @@ for the root app's file type and new-machine row; a user guide page for adding a
 (`beta-2` `docs/beta/README.md`) changes when the path ships. The join screens state that a
 mail or message service keeps a copy of what is sent through it. The tester notice's table of
 what the beta records and the website's privacy page may each need a line for that copy;
-both go through the coordinator, and the website is not this track's to edit.
+both go through the coordinator, and the website is not this track's to edit. If the door
+is approved, what a relay receives from a machine it has not admitted yet (its address and
+endpoint id, with the snapshot) is one more line for the same two texts.
 
 ### Evidence
 
@@ -866,11 +1311,15 @@ clause 3, named in their kickoffs.
 
 ### Deferrals
 
-None filed. The limits stated above are residual lines, accepted by design if the operator
-agrees: the two limits of the fingerprint step; 64 bits for each comparison; an imported
-request's rows are not compared wherever the importer stays; a root copied in by hand is trusted at start; firewall
-entries by hand; a Windows join is not one step until that seat has an installer; the
-services' retention.
+One, by the operator's ruling (`‹cf: ruling id›`): a Windows join is not one step until
+that seat has an installer and a service. It is not a condition of the onboarding hold; it
+is an owed item, due before any Windows tester is admitted
+(`owed/release-readiness/t13/90`, filed by the coordinator). The limits stated above are residual lines, accepted by design if the
+operator agrees: the two limits of the fingerprint step; 64 bits for each comparison; an
+imported request's rows are not compared wherever the importer stays; a root copied in by
+hand is trusted at start; firewall entries by hand; the services' retention; and, with the
+two plans, the coordinator's id as an unsigned coordinate, a door that a network blocking
+UDP cannot reach, and the by-hand copy on a free relay.
 
 ## Alternatives considered
 
@@ -908,6 +1357,17 @@ services' retention.
   operator's answer: grants wait, and phone-compose's engine is the one composer.
 - **Asking for only some of the eight words.** It lost: an attacker who can match some words
   by trying keys is caught only if the others are asked.
+- **A route for the door on the relay's own server.** Closed by the spike: it needs a fork
+  of the relay library, and a patched pin is a security review at every version move.
+- **The door on the coordinator's existing endpoint, by protocol name.** It would change
+  that endpoint's admission, which decision 7 calls recast and not weakened, and it would
+  still need a fixed address. A second endpoint leaves that admission byte for byte.
+- **A door that takes a snapshot from anyone, a rate charged per root, and a daemon that
+  submits by itself.** Each is a row in §Three plans, 2, with what it costs; none is the
+  recommendation.
+- **The entitlement address from the phone's share, and the ring table in a file.** The
+  first lets unsigned text name any address for the root's public key; the second lets a
+  file on disk name it. A signed relay address picks a built-in pair instead.
 
 ## Risks
 
@@ -916,9 +1376,10 @@ services' retention.
   other device (W2, R2), and by removal at the next ceremony. A machine that joined the wrong
   mesh serves that mesh's members until its root is replaced: the join step has a reverse
   (§What the machine does with what it receives, 6).
-- **The as-coded facts are wrong.** Facts 2 and 4 and the relay's admission are read, not run.
-  The host spike runs them first; a different result changes P4 and §After the join, not the
-  target.
+- **The as-coded facts are wrong.** Facts 2 and 4 and the relay's admission are now RUN, on
+  loopback, as demonstrations: none is pinned by a test shown to fail on weakened code, and
+  none ran on a public relay. The builders pin what they build on; the attended sessions
+  run the live legs.
 - **The registered file type does not behave as assumed** under the project's generated
   Info.plist or the guard script on `beta-2`. The spike reports before the builder starts;
   the fallback is the importer as today.
@@ -931,8 +1392,26 @@ services' retention.
   cannot see. Bounded by refusing to compose grants in that state, and by the standing
   review, which shows removals when the record is intact (§Grants).
 - **The relay door is abused.** Anyone can get a voucher for a root they know, so anyone can
-  submit. Nothing unsigned installs; the cost is verification work, bounded by a size cap, a
-  rate per root and a bounded refusal record. Noticed in the relay's events.
+  submit. Nothing unsigned installs, and nothing installs that does not name its
+  submitter. A submission the root did not sign costs two signature checks, under a size
+  cap, a read deadline and a box-wide connection bound, all unmeasured. A flood can make
+  the door unavailable to every mesh on that box while it lasts; the relay and the
+  coordinator have their own listeners, and a join falls back to the by-hand copy. Noticed
+  in the relay's counts.
+- **The door's recommended form does not hold.** The door under the coordinator's own
+  identity is a hypothesis: the spike ran a door with its own key. The relay builder runs
+  it first. If it fails, the fallback needs the door's id on the joining machine, which
+  touches the phone's coordinates and adds about half a session.
+- **The door is unreachable where UDP is blocked.** Then that add needs the by-hand copy.
+  How many testers' networks block it is unmeasured; the attended adds are the first data.
+- **A new listener on a company machine.** It accepts a handshake from anyone, which the
+  coordinator's endpoint does not. Bounded by one protocol name, one request, and the
+  bounds above; a security review before it is deployed is the operator's to ask for.
+- **The join step picks the wrong ring.** The unsigned coordinates choose only among the
+  relay addresses the snapshot signs, so the result is a built-in pair or nothing. A mesh
+  whose signed relays span two rings could be steered to the other ring's pair: that
+  ring's service then receives the root's public key. A relay name that ends in a listed
+  suffix and is not Proxenos's would have to be signed in by the person's own root.
 - **The pending list is lost** (a restored or replaced phone). The adds it held are then
   carried without a decision, which is the gap again for those machines. The standing
   restore path already asks the person for the fleet's installed epoch; the compose screen
@@ -944,7 +1423,8 @@ services' retention.
 
 ## First milestones
 
-1. **The host spike** passes when it has run, on one machine with no phone: a key pair made
+1. **The host spike** passed on 2026-11-13 (its record is named in the header). It passes
+   when it has run, on one machine with no phone: a key pair made
    with no root installed, carried through a certificate and an envelope; the words equal on
    the Rust and Swift sides for that pair; a first-snapshot fetch attempted by a machine with
    only a root key; a non-member's admission at a filled relay slot and the first machine's at
@@ -958,8 +1438,11 @@ services' retention.
    machine's row shows the words and the name, and the add stays pending until the join code
    is entered.
 4. **The relay door** passes when a machine that is not yet in the relay's copy submits the
-   snapshot that names it, the relay installs it, and the machine is then admitted; and when
-   a snapshot under another root, an older one and an oversized one are each refused.
+   snapshot that names it, the relay installs it, the members connected to the coordinator
+   receive it, and the machine is then admitted; and when a snapshot under another root, an
+   older one (from a machine it names too), an oversized one, one that does not name its
+   submitter, and any submission for an empty or absent slot are each refused, all with
+   one identical answer.
 5. **An attended add** passes when a person adds a Windows machine and a headless Linux
    machine from an iPhone with no composing machine, no spike tool, no private key leaving
    either machine and, on the managed relay, no by-hand copy to another member.
@@ -971,11 +1454,11 @@ estimate, unmeasured.** Part 1's first cut is replaced by this table.
 
 | Session | What it is | Sessions | Waits on |
 |---|---|---|---|
-| J1 | The host spike (no device): the unrun facts, both grant shapes, the file type against the guard script | 1 | Greenlit |
-| P1 | The plans that return to the operator: the config write's text, the relay rule's ADR amendment, and (if grants go ahead) the grant-seat rule's exact lines | 1 | J1 |
-| J2 | The seat's join step: the keys, the identity, the intake, the fingerprint step, the join code, the printed config, and once approved the config write and the submit to the relay door | 2 (1 to 2 without the write and the submit) | J1; P1's answers for the write and the submit |
+| J1 | The host spike (no device): the unrun facts, both grant shapes, the file type against the guard script | 1 (done: one session) | — |
+| P1 | The plans that return to the operator: the config write's text and the relay rule's ADR amendment (§Three plans). The cross-model review of both, and any fixes it asks for, are not in this number | 1 (written) | The review, then the operator's answers |
+| J2 | The seat's join step: the keys, the identity, the intake, the fingerprint step, the join code, the printed config, and once approved the config write (the shared writer, the ring table, its checks) and the submit to the relay door (the voucher fetch, the dial, the retry command) | 2 to 3 (1 to 2 without the write and the submit) | P1's answers for the write and the submit |
 | J3 | The phone: the file type, the intake, the words entry, the add and first-mesh screens, sharing, the fingerprint screen, pending adds and the join code | 2 to 3 | J1; phone-compose's engine and emitter (its S1 and S2); the iOS base, which is `beta-2` today |
-| R2 | The relay door | 1 | P1's answer |
+| R2 | The relay door: first the run of the door under the coordinator's identity (choice 2a), then a fixed bind address in the transport, the door's endpoint and its steps, the bounds and their measurements, the counts and events, the config table, the ADR and invariant text, and the pins | 2 | P1's answer |
 | J4 | Attended adds on devices: iPhone with a Mac, with Windows, with a headless Linux machine; a first mesh; the relay door's leg on the beta relay | 1 to 2, attended | J2, J3, R2; the release track's use of the phones |
 | L1, L2 | Peers from membership: the plan, then its builder | 1 + 1 | L1 after J1; L2 after the operator's answer |
 | G1 | Grants on the add: the plan, then the templates and the rule change. The engine's carry-forward of the standing set is phone-compose's, and is not in this number | 1 + 2 | Path B shipped; phone-compose's engine composing a replacement grant set; J1's exact lines |
@@ -988,14 +1471,28 @@ estimate, unmeasured.** Part 1's first cut is replaced by this table.
 | Path | What a person still does by hand at each add | Sum | Sessions |
 |---|---|---|---|
 | A. The join alone (J1, J2 without the write and the submit, J3, J4) | Pastes the config; sends the snapshot to one existing member; on a mesh with no relay, a peer entry on every machine | 1 + (1 to 2) + (2 to 3) + (1 to 2) | 5 to 8 |
-| **B. No by-hand step on a relay** (J1, P1, J2, J3, R2, J4) | Nothing beyond the join itself, if the phone can share the relay's entitlement address (unrun). Otherwise that one address is pasted on the machine at each join | 1 + 1 + 2 + (2 to 3) + 1 + (1 to 2) | **8 to 10** |
-| C. B and the mesh with no relay (adds L1, L2) | Firewall entries only | B + 2 | 10 to 12 |
+| **B. No by-hand step on a relay that keeps a member list** (J1, P1, J2, J3, R2, J4) | Nothing beyond the join itself on a Proxenos ring. On a network that blocks outbound UDP, the by-hand copy to one member. On a free relay, when one exists, the by-hand copy to one member at every add (as read of the ADR, unrun) | 1 + 1 + (2 to 3) + (2 to 3) + 2 + (1 to 2) | **9 to 12** |
+| C. B and the mesh with no relay (adds L1, L2) | Firewall entries only | B + 2 | 11 to 14 |
 | Grants, on top of any path (G1, G2, G4) | — | 3 + 3 + 1 | + 7 |
 | The sealed envelope, on top of any path | — | 1 | + 1 |
 
 - **Path B is the one the onboarding hold waits for** (`‹cf: ruling id›`), together with
   phone-compose's slice A. Grants and the mesh with no relay are not conditions of the hold.
-  Part 1's clarification gave this path as 8 to 11; with Part 2's sessions it sums to 8 to 10.
+  Part 1's clarification gave this path as 8 to 11; with Part 2's sessions it summed to 8
+  to 10, which is the number the operator was given.
+- **Path B moved: 8 to 10 became 9 to 12.** Two sessions grew, both from what the spike
+  found. The relay door went from 1 to 2: it is a listener of its own with an
+  authenticated submitter, a fixed address, bounds to measure, and a first act that runs
+  the recommended form before building on it. The seat's join step went from 2 to 2 to 3:
+  it now holds the ring table and the shared config writer, and it fetches the voucher and
+  submits. The beta ring's relay suffix cost nothing extra: it comes from the ring table.
+  If the door's recommended form fails its run and the fallback is taken (choice 2b), the
+  phone's builder also carries the door's id per relay box: about half a session more,
+  not in the number. Not in the number either: the cross-model review of the two plans,
+  and a security review of a new listener that faces the internet, if the operator wants
+  one before it is deployed.
+- **Path B's "no by-hand step" has two stated exceptions** that the first number did not
+  name: a network that blocks outbound UDP, and a mesh on a free relay (§Three plans, 2).
 - **J3's 2 to 3 sessions include the importer's refusal** (O2, about half a session) and
   the join code with pending adds, both by the operator's answers. Removing the importer
   altogether (O3) is not in any path here: it waits on phone-compose's next slice.
@@ -1017,11 +1514,11 @@ by the session before it, and carries its Warrant line; the coordinator holds th
 
 | Session | Commits | Starts | Why the cut is here |
 |---|---|---|---|
-| J1: the host spike | The spike's cases and their record; the findings as text; the exact lines the plans need | Greenlit 2026-11-13. No device | It runs every "as coded" fact before anything is built on it |
-| P1: the plans | No code: this PRD amended with the config write's text, the relay rule's amendment, and the grant-seat lines if asked for; each put to the operator by name | After J1's report | Normative changes get their own approval, early, because the relay rule is on the hold's path |
+| J1: the host spike | The spike's cases and their record; the findings as text; the exact lines the plans need | Done 2026-11-13. No device | It runs every "as coded" fact before anything is built on it |
+| P1: the plans | No code: this PRD amended with the spike's findings, the config write's text and the relay rule's amendment; each put to the operator by name after a cross-model review. The grant-seat lines stay in the spike's record for G1 | Written 2026-11-13 | Normative changes get their own approval, early, because the relay rule is on the hold's path |
 | J2: the seat's join step | The generator and the keyfile comment; the identity and intake; the fingerprint step and join code; the config print, then the write and the submit as approved | After J1; the write and the submit after P1's answers | One reviewable change to the daemon binary, on all three platforms' lanes |
 | J3: the phone | The file type and intake; the words entry; the add and first-mesh screens; sharing and the fingerprint screen; pending adds | After J1 and phone-compose's S2 | One reviewable change to what a person reads and does on the phone |
-| R2: the relay door | The door, its bounds, its refusals | After the operator approves the amendment | A relay change is deployed and proved on its own |
+| R2: the relay door | The run of the door under the coordinator's identity; the transport's fixed bind address; the door, its steps, bounds and refusals with their measurements; the ADR and invariant text as approved | After the operator approves the amendment | A relay change is deployed and proved on its own. Nothing is deployed by this session: the port and the config table are the operator's, in J4 |
 | J4: attended adds | The record | After J2, J3, R2 and the phones are free. Attended | The record pins an accepted head |
 | L1, G1, G2: the later plans | No code | L1 after J1; G1 after path B has shipped; G2 after G1 | Each is a plan with a Warrant before its builders exist; their builders' kickoffs are written by those sessions |
 
@@ -1054,19 +1551,29 @@ same day (`‹cf: ruling ids›`). Paraphrased; the arbiter's record holds the w
 
 ## Still open
 
-Nothing is waiting on the operator from this file today. What returns later, each by name:
+Two plans wait on the operator, each by name, after their cross-model review: the config
+write and the relay door (§Three plans, 1 and 2). With them:
 
-1. **The config write's text and the relay rule's amendment,** from the plans session after
-   the host spike. The relay rule is built as a second door into the ingest with admission
-   unchanged, which differs from the wording the operator first answered; the arbiter has it.
+- the narrowing of the config write (the no-relay keys printed, not written);
+- the direction's cost for the entitlement address, and its two alternatives;
+- the door's four choices (who may submit; its form; the rate; when the seat submits),
+  its provisional bounds, and its protocol name;
+- path B's size, which moved from 8 to 10 to 9 to 12, with two stated exceptions;
+- a question for the free-tier track, through the arbiter: on a free relay one by-hand
+  copy to an existing member remains at every add.
+
+What returns later, each by name:
+
+1. **The door's measured bounds and the run of its recommended form,** from the relay
+   builder, if the amendment is approved.
 2. **After the first attended add:** the camera forms, whether a scan by the app may stand in
    for the words, and the sealed envelope.
 3. **When the grants work starts:** the grant-seat rule's change, with the host spike's exact
    lines; then the delivery plan.
 4. **Peers from membership,** as its plan.
-5. **One caveat on the hold's path, for the host spike:** whether the phone can share the
-   relay's entitlement address. The built-in list above removes that pasted address for
-   Proxenos's own rings if the config-write plan is approved as directed.
+5. **The caveat on the hold's path is answered** (the spike's case 10): the phone can share
+   its entitlement address, and the config-write plan does not need it to. The ring table
+   removes the pasted address on Proxenos's own rings if that plan is approved.
 
 ## Before submitting — hard-requirement check
 
