@@ -1,11 +1,13 @@
 # PRD: the join ceremony (a phone-driven add of a machine)
 
-> **Status:** DRAFT, BOTH PARTS, NOT GREENLIT (design, 2026-11-13). Written by the
-> rr-join-ceremony-design session (Fable 5.2). Part 1 is the trust and transfer model; the
-> arbiter read it and the operator answered its six questions the same day (§The operator's
-> answers). Part 2 is the add itself: the screens, grants, the never-installed signing, three
-> plans the operator asked for, the size by path and the session plan. No code exists, and
-> nothing below is built before the operator's greenlight.
+> **Status:** DRAFT, BOTH PARTS (design, 2026-11-13). **Greenlit for its first step only:**
+> the host spike, J1 (`‹cf: ruling id›`). Nothing else is built until the two plans of the session after
+> it return to the operator by name, and no rule change in this file is approved. Written by
+> the rr-join-ceremony-design session (Fable 5.2). Part 1 is the trust and transfer model;
+> Part 2 is the add itself: the screens, grants, the never-installed signing, three plans the
+> operator asked for, the size by path and the session plan. The arbiter read both parts and
+> the operator answered both sets of questions the same day (§The operator's answers). No
+> code exists.
 > **Read at:** `main` `7fb7e168e7947024f1fe5ba64e38dec84a4a2393`, and
 > `release-readiness/beta-2` `0b80cedaf5b2139e752667cc10ffdcb026a2c734` for the runbooks and
 > the iOS app as built. Line numbers are `main`'s unless a line says `beta-2`.
@@ -16,8 +18,9 @@
 > **Track name:** `join-ceremony`, named by the operator (`‹cf: ruling id›`). No generation
 > codename is chosen; those are the operator's (`docs/naming.md`).
 > **Rulings this plan rests on:** five of 2026-11-12 (`‹cf: ruling ids›`), seven of 2026-11-13
-> (`‹cf: ruling ids›`) and the six answers to this plan's first questions
-> (`‹cf: ruling ids›`), all the operator's, relayed by the arbiter. None is in the repository's ruling
+> (`‹cf: ruling ids›`), the six answers to this plan's first questions (`‹cf: ruling ids›`)
+> and the answers to its second set (`‹cf: ruling ids›`), all the operator's, relayed by the
+> arbiter. None is in the repository's ruling
 > rows at this file's base, so each id reads `‹cf: ruling id›` until the coordinator fills it
 > in; an id already in the ledger at the base is written out. Every ruling
 > is paraphrased here.
@@ -135,9 +138,10 @@ that this plan targets, each named again in its builder's kickoff. The entry add
 permanent. The operator has since asked for plans for the config write, the relay rule and
 membership-derived peers (§Three plans); each still returns before any code. The camera forms
 are deferred to after the first attended add; the phone's upload was sized and not chosen.
-The join code with pending adds, the sealed envelope, the grants work and grant-set delivery
-are put to the operator with their cheapest alternatives beside them (§Still open). The
-first-snapshot fetch and any networked part stay on the default.
+The join code with pending adds is taken by the operator's answer. The sealed envelope is
+deferred with the camera. The grants work and grant-set delivery wait until the hold's path
+has shipped, and each still gets its own plan. The first-snapshot fetch and any networked
+part stay on the default.
 
 ### The model: two transfers and what each must prove
 
@@ -502,7 +506,7 @@ something between two devices.
 | A member must present a capability key (a validation rule; the field is optional at decode) | `CeremonyRequest.swift` :116-118, :167-169, decoded at :576-577; the desktop composer's types require it (`app/src-tauri/src/ceremony.rs` :88, :101) | Yes for a machine: it always makes both keys | Not touched here. The keyless coordinator is phone-compose's | — |
 | A file is the only source of a grant set | The other two sources are reserved values; an emission bound must exist before either is wired (`install.rs` :51-82) | Yes: the precondition stands | Its own plan (§Grant-set delivery) | A wire addition is append-only |
 | A relay admits only voucher and membership, with one bounded relaxation | ADR 0028 decision 7 declined a second admission branch | Yes. The relay rule adds a second door into the ingest and leaves admission alone | An ADR amendment (§Three plans) | No |
-| The root app imports a request composed elsewhere, and the standing review is the gate | The app never composes; the phone's diff and replay ledger are the gate (`app/src-tauri/src/ceremony.rs` :7-9) | Less, once the phone composes: an imported request is then the one way a machine is signed in without the words | O2: about half a session. O3: renewals and relay changes composed on the phone first (§The screens) | No: the importer is unguarded code and can return |
+| The root app imports a request composed elsewhere, and the standing review is the gate | The app never composes; the phone's diff and replay ledger are the gate (`app/src-tauri/src/ceremony.rs` :7-9) | Less, once the phone composes: an imported request is then the one way a machine is signed in without the words | Ruled: O2 first (about half a session), O3 the end, once phone-compose's next slice composes renewals and relay changes (§The screens) | No: the importer is unguarded code and can return |
 
 ### The screens (kickoff item 8)
 
@@ -553,9 +557,9 @@ spike runs it). Grants cannot ride a genesis under today's rule (§Grants).
   | O2. Builds that testers install refuse an imported request that adds a machine or changes a member's keys; those go through the add screen. Renewals, relay changes and grant sets still import. Development builds keep the full importer for the runbooks | The uncompared-machine door, for testers | A check in the import model and a build-configuration difference; whether the guard script on `beta-2` admits that difference is unrun. About half a session in the phone's builder |
   | O3. Builds that testers install have no request importer at all | The whole class of request composed off the phone: every request a tester signs is composed by the app from its own record | Everything in the first table must first be composable on the phone: a renewal, relay changes, removals, and grants. A renewal and relay edits are phone-compose's engine and are not in its slices as written: a boundary question for the arbiter. Grants are §Grants |
 
-  **Recommendation:** O2 in the first build and O3 as the stated end, taken when the phone
-  composes a renewal and relay changes. O1 alone leaves the ruled comparison optional for
-  anyone who is handed a file.
+  **Ruled (`‹cf: ruling id›`):** O2 in the first build, and O3 as the stated end. O3 is taken when the
+  phone composes a renewal and relay changes, which the operator placed as phone-compose's
+  next slice after its first one ships (`‹cf: ruling id›`).
 - **On the machine,** the fingerprint step is the join step's. A root key copied into the
   state directory by hand is still trusted at start, as today. By-hand installs are outside
   it by design.
@@ -592,18 +596,17 @@ at a third party, not security of the join. Two of these options are the operato
   comparisons stay. If it is swapped on the way to the phone, the join fails visibly and the
   swapper reads what a mail service would have read.
 - The identity going to the phone stays in the clear: two public keys and a name.
-- **Recommendation:** K1, K2 and K4 in the first build (none costs a mechanism), and K3 put
-  to the operator with its Warrant. K3's gain over K2 is hiding the member list and relay
-  addresses as well.
+- **Ruled (`‹cf: ruling id›`):** K1, K2 and K4 in the first build (none costs a mechanism). K3, whose gain
+  over K2 is hiding the member list and relay addresses as well, is decided after the first
+  attended add, with the camera.
 
 ### Grants as part of the add (kickoff item 9)
 
-**A boundary question first, sent to the arbiter.** A grant on the add needs the phone to
-compose a full replacement grant set: every standing record carried forward, plus the new
-ones. Phone-compose keeps the compose engine, and its engine leaves grants untouched in its
-slices. So this design needs something from a boundary it was told to consume as it stands.
-It is not designed here. What the engine would have to do is stated so the question can be
-asked:
+**When, and who composes (`‹cf: ruling id›`).** The grants work waits until the path the onboarding hold
+waits for has shipped. A grant on the add needs the phone to compose a full replacement
+grant set: every standing record carried forward, plus the new ones. That composing belongs
+to phone-compose's engine, so there is one composer; it is not designed here. What the
+engine has to do, as a requirement on it:
 
 - carry every record in the phone's own grant record, under the same ids: a replacement set
   revokes by omission (`CeremonyEngine.swift` :396-407);
@@ -688,9 +691,8 @@ new machine and every existing seat whose records changed need the new set.
 | The relay's coordinator carries it | A company machine holds every mesh's grant bindings in memory: host names, key fingerprints, user names | A wire addition on the coordinator protocol (append-only tags); the emission bound the source names as a precondition (`install.rs` :51-64); the relay's per-mesh copy. A new data stream to a company machine |
 | Members carry it to each other over the mesh | Members only | A wire addition between seats; the same emission bound; one member still gets it by hand |
 
-Each is its own plan with a Warrant, and neither is designed here. **Recommendation for that
-plan to weigh first:** members carrying it, because it keeps grant bindings off company
-machines.
+Each is its own plan with a Warrant, and neither is designed here. **Ruled (`‹cf: ruling id›`):** that
+plan weighs members carrying it first, because it keeps grant bindings off company machines.
 
 ### The never-installed signing (closing it for the add)
 
@@ -707,10 +709,11 @@ here. The gap is forgetfulness, not an attacker: the person holds the phone.
 | N4. Pending adds: the phone keeps a list of adds it signed and has not seen a join code for, and every later compose makes the person keep or remove each one before the review | Closes the silent carry: nothing unconfirmed is carried without a decision | Stored state on the phone, in a new file (a Warrant row) |
 | N5. A signed receipt from the machine, verified against the capability key the phone just signed in | Closes it cryptographically for that machine | A third transfer, machine to phone |
 
-**Closing it is not optional; only its form is the operator's choice.** The add does not
-ship without one of these. **Recommendation:** N3 with N4. N2 and N5 are the stronger forms
-if the operator wants proof rather than a completed-join signal. Other seats' installs are
-not covered by any of these; on a relay the coordinator delivers to them.
+**Closing it is not optional.** The add does not ship without it. **Ruled (`‹cf: ruling id›`):** N3 with
+N4, the join code with pending adds. That makes three entered steps at an add: the eight
+words on the phone, the fingerprint on the machine, the code on the phone. A person who
+skips the code leaves the add pending and must keep or remove that machine at the next
+request. Other seats' installs are not covered; on a relay the coordinator delivers to them.
 
 The phone can compute the code: it keeps each epoch's signed files under its Documents
 folder (`ContentView.swift` :1059-1073). The pending record also stores the expected code,
@@ -734,9 +737,10 @@ the path the onboarding hold waits for (`‹cf: ruling id›`).
   - on a mesh with no relay: the local-discovery key and this machine's own peer entries.
 - **What it checks first:** the coordinator's id is a member of the verified snapshot; its
   relay address is in the snapshot's signed relay set. The entitlement address has nothing
-  signed to check against. It is shown and confirmed by the person, and the plan session
-  weighs a short list of known addresses per ring against the recorded choice that relay
-  names are never compiled in.
+  signed to check against. **Direction (`‹cf: ruling id›`):** a short list of Proxenos's own entitlement
+  addresses is built into the join step, one per ring, and any other address is shown and
+  must be confirmed. That sets a few addresses into the daemon, against the recorded choice
+  that relay names are never compiled in; the plan states that cost when it returns by name.
 - **How:** format-preserving, as the app's writer is; it refuses a malformed file; it refuses
   and prints the difference when a key exists with another value; it prints what it wrote.
   The daemon gains no write call and no re-read: the write applies at the next start.
@@ -839,8 +843,8 @@ imported record; nothing is signed that a card does not show. The card names its
 the phone's local names. A new machine's name is not stored until signing, so the screen
 adds the name the person just gave to that map (an unguarded file, as read; the host spike
 confirms no guarded edit is needed). **An imported request's new-machine or key-change row**
-is labelled as not compared with the machine, or refused in tester builds, per the operator's
-answer on the importer (§The screens).
+is refused in builds testers install, and labelled as not compared with the machine in
+development builds, which keep the importer for the runbooks (§The screens).
 
 ### Disclosure
 
@@ -895,8 +899,13 @@ services' retention.
   the first build; the lines are still printed.
 - **The by-hand copy to an existing member as the lasting answer.** It lost to planning the
   relay rule; it stays as the first build.
-- **Labelling an imported request and stopping there** (O1). Not ruled; this plan recommends
-  against it, because it leaves the ruled comparison optional for anyone handed a file.
+- **Labelling an imported request and stopping there** (O1). It lost by the operator's
+  answer: it leaves the ruled comparison optional for anyone handed a file.
+- **Other forms for the never-installed signing** (a tap, a typed epoch, a signed receipt, the
+  phone reading the installed snapshot). They lost by the operator's answer to the join code
+  with pending adds; the last two stay available as stronger forms.
+- **Grants before the hold's path ships, and a second composer for them.** Both lost by the
+  operator's answer: grants wait, and phone-compose's engine is the one composer.
 - **Asking for only some of the eight words.** It lost: an attacker who can match some words
   by trying keys is caught only if the others are asked.
 
@@ -962,17 +971,17 @@ estimate, unmeasured.** Part 1's first cut is replaced by this table.
 
 | Session | What it is | Sessions | Waits on |
 |---|---|---|---|
-| J1 | The host spike (no device): the unrun facts, both grant shapes, the file type against the guard script | 1 | The operator's greenlight |
+| J1 | The host spike (no device): the unrun facts, both grant shapes, the file type against the guard script | 1 | Greenlit |
 | P1 | The plans that return to the operator: the config write's text, the relay rule's ADR amendment, and (if grants go ahead) the grant-seat rule's exact lines | 1 | J1 |
 | J2 | The seat's join step: the keys, the identity, the intake, the fingerprint step, the join code, the printed config, and once approved the config write and the submit to the relay door | 2 (1 to 2 without the write and the submit) | J1; P1's answers for the write and the submit |
 | J3 | The phone: the file type, the intake, the words entry, the add and first-mesh screens, sharing, the fingerprint screen, pending adds and the join code | 2 to 3 | J1; phone-compose's engine and emitter (its S1 and S2); the iOS base, which is `beta-2` today |
 | R2 | The relay door | 1 | P1's answer |
 | J4 | Attended adds on devices: iPhone with a Mac, with Windows, with a headless Linux machine; a first mesh; the relay door's leg on the beta relay | 1 to 2, attended | J2, J3, R2; the release track's use of the phones |
 | L1, L2 | Peers from membership: the plan, then its builder | 1 + 1 | L1 after J1; L2 after the operator's answer |
-| G1 | Grants on the add: the plan (after the boundary answer), then the engine's carry-forward, the templates and the rule change | 1 + 2 | The arbiter's answer on who composes grant sets; P1 for the exact lines |
+| G1 | Grants on the add: the plan, then the templates and the rule change. The engine's carry-forward of the standing set is phone-compose's, and is not in this number | 1 + 2 | Path B shipped; phone-compose's engine composing a replacement grant set; J1's exact lines |
 | G2 | Grant-set delivery: the plan, then the seat and the other end | 1 + 2 | G1's plan |
 | G4 | An attended add with grants on an enforcing seat | 1, attended | G1, G2 |
-| K3 | The sealed envelope, only if chosen | 1 | The operator's answer |
+| K3 | The sealed envelope, only if chosen | 1 | Decided after the first attended add |
 
 **By path, with each sum shown:**
 
@@ -987,9 +996,9 @@ estimate, unmeasured.** Part 1's first cut is replaced by this table.
 - **Path B is the one the onboarding hold waits for** (`‹cf: ruling id›`), together with
   phone-compose's slice A. Grants and the mesh with no relay are not conditions of the hold.
   Part 1's clarification gave this path as 8 to 11; with Part 2's sessions it sums to 8 to 10.
-- **J3's 2 to 3 sessions include the importer's refusal** (O2, about half a session) if the
-  operator takes it. Removing the importer altogether (O3) is not in any path here: it waits
-  on renewals and relay edits composed on the phone.
+- **J3's 2 to 3 sessions include the importer's refusal** (O2, about half a session) and
+  the join code with pending adds, both by the operator's answers. Removing the importer
+  altogether (O3) is not in any path here: it waits on phone-compose's next slice.
 - **"The join itself" still has acts on the machine:** running the join step, typing the
   fingerprint, and starting the daemon, which on Windows is not one step today.
 - **What "shipped" needs beyond these sessions, none of it sized here:** the daemon in a
@@ -1008,13 +1017,13 @@ by the session before it, and carries its Warrant line; the coordinator holds th
 
 | Session | Commits | Starts | Why the cut is here |
 |---|---|---|---|
-| J1: the host spike | The spike's cases and their record; the findings as text; the exact lines the plans need | After the operator's greenlight. No device | It runs every "as coded" fact before anything is built on it |
+| J1: the host spike | The spike's cases and their record; the findings as text; the exact lines the plans need | Greenlit 2026-11-13. No device | It runs every "as coded" fact before anything is built on it |
 | P1: the plans | No code: this PRD amended with the config write's text, the relay rule's amendment, and the grant-seat lines if asked for; each put to the operator by name | After J1's report | Normative changes get their own approval, early, because the relay rule is on the hold's path |
 | J2: the seat's join step | The generator and the keyfile comment; the identity and intake; the fingerprint step and join code; the config print, then the write and the submit as approved | After J1; the write and the submit after P1's answers | One reviewable change to the daemon binary, on all three platforms' lanes |
 | J3: the phone | The file type and intake; the words entry; the add and first-mesh screens; sharing and the fingerprint screen; pending adds | After J1 and phone-compose's S2 | One reviewable change to what a person reads and does on the phone |
 | R2: the relay door | The door, its bounds, its refusals | After the operator approves the amendment | A relay change is deployed and proved on its own |
 | J4: attended adds | The record | After J2, J3, R2 and the phones are free. Attended | The record pins an accepted head |
-| L1, G1, G2: the later plans | No code | L1 after J1; G1 after the boundary answer; G2 after G1 | Each is a plan with a Warrant before its builders exist; their builders' kickoffs are written by those sessions |
+| L1, G1, G2: the later plans | No code | L1 after J1; G1 after path B has shipped; G2 after G1 | Each is a plan with a Warrant before its builders exist; their builders' kickoffs are written by those sessions |
 
 ## The operator's answers (2026-11-13)
 
@@ -1030,33 +1039,34 @@ same day (`‹cf: ruling ids›`). Paraphrased; the arbiter's record holds the w
 | A mesh with no relay | Pasted entries first; a plan for peers from membership | §Three plans |
 | The onboarding hold, given the sizes by path | It ends when phone-compose's slice A and this plan's path B have shipped. Grants and the mesh with no relay are not conditions | §Size |
 
+**The second set, the same evening** (`‹cf: ruling ids›`):
+
+| Question | Answer | Where it lands |
+|---|---|---|
+| The plan's greenlight | The host spike, J1, only. Nothing else is built until the two plans of the session after it return by name. No rule change is approved | The header; §Session plan |
+| The never-installed signing | The join code with pending adds | §The never-installed signing |
+| Mailed join files | The options that cost no mechanism in the first build. The sealed envelope is decided after the first attended add | §Keeping the mesh's map away from a mail service |
+| The request importer | Restricted in builds testers install; removal there is the stated end | §The screens |
+| The config write's entitlement address | A direction for that plan: a short built-in list per ring; any other address shown and confirmed. The plan still returns by name | §Three plans |
+| Grants on the add, and who composes them | After the hold's path has shipped; then phone-compose's engine composes the replacement grant set. One composer | §Grants |
+| Grant-set delivery | Members carry it to each other is weighed first, when that plan is written | §Grant-set delivery |
+| Renewals and relay edits on the phone | Phone-compose's next slice, after its first one ships | §The screens |
+
 ## Still open
 
-For the operator, through the arbiter, in a later batch (none during the release track's
-second sitting):
+Nothing is waiting on the operator from this file today. What returns later, each by name:
 
-1. **The join code and pending adds** (N3 with N4) as the way the never-installed signing is
-   closed for the add, or a stronger form (N2, N5).
-2. **The sealed envelope** (K3): build it, or rest on the grant set staying out of the default
-   files and on what the screens say.
-3. **The request importer** (§The screens, the old door): tester builds refuse an imported
-   request that adds a machine or changes keys (O2, recommended for the first build); the
-   importer leaves tester builds altogether once the phone composes renewals and relay
-   changes (O3, the end state); or it stays with a label (O1).
-4. **The config write's entitlement address:** shown and confirmed, or checked against a
-   short list built into the join step.
-5. **Grants on the add:** whether to go ahead at all before the hold ends, since no outside
-   tester needs them on day one; and, after the host spike, the grant-seat rule's change by
-   name.
-6. **Grant-set delivery:** which way its plan weighs first.
-7. **Deferred by the operator to after the first attended add:** the camera forms.
-
-For the arbiter (cross-track): who composes a replacement grant set on the phone, which is
-phone-compose's engine and outside what its slices cover (§Grants); whether that engine's
-track builds a renewal and relay edits on the phone, which removing the importer waits on
-(§The screens); and the relay rule's
-mechanism, a second door into the ingest with admission unchanged, which differs from the
-wording the operator was shown (§Three plans).
+1. **The config write's text and the relay rule's amendment,** from the plans session after
+   the host spike. The relay rule is built as a second door into the ingest with admission
+   unchanged, which differs from the wording the operator first answered; the arbiter has it.
+2. **After the first attended add:** the camera forms, whether a scan by the app may stand in
+   for the words, and the sealed envelope.
+3. **When the grants work starts:** the grant-seat rule's change, with the host spike's exact
+   lines; then the delivery plan.
+4. **Peers from membership,** as its plan.
+5. **One caveat on the hold's path, for the host spike:** whether the phone can share the
+   relay's entitlement address. The built-in list above removes that pasted address for
+   Proxenos's own rings if the config-write plan is approved as directed.
 
 ## Before submitting — hard-requirement check
 
