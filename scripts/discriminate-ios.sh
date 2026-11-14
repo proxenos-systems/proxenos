@@ -23,9 +23,13 @@
 # bundle whose totalTestCount is 0, so selection is judged from the counts,
 # never the exit code.
 #
-# WORK_DIR (absent or empty; simulator-tests.sh refuses another) holds the
-# derived data and the result bundle. It defaults to a fresh
-# target/discriminate-ios/<UTC stamp>-<pid> in this tree, which git ignores.
+# WORK_DIR holds the derived data and the result bundle, and must NOT exist
+# yet: this script claims it with a plain `mkdir`, so no other run can share
+# it (an existing dir, even an empty one, is refused). That is stricter than
+# simulator-tests.sh's "absent or empty" on purpose: a dir another run shares
+# holds that run's device.udid, and the cleanup here would delete that run's
+# simulator. It defaults to target/discriminate-ios/<UTC stamp>-<pid> in this
+# tree, which git ignores.
 # The FFI's cargo build stays in ios/mesh-cert-ffi/target: build-ios.sh links
 # from that literal path, so simulator-tests.sh refuses a CARGO_TARGET_DIR set
 # anywhere else, before any probe or build (here, an instrument fault).
@@ -100,13 +104,15 @@ case "$1" in
 esac
 
 
-# Refused HERE, with WORK still empty, rather than by simulator-tests.sh: a
-# non-empty dir may hold another run's device.udid (a live run sharing it, or
-# a timed-out one whose device survived), and the cleanup below would delete
-# that run's simulator. Past this check, any device.udid is this run's.
+# Claimed HERE, atomically, with WORK still empty: a plain `mkdir` succeeds
+# for exactly one run, so a dir another run made (live, or timed out with its
+# device surviving) is refused before the cleanup below could read its
+# device.udid. A check-then-use emptiness test would race a second run
+# handed the same fresh path. Past this point, any device.udid is this run's.
 work="${2:-$REPO/target/discriminate-ios/$(date -u +%Y%m%dT%H%M%SZ)-$$}"
-if [ -e "$work" ] && [ -n "$(ls -A "$work" 2>&1)" ]; then
-  instrument "the work dir $work is not empty: pass a fresh one (a device.udid left there names another run's simulator, never this run's to delete)"
+mkdir -p -- "$(dirname -- "$work")" 2>/dev/null
+if ! mkdir -- "$work" 2>/dev/null; then
+  instrument "the work dir $work already exists (or cannot be made): pass a path that does not exist yet (a dir another run may share holds its device.udid, never this run's to delete)"
 fi
 WORK="$work"
 

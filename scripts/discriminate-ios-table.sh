@@ -304,13 +304,22 @@ FAKE_TEST_RC=0 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" row "xcodebuild succee
 reset_fakes
 mkdir -p "$W" && touch "$W/stale"
 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" FAKE_TEST_RC=65 refusal "a work dir that is not empty: SIGKILL, nothing built" "killed by signal 9" \
-  "INSTRUMENT: the work dir $W is not empty: pass a fresh one (a device.udid left there names another run's simulator, never this run's to delete)" \
+  "INSTRUMENT: the work dir $W already exists (or cannot be made): pass a path that does not exist yet (a dir another run may share holds its device.udid, never this run's to delete)" \
   none "" "$TEST_ID" "$W"
+reset_fakes
+mkdir -p "$W"
+FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" FAKE_TEST_RC=65 refusal "an existing EMPTY work dir (a second run handed the same fresh path): SIGKILL, nothing built" "killed by signal 9" \
+  "$(printf '%s' "INSTRUMENT: the work dir $W already exists (or cannot be made): pass a path that does not exist yet (a dir another run may share holds its device.udid, never this run's to delete)")" none "" "$TEST_ID" "$W"
+reset_fakes
+mkdir -p "$W" && chmod 000 "$W"
+FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" FAKE_TEST_RC=65 refusal "an existing UNREADABLE work dir: SIGKILL with 'already exists', not a phantom simulator" "killed by signal 9" \
+  "$(printf '%s' "INSTRUMENT: the work dir $W already exists (or cannot be made): pass a path that does not exist yet (a dir another run may share holds its device.udid, never this run's to delete)")" none "" "$TEST_ID" "$W"
+chmod 700 "$W"
 # Another run's device: its udid in the reused work dir, and still live.
 reset_fakes
 mkdir -p "$W" && echo FAKE-OTHER >"$W/device.udid" && echo FAKE-OTHER >"$FAKE_STATE/live"
 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" FAKE_TEST_RC=65 refusal "a reused work dir naming ANOTHER run's live device: SIGKILL, that device untouched" "killed by signal 9" \
-  "INSTRUMENT: the work dir $W is not empty: pass a fresh one (a device.udid left there names another run's simulator, never this run's to delete)" \
+  "INSTRUMENT: the work dir $W already exists (or cannot be made): pass a path that does not exist yet (a dir another run may share holds its device.udid, never this run's to delete)" \
   none "" "$TEST_ID" "$W"
 if [ "$(cat "$FAKE_STATE/live" 2>/dev/null)" != FAKE-OTHER ] || grep -q '^delete' "$FAKE_LOG"; then
   echo "FAIL another run's device was touched: live '$(cat "$FAKE_STATE/live" 2>/dev/null)', log: $(tr '\n' ' ' <"$FAKE_LOG")"
