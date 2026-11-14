@@ -45,6 +45,18 @@
 #   available runtime at it, the device type), prints it, and exits.
 #   scripts/runner-bootstrap-assert-macos.sh --ios calls it, so the box
 #   assertion and this script cannot judge the box differently.
+#
+#        ios/tools/simulator-tests.sh --select TEST_ID WORK_DIR
+#   runs ONE `-only-testing:` identifier through the same build, arming and
+#   device instead of the whole target, and does NOT judge it: it writes the
+#   result bundle's counts to WORK_DIR/counts (`<xcodebuild exit> <result>
+#   <total> <passed> <failed> <skipped> <expected failures>`) and the
+#   device's udid to WORK_DIR/device.udid, and exits 0 once the counts are
+#   written. Its caller judges: scripts/discriminate-ios.sh, panoptest's
+#   `discriminate-ios` suite, where a FAILING test is the point. A flag, not
+#   an environment variable, so no inherited setting can turn the whole-run
+#   verdict above into this verdict-less exit 0; without it nothing this
+#   script runs or prints changes.
 # Env:
 #   DEVELOPER_DIR             defaulted to /Applications/Xcode.app when
 #                             xcode-select points at the Command Line Tools
@@ -69,11 +81,43 @@ fail() {
 
 CHECK_ONLY=false
 WORK=""
+SELECT=""
 case "${1:-}" in
     --check-prereqs) CHECK_ONLY=true ;;
+    --select)
+        if [ "$#" -ne 3 ] || [ -z "$2" ] || [ -z "$3" ]; then
+            echo "usage: $0 --select TEST_ID WORK_DIR" >&2; exit 2
+        fi
+        SELECT="$2" WORK="$3" ;;
     -*) echo "usage: $0 [WORK_DIR | --check-prereqs]" >&2; exit 2 ;;
     *) WORK="${1:-}" ;;
 esac
+
+# build-ios.sh builds with a plain `cargo build` and links the XCFramework
+# from the literal target/aarch64-apple-ios*/release/ under ios/mesh-cert-ffi,
+# so a CARGO_TARGET_DIR anywhere else links a stale library or none, and the
+# verdict below would judge the Swift against an old FFI. Refused before any
+# probe or build. A relative value is resolved from ios/mesh-cert-ffi, as
+# cargo will resolve it (build-ios.sh cds there before it builds), never from
+# this script's working directory. The comparison takes the parent's physical
+# path (`cd -P`: a `..` after a symlink is resolved through the link, as the
+# OS and cargo resolve it, never folded away as text) plus the last component
+# as text. So these spellings of that directory pass, even before it exists:
+# the absolute path, one with trailing slashes, one through symlinked parent
+# directories, and a relative one. A last component of `.` or `..`, or one
+# that is itself a symlink to the target, is refused: fail-closed, never a
+# stale link. Not for --check-prereqs, which builds nothing (the runner's box
+# assertion calls it).
+if ! "$CHECK_ONLY" && [ -n "${CARGO_TARGET_DIR+set}" ]; then
+    ffi_target="$(cd "$REPO_ROOT" && pwd -P)/ios/mesh-cert-ffi/target"
+    [ -n "$CARGO_TARGET_DIR" ] || fail "CARGO_TARGET_DIR is set but empty: unset it or set it to $ffi_target"
+    ctd="$CARGO_TARGET_DIR"
+    while [ "${ctd%/}" != "$ctd" ]; do ctd="${ctd%/}"; done
+    case "$ctd" in /*) ;; *) ctd="$REPO_ROOT/ios/mesh-cert-ffi/$ctd" ;; esac
+    parent="$(CDPATH='' cd -P -- "$(dirname -- "$ctd")" 2>/dev/null && pwd -P)" || parent=""
+    [ -n "$ctd" ] && [ -n "$parent" ] && [ "$parent/$(basename -- "$ctd")" = "$ffi_target" ] \
+        || fail "CARGO_TARGET_DIR is '$CARGO_TARGET_DIR': unset it or set it to $ffi_target (build-ios.sh links from that literal path)"
+fi
 
 if [ -z "${DEVELOPER_DIR:-}" ]; then
     case "$(xcode-select -p 2>/dev/null || true)" in
@@ -117,6 +161,10 @@ else
     [ -z "$(ls -A "$WORK")" ] \
         || fail "the work dir $WORK is not empty: pass a fresh one (a previous run's result bundle, verdict or fixture would pass for this run's)"
 fi
+# Absolute: the output directories below are armed into the test process,
+# whose working directory is not this one, so a relative WORK_DIR armed paths
+# under `/` there (read-only: the snapshot and fixture tests failed).
+WORK="$(CDPATH='' cd -- "$WORK" && pwd)" || fail "could not resolve the work dir to an absolute path"
 echo "work dir: $WORK"
 
 # Every @Test function the target compiles (the synchronized group builds
@@ -139,6 +187,11 @@ cleanup() {
 }
 trap cleanup EXIT
 echo "device: $udid"
+# After the trap, so a failed write still deletes the device. The caller
+# deletes it from here if this script's own delete failed.
+if [ -n "$SELECT" ]; then
+    echo "$udid" >"$WORK/device.udid" || fail "could not write $WORK/device.udid"
+fi
 
 xcodebuild build-for-testing -quiet \
     -project "$PROJECT" -scheme ProxenosRoot \
@@ -177,17 +230,29 @@ result="$WORK/result.xcresult"
 rc=0
 xcodebuild test-without-building -parallel-testing-enabled NO \
     -xctestrun "$xctestrun" -destination "id=$udid" \
-    -only-testing:"$TEST_TARGET" -resultBundlePath "$result" || rc=$?
+    -only-testing:"${SELECT:-$TEST_TARGET}" -resultBundlePath "$result" || rc=$?
 
 [ -d "$result" ] || fail "no result bundle at $result (xcodebuild exit $rc)"
 summary="$(xcrun xcresulttool get test-results summary --path "$result")" \
     || fail "xcresulttool could not read the summary of $result"
-# A missing key is an error, never a zero.
-counts="$(printf '%s\n' "$summary" | jq -r '[.result, .totalTestCount, .passedTests, .failedTests, .skippedTests, .expectedFailures]
+# A missing key is an error, never a zero. The fields are space-joined and
+# read back by position, so the result must be exactly one token: a run of
+# whitespace (a space in "Expected Failure", a tab, a newline) rides as one
+# underscore, and an empty result as `-`, instead of shifting every count. A
+# result that is not a string (an object, an array) is an unreadable summary,
+# like a missing one, never stringified into tokens.
+counts="$(printf '%s\n' "$summary" | jq -r '[(.result | if . == null then null elif type != "string" then error("summary result is not a string: \(tojson)") elif . == "" then "-" else gsub("\\s+"; "_") end), .totalTestCount, .passedTests, .failedTests, .skippedTests, .expectedFailures]
     | if any(. == null) then error("summary lacks a count: \(.)") else map(tostring) | join(" ") end')" \
     || fail "unreadable result summary in $result"
 read -r outcome total passed failed skipped xfail <<<"$counts"
 echo "result: $outcome — $total tests: $passed passed, $failed failed, $skipped skipped, $xfail expected failures (source declares $expected)"
+
+if [ -n "$SELECT" ]; then
+    echo "$rc $outcome $total $passed $failed $skipped $xfail" >"$WORK/counts" \
+        || fail "could not write $WORK/counts"
+    echo "simulator-tests: --select $SELECT: counts in $WORK/counts, not judged here"
+    exit 0
+fi
 
 problems=()
 [ "$rc" -eq 0 ] || problems+=("xcodebuild exited $rc")
