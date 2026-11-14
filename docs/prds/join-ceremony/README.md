@@ -226,7 +226,7 @@ adds no reach.
 key-binding words over its two keys. These are the existing words
 (`key_binding_confirmation_words`, 64 bits, held to the committed vectors
 `confirmation-words-keybinding-v1.json`), not a new rendering. The phone shows the same words
-on the new machine's row. As read, that needs no guarded edit: the row is drawn in
+on the new machine's row. That needs no guarded edit: the row is drawn in
 `ContentView.swift`, the words come from `DeviceIdentity.swift`, and the guarded
 `MembershipDiff.swift` already carries both keys in its new-machine row (:72-86). **RUN**
 (the spike's row S and cases 4 and 5): with the words added to that row in a scratch copy
@@ -244,7 +244,7 @@ build time; (3) a peer transport inside a process.
 
 | Option | Apps a person needs | Egress class in the root app | Reach | Not measured |
 |---|---|---|---|---|
-| M1. A file, opened in the root app from mail, a message, Files or a nearby transfer. Needs the registered file type | 1 (the root app) plus whatever already delivers files to that phone | 1 | Any machine that can send mail or reach a shared folder. A headless machine needs a second device to send from | Whether a tapped attachment opens the app once the type is registered, on iOS 27 and with the generated Info.plist the project uses (`project.pbxproj` :419) |
+| M1. A file, opened in the root app from mail, a message, Files or a nearby transfer. Needs the registered file type | 1 (the root app) plus whatever already delivers files to that phone | 1 | Any machine that can send mail or reach a shared folder. A headless machine needs a second device to send from | Whether a tapped attachment opens the app, on a device. The registration itself is RUN: the type rides a partial Info.plist beside the generated one (the spike's case 7) |
 | M2. Pasted text: the identity as one line | 1 | 1 | Every machine, a headless one over ssh included: copy from the terminal, send it to yourself, paste | The paste prompt iOS shows, and whether the system paste control avoids it |
 | M3. A code on the machine's screen or terminal, read by the phone's system camera, which opens the root app through a registered link | 1 | 1 | Any machine with a screen, or a terminal on another screen | Whether a link that carries about 200 characters opens reliably; what another app that registers the same scheme can do |
 | M4. The same code, scanned by the root app itself | 1 | 1 (a camera permission, no socket) | As M3 | Scanner behaviour on a terminal-drawn code |
@@ -295,7 +295,7 @@ build time; (3) a peer transport inside a process.
 | P1. The share sheet: the signed files, to mail, a message, a shared folder or a nearby transfer; the join step takes the files | Nothing beyond the daemon binary | Any machine with a mail client or a shared folder; a headless machine through the device the person administers it from | — |
 | P2. One block of text from the share sheet, pasted into the join step | Nothing | Every machine. About 2.2 kB of text for the root key and a 5-member snapshot (computed from the measured sizes, base64); about 7.8 kB with the grant set | Pasting that much into a terminal over ssh |
 | P3. A code on the phone, scanned by the machine's camera | A camera and a scanner in the desktop app | Machines with a camera and the desktop app; never headless | A 1.6 kB code's readability |
-| P4. The root key by hand; the snapshot from the coordinator | The first-snapshot fetch (unrun; the Warrant table) and the relay holding the new snapshot (§After the join) | Machines on a mesh with a coordinator | Fact 4 |
+| P4. The root key by hand; the snapshot from the coordinator | The first-snapshot fetch, which a fresh machine cannot make today (RUN; it needs the rule change in the Warrant table), and the relay holding the new snapshot (§After the join) | Machines on a mesh with a coordinator | Fact 4 |
 
 **Recommendation:** P1 and P2 as the target. P3 adds a camera on the machine for no reach.
 P4 is the later shape if the operator takes the two rule changes it needs.
@@ -559,8 +559,8 @@ phone-compose's slice A (its coordinator row and relay address) and needs the ro
 or granted before the relay admits anyone; or no relay, with the standing explicit
 confirmation. Add the first machine or machines by steps 1 to 4. The review is a genesis:
 every row is new and the epoch is 1. Sign, share, and the machine joins by step 7. On a
-managed relay the first machine publishes through the empty slot's window (as coded; the host
-spike runs it). Grants cannot ride a genesis under today's rule (§Grants).
+managed relay the first machine publishes through the empty slot's window (RUN, the spike's
+case 2). Grants cannot ride a genesis under today's rule (§Grants).
 
 **Where "required" is enforced, and what stays outside it.**
 - The words step is part of the add flow, in new Swift files and `ContentView.swift`. The
@@ -600,9 +600,10 @@ spike runs it). Grants cannot ride a genesis under today's rule (§Grants).
 **Build notes.** None of the nine guarded files is edited, as read: the word list and both
 word functions are in `DeviceIdentity.swift`, the engine already takes the identities and
 names the screen chose (`CeremonyEngine.swift` :240-250). **RUN** for the two concrete
-hunks (the spike's row S, on `beta-2`); the words-entry screen itself is unbuilt. Every string a person reads on these screens goes to the operator before it
-ships. The Android root app gets the same steps from its shared ceremony crate when it has
-source; nothing here is built for it.
+hunks (the spike's row S, on `beta-2`); the words-entry screen itself is unbuilt. Every
+string a person reads on these screens goes to the operator before it ships. The Android
+root app gets the same steps from its shared ceremony crate when it has source; nothing
+here is built for it.
 
 ### Keeping the mesh's map away from a mail service
 
@@ -650,7 +651,7 @@ not read (`Baseline.swift` was read to :136).
 
 | Shape | Example | Today |
 |---|---|---|
-| (a) The new machine is named inside a grant on an existing seat | It may open SSH to an existing machine (`dialer_device_uuids`); it may ask an existing key-holding seat to sign (`requester_device_uuids`) | Not refused, as read: the dialer set is checked as identities, with no membership check. A phone composer can pick the new identity first and write it in, because signing accepts identities the screen allocated (`CeremonyEngine.swift` :240-243, :410-427; `ContentView.swift` :990-1003). **Unrun** |
+| (a) The new machine is named inside a grant on an existing seat | It may open SSH to an existing machine (`dialer_device_uuids`); it may ask an existing key-holding seat to sign (`requester_device_uuids`) | Not refused: the dialer set is checked as identities, with no membership check. A phone composer can pick the new identity first and write it in, because signing accepts identities the screen allocated (`CeremonyEngine.swift` :240-243, :410-427; `ContentView.swift` :990-1003). **RUN** (the spike's case 6): it signs |
 | (b) The new machine is the grant's seat | Others may open SSH to it; its own hosted-model use | Refused: a record's seat must be a member the request carries forward |
 
 **The grant-seat rule: a correction to the cost this design was handed.** The handed cost
@@ -665,10 +666,11 @@ was a change to the request schema and several guarded files (`CeremonyRequest.s
   request schema.
 - **Read:** signing already binds the identities the screen allocated, so a seat that is one
   of this ceremony's allocated identities can be named by a phone composer.
-- **Not read:** whether `Baseline.swift` or `GrantDiff.swift` need an edit. The grant card
-  names its seat through a map the screen builds from stored names (`ContentView.swift` :530),
-  and a new machine's name is not stored until signing; extending that map is in an unguarded
-  file, as read.
+- **Read by the spike, and RUN against the guard script:** neither `Baseline.swift` nor
+  `GrantDiff.swift` needs an edit. The grant card names its seat through a map the screen
+  builds from stored names (`ContentView.swift` :530), and a new machine's name is not
+  stored until signing; extending that map is in an unguarded file, and the guard script
+  passes with it (the spike's row S).
 - **No Rust twin exists.** The reference composer in the spike cannot express a seat it
   cannot name. The Android root app's shared ceremony crate has no source on any branch
   (checked on `android/s0-plan`); when it is written it carries whichever rule stands, with
@@ -1284,8 +1286,8 @@ Proxenos ring nothing is asked: the signed relay address picks the pair.
 record, so it renders as the standing grant card, marked added, through the same diff as an
 imported record; nothing is signed that a card does not show. The card names its seat from
 the phone's local names. A new machine's name is not stored until signing, so the screen
-adds the name the person just gave to that map (an unguarded file, as read; the host spike
-confirms no guarded edit is needed). **An imported request's new-machine or key-change row**
+adds the name the person just gave to that map (an unguarded file; RUN, the spike's row S:
+no guarded edit is needed). **An imported request's new-machine or key-change row**
 is refused in builds testers install, and labelled as not compared with the machine in
 development builds, which keep the importer for the runbooks (§The screens).
 
@@ -1381,8 +1383,9 @@ UDP cannot reach, and the by-hand copy on a free relay.
   none ran on a public relay. The builders pin what they build on; the attended sessions
   run the live legs.
 - **The registered file type does not behave as assumed** under the project's generated
-  Info.plist or the guard script on `beta-2`. The spike reports before the builder starts;
-  the fallback is the importer as today.
+  Info.plist or the guard script on `beta-2`. The build and the guard script are RUN (the
+  spike's case 7) and pass. What is left is the tap on a device; the fallback is the
+  importer as today.
 - **The command surface freezes too early.** Bounded by keeping the join step's output
   human-read in the first build and promising no script contract until a tester needs one.
 - **The size is read as a date.** Every number below is an unmeasured estimate in sessions,
@@ -1454,7 +1457,7 @@ estimate, unmeasured.** Part 1's first cut is replaced by this table.
 
 | Session | What it is | Sessions | Waits on |
 |---|---|---|---|
-| J1 | The host spike (no device): the unrun facts, both grant shapes, the file type against the guard script | 1 (done: one session) | — |
+| J1 | The host spike (no device): the as-coded facts, both grant shapes, the file type against the guard script | 1 (done: one session) | — |
 | P1 | The plans that return to the operator: the config write's text and the relay rule's ADR amendment (§Three plans). The cross-model review of both, and any fixes it asks for, are not in this number | 1 (written) | The review, then the operator's answers |
 | J2 | The seat's join step: the keys, the identity, the intake, the fingerprint step, the join code, the printed config, and once approved the config write (the shared writer, the ring table, its checks) and the submit to the relay door (the voucher fetch, the dial, the retry command) | 2 to 3 (1 to 2 without the write and the submit) | P1's answers for the write and the submit |
 | J3 | The phone: the file type, the intake, the words entry, the add and first-mesh screens, sharing, the fingerprint screen, pending adds and the join code | 2 to 3 | J1; phone-compose's engine and emitter (its S1 and S2); the iOS base, which is `beta-2` today |
