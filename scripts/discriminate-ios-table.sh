@@ -353,6 +353,19 @@ ln -s "$R" "$T/repo-link"
 CARGO_TARGET_DIR="$T/repo-link/ios/mesh-cert-ffi/target" FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" \
   row "CARGO_TARGET_DIR spelled through a symlinked checkout is the FFI's own target (MET)" "exited 0" \
   "discriminate-ios: selected 1, failed 1" deleted "$TEST_ID" "$TEST_ID" "$W"
+# A RELATIVE value is resolved from ios/mesh-cert-ffi, as cargo does after
+# build-ios.sh's cd, not from the caller's directory (the wrapper's is the
+# tree root): `target` IS the FFI's own target; `ios/mesh-cert-ffi/target`
+# would build into ios/mesh-cert-ffi/ios/mesh-cert-ffi/target.
+reset_fakes
+CARGO_TARGET_DIR=target FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" \
+  row "a RELATIVE CARGO_TARGET_DIR 'target' is the FFI's own target, as cargo resolves it (MET)" "exited 0" \
+  "discriminate-ios: selected 1, failed 1" deleted "$TEST_ID" "$TEST_ID" "$W"
+reset_fakes
+CARGO_TARGET_DIR=ios/mesh-cert-ffi/target row "a RELATIVE CARGO_TARGET_DIR 'ios/mesh-cert-ffi/target' (cargo would nest it): SIGKILL, no device made" \
+  "killed by signal 9" "INSTRUMENT: simulator-tests.sh --select exited 1 (the FAIL line above names the step: *" none "" "$TEST_ID" "$W"
+prebuild_refusal "a relative CARGO_TARGET_DIR that cargo would nest" \
+  "FAIL: CARGO_TARGET_DIR is 'ios/mesh-cert-ffi/target': unset it or set it to $R/ios/mesh-cert-ffi/target (build-ios.sh links from that literal path)"
 reset_fakes
 CARGO_TARGET_DIR="" row "CARGO_TARGET_DIR set but empty: SIGKILL, no device made" "killed by signal 9" \
   "INSTRUMENT: simulator-tests.sh --select exited 1 (the FAIL line above names the step: *" none "" "$TEST_ID" "$W"
@@ -433,6 +446,20 @@ if [ "$(printf '%s\n' "$out" | tail -1)" = "exited 1" ] && [ "$(printf '%s\n' "$
 else
   echo "FAIL whole run, a foreign CARGO_TARGET_DIR: $(printf '%s\n' "$out" | tail -2 | tr '\n' '|') calls: $(tr '\n' ';' <"$FAKE_LOG")"; fails=$((fails + 1))
 fi
+reset_fakes
+rows=$((rows + 1))
+out="$(cd "$R" && CARGO_TARGET_DIR=ios/mesh-cert-ffi/target ending "$R/ios/tools/simulator-tests.sh" "$W")"
+want="FAIL: CARGO_TARGET_DIR is 'ios/mesh-cert-ffi/target': unset it or set it to $R/ios/mesh-cert-ffi/target (build-ios.sh links from that literal path)"
+if [ "$(printf '%s\n' "$out" | tail -1)" = "exited 1" ] && [ "$(printf '%s\n' "$out" | tail -2 | head -1)" = "$want" ] && [ ! -s "$FAKE_LOG" ]; then
+  echo "PASS whole run from the tree root, a relative CARGO_TARGET_DIR cargo would nest: exits 1 before any probe or build"
+else
+  echo "FAIL whole run, a relative nesting CARGO_TARGET_DIR: $(printf '%s\n' "$out" | tail -2 | tr '\n' '|') calls: $(tr '\n' ';' <"$FAKE_LOG")"; fails=$((fails + 1))
+fi
+reset_fakes
+out="$(cd "$R" && CARGO_TARGET_DIR=target FAKE_SUMMARY="$(summary Passed 2 2 0 0 0)" ending "$R/ios/tools/simulator-tests.sh" "$W")"
+rows=$((rows + 1))
+check "whole run from the tree root, a relative CARGO_TARGET_DIR 'target' (the FFI's own, as cargo resolves it): exits 0" "$out" "exited 0" \
+  "simulator-tests: all 2 passed, 0 failed, 0 skipped" deleted "ProxenosRootTests"
 reset_fakes
 out="$(CARGO_TARGET_DIR="$T/repo-link/ios/mesh-cert-ffi/target" FAKE_SUMMARY="$(summary Passed 2 2 0 0 0)" ending "$R/ios/tools/simulator-tests.sh" "$W")"
 rows=$((rows + 1))

@@ -97,15 +97,18 @@ esac
 # from the literal target/aarch64-apple-ios*/release/ under ios/mesh-cert-ffi,
 # so a CARGO_TARGET_DIR anywhere else links a stale library or none, and the
 # verdict below would judge the Swift against an old FFI. Refused before any
-# probe or build. The comparison takes the parent's physical path plus the
-# last component, so a symlinked spelling or a trailing slash of that same
-# directory passes, even before it exists. Not for --check-prereqs, which
-# builds nothing (the runner's box assertion calls it).
+# probe or build. A relative value is resolved from ios/mesh-cert-ffi, as
+# cargo will resolve it (build-ios.sh cds there before it builds), never from
+# this script's working directory. The comparison takes the parent's physical
+# path plus the last component, so a symlinked spelling or a trailing slash of
+# that same directory passes, even before it exists. Not for --check-prereqs,
+# which builds nothing (the runner's box assertion calls it).
 if ! "$CHECK_ONLY" && [ -n "${CARGO_TARGET_DIR+set}" ]; then
     ffi_target="$(cd "$REPO_ROOT" && pwd -P)/ios/mesh-cert-ffi/target"
     [ -n "$CARGO_TARGET_DIR" ] || fail "CARGO_TARGET_DIR is set but empty: unset it or set it to $ffi_target"
     ctd="$CARGO_TARGET_DIR"
     while [ "${ctd%/}" != "$ctd" ]; do ctd="${ctd%/}"; done
+    case "$ctd" in /*) ;; *) ctd="$REPO_ROOT/ios/mesh-cert-ffi/$ctd" ;; esac
     parent="$(CDPATH='' cd -- "$(dirname -- "$ctd")" 2>/dev/null && pwd -P)" || parent=""
     [ -n "$ctd" ] && [ -n "$parent" ] && [ "$parent/$(basename -- "$ctd")" = "$ffi_target" ] \
         || fail "CARGO_TARGET_DIR is '$CARGO_TARGET_DIR': unset it or set it to $ffi_target (build-ios.sh links from that literal path)"
