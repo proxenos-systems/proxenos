@@ -50,7 +50,8 @@ updates:
   #   rule in docs/release-engineering-followups.md. proxenos-audit's
   #   cargo_lock_windows_family_edges_are_consistent tripwire guards the pairs
   #   for when a second generation returns (one remains since #791).
-  # - "/ios/mesh-cert-ffi", "/spikes/context-delta" and "/spikes/piv-approval":
+  # - "/ios/mesh-cert-ffi", "/spikes/context-delta", "/spikes/join-ceremony" and
+  #   "/spikes/piv-approval":
   #   CI only checks that they resolve (scripts/check-lockfiles.sh), it never
   #   compiles them, so a PR here would merge unbuilt. mesh-cert-ffi ships in
   #   the iOS app.
@@ -68,6 +69,7 @@ updates:
       - "/ios/mesh-cert-ffi"
       - "/spikes/context-delta"
       - "/spikes/iroh-mesh"
+      - "/spikes/join-ceremony"
       - "/spikes/piv-approval"
       - "/tools/release/updater-verify"
     schedule:

@@ -1,0 +1,16 @@
+  self-test: the network-symbol pattern matches EntitlementClient.swift
+  self-test: the walk reached 23 .swift file(s) (>= 20 tracked)
+PASS  exactly one network-bearing file in 23 scanned: EntitlementClient.swift
+PASS  synchronous-fetch idioms confined to EntitlementClient.swift + the file-url readers (CeremonyRequest.swift)
+  self-test: GENERATE_INFOPLIST_FILE is visible in the pbxproj
+PASS  no App Transport Security exception (pbxproj + 1 committed plist(s))
+PASS  the 9 ceremony/signing files are byte-unchanged vs 0b80cedaf5b2139e752667cc10ffdcb026a2c734 (0b80cedaf5b2)
+PASS  the entitlement origin is one immutable constant per ring; PROXENOS_RING_BETA is set only by the app target's Beta configuration
+PASS  the product ids are pinned per ring and match both compose files and Proxenos.storekit
+  self-test: the hand-off pattern matches SubscriptionView.swift
+PASS  system URL hand-offs are exactly the two pinned policy links, both in SubscriptionView.swift; URL literals only in the holders (EntitlementClient.swift SubscriptionView.swift CeremonyRequest.swift)
+
+entitlement origin, production build: https://entitlement.proxenos.systems
+entitlement origin, Beta build:       https://entitlement.beta.proxenos.systems
+StoreKit is the second origin — OS-mediated, no app-level socket.
+handed to the system browser (no app-level socket): https://www.proxenos.systems/terms/ https://www.proxenos.systems/privacy/

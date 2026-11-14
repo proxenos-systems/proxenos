@@ -1,0 +1,11 @@
+  self-test: the network-symbol pattern matches EntitlementClient.swift
+  self-test: the walk reached 21 .swift file(s) (>= 18 tracked)
+PASS  exactly one network-bearing file in 21 scanned: EntitlementClient.swift
+PASS  synchronous-fetch idioms confined to EntitlementClient.swift + the file-url readers (CeremonyRequest.swift)
+  self-test: GENERATE_INFOPLIST_FILE is visible in the pbxproj
+PASS  no App Transport Security exception (pbxproj + 1 committed plist(s))
+PASS  the 9 ceremony/signing files are byte-unchanged vs 7fb7e168e7947024f1fe5ba64e38dec84a4a2393 (7fb7e168e794)
+PASS  the entitlement origin is one immutable build constant
+
+entitlement origin: https://entitlement.proxenos.systems
+StoreKit is the second origin — OS-mediated, no app-level socket.

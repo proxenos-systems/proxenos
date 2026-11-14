@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+import Foundation
+import SwiftUI
+
+/// Spike probe (case 7): a tapped identity file reaches the app through
+/// `.onOpenURL`, and is read through a file handle (not the confined idiom).
+struct JoinIdentityIntake: ViewModifier {
+    @Binding var received: Data?
+
+    func body(content: Content) -> some View {
+        content.onOpenURL { url in
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            guard let handle = try? FileHandle(forReadingFrom: url) else { return }
+            defer { try? handle.close() }
+            received = try? handle.read(upToCount: 4096)
+        }
+    }
+}

@@ -1,0 +1,44 @@
+# Throwaway spike: NOT a workspace member.
+#
+# The join-ceremony host spike (docs/prds/join-ceremony/README.md, session
+# J1): facts on loopback, run and recorded in RESULTS.md. Its own workspace
+# root (the empty `[workspace]` table below, the `spikes/iroh-mesh/Cargo.toml`
+# precedent), its own lock; no gate builds it, and nothing here ships.
+#
+# Built explicitly, with a target directory of its own:
+#
+#   cd spikes/join-ceremony
+#   CARGO_TARGET_DIR="$PWD/target" cargo test --locked -- --test-threads=1
+#
+# The arms that run a real daemon need one built from this tree:
+# `JOIN_SPIKE_PROXD=<path to proxd>` (README.md). They fail, never skip,
+# when it is unset.
+
+[workspace]
+
+[package]
+name = "join-ceremony-spike"
+version = "0.0.1"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+
+[dependencies]
+
+[dev-dependencies]
+anyhow = "1"
+iroh = "1.4.1"
+iroh-relay = { version = "1", features = ["server"] }
+prost = "0.13"
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "process", "rt-multi-thread", "time", "fs", "net", "io-util", "sync"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+proxenos-agora = { path = "../../crates/proxenos-agora" }
+proxenos-capabilities = { path = "../../crates/proxenos-capabilities" }
+proxenos-ipc = { path = "../../crates/proxenos-ipc", features = ["mesh"] }
+proxenos-mesh = { path = "../../crates/proxenos-mesh", features = ["mesh"] }
+proxenos-mesh-cert = { path = "../../crates/proxenos-mesh-cert" }
+proxenos-proto = { path = "../../crates/proxenos-proto" }

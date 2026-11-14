@@ -1,0 +1,32 @@
+diff --git a/ios/ProxenosRoot/ProxenosRoot/ContentView.swift b/ios/ProxenosRoot/ProxenosRoot/ContentView.swift
+index 013611ca..bdbb2fd2 100644
+--- a/ios/ProxenosRoot/ProxenosRoot/ContentView.swift
++++ b/ios/ProxenosRoot/ProxenosRoot/ContentView.swift
+@@ -539,7 +539,10 @@ struct ContentView: View {
+         let effective = model.baseline ?? model.recoveredBaseline
+         return GrantCard(
+             record: record,
+-            naming: GrantNaming(petnames: effective?.petnames ?? [:]),
++            naming: GrantNaming(
++                petnames: (effective?.petnames ?? [:]).merging(
++                    zip(model.allocatedNewUUIDs, model.editedPetnames).filter { !$0.1.isEmpty },
++                    uniquingKeysWith: { kept, _ in kept })),
+             isNewUser: newUsers.contains(record.subjectUser),
+             previouslyRevokedAtSeq: previouslyRevokedAtSeq)
+     }
+@@ -610,6 +613,15 @@ struct ContentView: View {
+                     Text("endpoint \(row.endpointIDHex.prefix(8))…")
+                         .font(.footnote.monospaced())
+                         .foregroundStyle(.secondary)
++                    if let cap = row.capabilityPubkeyHex,
++                        let endpoint = Data(hexString: row.endpointIDHex),
++                        let capability = Data(hexString: cap),
++                        let words = DeviceIdentity.keyBindingWords(
++                            endpointID: endpoint, capabilityPubkey: capability)
++                    {
++                        Text("J1 key-binding words \(words)")
++                            .font(.footnote.monospaced())
++                    }
+                 }
+             }
+             if row.index < model.editedPetnames.count {

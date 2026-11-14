@@ -1,0 +1,6 @@
+{
+  "capability_pubkey_hex": "8d4eef14b34679e91964e8a72943636786e82ce0cd294bb3bae448f4b9b87b79",
+  "endpoint_id_hex": "950bde37316ed689756fcecf04aee42fc8856e56f14d4953ec32814381a52480",
+  "note": "A pair made by the join-ceremony spike's case 4 with no root installed (transport key via proxd's loader; capability seed from the OS). Public keys only.",
+  "words": "fanta-freddie-maine-salami-leopard-beer-cola-ack"
+}

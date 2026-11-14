@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+/// Spike probe (case 9): a check compiled only into development builds.
+enum DevOnlyCheck {
+    static var marker: String {
+#if DEBUG
+        return "J1-DEV-ONLY-MARKER-7d3f"
+#else
+        return "J1-RELEASE-ARM-MARKER-2b9e"
+#endif
+    }
+}
+
+/// Referenced so the optimizer keeps the symbol in every configuration.
+@inline(never) public func joinSpikeDevMarker() -> String { DevOnlyCheck.marker }
