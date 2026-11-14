@@ -25,8 +25,8 @@ prds/
 ├── android/             the Android root app (PLANNED; track name open)
 │   ├── README.md        the PRD skeleton
 │   └── research-2026-11.md   the T10 research note
-└── join-ceremony/       the phone-driven add of a machine (DRAFT, not greenlit; track name open)
-    └── README.md        the PRD: part 1, the trust and transfer model
+└── join-ceremony/       the phone-driven add of a machine (DRAFT, not greenlit)
+    └── README.md        the PRD: the trust and transfer model, and the add itself
 ```
 
 Major product generations are code-named after Greek poleis in Greek-alphabet order
