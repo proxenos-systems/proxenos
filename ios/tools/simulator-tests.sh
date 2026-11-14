@@ -117,6 +117,10 @@ else
     [ -z "$(ls -A "$WORK")" ] \
         || fail "the work dir $WORK is not empty: pass a fresh one (a previous run's result bundle, verdict or fixture would pass for this run's)"
 fi
+# Absolute: the output directories below are armed into the test process,
+# whose working directory is not this one, so a relative WORK_DIR armed paths
+# under `/` there (read-only: the snapshot and fixture tests failed).
+WORK="$(CDPATH='' cd -- "$WORK" && pwd)" || fail "could not resolve the work dir to an absolute path"
 echo "work dir: $WORK"
 
 # Every @Test function the target compiles (the synchronized group builds
