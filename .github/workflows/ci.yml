@@ -3168,6 +3168,14 @@ jobs:
         # script's exit-code fallback, for a refused self-kill, is not pinned.
         # Hermetic: bash, python3 and a temp dir, no toolchain.
         run: scripts/discriminate-doc-table.sh
+      - name: discriminate-ios table (scripts/discriminate-ios-table.sh)
+        # The Swift discriminate suite's endings, and simulator-tests.sh's
+        # --select mode and whole-run verdict, against fake xcrun/xcodebuild
+        # in a scratch tree: an instrument fault dies by SIGKILL (panoptest's
+        # instrument_error), every device made is deleted, and the whole run
+        # still refuses a skip or a short count. Hermetic: bash, jq, python3
+        # and a temp dir, no Xcode; the ios lane runs neither script.
+        run: scripts/discriminate-ios-table.sh
       - name: selfhost layout table (tools/selfhost/test-selfhost-layout.sh)
         # Where selfhost stages a Linux bundle's VMM and approval helper
         # (beside the daemon it resolves) and what a same-stamp reinstall
