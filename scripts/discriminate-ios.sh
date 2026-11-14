@@ -101,7 +101,15 @@ if [ -z "${DEVELOPER_DIR:-}" ]; then
   esac
 fi
 
-WORK="${2:-$REPO/target/discriminate-ios/$(date -u +%Y%m%dT%H%M%SZ)-$$}"
+# Refused HERE, with WORK still empty, rather than by simulator-tests.sh: a
+# non-empty dir may hold another run's device.udid (a live run sharing it, or
+# a timed-out one whose device survived), and the cleanup below would delete
+# that run's simulator. Past this check, any device.udid is this run's.
+work="${2:-$REPO/target/discriminate-ios/$(date -u +%Y%m%dT%H%M%SZ)-$$}"
+if [ -e "$work" ] && [ -n "$(ls -A "$work" 2>&1)" ]; then
+  instrument "the work dir $work is not empty: pass a fresh one (a device.udid left there names another run's simulator, never this run's to delete)"
+fi
+WORK="$work"
 ios/tools/simulator-tests.sh --select "$1" "$WORK"
 src=$?
 delete_device
