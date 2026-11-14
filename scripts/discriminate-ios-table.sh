@@ -63,6 +63,7 @@ printf '\t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = 26.5;\n' >"$R/ios/ProxenosRoot/Prox
 printf 'struct S {\n    @Test func a() {}\n    @Test func b() {}\n}\n' >"$R/ios/ProxenosRoot/ProxenosRootTests/S.swift"
 cat >"$R/ios/mesh-cert-ffi/build-ios.sh" <<'EOF'
 #!/bin/sh
+echo "build-ios.sh" >>"$FAKE_LOG"
 echo "fake build-ios.sh"
 exit "${FAKE_FFI_RC:-0}"
 EOF
@@ -72,6 +73,12 @@ cat >"$T/bin/xcrun" <<'EOF'
 # The simulator, the SDK query and the result bundle reader. One live device
 # at most: create makes it, a successful delete removes it.
 live() { cat "$FAKE_STATE/live" 2>/dev/null; }
+# Every call is logged (the refusal rows assert none was made); `list
+# devices`, `create` and `delete` log their own lines below.
+case "$1 ${2:-} ${3:-}" in
+  "simctl list devices" | "simctl create "* | "simctl delete "*) ;;
+  *) echo "xcrun $*" >>"$FAKE_LOG" ;;
+esac
 case "$1" in
   --sdk) echo 27.2 ;;
   simctl)
@@ -112,6 +119,7 @@ cat >"$T/bin/xcodebuild" <<'EOF'
 # it with plistlib); test-without-building records its arguments and writes
 # the result bundle directory.
 verb="$1"; shift
+[ "$verb" = test-without-building ] || [ "$verb" = build-for-testing ] || echo "xcodebuild $verb $*" >>"$FAKE_LOG"
 arg_after() { local want="$1"; shift; while [ "$#" -gt 1 ]; do [ "$1" = "$want" ] && { printf '%s\n' "$2"; return; }; shift; done; }
 case "$verb" in
   build-for-testing)
@@ -135,7 +143,7 @@ print("armed", env["PROXENOS_SNAPSHOT_DIR"], env["PROXENOS_FIXTURE_OUT_DIR"])' \
   *) exit 1 ;;
 esac
 EOF
-printf '#!/bin/sh\necho /Applications/Xcode.app/Contents/Developer\n' >"$T/bin/xcode-select"
+printf '#!/bin/sh\necho "xcode-select $*" >>"$FAKE_LOG"\necho /Applications/Xcode.app/Contents/Developer\n' >"$T/bin/xcode-select"
 chmod +x "$T/bin/xcrun" "$T/bin/xcodebuild" "$T/bin/xcode-select" "$R/ios/mesh-cert-ffi/build-ios.sh"
 export PATH="$T/bin:$PATH" FAKE_LOG="$T/log" FAKE_STATE="$T/state"
 unset CARGO_TARGET_DIR GITHUB_ACTIONS
@@ -197,34 +205,43 @@ check() {
   fi
 }
 
+# A refusal row: the row, then its OWN call log must be empty (each row
+# starts from an empty log, so this is checked per row, never in aggregate).
+refusal() {
+  row "$@"
+  if [ -s "$FAKE_LOG" ]; then
+    echo "FAIL $1: refused, but only after calling a fake: $(tr '\n' ';' <"$FAKE_LOG")"
+    fails=$((fails + 1))
+  fi
+}
+
 # --- refusals before anything runs ------------------------------------------
 
 reset_fakes
-row "an empty test id: SIGKILL before any build" "killed by signal 9" \
+refusal "an empty test id: SIGKILL before any build" "killed by signal 9" \
   "INSTRUMENT: test id is empty; an iOS proof names its test" none "" "" "$W"
 reset_fakes
-row "a test id starting with '-': SIGKILL before any build" "killed by signal 9" \
+refusal "a test id starting with '-': SIGKILL before any build" "killed by signal 9" \
   "INSTRUMENT: test id '-quiet' starts with '-'; xcodebuild reads it as an option" none "" -quiet "$W"
 reset_fakes
-row "a test id holding whitespace: SIGKILL before any build" "killed by signal 9" \
+refusal "a test id holding whitespace: SIGKILL before any build" "killed by signal 9" \
   "INSTRUMENT: test id 'ProxenosRootTests/A/a() ProxenosRootTests/B/b()' holds whitespace; an iOS proof names ONE test" none "" \
   "ProxenosRootTests/A/a() ProxenosRootTests/B/b()" "$W"
 reset_fakes
-row "the bare target (it selects every test): SIGKILL before any build" "killed by signal 9" \
+refusal "the bare target (it selects every test): SIGKILL before any build" "killed by signal 9" \
   "INSTRUMENT: test id 'ProxenosRootTests/' is not under ProxenosRootTests/ (the bare target selects every test)" none "" \
   "ProxenosRootTests/" "$W"
 reset_fakes
-row "another target: SIGKILL before any build" "killed by signal 9" \
+refusal "another target: SIGKILL before any build" "killed by signal 9" \
   "INSTRUMENT: test id 'OtherTests/S/a()' is not under ProxenosRootTests/ (the bare target selects every test)" none "" \
   "OtherTests/S/a()" "$W"
 reset_fakes
-row "a third argument: SIGKILL before any build" "killed by signal 9" \
+refusal "a third argument: SIGKILL before any build" "killed by signal 9" \
   "INSTRUMENT: usage: scripts/discriminate-ios.sh <test-id> \\[WORK_DIR\\] (3 arguments given)" none "" "$TEST_ID" "$W" extra
 reset_fakes
-CARGO_TARGET_DIR="$T/elsewhere" row "a CARGO_TARGET_DIR other than the FFI's own: SIGKILL before any build" "killed by signal 9" \
+CARGO_TARGET_DIR="$T/elsewhere" refusal "a CARGO_TARGET_DIR other than the FFI's own: SIGKILL before any build" "killed by signal 9" \
   "INSTRUMENT: CARGO_TARGET_DIR is '$T/elsewhere': unset it or set it to $R/ios/mesh-cert-ffi/target (build-ios.sh links from that literal path)" \
   none "" "$TEST_ID" "$W"
-if [ -s "$FAKE_LOG" ]; then echo "FAIL the refusals reached a fake: $(tr '\n' ' ' <"$FAKE_LOG")"; fails=$((fails + 1)); fi
 
 # --- faults after the run starts --------------------------------------------
 
@@ -271,13 +288,13 @@ FAKE_TEST_RC=0 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" row "xcodebuild succee
   "INSTRUMENT: xcodebuild exited 0 although 1 test(s) failed" deleted "$TEST_ID" "$TEST_ID" "$W"
 reset_fakes
 mkdir -p "$W" && touch "$W/stale"
-FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" FAKE_TEST_RC=65 row "a work dir that is not empty: SIGKILL, nothing built" "killed by signal 9" \
+FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" FAKE_TEST_RC=65 refusal "a work dir that is not empty: SIGKILL, nothing built" "killed by signal 9" \
   "INSTRUMENT: the work dir $W is not empty: pass a fresh one (a device.udid left there names another run's simulator, never this run's to delete)" \
   none "" "$TEST_ID" "$W"
 # Another run's device: its udid in the reused work dir, and still live.
 reset_fakes
 mkdir -p "$W" && echo FAKE-OTHER >"$W/device.udid" && echo FAKE-OTHER >"$FAKE_STATE/live"
-FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" FAKE_TEST_RC=65 row "a reused work dir naming ANOTHER run's live device: SIGKILL, that device untouched" "killed by signal 9" \
+FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" FAKE_TEST_RC=65 refusal "a reused work dir naming ANOTHER run's live device: SIGKILL, that device untouched" "killed by signal 9" \
   "INSTRUMENT: the work dir $W is not empty: pass a fresh one (a device.udid left there names another run's simulator, never this run's to delete)" \
   none "" "$TEST_ID" "$W"
 if [ "$(cat "$FAKE_STATE/live" 2>/dev/null)" != FAKE-OTHER ] || grep -q '^delete' "$FAKE_LOG"; then
@@ -325,7 +342,7 @@ CARGO_TARGET_DIR="$T/repo-link/ios/mesh-cert-ffi/target" FAKE_TEST_RC=65 FAKE_SU
   row "CARGO_TARGET_DIR spelled through a symlinked checkout is the FFI's own target (MET)" "exited 0" \
   "discriminate-ios: selected 1, failed 1" deleted "$TEST_ID" "$TEST_ID" "$W"
 reset_fakes
-CARGO_TARGET_DIR="" row "CARGO_TARGET_DIR set but empty: SIGKILL before any build" "killed by signal 9" \
+CARGO_TARGET_DIR="" refusal "CARGO_TARGET_DIR set but empty: SIGKILL before any build" "killed by signal 9" \
   "INSTRUMENT: CARGO_TARGET_DIR is set but empty: unset it or set it to $R/ios/mesh-cert-ffi/target" none "" "$TEST_ID" "$W"
 reset_fakes
 CARGO_TARGET_DIR="$R/ios/mesh-cert-ffi/target" FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" \

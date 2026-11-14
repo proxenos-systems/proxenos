@@ -112,14 +112,6 @@ if [ -n "${CARGO_TARGET_DIR+set}" ]; then
   fi
 fi
 
-# As simulator-tests.sh does, so this script's own simctl calls reach Xcode.
-if [ -z "${DEVELOPER_DIR:-}" ]; then
-  case "$(xcode-select -p 2>/dev/null)" in
-    *CommandLineTools*)
-      # simulator-tests.sh refuses a box without it; nothing to point at.
-      [ -d /Applications/Xcode.app ] && export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ;;
-  esac
-fi
 
 # Refused HERE, with WORK still empty, rather than by simulator-tests.sh: a
 # non-empty dir may hold another run's device.udid (a live run sharing it, or
@@ -130,6 +122,15 @@ if [ -e "$work" ] && [ -n "$(ls -A "$work" 2>&1)" ]; then
   instrument "the work dir $work is not empty: pass a fresh one (a device.udid left there names another run's simulator, never this run's to delete)"
 fi
 WORK="$work"
+
+# As simulator-tests.sh does, so this script's own simctl calls reach Xcode.
+if [ -z "${DEVELOPER_DIR:-}" ]; then
+  case "$(xcode-select -p 2>/dev/null)" in
+    *CommandLineTools*)
+      # simulator-tests.sh refuses a box without it; nothing to point at.
+      [ -d /Applications/Xcode.app ] && export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ;;
+  esac
+fi
 ios/tools/simulator-tests.sh --select "$1" "$WORK"
 src=$?
 delete_device
