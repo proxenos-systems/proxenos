@@ -52,13 +52,21 @@ cd "$(dirname "$0")/.." || exit 3
 REPO="$(pwd -P)"
 WORK=""
 
+DEVICE_CHECKED=""
 delete_device() {
+  # Once per run: the call after the run and the one in instrument() would
+  # otherwise each list the simulators.
+  [ -z "$DEVICE_CHECKED" ] || return 0
   [ -n "$WORK" ] && [ -f "$WORK/device.udid" ] || return 0
+  DEVICE_CHECKED=1
   udid="$(cat "$WORK/device.udid")"
   [ -n "$udid" ] || return 0
-  if ! listed="$(xcrun simctl list devices -j | jq -r --arg u "$udid" \
-    '[.devices[][] | select(.udid == $u)] | length')"; then
-    echo "WARN: could not list simulators: delete $udid by hand (xcrun simctl delete $udid)" >&2
+  # The list first, on its own: sh has no pipefail, so a failed list piped
+  # straight into jq read as an empty, successful answer.
+  if ! devices="$(xcrun simctl list devices -j)" || [ -z "$devices" ] \
+    || ! listed="$(printf '%s\n' "$devices" | jq -r --arg u "$udid" \
+      '[.devices[][] | select(.udid == $u)] | length')" || [ -z "$listed" ]; then
+    echo "WARN: could not list simulators: if $udid survived, delete it by hand (xcrun simctl delete $udid)" >&2
     return 0
   fi
   [ "$listed" = 0 ] && return 0
@@ -90,14 +98,26 @@ case "$1" in
   ProxenosRootTests/?*) ;;
   *) instrument "test id '$1' is not under ProxenosRootTests/ (the bare target selects every test)" ;;
 esac
-if [ -n "${CARGO_TARGET_DIR+set}" ] && [ "$CARGO_TARGET_DIR" != "$REPO/ios/mesh-cert-ffi/target" ]; then
-  instrument "CARGO_TARGET_DIR is '$CARGO_TARGET_DIR': unset it or set it to $REPO/ios/mesh-cert-ffi/target (build-ios.sh links from that literal path)"
+if [ -n "${CARGO_TARGET_DIR+set}" ]; then
+  ffi_target="$REPO/ios/mesh-cert-ffi/target"
+  [ -n "$CARGO_TARGET_DIR" ] || instrument "CARGO_TARGET_DIR is set but empty: unset it or set it to $ffi_target"
+  # Its parent's physical path plus its last component, so a symlinked
+  # spelling or a trailing slash of the FFI's own target passes, even before
+  # target/ exists.
+  ctd="$CARGO_TARGET_DIR"
+  while [ "${ctd%/}" != "$ctd" ]; do ctd="${ctd%/}"; done
+  parent="$(CDPATH='' cd -- "$(dirname -- "$ctd")" 2>/dev/null && pwd -P)"
+  if [ -z "$ctd" ] || [ -z "$parent" ] || [ "$parent/$(basename -- "$ctd")" != "$ffi_target" ]; then
+    instrument "CARGO_TARGET_DIR is '$CARGO_TARGET_DIR': unset it or set it to $ffi_target (build-ios.sh links from that literal path)"
+  fi
 fi
 
 # As simulator-tests.sh does, so this script's own simctl calls reach Xcode.
 if [ -z "${DEVELOPER_DIR:-}" ]; then
   case "$(xcode-select -p 2>/dev/null)" in
-    *CommandLineTools*) export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ;;
+    *CommandLineTools*)
+      # simulator-tests.sh refuses a box without it; nothing to point at.
+      [ -d /Applications/Xcode.app ] && export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer ;;
   esac
 fi
 

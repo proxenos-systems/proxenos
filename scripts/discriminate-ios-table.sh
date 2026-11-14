@@ -80,7 +80,10 @@ case "$1" in
         case "$3" in
           runtimes) echo '{"runtimes":[{"platform":"iOS","version":"26.5","isAvailable":true,"identifier":"fake-runtime"}]}' ;;
           devicetypes) echo '{"devicetypes":[{"name":"iPhone 17","identifier":"fake-devtype"}]}' ;;
-          devices) jq -n --arg u "$(live)" '{devices: {r: (if $u == "" then [] else [{udid: $u, name: "fake"}] end)}}' ;;
+          devices)
+            echo "list devices" >>"$FAKE_LOG"
+            [ "${FAKE_LIST_FAILS:-}" = 1 ] && exit 1
+            jq -n --arg u "$(live)" '{devices: {r: (if $u == "" then [] else [{udid: $u, name: "fake"}] end)}}' ;;
           *) exit 1 ;;
         esac ;;
       create) echo "create" >>"$FAKE_LOG"; echo FAKE-UDID >"$FAKE_STATE/live"; echo FAKE-UDID ;;
@@ -174,6 +177,7 @@ row() {
   shift 5
   rows=$((rows + 1))
   out="$(ending "$R/scripts/discriminate-ios.sh" "$@")"
+  LAST_OUT="$out"
   check "$name" "$out" "$want_status" "$want_last" "$want_dev" "$want_only"
 }
 
@@ -244,6 +248,9 @@ reset_fakes
 FAKE_SUMMARY="$(summary unknown 0 0 0 0 0)" row "zero selected (xcodebuild exits 0, totalTestCount 0): SIGKILL" "killed by signal 9" \
   "INSTRUMENT: test id '$TEST_ID' selected zero tests (result unknown; a function needs its type name and its '()')" \
   deleted "$TEST_ID" "$TEST_ID" "$W"
+rows=$((rows + 1))
+if [ "$(grep -c '^list devices$' "$FAKE_LOG")" = 1 ]; then echo "PASS a fault after the run lists the simulators once, not again in its INSTRUMENT path"
+else echo "FAIL the simulators were listed $(grep -c '^list devices$' "$FAKE_LOG") times on one fault (want 1)"; fails=$((fails + 1)); fi
 reset_fakes
 FAKE_SUMMARY="$(summary Skipped 1 0 0 1 0)" row "the selected test skipped: SIGKILL, never VIOLATED" "killed by signal 9" \
   "INSTRUMENT: 1 selected test(s) skipped: a test that never ran proves nothing" deleted "$TEST_ID" "$TEST_ID" "$W"
@@ -300,6 +307,26 @@ FAKE_DELETE_FAILS_FIRST=1 FAKE_SUMMARY="$(summary unknown 0 0 0 0 0)" \
   row "an instrument fault after a failed delete: the device deleted BEFORE the SIGKILL" "killed by signal 9" \
   "INSTRUMENT: test id '$TEST_ID' selected zero tests (result unknown; a function needs its type name and its '()')" \
   deleted "$TEST_ID" "$TEST_ID" "$W"
+reset_fakes
+FAKE_DELETE_FAILS_FIRST=1 FAKE_LIST_FAILS=1 FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" \
+  row "the script's delete AND the simulator list fail: a WARN naming the udid, no blind delete, then MET" "exited 0" \
+  "discriminate-ios: selected 1, failed 1" leaked "$TEST_ID" "$TEST_ID" "$W"
+rows=$((rows + 1))
+if printf '%s\n' "$LAST_OUT" | grep -qx 'WARN: could not list simulators: if FAKE-UDID survived, delete it by hand (xcrun simctl delete FAKE-UDID)' \
+  && [ "$(grep -c '^delete' "$FAKE_LOG")" = 1 ]; then echo "PASS a failed list warns and makes no second delete"
+else echo "FAIL a failed list: want the WARN and one delete; deletes $(grep -c '^delete' "$FAKE_LOG")"; fails=$((fails + 1)); fi
+reset_fakes
+CARGO_TARGET_DIR="$R/ios/mesh-cert-ffi/target/" FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" \
+  row "CARGO_TARGET_DIR spelled with a trailing slash is the FFI's own target (MET)" "exited 0" \
+  "discriminate-ios: selected 1, failed 1" deleted "$TEST_ID" "$TEST_ID" "$W"
+reset_fakes
+ln -s "$R" "$T/repo-link"
+CARGO_TARGET_DIR="$T/repo-link/ios/mesh-cert-ffi/target" FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" \
+  row "CARGO_TARGET_DIR spelled through a symlinked checkout is the FFI's own target (MET)" "exited 0" \
+  "discriminate-ios: selected 1, failed 1" deleted "$TEST_ID" "$TEST_ID" "$W"
+reset_fakes
+CARGO_TARGET_DIR="" row "CARGO_TARGET_DIR set but empty: SIGKILL before any build" "killed by signal 9" \
+  "INSTRUMENT: CARGO_TARGET_DIR is set but empty: unset it or set it to $R/ios/mesh-cert-ffi/target" none "" "$TEST_ID" "$W"
 reset_fakes
 CARGO_TARGET_DIR="$R/ios/mesh-cert-ffi/target" FAKE_TEST_RC=65 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" \
   row "CARGO_TARGET_DIR set to the FFI's own target is accepted (MET)" "exited 0" \
