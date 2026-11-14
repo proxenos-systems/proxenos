@@ -880,9 +880,10 @@ per ring; any other address shown and confirmed).
   pair or be refused; one argument without the other is also refused. **That refusal is
   a narrowing of the direction above, by name:** the direction lets any other address be
   shown and confirmed, and this refuses one when the coordinator's relay is on a
-  built-in ring. The reason: a relay verifies a voucher against the issuers it pins
-  (`crates/proxenos-mesh-cert/src/voucher.rs` :486-519), so another service's voucher is
-  refused there. The operator may still prefer the typed confirmation. The alternative
+  built-in ring. A voucher signed by an issuer the relay does not pin is refused
+  (`crates/proxenos-mesh-cert/src/voucher.rs` :486-519); a different service address alone
+  does not establish a different issuer. The operator may still prefer the typed
+  confirmation. The alternative
   is to support these cases explicitly: choose one service and show which relays receive
   no voucher, or support a coordinator without a relay address. That changes the case
   table and the door's address derivation, and is not designed here. One configured
@@ -1138,6 +1139,10 @@ and 6 carry it). Two facts for that decision, both the reader's:
   closes the window for the door only, for both intakes, or states it as a residual of
   both changes R2's size (§Size), and is asked with the amendment.
 
+Steps 5 and 9, amendment rule 4, both invariant texts and the builder's pins assume pruning
+is serialized with the door's decision; if the prune residual is chosen instead, each
+changes before approval.
+
 **There are two answers that say anything: "installed" and "already current".** Each goes
 only to a machine the snapshot in question names, and each tells it an epoch it already
 holds. Every refusal, at any step, is one identical answer. So the door never says whether
@@ -1281,14 +1286,16 @@ Three additions by the reader, none of them a choice:
   the door serves only while it holds." The residual accepted: "Their accumulated memory
   is an accepted residual, cleared by a restart." Another form: rule 8 is rewritten with
   rule 9.
-- **Today's endpoints do the same, as read and unmeasured.** The registration before the
-  admission hook is the transport library's, on every endpoint (`connection.rs`
-  :346-358). So the relay box's coordinator endpoint and each seat's endpoint also keep
+- **Today's coordinator and seat transport endpoints do the same, as read and unmeasured.**
+  Registration precedes the transport's admission hook (`connection.rs` :346-358).
+  So the relay box's coordinator endpoint and each seat's transport endpoint also keep
   an entry for an endpoint id their hook then refuses, for the endpoint's lifetime. The
   door adds a listener that is meant to be reached by strangers; it does not add the
-  behaviour. This was read for the transport's endpoints only, not for the relay
-  server's own client table. A measurement on a running relay, and a check of what the
-  privacy text says about a refused machine, are asked through the arbiter as a
+  behaviour. The relay server's own client table authorizes before it registers, so a
+  refused client leaves no entry there, as read, not measured
+  (`iroh-relay-1.4.1/src/server/http_server.rs` :868-897; `src/protos/handshake.rs` :489-501).
+  A measurement of the coordinator's transport state on a running relay, and a check of
+  what the privacy text says about a refused machine, are asked through the arbiter as a
   cross-track question: neither is this plan's to run or to word.
 
 **What this means for the relay's zero-retention position, at read strength.** Nothing
@@ -1655,9 +1662,9 @@ transport-retention choice; its application counters do not describe all retaine
   touches the phone's coordinates and adds about half a session.
 - **The door is unreachable where UDP is blocked.** Then that add needs the by-hand copy.
   How many testers' networks block it is unmeasured; the attended adds are the first data.
-- **A new listener on a company machine.** It reads one request from a machine that is
-  not a member, which the coordinator's endpoint does not: that endpoint's hook closes a
-  non-member after the handshake, before any stream (the handshake itself completes on
+- **A new listener on a company machine.** It reads one request from a machine the
+  coordinator's standing admission refuses. That endpoint's hook closes such a machine
+  after the handshake, before any stream (the handshake itself completes on
   both, as read, `iroh-1.4.1/src/endpoint/connection.rs` :346-360). Bounded by one
   protocol name, one request, and the bounds above; a security review before it is
   deployed is the operator's to ask for.
@@ -1849,9 +1856,10 @@ and the arbiter decides whether another round comes first. With them:
   to 11 to 14, with two stated exceptions;
 - a question for the free-tier track, through the arbiter: on a free relay one by-hand
   copy to an existing member remains at every add;
-- a cross-track question, through the arbiter: endpoints running today keep the same
-  transport entry for a machine they refuse (as read, unmeasured), so a measurement on
-  a running relay and a check of the privacy text are asked for.
+- a cross-track question, through the arbiter: coordinator and seat transport endpoints
+  running today keep an entry for a machine their hook refuses (as read, unmeasured), so
+  a measurement of the coordinator's transport state on a running relay and a check of
+  the privacy text are asked for.
 
 What returns later, each by name:
 
