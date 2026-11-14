@@ -101,9 +101,13 @@ esac
 # cargo will resolve it (build-ios.sh cds there before it builds), never from
 # this script's working directory. The comparison takes the parent's physical
 # path (`cd -P`: a `..` after a symlink is resolved through the link, as the
-# OS and cargo resolve it, never folded away as text) plus the last component, so a symlinked spelling or a trailing slash of
-# that same directory passes, even before it exists. Not for --check-prereqs,
-# which builds nothing (the runner's box assertion calls it).
+# OS and cargo resolve it, never folded away as text) plus the last component
+# as text. So these spellings of that directory pass, even before it exists:
+# the absolute path, one with trailing slashes, one through symlinked parent
+# directories, and a relative one. A last component of `.` or `..`, or one
+# that is itself a symlink to the target, is refused: fail-closed, never a
+# stale link. Not for --check-prereqs, which builds nothing (the runner's box
+# assertion calls it).
 if ! "$CHECK_ONLY" && [ -n "${CARGO_TARGET_DIR+set}" ]; then
     ffi_target="$(cd "$REPO_ROOT" && pwd -P)/ios/mesh-cert-ffi/target"
     [ -n "$CARGO_TARGET_DIR" ] || fail "CARGO_TARGET_DIR is set but empty: unset it or set it to $ffi_target"

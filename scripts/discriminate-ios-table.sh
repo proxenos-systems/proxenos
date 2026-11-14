@@ -303,6 +303,13 @@ reset_fakes
 FAKE_TEST_RC=65 FAKE_SUMMARY='{"result":{"status":"Expected Failure"},"totalTestCount":1,"passedTests":0,"failedTests":1,"skippedTests":0,"expectedFailures":0}' \
   row "a result that is not a string (an object): SIGKILL, an unreadable summary, never split into tokens" "killed by signal 9" \
   "INSTRUMENT: simulator-tests.sh --select exited 1 (the FAIL line above names the step: *" deleted "$TEST_ID" "$TEST_ID" "$W"
+# The step that failed must be the summary read, not any other exit 1.
+rows=$((rows + 1))
+if printf '%s\n' "$LAST_OUT" | grep -q '^FAIL: unreadable result summary in '; then
+  echo "PASS a non-string result fails at the summary read (its FAIL line), not elsewhere"
+else
+  echo "FAIL a non-string result: no 'FAIL: unreadable result summary in …' line"; fails=$((fails + 1))
+fi
 reset_fakes
 FAKE_SUMMARY="$(summary Passed 2 1 0 0 0)" row "counts that do not add up: SIGKILL" "killed by signal 9" \
   "INSTRUMENT: the bundle counts 2 tests but 1 passed and 0 failed" deleted "$TEST_ID" "$TEST_ID" "$W"
@@ -326,13 +333,13 @@ mkdir -p "$W" && chmod 000 "$W"
 FAKE_SUMMARY="$(summary Failed 1 0 1 0 0)" FAKE_TEST_RC=65 refusal "an existing UNREADABLE work dir: SIGKILL with 'already exists', not a phantom simulator" "killed by signal 9" \
   "$(exists_msg "$W")" none "" "$TEST_ID" "$W"
 chmod 700 "$W"
-# A work dir that cannot be made (its parent read-only) is not "already
-# exists": the claim's own error is shown.
+# A work dir that cannot be made is not "already exists": the claim's own
+# error is shown. Its parent is a regular FILE (ENOTDIR), which fails for
+# root too, unlike a mode-555 directory.
 reset_fakes
-mkdir -p "$T/ro-$n" && chmod 555 "$T/ro-$n"
-refusal "a work dir that cannot be made (read-only parent): SIGKILL naming the mkdir error, not a collision" "killed by signal 9" \
-  "INSTRUMENT: the work dir $T/ro-$n/work cannot be made: *ermission denied*" none "" "$TEST_ID" "$T/ro-$n/work"
-chmod 755 "$T/ro-$n"
+: >"$T/notadir-$n"
+refusal "a work dir that cannot be made (its parent a regular file): SIGKILL naming the mkdir error, not a collision" "killed by signal 9" \
+  "INSTRUMENT: the work dir $T/notadir-$n/work cannot be made: *ot a directory*" none "" "$TEST_ID" "$T/notadir-$n/work"
 # Another run's device: its udid in the reused work dir, and still live.
 reset_fakes
 mkdir -p "$W" && echo FAKE-OTHER >"$W/device.udid" && echo FAKE-OTHER >"$FAKE_STATE/live"
