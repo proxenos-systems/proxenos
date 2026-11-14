@@ -45,6 +45,18 @@
 #   available runtime at it, the device type), prints it, and exits.
 #   scripts/runner-bootstrap-assert-macos.sh --ios calls it, so the box
 #   assertion and this script cannot judge the box differently.
+#
+#        ios/tools/simulator-tests.sh --select TEST_ID WORK_DIR
+#   runs ONE `-only-testing:` identifier through the same build, arming and
+#   device instead of the whole target, and does NOT judge it: it writes the
+#   result bundle's counts to WORK_DIR/counts (`<xcodebuild exit> <result>
+#   <total> <passed> <failed> <skipped> <expected failures>`) and the
+#   device's udid to WORK_DIR/device.udid, and exits 0 once the counts are
+#   written. Its caller judges: scripts/discriminate-ios.sh, panoptest's
+#   `discriminate-ios` suite, where a FAILING test is the point. A flag, not
+#   an environment variable, so no inherited setting can turn the whole-run
+#   verdict above into this verdict-less exit 0; without it nothing this
+#   script runs or prints changes.
 # Env:
 #   DEVELOPER_DIR             defaulted to /Applications/Xcode.app when
 #                             xcode-select points at the Command Line Tools
@@ -69,8 +81,14 @@ fail() {
 
 CHECK_ONLY=false
 WORK=""
+SELECT=""
 case "${1:-}" in
     --check-prereqs) CHECK_ONLY=true ;;
+    --select)
+        if [ "$#" -ne 3 ] || [ -z "$2" ] || [ -z "$3" ]; then
+            echo "usage: $0 --select TEST_ID WORK_DIR" >&2; exit 2
+        fi
+        SELECT="$2" WORK="$3" ;;
     -*) echo "usage: $0 [WORK_DIR | --check-prereqs]" >&2; exit 2 ;;
     *) WORK="${1:-}" ;;
 esac
@@ -143,6 +161,11 @@ cleanup() {
 }
 trap cleanup EXIT
 echo "device: $udid"
+# After the trap, so a failed write still deletes the device. The caller
+# deletes it from here if this script's own delete failed.
+if [ -n "$SELECT" ]; then
+    echo "$udid" >"$WORK/device.udid" || fail "could not write $WORK/device.udid"
+fi
 
 xcodebuild build-for-testing -quiet \
     -project "$PROJECT" -scheme ProxenosRoot \
@@ -181,7 +204,7 @@ result="$WORK/result.xcresult"
 rc=0
 xcodebuild test-without-building -parallel-testing-enabled NO \
     -xctestrun "$xctestrun" -destination "id=$udid" \
-    -only-testing:"$TEST_TARGET" -resultBundlePath "$result" || rc=$?
+    -only-testing:"${SELECT:-$TEST_TARGET}" -resultBundlePath "$result" || rc=$?
 
 [ -d "$result" ] || fail "no result bundle at $result (xcodebuild exit $rc)"
 summary="$(xcrun xcresulttool get test-results summary --path "$result")" \
@@ -192,6 +215,13 @@ counts="$(printf '%s\n' "$summary" | jq -r '[.result, .totalTestCount, .passedTe
     || fail "unreadable result summary in $result"
 read -r outcome total passed failed skipped xfail <<<"$counts"
 echo "result: $outcome — $total tests: $passed passed, $failed failed, $skipped skipped, $xfail expected failures (source declares $expected)"
+
+if [ -n "$SELECT" ]; then
+    echo "$rc $outcome $total $passed $failed $skipped $xfail" >"$WORK/counts" \
+        || fail "could not write $WORK/counts"
+    echo "simulator-tests: --select $SELECT: counts in $WORK/counts, not judged here"
+    exit 0
+fi
 
 problems=()
 [ "$rc" -eq 0 ] || problems+=("xcodebuild exited $rc")
