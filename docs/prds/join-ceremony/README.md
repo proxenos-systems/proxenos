@@ -311,6 +311,14 @@ build time; (3) a peer transport inside a process.
 
 **Ruled (`‹cf: ruling id›`):** W2 on the phone, with all eight words.
 
+**Two ideas of the operator's (2026-11-14; not rulings), routed to this design as
+candidates.** They came with an answer on the phone's row for a new member's capability
+key, which phone-compose shows as 16 hex characters: the eight key-binding words as a
+candidate beside that short form, and a camera opened from the root app to confirm the
+match. This plan's W2 already uses those eight words, and the camera is its M4 and W3,
+which the operator deferred until after the first attended add. Nothing is chosen for
+either here.
+
 ### How the root key and the signed files reach the machine
 
 | Option | What the machine needs | Reach | Not measured |
@@ -457,11 +465,6 @@ naming the machine's genuine keys would then pass. The operator's answer: the ma
 shows nothing of its own until the 16 characters from the phone are typed and match. A
 wrong entry says only that it did not match. After a match it may show the fingerprint.
 The unattended argument is unchanged, and the two limits above still apply.
-
-**Two ideas of the operator's (2026-11-14; not rulings), carried as candidates** for when
-the confirmation is weighed again after the first attended add: the eight key-binding
-words as a form of the confirmation, and a camera opened from the root app to confirm the
-match. Nothing is chosen for either here.
 
 The fingerprint is the existing one: the first 16 hex characters of the SHA-256 of the key, in
 four groups (`RootQR.swift` :13-29), which the desktop app already computes the same way.
@@ -917,7 +920,9 @@ be approved by name without a rewrite.
   mesh's entitlement address. **Recommendation:** the file names its root, and the daemon
   refuses to start when that is not the root it pins, saying to join again or to leave.
   The cached voucher is already judged against the pinned root in the same way
-  (`crates/proxenos-mesh/src/endpoint.rs` :204-211). Cost: one field and one comparison.
+  (`crates/proxenos-mesh/src/endpoint.rs` :204-211). The comparison is with the root the
+  daemon actually pins, a typed `root_pub_path` included. Cost: one field in the file,
+  one in the supervisor's config, and one comparison (where it sits is step 4 below).
   **The alternative** is no such field: the direction's two items only, and the state
   above is a stated residual of by-hand installs. Under it, the bracketed clauses in the
   proposed wording are dropped and nothing else changes.
@@ -965,6 +970,14 @@ be approved by name without a rewrite.
    (`mesh.rs` :91-112). As read; the daemon's other readers of the mesh table were
    searched for and none was found outside `config.rs`, `mesh.rs`, `entitlement.rs` and
    `main.rs`.
+5. **One edit after the merge, under choice B only.** The comparison needs the pinned
+   root, which the daemon first reads in the supervisor's start
+   (`crates/proxenos-mesh/src/supervisor.rs` :4799). The comparison sits there, beside the
+   cached voucher's own check against that root (:4805 on), and the expected value
+   reaches the supervisor as one more field of its config. That is before the endpoint
+   binds (:4989) and before the entitlement task starts (`main.rs` :1992, after the start
+   returns at :1915). So under a file written for another root no coordinator is dialed
+   and no voucher is asked for: the start fails first.
 
 | The join file | `[mesh]` in `config.toml` | At start |
 |---|---|---|
@@ -1000,8 +1013,14 @@ the trust files in place, would turn on at the upgrade.
 - It is read once at start and never polled, so the invariant's later-poll clauses do not
   apply to it.
 - **Creation is in custody from birth:** a temporary file in the state directory, made
-  through `proxenos_ipc::create_owner_only_file` (`file_acl.rs` :493; the transport key's
-  idiom, `crates/proxenos-mesh/src/keyfile.rs` :298), then renamed over the target. The
+  through `proxenos_ipc::create_custody_file` (`file_acl.rs` :504-507), then renamed over
+  the target. That creator grants the daemon's ACCOUNT and SYSTEM, which is what the
+  store's check by name requires of `config.toml` and would require of this file
+  (`crates/proxenos-store/src/lib.rs` :225-229); it exists for a file proxd writes and
+  later trusts. The transport key's creator (`create_owner_only_file`, :493) grants the
+  file's OWNER instead, which differs for an elevated process and would then be refused.
+  As read of those functions' own descriptions; the builder pins a file made this way
+  against the store's open. The
   join step may run before the daemon ever has, so it makes the state directory in the
   custody the store would give it; its install of the trust files needs that already.
 - **On macOS and Linux no rule is added.** The read is a plain read, as `config.toml`'s
@@ -1514,6 +1533,8 @@ What it means for the publish path, as read at this plan's base:
   entrance covers them too; a change made per intake does not. The ruling names the door
   and the publish path, and the builder's report says which was built.
 - Who may publish, and what installs, do not change.
+- The door's own steps 5 and 9 above were already written for a decision serialized with
+  pruning, and stand as they are.
 
 Two facts kept from the review, both the reader's: the review's two scenarios (a
 submitter's certificate lapsing between two verifications; a slot emptied between the
@@ -2364,9 +2385,9 @@ Cross-track, through the arbiter:
 
 What returns later, each by name:
 
-1. **After the first attended add:** the camera forms, whether a scan by the app may stand in
-   for the words, the sealed envelope, and the operator's two ideas for the root-key
-   confirmation.
+1. **After the first attended add:** the camera forms (the operator's idea of a camera
+   opened from the root app is one of them), whether a scan by the app may stand in for
+   the words, and the sealed envelope.
 2. **When the grants work starts:** the grant-seat rule's change, with the host spike's exact
    lines; then the delivery plan.
 3. **Peers from membership,** as its plan.
