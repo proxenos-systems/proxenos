@@ -1,11 +1,13 @@
 # PRD: the join ceremony (a phone-driven add of a machine)
 
 > **Status:** DRAFT, BOTH PARTS, WITH THE TWO PLANS (design, 2026-11-13; plan 1 rewritten
-> 2026-11-14). **Released to build:** the host spike, J1 (`‹cf: ruling id›`), which has
+> 2026-11-14; the operator's picks on plan 1 and the base folded 2026-11-15). **Released
+> to build:** the host spike, J1 (`‹cf: ruling id›`), which has
 > run, and the base part of the seat's join step (`‹cf: ruling id›`), which writes no
 > settings and submits nothing. No rule change in this file is approved. **Plan 1** (the
-> join's own settings file) is new text that returns to the operator by name, after a
-> direction of 2026-11-14 that replaced its first form. **Plan 2** (the relay door) has
+> join's own settings file) is the text a direction of 2026-11-14 asked for in place of
+> its first form. The operator picked every choice in it and in the base on 2026-11-15;
+> its wording returns by name after the outside reviewer reads that fold. **Plan 2** (the relay door) has
 > every choice ruled; its amendment and invariant wording are NOT put for approval until
 > the relay builder's first run is in (§Three plans; §The operator's answers). Written by
 > the rr-join-ceremony-design session (Fable 5.2); the two plans and the fold of the spike's
@@ -27,11 +29,15 @@
 > `5e26e729e5520255bd56602144223b658b10f66c`: BLOCK, six blocking findings and seven
 > non-blocking. By the same ruling it wrote the fixes into this text, and the rr-join-p1
 > session (Opus 5.5) read them against the rulings and the code, corrected them and
-> restated the sizes. The fixes add two PROPOSED choices to the base part of the join step
+> restated the sizes. The fixes add two choices to the base part of the join step
 > (E, exclusion among join, leave and the daemon's start; G, trust destinations and
-> install ownership), and the base part's launch waits on the operator's answer to E,
-> with G open in it too; and two to plan 1's re-join (F and H). The reviewer reads the fix once more before
-> anything is put to the operator.
+> install ownership), on which the base part's launch waited, and two to plan 1's
+> re-join (F and H). The reviewer's read of that fix, at
+> `694fe653e9787420aef9c9f76c2d0974d832b147`, was CLEAR with three non-blocking points,
+> folded here. On 2026-11-15 the operator picked every choice in the base and plan 1
+> (§The operator's answers): picks among the proposed options, not approval of any
+> sentence. H's pick is H2, not the plan's recommended H1. E and G are answered. The
+> wording returns to the operator by name after the reviewer reads this fold.
 > **The host spike (J1):** `spikes/join-ceremony/RESULTS.md` at
 > `ec20d556dfe1be768fd7ddb3ac1699f9f82e02a6` on `spike/join-j1` (a backup branch, not
 > merged). It found no contradiction of this plan. Where a line below says **RUN**, the spike
@@ -50,8 +56,9 @@
 > codename is chosen; those are the operator's (`docs/naming.md`).
 > **Rulings this plan rests on:** five of 2026-11-12 (`‹cf: ruling ids›`), seven of 2026-11-13
 > (`‹cf: ruling ids›`), the six answers to this plan's first questions (`‹cf: ruling ids›`),
-> the answers to its second set (`‹cf: ruling ids›`) and those of 2026-11-14 on the two
-> plans (`‹cf: ruling ids›`), all the operator's, relayed by the arbiter. None is in the
+> the answers to its second set (`‹cf: ruling ids›`), those of 2026-11-14 on the two
+> plans (`‹cf: ruling ids›`) and the picks of 2026-11-15 on plan 1 and the base
+> (`‹cf: ruling ids›`), all the operator's, relayed by the arbiter. None is in the
 > repository's ruling
 > rows at this file's base, so each id reads `‹cf: ruling id›` until the coordinator fills it
 > in; an id already in the ledger at the base is written out. Every ruling
@@ -478,7 +485,8 @@ four groups (`RootQR.swift` :13-29), which the desktop app already computes the 
 
 ### What the machine does with what it receives
 
-**PROPOSED: the base join and leave share one exclusion contract (choice E).** This
+**The base join and leave share one exclusion contract (choice E; E1 selected,
+`‹cf: ruling id›`; the wording stays PROPOSED until approved by name).** This
 comes before the steps below and stands whether or not plan 1 is approved. The base
 join writes trust files and prints config lines; it writes no settings file and refuses
 ANY already installed root, the same root included, with a message saying that this
@@ -486,8 +494,8 @@ build has no re-join. Plan 1's same-root path is a later proposal, not part of t
 
 | | The choice | What it costs |
 |---|---|---|
-| E1 — recommended, PROPOSED | The person stops the daemon. Join and leave refuse while it or another lifecycle command holds the exclusion | One manual stop/start; no command silently stops a running seat |
-| E2 — PROPOSED direction, not approval-ready | A command coordinates a shutdown with the running daemon, waits for it to stop, then enters the same excluded sequence | A shutdown protocol and service-manager behavior on each platform, to be designed and returned before approval; no live root switch is proposed here |
+| E1 — selected (`‹cf: ruling id›`), as recommended | The person stops the daemon. Join and leave refuse while it or another lifecycle command holds the exclusion | One manual stop/start; no command silently stops a running seat |
+| E2 — not selected; planned after, as an owed item (`‹cf: owed id›`) | A command coordinates a shutdown with the running daemon, waits for it to stop, then enters the same excluded sequence | A shutdown protocol and service-manager behavior on each platform, to be designed and returned before approval; no live root switch is proposed here |
 
 Under either answer, daemon startup, join and leave use the SAME exclusion for the
 same state directory. The daemon takes it before its first config or trust read, holds
@@ -510,7 +518,8 @@ first start before this contract is called implemented. An older daemon does not
 participate in the new ordering: stop it before either command, and do not restart an
 older binary during the operation.
 
-**PROPOSED: trust destinations and deletion ownership (choice G).** This also belongs
+**Trust destinations and deletion ownership (choice G; G1 and G(b) selected,
+`‹cf: ruling ids›`; the wording stays PROPOSED until approved by name).** This also belongs
 to the base, independently of plan 1. The daemon honors both `root_pub_path` and
 `snapshot_path` (`mesh.rs` :114-119), and, if the join places a grant set (step 3 below
 says "any grant set"; whether the base places one is not settled here),
@@ -519,8 +528,8 @@ must not quietly install elsewhere.
 
 | | The choice | What it costs |
 |---|---|---|
-| G1 — recommended, PROPOSED | Join and leave refuse before mutation if a typed trust path the command would use (the root's, the snapshot's, and the grant set's only when the join places one) is relative or resolves anywhere but its default under `<state_dir>/mesh/`; an absent key or the same absolute default is accepted | People with custom trust paths keep the by-hand path; the commands do not move or delete their files |
-| G2 — PROPOSED | Use the effective absolute destinations the daemon will read, with each absent key taking its default; refuse relative paths or an ambiguous destination before mutation | Checks and ownership evidence must follow each actual path, including paths outside the state directory; a default-path fallback is forbidden |
+| G1 — selected (`‹cf: ruling id›`), as recommended | Join and leave refuse before mutation if a typed trust path the command would use (the root's, the snapshot's, and the grant set's only when the join places one) is relative or resolves anywhere but its default under `<state_dir>/mesh/`; an absent key or the same absolute default is accepted | People with custom trust paths keep the by-hand path; the commands do not move or delete their files |
+| G2 — not selected | Use the effective absolute destinations the daemon will read, with each absent key taking its default; refuse relative paths or an ambiguous destination before mutation | Checks and ownership evidence must follow each actual path, including paths outside the state directory; a default-path fallback is forbidden |
 
 Both answers require the following ownership rule. Leave removes only trust files
 the join installed and config keys it wrote, and nothing else. The base and plan 1
@@ -533,16 +542,16 @@ ownership evidence makes leave refuse too, even at the default paths.
 
 The base builder must supply durable evidence of which exact destinations the join
 installed, sufficient to distinguish a completed install, an interruption and a later
-replacement the join does not own. Which replacements those are is itself a choice,
+replacement the join does not own. Which replacements those are is G's second part,
 because the snapshot and a grant set are replaced in place by design: the courier or
 ceremony writes them and proxd never does (`config.rs` :172-174; no other writer was
 found by search), and the supervisor re-reads the snapshot file on every tick
 (`supervisor.rs` :5390-5415).
 
-| | Ownership of a replaced file, PROPOSED | What it costs |
+| | Ownership of a replaced file | What it costs |
 |---|---|---|
-| G(a) | By installed bytes: a file whose bytes differ from what the join installed is not the join's, and leave refuses for it | Leave refuses after every membership update the courier delivers, so removal is then by hand |
-| G(b) — recommended | The root by its bytes. A snapshot or grant set at a recorded destination stays the join's while it verifies under the recorded root | Leave removes a later copy the join did not write itself; whether that is within "what the join installed" is a reading for the operator to confirm |
+| G(a) — not selected | By installed bytes: a file whose bytes differ from what the join installed is not the join's, and leave refuses for it | Leave refuses after every membership update the courier delivers, so removal is then by hand |
+| G(b) — selected (`‹cf: ruling id›`), as recommended | The root by its bytes. A snapshot or grant set at a recorded destination stays the join's while it verifies under the recorded root | Leave removes a later copy the join did not write itself, a hand-placed copy that verifies under the recorded root included (the scope the reviewer stated). The operator's pick confirms the reading that a snapshot the courier later replaced is within "what the join installed" |
 
 After confirmation, the evidence's creation must precede any install
 it will authorize leave to undo; leave keeps the evidence until all owned deletions finish,
@@ -557,22 +566,24 @@ is approved here. Its data are local install destinations and ownership evidence
 retained through retries until leave completes; it is never transmitted and must be
 read in the same custody as the trust files whose deletion it governs.
 
-Under G2, the installed-root comparison and, only under plan 1, the snapshot epoch
-comparison read those effective destinations under exclusion. A different installed
+The installed-root comparison and, only under plan 1, the snapshot epoch comparison
+read the destinations chosen under G, under exclusion: the defaults under G1, selected;
+the effective destinations under G2, not selected. A different installed
 root still refuses; the base also refuses the same root. A same-root update under
 plan 1 may replace only a snapshot whose ownership is established. Leave checks all
 destinations before deleting any, then removes the recorded join-installed files; a
 typed path to an unrelated file stays untouched. A changed or unverifiable owned file,
-as the chosen ownership answer above defines it, requires a refusal and manual
+as G(b), selected, defines it, requires a refusal and manual
 handling, never an inference from its path alone.
 
 **Base builder pins, PROPOSED:** daemon-start versus leave in both orders; join versus
 leave; live-daemon refusal with every file unchanged; exclusion before the first
 settings read and before first-start directory preparation on all three platforms;
 same-root and different-root refusal in the base, each with its own message; custom
-and relative trust paths; pre-existing operator-managed files at default and custom
-paths; a snapshot replaced in place under the owned root (removed by leave under
-G(b), refused under G(a)) and a replaced root (refused under both); and ownership and deletion after each interruption. Plan 1
+and relative trust paths (refused under G1); pre-existing operator-managed files at
+default and custom paths; a snapshot replaced in place under the owned root (removed by
+leave under G(b), selected; G(a), not selected, would refuse it) and a root whose bytes
+differ from the recorded root (refused under both); and ownership and deletion after each interruption. Plan 1
 adds its file read, write and deletion under this same exclusion, and adds only its
 separately approved same-root path.
 
@@ -580,8 +591,10 @@ separately approved same-root path.
    this machine's own endpoint id and capability key. A snapshot for another machine, or one
    that swapped this machine's capability key, never installs.
 2. Runs the root-key confirmation.
-3. Places the root key, the snapshot and any grant set under the state directory with the
-   custody the daemon already requires. This replaces the by-hand copy and custody checks.
+3. Places the root key, the snapshot and any grant set at the destinations chosen under G
+   (under G1, selected, their defaults under `<state_dir>/mesh/`; under G2, not selected,
+   the recorded effective destinations), with the custody the daemon already requires.
+   This replaces the by-hand copy and custody checks.
 4. **Config.** The machine needs a mesh table, its coordinator's id and relay, and the
    entitlement address. Three ways:
 
@@ -919,8 +932,9 @@ so the check does not depend on those files still being there.
 
 Each returns to the operator before any code. The join's settings and the relay rule are
 on the path the onboarding hold waits for (`‹cf: ruling id›`). Plans 1 and 2 are written
-out below; plan 3 is still its own later session (L1). Plan 1 is in its second form and
-returns by name now. Plan 2's choices are ruled and its wording returns after the relay
+out below; plan 3 is still its own later session (L1). Plan 1 is in its second form; its
+choices were picked on 2026-11-15, and its wording returns by name after the outside
+reviewer reads that fold. Plan 2's choices are ruled and its wording returns after the relay
 builder's first run.
 
 **1. The join's own settings file (`‹cf: ruling id›`).**
@@ -931,7 +945,9 @@ builder's first run.
   writes and the daemon reads; and to a second way for the mesh to be on. Cheapest
   alternative: printed lines to paste, which stay (the step still prints them, and the
   seat's first build ships exactly that).
-- **Status:** PROPOSED text, returning to the operator by name. It replaces this plan's
+- **Status:** every choice picked by the operator on 2026-11-15 (`‹cf: ruling ids›`),
+  among the proposed options; the wording is still PROPOSED and returns to the operator by
+  name after the outside reviewer reads this fold. It replaces this plan's
   first form, in which the join step was a second writer of `config.toml`. The operator
   sent that form back with a direction (`‹cf: ruling id›`): the join writes a small file
   of its own beside the root key and the member list; the daemon reads it under
@@ -949,35 +965,39 @@ builder's first run.
   equal that ring's own. The answer on leaving (`‹cf: ruling id›`) is superseded: it was
   about config items the join no longer writes. The question of a config that already
   holds some of the items no longer arises.
-- **Review.** A reviewer from another model family reads this text before the operator's
-  answer (`‹cf: ruling id›`). Nothing normative is edited: every sentence under "Proposed
-  wording" is proposed.
+- **Review.** A reviewer from another model family read this text before the operator's
+  answer (`‹cf: ruling id›`): BLOCK at `5e26e729`, then CLEAR on its fix at `694fe653`,
+  with three non-blocking points folded here. It reads this fold before any approval by
+  name. Nothing normative is edited: every sentence under "Proposed wording" is proposed.
 - **Sites** are `main`'s at `7fb7e168`. `origin/main` was `09a8ab52` when this was written
   (2026-11-14); no path this plan cites differs between the two (`git diff --stat`).
 
-**Choices in this plan, all PROPOSED and each the operator's.** The text is written for
-the recommendations. A and B have complete alternative wording. C2 and D's `mesh/`
-alternative are directions, not approval-ready variants: choosing either calls for its
-own completed design and wording before approval. E and G are the base contract above;
-F and H below govern only plan 1's proposed re-join. No recommendation is a decision.
+**Choices in this plan, each picked by the operator on 2026-11-15.** A pick selects among
+the proposed options; it approves no sentence, and the wording returns by name. The text
+is written for the selected answers. Every option not selected stays below, marked so,
+for the record. A and B had complete alternative wording; C2 and D's `mesh/` alternative
+were directions, not approval-ready variants. E and G are the base contract above; F and
+H below govern only plan 1's proposed re-join. Eight picks are this plan's
+recommendations; H's is not.
 
-| | The choice | Recommended | Where |
+| | The choice | Selected | Where |
 |---|---|---|---|
-| A | How a typed coordinator list and the join's coordinator combine | Per coordinator id: a typed entry wins for its id and others sit beside the join's | §Precedence |
-| B | Whether the file also names the root it was written for | Yes: one more field, checked at start | §The file |
-| C | The desktop app's relay picker on a machine with no `[mesh]` table | Keep the writer's refusal in the first build; correct the pane's copy | §The app |
-| D | Where the file sits: beside `config.toml`, or in `mesh/` beside the root key as the direction's words had it | Beside `config.toml` | §The file |
-| E | Exclusion for the base join, leave and daemon startup | E1: refuse while the daemon or another lifecycle command holds it | §What the machine does with what it receives |
-| F | A same-root candidate older than the installed snapshot | F1: refuse before mutation | §Join, a rebuilt mesh, leave |
-| G | Typed trust paths and deletion ownership, in the base too | G1: refuse non-default paths; delete only proven join-installed files; G(b): a snapshot the courier replaced stays the join's while it verifies under the recorded root | §What the machine does with what it receives |
-| H | A re-join that would change the snapshot while an earlier join file exists | H1: state the mixed-generation residual and its repair | §Join, a rebuilt mesh, leave |
+| A | How a typed coordinator list and the join's coordinator combine | A1 (`‹cf: ruling id›`), per coordinator id: a typed entry wins for its id and others sit beside the join's. A2 not selected | §Precedence |
+| B | Whether the file also names the root it was written for | Yes (`‹cf: ruling id›`): `root_sha256`, and the start refuses on a mismatch | §The file |
+| C | The desktop app's relay picker on a machine with no `[mesh]` table | C1 (`‹cf: ruling id›`): keep the writer's refusal in the first build; correct the pane's copy, which goes to the operator before it ships. A picker that needs no `[mesh]` table is planned after, as an owed item (`‹cf: owed id›`). C2 not selected | §The app |
+| D | Where the file sits: beside `config.toml`, or in `mesh/` beside the root key as the direction's words had it | Beside `config.toml` (`‹cf: ruling id›`): `<state_dir>/join.toml`. `mesh/` not selected | §The file |
+| E | Exclusion for the base join, leave and daemon startup | E1 (`‹cf: ruling id›`): refuse while the daemon or another lifecycle command holds it. E2 not selected; planned after, as an owed item (`‹cf: owed id›`) | §What the machine does with what it receives |
+| F | A same-root candidate older than the installed snapshot | F1 (`‹cf: ruling id›`): refuse before mutation. F2 not selected | §Join, a rebuilt mesh, leave |
+| G | Typed trust paths and deletion ownership, in the base too | G1 (`‹cf: ruling id›`): refuse non-default paths; delete only proven join-installed files. G(b) (`‹cf: ruling id›`): a snapshot the courier replaced stays the join's while it verifies under the recorded root. G2 and G(a) not selected | §What the machine does with what it receives |
+| H | A re-join that would change the snapshot while an earlier join file exists | H2 (`‹cf: ruling id›`), not the plan's H1: refuse the whole command before mutation; the person leaves, then joins fresh. An identical-snapshot settings repair stays allowed. H1 not selected | §Join, a rebuilt mesh, leave |
 
 **The file.**
 
-- **Where (choice D):** `<state_dir>/join.toml`, beside `config.toml`. The path is fixed:
+- **Where (choice D, selected `‹cf: ruling id›`):** `<state_dir>/join.toml`, beside
+  `config.toml`. The path is fixed:
   no config key moves it. The direction's words put the file beside the root key and the
-  member list, which is `<state_dir>/mesh/`. **Recommendation:** beside `config.toml`
-  instead, for a reason found in the Windows custody code.
+  member list, which is `<state_dir>/mesh/`. **Selected, as recommended:** beside
+  `config.toml` instead, for a reason found in the Windows custody code.
   - A file below the state directory's own level is read through a reader that also
     judges its directory and, when the file is absent, the first directory above it that
     exists (`crates/proxenos-ipc/src/file_acl.rs` :857-917;
@@ -996,7 +1016,7 @@ F and H below govern only plan 1's proposed re-join. No recommendation is a deci
     default behavior on every platform; the base exclusion changes concurrency, not
     those settings.
 
-  **The alternative is a PROPOSED direction, not an approval-ready variant:**
+  **Not selected: the alternative, a direction and not an approval-ready variant:**
   `<state_dir>/mesh/join.toml`. It needs a
   read in two steps (on the handle before the store opens; its directory judged after),
   which is not designed here, including absence before the state directory exists.
@@ -1039,16 +1059,17 @@ F and H below govern only plan 1's proposed re-join. No recommendation is a deci
   replaces the root key and the snapshot by hand (today's way) on a machine that still
   holds an earlier join's file. The daemon would then ask the earlier mesh's coordinator
   for snapshots and, for a custom pair, send the NEW root's public key to the earlier
-  mesh's entitlement address. **Recommendation:** the file names its root, and the daemon
-  refuses to start when that is not the root it pins, naming re-join or leave when G's
+  mesh's entitlement address. **Selected (`‹cf: ruling id›`), as recommended:** the file
+  names its root, and the daemon refuses to start when that is not the root it pins, naming re-join or leave when G's
   ownership contract permits them, otherwise the by-hand repair required.
   The cached voucher is already judged against the pinned root in the same way
   (`crates/proxenos-mesh/src/endpoint.rs` :204-211). The comparison is with the root the
   daemon actually pins, a typed `root_pub_path` included. Cost: one field in the file,
   one in the supervisor's config, and one comparison (where it sits is step 5 below).
-  **The alternative** is no such field: the direction's two items only, and the state
-  above is a stated residual of by-hand installs. Under it, the bracketed clauses in the
-  proposed wording are dropped and nothing else changes.
+  **Not selected: the alternative,** no such field: the direction's two items only, and the
+  state above a stated residual of by-hand installs. Under it, the three clauses that name
+  the root would be dropped from the proposed wording (listed there) and nothing else
+  would change.
 
 **Precedence.**
 
@@ -1068,11 +1089,11 @@ F and H below govern only plan 1's proposed re-join. No recommendation is a deci
 
   | | The rule | What it gives | What it costs |
   |---|---|---|---|
-  | A1 | Per coordinator id. The join's entry is one more configured coordinator. A typed entry with the same `endpoint_id` wins for that id (its `relay_url` is used); other typed entries are polled beside the join's | A typed entry for a different id does not hide the join's entry. The merge compares decoded ids and omits the join's entry if any typed id matches, leaving the typed list unchanged; static entries then win over directory-learned twins (`crates/proxenos-mesh/src/supervisor.rs` :2676-2680, :2714) | A stale typed hint for the same id still wins and can prevent contact. A person cannot remove the join's configured id from `config.toml`; they leave, or join again with other coordinates |
-  | A2 | The whole configured list. A typed `coordinators` key, an empty array included, replaces the join's entry | A person can suppress the join's configured bootstrap entry or supply their own static set. Directory-derived coordinators remain possible | A typed entry left from an earlier mesh can hide the only useful bootstrap coordinator. With no other reachable or directory-learned coordinator, later adds and removals do not arrive until the lines are repaired |
+  | A1 — selected (`‹cf: ruling id›`) | Per coordinator id. The join's entry is one more configured coordinator. A typed entry with the same `endpoint_id` wins for that id (its `relay_url` is used); other typed entries are polled beside the join's | A typed entry for a different id does not hide the join's entry. The merge compares decoded ids and omits the join's entry if any typed id matches, leaving the typed list unchanged; static entries then win over directory-learned twins (`crates/proxenos-mesh/src/supervisor.rs` :2676-2680, :2714) | A stale typed hint for the same id still wins and can prevent contact. A person cannot remove the join's configured id from `config.toml`; they leave, or join again with other coordinates (under H2, only with an export identical to the installed snapshot; otherwise leave, then join) |
+  | A2 — not selected | The whole configured list. A typed `coordinators` key, an empty array included, replaces the join's entry | A person can suppress the join's configured bootstrap entry or supply their own static set. Directory-derived coordinators remain possible | A typed entry left from an earlier mesh can hide the only useful bootstrap coordinator. With no other reachable or directory-learned coordinator, later adds and removals do not arrive until the lines are repaired |
 
-  **Recommendation:** A1. Under A2, one sentence of the proposed wording changes; both are
-  given there.
+  **Selected: A1,** as recommended. A2's one changed sentence of the proposed wording stays
+  there as the not-selected variant.
 - **The daemon says which source supplied each item:** one line at start for the
   coordinator list and one for the entitlement pair, naming the source (`config.toml`, the
   join file, or the default) and not the value. A list drawing from both files names
@@ -1126,7 +1147,7 @@ Considered and not proposed: "the mesh is on when a root key is installed". It n
 file at all, but a machine whose owner turned the mesh off by deleting the table, leaving
 the trust files in place, would turn on at the upgrade.
 
-**Windows custody.** Written for choice D's recommendation.
+**Windows custody.** Written for choice D as selected (beside `config.toml`).
 
 - The join file takes `config.toml`'s rule whole. It is judged by the file rule on the
   handle it is read through, before the config layer uses it (owner the account, SYSTEM
@@ -1212,8 +1233,11 @@ where a line says ruled.
   type into `config.toml`, the `[mesh]` table's own line included. A machine finished
   that way runs on a typed table, as machines do today. Under plan 1's proposed re-join,
   joining again with the same root after the cause is removed writes the file, subject
-  to F and H. The base build refuses that same-root retry. If a join file already
-  exists, "no file is written" means it remains; H defines that residual and its repair.
+  to F1 and H2. The base build refuses that same-root retry. If a join file already
+  exists, H2 has admitted only a snapshot identical to the installed one, so neither the
+  snapshot nor the root changed (a re-join never replaces the root): a settings refusal
+  leaves the earlier file and the installed snapshot as they were. A refusal of a precondition (the base contract's, F1's or H2's) comes before
+  all of this and installs nothing.
 - **Cases.** A pair is resolved even when it equals the defaults.
 
   | The effective relay posture and supplied coordinates | `[coordinator]` | `[entitlement]` |
@@ -1234,7 +1258,9 @@ where a line says ruled.
   the coordinator. A wrong id that is not a member is refused before the write. A wrong id
   that is a member and not a coordinator passes the check; the machine then asks that
   member for snapshots and gets none, so later adds do not reach it until the person
-  joins again with the right coordinates. It discloses nothing new: a member already
+  joins again with the right coordinates. Once adds were missed the phone's export is
+  newer than the installed snapshot, so under H2 that is leave, then join. It discloses
+  nothing new: a member already
   holds the root key (RUN, case 8).
 
 **The direction's cost, stated as asked.** The recorded choice (`config.rs` :196-197) is
@@ -1260,40 +1286,47 @@ where the root's public key goes, which is weaker than a constant).
 - **The order at a join, PROPOSED.** Take exclusion; read config and establish the
   actual trust destinations and ownership; refuse a different installed root; verify
   the incoming snapshot and this machine's keys; run the root-key confirmation. On
-  a same-root retry, select the snapshot under F and check H before any mutation.
+  a same-root retry, select the snapshot under F1 and apply H2 before any mutation.
   Check the coordinator, effective relay set and entitlement pair against that selected
   snapshot, with the arguments and typed selection; install only the permitted trust
   changes; then write the join file, last. A refused fingerprint writes nothing. A
   whole-command precondition refusal writes nothing either; an admitted command's
-  settings refusal still installs trust as described above.
+  settings refusal still installs trust as described above. Under H2, a command admitted
+  while a join file exists has no snapshot change to install, and no re-join replaces
+  the root.
 - **The write is one atomic replacement:** a temporary file in the same directory, created
   in custody, synced, then renamed over the target, so a reader sees the old file or the
   new one and never a part (the idiom of `keyfile.rs` :298 and of
   `app/src-tauri/src/config_write.rs` :29-33). On an initial join with neither a typed
   `[mesh]` table nor a prior join file, the rename is the enablement commit point:
   until it, this join has not turned the mesh on. It is not an atomic commit of the
-  trust files and settings together. H states what a retry can leave behind.
+  trust files and settings together. Under H2 a command that finds a join file changes
+  neither the snapshot nor the root, so neither a settings refusal nor an interruption
+  can leave a newer snapshot beside the earlier file; H1's residual, not selected, is stated under H.
 - **A new join replaces the whole file.** It never merges with the one before. With the
-  same root, subject to F and H, that covers a coordinator that moved, a ring that
-  changed, and a join whose settings were refused the first time.
+  same root, subject to F1 and H2, that covers a join whose settings were refused the
+  first time (no file exists then) and, while a file exists, a coordinator that moved or
+  a ring that changed with no newer snapshot. A change that comes with a newer snapshot
+  while a file exists is leave, then join (H2).
 - **A same-root re-join is PROPOSED only with plan 1.** It does not replace the root,
   and asks for the fingerprint again. The base refuses both the same root and a
   different one; its first build carries none of the retry rules below. Approval of
   this path would narrow the same-root refusal only. The ruled refusal to replace a
   different root, preserved below, does not change.
-- **Choice F, which snapshot a re-join checks, PROPOSED.** Under exclusion, read and
+- **Choice F, which snapshot a re-join checks (F1 selected, `‹cf: ruling id›`).** Under exclusion, read and
   verify the installed snapshot at the effective path against the installed root and
   the same verifier policy used for the candidate. Only NotFound is absent; unreadable,
   out-of-custody or unverifiable installed bytes refuse the command before mutation.
-  An absent snapshot permits the verified candidate. A higher candidate epoch selects
+  An absent snapshot permits the verified candidate (under H2, only when no join file
+  exists). A higher candidate epoch selects
   the candidate. At equal epoch, identical signed bytes keep the installed snapshot
   and permit a settings retry; different bytes refuse before mutation, never choose a
   fork. The choice is the lower-epoch case:
 
   | | The rule | What it costs |
   |---|---|---|
-  | F1 — recommended, PROPOSED | Refuse an older candidate before any trust or settings change; ask for the current or a newer export | A stale phone export cannot repair settings until the person obtains the current one |
-  | F2 — PROPOSED | Keep the verified installed snapshot when the candidate is older; resolve and check every setting against the snapshot that will remain | More checking and a clear report that the old export was not installed; its coordinates may no longer qualify |
+  | F1 — selected (`‹cf: ruling id›`), as recommended | Refuse an older candidate before any trust or settings change; ask for the current or a newer export | A stale phone export cannot repair settings until the person obtains the current one |
+  | F2 — not selected | Keep the verified installed snapshot when the candidate is older; resolve and check every setting against the snapshot that will remain | More checking and a clear report that the old export was not installed; its coordinates may no longer qualify |
 
   Under BOTH answers, the selected snapshot must name this machine's own endpoint id
   and capability key. Its membership judges the coordinator id, its signed relay set
@@ -1302,32 +1335,55 @@ where the root's public key goes, which is weaker than a constant).
   F2 does not permit a newer snapshot to be bypassed just because an older one names
   this machine. When F2 retains a newer installed snapshot, a settings refusal leaves
   that snapshot and any old join file as they were.
-- **Choice H, an existing file during a trust update, PROPOSED.** One root hash does
+- **Choice H, an existing file during a trust update (H2 selected, `‹cf: ruling id›`;
+  the plan had recommended H1).** One root hash does
   not bind a snapshot generation. With root R, an old file J1 and snapshot S1, a
-  same-root retry can install S2 before a settings refusal or interruption prevents
-  J2's rename. These are two choices, not an already accepted residual:
+  same-root retry could install S2 before a settings refusal or interruption prevents
+  J2's rename. The two answers:
 
   | | The rule | What it costs |
   |---|---|---|
-  | H1 — recommended, PROPOSED | Accept S2 with J1 as a stated residual of an admitted same-root retry; report it on a returned settings refusal and give the repair below | A matching root hash can pass while the old coordinator or entitlement pair prevents the new mesh posture from working |
-  | H2 — PROPOSED | If a join file exists and the selected snapshot would change the installed bytes, refuse the WHOLE command before mutation; require leave and then a fresh join | Even a harmless newer snapshot takes an explicit leave/join through this command; an identical-snapshot settings repair remains allowed |
+  | H1 — not selected (the plan's recommendation) | Accept S2 with J1 as a stated residual of an admitted same-root retry; report it on a returned settings refusal and give the repair below | A matching root hash can pass while the old coordinator or entitlement pair prevents the new mesh posture from working |
+  | H2 — selected (`‹cf: ruling id›`) | If a join file exists and the selected snapshot would change the installed bytes, refuse the WHOLE command before mutation; require leave and then a fresh join | Even a harmless newer snapshot takes an explicit leave/join through this command; an identical-snapshot settings repair remains allowed |
 
-  Under H1, if S2 changes to a ring disjoint from J1's suffix, the daemon starts with
+  **Under H2, as selected.** While a join file exists, the command compares the
+  snapshot selected under F with the installed snapshot's bytes before any mutation. If they
+  differ, the whole command refuses: it installs nothing, the earlier file stays, and the
+  message names the way on: keep the daemon stopped (E1), leave, then join fresh. That
+  refusal is a precondition, not a settings refusal. An absent installed snapshot counts
+  as a change (a reading of H2, for the operator to confirm at the approval by name):
+  with a join file present and the snapshot deleted by hand, the command refuses, and the
+  person leaves, then joins fresh. Leave completes in that state under G(b): it tolerates
+  the owned snapshot already absent, as it does on a repeated leave, and removes the
+  owned join file and the other owned files. If they are identical, the command
+  is a settings repair: the snapshot and the root stay as installed, the file is
+  replaced only when the settings pass, and a settings refusal leaves the earlier file and the installed
+  snapshot as they were. So this command never leaves a newer snapshot beside an
+  earlier join file. With no join file, H2 does not apply: a same-root re-join may
+  install a newer snapshot and, if its settings are refused, writes no file (§What a
+  refusal of the settings does). A by-hand or courier change made outside the command
+  can still make an existing file stale beside a newer installed snapshot; an export
+  identical to the installed snapshot repairs it by the settings repair above, and
+  otherwise the person leaves and joins fresh. Wherever this plan names re-join as a
+  recovery while a join file exists (choice B's refusal, the start-up table's refusals,
+  A1's cost, a wrong coordinator id), H2 limits it to an export identical to the
+  installed snapshot; otherwise the recovery is leave, then join.
+
+  Under H1, not selected, if S2 changes to a ring disjoint from J1's suffix, the daemon starts with
   the mesh on but fetches no voucher for that ring, withholds any cached voucher there,
   and may fail to reach J1's coordinator. If an active relay still matches the old
   suffix, requests can instead go to the old entitlement address. This occurs without
   any typed override. A returned refusal prints that the earlier file remains; a crash
   cannot print it, so the recovery instructions must cover that case too.
 
-  **H1's exact repair:** keep the daemon stopped, or stop it; obtain a current or newer verified
+  **H1's exact repair, not selected (kept for the record):** keep the daemon stopped, or stop it; obtain a current or newer verified
   export under the installed root with complete coordinates and the matching pair;
   correct any typed selection that caused the refusal; run re-join under exclusion;
   then restart. F's equal-epoch, identical-bytes rule (under either answer) allows the
   current snapshot to repair J1 without rolling trust back. Alternatively run leave to remove the owned
   join state and keep the daemon stopped until a fresh join; typed settings still need
-  their stated manual handling. H2's precondition refusal is not a settings refusal:
-  it installs nothing. Neither answer governs a by-hand or courier change made outside
-  the command; those can still make existing settings stale.
+  their stated manual handling. Neither answer governs a by-hand or courier change made
+  outside the command; those can still make existing settings stale.
 - **A rebuilt mesh** (a new root): ruled (`‹cf: ruling id›`). The join step keeps refusing
   to replace a root that is already installed, so on each machine a rebuild is the leave
   step and then a join. The leave deletes the file with the earlier mesh's trust files,
@@ -1340,7 +1396,10 @@ where the root's public key goes, which is weaker than a constant).
   join installed. It does not write to `config.toml`. If it is interrupted after the
   first deletion, the mesh is off at the next start on a machine with no typed table,
   and running it again
-  finishes. The machine's keys stay.
+  finishes. The machine's keys stay. Under H2 it is also the first half of a re-join
+  that would change the snapshot while a join file exists: with the daemon stopped
+  (E1), leave, then join fresh, then start the daemon. Where leave's ownership checks
+  refuse, the by-hand handling it prints comes first.
 - **What this retires.** In the first form, a machine that had left did not start its
   daemon until a person deleted a table by hand (RUN, the spike's row F2). A machine
   joined this way has no such table. A machine joined with the seat's first build does:
@@ -1353,7 +1412,7 @@ where the root's public key goes, which is weaker than a constant).
   | Typed in `config.toml` | After a leave, or a join into a rebuilt mesh |
   |---|---|
   | A `[mesh]` table (with any key, or none) | The table still enables the mesh. If a successful leave removed the effective root because the join owned it, startup refuses for the missing root (the state demonstrated by RUN, row F2) until the person removes or repairs the typed table. A refused leave removes nothing. A pre-existing operator-managed root or a later typed path to one is never deleted on the table's say-so and can keep the mesh running at the next start; leave names that fact |
-  | A coordinator entry naming the earlier mesh's coordinator | Under A1 a different id is polled beside the join's coordinator; a typed entry for the same id overrides its hint. If the old id is not a member, the machine's admission refuses its dial. A reachable host at that id can learn the machine's endpoint id, its address and that it runs a Proxenos mesh (RUN, the spike's case 8). Under A2 the typed list hides the join's configured entry; later changes stop arriving only if no other reachable or directory-learned coordinator supplies them |
+  | A coordinator entry naming the earlier mesh's coordinator | Under A1 a different id is polled beside the join's coordinator; a typed entry for the same id overrides its hint. If the old id is not a member, the machine's admission refuses its dial. A reachable host at that id can learn the machine's endpoint id, its address and that it runs a Proxenos mesh (RUN, the spike's case 8). Under A2, not selected, the typed list would hide the join's configured entry; later changes would stop arriving only if no other reachable or directory-learned coordinator supplied them |
   | An entitlement pair naming the earlier ring | It wins over the join's pair. A stale suffix disjoint from every active relay leaves fetching dormant and withholds the voucher (`entitlement.rs` :193-201, :442-451; `endpoint.rs` :118-123). Only when the configured suffix matches an active relay do requests go to the old address, with possible issuer rejection if its voucher reaches a relay that does not pin that issuer. The machine can remain unable to use its new ring. The join writes its checked file all the same, so deleting the stale typed pair and restarting is the repair |
 
 **The app.** The app core stays `config.toml`'s only program writer, with its two keys,
@@ -1374,11 +1433,13 @@ only (`launchd.rs` :129-136; `systemd.rs` :666-673).
 
   | | What | What it costs |
   |---|---|---|
-  | C1 | The first build keeps the app core's writer and its refusal; the pane's copy changes. An absent selection means every authorized relay, which is what a machine on one ring wants. A person who wants to choose relays types a `[mesh]` table with that key | The picker does not work until a table is typed, and that table keeps mesh enablement after leave; removing its effective root then stops startup (the row above). The pane must describe the missing editable table without claiming the daemon read a different config; its wording goes to the operator before it ships |
-  | C2 — PROPOSED direction, not approval-ready | The app core creates the `[mesh]` table to hold its key | A table nobody typed can then stop startup after a leave removes its effective root. This changes the app writer's standing refusal and needs its own design and wording before approval; neither is supplied here |
+  | C1 — selected (`‹cf: ruling id›`) | The first build keeps the app core's writer and its refusal; the pane's copy changes. An absent selection means every authorized relay, which is what a machine on one ring wants. A person who wants to choose relays types a `[mesh]` table with that key | The picker does not work until a table is typed, and that table keeps mesh enablement after leave; removing its effective root then stops startup (the row above). The pane must describe the missing editable table without claiming the daemon read a different config; its wording goes to the operator before it ships |
+  | C2 — not selected; a direction, not approval-ready | The app core creates the `[mesh]` table to hold its key | A table nobody typed can then stop startup after a leave removes its effective root. This changes the app writer's standing refusal and needs its own design and wording before approval; neither is supplied here |
 
-  **Recommendation:** C1, as a stated limit of the first build. A selection that does not
-  need a `[mesh]` table is a design of its own and is not attempted here.
+  **Selected: C1,** as recommended, as a stated limit of the first build; the pane's
+  corrected copy goes to the operator before it ships. A selection that does not need a
+  `[mesh]` table is planned after, as an owed item (`‹cf: owed id›`), with a design of its
+  own; it is not attempted here.
 
 **Rollback.** A daemon from before this change does not know the file. With no `[mesh]`
 table it starts with the mesh off and says nothing about it, or refuses to start if grant
@@ -1397,7 +1458,8 @@ step still prints them.
   ownership evidence is separate base work, not the withdrawn config-item receipt.
 - **Added:** the file's parser and its atomic write; the merge at start and its seven
   cases; one more name in the store's checked files; choice B's comparison; the line naming each item's
-  source; F's candidate selection and H's retry policy; and the wording changes listed
+  source; F's candidate selection with F1's older-candidate refusal, and H2's
+  whole-command refusal; and the wording changes listed
   below. The base carries E's exclusion, the earlier startup ordering and G's
   destination/ownership contract even if this settings plan is not approved. Its
   guard mechanism and ownership evidence need the builder's design and demonstrations;
@@ -1459,11 +1521,12 @@ relays that keep a member list. What it does on a basic-tier ring, and that ring
 belong to that tier's plan, with the by-hand copy the operator placed there
 (`‹cf: ruling id›`). This plan decides neither.
 
-**Proposed wording.** None is edited until the operator approves it by name. Square
-brackets hold choice B's clauses; A's sentence is given both ways. The text below uses
-the recommended E, F, G and H, whose alternatives are stated beside it. C2 and D's
-`mesh/` direction require their own completed wording and are not variants approved by
-selecting a path here. The base contract's approval stands separately from plan 1.
+**Proposed wording.** None is edited until the operator approves it by name. The text
+below is written for the answers selected on 2026-11-15: A1, B (its three clauses that
+name the root are in the text, no longer in brackets), D beside `config.toml`, E1, F1,
+G1, G(b) and H2. Each not-selected alternative is stated beside it, for the record;
+selecting an answer approved no sentence. C2 and D's `mesh/` direction never had
+completed wording. The base contract's approval stands separately from plan 1.
 
 1. `docs/architecture/invariants.md`, the launch-defaults bullet (:3257-3343), four edits.
 
@@ -1491,8 +1554,8 @@ selecting a path here. The base contract's approval stands separately from plan 
    > subcommands of `proxd` that a person runs on the machine as the daemon's account,
    > never the running daemon and never the app. It holds at most ONE `[coordinator]`
    > (`endpoint_id`, `relay_url`) and at most ONE `[entitlement]` pair (`url` with
-   > `managed_suffixes`, always both)[, and `root_sha256`, the SHA-256 of the root key it
-   > was written for,] and nothing else; an unknown key refuses startup. Its presence IS
+   > `managed_suffixes`, always both), and `root_sha256`, the SHA-256 of the root key it
+   > was written for, and nothing else; an unknown key refuses startup. Its presence IS
    > enablement, as the `[mesh]` table's is: the mesh is on when either exists, and the
    > pinned root is then required as before. What a person typed wins. A
    > `[mesh.entitlement]` table that sets `url` or `managed_suffixes` supplies the whole
@@ -1510,12 +1573,15 @@ selecting a path here. The base contract's approval stands separately from plan 
    > elsewhere in the effective set, and an argument pair that disagrees with the
    > selected built-in ring refuse the settings whole: no file is written. With no
    > effective relays, no coordinates and no entitlement arguments, an otherwise empty
-   > file is written[, naming its root,] and enables the mesh. An absent file
-   > is ordinary. A file that is unreadable, malformed[, written for another root] or
+   > file is written, naming its root, and enables the mesh. An absent file
+   > is ordinary. A file that is unreadable, malformed, written for another root or
    > (Windows) out of custody refuses startup; it is never dropped. The daemon reads it
    > once, at start, and gains no write and no re-read. No new authority, no audit kind.
 
-   **PROPOSED base contract, separately approvable even without the paragraph above:**
+   **PROPOSED base contract, separately approvable even without the paragraph above.**
+   It is inserted, as written for the selected answers, before "Impl:" (:3343) in the
+   launch-defaults bullet named in 1, even if plan 1 is not approved (after (d)'s
+   paragraph when that is approved too):
 
    > Join, leave and daemon startup share exclusion over the same state directory.
    > Startup takes it before the first settings or trust read and any mutable state
@@ -1535,11 +1601,13 @@ selecting a path here. The base contract's approval stands separately from plan 
    > custody require their own explicit design before deletion ships. With no such
    > evidence, the fallback is refusal and printed by-hand handling.
 
-   Under E2, the stop sentence is a direction to design coordinated shutdown before
-   the same excluded sequence, not permission to mutate a live daemon's trust. Under
-   G(a), delete the sentence "A snapshot or grant set replaced … the recorded root's.";
-   leave then refuses for any owned file whose bytes changed. Under G2, replace the
-   non-default-path refusal with:
+   Under E2, not selected and planned after as an owed item (`‹cf: owed id›`), the stop
+   sentence would be a direction to design coordinated shutdown before the same
+   excluded sequence, not permission to mutate a live daemon's trust. Under G(a), not
+   selected, replace the sentence "A snapshot or grant set replaced … the recorded
+   root's." with: "A file the join installed stays the join's only while its bytes are
+   the ones the join installed; leave refuses, before any deletion, when an owned
+   file's bytes have changed." Under G2, not selected, replace the non-default-path refusal with:
 
    > The commands use the daemon's effective absolute trust paths, refusing
    > relative or ambiguous destinations.
@@ -1557,25 +1625,31 @@ selecting a path here. The base contract's approval stands separately from plan 
    > including its binding of this machine's own keys. A different root still refuses.
    > The final settings rename commits initial enablement only when no typed mesh table
    > or prior join file exists; it is not a transaction over trust and settings together.
-   > On an admitted retry, a settings refusal or interruption can leave a newer snapshot
-   > with the previous join file. The root hash does not detect that mixed generation;
-   > its old coordinator or pair can prevent relay use. Keep the daemon stopped, obtain
-   > the current or a newer export and complete matching inputs, repair any conflicting
-   > typed selection, re-join, then restart; an equal, identical snapshot permits that
-   > repair. A returned settings refusal names the old file that remains.
+   > If a join file exists and the selected snapshot would change the installed bytes,
+   > the whole command refuses before mutation and requires leave followed by a fresh
+   > join. An identical-snapshot settings repair remains allowed. This refusal installs
+   > nothing.
 
-   Under F2, replace the older-candidate refusal with: "For an older candidate, retain
-   the verified installed snapshot and validate every setting and this machine's keys
-   against that retained snapshot; never use the discarded candidate for those checks."
-   Under H2, replace the admitted-retry residual and repair sentences with: "If a join
-   file exists and the selected snapshot would change the installed bytes, refuse the
-   whole command before mutation and require leave followed by a fresh join. An
-   identical-snapshot settings repair remains allowed. This refusal installs nothing."
+   Under F2, not selected, replace the older-candidate refusal with: "For an older
+   candidate, retain the verified installed snapshot and validate every setting and
+   this machine's keys against that retained snapshot; never use the discarded
+   candidate for those checks."
+   Under H1, not selected, replace the three sentences "If a join file exists … This
+   refusal installs nothing." with H1's residual and repair: "On an admitted retry, a
+   settings refusal or interruption can leave a newer snapshot with the previous join
+   file. The root hash does not detect that mixed generation; its old coordinator or
+   pair can prevent relay use. Keep the daemon stopped, obtain the current or a newer
+   export and complete matching inputs, repair any conflicting typed selection,
+   re-join, then restart; an equal, identical snapshot permits that repair. A returned
+   settings refusal names the old file that remains."
 
-   Under choice A2 the sentence "A `[[mesh.coordinators]]` entry wins … beside it."
-   becomes: "A `coordinators` key in `[mesh]`, an empty array included, replaces the
-   join's configured coordinator; directory-derived coordinators remain possible."
-   Choice D's other location has no approval-ready replacement paragraph here.
+   Under choice A2, not selected, the sentence "A `[[mesh.coordinators]]` entry wins …
+   beside it." becomes: "A `coordinators` key in `[mesh]`, an empty array included,
+   replaces the join's configured coordinator; directory-derived coordinators remain
+   possible." Under choice B's alternative, not selected, the three clauses that name
+   the root are dropped: ", and `root_sha256`, the SHA-256 of the root key it was
+   written for," ", naming its root," and ", written for another root". Choice D's
+   other location has no approval-ready replacement paragraph here.
 
 2. `docs/architecture/invariants.md`, the mesh bullet (:4756-4758). "Mesh configuration is
    the `[mesh]` table in `<state_dir>/config.toml` (file-only launch defaults; table
@@ -1656,7 +1730,7 @@ selecting a path here. The base contract's approval stands separately from plan 
     leave in both orders, join versus leave, busy refusal before any mutation, first
     directory creation under exclusion and custody, and no release/reacquire gap;
     the base refuses a same-root join even if plan 1 is never approved;
-  - G's chosen path policy and deletion ownership, default paths included: a
+  - G1's path policy and G(b)'s deletion ownership, default paths included: a
     pre-existing operator-managed file survives, an unrecorded later path is never
     deleted, missing/ambiguous ownership refuses before any deletion, and an
     interrupted owned leave can finish without touching unrelated files;
@@ -1673,18 +1747,22 @@ selecting a path here. The base contract's approval stands separately from plan 
   - that a machine with a `[mesh]` table and no join file keeps today's settings and
     defaults on an uncontended start, alongside E's changed contention behavior;
   - the pair's precedence for typed `url` alone, `managed_suffixes` alone,
-    `refresh_secs` alone and neither pair key; typed cadence stays separate. Under A1
-    a typed match by decoded id omits the join's entry without changing the typed list; under A2
-    an explicit empty list removes the join's configured entry, not derived discovery;
+    `refresh_secs` alone and neither pair key; typed cadence stays separate. Under A1,
+    selected, a typed match by decoded id omits the join's entry without changing the
+    typed list (A2's empty-list pin, not selected, is not owed);
   - the two source lines at startup name only sources, never values, and a configured
     coordinator list with contributions from both files names both;
-  - F1's older-candidate refusal before mutation, or F2's checks against the retained
-    newer snapshot; equal-epoch identical bytes permit repair, different bytes refuse;
-    an unreadable or invalid installed snapshot is not treated as absent;
-  - H1's settings refusal and interruption after snapshot install with an existing
-    join file: the old file remains, the disjoint suffix causes dormancy and voucher
-    withholding, and an equal-current retry repairs it. Under H2, the snapshot-changing
-    retry refuses before mutation and an identical-snapshot repair still succeeds;
+  - F1's older-candidate refusal before mutation (F2's retained-snapshot checks, not
+    selected, are not owed); equal-epoch identical bytes permit repair, different bytes
+    refuse; an unreadable or invalid installed snapshot is not treated as absent;
+  - H2, with a join file present: a re-join whose selected snapshot would change the
+    installed bytes refuses the whole command before any mutation, with every file
+    unchanged, the old join file included; an identical-snapshot settings repair
+    succeeds and replaces the file, and its settings refusal leaves the file and the
+    snapshot unchanged. A join file present with the installed snapshot absent refuses
+    the same way (the reading under H), and leave then completes. With no join file, a
+    same-root re-join that installs a newer snapshot and is refused its settings writes
+    no file. (H1's residual pins, not selected, are not owed);
   - that an interrupted settings write leaves the old file or none. On an admitted
     leave, interruption AFTER the first deletion leaves the mesh off at the next start
     only when there is no typed `[mesh]` table. With a typed table, pin the effective-root
@@ -2223,12 +2301,12 @@ refused handshakes with fresh ids; and that a relay without the door's config is
 | Stream | What's in it | Where it flows | Where it's stored | Retention (how long; what ends it) |
 |---|---|---|---|---|
 | The machine's identity | Two public keys and a proposed name (often the hostname) | From the machine to the phone by whatever the person chooses: a nearby transfer, mail, a message, the clipboard, a code on a screen | The machine's state directory; the phone, in the composed request; and any mail or message service used | On the machine and phone: until the machine is removed from the mesh. In a mail or message service: that service's retention, which this plan does not control; the join screens say so |
-| The root's public key | A public key | Phone to machine, the same channels | The machine's state directory; any service used | On the machine: until it leaves the mesh. In a service: that service's retention |
-| The signed snapshot | Every member's device uuid, endpoint id and capability public key, the relay names and addresses, validity dates | Phone to machine, the same channels; then seat to coordinator as today | The machine's state directory; the coordinator's memory (unchanged); any service used | On a seat: until a newer snapshot replaces it. Coordinator: memory only, as today. In a service: that service's retention. It maps the mesh but holds no secret |
-| The signed grant set (enforcing seats) | Grant records: seats, subjects, bindings such as host names and key fingerprints | Phone to machine, the same channels | The machine's state directory; any service used | On a seat: until a newer set replaces it. In a service: that service's retention. It is never in the default join files (§Keeping the mesh's map away from a mail service) |
+| The root's public key | A public key | Phone to machine, the same channels | On the machine, at the destination chosen under G (G1, selected: its default under `<state_dir>/mesh/`; G2, not selected: the recorded effective destination, which may lie outside the state directory); under plan 1, its SHA-256 also in `join.toml` (choice B); any service used | On the machine: until it leaves the mesh; the hash in `join.toml`, until the next join replaces the file or leave deletes it. In a service: that service's retention |
+| The signed snapshot | Every member's device uuid, endpoint id and capability public key, the relay names and addresses, validity dates | Phone to machine, the same channels; then seat to coordinator as today | On the machine, at the destination chosen under G (G1, selected: its default under `<state_dir>/mesh/`; G2, not selected: the recorded effective destination, which may lie outside the state directory); the coordinator's memory (unchanged); any service used | On a seat: until a newer snapshot replaces it. Coordinator: memory only, as today. In a service: that service's retention. It maps the mesh but holds no secret |
+| The signed grant set (enforcing seats) | Grant records: seats, subjects, bindings such as host names and key fingerprints | Phone to machine, the same channels | On the machine, at the destination chosen under G if the join places a grant set (G1, selected: its default under `<state_dir>/mesh/`; G2, not selected: the recorded effective destination, which may lie outside the state directory); any service used | On a seat: until a newer set replaces it. In a service: that service's retention. It is never in the default join files (§Keeping the mesh's map away from a mail service) |
 | The fingerprint a person types | 16 hex characters | Phone screen to the machine's keyboard | Nowhere; compared and discarded | The length of the step |
 | The relay's coordinates | The coordinator's id and its relay address | Phone to machine with the signed files | Under plan 1, the join's settings file in the machine's state directory (`join.toml`), with the entitlement pair the join resolved; in the seat's first build, wherever the person pastes the printed lines (`config.toml`); any service used | On the machine: until the next join replaces the file or the leave step deletes it; pasted lines, until the person edits them. In a service: that service's retention |
-| Join installation ownership evidence (PROPOSED base contract, choice G) | Exact install destinations and evidence sufficient to distinguish join-installed files from pre-existing files and from replacements the join does not own under the chosen ownership answer (G(a) or G(b)); format still requires the base builder's design | Local only, join to leave; never transmitted | In local custody at every read and write; the builder's proposed form must name its storage and custody before deletion ships | Through interrupted installs and leaves until owned deletion completes; absent or ambiguous evidence makes leave refuse |
+| Join installation ownership evidence (PROPOSED base contract, choice G) | Exact install destinations and evidence sufficient to distinguish join-installed files from pre-existing files and from replacements the join does not own under G(b), selected (G(a), not selected, would own installed bytes only); format still requires the base builder's design | Local only, join to leave; never transmitted | In local custody at every read and write; the builder's proposed form must name its storage and custody before deletion ships | Through interrupted installs and leaves until owned deletion completes; absent or ambiguous evidence makes leave refuse |
 | The join step's voucher request (if the door/submission path is approved, with or without plan 1) | The root's full public key; the machine's address as the sender | Machine to the entitlement address the daemon would use: the join's settings file, under anything typed in `config.toml`. With plan 1, the address is selected or confirmed as above; without it, the person pastes the printed lines before the standalone submission | The voucher, in the machine's state directory. At the service: whatever it records of a fetch today (`docs/future/0189`); this plan adds nothing there | The voucher: until it expires or is refreshed. The same request the daemon makes at its first start |
 | A submission to the relay's door (only if the door is approved) | The voucher; the signed snapshot; the submitter's endpoint id; its address as the sender | Machine to the relay that keeps the mesh's member list | Application RAM: the installed snapshot, the existing root-keyed epoch floor, and refusal counts. Transport RAM: endpoint-id mappings and temporary path/address state (§Three plans, 2) | Snapshot: until replacement, slot pruning or restart. Floor: until restart or SIGHUP, surviving pruning. Counts: until restart. Cached transport mappings: endpoint lifetime; path state has its own temporary lifetime. The transport bound/expiry or accepted residual is still an explicit choice. No new durable state, and no line above `debug` that names a machine or a mesh |
 | The entered join code | A few characters derived from the installed snapshot and the machine's endpoint id | Machine screen to the phone's keyboard | The entered copy is compared and discarded; the expected value is stored with the pending add below | The entered copy: the length of the step |
@@ -2305,10 +2383,13 @@ clause 3, named in their kickoffs.
 
 ### Deferrals
 
-One, by the operator's ruling (`‹cf: ruling id›`): a Windows join is not one step until
-that seat has an installer and a service. It is not a condition of the onboarding hold; it
+Three, by the operator's rulings. A Windows join is not one step until that seat has an
+installer and a service (`‹cf: ruling id›`). It is not a condition of the onboarding hold; it
 is an owed item, due before any Windows tester is admitted
-(`owed/release-readiness/t13/90`, filed by the coordinator). The limits stated above are residual lines, accepted by design if the
+(`owed/release-readiness/t13/90`, filed by the coordinator). Two more follow from the picks
+of 2026-11-15 and are planned after, as owed items the coordinator files: a join or leave
+that stops the daemon itself (E2, `‹cf: owed id›`), and a relay picker that needs no
+`[mesh]` table (beside choice C's C1, `‹cf: owed id›`). The limits stated above are residual lines, accepted by design if the
 operator agrees: the two limits of the fingerprint step; 64 bits for each comparison; an
 imported request's rows are not compared wherever the importer stays; a root copied in by
 hand is trusted at start; firewall entries by hand; the services' retention; and, with the
@@ -2321,8 +2402,9 @@ fixed target, with the stated multi-target reduction. The door's retained transp
 state is measured first and then chosen by the operator (§Three plans, 2); its
 application counters do not describe all retained state. Under plan 1, two more are
 stated: the desktop app's relay picker does not work on a joined machine until a `[mesh]`
-table is typed, and a person's own typed `[mesh]` table still stops the daemon after a
-leave.
+table is typed (choice C's C1; the owed picker above), and a person's own typed `[mesh]`
+table still stops the daemon after a leave. In the base, the person stops the daemon
+before a join or a leave (E1; the owed E2 above).
 
 ## Alternatives considered
 
@@ -2487,13 +2569,15 @@ leave.
 Sessions are about four commits each, and a plan round counts as one session. **Every
 number is an estimate, unmeasured.** This table was restated on 2026-11-14, after the
 operator's answers on the two plans; the earlier figures are kept beside the new ones.
+It was re-stated on 2026-11-15 after the picks on plan 1 and the base: no figure moved.
+What the picks change inside the J2 and J2b rows is said in those rows.
 
 | Session | What it is | Sessions | Waits on |
 |---|---|---|---|
 | J1 | The host spike (no device): the as-coded facts, both grant shapes, the file type against the guard script | 1 (done) | — |
-| P1 | The plans that return to the operator. First written 2026-11-13 (done); reviewed by another model family and fixed twice (never in a number). Then two returns that the first figures did not have: **this one** (plan 1 as the join's own settings file; plan 2's text brought to the rulings), and **plan 2's return** after the relay builder's first run (the door's form, the memory choice, and the wording by name) | 1 (done) + 1 (this text) + 1 | The reviewer's read, then the operator; the relay builder's first run |
-| J2 | The seat's join step, **base part**: the keys, the identity, the intake, the fingerprint prompt as ruled, the install, the join code, the printed config lines, the reverse step for the trust files, and the exclusion and install-ownership contract (choices E and G). It writes no settings and submits nothing | 2 to 3 (was 1 to 2: E's earlier exclusion on three platforms, with its first-start demonstrations, and G's install record, with its own design; its builder re-estimates in its own plan) | Released by the operator; its launch waits on the operator's answer to E, with G open in it too (was: starts 2026-11-15) |
-| J2b | The join's settings file and the daemon's read of it (plan 1), and the submit to the relay door (plan 2, choice 4a: the voucher fetch, the dial, the retry command); with plan 1, F's snapshot selection and H's retry policy | 1 to 2 (unchanged; F and H sit inside it, its upper end likelier) | Plan 1's approval by name; for the submit, plan 2's approval and the relay builder's handoff |
+| P1 | The plans that return to the operator. First written 2026-11-13 (done); reviewed by another model family and fixed twice (never in a number). Then two returns that the first figures did not have: **this one** (plan 1 as the join's own settings file; plan 2's text brought to the rulings), and **plan 2's return** after the relay builder's first run (the door's form, the memory choice, and the wording by name) | 1 (done) + 1 (this text: its choices picked 2026-11-15, its wording not yet approved) + 1 | The reviewer's read of this fold, then the operator's approval by name; the relay builder's first run |
+| J2 | The seat's join step, **base part**: the keys, the identity, the intake, the fingerprint prompt as ruled, the install, the join code, the printed config lines, the reverse step for the trust files, and the exclusion and install-ownership contract (choices E and G). It writes no settings and submits nothing | 2 to 3 (was 1 to 2: E's earlier exclusion on three platforms, with its first-start demonstrations, and G's install record, with its own design; its builder re-estimates in its own plan). Unchanged by the picks: E1, G1 and G(b) are the answers this figure was estimated for | Released by the operator; E and G, on which its launch waited, answered 2026-11-15 |
+| J2b | The join's settings file and the daemon's read of it (plan 1), and the submit to the relay door (plan 2, choice 4a: the voucher fetch, the dial, the retry command); with plan 1, F's snapshot selection with F1, and H2's whole-command refusal | 1 to 2 (unchanged). F1 was the recommended answer. H2 is not: it replaces H1's residual report, its crash-recovery text and its dormancy and voucher-withholding pins with one refusal before mutation and its pins, so the earlier lean to the upper end, given for F and H, is withdrawn (a judgment, not a measurement) | Plan 1's approval by name; for the submit, plan 2's approval and the relay builder's handoff |
 | J3 | The phone: the file type, the intake, the words entry, the add and first-mesh screens, sharing, the fingerprint screen, pending adds and the join code | 2 to 3 | J1; phone-compose's engine and emitter (its S1 and S2); the iOS base, which is `beta-2` today |
 | R2 | The relay door, **first part**: the first run of BOTH door forms across the matrix the review named; three measurements (what a flood of refused submissions costs; one transport record's size and its growth under repeated fresh-key attempts; the close-and-rebuild); and the gate work, the final decision as one step with pruning for the door and for the publish path. The measurements run on a loopback rig on the development machine, not on a relay box | 2 to 3 | May start on the operator's answers to plan 2's choices |
 | R2b | The relay door, **the build**, in the form the operator picks: a fixed bind address in the transport, the door's endpoint and its steps, the bounds, the memory bound if one is chosen, the counts and events, the config table, the approved ADR and invariant text, and the pins | 2 to 3 | Plan 2's approval by name |
@@ -2518,9 +2602,13 @@ operator's answers on the two plans; the earlier figures are kept beside the new
 
 - **Path B is the one the onboarding hold waits for** (`‹cf: ruling id›`), together with
   phone-compose's slice A. Grants and the mesh with no relay are not conditions of the hold.
-- **The figure the operator ruled the hold on is stale.** The operator let the hold stand
-  (`‹cf: ruling id›`) on a path of 11 to 14 sessions. Three later answers the same day
-  added work to that path, and it is restated here for the hold to be asked again:
+- **The hold is open until the relay builder's first run.** The operator let the hold
+  stand (`‹cf: ruling id›`) on a path of 11 to 14 sessions. Three later answers the same
+  day added work to that path, and it was restated here for the hold to be asked again.
+  Asked at these figures on 2026-11-15 (`‹cf: ruling id›`), the operator chose to decide
+  after the relay builder's first run; the hold stays in force meanwhile, and its end
+  returns with that run's report. The figures, which the picks of 2026-11-15 did not
+  move:
   - *Counted as before: 12 to 18* (was 11 to 17, and first 11 to 14). The relay door is 4 to 6 (was 3 to 4):
     its first run now covers both forms and three measurements, and the gate's final
     decision changes for the publish path as well as the door. The seat's join step is 2
@@ -2529,7 +2617,7 @@ operator's answers on the two plans; the earlier figures are kept beside the new
     changes, each with its own review, and because the base part's builder has not
     re-estimated yet. The reviewer's read of plan 1 then added the base contract (choices
     E and G): the base part is 2 to 3 (was 1 to 2), so the step is 3 to 5 across the two
-    sessions. Plan 1's own share, F and H, stays inside J2b's 1 to 2.
+    sessions. Plan 1's own share, F1 and H2 as picked, stays inside J2b's 1 to 2.
   - *With what is now on the path: 15 to 22* (was 14 to 21). The security review of the listener is
     ruled as a precondition (1 to 2, with its fixes); it was named as not counted. Two
     plan returns exist that the first figures did not have (this one, and plan 2's after
@@ -2538,7 +2626,8 @@ operator's answers on the two plans; the earlier figures are kept beside the new
     sessions and one plan round, counted here as four (its PRD at
     `e42be891f867e418aaaec6a20e84fb0b3050edf1`, which says that figure was not
     re-estimated after its plan's review). Done so far: J1, P1's first writing, and slice
-    A's first session and plan round, which is four of them. This return is in progress.
+    A's first session and plan round, which is four of them. This return is in progress:
+    its choices are picked, and its wording waits on approval by name.
 - **How the relay builder's first run would move it.**
   - *The form.* If the door under the coordinator's identity holds, nothing moves. If the
     own-key form is picked, the joining machine must be told the door's id: about half a
@@ -2589,8 +2678,8 @@ by the session before it, and carries its Warrant line; the coordinator holds th
 |---|---|---|---|
 | J1: the host spike | The spike's cases and their record; the findings as text; the exact lines the plans need | Done 2026-11-13. No device | It runs every "as coded" fact before anything is built on it |
 | P1: the plans | No code: this PRD amended with the spike's findings, the machine's settings and the relay rule's amendment; each put to the operator by name after a cross-model review. Returned twice more: plan 1 as the join's own file (2026-11-14), and plan 2's wording after the relay builder's first run. The grant-seat lines stay in the spike's record for G1 | Written 2026-11-13; plan 1 rewritten 2026-11-14 | Normative changes get their own approval, early, because the relay rule is on the hold's path |
-| J2: the seat's join step, base part | The generator and the keyfile comment; the identity and intake; the fingerprint step and join code; the config print; the reverse step for the trust files; the exclusion and install-ownership contract (E, G) as the operator answers it | After J1, on the operator's release | One reviewable change to the daemon binary, on all three platforms' lanes |
-| J2b: the join's settings and the submit | The settings file, its write, replacement and deletion; the daemon's read and merge at start; F and H as approved; the wording as approved; then the submit to the door | After plan 1's approval by name; the submit after plan 2's approval and R2's handoff | The settings change how the daemon starts on every platform; it is reviewed apart from the keys and the root confirmation |
+| J2: the seat's join step, base part | The generator and the keyfile comment; the identity and intake; the fingerprint step and join code; the config print; the reverse step for the trust files; the exclusion and install-ownership contract as the operator answered it (E1, G1, G(b)) | After J1, on the operator's release | One reviewable change to the daemon binary, on all three platforms' lanes |
+| J2b: the join's settings and the submit | The settings file, its write, replacement and deletion; the daemon's read and merge at start; F1 and H2 as picked; the wording as approved; then the submit to the door | After plan 1's approval by name; the submit after plan 2's approval and R2's handoff | The settings change how the daemon starts on every platform; it is reviewed apart from the keys and the root confirmation |
 | J3: the phone | The file type and intake; the words entry; the add and first-mesh screens; sharing and the fingerprint screen; pending adds | After J1 and phone-compose's S2 | One reviewable change to what a person reads and does on the phone |
 | R2: the relay door, first part | The run of both door forms across the matrix the review named; the three measurements, on a loopback rig; the gate's final decision as one step with pruning, for the door and the publish path. It edits no ADR, invariant or rule text | May start on the operator's answers to plan 2's choices | What the operator picks next (the form; a memory bound or the residual) needs these results |
 | R2b: the relay door, the build | The transport's fixed bind address; the door, its steps, bounds and refusals in the chosen form; the transport's retained state under the chosen policy; the ADR and invariant text as approved | After the operator approves the amendment | A relay change is deployed and proved on its own. Nothing is deployed by this session: the port and the config table are the operator's, in J4, and only after the security review |
@@ -2652,26 +2741,41 @@ Two things the operator said that are not rulings and decide nothing here: that 
 voucher model stays as it is, and that the basic tier was meant to come with a one-time
 purchase and not be strictly free. ADR 0028's own text is unchanged by this plan.
 
+**The fourth set, 2026-11-15,** on the base and plan 1 after the reviewer's CLEAR read
+(`‹cf: ruling ids›`). Picks among the proposed options; none approves wording, which
+returns by name after the reviewer reads this fold.
+
+| Question | Answer | Where it lands |
+|---|---|---|
+| E: exclusion among join, leave and the daemon's start | E1: the person stops the daemon. A command that stops it itself (E2) is planned after, as an owed item | §What the machine does with what it receives |
+| G: typed trust paths | G1, defaults only | §What the machine does with what it receives |
+| G: ownership of a replaced snapshot | G(b). The pick confirms the reading that a snapshot the courier later replaced is within "what the join installed" | §What the machine does with what it receives |
+| A: a typed coordinator list and the join's coordinator | A1, per coordinator id | §Three plans, 1 |
+| B: whether the file names its root | Yes; the start refuses a file written for another root | §Three plans, 1 |
+| C: the relay picker with no `[mesh]` table | C1 in the first build. A picker that needs no table is planned after, as an owed item; the pane's corrected copy goes to the operator before it ships | §Three plans, 1 |
+| D: where the file sits | Beside `config.toml`: `<state_dir>/join.toml` | §Three plans, 1 |
+| F: an older same-root candidate | F1: refused before any change | §Three plans, 1 |
+| H: a snapshot-changing re-join while a join file exists | H2, not the plan's H1: the whole command refuses before mutation; the person leaves, then joins fresh. An identical-snapshot settings repair stays allowed | §Three plans, 1 |
+| The hold, asked again at the restated figures | Decided after the relay builder's first run; the hold stays in force meanwhile | §Size |
+
 ## Still open
 
-**Returning to the operator by name now: plan 1, the join's own settings file** (§Three
-plans, 1), after the cross-model reviewer's read of its fix (its first read of this text
-said BLOCK). With it:
+**Returning to the operator by name: plan 1's wording and the base contract's** (§Three
+plans, 1; §What the machine does with what it receives), after the cross-model reviewer
+reads this fold. Every choice in them was picked on 2026-11-15 (§The operator's answers):
+A1, B, C1, D beside `config.toml`, E1, F1, G1, G(b) and H2. With it:
 
-- its choices A-D: how a typed coordinator list and the join's coordinator combine;
-  whether the file names the root it was written for; the desktop app's relay picker on
-  a machine with no `[mesh]` table; and where the file sits. C2 and D's `mesh/`
-  alternative are directions requiring a design, not approval-ready variants;
-- PROPOSED E and G for the base join and leave, independently of plan 1: exclusion
-  including startup ordering, and trust destinations with proven deletion ownership,
-  including whether a snapshot the courier replaced stays the join's (G(a) or G(b));
-  the base builder must supply the early guard and ownership-evidence designs;
-- PROPOSED F and H only with plan 1: which snapshot a same-root retry uses, and either
-  the mixed-generation residual with its exact repair or the whole-command refusal;
-- its proposed wording, in seven places;
+- its proposed wording, in seven places, with the base contract's paragraph separately
+  approvable;
 - the narrowing kept from its first form (the no-relay keys printed, not written);
 - the direction's cost for the entitlement address, and its two alternatives;
-- the hold's path, restated (§Size), for the hold to be asked again.
+- the pane's corrected copy under C1, which goes to the operator before it ships.
+
+Still open in the base: whether the join places a grant set at all (G's grant-set clauses
+stay conditional); and the early guard and ownership-evidence designs, which its builder
+supplies. Planned after, as owed items: E2, a command that stops the daemon itself
+(`‹cf: owed id›`); and a relay picker that needs no `[mesh]` table (`‹cf: owed id›`). **The hold** is open until
+the relay builder's first run, and stays in force meanwhile (§Size).
 
 **Returning after the relay builder's first run: plan 2's wording** (§Three plans, 2).
 Every choice in it is ruled. Not approved, and not put for approval until then: the ADR
