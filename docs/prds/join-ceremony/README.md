@@ -1258,9 +1258,9 @@ where a line says ruled.
   the coordinator. A wrong id that is not a member is refused before the write. A wrong id
   that is a member and not a coordinator passes the check; the machine then asks that
   member for snapshots and gets none, so later adds do not reach it until the person
-  joins again with the right coordinates. Once adds were missed the phone's export is
-  newer than the installed snapshot, so under H2 that is leave, then join. It discloses
-  nothing new: a member already
+  joins again with the right coordinates. When repairing with the phone's newer export,
+  H2 requires leave, then join; an export identical to the installed snapshot still
+  permits settings repair. It discloses nothing new: a member already
   holds the root key (RUN, case 8).
 
 **The direction's cost, stated as asked.** The recorded choice (`config.rs` :196-197) is
@@ -1301,8 +1301,9 @@ where the root's public key goes, which is weaker than a constant).
   `[mesh]` table nor a prior join file, the rename is the enablement commit point:
   until it, this join has not turned the mesh on. It is not an atomic commit of the
   trust files and settings together. Under H2 a command that finds a join file changes
-  neither the snapshot nor the root, so neither a settings refusal nor an interruption
-  can leave a newer snapshot beside the earlier file; H1's residual, not selected, is stated under H.
+  neither the snapshot nor the root. This command does not create a
+  newer-snapshot/earlier-join-file combination; a mismatch already created outside the
+  command can remain after refusal. H1's residual, not selected, is stated under H.
 - **A new join replaces the whole file.** It never merges with the one before. With the
   same root, subject to F1 and H2, that covers a join whose settings were refused the
   first time (no file exists then) and, while a file exists, a coordinator that moved or
@@ -1358,8 +1359,9 @@ where the root's public key goes, which is weaker than a constant).
   owned join file and the other owned files. If they are identical, the command
   is a settings repair: the snapshot and the root stay as installed, the file is
   replaced only when the settings pass, and a settings refusal leaves the earlier file and the installed
-  snapshot as they were. So this command never leaves a newer snapshot beside an
-  earlier join file. With no join file, H2 does not apply: a same-root re-join may
+  snapshot as they were. This command does not create a
+  newer-snapshot/earlier-join-file combination; a mismatch already created outside the
+  command can remain after refusal. With no join file, H2 does not apply: a same-root re-join may
   install a newer snapshot and, if its settings are refused, writes no file (§What a
   refusal of the settings does). A by-hand or courier change made outside the command
   can still make an existing file stale beside a newer installed snapshot; an export
@@ -1627,14 +1629,16 @@ completed wording. The base contract's approval stands separately from plan 1.
    > or prior join file exists; it is not a transaction over trust and settings together.
    > If a join file exists and the selected snapshot would change the installed bytes,
    > the whole command refuses before mutation and requires leave followed by a fresh
-   > join. An identical-snapshot settings repair remains allowed. This refusal installs
-   > nothing.
+   > join. An absent installed snapshot also counts as a change while a join file
+   > exists; leave tolerates a proven-owned snapshot already absent, subject to its
+   > other checks. An identical-snapshot settings repair remains allowed. This refusal
+   > installs nothing.
 
    Under F2, not selected, replace the older-candidate refusal with: "For an older
    candidate, retain the verified installed snapshot and validate every setting and
    this machine's keys against that retained snapshot; never use the discarded
    candidate for those checks."
-   Under H1, not selected, replace the three sentences "If a join file exists … This
+   Under H1, not selected, replace the four sentences "If a join file exists … This
    refusal installs nothing." with H1's residual and repair: "On an admitted retry, a
    settings refusal or interruption can leave a newer snapshot with the previous join
    file. The root hash does not detect that mixed generation; its old coordinator or
@@ -1695,6 +1699,15 @@ completed wording. The base contract's approval stands separately from plan 1.
    >   the read handle) are judged (owner + DACL) before use; only NotFound is absent.
    > ```
 
+   **PROPOSED base headline, separately approvable without plan 1** (with the base
+   contract's paragraph in 1), under Audit & identity, wrapped as it would be:
+
+   > ```
+   > - Join, leave and daemon startup share exclusion before reads or mutations;
+   >   base join refuses installed roots and uses default trust paths; leave
+   >   removes only proven join-owned files.
+   > ```
+
 6. `.claude/rules/mesh.md`, three phrases. "runtime `[mesh]`-table-gated" becomes "on at
    runtime by the `[mesh]` table or the join file". "`[mesh]` config is file-only" becomes
    "mesh config is file-only (`[mesh]`, and under it the join file)". "arming without
@@ -1738,8 +1751,8 @@ completed wording. The base contract's approval stands separately from plan 1.
     address outside the signed set, mixed rings, missing coordinates, a deselected
     coordinator relay, an argument pair against a built-in ring, an unlisted address
     without the typed host, a non-`https` address), and that a refusal writes no new
-    file; the no-effective-relay/no-coordinate/no-argument success writes its empty
-    or root-only file instead;
+    file; the no-effective-relay/no-coordinate/no-argument success writes a file
+    containing `root_sha256` and neither settings item instead;
   - each row of the start-up table, the unknown key and (choice B) the other root
     included; a mesh-less build with only the join file refuses and names that source;
   - under B, a typed root override is the root actually compared, and a mismatch
