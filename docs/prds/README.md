@@ -25,7 +25,7 @@ prds/
 ├── android/             the Android root app (PLANNED; track name open)
 │   ├── README.md        the PRD skeleton
 │   └── research-2026-11.md   the T10 research note
-└── join-ceremony/       the phone-driven add of a machine (DRAFT; its host spike ran; the config-write and relay-door plans await the operator)
+└── join-ceremony/       the phone-driven add of a machine (DRAFT; its host spike ran; plan 1 is rewritten as the join's own settings file and awaits its review; the relay-door plan's wording waits for the relay builder's first run)
     └── README.md        the PRD: the trust and transfer model, and the add itself
 ```
 
