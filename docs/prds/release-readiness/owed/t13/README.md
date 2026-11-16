@@ -197,9 +197,9 @@
 
 **[97](./97-the-relay-picker-needs-a-typed-mesh-table-on-a-joined-machine.md)** The relay picker needs a typed `[mesh]` table on a joined machine — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t13/98: unfiled -->
+**[98](./98-the-root-apps-keychain-service-string-is-renamed-before-outside-testers.md)** the root app's keychain service string is renamed before outside testers get builds — Owed · deferred-refinement · later-phase.
 
-<!-- owed/release-readiness/t13/99: unfiled -->
+**[99](./99-the-local-dmg-build-does-not-check-bun-against-the-pin.md)** the local DMG build does not check bun against the pin and can rewrite the lockfile — Owed · defect · low · cost.
 
 <!-- tracker:index:end -->
 
