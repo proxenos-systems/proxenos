@@ -82,7 +82,7 @@
 
 <!-- owed/release-readiness/t9/39: unfiled -->
 
-<!-- owed/release-readiness/t9/40: unfiled -->
+**[40](./40-sandbox-e2e-leaves-proxd-running-after-a-panic.md)** `sandbox_e2e` leaves its proxd running when the test panics — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t9/41: unfiled -->
 
@@ -103,5 +103,25 @@
 <!-- owed/release-readiness/t9/49: unfiled -->
 
 <!-- owed/release-readiness/t9/50: unfiled -->
+
+<!-- owed/release-readiness/t9/51: unfiled -->
+
+<!-- owed/release-readiness/t9/52: unfiled -->
+
+<!-- owed/release-readiness/t9/53: unfiled -->
+
+<!-- owed/release-readiness/t9/54: unfiled -->
+
+<!-- owed/release-readiness/t9/55: unfiled -->
+
+<!-- owed/release-readiness/t9/56: unfiled -->
+
+<!-- owed/release-readiness/t9/57: unfiled -->
+
+<!-- owed/release-readiness/t9/58: unfiled -->
+
+<!-- owed/release-readiness/t9/59: unfiled -->
+
+<!-- owed/release-readiness/t9/60: unfiled -->
 
 <!-- tracker:index:end -->
