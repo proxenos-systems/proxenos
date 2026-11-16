@@ -3,17 +3,19 @@
 > **Status:** Owed
 > **Kind:** deferred-feature
 > **Owed-because:** later-phase
-> **Blocking:** Tester onboarding beyond the operator and the first testers the operator sets up
-> by hand (rr-compose-path-1). No longer provisional: rr-compose-q8-1 (2026-11-13) held it with
-> no end date until the join design had a size, and rr-compose-q8-3 then set an end (phone-side
-> compose's first slice, adding a Proxenos relay and its coordinator from the phone, and a
-> phone-driven add on a managed relay with no by-hand file or config step, both shipped), which
-> rr-hold-3 has since reopened (below). Grants,
-> meshes with no relay and a Windows install path (rr-windows-join-1) are not conditions. The hold
-> stays in force; whether it ends with or without the relay's submission door (where a mesh
-> member submits a new member list to the relay) is asked again with that door's first-run report
-> (rr-hold-3, 2026-11-15, which replaces the end point and session figure rr-join-q3-1 restated
-> on 2026-11-14). Not a Gate BETA criterion; does not gate W3.
+> **Blocking:** Tester onboarding beyond the operator and the first testers the operator sets up by
+> hand (rr-compose-path-1). No longer provisional: rr-compose-q8-1 (2026-11-13) held it with no end
+> date until the join design had a size, and rr-compose-q8-3 then set an end (phone-side compose's
+> first slice, adding a Proxenos relay and its coordinator from the phone, and a phone-driven add
+> on a managed relay with no by-hand file or config step, both shipped), which rr-hold-3 reopened
+> and rr-hold-4 then settled (below). Grants, meshes with no relay and a Windows install path
+> (rr-windows-join-1) are not conditions. The hold stays in force until the phone's first slice and
+> the join path with its by-hand copy have both shipped; it ends without the relay's submission
+> door (where a mesh member submits a new member list to the relay), which continues as its own
+> track and does not gate onboarding (rr-hold-4, 2026-11-15, which supersedes rr-hold-3's deferral
+> to the door's first-run report and the end point rr-join-q3-1 restated on 2026-11-14). Not a Gate
+> BETA criterion; does not gate W3. The separate gate on outside testers (DIST-13) is not changed
+> by rr-hold-4.
 > **Filed:** 2026-11-11 — proxenos-cf, from the operator's ruling rr-compose-path-1 of 2026-11-11
 > and the arbiter's reading of the code at beta-2 `bcd2b08d`; number assigned by proxenos-cf
 
@@ -60,4 +62,4 @@ the composing machine.
 
 - `owed/release-readiness/t13/64` (PRD DIST-2): the beta relays this dependency is tracked
   against.
-- Operator rulings rr-compose-path-1, -path-2, -q8-1, -q8-2, -q8-3, -scope-1, -q10-1, rr-windows-join-1 and rr-hold-3 (the rulings ledger and its fragments).
+- Operator rulings rr-compose-path-1, -path-2, -q8-1, -q8-2, -q8-3, -scope-1, -q10-1, rr-windows-join-1, rr-hold-3 and rr-hold-4 (the rulings ledger and its fragments).

@@ -76,25 +76,25 @@
 
 **[36](./36-ci-installs-bun-with-no-integrity-check.md)** release and CI builds install bun with no integrity check — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t9/37: unfiled -->
+**[37](./37-timing-tests-fail-under-host-load.md)** five timing-bound tests fail when the host is heavily loaded — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/38: unfiled -->
+**[38](./38-windows-ci-runner-temp-dirs-grow-without-bound.md)** the Windows CI runner's temp folder grows without bound — Owed · defect · medium · cost.
 
 **[39](./39-a-new-members-endpoint-and-key-lines-two-line-limit-is-unpinned.md)** a two-or-more-line limit on a new member's endpoint and key lines is unpinned — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t9/40: unfiled -->
+**[40](./40-sandbox-e2e-leaves-proxd-running-after-a-panic.md)** `sandbox_e2e` leaves its proxd running when the test panics — Owed · defect · low · cost.
 
 **[41](./41-the-approval-screens-petname-field-is-outside-the-screen-wide-glyph-check.md)** the approval screen's petname field is outside the screen-wide glyph check — Owed · limitation · cost.
 
 **[42](./42-the-approval-screens-wrapping-of-long-words-and-addresses.md)** the approval screen's wrapping of long words and addresses — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/43: unfiled -->
+**[43](./43-the-relay-coordinator-endpoint-handshakes-before-it-refuses-a-stranger.md)** the relay's coordinator endpoint completes a stranger's handshake before it refuses it — Owed · hardening · later-phase.
 
 **[44](./44-the-script-judged-discriminate-suites-record-no-counts-in-the-verdict.md)** the script-judged discriminate suites record no counts in the verdict — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/45: unfiled -->
 
-<!-- owed/release-readiness/t9/46: unfiled -->
+**[46](./46-store-close-may-return-with-its-files-still-open-on-windows.md)** `Store::close` can return on Windows with its SQLite files still open — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/47: unfiled -->
 
