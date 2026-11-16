@@ -48,9 +48,9 @@ struct NewMemberSummary: View {
     let enrollsAs: String?
     let endpointIDHex: String
     let capabilityPubkeyHex: String?
-    /// The removed member whose endpoint this keyless entry re-adds, when
-    /// that member held a capability key.
-    var keyDroppedFrom: String? = nil
+    /// The removed member whose endpoint this entry re-adds with a
+    /// different capability key, and how the key changes.
+    var readd: (name: String, change: ReaddKeyChange)? = nil
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
@@ -96,9 +96,9 @@ struct NewMemberSummary: View {
                     .font(.footnote)
                     .foregroundStyle(.primary)
                 }
-                if let prior = keyDroppedFrom {
+                if let readd {
                     Label {
-                        Text(verbatim: NewMemberCopy.keyDroppedLine(prior))
+                        Text(verbatim: NewMemberCopy.readdLine(readd.name, readd.change))
                     } icon: {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)

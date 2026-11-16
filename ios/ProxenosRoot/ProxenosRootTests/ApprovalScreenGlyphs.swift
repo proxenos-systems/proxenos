@@ -105,6 +105,8 @@ private let seatMember = CeremonyRequest.Member(
     name: seat, endpointIDHex: endpoint(1), capabilityPubkeyHex: key(1))
 private let wordsMember = CeremonyRequest.Member(
     name: longWordsUUID, endpointIDHex: endpoint(2), capabilityPubkeyHex: key(2))
+private let keylessWordsMember = CeremonyRequest.Member(
+    name: longWordsUUID, endpointIDHex: endpoint(2))
 
 private func emptyDiff(
     newMembers: [MembershipDiff.NewRow] = [],
@@ -288,7 +290,39 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
                 removed: [wordsMember])),
          { model in
              guard let diff = model.diff, let row = diff.newMembers.first else { return false }
-             return ApprovalRows.keyDroppedFrom(row, removed: diff.removed) != nil
+             return ApprovalRows.endpointReadd(row, removed: diff.removed) != nil
+         }),
+        ("re-add of a removed keyed member with another key",
+         model(
+            members: [seatMember, wordsMember],
+            existing: [.init(uuid: seat, endpointIDHex: endpoint(1), capabilityPubkeyHex: key(1))],
+            new: [.init(endpointIDHex: endpoint(2), capabilityPubkeyHex: key(7))],
+            diff: emptyDiff(
+                newMembers: [
+                    .init(
+                        index: 0, proposedPetname: nil, endpointIDHex: endpoint(2),
+                        capabilityPubkeyHex: key(7), continuityOfUUID: nil, petnameCollision: nil)
+                ],
+                removed: [wordsMember])),
+         { model in
+             guard let diff = model.diff, let row = diff.newMembers.first else { return false }
+             return ApprovalRows.endpointReadd(row, removed: diff.removed) != nil
+         }),
+        ("keyed re-add of a removed keyless member",
+         model(
+            members: [seatMember, keylessWordsMember],
+            existing: [.init(uuid: seat, endpointIDHex: endpoint(1), capabilityPubkeyHex: key(1))],
+            new: [.init(endpointIDHex: endpoint(2), capabilityPubkeyHex: key(7))],
+            diff: emptyDiff(
+                newMembers: [
+                    .init(
+                        index: 0, proposedPetname: nil, endpointIDHex: endpoint(2),
+                        capabilityPubkeyHex: key(7), continuityOfUUID: nil, petnameCollision: nil)
+                ],
+                removed: [keylessWordsMember])),
+         { model in
+             guard let diff = model.diff, let row = diff.newMembers.first else { return false }
+             return ApprovalRows.endpointReadd(row, removed: diff.removed) != nil
          }),
         ("re-enrollment of a removed member",
          model(

@@ -184,34 +184,48 @@ struct KeylessMemberTests {
         }
     }
 
-    /// A keyless entry that re-adds the endpoint of a removed member that
-    /// held a key is flagged on its row (the request drops that key with no
-    /// refusal), endpoints compared case-folded; a keyed re-add, another
-    /// endpoint, or a removed member that held no key is not.
-    @Test func aKeylessReaddOfAKeyedRemovedMemberIsFlagged() {
+    /// A new entry on the endpoint of a member the same request removes,
+    /// with a different key, is flagged on its row, by how the key changes:
+    /// dropped, replaced or added (endpoints compared case-folded). The
+    /// same key, none on both sides, or another endpoint is not flagged:
+    /// the first two read as a re-enrollment.
+    @Test func aReaddWithADifferentKeyIsFlagged() {
         let endpoint = String(repeating: "ab", count: 32)
+        let otherKey = String(repeating: "c2", count: 32)
         func row(_ endpointIDHex: String, _ key: String?) -> MembershipDiff.NewRow {
             .init(
                 index: 0, proposedPetname: nil, endpointIDHex: endpointIDHex,
                 capabilityPubkeyHex: key, continuityOfUUID: nil, petnameCollision: nil)
         }
+        func readd(_ newRow: MembershipDiff.NewRow, _ prior: CeremonyRequest.Member)
+            -> ReaddKeyChange?
+        {
+            let found = ApprovalRows.endpointReadd(newRow, removed: [prior])
+            #expect(found == nil || found?.member == prior)
+            return found?.change
+        }
         let keyed = CeremonyRequest.Member(
             name: Self.uuidA, endpointIDHex: endpoint, capabilityPubkeyHex: Self.keyA)
         let keyless = CeremonyRequest.Member(name: Self.uuidA, endpointIDHex: endpoint)
+        #expect(readd(row(endpoint.uppercased(), nil), keyed) == .dropped)
+        #expect(readd(row(endpoint.uppercased(), otherKey), keyed) == .replaced)
+        #expect(readd(row(endpoint.uppercased(), Self.keyA), keyless) == .added)
+        #expect(readd(row(endpoint, Self.keyA.uppercased()), keyed) == nil)
+        #expect(readd(row(endpoint, nil), keyless) == nil)
+        #expect(readd(row(String(repeating: "cd", count: 32), nil), keyed) == nil)
+        let opening = "Same endpoint as odin, which this request removes. "
         #expect(
-            ApprovalRows.keyDroppedFrom(row(endpoint.uppercased(), nil), removed: [keyed])?.name
-                == Self.uuidA)
+            NewMemberCopy.readdLine("odin", .dropped)
+                == opening + "That member held a capability key; this one holds none, "
+                + "so the key is dropped.")
         #expect(
-            ApprovalRows.keyDroppedFrom(
-                row(endpoint, String(repeating: "c2", count: 32)), removed: [keyed]) == nil)
+            NewMemberCopy.readdLine("odin", .replaced)
+                == opening + "That member held a different capability key, so the key "
+                + "is replaced.")
         #expect(
-            ApprovalRows.keyDroppedFrom(
-                row(String(repeating: "cd", count: 32), nil), removed: [keyed]) == nil)
-        #expect(ApprovalRows.keyDroppedFrom(row(endpoint, nil), removed: [keyless]) == nil)
-        #expect(
-            NewMemberCopy.keyDroppedLine("odin")
-                == "Same endpoint as odin, which this request removes. That member held "
-                + "a capability key; this one holds none, so the key is dropped.")
+            NewMemberCopy.readdLine("odin", .added)
+                == opening + "That member held no capability key; this one holds one, "
+                + "so a key is added.")
     }
 
     // MARK: - A key removal is refused

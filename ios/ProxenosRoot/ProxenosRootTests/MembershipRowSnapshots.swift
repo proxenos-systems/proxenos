@@ -46,7 +46,21 @@ private func membershipRows() -> [(String, AnyView)] {
             AnyView(
                 NewMemberSummary(
                     reenrollmentOf: nil, enrollsAs: allocated, endpointIDHex: endpoint,
-                    capabilityPubkeyHex: nil, keyDroppedFrom: "odin"))
+                    capabilityPubkeyHex: nil, readd: ("odin", .dropped)))
+        ),
+        (
+            "new-key-replaced",
+            AnyView(
+                NewMemberSummary(
+                    reenrollmentOf: nil, enrollsAs: allocated, endpointIDHex: endpoint,
+                    capabilityPubkeyHex: key, readd: ("odin", .replaced)))
+        ),
+        (
+            "new-key-added",
+            AnyView(
+                NewMemberSummary(
+                    reenrollmentOf: nil, enrollsAs: allocated, endpointIDHex: endpoint,
+                    capabilityPubkeyHex: key, readd: ("odin", .added)))
         ),
         (
             "reenrollment",
@@ -166,6 +180,33 @@ struct MembershipRowLayout {
                     rowExtra >= textExtra - 1,
                     "\(size): \(detail) widened the row by \(rowExtra) pt, as written \(textExtra) pt")
             }
+        }
+    }
+
+    /// The re-add warning is drawn: for each of its three cases, the
+    /// new-member row is taller with the line than the same row without it.
+    /// The condition is pinned by its own test; this pins that the row
+    /// shows what the condition finds.
+    @MainActor
+    @Test func theReaddWarningIsDrawn() throws {
+        let enrollsAs = MemberRow.identityDetail(fixtureUUID("relay"))
+        let endpoint = "0123456789abcdef" + String(repeating: "22", count: 24)
+        let key = "1a2b3c4d5e6f7a8b" + String(repeating: "c1", count: 24)
+        for (change, rowKey) in [
+            (ReaddKeyChange.dropped, nil), (.replaced, key), (.added, key),
+        ] as [(ReaddKeyChange, String?)] {
+            func height(_ readd: (name: String, change: ReaddKeyChange)?) throws -> CGFloat {
+                try #require(
+                    rendered(
+                        NewMemberSummary(
+                            reenrollmentOf: nil, enrollsAs: enrollsAs, endpointIDHex: endpoint,
+                            capabilityPubkeyHex: rowKey, readd: readd),
+                        width: 320 - 64, size: .large)
+                ).size.height
+            }
+            let with = try height(("odin", change))
+            let without = try height(nil)
+            #expect(with > without, "\(change): the row is \(with) pt with the line, \(without) pt without")
         }
     }
 

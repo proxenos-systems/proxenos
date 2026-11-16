@@ -315,8 +315,8 @@ struct ApprovalRows: View {
                     ? MemberRow.identityDetail(model.allocatedNewUUIDs[row.index]) : nil,
                 endpointIDHex: row.endpointIDHex,
                 capabilityPubkeyHex: row.capabilityPubkeyHex,
-                keyDroppedFrom: Self.keyDroppedFrom(row, removed: removed)
-                    .map { displayName($0.name) })
+                readd: Self.endpointReadd(row, removed: removed)
+                    .map { (displayName($0.member.name), $0.change) })
             if row.index < model.editedPetnames.count {
                 TextField(
                     "Petname (your local name — optional)" as String,
@@ -344,18 +344,23 @@ struct ApprovalRows: View {
         }
     }
 
-    /// The removed member this keyless entry shares an endpoint with, when
-    /// that member held a capability key: removing a member and adding its
-    /// endpoint back keyless drops the key with no refusal (the engine
-    /// refuses a key dropped from a carried member only), and the
-    /// continuity marker, which matches endpoint AND key, stays silent.
-    static func keyDroppedFrom(
+    /// The removed member whose endpoint this new entry re-adds with a
+    /// different capability key, and how the key changes. The engine refuses
+    /// a key dropped from a member the request carries, not this path, and
+    /// the continuity marker, which matches endpoint and key together, stays
+    /// silent; the same key, or none on both sides, it shows as a
+    /// re-enrollment.
+    static func endpointReadd(
         _ row: MembershipDiff.NewRow, removed: [CeremonyRequest.Member]
-    ) -> CeremonyRequest.Member? {
-        guard row.capabilityPubkeyHex == nil else { return nil }
+    ) -> (member: CeremonyRequest.Member, change: ReaddKeyChange)? {
         let endpoint = row.endpointIDHex.lowercased()
-        return removed.first {
-            $0.endpointIDHex.lowercased() == endpoint && $0.capabilityPubkeyHex != nil
+        guard let prior = removed.first(where: { $0.endpointIDHex.lowercased() == endpoint })
+        else { return nil }
+        switch (prior.capabilityPubkeyHex?.lowercased(), row.capabilityPubkeyHex?.lowercased()) {
+        case let (old?, new?) where old != new: return (prior, .replaced)
+        case (.some, nil): return (prior, .dropped)
+        case (nil, .some): return (prior, .added)
+        default: return nil
         }
     }
 

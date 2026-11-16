@@ -20,12 +20,24 @@ enum NewMemberCopy {
         + "member's name for their audit logs, model lists or inference. It can "
         + "still connect as a member and use granted access."
 
-    /// A keyless entry that re-adds the endpoint of a removed member that
-    /// held a capability key: the request drops that key with no refusal.
-    static func keyDroppedLine(_ removedMember: String) -> String {
-        "Same endpoint as \(removedMember), which this request removes. "
-            + "That member held a capability key; this one holds none, so the "
-            + "key is dropped."
+    /// A new entry that re-adds the endpoint of a member the same request
+    /// removes, with a different capability key (or none, or one where
+    /// there was none): the key changes with no refusal and no continuity
+    /// marker, which matches endpoint and key together.
+    static func readdLine(_ removedMember: String, _ change: ReaddKeyChange) -> String {
+        let opening = "Same endpoint as \(removedMember), which this request removes. "
+        switch change {
+        case .dropped:
+            return opening
+                + "That member held a capability key; this one holds none, so the "
+                + "key is dropped."
+        case .replaced:
+            return opening + "That member held a different capability key, so the key is replaced."
+        case .added:
+            return opening
+                + "That member held no capability key; this one holds one, so a key "
+                + "is added."
+        }
     }
 
     /// The capability line: the key's first 16 hex characters as carried,
@@ -50,4 +62,11 @@ enum NewMemberCopy {
     static func endpointChangeLine(old: String, new: String) -> String {
         "\(old.prefix(16))… → \(new.prefix(16))…"
     }
+}
+
+/// How a re-added endpoint's capability key differs from the removed
+/// member's. The same key, or none on both sides, is not here: the
+/// continuity marker shows that as a re-enrollment.
+enum ReaddKeyChange: Equatable {
+    case dropped, replaced, added
 }
