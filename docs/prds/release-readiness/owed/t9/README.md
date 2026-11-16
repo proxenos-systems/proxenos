@@ -88,7 +88,7 @@
 
 <!-- owed/release-readiness/t9/42: unfiled -->
 
-<!-- owed/release-readiness/t9/43: unfiled -->
+**[43](./43-the-relay-coordinator-endpoint-handshakes-before-it-refuses-a-stranger.md)** the relay's coordinator endpoint completes a stranger's handshake before it refuses it — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/44: unfiled -->
 
