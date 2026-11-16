@@ -25,6 +25,16 @@ struct NewMemberCopyTests {
         #expect(NewMemberCopy.endpointLine(Self.endpoint) == "endpoint 0123456789abcdef…")
     }
 
+    /// An endpoint-change row shows 16 hex characters on each side, so a
+    /// keyless member (which renders no key-binding words) is not reviewed
+    /// on 32 bits.
+    @Test func anEndpointChangeShowsSixteenEachSide() {
+        let new = "fedcba9876543210" + String(repeating: "44", count: 24)
+        #expect(
+            NewMemberCopy.endpointChangeLine(old: Self.endpoint, new: new)
+                == "0123456789abcdef… → fedcba9876543210…")
+    }
+
     /// The other composers spell a keyless member as the empty string; the
     /// row reads it as no key, never as a key with no characters.
     @Test func anEmptyKeyReadsAsNoKey() {

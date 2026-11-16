@@ -357,7 +357,8 @@ struct ContentView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     memberRow(
                         "~", displayName(change.uuid),
-                        "\(change.oldEndpointIDHex.prefix(8))… → \(change.newEndpointIDHex.prefix(8))…",
+                        NewMemberCopy.endpointChangeLine(
+                            old: change.oldEndpointIDHex, new: change.newEndpointIDHex),
                         .orange)
                     keyBindingWordsRows(uuid: change.uuid)
                 }
