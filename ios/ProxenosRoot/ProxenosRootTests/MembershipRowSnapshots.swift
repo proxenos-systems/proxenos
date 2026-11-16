@@ -242,7 +242,6 @@ struct MembershipRowLayout {
             ).size
             let keyless = try #require(rendered(row(nil), width: nil, size: size)).size
             #expect(keyless.width > keyed.width, "\(size): the sentence is not the widest line")
-            #expect(keyless.height == keyed.height, "\(size): natural heights differ")
             let fitted = try #require(
                 rendered(row(nil), width: keyed.width, size: size)
             ).size

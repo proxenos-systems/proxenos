@@ -75,9 +75,24 @@ struct NewMemberSummary: View {
                 Text(NewMemberCopy.endpointLine(endpointIDHex))
                     .font(.footnote.monospaced())
                     .foregroundStyle(.secondary)
-                Text(NewMemberCopy.capabilityLine(capabilityPubkeyHex))
+                if let key = capabilityPubkeyHex, !key.isEmpty {
+                    // The key's short form, monospaced like the "capability
+                    // key added" row.
+                    Text(NewMemberCopy.capabilityLine(key))
+                        .font(.footnote.monospaced())
+                        .foregroundStyle(.secondary)
+                } else {
+                    // Prominent, not a warning (the operator, 2026-11-15): a
+                    // relay's coordinator is keyless by design, so a caution
+                    // colour would show on every add-the-relay ceremony.
+                    Label {
+                        Text(NewMemberCopy.capabilityLine(nil))
+                    } icon: {
+                        Image(systemName: "key.slash")
+                    }
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary)
+                }
             }
         }
     }
