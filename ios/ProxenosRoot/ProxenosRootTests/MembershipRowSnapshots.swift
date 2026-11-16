@@ -184,29 +184,35 @@ struct MembershipRowLayout {
     }
 
     /// The re-add warning is drawn: for each of its three cases, the
-    /// new-member row is taller with the line than the same row without it.
-    /// The condition is pinned by its own test; this pins that the row
-    /// shows what the condition finds.
+    /// new-member row grows when the removed member's name in the line is
+    /// longer. Both rows are re-adds, so they share the re-add heading, and
+    /// the name appears only in the line: the row can grow only if the line
+    /// is drawn. A row with no re-add is no baseline, since its heading is
+    /// another, shorter string. The condition is pinned by its own test;
+    /// this pins that the row shows what the condition finds.
     @MainActor
     @Test func theReaddWarningIsDrawn() throws {
         let enrollsAs = MemberRow.identityDetail(fixtureUUID("relay"))
         let endpoint = "0123456789abcdef" + String(repeating: "22", count: 24)
         let key = "1a2b3c4d5e6f7a8b" + String(repeating: "c1", count: 24)
+        let longName = "odin, the build machine in the north rack of the west wing"
         for (change, rowKey) in [
             (ReaddKeyChange.dropped, nil), (.replaced, key), (.added, key),
         ] as [(ReaddKeyChange, String?)] {
-            func height(_ readd: (name: String, change: ReaddKeyChange)?) throws -> CGFloat {
+            func height(_ name: String) throws -> CGFloat {
                 try #require(
                     rendered(
                         NewMemberSummary(
                             reenrollmentOf: nil, enrollsAs: enrollsAs, endpointIDHex: endpoint,
-                            capabilityPubkeyHex: rowKey, readd: readd),
+                            capabilityPubkeyHex: rowKey, readd: (name, change)),
                         width: 320 - 64, size: .large)
                 ).size.height
             }
-            let with = try height(("odin", change))
-            let without = try height(nil)
-            #expect(with > without, "\(change): the row is \(with) pt with the line, \(without) pt without")
+            let short = try height("odin")
+            let long = try height(longName)
+            #expect(
+                long > short,
+                "\(change): the row is \(long) pt with the long name, \(short) pt with \"odin\"")
         }
     }
 
