@@ -22,10 +22,11 @@ On 2026-11-15, two full gate runs on mac-dev, made while the machine's load aver
 82 and 88, failed five tests that pass when the machine is quiet:
 
 - `proxenos-factor`, `session::tests` (`crates/proxenos-factor/src/session_tests.rs`):
-  `a_locked_session_is_session_locked_even_with_an_ssh_session` (:229, `Err(PinRequired)` where
-  `Err(SessionLocked)` was expected), `closing_remote_seatless_and_other_users_sessions_do_not_count`
-  (:272) and `an_x11_session_resolves_its_display_at_each_step_and_never_a_wayland_socket` (:479),
-  each unwrapping `PinRequired` after about 2.0 s.
+  `a_locked_session_is_session_locked_even_with_an_ssh_session` (:229, an `assert_eq!` that got
+  `Err(PinRequired)` where `Err(SessionLocked)` was expected),
+  `closing_remote_seatless_and_other_users_sessions_do_not_count` (:272) and
+  `an_x11_session_resolves_its_display_at_each_step_and_never_a_wayland_socket` (:479), these two
+  unwrapping a `PinRequired` error; each failed after about 2.0 s.
 - proxd, `grants::signing::ask::two_factor::tests::the_answer_line_is_the_point_of_no_return`
   (`crates/proxenos-daemon/src/grants/signing/ask_tests.rs`; the wait helper's panic at :729):
   timed out after 15 s waiting for the first approval helper.

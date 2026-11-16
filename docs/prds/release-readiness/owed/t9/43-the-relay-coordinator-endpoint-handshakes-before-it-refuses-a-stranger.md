@@ -16,10 +16,11 @@ Anchors: origin/main `79b62f7e`.
 The coordinator endpoint that relay boxes run today (the hosted agora binds it through
 `bind_endpoint_view`, `crates/proxenos-agora/src/lib.rs:444`, which installs
 `AdmissionHook::with_view`, `crates/proxenos-mesh/src/endpoint.rs:75`) refuses a stranger only
-after the handshake: the hook's `after_handshake` (`crates/proxenos-ipc/src/transport.rs:425-426`)
-is where an endpoint not in the membership view is rejected. The accept loop (`:845-855`) takes
-each incoming connection straight into a handshake, and the only bound ahead of the refusal is
-`MAX_INFLIGHT_HANDSHAKES = 64` (`:452`), concurrent handshakes across all sources.
+after the handshake: the hook's `after_handshake` (`crates/proxenos-ipc/src/transport.rs:425-441`;
+the membership lookup and the `Reject` at :434-441) is where an endpoint not in the membership view
+is rejected. The accept loop (`:845-855`) takes each incoming connection straight into a handshake,
+and the only bound ahead of the refusal is `MAX_INFLIGHT_HANDSHAKES = 64` (`:452`), concurrent
+handshakes across all sources.
 
 So a stranger costs the relay a full handshake before it is turned away, and nothing limits one
 source's share of the 64 handshake slots. This is the relay-door builder's reading of the code, not

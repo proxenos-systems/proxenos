@@ -22,14 +22,16 @@ fallen 1 GB under the 60 GB floor, which `docs/build/self-hosted-ci-runner-windo
 limits" names as the only backstop ("No disk eviction timer"; the sweep timer is a homelab-iac
 follow-on). With the floor failing, no PR could merge.
 
-Nearly all of the space was in the temp folder of the account the runner runs as (NETWORK SERVICE,
-per that doc). A read-only inspection that day found only tempfile-shaped folders (`.tmpXXXXXX`):
-more than 524,000 counted before the count was stopped, about 10,000 a day since the runner went
-live on 2026-09-21 (by last-write month: 48,216 in September, 335,109 in October, 141,347 in
-November to the 15th). One folder in 400 was opened (1,311 folders, about 1.1 GB, about 840 KB
-each; scaled, about 440 GB in all, an estimate): each held a daemon store (`state.db`, with or
-without its `-shm`/`-wal` files and a `daemon.lock`), except 24 of other shapes, of which 23 also
-held a store (a few with a mesh key or snapshot) and one held only `relay-events.jsonl`.
+The operator reported the disk's use under the temp folder of the account the runner runs as
+(NETWORK SERVICE, per that doc). A read-only inspection that day found only tempfile-shaped folders
+(`.tmpXXXXXX`): more than 524,000 counted before the count was stopped, about 10,000 a day since
+the runner went live on 2026-09-21 (by last-write month: 48,216 in September, 335,109 in October,
+141,347 in November to the 15th). One folder in 400 was opened (1,311 folders, about 1.1 GB, about
+840 KB each; scaled to the folders counted, about 440 GB: an estimate, and not the folder's whole
+size, since the count was stopped). How much of the drive's use the folder accounts for was not
+measured. Each opened folder held a daemon store (`state.db`, with or without its `-shm`/`-wal`
+files and a `daemon.lock`), except 24 of other shapes, of which 23 also held a store (a few with a
+mesh key or snapshot) and one held only `relay-events.jsonl`.
 
 The operator freed about 100 GB by hand the same evening, and the lane passed again. Nothing stops
 the folder refilling.
