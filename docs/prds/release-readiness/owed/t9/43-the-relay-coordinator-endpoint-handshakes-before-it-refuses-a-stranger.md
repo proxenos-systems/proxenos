@@ -22,16 +22,24 @@ is rejected. The accept loop (`:845-855`) takes each incoming connection straigh
 and the only bound ahead of the refusal is `MAX_INFLIGHT_HANDSHAKES = 64` (`:452`), concurrent
 handshakes across all sources.
 
-So a stranger costs the relay a full handshake before it is turned away, and nothing limits one
-source's share of the 64 handshake slots. This is the relay-door builder's reading of the code, not
-a measurement on this endpoint; that builder measured a slot-holding flood at the submission door,
-which is a different bound (the door's own connection slots).
+So a stranger costs the relay a full handshake before it is turned away, and nothing in this code
+limits one source's share of the 64 handshake slots. This is the relay-door builder's reading of
+the code, not a measurement on this endpoint; that builder measured a slot-holding flood at the
+submission door, which is a different bound (the door's own connection slots). The free relay
+tier's design bounds connection and handshake floods with a per-source nftables rate meter (N13b,
+`t8-free-relay-tier.md` §threat 2): a limit on a source's connection rate, not on its share of the
+handshakes in flight. Whether such a meter covers this endpoint's port on the relay boxes running
+today is not established here.
 
 ## What is owed
 
 The per-source cap of rr-join-r2-flood-1 applied to this endpoint: refusal before the handshake
 by validated source address, counting live connections only, with a test that proves one source
 cannot take every handshake slot.
+
+The ruling names its own limits, and closing this item states them as residuals: the cap applies
+to direct paths only, so a stranger reaching the endpoint over a relayed path is not covered, and a
+flood from many source addresses still defeats it.
 
 ## Related
 
