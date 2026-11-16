@@ -366,18 +366,15 @@ impl MeshSlot {
     /// members the new set removed; it never fills, so `slot_filled` cannot
     /// follow.
     pub(crate) fn door_offer(&self, bytes: &[u8], submitter: [u8; 32], now: u64) -> DoorDecision {
-        // No early "detached" check: the gate's step 5 reads it under the
-        // decision lock, so a pruned slot is counted once, as `SlotDetached`.
+        // No early "detached" or "filled" check, here or in the door's
+        // `decide`: the gate's step 5 reads both under the decision lock,
+        // "still registered" first, so a pruned slot (empty or not) is
+        // counted once, as `SlotDetached`.
         let decision = self.state.door_gate(bytes, submitter, &self.fence(), now);
         if matches!(decision, DoorDecision::Installed { .. }) {
             self.wake.notify_one();
         }
         decision
-    }
-
-    /// The installed membership is empty (the door's early "filled" check).
-    pub(crate) fn membership_is_empty(&self) -> bool {
-        self.state.membership_is_empty()
     }
 }
 
@@ -2313,7 +2310,7 @@ mod tests {
                 empty.door_offer(&fill, sub, T0),
                 DoorDecision::Refused(R::EmptySlot)
             );
-            assert!(empty.membership_is_empty());
+            assert!(empty.state.membership_is_empty());
         }
 
         /// A publish that empties the slot between the early check and the
@@ -2347,7 +2344,10 @@ mod tests {
                 slot.door_offer(&bytes, sub, T0),
                 DoorDecision::Refused(R::FinalEmpty)
             );
-            assert!(slot.membership_is_empty(), "the door never fills a slot");
+            assert!(
+                slot.state.membership_is_empty(),
+                "the door never fills a slot"
+            );
             assert_eq!(slot.state.epoch(), 2);
         }
 
@@ -2546,6 +2546,25 @@ mod tests {
                 DoorDecision::Refused(R::SlotDetached)
             );
             assert_eq!(slot.state.epoch(), 1);
+        }
+
+        /// A slot pruned for being empty (past its warming window) is counted
+        /// as detached, not empty: the gate's step 5 checks "still
+        /// registered" before "filled", and nothing ahead of it checks either.
+        #[test]
+        fn a_slot_pruned_for_being_empty_is_refused_as_detached() {
+            let reg = registry();
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = reg.get_or_create(&root.root_public_sec1(), NOW);
+            assert!(slot.state.membership_is_empty());
+            assert_eq!(reg.prune(NOW + WARMING), vec![slot.root_pub_hash()]);
+            let bytes = snap(&root, 2, &[(sub, SUB, until), (other, OTHER, until)]);
+            assert_eq!(
+                slot.door_offer(&bytes, sub, T0),
+                DoorDecision::Refused(R::SlotDetached)
+            );
         }
 
         #[test]

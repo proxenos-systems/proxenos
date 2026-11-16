@@ -639,9 +639,9 @@ async fn every_door_refusal_is_one_identical_answer() {
 ///   refusal over the bound; the silent client then closes, the permit comes
 ///   back, and each refusal kind and both answers run in sequence with the
 ///   permit back after each;
-/// - the second, with a short deadline and nothing else connecting, closes a
-///   silent connection at the deadline with the same refusal and frees its
-///   permit.
+/// - the second, under another key, with a short deadline and nothing else
+///   connecting, closes a silent connection at the deadline with the same
+///   refusal and frees its permit.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_bound_and_the_deadline_are_released_on_every_exit_path() {
     let mut rig = Rig::start().await;
@@ -733,14 +733,24 @@ async fn the_bound_and_the_deadline_are_released_on_every_exit_path() {
             "{label}: the permit came back"
         );
     }
+    // Over the bound once; the silent client's own close once (its stream
+    // never opened: `Unread`).
     assert_eq!(door.counters().refused(DoorRefusal::OverBound), 1);
+    assert_eq!(door.counters().refused(DoorRefusal::Unread), 1);
     door_t.endpoint().close().await;
 
-    // The second door: its deadline, with nothing else connecting.
+    // The second door: its deadline, with nothing else connecting. It binds
+    // under the other form's key (no coordinator endpoint runs in this
+    // test), so no path or address the joiner learned for the first door's
+    // id can stand in for it, and its id is read from its own transport.
     let (door_t, door) = rig
-        .door(Form::OwnKey, posture, bounds(Duration::from_millis(600)))
+        .door(
+            Form::CoordinatorKey,
+            posture,
+            bounds(Duration::from_millis(600)),
+        )
         .await;
-    let hints = door_t.bound_sockets();
+    let (hints, door_id) = (door_t.bound_sockets(), door_t.local_id());
     let silent: Arc<dyn MeshConn> = Arc::from(
         joiner
             .dial(door_id, &hints, PLACEHOLDER_ALPN)

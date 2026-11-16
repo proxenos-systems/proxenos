@@ -19,8 +19,10 @@
 //! 2. The request is capped at [`DoorBounds::request_cap`] bytes before any
 //!    of it is parsed.
 //! 3. The voucher verifies against the pinned issuers (`tier=paid`).
-//! 4. The voucher's root names a slot that EXISTS and is FILLED (early; the
-//!    gate's decision re-checks both). The door never creates a slot.
+//! 4. The voucher's root names a slot that EXISTS. The door never creates a
+//!    slot. "Filled" is the gate's to decide, at step 5 under the decision
+//!    lock and again at step 9, after its "still registered" check, so a
+//!    slot pruned after this lookup is counted once, as `SlotDetached`.
 //! 5. to 9. The slot's staged intake, [`AgoraState::door_gate`](crate::store::AgoraState).
 //!
 //! Two answers and ONE refusal: "installed" and "already current" are each
@@ -75,7 +77,7 @@ pub enum DoorRefusal {
     Voucher,
     /// Step 4: no registered slot for the voucher's root.
     NoSlot,
-    /// Steps 4-5: the slot's membership is empty.
+    /// Step 5: the slot's membership is empty.
     EmptySlot,
     /// Step 5: the slot was detached.
     SlotDetached,
@@ -313,9 +315,6 @@ impl SnapshotDoor {
             .registry
             .resolve_by_authority(verified.root_pub_sec1())
             .ok_or(DoorRefusal::NoSlot)?;
-        if slot.membership_is_empty() {
-            return Err(DoorRefusal::EmptySlot);
-        }
         match slot.door_offer(snapshot, submitter, now) {
             DoorDecision::Installed { .. } => {
                 self.counters.installed.fetch_add(1, Ordering::Relaxed);
