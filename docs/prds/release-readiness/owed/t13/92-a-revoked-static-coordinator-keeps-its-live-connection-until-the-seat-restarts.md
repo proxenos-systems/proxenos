@@ -97,6 +97,7 @@ coordinator is the one the plan approves.
 ## Related
 
 - The coordinator-roles design (part 2: the coordinator on by default) and the join-owned settings
-  file that would hold the one coordinator entry (rr-join-q1-dir-1: a direction, not approved).
+  file that would hold the one coordinator entry (now `<state_dir>/join.toml`, rr-join-p1-d-1; its
+  wording approved by name, rr-join-p1-approve-1).
 - `owed/release-readiness/t13/89` (what a member can reach over the mesh).
 - ADR 0028 (the relay's RAM-only state and what a departed mesh leaves behind).

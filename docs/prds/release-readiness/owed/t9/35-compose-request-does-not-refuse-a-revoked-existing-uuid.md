@@ -31,4 +31,5 @@ first phone-driven revocation ceremony puts a revocation list into an installed 
 
 - `owed/release-readiness/t1/05` (on `release-readiness/beta-2`): the gap, its bounds and the
   ruled STOP line.
-- Operator ruling rr-beta2-sync-13 (the rulings ledger).
+- Operator ruling rr-beta2-sync-13 (the rulings ledger); the release-readiness review's ruling
+  rr-r6-t1-05-1 (its ledger row rides the release-readiness review's own fragment).

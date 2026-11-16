@@ -5,9 +5,10 @@
 > **Owed-because:** later-phase
 > **Blocking:** Tester onboarding beyond the operator and the first testers the operator sets up
 > by hand (rr-compose-path-1). No longer provisional: rr-compose-q8-1 (2026-11-13) held it with
-> no end date until the join design had a size, and rr-compose-q8-3 set its end: phone-side
-> compose's first slice (adding a Proxenos relay and its coordinator from the phone) and a
-> phone-driven add on a managed relay with no by-hand file or config step, both shipped. Grants,
+> no end date until the join design had a size, and rr-compose-q8-3 set an end, since reopened by
+> rr-hold-3 (below): phone-side compose's first slice (adding a Proxenos relay and its coordinator
+> from the phone) and a phone-driven add on a managed relay with no by-hand file or config step,
+> both shipped. Grants,
 > meshes with no relay and a Windows install path (rr-windows-join-1) are not conditions. The hold
 > stays in force; whether it ends with or without the relay's submission door (where a mesh
 > member submits a new member list to the relay) is asked again with that door's first-run report

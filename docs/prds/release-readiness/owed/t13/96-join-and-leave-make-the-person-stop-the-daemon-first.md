@@ -3,7 +3,7 @@
 > **Status:** Owed
 > **Kind:** deferred-feature
 > **Owed-because:** later-phase
-> **Blocking:** No (the arbiter's default, as for t13/93; not an operator ruling, and the
+> **Blocking:** No (the arbiter's default; not an operator ruling, and the
 > operator may set it): it does not block public release.
 > **Filed:** 2026-11-15 — proxenos-cf, on the operator's ruling rr-join-e-1 (relayed by
 > rr-arbiter-session); number assigned by proxenos-cf

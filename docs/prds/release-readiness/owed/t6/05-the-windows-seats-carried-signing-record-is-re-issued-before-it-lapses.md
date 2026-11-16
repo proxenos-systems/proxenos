@@ -30,4 +30,4 @@ Until then, a fault in the record's rebinding shows as a refused signature at it
 ## Related
 
 - `owed/release-readiness/t1/01` (on `release-readiness/beta-2`): the unexercised live path.
-- Operator ruling rr-r6-t1-01-1 (the release-readiness review's fragment).
+- Operator ruling rr-r6-t1-01-1 (its ledger row rides the release-readiness review's own fragment).

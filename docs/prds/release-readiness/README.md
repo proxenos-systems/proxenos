@@ -314,8 +314,8 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
   to R4b, a separate daemon PR alongside R4. Keep manual cache clearing in
   the cutover and rollback procedures. R4b is a scheduled track item, not
   an additional gate on W3 or release; its own Warrant and proofs apply.
-- **RR-Q02:** H6 gates the upload and its export declarations, not R2's
-  implementation, private integration or local archives. The operator answers
+- **RR-Q02:** H6 gates a build reaching testers, not R2's implementation,
+  private integration, local archives or the upload. The operator answers
   App Store Connect's export-compliance questions when it asks for them, before
   any tester gets a build, and that outcome is H6's answer (rr-h6-1). The
   exemption key stays out of the project; no answer is assumed in advance. If
@@ -430,7 +430,7 @@ Other tracks carry their own inventories in their PRDs.
 | Beta relay (agora-beta) | slots in RAM; `events.jsonl` with endpoint ids and root hashes | seats → the beta relay | RAM; the events file | RAM: process lifetime. Events file: the same rotation as production — H14 until R3 reads fsn1's setting |
 | TestFlight | tester identities, crash logs, feedback screenshots | device → Apple | Apple | Apple's policy; the app adds no analytics |
 | New sandbox fixtures | JWS for the refund and expired lifecycles | App Store Server API → the repository | `ee/crates/proxenos-entitlementd/tests/fixtures/appstore/` | Permanent; sandbox ids only, never a key |
-| Production DB archive | the throwaway rehearsal rows and the house comp row; the stopped container's log and three old compose files (rr-w2-plan-25), kept owner-only on the operator's Mac | box → the operator's archive | the operator's archive | Until RELEASE, then deleted |
+| Production DB archive | the throwaway rehearsal rows and the house comp row; the stopped container's log (rr-w2-plan-25) and three old compose files, kept owner-only on the operator's Mac | box → the operator's archive | the operator's archive | Until RELEASE, then deleted |
 | Re-root identity map and rollback kits | verified old/new seat ids and public keys; old config, certs and snapshots; any existing local secrets stay local | coordinator and operator → each seat's local kit | operator notes and access-restricted per-seat files, never the repository | Keep through W4 and any rollback; then delete superseded kits and identity notes, retaining the redacted ceremony record |
 
 The entitlement database is not backed up today on either ring, and the host provider's backups and snapshots stay off; `ee/crates/proxenos-entitlementd/README.md` (Retention and deletion) says how a lost host is recovered (production before the first paid release: `owed/release-readiness/t13/73`).
@@ -669,8 +669,9 @@ The coordinator records two results. **Cutover readiness** requires steps
 refusal proof. Use a development-signed beta app and scratch root for the
 rehearsal if TestFlight is pending. Only this result gates W3.
 **Distribution readiness** requires step 3, step 5's actual purchase and
-step 6's refund/expiry result. H6 must be resolved before uploading or
-answering export declarations; Paid Apps must be Active for purchases.
+step 6's refund/expiry result. H6 is answered when App Store Connect asks,
+after the upload and before any tester gets a build; Paid Apps must be Active
+for purchases.
 Defer these checks to **W2b**, a separately scheduled attended follow-up,
 when either prerequisite is pending. Record each missing proof NOT PROVEN;
 all remain owed before BETA. A failed cutover check still blocks W3.
@@ -858,7 +859,7 @@ R2 owns `PrivacyInfo.xcprivacy` (UserDefaults reason `CA92.1`),
 brand-color AppIcon/AppIconBeta placeholders until operator art arrives,
 archive/export and build-number scripting, and 0061: bind only the newest
 unfinished transaction per originalTransactionId and finish the rest.
-H6 gates uploading, not merging this implementation.
+H6 gates a build reaching testers, not merging this implementation.
 `ITSAppUsesNonExemptEncryption` stays out of the project: the operator answers
 App Store Connect's export-compliance questions when it asks for them, before
 any tester gets a build, and the outcome is H6's answer (rr-h6-1). The

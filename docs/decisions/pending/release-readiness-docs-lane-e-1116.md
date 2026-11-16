@@ -147,7 +147,9 @@
 | rr-audit-read-1 | 2026-11-12 | Spent. Operator: owed t13/89's Blocking line: nothing for release; triaged at the release-readiness close; due before any mesh under one root can hold a member its owner does not control, other than a relay's coordinator. |
 | rr-addr-check-4 | 2026-11-12 | Operator: committed public-infrastructure addresses and the seats' private domain are not scrubbed piecemeal; one owed item, t13/86, gated on the repository going public, with no history rewrite. [§](#rr-addr-check-4--public-infrastructure-addresses-are-scrubbed-at-the-public-flip) |
 | rr-status-text-1 | 2026-11-15 | Spent. Operator: approved the wording of CLAUDE.md's Status sentence on the re-rooted fleet. |
-| rr-h6-text-1 | 2026-11-15 | Operator: approved the wording of RR-Q02 in the release-readiness PRD. |
+| rr-lane-e-r1-1 | 2026-11-15 | Spent. Arbiter: triaged the first review round of the release-readiness docs PR that carries this fragment: eight fixes accepted as worded, two changed, and one sentence of operator-approved text sent back to the operator. |
+| rr-h6-text-2 | 2026-11-15 | Operator: approved a replacement for the first sentence of RR-Q02 in the release-readiness PRD; it partly supersedes rr-h6-text-1. |
+| rr-h6-text-1 | 2026-11-15 | Partly superseded by rr-h6-text-2. Operator: approved the wording of RR-Q02 in the release-readiness PRD. |
 | rr-join-q2-gate-2 | 2026-11-15 | Arbiter: the relay builder's slot fence, which makes the install gate and pruning take one per-slot lock, counts as a small addition under rr-join-q2-gate-1, on three conditions. [§](#rr-join-q2-gate-2--the-relay-builders-slot-fence-is-a-small-addition) |
 | rr-fragment-mayedit-1 | 2026-11-15 | Arbiter: three builder PRs may each add one ledger fragment of their own under `docs/decisions/pending/`, for the rulings their commits name, with every row swept by the arbiter. [§](#rr-fragment-mayedit-1--three-builder-prs-carry-their-own-ledger-fragments) |
 | rr-owed-overflow-1 | 2026-11-15 | Arbiter: with the release-readiness t13 owed directory full at 99 items, a new release-readiness owed item is filed by subject in the owning track's open directory. [§](#rr-owed-overflow-1--owed-items-file-by-subject-once-t13-is-full) |
@@ -164,7 +166,7 @@
 - **Question:** The join plan recounted the sessions on the path that ends the hold on outside onboarding (owed t13/83): the phone-driven add, with the relay's submission door (where a mesh member submits a new member list to the relay). The count had grown since the figure given with rr-join-q3-1 on 2026-11-14, and none of it was measured. Keep the hold as ruled, end it without the door, or wait?
 - **Decision:** Wait. The hold stays in force and no outside tester is onboarded. When the door's first run reports its form and costs, the end point, with or without the door, is put to the operator again. The arbiter's reading adds that the door's memory choice and any per-source limit come back at the same time.
 - **Why:** The figures were all unmeasured. The operator did not pick the recommended option, which kept the hold exactly as ruled.
-- **Supersedes:** rr-join-q3-1 (in part: the 2026-11-14 ruling's end point and its session figure)
+- **Supersedes:** rr-join-q3-1 (in part: the 2026-11-14 ruling's end point and its session figure); rr-compose-q8-3 (in part: the end point)
 
 ### rr-join-p1-h-1 — a re-join with a different member list is refused
 
@@ -580,7 +582,7 @@
 
 - **Date:** 2026-11-13
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-hold-3
 - **Question:** rr-compose-q8-1 holds outside onboarding until the full phone-driven add exists. Three readings were sized, each an unmeasured first estimate: (A) the first build with the settings write, which still leaves one by-hand act; (B) adding the relay rule, so that a managed relay needs no by-hand file or config step; (C) B plus grants for machines that enforce them. Which one ends the hold?
 - **Decision:** B. The hold, owed t13/83's, ends when slice A (adding a Proxenos relay and its coordinator to a mesh from the phone) and path B of the join design (how a new machine joins a mesh from the phone) have both shipped, so that a machine can be added from the phone to a mesh on a managed relay with no step done by hand. Neither grants nor meshes without a relay are conditions.
 - **Why:** The operator picked the recommended option, as the reading closest to what testers will do: they use the managed relay and default machines.
@@ -934,7 +936,7 @@
 - **Question:** The week's rules gave Opus sessions a Fable advisor more widely. Which sessions keep one?
 - **Decision:** The operator set it session by session. The week's rules restate it as: an Opus session carries a Fable advisor only for security work or a security design, and a Sonnet session may carry an Opus advisor; a Fable session carries none.
 - **Why:** The operator answered each session's question as it was posed.
-- **Supersedes:** rr-wave-rules-1 (in part: who carries an advisor)
+- **Supersedes:** rr-wave-rules-1 (in part: who carries an advisor); rr-sunday-models-1 (in part: one lane's advisor)
 
 ### rr-wave-rules-1 — the week's process rules, in force with narrowing caveats
 

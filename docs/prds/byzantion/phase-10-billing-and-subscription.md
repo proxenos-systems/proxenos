@@ -1387,6 +1387,9 @@ the close commit green on all lanes.
 > only — a2a still needs the byzantion/3.2 envelope, inference the tag-25
 > grant.
 >
+> *2026-11-15 (a pointer, not a change to the close): narrowed by
+> `owed/release-readiness/t13/85` and `t13/89`.*
+>
 > **As-built corrections folded at this close.** H2
 > (`colocated_coordinator_survives_the_flip`) is a gate-level UNIT test
 > (access.rs), not the local-twin arm the staged text assumed — the m105a rig

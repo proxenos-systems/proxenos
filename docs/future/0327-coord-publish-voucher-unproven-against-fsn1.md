@@ -7,7 +7,9 @@
 > `--policy production` answered a verified `fetch newer` at epoch 2, after the relay admitted it.
 > Two deviations, neither bearing on admission: a debug build of the tool, and `--claim-epoch 1`
 > against an installed epoch of 2. The negative control, the same probe without `--voucher`, never
-> reached the coordinator (the dial timed out). Evidence, in the W3 record's private evidence
+> reached the coordinator (a bare dial timeout; fsn1's `entitlement_deny` was not read, so the
+> control alone does not show the refusal was the voucher's). The close rests on the positive
+> probe's result, which the check section names as sufficient. Evidence, in the W3 record's private evidence
 > files (sha256 prefixes): the probe's output `e4ecb1482d2c`, its command `32b2af0f7b6a`, the
 > negative control `0eb34e0e6a60`.
 > **Kind:** limitation
