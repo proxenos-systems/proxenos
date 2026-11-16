@@ -118,6 +118,49 @@ struct MembershipRowLayout {
         }
     }
 
+    /// A member row shows its detail whole: the row widens over a twin with
+    /// a one-character detail by as much as the detail itself widens,
+    /// rendered as written in the row's font (Text(verbatim:), footnote
+    /// monospaced), within 1 pt for rounding. A cut made by the app (the
+    /// 20-character cap the removed-member row once had, which hid its
+    /// confirmation words) widens it less, by about a character per letter
+    /// cut, and fails here. The wrap check above cannot see such a cut: it
+    /// judges how a given string lays out, not whether the string was cut.
+    /// This pins MemberRow; ContentView's call that hands it the detail is
+    /// read, not tested.
+    @MainActor
+    @Test func aMemberRowShowsItsDetailWhole() throws {
+        let removed = MemberRow.identityDetail(fixtureUUID("dev-a"))
+        let words = try #require(removed.components(separatedBy: " · ").last)
+        #expect(removed.hasPrefix("…"), "the fragment")
+        #expect(words.split(separator: "-").count == 4, "four confirmation words: \(removed)")
+        let details = [
+            removed,
+            NewMemberCopy.endpointChangeLine(
+                old: "0123456789abcdef" + String(repeating: "22", count: 24),
+                new: "fedcba9876543210" + String(repeating: "44", count: 24)),
+        ]
+        func width(_ view: some View, _ size: DynamicTypeSize) throws -> CGFloat {
+            try #require(rendered(view, width: nil, size: size)).size.width
+        }
+        // An empty name, so the detail is the widest line of both rows.
+        func row(_ detail: String) -> some View {
+            MemberRow(marker: "−", name: "", detail: detail, color: .red)
+        }
+        func text(_ detail: String) -> some View {
+            Text(verbatim: detail).font(.footnote.monospaced())
+        }
+        for size in sizes {
+            for detail in details {
+                let rowExtra = try width(row(detail), size) - width(row("…"), size)
+                let textExtra = try width(text(detail), size) - width(text("…"), size)
+                #expect(
+                    rowExtra >= textExtra - 1,
+                    "\(size): \(detail) widened the row by \(rowExtra) pt, as written \(textExtra) pt")
+            }
+        }
+    }
+
     /// The no-key sentence on its own: the row-level check above cannot see
     /// it, because a new member's title and "Will enroll as" line already
     /// wrap at phone widths. Here the keyless row is laid out at its keyed
