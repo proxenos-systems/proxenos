@@ -4,8 +4,16 @@
 > **Kind:** deferred-feature
 > **Owed-because:** later-phase
 > **Blocking:** Tester onboarding beyond the operator and the first testers the operator sets up
-> by hand. Provisional: the operator confirms or relaxes it when the phone-side compose plan
-> returns with a size (rr-compose-path-1). Not a Gate BETA criterion; does not gate W3.
+> by hand (rr-compose-path-1). No longer provisional: rr-compose-q8-1 (2026-11-13) held it with
+> no end date until the join design had a size, and rr-compose-q8-3 then set an end (phone-side
+> compose's first slice, adding a Proxenos relay and its coordinator from the phone, and a
+> phone-driven add on a managed relay with no by-hand file or config step, both shipped), which
+> rr-hold-3 has since reopened (below). Grants,
+> meshes with no relay and a Windows install path (rr-windows-join-1) are not conditions. The hold
+> stays in force; whether it ends with or without the relay's submission door (where a mesh
+> member submits a new member list to the relay) is asked again with that door's first-run report
+> (rr-hold-3, 2026-11-15, which replaces the end point and session figure rr-join-q3-1 restated
+> on 2026-11-14). Not a Gate BETA criterion; does not gate W3.
 > **Filed:** 2026-11-11 — proxenos-cf, from the operator's ruling rr-compose-path-1 of 2026-11-11
 > and the arbiter's reading of the code at beta-2 `bcd2b08d`; number assigned by proxenos-cf
 
@@ -40,11 +48,16 @@ the composing machine.
 1. **End state: phone-side compose** — add a member by its public identity (the relay's
    coordinator included), create a first mesh, and default grants; iOS first, the Android root
    app kept in step. A design session after W3, plan first (rr-compose-path-1, item 1).
+   *2026-11-11: the design runs in parallel with W2 and W3 and produces a PRD (operator ruling
+   rr-compose-path-2). 2026-11-13: adding a machine moves to the join design (rr-compose-scope-1),
+   where a new machine makes its own capability key (rr-compose-q10-1).*
 2. **Interim, conditional:** a `mesh-root` compose option that takes public values, built ONLY if
    the design plan's size says onboarding would otherwise wait too long (item 4).
+   *2026-11-13: not built (operator ruling rr-compose-q8-2): a hand-held outside tester's key
+   step is done by hand on their own machine in that session.*
 
 ## Related
 
 - `owed/release-readiness/t13/64` (PRD DIST-2): the beta relays this dependency is tracked
   against.
-- Operator ruling rr-compose-path-1 (the rulings ledger fragment).
+- Operator rulings rr-compose-path-1, -path-2, -q8-1, -q8-2, -q8-3, -scope-1, -q10-1, rr-windows-join-1 and rr-hold-3 (the rulings ledger and its fragments).

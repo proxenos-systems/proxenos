@@ -171,34 +171,38 @@
 
 **[84](./84-a-seat-started-on-lapsed-certs-stayed-unreachable-after-a-hot-installed-epoch.md)** a seat that started on lapsed certs stayed unreachable after a hot-installed epoch — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t13/85: unfiled -->
+**[85](./85-no-outside-testers-mesh-while-a-company-machine-can-hold-its-coordinators-capability-key.md)** no outside tester's mesh is composed while a company machine can hold its coordinator's capability key — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t13/86: unfiled -->
+**[86](./86-public-infrastructure-addresses-and-the-seats-private-domain-are-in-the-tree.md)** public-infrastructure addresses and the seats' private domain are in the tree — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t13/87: unfiled -->
+**[87](./87-agoras-events-jsonl-doc-comment-says-only-slot-attributed-events-trace-at-debug.md)** agora's `events_jsonl` doc comment says only slot-attributed events trace at debug — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t13/88: unfiled -->
+**[88](./88-a-mac-seats-daily-voucher-refresh-counts-awake-time-only.md)** a Mac seat's daily voucher refresh counts awake time only — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t13/89: unfiled -->
+**[89](./89-a-mesh-seat-serves-its-audit-log-to-any-member-on-that-members-own-grant.md)** a mesh seat serves its audit log to any member on that member's own grant — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t13/90: unfiled -->
+**[90](./90-windows-has-no-install-or-service-path-for-the-daemon.md)** Windows has no install or service path for the daemon — Owed · limitation · later-phase.
 
-<!-- owed/release-readiness/t13/91: unfiled -->
+**[91](./91-two-direct-simulator-runs-can-share-one-fresh-work-dir.md)** two direct simulator runs can share one fresh work dir — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t13/92: unfiled -->
+**[92](./92-a-revoked-static-coordinator-keeps-its-live-connection-until-the-seat-restarts.md)** A revoked static coordinator keeps its live connection until the seat restarts — Owed · defect · medium · later-phase.
 
-<!-- owed/release-readiness/t13/93: unfiled -->
+**[93](./93-rebuilding-a-mesh-is-leave-then-join-on-every-machine.md)** Rebuilding a mesh is leave, then join, on every machine — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t13/94: unfiled -->
+**[94](./94-machine-names-are-not-shared-across-a-mesh.md)** Machine names are not shared across a mesh — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t13/95: unfiled -->
+**[95](./95-a-relay-can-install-a-member-list-into-a-slot-it-has-just-pruned.md)** A relay can install a member list into a slot it has just pruned — Owed · defect · medium · later-phase.
 
-<!-- owed/release-readiness/t13/96: unfiled -->
+**[96](./96-join-and-leave-make-the-person-stop-the-daemon-first.md)** Join and leave make the person stop the daemon first — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t13/97: unfiled -->
+**[97](./97-the-relay-picker-needs-a-typed-mesh-table-on-a-joined-machine.md)** The relay picker needs a typed `[mesh]` table on a joined machine — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t13/98: unfiled -->
+**[98](./98-the-root-apps-keychain-service-string-is-renamed-before-outside-testers.md)** the root app's keychain service string is renamed before outside testers get builds — Owed · deferred-refinement · later-phase.
 
-<!-- owed/release-readiness/t13/99: unfiled -->
+**[99](./99-the-local-dmg-build-does-not-check-bun-against-the-pin.md)** the local DMG build does not check bun against the pin and can rewrite the lockfile — Owed · defect · low · cost.
 
 <!-- tracker:index:end -->
+
+**Note (2026-11-15):** t13/77 and t13/79 stay unfiled. Both described #833's licence tool,
+which #836 replaced; whether the defect class they name survives in the tool on `main` is
+unchecked.

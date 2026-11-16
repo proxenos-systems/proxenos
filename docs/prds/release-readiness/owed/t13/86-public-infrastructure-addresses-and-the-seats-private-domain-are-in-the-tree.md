@@ -1,0 +1,41 @@
+# owed/release-readiness/t13/86 — public-infrastructure addresses and the seats' private domain are in the tree
+
+> **Status:** Owed
+> **Kind:** hardening
+> **Owed-because:** later-phase
+> **Blocking:** PRD REL-2 (the repository going public), beside its scrub commit and RFC1918 lint.
+> Not a Gate BETA criterion; does not gate W3.
+> **Filed:** 2026-11-12 — proxenos-cf, from the operator's ruling rr-addr-check-4 of 2026-11-12;
+> number assigned by proxenos-cf
+
+## The gap
+
+REL-2's scrub and lint cover home (RFC1918) addresses. Two kinds of literal are outside that, and
+both are in the tree at HEAD:
+
+- **(A) The production entitlement host's and relays' public IPv4 addresses.** On `main`: 17 files.
+  On `release-readiness/beta-2` also: `docs/beta/operator-runbook.md` (34 hits after W2's docs PR)
+  and `ee/crates/proxenos-entitlementd/README.md` (12).
+- **(B) The seats' private DNS domain.** On `main`: 25 files, 120 hits, about 95 of them in the
+  gortyn M4.6 transcripts; the rest in `tools/fleet/README.md`, `fleet.env.example`,
+  `tools/fleet/test-mesh.md` (3) and `tools/gortyn-m46/README.md` (1). beta-2 adds
+  `docs/beta/operator-runbook.md` (2).
+- **(C) One home address in code:** `tools/gortyn-m24/validate-m24-evidence.mjs` hard-codes a
+  seat's LAN address. REL-2's RFC1918 lint would catch it; it is listed so the scrub does not miss
+  a `.mjs` file.
+
+The file list with counts (no literals) is in the operator's private notes (W2's public-flip list
+of 2026-11-12).
+
+## What is owed
+
+At REL-2's scrub, before the public flip: replace each literal at HEAD with a name or a
+placeholder. Fleet seat names stay public; the private domain suffix stays out of new text from
+now on. History is not rewritten (REL-10): evidence records pin heads that must stay ancestors.
+Close with a lint or search at the scrub head that shows zero hits for (A) and (B), and that fires
+on a planted literal.
+
+## Related
+
+- PRD REL-2 and REL-10.
+- The operator's home subnet switch (REL-2's re-number), after W3's cutoff (rr-subnet-1).
