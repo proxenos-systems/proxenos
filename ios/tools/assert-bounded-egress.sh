@@ -120,6 +120,9 @@ APPROVED_CHANGES=(
   # enumerated expected FAIL for the beta -> main merge. The base blob is
   # main's after its own edit, 313d8f5a (release-readiness T3), and the new
   # blob is that plus 55c113b2's one line, as first merged in 924c3c3c.
+  # Since #859 beta's blob is 77d8da51 (23d2e1cf, below), so the beta ->
+  # main merge compares main's d996a624 with 77d8da51, which the last entry
+  # below covers; this one no longer matches that merge.
   "$APP_DIR/CeremonyEngine.swift d996a624f3215002fafb4acb7a46c7554aff4c9b 2e0c762445555a9cebc9e5710e95a155dc511a02 924c3c3ccb764f4a4483e5444a02332f953c879a"
   # e94350c3 (the keyless change, phone-side compose S2 PR 1): a member may
   # hold no capability key. The operator approved this exact diff by name
@@ -127,6 +130,13 @@ APPROVED_CHANGES=(
   # blobs are beta-2's at 23c65fc9.
   "$APP_DIR/CeremonyRequest.swift 474b1c3837982a1f65d7e294cacbbf7a3b12f6ca 2252f1adc7f08fb46873d1b3223896cfdc111187 e94350c304ee40d82cb656d92149b3dbf8d3c651"
   "$APP_DIR/CeremonyEngine.swift 2e0c762445555a9cebc9e5710e95a155dc511a02 6b6e47f617991267b1855d695289e1041ee73f60 e94350c304ee40d82cb656d92149b3dbf8d3c651"
+  # 23d2e1cf (#859's review): the mint comment reworded, three comment
+  # lines, approved by name (rr-859-comment-1). Its blob listed against this
+  # PR's base, beta-2's 2e0c7624, and against main's, d996a624 (55c113b2's
+  # base, above), for the beta -> main merge (rr-859-guard-1). The request
+  # file needs no entry: main's blob equals beta-2's base, 474b1c38.
+  "$APP_DIR/CeremonyEngine.swift 2e0c762445555a9cebc9e5710e95a155dc511a02 77d8da51094c2342d5a451f87fe573b361319558 23d2e1cfb4e9ed1dd80c1ad57c2e79acb65bba91"
+  "$APP_DIR/CeremonyEngine.swift d996a624f3215002fafb4acb7a46c7554aff4c9b 77d8da51094c2342d5a451f87fe573b361319558 23d2e1cfb4e9ed1dd80c1ad57c2e79acb65bba91"
 )
 
 # Every app-level way to open a socket. NSURLConnection and CFStream are long
