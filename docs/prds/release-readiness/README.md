@@ -223,6 +223,21 @@ outside user reaches runs a build that holds it.
   died without signalling it ends without waiting for the target to send. It
   does not gate the AppImage, the DMG or an external TestFlight build of LLM
   Root, which do not carry `proxenos-ssh`.
+- **DIST-13** Every LLM Root build an outside tester gets holds the
+  approval-screen fixes of the phone composer's first PR (a relay's address
+  shown whole, the removed-member row's confirmation words shown, and no
+  added glyph on any row a person approves from), and the operator has heard
+  VoiceOver read the approval rows on a real phone running those fixes. It
+  does not hold back Gate BETA: a tester inside the PBC whom the operator
+  chooses to onboard may get a build before both hold, and that build's
+  tester notes carry the caveats below that still apply.
+
+  *Caveats.* Without the fixes, on the approval screen: a relay's address is
+  cut in the middle; the "Relay changed" row reads as one address without
+  showing the new one; the removed-member row does not show its four
+  confirmation words; names, words and titles can show an added hyphen where
+  they wrap. Until the phone check: VoiceOver on the approval screen is
+  unchecked.
 
 Not on this list: `owed/release-readiness/t13/69` (Gate RELEASE; external
 TestFlight proceeds on the premise that TestFlight is outside Texas SB
