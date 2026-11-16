@@ -55,7 +55,7 @@
 - **Status:** partly superseded by rr-tester-rule-dist-2
 - **Question:** Where does the outside-tester rule (rr-relay-row-gate-1, narrowed by rr-relay-row-gate-2) go in the release plan, and is its text approved by name? Gate BETA covers the internal beta and is done only when every item on it is met, so an item there would become a condition for closing the internal beta.
 - **Decision:** It goes on the list for outside distribution, as DIST-13, after DIST-12. Its text was approved by name and lands word for word: the approval-screen fixes and a real-phone VoiceOver check before any outside tester gets a build, an explicit statement that it does not hold back Gate BETA, and the caveats for an internal tester's build.
-- **Why:** Gate BETA's list closes the internal gate, and this rule is a condition on what outside testers get.
+- **Why:** The reason the arbiter put to the operator: Gate BETA's list closes the internal gate, and this rule is a condition on what outside testers get. The operator gave none of their own.
 - **Supersedes:** rr-relay-row-gate-1 (in part: the list it is recorded in)
 
 ### rr-hold-4 — the onboarding hold ends without the relay door
@@ -65,7 +65,7 @@
 - **Status:** in force
 - **Question:** The relay's submission door ran in its own-key form, but still needed a per-source cap, a memory answer, a security review and measurements on a live relay, none of them sized. When does the hold on outside onboarding (owed t13/83) end?
 - **Decision:** It ends without the door: once the phone's first slice and the join path with its by-hand copy have shipped. The door continues as its own track and does not gate onboarding. The separate gate on outside testers (DIST-13) is not changed.
-- **Why:** The door's remaining work was unsized. The cost accepted: an outside tester makes one by-hand copy for each machine they add until the door lands.
+- **Why:** The reason the arbiter put to the operator: the door's remaining work was unsized. The cost stated with it: an outside tester makes one by-hand copy for each machine they add until the door lands. The operator gave no reason of their own.
 - **Supersedes:** rr-hold-3; rr-join-q3-1 (in part: the end point); rr-compose-q8-3 (in part: the end point)
 
 ### rr-join-r2-flood-1 — a per-source connection cap in the transport
@@ -75,7 +75,7 @@
 - **Status:** in force
 - **Question:** At the relay's submission door, a few idle connections with no credential can hold every slot, so a real joiner is refused, and a shorter deadline does not help. Should one source's share of connections be capped?
 - **Decision:** Yes, in the transport: refuse before the handshake, by validated source address, counting live connections only and keeping nothing after they close. The cap also covers the coordinator endpoint that relay boxes run today (owed t9/43). It applies to direct paths only. A direction for the door's build; its size is not yet known.
-- **Why:** It answers a flood measured on one machine at its first step, and it fixes the existing coordinator endpoint too. Many source addresses still defeat it.
+- **Why:** The reason the arbiter put to the operator: it answers a flood measured on one machine at its first step, and it fixes the existing coordinator endpoint too. Many source addresses still defeat it. The operator gave no reason of their own.
 - **Supersedes:** none
 
 ### rr-relay-row-gate-2 — internal testers may get a build with a caveat
@@ -105,7 +105,7 @@
 - **Status:** in force
 - **Question:** When should the cause of the Windows CI runner's temp-folder growth (owed t9/38) be diagnosed?
 - **Decision:** This week, by one small investigator session. It reproduces the growth on a Windows machine and reports the cause and a proposed fix. The fix is a separate decision.
-- **Why:** The growth will refill the runner's disk, and its cause is unknown.
+- **Why:** The reason the arbiter put to the operator: the growth will refill the runner's disk, and its cause is unknown. The operator gave none of their own.
 - **Supersedes:** none
 
 ### rr-saga-stopgap-1 — no stopgap for the runner's temp-folder growth
