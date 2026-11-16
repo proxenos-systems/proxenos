@@ -1,9 +1,10 @@
 # owed/release-readiness/t1/05 — The §14 certs-only fallback would carry revoked uuids if the installed snapshot listed any
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** later-phase
 > **Filed:** 2026-11-06 — PR #817's review (run 42162201654, finding 5), rr-w3-ceremony-fixes builder
+> **Fixed:** PR #820 (2026-11-07) — merged at `d04b9e0f` (the date is UTC); the operator's ruled fix (rr-beta2-sync-13), the first candidate in the approved wording (rr-w3-ceremony-fixes-1): the re-root runbook's §14 opens with a STOP paragraph that reads `jq -e '.revoked_device_uuids | arrays | length'` from §3.2's record, expects `0`, and stops on any other answer or none (`040d3317`; the missing-field case hardened in `ce6a9e34`); deviation: the second candidate, a `compose-request` refusal of an `--existing` uuid that the installed snapshot lists as revoked, stays deferred to the first phone-driven revocation ceremony (rr-beta2-sync-13), and per rr-r6-t1-05-1 is its own owed item, `owed/release-readiness/t9/35`, so it outlives this dir's close; proof: §14 is the fallback W3 did not need, so the line has never run in a ceremony; read-only on 2026-11-15, the line answered `0` with exit 0 against W3's §3.2 record (`dump-old.json`, written 2026-11-13; W3's private record, cited, not copied); no pin: a manual runbook line.
 
 *2026-11-06, ruled by the operator (rr-beta2-sync-13): severity low; it does not block W3 by itself. The fix is a §14 STOP line (the operator approved the exact wording, rr-w3-ceremony-fixes-1); the `compose-request` code refusal is deferred, below.*
 

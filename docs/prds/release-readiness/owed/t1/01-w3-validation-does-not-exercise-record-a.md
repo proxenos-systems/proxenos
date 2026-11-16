@@ -1,8 +1,9 @@
 # owed/release-readiness/t1/01 — W3's validation does not exercise record (a) under the new uuids
-> **Status:** Owed
+> **Status:** Accepted
 > **Kind:** deferred-refinement
 > **Owed-because:** second-opinion
 > **Filed:** 2026-10-26 — PR #764's delta review (the re-root runbook refresh), rr-reroot-runbook builder
+> **Accepted:** this item (the gap and its bounds below) — the operator's ruling rr-r6-t1-01-1 (2026-11-15), the second candidate's shape: W3 carried record (a) onto the new root as `ssh-signing-mjolnir-github-1-r1` and verified it offline only (§7's `verify_grant_set` per new uuid, 2026-11-13; W3's private record, cited, not copied), and the re-root runbook's §9 states that the live path (mac-dev asks, mjolnir's `serve_agent` tenant serves one signature) is not exercised; the residual is that path, unexercised until its first real use, where a fault in the rebinding shows as a refused signature, not a silent one; one served signature under the record is folded into the standing-grant re-mint ceremony owed before 2026-12-20, the day record (a) lapses; that check is tracked in `owed/release-readiness/t6/05`, the record's re-issue before it lapses.
 
 ## The gap
 
