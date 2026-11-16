@@ -51,24 +51,24 @@ struct NewMemberSummary: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text("+")
+            Text(verbatim: "+")
                 .font(.body.monospaced().bold())
                 .foregroundStyle(reenrollmentOf == nil ? Color.green : Color.blue)
             VStack(alignment: .leading) {
                 if let prior = reenrollmentOf {
                     Label(
                         "Re-enrollment of \(prior) — same keys, "
-                            + "fresh identity",
+                            + "fresh identity" as String,
                         systemImage: "arrow.triangle.2.circlepath")
                     .font(.callout)
                 } else {
                     Label(
-                        "New machine — keys match no current member",
+                        "New machine — keys match no current member" as String,
                         systemImage: "plus.circle.fill")
                     .font(.callout.bold())
                 }
                 if let enrollsAs {
-                    Text("Will enroll as \(enrollsAs)")
+                    Text(verbatim: "Will enroll as \(enrollsAs)")
                         .font(.footnote.monospaced())
                         .foregroundStyle(.secondary)
                 }

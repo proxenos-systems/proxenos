@@ -11,9 +11,24 @@ import SwiftUI
 struct ApprovalRows: View {
     @Bindable var model: CeremonyModel
 
+    /// The typesetting language of every row: "zxx", "no linguistic
+    /// content". When a line wraps, the text system hyphenates by the
+    /// language's rules, and the hyphen it adds looks like part of the
+    /// value: an address, a name, a confirmation word. No row a person
+    /// approves from may show a glyph that is not in its value, so the rows
+    /// are set in a language with no hyphenation rules, and a long word
+    /// breaks between characters, with nothing added. This rests on the
+    /// OS having no hyphenation rules for "zxx" ("und" is not enough: it
+    /// still hyphenates); ApprovalScreenGlyphs counts the glyphs and fails
+    /// if one is ever added.
+    static let typesettingLanguageIdentifier = "zxx"
+
     var body: some View {
-        diffRows
-        signButton
+        Group {
+            diffRows
+            signButton
+        }
+        .typesettingLanguage(Locale.Language(identifier: Self.typesettingLanguageIdentifier))
     }
 
     /// The operator's local display name for an identity: the petname
@@ -54,7 +69,7 @@ struct ApprovalRows: View {
             .font(.footnote)
             if !diff.hasChanges {
                 Text(
-                    "Membership and relay ceiling unchanged — a re-mint refreshing "
+                    verbatim: "Membership and relay ceiling unchanged — a re-mint refreshing "
                         + "validity windows.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
@@ -84,7 +99,7 @@ struct ApprovalRows: View {
                 }
             }
             if !diff.unchanged.isEmpty {
-                Text("\(diff.unchanged.count) unchanged")
+                Text(verbatim: "\(diff.unchanged.count.formatted()) unchanged")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -113,7 +128,7 @@ struct ApprovalRows: View {
                 // is a deliberate posture, stated in words — never a silent
                 // absence.
                 Label {
-                    Text("LAN-only — no relays authorized by this ceremony")
+                    Text(verbatim: "LAN-only — no relays authorized by this ceremony")
                         .font(.callout.bold())
                 } icon: {
                     Image(systemName: "antenna.radiowaves.left.and.right.slash")
@@ -158,7 +173,7 @@ struct ApprovalRows: View {
                 // ENGINE refuses without it; this is its UI half.
                 Toggle(isOn: $model.revokeAllAcknowledged) {
                     Text(
-                        grantDiff.inventoryRebuilt
+                        verbatim: grantDiff.inventoryRebuilt
                             ? "I understand this ceremony revokes EVERY standing grant "
                                 + "(the rebuilt inventory cannot show the prior count) — "
                                 + "fleet-wide revocation by omission"
@@ -215,7 +230,7 @@ struct ApprovalRows: View {
                             previouslyRevokedAtSeq: nil)
                         ForEach(row.fieldChanges, id: \.field) { fieldChange in
                             Text(
-                                "\(fieldChange.field): \(fieldChange.old) → "
+                                verbatim: "\(fieldChange.field): \(fieldChange.old) → "
                                     + "\(fieldChange.new)")
                             .font(.footnote.monospaced())
                             .foregroundStyle(.orange)
@@ -224,7 +239,7 @@ struct ApprovalRows: View {
                 }
             }
             if !change.unchanged.isEmpty {
-                Text("\(change.unchanged.count) grants unchanged")
+                Text(verbatim: "\(change.unchanged.count.formatted()) grants unchanged")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -272,12 +287,12 @@ struct ApprovalRows: View {
             pairWords(endpointHex: $0.endpointIDHex, capabilityHex: $0.capabilityPubkeyHex)
         }
         if let old {
-            Text("was: \(old)")
+            Text(verbatim: "was: \(old)")
                 .font(.caption.monospaced())
                 .foregroundStyle(.secondary)
         }
         if let new {
-            Text("now: \(new)")
+            Text(verbatim: "now: \(new)")
                 .font(.caption.monospaced())
         }
     }
@@ -307,7 +322,7 @@ struct ApprovalRows: View {
                 capabilityPubkeyHex: row.capabilityPubkeyHex)
             if row.index < model.editedPetnames.count {
                 TextField(
-                    "Petname (your local name — optional)",
+                    "Petname (your local name — optional)" as String,
                     text: $model.editedPetnames[row.index]
                 )
                 .font(.body.monospaced())
@@ -317,7 +332,7 @@ struct ApprovalRows: View {
             if let collision = row.petnameCollision {
                 Label {
                     Text(
-                        "Proposed name “\(collision.petname)” is already borne by "
+                        verbatim: "Proposed name “\(collision.petname)” is already borne by "
                             + (collision.isTombstone
                                 ? "RETIRED member " : "current member ")
                             + identityDetail(collision.uuid)
@@ -337,16 +352,16 @@ struct ApprovalRows: View {
     /// distinct from membership change and from endpoint-key change.
     private func capabilityRow(_ change: MembershipDiff.CapabilityKeyChange) -> some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(change.isAddition ? "+" : "~")
+            Text(verbatim: change.isAddition ? "+" : "~")
                 .font(.body.monospaced().bold())
                 .foregroundStyle(change.isAddition ? Color.blue : Color.orange)
             VStack(alignment: .leading) {
                 Text(
-                    change.isAddition
+                    verbatim: change.isAddition
                         ? "\(displayName(change.uuid)) — capability key added"
                         : "\(displayName(change.uuid)) — capability key changed")
                 Text(
-                    change.isAddition
+                    verbatim: change.isAddition
                         ? "\(change.newCapabilityPubkeyHex.prefix(16))…"
                         : "\((change.oldCapabilityPubkeyHex ?? "").prefix(8))… → "
                             + "\(change.newCapabilityPubkeyHex.prefix(8))…"
