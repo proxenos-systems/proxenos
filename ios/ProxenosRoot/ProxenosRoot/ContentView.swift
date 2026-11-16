@@ -693,7 +693,7 @@ struct ContentView: View {
                 .foregroundStyle(color)
             VStack(alignment: .leading) {
                 Text(name)
-                Text(detail.count > 20 ? "\(detail.prefix(20))…" : detail)
+                Text(detail)
                     .font(.footnote.monospaced())
                     .foregroundStyle(.secondary)
             }
