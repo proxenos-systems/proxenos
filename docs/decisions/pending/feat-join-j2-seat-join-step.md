@@ -1,6 +1,9 @@
 | Id | Date | Decision |
 |---|---|---|
-| rr-join-j2-mjolnir-1 | 2026-11-15 | Arbiter: records the operator's go to use the Windows test machine for one discrimination proof of the join base part (the first build of the join design: the daemon's join, leave and identity commands), with conditions. [§](#rr-join-j2-mjolnir-1--the-windows-proof-run) |
+| rr-join-j2-mjolnir-3 | 2026-11-15 | Operator: one more Windows test-machine run for the join base part, the splice and control of one Windows-only pin, on the same terms. [§](#rr-join-j2-mjolnir-3--a-second-windows-proof-run) |
+| rr-j2-rig-5 | 2026-11-15 | Operator: the tests that start the daemon themselves also keep their state directory inside a temp dir of their own, at all seven sites. [§](#rr-j2-rig-5--the-tests-that-start-the-daemon-themselves) |
+| rr-j2-rig-4 | 2026-11-15 | Operator: the shared test rig's state-directory change goes in at every call site, the live Linux sandbox test included, with that pin's proof re-run on the Linux test machine. [§](#rr-j2-rig-4--every-test-call-site) |
+| rr-join-j2-mjolnir-1 | 2026-11-15 | Spent. Arbiter: recorded the operator's go to use the Windows test machine for one discrimination proof of the join base part (the first build of the join design: the daemon's join, leave and identity commands), on conditions: one scratch folder, the live seat untouched, the batches read first, a failed step returned before any changed command. The proof ran and is recorded. |
 | rr-join-j2-identity-1 | 2026-11-15 | Arbiter: `identity` takes the early lock whenever it would write under the state directory; its read path uses a load-only loader, a second re-export. [§](#rr-join-j2-identity-1--when-identity-takes-the-early-lock) |
 | rr-j2-rig-2 | 2026-11-15 | Arbiter: the test call sites that start a daemon on a temp dir of their own also move their state directory one level down, path-only. [§](#rr-j2-rig-2--the-remaining-test-call-sites) |
 | rr-join-j2-startorder-1 | 2026-11-15 | Arbiter: past the early lock, daemon startup keeps its existing order; the state-directory preparation stays inside the store open. [§](#rr-join-j2-startorder-1--the-start-order-past-the-early-lock) |
@@ -14,26 +17,58 @@
 | rr-join-j2-plan-2 | 2026-11-15 | Arbiter: the join base part (the first build of the join design: the daemon's join, leave and identity commands)'s install record, printed config lines, `identity` lock rule, crate surface and strings review. [§](#rr-join-j2-plan-2--the-rest-of-the-join-base-plan) |
 | rr-join-j2-plan-1 | 2026-11-15 | Operator: daemon startup and the join commands share one lock file beside the state directory, taken first. [§](#rr-join-j2-plan-1--the-early-lock) |
 
-### rr-join-j2-mjolnir-1 — the Windows proof run
+### rr-join-j2-mjolnir-3 — a second Windows proof run
 
 - **Date:** 2026-11-15
-- **Decided by:** arbiter
+- **Decided by:** operator
 - **Status:** in force
-- **Question:** The join base part (the first build of the join design: the daemon's join, leave and identity commands) has one pin that only Windows can run
-  (a busy daemon start must not take an empty state directory into custody),
-  and its discrimination proof needs a Windows machine. The operator said the
-  project's Windows test machine may be used for it. On what terms?
-- **Decision:** Records the operator's go, for that one pin's splice and
-  control only, provisionally until the PR's review round: one scratch folder;
-  no contact with the machine's live seat (its daemon, state, scheduled task,
-  keys, configuration or services); the tests use their own temporary state
-  directories; the remote batches, with each command's deadline, what it
-  writes and where, how the tree is staged and how the folder is removed, go to
-  the arbiter before the first remote line; a failed step stops and returns to
-  the arbiter before any changed command; the proof is recorded like any
-  discrimination proof (the patch, the run's id and counts, the head).
-- **Why:** The pin cannot run on the developer machine or prove itself in CI,
-  and the machine also hosts a live seat that must stay untouched.
+- **Question:** rr-j2-rig-5 changes a Windows-only test whose pin an evidence
+  record cites, so its discrimination proof needs the Windows test machine
+  again. Is one more run there allowed?
+- **Decision:** Yes: one more run for the join base part (the first build of the join design: the daemon's join, leave and identity commands), in a new
+  folder, for that pin's splice and control only, the live seat untouched,
+  the folder removed after, the batches read by the arbiter first.
+- **Why:** None recorded beyond the option chosen.
+- **Supersedes:** none
+
+### rr-j2-rig-5 — the tests that start the daemon themselves
+
+- **Date:** 2026-11-15
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Beyond the shared rig's call sites (rr-j2-rig-4), seven more
+  tests start the daemon on a bare temp dir as its state directory, each
+  leaving the early lock file behind. How far should the fix go?
+- **Decision:** All seven: each makes its state directory inside a temp dir of
+  its own and keeps it alive, with the cited pins among them re-proved by
+  splices (two on the development machine, one on the Windows test machine
+  under rr-join-j2-mjolnir-3).
+- **Why:** The operator picked the recommended option. The arbiter's
+  reasons: the leak is this branch's own, added with the early lock, and
+  rr-j2-rig-4's direction was to fix every site rather than carve one out.
+- **Supersedes:** none
+
+### rr-j2-rig-4 — every test call site
+
+- **Date:** 2026-11-15
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** rr-j2-rig-2 moved the remaining test call sites' state
+  directories one level down. Two of those sites hold pins that evidence
+  records cite, so changing them needs fresh discrimination proofs, and one
+  of the two is a live Linux sandbox test that only the Linux test machine
+  can prove. Should that site be left as it is, with its leftover lock file
+  filed as owed?
+- **Decision:** No: the change goes in at that site too, and its pin's proof
+  may be re-run on the Linux test machine. The arbiter's reading adds that
+  the change goes through one rig entry point that takes the state directory
+  together with the temp dir it is made in, with no older entry point kept
+  and no owed item filed; that both cited pins get a splice re-run by a
+  fresh verifier, the hermetic one on the development machine and the live
+  one on the Linux test machine under its fleet lock; and that the go covers
+  that one re-run there and nothing else.
+- **Why:** The operator saw no reason to leave one site unfixed: a proof run
+  on the Linux test machine, and being asked for it, are small costs.
 - **Supersedes:** none
 
 ### rr-join-j2-identity-1 — when identity takes the early lock
