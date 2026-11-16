@@ -37,7 +37,6 @@ use proxenos_store::Store;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
-use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 /// A canonical device uuid that is no seat's: the door binds, and every
@@ -88,7 +87,7 @@ fn pipes_starting_with(stem: &str) -> Result<Vec<PathBuf>> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_pipe_door_binds_as_the_daemon_pipes_twin_and_refuses_unarmed() -> Result<()> {
-    let state = TempDir::new()?;
+    let (_state_parent, state) = crate::isolated::state_tempdir()?;
     let state_path = state.path().to_path_buf();
     let stem = format!("proxenos-e2e-door-{}", std::process::id());
     let pipe = PathBuf::from(format!(r"\\.\pipe\{stem}"));

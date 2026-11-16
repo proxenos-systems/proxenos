@@ -41,7 +41,7 @@ const SERVING_UNKNOWN: &str = "serve_agent is set but NO grant set is installed"
 /// `mesh_started`. The daemon is SIGKILLed after: nothing here needs its
 /// shutdown, and a mesh seat's graceful drain costs 30 s.
 async fn boot_log(key: Option<bool>) -> Result<String> {
-    let state = TempDir::new()?;
+    let (_state_parent, state) = crate::isolated::state_tempdir()?;
     let logs = TempDir::new()?;
     let root_pub = state.path().join("mesh").join("root-pub.sec1");
     std::fs::create_dir_all(root_pub.parent().expect("has a parent"))?;

@@ -47,7 +47,7 @@ const AGENT_FAILURE: [u8; 5] = [0, 0, 0, 1, 5];
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_configured_host_door_binds_beside_the_ipc_socket_refuses_unarmed_and_unlinks()
 -> Result<()> {
-    let state = TempDir::new()?;
+    let (state_parent, state) = state_tempdir()?;
     // 0700, as `/run/user/<uid>` and the macOS per-user TMPDIR are: tempfile
     // creates at the umask's mode, which the door refuses.
     let runtime = TempDir::new()?;
@@ -67,7 +67,7 @@ async fn a_configured_host_door_binds_beside_the_ipc_socket_refuses_unarmed_and_
     )?;
 
     let mut d = LiveDaemon::spawn_prepared(
-        state,
+        (state_parent, state),
         &[
             ("XDG_RUNTIME_DIR", &runtime_str),
             ("TMPDIR", &runtime_str),
@@ -200,6 +200,11 @@ const EXPLICIT_SOURCE: &str =
 /// seat is unresolvable and the door starts.
 struct DoorDaemon {
     state: TempDir,
+    /// The early lock sits beside the state dir, so `state` is made inside
+    /// this temp dir and the parent is kept alive: the lock lands here and
+    /// goes with it, not in the system temp dir (rr-j2-rig-4). Declared
+    /// after `state`, so it drops after it.
+    _state_parent: TempDir,
     runtime: TempDir,
     logs: TempDir,
     child: Option<tokio::process::Child>,
@@ -208,7 +213,7 @@ struct DoorDaemon {
 
 impl DoorDaemon {
     fn prepare() -> Result<Self> {
-        let state = TempDir::new()?;
+        let (state_parent, state) = state_tempdir()?;
         let runtime = TempDir::new()?;
         std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(0o700))?;
         let root_pub = state.path().join("mesh").join("root-pub.sec1");
@@ -223,6 +228,7 @@ impl DoorDaemon {
         )?;
         Ok(Self {
             state,
+            _state_parent: state_parent,
             runtime,
             logs: TempDir::new()?,
             child: None,

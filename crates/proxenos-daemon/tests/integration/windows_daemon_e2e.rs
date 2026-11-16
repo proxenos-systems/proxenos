@@ -87,6 +87,11 @@ struct DaemonProcs {
     helper: Option<Child>,
     proxd: Child,
     _state_dir: TempDir,
+    /// The early lock sits beside the state dir, so `_state_dir` is made
+    /// inside this temp dir and the parent is kept alive: the lock lands here
+    /// and goes with it, not in the system temp dir (rr-j2-rig-5). Declared
+    /// after `_state_dir`, so it drops after it.
+    _state_parent: TempDir,
 }
 
 impl DaemonProcs {
@@ -139,7 +144,7 @@ async fn spawn_helper_and_proxd() -> Result<DaemonProcs> {
     // not the uid-0 placeholder, which makes the freshness requirement
     // stronger, not weaker: a state dir seeded by another account now refuses
     // rather than silently sharing one owner record.
-    let state_dir = TempDir::new().context("create tempdir")?;
+    let (state_parent, state_dir) = crate::isolated::state_tempdir().context("create tempdir")?;
     let proxd = Command::new(daemon_bin)
         .arg("--state-dir")
         .arg(state_dir.path())
@@ -165,6 +170,7 @@ async fn spawn_helper_and_proxd() -> Result<DaemonProcs> {
         helper,
         proxd,
         _state_dir: state_dir,
+        _state_parent: state_parent,
     })
 }
 

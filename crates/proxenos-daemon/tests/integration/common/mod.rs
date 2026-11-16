@@ -345,15 +345,7 @@ pub fn write_container_opt_in(state_dir: &Path) -> Result<()> {
         .with_context(|| format!("append the container opt-in to {}", path.display()))
 }
 
-/// A state dir for a spawned daemon, made INSIDE its own temp dir (the pair
-/// is returned parent first): the daemon's early lock sits beside its state
-/// dir, so a bare temp dir as the state dir would leave the lock file behind
-/// in `$TMPDIR` (rr-j2-rig-1).
-fn state_tempdir() -> Result<(TempDir, TempDir)> {
-    let parent = TempDir::new().context("create the state dir's parent tempdir")?;
-    let state_dir = TempDir::new_in(parent.path()).context("create the state tempdir")?;
-    Ok((parent, state_dir))
-}
+pub use crate::isolated::state_tempdir;
 
 /// A spawned `proxd` subprocess plus a connected client. `Drop` SIGKILLs the
 /// daemon so a panicking test never leaks it.
@@ -361,13 +353,12 @@ pub struct LiveDaemon {
     child: Child,
     pid: u32,
     pub state_dir: TempDir,
-    /// The temp dir the rig made `state_dir` INSIDE, when the rig made it:
-    /// the daemon's early lock (`<parent>/.<name>.proxd-lock`, the join
+    /// The temp dir `state_dir` is made INSIDE ([`state_tempdir`]): the
+    /// daemon's early lock (`<parent>/.<name>.proxd-lock`, the join
     /// ceremony's exclusion) lands here and goes with it, instead of beside a
-    /// bare temp dir in `$TMPDIR` (rr-j2-rig-1). Declared after `state_dir`
-    /// so it drops after it. `None` for [`spawn_prepared`](Self::spawn_prepared),
-    /// whose caller made the state dir.
-    _state_parent: Option<TempDir>,
+    /// bare temp dir in `$TMPDIR` (rr-j2-rig-1, rr-j2-rig-4). Declared after
+    /// `state_dir` so it drops after it.
+    _state_parent: TempDir,
     /// The daemon's HOME: a temp dir BESIDE the state dir, never inside it (a
     /// harness collection under the state or runtime dir is refused at
     /// launch), kept across [`restart`](Self::restart).
@@ -410,8 +401,16 @@ impl LiveDaemon {
     /// `mesh/transport.key` so the snapshot can bind the endpoint id
     /// before the daemon exists). Probe interval pinned far out, as
     /// [`spawn`](Self::spawn).
-    pub async fn spawn_prepared(state_dir: TempDir, extra_env: &[(&str, &str)]) -> Result<Self> {
-        Self::spawn_on(state_dir, None, 86_400, extra_env).await
+    ///
+    /// The state dir is the pair [`state_tempdir`] returns (parent first),
+    /// and the daemon keeps the parent, so the early lock beside the state
+    /// dir goes with it instead of staying in `$TMPDIR` (rr-j2-rig-4).
+    pub async fn spawn_prepared(
+        dirs: (TempDir, TempDir),
+        extra_env: &[(&str, &str)],
+    ) -> Result<Self> {
+        let (parent, state_dir) = dirs;
+        Self::spawn_on(state_dir, parent, 86_400, extra_env).await
     }
 
     /// Spawn with the Linux container tier opted in (release-readiness T7f):
@@ -422,7 +421,7 @@ impl LiveDaemon {
     pub async fn spawn_with_container_opt_in(probe_interval_secs: u64) -> Result<Self> {
         let (parent, state_dir) = state_tempdir()?;
         write_container_opt_in(state_dir.path())?;
-        Self::spawn_on(state_dir, Some(parent), probe_interval_secs, &[]).await
+        Self::spawn_on(state_dir, parent, probe_interval_secs, &[]).await
     }
 
     /// Spawn for a live drive that expects sandboxes of `expected_kind`: the
@@ -438,12 +437,12 @@ impl LiveDaemon {
 
     async fn spawn_inner(probe_interval_secs: u64, extra_env: &[(&str, &str)]) -> Result<Self> {
         let (parent, state_dir) = state_tempdir()?;
-        Self::spawn_on(state_dir, Some(parent), probe_interval_secs, extra_env).await
+        Self::spawn_on(state_dir, parent, probe_interval_secs, extra_env).await
     }
 
     async fn spawn_on(
         state_dir: TempDir,
-        state_parent: Option<TempDir>,
+        state_parent: TempDir,
         probe_interval_secs: u64,
         extra_env: &[(&str, &str)],
     ) -> Result<Self> {

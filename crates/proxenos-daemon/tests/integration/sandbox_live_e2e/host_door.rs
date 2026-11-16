@@ -140,7 +140,7 @@ async fn live_host_door_is_unreachable_from_a_state_dir_bind() -> Result<()> {
     // which here would put a door that lives in the runtime dir straight back
     // under the bind. 0700, as `/run/user/<uid>` and the macOS per-user
     // `TMPDIR` are: tempfile creates at the umask's mode.
-    let state = TempDir::new()?;
+    let (state_parent, state) = crate::common::state_tempdir()?;
     let runtime = TempDir::new()?;
     std::fs::set_permissions(runtime.path(), std::fs::Permissions::from_mode(0o700))?;
     let state_path = state.path().to_path_buf();
@@ -178,7 +178,7 @@ async fn live_host_door_is_unreachable_from_a_state_dir_bind() -> Result<()> {
     // release-readiness T7f: this drive creates a container sandbox.
     crate::common::write_container_opt_in(state.path())?;
     let mut d = LiveDaemon::spawn_prepared(
-        state,
+        (state_parent, state),
         &[
             ("XDG_RUNTIME_DIR", &runtime_str),
             ("TMPDIR", &runtime_str),

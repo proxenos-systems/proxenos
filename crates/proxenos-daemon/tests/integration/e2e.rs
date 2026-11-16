@@ -22,13 +22,12 @@ use proxenos_store::Store;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
-use tempfile::TempDir;
 use tokio::process::{Child, Command};
 use tokio::time::Instant;
 
 #[tokio::test]
 async fn full_session_lifecycle_and_clean_shutdown() -> Result<()> {
-    let state_dir = TempDir::new().context("create tempdir")?;
+    let (_state_parent, state_dir) = crate::isolated::state_tempdir().context("create tempdir")?;
     let daemon_bin = env!("CARGO_BIN_EXE_proxd");
     crate::common::link_shared_firecracker_guest(state_dir.path())?;
 
