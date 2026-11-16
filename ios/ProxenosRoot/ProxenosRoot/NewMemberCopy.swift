@@ -20,6 +20,14 @@ enum NewMemberCopy {
         + "member's name for their audit logs, model lists or inference. It can "
         + "still connect as a member and use granted access."
 
+    /// A keyless entry that re-adds the endpoint of a removed member that
+    /// held a capability key: the request drops that key with no refusal.
+    static func keyDroppedLine(_ removedMember: String) -> String {
+        "Same endpoint as \(removedMember), which this request removes. "
+            + "That member held a capability key; this one holds none, so the "
+            + "key is dropped."
+    }
+
     /// The capability line: the key's first 16 hex characters as carried,
     /// the way the "capability key added" row renders a key, or the no-key
     /// line when the request carries none. An empty string is no key: it is

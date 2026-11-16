@@ -68,7 +68,7 @@ struct ApprovalRows: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(diff.newMembers) { row in
-                newMemberRow(row)
+                newMemberRow(row, removed: diff.removed)
             }
             ForEach(diff.removed) { member in
                 MemberRow(
@@ -305,14 +305,18 @@ struct ApprovalRows: View {
     /// read as a LOUD genuine addition), the editable petname proposal
     /// (the composer's untrusted suggestion), and the collision flag
     /// naming a prior bearer when the proposal is already taken.
-    private func newMemberRow(_ row: MembershipDiff.NewRow) -> some View {
+    private func newMemberRow(
+        _ row: MembershipDiff.NewRow, removed: [CeremonyRequest.Member]
+    ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             NewMemberSummary(
                 reenrollmentOf: row.continuityOfUUID.map(displayName),
                 enrollsAs: row.index < model.allocatedNewUUIDs.count
                     ? MemberRow.identityDetail(model.allocatedNewUUIDs[row.index]) : nil,
                 endpointIDHex: row.endpointIDHex,
-                capabilityPubkeyHex: row.capabilityPubkeyHex)
+                capabilityPubkeyHex: row.capabilityPubkeyHex,
+                keyDroppedFrom: Self.keyDroppedFrom(row, removed: removed)
+                    .map { displayName($0.name) })
             if row.index < model.editedPetnames.count {
                 TextField(
                     "Petname (your local name — optional)" as String,
@@ -337,6 +341,21 @@ struct ApprovalRows: View {
                         .foregroundStyle(.orange)
                 }
             }
+        }
+    }
+
+    /// The removed member this keyless entry shares an endpoint with, when
+    /// that member held a capability key: removing a member and adding its
+    /// endpoint back keyless drops the key with no refusal (the engine
+    /// refuses a key dropped from a carried member only), and the
+    /// continuity marker, which matches endpoint AND key, stays silent.
+    static func keyDroppedFrom(
+        _ row: MembershipDiff.NewRow, removed: [CeremonyRequest.Member]
+    ) -> CeremonyRequest.Member? {
+        guard row.capabilityPubkeyHex == nil else { return nil }
+        let endpoint = row.endpointIDHex.lowercased()
+        return removed.first {
+            $0.endpointIDHex.lowercased() == endpoint && $0.capabilityPubkeyHex != nil
         }
     }
 

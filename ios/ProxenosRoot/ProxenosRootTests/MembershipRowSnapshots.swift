@@ -42,6 +42,13 @@ private func membershipRows() -> [(String, AnyView)] {
                     capabilityPubkeyHex: nil))
         ),
         (
+            "new-keyless-key-dropped",
+            AnyView(
+                NewMemberSummary(
+                    reenrollmentOf: nil, enrollsAs: allocated, endpointIDHex: endpoint,
+                    capabilityPubkeyHex: nil, keyDroppedFrom: "odin"))
+        ),
+        (
             "reenrollment",
             AnyView(
                 NewMemberSummary(

@@ -274,6 +274,22 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
                     capabilityPubkeyHex: nil, continuityOfUUID: nil, petnameCollision: nil)
             ])),
          { $0.diff?.newMembers.first?.capabilityPubkeyHex == nil }),
+        ("keyless re-add of a removed keyed member",
+         model(
+            members: [seatMember, wordsMember],
+            existing: [.init(uuid: seat, endpointIDHex: endpoint(1), capabilityPubkeyHex: key(1))],
+            new: [.init(endpointIDHex: endpoint(2))],
+            diff: emptyDiff(
+                newMembers: [
+                    .init(
+                        index: 0, proposedPetname: nil, endpointIDHex: endpoint(2),
+                        capabilityPubkeyHex: nil, continuityOfUUID: nil, petnameCollision: nil)
+                ],
+                removed: [wordsMember])),
+         { model in
+             guard let diff = model.diff, let row = diff.newMembers.first else { return false }
+             return ApprovalRows.keyDroppedFrom(row, removed: diff.removed) != nil
+         }),
         ("re-enrollment of a removed member",
          model(
             members: [seatMember, wordsMember],

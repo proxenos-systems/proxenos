@@ -184,6 +184,36 @@ struct KeylessMemberTests {
         }
     }
 
+    /// A keyless entry that re-adds the endpoint of a removed member that
+    /// held a key is flagged on its row (the request drops that key with no
+    /// refusal), endpoints compared case-folded; a keyed re-add, another
+    /// endpoint, or a removed member that held no key is not.
+    @Test func aKeylessReaddOfAKeyedRemovedMemberIsFlagged() {
+        let endpoint = String(repeating: "ab", count: 32)
+        func row(_ endpointIDHex: String, _ key: String?) -> MembershipDiff.NewRow {
+            .init(
+                index: 0, proposedPetname: nil, endpointIDHex: endpointIDHex,
+                capabilityPubkeyHex: key, continuityOfUUID: nil, petnameCollision: nil)
+        }
+        let keyed = CeremonyRequest.Member(
+            name: Self.uuidA, endpointIDHex: endpoint, capabilityPubkeyHex: Self.keyA)
+        let keyless = CeremonyRequest.Member(name: Self.uuidA, endpointIDHex: endpoint)
+        #expect(
+            ApprovalRows.keyDroppedFrom(row(endpoint.uppercased(), nil), removed: [keyed])?.name
+                == Self.uuidA)
+        #expect(
+            ApprovalRows.keyDroppedFrom(
+                row(endpoint, String(repeating: "c2", count: 32)), removed: [keyed]) == nil)
+        #expect(
+            ApprovalRows.keyDroppedFrom(
+                row(String(repeating: "cd", count: 32), nil), removed: [keyed]) == nil)
+        #expect(ApprovalRows.keyDroppedFrom(row(endpoint, nil), removed: [keyless]) == nil)
+        #expect(
+            NewMemberCopy.keyDroppedLine("odin")
+                == "Same endpoint as odin, which this request removes. That member held "
+                + "a capability key; this one holds none, so the key is dropped.")
+    }
+
     // MARK: - A key removal is refused
 
     /// The refusal reads as the operator ruled.
