@@ -40,14 +40,18 @@
 //! stream, never a seat's tamper-evident chain).
 
 use std::borrow::Cow;
-use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockWriteGuard};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockWriteGuard, TryLockError};
 
 use proxenos_ipc::MeshId;
 use proxenos_mesh::coord::NodeAddr;
 use proxenos_mesh::coord_server::{
     CoordInstallSink, CoordServerState, InstallDisposition, InstalledSnapshot,
 };
-use proxenos_mesh_cert::{AuthorizedSet, VerifierPolicy};
+use proxenos_mesh_cert::{AuthorizedSet, SignedSnapshot, SnapshotPayload, VerifierPolicy};
+
+use crate::door::DoorRefusal;
 
 pub use proxenos_mesh::coord_server::FetchOutcome;
 
@@ -136,6 +140,94 @@ pub enum InstallOutcome {
     },
 }
 
+/// A hosted slot's registration flag and its root's replay floor, handed to
+/// the gate so that BOTH are read, and the floor advanced, inside the gate's
+/// serialized decision (the `install` mutex) rather than around it.
+///
+/// Before this, the slot checked "still registered" and read the floor
+/// before calling the gate and advanced the floor after it returned, all
+/// outside the mutex, so a prune could detach the slot between the check and
+/// the commit. [`SlotRegistry::prune`](crate::slots::SlotRegistry::prune)
+/// now takes the same mutex ([`AgoraState::try_decision_lock`]) for its
+/// observe-and-detach, so pruning and every intake's final decision (boot
+/// seed, re-evaluation, publish and the door) are one serialized step. Prune
+/// never waits for it: a slot whose decision is in progress is not observed,
+/// so not detached, and is kept for the next tick.
+pub(crate) struct SlotFence<'a> {
+    /// The slot's `detached` flag (set only by prune, under the mutex).
+    pub(crate) detached: &'a AtomicBool,
+    /// The registry's process-lifetime `root_pub_hash → max epoch` map.
+    pub(crate) floors: &'a Mutex<HashMap<[u8; 32], u64>>,
+    /// This slot's key in `floors`.
+    pub(crate) key: [u8; 32],
+}
+
+impl SlotFence<'_> {
+    fn registered(&self) -> bool {
+        !self.detached.load(Ordering::Acquire)
+    }
+
+    fn floor(&self) -> u64 {
+        *self
+            .floors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&self.key)
+            .unwrap_or(&0)
+    }
+
+    fn advance(&self, epoch: u64) {
+        let mut floors = self.floors.lock().unwrap_or_else(PoisonError::into_inner);
+        let max = floors.entry(self.key).or_insert(0);
+        *max = (*max).max(epoch);
+    }
+}
+
+/// The refusal an [`Intake::Offer`] gets when the slot was pruned. One string
+/// for the early check and the serialized one.
+pub(crate) const SLOT_DETACHED_REASON: &str = "slot no longer registered (pruned); reconnect";
+
+/// The `snapshot_installed` source of a door install in this run's vehicle.
+/// A PLACEHOLDER: the door's source value is part of the unapproved plan and
+/// is chosen with it; nothing outside test-constructed code reaches this.
+const DOOR_SOURCE_PLACEHOLDER: &str = "door-placeholder";
+
+/// What the door's staged intake (`AgoraState::door_gate`) decided. The
+/// two answers are the only outcomes a submitter can tell apart; every
+/// [`Refused`](Self::Refused) reaches it as the one identical refusal, and
+/// its step is kept only as a count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DoorDecision {
+    /// The candidate was committed.
+    Installed {
+        /// The new epoch.
+        epoch: u64,
+        /// Peers the new set removed (the sweep evicts them).
+        removed: Vec<[u8; 32]>,
+    },
+    /// The installed bytes are the submitted bytes and the installed set
+    /// names the submitter.
+    AlreadyCurrent,
+    /// Refused at the named step.
+    Refused(DoorRefusal),
+}
+
+/// Where the gate's test hook fires (unit tests only): the window between
+/// the unlocked verification and the serialized decision; the decision
+/// itself, after its "still registered" check and before its commit; and a
+/// commit's tail, still inside the decision.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stage {
+    BeforeDecision,
+    InDecision,
+    /// A commit's tail, still inside the decision.
+    Committed,
+}
+
+#[cfg(test)]
+type StageHook = Arc<dyn Fn(Stage) + Send + Sync>;
+
 /// The standalone persona's state: the install gate + the composed serving
 /// state. See the module docs.
 pub struct AgoraState {
@@ -170,6 +262,8 @@ pub struct AgoraState {
     /// The installed epoch whose re-evaluate refused: never retried until a
     /// newer install, so a refusal costs one WARN, not one per tick.
     reevaluate_refused: Mutex<Option<u64>>,
+    #[cfg(test)]
+    stage_hook: Mutex<Option<StageHook>>,
 }
 
 impl AgoraState {
@@ -193,6 +287,43 @@ impl AgoraState {
             coord,
             install: Mutex::new(()),
             reevaluate_refused: Mutex::new(None),
+            #[cfg(test)]
+            stage_hook: Mutex::new(None),
+        }
+    }
+
+    /// The gate's decision lock, for [`SlotRegistry::prune`](crate::slots::SlotRegistry::prune)'s
+    /// observe-and-detach (see [`SlotFence`]), WITHOUT waiting: `None` only
+    /// while a decision holds it. Prune holds the registry-wide write lock
+    /// here, so waiting would stall every tenant's admission behind one
+    /// slot's decision. A poisoned lock is taken, as everywhere else. Lock
+    /// order: the registry map, then the slot's `live`, then this; nothing
+    /// holding this takes either.
+    pub(crate) fn try_decision_lock(&self) -> Option<MutexGuard<'_, ()>> {
+        match self.install.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_stage_hook(&self, hook: Option<StageHook>) {
+        *self
+            .stage_hook
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = hook;
+    }
+
+    #[cfg(test)]
+    fn stage(&self, stage: Stage) {
+        let hook = self
+            .stage_hook
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(hook) = hook {
+            hook(stage);
         }
     }
 
@@ -334,6 +465,21 @@ impl AgoraState {
         require_self_included: Option<[u8; 32]>,
         now: u64,
     ) -> InstallOutcome {
+        self.gate_fenced(intake, floor, None, require_self_included, now)
+    }
+
+    /// [`gate`](Self::gate) for a hosted slot: with a `fence`, the decision
+    /// (under the `install` mutex) refuses a slot prune has detached, reads
+    /// the root's floor in place of `floor`, and the commit advances that
+    /// floor, all inside the same hold. See [`SlotFence`].
+    pub(crate) fn gate_fenced(
+        &self,
+        intake: Intake<'_>,
+        floor: u64,
+        fence: Option<&SlotFence<'_>>,
+        require_self_included: Option<[u8; 32]>,
+        now: u64,
+    ) -> InstallOutcome {
         // `heal_epoch` is the epoch a re-evaluate found heal-due; its bytes are
         // read as one pair with that epoch, and it commits only at that epoch.
         // Publishes run concurrently here, so the set, the bytes and the
@@ -399,7 +545,20 @@ impl AgoraState {
         // self-inclusion check so "is membership empty" and "install" are one
         // decision — otherwise two racing strangers could both observe an
         // empty slot.
+        #[cfg(test)]
+        self.stage(Stage::BeforeDecision);
         let _install = self.install.lock().unwrap_or_else(PoisonError::into_inner);
+
+        // The slot may have been pruned since its early check; prune decides
+        // under this same mutex, so this read is exact.
+        if fence.is_some_and(|f| !f.registered()) {
+            return InstallOutcome::Invalid {
+                reason: SLOT_DETACHED_REASON.to_string(),
+            };
+        }
+        #[cfg(test)]
+        self.stage(Stage::InDecision);
+        let floor = fence.map_or(floor, SlotFence::floor);
 
         let Some(source) = source else {
             let still_installed = self
@@ -424,7 +583,7 @@ impl AgoraState {
                     "epoch skew: installed={current} candidate={cand}"
                 ));
             }
-            return self.commit(cur, candidate, &bytes, REEVALUATE_SOURCE);
+            return self.commit(cur, candidate, &bytes, REEVALUATE_SOURCE, fence);
         };
 
         // H3's self-inclusion clause (byzantion/10.5.0) — only while the slot
@@ -499,7 +658,7 @@ impl AgoraState {
                 candidate: cand,
             };
         }
-        self.commit(cur, candidate, &bytes, source.as_str())
+        self.commit(cur, candidate, &bytes, source.as_str(), fence)
     }
 
     /// Commit a verified candidate: swap it in, record the installed bytes,
@@ -517,6 +676,7 @@ impl AgoraState {
         candidate: AuthorizedSet,
         bytes: &[u8],
         source: &'static str,
+        fence: Option<&SlotFence<'_>>,
     ) -> InstallOutcome {
         let removed: Vec<[u8; 32]> = cur
             .member_ids()
@@ -526,6 +686,13 @@ impl AgoraState {
         *cur = candidate;
         let (epoch, members) = (cur.epoch(), cur.len());
         drop(cur);
+        // Inside the decision, so a slot recreated for this root after a
+        // prune can never read a floor this commit has not yet raised.
+        if let Some(fence) = fence {
+            fence.advance(epoch);
+        }
+        #[cfg(test)]
+        self.stage(Stage::Committed);
 
         {
             let mut installed = self
@@ -548,6 +715,124 @@ impl AgoraState {
             epoch,
             members,
             removed,
+        }
+    }
+
+    /// The door's staged intake (join-ceremony plan 2, steps 5 to 9, as the
+    /// run's vehicle: the plan is not approved). `now` is the door's ONE
+    /// clock sample; `submitter` is the handshake-proven endpoint.
+    ///
+    /// 5. One coherent read under the decision lock: a detached or empty slot
+    ///    refuses; byte-identical bytes answer "already current" only if the
+    ///    installed set names the submitter.
+    /// 6. Decode. 7. The early epoch check against the installed epoch and
+    ///    the floor, on the payload's epoch BEFORE the root's signature is
+    ///    verified (deviation from the plan's order: `proxenos-mesh-cert`
+    ///    exposes no signature-only check, and this run may not edit it). A
+    ///    forged epoch can only refuse its own submission, with the same
+    ///    refusal: never an answer. But it is a TIMING signal: a holder of a
+    ///    valid paid voucher for the root, with no root signature, is refused
+    ///    BEFORE any signature work when its epoch is at or below the
+    ///    installed epoch (or below the floor), and AFTER the signature check
+    ///    otherwise, so by trying epochs it can learn the installed epoch and
+    ///    the floor. Under plan 2's order only root-signed bytes reach this
+    ///    comparison. The signal's size is unmeasured; accepted for this
+    ///    run's vehicle only.
+    /// 8. The standing verification at `now` (version, authority, the root's
+    ///    signature, revocation, every certificate, duplicate bindings); the
+    ///    resulting set must name the submitter. That set is the one step 9
+    ///    commits: nothing re-verifies it.
+    /// 9. The decision, serialized with installs, re-evaluation and pruning:
+    ///    still registered and FILLED; identical bytes take step 5's rule;
+    ///    otherwise strictly above the installed epoch and not below the
+    ///    floor, then commit. The door never fills an empty slot.
+    pub(crate) fn door_gate(
+        &self,
+        bytes: &[u8],
+        submitter: [u8; 32],
+        fence: &SlotFence<'_>,
+        now: u64,
+    ) -> DoorDecision {
+        use DoorRefusal as R;
+        use prost::Message as _;
+        // Step 5.
+        {
+            let _decision = self.install.lock().unwrap_or_else(PoisonError::into_inner);
+            if !fence.registered() {
+                return DoorDecision::Refused(R::SlotDetached);
+            }
+            let set = self.shared.read().unwrap_or_else(PoisonError::into_inner);
+            if set.is_empty() {
+                return DoorDecision::Refused(R::EmptySlot);
+            }
+            let installed = self
+                .installed
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            if installed.bytes.as_deref() == Some(bytes) {
+                return if set.contains(&submitter) {
+                    DoorDecision::AlreadyCurrent
+                } else {
+                    DoorDecision::Refused(R::CurrentNotNamed)
+                };
+            }
+        }
+        // Steps 6-7.
+        let Ok(snapshot) = SignedSnapshot::decode(bytes) else {
+            return DoorDecision::Refused(R::Decode);
+        };
+        let Ok(payload) = SnapshotPayload::decode(snapshot.payload.as_slice()) else {
+            return DoorDecision::Refused(R::Decode);
+        };
+        let installed_epoch = self.epoch();
+        if payload.epoch < fence.floor() || payload.epoch <= installed_epoch {
+            return DoorDecision::Refused(R::EarlyEpoch);
+        }
+        // Step 8.
+        let Ok(candidate) =
+            AuthorizedSet::from_snapshot(&snapshot, self.coord.authority(), now, self.policy)
+        else {
+            return DoorDecision::Refused(R::Verify);
+        };
+        if !candidate.contains(&submitter) {
+            return DoorDecision::Refused(R::NotNamed);
+        }
+        // Step 9.
+        #[cfg(test)]
+        self.stage(Stage::BeforeDecision);
+        let _decision = self.install.lock().unwrap_or_else(PoisonError::into_inner);
+        if !fence.registered() {
+            return DoorDecision::Refused(R::FinalDetached);
+        }
+        #[cfg(test)]
+        self.stage(Stage::InDecision);
+        let same_bytes = self
+            .installed
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .bytes
+            .as_deref()
+            == Some(bytes);
+        let cur = self.shared.write().unwrap_or_else(PoisonError::into_inner);
+        if cur.is_empty() {
+            return DoorDecision::Refused(R::FinalEmpty);
+        }
+        if same_bytes {
+            return if cur.contains(&submitter) {
+                DoorDecision::AlreadyCurrent
+            } else {
+                DoorDecision::Refused(R::FinalCurrentNotNamed)
+            };
+        }
+        if candidate.epoch() < fence.floor() || candidate.epoch() <= cur.epoch() {
+            return DoorDecision::Refused(R::FinalEpoch);
+        }
+        match self.commit(cur, candidate, bytes, DOOR_SOURCE_PLACEHOLDER, Some(fence)) {
+            InstallOutcome::Installed { epoch, removed, .. } => {
+                DoorDecision::Installed { epoch, removed }
+            }
+            // `commit` only ever reports `Installed`.
+            _ => DoorDecision::Refused(R::FinalEpoch),
         }
     }
 

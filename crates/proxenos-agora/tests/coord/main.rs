@@ -32,6 +32,9 @@ use tokio_util::sync::CancellationToken;
 /// The byzantion/10.5a local twin — a REAL entitlement-gated relay. Rides this
 /// binary rather than its own (the consolidation direction above) and reuses
 /// the helpers below.
+mod door;
+mod door_measure;
+mod door_run;
 mod local_twin;
 mod path_open_spin;
 mod relay_liveness;
@@ -94,15 +97,22 @@ fn relay_journal(captured: &Captured) -> Vec<String> {
     lines
 }
 
-/// No line names the loopback client address or any of `ids`, as a hex
-/// prefix (iroh's short form included) or as a `[u8]` debug array: the
-/// fixture VALUES, never field names.
-fn assert_names_none(lines: &[String], ids: &[&[u8]]) {
+/// The values a journal line must not carry for a client: the loopback
+/// address, and each of `ids` as a hex prefix (iroh's short form included)
+/// and as a `[u8]` debug array. The fixture VALUES, never field names.
+pub(crate) fn client_values(ids: &[&[u8]]) -> Vec<String> {
     let mut forbidden = vec!["127.0.0.1".to_string()];
     for value in ids {
         forbidden.push(proxenos_types::hex(value)[..10].to_string());
         forbidden.push(format!("{value:?}"));
     }
+    forbidden
+}
+
+/// No line names the loopback client address or any of `ids`
+/// ([`client_values`]).
+fn assert_names_none(lines: &[String], ids: &[&[u8]]) {
+    let forbidden = client_values(ids);
     for line in lines {
         for value in &forbidden {
             assert!(
@@ -172,7 +182,7 @@ fn set_from(bytes: &[u8], root_pub: &[u8]) -> AuthorizedSet {
     .unwrap()
 }
 
-fn secret(seed: u8) -> iroh::SecretKey {
+pub(crate) fn secret(seed: u8) -> iroh::SecretKey {
     iroh::SecretKey::from_bytes(&[seed; 32])
 }
 

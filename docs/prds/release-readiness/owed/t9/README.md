@@ -92,11 +92,11 @@
 
 <!-- owed/release-readiness/t9/44: unfiled -->
 
-<!-- owed/release-readiness/t9/45: unfiled -->
+**[45](./45-the-evidence-check-cannot-see-a-proof-a-later-change-voids.md)** The evidence check cannot see a proof a later change voids — Owed · hardening · cost.
 
 **[46](./46-store-close-may-return-with-its-files-still-open-on-windows.md)** `Store::close` can return on Windows with its SQLite files still open — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/47: unfiled -->
+**[47](./47-a-busy-slot-s-reclaim-has-no-bound.md)** A busy slot's reclaim has no bound — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/48: unfiled -->
 
