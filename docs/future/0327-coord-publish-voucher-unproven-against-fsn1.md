@@ -1,6 +1,17 @@
 # future/0327 — coord-publish's voucher path is unproven against the real fsn1
 
-> **Status:** Open
+> **Status:** Resolved
+> **Resolved:** release-readiness W3 (2026-11-13) — the attended check below ran once, typed by the
+> operator during W3's house re-root at the beta branch's pinned head `0b80ceda`: `coord-publish
+> fetch` through fsn1's entitlement-gated relay with the operator's cached voucher and
+> `--policy production` answered a verified `fetch newer` at epoch 2, after the relay admitted it.
+> Two deviations, neither bearing on admission: a debug build of the tool, and `--claim-epoch 1`
+> against an installed epoch of 2. The negative control, the same probe without `--voucher`, never
+> reached the coordinator (a bare dial timeout; fsn1's `entitlement_deny` was not read, so the
+> control alone does not show the refusal was the voucher's). The close rests on the positive
+> probe's result, which the check section names as sufficient. Evidence, in the W3 record's private evidence
+> files (sha256 prefixes): the probe's output `e4ecb1482d2c` and its command `32b2af0f7b6a`; the
+> negative control's output `0eb34e0e6a60` is kept as a record, not as discriminating evidence.
 > **Kind:** limitation
 > **Blocking:** **Gate RELEASE** of the release-readiness PRD (Appendix B, REL-9): before
 > `coord-publish` is relied on for an fsn1 revocation, one attended operator window proves its

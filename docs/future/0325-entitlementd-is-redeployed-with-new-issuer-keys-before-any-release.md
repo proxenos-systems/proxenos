@@ -88,6 +88,13 @@ source capacity" WARN, with the period the log covered. A timing attack on a sig
 needs many signatures, so a mint-volume anomaly is a security event, and it is recorded as
 one. No log is enabled for this read, and nothing is copied off the box.
 
+*2026-11-12: read on the box during W2. The log covered 2026-08-07T18:08:25Z to
+2026-11-12T19:23:07Z: 538 lines, 534 voucher mints, no anomaly. The copy in the operator's archive was counted right
+after copying, before the container was recreated, and had the same 538 lines. By the operator's later decision
+(rr-w2-plan-25) the stopped container's log was also copied to the operator's archive, beside the
+database archive and under its custody and end date, so the last clause above no longer holds for
+that log.*
+
 The record also states what the old deployment never kept:
 
 - No request's source address: the reverse proxy in front of it has no access log, and

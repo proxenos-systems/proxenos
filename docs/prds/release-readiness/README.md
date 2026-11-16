@@ -314,9 +314,13 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
   to R4b, a separate daemon PR alongside R4. Keep manual cache clearing in
   the cutover and rollback procedures. R4b is a scheduled track item, not
   an additional gate on W3 or release; its own Warrant and proofs apply.
-- **RR-Q02:** H6 gates the upload and its export declarations, not R2's
-  implementation, private integration or local archives. Until confirmed,
-  omit the exemption assertion; do not substitute an assumed manual answer.
+- **RR-Q02:** H6 gates a build reaching testers, not R2's implementation,
+  private integration, local archives or the upload. The operator answers
+  App Store Connect's export-compliance questions when it asks for them, before
+  any tester gets a build, and that outcome is H6's answer (rr-h6-1). The
+  exemption key stays out of the project; no answer is assumed in advance. If
+  the outcome is "documentation required", or the operator is unsure, no tester
+  gets the build until that is resolved, and counsel is asked.
   W2's cutover checks and distribution checks may run in separate sittings.
   W3 waits for the former; all distribution proofs remain owed before BETA.
   Preview/public release can wait for the operator's release decision.
@@ -426,7 +430,7 @@ Other tracks carry their own inventories in their PRDs.
 | Beta relay (agora-beta) | slots in RAM; `events.jsonl` with endpoint ids and root hashes | seats → the beta relay | RAM; the events file | RAM: process lifetime. Events file: the same rotation as production — H14 until R3 reads fsn1's setting |
 | TestFlight | tester identities, crash logs, feedback screenshots | device → Apple | Apple | Apple's policy; the app adds no analytics |
 | New sandbox fixtures | JWS for the refund and expired lifecycles | App Store Server API → the repository | `ee/crates/proxenos-entitlementd/tests/fixtures/appstore/` | Permanent; sandbox ids only, never a key |
-| Production DB archive | the throwaway rehearsal rows and the house comp row | box → the operator's archive | the operator's archive | Until RELEASE, then deleted |
+| Production DB archive | the throwaway rehearsal rows and the house comp row; the stopped container's log (rr-w2-plan-25) and three old compose files (copied at W2's step-7 cleanup; no ruling decided it), kept owner-only on the operator's Mac | box → the operator's archive | the operator's archive | Until RELEASE, then deleted |
 | Re-root identity map and rollback kits | verified old/new seat ids and public keys; old config, certs and snapshots; any existing local secrets stay local | coordinator and operator → each seat's local kit | operator notes and access-restricted per-seat files, never the repository | Keep through W4 and any rollback; then delete superseded kits and identity notes, retaining the redacted ceremony record |
 
 The entitlement database is not backed up today on either ring, and the host provider's backups and snapshots stay off; `ee/crates/proxenos-entitlementd/README.md` (Retention and deletion) says how a lost host is recovered (production before the first paid release: `owed/release-readiness/t13/73`).
@@ -665,8 +669,9 @@ The coordinator records two results. **Cutover readiness** requires steps
 refusal proof. Use a development-signed beta app and scratch root for the
 rehearsal if TestFlight is pending. Only this result gates W3.
 **Distribution readiness** requires step 3, step 5's actual purchase and
-step 6's refund/expiry result. H6 must be resolved before uploading or
-answering export declarations; Paid Apps must be Active for purchases.
+step 6's refund/expiry result. H6 is answered when App Store Connect asks,
+after the upload and before any tester gets a build; Paid Apps must be Active
+for purchases.
 Defer these checks to **W2b**, a separately scheduled attended follow-up,
 when either prerequisite is pending. Record each missing proof NOT PROVEN;
 all remain owed before BETA. A failed cutover check still blocks W3.
@@ -679,8 +684,8 @@ all remain owed before BETA. A failed cutover check still blocks W3.
 2. OP: the sandbox notification URL on the beta app record. AGENT: the
    `test-notification` round trip.
 3. OP: install the beta app from Xcode (development-signed), create a
-   scratch root, then, after H6 is resolved, upload the first archive and
-   install it from TestFlight on top. If deferred to W2b, preserve a
+   scratch root, then upload the first archive and, once H6 is answered for
+   it, install it from TestFlight on top. If deferred to W2b, preserve a
    development-signed scratch root for that comparison, or recreate one
    before the later upload. Keep it separate from the house root.
    AGENT records whether the root survives (H2). This is operator-only;
@@ -735,7 +740,8 @@ all remain owed before BETA. A failed cutover check still blocks W3.
    still answers 200. Then ⚠ OP revokes `GGX4Z26KZB` and deletes both of its
    homes.
 
-**W3 — the house re-root (~3 h in one sitting; starts by D − 8 ≈ 2026-11-13,
+**W3 — the house re-root (planned as ~3 h in one sitting; as run, two sittings on 2026-11-13
+and 2026-11-14; starts by D − 8 ≈ 2026-11-13,
 the re-mint's owed-by is D − 7 ≈ 2026-11-14).**
 Requires W2's recorded cutover-readiness PASS; its deferred distribution
 checks do not gate this private ceremony. The house phone runs a
@@ -853,10 +859,13 @@ R2 owns `PrivacyInfo.xcprivacy` (UserDefaults reason `CA92.1`),
 brand-color AppIcon/AppIconBeta placeholders until operator art arrives,
 archive/export and build-number scripting, and 0061: bind only the newest
 unfinished transaction per originalTransactionId and finish the rest.
-H6 gates setting `ITSAppUsesNonExemptEncryption = NO` and uploading, not
-merging this implementation. The operator supplies counsel's answer; the
-coordinator assigns the confirmed declaration and any required documentation
-before the upload. Keep it absent while unconfirmed.
+H6 gates a build reaching testers, not merging this implementation.
+`ITSAppUsesNonExemptEncryption` stays out of the project: the operator answers
+App Store Connect's export-compliance questions when it asks for them, before
+any tester gets a build, and the outcome is H6's answer (rr-h6-1). The
+uploading session records each answer and the outcome; "documentation required"
+holds the build from every tester until that is resolved, and returns to the
+arbiter.
 
 **R4b voucher guard** owns `future/0215`, a separate READY PR to main from
 its own worktree, alongside R4. Reuse token decoding, cache removal and
@@ -1186,8 +1195,10 @@ whether Ruling 0 and the one-way rulings gate RELEASE as a new REL-11.
 Mostly operator work. Switch the production rail on (the production ASC key,
 `APPSTORE_ENV=production`, the production notification URL); App Review
 (listing, screenshots from T3's pass, review notes including the sandbox
-purchase path); privacy nutrition labels; export compliance (H6, confirmed by
-counsel); the DSA trader declaration; **AGPL and the App Store** — every
+purchase path); privacy nutrition labels; export compliance (H6: the
+operator's answers to App Store Connect's questions, before any tester gets a
+build; counsel only if documentation is required or in doubt); the DSA trader
+declaration; **AGPL and the App Store** — every
 Swift file is `AGPL-3.0-only`, and the licensing S3 session's Apple counsel
 group must answer before submission; the real-money
 refund-before-first-bind arm, which is the definitive proof BETA-3 may leave
@@ -1259,8 +1270,8 @@ NOT PROVEN.
   integrate; W2's local rehearsal, comp-backed relay proof and Mac/production
   checks proceed. W2b owns upload/H2 and purchase/refund proofs once their
   prerequisites are met. R6 cannot open BETA without those results; W3
-  needs the separate cutover-readiness PASS. No unconfirmed exemption or
-  manual export answer bypasses H6.
+  needs the separate cutover-readiness PASS. No exemption key in the project,
+  and no answer assumed in advance, bypasses H6 (rr-h6-1).
 - **H2 is false** (a TestFlight install cannot read a development build's
   keychain items). Noticed at W2 step 3 (W2b if deferred), on the beta app
   id. Bound: testers start fresh from TestFlight; the tester notice says so.
@@ -1306,7 +1317,7 @@ None of these can be settled from the tree. Each names where it is measured.
 | H3 | Keychain items survive deleting the app. | W1 (only if the installed app's id equals the new production id) |
 | H4 | TestFlight's renewal cadence differs from the ~5-minute sandbox-tester cadence. | W2 step 5 (0061) |
 | H5 | Apple's sandbox can issue a refund for the refund-before-first-bind arm. | W2 step 6 |
-| H6 | The app qualifies for the export exemption key. | Before upload |
+| H6 | The operator's export-compliance answers need no documentation. | Before a build reaches testers |
 | H7 | Upload validation refuses an app with no icon or no privacy manifest. | the first upload (R2 ships both regardless) |
 | H8 | An internal TestFlight needs no privacy labels and no DSA declaration. | W1 |
 | H9 | agora starts with a zero-member boot snapshot (the code only warns). | R3 |
@@ -1315,8 +1326,9 @@ None of these can be settled from the tree. Each names where it is measured.
 | H13 | The desktop updater gets a 404 from the private repository's releases. | the first tester install |
 | H14 | fsn1's events-file rotation matches production's. | R3 |
 
-H6 is counsel's confirmation of `ITSAppUsesNonExemptEncryption = NO`;
-its answer gates that assertion and upload, not R2's merge. H2/H4/H5 are
+H6 is the outcome of the operator's answers to App Store Connect's
+export-compliance questions (rr-h6-1); it gates a build reaching testers, not
+R2's merge. The exemption key stays out of the project. H2/H4/H5 are
 measured at W2b if their distribution steps were deferred.
 
 (H10 — a second proxd on one seat — is withdrawn: the tree shows it would
@@ -1392,8 +1404,8 @@ queued head. Sub-PR merges into integration are coordinated separately.
 | W4 / general beta onboarding | Recorded retirement horizon / all BETA criteria, respectively | W4 verifies retirement before deleting recovery materials; neither a date nor W2's upload alone opens BETA |
 
 R4b may start with R4 in wave 1; its READY PR lands on main independently.
-W2b waits for H6 and Paid Apps, then completes every deferred distribution
-check. It can follow W3; that does not release the beta gate early.
+W2b uploads the build, waits for H6's answer and for Paid Apps, then completes
+every deferred distribution check. It can follow W3; that does not release the beta gate early.
 
 | Wave | Builders (one worktree and branch each) | The operator, in parallel |
 |---|---|---|

@@ -1,0 +1,78 @@
+# owed/release-readiness/t13/85 — no outside tester's mesh is composed while a company machine can hold its coordinator's capability key
+
+> **Status:** Owed
+> **Kind:** hardening
+> **Owed-because:** later-phase
+> **Blocking:** **Gate BETA, outside distribution** (operator ruling rr-compose-path-3, 2026-11-12;
+> the line itself rr-compose-path-4): no outside tester's mesh is composed, hand-held first testers
+> included, unless the coordinator's capability key is made and destroyed on the tester's own machine
+> and never reaches a company machine. Internal testing is not gated; does not gate W3.
+> **Filed:** 2026-11-12 — proxenos-cf, from the operator's ruling rr-compose-path-3 of 2026-11-12
+> (its last clause confirmed the same day) on a finding of the phone-compose design session; number
+> assigned by proxenos-cf
+
+## The rule
+
+No outside tester's mesh is composed, hand-held first testers included, unless the coordinator's
+capability key is made and destroyed on the tester's own machine and never reaches a company
+machine.
+
+## The gap
+
+- **A mesh on a Proxenos relay names the relay's coordinator as an ordinary member**
+  (`docs/prds/byzantion/phase-10-billing-and-subscription.md:1382-1385`;
+  `owed/release-readiness/t13/83`). That text treats the membership as transport admission only.
+- **A member that holds a capability key can sign its own request envelope.** A serving seat checks
+  that the issuer is a member and that the grant wrapped in the envelope covers the operation
+  (`crates/proxenos-daemon/src/a2a.rs:149-173`; clause 5, `crates/proxenos-kernel/src/a2a.rs:13-19`).
+  The operations this reaches include a seat's audit-log read, its pool read, and local inference on
+  a seat that serves it. So the coordinator is "transport admission only" exactly when nobody holds a
+  capability secret for it. Read from the code, and RUN on mac-dev against a real proxd by the
+  phone-compose host spike (its spike branch at commit `8c40dc00`,
+  `spikes/phone-compose/tests/loopback.rs`; dialled on loopback, the throwaway seat bound all
+  interfaces, gated only by admission), as demonstrations, not pins: a member's own envelope is
+  served the seat's audit log.
+- **The secret alone is not enough, and the relay holds the rest.** The holder must also connect
+  from an endpoint the seat admits as a member; the seat tears down any other
+  (`crates/proxenos-mesh/src/supervisor.rs:3176-3187`). The envelope's issuer is not tied to the
+  connecting peer (`crates/proxenos-mesh-cert/src/envelope.rs:409-414`: no presenter argument;
+  `crates/proxenos-daemon/src/a2a.rs:135-153`: the peer is used only for a deny's attribution). The coordinator's transport key lives on the relay, so the relay operator has
+  such an endpoint. The exposure is therefore the company, or whoever compromises the relay,
+  holding the coordinator's capability secret. Grant enforcement on or off makes no difference to
+  the audit-log read: the spike ran it with enforcement off AND on, the latter with NO grant set
+  installed; a run with a root-signed grant set installed is not run. The same run showed the
+  issuer is not tied to the connection: one member's envelope was served over another member's
+  connection (`owed/release-readiness/t13/89`).
+- **Such a read is recorded, not prevented.** Each served audit read appends `mesh.a2a_served` to
+  the serving seat's own chain, fail-closed, naming the issuer device and endpoint
+  (`crates/proxenos-daemon/src/a2a.rs:247-275`). That is a detection fact, not a protection.
+- **The assisted path does not guarantee that today.** `mesh-root compose-request --new <petname>`
+  takes exactly one of `--mint` (it generates the new member's keys into `--artifacts` on the
+  composing machine) or `--adopt` (the keys must already be there); either way the secrets sit on
+  the composing machine (`spikes/iroh-mesh/src/compose_keys.rs:85-91`, `:144-160`, at beta-2
+  `bcd2b08d`; `spikes/iroh-mesh/src/bin/mesh_root.rs:28-30`, `:98-99`, `:265-275` at
+  `0b80ceda`). For an outside tester composed on a company machine, the coordinator's capability
+  secret would sit on that machine. That would give a company machine the means to read a tester's audit log, which the
+  zero-data-retention posture rules out.
+
+Nothing is exposed today: no outside tester's mesh exists, and the test mesh's copy of the beta
+coordinator's keys was removed from the composing Mac on 2026-11-11.
+
+## What is owed
+
+1. Until the phone-compose design's mechanism is ruled (its question on the relay coordinator's
+   capability key), any outside tester's mesh follows the rule above.
+   *2026-11-13: that question is ruled (operator ruling rr-compose-q4-1): the target is a
+   coordinator with no capability key, the made-and-discarded key the fallback if the plan's
+   survey finds a blocker. The rule above still holds until the chosen mechanism ships
+   (rr-compose-path-3).*
+2. Close when the mechanism in use leaves the coordinator's capability secret on no machine but the
+   tester's own, with a test that proves it discriminates: either the coordinator holds no
+   capability key at all (the target, rr-compose-q4-1), or, as the fallback, the composer makes the
+   key on the tester's own machine and keeps no secret half. A coordinator that already holds a key
+   cannot be converted in place, so a mesh with one stays under the rule above.
+
+## Related
+
+- `owed/release-readiness/t13/83`: adding a member needs its private keys on the composing machine.
+- Operator rulings rr-compose-path-1, -2, -3, -4 and rr-compose-q4-1 (the rulings ledger and its fragments).

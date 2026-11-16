@@ -32,13 +32,15 @@ Maintainer notes (stripped from agent context; visible on Read):
 `docs/prds/gortyn/`); phase-8 = Windows fleet-SSH parity, the key-holding Windows
 seat (verdict MET with stated deviations, `M8.5.jsonl`; mjolnir keeps LAN `:22`).
 Release readiness (PR #519) is next.
-Fleet at epoch 31 / grant seq 13 / 5 members (the 2026-09-30 trim moved frigg
-and fulla to the iPad test mesh, `tools/fleet/test-mesh.md`, and retired the
-stale `mac` seat), proxd seats loopback-only behind the mesh (the Windows seats
-still answer on :22); enforcement `on` at mac-dev and odin-dev — STANDING — off
-elsewhere, so the certs-only re-mint before the certs lapse 2026-11-21 (owed by
-~2026-11-14; the standing grants and K_U 2026-12-20) is load-bearing: under
-`on` a lapse is a silent git outage in sandboxes.
+Fleet re-rooted 2026-11-13/14 (release-readiness W3) to epoch 2 / grant seq 1 /
+5 members (the 2026-09-30 trim moved frigg and fulla to the iPad test mesh,
+`tools/fleet/test-mesh.md`, and retired the stale `mac` seat), proxd seats
+loopback-only behind the mesh (the Windows seats still answer on :22);
+enforcement `on` at mac-dev and odin-dev — STANDING — off elsewhere, so the
+next re-mint before the certs lapse 2027-02-11 is load-bearing, and the
+standing grants and K_U, carried onto the new root with their windows, lapse
+first, 2026-12-20 (the Windows seat's re-issue, with a live signature check, is
+owed t6/05): under `on` a lapse is a silent git outage in sandboxes.
 
 Registered audit kinds total **61**; workspace version **0.31.0** (the
 gortyn/phase-8 close). Closed phases:

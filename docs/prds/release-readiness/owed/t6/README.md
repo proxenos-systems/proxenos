@@ -12,7 +12,7 @@
 
 **[04](./04-an-unconfirmed-hcs-stop-is-reported-as-stopped.md)** An unconfirmed HCS stop is reported as stopped — Owed · defect · minor · fix-optimization.
 
-<!-- owed/release-readiness/t6/05: unfiled -->
+**[05](./05-the-windows-seats-carried-signing-record-is-re-issued-before-it-lapses.md)** the Windows seat's carried signing record is re-issued before it lapses, with one served signature — Owed · deferred-refinement · later-phase.
 
 <!-- owed/release-readiness/t6/06: unfiled -->
 
