@@ -98,7 +98,7 @@
 
 <!-- owed/release-readiness/t9/47: unfiled -->
 
-<!-- owed/release-readiness/t9/48: unfiled -->
+**[48](./48-a-request-with-a-capability-key-the-certificate-shim-refuses-is-approved-then-fails-at-sign.md)** a request with a capability key the certificate shim refuses is approved, then fails at sign — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/49: unfiled -->
 
