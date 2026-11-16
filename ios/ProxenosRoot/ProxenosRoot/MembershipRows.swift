@@ -75,7 +75,7 @@ struct NewMemberSummary: View {
                 Text(NewMemberCopy.endpointLine(endpointIDHex))
                     .font(.footnote.monospaced())
                     .foregroundStyle(.secondary)
-                if let key = capabilityPubkeyHex, !key.isEmpty {
+                if let key = capabilityPubkeyHex {
                     // The key's short form, monospaced like the "capability
                     // key added" row.
                     Text(NewMemberCopy.capabilityLine(key))

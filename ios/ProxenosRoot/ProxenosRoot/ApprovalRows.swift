@@ -38,13 +38,6 @@ struct ApprovalRows: View {
         model.baseline?.petnames?[uuid] ?? "…\(uuid.suffix(12))"
     }
 
-    /// The identity detail line: uuid fragment + confirmation words (the
-    /// human cross-surface check; absent for a transition-era name-shaped
-    /// identifier, which has no canonical words).
-    private func identityDetail(_ uuid: String) -> String {
-        MemberRow.identityDetail(uuid)
-    }
-
     @ViewBuilder
     private var diffRows: some View {
         // The refusals the engine will enforce, shown at import — a loud
@@ -80,7 +73,7 @@ struct ApprovalRows: View {
             ForEach(diff.removed) { member in
                 MemberRow(
                     marker: "−", name: displayName(member.name),
-                    detail: identityDetail(member.name), color: .red)
+                    detail: MemberRow.identityDetail(member.name), color: .red)
             }
             ForEach(diff.keyChanged, id: \.uuid) { change in
                 VStack(alignment: .leading, spacing: 2) {
@@ -317,7 +310,7 @@ struct ApprovalRows: View {
             NewMemberSummary(
                 reenrollmentOf: row.continuityOfUUID.map(displayName),
                 enrollsAs: row.index < model.allocatedNewUUIDs.count
-                    ? identityDetail(model.allocatedNewUUIDs[row.index]) : nil,
+                    ? MemberRow.identityDetail(model.allocatedNewUUIDs[row.index]) : nil,
                 endpointIDHex: row.endpointIDHex,
                 capabilityPubkeyHex: row.capabilityPubkeyHex)
             if row.index < model.editedPetnames.count {
@@ -335,7 +328,7 @@ struct ApprovalRows: View {
                         verbatim: "Proposed name “\(collision.petname)” is already borne by "
                             + (collision.isTombstone
                                 ? "RETIRED member " : "current member ")
-                            + identityDetail(collision.uuid)
+                            + MemberRow.identityDetail(collision.uuid)
                             + " — legitimate if intended (e.g. odin-old beside odin); "
                             + "edit above otherwise.")
                     .font(.footnote)

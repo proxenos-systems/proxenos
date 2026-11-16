@@ -47,14 +47,18 @@ private struct GlyphCounting: TextRenderer {
     }
 }
 
-/// The Form row's text column on the narrowest phone this screen is laid
-/// out for (320 pt less the row's insets, as the other layout checks), at
-/// the largest text sizes, where lines break inside words.
-private let columnWidth: CGFloat = 320 - 64
-private let sizes: [DynamicTypeSize] = [.accessibility1, .accessibility5]
+/// The Form row's text column (the phone's width less the row's insets, as
+/// the other layout checks), on the narrowest phone this screen is laid out
+/// for and on a common wide one, at the default text size and the two large
+/// ones, where lines break inside words.
+private let phoneWidths: [CGFloat] = [320, 393]
+private let sizes: [DynamicTypeSize] = [.large, .accessibility1, .accessibility5]
 
 @MainActor
-private func counted(_ model: CeremonyModel, _ size: DynamicTypeSize) -> GlyphTally {
+private func counted(
+    _ model: CeremonyModel, _ size: DynamicTypeSize, phoneWidth: CGFloat
+) -> GlyphTally {
+    let columnWidth = phoneWidth - 64
     let tally = GlyphTally()
     let renderer = ImageRenderer(
         content: VStack(alignment: .leading) { ApprovalRows(model: model) }
@@ -383,24 +387,28 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
 }
 
 struct ApprovalScreenGlyphs {
-    /// THE RULE: on every row type, at 320 pt and the largest text sizes,
-    /// no glyph is ADDED to the text (no drawn glyph without a character of
-    /// its own), and no text is CUT (no layout truncated: a cut draws an
-    /// ellipsis and drops characters). Every case also shows the sign
-    /// button, the validity line and the grant plane's own rows.
+    /// THE RULE: on every row type, at 320 and 393 pt and at the default
+    /// and the largest text sizes, no glyph is ADDED to the text (no drawn
+    /// glyph without a character of its own), and no text is CUT (no layout
+    /// truncated: a cut draws an ellipsis and drops characters). Every case
+    /// also shows the sign button, the validity line and the grant plane's
+    /// own rows.
     @MainActor
     @Test func noRowShowsAGlyphItsValueDoesNotHold() throws {
         for (name, model, shows) in cases() {
             #expect(shows(model), "\(name): the fixture does not show its row")
-            for size in sizes {
-                let drawn = counted(model, size)
-                #expect(drawn.draws > 0, "\(name), \(size): nothing was drawn")
-                #expect(
-                    drawn.added == 0,
-                    "\(name), \(size): \(drawn.added) glyph(s) added over \(drawn.draws) texts")
-                #expect(
-                    drawn.truncated == 0,
-                    "\(name), \(size): \(drawn.truncated) of \(drawn.draws) texts cut")
+            for width in phoneWidths {
+                for size in sizes {
+                    let drawn = counted(model, size, phoneWidth: width)
+                    let at = "\(name), \(Int(width)) pt, \(size)"
+                    #expect(drawn.draws > 0, "\(at): nothing was drawn")
+                    #expect(
+                        drawn.added == 0,
+                        "\(at): \(drawn.added) glyph(s) added over \(drawn.draws) texts")
+                    #expect(
+                        drawn.truncated == 0,
+                        "\(at): \(drawn.truncated) of \(drawn.draws) texts cut")
+                }
             }
         }
     }
@@ -452,6 +460,62 @@ struct ApprovalRowSources {
     static func localizedSites(in source: String) -> [String] {
         let chars = Array(source)
         func isIdentifier(_ c: Character) -> Bool { c.isLetter || c.isNumber || c == "_" }
+        // The index just past the string literal starting at `start` (its
+        // opening `#`s or quote), or nil when no literal starts there. It
+        // reads the whole literal, so no quote inside one is taken for its
+        // end: escapes (an escaped backslash included), raw strings `#"…"#`
+        // with their own `\#` escapes, multi-line `"""` literals, and
+        // interpolations holding literals of their own.
+        func stringEnd(_ start: Int) -> Int? {
+            var i = start
+            var hashes = 0
+            while i < chars.count, chars[i] == "#" {
+                hashes += 1
+                i += 1
+            }
+            guard i < chars.count, chars[i] == "\"" else { return nil }
+            let multiLine = i + 2 < chars.count && chars[i + 1] == "\"" && chars[i + 2] == "\""
+            let quotes = multiLine ? 3 : 1
+            i += quotes
+            while i < chars.count {
+                if chars[i] == "\\" {
+                    var j = i + 1
+                    var escapeHashes = 0
+                    while j < chars.count, chars[j] == "#", escapeHashes < hashes {
+                        escapeHashes += 1
+                        j += 1
+                    }
+                    guard escapeHashes == hashes, j < chars.count else {
+                        i += 1
+                        continue
+                    }
+                    if chars[j] == "(" {
+                        var depth = 1
+                        j += 1
+                        while j < chars.count, depth > 0 {
+                            if chars[j] == "\"" || chars[j] == "#", let end = stringEnd(j) {
+                                j = end
+                                continue
+                            }
+                            if chars[j] == "(" { depth += 1 } else if chars[j] == ")" { depth -= 1 }
+                            j += 1
+                        }
+                        i = j
+                    } else {
+                        i = j + 1
+                    }
+                    continue
+                }
+                if chars[i] == "\"", i + quotes + hashes <= chars.count,
+                    chars[i..<(i + quotes)].allSatisfy({ $0 == "\"" }),
+                    chars[(i + quotes)..<(i + quotes + hashes)].allSatisfy({ $0 == "#" })
+                {
+                    return i + quotes + hashes
+                }
+                i += 1
+            }
+            return chars.count
+        }
         var found: [String] = []
         var index = 0
         while index < chars.count {
@@ -471,28 +535,27 @@ struct ApprovalRowSources {
             // (a call's parentheses, an array, a closure), false for
             // grouping parentheses.
             var frames: [Bool] = []
-            var inString = false
             var literalOutsideCalls = false
             while cursor < chars.count {
                 let c = chars[cursor]
-                if c == "\"" && chars[cursor - 1] != "\\" {
-                    if !inString && !frames.contains(true) { literalOutsideCalls = true }
-                    inString.toggle()
-                } else if !inString {
-                    if c == "(" {
-                        var back = cursor - 1
-                        while back >= open, chars[back] == " " { back -= 1 }
-                        let call = back >= open
-                            && (isIdentifier(chars[back]) || ")]?!>".contains(chars[back]))
-                        frames.append(call)
-                    } else if c == "[" || c == "{" {
-                        frames.append(true)
-                    } else if ")]}".contains(c) {
-                        if frames.isEmpty { break }
-                        frames.removeLast()
-                    } else if c == "," && frames.isEmpty {
-                        break
-                    }
+                if c == "\"" || c == "#", let end = stringEnd(cursor) {
+                    if !frames.contains(true) { literalOutsideCalls = true }
+                    cursor = end
+                    continue
+                }
+                if c == "(" {
+                    var back = cursor - 1
+                    while back >= open, chars[back] == " " { back -= 1 }
+                    let call = back >= open
+                        && (isIdentifier(chars[back]) || ")]?!>".contains(chars[back]))
+                    frames.append(call)
+                } else if c == "[" || c == "{" {
+                    frames.append(true)
+                } else if ")]}".contains(c) {
+                    if frames.isEmpty { break }
+                    frames.removeLast()
+                } else if c == "," && frames.isEmpty {
+                    break
                 }
                 cursor += 1
             }
@@ -530,12 +593,22 @@ struct ApprovalRowSources {
             #"Text(flag ? "+" : "~")"#, #"Text(("grouped"))"#, #"Button("Sign") { }"#,
             #"Toggle("Agree", isOn: $on)"#, #"Section("Ceremony") { }"#,
             #"TextField("Petname", text: $name)"#,
+            // A literal at the top level after a string the old end test
+            // misread: an escaped backslash at its end, a raw string with
+            // a quote inside, a multi-line literal, and an interpolation
+            // holding a literal.
+            #"Text(f("C:\\") + "suffix")"#, ##"Text(f(#"a"b"#) + "suffix")"##,
+            "Text(f(\"\"\"\n\"quoted\"\n\"\"\") + \"suffix\")",
+            #"Text(f("\(g("x"))") + "suffix")"#,
         ]
         let verbatim = [
             #"Text(verbatim: "LAN-only")"#, #"Text(name)"#, #"Label("New" as String, systemImage: "x")"#,
             #"Text(helper(value, prefix: "\(label): "))"#, #"Label { Text(verbatim: "x") } icon: { }"#,
             #"Toggle(isOn: $on) { Text(verbatim: "Agree") }"#, #"Button { } label: { Text(verbatim: "x") }"#,
             #"TextField("Petname" as String, text: $name)"#, #"MyText("not a SwiftUI title")"#,
+            // The same string shapes inside a call, with nothing after them.
+            #"Text(verbatim: "C:\\")"#, ##"Text(verbatim: #"a"b"#)"##,
+            "Text(verbatim: \"\"\"\n\"quoted\"\n\"\"\")", #"Text(verbatim: "\(g("x"))")"#,
         ]
         for sample in localized {
             #expect(Self.localizedSites(in: sample).count == 1, "should flag: \(sample)")
