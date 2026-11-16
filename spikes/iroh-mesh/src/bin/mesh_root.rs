@@ -346,7 +346,25 @@ fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
     }
 }
 
+/// The relay input rule, refused at compose before anything is read or
+/// written: `proxenos_mesh_cert::relay_entry_input_error`, the one rule mint,
+/// the phone's decode and the app's composer also apply, so a request this
+/// composer writes is one the phone will decode and mint will sign. The
+/// entry is named by position and its value is never echoed (a look-alike
+/// or invisible character must not reach the terminal that reports it).
+fn check_relays(relays: &[(String, String, Option<String>)]) -> anyhow::Result<()> {
+    for (index, (name, url, region)) in relays.iter().enumerate() {
+        if let Some(reason) =
+            proxenos_mesh_cert::relay_entry_input_error(name, url, region.as_deref().unwrap_or(""))
+        {
+            anyhow::bail!("--relay {}: {reason}", index + 1);
+        }
+    }
+    Ok(())
+}
+
 fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
+    check_relays(&args.relays)?;
     let snapshot_bytes = std::fs::read(&args.installed)
         .map_err(|e| anyhow::anyhow!("read {}: {e}", args.installed.display()))?;
     let snapshot = installed_members(&snapshot_bytes)?;
@@ -877,7 +895,77 @@ fn provision_shape_ok(from_request: bool, devices: usize, device_extras: bool) -
 
 #[cfg(test)]
 mod tests {
-    use super::{Args, provision, provision_shape_ok, write_new_file};
+    use super::{Args, check_relays, provision, provision_shape_ok, write_new_file};
+
+    fn relay(name: &str, url: &str, region: Option<&str>) -> (String, String, Option<String>) {
+        (
+            name.to_string(),
+            url.to_string(),
+            region.map(str::to_string),
+        )
+    }
+
+    /// Every relay installed in a snapshot today composes.
+    #[test]
+    fn compose_accepts_every_installed_relay() {
+        check_relays(&[
+            relay(
+                "fsn1",
+                "https://fsn1.relay.proxenos.systems",
+                Some("eu-fsn1"),
+            ),
+            relay(
+                "hel1",
+                "https://hel1.relay.proxenos.systems",
+                Some("eu-hel1"),
+            ),
+            relay(
+                "usw1-1",
+                "https://usw1-1.relay.beta.proxenos.systems",
+                Some("us-west"),
+            ),
+            relay("fsn1", "https://fsn1.relay.proxenos.systems", None),
+        ])
+        .unwrap();
+    }
+
+    /// The relay input rule refuses at compose, by position, naming the fix
+    /// and never echoing the value.
+    #[test]
+    fn compose_refuses_a_relay_the_input_rule_refuses() {
+        let fsn1 = "https://fsn1.relay.proxenos.systems";
+        let cases = [
+            (
+                relay("fsn1", "https://fsn1.relay.pr\u{43e}xenos.systems", None),
+                "--relay 2: url is not in its canonical spelling; \
+                 use \"https://fsn1.relay.xn--prxenos-bjg.systems\"",
+            ),
+            (
+                relay("fsn1", "https://fsn1.relay.prox\u{200b}enos.systems", None),
+                "--relay 2: url is not in its canonical spelling; use \"https://fsn1.relay.proxenos.systems\"",
+            ),
+            (
+                relay("f\u{455}n1", fsn1, None),
+                "--relay 2: name is not in the grant-id grammar",
+            ),
+            (
+                relay("fsn1", fsn1, Some("EU fsn1")),
+                "--relay 2: region is not in the grant-id grammar",
+            ),
+        ];
+        for (bad, want) in cases {
+            let input = [
+                relay("hel1", "https://hel1.relay.proxenos.systems", None),
+                bad,
+            ];
+            let err = check_relays(&input).unwrap_err().to_string();
+            assert!(
+                err.starts_with(want),
+                "{err:?} does not start with {want:?}"
+            );
+            assert!(err.is_ascii(), "{err:?}");
+        }
+    }
 
     /// A genesis request over one real key pair (the composer's shape).
     fn genesis_request(dir: &std::path::Path) -> std::path::PathBuf {
