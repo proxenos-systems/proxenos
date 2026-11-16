@@ -7,9 +7,9 @@
 // (Display Zoom on the narrowest supported phones, the width
 // ApprovalCopyLayout also checks), 375 pt (iPhone SE 3rd generation: 750 px
 // at scale 2 in its simulator profile) and 393 pt, at the default text size
-// and at .accessibility1. The relay rows are rendered too, as PNGs only:
-// they still cut their address to one line. PNGs (320 and 393 pt) are
-// written only when PROXENOS_SNAPSHOT_DIR is set (armed by
+// and at .accessibility1. The relay rows are rendered too, and
+// RelayRowLayout checks that their lines wrap rather than cut. PNGs (320
+// and 393 pt) are written only when PROXENOS_SNAPSHOT_DIR is set (armed by
 // ios/tools/simulator-tests.sh); the layout checks always run.
 
 import SwiftUI
@@ -253,6 +253,10 @@ struct MembershipRowLayout {
     }
 }
 
+/// The typesetting language the approval screen sets on these rows
+/// (ApprovalRows), so a PNG shows what the screen shows.
+private let screenLanguage = Locale.Language(identifier: ApprovalRows.typesettingLanguageIdentifier)
+
 struct MembershipRowSnapshots {
     @MainActor
     @Test(.enabled(if: snapshotDir != nil))
@@ -263,7 +267,9 @@ struct MembershipRowSnapshots {
             for size in sizes {
                 for (name, row) in membershipRows() {
                     let image = try #require(
-                        rendered(row.padding(16), width: width - 64 + 32, size: size),
+                        rendered(
+                            row.padding(16).typesettingLanguage(screenLanguage),
+                            width: width - 64 + 32, size: size),
                         "\(name) rendered nothing")
                     let png = try #require(image.pngData(), "\(name) has no PNG")
                     let sizeName = size == .large ? "default" : "ax1"
@@ -273,7 +279,9 @@ struct MembershipRowSnapshots {
                 }
                 for (name, row) in relayRows() {
                     let image = try #require(
-                        rendered(row.padding(16), width: width - 64 + 32, size: size),
+                        rendered(
+                            row.padding(16).typesettingLanguage(screenLanguage),
+                            width: width - 64 + 32, size: size),
                         "\(name) rendered nothing")
                     let png = try #require(image.pngData(), "\(name) has no PNG")
                     let sizeName = size == .large ? "default" : "ax1"
@@ -292,18 +300,77 @@ struct MembershipRowSnapshots {
 /// region, as authorized and as a change from one to the other. (The
 /// decoder admits a path and bounds no length, so no address is "the
 /// widest".)
-@MainActor
-private func relayRows() -> [(String, AnyView)] {
+private let relayCases: [(name: String, title: String, detail: String, color: Color)] = {
     let fsn1 = "https://fsn1.relay.proxenos.systems"
     let beta = "https://usw1-1.relay.beta.proxenos.systems"
     return [
-        ("authorized-fsn1", AnyView(RelayRow(
-            title: "Relay authorized — fsn1", detail: fsn1 + "  (eu-fsn1)", color: .green))),
-        ("authorized-beta", AnyView(RelayRow(
-            title: "Relay authorized — usw1-1", detail: beta + "  (us-west)", color: .green))),
-        ("changed", AnyView(RelayRow(
-            title: "Relay changed — usw1-1", detail: fsn1 + " → " + beta, color: .orange))),
+        ("authorized-fsn1", "Relay authorized — fsn1", fsn1 + "  (eu-fsn1)", .green),
+        ("authorized-beta", "Relay authorized — usw1-1", beta + "  (us-west)", .green),
+        ("changed", "Relay changed — usw1-1", fsn1 + " → " + beta, .orange),
     ]
+}()
+
+@MainActor
+private func relayRows() -> [(String, AnyView)] {
+    relayCases.map { ($0.name, AnyView(RelayRow(title: $0.title, detail: $0.detail, color: $0.color))) }
+}
+
+struct RelayRowLayout {
+    /// A relay row shows its title and its address whole: the address, with
+    /// its region, and a changed relay's old address, arrow and new address.
+    /// Until this commit, the address was held to one line and cut in the
+    /// middle; read from the renders of that code, the beta relay showed 36
+    /// of its 53 characters at 393 pt and the default size, and 14 at 320 pt
+    /// and .accessibility1, where the changed row also showed 14 of its 80
+    /// (the old address's first 7, the new one's last 7, the arrow gone).
+    /// At 320 pt, at .accessibility1 (the largest size the renders use) and
+    /// .accessibility5 (the largest Dynamic Type size), each line, as
+    /// written, is wider than the row (checked first, so wrapping is
+    /// distinguishable there), and the row must be TALLER than its twin with
+    /// a one-character value on that line, and taller still with the value
+    /// doubled. Any line limit or fixed height that cuts the real value cuts
+    /// the doubled one too, leaving the two the same height, and fails here;
+    /// so does a cut the view makes to the string.
+    @MainActor
+    @Test func aRelayRowShowsEveryLineWhole() throws {
+        let rowWidth: CGFloat = 320 - 64
+        for size in [DynamicTypeSize.accessibility1, .accessibility5] {
+            func height(_ title: String, _ detail: String) throws -> CGFloat {
+                try #require(
+                    rendered(
+                        RelayRow(title: title, detail: detail, color: .orange),
+                        width: rowWidth, size: size)
+                ).size.height
+            }
+            func wider(_ line: String, _ font: Font) throws -> Bool {
+                try #require(
+                    rendered(Text(verbatim: line).font(font), width: nil, size: size)
+                ).size.width > rowWidth
+            }
+            for relay in relayCases {
+                let full = try height(relay.title, relay.detail)
+                let lines: [(String, String, Font, CGFloat, CGFloat)] = [
+                    ("the address", relay.detail, .footnote.monospaced(),
+                     try height(relay.title, "a"),
+                     try height(relay.title, relay.detail + " " + relay.detail)),
+                    ("the title", relay.title, .body,
+                     try height("a", relay.detail),
+                     try height(relay.title + " " + relay.title, relay.detail)),
+                ]
+                for (what, line, font, twin, doubled) in lines {
+                    #expect(
+                        try wider(line, font),
+                        "\(relay.name), \(size): \(what) does not need to wrap at \(rowWidth) pt")
+                    #expect(
+                        full > twin,
+                        "\(relay.name), \(size): \(what): the row is \(full) pt tall, its twin \(twin) pt: the line is cut, not wrapped")
+                    #expect(
+                        doubled > full,
+                        "\(relay.name), \(size): \(what): the row is \(full) pt tall, with the value doubled \(doubled) pt: the line is cut, not wrapped")
+                }
+            }
+        }
+    }
 }
 
 /// A name a request supplies reaches these rows: a proposed petname is

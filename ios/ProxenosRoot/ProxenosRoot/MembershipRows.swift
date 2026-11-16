@@ -115,8 +115,6 @@ struct RelayRow: View {
                 Text(detail)
                     .font(.footnote.monospaced())
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
             }
         }
     }

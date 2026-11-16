@@ -23,6 +23,9 @@ import Testing
 private final class GlyphTally: @unchecked Sendable {
     var draws = 0
     var added = 0
+    /// Texts whose layout was cut (a line limit, a fixed height): the
+    /// text system drew an ellipsis and dropped characters.
+    var truncated = 0
 }
 
 private struct GlyphCounting: TextRenderer {
@@ -40,6 +43,7 @@ private struct GlyphCounting: TextRenderer {
         }
         tally.draws += 1
         tally.added += glyphs - Set(indices).count
+        if layout.isTruncated { tally.truncated += 1 }
     }
 }
 
@@ -57,7 +61,12 @@ private func counted(_ model: CeremonyModel, _ size: DynamicTypeSize) -> GlyphTa
             .textRenderer(GlyphCounting(tally: tally))
             .environment(\.dynamicTypeSize, size)
             .environment(\.colorScheme, .light)
-            .frame(width: columnWidth, alignment: .leading))
+            .frame(width: columnWidth, alignment: .leading)
+            // Height fixed to the content: with an open height the renderer
+            // first lays each Text out on one line to measure it, and that
+            // pass reads as truncated though the drawn text is whole
+            // (measured: same image size either way).
+            .fixedSize(horizontal: false, vertical: true))
     renderer.scale = 1
     _ = renderer.uiImage
     return tally
@@ -222,8 +231,9 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
         admissionRecord("adm-superconductivity-new"),
         egressRecord("egr-unchanged", host: relayHost),
         egressRecord("egr-added", host: "added." + relayHost),
-        // A non-ASCII host: the alarm-coloured row (an AttributedString)
-        // and its warning row.
+        // A non-ASCII host (invented, like every host here under
+        // .example): the alarm-coloured row (an AttributedString) and its
+        // warning row.
         egressRecord("egr-nonascii", host: "api.supercönductivity-laboratory.example"),
         signingRecord("sign-superconductivity"),
         dynamicEgressRecord("egr-dynamic-internationalization"),
@@ -373,12 +383,11 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
 }
 
 struct ApprovalScreenGlyphs {
-    /// THE RULE, as far as glyphs go: on every row type, at 320 pt and the
-    /// largest text sizes, no glyph is ADDED to the text: no drawn glyph
-    /// without a character of its own. It does not see a cut (a truncated
-    /// line draws an ellipsis and drops characters; the wrap checks pin
-    /// that). Every case also shows the sign button, the validity line and
-    /// the grant plane's own rows.
+    /// THE RULE: on every row type, at 320 pt and the largest text sizes,
+    /// no glyph is ADDED to the text (no drawn glyph without a character of
+    /// its own), and no text is CUT (no layout truncated: a cut draws an
+    /// ellipsis and drops characters). Every case also shows the sign
+    /// button, the validity line and the grant plane's own rows.
     @MainActor
     @Test func noRowShowsAGlyphItsValueDoesNotHold() throws {
         for (name, model, shows) in cases() {
@@ -389,6 +398,9 @@ struct ApprovalScreenGlyphs {
                 #expect(
                     drawn.added == 0,
                     "\(name), \(size): \(drawn.added) glyph(s) added over \(drawn.draws) texts")
+                #expect(
+                    drawn.truncated == 0,
+                    "\(name), \(size): \(drawn.truncated) of \(drawn.draws) texts cut")
             }
         }
     }
