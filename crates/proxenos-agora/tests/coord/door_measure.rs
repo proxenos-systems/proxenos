@@ -29,13 +29,10 @@ use proxenos_ipc::{IrohTransport, MeshConn, MeshTransport};
 use proxenos_mesh_cert::{CertPayload, MeshRoot, RelayEntry};
 
 use crate::door::*;
+use crate::secret;
 
 fn out(what: &str, figure: impl std::fmt::Display) {
     println!("R2MEASURE|{what}|{figure}");
-}
-
-fn hex(b: &[u8]) -> String {
-    b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
 fn unhex(s: &str) -> Vec<u8> {
@@ -275,12 +272,10 @@ async fn door_box_child_body() {
     let coord = rig.coordinator(Posture::default()).await;
     let mut generation = DoorGen::bind(&rig, max_conns).await;
     let door_t = generation.transport.clone();
-    let other = MeshRoot::generate();
     std::fs::write(dir.join("token"), &rig.token).unwrap();
     std::fs::write(dir.join("authority"), rig.root.root_public_sec1()).unwrap();
     std::fs::write(dir.join("current"), &rig.snap1).unwrap();
     std::fs::write(dir.join("older"), snapshot_of(&rig.root, 0, 2, true, false)).unwrap();
-    let _ = other;
     std::fs::write(dir.join("bad-signature"), bad_signature(&rig.root, 9, 45)).unwrap();
     std::fs::write(
         dir.join("big-unnamed"),
@@ -289,7 +284,7 @@ async fn door_box_child_body() {
     .unwrap();
     println!(
         "READY {} {} {} {}",
-        hex(&door_t.local_id()),
+        proxenos_types::hex(&door_t.local_id()),
         door_t.bound_sockets()[0],
         coord.bound_sockets()[0],
         std::process::id()
@@ -497,11 +492,22 @@ impl Child_ {
     fn stop(mut self) {
         drop(self.stdin);
         let _ = self.child.wait();
-        let _ = self.dir.path();
     }
 }
 
+/// These instruments read macOS's `sysctl` keys and `ps time=` format: on
+/// another OS they would record blanks or whole-second CPU with nothing
+/// flagging it, so they refuse to run there instead.
+fn macos_only() {
+    assert_eq!(
+        std::env::consts::OS,
+        "macos",
+        "this instrument reads macOS sysctl and ps; port it before running it elsewhere"
+    );
+}
+
 fn sample_pid(pid: u32) -> (u64, f64) {
+    macos_only();
     let o = Command::new("ps")
         .args(["-o", "rss=,time=", "-p", &pid.to_string()])
         .output()
@@ -519,6 +525,7 @@ fn sample_pid(pid: u32) -> (u64, f64) {
 
 /// The host and its load at the time (for the report).
 fn host_line() {
+    macos_only();
     let uname = Command::new("uname").arg("-a").output().unwrap();
     let load = Command::new("sysctl")
         .args(["-n", "vm.loadavg"])

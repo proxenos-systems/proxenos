@@ -366,9 +366,8 @@ impl MeshSlot {
     /// members the new set removed; it never fills, so `slot_filled` cannot
     /// follow.
     pub(crate) fn door_offer(&self, bytes: &[u8], submitter: [u8; 32], now: u64) -> DoorDecision {
-        if self.detached() {
-            return DoorDecision::Refused(crate::door::DoorRefusal::NoSlot);
-        }
+        // No early "detached" check: the gate's step 5 reads it under the
+        // decision lock, so a pruned slot is counted once, as `SlotDetached`.
         let decision = self.state.door_gate(bytes, submitter, &self.fence(), now);
         if matches!(decision, DoorDecision::Installed { .. }) {
             self.wake.notify_one();
@@ -2035,13 +2034,31 @@ mod tests {
             slot.ratchet(1);
         }
 
-        /// Prune never waits on a slot's decision. Run from inside a
-        /// decision (the decision's own thread, which holds the decision
-        /// lock), it returns at once without detaching the slot, so the
-        /// commit lands in a registered slot, and the next prune detaches
-        /// it. No timing is assumed: a prune that waited on the decision lock
-        /// could never return here (std's `Mutex::lock` does not return when
-        /// the calling thread holds the lock), so the test hangs or panics.
+        /// How long a prune started inside a decision may take to return.
+        /// The correct path never waits (it skips a slot whose decision lock
+        /// is held), so tens of seconds hold at any load seen on the
+        /// mac-dev box; a prune that waits never returns while the decision
+        /// is held, and the pin fails by its own assertion instead of the
+        /// runner's timeout.
+        pub(super) const PRUNE_PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
+
+        /// Run `f` (a prune, then whatever follows it) on its own thread
+        /// while the calling decision holds the decision lock, and return its
+        /// result, or fail naming the block. A blocked thread is left behind
+        /// (the test process exits).
+        pub(super) fn off_thread<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send(f());
+            });
+            rx.recv_timeout(PRUNE_PATIENCE)
+                .expect("prune blocked on a slot mid-decision")
+        }
+
+        /// Prune never waits on a slot's decision. Started on another thread
+        /// while a decision holds the decision lock, it returns without
+        /// detaching the slot, so the commit lands in a registered slot, and
+        /// the next prune detaches it.
         pub(super) fn prune_skips_mid(decide: impl FnOnce(&Arc<MeshSlot>, &MeshRoot) -> bool) {
             let reg = Arc::new(registry());
             let root = MeshRoot::generate();
@@ -2054,14 +2071,17 @@ mod tests {
             let inside: Arc<Mutex<Seen>> = Arc::default();
             let out = inside.clone();
             once(&slot, Stage::InDecision, move || {
-                let pruned = pruner.prune(NOW);
-                *out.lock().unwrap() = Some((pruned, kept.detached()));
+                let (pruner, kept) = (pruner.clone(), kept.clone());
+                *out.lock().unwrap() = Some(off_thread(move || {
+                    let pruned = pruner.prune(NOW);
+                    (pruned, kept.detached())
+                }));
             });
             assert!(decide(&slot, &root), "the decision committed");
             assert_eq!(
                 inside.lock().unwrap().take(),
                 Some((vec![], false)),
-                "a prune inside the decision returned, pruned nothing, and left the slot registered"
+                "a prune during the decision returned, pruned nothing, and left the slot registered"
             );
             assert!(!slot.detached(), "the commit landed in a registered slot");
             assert_eq!(reg.prune(NOW).len(), 1, "the next prune detaches it");
@@ -2152,10 +2172,11 @@ mod tests {
             });
         }
         /// One tenant's decision never stalls another tenant's admission:
-        /// from inside a publish decision on one mesh's slot, a prune runs
-        /// and a member of ANOTHER mesh is still admitted. A prune that
-        /// waited on the decision lock would hold the registry write lock
-        /// here and never return (the same thread holds the decision).
+        /// while a publish decision on one mesh's slot holds its decision
+        /// lock, a prune and then an admission of a member of ANOTHER mesh
+        /// run on another thread and return. A prune that waited on the
+        /// decision lock would hold the registry write lock until the
+        /// decision ended, and the admission behind it with it.
         #[test]
         fn prune_does_not_block_admission_during_a_decision() {
             let reg = Arc::new(registry());
@@ -2168,8 +2189,11 @@ mod tests {
             let admitted = Arc::new(Mutex::new(None));
             let (pruner, out) = (reg.clone(), admitted.clone());
             once(&slot, Stage::InDecision, move || {
-                pruner.prune(T0);
-                *out.lock().unwrap() = Some(pruner.any_admits(&tenant, T0));
+                let pruner = pruner.clone();
+                *out.lock().unwrap() = Some(off_thread(move || {
+                    pruner.prune(T0);
+                    pruner.any_admits(&tenant, T0)
+                }));
             });
             let bytes = snap(&root, 2, &[(member, OTHER, until)]);
             assert!(matches!(
@@ -2503,6 +2527,25 @@ mod tests {
             );
             assert_eq!(slot.state.epoch(), 1);
             assert_eq!(floor(&reg, &slot), 1);
+        }
+
+        /// A slot pruned before the door reaches it is refused at step 5 and
+        /// counted as `SlotDetached`, the one label for that condition.
+        #[test]
+        fn a_slot_pruned_before_the_door_is_refused_as_detached() {
+            let reg = Arc::new(registry());
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
+            prunable(&slot);
+            assert_eq!(reg.prune(NOW).len(), 1);
+            let bytes = snap(&root, 2, &[(sub, SUB, until), (other, OTHER, until)]);
+            assert_eq!(
+                slot.door_offer(&bytes, sub, T0),
+                DoorDecision::Refused(R::SlotDetached)
+            );
+            assert_eq!(slot.state.epoch(), 1);
         }
 
         #[test]

@@ -680,26 +680,13 @@ async fn leg_journal_under_the_relay_filter() {
         lines.iter().any(|l| l.contains("plain-HTTP relay")),
         "control: the capture sees the relay's own lines"
     );
-    let forbidden = [
-        ("127.0.0.1", "127.0.0.1".to_string()),
-        (
-            "joiner id",
-            proxenos_types::hex(&id(JOINER_SEED))[..10].to_string(),
-        ),
-        (
-            "member id",
-            proxenos_types::hex(&id(MEMBER_SEED))[..10].to_string(),
-        ),
-        (
-            "door id",
-            proxenos_types::hex(&id(DOOR_SEED))[..10].to_string(),
-        ),
-    ];
+    let (joiner, member, door_id) = (id(JOINER_SEED), id(MEMBER_SEED), id(DOOR_SEED));
+    let forbidden = crate::client_values(&[&joiner, &member, &door_id]);
     let mut hits = Vec::new();
     for line in &lines {
-        for (what, value) in &forbidden {
+        for value in &forbidden {
             if line.contains(value.as_str()) {
-                hits.push(format!("{what}: {line}"));
+                hits.push(format!("{value}: {line}"));
             }
         }
     }

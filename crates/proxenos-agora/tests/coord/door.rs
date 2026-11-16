@@ -43,7 +43,7 @@ use tokio_util::sync::CancellationToken;
 
 use proxenos_mesh::coord::{CoordRequest, CoordResponse, read_frame, write_frame};
 
-use crate::{PATIENCE, fetch, set_from, snapshot_bytes};
+use crate::{PATIENCE, fetch, secret, set_from, snapshot_bytes};
 
 /// A coordinator round trip that reports failure instead of panicking.
 pub(crate) async fn try_request(
@@ -77,10 +77,6 @@ pub(crate) const JOINER_SEED: u8 = 0x22;
 pub(crate) const COORD_DEV: &str = "00000000-0000-4000-8000-0000000000c0";
 pub(crate) const MEMBER_DEV: &str = "00000000-0000-4000-8000-0000000000a1";
 pub(crate) const JOINER_DEV: &str = "00000000-0000-4000-8000-0000000000f1";
-
-pub(crate) fn secret(seed: u8) -> iroh::SecretKey {
-    iroh::SecretKey::from_bytes(&[seed; 32])
-}
 
 pub(crate) fn id(seed: u8) -> [u8; 32] {
     *secret(seed).public().as_bytes()
@@ -637,24 +633,28 @@ async fn every_door_refusal_is_one_identical_answer() {
 }
 
 /// The bound's permit and the read deadline are released on every exit
-/// path: with a bound of ONE, each refusal kind, a deadline expiry and both
-/// answers run in sequence, the permit is back after each, and the next
-/// connection is served. Over the bound, the refusal is the same answer.
+/// path. Two doors, each with a bound of ONE, so nothing races a deadline:
+/// - the first, with a read deadline no submission here can reach, holds its
+///   permit for a silent connection while a second submitter gets the same
+///   refusal over the bound; the silent client then closes, the permit comes
+///   back, and each refusal kind and both answers run in sequence with the
+///   permit back after each;
+/// - the second, with a short deadline and nothing else connecting, closes a
+///   silent connection at the deadline with the same refusal and frees its
+///   permit.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_bound_and_the_deadline_are_released_on_every_exit_path() {
     let mut rig = Rig::start().await;
     let posture = Posture::default();
-    let deadline = Duration::from_millis(600);
+    let bounds = |read_deadline| DoorBounds {
+        request_cap: 16 * 1024,
+        read_deadline,
+        max_conns: 1,
+    };
+    // Far past any dial, handshake or submission on a loaded box: the first
+    // door's deadline never fires during this test.
     let (door_t, door) = rig
-        .door(
-            Form::OwnKey,
-            posture,
-            DoorBounds {
-                request_cap: 16 * 1024,
-                read_deadline: deadline,
-                max_conns: 1,
-            },
-        )
+        .door(Form::OwnKey, posture, bounds(Duration::from_secs(600)))
         .await;
     let hints = door_t.bound_sockets();
     let door_id = door_t.local_id();
@@ -663,7 +663,7 @@ async fn the_bound_and_the_deadline_are_released_on_every_exit_path() {
     let token = rig.token.clone();
     let snap2 = rig.snap2();
 
-    // A connection that sends nothing holds the one permit until the deadline.
+    // A connection that sends nothing holds the one permit.
     let silent: Arc<dyn MeshConn> = Arc::from(
         joiner
             .dial(door_id, &hints, PLACEHOLDER_ALPN)
@@ -674,7 +674,7 @@ async fn the_bound_and_the_deadline_are_released_on_every_exit_path() {
         wait_permits(&door, 0).await,
         "the silent connection holds the permit"
     );
-    // Over the bound: the same refusal, while the silent one waits.
+    // Over the bound: the same refusal, while the silent one is held.
     assert_eq!(
         submit(
             &member,
@@ -686,22 +686,11 @@ async fn the_bound_and_the_deadline_are_released_on_every_exit_path() {
         the_refusal(),
         "over the bound"
     );
-    let started = Instant::now();
-    let cause = tokio::time::timeout(PATIENCE, silent.closed())
-        .await
-        .unwrap();
-    assert_eq!(
-        cause,
-        CloseCause::Peer {
-            code: u64::from(REFUSAL_CODE),
-            reason: vec![]
-        },
-        "the deadline's refusal is the same answer"
-    );
-    assert!(started.elapsed() < deadline + Duration::from_secs(2));
+    // The silent client gives up: the permit comes back.
+    silent.close(0, b"");
     assert!(
         wait_permits(&door, 1).await,
-        "the deadline released the permit"
+        "a client's close released the permit"
     );
 
     let paths: Vec<(&str, Vec<u8>, &IrohTransport, Reply)> = vec![
@@ -745,6 +734,34 @@ async fn the_bound_and_the_deadline_are_released_on_every_exit_path() {
         );
     }
     assert_eq!(door.counters().refused(DoorRefusal::OverBound), 1);
+    door_t.endpoint().close().await;
+
+    // The second door: its deadline, with nothing else connecting.
+    let (door_t, door) = rig
+        .door(Form::OwnKey, posture, bounds(Duration::from_millis(600)))
+        .await;
+    let hints = door_t.bound_sockets();
+    let silent: Arc<dyn MeshConn> = Arc::from(
+        joiner
+            .dial(door_id, &hints, PLACEHOLDER_ALPN)
+            .await
+            .expect("dial the second door"),
+    );
+    let cause = tokio::time::timeout(PATIENCE, silent.closed())
+        .await
+        .expect("the read deadline closed the silent connection");
+    assert_eq!(
+        cause,
+        CloseCause::Peer {
+            code: u64::from(REFUSAL_CODE),
+            reason: vec![]
+        },
+        "the deadline's refusal is the same answer"
+    );
+    assert!(
+        wait_permits(&door, 1).await,
+        "the deadline released the permit"
+    );
     assert_eq!(door.counters().refused(DoorRefusal::Unread), 1);
     rig.stop().await;
 }
