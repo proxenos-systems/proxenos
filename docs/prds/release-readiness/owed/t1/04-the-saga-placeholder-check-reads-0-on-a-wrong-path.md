@@ -1,9 +1,10 @@
 # owed/release-readiness/t1/04 — The W2 saga placeholder check reads its pass value on a wrong path
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** later-phase
 > **Filed:** 2026-11-05 — PR #817's review (run 42162201654, finding 8), rr-beta2-sync builder
+> **Fixed:** PR #820 (2026-11-07) — merged at `d04b9e0f` (the date is UTC); the operator's ruled fix (rr-beta2-sync-13), the first candidate in the approved wording (rr-w3-ceremony-fixes-1): `docs/beta/operator-runbook.md`'s saga line runs a `Test-Path -LiteralPath … -PathType Leaf` guard that prints `MISSING` on a wrong path, and counts only on a present file (`e16a8563`); deviation: the filed premise was wrong through `win-pwsh` (the old line printed nothing and exited 1, not `0`), corrected in the dated note below with the title kept as filed; proof: shown on mjolnir, read-only, PowerShell 5.1.26100.9711 through `win-pwsh`, 2026-11-06: the guard printed `MISSING` on a missing path and `0` on the seat's real `config.toml`, and the old line printed nothing on the missing path; saga's PowerShell version was not read; no pin: a manual runbook line, and its run is its evidence.
 
 *The severity (low), whether this gates W2, the runbook wording and the fix are the operator's calls, pending; low is the filer's proposal.*
 

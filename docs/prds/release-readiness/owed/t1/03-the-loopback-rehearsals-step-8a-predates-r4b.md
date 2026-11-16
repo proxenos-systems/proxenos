@@ -1,9 +1,10 @@
 # owed/release-readiness/t1/03 — The loopback rehearsal's step 8a still expects the old root's voucher to be admitted
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** later-phase
 > **Filed:** 2026-11-05 — PR #817 (the beta-2 ← main sync), rr-beta2-sync builder
+> **Fixed:** PR #820 (2026-11-07) — merged at `d04b9e0f` (the date is UTC); the operator's ruled fix (rr-beta2-sync-13), the first three candidates: `tools/reroot/rehearse-loopback.sh` step 8a asserts R4b's outcome (the seat's WARN that the cached relay voucher is not presented at the first bind, agora's `missing voucher` deny, the withheld voucher removed, no admission in slot A or B), 8b asserts the slot-B admission with the A voucher withheld and then gone from the cache, and `cleanup()` removes the socket base with `rmdir` only (`f8f8af0f`, `ce6a9e34`, `e8a70a23`); the runbook's §8 step 3 and §15 step 8 and the PRD's W3 paragraph are rewritten from the re-measurement in the operator-approved wording (rr-w3-ceremony-fixes-1, -7, -8; `6dc86390`, `9e9f76db`); deviations: the pre-R4b old-slot admission is stated only with the entitlement service unreachable, a condition the first approved sentences had dropped (`9e9f76db`), and the fourth candidate (classify every prose-sweep hit) has no record in the tree, so it is not claimed; proof: the rehearsal on `e8a70a23` (tree `c79b24a4`), mac-dev, 2026-11-06 16:37 PST, PASS steps 1–11, 39 OK lines, no socket dir left (`../../results/transcripts/T1-03/rehearsal-e8a70a23.txt`), where the pre-fix rig failed at 8a in all three runs of 2026-11-05 (the gap below); no splice: a manual rig, and its run is its evidence.
 
 *The severity (medium), whether this gates W3 (the arbiter recommends it does), the runbook wording and the fix are the operator's calls, pending; medium is the filer's proposal.*
 
