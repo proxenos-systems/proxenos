@@ -379,19 +379,20 @@ struct ContentView: View {
             // authorized", never as member churn. The ceiling binds whose
             // infrastructure may observe connection metadata.
             ForEach(diff.relaysAdded) { relay in
-                relayRow(
-                    "Relay authorized — \(relay.name)",
-                    relay.url + (relay.region.map { "  (\($0))" } ?? ""),
-                    .green)
+                RelayRow(
+                    title: "Relay authorized — \(relay.name)",
+                    detail: relay.url + (relay.region.map { "  (\($0))" } ?? ""),
+                    color: .green)
             }
             ForEach(diff.relaysRemoved) { relay in
-                relayRow("Relay de-authorized — \(relay.name)", relay.url, .red)
+                RelayRow(
+                    title: "Relay de-authorized — \(relay.name)", detail: relay.url, color: .red)
             }
             ForEach(diff.relayChanged, id: \.name) { change in
-                relayRow(
-                    "Relay changed — \(change.name)",
-                    "\(change.old.url) → \(change.new.url)",
-                    .orange)
+                RelayRow(
+                    title: "Relay changed — \(change.name)",
+                    detail: "\(change.old.url) → \(change.new.url)",
+                    color: .orange)
             }
             if model.request?.relays.isEmpty == true {
                 // The explicit LAN-only banner: an EMPTY requested ceiling
@@ -613,23 +614,6 @@ struct ContentView: View {
                     Image(systemName: "person.crop.circle.badge.questionmark")
                         .foregroundStyle(.orange)
                 }
-            }
-        }
-    }
-
-    /// A relay-ceiling event — its own visual vocabulary (antenna, worded
-    /// title), deliberately unlike the member rows.
-    private func relayRow(_ title: String, _ detail: String, _ color: Color) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Image(systemName: "antenna.radiowaves.left.and.right")
-                .foregroundStyle(color)
-            VStack(alignment: .leading) {
-                Text(title)
-                Text(detail)
-                    .font(.footnote.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
             }
         }
     }

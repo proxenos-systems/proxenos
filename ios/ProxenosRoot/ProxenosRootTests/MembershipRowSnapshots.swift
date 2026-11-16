@@ -7,9 +7,10 @@
 // (Display Zoom on the narrowest supported phones, the width
 // ApprovalCopyLayout also checks), 375 pt (iPhone SE 3rd generation: 750 px
 // at scale 2 in its simulator profile) and 393 pt, at the default text size
-// and at .accessibility1. PNGs (320 and 393 pt) are written only when
-// PROXENOS_SNAPSHOT_DIR is set (armed by ios/tools/simulator-tests.sh); the
-// layout checks always run.
+// and at .accessibility1. The relay rows are rendered too, as PNGs only:
+// they still cut their address to one line. PNGs (320 and 393 pt) are
+// written only when PROXENOS_SNAPSHOT_DIR is set (armed by
+// ios/tools/simulator-tests.sh); the layout checks always run.
 
 import SwiftUI
 import Testing
@@ -270,9 +271,39 @@ struct MembershipRowSnapshots {
                         to: dir.appendingPathComponent(
                             "membership-\(name)-\(Int(width))-\(sizeName).png"))
                 }
+                for (name, row) in relayRows() {
+                    let image = try #require(
+                        rendered(row.padding(16), width: width - 64 + 32, size: size),
+                        "\(name) rendered nothing")
+                    let png = try #require(image.pngData(), "\(name) has no PNG")
+                    let sizeName = size == .large ? "default" : "ax1"
+                    try png.write(
+                        to: dir.appendingPathComponent(
+                            "relay-\(name)-\(Int(width))-\(sizeName).png"))
+                }
             }
         }
     }
+}
+
+/// The relay rows as the screen builds them, from addresses the repository
+/// already uses: the decoder tests' fsn1 relay, and the beta relay of
+/// docs/beta/seat-config.toml and tools/fleet/test-mesh.md, each with its
+/// region, as authorized and as a change from one to the other. (The
+/// decoder admits a path and bounds no length, so no address is "the
+/// widest".)
+@MainActor
+private func relayRows() -> [(String, AnyView)] {
+    let fsn1 = "https://fsn1.relay.proxenos.systems"
+    let beta = "https://usw1-1.relay.beta.proxenos.systems"
+    return [
+        ("authorized-fsn1", AnyView(RelayRow(
+            title: "Relay authorized — fsn1", detail: fsn1 + "  (eu-fsn1)", color: .green))),
+        ("authorized-beta", AnyView(RelayRow(
+            title: "Relay authorized — usw1-1", detail: beta + "  (us-west)", color: .green))),
+        ("changed", AnyView(RelayRow(
+            title: "Relay changed — usw1-1", detail: fsn1 + " → " + beta, color: .orange))),
+    ]
 }
 
 /// A name a request supplies reaches these rows: a proposed petname is

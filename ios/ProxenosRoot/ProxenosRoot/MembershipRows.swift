@@ -97,3 +97,27 @@ struct NewMemberSummary: View {
         }
     }
 }
+
+/// A relay-ceiling event on the approval screen — its own visual
+/// vocabulary (antenna, worded title), deliberately unlike the member rows.
+/// Plain values in, so a test can render it without the screen's model.
+struct RelayRow: View {
+    let title: String
+    let detail: String
+    let color: Color
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Image(systemName: "antenna.radiowaves.left.and.right")
+                .foregroundStyle(color)
+            VStack(alignment: .leading) {
+                Text(title)
+                Text(detail)
+                    .font(.footnote.monospaced())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+    }
+}
