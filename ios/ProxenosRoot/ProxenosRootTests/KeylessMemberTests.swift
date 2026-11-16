@@ -211,6 +211,13 @@ struct KeylessMemberTests {
         #expect(readd(row(endpoint.uppercased(), otherKey), keyed) == .replaced)
         #expect(readd(row(endpoint.uppercased(), Self.keyA), keyless) == .added)
         #expect(readd(row(endpoint, Self.keyA.uppercased()), keyed) == nil)
+        // The removed member's side, given in upper case: its endpoint still
+        // matches, and the same key in another case is still the same key.
+        let upperRemoved = CeremonyRequest.Member(
+            name: Self.uuidA, endpointIDHex: endpoint.uppercased(),
+            capabilityPubkeyHex: Self.keyA.uppercased())
+        #expect(readd(row(endpoint, nil), upperRemoved) == .dropped)
+        #expect(readd(row(endpoint, Self.keyA), upperRemoved) == nil)
         #expect(readd(row(endpoint, nil), keyless) == nil)
         #expect(readd(row(String(repeating: "cd", count: 32), nil), keyed) == nil)
         #expect(
