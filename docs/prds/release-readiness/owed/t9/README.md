@@ -80,7 +80,7 @@
 
 <!-- owed/release-readiness/t9/38: unfiled -->
 
-<!-- owed/release-readiness/t9/39: unfiled -->
+**[39](./39-a-new-members-endpoint-and-key-lines-two-line-limit-is-unpinned.md)** a two-or-more-line limit on a new member's endpoint and key lines is unpinned — Owed · limitation · later-phase.
 
 <!-- owed/release-readiness/t9/40: unfiled -->
 
