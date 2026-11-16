@@ -3340,7 +3340,24 @@ Capabilities above; this section covers the app + the distribution build.)
   key). Both are launch-defaults semantics — "applies at daemon restart" is
   stated in the UI, and the daemon gains no write RPC and no config re-read
   (`future/0045` records the live-reload upgrade + its triggers). No new
-  authority, no audit kind. Impl: `proxenos-daemon/src/config.rs`.
+  authority, no audit kind. Join, leave and daemon startup share exclusion
+  over the same state directory. Startup takes it before the first settings or
+  trust read and any mutable state preparation, and holds it for the daemon's
+  lifetime without a gap at store open. Join and leave hold it from their
+  checks through their mutations. A busy refusal precedes every mutation; the
+  person stops the daemon before either command. The base join refuses ANY
+  installed root, including the same root, and writes no config keys. The
+  commands refuse relative or non-default root or snapshot paths, and the
+  grant set's when the join places one. Leave removes only files proven
+  installed by the join and config keys the join wrote; absent or ambiguous
+  ownership evidence refuses before deletion. A snapshot or grant set replaced
+  at its recorded destination stays the join's while it verifies under the
+  recorded root; the root stays the join's only while its bytes are the
+  recorded root's. A pre-existing operator-managed file is never adopted or
+  deleted. The builder's ownership evidence must survive interruption and
+  later commands; its format and custody require their own explicit design
+  before deletion ships. With no such evidence, the fallback is refusal and
+  printed by-hand handling. Impl: `proxenos-daemon/src/config.rs`.
 - **Updater trust model: pinned pubkey, signed static manifest, downloads in
   the Rust core (v1.0/8.6).** `tauri-plugin-updater` verifies each update against
   the public key pinned in `tauri.conf.json` (`plugins.updater`); the endpoint is
