@@ -52,6 +52,10 @@ struct NewMemberSummary: View {
     /// different capability key, and how the key changes.
     var readd: (name: String, change: ReaddKeyChange)? = nil
 
+    /// The heading when the keys match no member: a re-added machine when
+    /// this entry re-adds a removed member's endpoint, else a new one.
+    var heading: String { NewMemberCopy.newMachineHeading(isReadd: readd != nil) }
+
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             Text(verbatim: "+")
@@ -66,7 +70,7 @@ struct NewMemberSummary: View {
                     .font(.callout)
                 } else {
                     Label(
-                        "New machine — keys match no current member" as String,
+                        heading,
                         systemImage: "plus.circle.fill")
                     .font(.callout.bold())
                 }

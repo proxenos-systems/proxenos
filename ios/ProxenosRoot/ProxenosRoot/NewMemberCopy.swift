@@ -20,6 +20,16 @@ enum NewMemberCopy {
         + "member's name for their audit logs, model lists or inference. It can "
         + "still connect as a member and use granted access."
 
+    /// The new-member row's heading when its keys match no member: a new
+    /// machine, or, when it re-adds the endpoint of a member the request
+    /// removes with a different key (the line below names that member),
+    /// a re-added one.
+    static func newMachineHeading(isReadd: Bool) -> String {
+        isReadd
+            ? "Re-added machine — endpoint matches a removed member"
+            : "New machine — keys match no current member"
+    }
+
     /// A new entry that re-adds the endpoint of a member the same request
     /// removes, with a different capability key (or none, or one where
     /// there was none): the key changes with no refusal and no continuity

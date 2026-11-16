@@ -213,6 +213,21 @@ struct KeylessMemberTests {
         #expect(readd(row(endpoint, Self.keyA.uppercased()), keyed) == nil)
         #expect(readd(row(endpoint, nil), keyless) == nil)
         #expect(readd(row(String(repeating: "cd", count: 32), nil), keyed) == nil)
+        #expect(
+            NewMemberCopy.newMachineHeading(isReadd: true)
+                == "Re-added machine — endpoint matches a removed member")
+        #expect(
+            NewMemberCopy.newMachineHeading(isReadd: false)
+                == "New machine — keys match no current member")
+        func summary(_ readd: (name: String, change: ReaddKeyChange)?) -> NewMemberSummary {
+            NewMemberSummary(
+                reenrollmentOf: nil, enrollsAs: nil, endpointIDHex: endpoint,
+                capabilityPubkeyHex: nil, readd: readd)
+        }
+        for change in [ReaddKeyChange.dropped, .replaced, .added] {
+            #expect(summary(("odin", change)).heading == NewMemberCopy.newMachineHeading(isReadd: true))
+        }
+        #expect(summary(nil).heading == NewMemberCopy.newMachineHeading(isReadd: false))
         let opening = "Same endpoint as odin, which this request removes. "
         #expect(
             NewMemberCopy.readdLine("odin", .dropped)
