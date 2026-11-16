@@ -96,7 +96,7 @@
 
 <!-- owed/release-readiness/t9/46: unfiled -->
 
-<!-- owed/release-readiness/t9/47: unfiled -->
+**[47](./47-a-busy-slot-s-reclaim-has-no-bound.md)** A busy slot's reclaim has no bound — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/48: unfiled -->
 

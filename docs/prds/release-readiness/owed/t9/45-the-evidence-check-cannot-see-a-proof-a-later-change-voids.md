@@ -22,7 +22,8 @@ L1 splice no longer applies. `evidence.mjs touched` reported 0 of 793 pins
 touched. The review found it; no check did.
 
 Counted at main on 2026-11-16: of the 14 owed items marked Fixed, the check
-watches every pin for 2; 11 cite a proof it sees only in part or not at all.
+watches every pin for 2; 11 cite a proof it sees only in part or not at all;
+1 claims no proof.
 Of 417 recorded splices that carry their own edit text (79 transcript edits
 and 338 patch files), 59 no longer apply to main (5 and 54). A splice that
 no longer applies is not itself a defect: a record's proof is of the code at
