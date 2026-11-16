@@ -147,6 +147,7 @@
 | rr-audit-read-1 | 2026-11-12 | Spent. Operator: owed t13/89's Blocking line: nothing for release; triaged at the release-readiness close; due before any mesh under one root can hold a member its owner does not control, other than a relay's coordinator. |
 | rr-addr-check-4 | 2026-11-12 | Operator: committed public-infrastructure addresses and the seats' private domain are not scrubbed piecemeal; one owed item, t13/86, gated on the repository going public, with no history rewrite. [§](#rr-addr-check-4--public-infrastructure-addresses-are-scrubbed-at-the-public-flip) |
 | rr-status-text-1 | 2026-11-15 | Spent. Operator: approved the wording of CLAUDE.md's Status sentence on the re-rooted fleet. |
+| rr-lane-e-delta-1 | 2026-11-15 | Spent. Arbiter: ruled on the delta review round of the release-readiness docs PR that carries this fragment: five fixes accepted as worded, two worded by the arbiter, and three findings left unchanged with reasons. |
 | rr-lane-e-r1-1 | 2026-11-15 | Spent. Arbiter: triaged the first review round of the release-readiness docs PR that carries this fragment: eight fixes accepted as worded, two changed, and one sentence of operator-approved text sent back to the operator. |
 | rr-h6-text-2 | 2026-11-15 | Operator: approved a replacement for the first sentence of RR-Q02 in the release-readiness PRD; it partly supersedes rr-h6-text-1. |
 | rr-h6-text-1 | 2026-11-15 | Partly superseded by rr-h6-text-2. Operator: approved the wording of RR-Q02 in the release-readiness PRD. |

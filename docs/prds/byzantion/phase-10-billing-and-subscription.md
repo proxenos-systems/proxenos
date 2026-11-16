@@ -1388,7 +1388,8 @@ the close commit green on all lanes.
 > grant.
 >
 > *2026-11-15 (a pointer, not a change to the close): narrowed by
-> `owed/release-readiness/t13/85` and `t13/89`.*
+> `owed/release-readiness/t13/85` and `t13/89` (the sentence above framed as
+> admission, not capability).*
 >
 > **As-built corrections folded at this close.** H2
 > (`colocated_coordinator_survives_the_flip`) is a gate-level UNIT test

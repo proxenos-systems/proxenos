@@ -33,5 +33,6 @@ Close when that work decides it: built, or recorded as declined with the reason.
   the record without losing the root forces a full re-enrollment), `future/0035` (seed escrow
   recovery): the restore and rebuild work this item is weighed with.
 - The join-ceremony design (the join step and its reverse step). The join-owned settings file
-  (`<state_dir>/join.toml`, rr-join-p1-d-1; its wording approved by name, rr-join-p1-approve-1):
-  the reverse step deletes it and the next join writes it.
+  (to be `<state_dir>/join.toml`, rr-join-p1-d-1; its normative wording approved by name,
+  rr-join-p1-approve-1, and landing with its build): the reverse step deletes it and the next
+  join writes it.

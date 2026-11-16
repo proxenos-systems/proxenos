@@ -10,8 +10,8 @@
 > reached the coordinator (a bare dial timeout; fsn1's `entitlement_deny` was not read, so the
 > control alone does not show the refusal was the voucher's). The close rests on the positive
 > probe's result, which the check section names as sufficient. Evidence, in the W3 record's private evidence
-> files (sha256 prefixes): the probe's output `e4ecb1482d2c`, its command `32b2af0f7b6a`, the
-> negative control `0eb34e0e6a60`.
+> files (sha256 prefixes): the probe's output `e4ecb1482d2c` and its command `32b2af0f7b6a`; the
+> negative control's output `0eb34e0e6a60` is kept as a record, not as discriminating evidence.
 > **Kind:** limitation
 > **Blocking:** **Gate RELEASE** of the release-readiness PRD (Appendix B, REL-9): before
 > `coord-publish` is relied on for an fsn1 revocation, one attended operator window proves its

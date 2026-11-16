@@ -430,7 +430,7 @@ Other tracks carry their own inventories in their PRDs.
 | Beta relay (agora-beta) | slots in RAM; `events.jsonl` with endpoint ids and root hashes | seats → the beta relay | RAM; the events file | RAM: process lifetime. Events file: the same rotation as production — H14 until R3 reads fsn1's setting |
 | TestFlight | tester identities, crash logs, feedback screenshots | device → Apple | Apple | Apple's policy; the app adds no analytics |
 | New sandbox fixtures | JWS for the refund and expired lifecycles | App Store Server API → the repository | `ee/crates/proxenos-entitlementd/tests/fixtures/appstore/` | Permanent; sandbox ids only, never a key |
-| Production DB archive | the throwaway rehearsal rows and the house comp row; the stopped container's log (rr-w2-plan-25) and three old compose files, kept owner-only on the operator's Mac | box → the operator's archive | the operator's archive | Until RELEASE, then deleted |
+| Production DB archive | the throwaway rehearsal rows and the house comp row; the stopped container's log (rr-w2-plan-25) and three old compose files (copied at W2's step-7 cleanup; no ruling decided it), kept owner-only on the operator's Mac | box → the operator's archive | the operator's archive | Until RELEASE, then deleted |
 | Re-root identity map and rollback kits | verified old/new seat ids and public keys; old config, certs and snapshots; any existing local secrets stay local | coordinator and operator → each seat's local kit | operator notes and access-restricted per-seat files, never the repository | Keep through W4 and any rollback; then delete superseded kits and identity notes, retaining the redacted ceremony record |
 
 The entitlement database is not backed up today on either ring, and the host provider's backups and snapshots stay off; `ee/crates/proxenos-entitlementd/README.md` (Retention and deletion) says how a lost host is recovered (production before the first paid release: `owed/release-readiness/t13/73`).
@@ -684,8 +684,8 @@ all remain owed before BETA. A failed cutover check still blocks W3.
 2. OP: the sandbox notification URL on the beta app record. AGENT: the
    `test-notification` round trip.
 3. OP: install the beta app from Xcode (development-signed), create a
-   scratch root, then, after H6 is resolved, upload the first archive and
-   install it from TestFlight on top. If deferred to W2b, preserve a
+   scratch root, then upload the first archive and, once H6 is answered for
+   it, install it from TestFlight on top. If deferred to W2b, preserve a
    development-signed scratch root for that comparison, or recreate one
    before the later upload. Keep it separate from the house root.
    AGENT records whether the root survives (H2). This is operator-only;
@@ -1270,8 +1270,8 @@ NOT PROVEN.
   integrate; W2's local rehearsal, comp-backed relay proof and Mac/production
   checks proceed. W2b owns upload/H2 and purchase/refund proofs once their
   prerequisites are met. R6 cannot open BETA without those results; W3
-  needs the separate cutover-readiness PASS. No unconfirmed exemption or
-  manual export answer bypasses H6.
+  needs the separate cutover-readiness PASS. No exemption key in the project,
+  and no answer assumed in advance, bypasses H6 (rr-h6-1).
 - **H2 is false** (a TestFlight install cannot read a development build's
   keychain items). Noticed at W2 step 3 (W2b if deferred), on the beta app
   id. Bound: testers start fresh from TestFlight; the tester notice says so.
@@ -1404,8 +1404,8 @@ queued head. Sub-PR merges into integration are coordinated separately.
 | W4 / general beta onboarding | Recorded retirement horizon / all BETA criteria, respectively | W4 verifies retirement before deleting recovery materials; neither a date nor W2's upload alone opens BETA |
 
 R4b may start with R4 in wave 1; its READY PR lands on main independently.
-W2b waits for H6 and Paid Apps, then completes every deferred distribution
-check. It can follow W3; that does not release the beta gate early.
+W2b uploads the build, waits for H6's answer and for Paid Apps, then completes
+every deferred distribution check. It can follow W3; that does not release the beta gate early.
 
 | Wave | Builders (one worktree and branch each) | The operator, in parallel |
 |---|---|---|

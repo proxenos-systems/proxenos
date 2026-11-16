@@ -89,8 +89,8 @@ needs many signatures, so a mint-volume anomaly is a security event, and it is r
 one. No log is enabled for this read, and nothing is copied off the box.
 
 *2026-11-12: read on the box during W2. The log covered 2026-08-07T18:08:25Z to
-2026-11-12T19:23:07Z: 538 lines, 534 voucher mints, no anomaly; the archived copy had the same 538 lines before the
-container was recreated. By the operator's later decision
+2026-11-12T19:23:07Z: 538 lines, 534 voucher mints, no anomaly. The copy in the operator's archive was counted right
+after copying, before the container was recreated, and had the same 538 lines. By the operator's later decision
 (rr-w2-plan-25) the stopped container's log was also copied to the operator's archive, beside the
 database archive and under its custody and end date, so the last clause above no longer holds for
 that log.*
