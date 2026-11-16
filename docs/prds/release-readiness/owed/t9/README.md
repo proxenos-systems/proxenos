@@ -76,7 +76,7 @@
 
 **[36](./36-ci-installs-bun-with-no-integrity-check.md)** release and CI builds install bun with no integrity check — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t9/37: unfiled -->
+**[37](./37-timing-tests-fail-under-host-load.md)** five timing-bound tests fail when the host is heavily loaded — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t9/38: unfiled -->
 
