@@ -59,7 +59,7 @@ R="$T/repo"
 mkdir -p "$R/scripts" "$R/ios/tools" "$R/ios/mesh-cert-ffi" \
   "$R/ios/ProxenosRoot/ProxenosRoot.xcodeproj" "$R/ios/ProxenosRoot/ProxenosRootTests" "$T/bin" "$T/state"
 cp scripts/discriminate-ios.sh "$R/scripts/"
-cp ios/tools/simulator-tests.sh "$R/ios/tools/"
+cp ios/tools/simulator-tests.sh ios/tools/lib.sh "$R/ios/tools/"
 R="$(cd "$R" && pwd -P)"
 printf '\t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = 26.5;\n' >"$R/ios/ProxenosRoot/ProxenosRoot.xcodeproj/project.pbxproj"
 printf 'struct S {\n    @Test func a() {}\n    @Test func b() {}\n}\n' >"$R/ios/ProxenosRoot/ProxenosRootTests/S.swift"
