@@ -449,9 +449,11 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 ## Tooling notes
 
 - **sqlx without the compile-time query macros** (runtime API;
-  `sqlx::migrate!` is fine). `Store::open` is the only migrations/lock path
-  (tests: `tempfile::TempDir`); never bypass `SqliteAuditLog::open` (the
-  genesis-hash check).
+  `sqlx::migrate!` is fine). `Store::open` (and `Store::open_prepared`, its
+  startup form) is the only migrations path; startup and every `proxd`
+  subcommand that changes the state dir take the early lock beside the state
+  dir first, then `daemon.lock` (tests: `tempfile::TempDir`); never bypass
+  `SqliteAuditLog::open` (the genesis-hash check).
 - **Property tests** live in `crates/<name>/tests/*_proptest.rs` (case count in
   code, `ProptestConfig::cases`; `PROPTEST_CASES` overrides; commit
   `proptest-regressions/`); table-driven twins live in `*_table.rs`. Both kinds

@@ -1,5 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-join-j2-strings-1 | 2026-11-16 | Spent. Operator: approved the join base part's person-facing strings as listed before merge. |
+| rr-join-j2-tooling-2 | 2026-11-16 | Operator: corrected wording for CLAUDE.md's Tooling sentence on `Store::open`: the join commands also take `daemon.lock`, after the early lock. [§](#rr-join-j2-tooling-2--the-tooling-sentence-corrected) |
 | rr-join-j2-mjolnir-3 | 2026-11-15 | Spent. Operator: one more Windows test-machine run for the join base part (the first build of the join design: the daemon's join, leave and identity commands), for the splice and control of one Windows-only pin, on conditions: a new folder, the live seat untouched, the folder removed after, the batches read by the arbiter first. The proof ran and is recorded. |
 | rr-j2-rig-5 | 2026-11-15 | Operator: the tests that start the daemon themselves also keep their state directory inside a temp dir of their own, at all seven sites. [§](#rr-j2-rig-5--the-tests-that-start-the-daemon-themselves) |
 | rr-j2-rig-4 | 2026-11-15 | Operator: the shared test rig's state-directory change goes in at every call site, the live Linux sandbox test included, with that pin's proof re-run on the Linux test machine. [§](#rr-j2-rig-4--every-test-call-site) |
@@ -16,6 +18,31 @@
 | rr-join-j2-code-1 | 2026-11-15 | Operator: the join code is 8 characters from a versioned hash of the installed snapshot and the endpoint id. [§](#rr-join-j2-code-1--the-join-code) |
 | rr-join-j2-plan-2 | 2026-11-15 | Arbiter: the join base part (the first build of the join design: the daemon's join, leave and identity commands)'s install record, printed config lines, `identity` lock rule, crate surface and strings review. [§](#rr-join-j2-plan-2--the-rest-of-the-join-base-plan) |
 | rr-join-j2-plan-1 | 2026-11-15 | Operator: daemon startup and the join commands share one lock file beside the state directory, taken first. [§](#rr-join-j2-plan-1--the-early-lock) |
+
+### rr-join-j2-tooling-2 — the Tooling sentence, corrected
+
+- **Date:** 2026-11-16
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The wording approved under rr-join-j2-tooling-1 called
+  `Store::open` the only taker of `daemon.lock`. The join base part's
+  `join`, `leave` and a key-making `identity` take `daemon.lock` too, after
+  the early lock, by design: a running daemon from an older build takes only
+  `daemon.lock`, and this is how the commands refuse it. Which wording lands?
+- **Decision:** The corrected wording, as written: "`Store::open` (and
+  `Store::open_prepared`, its startup form) is the only migrations path;
+  startup and every `proxd` subcommand that changes the state dir take the
+  early lock beside the state dir first, then `daemon.lock` (tests:
+  `tempfile::TempDir`); never bypass `SqliteAuditLog::open` (the genesis-hash
+  check)." The build does not change. The arbiter's condition: every `proxd`
+  subcommand that changes the state directory takes the early lock and then
+  `daemon.lock`, checked against the landing commit; one that does not
+  returns the sentence to the operator.
+- **Why:** The reason the arbiter put to the operator: the earlier wording
+  was not true of the code, and correcting the sentence keeps the refusal of
+  an older running daemon, which changing the code to fit the old wording
+  would have lost. The operator gave none of their own.
+- **Supersedes:** rr-join-j2-tooling-1 (in part: the sentence's text)
 
 ### rr-j2-rig-5 — the tests that start the daemon themselves
 
@@ -123,7 +150,7 @@
 
 - **Date:** 2026-11-15
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-join-j2-tooling-2
 - **Question:** With the early lock (rr-join-j2-plan-1), CLAUDE.md's Tooling
   sentence calling `Store::open` the only migrations/lock path is no longer
   exact. What replaces it?
