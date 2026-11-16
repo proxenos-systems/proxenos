@@ -1887,6 +1887,25 @@ mod tests {
         ));
     }
 
+    /// The early "detached" refusal in `install_by` runs BEFORE verification,
+    /// so a pruned slot refuses even bytes that would fail to verify, with
+    /// the detached reason: no verification work and no `snapshot_rejected`
+    /// line for a slot nothing serves. The fence's own check, after
+    /// verification, cannot give this answer (it would be the verifier's),
+    /// so this is what tells the early check apart from it.
+    #[test]
+    fn a_pruned_slot_refuses_unverifiable_bytes_before_verifying() {
+        let reg = registry();
+        let root = MeshRoot::generate();
+        let orphan = reg.get_or_create(&root.root_public_sec1(), NOW);
+        assert_eq!(reg.prune(NOW + WARMING), vec![orphan.root_pub_hash()]);
+        assert!(orphan.detached());
+        match orphan.install(b"not a snapshot", IngestSource::Publish) {
+            InstallOutcome::Invalid { reason } => assert_eq!(reason, SLOT_DETACHED_REASON),
+            other => panic!("expected the detached refusal, got {other:?}"),
+        }
+    }
+
     /// The hosted tick's heal (release-readiness T8 D2(b), t8/03): a slot whose
     /// install ran on a clock far behind dropped every cert; the registry's
     /// re-evaluate at a corrected clock fills it from the same bytes and wakes
