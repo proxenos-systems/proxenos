@@ -76,25 +76,25 @@
 
 **[36](./36-ci-installs-bun-with-no-integrity-check.md)** release and CI builds install bun with no integrity check — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t9/37: unfiled -->
+**[37](./37-timing-tests-fail-under-host-load.md)** five timing-bound tests fail when the host is heavily loaded — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/38: unfiled -->
+**[38](./38-windows-ci-runner-temp-dirs-grow-without-bound.md)** the Windows CI runner's temp folder grows without bound — Owed · defect · medium · cost.
 
 <!-- owed/release-readiness/t9/39: unfiled -->
 
-<!-- owed/release-readiness/t9/40: unfiled -->
+**[40](./40-sandbox-e2e-leaves-proxd-running-after-a-panic.md)** `sandbox_e2e` leaves its proxd running when the test panics — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t9/41: unfiled -->
 
 <!-- owed/release-readiness/t9/42: unfiled -->
 
-<!-- owed/release-readiness/t9/43: unfiled -->
+**[43](./43-the-relay-coordinator-endpoint-handshakes-before-it-refuses-a-stranger.md)** the relay's coordinator endpoint completes a stranger's handshake before it refuses it — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/44: unfiled -->
 
 <!-- owed/release-readiness/t9/45: unfiled -->
 
-<!-- owed/release-readiness/t9/46: unfiled -->
+**[46](./46-store-close-may-return-with-its-files-still-open-on-windows.md)** `Store::close` can return on Windows with its SQLite files still open — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/47: unfiled -->
 
@@ -103,5 +103,25 @@
 <!-- owed/release-readiness/t9/49: unfiled -->
 
 <!-- owed/release-readiness/t9/50: unfiled -->
+
+<!-- owed/release-readiness/t9/51: unfiled -->
+
+<!-- owed/release-readiness/t9/52: unfiled -->
+
+<!-- owed/release-readiness/t9/53: unfiled -->
+
+<!-- owed/release-readiness/t9/54: unfiled -->
+
+<!-- owed/release-readiness/t9/55: unfiled -->
+
+<!-- owed/release-readiness/t9/56: unfiled -->
+
+<!-- owed/release-readiness/t9/57: unfiled -->
+
+<!-- owed/release-readiness/t9/58: unfiled -->
+
+<!-- owed/release-readiness/t9/59: unfiled -->
+
+<!-- owed/release-readiness/t9/60: unfiled -->
 
 <!-- tracker:index:end -->
