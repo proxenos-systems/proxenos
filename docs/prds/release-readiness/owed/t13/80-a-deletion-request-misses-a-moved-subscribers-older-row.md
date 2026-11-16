@@ -128,6 +128,17 @@ which may still hold the deleted rows' earlier bytes (the CLI's `WAL_NOT_EMPTIED
   so nothing writes between the listing and the delete, and leave no file beside the database
   that the service's uid (10001) cannot open. The commands for both depend on the host and its
   Docker setup.
+- **Reaching the file, rehearsed (2026-11-10, read only, on a copy; the service was not stopped):**
+  as root on the beta entitlement host, the database is in the Docker volume's directory (its
+  mountpoint from `docker volume inspect <volume>`): `entitlement.db`, with `-wal` and `-shm`,
+  owned by uid 10001, gid 999, mode 0644. Debian 13's cloud image has no `sqlite3` CLI; Python 3's
+  built-in `sqlite3` module (SQLite 3.46.1) ran the listing above unchanged, with `@h` bound as a
+  query parameter in place of `.parameter set`. The database and its `-wal` were copied with
+  `cp -p` into a root-only directory (the copy's hash equal to the live file's), listed there, and
+  the copy then shredded and its directory removed. The listing read the real schema, both Apple
+  id columns present, and returned no rows (the table was empty), so it shows how the file is
+  reached, not that the match works. A real deletion still stops the service first, and the
+  delete itself on a host stays untested.
 
 ## Candidate fix (unverified)
 

@@ -17,7 +17,7 @@
 
 - **Date:** 2026-11-11
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-compose-path-2
 - **Question:** A mesh that uses a paid relay must list the relay's coordinator as a member of its own snapshot, and the only composer that adds members (`mesh-root compose-request --new`) needs each new member's private keys on the composing machine. An outside tester therefore has no supported way to add the beta relay to their mesh, and adding any running seat copies its keys to the composer. What is the path, and what waits on it?
 - **Decision:** Four items. (1) Phone-side compose (add a member by its public identity, the relay's coordinator included; create a first mesh; default grants; iOS first with the Android root app kept in step) is the next design session after W3, plan first. (2) Broader tester onboarding waits on it, provisionally; the operator confirms or relaxes that when the plan returns with a size. (3) The requirement is filed now as owed t13/83, tracked against the beta relays (owed t13/64, DIST-2). (4) A compose option taking public values is built only if the plan's size says onboarding would otherwise wait too long. t13/83 is not a Gate BETA criterion and does not gate W3.
 - **Why:** The operator raised phone-side compose themselves as the place where composing should ideally happen, and called adding machines a key tester scenario whose experience has to be right. The arbiter's part: the gate sits on broader tester onboarding, not on Gate BETA or W3, and stays provisional until the plan has a size; an interim desktop option would be built and then retired, so it is built only if the size calls for it; filing the requirement now keeps the dependency visible beside the beta relays.

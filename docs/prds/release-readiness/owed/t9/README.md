@@ -72,9 +72,9 @@
 
 **[34](./34-a-swift-test-has-no-discriminate-suite-so-a-pin-cannot-cite-a-run-id.md)** a Swift test has no discriminate suite, so its pin cannot cite a run id — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/35: unfiled -->
+**[35](./35-compose-request-does-not-refuse-a-revoked-existing-uuid.md)** `compose-request` does not refuse an `--existing` uuid the installed snapshot lists as revoked — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/36: unfiled -->
+**[36](./36-ci-installs-bun-with-no-integrity-check.md)** release and CI builds install bun with no integrity check — Owed · defect · medium · cost.
 
 <!-- owed/release-readiness/t9/37: unfiled -->
 

@@ -39,6 +39,10 @@ So no wedge was produced. The likely reasons:
 DarkWake. The operator then identified the likely cause of the storm: a Bluetooth mouse paired at
 home. A6, the original wedge, came from a trip without the mouse, so that was one long sleep.
 
+*2026-11-11 (a fact, no cause assigned): with Bluetooth reading Off, `pmset` on mac-dev showed 179
+DarkWakes and no sleep interval longer than 67 s between 14:39:52 and 17:35:47 PST (on 2026-10-29,
+with Bluetooth off, one sleep ran 184 s unbroken).*
+
 That suggests the fragmented shape mostly keeps cached connections ALIVE, because the dark wakes
 carry keepalives. The corpse comes from long, quiet sleeps, which the single-gap rule retires.
 
