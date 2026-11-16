@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+//
+// The approval screen's membership rows, rendered: a new member keyed and
+// keyless, a re-enrollment, a removed member with its confirmation words,
+// and an endpoint change. Each row must show every line WHOLE at 320 pt
+// (Display Zoom on the narrowest supported phones, the width
+// ApprovalCopyLayout also checks), 375 pt (iPhone SE 3rd generation: 750 px
+// at scale 2 in its simulator profile) and 393 pt, at the default text size
+// and at .accessibility1. PNGs (320 and 393 pt) are written only when
+// PROXENOS_SNAPSHOT_DIR is set (armed by ios/tools/simulator-tests.sh); the
+// layout checks always run.
+
+import SwiftUI
+import Testing
+
+@testable import ProxenosRoot
+
+private let snapshotDir = ProcessInfo.processInfo.environment["PROXENOS_SNAPSHOT_DIR"]
+
+/// The rows at realistic worst lengths: canonical uuids (so the four
+/// confirmation words render), 64-hex keys and endpoints.
+@MainActor
+private func membershipRows() -> [(String, AnyView)] {
+    let endpoint = "0123456789abcdef" + String(repeating: "22", count: 24)
+    let key = "1a2b3c4d5e6f7a8b" + String(repeating: "c1", count: 24)
+    let allocated = MemberRow.identityDetail(fixtureUUID("relay"))
+    return [
+        (
+            "new-keyed",
+            AnyView(
+                NewMemberSummary(
+                    reenrollmentOf: nil, enrollsAs: allocated, endpointIDHex: endpoint,
+                    capabilityPubkeyHex: key))
+        ),
+        (
+            "new-keyless",
+            AnyView(
+                NewMemberSummary(
+                    reenrollmentOf: nil, enrollsAs: allocated, endpointIDHex: endpoint,
+                    capabilityPubkeyHex: nil))
+        ),
+        (
+            "reenrollment",
+            AnyView(
+                NewMemberSummary(
+                    reenrollmentOf: "odin", enrollsAs: allocated, endpointIDHex: endpoint,
+                    capabilityPubkeyHex: key))
+        ),
+        (
+            "removed",
+            AnyView(
+                MemberRow(
+                    marker: "−", name: "odin",
+                    detail: MemberRow.identityDetail(fixtureUUID("dev-a")), color: .red))
+        ),
+        (
+            "endpoint-change",
+            AnyView(
+                MemberRow(
+                    marker: "~", name: "odin",
+                    detail: NewMemberCopy.endpointChangeLine(
+                        old: endpoint, new: "fedcba9876543210" + String(repeating: "44", count: 24)),
+                    color: .orange))
+        ),
+    ]
+}
+
+@MainActor
+private func rendered(_ view: some View, width: CGFloat?, size: DynamicTypeSize) -> UIImage? {
+    let content =
+        view
+        .environment(\.dynamicTypeSize, size)
+        .environment(\.colorScheme, .light)
+    let renderer =
+        width.map {
+            ImageRenderer(
+                content: AnyView(
+                    content.frame(width: $0, alignment: .leading).background(Color.white)))
+        }
+        ?? ImageRenderer(
+            content: AnyView(content.fixedSize().background(Color.white)))
+    renderer.scale = 3
+    return renderer.uiImage
+}
+
+private let widths: [CGFloat] = [320, 375, 393]
+private let snapshotWidths: [CGFloat] = [320, 393]
+private let sizes: [DynamicTypeSize] = [.large, .accessibility1]
+
+struct MembershipRowLayout {
+    /// Every line is shown whole: a row whose natural one-line width exceeds
+    /// the Form row's width must lay out TALLER at that width than at its
+    /// natural size, i.e. its lines wrap. A row cut to one line (a line
+    /// limit, a truncation) keeps its natural height and fails here. This is
+    /// a stand-in for "no system ellipsis": it cannot see a line cut while
+    /// another line of the same row wraps, nor clipping by a fixed frame.
+    @MainActor
+    @Test func everyRowWrapsRatherThanCuts() throws {
+        for width in widths {
+            let rowWidth = width - 64
+            for size in sizes {
+                for (name, row) in membershipRows() {
+                    let natural = try #require(
+                        rendered(row, width: nil, size: size), "\(name) rendered nothing"
+                    ).size
+                    let fitted = try #require(
+                        rendered(row, width: rowWidth, size: size), "\(name) rendered nothing"
+                    ).size
+                    #expect(
+                        natural.width <= rowWidth || fitted.height > natural.height,
+                        """
+                        \(name) at \(width) pt, \(size): natural \(natural), fitted \
+                        \(fitted) in \(rowWidth) pt: a line is cut, not wrapped
+                        """)
+                }
+            }
+        }
+    }
+
+    /// The no-key sentence on its own: the row-level check above cannot see
+    /// it, because a new member's title and "Will enroll as" line already
+    /// wrap at phone widths. Here the keyless row is laid out at its keyed
+    /// twin's natural width, where every other line fits on one line, so
+    /// only the sentence can make it taller: cut to one line, it would not.
+    @MainActor
+    @Test func theNoKeySentenceWrapsRatherThanCuts() throws {
+        let endpoint = "0123456789abcdef" + String(repeating: "22", count: 24)
+        let allocated = MemberRow.identityDetail(fixtureUUID("relay"))
+        func row(_ key: String?) -> some View {
+            NewMemberSummary(
+                reenrollmentOf: nil, enrollsAs: allocated, endpointIDHex: endpoint,
+                capabilityPubkeyHex: key)
+        }
+        for size in sizes {
+            let keyed = try #require(
+                rendered(row(String(repeating: "c1", count: 32)), width: nil, size: size)
+            ).size
+            let keyless = try #require(rendered(row(nil), width: nil, size: size)).size
+            #expect(keyless.width > keyed.width, "\(size): the sentence is not the widest line")
+            #expect(keyless.height == keyed.height, "\(size): natural heights differ")
+            let fitted = try #require(
+                rendered(row(nil), width: keyed.width, size: size)
+            ).size
+            #expect(
+                fitted.height > keyless.height,
+                "\(size): at \(keyed.width) pt the no-key sentence is cut, not wrapped")
+        }
+    }
+}
+
+struct MembershipRowSnapshots {
+    @MainActor
+    @Test(.enabled(if: snapshotDir != nil))
+    func renderTheMembershipRows() throws {
+        let dir = URL(fileURLWithPath: try #require(snapshotDir))
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for width in snapshotWidths {
+            for size in sizes {
+                for (name, row) in membershipRows() {
+                    let image = try #require(
+                        rendered(row.padding(16), width: width - 64 + 32, size: size),
+                        "\(name) rendered nothing")
+                    let png = try #require(image.pngData(), "\(name) has no PNG")
+                    let sizeName = size == .large ? "default" : "ax1"
+                    try png.write(
+                        to: dir.appendingPathComponent(
+                            "membership-\(name)-\(Int(width))-\(sizeName).png"))
+                }
+            }
+        }
+    }
+}
+
+/// A name a request supplies reaches these rows: a proposed petname is
+/// bounded only by DeviceIdentity.petnameError, which allows `*`, `_`,
+/// backticks, brackets and parentheses. The rows must show such a name as
+/// written, never as Markdown formatting. Measured by width: shown as
+/// written, the markup's characters widen the line by their own width;
+/// parsed, they vanish and the line widens by a point or two at most (bold,
+/// italic or monospaced "odin"). Each row must widen by at least 80% of the
+/// markup's literal width in that row's font.
+struct MembershipRowMarkdown {
+    @MainActor
+    private func width(_ view: some View) throws -> CGFloat {
+        try #require(rendered(view, width: nil, size: .large)).size.width
+    }
+
+    @MainActor
+    @Test(arguments: ["**odin**", "_odin_", "`odin`", "[odin](https://example.invalid)"])
+    func aMarkedUpNameRendersLiterally(name: String) throws {
+        let endpoint = "0123456789abcdef" + String(repeating: "22", count: 24)
+        let key = String(repeating: "c1", count: 32)
+        func summary(_ prior: String) -> some View {
+            NewMemberSummary(
+                reenrollmentOf: prior, enrollsAs: nil, endpointIDHex: endpoint,
+                capabilityPubkeyHex: key)
+        }
+        func row(_ name: String, detail: String = "…") -> some View {
+            MemberRow(marker: "−", name: name, detail: detail, color: .red)
+        }
+        func literalExtra(_ font: Font) throws -> CGFloat {
+            try width(Text(verbatim: name).font(font)) - width(Text(verbatim: "odin").font(font))
+        }
+        let cases: [(String, Font, CGFloat)] = [
+            ("MemberRow's name", .body,
+             try width(row(name)) - width(row("odin"))),
+            ("MemberRow's detail", .footnote.monospaced(),
+             try width(row("x", detail: name)) - width(row("x", detail: "odin"))),
+            ("NewMemberSummary's re-enrollment label", .callout,
+             try width(summary(name)) - width(summary("odin"))),
+        ]
+        for (what, font, extra) in cases {
+            let literal = try literalExtra(font)
+            // The instrument can tell: parsed, the markup adds far less.
+            let parsed =
+                try width(Text(LocalizedStringKey(name)).font(font))
+                - width(Text(verbatim: "odin").font(font))
+            #expect(parsed < literal * 0.8, "\(what): parsing \(name) is not distinguishable")
+            #expect(
+                extra >= literal * 0.8,
+                "\(what): \(name) widened the row by \(extra) pt, as written it is \(literal) pt")
+        }
+    }
+}

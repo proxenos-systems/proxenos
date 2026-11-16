@@ -313,8 +313,7 @@ struct ContentView: View {
     /// human cross-surface check; absent for a transition-era name-shaped
     /// identifier, which has no canonical words).
     private func identityDetail(_ uuid: String) -> String {
-        let words = DeviceIdentity.confirmationWords(uuid).map { " · \($0)" } ?? ""
-        return "…\(uuid.suffix(12))\(words)"
+        MemberRow.identityDetail(uuid)
     }
 
     @ViewBuilder
@@ -350,16 +349,17 @@ struct ContentView: View {
                 newMemberRow(row)
             }
             ForEach(diff.removed) { member in
-                memberRow(
-                    "−", displayName(member.name), identityDetail(member.name), .red)
+                MemberRow(
+                    marker: "−", name: displayName(member.name),
+                    detail: identityDetail(member.name), color: .red)
             }
             ForEach(diff.keyChanged, id: \.uuid) { change in
                 VStack(alignment: .leading, spacing: 2) {
-                    memberRow(
-                        "~", displayName(change.uuid),
-                        NewMemberCopy.endpointChangeLine(
+                    MemberRow(
+                        marker: "~", name: displayName(change.uuid),
+                        detail: NewMemberCopy.endpointChangeLine(
                             old: change.oldEndpointIDHex, new: change.newEndpointIDHex),
-                        .orange)
+                        color: .orange)
                     keyBindingWordsRows(uuid: change.uuid)
                 }
             }
@@ -584,38 +584,12 @@ struct ContentView: View {
     /// naming a prior bearer when the proposal is already taken.
     private func newMemberRow(_ row: MembershipDiff.NewRow) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("+")
-                    .font(.body.monospaced().bold())
-                    .foregroundStyle(
-                        row.continuityOfUUID == nil ? Color.green : Color.blue)
-                VStack(alignment: .leading) {
-                    if let prior = row.continuityOfUUID {
-                        Label(
-                            "Re-enrollment of \(displayName(prior)) — same keys, "
-                                + "fresh identity",
-                            systemImage: "arrow.triangle.2.circlepath")
-                        .font(.callout)
-                    } else {
-                        Label(
-                            "New machine — keys match no current member",
-                            systemImage: "plus.circle.fill")
-                        .font(.callout.bold())
-                    }
-                    if row.index < model.allocatedNewUUIDs.count {
-                        let uuid = model.allocatedNewUUIDs[row.index]
-                        Text("Will enroll as \(identityDetail(uuid))")
-                            .font(.footnote.monospaced())
-                            .foregroundStyle(.secondary)
-                    }
-                    Text(NewMemberCopy.endpointLine(row.endpointIDHex))
-                        .font(.footnote.monospaced())
-                        .foregroundStyle(.secondary)
-                    Text(NewMemberCopy.capabilityLine(row.capabilityPubkeyHex))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            }
+            NewMemberSummary(
+                reenrollmentOf: row.continuityOfUUID.map(displayName),
+                enrollsAs: row.index < model.allocatedNewUUIDs.count
+                    ? identityDetail(model.allocatedNewUUIDs[row.index]) : nil,
+                endpointIDHex: row.endpointIDHex,
+                capabilityPubkeyHex: row.capabilityPubkeyHex)
             if row.index < model.editedPetnames.count {
                 TextField(
                     "Petname (your local name — optional)",
@@ -681,22 +655,6 @@ struct ContentView: View {
                 )
                 .font(.footnote.monospaced())
                 .foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func memberRow(
-        _ marker: String, _ name: String, _ detail: String, _ color: Color
-    ) -> some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(marker)
-                .font(.body.monospaced().bold())
-                .foregroundStyle(color)
-            VStack(alignment: .leading) {
-                Text(name)
-                Text(detail)
-                    .font(.footnote.monospaced())
-                    .foregroundStyle(.secondary)
             }
         }
     }
