@@ -120,6 +120,25 @@ pub enum Command {
     /// identity file). Output and flags may
     /// change; the identity file's `.proxid` extension is PROVISIONAL.
     Identity,
+    /// Join the mesh the phone added this machine to: verify the root key and
+    /// snapshot from the phone, confirm the root (type the 16 characters the
+    /// phone shows), install them, and print the config lines and the join
+    /// code. The daemon must be stopped. Output and flags may change.
+    Join {
+        /// The files from the phone (the root key and the snapshot, in any
+        /// order, or a file holding the join block), or `-` to paste the join
+        /// block on standard input.
+        #[arg(required = true, value_name = "FILE")]
+        inputs: Vec<PathBuf>,
+        /// The 16 characters the phone shows under the mesh's root key, for
+        /// an unattended join. Without it, the join asks on the terminal.
+        #[arg(long, value_name = "CHARACTERS")]
+        root_fingerprint: Option<String>,
+    },
+    /// Remove what `proxd join` installed on this machine (the root key, the
+    /// snapshot and the join's record), and nothing else: the keys and
+    /// config.toml stay. The daemon must be stopped. Output may change.
+    Leave,
 }
 
 #[cfg(test)]
@@ -159,6 +178,27 @@ mod tests {
         let args = Args::try_parse_from(["proxd", "--state-dir", "/tmp/j", "identity"]).unwrap();
         assert!(matches!(args.command, Some(Command::Identity)));
         assert!(Args::try_parse_from(["proxd"]).unwrap().command.is_none());
+    }
+
+    /// `join` takes files or `-`, at least one; `--root-fingerprint` is
+    /// optional; `leave` takes nothing.
+    #[test]
+    fn parse_join_and_leave() {
+        let args = Args::try_parse_from(["proxd", "join", "a", "-", "--root-fingerprint", "ab12"])
+            .unwrap();
+        let Some(Command::Join {
+            inputs,
+            root_fingerprint,
+        }) = args.command
+        else {
+            panic!("not a join");
+        };
+        assert_eq!(inputs, vec![PathBuf::from("a"), PathBuf::from("-")]);
+        assert_eq!(root_fingerprint.as_deref(), Some("ab12"));
+        assert!(Args::try_parse_from(["proxd", "join"]).is_err(), "no input");
+        let args = Args::try_parse_from(["proxd", "leave", "--state-dir", "/tmp/j"]).unwrap();
+        assert!(matches!(args.command, Some(Command::Leave)));
+        assert!(Args::try_parse_from(["proxd", "leave", "x"]).is_err());
     }
 
     #[test]

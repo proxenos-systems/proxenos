@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The `config.toml` lines a join PRINTS for the person to paste (goal 6 as
+//! print only; the join writes nothing to `config.toml`). The printed lines
+//! apply the checks the later settings write will (rr-join-j2-plan-2 Q6): a
+//! coordinator entry is printed only when the verified snapshot confirms it,
+//! and mixed rings or missing coordinates print no coordinator at all, saying
+//! why. The coordinator's id and relay come from the block's UNSIGNED hint;
+//! the relay address printed is the signed set's own string.
+//!
+//! **Rings.** The only built-in ring on this branch is production's, whose
+//! entitlement pair is the daemon's default (`entitlement.rs`), so no
+//! `[mesh.entitlement]` table is ever printed. For a relay outside it the
+//! person is pointed at that relay's notice, the tester notice for the beta
+//! relays (Q6 (a): no beta constant on `main`). A suffix match classifies
+//! which subscription settings apply, never who operates a host, so no text
+//! here says who runs a relay.
+
+use std::fmt::Write as _;
+
+use proxenos_mesh_cert::AuthorizedSet;
+
+use super::intake::CoordinatorHint;
+
+/// What the join prints about `config.toml`: the lines, or why a coordinator
+/// entry is not among them.
+#[derive(Debug, PartialEq)]
+pub struct Printed {
+    pub text: String,
+    /// `Some(reason)` when no coordinator entry was printed although the
+    /// snapshot signs relays (the refusal the later write will make).
+    pub unresolved: Option<String>,
+}
+
+/// The lines for this machine. `relay_selection` is `config.toml`'s, as the
+/// daemon will apply it: the effective relays are the signed ones it names
+/// (all of them when absent).
+pub fn printed(
+    set: &AuthorizedSet,
+    hint: Option<&CoordinatorHint>,
+    relay_selection: Option<&[String]>,
+    this_machine: &[u8; 32],
+) -> Printed {
+    let signed = set.relays();
+    let effective: Vec<&str> = signed
+        .iter()
+        .filter(|r| relay_selection.is_none_or(|names| names.contains(&r.name)))
+        .map(|r| r.url.as_str())
+        .collect();
+    let mut text = String::from("[mesh]\n");
+
+    if signed.is_empty() && hint.is_none() {
+        return Printed {
+            text: no_relay_lines(set, this_machine, text),
+            unresolved: None,
+        };
+    }
+    let coordinator = match coordinator_entry(signed, &effective, hint, set, this_machine) {
+        Ok(entry) => entry,
+        Err(reason) => {
+            return Printed {
+                text,
+                unresolved: Some(reason),
+            };
+        }
+    };
+    let _ = write!(
+        text,
+        "\n[[mesh.coordinators]]\nendpoint_id = \"{}\"\nrelay_url = \"{}\"\n",
+        coordinator.endpoint_id, coordinator.relay_url
+    );
+    // The suffix match says which subscription settings apply, never who
+    // runs the relay (the PRD's own caution): say only the former.
+    if !is_production(&coordinator.relay_url) {
+        text.push_str(
+            "\n# This relay is outside this build's built-in relay-subscription settings. \
+             If it needs a\n# subscription, add the [mesh.entitlement] lines its notice \
+             gives (for the beta\n# relays, the tester notice).\n",
+        );
+    }
+    Printed {
+        text,
+        unresolved: None,
+    }
+}
+
+/// The checks the coordinator hint must pass before its entry is printed; the
+/// error is the reason, for the person.
+fn coordinator_entry(
+    signed: &[proxenos_mesh_cert::RelayEntry],
+    effective: &[&str],
+    hint: Option<&CoordinatorHint>,
+    set: &AuthorizedSet,
+    this_machine: &[u8; 32],
+) -> Result<CoordinatorHint, String> {
+    let Some(hint) = hint else {
+        return Err(
+            "the snapshot signs relays but no coordinator was given (the phone's join \
+                    block carries one)"
+                .into(),
+        );
+    };
+    let Some(id) = decode_hex32(&hint.endpoint_id) else {
+        return Err("the coordinator's id is not 64 hex characters".into());
+    };
+    if &id == this_machine {
+        return Err("the coordinator given is this machine".into());
+    }
+    if !set.contains(&id) {
+        return Err("the coordinator given is not a member of the verified snapshot".into());
+    }
+    let Some(signed_url) = signed
+        .iter()
+        .map(|r| r.url.as_str())
+        .find(|url| same_url(url, &hint.relay_url))
+    else {
+        return Err("the coordinator's relay is not one the snapshot signs".into());
+    };
+    if !effective.contains(&signed_url) {
+        return Err(
+            "the coordinator's relay is not selected by this machine's relay_selection".into(),
+        );
+    }
+    if !is_production(signed_url) && effective.iter().any(|url| is_production(url)) {
+        return Err(
+            "the selected relays mix relays under this build's built-in subscription \
+                    settings with relays outside them"
+                .into(),
+        );
+    }
+    Ok(CoordinatorHint {
+        endpoint_id: proxenos_types::hex(&id),
+        relay_url: signed_url.to_string(),
+    })
+}
+
+/// A mesh with no relay: one `[[mesh.peers]]` entry per other member for
+/// this machine, and this machine's entry for each of them.
+fn no_relay_lines(set: &AuthorizedSet, this_machine: &[u8; 32], mut text: String) -> String {
+    let mut others: Vec<String> = set
+        .member_ids()
+        .filter(|id| *id != this_machine)
+        .map(|id| proxenos_types::hex(id))
+        .collect();
+    others.sort();
+    for id in &others {
+        let _ = write!(text, "\n[[mesh.peers]]\nendpoint_id = \"{id}\"\n");
+    }
+    let _ = write!(
+        text,
+        "\n# This mesh has no relay. On EACH other machine, add this machine to its \
+         config.toml,\n# and let this machine's address through that machine's firewall:\n#\n\
+         # [[mesh.peers]]\n# endpoint_id = \"{}\"\n",
+        proxenos_types::hex(this_machine)
+    );
+    text
+}
+
+/// Parsed-URL equality, the seat's own comparison for relay addresses.
+fn same_url(a: &str, b: &str) -> bool {
+    matches!((url::Url::parse(a), url::Url::parse(b)), (Ok(a), Ok(b)) if a == b)
+}
+
+/// Whether `url` is in production's ring: the daemon's own managed-relay rule
+/// over its default suffixes.
+fn is_production(url: &str) -> bool {
+    proxenos_mesh::relay_url_is_managed(
+        url,
+        &crate::entitlement::Settings::resolve(None).managed_suffixes,
+    )
+}
+
+fn decode_hex32(text: &str) -> Option<[u8; 32]> {
+    if text.len() != 64 || !text.is_ascii() {
+        return None;
+    }
+    let bytes: Option<Vec<u8>> = (0..64)
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
+        .collect();
+    bytes?.try_into().ok()
+}

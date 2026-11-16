@@ -2,8 +2,18 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! The join ceremony's machine-side steps (`docs/prds/join-ceremony/`, the
-//! base part): `proxd identity` today. None of them starts the daemon or
-//! opens its store, and their output is not a scripting contract yet.
+//! base part): `proxd identity`, `proxd join` and `proxd leave`. None of them
+//! starts the daemon or opens its store, and their output is not a scripting
+//! contract yet.
+//!
+//! **`proxd join`, in its normative order:** the exclusion; its preconditions
+//! (both keys present, the trust paths their defaults (G1), no installed root
+//! (the two refusals), no destination occupied without a record); then
+//! verify the snapshot against the root it came with and refuse unless it
+//! names this machine's endpoint id AND capability key; then the root-key
+//! confirmation; then install with the record; then the printed config lines
+//! and, last, the join code. A refused confirmation writes nothing and sends
+//! nothing (this build sends nothing at all).
 //!
 //! **The exclusion.** Daemon startup, `proxd join` and `proxd leave` share one
 //! exclusion over the state directory: [`proxenos_store::EarlyLock`], then the
@@ -14,10 +24,20 @@
 //! identity file): showing an identity whose keys and file exist changes
 //! nothing, so a person need not stop a running daemon just to read it again.
 
+mod code;
+mod config_lines;
+mod confirm;
+mod install;
+mod intake;
+#[cfg(test)]
+mod rig;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
+
+pub use intake::Input;
 
 /// The identity file's name under `<state_dir>/mesh/`. The `.proxid`
 /// extension (and the phone's type name for it) is PROVISIONAL
@@ -247,6 +267,299 @@ fn write_identity_file(path: &Path, contents: &str) -> Result<()> {
         anyhow::Error::new(e).context(format!("write {}", path.display()))
     })
 }
+
+/// The confirmation's terminal: shows the prompt and reads one line, or
+/// `Ok(None)` when there is no terminal to ask on.
+pub type Prompt<'a> = &'a mut dyn FnMut(&str) -> Result<Option<String>>;
+
+/// `proxd join`: see the module docs for its order. `root_fingerprint` is the
+/// unattended form of the confirmation; without it the person is asked on
+/// `prompt`.
+pub fn join(
+    state_dir: &Path,
+    inputs: &[Input<'_>],
+    root_fingerprint: Option<&str>,
+    stdin: &mut dyn std::io::Read,
+    prompt: Prompt<'_>,
+    out: &mut dyn Write,
+) -> Result<()> {
+    install::Seams::real(|seams| {
+        join_with(
+            state_dir,
+            inputs,
+            root_fingerprint,
+            stdin,
+            prompt,
+            out,
+            seams,
+        )
+    })
+}
+
+fn join_with(
+    state_dir: &Path,
+    inputs: &[Input<'_>],
+    root_fingerprint: Option<&str>,
+    stdin: &mut dyn std::io::Read,
+    prompt: Prompt<'_>,
+    out: &mut dyn Write,
+    seams: &mut install::Seams<'_>,
+) -> Result<()> {
+    // Held from the first check through the last change (choice E1); the
+    // state directory is prepared under it before anything is read (c1).
+    let _exclusion = exclude(state_dir)?;
+    let paths = install::Paths::new(state_dir);
+    let file = crate::config::load(state_dir)?;
+    check_trust_paths(file.mesh.as_ref(), &paths)?;
+    let policy = policy(file.mesh.as_ref())?;
+    let (endpoint_id, capability) = machine_keys(state_dir)?;
+    let received = intake::receive(inputs, stdin)?;
+    install::check_destinations(&paths, &received.root_pub)?;
+
+    let set = verify(&received, &endpoint_id, &capability, policy)?;
+    writeln!(
+        out,
+        "The snapshot verifies under the root key it came with, and names this machine."
+    )?;
+
+    let typed = match root_fingerprint {
+        Some(typed) => typed.to_string(),
+        None => prompt(confirm::PROMPT)?.context(
+            "there is no terminal to type the root key's 16 characters on: give them with \
+             --root-fingerprint",
+        )?,
+    };
+    if !confirm::matches(&received.root_pub, &typed) {
+        bail!(confirm::NO_MATCH);
+    }
+    writeln!(
+        out,
+        "Root key confirmed ({}).",
+        confirm::fingerprint(&received.root_pub)
+    )?;
+
+    install::install(
+        &paths,
+        &received.root_pub,
+        &received.snapshot,
+        &endpoint_id,
+        seams,
+    )?;
+
+    let lines = config_lines::printed(
+        &set,
+        received.coordinator.as_ref(),
+        file.mesh
+            .as_ref()
+            .and_then(|m| m.relay_selection.as_deref()),
+        &endpoint_id,
+    );
+    writeln!(out)?;
+    writeln!(
+        out,
+        "Add these lines to {} (leave out any it already has), then start the daemon:",
+        state_dir.join("config.toml").display()
+    )?;
+    writeln!(out)?;
+    write!(out, "{}", lines.text)?;
+    if let Some(reason) = &lines.unresolved {
+        writeln!(out)?;
+        writeln!(
+            out,
+            "No coordinator entry is printed: {reason}. Until one is added, this machine \
+             will not learn of membership changes from a coordinator."
+        )?;
+    }
+    writeln!(out)?;
+    writeln!(
+        out,
+        "Joined. Type this join code into the phone to finish adding this machine:"
+    )?;
+    writeln!(out)?;
+    writeln!(
+        out,
+        "    {}",
+        code::join_code(&received.snapshot, &endpoint_id)
+    )?;
+    Ok(())
+}
+
+/// `proxd leave`: remove what this machine's join installed, and nothing else
+/// (G(b)). The keys, the identity file and `config.toml` stay.
+pub fn leave(state_dir: &Path, out: &mut dyn Write) -> Result<()> {
+    let _exclusion = exclude(state_dir)?;
+    let paths = install::Paths::new(state_dir);
+    let file = crate::config::load(state_dir)?;
+    check_trust_paths(file.mesh.as_ref(), &paths)?;
+    let removed = install::leave(&paths, policy(file.mesh.as_ref())?, now_unix())?;
+    writeln!(out, "Left the mesh. Removed:")?;
+    for path in &removed.files {
+        writeln!(out, "    {}", path.display())?;
+    }
+    if file.mesh.is_some() {
+        writeln!(out)?;
+        writeln!(
+            out,
+            "{} still has a [mesh] table: the daemon will not start until you remove it \
+             (or join a mesh again). This machine's keys are kept.",
+            state_dir.join("config.toml").display()
+        )?;
+    }
+    Ok(())
+}
+
+/// G1 (rr-join-g-paths-1): a typed `root_pub_path` or `snapshot_path` must
+/// be the default under `<state_dir>/mesh/`, spelled absolutely; anything
+/// else refuses before any change. Resolves means: absolute, not itself a
+/// symlink, its file name the default's, and its directory canonically the
+/// mesh directory.
+fn check_trust_paths(
+    mesh: Option<&crate::config::MeshFileConfig>,
+    paths: &install::Paths,
+) -> Result<()> {
+    let Some(mesh) = mesh else { return Ok(()) };
+    for (key, typed, default) in [
+        ("root_pub_path", &mesh.root_pub_path, &paths.root),
+        ("snapshot_path", &mesh.snapshot_path, &paths.snapshot),
+    ] {
+        let Some(typed) = typed else { continue };
+        if !resolves_to(typed, default) {
+            bail!(
+                "config.toml sets [mesh] {key} = {:?}, which is not this state directory's \
+                 default ({}). The join installs only at the defaults: remove the key, or \
+                 install the trust files by hand",
+                typed.display().to_string(),
+                default.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+fn resolves_to(typed: &Path, default: &Path) -> bool {
+    let canonical_dir = |p: &Path| p.parent().and_then(|d| std::fs::canonicalize(d).ok());
+    typed.is_absolute()
+        && !std::fs::symlink_metadata(typed).is_ok_and(|m| m.file_type().is_symlink())
+        && typed.file_name() == default.file_name()
+        && canonical_dir(typed).is_some()
+        && canonical_dir(typed) == canonical_dir(default)
+}
+
+fn policy(
+    mesh: Option<&crate::config::MeshFileConfig>,
+) -> Result<proxenos_mesh_cert::VerifierPolicy> {
+    mesh.map_or(Ok(proxenos_mesh_cert::VerifierPolicy::Production), |m| {
+        crate::mesh::verifier_policy(m)
+    })
+}
+
+/// This machine's endpoint id and capability key, loaded (never made: the
+/// phone signed keys that must already exist).
+fn machine_keys(state_dir: &Path) -> Result<([u8; 32], proxenos_mesh_cert::CapabilityKey)> {
+    let mesh = mesh_dir(state_dir);
+    let transport_path = mesh.join("transport.key");
+    let capability_path = mesh.join("capability.key");
+    if !transport_path.exists() || !capability_path.exists() {
+        bail!(
+            "this machine has no mesh keys yet: run `proxd identity` first and add the machine \
+             on the phone with what it shows"
+        );
+    }
+    let (transport, capability) = read_keys(&transport_path, &capability_path)?;
+    Ok((transport.endpoint_id(), capability))
+}
+
+/// The snapshot verified under the root it came with (the policy the daemon
+/// will use), naming this machine's endpoint id AND binding this machine's
+/// capability key. The binding is proved with public API only
+/// (rr-join-j2-plan-2 Q8): an envelope this machine signs with its own key,
+/// addressed to itself, verifies against the set only if the set's cert for
+/// this endpoint carries this key.
+fn verify(
+    received: &intake::Received,
+    endpoint_id: &[u8; 32],
+    capability: &proxenos_mesh_cert::CapabilityKey,
+    policy: proxenos_mesh_cert::VerifierPolicy,
+) -> Result<proxenos_mesh_cert::AuthorizedSet> {
+    use prost::Message as _;
+    let now = now_unix();
+    let snapshot = proxenos_mesh_cert::SignedSnapshot::decode(received.snapshot.as_slice())
+        .context("the snapshot given is not a membership snapshot")?;
+    let set = proxenos_mesh_cert::AuthorizedSet::from_snapshot(
+        &snapshot,
+        &received.root_pub,
+        now,
+        policy,
+    )
+    .map_err(|e| anyhow::anyhow!("the snapshot does not verify under the root key given: {e}"))?;
+    let not_this_machine = || {
+        anyhow::anyhow!(
+            "the snapshot does not name this machine (endpoint id {}): it was made for another \
+             machine, or this machine's keys changed after `proxd identity` showed them",
+            proxenos_types::hex(endpoint_id)
+        )
+    };
+    let device = set
+        .sole_device_uuid_of(endpoint_id)
+        .filter(|_| set.contains(endpoint_id))
+        .ok_or_else(not_this_machine)?
+        .to_string();
+    let envelope = proxenos_mesh_cert::mint_envelope(
+        capability,
+        proxenos_mesh_cert::CapabilityEnvelopePayload {
+            format_version: 0,
+            grant_payload: b"proxenos/join/binding-check".to_vec(),
+            issuer_device_uuid: device.clone(),
+            audience_device_uuid: device,
+            issued_at_unix: now,
+            expires_at_unix: now + 60,
+            on_behalf_of_session: "proxd-join".to_string(),
+        },
+    )
+    .context("sign the capability-key check")?;
+    proxenos_mesh_cert::verify_envelope(&envelope, endpoint_id, &set, now).map_err(|_| {
+        anyhow::anyhow!(
+            "the snapshot names this machine but binds a different capability key to it, so \
+             it was not made from this machine's identity: nothing is installed"
+        )
+    })?;
+    Ok(set)
+}
+
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// The confirmation's terminal on this platform: the controlling terminal,
+/// never standard input (which may carry the pasted block). `Ok(None)` when
+/// there is none.
+pub fn terminal_prompt(prompt: &str) -> Result<Option<String>> {
+    use std::io::BufRead as _;
+    #[cfg(unix)]
+    let (input, output) = (Path::new("/dev/tty"), Path::new("/dev/tty"));
+    #[cfg(windows)]
+    let (input, output) = (Path::new("CONIN$"), Path::new("CONOUT$"));
+    let Ok(read) = std::fs::File::open(input) else {
+        return Ok(None);
+    };
+    let Ok(mut write) = std::fs::OpenOptions::new().write(true).open(output) else {
+        return Ok(None);
+    };
+    write.write_all(prompt.as_bytes())?;
+    write.flush()?;
+    let mut line = String::new();
+    std::io::BufReader::new(read)
+        .read_line(&mut line)
+        .context("read the terminal")?;
+    Ok(Some(line))
+}
+
+#[cfg(test)]
+#[path = "join/join_tests.rs"]
+mod join_tests;
 
 #[cfg(test)]
 mod tests {

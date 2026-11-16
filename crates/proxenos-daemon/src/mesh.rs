@@ -45,6 +45,23 @@ use crate::config::MeshFileConfig;
 /// The fleet never depends on this: peers are found via the relay + coordinator.
 const LAN_DISCOVERY_DEFAULT: bool = !cfg!(target_os = "macos");
 
+/// The `[mesh]` table's `verifier_policy`: the daemon's, and the one `proxd
+/// join` and `proxd leave` verify a snapshot under, so the join accepts what
+/// the daemon will.
+pub fn verifier_policy(file: &MeshFileConfig) -> anyhow::Result<VerifierPolicy> {
+    Ok(match file.verifier_policy.as_deref() {
+        // Absent = Production: default-strict, explicit opt-DOWN — the
+        // fail-closed direction for a product config (the relay-server's
+        // REQUIRED-key precedent was considered and rejected for proxd).
+        None | Some("production") => VerifierPolicy::Production,
+        Some("allow-dev-software") => VerifierPolicy::AllowDevSoftware,
+        Some(other) => anyhow::bail!(
+            "[mesh] verifier_policy must be \"production\" or \"allow-dev-software\" \
+             (got {other:?})"
+        ),
+    })
+}
+
 /// Resolve the `[mesh]` table against `<state_dir>` defaults. The transport
 /// key path is NOT configurable — it lives at
 /// `<state_dir>/mesh/transport.key` beside the rest of the daemon's state.
@@ -55,17 +72,7 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
     // suffixes, the refresh task needs only the url + cadence, and a tuple
     // return would churn every caller for no gain.
     let entitlement = crate::entitlement::Settings::resolve(file.entitlement.as_ref());
-    let policy = match file.verifier_policy.as_deref() {
-        // Absent = Production: default-strict, explicit opt-DOWN — the
-        // fail-closed direction for a product config (the relay-server's
-        // REQUIRED-key precedent was considered and rejected for proxd).
-        None | Some("production") => VerifierPolicy::Production,
-        Some("allow-dev-software") => VerifierPolicy::AllowDevSoftware,
-        Some(other) => anyhow::bail!(
-            "[mesh] verifier_policy must be \"production\" or \"allow-dev-software\" \
-             (got {other:?})"
-        ),
-    };
+    let policy = verifier_policy(&file)?;
     let mut static_peers = Vec::new();
     for (i, peer) in file.peers.unwrap_or_default().into_iter().enumerate() {
         let id = decode_hex32(&peer.endpoint_id).with_context(|| {

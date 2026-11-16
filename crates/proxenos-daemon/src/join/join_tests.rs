@@ -1,0 +1,673 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! `proxd join` and `proxd leave`, in process: every refusal, the
+//! confirmation's silence before a match, the root refusals, G1, the
+//! exclusion, and leave's ownership checks.
+
+use super::rig::{Member, Rig, relay, snapshot_under, tree};
+use super::*;
+
+use base64::Engine as _;
+
+fn block(root: &[u8], snapshot: &[u8], extra: &str) -> String {
+    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+    format!(
+        "{}\nroot-pub {}\nsnapshot {}\n{extra}",
+        intake::BLOCK_HEADER,
+        b64(root),
+        b64(snapshot)
+    )
+}
+
+/// What one join run printed and returned, its error text included.
+struct Run {
+    result: Result<()>,
+    /// stdout, then the error chain as `main` prints it, then every prompt.
+    all_output: String,
+    prompts: Vec<String>,
+}
+
+/// Run a join with `text` on stdin; `typed` is the unattended argument, or
+/// with `None` the prompt answers `answer` (`None` = no terminal).
+fn run_join(rig: &Rig, text: &str, typed: Option<&str>, answer: Option<&str>) -> Run {
+    let mut out = Vec::new();
+    let mut prompts = Vec::new();
+    let mut prompt = |shown: &str| -> Result<Option<String>> {
+        prompts.push(shown.to_string());
+        Ok(answer.map(str::to_string))
+    };
+    let result = join(
+        &rig.state_dir,
+        &[Input::Stdin],
+        typed,
+        &mut text.as_bytes(),
+        &mut prompt,
+        &mut out,
+    );
+    let mut all_output = String::from_utf8(out).unwrap();
+    if let Err(e) = &result {
+        all_output.push_str(&format!("\nError: {e:?}"));
+    }
+    all_output.push_str(&prompts.join("\n"));
+    Run {
+        result,
+        all_output,
+        prompts,
+    }
+}
+
+fn fp(root: &[u8]) -> String {
+    confirm::fingerprint(root)
+}
+
+fn err_text(run: &Run) -> String {
+    format!("{:#}", run.result.as_ref().expect_err("refused"))
+}
+
+/// The computed fingerprint, in every grouping a person or a log could show
+/// it, appears nowhere in `output` (case-insensitive). Four-character groups
+/// alone are not searched: a 64-hex endpoint id in a refusal would contain
+/// one by chance about once in 270 runs.
+fn assert_no_fingerprint(output: &str, root: &[u8]) {
+    let spaced = fp(root);
+    let bare = spaced.replace(' ', "");
+    let haystack = output.to_ascii_lowercase();
+    for needle in [
+        spaced.as_str(),
+        bare.as_str(),
+        &bare[..8],
+        &bare[8..],
+        &spaced[..9],
+        &spaced[10..],
+    ] {
+        assert!(
+            !haystack.contains(needle),
+            "the fingerprint ({needle}) was shown before a match:\n{output}"
+        );
+    }
+}
+
+#[test]
+fn a_join_installs_prints_the_lines_and_the_join_code() {
+    let rig = Rig::new();
+    let snapshot = rig.plain_snapshot();
+    let root = rig.root_pub();
+    let run = run_join(&rig, &block(&root, &snapshot, ""), Some(&fp(&root)), None);
+    run.result.unwrap();
+
+    assert_eq!(std::fs::read(rig.path("root-pub.sec1")).unwrap(), root);
+    assert_eq!(std::fs::read(rig.path("snapshot.bin")).unwrap(), snapshot);
+    let record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(rig.path("join-install.json")).unwrap()).unwrap();
+    assert_eq!(record["state"], "installed");
+    assert!(run.prompts.is_empty(), "the argument form asks nothing");
+
+    let code = code::join_code(&snapshot, &rig.me.endpoint_id);
+    let out = &run.all_output;
+    assert!(
+        out.ends_with(&format!("    {code}\n")),
+        "the code comes last:\n{out}"
+    );
+    assert!(out.contains(&format!("Root key confirmed ({}).", fp(&root))));
+    // No relay: this machine's peers, and its own entry for them.
+    let other = proxenos_types::hex(&Member::other(1).endpoint_id);
+    assert!(
+        out.contains(&format!("[[mesh.peers]]\nendpoint_id = \"{other}\"")),
+        "{out}"
+    );
+    assert!(out.contains(&format!(
+        "# endpoint_id = \"{}\"",
+        proxenos_types::hex(&rig.me.endpoint_id)
+    )));
+}
+
+/// rr-join-q5-1: asked on the terminal, the person sees nothing of the
+/// root before the match; after it, the fingerprint.
+#[test]
+fn the_prompt_shows_nothing_of_the_root_and_a_match_installs() {
+    let rig = Rig::new();
+    let root = rig.root_pub();
+    let typed = fp(&root).to_uppercase().replace(' ', "");
+    let run = run_join(
+        &rig,
+        &block(&root, &rig.plain_snapshot(), ""),
+        None,
+        Some(&typed),
+    );
+    run.result.unwrap();
+    assert_eq!(run.prompts, vec![confirm::PROMPT.to_string()]);
+    assert_no_fingerprint(&run.prompts.join(""), &root);
+    assert!(rig.path("root-pub.sec1").exists());
+}
+
+/// rr-join-q5-1's pin: a wrong entry, by argument or at the prompt, prints
+/// only that it did not match: the computed fingerprint appears nowhere in
+/// the output, and nothing is written.
+#[test]
+fn a_wrong_entry_shows_nothing_and_writes_nothing() {
+    let rig = Rig::new();
+    let root = rig.root_pub();
+    let text = block(&root, &rig.plain_snapshot(), "");
+    let before = tree(&rig.state_dir);
+    let wrong = "0000 0000 0000 0000";
+    for run in [
+        run_join(&rig, &text, Some(wrong), None),
+        run_join(&rig, &text, None, Some(wrong)),
+        run_join(&rig, &text, None, Some("")),
+    ] {
+        assert_eq!(err_text(&run), confirm::NO_MATCH);
+        assert_no_fingerprint(&run.all_output, &root);
+        assert_eq!(tree(&rig.state_dir), before, "a refused confirmation wrote");
+    }
+}
+
+#[test]
+fn no_terminal_and_no_argument_refuses_naming_the_argument() {
+    let rig = Rig::new();
+    let root = rig.root_pub();
+    let before = tree(&rig.state_dir);
+    let run = run_join(&rig, &block(&root, &rig.plain_snapshot(), ""), None, None);
+    assert!(
+        err_text(&run).contains("--root-fingerprint"),
+        "{}",
+        err_text(&run)
+    );
+    assert_no_fingerprint(&run.all_output, &root);
+    assert_eq!(tree(&rig.state_dir), before);
+}
+
+/// Every refusal before the confirmation: each names its own cause, shows
+/// nothing of the received root, and changes nothing.
+#[test]
+fn a_snapshot_that_is_not_this_machines_refuses_before_the_prompt() {
+    let rig = Rig::new();
+    let root = rig.root_pub();
+    let mut swapped = rig.me.clone();
+    swapped.capability_pubkey = Member::other(9).capability_pubkey;
+    let mut stolen = Member::other(2);
+    stolen.endpoint_id = rig.me.endpoint_id; // another device claiming this endpoint
+    let other_root = proxenos_mesh_cert::MeshRoot::generate();
+    let cases: Vec<(String, &str)> = vec![
+        (
+            block(&root, &rig.snapshot(&[Member::other(1)], &[]), ""),
+            "does not name this machine",
+        ),
+        (
+            block(&root, &rig.snapshot(&[swapped, Member::other(1)], &[]), ""),
+            "binds a different capability key",
+        ),
+        (
+            block(
+                &root,
+                &snapshot_under(&other_root, std::slice::from_ref(&rig.me), &[]),
+                "",
+            ),
+            "does not verify under the root key given",
+        ),
+        (
+            block(&root, b"not a snapshot at all", ""),
+            "not a membership snapshot",
+        ),
+        (
+            block(&root, &rig.snapshot(&[stolen], &[]), ""),
+            "binds a different capability key",
+        ),
+    ];
+    let before = tree(&rig.state_dir);
+    for (text, want) in cases {
+        let run = run_join(&rig, &text, None, Some(&fp(&root)));
+        let err = err_text(&run);
+        assert!(err.contains(want), "want {want:?}, got {err}");
+        assert!(run.prompts.is_empty(), "asked before verifying: {err}");
+        assert_no_fingerprint(&run.all_output, &root);
+        assert_eq!(tree(&rig.state_dir), before, "{want}");
+    }
+}
+
+#[test]
+fn a_join_without_the_machines_keys_refuses() {
+    let rig = Rig::new();
+    let root = rig.root_pub();
+    std::fs::remove_file(rig.path("capability.key")).unwrap();
+    let run = run_join(
+        &rig,
+        &block(&root, &rig.plain_snapshot(), ""),
+        Some(&fp(&root)),
+        None,
+    );
+    assert!(err_text(&run).contains("run `proxd identity` first"));
+    assert!(
+        !rig.path("capability.key").exists(),
+        "join never makes a key"
+    );
+}
+
+/// rr-join-rebuild-1: an installed root refuses a join, the same root and a
+/// different one each with its own message.
+#[test]
+fn an_installed_root_refuses_same_and_different_apart() {
+    let rig = Rig::new();
+    let root = rig.root_pub();
+    let snapshot = rig.plain_snapshot();
+    run_join(&rig, &block(&root, &snapshot, ""), Some(&fp(&root)), None)
+        .result
+        .unwrap();
+    let before = tree(&rig.state_dir);
+
+    let same = run_join(&rig, &block(&root, &snapshot, ""), Some(&fp(&root)), None);
+    let other_root = proxenos_mesh_cert::MeshRoot::generate();
+    let other_pub = other_root.root_public_sec1();
+    let other_snapshot = snapshot_under(&other_root, std::slice::from_ref(&rig.me), &[]);
+    let different = run_join(
+        &rig,
+        &block(&other_pub, &other_snapshot, ""),
+        Some(&fp(&other_pub)),
+        None,
+    );
+    let refusal = |run: &Run| {
+        run.result
+            .as_ref()
+            .unwrap_err()
+            .downcast_ref::<install::RootRefusal>()
+            .cloned_kind()
+    };
+    assert_eq!(refusal(&same), "same");
+    assert_eq!(refusal(&different), "different");
+    assert_ne!(err_text(&same), err_text(&different));
+    assert!(err_text(&same).contains("has no re-join"));
+    assert!(err_text(&different).contains("belongs to another mesh"));
+    assert_no_fingerprint(&different.all_output, &other_pub);
+    assert_eq!(tree(&rig.state_dir), before);
+}
+
+trait Kind {
+    fn cloned_kind(self) -> &'static str;
+}
+
+impl Kind for Option<&install::RootRefusal> {
+    fn cloned_kind(self) -> &'static str {
+        match self {
+            Some(install::RootRefusal::SameRoot(_)) => "same",
+            Some(install::RootRefusal::DifferentRoot(_)) => "different",
+            None => "not a root refusal",
+        }
+    }
+}
+
+/// G1: a typed trust path that is relative, elsewhere, or a symlink refuses
+/// join and leave before any change; the absolute default is accepted.
+#[test]
+fn typed_trust_paths_other_than_the_defaults_refuse() {
+    let rig = Rig::new();
+    let root = rig.root_pub();
+    let text = block(&root, &rig.plain_snapshot(), "");
+    let elsewhere = rig.state_dir.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("root-pub.sec1"), b"operator's").unwrap();
+    // The symlink case is Unix-only, so off Unix nothing is pushed.
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut cases = vec![
+        "root_pub_path = \"mesh/root-pub.sec1\"".to_string(),
+        format!(
+            "snapshot_path = {:?}",
+            elsewhere.join("snapshot.bin").display().to_string()
+        ),
+        format!(
+            "root_pub_path = {:?}",
+            elsewhere.join("root-pub.sec1").display().to_string()
+        ),
+        format!(
+            "root_pub_path = {:?}",
+            rig.mesh().join("other-name.sec1").display().to_string()
+        ),
+    ];
+    #[cfg(unix)]
+    {
+        let link = elsewhere.join("link-to-mesh");
+        std::os::unix::fs::symlink(rig.mesh().join("root-pub.sec1"), &link).unwrap();
+        cases.push(format!("root_pub_path = {:?}", link.display().to_string()));
+    }
+    for case in cases {
+        rig.config(&case);
+        let before = tree(&rig.state_dir);
+        let run = run_join(&rig, &text, Some(&fp(&root)), None);
+        assert!(
+            err_text(&run).contains("not this state directory's default"),
+            "{case}: {}",
+            err_text(&run)
+        );
+        assert_eq!(tree(&rig.state_dir), before, "{case}");
+        let err = leave(&rig.state_dir, &mut Vec::new()).unwrap_err();
+        assert!(format!("{err:#}").contains("not this state directory's default"));
+        assert_eq!(tree(&rig.state_dir), before, "leave: {case}");
+    }
+
+    rig.config(&format!(
+        "root_pub_path = {:?}\nsnapshot_path = {:?}",
+        rig.path("root-pub.sec1").display().to_string(),
+        rig.path("snapshot.bin").display().to_string()
+    ));
+    run_join(&rig, &text, Some(&fp(&root)), None)
+        .result
+        .unwrap();
+}
+
+/// G(b): a destination the person placed (no record) is never adopted,
+/// replaced or deleted: join and leave refuse, the file byte-unchanged.
+#[test]
+fn an_operator_placed_snapshot_is_never_adopted_or_removed() {
+    let rig = Rig::new();
+    let root = rig.root_pub();
+    let snapshot = rig.plain_snapshot();
+    // The SAME bytes the join would install: equal contents are not proof.
+    std::fs::write(rig.path("snapshot.bin"), &snapshot).unwrap();
+    let before = tree(&rig.state_dir);
+    let run = run_join(&rig, &block(&root, &snapshot, ""), Some(&fp(&root)), None);
+    assert!(
+        err_text(&run).contains("no join record says"),
+        "{}",
+        err_text(&run)
+    );
+    assert_eq!(tree(&rig.state_dir), before);
+    let err = leave(&rig.state_dir, &mut Vec::new()).unwrap_err();
+    assert!(format!("{err:#}").contains("has no join record"), "{err:#}");
+    assert!(
+        format!("{err:#}").contains("delete"),
+        "names the by-hand removal"
+    );
+    assert_eq!(tree(&rig.state_dir), before);
+
+    // A root placed by hand is the root refusal, and leave keeps it too.
+    std::fs::remove_file(rig.path("snapshot.bin")).unwrap();
+    std::fs::write(rig.path("root-pub.sec1"), &root).unwrap();
+    let before = tree(&rig.state_dir);
+    assert!(
+        err_text(&run_join(
+            &rig,
+            &block(&root, &snapshot, ""),
+            Some(&fp(&root)),
+            None
+        ))
+        .contains("has no re-join")
+    );
+    assert!(leave(&rig.state_dir, &mut Vec::new()).is_err());
+    assert_eq!(tree(&rig.state_dir), before);
+}
+
+/// E1: join and leave refuse while another holder has the exclusion (a
+/// daemon, a join, a leave), changing nothing.
+#[test]
+fn join_and_leave_refuse_while_the_state_dir_is_held() {
+    let rig = Rig::new();
+    let root = rig.root_pub();
+    let text = block(&root, &rig.plain_snapshot(), "");
+    let held = exclude(&rig.state_dir).unwrap();
+    let before = tree(&rig.state_dir);
+    let run = run_join(&rig, &text, Some(&fp(&root)), None);
+    assert!(err_text(&run).contains("is in use"), "{}", err_text(&run));
+    let err = leave(&rig.state_dir, &mut Vec::new()).unwrap_err();
+    assert!(format!("{err:#}").contains("is in use"));
+    assert_eq!(tree(&rig.state_dir), before);
+    drop(held);
+
+    run_join(&rig, &text, Some(&fp(&root)), None)
+        .result
+        .unwrap();
+    let held = exclude(&rig.state_dir).unwrap();
+    let before = tree(&rig.state_dir);
+    assert!(leave(&rig.state_dir, &mut Vec::new()).is_err());
+    assert_eq!(
+        tree(&rig.state_dir),
+        before,
+        "a busy leave removed something"
+    );
+    drop(held);
+}
+
+/// Leave removes exactly what the join installed: the keys, the identity
+/// file and config.toml stay, and it says the [mesh] table must go.
+#[test]
+fn leave_removes_the_joins_files_and_nothing_else() {
+    let rig = Rig::new();
+    let root = rig.root_pub();
+    run_join(
+        &rig,
+        &block(&root, &rig.plain_snapshot(), ""),
+        Some(&fp(&root)),
+        None,
+    )
+    .result
+    .unwrap();
+    let mut out = Vec::new();
+    leave(&rig.state_dir, &mut out).unwrap();
+    let out = String::from_utf8(out).unwrap();
+    for name in ["root-pub.sec1", "snapshot.bin", "join-install.json"] {
+        assert!(!rig.path(name).exists(), "{name} left behind");
+        assert!(out.contains(name), "{out}");
+    }
+    for name in ["transport.key", "capability.key", IDENTITY_FILE] {
+        assert!(rig.path(name).exists(), "{name} removed");
+    }
+    assert!(rig.state_dir.join("config.toml").exists());
+    assert!(out.contains("still has a [mesh] table"), "{out}");
+    // Joined again afterwards, from scratch.
+    run_join(
+        &rig,
+        &block(&root, &rig.plain_snapshot(), ""),
+        Some(&fp(&root)),
+        None,
+    )
+    .result
+    .unwrap();
+}
+
+/// G(b): a snapshot the courier later replaced in place, verifying under the
+/// recorded root, is still the join's; a lapsed one too (expired certs drop,
+/// the snapshot still verifies).
+#[test]
+fn leave_removes_a_snapshot_replaced_in_place_under_the_owned_root() {
+    let rig = Rig::new();
+    let root = rig.root_pub();
+    run_join(
+        &rig,
+        &block(&root, &rig.plain_snapshot(), ""),
+        Some(&fp(&root)),
+        None,
+    )
+    .result
+    .unwrap();
+    let newer = rig.snapshot(&[rig.me.clone(), Member::other(1), Member::other(2)], &[]);
+    std::fs::write(rig.path("snapshot.bin"), &newer).unwrap();
+    leave(&rig.state_dir, &mut Vec::new()).unwrap();
+    assert!(!rig.path("snapshot.bin").exists());
+}
+
+/// G(b): a root whose bytes differ from the recorded root refuses leave;
+/// so does a snapshot that does not verify under it, and one of an
+/// unsupported version (c4). Nothing is deleted; the by-hand removal is
+/// named.
+#[test]
+fn leave_refuses_files_the_join_does_not_own() {
+    let other_root = std::rc::Rc::new(proxenos_mesh_cert::MeshRoot::generate());
+    let other_pub = other_root.root_public_sec1();
+    let foreign_snapshot = {
+        let other_root = other_root.clone();
+        move |rig: &Rig| snapshot_under(&other_root, std::slice::from_ref(&rig.me), &[])
+    };
+    let unsupported = {
+        use prost::Message as _;
+        proxenos_mesh_cert::SignedSnapshot {
+            payload: proxenos_mesh_cert::SnapshotPayload {
+                format_version: 2,
+                ..Default::default()
+            }
+            .encode_to_vec(),
+            root_sig: vec![1; 64],
+        }
+        .encode_to_vec()
+    };
+    type Change = Box<dyn Fn(&Rig)>;
+    let cases: Vec<(Change, &str)> = vec![
+        (
+            Box::new(move |rig: &Rig| {
+                std::fs::write(rig.path("root-pub.sec1"), &other_pub).unwrap()
+            }),
+            "is not the root key this machine's join installed",
+        ),
+        (
+            Box::new(move |rig: &Rig| {
+                std::fs::write(rig.path("snapshot.bin"), foreign_snapshot(rig)).unwrap()
+            }),
+            "does not verify under the root key",
+        ),
+        (
+            Box::new(move |rig: &Rig| {
+                std::fs::write(rig.path("snapshot.bin"), &unsupported).unwrap()
+            }),
+            "does not verify under the root key",
+        ),
+    ];
+    for (change, want) in cases {
+        let rig = Rig::new();
+        let root = rig.root_pub();
+        run_join(
+            &rig,
+            &block(&root, &rig.plain_snapshot(), ""),
+            Some(&fp(&root)),
+            None,
+        )
+        .result
+        .unwrap();
+        change(&rig);
+        let before = tree(&rig.state_dir);
+        let err = format!("{:#}", leave(&rig.state_dir, &mut Vec::new()).unwrap_err());
+        assert!(err.contains(want), "want {want:?}, got {err}");
+        assert!(err.contains("To remove them by hand"), "{err}");
+        assert_eq!(tree(&rig.state_dir), before, "{want}");
+    }
+}
+
+/// The printed lines (Q6): a coordinator entry only when the verified
+/// snapshot confirms it; each unconfirmed case says why and prints none.
+#[test]
+fn the_printed_coordinator_entry_follows_the_signed_relays() {
+    let prod = "https://eu1.relay.proxenos.systems";
+    let own = "https://relay.example.org";
+    let other = Member::other(1);
+    let other_hex = proxenos_types::hex(&other.endpoint_id);
+    let coord = |id: &str, url: &str| format!("coordinator {id} {url}\n");
+    struct Case {
+        relays: Vec<proxenos_mesh_cert::RelayEntry>,
+        selection: &'static str,
+        hint: String,
+        want: Result<&'static str, &'static str>,
+    }
+    let cases = vec![
+        Case {
+            relays: vec![relay("eu1", prod)],
+            selection: "",
+            hint: coord(&other_hex, &format!("{prod}/")),
+            want: Ok("relay_url = \"https://eu1.relay.proxenos.systems\""),
+        },
+        Case {
+            relays: vec![relay("own", own)],
+            selection: "",
+            hint: coord(&other_hex, own),
+            want: Ok("for the beta\n# relays, the tester notice"),
+        },
+        Case {
+            relays: vec![relay("eu1", prod)],
+            selection: "",
+            hint: String::new(),
+            want: Err("no coordinator was given"),
+        },
+        Case {
+            relays: vec![relay("eu1", prod)],
+            selection: "",
+            hint: coord(&other_hex[..63], prod),
+            want: Err("not 64 hex"),
+        },
+        Case {
+            relays: vec![relay("eu1", prod)],
+            selection: "",
+            hint: coord(&proxenos_types::hex(&Member::other(7).endpoint_id), prod),
+            want: Err("not a member"),
+        },
+        Case {
+            relays: vec![relay("eu1", prod)],
+            selection: "",
+            hint: coord(&other_hex, "https://unsigned.example.org"),
+            want: Err("not one the snapshot signs"),
+        },
+        Case {
+            relays: vec![relay("eu1", prod), relay("own", own)],
+            selection: "relay_selection = [\"own\"]",
+            hint: coord(&other_hex, prod),
+            want: Err("not selected"),
+        },
+        Case {
+            relays: vec![relay("eu1", prod), relay("own", own)],
+            selection: "",
+            hint: coord(&other_hex, own),
+            want: Err("mix relays under this build's built-in subscription settings"),
+        },
+        Case {
+            relays: vec![],
+            selection: "",
+            hint: coord(&other_hex, own),
+            want: Err("not one the snapshot signs"),
+        },
+    ];
+    for case in cases {
+        let rig = Rig::new();
+        rig.config(case.selection);
+        let root = rig.root_pub();
+        let me_hex = proxenos_types::hex(&rig.me.endpoint_id);
+        let snapshot = rig.snapshot(&[rig.me.clone(), other.clone()], &case.relays);
+        let run = run_join(
+            &rig,
+            &block(&root, &snapshot, &case.hint),
+            Some(&fp(&root)),
+            None,
+        );
+        run.result.as_ref().unwrap();
+        let out = &run.all_output;
+        match case.want {
+            Ok(want) => {
+                assert!(out.contains("[[mesh.coordinators]]"), "{out}");
+                assert!(
+                    out.contains(&format!("endpoint_id = \"{other_hex}\"")),
+                    "{out}"
+                );
+                assert!(out.contains(want), "want {want:?}:\n{out}");
+            }
+            Err(want) => {
+                assert!(!out.contains("[[mesh.coordinators]]"), "{out}");
+                assert!(out.contains(want), "want {want:?}:\n{out}");
+            }
+        }
+        assert!(
+            !out.contains("[mesh.entitlement]\n"),
+            "no entitlement table: {out}"
+        );
+        assert!(!out.contains(&format!("coordinator {me_hex}")));
+    }
+
+    // The coordinator may not be this machine.
+    let rig = Rig::new();
+    let root = rig.root_pub();
+    let snapshot = rig.snapshot(&[rig.me.clone(), other.clone()], &[relay("eu1", prod)]);
+    let me_hex = proxenos_types::hex(&rig.me.endpoint_id);
+    let run = run_join(
+        &rig,
+        &block(&root, &snapshot, &coord(&me_hex, prod)),
+        Some(&fp(&root)),
+        None,
+    );
+    assert!(
+        run.all_output.contains("is this machine"),
+        "{}",
+        run.all_output
+    );
+}

@@ -153,6 +153,10 @@ rustix.workspace = true
 time.workspace = true
 uuid.workspace = true
 gethostname.workspace = true
+# The join ceremony (J2): the root fingerprint and the join code are SHA-256.
+# Promoted from dev-dependencies; graph-neutral — sha2 0.10 is already a normal
+# dependency of proxenos-mesh-cert.
+sha2.workspace = true
 
 # Phase 12 (M12.5b): the per-user daemon delegates the elevated HCS lifecycle to
 # the privileged helper via its client (the privilege split). Windows-only.
@@ -179,7 +183,6 @@ proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
 wiremock = { workspace = true }
 anyhow.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 sqlx.workspace = true
 time.workspace = true
 uuid.workspace = true

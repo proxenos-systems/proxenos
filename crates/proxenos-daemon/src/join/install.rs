@@ -1,0 +1,524 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! Installing the trust files, and removing them again (`proxd leave`), under
+//! the ownership contract (choice G(b), rr-join-g-owns-1; the record's form
+//! ruled as plan §B under rr-join-j2-plan-2 c1-c5).
+//!
+//! **The install record** (`<state_dir>/mesh/join-install.json`) is the durable
+//! evidence of which destinations a join installed. It is written BEFORE any
+//! trust file, says `installing` until both are in place and `installed`
+//! after, and names (relative to the state directory) the two destinations
+//! and every temporary name the join uses, so a leave after any interruption
+//! knows exactly what may be the join's. It holds the root's full public key,
+//! so a snapshot stays judgeable after the root file is gone, and this
+//! machine's endpoint id. Public bytes only; never transmitted.
+//!
+//! **Custody.** Every file here is created owner-only from creation (Unix:
+//! mode 0600 at `open(2)` in the 0700 mesh directory; Windows:
+//! `create_custody_file`, the posture the daemon's trusted-file reader admits)
+//! and read back with `proxenos_ipc::read_trusted_file_and_dir`, the
+//! daemon's own reader for the root and snapshot. On Unix that reader judges
+//! nothing itself (it is `std::fs::read`): there the custody is the 0700
+//! state and mesh directories, prepared under the exclusion before anything
+//! is read (c1). On Windows it judges the file's owner and DACL on the read
+//! handle, and its directory.
+//!
+//! **No replace.** A trust file goes in by `hard_link(temp, destination)`,
+//! which fails if the destination exists on both platforms: a file that
+//! appears after the checks (a courier, a person) is never replaced (c2). A
+//! file system with no hard links (FAT, exFAT) refuses the join by name; it
+//! never falls back to a rename or a copy (c3).
+//!
+//! **Ownership** (G(b)): the root is the join's while its bytes equal the
+//! recorded root; the snapshot is the join's while it verifies under the
+//! recorded root (a membership update the courier wrote in place included).
+//! A pathname or equal contents is never proof: with no record, an occupied
+//! destination refuses.
+
+use std::fs::File;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use serde::{Deserialize, Serialize};
+
+/// The trust files' names under `<state_dir>/mesh/` (the daemon's defaults,
+/// `mesh.rs` `config_from_file`).
+pub const ROOT_FILE: &str = "root-pub.sec1";
+pub const SNAPSHOT_FILE: &str = "snapshot.bin";
+/// The install record and the temporary name it is written through.
+pub const RECORD_FILE: &str = "join-install.json";
+pub const RECORD_TEMP: &str = "join-install.json.tmp";
+const ROOT_TEMP: &str = "root-pub.sec1.join-tmp";
+const SNAPSHOT_TEMP: &str = "snapshot.bin.join-tmp";
+const RECORD_VERSION: u32 = 1;
+
+/// The installed root differs from, or equals, the one this join received.
+/// The base refuses both (rr-join-rebuild-1); they are kept apart so plan
+/// 1's re-join can later give [`RootRefusal::SameRoot`] its own path.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RootRefusal {
+    /// The installed root's path, shown.
+    SameRoot(String),
+    /// The installed root's path, shown.
+    DifferentRoot(String),
+}
+
+impl std::fmt::Display for RootRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RootRefusal::SameRoot(path) => write!(
+                f,
+                "this machine already has this mesh's root key installed ({path}). This build \
+                 has no re-join: to join this mesh again, run `proxd leave` first, then join"
+            ),
+            RootRefusal::DifferentRoot(path) => write!(
+                f,
+                "this machine already belongs to another mesh: a different root key is \
+                 installed ({path}). A machine belongs to one mesh at a time: run `proxd \
+                 leave`, then join this one"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for RootRefusal {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum State {
+    Installing,
+    Installed,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    version: u32,
+    state: State,
+    root_pub_hex: String,
+    endpoint_id_hex: String,
+    record_temp: String,
+    files: Vec<RecordFile>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecordFile {
+    path: String,
+    temp: String,
+}
+
+impl Record {
+    fn new(state: State, root_pub: &[u8], endpoint_id: &[u8; 32]) -> Self {
+        Record {
+            version: RECORD_VERSION,
+            state,
+            root_pub_hex: proxenos_types::hex(root_pub),
+            endpoint_id_hex: proxenos_types::hex(endpoint_id),
+            record_temp: rel(RECORD_TEMP),
+            files: expected_files(),
+        }
+    }
+}
+
+fn rel(name: &str) -> String {
+    format!("mesh/{name}")
+}
+
+fn expected_files() -> Vec<RecordFile> {
+    vec![
+        RecordFile {
+            path: rel(ROOT_FILE),
+            temp: rel(ROOT_TEMP),
+        },
+        RecordFile {
+            path: rel(SNAPSHOT_FILE),
+            temp: rel(SNAPSHOT_TEMP),
+        },
+    ]
+}
+
+/// The points an install passes, in order: the test rigs stop a join at each
+/// to prove what a later join and leave do after an interruption there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Point {
+    RecordTempWritten,
+    Recorded,
+    RootTempWritten,
+    RootLinked,
+    RootTempRemoved,
+    SnapshotTempWritten,
+    SnapshotLinked,
+    SnapshotTempRemoved,
+    Installed,
+}
+
+/// The install's two seams: the link that places a trust file, and a call
+/// after each [`Point`]. [`Seams::real`] is the join's; tests substitute
+/// either to stop the install at a point or to change what the link meets.
+pub struct Seams<'a> {
+    pub link: &'a mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
+    pub after: &'a mut dyn FnMut(Point) -> std::io::Result<()>,
+}
+
+impl Seams<'_> {
+    /// Run `f` with the real seams: `std::fs::hard_link`, and no stop.
+    pub fn real<T>(f: impl FnOnce(&mut Seams<'_>) -> T) -> T {
+        let mut link = |from: &Path, to: &Path| std::fs::hard_link(from, to);
+        let mut after = |_: Point| Ok(());
+        f(&mut Seams {
+            link: &mut link,
+            after: &mut after,
+        })
+    }
+}
+
+/// The destinations as the join and leave name them.
+pub struct Paths {
+    pub root: PathBuf,
+    pub snapshot: PathBuf,
+    pub record: PathBuf,
+    pub record_temp: PathBuf,
+    root_temp: PathBuf,
+    snapshot_temp: PathBuf,
+}
+
+impl Paths {
+    pub fn new(state_dir: &Path) -> Self {
+        let mesh = state_dir.join("mesh");
+        Paths {
+            root: mesh.join(ROOT_FILE),
+            snapshot: mesh.join(SNAPSHOT_FILE),
+            record: mesh.join(RECORD_FILE),
+            record_temp: mesh.join(RECORD_TEMP),
+            root_temp: mesh.join(ROOT_TEMP),
+            snapshot_temp: mesh.join(SNAPSHOT_TEMP),
+        }
+    }
+
+    /// The by-hand removal, for every refusal that leaves it to the person.
+    pub fn by_hand(&self) -> String {
+        format!(
+            "To remove them by hand, keep the daemon stopped and delete {} and {} (and {}, {}, \
+             {} or {} if present). Then remove the [mesh] table from config.toml, or the \
+             daemon will not start",
+            self.root.display(),
+            self.snapshot.display(),
+            self.record.display(),
+            self.record_temp.display(),
+            self.root_temp.display(),
+            self.snapshot_temp.display()
+        )
+    }
+}
+
+/// Read a trust-path file in custody: `Ok(None)` only when it is absent.
+fn read_in_custody(path: &Path) -> Result<Option<Vec<u8>>> {
+    match proxenos_ipc::read_trusted_file_and_dir(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("read {}", path.display())),
+    }
+}
+
+fn exists(path: &Path) -> Result<bool> {
+    path.try_exists()
+        .with_context(|| format!("check {}", path.display()))
+}
+
+/// The join's checks before it installs anything (its caller holds the
+/// exclusion): an installed root refuses as [`RootRefusal`]; an install
+/// record, or any destination or temporary name occupied without one,
+/// refuses naming what to do. Nothing is changed.
+pub fn check_destinations(paths: &Paths, received_root: &[u8]) -> Result<()> {
+    if let Some(installed) = read_in_custody(&paths.root)? {
+        let shown = paths.root.display().to_string();
+        return Err(if installed == received_root {
+            RootRefusal::SameRoot(shown)
+        } else {
+            RootRefusal::DifferentRoot(shown)
+        }
+        .into());
+    }
+    if exists(&paths.record)? {
+        bail!(
+            "a previous join on this machine was interrupted ({} is present): run `proxd \
+             leave` first, then join again",
+            paths.record.display()
+        );
+    }
+    for (path, what) in [
+        (&paths.snapshot, "a membership snapshot"),
+        (&paths.record_temp, "a join record's temporary file"),
+        (&paths.root_temp, "a join's temporary file"),
+        (&paths.snapshot_temp, "a join's temporary file"),
+    ] {
+        if exists(path)? {
+            bail!(
+                "{} is already present ({what}) and no join record says this command put it \
+                 there, so the join will not replace or adopt it. If it is not needed, move it \
+                 away, then join again",
+                path.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Install `root_pub` and `snapshot` (both already verified and confirmed)
+/// with the record around them. On any failure after the record exists the
+/// files placed so far stay for `proxd leave`, which the error names.
+pub fn install(
+    paths: &Paths,
+    root_pub: &[u8],
+    snapshot: &[u8],
+    endpoint_id: &[u8; 32],
+    seams: &mut Seams<'_>,
+) -> Result<()> {
+    write_record(
+        paths,
+        &Record::new(State::Installing, root_pub, endpoint_id),
+        seams,
+    )
+    .context("write the join's install record")?;
+    let placed = (|| -> Result<()> {
+        place(
+            &paths.root_temp,
+            &paths.root,
+            root_pub,
+            [
+                Point::RootTempWritten,
+                Point::RootLinked,
+                Point::RootTempRemoved,
+            ],
+            seams,
+        )?;
+        place(
+            &paths.snapshot_temp,
+            &paths.snapshot,
+            snapshot,
+            [
+                Point::SnapshotTempWritten,
+                Point::SnapshotLinked,
+                Point::SnapshotTempRemoved,
+            ],
+            seams,
+        )?;
+        write_record(
+            paths,
+            &Record::new(State::Installed, root_pub, endpoint_id),
+            seams,
+        )
+        .context("mark the join's install record complete")
+    })();
+    placed.context(
+        "the join stopped part-way; nothing it placed is in use until the daemon starts: run \
+         `proxd leave` to remove it, then join again",
+    )
+}
+
+/// One trust file: an owner-only temp, written and synced, linked to its
+/// destination (never replacing one), the temp removed.
+fn place(
+    temp: &Path,
+    dest: &Path,
+    bytes: &[u8],
+    points: [Point; 3],
+    seams: &mut Seams<'_>,
+) -> Result<()> {
+    write_new(temp, bytes)?;
+    (seams.after)(points[0])?;
+    if let Err(e) = (seams.link)(temp, dest) {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            bail!(
+                "{} appeared while this join was installing (another program wrote it); it \
+                 was not replaced",
+                dest.display()
+            );
+        }
+        return Err(e).with_context(|| {
+            format!(
+                "link {} to {}: the join needs a file system with hard links (FAT and exFAT \
+                 have none) and never falls back to a copy",
+                temp.display(),
+                dest.display()
+            )
+        });
+    }
+    (seams.after)(points[1])?;
+    std::fs::remove_file(temp).with_context(|| format!("remove {}", temp.display()))?;
+    sync_dir(dest)?;
+    (seams.after)(points[2])?;
+    Ok(())
+}
+
+fn write_record(paths: &Paths, record: &Record, seams: &mut Seams<'_>) -> Result<()> {
+    let json = serde_json::to_vec(record).expect("the record always serializes");
+    write_new(&paths.record_temp, &json)?;
+    (seams.after)(Point::RecordTempWritten)?;
+    std::fs::rename(&paths.record_temp, &paths.record)
+        .with_context(|| format!("rename to {}", paths.record.display()))?;
+    sync_dir(&paths.record)?;
+    (seams.after)(match record.state {
+        State::Installing => Point::Recorded,
+        State::Installed => Point::Installed,
+    })?;
+    Ok(())
+}
+
+/// Create `path` (it must not exist) owner-only from creation, write `bytes`,
+/// and sync it.
+fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut file = create_owner_only(path).with_context(|| format!("create {}", path.display()))?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    // Closed before anything else touches it: on Windows the creating handle
+    // shares nothing, not even with this process's own by-name calls.
+    drop(file);
+    written.with_context(|| format!("write {}", path.display()))
+}
+
+#[cfg(unix)]
+fn create_owner_only(path: &Path) -> std::io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+}
+
+#[cfg(windows)]
+fn create_owner_only(path: &Path) -> std::io::Result<File> {
+    proxenos_ipc::create_custody_file(path)
+}
+
+/// Make a create, link, rename or removal in `file`'s directory durable.
+/// Windows has no directory handle to sync: its metadata is journaled.
+fn sync_dir(file: &Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        let dir = file.parent().unwrap_or(Path::new("."));
+        File::open(dir)
+            .and_then(|d| d.sync_all())
+            .with_context(|| format!("sync {}", dir.display()))?;
+    }
+    #[cfg(not(unix))]
+    let _ = file;
+    Ok(())
+}
+
+/// What `proxd leave` removed.
+#[derive(Debug, PartialEq)]
+pub struct Removed {
+    pub files: Vec<PathBuf>,
+}
+
+/// `proxd leave`'s ownership checks and removals (its caller holds the
+/// exclusion and has applied G1). Every destination is checked before any is
+/// deleted; the record goes LAST, so a leave stopped part-way runs again.
+pub fn leave(
+    paths: &Paths,
+    policy: proxenos_mesh_cert::VerifierPolicy,
+    now_unix: u64,
+) -> Result<Removed> {
+    let Some(bytes) = read_in_custody(&paths.record)? else {
+        bail!(
+            "this machine has no join record ({} is absent), so `proxd leave` cannot tell which \
+             trust files a join installed, and removes nothing. {}",
+            paths.record.display(),
+            paths.by_hand()
+        );
+    };
+    let record = parse_record(&bytes)
+        .with_context(|| {
+            format!(
+                "{} is not a join record this build reads",
+                paths.record.display()
+            )
+        })
+        .with_context(|| format!("`proxd leave` removes nothing. {}", paths.by_hand()))?;
+    let root = decode_hex(&record.root_pub_hex)
+        .filter(|r| r.len() == 65)
+        .context("the join record's root key is malformed")?;
+
+    if let Some(installed) = read_in_custody(&paths.root)?
+        && installed != root
+    {
+        bail!(
+            "{} is not the root key this machine's join installed (its bytes differ), so \
+             `proxd leave` removes nothing. {}",
+            paths.root.display(),
+            paths.by_hand()
+        );
+    }
+    if let Some(snapshot) = read_in_custody(&paths.snapshot)? {
+        let verified =
+            <proxenos_mesh_cert::SignedSnapshot as prost::Message>::decode(snapshot.as_slice())
+                .map_err(|_| proxenos_mesh_cert::CertError::BadPayload)
+                .and_then(|s| {
+                    proxenos_mesh_cert::AuthorizedSet::from_snapshot(&s, &root, now_unix, policy)
+                });
+        if let Err(e) = verified {
+            bail!(
+                "{} does not verify under the root key this machine's join installed ({e}), so \
+                 it may not be the join's and `proxd leave` removes nothing. {}",
+                paths.snapshot.display(),
+                paths.by_hand()
+            );
+        }
+    }
+
+    let mut removed = Vec::new();
+    for path in [
+        &paths.root_temp,
+        &paths.snapshot_temp,
+        &paths.snapshot,
+        &paths.root,
+        &paths.record_temp,
+        &paths.record,
+    ] {
+        match std::fs::remove_file(path) {
+            Ok(()) => removed.push(path.clone()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => {
+                return Err(e).with_context(|| {
+                    format!(
+                        "remove {} (run `proxd leave` again once the cause is fixed)",
+                        path.display()
+                    )
+                });
+            }
+        }
+    }
+    sync_dir(&paths.record)?;
+    Ok(Removed { files: removed })
+}
+
+/// A record this build wrote: version 1, the default destinations and temps
+/// exactly. Anything else is refused, never followed.
+fn parse_record(bytes: &[u8]) -> Result<Record> {
+    let record: Record = serde_json::from_slice(bytes).context("not a join record")?;
+    if record.version != RECORD_VERSION {
+        bail!("join record version {} is unknown", record.version);
+    }
+    if record.files != expected_files() || record.record_temp != rel(RECORD_TEMP) {
+        bail!("the join record names files other than the defaults under the mesh directory");
+    }
+    Ok(record)
+}
+
+fn decode_hex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) || !text.is_ascii() {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
+        .collect()
+}
+
+#[cfg(test)]
+#[path = "install_tests.rs"]
+mod tests;

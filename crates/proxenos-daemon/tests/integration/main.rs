@@ -72,6 +72,9 @@ mod isolated;
 mod startup_lock_e2e;
 // `proxd identity` through the real binary: it runs instead of the daemon.
 mod identity_e2e;
+// `proxd join` and `proxd leave` through the real binary, and a real daemon
+// started on what the join installed (every platform).
+mod join_e2e;
 
 // The Windows daemon-mediated proof (v1.0/phase-12 M12.5a): a real `proxd`
 // child over `\\.\pipe\proxenos` drives create -> exec -> destroy + the

@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+
+//! The install's interruptions and its link (plan §B; c2, c3): a join stopped
+//! at each point leaves what a later join refuses and a leave cleans; a
+//! destination that appears at the link is never replaced; a file system
+//! with no hard links refuses by name and never copies.
+
+use super::super::rig::{Rig, tree};
+use super::*;
+
+const ALL_POINTS: [Point; 9] = [
+    Point::RecordTempWritten,
+    Point::Recorded,
+    Point::RootTempWritten,
+    Point::RootLinked,
+    Point::RootTempRemoved,
+    Point::SnapshotTempWritten,
+    Point::SnapshotLinked,
+    Point::SnapshotTempRemoved,
+    Point::Installed,
+];
+
+/// Install `rig`'s plain snapshot with `link` and a stop after `stop_at`
+/// (the error stands in for the process dying there: nothing after it runs).
+fn install_stopping(
+    rig: &Rig,
+    stop_at: Option<Point>,
+    link: &mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
+) -> Result<()> {
+    let paths = Paths::new(&rig.state_dir);
+    let mut after = |p: Point| {
+        if Some(p) == stop_at {
+            Err(std::io::Error::other("stopped here by the test"))
+        } else {
+            Ok(())
+        }
+    };
+    check_destinations(&paths, &rig.root_pub())?;
+    install(
+        &paths,
+        &rig.root_pub(),
+        &rig.plain_snapshot(),
+        &rig.me.endpoint_id,
+        &mut Seams {
+            link,
+            after: &mut after,
+        },
+    )
+}
+
+fn real_link(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::hard_link(from, to)
+}
+
+/// The mesh directory as `proxd identity` leaves it (the keys and the
+/// identity file), which a completed leave returns it to.
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// After a stop at each point: a new join refuses before any change, and
+/// leave removes everything the join placed, record last; from the point the
+/// record exists on. A stop before the record exists (its temp written, not
+/// yet renamed) leaves only that temp: join refuses naming it, and leave,
+/// with no record, removes nothing and names the by-hand removal.
+#[test]
+fn a_join_stopped_at_any_point_is_refused_again_and_cleaned_by_leave() {
+    for point in ALL_POINTS {
+        let rig = Rig::new();
+        let clean = names_in(&rig.mesh());
+        let err = install_stopping(&rig, Some(point), &mut real_link).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("stopped here"),
+            "{point:?}: {err:#}"
+        );
+
+        let paths = Paths::new(&rig.state_dir);
+        let before = tree(&rig.state_dir);
+        let again = check_destinations(&paths, &rig.root_pub()).expect_err("a second join");
+        assert_eq!(
+            tree(&rig.state_dir),
+            before,
+            "{point:?}: the refused join changed something"
+        );
+
+        let left = leave(
+            &paths,
+            proxenos_mesh_cert::VerifierPolicy::AllowDevSoftware,
+            crate::join::now_unix(),
+        );
+        if point == Point::RecordTempWritten {
+            assert!(format!("{again:#}").contains(RECORD_TEMP), "{again:#}");
+            let err = format!("{:#}", left.unwrap_err());
+            assert!(err.contains("has no join record"), "{err}");
+            assert_eq!(
+                tree(&rig.state_dir),
+                before,
+                "no record: leave removed something"
+            );
+            continue;
+        }
+        left.unwrap_or_else(|e| panic!("{point:?}: leave failed: {e:#}"));
+        assert_eq!(
+            names_in(&rig.mesh()),
+            clean,
+            "{point:?}: leave left files behind"
+        );
+        install_stopping(&rig, None, &mut real_link)
+            .unwrap_or_else(|e| panic!("{point:?}: a join after leave failed: {e:#}"));
+    }
+}
+
+/// A leave stopped part-way (some owned files already gone) runs again: the
+/// record outlives every owned deletion and a missing owned file is fine.
+#[test]
+fn a_repeated_leave_tolerates_owned_files_already_gone() {
+    let rig = Rig::new();
+    install_stopping(&rig, None, &mut real_link).unwrap();
+    let paths = Paths::new(&rig.state_dir);
+    std::fs::remove_file(&paths.snapshot).unwrap();
+    std::fs::remove_file(&paths.root).unwrap();
+    let removed = leave(
+        &paths,
+        proxenos_mesh_cert::VerifierPolicy::AllowDevSoftware,
+        crate::join::now_unix(),
+    )
+    .unwrap();
+    assert_eq!(removed.files, vec![paths.record.clone()]);
+}
+
+/// c2: no-replace AT THE LINK. A destination placed after the checks and
+/// before the link (a courier, a person) makes the link fail; the file is
+/// byte-unchanged and the join stops for leave. Runs on every platform lane.
+#[test]
+fn a_destination_that_appears_at_the_link_is_never_replaced() {
+    for (dest_name, point_after) in [(ROOT_FILE, "root"), (SNAPSHOT_FILE, "snapshot")] {
+        let rig = Rig::new();
+        let dest = rig.path(dest_name);
+        let placed = b"placed by someone else after the join's checks".to_vec();
+        let mut link = |from: &Path, to: &Path| {
+            if to == dest {
+                std::fs::write(to, &placed).unwrap();
+            }
+            std::fs::hard_link(from, to)
+        };
+        let err = format!("{:#}", install_stopping(&rig, None, &mut link).unwrap_err());
+        assert!(
+            err.contains("appeared while this join was installing"),
+            "{point_after}: {err}"
+        );
+        assert!(err.contains("proxd leave"), "{err}");
+        assert_eq!(
+            std::fs::read(&dest).unwrap(),
+            placed,
+            "{point_after}: replaced"
+        );
+        let record = std::fs::read_to_string(rig.path(RECORD_FILE)).unwrap();
+        assert!(record.contains("\"installing\""), "{record}");
+    }
+}
+
+/// c3: a file system with no hard links refuses the join by name and never
+/// falls back to a rename or a copy; leave cleans what it left. The link's
+/// failure is injected: no test lane mounts a FAT or exFAT volume
+/// unprivileged, so the real file system's error arm is the same code with
+/// a different `ErrorKind`.
+#[test]
+fn no_hard_links_refuses_by_name_and_never_copies() {
+    let rig = Rig::new();
+    let mut link = |_: &Path, _: &Path| -> std::io::Result<()> {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+    };
+    let err = format!("{:#}", install_stopping(&rig, None, &mut link).unwrap_err());
+    assert!(err.contains("needs a file system with hard links"), "{err}");
+    assert!(!rig.path(ROOT_FILE).exists(), "fell back to a copy");
+    assert!(!rig.path(SNAPSHOT_FILE).exists());
+    leave(
+        &Paths::new(&rig.state_dir),
+        proxenos_mesh_cert::VerifierPolicy::AllowDevSoftware,
+        crate::join::now_unix(),
+    )
+    .unwrap();
+    assert!(!rig.path(RECORD_FILE).exists());
+}
+
+/// Custody from creation: every file the join writes is owner-only (Unix
+/// 0600). Windows' DACL is judged by the daemon's own reader in the
+/// end-to-end pin (a real proxd loads what the join installed).
+#[cfg(unix)]
+#[test]
+fn every_installed_file_is_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::new();
+    install_stopping(&rig, None, &mut real_link).unwrap();
+    for name in [ROOT_FILE, SNAPSHOT_FILE, RECORD_FILE] {
+        let mode = std::fs::metadata(rig.path(name))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "{name}: {mode:o}");
+    }
+}
+
+/// A record that names other destinations, or has an unknown version, is
+/// refused: leave never follows it.
+#[test]
+fn leave_never_follows_a_record_it_did_not_write() {
+    let rig = Rig::new();
+    install_stopping(&rig, None, &mut real_link).unwrap();
+    let paths = Paths::new(&rig.state_dir);
+    let good = std::fs::read_to_string(&paths.record).unwrap();
+    for bad in [
+        good.replace("mesh/snapshot.bin\"", "../elsewhere/snapshot.bin\""),
+        good.replace("\"version\":1", "\"version\":2"),
+        good.replace("\"state\"", "\"extra\":0,\"state\""),
+        "not json".to_string(),
+    ] {
+        assert_ne!(bad, good);
+        std::fs::write(&paths.record, &bad).unwrap();
+        let before = tree(&rig.state_dir);
+        let err = format!(
+            "{:#}",
+            leave(
+                &paths,
+                proxenos_mesh_cert::VerifierPolicy::AllowDevSoftware,
+                crate::join::now_unix()
+            )
+            .unwrap_err()
+        );
+        assert!(err.contains("removes nothing"), "{err}");
+        assert_eq!(tree(&rig.state_dir), before);
+    }
+}

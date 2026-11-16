@@ -178,8 +178,33 @@ impl Drop for BoundedShutdown {
 /// Run one `proxd <step>` (the join ceremony's machine side) to completion.
 #[cfg(feature = "mesh")]
 fn run_ceremony_step(command: &cli::Command, state_dir: &std::path::Path) -> anyhow::Result<()> {
+    let mut out = std::io::stdout().lock();
     match command {
-        cli::Command::Identity => join::identity(state_dir, &mut std::io::stdout().lock()),
+        cli::Command::Identity => join::identity(state_dir, &mut out),
+        cli::Command::Join {
+            inputs,
+            root_fingerprint,
+        } => {
+            let inputs: Vec<join::Input<'_>> = inputs
+                .iter()
+                .map(|path| {
+                    if path.as_os_str() == "-" {
+                        join::Input::Stdin
+                    } else {
+                        join::Input::File(path)
+                    }
+                })
+                .collect();
+            join::join(
+                state_dir,
+                &inputs,
+                root_fingerprint.as_deref(),
+                &mut std::io::stdin().lock(),
+                &mut join::terminal_prompt,
+                &mut out,
+            )
+        }
+        cli::Command::Leave => join::leave(state_dir, &mut out),
     }
 }
 
@@ -189,6 +214,8 @@ fn run_ceremony_step(command: &cli::Command, _state_dir: &std::path::Path) -> an
     // The step as the CLI spells it, never its Debug form.
     let step = match command {
         cli::Command::Identity => "identity",
+        cli::Command::Join { .. } => "join",
+        cli::Command::Leave => "leave",
     };
     anyhow::bail!("`proxd {step}` needs the mesh, which this build was compiled without")
 }
