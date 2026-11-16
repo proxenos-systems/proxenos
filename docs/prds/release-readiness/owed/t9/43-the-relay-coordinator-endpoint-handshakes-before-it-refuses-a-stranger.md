@@ -16,20 +16,21 @@ Anchors: origin/main `79b62f7e`.
 The coordinator endpoint that relay boxes run today (the hosted agora binds it through
 `bind_endpoint_view`, `crates/proxenos-agora/src/lib.rs:444`, which installs
 `AdmissionHook::with_view`, `crates/proxenos-mesh/src/endpoint.rs:75`) refuses a stranger only
-after the handshake: the hook's `after_handshake` (`crates/proxenos-ipc/src/transport.rs:425-441`;
-the membership lookup and the `Reject` at :434-441) is where an endpoint not in the membership view
-is rejected. The accept loop (`:845-855`) takes each incoming connection straight into a handshake,
-and the only bound ahead of the refusal is `MAX_INFLIGHT_HANDSHAKES = 64` (`:452`), concurrent
-handshakes across all sources.
+after the handshake: the hook's `after_handshake` (`crates/proxenos-ipc/src/transport.rs:425-446`;
+the membership lookup at :434 and the `Reject` at :439-442) is where an endpoint not in the
+membership view is rejected. The accept loop (`:845-855`) takes each incoming connection straight
+into a handshake, and the only bound ahead of the refusal is `MAX_INFLIGHT_HANDSHAKES = 64`
+(`:452`), concurrent handshakes across all sources.
 
 So a stranger costs the relay a full handshake before it is turned away, and nothing in this code
 limits one source's share of the 64 handshake slots. This is the relay-door builder's reading of
 the code, not a measurement on this endpoint; that builder measured a slot-holding flood at the
 submission door, which is a different bound (the door's own connection slots). The free relay
-tier's design bounds connection and handshake floods with a per-source nftables rate meter (N13b,
-`t8-free-relay-tier.md` §threat 2): a limit on a source's connection rate, not on its share of the
-handshakes in flight. Whether such a meter covers this endpoint's port on the relay boxes running
-today is not established here.
+tier's design (`t8-free-relay-tier.md` §threat 2) bounds connection floods at that tier's relay
+with a per-IP nftables rate meter (N13b, in that tier's box contract, its rate still a hypothesis):
+a limit on a source's connection rate at the relay, designed for the free box, not for this
+endpoint. Nothing here establishes a meter on this endpoint's port on the relay boxes running
+today.
 
 ## What is owed
 

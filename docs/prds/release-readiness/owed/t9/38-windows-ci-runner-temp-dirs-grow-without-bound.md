@@ -4,9 +4,12 @@
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** cost
-> **Blocking:** No (the arbiter's default; not an operator ruling, and the operator may set it): it
-> does not block Gate BETA. The product question it first carried (does a real proxd on Windows
-> leave anything behind) moved to `owed/release-readiness/t9/46`.
+> **Blocking:** No (the arbiter's default, set after the investigator's report, rr-t9-38-report-1;
+> not an operator ruling, and the operator may set it): it does not block Gate BETA. The runner's
+> disk refilling is a CI-operations failure (the Windows lane fails at its free-disk check, and
+> since the required `ci-gate` job needs that lane, no PR can merge until a hand cleanup), not a
+> Gate BETA criterion. The product question it first carried (does a real proxd on Windows leave
+> anything behind) moved to `owed/release-readiness/t9/46`.
 > **Filed:** 2026-11-16 — rr-docs-lane-f, from the arbiter's read-only inspection of saga on
 > 2026-11-15 and the operator's rulings rr-saga-stopgap-1 and rr-t9-38-timing-1; number assigned
 > by proxenos-cf. Updated the same day from the investigator session's report and the operator's
@@ -51,7 +54,8 @@ Measured on 2026-11-16 in one run on a Windows test machine, 20 times per case:
 
 - A folder dropped before its store: 20 of 20 left behind, holding `daemon.lock` and `state.db`.
 - A store dropped first, without closing: 20 of 20 left behind, holding `state.db` only.
-- **The store closed first** (`Store::close`, then the drop): **20 of 20 still left behind.**
+- **The store closed first** (`Store::close`, then the drop): **20 of 20 still left behind**,
+  holding `state.db`.
   Closing first is not enough. Why the files are still open after `close` returns is not
   established (`owed/release-readiness/t9/46`).
 - No store at all: none left behind.
@@ -90,6 +94,16 @@ temp folder move to it; no product code changes. Its pin is the closed-store cas
 permanent and gated to Windows, proved to discriminate (it fails on today's rigs and passes with
 the helper) on a Windows session that is not elevated.
 
+It depends on `owed/release-readiness/t9/46`. If `close` does not release the files within a bounded
+time, the retry cannot succeed and the teardown would fail every such Windows test instead of
+leaking a folder. So the retry's length is measured first, and the fix is built after t9/46's
+answer or with it.
+
+A run on a Windows machine is ordered by the operator. On 2026-11-16 the operator chose to leave
+these runs (the retry-length measurement and t9/46's product run) unscheduled for now, because the
+leak is slow, provided the items carry the whole picture (rr-t9-46-run-1). Until a run, the
+runner's disk keeps refilling and a hand cleanup recovers it.
+
 ## What is owed
 
 A fix that leaves no temp folder behind on every exit path of the test rigs, proved to
@@ -105,4 +119,5 @@ folders one CI run left before the fix.
   to cause this growth (only one Windows CI test starts a proxd).
 - `owed/release-readiness/t9/46`: whether `Store::close` keeps its promise on Windows, and whether
   a real proxd leaves anything behind.
-- Operator rulings rr-saga-stopgap-1, rr-t9-38-timing-1 and rr-t9-38-fix-1 (the rulings ledger).
+- Operator rulings rr-saga-stopgap-1, rr-t9-38-timing-1, rr-t9-38-fix-1 and rr-t9-46-run-1 (the
+  rulings ledger).

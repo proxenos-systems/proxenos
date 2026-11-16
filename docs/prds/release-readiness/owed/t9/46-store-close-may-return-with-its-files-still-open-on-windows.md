@@ -20,9 +20,10 @@ queries and close the pool "so the WAL is flushed and the next process to call `
 the same directory is guaranteed to see no in-flight writes".
 
 On 2026-11-16, in one run on a Windows test machine (the run behind
-`owed/release-readiness/t9/38`), a store was closed with `Store::close` and its temp folder was then
-dropped, 20 times: all 20 folders were left behind, because `state.db` could still not be deleted;
-in the last case `state.db` and its `-shm` and `-wal` files were still held open. So on Windows the
+`owed/release-readiness/t9/38`), a store was closed with `Store::close` and its temp folder was
+then dropped, 20 times: all 20 folders were left behind, each holding `state.db`, which could still
+not be deleted; in the twentieth repetition, `state.db` and its `-shm` and `-wal` files were still
+held open when checked (the run records that state for that repetition only). So on Windows the
 SQLite files can still be open when `close` returns.
 
 Why is not established. One candidate, read in the code and not run: a connection still being
@@ -49,14 +50,33 @@ elevated, start a fresh proxd on a state folder inside one new folder; stop it t
 shutdown, a forced kill and a crash); and after each, list the folder, its temp folder and the
 daemon's pipe names against a listing taken before the start.
 
+**A second unscheduled run: the measurement t9/38's fix waits on.** How long the SQLite files stay
+held after `close` returns on Windows, which sets the retry length of the test-rig fix proposed in
+`owed/release-readiness/t9/38`. It also needs a Windows session that is not elevated, and it is not
+scheduled.
+
+A run on a Windows machine is ordered by the operator. On 2026-11-16 the operator chose to leave
+these runs unscheduled for now, because the leak is slow, provided the items carry the whole
+picture (rr-t9-46-run-1). Until a run, the runner's disk keeps refilling as
+`owed/release-readiness/t9/38` describes, and a hand cleanup recovers it.
+
 ## What is owed
 
 Establish whether `close`'s promise holds on Windows (a reopen straight after `close`, in the same
 process and in another), and then either make `close` keep it (wait until the files are released)
 or correct its doc; and the product run above, with its result recorded here.
 
+A closed record leans on the same behaviour: the gortyn/phase-1 G4 close
+(`docs/prds/gortyn/phase-1-capability-grant-model.md`, G4; its record
+`docs/prds/gortyn/results/M1.1-d.jsonl`) counts `Store::close` and a reopen of the same state dir
+as its stand-in for a daemon restart. That close ran on macOS and Linux only, so its stand-in is
+untested on Windows, not shown wrong. When this item closes, its answer is read against that
+stand-in, and the close triage re-reads G4 if the answer is that a reopen right after `close` can
+differ on Windows.
+
 ## Related
 
 - `owed/release-readiness/t9/38`: the test rigs' leftover temp folders, which this behaviour makes
   worse (closing first does not prevent them).
-- Operator ruling rr-store-close-item-1 (the rulings ledger).
+- The gortyn/phase-1 G4 close and its record `docs/prds/gortyn/results/M1.1-d.jsonl`.
+- Operator rulings rr-store-close-item-1 and rr-t9-46-run-1 (the rulings ledger).

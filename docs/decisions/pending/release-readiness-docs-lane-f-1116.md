@@ -1,6 +1,8 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-t9-46-run-1 | 2026-11-16 | Operator: the Windows runs that owed t9/46 and the fix of owed t9/38 wait on stay unscheduled for now, on condition that the items document the whole picture. [§](#rr-t9-46-run-1--the-windows-runs-stay-unscheduled-for-now) |
 | rr-store-close-item-1 | 2026-11-16 | Operator: owed t9/46 states the possible consequence for a real Windows seat (a move or delete of the state folder straight after shutdown could fail), that it is unproven, and that no run to settle it is scheduled, with the run that would. [§](#rr-store-close-item-1--what-owed-t946-must-say) |
+| rr-t9-38-report-1 | 2026-11-16 | Spent. Arbiter, provisional pending the PR's review round: accepted the investigator's report on owed t9/38 (the mechanism shown in one run on a Windows test machine; the cause not established). The item is rewritten from the report, its Blocking reads No in the arbiter's default form (the runner's disk refilling stops CI, not Gate BETA), and the product question moves to a new item, owed t9/46. |
 | rr-t9-38-fix-1 | 2026-11-16 | Operator: the fix for the test rigs' leftover temp folders on Windows (owed t9/38) is built later and tracked on t9/38, once this week's gating work is through. [§](#rr-t9-38-fix-1--the-temp-folder-fix-is-built-later) |
 | rr-tester-rule-dist-2 | 2026-11-16 | Operator: approved by name an added clause in DIST-13's list of required fixes: the "Relay changed" row shows both the old and the new address. [§](#rr-tester-rule-dist-2--dist-13-names-the-relay-changed-row) |
 | rr-tester-rule-dist-1 | 2026-11-16 | Operator: the outside-tester rule on the approval screen is recorded in the release plan's outside-distribution list as DIST-13, not in Gate BETA; its text, caveats included, approved by name. [§](#rr-tester-rule-dist-1--the-outside-tester-rule-goes-on-the-outside-distribution-list) |
@@ -17,6 +19,16 @@
 | rr-heavy-lock-1 | 2026-11-15 | Arbiter: two conditions on the rule that heavy local work on mac-dev runs inside one lock: a proof run outside it counts only if its predicted assertion fired with a green control, and no proptest regression file is reverted or deleted without the coordinator's word. [§](#rr-heavy-lock-1--conditions-on-the-mac-dev-lock-rule) |
 | rr-fragment-mayedit-2 | 2026-11-15 | Arbiter: the relay-door builder may add one ledger fragment of its own, named for its branch, for its own rulings; rulings ruled after lane E's fragment closed get their rows in the PR that carries their change, as the arbiter assigns. [§](#rr-fragment-mayedit-2--the-relay-door-builder-adds-its-own-fragment) |
 | rr-flip-list-1 | 2026-11-15 | Arbiter: the 2026-11-11 to 2026-11-15 fragment's rows that state security-relevant design facts are re-read before the repository is made public. [§](#rr-flip-list-1--security-relevant-rows-are-re-read-before-the-public-flip) |
+
+### rr-t9-46-run-1 — the Windows runs stay unscheduled for now
+
+- **Date:** 2026-11-16
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The proposed fix of owed t9/38 waits on a measurement of how long the store's files stay held after close on Windows, and owed t9/46's product question on a second run. Both need a Windows session that is not elevated, which the operator orders, and none is scheduled; the runner's disk keeps refilling meanwhile. Order a run now?
+- **Decision:** Not now. Both runs stay unscheduled, provided the two items say what each run measures, what it needs, that the fix waits on it, and that the disk refills until then, recovered by a hand cleanup.
+- **Why:** The operator's reason: the leak is slow.
+- **Supersedes:** none
 
 ### rr-store-close-item-1 — what owed t9/46 must say
 
@@ -44,7 +56,7 @@
 - **Decided by:** operator
 - **Status:** in force
 - **Question:** The first review of the docs PR found that DIST-13's list of required fixes left out the defect that started the gate: a build could meet all three listed fixes while its "Relay changed" row still read as one address. Add a clause?
-- **Decision:** Yes. The list gains "the "Relay changed" row showing both the old and the new address", approved by name; nothing else in DIST-13 changes.
+- **Decision:** Yes. DIST-13's list of required fixes gains one clause, approved by name: the Relay changed row must show both the old and the new address. Nothing else in DIST-13 changes.
 - **Why:** The reason the arbiter put to the operator: that row was the defect the rule was made for. The operator gave none of their own.
 - **Supersedes:** rr-tester-rule-dist-1 (in part: the list of fixes the condition names)
 
