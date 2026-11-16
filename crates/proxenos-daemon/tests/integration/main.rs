@@ -64,6 +64,9 @@ mod sandbox_e2e;
 mod serve_agent_e2e;
 #[cfg(unix)]
 mod ssh_e2e;
+// The join ceremony's early lock at daemon startup (rr-join-j2-plan-1): a
+// real proxd refuses busy before it reads or prepares anything.
+mod startup_lock_e2e;
 
 // The Windows daemon-mediated proof (v1.0/phase-12 M12.5a): a real `proxd`
 // child over `\\.\pipe\proxenos` drives create -> exec -> destroy + the

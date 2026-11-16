@@ -8,6 +8,9 @@
 //!   and applies the embedded migrations on open.
 //! - [`StateLock`] — exclusive per-process lock on the state directory,
 //!   backed by `flock(2)` on Unix.
+//! - [`EarlyLock`] — the exclusion daemon startup, join and leave share,
+//!   taken BESIDE the state directory before anything reads or changes it;
+//!   [`prepare_state_dir`] and [`Store::open_prepared`] run under it.
 //! - [`default_state_dir`] — resolves the canonical per-OS state directory.
 
 #![deny(missing_docs)]
@@ -84,52 +87,201 @@ impl StateLock {
     /// Returns [`StoreError::AlreadyLocked`] if another process already
     /// holds the lock.
     pub fn acquire(state_dir: &Path) -> Result<Self, StoreError> {
-        let lock_path = state_dir.join("daemon.lock");
+        Ok(Self {
+            _file: lock_exclusive(&state_dir.join("daemon.lock"))?,
+        })
+    }
+}
 
-        #[cfg(unix)]
-        {
-            let file = std::fs::OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(false)
-                .open(&lock_path)?;
-            use rustix::fs::{FlockOperation, flock};
-            use std::os::fd::AsFd;
-            match flock(file.as_fd(), FlockOperation::NonBlockingLockExclusive) {
-                Ok(()) => Ok(Self { _file: file }),
-                Err(e) => {
-                    let io_err = std::io::Error::from(e);
-                    if io_err.kind() == std::io::ErrorKind::WouldBlock {
-                        Err(StoreError::AlreadyLocked)
-                    } else {
-                        Err(StoreError::Io(io_err))
-                    }
+/// Open (creating if absent) and exclusively lock `lock_path`, non-blocking:
+/// [`StoreError::AlreadyLocked`] if another holder has it. The ONE mechanism
+/// both [`StateLock`] and [`EarlyLock`] use, so the two can never disagree
+/// about what "held" means on a platform.
+fn lock_exclusive(lock_path: &Path) -> Result<std::fs::File, StoreError> {
+    #[cfg(unix)]
+    {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(lock_path)?;
+        use rustix::fs::{FlockOperation, flock};
+        use std::os::fd::AsFd;
+        match flock(file.as_fd(), FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok(file),
+            Err(e) => {
+                let io_err = std::io::Error::from(e);
+                if io_err.kind() == std::io::ErrorKind::WouldBlock {
+                    Err(StoreError::AlreadyLocked)
+                } else {
+                    Err(StoreError::Io(io_err))
                 }
             }
         }
+    }
 
-        // Windows (v1.0/phase-12 M12.3): exclusive `share_mode(0)` open is the safe
-        // std analogue of the Unix `flock` — while this handle is held, any other
-        // opener (a second daemon) fails with `ERROR_SHARING_VIOLATION` (os error
-        // 32), and dropping `_file` releases the lock. No `unsafe`, no `windows-sys`
-        // dependency. (Discovered enabling the M12.3 Windows backend tests, which
-        // open a real tempdir-backed `Store` via the canonical `Store::open` path.)
-        #[cfg(windows)]
+    // Windows (v1.0/phase-12 M12.3): exclusive `share_mode(0)` open is the safe
+    // std analogue of the Unix `flock` — while this handle is held, any other
+    // opener (a second daemon) fails with `ERROR_SHARING_VIOLATION` (os error
+    // 32), and dropping the handle releases the lock. No `unsafe`, no
+    // `windows-sys` dependency. (Discovered enabling the M12.3 Windows backend
+    // tests, which open a real tempdir-backed `Store` via the canonical
+    // `Store::open` path.)
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        match std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .share_mode(0)
+            .open(lock_path)
         {
-            use std::os::windows::fs::OpenOptionsExt;
-            match std::fs::OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(false)
-                .share_mode(0)
-                .open(&lock_path)
-            {
-                Ok(file) => Ok(Self { _file: file }),
-                Err(e) if e.raw_os_error() == Some(32) => Err(StoreError::AlreadyLocked),
-                Err(e) => Err(StoreError::Io(e)),
-            }
+            Ok(file) => Ok(file),
+            Err(e) if e.raw_os_error() == Some(32) => Err(StoreError::AlreadyLocked),
+            Err(e) => Err(StoreError::Io(e)),
         }
     }
+}
+
+/// The exclusion daemon startup, `proxd join` and `proxd leave` share over
+/// one state directory (the join ceremony's base contract, choice E1;
+/// rr-join-j2-plan-1 picked its form, "P").
+///
+/// It is a lock file BESIDE the state directory,
+/// `<parent>/.<state dir name>.proxd-lock`, so it is held before anything in
+/// the state directory is read or changed: the directory's creation, its
+/// `0700` mode, the Windows custody judgment and adoption, `daemon.lock`,
+/// `config.toml` and the trust files all come after it. Taking it creates at
+/// most the lock file itself and any missing ANCESTORS of the state
+/// directory (never the state directory). The mechanism is [`StateLock`]'s.
+///
+/// The parent and, when the state directory exists, the directory itself are
+/// canonicalized first, so two spellings of one directory (a symlink, a
+/// relative path, `/var` and `/private/var`) take one lock.
+///
+/// The file is never deleted: deleting a lock file other processes may have
+/// open lets two holders in. It holds no data. An account that cannot write
+/// the parent cannot take it, and startup then refuses (fail-closed).
+///
+/// A daemon built before this lock takes only `daemon.lock` (inside
+/// [`Store::open`]): join and leave take that too, so they still refuse
+/// against an older daemon that is running, but an older daemon started
+/// DURING a join reads its config and prepares the directory before it
+/// reaches `daemon.lock`. Stop an older daemon first and keep it stopped.
+pub struct EarlyLock {
+    _file: std::fs::File,
+    path: PathBuf,
+    state_dir: PathBuf,
+}
+
+impl EarlyLock {
+    /// Take the early lock for `state_dir`, non-blocking:
+    /// [`StoreError::AlreadyLocked`] when daemon startup, a join or a leave
+    /// holds it, before anything is created in or beside the state directory
+    /// beyond what the type docs name.
+    pub fn acquire(state_dir: &Path) -> Result<Self, StoreError> {
+        let path = early_lock_path(state_dir)?;
+        let file = lock_exclusive(&path)?;
+        Ok(Self {
+            _file: file,
+            path,
+            state_dir: state_dir.to_path_buf(),
+        })
+    }
+
+    /// The lock file's path, for messages.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The state directory this lock guards, exactly as given to
+    /// [`acquire`](Self::acquire).
+    pub fn state_dir(&self) -> &Path {
+        &self.state_dir
+    }
+}
+
+/// Where [`EarlyLock`] lives for `state_dir`: `<parent>/.<name>.proxd-lock`,
+/// over the canonical directory when it exists, else over the canonical
+/// parent (created if absent: an ancestor, never the state directory).
+pub fn early_lock_path(state_dir: &Path) -> Result<PathBuf, StoreError> {
+    let not_a_dir_name = || {
+        StoreError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "state directory {} has no parent directory and name to place its lock beside",
+                state_dir.display()
+            ),
+        ))
+    };
+    let absolute = std::path::absolute(state_dir)?;
+    let (parent, name) = match std::fs::canonicalize(&absolute) {
+        Ok(real) => (
+            real.parent().ok_or_else(not_a_dir_name)?.to_path_buf(),
+            real.file_name().ok_or_else(not_a_dir_name)?.to_os_string(),
+        ),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let parent = absolute.parent().ok_or_else(not_a_dir_name)?;
+            let name = absolute.file_name().ok_or_else(not_a_dir_name)?;
+            std::fs::create_dir_all(parent)?;
+            (std::fs::canonicalize(parent)?, name.to_os_string())
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let mut lock_name = std::ffi::OsString::from(".");
+    lock_name.push(&name);
+    lock_name.push(".proxd-lock");
+    Ok(parent.join(lock_name))
+}
+
+/// Prepare the state directory under a held [`EarlyLock`]: exactly what
+/// [`Store::open`] does before its own lock — create it (Unix: then mode
+/// `0700`; Windows: create it in custody, or adopt an empty one, then judge
+/// the directory and its trusted files). [`Store::open_prepared`] runs it at
+/// the store open; join and leave run it before they read anything.
+/// Idempotent. Taking the lock as an argument is the point: this preparation
+/// is a mutation, and it may run only inside the exclusion.
+pub fn prepare_state_dir(held: &EarlyLock) -> Result<Preparation, StoreError> {
+    prepare_state_dir_unguarded(held.state_dir())
+}
+
+/// What [`prepare_state_dir`] did, for its caller to log: on Windows, whether
+/// it took an empty directory into custody.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use = "log() it once tracing is initialized"]
+pub struct Preparation {
+    adopted_empty_dir: bool,
+}
+
+impl Preparation {
+    /// Log what the preparation did: on Windows, the one INFO line when it
+    /// took an empty directory into custody; nothing otherwise.
+    pub fn log(&self, state_dir: &Path) {
+        if self.adopted_empty_dir {
+            tracing::info!(
+                state_dir = %state_dir.display(),
+                "took an empty state directory into custody: owned by this account, \
+                 granting only it and SYSTEM"
+            );
+        }
+    }
+}
+
+fn prepare_state_dir_unguarded(state_dir: &Path) -> Result<Preparation, StoreError> {
+    #[cfg(not(windows))]
+    std::fs::create_dir_all(state_dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(state_dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    // Before the lock file, the database or anything else is created in it.
+    #[cfg(windows)]
+    let adopted_empty_dir = windows_custody::prepare_state_dir(state_dir)?;
+    #[cfg(not(windows))]
+    let adopted_empty_dir = false;
+    Ok(Preparation { adopted_empty_dir })
 }
 
 /// Resolve the canonical per-OS state directory for Proxenos.
@@ -211,6 +363,10 @@ pub struct Store {
     pool: SqlitePool,
     state_dir: PathBuf,
     _lock: StateLock,
+    /// Held for the store's life when it was opened by
+    /// [`open_prepared`](Self::open_prepared) (daemon startup), so the
+    /// exclusion has no gap at store open; `None` from [`open`](Self::open).
+    _early: Option<EarlyLock>,
 }
 
 impl Store {
@@ -248,18 +404,27 @@ impl Store {
     /// its stored schema text (`sqlite_master.sql`).
     pub async fn open(state_dir: impl AsRef<Path>) -> Result<Self, StoreError> {
         let state_dir = state_dir.as_ref().to_path_buf();
+        prepare_state_dir_unguarded(&state_dir)?.log(&state_dir);
+        Self::open_after_preparation(state_dir, None).await
+    }
 
-        #[cfg(not(windows))]
-        std::fs::create_dir_all(&state_dir)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&state_dir, std::fs::Permissions::from_mode(0o700))?;
-        }
-        // Before the lock file, the database or anything else is created in it.
-        #[cfg(windows)]
-        windows_custody::prepare_state_dir(&state_dir)?;
+    /// [`open`](Self::open) for daemon startup, under the [`EarlyLock`]
+    /// startup took before its first read: exactly [`open`](Self::open)'s
+    /// steps (the state directory's preparation, `daemon.lock`, the database,
+    /// the migrations), and the store then holds `early` for its life beside
+    /// `daemon.lock`, so the exclusion has no gap at store open
+    /// (rr-join-j2-startorder-1: the preparation stays here, at the store
+    /// open, as before the early lock).
+    pub async fn open_prepared(early: EarlyLock) -> Result<Self, StoreError> {
+        let state_dir = early.state_dir().to_path_buf();
+        prepare_state_dir(&early)?.log(&state_dir);
+        Self::open_after_preparation(state_dir, Some(early)).await
+    }
 
+    async fn open_after_preparation(
+        state_dir: PathBuf,
+        early: Option<EarlyLock>,
+    ) -> Result<Self, StoreError> {
         let lock = StateLock::acquire(&state_dir)?;
 
         let db_path = state_dir.join("state.db");
@@ -298,6 +463,7 @@ impl Store {
             pool,
             state_dir,
             _lock: lock,
+            _early: early,
         })
     }
 
@@ -355,7 +521,9 @@ mod windows_custody {
     /// whatever the directory says now. Files created later inherit from the
     /// directory once it is in custody; a hand migration covers the ones that
     /// predate it.
-    pub(super) fn prepare_state_dir(state_dir: &Path) -> Result<(), StoreError> {
+    /// `Ok(true)` when it took an empty directory into custody (the caller
+    /// logs it: [`super::Preparation`]).
+    pub(super) fn prepare_state_dir(state_dir: &Path) -> Result<bool, StoreError> {
         let account = proxenos_ipc::current_process_user_sid()?;
         let refused = |path: &Path, found: String| StoreError::Custody {
             path: path.to_path_buf(),
@@ -378,6 +546,7 @@ mod windows_custody {
             Err(e) => return Err(e.into()),
         }
 
+        let mut took_custody = false;
         let read = proxenos_ipc::read_object_security(state_dir)?;
         if let Err(violation) = state_custody(read.security(), &account, StateObject::Directory) {
             let empty = is_empty(state_dir)?;
@@ -413,11 +582,7 @@ mod windows_custody {
                     ),
                 ));
             }
-            tracing::info!(
-                state_dir = %state_dir.display(),
-                "took an empty state directory into custody: owned by this account, \
-                 granting only it and SYSTEM"
-            );
+            took_custody = true;
         }
 
         for name in CHECKED_FILES {
@@ -434,7 +599,7 @@ mod windows_custody {
             state_custody(read.security(), &account, StateObject::File)
                 .map_err(|violation| refused(&file, read.describe(&violation)))?;
         }
-        Ok(())
+        Ok(took_custody)
     }
 
     /// [`StoreError::AlreadyLocked`] when another process holds
@@ -673,6 +838,96 @@ mod tests {
             Err(other) => panic!("expected AlreadyLocked, got error: {other:?}"),
             Ok(_) => panic!("expected AlreadyLocked, got Ok"),
         }
+    }
+
+    /// The early lock refuses a second taker BEFORE anything is created: over
+    /// an absent state directory the busy attempt leaves the directory absent
+    /// and the parent holding only the lock file the holder made.
+    #[test]
+    fn a_held_early_lock_refuses_a_second_taker_and_creates_nothing() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let state_dir = tmp.path().join("state");
+        let held = EarlyLock::acquire(&state_dir).unwrap();
+        assert!(
+            !state_dir.exists(),
+            "taking the lock never creates the state dir"
+        );
+        let lock_path = held.path().to_path_buf();
+        assert_eq!(lock_path.file_name().unwrap(), ".state.proxd-lock");
+        assert_eq!(
+            lock_path.parent().unwrap(),
+            std::fs::canonicalize(tmp.path()).unwrap(),
+            "beside the state dir, in its canonical parent"
+        );
+
+        assert!(matches!(
+            EarlyLock::acquire(&state_dir),
+            Err(StoreError::AlreadyLocked)
+        ));
+        assert!(!state_dir.exists(), "a busy attempt creates nothing");
+        let entries: Vec<_> = std::fs::read_dir(tmp.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(entries, vec![std::ffi::OsString::from(".state.proxd-lock")]);
+
+        drop(held);
+        let again = EarlyLock::acquire(&state_dir).unwrap();
+        assert_eq!(
+            again.path(),
+            lock_path,
+            "the lock file is reused, never deleted"
+        );
+    }
+
+    /// Two spellings of one existing directory take ONE lock: a symlink to it
+    /// and a relative path through `..` both resolve to the canonical
+    /// directory before the lock is placed.
+    #[cfg(unix)]
+    #[test]
+    fn two_spellings_of_one_state_dir_take_one_early_lock() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let real = tmp.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let held = EarlyLock::acquire(&real).unwrap();
+        assert!(matches!(
+            EarlyLock::acquire(&link),
+            Err(StoreError::AlreadyLocked)
+        ));
+        let dotted = real.join("..").join("real");
+        assert!(matches!(
+            EarlyLock::acquire(&dotted),
+            Err(StoreError::AlreadyLocked)
+        ));
+        assert!(!tmp.path().join(".link.proxd-lock").exists());
+        drop(held);
+    }
+
+    /// Daemon startup's path: the store opened under the early lock holds it
+    /// for its life (no gap at store open), and its close releases it.
+    #[tokio::test]
+    async fn open_prepared_holds_the_early_lock_until_close() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let state_dir = tmp.path().join("state");
+        let early = EarlyLock::acquire(&state_dir).unwrap();
+        assert!(!state_dir.exists(), "the lock alone creates no state dir");
+        let store = Store::open_prepared(early).await.unwrap();
+        assert!(state_dir.is_dir(), "the store open prepares the state dir");
+
+        assert!(matches!(
+            EarlyLock::acquire(&state_dir),
+            Err(StoreError::AlreadyLocked)
+        ));
+        assert!(matches!(
+            StateLock::acquire(&state_dir),
+            Err(StoreError::AlreadyLocked)
+        ));
+        store.close().await;
+        let _early = EarlyLock::acquire(&state_dir).unwrap();
+        let _state = StateLock::acquire(&state_dir).unwrap();
     }
 
     #[cfg(unix)]
