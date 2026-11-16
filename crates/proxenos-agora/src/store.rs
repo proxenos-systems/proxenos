@@ -42,7 +42,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockWriteGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockWriteGuard, TryLockError};
 
 use proxenos_ipc::MeshId;
 use proxenos_mesh::coord::NodeAddr;
@@ -148,9 +148,11 @@ pub enum InstallOutcome {
 /// before calling the gate and advanced the floor after it returned, all
 /// outside the mutex, so a prune could detach the slot between the check and
 /// the commit. [`SlotRegistry::prune`](crate::slots::SlotRegistry::prune)
-/// now takes the same mutex ([`AgoraState::decision_lock`]) for its
+/// now takes the same mutex ([`AgoraState::try_decision_lock`]) for its
 /// observe-and-detach, so pruning and every intake's final decision (boot
-/// seed, re-evaluation, publish and the door) are one serialized step.
+/// seed, re-evaluation, publish and the door) are one serialized step. Prune
+/// never waits for it: a slot whose decision is in progress is not observed,
+/// so not detached, and is kept for the next tick.
 pub(crate) struct SlotFence<'a> {
     /// The slot's `detached` flag (set only by prune, under the mutex).
     pub(crate) detached: &'a AtomicBool,
@@ -291,10 +293,18 @@ impl AgoraState {
     }
 
     /// The gate's decision lock, for [`SlotRegistry::prune`](crate::slots::SlotRegistry::prune)'s
-    /// observe-and-detach (see [`SlotFence`]). Lock order: the registry map,
-    /// then the slot's `live`, then this; nothing holding this takes either.
-    pub(crate) fn decision_lock(&self) -> MutexGuard<'_, ()> {
-        self.install.lock().unwrap_or_else(PoisonError::into_inner)
+    /// observe-and-detach (see [`SlotFence`]), WITHOUT waiting: `None` only
+    /// while a decision holds it. Prune holds the registry-wide write lock
+    /// here, so waiting would stall every tenant's admission behind one
+    /// slot's decision. A poisoned lock is taken, as everywhere else. Lock
+    /// order: the registry map, then the slot's `live`, then this; nothing
+    /// holding this takes either.
+    pub(crate) fn try_decision_lock(&self) -> Option<MutexGuard<'_, ()>> {
+        match self.install.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        }
     }
 
     #[cfg(test)]

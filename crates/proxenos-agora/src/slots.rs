@@ -840,8 +840,14 @@ impl SlotRegistry {
                 // detach is one serialized step with every intake's final
                 // decision (`SlotFence`): an install
                 // either commits before this reads the membership, or sees
-                // the slot detached and refuses.
-                let _decision = slot.state.decision_lock();
+                // the slot detached and refuses. Taken without waiting: a
+                // slot whose decision is in progress is kept for the next
+                // tick (prune is RAM reclaim), so one tenant's decision never
+                // holds this registry write lock against every other
+                // tenant's admission.
+                let Some(_decision) = slot.state.try_decision_lock() else {
+                    return true;
+                };
                 let empty_past_window = slot.state.membership_is_empty()
                     && now >= slot.created_at.saturating_add(self.warming_secs);
                 let horizon = slot.horizon();
@@ -1936,8 +1942,6 @@ mod tests {
     /// the decision (`Stage::InDecision`).
     mod gate_pins {
         use std::sync::atomic::AtomicBool;
-        use std::sync::mpsc;
-        use std::time::Duration;
 
         use super::*;
         use crate::store::Stage;
@@ -2012,47 +2016,37 @@ mod tests {
             slot.ratchet(1);
         }
 
-        /// Prune decides under the gate's decision lock: a prune started while
-        /// a decision is in progress cannot detach the slot until that
-        /// decision has committed. Without the lock, the prune completes
-        /// inside the decision's window and the commit lands in a detached
-        /// slot.
-        pub(super) fn prune_waits_for(decide: impl FnOnce(&Arc<MeshSlot>, &MeshRoot) -> bool) {
+        /// Prune never waits on a slot's decision. Run from inside a
+        /// decision (the decision's own thread, which holds the decision
+        /// lock), it returns at once without detaching the slot, so the
+        /// commit lands in a registered slot, and the next prune detaches
+        /// it. No timing is assumed: a prune that waited on the decision lock
+        /// could never return here (std's `Mutex::lock` does not return when
+        /// the calling thread holds the lock), so the test hangs or panics.
+        pub(super) fn prune_skips_mid(decide: impl FnOnce(&Arc<MeshSlot>, &MeshRoot) -> bool) {
             let reg = Arc::new(registry());
             let root = MeshRoot::generate();
             let other = ids(2)[1];
             let slot = filled(&reg, &root, &[(other, OTHER, T0 + 30 * DAY)], T0);
             prunable(&slot);
-            let pruner = reg.clone();
-            let finished_inside = Arc::new(AtomicBool::new(false));
-            let flag = finished_inside.clone();
-            let handle: Arc<Mutex<Option<std::thread::JoinHandle<()>>>> = Arc::default();
-            let keep = handle.clone();
+            let (pruner, kept) = (reg.clone(), slot.clone());
+            // What the prune returned, and whether the slot was detached after it.
+            type Seen = Option<(Vec<[u8; 32]>, bool)>;
+            let inside: Arc<Mutex<Seen>> = Arc::default();
+            let out = inside.clone();
             once(&slot, Stage::InDecision, move || {
-                let (tx, rx) = mpsc::channel();
-                let pruner = pruner.clone();
-                *keep.lock().unwrap() = Some(std::thread::spawn(move || {
-                    pruner.prune(NOW);
-                    let _ = tx.send(());
-                }));
-                if rx.recv_timeout(Duration::from_millis(300)).is_ok() {
-                    flag.store(true, Ordering::Release);
-                }
+                let pruned = pruner.prune(NOW);
+                *out.lock().unwrap() = Some((pruned, kept.detached()));
             });
-            let committed = decide(&slot, &root);
-            handle
-                .lock()
-                .unwrap()
-                .take()
-                .expect("hook ran")
-                .join()
-                .unwrap();
-            assert!(committed, "the decision committed");
-            assert!(
-                !finished_inside.load(Ordering::Acquire),
-                "a prune completed inside the decision, so the commit landed in a detached slot"
+            assert!(decide(&slot, &root), "the decision committed");
+            assert_eq!(
+                inside.lock().unwrap().take(),
+                Some((vec![], false)),
+                "a prune inside the decision returned, pruned nothing, and left the slot registered"
             );
-            assert!(slot.detached(), "the prune ran after the commit");
+            assert!(!slot.detached(), "the commit landed in a registered slot");
+            assert_eq!(reg.prune(NOW).len(), 1, "the next prune detaches it");
+            assert!(slot.detached());
         }
 
         /// The standing publish path: a prune after the slot's early "still registered" check and
@@ -2121,8 +2115,8 @@ mod tests {
         }
 
         #[test]
-        fn prune_waits_for_a_publish_decision() {
-            prune_waits_for(|slot, root| {
+        fn prune_skips_a_slot_mid_publish_decision() {
+            prune_skips_mid(|slot, root| {
                 let other = ids(2)[1];
                 let bytes = snap(root, 2, &[(other, OTHER, T0 + 30 * DAY)]);
                 matches!(
@@ -2137,6 +2131,44 @@ mod tests {
                     InstallOutcome::Installed { epoch: 2, .. }
                 )
             });
+        }
+        /// One tenant's decision never stalls another tenant's admission:
+        /// from inside a publish decision on one mesh's slot, a prune runs
+        /// and a member of ANOTHER mesh is still admitted. A prune that
+        /// waited on the decision lock would hold the registry write lock
+        /// here and never return (the same thread holds the decision).
+        #[test]
+        fn prune_does_not_block_admission_during_a_decision() {
+            let reg = Arc::new(registry());
+            let until = T0 + 30 * DAY;
+            let (root, other_root) = (MeshRoot::generate(), MeshRoot::generate());
+            let [member, tenant]: [[u8; 32]; 2] = ids(2).try_into().unwrap();
+            let slot = filled(&reg, &root, &[(member, OTHER, until)], T0);
+            filled(&reg, &other_root, &[(tenant, OTHER, until)], T0);
+            prunable(&slot);
+            let admitted = Arc::new(Mutex::new(None));
+            let (pruner, out) = (reg.clone(), admitted.clone());
+            once(&slot, Stage::InDecision, move || {
+                pruner.prune(T0);
+                *out.lock().unwrap() = Some(pruner.any_admits(&tenant, T0));
+            });
+            let bytes = snap(&root, 2, &[(member, OTHER, until)]);
+            assert!(matches!(
+                slot.install_by(
+                    Intake::Offer {
+                        bytes: &bytes,
+                        source: IngestSource::Publish,
+                    },
+                    Some(member),
+                    T0,
+                ),
+                InstallOutcome::Installed { epoch: 2, .. }
+            ));
+            assert_eq!(
+                *admitted.lock().unwrap(),
+                Some(true),
+                "the other mesh's member was admitted during the decision"
+            );
         }
     }
 
@@ -2455,8 +2487,8 @@ mod tests {
         }
 
         #[test]
-        fn prune_waits_for_a_door_decision() {
-            prune_waits_for(|slot, root| {
+        fn prune_skips_a_slot_mid_door_decision() {
+            prune_skips_mid(|slot, root| {
                 let (sub, other) = (ids(2)[0], ids(2)[1]);
                 let until = T0 + 30 * DAY;
                 let bytes = snap(root, 2, &[(sub, SUB, until), (other, OTHER, until)]);
