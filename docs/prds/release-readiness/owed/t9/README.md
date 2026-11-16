@@ -94,7 +94,7 @@
 
 <!-- owed/release-readiness/t9/45: unfiled -->
 
-<!-- owed/release-readiness/t9/46: unfiled -->
+**[46](./46-store-close-may-return-with-its-files-still-open-on-windows.md)** `Store::close` can return on Windows with its SQLite files still open — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/47: unfiled -->
 
