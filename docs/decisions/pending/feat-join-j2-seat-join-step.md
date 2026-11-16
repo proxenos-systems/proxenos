@@ -1,0 +1,284 @@
+| Id | Date | Decision |
+|---|---|---|
+| rr-join-j2-mjolnir-1 | 2026-11-15 | Arbiter: records the operator's go to use the Windows test machine for one discrimination proof of the join base part (the first build of the join design: the daemon's join, leave and identity commands), with conditions. [§](#rr-join-j2-mjolnir-1--the-windows-proof-run) |
+| rr-join-j2-identity-1 | 2026-11-15 | Arbiter: `identity` takes the early lock whenever it would write under the state directory; its read path uses a load-only loader, a second re-export. [§](#rr-join-j2-identity-1--when-identity-takes-the-early-lock) |
+| rr-j2-rig-2 | 2026-11-15 | Arbiter: the test call sites that start a daemon on a temp dir of their own also move their state directory one level down, path-only. [§](#rr-j2-rig-2--the-remaining-test-call-sites) |
+| rr-join-j2-startorder-1 | 2026-11-15 | Arbiter: past the early lock, daemon startup keeps its existing order; the state-directory preparation stays inside the store open. [§](#rr-join-j2-startorder-1--the-start-order-past-the-early-lock) |
+| rr-join-j2-tooling-1 | 2026-11-15 | Operator: approved replacement wording for CLAUDE.md's Tooling sentence on `Store::open`, checked against the join base part (the first build of the join design: the daemon's join, leave and identity commands)'s landing commit. [§](#rr-join-j2-tooling-1--the-tooling-sentence-on-storeopen) |
+| rr-j2-rig-1 | 2026-11-15 | Arbiter: the join base part (the first build of the join design: the daemon's join, leave and identity commands)'s PR moves the shared daemon test rig's state directory one level down, path-only. [§](#rr-j2-rig-1--the-shared-test-rigs-state-directory) |
+| rr-j2-c5-1 | 2026-11-15 | Arbiter: the removers that leave the early lock file behind are fixed in one follow-up PR after the join base part (the first build of the join design: the daemon's join, leave and identity commands) merges; its PR description names them. [§](#rr-j2-c5-1--the-early-lock-file-and-the-removers) |
+| rr-j2-mayedit-1 | 2026-11-15 | Arbiter: the join base part (the first build of the join design: the daemon's join, leave and identity commands) may add one re-export and change two texts in `proxenos-mesh`. [§](#rr-j2-mayedit-1--two-proxenos-mesh-edits) |
+| rr-join-j2-idfile-1 | 2026-11-15 | Operator: the identity file lives under the state directory; its `.proxid` extension is provisional. [§](#rr-join-j2-idfile-1--the-identity-file) |
+| rr-join-j2-block-1 | 2026-11-15 | Operator: the pasted join block is versioned, line-based text; files remain the other way in. [§](#rr-join-j2-block-1--the-pasted-join-block) |
+| rr-join-j2-code-1 | 2026-11-15 | Operator: the join code is 8 characters from a versioned hash of the installed snapshot and the endpoint id. [§](#rr-join-j2-code-1--the-join-code) |
+| rr-join-j2-plan-2 | 2026-11-15 | Arbiter: the join base part (the first build of the join design: the daemon's join, leave and identity commands)'s install record, printed config lines, `identity` lock rule, crate surface and strings review. [§](#rr-join-j2-plan-2--the-rest-of-the-join-base-plan) |
+| rr-join-j2-plan-1 | 2026-11-15 | Operator: daemon startup and the join commands share one lock file beside the state directory, taken first. [§](#rr-join-j2-plan-1--the-early-lock) |
+
+### rr-join-j2-mjolnir-1 — the Windows proof run
+
+- **Date:** 2026-11-15
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The join base part (the first build of the join design: the daemon's join, leave and identity commands) has one pin that only Windows can run
+  (a busy daemon start must not take an empty state directory into custody),
+  and its discrimination proof needs a Windows machine. The operator said the
+  project's Windows test machine may be used for it. On what terms?
+- **Decision:** Records the operator's go, for that one pin's splice and
+  control only, provisionally until the PR's review round: one scratch folder;
+  no contact with the machine's live seat (its daemon, state, scheduled task,
+  keys, configuration or services); the tests use their own temporary state
+  directories; the remote batches, with each command's deadline, what it
+  writes and where, how the tree is staged and how the folder is removed, go to
+  the arbiter before the first remote line; a failed step stops and returns to
+  the arbiter before any changed command; the proof is recorded like any
+  discrimination proof (the patch, the run's id and counts, the head).
+- **Why:** The pin cannot run on the developer machine or prove itself in CI,
+  and the machine also hosts a live seat that must stay untouched.
+- **Supersedes:** none
+
+### rr-join-j2-identity-1 — when identity takes the early lock
+
+- **Date:** 2026-11-15
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** rr-join-j2-plan-2 said `identity` takes the early lock only
+  when it must create a key; the later, operator-approved Tooling sentence
+  (rr-join-j2-tooling-1) says every subcommand that changes the state
+  directory takes it first, and writing the identity file is such a change.
+  Separately, the read path outside the lock could still create a capability
+  key through the one capability loader `proxenos-mesh` exported, if the file
+  vanished between a check and the load.
+- **Decision:** Provisionally until the PR's review round: `identity` takes the
+  early lock whenever it would write anything under the state directory (make
+  a key, or write a missing or stale identity file) and none to read existing
+  keys and print; when the lock is busy it still shows the identity and says
+  the file was not saved, and that line joins the strings list for the
+  operator. The read path uses the load-only `load_capability_key`, added as a
+  second name on the same `proxenos-mesh` re-export (rr-j2-mayedit-1 grows from
+  one name to exactly these two), and a pin shows it creates nothing when the
+  key is absent at load time.
+- **Why:** The approved Tooling sentence is the operator's and later than
+  rr-join-j2-plan-2, so it governs; a race that can be removed by construction
+  is not carried as a residual.
+- **Supersedes:** rr-join-j2-plan-2 (in part: when `identity` takes the early
+  lock); rr-j2-mayedit-1 (in part: the re-export grows to two names)
+
+### rr-j2-rig-2 — the remaining test call sites
+
+- **Date:** 2026-11-15
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** After rr-j2-rig-1, the test call sites that hand the shared rig
+  a temp dir of their own as the state directory still leave a lock file in
+  the system temp directory. Do they move too?
+- **Decision:** Yes, provisionally until the PR's review round: in a later
+  commit of the same PR, path-only; anything beyond the state-dir path goes
+  back to the arbiter. rr-j2-rig-1 stands as written.
+- **Why:** So that no daemon-starting test leaves a stray lock file behind.
+- **Supersedes:** none
+
+### rr-join-j2-startorder-1 — the start order past the early lock
+
+- **Date:** 2026-11-15
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** With the early lock taken first (rr-join-j2-plan-1), should the
+  store's state-directory preparation also move ahead of the config read, so
+  that on Windows the directory is judged before `config.toml` in it is read?
+  rr-join-j2-plan-1 did not rule on it.
+- **Decision:** No, provisionally until the PR's review round: the early lock
+  first, then everything as before. The config layer and its refusals run
+  under the held lock, and the preparation stays inside `Store::open_prepared`
+  at the store open. A concrete exposure in the existing Windows order, if one
+  can be stated, becomes its own owed item; none is filed by default.
+- **Why:** It is the one start-order change that was ruled; a start a config
+  refusal stops still touches no state, so existing statements that those
+  checks run before any state is touched stay true; the exclusion is the same
+  either way; and on Windows `config.toml` is already judged on its read handle
+  before use.
+- **Supersedes:** none
+
+### rr-join-j2-tooling-1 — the Tooling sentence on Store::open
+
+- **Date:** 2026-11-15
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** With the early lock (rr-join-j2-plan-1), CLAUDE.md's Tooling
+  sentence calling `Store::open` the only migrations/lock path is no longer
+  exact. What replaces it?
+- **Decision:** The arbiter's recommended wording, approved as written. It
+  replaces "`Store::open` is the only migrations/lock path (tests:
+  `tempfile::TempDir`); never bypass `SqliteAuditLog::open` (the genesis-hash
+  check)." with: "`Store::open` (and `Store::open_prepared`, its startup form)
+  is the only migrations path and the only taker of `daemon.lock`; startup and
+  every `proxd` subcommand that changes the state dir take the early lock
+  beside the state dir first (tests: `tempfile::TempDir`); never bypass
+  `SqliteAuditLog::open` (the genesis-hash check)." Condition: the arbiter
+  checks it against the join base part (the first build of the join design: the daemon's join, leave and identity commands)'s landing commit, and a mismatch (a
+  rename, or a state-changing subcommand without the lock) returns it to the
+  operator. That commit also lists the four other normative lines naming
+  `Store::open` and whether each is still true; one that is not is a
+  stop-and-ask.
+- **Why:** The draft offered first was not literally true of the code: startup
+  opens the store through `Store::open_prepared`, both entry points end in the
+  same private tail that takes `daemon.lock` and runs the migrations, and a
+  key-making `identity` takes the lock too.
+- **Supersedes:** none
+
+### rr-j2-rig-1 — the shared test rig's state directory
+
+- **Date:** 2026-11-15
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** Under the early lock, a daemon whose state directory is a bare
+  temp dir leaves its lock file in the system temp directory. Should the PR of the join
+  base part (the first build of the join design: the daemon's join, leave and identity commands) move the shared daemon test rig's state directory one level
+  down?
+- **Decision:** Yes, in that PR, path-only; anything beyond the state-dir path
+  goes back to the arbiter.
+- **Why:** Otherwise the rig leaves stray lock files in the temp directory on
+  every test host.
+- **Supersedes:** none
+
+### rr-j2-c5-1 — the early lock file and the removers
+
+- **Date:** 2026-11-15
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** How is the last condition of rr-join-j2-plan-2 met (what the
+  tools that delete a state directory do with the lock file left beside it)?
+- **Decision:** One follow-up PR after the join base part (the first build of the join design: the daemon's join, leave and identity commands) merges changes the
+  selfhost smoke test's state-dir argument, the Homebrew cask's `zap trash:`
+  entry and the cask README's zap line, tracked as an owed item assigned at
+  that merge. The join base part's PR description names the three.
+- **Why:** If it is forgotten, empty dotfiles are left behind and nothing is
+  blocked.
+- **Supersedes:** none
+
+### rr-j2-mayedit-1 — two proxenos-mesh edits
+
+- **Date:** 2026-11-15
+- **Decided by:** arbiter
+- **Status:** partly superseded by rr-join-j2-identity-1
+- **Question:** May the join base part (the first build of the join design: the daemon's join, leave and identity commands) edit two places in `proxenos-mesh`
+  outside its allowed files: a re-export, and two texts saying the capability
+  key is never generated?
+- **Decision:** Yes, provisionally until the PR's review round: exactly one
+  name (`load_or_create_capability_key`) added to the crate's existing
+  `pub use keyfile::{…}`, and, in the supervisor, text only: the startup log
+  line for a seat with no capability key and the `capability_key_path` field
+  doc. The log line's new wording joins the strings list for the operator; the
+  field doc stays true of startup (which only loads the key) and says who makes
+  it; the commit message quotes both texts before and after.
+- **Why:** Stale texts would tell an operator that a key is never generated.
+- **Supersedes:** none
+
+### rr-join-j2-idfile-1 — the identity file
+
+- **Date:** 2026-11-15
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Where does the join base part (the first build of the join design: the daemon's join, leave and identity commands) write the machine's identity file
+  for the phone, and under what extension? The extension came from a scratch
+  build and was unruled.
+- **Decision:** At `<state_dir>/mesh/identity.proxid` now. The `.proxid`
+  extension and its type name are provisional and marked so wherever they
+  appear; before the first tester build the coined name gets a prior-art check
+  and the phone side's confirmation, and returns to the operator once. The join
+  design work (the authors of the join PRD) writes the definition into the join PRD.
+- **Why:** The operator picked the recommended option, whose case was that a
+  coined name gets a prior-art check before testers see it.
+- **Supersedes:** none
+
+### rr-join-j2-block-1 — the pasted join block
+
+- **Date:** 2026-11-15
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** What text format does a person paste into the join command?
+- **Decision:** As proposed: a first line `proxenos-join v1`, then
+  `root-pub <base64>` and `snapshot <base64>`, and optionally
+  `coordinator <64 hex> <relay url>`, an unsigned hint printed only when the
+  verified snapshot confirms it. Files remain the other way in. The join base
+  part (the first build of the join design: the daemon's join, leave and identity commands) builds the reader; the join design work (the authors of the join PRD) writes the format into the join
+  PRD so the phone's writer matches.
+- **Why:** None recorded beyond the format's own description.
+- **Supersedes:** none
+
+### rr-join-j2-code-1 — the join code
+
+- **Date:** 2026-11-15
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** How is the join code (the short code a machine shows once its
+  join has verified and installed) computed and shown?
+- **Decision:** As proposed: SHA-256 over the label `proxenos/join-code/v1`, the
+  installed snapshot file's exact bytes and the endpoint id; the first 40 bits
+  as 8 Crockford base32 characters in two groups of four; committed vectors.
+  The length is a usability choice, unmeasured. The join design work (the authors of the join PRD) writes the
+  definition into the join PRD; the join design text already approved is not
+  changed.
+- **Why:** The operator picked the recommended option, whose case was that a
+  versioned label leaves room for a v2 and that the form matches the join PRD's
+  ruled join-code item.
+- **Supersedes:** none
+
+### rr-join-j2-plan-2 — the rest of the join base plan
+
+- **Date:** 2026-11-15
+- **Decided by:** arbiter
+- **Status:** partly superseded by rr-join-j2-identity-1
+- **Question:** The plan of the join base part (the first build of the join design: the daemon's join, leave and identity commands) beyond the early lock and the three
+  phone contracts (the join code, the pasted block, the identity file): the install record's form and custody; what the join command
+  prints about a coordinator and its relay; whether `identity` takes the early
+  lock; whether the build may add an accessor to `proxenos-mesh-cert`; whether
+  the commands' strings go to the operator.
+- **Decision:** Provisional until the PR's review round, and offered to the
+  operator, who vetoed none. The install record proceeds as the plan wrote it,
+  with conditions: join and leave prepare the state directory before reading
+  the record or `config.toml` (on Unix the record's custody is the 0700
+  directory, not a check by the reader); the no-replace install is pinned at
+  the hard link itself, on Unix and Windows; a file system without hard links
+  refuses the join by name, never falling back to rename or copy; leave refuses
+  a snapshot of an unsupported version under the recorded root and prints the
+  manual removal; the plan states what the tools that delete a state directory
+  do with the lock file beside it (settled by rr-j2-c5-1). The printed config
+  lines apply the later config write's checks: a coordinator is named only when
+  it is a verified member, not this machine, and its relay is in the signed
+  set; mixed or incomplete coordinates refuse; no entitlement table is printed
+  for a non-production relay, and `main` carries no beta-infrastructure
+  constant. `identity` takes the early lock only when it must create a key. No
+  `proxenos-mesh-cert` change: the capability-key binding is checked through
+  the public API (an envelope minted with this machine's key, verified against
+  the verified set). The prompt and refusal strings go to the operator as a
+  list before the PR merges.
+- **Why:** An accessor would add public surface to the signing crate for one
+  caller, and the public-API route is the check a peer makes; the install
+  record's conditions follow from a code fact check (the Unix reader judges
+  nothing; the no-replace link was unexercised on Windows and is absent on FAT
+  and exFAT; the pre-check pins do not reach the link; the snapshot verifier
+  errors on an unsupported version; the lock file outlives a deleted state
+  directory).
+- **Supersedes:** none
+
+### rr-join-j2-plan-1 — the early lock
+
+- **Date:** 2026-11-15
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** How do daemon startup and the join commands avoid working on the
+  same state directory at once, before anything opens the store?
+- **Decision:** One lock file beside the state directory,
+  `<canonical parent>/.<name>.proxd-lock`, taken before anything else with the
+  same mechanism as the store's `StateLock`; `Store::open` keeps its own
+  `daemon.lock`. The lock's own file is created as it is acquired, which the
+  arbiter read as within the pick. Every daemon start takes it; a start refuses
+  where the parent directory is not writable; the file is never deleted; older
+  daemons are still excluded through `daemon.lock`, except one started in the
+  middle of a join, which the user guide covers. This ruling does not decide
+  where the store's state-directory preparation runs relative to the config
+  read. A code fact check found no shipped layout whose state-directory parent
+  the daemon's account cannot write.
+- **Why:** None recorded beyond the trade-offs shown: the alternative's Windows
+  custody costs.
+- **Supersedes:** none
