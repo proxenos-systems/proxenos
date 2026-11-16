@@ -12,6 +12,18 @@ the Proxenos Root app on your phone. You run three commands on the machine:
 None of them starts the daemon. Their output and flags may still change
 between releases, so don't build scripts around them yet.
 
+**What the phone does today.** Proxenos Root does not yet have the steps
+this guide's step 2 describes: an "Add a machine" screen that takes the
+identity, the join block, and a place to type the join code. Until it does:
+
+- add the machine at a ceremony as you do now, with the two keys from the
+  identity line (`endpoint_id` and `capability_pubkey`);
+- give `proxd join` the two files the phone shares after the ceremony
+  (`root-pub.sec1` and `snapshot.bin`); the pasted block needs a phone app
+  that makes it;
+- `proxd join` still shows a join code at the end; there is nowhere to type
+  it yet, and nothing waits for it.
+
 ## Before you start: stop the daemon
 
 `proxd join` and `proxd leave` refuse to run while the daemon (or another
@@ -44,6 +56,7 @@ keys exist, `proxd identity` shows them even while the daemon runs.
 
 ## 2. Add the machine on the phone
 
+(Not in Proxenos Root yet: see "What the phone does today" above.)
 In Proxenos Root, add the machine with the identity you sent. The phone asks
 for the eight words: check they match what `proxd identity` printed. When the
 phone has signed the new membership, it gives you the files for the machine:
@@ -73,7 +86,8 @@ characters from the phone, never from the message that carried the files.
 For an unattended install, give them with `--root-fingerprint`.
 
 When it has installed the files, it prints the lines to add to
-`config.toml`, then a join code. Type the join code into the phone to finish.
+`config.toml`, then a join code. Type the join code into the phone to finish
+(once the phone has the step; see "What the phone does today").
 Add the printed lines to `config.toml` in the state directory, then start
 the daemon.
 
