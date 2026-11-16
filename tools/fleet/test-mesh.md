@@ -14,6 +14,11 @@ full re-pair costs the personal mesh nothing. Stood up 2026-09-30 for the
 
 ## Topology
 
+*2026-11-11 (W2's rehearsal): the test mesh is no longer LAN-only. Its signed relay set names the
+beta relay, whose coordinator is a member of the mesh and serves the seats as a static
+coordinator (read on a seat that day: epoch 3, four members, the coordinator connected). The
+bullets below describe the LAN-only setup before that and have not been re-checked since.*
+
 - **LAN-only.** Every ceremony is composed with `--lan-only`, so the signed
   relay set is empty. There is no coordinator. Each seat sets
   `lan_discovery = true` and finds peer addresses over mDNS.
