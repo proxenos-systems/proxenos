@@ -1,0 +1,311 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+//
+// The keyless change (a member may hold no capability key): absent and the
+// empty string are one value from construction on, a keyless member signs
+// with an empty certificate slot, and a key the phone's record holds cannot
+// be dropped by a request, at import or at signing.
+
+import CryptoKit
+import Foundation
+import Testing
+
+@testable import ProxenosRoot
+
+struct KeylessMemberTests {
+    private static let uuidA = fixtureUUID("dev-a")
+    private static let endpointA = String(repeating: "11", count: 32)
+    private static let endpointB = String(repeating: "44", count: 32)
+    private static let keyA = String(repeating: "c1", count: 32)
+    /// A key the certificate crate accepts at mint (a real Ed25519 point);
+    /// `keyA` is only 32 bytes of hex, enough for decode and the diff.
+    private static let signableKey = try! Curve25519.Signing.PrivateKey(
+        rawRepresentation: Data(repeating: 7, count: 32)
+    ).publicKey.rawRepresentation.hexString
+    private static let removalText =
+        "Refused: this request would remove odin's capability key. This phone's "
+        + "record has a key for it, and the request has none."
+
+    // MARK: - One spelling
+
+    /// Both spellings of "no key" decode to the same request, for
+    /// `existing` and for `new`, and the accessor reports no key.
+    @Test func bothSpellingsDecodeToOne() throws {
+        func request(_ capability: String) throws -> CeremonyRequest {
+            let json =
+                #"{"version": 5, "ceremony_id": "c-k", "installed_epoch": 7, "#
+                + #""grants": {"op": "none"}, "relays": [], "existing": ["#
+                + #"{"uuid": ""# + Self.uuidA + #"", "endpoint_id": ""# + Self.endpointA
+                + "\"" + capability + #"}], "new": [{"endpoint_id": ""#
+                + String(repeating: "22", count: 32) + "\"" + capability
+                + #", "proposed_petname": "relay"}]}"#
+            return try JSONDecoder().decode(CeremonyRequest.self, from: Data(json.utf8))
+        }
+        let absent = try request("")
+        let empty = try request(#", "capability_pubkey": """#)
+        #expect(absent == empty)
+        #expect(absent.existing[0].capabilityPubkeyHex == nil)
+        #expect(absent.new[0].capabilityPubkeyHex == nil)
+        #expect(try empty.existing[0].capabilityPubkey() == nil)
+        #expect(try empty.new[0].capabilityPubkey() == nil)
+        #expect(absent.canonicalDigest == empty.canonicalDigest)
+    }
+
+    /// The three initializers and the stored record's decode fold "" to
+    /// nil and keep a present key verbatim, case included.
+    @Test func everyConstructionPathFoldsTheEmptyString() throws {
+        let upper = String(repeating: "C1", count: 32)
+        #expect(CeremonyRequest.Member(name: "m", endpointIDHex: Self.endpointA,
+            capabilityPubkeyHex: "").capabilityPubkeyHex == nil)
+        #expect(CeremonyRequest.Existing(uuid: Self.uuidA, endpointIDHex: Self.endpointA,
+            capabilityPubkeyHex: "").capabilityPubkeyHex == nil)
+        #expect(CeremonyRequest.New(endpointIDHex: Self.endpointA,
+            capabilityPubkeyHex: "").capabilityPubkeyHex == nil)
+        #expect(CeremonyRequest.Member(name: "m", endpointIDHex: Self.endpointA)
+            .capabilityPubkeyHex == nil)
+        #expect(CeremonyRequest.Member(name: "m", endpointIDHex: Self.endpointA,
+            capabilityPubkeyHex: upper).capabilityPubkeyHex == upper)
+        #expect(CeremonyRequest.Existing(uuid: Self.uuidA, endpointIDHex: Self.endpointA,
+            capabilityPubkeyHex: upper).capabilityPubkeyHex == upper)
+        #expect(CeremonyRequest.New(endpointIDHex: Self.endpointA,
+            capabilityPubkeyHex: upper).capabilityPubkeyHex == upper)
+
+        let reloaded = try Self.reloadedBaseline(storedKey: "")
+        #expect(reloaded.members[0].capabilityPubkeyHex == nil)
+        #expect(try Self.reloadedBaseline(storedKey: upper).members[0].capabilityPubkeyHex
+            == upper)
+    }
+
+    // MARK: - The diff
+
+    /// A keyless member carried keyless is unchanged; the same member
+    /// later given a key reads "capability key added". Both hold for a
+    /// record that spelled the member "" and was reloaded from storage.
+    @Test func aKeylessCarryIsUnchangedAndALaterKeyIsAdded() throws {
+        let stored = try Self.reloadedBaseline(storedKey: "")
+        let carried = Self.diff(stored, existing: [
+            .init(uuid: Self.uuidA, endpointIDHex: Self.endpointA)
+        ])
+        #expect(carried.unchanged.map(\.name) == [Self.uuidA])
+        #expect(carried.capabilityKeyChanged.isEmpty)
+
+        let keyed = Self.diff(stored, existing: [
+            .init(uuid: Self.uuidA, endpointIDHex: Self.endpointA, capabilityPubkeyHex: Self.keyA)
+        ])
+        #expect(keyed.unchanged.isEmpty)
+        let change = try #require(keyed.capabilityKeyChanged.first)
+        #expect(change.isAddition)
+        #expect(change.newCapabilityPubkeyHex == Self.keyA)
+    }
+
+    /// A keyless machine that left and returns with the same (keyless)
+    /// endpoint is marked as the re-enrollment of the removed member.
+    @Test func keylessReenrollmentKeepsContinuity() {
+        let base = [CeremonyRequest.Member(name: Self.uuidA, endpointIDHex: Self.endpointA)]
+        let diff = MembershipDiff.compute(
+            baseline: base, baselinePetnames: nil, baselineTombstones: nil,
+            baselineRelays: [], existing: [],
+            new: [.init(endpointIDHex: Self.endpointA, proposedPetname: "back")],
+            requestedRelays: [])
+        #expect(diff.newMembers.first?.continuityOfUUID == Self.uuidA)
+    }
+
+    /// An imported keyed member and an imported keyless member, otherwise
+    /// alike, review differently on the new-member row.
+    @Test func anImportedKeyedAndKeylessPairReviewDifferently() throws {
+        func row(_ capability: String) throws -> MembershipDiff.NewRow {
+            let json =
+                #"{"version": 5, "ceremony_id": "c-pair", "installed_epoch": 0, "#
+                + #""grants": {"op": "none"}, "existing": [], "relays": [], "new": ["#
+                + #"{"endpoint_id": ""# + Self.endpointA + "\"" + capability + #"}]}"#
+            let request = try JSONDecoder().decode(CeremonyRequest.self, from: Data(json.utf8))
+            return try #require(Self.diff(nil, new: request.new).newMembers.first)
+        }
+        let keyed = try row(#", "capability_pubkey": ""# + Self.keyA + "\"")
+        let keyless = try row("")
+        #expect(NewMemberCopy.capabilityLine(keyed.capabilityPubkeyHex)
+            == "Capability key c1c1c1c1c1c1c1c1…")
+        #expect(NewMemberCopy.capabilityLine(keyless.capabilityPubkeyHex)
+            == NewMemberCopy.noCapabilityKey)
+        #expect(NewMemberCopy.endpointLine(keyed.endpointIDHex)
+            == NewMemberCopy.endpointLine(keyless.endpointIDHex))
+    }
+
+    // MARK: - Uniqueness
+
+    /// Several keyless members coexist (an empty slot never collides),
+    /// while two members sharing one real key still refuse.
+    @Test func keylessMembersCoexistAndARealKeyStillCannotRepeat() throws {
+        func decode(_ members: String) throws -> CeremonyRequest {
+            let json =
+                #"{"version": 5, "ceremony_id": "c-u", "installed_epoch": 7, "#
+                + #""grants": {"op": "none"}, "relays": [], "existing": [], "new": ["#
+                + members + "]}"
+            return try JSONDecoder().decode(CeremonyRequest.self, from: Data(json.utf8))
+        }
+        func member(_ endpoint: String, _ capability: String?) -> String {
+            #"{"endpoint_id": ""# + String(repeating: endpoint, count: 32) + "\""
+                + (capability.map { #", "capability_pubkey": ""# + $0 + "\"" } ?? "") + "}"
+        }
+        let keyless = try decode(
+            [member("21", nil), member("22", ""), member("23", nil)].joined(separator: ","))
+        #expect(keyless.new.count == 3)
+        #expect(throws: CeremonyRequestError.duplicateCapabilityKey("23232323…")) {
+            _ = try decode(
+                [member("21", nil), member("22", Self.keyA), member("23", Self.keyA)]
+                    .joined(separator: ","))
+        }
+    }
+
+    // MARK: - A key removal is refused
+
+    /// The refusal reads as the operator ruled.
+    @Test func theRemovalRefusalReadsAsRuled() {
+        #expect(CeremonyError.capabilityKeyRemoved("odin").errorDescription == Self.removalText)
+    }
+
+    /// A request that drops a key the record holds is refused at import
+    /// (preflight) and again at signing, in both spellings and whether or
+    /// not the endpoint changes too, and the record does not move.
+    @Test(arguments: [nil, ""] as [String?], [false, true])
+    func aKeyRemovalIsRefusedAtBothStages(spelling: String?, rotateEndpoint: Bool) throws {
+        let request = Self.removal(
+            spelling: spelling, endpoint: rotateEndpoint ? Self.endpointB : Self.endpointA)
+        let baseline = Self.keyedBaseline(petnames: [Self.uuidA: "odin"])
+        #expect(
+            CeremonyEngine.preflight(request: request, baseline: baseline)
+                .contains(Self.removalText))
+        let store = InMemoryBaselineStore(baseline: baseline)
+        #expect(throws: CeremonyError.capabilityKeyRemoved("odin")) {
+            _ = try CeremonyEngine.sign(request: request, signer: SoftwareSigner(), store: store)
+        }
+        #expect(store.baseline == baseline)
+    }
+
+    /// With no local name recorded (none, empty or blank), the refusal
+    /// names the member by its long id, at both stages.
+    @Test(arguments: [nil, "", "  "] as [String?])
+    func anUnnamedMemberIsNamedByItsID(petname: String?) throws {
+        let request = Self.removal(spelling: nil, endpoint: Self.endpointA)
+        let baseline = Self.keyedBaseline(petnames: petname.map { [Self.uuidA: $0] })
+        let text = CeremonyError.capabilityKeyRemoved(Self.uuidA).errorDescription ?? ""
+        #expect(text.contains(Self.uuidA))
+        #expect(CeremonyEngine.preflight(request: request, baseline: baseline).contains(text))
+        #expect(throws: CeremonyError.capabilityKeyRemoved(Self.uuidA)) {
+            _ = try CeremonyEngine.sign(
+                request: request, signer: SoftwareSigner(),
+                store: InMemoryBaselineStore(baseline: baseline))
+        }
+    }
+
+    /// The controls: a member keyless in the record and in the request,
+    /// and a keyed member carried with its key, both sign.
+    @Test func keylessToKeylessAndKeyedToKeyedBothSign() throws {
+        let keyless = Baseline(
+            lastSignedEpoch: 3,
+            members: [.init(name: Self.uuidA, endpointIDHex: Self.endpointA)],
+            signedRequestDigests: [:])
+        let carried = Self.removal(spelling: nil, endpoint: Self.endpointB)
+        #expect(CeremonyEngine.preflight(request: carried, baseline: keyless).isEmpty)
+        _ = try CeremonyEngine.sign(
+            request: carried, signer: SoftwareSigner(),
+            store: InMemoryBaselineStore(baseline: keyless))
+
+        let keyed = Self.keyedBaseline(petnames: nil)
+        let kept = Self.removal(spelling: Self.signableKey, endpoint: Self.endpointA)
+        #expect(CeremonyEngine.preflight(request: kept, baseline: keyed).isEmpty)
+        _ = try CeremonyEngine.sign(
+            request: kept, signer: SoftwareSigner(), store: InMemoryBaselineStore(baseline: keyed))
+    }
+
+    // MARK: - The empty slot
+
+    /// The engine's certificate for a keyless member carries an empty
+    /// capability slot: its exact signing bytes, rebuilt through the shim
+    /// with no key, are in the signed snapshot. The keyed member beside it
+    /// is the method's control: its bytes, with its key, are there too.
+    @Test func aKeylessMemberIsMintedWithAnEmptySlot() throws {
+        let signer = SoftwareSigner()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let keylessEndpoint = String(repeating: "22", count: 32)
+        let keyedEndpoint = String(repeating: "33", count: 32)
+        let keyedKey = try #require(Data(hexString: Self.signableKey))
+        let request = CeremonyRequest(
+            version: 5, ceremonyID: "c-slot", installedEpoch: 0, existing: [],
+            new: [
+                .init(endpointIDHex: keylessEndpoint, proposedPetname: "relay"),
+                .init(endpointIDHex: keyedEndpoint, capabilityPubkeyHex: Self.signableKey),
+            ],
+            relays: [])
+        let uuids = [fixtureUUID("relay"), fixtureUUID("keyed")]
+        let store = InMemoryBaselineStore(
+            baseline: Baseline(lastSignedEpoch: 0, members: [], signedRequestDigests: [:]))
+        let artifacts = try CeremonyEngine.sign(
+            request: request, signer: signer, store: store, allocatedNewUUIDs: uuids, now: now)
+
+        // The shim's signing bytes are the cert domain label, then the
+        // payload; the cert carries the payload alone, so the snapshot is
+        // searched for that.
+        let label = Data("proxenos-device-cert-v3\u{0}".utf8)
+        func payload(_ endpointHex: String, _ uuid: String, _ key: Data) throws -> Data {
+            let signing = try MeshCertFFI.certSigningBytesSE(
+                endpointID: try #require(Data(hexString: endpointHex)),
+                deviceUUID: uuid, userID: "operator", role: "member", chainDepth: 1,
+                notBeforeUnix: 0,
+                notAfterUnix: UInt64(now.timeIntervalSince1970)
+                    + CeremonyEngine.defaultValiditySeconds,
+                capabilityPubkey: key, issuerPublicKeyX963: signer.publicKeyX963)
+            try #require(signing.starts(with: label))
+            return signing.dropFirst(label.count)
+        }
+        let keyless = try payload(keylessEndpoint, uuids[0], Data())
+        let keyed = try payload(keyedEndpoint, uuids[1], keyedKey)
+        #expect(artifacts.snapshot.range(of: keyed) != nil)
+        #expect(artifacts.snapshot.range(of: keyless) != nil)
+        #expect(store.baseline?.members.map(\.capabilityPubkeyHex) == [nil, Self.signableKey])
+    }
+
+    // MARK: - Fixtures
+
+    private static func removal(spelling: String?, endpoint: String) -> CeremonyRequest {
+        CeremonyRequest(
+            version: 5, ceremonyID: "c-removal", installedEpoch: 3,
+            existing: [
+                .init(uuid: uuidA, endpointIDHex: endpoint, capabilityPubkeyHex: spelling)
+            ],
+            new: [], relays: [])
+    }
+
+    private static func keyedBaseline(petnames: [String: String]?) -> Baseline {
+        Baseline(
+            lastSignedEpoch: 3,
+            members: [
+                .init(name: uuidA, endpointIDHex: endpointA, capabilityPubkeyHex: signableKey)
+            ],
+            signedRequestDigests: [:], petnames: petnames)
+    }
+
+    /// A one-member record written to storage with `storedKey` in its
+    /// capability field, then read back through the stored record's decode.
+    private static func reloadedBaseline(storedKey: String) throws -> Baseline {
+        let placeholder = String(repeating: "ab", count: 32)
+        let written = Baseline(
+            lastSignedEpoch: 3,
+            members: [.init(name: uuidA, endpointIDHex: endpointA, capabilityPubkeyHex: placeholder)],
+            signedRequestDigests: [:])
+        let json = try #require(String(data: try JSONEncoder().encode(written), encoding: .utf8))
+        #expect(json.contains(placeholder))
+        let stored = json.replacingOccurrences(of: placeholder, with: storedKey)
+        return try JSONDecoder().decode(Baseline.self, from: Data(stored.utf8))
+    }
+
+    private static func diff(
+        _ baseline: Baseline?, existing: [CeremonyRequest.Existing] = [],
+        new: [CeremonyRequest.New] = []
+    ) -> MembershipDiff {
+        MembershipDiff.compute(
+            baseline: baseline?.members ?? [], baselinePetnames: baseline?.petnames,
+            baselineTombstones: baseline?.tombstones, baselineRelays: baseline?.relays,
+            existing: existing, new: new, requestedRelays: [])
+    }
+}

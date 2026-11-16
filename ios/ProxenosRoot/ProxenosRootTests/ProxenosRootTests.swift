@@ -169,10 +169,10 @@ struct SoftwareKeyFlow {
         #expect(store.baseline?.relays == [relay])
     }
 
-    /// A member without a capability key (unrepresentable via the v4
-    /// decode, but constructible in-app) fails the engine BEFORE anything
-    /// signs — the baseline never moves.
-    @Test func keylessMemberFailsBeforeTheBaselineMoves() {
+    /// A member without a capability key signs (the keyless change): the
+    /// engine mints it with an empty slot and the record stores no key,
+    /// as absent, never as the empty string.
+    @Test func aKeylessNewMemberSignsAndTheRecordStoresNoKey() throws {
         let request = CeremonyRequest(
             version: 4,
             ceremonyID: "sim-ceremony-keyless",
@@ -186,13 +186,13 @@ struct SoftwareKeyFlow {
             relays: [])
         let store = InMemoryBaselineStore(
             baseline: Baseline(lastSignedEpoch: 3, members: [], signedRequestDigests: [:]))
-        #expect(throws: CeremonyRequestError.missingCapabilityKey("sim-a")) {
-            _ = try CeremonyEngine.sign(
-                request: request, signer: SoftwareSigner(), store: store,
-                allocatedNewUUIDs: [fixtureUUID("sim-a")])
-        }
-        #expect(store.baseline?.lastSignedEpoch == 3)
-        #expect(store.baseline?.signedRequestDigests.isEmpty == true)
+        _ = try CeremonyEngine.sign(
+            request: request, signer: SoftwareSigner(), store: store,
+            allocatedNewUUIDs: [fixtureUUID("sim-a")])
+        #expect(store.baseline?.lastSignedEpoch == 4)
+        let member = try #require(store.baseline?.members.first)
+        #expect(member.name == fixtureUUID("sim-a"))
+        #expect(member.capabilityPubkeyHex == nil)
     }
 
     /// The shim's guards surface as typed errors — including the two

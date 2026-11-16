@@ -1218,12 +1218,9 @@ struct RequestVersionTable {
                         + #""}"#),
                 .badEndpointID(Self.uuidA)
             ),
-            (
-                existingCase(
-                    #"{"uuid": ""# + Self.uuidA + #"", "endpoint_id": ""#
-                        + String(repeating: "11", count: 32) + #""}"#),
-                .missingCapabilityKey(Self.uuidA)
-            ),
+            // (A keyless `existing` entry is no longer a refusal: the keyless
+            // change admits it; KeylessMemberTests decodes it in both
+            // spellings.)
             (
                 existingCase(
                     Self.existingJSON(Self.uuidA, endpoint: "11", capability: "zz")),
