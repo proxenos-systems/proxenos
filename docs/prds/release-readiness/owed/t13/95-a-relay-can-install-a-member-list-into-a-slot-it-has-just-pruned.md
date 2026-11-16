@@ -11,33 +11,38 @@
 > due before the public production release.
 > **Filed:** 2026-11-14 — proxenos-cf, on rr-arbiter-session's direction, from the join-ceremony
 > design's plan 2 (the join design branch at `3b9aaef0`); number assigned by proxenos-cf
-> **Fixed:** 784e0147 (2026-11-15) — the slot fence: "still registered" is decided under the
-> slot's install mutex in the same step as the commit (`AgoraState::gate_fenced`), the root's
+> **Fixed:** 784e0147, 51792846 (2026-11-16) — the slot fence: "still registered" is decided under
+> the slot's install mutex in the same step as the commit (`AgoraState::gate_fenced`), the root's
 > floor is read there and raised inside `commit`, and `prune` takes the slot's decision lock under
-> `live`, so a prune either lands before the decision (the install is refused; neither the set nor
-> the floor moves) or waits for it to finish. The change sits at the one shared entrance,
-> `MeshSlot::install_by`, so it covers all three intakes (the boot seed, a re-evaluation and a
-> member's publish), and a publish's condition stays "still registered", never "filled". The
-> relay door's intake, built on the same branch as a test-only vehicle that serves nowhere,
-> shares the fence. Deviation (the arbiter's rr-t13-95-close-1, provisional pending the review
-> round): the interleaving pins drive a member's publish and the door, not the other two intakes.
-> Neither can meet a prune mid-decision today: a boot-seeded slot is never pruned (`slots.rs`
-> :823-825), and re-evaluation runs in the same tick task as prune, just before it (`lib.rs` :524,
-> :529), so an interleaving pin for either has no reachable input. Both reach the same fenced
-> entrance (`slots.rs` :289-303, :316-341), which A1 pins through publish. The residual: a second
-> task for re-evaluation or prune, or a slot calling the unfenced single-mesh re-evaluate
-> (`store.rs` :431-458), would need its own pin. Also unpinned: the floor half of the door's step 9
-> comparison, an equivalent mutant (for a filled slot the floor never exceeds the installed epoch)
-> kept as defence (the arbiter's rr-join-r2-floor-1, provisional). Pinned by `a_prune_mid_publish_refuses_the_publish`,
-> `prune_waits_for_a_publish_decision` and `the_floor_rises_inside_the_decision`, and for the door
-> by `a_prune_mid_intake_refuses_the_door` and `prune_waits_for_a_door_decision`. Each was red
-> under its splice in a panoptest `discriminate-package` run, MET with 1 run and 1 failed: the
-> fenced check dropped, 20261116-040800Z-55051-000000; prune without the decision lock,
-> 20261116-040808Z-55384-000000 (publish) and 20261116-040811Z-55673-000000 (door); the floor
-> raised outside the decision, 20261116-040814Z-55888-000000; the door's decision without the
-> registered check, 20261116-040846Z-58395-000000. The unspliced control,
-> 20261116-040936Z-64678-000000, read VIOLATED with 16 of 16 passed. All ran inside the mac-dev
-> lock at 1fa1538b; the agora code is unchanged from there to the commit that closes this item.
+> `live` without waiting (51792846, #857's review), so a prune either lands before the decision
+> (the install is refused; neither the set nor the floor moves) or leaves the slot alone for a
+> later pass. The change sits at the one shared entrance, `MeshSlot::install_by`, so it covers all
+> three intakes (the boot seed, a re-evaluation and a member's publish), and a publish's condition
+> stays "still registered", never "filled". The relay door's intake, built on the same branch as a
+> test-only vehicle that serves nowhere, shares the fence. Deviation (the arbiter's
+> rr-t13-95-close-1, provisional pending the review round): the interleaving pins drive a member's
+> publish and the door, not the other two intakes. Neither can meet a prune mid-decision today: a
+> boot-seeded slot is never pruned (`slots.rs` :822-824), and re-evaluation runs in the same tick
+> task as prune, just before it (`lib.rs` :524, :529), so an interleaving pin for either has no
+> reachable input. Both reach the same fenced entrance (`slots.rs` :289-304, :316-341), which A1
+> pins through publish. The residual: a second task for re-evaluation or prune, or a slot calling
+> the unfenced single-mesh re-evaluate (`store.rs` :441-468), would need its own pin. Also
+> unpinned: the floor half of the door's step 9 comparison, an equivalent mutant (for a filled
+> slot the floor never exceeds the installed epoch) kept as defence (the arbiter's
+> rr-join-r2-floor-1, provisional). Pinned by `a_prune_mid_publish_refuses_the_publish`,
+> `prune_skips_a_slot_mid_publish_decision`, `prune_does_not_block_admission_during_a_decision`
+> and `the_floor_rises_inside_the_decision`, and for the door by
+> `a_prune_mid_intake_refuses_the_door` and `prune_skips_a_slot_mid_door_decision`. Each was red
+> at its named assertion under its splice in a panoptest `discriminate-package` run inside the
+> mac-dev lock at e4e81336, MET with 1 run and 1 failed: the fenced check dropped,
+> 20261116-193331Z-8718-000000; prune without the decision lock, 20261116-192340Z-19482-000000
+> (publish) and 20261116-192344Z-21790-000000 (door); prune waiting on the decision lock,
+> 20261116-192347Z-22622-000000 (publish), 20261116-192421Z-24206-000000 (door) and
+> 20261116-192454Z-25340-000000 (admission); the floor raised outside the decision,
+> 20261116-193335Z-9109-000000; the door's decision without the registered check,
+> 20261116-193410Z-11673-000000. The unspliced control, 20261116-192623Z-29736-000000, read
+> VIOLATED with 19 of 19 passed. These replace the first proofs, run at 1fa1538b before #857's
+> review fixes.
 
 *Severity medium is the filer's proposal; the severity is the operator's call, pending.*
 

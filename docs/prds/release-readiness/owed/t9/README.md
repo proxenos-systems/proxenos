@@ -92,7 +92,7 @@
 
 <!-- owed/release-readiness/t9/44: unfiled -->
 
-<!-- owed/release-readiness/t9/45: unfiled -->
+**[45](./45-the-evidence-check-cannot-see-a-proof-a-later-change-voids.md)** The evidence check cannot see a proof a later change voids — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/46: unfiled -->
 
@@ -103,5 +103,25 @@
 <!-- owed/release-readiness/t9/49: unfiled -->
 
 <!-- owed/release-readiness/t9/50: unfiled -->
+
+<!-- owed/release-readiness/t9/51: unfiled -->
+
+<!-- owed/release-readiness/t9/52: unfiled -->
+
+<!-- owed/release-readiness/t9/53: unfiled -->
+
+<!-- owed/release-readiness/t9/54: unfiled -->
+
+<!-- owed/release-readiness/t9/55: unfiled -->
+
+<!-- owed/release-readiness/t9/56: unfiled -->
+
+<!-- owed/release-readiness/t9/57: unfiled -->
+
+<!-- owed/release-readiness/t9/58: unfiled -->
+
+<!-- owed/release-readiness/t9/59: unfiled -->
+
+<!-- owed/release-readiness/t9/60: unfiled -->
 
 <!-- tracker:index:end -->
