@@ -4917,8 +4917,12 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   always-running system `mDNSResponder` and breaks all Bonjour (fix/macos-mdns;
   `LAN_DISCOVERY_DEFAULT`); `lan_discovery = false` disables it anywhere and
   `lan_discovery = true` opts back in on macOS — a stated local-segment
-  broadcast concession, admission-gated; the fleet never depends on it (peers
-  are found via the relay + coordinator). The service name `proxenosv1` is
+  broadcast concession, admission-gated; a mesh with a relay never depends on
+  it (peers are found via the relay + coordinator); a mesh with NO relay finds
+  a peer only by it or by the `direct_hints` on that peer's `[[mesh.peers]]`
+  entry, which hold only until that peer restarts (proxd binds no fixed port),
+  so a Mac there with no current hints is not found until it sets
+  `lan_discovery = true`. The service name `proxenosv1` is
   append-only like the ALPN registry. The macOS-native delegated responder
   (`DNSServiceRegister`/`Browse`, coexists with `mDNSResponder`) is
   `future/0054`.

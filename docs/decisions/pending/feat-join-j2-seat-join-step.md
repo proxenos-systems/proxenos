@@ -1,6 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
 | rr-join-j2-strings-2 | 2026-11-16 | Spent. Operator: approved the no-relay lines' strings delta as listed, the changed other-machines comment included. |
+| rr-join-j2-lan-inv-1 | 2026-11-16 | Operator: the mesh invariant's LAN-discovery sentence no longer says the fleet never depends on it; a mesh with no relay does, unless its peer entries carry current direct hints. [§](#rr-join-j2-lan-inv-1--the-lan-discovery-sentence-in-the-mesh-invariant) |
 | rr-join-j2-lan-1 | 2026-11-16 | Operator: for a mesh with no relay, `proxd join` also prints `lan_discovery = true`, with a Mac-only comment naming its cost to the Mac's own discovery. [§](#rr-join-j2-lan-1--lan-discovery-in-the-printed-no-relay-lines) |
 | rr-join-j2-strings-1 | 2026-11-16 | Spent. Operator: approved the join base part's person-facing strings as listed before merge. |
 | rr-join-j2-tooling-2 | 2026-11-16 | Operator: corrected wording for CLAUDE.md's Tooling sentence on `Store::open`: the join commands also take `daemon.lock`, after the early lock. [§](#rr-join-j2-tooling-2--the-tooling-sentence-corrected) |
@@ -20,6 +21,24 @@
 | rr-join-j2-code-1 | 2026-11-15 | Operator: the join code is 8 characters from a versioned hash of the installed snapshot and the endpoint id. [§](#rr-join-j2-code-1--the-join-code) |
 | rr-join-j2-plan-2 | 2026-11-15 | Arbiter: the join base part (the first build of the join design: the daemon's join, leave and identity commands)'s install record, printed config lines, `identity` lock rule, crate surface and strings review. [§](#rr-join-j2-plan-2--the-rest-of-the-join-base-plan) |
 | rr-join-j2-plan-1 | 2026-11-15 | Operator: daemon startup and the join commands share one lock file beside the state directory, taken first. [§](#rr-join-j2-plan-1--the-early-lock) |
+
+### rr-join-j2-lan-inv-1 — the LAN-discovery sentence in the mesh invariant
+
+- **Date:** 2026-11-16
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The invariants' mesh paragraph said the fleet never depends on LAN discovery because
+  peers are found via the relay + coordinator. With `proxd join` serving a mesh with no relay, that
+  is false as a general statement. What replaces it?
+- **Decision:** The corrected sentence, approved by name, as written: "…admission-gated; a mesh
+  with a relay never depends on it (peers are found via the relay + coordinator); a mesh with NO
+  relay finds a peer only by it or by the `direct_hints` on that peer's `[[mesh.peers]]` entry,
+  which hold only until that peer restarts (proxd binds no fixed port), so a Mac there with no
+  current hints is not found until it sets `lan_discovery = true`."
+- **Why:** The reason put to the operator: the sentence was false for a mesh with no relay, which
+  the join now serves, and the replacement was checked against the code, by the builder's reading;
+  nothing was run. The operator gave none of their own.
+- **Supersedes:** none
 
 ### rr-join-j2-lan-1 — LAN discovery in the printed no-relay lines
 
