@@ -78,7 +78,7 @@
 
 **[37](./37-timing-tests-fail-under-host-load.md)** five timing-bound tests fail when the host is heavily loaded — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/38: unfiled -->
+**[38](./38-windows-ci-runner-temp-dirs-grow-without-bound.md)** the Windows CI runner's temp folder grows without bound — Owed · defect · medium · cost.
 
 <!-- owed/release-readiness/t9/39: unfiled -->
 
