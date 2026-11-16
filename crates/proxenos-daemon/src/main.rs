@@ -58,6 +58,8 @@ mod fleet;
 // MeshInferenceDialer impl over the supervisor (the outbound divert).
 #[cfg(feature = "mesh")]
 mod inference;
+#[cfg(feature = "mesh")]
+mod join;
 // byzantion/1.3: the `[mesh]` table → supervisor-config conversion. Wiring
 // only; the supervisor itself lives in proxenos-mesh (behind its `mesh`
 // feature). The `MeshFileConfig` TYPES stay unconditional in `config` so a
@@ -173,6 +175,24 @@ impl Drop for BoundedShutdown {
     }
 }
 
+/// Run one `proxd <step>` (the join ceremony's machine side) to completion.
+#[cfg(feature = "mesh")]
+fn run_ceremony_step(command: &cli::Command, state_dir: &std::path::Path) -> anyhow::Result<()> {
+    match command {
+        cli::Command::Identity => join::identity(state_dir, &mut std::io::stdout().lock()),
+    }
+}
+
+/// A build without the mesh has no join ceremony: refuse the step by name.
+#[cfg(not(feature = "mesh"))]
+fn run_ceremony_step(command: &cli::Command, _state_dir: &std::path::Path) -> anyhow::Result<()> {
+    // The step as the CLI spells it, never its Debug form.
+    let step = match command {
+        cli::Command::Identity => "identity",
+    };
+    anyhow::bail!("`proxd {step}` needs the mesh, which this build was compiled without")
+}
+
 /// The context for a failed [`proxenos_store::EarlyLock::acquire`]: who may
 /// hold it, what to do, and the older-daemon caveat (a proxd built before the
 /// lock does not take it).
@@ -208,6 +228,13 @@ async fn daemon_main() -> anyhow::Result<()> {
         Some(p) => p.clone(),
         None => proxenos_store::default_state_dir().context("resolve default state dir")?,
     };
+
+    // A join-ceremony step runs INSTEAD of the daemon: it takes its own
+    // exclusion (or, for `identity` with nothing to change, none) and never
+    // reaches the config layer, the store or a listener below.
+    if let Some(command) = &args.command {
+        return run_ceremony_step(command, &state_dir);
+    }
 
     // The join ceremony's base contract (choice E1; its form "P",
     // rr-join-j2-plan-1): daemon startup, `proxd join` and `proxd leave`
@@ -2888,7 +2915,8 @@ mod main_rs_code_tests {
     /// read and before anything that reads or changes state (the store and
     /// its preparation, the node-name pin) — and the store is opened ON that
     /// lock, so it is held for the daemon's life with no release at store
-    /// open (rr-join-j2-startorder-1: the rest of the order is unchanged).
+    /// open (rr-join-j2-startorder-1: the rest of the order is unchanged). A
+    /// ceremony step returns before the daemon's lock: it takes its own.
     #[test]
     fn main_takes_the_early_lock_before_any_state_read_or_change() {
         let main = super::main_rs_code();
@@ -2900,7 +2928,12 @@ mod main_rs_code_tests {
             body.find(needle)
                 .unwrap_or_else(|| panic!("daemon_main lacks `{needle}`"))
         };
+        let step = at("return run_ceremony_step(command, &state_dir);");
         let lock = at("let early_lock = proxenos_store::EarlyLock::acquire(&state_dir)");
+        assert!(
+            step < lock,
+            "a ceremony step leaves before the daemon's lock"
+        );
         let config = at("config::load(&state_dir)");
         let store = at("let store = Store::open_prepared(early_lock)");
         let pin = at("node::resolve_and_pin_node_name(");

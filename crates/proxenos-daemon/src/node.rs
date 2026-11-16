@@ -61,6 +61,21 @@ pub fn resolve_and_pin_node_name(state_dir: &Path, cli_node_name: Option<&str>) 
     Ok(resolved)
 }
 
+/// This daemon's node name WITHOUT pinning it: the pin when one exists
+/// (validated), else what a first start would derive from the hostname. For
+/// `proxd identity`'s proposed name, which must not write the pin a later
+/// daemon start owns.
+#[cfg(feature = "mesh")]
+pub fn peek_node_name(state_dir: &Path) -> Result<NodeId> {
+    let pin_path = state_dir.join(PIN_FILE);
+    match std::fs::read_to_string(&pin_path) {
+        Ok(raw) => NodeId::new(raw.trim())
+            .with_context(|| format!("node-name pin {} holds an invalid name", pin_path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(derive_from_hostname()),
+        Err(e) => Err(e).with_context(|| format!("read node-name pin {}", pin_path.display())),
+    }
+}
+
 /// Derive a [`NodeId`] from the OS hostname, falling back to `local` if
 /// the hostname yields nothing usable.
 fn derive_from_hostname() -> NodeId {

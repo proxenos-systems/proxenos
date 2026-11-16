@@ -3,7 +3,7 @@
 
 //! Command-line argument parsing for `proxd`.
 
-use clap::{Parser, ValueEnum};
+use clap::{Parser, Subcommand, ValueEnum};
 use serde::Deserialize;
 use std::path::PathBuf;
 
@@ -42,8 +42,13 @@ pub enum BackendChoice {
 pub struct Args {
     /// State directory. Defaults to `proxenos_store::default_state_dir()`
     /// (XDG on Linux, `Library/Application Support` on macOS).
-    #[arg(long)]
+    #[arg(long, global = true)]
     pub state_dir: Option<PathBuf>,
+
+    /// A join-ceremony step instead of running the daemon. None starts the
+    /// daemon or opens its store.
+    #[command(subcommand)]
+    pub command: Option<Command>,
 
     /// `tracing_subscriber::EnvFilter` directive — e.g. `info`,
     /// `proxenos_kernel=debug,info`. Falls back to `info` if the value
@@ -104,6 +109,19 @@ pub struct Args {
     pub ssh_agent_forward_seat: Option<String>,
 }
 
+/// The join ceremony's machine-side steps (`proxd <step>`). Their output and
+/// flags are not a scripting contract yet: they may change in any release.
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Make this machine's mesh keys if they are absent, and show its
+    /// identity for the phone: one line of text, a file, and the eight
+    /// key-binding words. Needs no root and no running daemon; the daemon
+    /// must be stopped only when something has to be written (a key, or the
+    /// identity file). Output and flags may
+    /// change; the identity file's `.proxid` extension is PROVISIONAL.
+    Identity,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,6 +144,21 @@ mod tests {
         );
         assert_eq!(args.log_level, "debug");
         assert!(args.fast_start);
+    }
+
+    /// `--state-dir` is global: accepted after the subcommand as well as
+    /// before it.
+    #[test]
+    fn parse_identity_with_the_state_dir_after_it() {
+        let args = Args::try_parse_from(["proxd", "identity", "--state-dir", "/tmp/j"]).unwrap();
+        assert!(matches!(args.command, Some(Command::Identity)));
+        assert_eq!(
+            args.state_dir.as_deref(),
+            Some(std::path::Path::new("/tmp/j"))
+        );
+        let args = Args::try_parse_from(["proxd", "--state-dir", "/tmp/j", "identity"]).unwrap();
+        assert!(matches!(args.command, Some(Command::Identity)));
+        assert!(Args::try_parse_from(["proxd"]).unwrap().command.is_none());
     }
 
     #[test]
