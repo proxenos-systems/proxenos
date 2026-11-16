@@ -50,12 +50,21 @@
 //! **capability signing key** (`<state_dir>/mesh/capability.key` — the
 //! private half of the cert's tag-9 slot, [`load_capability_key`]): same
 //! file format, same owner-only refusal (the custody equivalence above),
-//! same never-logged rule. Two deliberate
-//! differences from the transport key: it is OPTIONAL (absent = the
+//! same never-logged rule. It is OPTIONAL at daemon startup (absent = the
 //! outbound-refusal posture of the phase-3 rider — inbound serving and
-//! envelope verification need only cert slots), and it is NEVER generated
-//! here (a self-minted key no cert attests can sign nothing anyone accepts;
-//! keys are provisioned and enter certs at a ceremony).
+//! envelope verification need only cert slots), and daemon startup never
+//! generates it.
+//!
+//! Since the join ceremony's seat step (`proxd identity` / `proxd join`), the
+//! seat MAY make its own capability key, [`load_or_create_capability_key`],
+//! through the same create path as the transport key. This reverses the
+//! byzantion/3.1 choice that keys are only ever provisioned elsewhere: that
+//! choice's reason was that a self-minted key no cert attests can sign
+//! nothing anyone accepts, and the join step makes the key exactly so that a
+//! ceremony puts it into a cert. What it removes is the one place owed
+//! release-readiness/t13/83 says a private key must never be made: a
+//! composing machine. A provisioned key copied into place is still loaded
+//! unchanged, and a build without this generator still loads a key one made.
 
 use std::io::Write;
 use std::path::Path;
@@ -186,8 +195,10 @@ pub fn load_or_create_transport_key(path: &Path) -> Result<TransportKey, Keyfile
 /// (byzantion/3.1): `Ok(None)` when the file is absent — the outbound-refusal
 /// startup posture (a keyless seat serves a2a and verifies envelopes fine;
 /// the byzantion/3.2 outbound arm refuses loudly naming this file). This
-/// loader NEVER generates — see the module docs. A present file gets exactly
-/// the transport key's permission and format checks.
+/// loader never generates: daemon startup uses it, and a seat makes its key
+/// only through the join step's [`load_or_create_capability_key`] (or has one
+/// provisioned). A present file gets exactly the transport key's permission
+/// and format checks.
 pub fn load_capability_key(
     path: &Path,
 ) -> Result<Option<proxenos_mesh_cert::CapabilityKey>, KeyfileError> {
@@ -198,6 +209,30 @@ pub fn load_capability_key(
             Ok(Some(proxenos_mesh_cert::CapabilityKey::from_seed(&seed)))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(KeyfileError::io(path, e)),
+    }
+}
+
+/// Load the seat's capability signing key at `path`, generating and
+/// persisting a fresh one when the file is absent — the join ceremony's seat
+/// step, never daemon startup (see the module docs). Exactly the transport
+/// key's custody: the same create path (owner-only from creation, atomic,
+/// the 0700 parent on unix), and a present file gets the same permission and
+/// format checks as `load_capability_key`. This module owns the seed bytes:
+/// `CapabilityKey` exports none, so the key is built from the seed it wrote.
+pub fn load_or_create_capability_key(
+    path: &Path,
+) -> Result<proxenos_mesh_cert::CapabilityKey, KeyfileError> {
+    match std::fs::metadata(path) {
+        Ok(meta) => {
+            check_permissions(path, &meta)?;
+            let seed = read_seed(path)?;
+            Ok(proxenos_mesh_cert::CapabilityKey::from_seed(&seed))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let seed = create_seed_file(path)?;
+            Ok(proxenos_mesh_cert::CapabilityKey::from_seed(&seed))
+        }
         Err(e) => Err(KeyfileError::io(path, e)),
     }
 }
@@ -258,6 +293,15 @@ fn load(path: &Path) -> Result<TransportKey, KeyfileError> {
 }
 
 fn create(path: &Path) -> Result<TransportKey, KeyfileError> {
+    let seed = create_seed_file(path)?;
+    Ok(TransportKey {
+        secret: iroh::SecretKey::from_bytes(&seed),
+    })
+}
+
+/// Generate a fresh 32-byte seed and persist it at `path` with the custody
+/// discipline in the module docs; the one create path both keys share.
+fn create_seed_file(path: &Path) -> Result<Zeroizing<[u8; 32]>, KeyfileError> {
     let mut seed = Zeroizing::new([0u8; 32]);
     rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, seed.as_mut());
     let hex = Zeroizing::new(encode_hex(seed.as_ref()));
@@ -311,9 +355,7 @@ fn create(path: &Path) -> Result<TransportKey, KeyfileError> {
         KeyfileError::io(path, e)
     })?;
 
-    Ok(TransportKey {
-        secret: iroh::SecretKey::from_bytes(&seed),
-    })
+    Ok(seed)
 }
 
 use proxenos_types::hex as encode_hex;
@@ -558,6 +600,87 @@ mod tests {
             load_capability_key(&path).unwrap_err(),
             KeyfileError::Malformed { .. }
         ));
+    }
+
+    /// The join step's generator (owed release-readiness/t13/83's seat-made
+    /// key): absent → created with the transport key's custody at creation,
+    /// and a reload (by either loader) yields the same public key; a
+    /// provisioned key is adopted, never replaced; loose permissions and
+    /// malformed content refuse exactly as the load-only loader does.
+    #[test]
+    fn capability_key_generator_creates_in_custody_and_adopts_a_provisioned_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mesh").join("capability.key");
+
+        let made = load_or_create_capability_key(&path).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let mode = std::fs::metadata(&path).unwrap().mode();
+            assert_eq!(mode & 0o777, 0o600, "mode set at creation");
+            let dir_mode = std::fs::metadata(path.parent().unwrap()).unwrap().mode();
+            assert_eq!(dir_mode & 0o777, 0o700, "key dir created private");
+        }
+        #[cfg(windows)]
+        assert_eq!(
+            proxenos_ipc::acl_grants_beyond_owner(&path).unwrap(),
+            None,
+            "owner-only DACL set at creation"
+        );
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.len(), 64);
+        assert!(text.chars().all(|c| c.is_ascii_hexdigit()));
+        assert!(
+            !path.with_extension("key.tmp").exists(),
+            "no temp file is left behind"
+        );
+
+        // Stable: both loaders read back the key the generator made.
+        let again = load_or_create_capability_key(&path).unwrap();
+        assert_eq!(again.public_bytes(), made.public_bytes());
+        let loaded = load_capability_key(&path).unwrap().expect("present");
+        assert_eq!(loaded.public_bytes(), made.public_bytes());
+
+        // A provisioned key is adopted as is.
+        let other = dir.path().join("provisioned.key");
+        let seed = [9u8; 32];
+        provision(&other, &encode_hex(&seed));
+        assert_eq!(
+            load_or_create_capability_key(&other)
+                .unwrap()
+                .public_bytes(),
+            proxenos_mesh_cert::CapabilityKey::from_seed(&seed).public_bytes()
+        );
+        assert_eq!(
+            std::fs::read_to_string(&other).unwrap(),
+            encode_hex(&seed),
+            "the generator never rewrites a present key"
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o640)).unwrap();
+            assert!(matches!(
+                load_or_create_capability_key(&other).unwrap_err(),
+                KeyfileError::InsecurePermissions { mode: 0o640, .. }
+            ));
+        }
+        #[cfg(windows)]
+        {
+            grant_everyone_read(&other);
+            assert!(matches!(
+                load_or_create_capability_key(&other).unwrap_err(),
+                KeyfileError::InsecurePermissions { .. }
+            ));
+        }
+
+        provision(&other, "not hex");
+        assert!(matches!(
+            load_or_create_capability_key(&other).unwrap_err(),
+            KeyfileError::Malformed { .. }
+        ));
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "not hex");
     }
 
     #[test]

@@ -164,7 +164,10 @@ pub use inference::{
     RemoteInferenceRequest,
 };
 #[cfg(feature = "mesh")]
-pub use keyfile::{KeyfileError, TransportKey, load_or_create_transport_key, load_transport_key};
+pub use keyfile::{
+    KeyfileError, TransportKey, load_or_create_capability_key, load_or_create_transport_key,
+    load_transport_key,
+};
 /// Re-exported for the daemon wiring (the policy is part of [`MeshConfig`]'s
 /// surface; consumers should not need a direct proxenos-mesh-cert edge).
 #[cfg(feature = "mesh")]
