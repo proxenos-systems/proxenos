@@ -161,6 +161,67 @@ struct MembershipRowLayout {
         }
     }
 
+    /// A new member's other long lines on their own: the enrolment line,
+    /// the endpoint and the capability key. The row check above cannot see a
+    /// cut on any of them, since the row's title already wraps. At 320 pt
+    /// and .accessibility1 each of these lines, as written, is wider than the
+    /// row (checked first, so wrapping is distinguishable there), and the
+    /// same row with a one-character value on that line is not; so the full
+    /// row must be TALLER than that twin. A line held to one line leaves the
+    /// two rows the same height and fails here. The enrolment line runs to
+    /// five lines at this setting, its four words on the last three, so a
+    /// limit of two would pass that comparison with every word hidden: the
+    /// row must also grow when that value is doubled, which any limit that
+    /// cuts the real value prevents. The endpoint and key lines are fixed at
+    /// 16 hex characters (at most three lines here), so a value cannot be
+    /// made longer to reach a limit of two or more on them. That limit is NOT
+    /// pinned: at large text sizes it would hide the tail of the 16-character
+    /// value. An owed item names the way to a full pin (the rows taking the
+    /// already-formatted line).
+    @MainActor
+    @Test func eachNewMemberLineWrapsRatherThanCuts() throws {
+        let rowWidth: CGFloat = 320 - 64
+        let size = DynamicTypeSize.accessibility1
+        let enrollsAs = MemberRow.identityDetail(fixtureUUID("relay"))
+        let endpoint = "0123456789abcdef" + String(repeating: "22", count: 24)
+        let key = "1a2b3c4d5e6f7a8b" + String(repeating: "c1", count: 24)
+        func row(enrollsAs: String, endpoint: String, key: String) -> some View {
+            NewMemberSummary(
+                reenrollmentOf: nil, enrollsAs: enrollsAs, endpointIDHex: endpoint,
+                capabilityPubkeyHex: key)
+        }
+        func height(_ view: some View) throws -> CGFloat {
+            try #require(rendered(view, width: rowWidth, size: size)).size.height
+        }
+        func wraps(_ line: String) throws -> Bool {
+            // Proportional footnote: narrower than the monospaced lines, so
+            // if it wraps at the row's width, they do too.
+            let one = try #require(
+                rendered(Text(verbatim: line).font(.footnote), width: nil, size: size))
+            return one.size.width > rowWidth
+        }
+        let full = try height(row(enrollsAs: enrollsAs, endpoint: endpoint, key: key))
+        let cases: [(String, String, CGFloat)] = [
+            ("the enrolment line", "Will enroll as \(enrollsAs)",
+             try height(row(enrollsAs: "a", endpoint: endpoint, key: key))),
+            ("the endpoint line", NewMemberCopy.endpointLine(endpoint),
+             try height(row(enrollsAs: enrollsAs, endpoint: "a", key: key))),
+            ("the capability key line", NewMemberCopy.capabilityLine(key),
+             try height(row(enrollsAs: enrollsAs, endpoint: endpoint, key: "a"))),
+        ]
+        let doubled = try height(
+            row(enrollsAs: enrollsAs + " " + enrollsAs, endpoint: endpoint, key: key))
+        #expect(
+            doubled > full,
+            "the enrolment line: the row is \(full) pt tall, with the value doubled \(doubled) pt: the line is cut, not wrapped")
+        for (what, line, twin) in cases {
+            #expect(try wraps(line), "\(what) does not need to wrap at \(rowWidth) pt")
+            #expect(
+                full > twin,
+                "\(what): the row is \(full) pt tall, its twin \(twin) pt: the line is cut, not wrapped")
+        }
+    }
+
     /// The no-key sentence on its own: the row-level check above cannot see
     /// it, because a new member's title and "Will enroll as" line already
     /// wrap at phone widths. Here the keyless row is laid out at its keyed
