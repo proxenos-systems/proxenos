@@ -2308,6 +2308,47 @@ mod tests {
             assert_eq!(floor(&reg, &slot), 4);
         }
 
+        /// A concurrent install of DIFFERENT bytes at the candidate's own
+        /// epoch: the candidate is not strictly newer at the decision, so it
+        /// is refused and the racing install stands. The floor alone cannot
+        /// refuse it (the floor equals the epoch); only the decision's
+        /// comparison with the installed epoch does.
+        #[test]
+        fn a_concurrent_install_at_the_same_epoch_refuses_the_candidate() {
+            let reg = registry();
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
+            let racing = snap(&root, 3, &[(sub, SUB, until), (other, OTHER, until)]);
+            let candidate = snap(&root, 3, &[(sub, SUB, until - DAY), (other, OTHER, until)]);
+            assert_ne!(racing, candidate);
+            let racer = slot.clone();
+            let theirs = racing.clone();
+            once(&slot, Stage::BeforeDecision, move || {
+                assert!(matches!(
+                    racer.install_by(
+                        Intake::Offer {
+                            bytes: &theirs,
+                            source: IngestSource::Publish,
+                        },
+                        None,
+                        T0,
+                    ),
+                    InstallOutcome::Installed { epoch: 3, .. }
+                ));
+            });
+            assert_eq!(
+                slot.door_offer(&candidate, sub, T0),
+                DoorDecision::Refused(R::FinalEpoch)
+            );
+            let served = match slot.coord_state().fetch(&root.root_public_sec1(), 0) {
+                proxenos_mesh::coord_server::FetchOutcome::Newer { snapshot } => snapshot,
+                other => panic!("expected the installed bytes, got {other:?}"),
+            };
+            assert_eq!(served, racing, "the racing install stands");
+        }
+
         /// A concurrent install of the very bytes submitted: the decision
         /// answers "already current" to the machine they name.
         #[test]
