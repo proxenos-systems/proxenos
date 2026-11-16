@@ -1,5 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-t13-95-close-1 | 2026-11-15 | Spent. Arbiter: owed t13/95 closes as Fixed with a stated deviation. Its close condition asks for an interleaving pin on each intake the fix covers; the proved pins drive a member's publish and the test-only door. The boot seed's slot is never pruned and re-evaluation runs in the same tick task as prune, so neither can meet a prune mid-decision today and no input reaches such a pin; both go through the same fenced entrance. A later change that runs either on a second task needs its own pin. Provisional pending the PR's review round. |
+| rr-join-r2-floor-1 | 2026-11-15 | Spent. Arbiter: the floor half of the door's final comparison stays unpinned, an equivalent mutant kept as defence: for a filled slot the floor never exceeds the installed epoch, so no input tells the two halves apart. The close text says so. Provisional pending the PR's review round. |
 | rr-join-r2-epoch-order-1 | 2026-11-15 | Arbiter: the relay door's first-run vehicle (test-only, serving nowhere) may check a submission's epoch before the root's signature, with the timing signal stated; the order itself stays an open plan-2 decision. [§](#rr-join-r2-epoch-order-1--the-door-vehicles-epoch-check-before-the-signature) |
 
 ### rr-join-r2-epoch-order-1 — the door vehicle's epoch check before the signature
