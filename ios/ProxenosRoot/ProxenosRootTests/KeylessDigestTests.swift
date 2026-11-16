@@ -39,6 +39,40 @@ struct KeylessDigestTests {
                 == "676209c3bfe491d8f55087cbafb0f065ce100d477b9f2b04713b89010acea4bf")
     }
 
+    /// The framed digest, pinned by value, once with the only keyless member
+    /// in `existing` and once with it in `new` (the other side keyed): the
+    /// P/Q pair below has no `existing` member, so these two hold the
+    /// `existing` half of the framing test, both blocks' length-prefixed
+    /// slots and the framed domain string. Each expected value was computed
+    /// by an independent Python fold of the layout above (domain, ceremony
+    /// id, epoch, count-prefixed sorted blocks, the grant tag), written for
+    /// this pin and kept with the PR's records; the same script reproduces
+    /// aFullyKeyedRequestDigestsAsBefore()'s value, and the Swift digest
+    /// equals both.
+    @Test(arguments: [
+        (true, "1902015ced5b63f0b4a948b22933488118d8f3165aafd15fcd0c5f19f115a037"),
+        (false, "8b8ae2d60ce01b74bfe3f025ffdff32628c039bca4a7ecef7055856e3e697301"),
+    ])
+    func aFramedDigestIsPinnedOnEachSide(keylessExisting: Bool, expected: String) {
+        let request = CeremonyRequest(
+            version: 5, ceremonyID: keylessExisting ? "c-framed-existing" : "c-framed-new",
+            installedEpoch: 7,
+            existing: [
+                .init(
+                    uuid: fixtureUUID("dev-a"),
+                    endpointIDHex: String(repeating: "11", count: 32),
+                    capabilityPubkeyHex: keylessExisting ? nil : String(repeating: "c1", count: 32))
+            ],
+            new: [
+                .init(
+                    endpointIDHex: String(repeating: "22", count: 32),
+                    capabilityPubkeyHex: keylessExisting ? String(repeating: "C2", count: 32) : nil,
+                    proposedPetname: "relay")
+            ],
+            relays: [.init(name: "fsn1", url: "https://fsn1.example", region: "eu")])
+        #expect(request.canonicalDigest == expected)
+    }
+
     // MARK: - The P/Q pair
 
     /// N is 24 ASCII bytes; C = BE64(24) || UTF8(N) is 32 bytes, so C read as

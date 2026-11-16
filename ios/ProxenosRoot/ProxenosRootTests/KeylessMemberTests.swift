@@ -157,6 +157,33 @@ struct KeylessMemberTests {
         }
     }
 
+    /// The same rule in the `existing` loop, which has its own guard: two
+    /// keyless existing members decode, while two existing members sharing
+    /// one real key still refuse.
+    @Test func keylessExistingMembersCoexistAndAnExistingKeyCannotRepeat() throws {
+        let uuidB = fixtureUUID("dev-b")
+        func decode(_ members: String) throws -> CeremonyRequest {
+            let json =
+                #"{"version": 5, "ceremony_id": "c-ue", "installed_epoch": 7, "#
+                + #""grants": {"op": "none"}, "relays": [], "new": [], "existing": ["#
+                + members + "]}"
+            return try JSONDecoder().decode(CeremonyRequest.self, from: Data(json.utf8))
+        }
+        func member(_ uuid: String, _ endpoint: String, _ capability: String?) -> String {
+            #"{"uuid": ""# + uuid + #"", "endpoint_id": ""#
+                + String(repeating: endpoint, count: 32) + "\""
+                + (capability.map { #", "capability_pubkey": ""# + $0 + "\"" } ?? "") + "}"
+        }
+        let keyless = try decode(
+            [member(Self.uuidA, "31", nil), member(uuidB, "32", "")].joined(separator: ","))
+        #expect(keyless.existing.count == 2)
+        #expect(throws: CeremonyRequestError.duplicateCapabilityKey(uuidB)) {
+            _ = try decode(
+                [member(Self.uuidA, "31", Self.keyA), member(uuidB, "32", Self.keyA)]
+                    .joined(separator: ","))
+        }
+    }
+
     // MARK: - A key removal is refused
 
     /// The refusal reads as the operator ruled.
