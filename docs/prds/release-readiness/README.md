@@ -315,8 +315,12 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
   the cutover and rollback procedures. R4b is a scheduled track item, not
   an additional gate on W3 or release; its own Warrant and proofs apply.
 - **RR-Q02:** H6 gates the upload and its export declarations, not R2's
-  implementation, private integration or local archives. Until confirmed,
-  omit the exemption assertion; do not substitute an assumed manual answer.
+  implementation, private integration or local archives. The operator answers
+  App Store Connect's export-compliance questions when it asks for them, before
+  any tester gets a build, and that outcome is H6's answer (rr-h6-1). The
+  exemption key stays out of the project; no answer is assumed in advance. If
+  the outcome is "documentation required", or the operator is unsure, no tester
+  gets the build until that is resolved, and counsel is asked.
   W2's cutover checks and distribution checks may run in separate sittings.
   W3 waits for the former; all distribution proofs remain owed before BETA.
   Preview/public release can wait for the operator's release decision.
@@ -854,10 +858,13 @@ R2 owns `PrivacyInfo.xcprivacy` (UserDefaults reason `CA92.1`),
 brand-color AppIcon/AppIconBeta placeholders until operator art arrives,
 archive/export and build-number scripting, and 0061: bind only the newest
 unfinished transaction per originalTransactionId and finish the rest.
-H6 gates setting `ITSAppUsesNonExemptEncryption = NO` and uploading, not
-merging this implementation. The operator supplies counsel's answer; the
-coordinator assigns the confirmed declaration and any required documentation
-before the upload. Keep it absent while unconfirmed.
+H6 gates uploading, not merging this implementation.
+`ITSAppUsesNonExemptEncryption` stays out of the project: the operator answers
+App Store Connect's export-compliance questions when it asks for them, before
+any tester gets a build, and the outcome is H6's answer (rr-h6-1). The
+uploading session records each answer and the outcome; "documentation required"
+holds the build from every tester until that is resolved, and returns to the
+arbiter.
 
 **R4b voucher guard** owns `future/0215`, a separate READY PR to main from
 its own worktree, alongside R4. Reuse token decoding, cache removal and
@@ -1187,8 +1194,10 @@ whether Ruling 0 and the one-way rulings gate RELEASE as a new REL-11.
 Mostly operator work. Switch the production rail on (the production ASC key,
 `APPSTORE_ENV=production`, the production notification URL); App Review
 (listing, screenshots from T3's pass, review notes including the sandbox
-purchase path); privacy nutrition labels; export compliance (H6, confirmed by
-counsel); the DSA trader declaration; **AGPL and the App Store** — every
+purchase path); privacy nutrition labels; export compliance (H6: the
+operator's answers to App Store Connect's questions, before any tester gets a
+build; counsel only if documentation is required or in doubt); the DSA trader
+declaration; **AGPL and the App Store** — every
 Swift file is `AGPL-3.0-only`, and the licensing S3 session's Apple counsel
 group must answer before submission; the real-money
 refund-before-first-bind arm, which is the definitive proof BETA-3 may leave
@@ -1307,7 +1316,7 @@ None of these can be settled from the tree. Each names where it is measured.
 | H3 | Keychain items survive deleting the app. | W1 (only if the installed app's id equals the new production id) |
 | H4 | TestFlight's renewal cadence differs from the ~5-minute sandbox-tester cadence. | W2 step 5 (0061) |
 | H5 | Apple's sandbox can issue a refund for the refund-before-first-bind arm. | W2 step 6 |
-| H6 | The app qualifies for the export exemption key. | Before upload |
+| H6 | The operator's export-compliance answers need no documentation. | Before a build reaches testers |
 | H7 | Upload validation refuses an app with no icon or no privacy manifest. | the first upload (R2 ships both regardless) |
 | H8 | An internal TestFlight needs no privacy labels and no DSA declaration. | W1 |
 | H9 | agora starts with a zero-member boot snapshot (the code only warns). | R3 |
@@ -1316,8 +1325,9 @@ None of these can be settled from the tree. Each names where it is measured.
 | H13 | The desktop updater gets a 404 from the private repository's releases. | the first tester install |
 | H14 | fsn1's events-file rotation matches production's. | R3 |
 
-H6 is counsel's confirmation of `ITSAppUsesNonExemptEncryption = NO`;
-its answer gates that assertion and upload, not R2's merge. H2/H4/H5 are
+H6 is the outcome of the operator's answers to App Store Connect's
+export-compliance questions (rr-h6-1); it gates a build reaching testers, not
+R2's merge. The exemption key stays out of the project. H2/H4/H5 are
 measured at W2b if their distribution steps were deferred.
 
 (H10 — a second proxd on one seat — is withdrawn: the tree shows it would
