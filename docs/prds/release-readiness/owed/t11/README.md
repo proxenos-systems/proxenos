@@ -24,7 +24,7 @@
 
 **[10](./10-a-sandbox-handshake-can-complete-before-its-create-succeeds.md)** a sandbox's handshake can complete before its create returns success — Owed · defect · medium · later-phase.
 
-<!-- owed/release-readiness/t11/11: unfiled -->
+**[11](./11-owed-numbers-stop-at-99.md)** owed numbers stop at 99 per directory — Owed · limitation · later-phase.
 
 <!-- owed/release-readiness/t11/12: unfiled -->
 
