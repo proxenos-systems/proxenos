@@ -18,30 +18,19 @@
 //! the store opens.
 
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
 use proxenos_store::EarlyLock;
 
-/// Run `proxd --state-dir <dir>` to its exit. It never gets far enough to
-/// need a home, a runtime dir or a backend, but the environment is cleared
-/// anyway so nothing of the developer's leaks in.
+use crate::isolated::isolated_proxd;
+
+/// Run `proxd --state-dir <dir>` to its exit, isolated as the rig's spawns
+/// are ([`isolated_proxd`]).
 fn run_proxd(state_dir: &Path, scratch: &Path) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_proxd"));
-    cmd.arg("--state-dir")
-        .arg(state_dir)
-        .arg("--backend")
-        .arg("memory")
-        .env_clear()
-        .env("HOME", scratch)
-        .env("TMPDIR", scratch)
-        .env("XDG_RUNTIME_DIR", scratch);
-    #[cfg(windows)]
-    for key in ["SystemRoot", "LOCALAPPDATA", "USERPROFILE"] {
-        if let Some(value) = std::env::var_os(key) {
-            cmd.env(key, value);
-        }
-    }
-    cmd.output().expect("run proxd")
+    isolated_proxd(state_dir, scratch)
+        .args(["--backend", "memory"])
+        .output()
+        .expect("run proxd")
 }
 
 fn stderr(out: &Output) -> String {
@@ -140,23 +129,11 @@ fn a_busy_first_start_creates_no_state_dir() {
     let scratch = tempfile::TempDir::new().unwrap();
     let state_dir = tmp.path().join("state");
     let run = || {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_proxd"));
-        cmd.arg("--state-dir")
-            .arg(&state_dir)
-            .arg("--backend")
-            .arg("memory")
-            .env_clear()
-            .env("HOME", scratch.path())
-            .env("TMPDIR", scratch.path())
-            .env("XDG_RUNTIME_DIR", scratch.path())
-            .env("PROXENOS_NODE_NAME", "-not-a-node-name-");
-        #[cfg(windows)]
-        for key in ["SystemRoot", "LOCALAPPDATA", "USERPROFILE"] {
-            if let Some(value) = std::env::var_os(key) {
-                cmd.env(key, value);
-            }
-        }
-        cmd.output().expect("run proxd")
+        isolated_proxd(&state_dir, scratch.path())
+            .args(["--backend", "memory"])
+            .env("PROXENOS_NODE_NAME", "-not-a-node-name-")
+            .output()
+            .expect("run proxd")
     };
 
     let held = EarlyLock::acquire(&state_dir).unwrap();
@@ -260,7 +237,14 @@ fn a_busy_start_never_adopts_an_empty_state_dir() {
     assert!(!in_custody(&state_dir), "INSTRUMENT: not in custody before");
 
     let held = EarlyLock::acquire(&state_dir).unwrap();
-    let busy = run_proxd(&state_dir, scratch.path());
+    // An invalid node name bounds the run: a daemon that got past the lock
+    // would prepare (adopt) the directory at the store open and then stop at
+    // the node-name pin, instead of running on.
+    let busy = isolated_proxd(&state_dir, scratch.path())
+        .args(["--backend", "memory"])
+        .env("PROXENOS_NODE_NAME", "-not-a-node-name-")
+        .output()
+        .expect("run proxd");
     assert!(!busy.status.success());
     let text = stderr(&busy);
     assert!(text.contains(BUSY) && text.contains(LOCKED), "busy: {text}");

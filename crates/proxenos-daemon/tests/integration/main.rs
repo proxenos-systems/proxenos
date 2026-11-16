@@ -64,6 +64,9 @@ mod sandbox_e2e;
 mod serve_agent_e2e;
 #[cfg(unix)]
 mod ssh_e2e;
+// A `proxd` run to its exit, isolated, on every platform (`common` is
+// unix-only): the join ceremony's e2e use it.
+mod isolated;
 // The join ceremony's early lock at daemon startup (rr-join-j2-plan-1): a
 // real proxd refuses busy before it reads or prepares anything.
 mod startup_lock_e2e;
