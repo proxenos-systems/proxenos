@@ -1612,9 +1612,11 @@ fn relay_url_canonical(raw: &str) -> Result<url::Url, &'static str> {
 /// - `name`, and `region` when non-empty (empty = unspecified), are in the
 ///   grant-id grammar: lowercase ASCII letters and digits in single-hyphen
 ///   groups, at most [`GRANT_MAX_ID_BYTES`]. These strings head the rows a
-///   person approves from, so they get a positive ASCII profile: a look-alike
-///   or invisible character cannot pass it, which the frozen scalar rule
-///   ([`grant_v1_string_has_allowed_scalars`]) does not promise.
+///   person approves from, so they get a positive ASCII profile: no
+///   invisible and no non-ASCII character passes it (the frozen scalar rule,
+///   [`grant_v1_string_has_allowed_scalars`], refuses only the invisible
+///   class). ASCII look-alikes (`l` and `1`, `rn` and `m`) still pass; no
+///   character rule closes those.
 /// - `url` passes the rider's rules (`relay_url_canonical`) AND is already
 ///   in its canonical spelling: exactly what `url::Url` serializes it to, or
 ///   that less its final `/` when the path is `/` alone (the spelling every
@@ -3526,18 +3528,27 @@ mod tests {
             ),
         ];
         for (case, relays) in bad_sets {
-            let got = root.sign_snapshot_with_relays(1, &[], &[], relays);
-            assert!(
-                matches!(got, Err(CertError::InvalidRelayEntry(_))),
-                "{case}: expected InvalidRelayEntry, got {got:?}"
-            );
+            let got = root
+                .sign_snapshot_with_relays(1, &[], &[], relays)
+                .map(|_| ());
             // The external builder enforces the SAME rules at the source.
             let got_ext =
-                external_snapshot_signing_bytes(1, &[], None, relays, &root.root_public_sec1());
-            assert!(
-                matches!(got_ext, Err(CertError::InvalidRelayEntry(_))),
-                "{case} (external): expected InvalidRelayEntry, got {got_ext:?}"
-            );
+                external_snapshot_signing_bytes(1, &[], None, relays, &root.root_public_sec1())
+                    .map(|_| ());
+            for (builder, got) in [("internal", got), ("external", got_ext)] {
+                let Err(CertError::InvalidRelayEntry(msg)) = &got else {
+                    panic!("{case} ({builder}): expected InvalidRelayEntry, got {got:?}")
+                };
+                // A uniqueness case must be refused BY the uniqueness check:
+                // were the input rule to refuse one of its entries first, the
+                // check it names could be broken and this case stay green.
+                if case.starts_with("duplicate") {
+                    assert!(
+                        msg.starts_with(case),
+                        "{case} ({builder}): refused by another check: {msg:?}"
+                    );
+                }
+            }
         }
     }
 

@@ -72,19 +72,25 @@ fn accepted_address(url: &str) -> String {
     }
 }
 
+/// The host as it is WRITTEN in an address the rule accepts: the text
+/// between `https://` and the port or path, read off the string itself. Never
+/// re-parsed: a parse would normalize it again and hide a spelling the rule
+/// wrongly let through.
+fn written_host(address: &str) -> &str {
+    let authority = address.strip_prefix("https://").unwrap_or(address);
+    let authority = authority.split('/').next().unwrap_or(authority);
+    match authority.strip_prefix('[') {
+        Some(bracketed) => bracketed.split(']').next().unwrap_or(bracketed),
+        None => authority.split(':').next().unwrap_or(authority),
+    }
+}
+
 #[test]
 fn a_relay_address_is_signed_with_the_host_canonical_endpoint_host_derives() {
     for &(host, url) in HOSTS {
         let address = accepted_address(url);
-        let signed_host = url::Url::parse(&address)
-            .unwrap()
-            .host_str()
-            .unwrap()
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .to_string();
         assert_eq!(
-            Some(signed_host.as_str()),
+            Some(written_host(&address)),
             canonical_endpoint_host(host).as_deref(),
             "{host:?}: the relay rule signs {address:?}"
         );
