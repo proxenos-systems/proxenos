@@ -52,7 +52,9 @@ use proxenos_mesh_cert::{AuthorizedSet, VerifierPolicy, root_pub_hash};
 use tokio::sync::Notify;
 
 use crate::events::EventLog;
-use crate::store::{AgoraState, IngestSource, InstallOutcome, Intake};
+use crate::store::{
+    AgoraState, IngestSource, InstallOutcome, Intake, SLOT_DETACHED_REASON, SlotFence,
+};
 
 /// Slack past a slot's entitlement horizon before it is eligible for pruning
 /// while idle — the RAM-reclaim bound, not a security bound. A never-filled
@@ -324,28 +326,20 @@ impl MeshSlot {
         // `Invalid`, which is `InstallDisposition`'s existing vocabulary for
         // "the snapshot may be fine, this publish is not" — the phase adds no
         // wire surface.
+        //
+        // This check is early and cheap; the exact one is the gate's, under
+        // the decision lock prune also takes (the fence), which also reads
+        // and advances the floor.
         if self.detached() {
             return InstallOutcome::Invalid {
-                reason: "slot no longer registered (pruned); reconnect".to_string(),
+                reason: SLOT_DETACHED_REASON.to_string(),
             };
         }
-        let floor = *self
-            .epoch_floors
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&self.root_pub_hash)
-            .unwrap_or(&0);
         let was_empty = self.state.membership_is_empty();
-        let outcome = self.state.gate(intake, floor, publisher, now);
-        if let InstallOutcome::Installed { epoch, .. } = &outcome {
-            {
-                let mut floors = self
-                    .epoch_floors
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                let max = floors.entry(self.root_pub_hash).or_insert(0);
-                *max = (*max).max(*epoch);
-            }
+        let outcome = self
+            .state
+            .gate_fenced(intake, 0, Some(&self.fence()), publisher, now);
+        if let InstallOutcome::Installed { .. } = &outcome {
             if was_empty && !self.state.membership_is_empty() {
                 self.events
                     .emit_slot("slot_filled", None, None, Some(self.root_pub_hash), None);
@@ -353,6 +347,18 @@ impl MeshSlot {
             self.wake.notify_one();
         }
         outcome
+    }
+}
+
+impl MeshSlot {
+    /// This slot's registration flag and its root's floor, for the gate's
+    /// serialized decision.
+    fn fence(&self) -> SlotFence<'_> {
+        SlotFence {
+            detached: &self.detached,
+            floors: &self.epoch_floors,
+            key: self.root_pub_hash,
+        }
     }
 }
 
@@ -810,6 +816,12 @@ impl SlotRegistry {
                 if !live.is_empty() {
                     return true;
                 }
+                // And under the slot's decision lock, so this observe-and-
+                // detach is one serialized step with every intake's final
+                // decision (`SlotFence`): an install
+                // either commits before this reads the membership, or sees
+                // the slot detached and refuses.
+                let _decision = slot.state.decision_lock();
                 let empty_past_window = slot.state.membership_is_empty()
                     && now >= slot.created_at.saturating_add(self.warming_secs);
                 let horizon = slot.horizon();
@@ -1895,5 +1907,216 @@ mod tests {
         tokio::time::timeout(std::time::Duration::from_secs(1), wake.notified())
             .await
             .expect("the heal woke the sweep");
+    }
+
+    /// The slot fence (prune serialized with every intake's final decision),
+    /// pinned at unit level: a prune is injected
+    /// at the gate's test hook, between the slot's early "still registered"
+    /// check and the serialized decision (`Stage::BeforeDecision`), or inside
+    /// the decision (`Stage::InDecision`).
+    mod gate_pins {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        use super::*;
+        use crate::store::Stage;
+
+        /// A fixed clock, before the real one, so a certificate can be valid
+        /// at it and expired at the wall clock.
+        pub(super) const T0: u64 = 1_790_000_000;
+        pub(super) const DAY: u64 = 86_400;
+        pub(super) const OTHER: &str = "00000000-0000-4000-8000-0000000000b1";
+
+        pub(super) fn snap(
+            root: &MeshRoot,
+            epoch: u64,
+            members: &[([u8; 32], &str, u64)],
+        ) -> Vec<u8> {
+            let certs: Vec<_> = members
+                .iter()
+                .map(|(id, dev, not_after)| {
+                    let mut p = payload(*id, dev);
+                    p.not_after_unix = *not_after;
+                    root.mint(p).unwrap()
+                })
+                .collect();
+            root.sign_snapshot(epoch, &certs, &[])
+                .expect("sign snapshot")
+                .encode_to_vec()
+        }
+
+        /// A registered slot filled at epoch 1 by `members`, at clock `now`.
+        pub(super) fn filled(
+            reg: &SlotRegistry,
+            root: &MeshRoot,
+            members: &[([u8; 32], &str, u64)],
+            now: u64,
+        ) -> Arc<MeshSlot> {
+            let slot = reg.get_or_create(&root.root_public_sec1(), now);
+            assert!(matches!(
+                slot.install_by(
+                    Intake::Offer {
+                        bytes: &snap(root, 1, members),
+                        source: IngestSource::Boot,
+                    },
+                    None,
+                    now,
+                ),
+                InstallOutcome::Installed { epoch: 1, .. }
+            ));
+            assert!(!slot.state.membership_is_empty());
+            slot
+        }
+
+        /// Run `f` once, the first time the gate reaches `at`.
+        pub(super) fn once(slot: &MeshSlot, at: Stage, f: impl Fn() + Send + Sync + 'static) {
+            let fired = AtomicBool::new(false);
+            slot.state.set_stage_hook(Some(Arc::new(move |stage| {
+                if stage == at && !fired.swap(true, Ordering::AcqRel) {
+                    f();
+                }
+            })));
+        }
+
+        pub(super) fn floor(reg: &SlotRegistry, slot: &MeshSlot) -> u64 {
+            *reg.epoch_floors
+                .lock()
+                .unwrap()
+                .get(&slot.root_pub_hash())
+                .unwrap_or(&0)
+        }
+
+        /// Lapse a slot's entitlement so `prune` detaches it while filled.
+        pub(super) fn prunable(slot: &MeshSlot) {
+            slot.ratchet(1);
+        }
+
+        /// Prune decides under the gate's decision lock: a prune started while
+        /// a decision is in progress cannot detach the slot until that
+        /// decision has committed. Without the lock, the prune completes
+        /// inside the decision's window and the commit lands in a detached
+        /// slot.
+        pub(super) fn prune_waits_for(decide: impl FnOnce(&Arc<MeshSlot>, &MeshRoot) -> bool) {
+            let reg = Arc::new(registry());
+            let root = MeshRoot::generate();
+            let other = ids(2)[1];
+            let slot = filled(&reg, &root, &[(other, OTHER, T0 + 30 * DAY)], T0);
+            prunable(&slot);
+            let pruner = reg.clone();
+            let finished_inside = Arc::new(AtomicBool::new(false));
+            let flag = finished_inside.clone();
+            let handle: Arc<Mutex<Option<std::thread::JoinHandle<()>>>> = Arc::default();
+            let keep = handle.clone();
+            once(&slot, Stage::InDecision, move || {
+                let (tx, rx) = mpsc::channel();
+                let pruner = pruner.clone();
+                *keep.lock().unwrap() = Some(std::thread::spawn(move || {
+                    pruner.prune(NOW);
+                    let _ = tx.send(());
+                }));
+                if rx.recv_timeout(Duration::from_millis(300)).is_ok() {
+                    flag.store(true, Ordering::Release);
+                }
+            });
+            let committed = decide(&slot, &root);
+            handle
+                .lock()
+                .unwrap()
+                .take()
+                .expect("hook ran")
+                .join()
+                .unwrap();
+            assert!(committed, "the decision committed");
+            assert!(
+                !finished_inside.load(Ordering::Acquire),
+                "a prune completed inside the decision, so the commit landed in a detached slot"
+            );
+            assert!(slot.detached(), "the prune ran after the commit");
+        }
+
+        /// The standing publish path: a prune after the slot's early "still registered" check and
+        /// before the gate's decision refuses the publish, and neither the set
+        /// nor the shared floor moves.
+        #[test]
+        fn a_prune_mid_publish_refuses_the_publish() {
+            let reg = Arc::new(registry());
+            let root = MeshRoot::generate();
+            let other = ids(2)[1];
+            let until = T0 + 30 * DAY;
+            let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
+            prunable(&slot);
+            let pruner = reg.clone();
+            once(&slot, Stage::BeforeDecision, move || {
+                assert_eq!(pruner.prune(NOW).len(), 1);
+            });
+            let bytes = snap(&root, 2, &[(other, OTHER, until)]);
+            match slot.install_by(
+                Intake::Offer {
+                    bytes: &bytes,
+                    source: IngestSource::Publish,
+                },
+                Some(other),
+                T0,
+            ) {
+                InstallOutcome::Invalid { reason } => assert_eq!(reason, SLOT_DETACHED_REASON),
+                other => panic!("expected the detached refusal, got {other:?}"),
+            }
+            assert_eq!(slot.state.epoch(), 1);
+            assert_eq!(floor(&reg, &slot), 1);
+        }
+
+        /// The commit raises the root's floor inside the decision, so no
+        /// later reader (a slot recreated for the root after a prune) can see
+        /// the commit without its floor.
+        #[test]
+        fn the_floor_rises_inside_the_decision() {
+            let reg = registry();
+            let root = MeshRoot::generate();
+            let other = ids(2)[1];
+            let until = T0 + 30 * DAY;
+            let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
+            let seen = Arc::new(Mutex::new(None));
+            let (floors, key, out) = (reg.epoch_floors.clone(), slot.root_pub_hash(), seen.clone());
+            once(&slot, Stage::Committed, move || {
+                *out.lock().unwrap() = floors.lock().unwrap().get(&key).copied();
+            });
+            let bytes = snap(&root, 2, &[(other, OTHER, until)]);
+            assert!(matches!(
+                slot.install_by(
+                    Intake::Offer {
+                        bytes: &bytes,
+                        source: IngestSource::Publish,
+                    },
+                    Some(other),
+                    T0,
+                ),
+                InstallOutcome::Installed { epoch: 2, .. }
+            ));
+            assert_eq!(
+                *seen.lock().unwrap(),
+                Some(2),
+                "the floor read inside the decision"
+            );
+        }
+
+        #[test]
+        fn prune_waits_for_a_publish_decision() {
+            prune_waits_for(|slot, root| {
+                let other = ids(2)[1];
+                let bytes = snap(root, 2, &[(other, OTHER, T0 + 30 * DAY)]);
+                matches!(
+                    slot.install_by(
+                        Intake::Offer {
+                            bytes: &bytes,
+                            source: IngestSource::Publish,
+                        },
+                        Some(other),
+                        T0,
+                    ),
+                    InstallOutcome::Installed { epoch: 2, .. }
+                )
+            });
+        }
     }
 }

@@ -40,7 +40,9 @@
 //! stream, never a seat's tamper-evident chain).
 
 use std::borrow::Cow;
-use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockWriteGuard};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockWriteGuard};
 
 use proxenos_ipc::MeshId;
 use proxenos_mesh::coord::NodeAddr;
@@ -136,6 +138,67 @@ pub enum InstallOutcome {
     },
 }
 
+/// A hosted slot's registration flag and its root's replay floor, handed to
+/// the gate so that BOTH are read, and the floor advanced, inside the gate's
+/// serialized decision (the `install` mutex) rather than around it.
+///
+/// Before this, the slot checked "still registered" and read the floor
+/// before calling the gate and advanced the floor after it returned, all
+/// outside the mutex, so a prune could detach the slot between the check and
+/// the commit. [`SlotRegistry::prune`](crate::slots::SlotRegistry::prune)
+/// now takes the same mutex ([`AgoraState::decision_lock`]) for its
+/// observe-and-detach, so pruning and every intake's final decision (boot
+/// seed, re-evaluation and publish) are one serialized step.
+pub(crate) struct SlotFence<'a> {
+    /// The slot's `detached` flag (set only by prune, under the mutex).
+    pub(crate) detached: &'a AtomicBool,
+    /// The registry's process-lifetime `root_pub_hash → max epoch` map.
+    pub(crate) floors: &'a Mutex<HashMap<[u8; 32], u64>>,
+    /// This slot's key in `floors`.
+    pub(crate) key: [u8; 32],
+}
+
+impl SlotFence<'_> {
+    fn registered(&self) -> bool {
+        !self.detached.load(Ordering::Acquire)
+    }
+
+    fn floor(&self) -> u64 {
+        *self
+            .floors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&self.key)
+            .unwrap_or(&0)
+    }
+
+    fn advance(&self, epoch: u64) {
+        let mut floors = self.floors.lock().unwrap_or_else(PoisonError::into_inner);
+        let max = floors.entry(self.key).or_insert(0);
+        *max = (*max).max(epoch);
+    }
+}
+
+/// The refusal an [`Intake::Offer`] gets when the slot was pruned. One string
+/// for the early check and the serialized one.
+pub(crate) const SLOT_DETACHED_REASON: &str = "slot no longer registered (pruned); reconnect";
+
+/// Where the gate's test hook fires (unit tests only): the window between
+/// the unlocked verification and the serialized decision; the decision
+/// itself, after its "still registered" check and before its commit; and a
+/// commit's tail, still inside the decision.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stage {
+    BeforeDecision,
+    InDecision,
+    /// A commit's tail, still inside the decision.
+    Committed,
+}
+
+#[cfg(test)]
+type StageHook = Arc<dyn Fn(Stage) + Send + Sync>;
+
 /// The standalone persona's state: the install gate + the composed serving
 /// state. See the module docs.
 pub struct AgoraState {
@@ -170,6 +233,8 @@ pub struct AgoraState {
     /// The installed epoch whose re-evaluate refused: never retried until a
     /// newer install, so a refusal costs one WARN, not one per tick.
     reevaluate_refused: Mutex<Option<u64>>,
+    #[cfg(test)]
+    stage_hook: Mutex<Option<StageHook>>,
 }
 
 impl AgoraState {
@@ -193,6 +258,35 @@ impl AgoraState {
             coord,
             install: Mutex::new(()),
             reevaluate_refused: Mutex::new(None),
+            #[cfg(test)]
+            stage_hook: Mutex::new(None),
+        }
+    }
+
+    /// The gate's decision lock, for [`SlotRegistry::prune`](crate::slots::SlotRegistry::prune)'s
+    /// observe-and-detach (see [`SlotFence`]). Lock order: the registry map,
+    /// then the slot's `live`, then this; nothing holding this takes either.
+    pub(crate) fn decision_lock(&self) -> MutexGuard<'_, ()> {
+        self.install.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_stage_hook(&self, hook: Option<StageHook>) {
+        *self
+            .stage_hook
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = hook;
+    }
+
+    #[cfg(test)]
+    fn stage(&self, stage: Stage) {
+        let hook = self
+            .stage_hook
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(hook) = hook {
+            hook(stage);
         }
     }
 
@@ -334,6 +428,21 @@ impl AgoraState {
         require_self_included: Option<[u8; 32]>,
         now: u64,
     ) -> InstallOutcome {
+        self.gate_fenced(intake, floor, None, require_self_included, now)
+    }
+
+    /// [`gate`](Self::gate) for a hosted slot: with a `fence`, the decision
+    /// (under the `install` mutex) refuses a slot prune has detached, reads
+    /// the root's floor in place of `floor`, and the commit advances that
+    /// floor, all inside the same hold. See [`SlotFence`].
+    pub(crate) fn gate_fenced(
+        &self,
+        intake: Intake<'_>,
+        floor: u64,
+        fence: Option<&SlotFence<'_>>,
+        require_self_included: Option<[u8; 32]>,
+        now: u64,
+    ) -> InstallOutcome {
         // `heal_epoch` is the epoch a re-evaluate found heal-due; its bytes are
         // read as one pair with that epoch, and it commits only at that epoch.
         // Publishes run concurrently here, so the set, the bytes and the
@@ -399,7 +508,20 @@ impl AgoraState {
         // self-inclusion check so "is membership empty" and "install" are one
         // decision — otherwise two racing strangers could both observe an
         // empty slot.
+        #[cfg(test)]
+        self.stage(Stage::BeforeDecision);
         let _install = self.install.lock().unwrap_or_else(PoisonError::into_inner);
+
+        // The slot may have been pruned since its early check; prune decides
+        // under this same mutex, so this read is exact.
+        if fence.is_some_and(|f| !f.registered()) {
+            return InstallOutcome::Invalid {
+                reason: SLOT_DETACHED_REASON.to_string(),
+            };
+        }
+        #[cfg(test)]
+        self.stage(Stage::InDecision);
+        let floor = fence.map_or(floor, SlotFence::floor);
 
         let Some(source) = source else {
             let still_installed = self
@@ -424,7 +546,7 @@ impl AgoraState {
                     "epoch skew: installed={current} candidate={cand}"
                 ));
             }
-            return self.commit(cur, candidate, &bytes, REEVALUATE_SOURCE);
+            return self.commit(cur, candidate, &bytes, REEVALUATE_SOURCE, fence);
         };
 
         // H3's self-inclusion clause (byzantion/10.5.0) — only while the slot
@@ -499,7 +621,7 @@ impl AgoraState {
                 candidate: cand,
             };
         }
-        self.commit(cur, candidate, &bytes, source.as_str())
+        self.commit(cur, candidate, &bytes, source.as_str(), fence)
     }
 
     /// Commit a verified candidate: swap it in, record the installed bytes,
@@ -517,6 +639,7 @@ impl AgoraState {
         candidate: AuthorizedSet,
         bytes: &[u8],
         source: &'static str,
+        fence: Option<&SlotFence<'_>>,
     ) -> InstallOutcome {
         let removed: Vec<[u8; 32]> = cur
             .member_ids()
@@ -526,6 +649,13 @@ impl AgoraState {
         *cur = candidate;
         let (epoch, members) = (cur.epoch(), cur.len());
         drop(cur);
+        // Inside the decision, so a slot recreated for this root after a
+        // prune can never read a floor this commit has not yet raised.
+        if let Some(fence) = fence {
+            fence.advance(epoch);
+        }
+        #[cfg(test)]
+        self.stage(Stage::Committed);
 
         {
             let mut installed = self
