@@ -1,5 +1,13 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-859-row-heading-1 | 2026-11-16 | Operator: in the three re-add cases of rr-859-row-2, the new-member row's heading reads, in approved words, that the machine is re-added and its endpoint matches a removed member; every other new-member row keeps its heading. [§](#rr-859-row-heading-1--the-re-add-rows-heading) |
+| rr-859-row-style-1 | 2026-11-16 | Operator: the re-add warning keeps the builder's look, bold text with an orange warning icon. [§](#rr-859-row-style-1--the-re-add-warning-keeps-its-warning-look) |
+| rr-859-row-2 | 2026-11-16 | Operator: the re-add warning of rr-859-row-1 also shows, in approved words, when the new entry holds a different key than the removed member did, and when it holds a key where the removed member held none. [§](#rr-859-row-2--the-re-add-warning-covers-a-replaced-or-added-key) |
+| rr-859-guard-1 | 2026-11-16 | Operator: approved by name adding, in this PR, the guard script's entry for the beta branch's later merge to main: the signing engine file's change listed against main's base as well as the beta branch's, both citing the commit that holds the reworded file, with the older main-merge entry kept and marked as no longer matching. [§](#rr-859-guard-1--the-main-merge-guard-entry-added-now) |
+| rr-859-comment-1 | 2026-11-16 | Operator: approved by name a three-line rewording of the signing engine's mint comment, which wrongly said the request decode had already validated every present key; no code changes. [§](#rr-859-comment-1--the-mint-comment-reworded) |
+| rr-859-refusal-1 | 2026-11-16 | Spent. Operator: on the PR's review, kept rr-keyless-f-4 as ruled: the key-removal refusal names a member by its local name, or by its long id when none is recorded, and is not edited. |
+| rr-859-row-1 | 2026-11-16 | Operator: the approval screen adds a warning line, in approved words, to a new member that holds no key when a member the same request removes had the same endpoint and held a key; widened the same day by rr-859-row-2. [§](#rr-859-row-1--a-warning-when-a-removed-members-endpoint-returns-without-its-key) |
+| rr-859-note-1 | 2026-11-16 | Operator: approved a dated note, in exact words, after each paragraph of the closed byzantion phases that states a ceremony member's capability key is required, saying the phone now accepts a keyless member; the old text is left as it stood. [§](#rr-859-note-1--a-dated-note-where-closed-phases-state-the-key-is-required) |
 | rr-s2-fragment-3 | 2026-11-16 | Spent. Arbiter: confirmed by hash the text of the phone composer's first PR's ledger fragment before its first commit, as a paraphrase of the rulings it names; not a merge clear. |
 | rr-s2-fragment-2 | 2026-11-16 | Spent. Arbiter: the sweep of that fragment's draft found the earlier corrections made and asked for one more, to the question recorded for rr-voiceover-check-3; nothing was committed before the confirmation (rr-s2-fragment-3). |
 | rr-s2-c-entries-1 | 2026-11-16 | Spent. Arbiter: verified the guard script's two approved-changes entries for the keyless guarded edit before their commit: one hunk inside the approved-changes list, six lines added and none removed, no other line of the script moved, and the base blobs (the beta branch's, unchanged at its current head), the new blobs and the holding commit re-taken by the arbiter; the commit message states the script diff's hash and the guard table's result, and the ids its comment cites have rows in the same fragment. |
@@ -50,6 +58,76 @@
 | rr-keyless-g-1 | 2026-11-14 | Operator: the new-member row shows a short form of a new member's capability key in the first PR, rather than stating the gap as a limit. [§](#rr-keyless-g-1--a-new-members-row-shows-its-keys-short-form) |
 | rr-keyless-e-1 | 2026-11-14 | Operator: an empty capability key becomes absent at construction, in the request type's initializers and decoders, so "no key" has one spelling. [§](#rr-keyless-e-1--an-empty-key-becomes-absent-at-construction) |
 | rr-keyless-b-1 | 2026-11-14 | Operator: the phone refuses a request that removes an existing member's capability key, at import and again at signing, rather than rendering the removal. [§](#rr-keyless-b-1--removing-a-members-capability-key-is-refused) |
+
+### rr-859-row-heading-1 — the re-add row's heading
+
+- **Date:** 2026-11-16
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** On a re-add row the heading said the machine's keys match no current member, while the warning under it named a member the request removes with the same endpoint. Change the heading in those cases?
+- **Decision:** Yes, in the three re-add cases only, to approved words (the arbiter's, shown to the operator as such) saying the machine is re-added and its endpoint matches a removed member. Every other new-member row keeps its heading.
+- **Why:** The reason the arbiter put to the operator: the old heading read as if nothing matched while the warning under it named a match. The operator gave none of their own.
+- **Supersedes:** none
+
+### rr-859-row-style-1 — the re-add warning keeps its warning look
+
+- **Date:** 2026-11-16
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The re-add warning's words were approved; its look, bold text with an orange warning icon, was the builder's choice, on the row where rr-keyless-row-style-1 kept the no-key line out of warning colours. Keep the look?
+- **Decision:** Keep it as built.
+- **Why:** The reason the arbiter put to the operator: the warning shows only on a remove-and-re-add with a changed key, so the reason for keeping the no-key line out of warning colours does not apply. The operator gave none of their own.
+- **Supersedes:** none
+
+### rr-859-row-2 — the re-add warning covers a replaced or added key
+
+- **Date:** 2026-11-16
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** A note to the operator showed that the re-add warning of rr-859-row-1 missed two cases the continuity marker also misses: the removed member's endpoint back with a different key, and a keyless member's endpoint back with a key. Warn in those too?
+- **Decision:** Warn in all three cases, each with its own approved words after the same opening: the key dropped (rr-859-row-1's line, unchanged), replaced, or added. When the keys match, or neither side has one, the continuity marker already shows a re-enrollment, so no fourth case exists. The membership diff and the signing engine are not changed.
+- **Why:** The reason the arbiter put to the operator: a key changed in place on a member that stays gets its own row, and the same change by remove-and-re-add read as an unrelated machine. The operator gave none of their own.
+- **Supersedes:** none
+
+### rr-859-guard-1 — the main-merge guard entry, added now
+
+- **Date:** 2026-11-16
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The PR's review found that the keyless change leaves the guard script's existing entry for the beta branch's merge to main unable to match, since main's signing engine file differs from the beta branch's, so that merge would fail the guard or need an entry added in a hurry. Add the entry now, or owe it?
+- **Decision:** Add it now, approved by name: entries for the signing engine file's change against both the beta branch's base and main's base, both citing the commit that holds the reworded file (rr-859-comment-1); the earlier main-merge entry stays, with a comment that it no longer matches that merge. The request file needs no entry: its blob on main equals the beta branch's base.
+- **Why:** The reason the arbiter put to the operator: nobody has to add the entry under time pressure at that merge, and it approves no new bytes, since both halves of the diff it covers are changes the operator had already approved. The operator gave none of their own.
+- **Supersedes:** none
+
+### rr-859-comment-1 — the mint comment, reworded
+
+- **Date:** 2026-11-16
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** A comment in the guarded signing engine's mint says the request decode already validated every present key, so the certificate shim's own checks could never fire on an imported request. The PR's review showed it is false, and was before the keyless change: the decode checks only the key's length and hex, and the shim can still refuse it. Reword it now, or owe it?
+- **Decision:** Reword now, by name: the three comment lines say that the decode checks only that a present key is 32 bytes of hex, that the shim's own checks can still refuse one at the mint, and that the sign then fails with the shim's error. No code changes. The behaviour itself, a request approved and then refused at the sign, is owed as t9/48.
+- **Why:** The reason the arbiter put to the operator: the outside review reads this file next and the comment's claim is false; the change is three comment lines with no code, and its cost was named (a new approved version of the file, new guard entries, the proof batch re-run). The operator gave none of their own.
+- **Supersedes:** none
+
+### rr-859-row-1 — a warning when a removed member's endpoint returns without its key
+
+- **Date:** 2026-11-16
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The PR's review found that a request can drop a member's capability key without the keyless change's refusal: it removes the keyed member and adds its endpoint back as a new member with no key, and the new-member row says nothing to connect the two. Show it on the screen, refuse it in the signing engine, or owe it?
+- **Decision:** A warning line on the new member's row, in approved words, shown when the entry holds no key and a member the same request removes had the same endpoint and held a key. It names that member as the rows do. The membership diff and the signing engine are not changed, and the request is not refused, so the remove-and-re-add path of rr-keyless-b-1 stays open and is now visible.
+- **Why:** The reason the arbiter put to the operator: it keeps the path the operator chose for converting a keyed member, and the person approving sees it. The operator gave none of their own.
+- **Supersedes:** none
+
+### rr-859-note-1 — a dated note where closed phases state the key is required
+
+- **Date:** 2026-11-16
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The byzantion/3.3 and 5.2 close texts still state that a ceremony member's capability key is required, and the keyless change lets the phone accept a member without one. How is that recorded without rewriting a closed phase?
+- **Decision:** One dated note, approved word for word, after each of the eight paragraphs that state the rule, in the phase-3 and phase-5 documents and the byzantion README. It says the phone now accepts a keyless member, mints its certificate with an empty slot, and refuses a request that drops the recorded key of a member that stays in the mesh; that the seat-side rule is planned, not built; and that the old text stands as it was at its close. The arbiter narrowed one phrase from the builder's draft, shown to the operator as the arbiter's.
+- **Why:** The reason the arbiter put to the operator: the close texts are history and stay, and the note must not claim more than the phone does, since a key can still be dropped by removing a member and re-adding its endpoint (rr-859-row-1). The operator gave none of their own.
+- **Supersedes:** none
 
 ### rr-s2-c-approve-1 — the keyless guarded edit, approved by name after its green run
 
