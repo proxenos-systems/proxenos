@@ -426,7 +426,7 @@ Other tracks carry their own inventories in their PRDs.
 | Beta relay (agora-beta) | slots in RAM; `events.jsonl` with endpoint ids and root hashes | seats → the beta relay | RAM; the events file | RAM: process lifetime. Events file: the same rotation as production — H14 until R3 reads fsn1's setting |
 | TestFlight | tester identities, crash logs, feedback screenshots | device → Apple | Apple | Apple's policy; the app adds no analytics |
 | New sandbox fixtures | JWS for the refund and expired lifecycles | App Store Server API → the repository | `ee/crates/proxenos-entitlementd/tests/fixtures/appstore/` | Permanent; sandbox ids only, never a key |
-| Production DB archive | the throwaway rehearsal rows and the house comp row | box → the operator's archive | the operator's archive | Until RELEASE, then deleted |
+| Production DB archive | the throwaway rehearsal rows and the house comp row; the stopped container's log and three old compose files (rr-w2-plan-25), kept owner-only on the operator's Mac | box → the operator's archive | the operator's archive | Until RELEASE, then deleted |
 | Re-root identity map and rollback kits | verified old/new seat ids and public keys; old config, certs and snapshots; any existing local secrets stay local | coordinator and operator → each seat's local kit | operator notes and access-restricted per-seat files, never the repository | Keep through W4 and any rollback; then delete superseded kits and identity notes, retaining the redacted ceremony record |
 
 The entitlement database is not backed up today on either ring, and the host provider's backups and snapshots stay off; `ee/crates/proxenos-entitlementd/README.md` (Retention and deletion) says how a lost host is recovered (production before the first paid release: `owed/release-readiness/t13/73`).
@@ -735,7 +735,8 @@ all remain owed before BETA. A failed cutover check still blocks W3.
    still answers 200. Then ⚠ OP revokes `GGX4Z26KZB` and deletes both of its
    homes.
 
-**W3 — the house re-root (~3 h in one sitting; starts by D − 8 ≈ 2026-11-13,
+**W3 — the house re-root (planned as ~3 h in one sitting; as run, two sittings on 2026-11-13
+and 2026-11-14; starts by D − 8 ≈ 2026-11-13,
 the re-mint's owed-by is D − 7 ≈ 2026-11-14).**
 Requires W2's recorded cutover-readiness PASS; its deferred distribution
 checks do not gate this private ceremony. The house phone runs a
