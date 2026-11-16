@@ -32,6 +32,9 @@ use tokio_util::sync::CancellationToken;
 /// The byzantion/10.5a local twin — a REAL entitlement-gated relay. Rides this
 /// binary rather than its own (the consolidation direction above) and reuses
 /// the helpers below.
+mod door;
+mod door_measure;
+mod door_run;
 mod local_twin;
 mod path_open_spin;
 mod relay_liveness;
