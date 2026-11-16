@@ -52,7 +52,7 @@ pub fn printed(
 
     if signed.is_empty() && hint.is_none() {
         return Printed {
-            text: no_relay_lines(set, this_machine, text),
+            text: no_relay_lines(set, this_machine, text, cfg!(target_os = "macos")),
             unresolved: None,
         };
     }
@@ -135,9 +135,28 @@ fn coordinator_entry(
     })
 }
 
-/// A mesh with no relay: one `[[mesh.peers]]` entry per other member for
-/// this machine, and this machine's entry for each of them.
-fn no_relay_lines(set: &AuthorizedSet, this_machine: &[u8; 32], mut text: String) -> String {
+/// A mesh with no relay: LAN discovery on (rr-join-j2-lan-1), one
+/// `[[mesh.peers]]` entry per other member for this machine, and this
+/// machine's entry for each of them. With no relay a peer's address comes only
+/// from LAN discovery or a `direct_hints` entry, and the printed entries carry
+/// no hints (proxd binds no fixed port), so the line is printed on every
+/// platform: on Linux and Windows it is already the default; on a Mac
+/// (`is_mac`) it is off by default for its cost to the Mac's own discovery
+/// (`future/0054`), which the comment names where the line is pasted.
+fn no_relay_lines(
+    set: &AuthorizedSet,
+    this_machine: &[u8; 32],
+    mut text: String,
+    is_mac: bool,
+) -> String {
+    if is_mac {
+        text.push_str(
+            "# On a Mac this turns on LAN discovery, which a mesh with no relay needs to find \
+             its peers.\n# While proxd runs, it can disrupt the Mac's own discovery (AirPrint, \
+             AirPlay, .local names).\n",
+        );
+    }
+    text.push_str("lan_discovery = true\n");
     let mut others: Vec<String> = set
         .member_ids()
         .filter(|id| *id != this_machine)
@@ -150,7 +169,8 @@ fn no_relay_lines(set: &AuthorizedSet, this_machine: &[u8; 32], mut text: String
     let _ = write!(
         text,
         "\n# This mesh has no relay. On EACH other machine, add this machine to its \
-         config.toml,\n# and let this machine's address through that machine's firewall:\n#\n\
+         config.toml (and\n# `lan_discovery = true` under [mesh] if that machine is a Mac), \
+         and let this machine's address\n# through that machine's firewall:\n#\n\
          # [[mesh.peers]]\n# endpoint_id = \"{}\"\n",
         proxenos_types::hex(this_machine)
     );
@@ -180,4 +200,53 @@ fn decode_hex32(text: &str) -> Option<[u8; 32]> {
         .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
         .collect();
     bytes?.try_into().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::join::rig::{Member, Rig};
+
+    /// rr-join-j2-lan-1 on every lane, both platforms' forms: the line under
+    /// `[mesh]` before any peer entry, the Mac comment only for a Mac, and the
+    /// other machines told a Mac among them needs the line too.
+    #[test]
+    fn the_no_relay_lines_turn_on_lan_discovery_with_the_mac_comment_only_on_a_mac() {
+        use prost::Message as _;
+        let rig = Rig::new();
+        let bytes = rig.plain_snapshot();
+        let set = AuthorizedSet::from_snapshot(
+            &proxenos_mesh_cert::SignedSnapshot::decode(bytes.as_slice()).unwrap(),
+            &rig.root_pub(),
+            crate::join::now_unix(),
+            proxenos_mesh_cert::VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        let mac_comment = "# On a Mac this turns on LAN discovery, which a mesh with no relay \
+                           needs to find its peers.\n# While proxd runs, it can disrupt the \
+                           Mac's own discovery (AirPrint, AirPlay, .local names).\n";
+        for is_mac in [true, false] {
+            let text = no_relay_lines(&set, &rig.me.endpoint_id, "[mesh]\n".into(), is_mac);
+            let head = if is_mac {
+                format!("[mesh]\n{mac_comment}lan_discovery = true\n\n[[mesh.peers]]\n")
+            } else {
+                "[mesh]\nlan_discovery = true\n\n[[mesh.peers]]\n".to_string()
+            };
+            assert!(text.starts_with(&head), "is_mac={is_mac}:\n{text}");
+            assert_eq!(text.matches("lan_discovery = true\n").count(), 1, "{text}");
+            assert!(
+                text.contains(&format!(
+                    "endpoint_id = \"{}\"",
+                    proxenos_types::hex(&Member::other(1).endpoint_id)
+                )),
+                "{text}"
+            );
+            assert!(
+                text.contains(
+                    "(and\n# `lan_discovery = true` under [mesh] if that machine is a Mac)"
+                ),
+                "{text}"
+            );
+        }
+    }
 }

@@ -1,5 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-join-j2-strings-2 | 2026-11-16 | Spent. Operator: approved the no-relay lines' strings delta as listed, the changed other-machines comment included. |
+| rr-join-j2-lan-1 | 2026-11-16 | Operator: for a mesh with no relay, `proxd join` also prints `lan_discovery = true`, with a Mac-only comment naming its cost to the Mac's own discovery. [§](#rr-join-j2-lan-1--lan-discovery-in-the-printed-no-relay-lines) |
 | rr-join-j2-strings-1 | 2026-11-16 | Spent. Operator: approved the join base part's person-facing strings as listed before merge. |
 | rr-join-j2-tooling-2 | 2026-11-16 | Operator: corrected wording for CLAUDE.md's Tooling sentence on `Store::open`: the join commands also take `daemon.lock`, after the early lock. [§](#rr-join-j2-tooling-2--the-tooling-sentence-corrected) |
 | rr-join-j2-mjolnir-3 | 2026-11-15 | Spent. Operator: one more Windows test-machine run for the join base part (the first build of the join design: the daemon's join, leave and identity commands), for the splice and control of one Windows-only pin, on conditions: a new folder, the live seat untouched, the folder removed after, the batches read by the arbiter first. The proof ran and is recorded. |
@@ -18,6 +20,25 @@
 | rr-join-j2-code-1 | 2026-11-15 | Operator: the join code is 8 characters from a versioned hash of the installed snapshot and the endpoint id. [§](#rr-join-j2-code-1--the-join-code) |
 | rr-join-j2-plan-2 | 2026-11-15 | Arbiter: the join base part (the first build of the join design: the daemon's join, leave and identity commands)'s install record, printed config lines, `identity` lock rule, crate surface and strings review. [§](#rr-join-j2-plan-2--the-rest-of-the-join-base-plan) |
 | rr-join-j2-plan-1 | 2026-11-15 | Operator: daemon startup and the join commands share one lock file beside the state directory, taken first. [§](#rr-join-j2-plan-1--the-early-lock) |
+
+### rr-join-j2-lan-1 — LAN discovery in the printed no-relay lines
+
+- **Date:** 2026-11-16
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** On a mesh with no relay, a peer's address comes only from LAN discovery or from
+  direct hints, and LAN discovery is off by default on macOS. By the builder's reading of the code,
+  a Mac that pasted exactly the lines `proxd join` printed for that case would start and never
+  reach its peers. Should the printed lines turn it on?
+- **Decision:** Yes, as the builder recommended: in the no-relay case the printed lines include
+  `lan_discovery = true` under `[mesh]` on every platform, with a comment on a Mac naming the cost
+  to the Mac's own discovery, and the user guide says the same. The strings themselves were
+  approved separately (rr-join-j2-strings-2), including one change the builder added beyond this
+  decision: the comment for the other machines says a Mac among them needs the same line.
+- **Why:** The reason the builder put to the operator: without it a Mac on a mesh with no relay is
+  not found unless its peers hold current direct hints, and the cost to the Mac's own discovery is
+  shown where the line is pasted. The operator gave none of their own.
+- **Supersedes:** none
 
 ### rr-join-j2-tooling-2 — the Tooling sentence, corrected
 

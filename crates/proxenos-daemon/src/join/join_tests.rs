@@ -110,6 +110,19 @@ fn a_join_installs_prints_the_lines_and_the_join_code() {
         "the code comes last:\n{out}"
     );
     assert!(out.contains(&format!("Root key confirmed ({}).", fp(&root))));
+    // No relay: LAN discovery on, under [mesh] and before the first peer
+    // entry (rr-join-j2-lan-1); the Mac comment exactly on macOS.
+    let mesh_at = out.find("[mesh]\n").expect("[mesh]");
+    let lan_at = out
+        .find("\nlan_discovery = true\n")
+        .expect("lan_discovery printed");
+    let peers_at = out.find("[[mesh.peers]]").expect("a peer entry");
+    assert!(mesh_at < lan_at && lan_at < peers_at, "{out}");
+    assert_eq!(
+        out.contains("# On a Mac this turns on LAN discovery"),
+        cfg!(target_os = "macos"),
+        "{out}"
+    );
     // No relay: this machine's peers, and its own entry for them.
     let other = proxenos_types::hex(&Member::other(1).endpoint_id);
     assert!(
@@ -652,6 +665,8 @@ fn the_printed_coordinator_entry_follows_the_signed_relays() {
             "no entitlement table: {out}"
         );
         assert!(!out.contains(&format!("coordinator {me_hex}")));
+        // Every case here signs relays or carries a hint: no LAN line.
+        assert!(!out.contains("lan_discovery"), "{out}");
     }
 
     // The coordinator may not be this machine.

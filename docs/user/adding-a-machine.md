@@ -95,6 +95,10 @@ If your mesh has no relay, the printed lines include a `[[mesh.peers]]`
 entry for each machine already in the mesh, and this machine's own entry,
 which you add to each of the other machines' `config.toml`. Each of those
 machines' firewalls must also let this machine's address through.
+The printed lines also turn on LAN discovery (`lan_discovery = true`), which
+a mesh with no relay needs to find its peers. On a Mac it is off by default,
+because while proxd runs it can disrupt the Mac's own discovery of printers,
+AirPlay devices and `.local` names; the line accepts that cost.
 
 ### What `proxd join` refuses
 

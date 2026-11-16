@@ -42,7 +42,10 @@ use crate::config::MeshFileConfig;
 /// (desktop `avahi-daemon`, Apple Bonjour on Windows) — `lan_discovery = false`
 /// opts out there, and `lan_discovery = true` opts back in on macOS.
 ///
-/// The fleet never depends on this: peers are found via the relay + coordinator.
+/// A mesh with a relay never depends on this (peers are found via the relay +
+/// coordinator); a mesh with no relay does: its peers are found only by LAN
+/// discovery or by `direct_hints` on a `[[mesh.peers]]` entry, which hold only
+/// until that peer restarts (proxd binds no fixed port).
 const LAN_DISCOVERY_DEFAULT: bool = !cfg!(target_os = "macos");
 
 /// The `[mesh]` table's `verifier_policy`: the daemon's, and the one `proxd
