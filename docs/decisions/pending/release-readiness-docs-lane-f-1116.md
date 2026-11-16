@@ -1,5 +1,8 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-store-close-item-1 | 2026-11-16 | Operator: owed t9/46 states the possible consequence for a real Windows seat (a move or delete of the state folder straight after shutdown could fail), that it is unproven, and that no run to settle it is scheduled, with the run that would. [§](#rr-store-close-item-1--what-owed-t946-must-say) |
+| rr-t9-38-fix-1 | 2026-11-16 | Operator: the fix for the test rigs' leftover temp folders on Windows (owed t9/38) is built later and tracked on t9/38, once this week's gating work is through. [§](#rr-t9-38-fix-1--the-temp-folder-fix-is-built-later) |
+| rr-tester-rule-dist-2 | 2026-11-16 | Operator: approved by name an added clause in DIST-13's list of required fixes: the "Relay changed" row shows both the old and the new address. [§](#rr-tester-rule-dist-2--dist-13-names-the-relay-changed-row) |
 | rr-tester-rule-dist-1 | 2026-11-16 | Operator: the outside-tester rule on the approval screen is recorded in the release plan's outside-distribution list as DIST-13, not in Gate BETA; its text, caveats included, approved by name. [§](#rr-tester-rule-dist-1--the-outside-tester-rule-goes-on-the-outside-distribution-list) |
 | rr-hold-4 | 2026-11-15 | Operator: the hold on outside onboarding (owed t13/83) ends without the relay's submission door, once the phone's first slice and the join path with its by-hand copy have shipped; the door continues as its own track and does not gate onboarding. [§](#rr-hold-4--the-onboarding-hold-ends-without-the-relay-door) |
 | rr-join-r2-flood-1 | 2026-11-15 | Operator: one source's share of connections is capped in the transport, before the handshake, at the relay's submission door and at the coordinator endpoint relay boxes run today (owed t9/43). [§](#rr-join-r2-flood-1--a-per-source-connection-cap-in-the-transport) |
@@ -15,11 +18,41 @@
 | rr-fragment-mayedit-2 | 2026-11-15 | Arbiter: the relay-door builder may add one ledger fragment of its own, named for its branch, for its own rulings; rulings ruled after lane E's fragment closed get their rows in the PR that carries their change, as the arbiter assigns. [§](#rr-fragment-mayedit-2--the-relay-door-builder-adds-its-own-fragment) |
 | rr-flip-list-1 | 2026-11-15 | Arbiter: the 2026-11-11 to 2026-11-15 fragment's rows that state security-relevant design facts are re-read before the repository is made public. [§](#rr-flip-list-1--security-relevant-rows-are-re-read-before-the-public-flip) |
 
-### rr-tester-rule-dist-1 — the outside-tester rule goes on the outside-distribution list
+### rr-store-close-item-1 — what owed t9/46 must say
 
 - **Date:** 2026-11-16
 - **Decided by:** operator
 - **Status:** in force
+- **Question:** The investigator's run showed a store's files still open on Windows after `Store::close` returned, in a test process. What must the owed item on it (t9/46) say?
+- **Decision:** Three points: the possible product consequence (if a real Windows seat's store files stay locked for a moment after close, an upgrade or uninstall that moves or deletes the state folder straight after shutdown could fail); that this is unproven, since no proxd ran and the measurement is one run of a test process; and that no run to settle it is scheduled, with the run that would settle it stated.
+- **Why:** None given beyond the direction itself.
+- **Supersedes:** none
+
+### rr-t9-38-fix-1 — the temp-folder fix is built later
+
+- **Date:** 2026-11-16
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The investigator showed how Windows CI's test rigs leave temp folders behind (owed t9/38), and proposed a test-rig teardown that closes, retries briefly and fails loudly. When is the fix built?
+- **Decision:** Later, tracked on t9/38: the item is updated now with the shown cause and the proposal, and the build waits until this week's gating work is through.
+- **Why:** None given beyond the option picked. The cost stated with it: if the build is forgotten, the Windows lane's free-disk check fails loudly and a hand cleanup recovers it.
+- **Supersedes:** none
+
+### rr-tester-rule-dist-2 — DIST-13 names the "Relay changed" row
+
+- **Date:** 2026-11-16
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The first review of the docs PR found that DIST-13's list of required fixes left out the defect that started the gate: a build could meet all three listed fixes while its "Relay changed" row still read as one address. Add a clause?
+- **Decision:** Yes. The list gains "the "Relay changed" row showing both the old and the new address", approved by name; nothing else in DIST-13 changes.
+- **Why:** The reason the arbiter put to the operator: that row was the defect the rule was made for. The operator gave none of their own.
+- **Supersedes:** rr-tester-rule-dist-1 (in part: the list of fixes the condition names)
+
+### rr-tester-rule-dist-1 — the outside-tester rule goes on the outside-distribution list
+
+- **Date:** 2026-11-16
+- **Decided by:** operator
+- **Status:** partly superseded by rr-tester-rule-dist-2
 - **Question:** Where does the outside-tester rule (rr-relay-row-gate-1, narrowed by rr-relay-row-gate-2) go in the release plan, and is its text approved by name? Gate BETA covers the internal beta and is done only when every item on it is met, so an item there would become a condition for closing the internal beta.
 - **Decision:** It goes on the list for outside distribution, as DIST-13, after DIST-12. Its text was approved by name and lands word for word: the approval-screen fixes and a real-phone VoiceOver check before any outside tester gets a build, an explicit statement that it does not hold back Gate BETA, and the caveats for an internal tester's build.
 - **Why:** Gate BETA's list closes the internal gate, and this rule is a condition on what outside testers get.
