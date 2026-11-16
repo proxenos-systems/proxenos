@@ -163,7 +163,7 @@
 
 - **Date:** 2026-11-15
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** superseded by rr-hold-4
 - **Question:** The join plan recounted the sessions on the path that ends the hold on outside onboarding (owed t13/83): the phone-driven add, with the relay's submission door (where a mesh member submits a new member list to the relay). The count had grown since the figure given with rr-join-q3-1 on 2026-11-14, and none of it was measured. Keep the hold as ruled, end it without the door, or wait?
 - **Decision:** Wait. The hold stays in force and no outside tester is onboarded. When the door's first run reports its form and costs, the end point, with or without the door, is put to the operator again. The arbiter's reading adds that the door's memory choice and any per-source limit come back at the same time.
 - **Why:** The figures were all unmeasured. The operator did not pick the recommended option, which kept the hold exactly as ruled.
@@ -533,7 +533,7 @@
 
 - **Date:** 2026-11-13
 - **Decided by:** operator (both rulings)
-- **Status:** partly superseded by rr-hold-3
+- **Status:** partly superseded by rr-hold-3; rr-hold-4
 - **Question:** 2026-11-13: does the first build compare the two devices with a camera, and may a scan inside the app replace the words? 2026-11-14, a separate question recorded under the same id: does the hold on outside onboarding (owed t13/83) stand as ruled under rr-compose-q8-3?
 - **Decision:** 2026-11-13: the first build uses the share sheet and paste, and always requires the words. The first attended add shows what choosing the words costs a person; the choice between the two camera forms, and whether an in-app scan may replace the words, is made after that. 2026-11-14: the hold stands as ruled, ending once slice A (adding a Proxenos relay and its coordinator to a mesh from the phone) and the path with the relay's submission door (where a mesh member submits a new member list to the relay) have both shipped. Two exceptions remain (where outbound UDP is blocked, and where the mesh uses a basic-tier relay), and the coordinator-roles design (where a mesh's coordinator runs, and what a member with no capability key may do) sits outside the hold. Should the door's first run fail or its form change, the question comes back.
 - **Why:** 2026-11-13: the operator picked the recommended option, keeping the first build small because outside onboarding waits on it. 2026-11-14: the operator picked the recommended option; the session count given with it was unmeasured, and later proved stale (rr-hold-3).
@@ -583,7 +583,7 @@
 
 - **Date:** 2026-11-13
 - **Decided by:** operator
-- **Status:** partly superseded by rr-hold-3
+- **Status:** partly superseded by rr-hold-3; rr-hold-4
 - **Question:** rr-compose-q8-1 holds outside onboarding until the full phone-driven add exists. Three readings were sized, each an unmeasured first estimate: (A) the first build with the settings write, which still leaves one by-hand act; (B) adding the relay rule, so that a managed relay needs no by-hand file or config step; (C) B plus grants for machines that enforce them. Which one ends the hold?
 - **Decision:** B. The hold, owed t13/83's, ends when slice A (adding a Proxenos relay and its coordinator to a mesh from the phone) and path B of the join design (how a new machine joins a mesh from the phone) have both shipped, so that a machine can be added from the phone to a mesh on a managed relay with no step done by hand. Neither grants nor meshes without a relay are conditions.
 - **Why:** The operator picked the recommended option, as the reading closest to what testers will do: they use the managed relay and default machines.
