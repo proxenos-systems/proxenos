@@ -90,7 +90,7 @@
 
 <!-- owed/release-readiness/t9/43: unfiled -->
 
-<!-- owed/release-readiness/t9/44: unfiled -->
+**[44](./44-the-script-judged-discriminate-suites-record-no-counts-in-the-verdict.md)** the script-judged discriminate suites record no counts in the verdict — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/45: unfiled -->
 
