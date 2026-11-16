@@ -84,9 +84,9 @@
 
 <!-- owed/release-readiness/t9/40: unfiled -->
 
-<!-- owed/release-readiness/t9/41: unfiled -->
+**[41](./41-the-approval-screens-petname-field-is-outside-the-screen-wide-glyph-check.md)** the approval screen's petname field is outside the screen-wide glyph check — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/42: unfiled -->
+**[42](./42-the-approval-screens-wrapping-of-long-words-and-addresses.md)** the approval screen's wrapping of long words and addresses — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/43: unfiled -->
 
@@ -103,5 +103,25 @@
 <!-- owed/release-readiness/t9/49: unfiled -->
 
 <!-- owed/release-readiness/t9/50: unfiled -->
+
+<!-- owed/release-readiness/t9/51: unfiled -->
+
+<!-- owed/release-readiness/t9/52: unfiled -->
+
+<!-- owed/release-readiness/t9/53: unfiled -->
+
+<!-- owed/release-readiness/t9/54: unfiled -->
+
+<!-- owed/release-readiness/t9/55: unfiled -->
+
+<!-- owed/release-readiness/t9/56: unfiled -->
+
+<!-- owed/release-readiness/t9/57: unfiled -->
+
+<!-- owed/release-readiness/t9/58: unfiled -->
+
+<!-- owed/release-readiness/t9/59: unfiled -->
+
+<!-- owed/release-readiness/t9/60: unfiled -->
 
 <!-- tracker:index:end -->
