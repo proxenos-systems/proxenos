@@ -607,8 +607,11 @@ struct ContentView: View {
                             .font(.footnote.monospaced())
                             .foregroundStyle(.secondary)
                     }
-                    Text("endpoint \(row.endpointIDHex.prefix(8))…")
+                    Text(NewMemberCopy.endpointLine(row.endpointIDHex))
                         .font(.footnote.monospaced())
+                        .foregroundStyle(.secondary)
+                    Text(NewMemberCopy.capabilityLine(row.capabilityPubkeyHex))
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             }
