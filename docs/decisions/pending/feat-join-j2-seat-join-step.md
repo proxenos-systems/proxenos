@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-join-j2-strings-3 | 2026-11-16 | Spent. Operator: approved, as written, the one line `proxd join` prints when it ignores a coordinator named in the join block because the snapshot signs no relay. |
 | rr-join-j2-strings-2 | 2026-11-16 | Spent. Operator: approved the no-relay lines' strings delta as listed, the changed other-machines comment included. |
 | rr-join-j2-lan-inv-1 | 2026-11-16 | Operator: the mesh invariant's LAN-discovery sentence no longer says the fleet never depends on it; a mesh with no relay does, unless its peer entries carry current direct hints. [§](#rr-join-j2-lan-inv-1--the-lan-discovery-sentence-in-the-mesh-invariant) |
 | rr-join-j2-lan-1 | 2026-11-16 | Operator: for a mesh with no relay, `proxd join` also prints `lan_discovery = true`, with a Mac-only comment naming its cost to the Mac's own discovery. [§](#rr-join-j2-lan-1--lan-discovery-in-the-printed-no-relay-lines) |

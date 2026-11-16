@@ -370,6 +370,10 @@ fn join_with(
              will not learn of membership changes from a coordinator."
         )?;
     }
+    if lines.ignored_hint {
+        writeln!(out)?;
+        writeln!(out, "{}", config_lines::IGNORED_HINT)?;
+    }
     writeln!(out)?;
     writeln!(
         out,

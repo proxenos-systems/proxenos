@@ -123,6 +123,10 @@ fn a_join_installs_prints_the_lines_and_the_join_code() {
         cfg!(target_os = "macos"),
         "{out}"
     );
+    assert!(
+        !out.contains(config_lines::IGNORED_HINT),
+        "no hint, none ignored: {out}"
+    );
     // No relay: this machine's peers, and its own entry for them.
     let other = proxenos_types::hex(&Member::other(1).endpoint_id);
     assert!(
@@ -625,12 +629,6 @@ fn the_printed_coordinator_entry_follows_the_signed_relays() {
             hint: coord(&other_hex, own),
             want: Err("mix relays under this build's built-in subscription settings"),
         },
-        Case {
-            relays: vec![],
-            selection: "",
-            hint: coord(&other_hex, own),
-            want: Err("not one the snapshot signs"),
-        },
     ];
     for case in cases {
         let rig = Rig::new();
@@ -646,6 +644,9 @@ fn the_printed_coordinator_entry_follows_the_signed_relays() {
         );
         run.result.as_ref().unwrap();
         let out = &run.all_output;
+        // Every case signs a relay, so no hint is ever reported as ignored,
+        // whether its coordinator entry printed or was refused.
+        assert!(!out.contains(config_lines::IGNORED_HINT), "{out}");
         match case.want {
             Ok(want) => {
                 assert!(out.contains("[[mesh.coordinators]]"), "{out}");
@@ -665,7 +666,7 @@ fn the_printed_coordinator_entry_follows_the_signed_relays() {
             "no entitlement table: {out}"
         );
         assert!(!out.contains(&format!("coordinator {me_hex}")));
-        // Every case here signs relays or carries a hint: no LAN line.
+        // Every case here signs a relay: no LAN line.
         assert!(!out.contains("lan_discovery"), "{out}");
     }
 
@@ -684,5 +685,49 @@ fn the_printed_coordinator_entry_follows_the_signed_relays() {
         run.all_output.contains("is this machine"),
         "{}",
         run.all_output
+    );
+}
+
+/// The signed record decides (rr-join-j2-strings-3): a snapshot that signs no
+/// relay gets the no-relay lines even when the join block names a coordinator,
+/// and the hint is reported as ignored, after the lines and before "Joined.".
+#[test]
+fn a_hint_on_a_mesh_with_no_signed_relay_is_ignored_and_the_no_relay_lines_print() {
+    let rig = Rig::new();
+    let root = rig.root_pub();
+    let other = Member::other(1);
+    let other_hex = proxenos_types::hex(&other.endpoint_id);
+    let snapshot = rig.snapshot(&[rig.me.clone(), other], &[]);
+    let hint = format!("coordinator {other_hex} https://relay.example.org\n");
+    let run = run_join(
+        &rig,
+        &block(&root, &snapshot, &hint),
+        Some(&fp(&root)),
+        None,
+    );
+    run.result.as_ref().unwrap();
+    let out = &run.all_output;
+    assert!(out.contains("[mesh]\n"), "{out}");
+    assert!(
+        out.contains("\nlan_discovery = true\n"),
+        "the no-relay lines: {out}"
+    );
+    assert!(
+        out.contains(&format!("[[mesh.peers]]\nendpoint_id = \"{other_hex}\"")),
+        "{out}"
+    );
+    assert!(!out.contains("[[mesh.coordinators]]"), "{out}");
+    assert!(!out.contains("No coordinator entry is printed"), "{out}");
+    // The words the operator approved (rr-join-j2-strings-3), as a literal:
+    // a changed constant fails here and returns to the operator as a delta.
+    let approved = "The coordinator named in the join block was ignored: this mesh's snapshot \
+                    signs no relay, so the lines above find its machines on the local network \
+                    instead.";
+    let said = out.find(approved).expect("the hint is reported as ignored");
+    let lines_end = out.rfind("# endpoint_id = ").expect("the printed lines");
+    let joined = out.find("Joined.").expect("joined");
+    assert!(
+        lines_end < said && said < joined,
+        "after the lines, before Joined: {out}"
     );
 }

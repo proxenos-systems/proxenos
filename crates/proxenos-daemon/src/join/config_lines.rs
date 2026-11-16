@@ -31,7 +31,18 @@ pub struct Printed {
     /// `Some(reason)` when no coordinator entry was printed although the
     /// snapshot signs relays (the refusal the later write will make).
     pub unresolved: Option<String>,
+    /// A coordinator hint was given but the snapshot signs no relay: the
+    /// signed record decides, so the no-relay lines printed and the hint was
+    /// ignored ([`IGNORED_HINT`] says so).
+    pub ignored_hint: bool,
 }
+
+/// What `proxd join` says, on its own line after the printed lines, when it
+/// ignored a coordinator hint because the snapshot signs no relay
+/// (rr-join-j2-strings-3).
+pub const IGNORED_HINT: &str = "The coordinator named in the join block was ignored: this mesh's \
+                                snapshot signs no relay, so the lines above find its machines on \
+                                the local network instead.";
 
 /// The lines for this machine. `relay_selection` is `config.toml`'s, as the
 /// daemon will apply it: the effective relays are the signed ones it names
@@ -50,10 +61,13 @@ pub fn printed(
         .collect();
     let mut text = String::from("[mesh]\n");
 
-    if signed.is_empty() && hint.is_none() {
+    // The signed record decides: a snapshot that signs no relay always gets
+    // the no-relay lines, and an unsigned hint cannot take them away.
+    if signed.is_empty() {
         return Printed {
             text: no_relay_lines(set, this_machine, text, cfg!(target_os = "macos")),
             unresolved: None,
+            ignored_hint: hint.is_some(),
         };
     }
     let coordinator = match coordinator_entry(signed, &effective, hint, set, this_machine) {
@@ -62,6 +76,7 @@ pub fn printed(
             return Printed {
                 text,
                 unresolved: Some(reason),
+                ignored_hint: false,
             };
         }
     };
@@ -82,6 +97,7 @@ pub fn printed(
     Printed {
         text,
         unresolved: None,
+        ignored_hint: false,
     }
 }
 
