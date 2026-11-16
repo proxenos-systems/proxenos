@@ -1,6 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
-| rr-join-j2-mjolnir-3 | 2026-11-15 | Operator: one more Windows test-machine run for the join base part, the splice and control of one Windows-only pin, on the same terms. [§](#rr-join-j2-mjolnir-3--a-second-windows-proof-run) |
+| rr-join-j2-mjolnir-3 | 2026-11-15 | Spent. Operator: one more Windows test-machine run for the join base part (the first build of the join design: the daemon's join, leave and identity commands), for the splice and control of one Windows-only pin, on conditions: a new folder, the live seat untouched, the folder removed after, the batches read by the arbiter first. The proof ran and is recorded. |
 | rr-j2-rig-5 | 2026-11-15 | Operator: the tests that start the daemon themselves also keep their state directory inside a temp dir of their own, at all seven sites. [§](#rr-j2-rig-5--the-tests-that-start-the-daemon-themselves) |
 | rr-j2-rig-4 | 2026-11-15 | Operator: the shared test rig's state-directory change goes in at every call site, the live Linux sandbox test included, with that pin's proof re-run on the Linux test machine. [§](#rr-j2-rig-4--every-test-call-site) |
 | rr-join-j2-mjolnir-1 | 2026-11-15 | Spent. Arbiter: recorded the operator's go to use the Windows test machine for one discrimination proof of the join base part (the first build of the join design: the daemon's join, leave and identity commands), on conditions: one scratch folder, the live seat untouched, the batches read first, a failed step returned before any changed command. The proof ran and is recorded. |
@@ -16,20 +16,6 @@
 | rr-join-j2-code-1 | 2026-11-15 | Operator: the join code is 8 characters from a versioned hash of the installed snapshot and the endpoint id. [§](#rr-join-j2-code-1--the-join-code) |
 | rr-join-j2-plan-2 | 2026-11-15 | Arbiter: the join base part (the first build of the join design: the daemon's join, leave and identity commands)'s install record, printed config lines, `identity` lock rule, crate surface and strings review. [§](#rr-join-j2-plan-2--the-rest-of-the-join-base-plan) |
 | rr-join-j2-plan-1 | 2026-11-15 | Operator: daemon startup and the join commands share one lock file beside the state directory, taken first. [§](#rr-join-j2-plan-1--the-early-lock) |
-
-### rr-join-j2-mjolnir-3 — a second Windows proof run
-
-- **Date:** 2026-11-15
-- **Decided by:** operator
-- **Status:** in force
-- **Question:** rr-j2-rig-5 changes a Windows-only test whose pin an evidence
-  record cites, so its discrimination proof needs the Windows test machine
-  again. Is one more run there allowed?
-- **Decision:** Yes: one more run for the join base part (the first build of the join design: the daemon's join, leave and identity commands), in a new
-  folder, for that pin's splice and control only, the live seat untouched,
-  the folder removed after, the batches read by the arbiter first.
-- **Why:** None recorded beyond the option chosen.
-- **Supersedes:** none
 
 ### rr-j2-rig-5 — the tests that start the daemon themselves
 
