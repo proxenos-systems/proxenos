@@ -806,6 +806,28 @@ mod tests {
         }
     }
 
+    /// A row the input rule refused never reaches the uniqueness checks: a
+    /// second look-alike row would otherwise be reported as a duplicate BY
+    /// VALUE, echoing it. Two refused rows, two positional errors, nothing
+    /// else.
+    #[test]
+    fn validation_never_dedups_a_refused_row() {
+        let lookalike = "https://fsn1.relay.pr\u{43e}xenos.systems";
+        for rows in [
+            vec![
+                relay("f\u{455}n1", FSN1, None),
+                relay("f\u{455}n1", HEL1, None),
+            ],
+            vec![relay("a", lookalike, None), relay("b", lookalike, None)],
+        ] {
+            let errors = validate_relays(&rows);
+            assert_eq!(errors.len(), 2, "{errors:?}");
+            assert!(errors[0].starts_with("relay entry 1: "), "{errors:?}");
+            assert!(errors[1].starts_with("relay entry 2: "), "{errors:?}");
+            assert!(errors.iter().all(|e| e.is_ascii()), "{errors:?}");
+        }
+    }
+
     #[test]
     fn lan_only_is_an_xor() {
         // Empty without the confirmation refuses (the accidental empty

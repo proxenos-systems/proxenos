@@ -895,7 +895,10 @@ fn provision_shape_ok(from_request: bool, devices: usize, device_extras: bool) -
 
 #[cfg(test)]
 mod tests {
-    use super::{Args, check_relays, provision, provision_shape_ok, write_new_file};
+    use super::{
+        Args, ComposeArgs, check_relays, compose_request, provision, provision_shape_ok,
+        write_new_file,
+    };
 
     fn relay(name: &str, url: &str, region: Option<&str>) -> (String, String, Option<String>) {
         (
@@ -927,6 +930,43 @@ mod tests {
             relay("fsn1", "https://fsn1.relay.proxenos.systems", None),
         ])
         .unwrap();
+    }
+
+    /// `compose-request` applies the rule FIRST: a refused relay stops it
+    /// before the installed snapshot is read (it does not exist here, so a
+    /// later check would fail on the read instead) and before `--out` is
+    /// created.
+    #[test]
+    fn compose_request_refuses_a_bad_relay_before_reading_or_writing() {
+        let dir = tempfile_dir("relay-first");
+        let out = dir.join("request.json");
+        let args = ComposeArgs {
+            installed: dir.join("no-such-snapshot.bin"),
+            artifacts: None,
+            existing: vec!["00000000-0000-4000-8000-0000000000aa".to_string()],
+            new: vec![],
+            transition: false,
+            new_root: false,
+            out: out.clone(),
+            relays: vec![relay("fsn1", "https://FSN1.relay.proxenos.systems", None)],
+            lan_only: false,
+            grants: None,
+            grants_none: true,
+            installed_grants: None,
+            no_installed_grants: false,
+            mint: vec![],
+            adopt: vec![],
+        };
+        let err = compose_request(args).unwrap_err().to_string();
+        assert!(
+            err.starts_with(
+                "--relay 1: url is not in its canonical spelling; \
+                 use \"https://fsn1.relay.proxenos.systems\""
+            ),
+            "{err:?}"
+        );
+        assert!(!out.exists(), "--out was created before the relay check");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The relay input rule refuses at compose, by position, naming the fix
