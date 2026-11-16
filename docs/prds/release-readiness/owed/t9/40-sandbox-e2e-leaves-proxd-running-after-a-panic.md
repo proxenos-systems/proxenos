@@ -30,8 +30,8 @@ This item is not shown to cause the Windows runner's temp-folder growth
 
 The child is killed on every exit path of the test, panic included (a guard that kills on drop, or
 `kill_on_drop`), with a run that proves a panicking body leaves no proxd behind. The same question
-for the repository's other spawn sites that kill a child only on `Err` is the t9/38 investigation's
-lead.
+for the repository's other spawn sites that kill a child only on `Err` is part of this item: each
+is listed and given the same guard, or a reason it needs none.
 
 ## Related
 
