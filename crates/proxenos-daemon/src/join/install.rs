@@ -262,11 +262,19 @@ pub fn check_destinations(paths: &Paths, received_root: &[u8]) -> Result<()> {
     }
     // Only a regular file can be an interrupted join's record; anything else
     // there (a symlink, a directory) takes the generic refusal below.
-    if std::fs::symlink_metadata(&paths.record).is_ok_and(|m| m.file_type().is_file()) {
+    let interrupted =
+        if std::fs::symlink_metadata(&paths.record).is_ok_and(|m| m.file_type().is_file()) {
+            Some(&paths.record)
+        } else if !exists(&paths.record)? && own_first_record(&paths.record_temp)? {
+            Some(&paths.record_temp)
+        } else {
+            None
+        };
+    if let Some(present) = interrupted {
         bail!(
             "a previous join on this machine was interrupted ({} is present): run `proxd \
              leave` first, then join again",
-            paths.record.display()
+            present.display()
         );
     }
     for (path, what) in [
@@ -495,6 +503,25 @@ pub fn leave(
     now_unix: u64,
 ) -> Result<Removed> {
     let Some(bytes) = read_in_custody(&paths.record)? else {
+        // Stopped before its first record was linked: the join's own temp,
+        // judged by its content (this build's first record, nothing marked),
+        // is all it can have left, so leave removes that and nothing else.
+        let others = [
+            &paths.root,
+            &paths.snapshot,
+            &paths.root_temp,
+            &paths.snapshot_temp,
+        ];
+        if own_first_record(&paths.record_temp)?
+            && !others.iter().any(|p| exists(p).unwrap_or(true))
+        {
+            std::fs::remove_file(&paths.record_temp)
+                .with_context(|| format!("remove {}", paths.record_temp.display()))?;
+            sync_dir(&paths.record_temp)?;
+            return Ok(Removed {
+                files: vec![paths.record_temp.clone()],
+            });
+        }
         bail!(
             "this machine has no join record ({} is absent), so `proxd leave` cannot tell which \
              trust files a join installed, and removes nothing. {}",
@@ -513,6 +540,17 @@ pub fn leave(
     let root = decode_hex(&record.root_pub_hex)
         .filter(|r| r.len() == 65)
         .context("the join record's root key is malformed")?;
+    // A temp beside the record is removed only if it holds a record this
+    // build writes: a join stopped mid-rewrite. Anything else refuses first.
+    if exists(&paths.record_temp)?
+        && !read_in_custody(&paths.record_temp)?.is_some_and(|b| parse_record(&b).is_ok())
+    {
+        bail!(
+            "{} is present but is not a join record this build wrote, so `proxd leave` removes \
+             nothing. If it is not needed, move it away, then run `proxd leave` again",
+            paths.record_temp.display()
+        );
+    }
 
     // A destination the record does not mark as linked by this join is not
     // proven the join's, whatever it holds: the whole leave refuses first.
@@ -605,6 +643,14 @@ pub fn leave(
     }
     sync_dir(&paths.record)?;
     Ok(Removed { files: removed })
+}
+
+/// Whether `temp` holds the join's own FIRST record: this build's format,
+/// "installing", nothing marked. Its content, not its name, is the evidence.
+fn own_first_record(temp: &Path) -> Result<bool> {
+    Ok(read_in_custody(temp)?
+        .and_then(|b| parse_record(&b).ok())
+        .is_some_and(|r| matches!(r.state, State::Installing) && r.files.iter().all(|f| !f.linked)))
 }
 
 /// A record this build wrote: version 1, the default destinations and temps

@@ -79,8 +79,8 @@ fn names_in(dir: &Path) -> Vec<String> {
 /// After a stop at each point: a new join refuses before any change, and
 /// leave removes everything the join placed, record last; from the point the
 /// record exists on. A stop before the record exists (its temp written, not
-/// yet linked) leaves only that temp: join refuses naming it, and leave,
-/// with no record, removes nothing and names the by-hand removal. A stop
+/// yet linked) leaves only that temp, holding the join's own first record:
+/// join refuses naming it and sends the person to leave, which removes it. A stop
 /// between a destination's link and its mark leaves a file the record does
 /// not show as the join's: leave refuses, removes nothing, names the by-hand
 /// removal (never an operator's file deleted).
@@ -124,15 +124,11 @@ fn a_join_stopped_at_any_point_is_refused_again_and_cleaned_by_leave() {
             continue;
         }
         if point == Point::RecordTempWritten {
-            assert!(format!("{again:#}").contains(RECORD_TEMP), "{again:#}");
-            let err = format!("{:#}", left.unwrap_err());
-            assert!(err.contains("has no join record"), "{err}");
-            assert_eq!(
-                tree(&rig.state_dir),
-                before,
-                "no record: leave removed something"
+            // #6: the lone temp holds the join's own first record.
+            assert!(
+                format!("{again:#}").contains("run `proxd leave` first"),
+                "{again:#}"
             );
-            continue;
         }
         left.unwrap_or_else(|e| panic!("{point:?}: leave failed: {e:#}"));
         assert_eq!(
@@ -411,4 +407,88 @@ fn a_record_without_marks_claims_no_destination() {
     );
     assert!(err.contains("does not show the join placed it"), "{err}");
     assert_eq!(tree(&rig.state_dir), before);
+}
+
+/// #6: a join stopped before its first record was linked left only that
+/// record's temp, holding the join's own first record (this build's format,
+/// "installing", nothing marked): leave removes it and nothing else, and a
+/// join runs again.
+#[test]
+fn a_lone_first_record_temp_is_cleaned_by_leave() {
+    let rig = Rig::new();
+    install_stopping(&rig, Some(Point::RecordTempWritten), &mut real_link).unwrap_err();
+    let paths = Paths::new(&rig.state_dir);
+    let again = format!(
+        "{:#}",
+        check_destinations(&paths, &rig.root_pub()).unwrap_err()
+    );
+    assert!(again.contains("run `proxd leave` first"), "{again}");
+    let removed = leave(
+        &paths,
+        proxenos_mesh_cert::VerifierPolicy::AllowDevSoftware,
+        crate::join::now_unix(),
+    )
+    .expect("leave cleans the stranded temp");
+    assert_eq!(removed.files, vec![paths.record_temp.clone()]);
+    install_stopping(&rig, None, &mut real_link).expect("a join after leave");
+}
+
+/// #6: a lone temp at the record's temp name that is NOT the join's first
+/// record (here, not a record at all) is never removed: leave refuses with
+/// the by-hand removal, and the join refuses as for any present file.
+#[test]
+fn a_lone_record_temp_that_is_not_the_joins_is_left() {
+    let rig = Rig::new();
+    let paths = Paths::new(&rig.state_dir);
+    std::fs::write(&paths.record_temp, b"someone else's").unwrap();
+    let before = tree(&rig.state_dir);
+    let again = format!(
+        "{:#}",
+        check_destinations(&paths, &rig.root_pub()).unwrap_err()
+    );
+    assert!(again.contains("already present"), "{again}");
+    let err = format!(
+        "{:#}",
+        leave(
+            &paths,
+            proxenos_mesh_cert::VerifierPolicy::AllowDevSoftware,
+            crate::join::now_unix(),
+        )
+        .unwrap_err()
+    );
+    assert!(err.contains("has no join record"), "{err}");
+    assert_eq!(tree(&rig.state_dir), before);
+}
+
+/// #6, every record write: a temp beside an existing record is removed by
+/// leave only when it holds a record this build writes (a join stopped
+/// mid-rewrite); anything else refuses the whole leave first.
+#[test]
+fn a_temp_beside_the_record_is_judged_by_its_content() {
+    let rig = Rig::new();
+    install_stopping(&rig, None, &mut real_link).unwrap();
+    let paths = Paths::new(&rig.state_dir);
+    let leave_now = || {
+        leave(
+            &paths,
+            proxenos_mesh_cert::VerifierPolicy::AllowDevSoftware,
+            crate::join::now_unix(),
+        )
+    };
+    std::fs::write(&paths.record_temp, b"someone else's").unwrap();
+    let before = tree(&rig.state_dir);
+    let err = format!("{:#}", leave_now().unwrap_err());
+    assert!(
+        err.contains("is not a join record this build wrote"),
+        "{err}"
+    );
+    assert_eq!(
+        tree(&rig.state_dir),
+        before,
+        "a refused leave removed something"
+    );
+    std::fs::copy(&paths.record, &paths.record_temp).unwrap();
+    let removed = leave_now().expect("a temp holding the join's record is removed");
+    assert!(removed.files.contains(&paths.record_temp), "{removed:?}");
+    assert!(!paths.record_temp.exists() && !paths.record.exists());
 }
