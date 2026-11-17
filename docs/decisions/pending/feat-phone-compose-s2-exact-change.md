@@ -1,5 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-859-decode-comment-1 | 2026-11-17 | Operator: the request decode's comment, which still says its key rules pre-validate what the certificate mint enforces, is left as it stands in this PR, and that is said: owed t9/48 notes it and rewords it with its fix, and the PR lists it as a known gap. [§](#rr-859-decode-comment-1--the-decode-comment-is-left-and-said-so) |
+| rr-t948-blocking-1 | 2026-11-17 | Operator: owed t9/48 (a request carrying a capability key the certificate shim refuses is approved, then fails at sign) blocks nothing. [§](#rr-t948-blocking-1--owed-t948-blocks-nothing) |
 | rr-859-guard-2 | 2026-11-16 | Operator: approved by name the guard script's entries for the mint comment's second rewording: the signing engine file's new blob listed against the beta branch's base and main's, both citing the commit that holds it, with the earlier entries for the first rewording kept as history. [§](#rr-859-guard-2--the-guard-entries-for-the-second-rewording) |
 | rr-859-note-2 | 2026-11-16 | Operator: approved, word for word, one sentence added to each of the eight dated notes in the closed byzantion phases, after the note's key-removal refusal: a request can still drop a key by removing the member and re-adding its endpoint as a new member, warned within one request and not across two (owed t9/51). [§](#rr-859-note-2--the-byzantion-notes-name-the-re-add-path) |
 | rr-859-comment-2 | 2026-11-16 | Operator: approved by name replacing the last three lines of the signing engine's mint comment (rr-859-comment-1) with five that say the request's decode checks a present key's form and refuses one equal to its member's endpoint or repeated across members, but does not run the shim's own checks; no code changes. [§](#rr-859-comment-2--the-mint-comment-reworded-again) |
@@ -65,6 +67,26 @@
 | rr-keyless-g-1 | 2026-11-14 | Operator: the new-member row shows a short form of a new member's capability key in the first PR, rather than stating the gap as a limit. [§](#rr-keyless-g-1--a-new-members-row-shows-its-keys-short-form) |
 | rr-keyless-e-1 | 2026-11-14 | Operator: an empty capability key becomes absent at construction, in the request type's initializers and decoders, so "no key" has one spelling. [§](#rr-keyless-e-1--an-empty-key-becomes-absent-at-construction) |
 | rr-keyless-b-1 | 2026-11-14 | Operator: the phone refuses a request that removes an existing member's capability key, at import and again at signing, rather than rendering the removal. [§](#rr-keyless-b-1--removing-a-members-capability-key-is-refused) |
+
+### rr-859-decode-comment-1 — the decode comment is left, and said so
+
+- **Date:** 2026-11-17
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The outside review noted that the request decode's comment, in a guarded signing file this PR does not change, still says its key rules pre-validate on the phone what the certificate mint enforces; owed t9/48 shows that is not so for a key the certificate shim refuses. Is the comment reworded in this PR, or left?
+- **Decision:** Left: the file is not touched. Owed t9/48 gains a sentence that the comment is still inaccurate and is reworded by that item's fix, its Close says so, and the PR lists it as a known gap.
+- **Why:** The reason the arbiter put to the operator: rewording it would need a new guard entry and a re-run of that file's proofs, for a comment that t9/48's fix, which adds a check at the same spot, rewrites anyway. The operator gave none of their own.
+- **Supersedes:** none
+
+### rr-t948-blocking-1 — owed t9/48 blocks nothing
+
+- **Date:** 2026-11-17
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Owed t9/48 was filed with the arbiter's default Blocking line, None, which the operator could set. Does it block anything?
+- **Decision:** None: t9/48 blocks no gate or release. Its Blocking line now cites this ruling instead of the arbiter's default.
+- **Why:** The arbiter gave no reason beyond the item's own facts: a request with such a key fails closed, and its fix is a line in a guarded signing file, which needs the operator's approval by name. The operator gave none of their own.
+- **Supersedes:** none
 
 ### rr-859-guard-2 — the guard entries for the second rewording
 

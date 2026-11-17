@@ -25,7 +25,9 @@ compose S2's PR 1 cites 38 such runs this way.
 ## Bounds
 
 - The verdict itself is not weakened: each script stops with an instrument error on zero
-  selected, a skip, or counts that disagree with the exit status, before any verdict.
+  selected, or counts that disagree with the exit status, before any verdict, and
+  `discriminate-ios.sh` also on a skip. `discriminate-doc.sh` does not read libtest's ignored
+  count, so an ignored doctest is neither refused nor counted.
 - What is missing is the counts in the recorded verdict, so a reader (or a metric) can check a
   citation's counts without opening the log.
 
@@ -33,10 +35,13 @@ compose S2's PR 1 cites 38 such runs this way.
 
 Once panoptest can take a script's own counts into its verdict, rewire both suites and their
 table suites (`[suite.discriminate-ios-table]`, `[suite.discriminate-doc-table]`) to use it,
-and check that the recorded counts equal the script's `selected N, failed M` line. This item
-exists so that the rewiring is not forgotten when the tool gains the mechanism.
+and check that the recorded counts equal the script's `selected N, failed M` line.
+The fix also makes `discriminate-doc.sh` read libtest's ignored count and refuse a skip, as
+`discriminate-ios.sh` does.
+This item exists so that the rewiring is not forgotten when the tool gains the mechanism.
 
 ## Close
 
 Closes when a discriminate-ios and a discriminate-doc run each record their counts in the
-verdict, equal to the script's line, and both table suites pin that.
+verdict, equal to the script's line, and both table suites pin that, and a discriminate-doc
+run that selects an ignored doctest stops with an instrument error.
