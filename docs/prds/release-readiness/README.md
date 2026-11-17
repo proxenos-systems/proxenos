@@ -240,6 +240,16 @@ outside user reaches runs a build that holds it.
   they wrap. Until the phone check: VoiceOver on the approval screen is
   unchecked.
 
+- **DIST-14** `owed/release-readiness/t13/85` holds, before any outside
+  tester's mesh is composed, hand-held first testers included: the
+  coordinator's capability key is made and destroyed on the tester's own
+  machine and never reaches a company machine. It does not gate internal
+  testing or W3 (rr-compose-path-3; listed by rr-owed-dist-lines-1117-1).
+- **DIST-15** `owed/release-readiness/t13/98` is done, before any outside
+  tester gets a build: the root app's keychain service string is renamed.
+  The method is the operator's, posed in the item (rr-root-keychain-name-1;
+  listed by rr-owed-dist-lines-1117-1).
+
 Not on this list: `owed/release-readiness/t13/69` (Gate RELEASE; external
 TestFlight proceeds on the premise that TestFlight is outside Texas SB
 2420, a premise counsel is to confirm under

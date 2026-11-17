@@ -1,10 +1,21 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-owed-dist-lines-1117-1 | 2026-11-17 | Operator: two lines are added to the release plan's outside-distribution list, DIST-14 for owed t13/85 and DIST-15 for owed t13/98, each recording the rule its item's Blocking line already states. [§](#rr-owed-dist-lines-1117-1--two-outside-distribution-lines-for-t1385-and-t1398) |
 | rr-owed-groups-1117-1 | 2026-11-17 | Operator: grouping several owed items into one future waits for the release-readiness close, where it is decided (or reconsidered); the operator expects it to be possible. [§](#rr-owed-groups-1117-1--grouping-owed-items-into-futures-waits-for-the-close) |
 | rr-owed-values-1117-1 | 2026-11-17 | Operator: "None" and "after 1.0" stay two separate Blocking values. [§](#rr-owed-values-1117-1--none-and-after-10-stay-two-values) |
 | rr-owed-t13-27-1117-1 | 2026-11-17 | Operator: owed t13/27 keeps Gate RELEASE; its fix is an opt-in control in the app's recipe editor, and the editor shows a warning (an icon with hover text) when it is set, that it can let a sandbox reach the local network. [§](#rr-owed-t13-27-1117-1--t1327-keeps-gate-release-and-the-control-warns) |
 | rr-owed-bulk-1117-1 | 2026-11-17 | Operator: the triage's "after 1.0" and "None" proposals are approved, with two changes: owed t9/43 becomes Gate RELEASE, closed by the per-source cap in the relay door's build; owed t13/99 is fixed before the next tester disk image. [§](#rr-owed-bulk-1117-1--the-after-10-and-none-proposals-are-approved-with-two-changes) |
 | rr-owed-gates-1117-1 | 2026-11-17 | Operator: the 32 newly gating rows of the owed triage (28 Gate RELEASE, 4 before public launch) are approved as proposed. [§](#rr-owed-gates-1117-1--the-32-newly-gating-rows-are-approved) |
+
+### rr-owed-dist-lines-1117-1 — two outside-distribution lines for t13/85 and t13/98
+
+- **Date:** 2026-11-17
+- **Decided by:** operator, first-hand in the arbiter's tab
+- **Status:** in force
+- **Question:** Owed t13/85 and t13/98 keep gates on outside testers that no line of the release plan's "Before outside distribution" list names. Add a line for each to that list, or state in each item why it is not on it?
+- **Decision:** Add the lines. DIST-14 records t13/85's rule (no outside tester's mesh is composed unless the coordinator's capability key is made and destroyed on the tester's own machine and never reaches a company machine) and DIST-15 records t13/98's (no outside tester gets a build before the root app's keychain service string is renamed). Each restates its item's Blocking line; nothing else in the list changes.
+- **Why:** None given beyond the decision.
+- **Supersedes:** none
 
 ### rr-owed-groups-1117-1 — grouping owed items into futures waits for the close
 
