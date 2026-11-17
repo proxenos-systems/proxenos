@@ -477,9 +477,11 @@ enum CeremonyEngine {
         // user "operator", role "member", chain_depth 1, not_before 0,
         // a fresh validity window per re-mint; a cert carries the member's
         // capability key in the tag-9 slot, or an empty slot for a member
-        // that holds none. The decode checks only that a present key is 32
-        // bytes of hex; the shim's own checks can still refuse one here,
-        // and the sign then fails with the shim's error.
+        // that holds none. The request's decode checks a present key's form
+        // (32 bytes of hex) and refuses one equal to its member's endpoint
+        // or repeated across members. It does not run the shim's own
+        // checks, which can still refuse a key here; the sign then fails
+        // with the shim's error.
         let issuer = signer.publicKeyX963
         let notAfter = UInt64(now.timeIntervalSince1970) + validitySeconds
         var encodedCerts: [Data] = []
