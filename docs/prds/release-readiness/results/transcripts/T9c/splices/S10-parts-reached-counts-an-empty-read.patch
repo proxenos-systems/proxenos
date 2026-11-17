@@ -1,0 +1,13 @@
+diff --git a/tools/review/report.py b/tools/review/report.py
+index b15b0f44..407c5be0 100644
+--- a/tools/review/report.py
++++ b/tools/review/report.py
+@@ -475,7 +475,7 @@ def credited_headers(messages, workspace="", pr="", parts=None, notes=None):
+         # D: the parts whose Reads returned lines, the test F5's count uses
+         # (index.txt is not a part); P: every part.
+         part_files = [f for _, ps in parts or [] for f, _ in ps]
+-        reached = sum(1 for f in part_files if diff_dir and got.get(os.path.join(diff_dir, f)))
++        reached = sum(1 for f in part_files if diff_dir and os.path.join(diff_dir, f) in got)
+         notes.append(f"{len(in_dir)} Reads of {DIFF_DIR} seen ({reached} of {len(part_files)} parts), "
+                      f"{len(by_parts)} files credited by them")
+     return seen

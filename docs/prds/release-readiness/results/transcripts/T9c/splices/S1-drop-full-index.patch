@@ -1,0 +1,13 @@
+diff --git a/tools/review/report.py b/tools/review/report.py
+index b15b0f44..3d751e57 100644
+--- a/tools/review/report.py
++++ b/tools/review/report.py
+@@ -192,7 +192,7 @@ def pinned_parts(workspace, base, sha):
+     # at one width and recomputed at the other differs at that line, and
+     # nothing is credited (#859's two runs: "unread: 24", "unread: 26").
+     flags = ("-c", "core.quotePath=false", f"--attr-source={EMPTY_TREE}", "diff", "--no-ext-diff", "--no-textconv",
+-             "--no-color", "--full-index", "--src-prefix=a/", "--dst-prefix=b/", "--ignore-submodules=none",
++             "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--ignore-submodules=none",
+              "--submodule=short")
+     # One name per line: core.quotePath=false still C-quotes a name holding a
+     # newline, tab, quote or backslash, so "\n" never splits one.

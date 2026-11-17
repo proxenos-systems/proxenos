@@ -5195,6 +5195,79 @@ mac-dev, suite `discriminate-ee`, on the review re-run's fix.)*
   - **Merged is not deployed:** a host deletes nothing until it runs this build; its
     `retention_sweep` line at start shows it. Production: the future/0325 redeploy.
 
+*Close texts (2026-11-17, release-readiness/T9c — the referenced form, as T13q's block above:
+the item below is indexed by `results/T9c.jsonl`, registered in
+`results/evidence-registry.json`, and its cited runs' verdicts are
+`results/transcripts/T9c/evidence/verdicts.jsonl`. Branch `fix/review-checker-full-index` from
+main 1b6d51ec, PR #861; the code head is 03c3e9b5 (the fix 10a77610 and #861's first review
+round). A later commit, b27608e3, changes only comments in `report.py` and `test_report.py`,
+checked by comparing both files' syntax trees and by the suite at Ran 92 OK; the batch at
+03c3e9b5 stands for it. The record's rev, named in the record, is the CI-accepted head that
+carries this block. The item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev,
+suite `report-step-table` (expect pass), so a splice reads VIOLATED and the control MET, the
+reverse of the `discriminate` suites; panoptest's own exit is 2 and 0, the suite's (`tool_exit`) 1
+and 0. WEAK BY CONSTRUCTION: the generic parser stores no counts, so each run's "Ran N" and
+failing tests are read from its raw stderr, in `results/transcripts/T9c/splices/BATCH.md`.
+Predictions were frozen twice, by the builder and by a fresh blind subagent, and recorded by a
+separate verifier session before the first run; both copies are in
+`results/transcripts/T9c/predictions/`. Splices were authored by the building session.)*
+
+- **owed/release-readiness/t9/52 — the PR review's coverage check credits a changed file whatever git's hash width at the write and at the check**
+  - **What shipped** (10a77610, 03c3e9b5): `tools/review/report.py`'s `pinned_parts` diffs with
+    `--full-index`, so the per-file diffs written before the session and those recomputed for
+    credit after it are byte-identical whatever the repository's object count. A log-only
+    diagnostic, numbers only, printed to stderr right after the credit step (so a raise on the
+    posting path keeps it) and never in a posted comment: for a file no channel credited whose
+    per-file diff had a Read, `part NNNN-K: first mismatching line N` for each Read part not
+    covered, and `file NNNN: K of P parts never Read` for its never-Read parts; and on every run
+    `N Reads of .review-diffs seen (D of P parts), M files credited by them`, where D counts the
+    parts whose Reads returned lines and M the files the per-file channel credited. Fork and
+    sub-session crediting, the `moved`/`cd` tracking, the header channel and the workflow file
+    are unchanged.
+  - **The pins, proved to discriminate** (`report-step-table`, mac-dev, head 03c3e9b5): control
+    `20261117-100416Z-43922-000000` MET, Ran 92, OK. Splices, each VIOLATED with Ran 92 and no
+    error: S1 (`851d11a0`: `--full-index` dropped) `20261117-100419Z-44393-000000`, 2 failed
+    (the width test and `test_big_diffs_split_into_whole_line_parts`); S2 (`3249f825`: the part
+    line carries the path) `20261117-100422Z-44845-000000`, 1 failed (the diagnostic test); S3
+    (`bd37c4fd`: main does not print the notes) `20261117-100425Z-45288-000000`, 1 failed (the
+    summary-line test); S4 (`b2efdea0`: the per-file credits never join the credited set)
+    `20261117-100428Z-45741-000000`, 6 failed, named in BATCH.md; S5 (`c554f89e`: the notes
+    appended to the status comment) `20261117-100431Z-46234-000000`, 1 failed (the summary-line
+    test); S8 (`011bd195`: the notes printed after the posting path)
+    `20261117-100440Z-47584-000000`, 1 failed (the summary-line test's raise case); S9
+    (`6d646437`: never-Read parts listed one by one) `20261117-100443Z-48040-000000`, 2 failed
+    (the diagnostic and summary-line tests); S10 (`847641bd`: a Read that returned nothing counted
+    as a part reached) `20261117-100446Z-48515-000000`, 1 failed (the summary-line test). Every
+    failing set equals both frozen copies. An earlier batch on 10a77610's code (S6 and S7 at
+    d1360be2, the same `tools/`) gave the same failing sets for S1 and S3 to S7 and one more for
+    S2; it is superseded by this one (BATCH.md).
+  - **A file never Read, or Read only in part, stays uncredited, proved:** S6 (`eede3951`: a short
+    Read covers) `20261117-100434Z-46679-000000`, 1 failed: this PR's width-test assertion; the
+    pre-existing `test_a_partial_cover_credits_nothing` passes under it (its partial Read
+    mismatches inside the returned range). S7 (`e03e1a8f`: a never-Read part covers)
+    `20261117-100437Z-47129-000000`, 10 failed, named in BATCH.md.
+  - **The replay of #859's two uncertified delta runs** (43989830766 and 44002451472; in
+    `results/transcripts/T9c/replay/`: credited paths, counts, line numbers and the rewritten
+    `index` lines' hashes, no session text): their logged messages, through
+    the fixed checker, credit 0 files of 24 and 0 of 26: the Reads hold 7-wide `index` lines and
+    the fix recomputes full ones, so the fix cannot retro-certify those runs. A SYNTHESIZED copy,
+    in which only each Read part's `index` line is rewritten to its full hashes (4 and 5 lines,
+    nothing else), credits 3 and 4 files through the fixed checker and 0 and 0 through the
+    unfixed one. The two message files are the review sessions' transcripts: they are NOT in the
+    tree, are kept only on mac-dev, and will be deleted before the public flip, so their cited
+    hashes cannot be re-checked from the repository. The width and byte figures the item states
+    are reproduced in `results/transcripts/T9c/provenance.md`.
+  - **Not established:** what changed the width on the runner (a fetch of main after the write
+    step shows the mechanism in simulation; the run kept no artifact), and how many files those
+    sessions read (the console log holds their first 18 messages only).
+  - **Not yet proved live:** #859's certified `/review` delta, the first live proof, has not run;
+    it runs after this merges.
+  - **Deviations:** the summary line is not the item's text "N Reads of .review-diffs seen, M
+    files credited": it gained "by them" (M counts only the per-file channel; the arbiter's
+    wording) and "(D of P parts)" (how much was read; #861's first review), and never-Read parts
+    are counted in one line per file instead of listed (the same review). The diagnostic fires
+    for a file with any Read part that no channel credited, #859's own case included.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record
