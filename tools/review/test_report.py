@@ -37,8 +37,13 @@
 #     (decode it with replacement → one file's diff credits two names) and
 #     the status says why (drop the reason → it reads as merely unread); the
 #     header format is pinned in the flags (drop them → a host's
-#     `diff.noprefix` breaks every header check); the pinned diff is read
-#     with newline="" (universal newlines → a lone CR shifts later anchors);
+#     `diff.noprefix` breaks every header check); the parts carry full
+#     `index` hashes (drop `--full-index` → parts written at one abbreviation
+#     width and recomputed at another credit nothing, #859's runs); the
+#     coverage diagnostic names a part and a line number only, and its
+#     summary line reaches the run log, never the status comment; the pinned
+#     diff is read with newline="" (universal newlines → a lone CR shifts
+#     later anchors);
 #   - anchors: a line outside every hunk is unanchorable (remove the hunk
 #     check → it would be posted and GitHub would 422 the whole review); an
 #     added `++ ` line keeps its file, a spaced name loses git's TAB;
@@ -305,6 +310,57 @@ class PerFileDiffs(unittest.TestCase):
 
     def test_without_the_recomputed_parts_nothing_credits(self):
         self.assertEqual(self.credited([(".review-diffs/0001-1.diff", self.shown(self.DOC))], parts=None), set())
+
+    PART_NOTE = re.compile(r"part \d{4}-\d+: first mismatching line \d+")
+    SUMMARY = re.compile(r"\d+ Reads of \.review-diffs seen, \d+ files credited by them")
+
+    def test_the_diagnostic_names_a_part_and_a_line_number_only(self):
+        secret = "diff --git a/secret/name.md b/secret/name.md\nindex 1..2 100644\n+SECRET TEXT\n+more\n"
+        parts = self.PARTS + [("secret/name.md", [("0003-1.diff", secret)])]
+        notes = []
+        reads = [(".review-diffs/0001-1.diff", self.shown(self.DOC)),  # credited: no note
+                 (".review-diffs/0002-1.diff", self.shown(self.PARTS[1][1][0][1])),  # part 2 never Read
+                 (".review-diffs/0003-1.diff", self.shown(secret.replace("+more", "+other")))]
+        messages = []
+        for i, (path, body) in enumerate(reads):
+            messages += msg("Read", {"file_path": path}, body, f"r{i}")
+        self.assertEqual(report.credited_headers(messages, self.WS, "5", parts, notes), {"doc.md"})
+        self.assertEqual(notes[:-1], ["part 0002-2: first mismatching line 1", "part 0003-1: first mismatching line 4"])
+        for n in notes[:-1]:
+            self.assertRegex(n, f"^{self.PART_NOTE.pattern}$")
+            for text in ("big.rs", "secret", "SECRET", "more", "other", "+"):
+                self.assertNotIn(text, n)
+        # A file none of whose parts was Read gets no line: its absence is
+        # already the status comment's list.
+        notes = []
+        report.credited_headers([], self.WS, "5", parts, notes)
+        self.assertEqual(notes, ["0 Reads of .review-diffs seen, 0 files credited by them"])
+
+    def test_the_summary_line_is_numbers_only_and_reaches_only_the_log(self):
+        notes = []
+        reads = [(f"{self.WS}/.review-diffs/0001-1.diff", self.shown(self.DOC)),
+                 (".review-diffs/index.txt", "1\t0001-1.diff\tdoc.md"),
+                 ("doc.md", "1\ta"), (".review-diffs/0002-1.diff", self.shown(self.PARTS[1][1][0][1]))]
+        messages = []
+        for i, (path, body) in enumerate(reads):
+            messages += msg("Read", {"file_path": path}, body, f"r{i}")
+        report.credited_headers(messages, self.WS, "5", self.PARTS, notes)
+        self.assertEqual(notes[-1], "3 Reads of .review-diffs seen, 1 files credited by them")
+        self.assertRegex(notes[-1], f"^{self.SUMMARY.pattern}$")
+        # Through main: in the step's output, never in the status comment.
+        with tempfile.TemporaryDirectory() as tmp:
+            args = run_files(tmp, CLEAN_RESULT)
+            exec_file, status = args[1], args[-1]
+            json.dump(json.load(open(exec_file)) + messages, open(exec_file, "w"))
+            out = io.StringIO()
+            with mock.patch.object(report, "pinned_parts", return_value=self.PARTS), contextlib.redirect_stdout(out):
+                report.main(args + ["--workspace", self.WS])
+            lines = out.getvalue().split("\n")
+            self.assertIn("3 Reads of .review-diffs seen, 1 files credited by them", lines)
+            self.assertIn("part 0002-2: first mismatching line 1", lines)
+            body = open(status).read()
+            self.assertNotIn("Reads of", body)
+            self.assertNotIn("mismatching", body)
 
     def test_a_binary_stanza_counts_only_for_a_binary_diff(self):
         # The PR's `*.md -diff`: a plain diff prints the header and the stanza.
@@ -1175,7 +1231,8 @@ class WriteDiffs(unittest.TestCase):
         self.assertGreater(len(parts), 1)
         self.assertTrue(all(len(t.encode()) <= report.PART_BYTES and t.endswith("\n") for _, t in parts))
         self.assertEqual("".join(t for _, t in parts),
-                         self.git("--literal-pathspecs", "diff", f"{self.base}..{self.sha}", "--", "big.txt") + "\n")
+                         self.git("--literal-pathspecs", "diff", "--full-index", f"{self.base}..{self.sha}", "--",
+                                  "big.txt") + "\n")
         i = [n for n, _ in report.pinned_parts(self.ws, self.base, self.sha)].index("big.txt") + 1
         self.assertEqual([n for n, _ in parts], [f"{i:04d}-{k}.diff" for k in range(1, len(parts) + 1)])
 
@@ -1190,6 +1247,39 @@ class WriteDiffs(unittest.TestCase):
             messages += msg("Read", {"file_path": os.path.join(d, name)}, body, f"r{i}")
         parts = report.pinned_parts(self.ws, self.base, self.sha)
         self.assertEqual(report.credited_headers(messages, self.ws, "5", parts), {n for n, _ in parts})
+
+    def test_parts_written_at_one_hash_width_credit_when_recomputed_at_another(self):
+        # #859: the parts were written with 7-character `index` hashes and
+        # recomputed with 8 (the object count changed between the steps), so
+        # every Read failed at that line and nothing was credited.
+        def width(w):
+            return mock.patch.dict(os.environ, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.abbrev",
+                                   GIT_CONFIG_VALUE_0=str(w))
+        # The knob does move git's own width here, so the case is real.
+        index = lambda: re.search(r"(?m)^index \S+", self.git("diff", f"{self.base}..{self.sha}", "--", "doc.md"))[0]
+        with width(7):
+            short = index()
+        with width(8):
+            self.assertNotEqual(index(), short)
+        with width(7):
+            report.write_diffs(self.ws, self.base, self.sha)
+        d = os.path.join(self.ws, report.DIFF_DIR)
+        def read(name, i, cut=0):
+            lines = open(os.path.join(d, name), encoding="utf-8").read().split("\n")
+            body = "\n".join(f"{n}\t{l}" for n, l in enumerate(lines[:len(lines) - cut], 1))
+            return msg("Read", {"file_path": os.path.join(d, name)}, body, f"r{i}")
+        with width(8):
+            parts = report.pinned_parts(self.ws, self.base, self.sha)
+        every = [f for _, ps in parts for f, _ in ps]
+        messages = [m for i, f in enumerate(every) for m in read(f, i)]
+        self.assertEqual(report.credited_headers(messages, self.ws, "5", parts), {n for n, _ in parts})
+        # At full width, a file never Read, or Read short of its last line,
+        # is still not credited.
+        unread, short_read = every[0], every[1]
+        messages = [m for i, f in enumerate(every) if f != unread for m in read(f, i, cut=2 if f == short_read else 0)]
+        names = {f: n for n, ps in parts for f, _ in ps}
+        self.assertEqual(report.credited_headers(messages, self.ws, "5", parts),
+                         {n for n, _ in parts} - {names[unread], names[short_read]})
 
     def test_an_old_git_fails_closed(self):
         real = report.git_bytes

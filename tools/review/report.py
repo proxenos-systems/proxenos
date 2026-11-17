@@ -186,8 +186,14 @@ def pinned_parts(workspace, base, sha):
     # `Submodule …` stanza with no `diff --git` header).
     # `--ignore-submodules=none`: the PR's own .gitmodules can say `ignore =
     # all`, which would drop a gitlink change from every listing.
+    # `--full-index`: an `index <a>..<b>` line's abbreviated width is chosen
+    # from the repository's object count, which can change between the write
+    # and the check in one job (a later fetch). Abbreviated, each part read
+    # at one width and recomputed at the other differs at that line, and
+    # nothing is credited (#859's two runs: "unread: 24", "unread: 26").
     flags = ("-c", "core.quotePath=false", f"--attr-source={EMPTY_TREE}", "diff", "--no-ext-diff", "--no-textconv",
-             "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--ignore-submodules=none", "--submodule=short")
+             "--no-color", "--full-index", "--src-prefix=a/", "--dst-prefix=b/", "--ignore-submodules=none",
+             "--submodule=short")
     # One name per line: core.quotePath=false still C-quotes a name holding a
     # newline, tab, quote or backslash, so "\n" never splits one.
     shown = git_bytes(workspace, *flags, "--name-only", rng).decode(errors="replace").split("\n")[:-1]
@@ -365,14 +371,30 @@ def covers(text, got):
     return all(line.rstrip("\r") in got.get(n, ()) for n, line in enumerate(lines, 1))
 
 
-def credited_headers(messages, workspace="", pr="", parts=None):
+def first_mismatch(text, got):
+    """The number of the first line of `text` the Reads in `got` did not
+    return as written, or 0 when they returned every line (covers' test)."""
+    lines = text.split("\n")
+    if text.endswith("\n"):
+        lines.pop()
+    return next((n for n, line in enumerate(lines, 1) if line.rstrip("\r") not in got.get(n, ())), 0)
+
+
+def credited_headers(messages, workspace="", pr="", parts=None, notes=None):
     """The changed files the session read: by a `diff --git` header a credited
     command printed, walked in order, or by Reads covering every part of the
     file's per-file diff (`parts`, from pinned_parts; None: that channel is
     off and no binary stanza counts). `moved` is set when a call that moves
     the directory is ISSUED (a failed one may have moved before failing: `cd x
     && false`) unless the CLI REFUSED it (it never ran), and cleared only by a
-    successful call that starts from the workspace and moves nowhere else."""
+    successful call that starts from the workspace and moves nowhere else.
+
+    `notes`, when a list, gets the run log's diagnostic lines, numbers only
+    (no path, no diff text: the log of a public repository's run is public):
+    for each file not credited although some part of its per-file diff was
+    Read, each part not covered with its first mismatching line; then how
+    many Reads of the per-file diffs there were and how many files they
+    credited."""
     binary = {name: any(BINARY_STANZA.search(t) for _, t in ps) for name, ps in parts or []}
     seen, saved, uses, moved = set(), set(), {}, False
     reads = []
@@ -423,9 +445,23 @@ def credited_headers(messages, workspace="", pr="", parts=None):
         if isinstance(path, str) and workspace:
             read_lines(body, got.setdefault(os.path.normpath(os.path.join(workspace, path)), {}))
     diff_dir = os.path.normpath(os.path.join(workspace, DIFF_DIR)) if workspace else None
+    by_parts = set()
     for name, ps in parts or []:
         if diff_dir and all(covers(t, got.get(os.path.join(diff_dir, f), {})) for f, t in ps):
-            seen.add(name)
+            by_parts.add(name)
+    seen |= by_parts
+    if notes is not None:
+        for name, ps in (parts or []) if diff_dir else []:
+            if name in seen or not any(got.get(os.path.join(diff_dir, f)) for f, _ in ps):
+                continue
+            for f, t in ps:
+                n = first_mismatch(t, got.get(os.path.join(diff_dir, f), {}))
+                if n:
+                    # `f` is this script's own name for the part (NNNN-K.diff).
+                    notes.append(f"part {f.removesuffix('.diff')}: first mismatching line {n}")
+        n_reads = sum(1 for path, _ in reads if diff_dir and isinstance(path, str)
+                      and os.path.dirname(os.path.normpath(os.path.join(workspace, path))) == diff_dir)
+        notes.append(f"{n_reads} Reads of {DIFF_DIR} seen, {len(by_parts)} files credited by them")
     return seen
 
 
@@ -921,7 +957,8 @@ def main(argv=None, run=None):
         except (OSError, RuntimeError, subprocess.CalledProcessError) as e:
             # Fails closed: no per-file diff credits, no binary stanza counts.
             print(f"::warning::Could not recompute the per-file diffs: {git_error(e)}")
-    seen = credited_headers(messages, a.workspace, a.pr, parts)
+    notes = []
+    seen = credited_headers(messages, a.workspace, a.pr, parts, notes)
     unseen = [f for f in expected if f not in seen or f in uncreditable]
     for f in sorted(uncreditable):
         print(f"::notice::{sanitize(f)!r}: the name is not valid UTF-8, so this file can never certify.")
@@ -955,6 +992,10 @@ def main(argv=None, run=None):
         posted = anchorable
         print(json.dumps(review_payload(anchorable, a.sha, a.run_id, what_short), indent=2))
     unanchorable += failed
+    # The coverage diagnostic goes to the run log only, never into a posted
+    # comment; after the dry run's payload, which a reader parses from the top.
+    for line in notes:
+        print(line)
 
     found = f"{len(posted)} inline finding(s)"
     if unanchorable:
