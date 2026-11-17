@@ -958,8 +958,8 @@ are is open (§Size).
   alternative: printed lines to paste, which stay (the step still prints them, and the
   seat's first build ships exactly that).
 - **Status:** every choice picked by the operator on 2026-11-15 (`‹cf: ruling ids›`),
-  among the proposed options; the wording is still PROPOSED and returns to the operator by
-  name after the outside reviewer reads this fold. It replaces this plan's
+  among the proposed options; the wording was approved by name the same day, at
+  `e1196670` (`‹cf: ruling id›`). It replaces this plan's
   first form, in which the join step was a second writer of `config.toml`. The operator
   sent that form back with a direction (`‹cf: ruling id›`): the join writes a small file
   of its own beside the root key and the member list; the daemon reads it under
@@ -985,7 +985,8 @@ are is open (§Size).
   (2026-11-14); no path this plan cites differs between the two (`git diff --stat`).
 
 **Choices in this plan, each picked by the operator on 2026-11-15.** A pick selects among
-the proposed options; it approves no sentence, and the wording returns by name. The text
+the proposed options; it approves no sentence. The wording returned, and was approved by
+name the same day. The text
 is written for the selected answers. Every option not selected stays below, marked so,
 for the record. A and B had complete alternative wording; C2 and D's `mesh/` alternative
 were directions, not approval-ready variants. E and G are the base contract above; F and
