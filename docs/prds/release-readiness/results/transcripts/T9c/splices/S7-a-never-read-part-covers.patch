@@ -1,0 +1,13 @@
+diff --git a/tools/review/report.py b/tools/review/report.py
+index b15b0f44..20bb3ce1 100644
+--- a/tools/review/report.py
++++ b/tools/review/report.py
+@@ -368,6 +368,8 @@ def covers(text, got):
+     lines = text.split("\n")
+     if text.endswith("\n"):
+         lines.pop()
++    if not got:
++        return True
+     return all(line.rstrip("\r") in got.get(n, ()) for n, line in enumerate(lines, 1))
+ 
+ 

@@ -1,0 +1,5 @@
+Reads of parts seen: 4; index lines rewritten: 4
+  message 8: 0001-1.diff: 1 line(s)
+  message 10: 0002-1.diff: 1 line(s)
+  message 12: 0003-1.diff: 1 line(s)
+  message 14: 0004-1.diff: 1 line(s)
