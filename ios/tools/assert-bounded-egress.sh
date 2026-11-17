@@ -143,6 +143,11 @@ APPROVED_CHANGES=(
   # 77d8da51 entries above stay as history and no longer match.
   "$APP_DIR/CeremonyEngine.swift 2e0c762445555a9cebc9e5710e95a155dc511a02 694ccf8b0f7b5f4c7efbd4c977b9960b923e1622 8aed2581e52ecc9934bfab5e78e545b9b96b98eb"
   "$APP_DIR/CeremonyEngine.swift d996a624f3215002fafb4acb7a46c7554aff4c9b 694ccf8b0f7b5f4c7efbd4c977b9960b923e1622 8aed2581e52ecc9934bfab5e78e545b9b96b98eb"
+  # 0dd2eb22 (approved): the request decode runs mint's relay input rule
+  # through the shim. The request file is also listed against main's blob.
+  "$APP_DIR/MeshCertFFI.swift 11808097e262a26bbffcda5256a47673056ae878 d156d9b6ba38f2601c415c2438c5f2c729b4b10e 0dd2eb2288d7797684c82b7f553b8b1264c7bf51"
+  "$APP_DIR/CeremonyRequest.swift 2252f1adc7f08fb46873d1b3223896cfdc111187 41b08e98c790cb8dcb56925a351ee27f9145b2d6 0dd2eb2288d7797684c82b7f553b8b1264c7bf51"
+  "$APP_DIR/CeremonyRequest.swift 474b1c3837982a1f65d7e294cacbbf7a3b12f6ca 41b08e98c790cb8dcb56925a351ee27f9145b2d6 0dd2eb2288d7797684c82b7f553b8b1264c7bf51"
 )
 
 # Every app-level way to open a socket. NSURLConnection and CFStream are long
