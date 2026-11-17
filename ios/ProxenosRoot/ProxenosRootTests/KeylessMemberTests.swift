@@ -363,7 +363,78 @@ struct KeylessMemberTests {
         #expect(store.baseline?.members.map(\.capabilityPubkeyHex) == [nil, Self.signableKey])
     }
 
+    /// The members a request keeps are minted with the slot the REQUEST
+    /// carries: a keyed member with its key, a keyless one with an empty
+    /// slot, and one keyless in the record but keyed in the request (a
+    /// re-key) with the request's key. Each one's exact signing payload is
+    /// in the snapshot, and the record stores each key as requested. The
+    /// test above covers new members; this covers the existing loop's own
+    /// call.
+    @Test func existingMembersAreMintedWithTheirSlots() throws {
+        let signer = SoftwareSigner()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let uuidB = fixtureUUID("dev-b")
+        let uuidC = fixtureUUID("dev-c")
+        let endpointC = String(repeating: "55", count: 32)
+        // A second key the certificate crate accepts, for the re-key.
+        let rekey = try Curve25519.Signing.PrivateKey(
+            rawRepresentation: Data(repeating: 8, count: 32)
+        ).publicKey.rawRepresentation.hexString
+        let baseline = Baseline(
+            lastSignedEpoch: 3,
+            members: [
+                .init(name: Self.uuidA, endpointIDHex: Self.endpointA,
+                    capabilityPubkeyHex: Self.signableKey),
+                .init(name: uuidB, endpointIDHex: Self.endpointB),
+                .init(name: uuidC, endpointIDHex: endpointC),
+            ],
+            signedRequestDigests: [:])
+        let request = CeremonyRequest(
+            version: 5, ceremonyID: "c-existing-slots", installedEpoch: 3,
+            existing: [
+                .init(uuid: Self.uuidA, endpointIDHex: Self.endpointA,
+                    capabilityPubkeyHex: Self.signableKey),
+                .init(uuid: uuidB, endpointIDHex: Self.endpointB),
+                .init(uuid: uuidC, endpointIDHex: endpointC, capabilityPubkeyHex: rekey),
+            ],
+            new: [], relays: [])
+        #expect(CeremonyEngine.preflight(request: request, baseline: baseline).isEmpty)
+        let store = InMemoryBaselineStore(baseline: baseline)
+        let artifacts = try CeremonyEngine.sign(
+            request: request, signer: signer, store: store, now: now)
+
+        for (endpointHex, uuid, keyHex) in [
+            (Self.endpointA, Self.uuidA, Self.signableKey), (Self.endpointB, uuidB, nil),
+            (endpointC, uuidC, rekey),
+        ] as [(String, String, String?)] {
+            let key = try keyHex.map { try #require(Data(hexString: $0)) } ?? Data()
+            let payload = try Self.certPayload(
+                endpointHex: endpointHex, uuid: uuid, key: key, signer: signer, now: now)
+            #expect(artifacts.snapshot.range(of: payload) != nil, "\(uuid)'s certificate")
+        }
+        #expect(
+            store.baseline?.members.map(\.capabilityPubkeyHex) == [Self.signableKey, nil, rekey])
+    }
+
     // MARK: - Fixtures
+
+    /// A member certificate's payload as the engine mints it: the shim's
+    /// signing bytes less the certificate domain label, which the
+    /// certificate does not carry.
+    private static func certPayload(
+        endpointHex: String, uuid: String, key: Data, signer: SoftwareSigner, now: Date
+    ) throws -> Data {
+        let label = Data("proxenos-device-cert-v3\u{0}".utf8)
+        let signing = try MeshCertFFI.certSigningBytesSE(
+            endpointID: try #require(Data(hexString: endpointHex)),
+            deviceUUID: uuid, userID: "operator", role: "member", chainDepth: 1,
+            notBeforeUnix: 0,
+            notAfterUnix: UInt64(now.timeIntervalSince1970)
+                + CeremonyEngine.defaultValiditySeconds,
+            capabilityPubkey: key, issuerPublicKeyX963: signer.publicKeyX963)
+        try #require(signing.starts(with: label))
+        return signing.dropFirst(label.count)
+    }
 
     private static func removal(spelling: String?, endpoint: String) -> CeremonyRequest {
         CeremonyRequest(

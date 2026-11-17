@@ -474,6 +474,133 @@ struct ApprovalScreenGlyphs {
     }
 }
 
+// MARK: - The re-add warning, on the screen
+
+/// The character count of every Text drawn, in drawing order.
+private final class DrawnLengths: @unchecked Sendable {
+    var lengths: [Int] = []
+}
+
+private struct LengthRecording: TextRenderer {
+    let record: DrawnLengths
+
+    func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
+        var indices = Set<Text.Layout.CharacterIndex>()
+        for line in layout {
+            for run in line {
+                indices.formUnion(run.characterIndices)
+            }
+            ctx.draw(line)
+        }
+        record.lengths.append(indices.count)
+    }
+}
+
+/// The length of every Text the real approval screen draws for `model`,
+/// sorted. Laid out wide enough that no line wraps: what is drawn, not how
+/// it breaks, is the question here.
+@MainActor
+private func drawnLengths(_ model: CeremonyModel) -> [Int] {
+    let record = DrawnLengths()
+    let renderer = ImageRenderer(
+        content: VStack(alignment: .leading) { ApprovalRows(model: model) }
+            .textRenderer(LengthRecording(record: record))
+            .environment(\.dynamicTypeSize, .large)
+            .environment(\.colorScheme, .light)
+            .frame(width: 2000, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true))
+    renderer.scale = 1
+    _ = renderer.uiImage
+    return record.lengths.sorted()
+}
+
+/// `a` less `b`, as multisets of lengths, sorted.
+private func lengthsLess(_ a: [Int], _ b: [Int]) -> [Int] {
+    var rest = a
+    for length in b {
+        if let at = rest.firstIndex(of: length) { rest.remove(at: at) }
+    }
+    return rest.sorted()
+}
+
+/// A model whose request removes a member, `removedKey` its recorded key,
+/// at `removedEndpoint`, and adds a new member at endpoint(2) holding
+/// `newKey`. With the removed member at endpoint(2), the new entry re-adds
+/// it; elsewhere, it does not.
+@MainActor
+private func readdModel(
+    removedEndpoint: String, removedKey: String?, newKey: String?
+) -> CeremonyModel {
+    let removed = CeremonyRequest.Member(
+        name: longWordsUUID, endpointIDHex: removedEndpoint, capabilityPubkeyHex: removedKey)
+    return model(
+        members: [seatMember, removed],
+        existing: [.init(uuid: seat, endpointIDHex: endpoint(1), capabilityPubkeyHex: key(1))],
+        new: [.init(endpointIDHex: endpoint(2), capabilityPubkeyHex: newKey)],
+        diff: emptyDiff(
+            newMembers: [
+                .init(
+                    index: 0, proposedPetname: nil, endpointIDHex: endpoint(2),
+                    capabilityPubkeyHex: newKey, continuityOfUUID: nil, petnameCollision: nil)
+            ],
+            removed: [removed]))
+}
+
+struct ApprovalScreenReadd {
+    /// The screen's new-member row shows the re-add warning the classifier
+    /// finds, for each kind of key change. The screen draws one Text per
+    /// line and Text.Layout gives no characters, so each line is found by
+    /// its length: the screen re-adding a removed member draws, beyond its
+    /// twin whose removed member had another endpoint, exactly the warning
+    /// line of that kind and the re-add heading in each drawing pass, and
+    /// the twin draws only the plain heading in their place. The copy itself is pinned in
+    /// NewMemberCopyTests; this pins that the screen hands the classifier's
+    /// result to the row.
+    @MainActor
+    @Test func theScreenDrawsTheReaddWarning() throws {
+        // The removed member's name as the screen shows it: its petname.
+        let name = longName
+        let changes: [ReaddKeyChange] = [.dropped, .replaced, .added]
+        let lineLengths = changes.map { NewMemberCopy.readdLine(name, $0).count }
+        let readdHeading = NewMemberCopy.newMachineHeading(isReadd: true).count
+        let plainHeading = NewMemberCopy.newMachineHeading(isReadd: false).count
+        // Lengths identify the lines only if they differ.
+        try #require(Set(lineLengths).count == 3, "warning lengths \(lineLengths)")
+        try #require(readdHeading != plainHeading)
+
+        // Each change: the removed member's key and the new entry's.
+        let keys: [(String?, String?)] = [(key(2), nil), (key(2), key(7)), (nil, key(7))]
+        for (index, change) in changes.enumerated() {
+            let (removedKey, newKey) = keys[index]
+            let readd = readdModel(
+                removedEndpoint: endpoint(2), removedKey: removedKey, newKey: newKey)
+            let twin = readdModel(
+                removedEndpoint: endpoint(5), removedKey: removedKey, newKey: newKey)
+            #expect(readd.preflightRefusals.isEmpty, "\(change): refused")
+            #expect(twin.preflightRefusals.isEmpty, "\(change): twin refused")
+            let drawn = drawnLengths(readd)
+            let twinDrawn = drawnLengths(twin)
+            let beyond = lengthsLess(drawn, twinDrawn)
+            let twinBeyond = lengthsLess(twinDrawn, drawn)
+            // The renderer draws the screen more than once (measured:
+            // twice), so each line counts once per pass. In every pass
+            // where the twin draws its plain heading, the screen draws
+            // the re-add heading and this change's warning instead.
+            let passes = twinBeyond.count
+            #expect(passes > 0, "\(change): no heading differs from the twin's")
+            #expect(
+                twinBeyond == Array(repeating: plainHeading, count: passes),
+                "\(change): the twin drew beyond it \(twinBeyond)")
+            #expect(
+                beyond
+                    == Array(
+                        repeating: [lineLengths[index], readdHeading], count: passes
+                    ).flatMap { $0 }.sorted(),
+                "\(change): drawn beyond the twin \(beyond)")
+        }
+    }
+}
+
 /// The rule's second half, enforced at the source. A Text, a Label, or any
 /// other view titled from a string LITERAL is localizable: the literal
 /// carries the app's language and ignores ApprovalRows' typesetting
