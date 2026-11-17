@@ -1007,6 +1007,21 @@ mod tests {
         }
     }
 
+    /// A refused relay is named by its own position, not the last one: the
+    /// refused relay comes FIRST, ahead of an installed one.
+    #[test]
+    fn compose_names_a_refused_relay_by_its_own_position() {
+        let input = [
+            relay("fsn1", "https://fsn1.relay.pr\u{43e}xenos.systems", None),
+            relay("hel1", "https://hel1.relay.proxenos.systems", None),
+        ];
+        assert_eq!(
+            check_relays(&input).unwrap_err().to_string(),
+            "--relay 1: url is not in its canonical spelling; \
+             use \"https://fsn1.relay.xn--prxenos-bjg.systems\""
+        );
+    }
+
     /// A genesis request over one real key pair (the composer's shape).
     fn genesis_request(dir: &std::path::Path) -> std::path::PathBuf {
         let capability = proxenos_mesh_cert::CapabilityKey::from_seed(&[9u8; 32]);

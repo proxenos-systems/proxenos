@@ -1406,6 +1406,17 @@ struct RelayInputRule {
         }
     }
 
+    /// A refused entry is named by its own position, not the last one: the
+    /// refused entry comes FIRST, ahead of hel1.
+    @Test func aRefusedEntryIsNamedByItsOwnPosition() {
+        let refused = #"{"name": "fsn1", "url": "https://fsn1.relay.prоxenos.systems"}"#
+        let reason =
+            #"url is not in its canonical spelling; use "https://fsn1.relay.xn--prxenos-bjg.systems""#
+        #expect(throws: CeremonyRequestError.badRelayEntry(1, reason)) {
+            _ = try decode(refused + ", " + Self.hel1)
+        }
+    }
+
     /// The presented refusal is ASCII and carries none of the refused
     /// entry's characters: a look-alike never reaches the screen this way.
     @Test func refusalNeverEchoesTheEntry() throws {

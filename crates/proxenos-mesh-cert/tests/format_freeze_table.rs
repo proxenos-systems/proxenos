@@ -3688,3 +3688,27 @@ fn the_relay_input_rule_refuses_at_both_builders_naming_the_fix_without_echoing_
         }
     }
 }
+
+/// Mint names the refused entry by its own position, not the last one: the
+/// refused entry comes FIRST, ahead of an installed relay.
+#[test]
+fn mint_names_a_refused_entry_by_its_own_position() {
+    let root = MeshRoot::generate();
+    let relays = [
+        relay("fsn1", "https://fsn1.relay.pr\u{43e}xenos.systems", ""),
+        relay("hel1", "https://hel1.relay.proxenos.systems", "eu-hel1"),
+    ];
+    let want = "relay entry 1: url is not in its canonical spelling; \
+                use \"https://fsn1.relay.xn--prxenos-bjg.systems\"";
+    for got in [
+        root.sign_snapshot_with_relays(1, &[], &[], &relays)
+            .map(|_| ()),
+        external_snapshot_signing_bytes(1, &[], None, &relays, &root.root_public_sec1())
+            .map(|_| ()),
+    ] {
+        let Err(CertError::InvalidRelayEntry(msg)) = got else {
+            panic!("mint did not refuse with InvalidRelayEntry: {got:?}")
+        };
+        assert_eq!(msg, want);
+    }
+}

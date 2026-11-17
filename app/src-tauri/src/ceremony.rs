@@ -828,6 +828,21 @@ mod tests {
         }
     }
 
+    /// A refused row is named by its own position, not the last one: the
+    /// refused row comes FIRST, ahead of an installed relay.
+    #[test]
+    fn validation_names_a_refused_row_by_its_own_position() {
+        let rows = [
+            relay("fsn1", "https://fsn1.relay.pr\u{43e}xenos.systems", None),
+            relay("hel1", HEL1, Some("eu-hel1")),
+        ];
+        assert_eq!(
+            validate_relays(&rows),
+            ["relay entry 1: url is not in its canonical spelling; \
+                 use \"https://fsn1.relay.xn--prxenos-bjg.systems\""]
+        );
+    }
+
     #[test]
     fn lan_only_is_an_xor() {
         // Empty without the confirmation refuses (the accidental empty
