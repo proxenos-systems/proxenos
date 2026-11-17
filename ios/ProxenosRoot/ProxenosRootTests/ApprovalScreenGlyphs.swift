@@ -523,18 +523,23 @@ private func lengthsLess(_ a: [Int], _ b: [Int]) -> [Int] {
     return rest.sorted()
 }
 
-/// A model whose request removes a member, `removedKey` its recorded key,
-/// at `removedEndpoint`, and adds a new member at endpoint(2) holding
-/// `newKey`. With the removed member at endpoint(2), the new entry re-adds
-/// it; elsewhere, it does not.
+/// A model whose request removes two members and adds a new member at
+/// endpoint(2) holding `newKey`. The first removed member is unrelated
+/// (endpoint(6)). The second, `removedKey` its recorded key, sits at
+/// `removedEndpoint`: at endpoint(2) the new entry re-adds it, elsewhere
+/// it does not. Every member gets its own petname, each of a different
+/// length, so a warning naming the wrong member is a line of another
+/// length.
 @MainActor
 private func readdModel(
     removedEndpoint: String, removedKey: String?, newKey: String?
 ) -> CeremonyModel {
+    let unrelated = CeremonyRequest.Member(
+        name: fixtureUUID("other"), endpointIDHex: endpoint(6), capabilityPubkeyHex: key(6))
     let removed = CeremonyRequest.Member(
         name: longWordsUUID, endpointIDHex: removedEndpoint, capabilityPubkeyHex: removedKey)
-    return model(
-        members: [seatMember, removed],
+    let readdModel = model(
+        members: [seatMember, unrelated, removed],
         existing: [.init(uuid: seat, endpointIDHex: endpoint(1), capabilityPubkeyHex: key(1))],
         new: [.init(endpointIDHex: endpoint(2), capabilityPubkeyHex: newKey)],
         diff: emptyDiff(
@@ -543,7 +548,11 @@ private func readdModel(
                     index: 0, proposedPetname: nil, endpointIDHex: endpoint(2),
                     capabilityPubkeyHex: newKey, continuityOfUUID: nil, petnameCollision: nil)
             ],
-            removed: [removed]))
+            removed: [unrelated, removed]))
+    // The seat keeps model()'s petname (longName, 28 characters).
+    readdModel.baseline?.petnames?[unrelated.name] = "unrelated-removed-node"
+    readdModel.baseline?.petnames?[removed.name] = "removed-machine"
+    return readdModel
 }
 
 struct ApprovalScreenReadd {
@@ -553,19 +562,16 @@ struct ApprovalScreenReadd {
     /// its length: the screen re-adding a removed member draws, beyond its
     /// twin whose removed member had another endpoint, exactly the warning
     /// line of that kind and the re-add heading in each drawing pass, and
-    /// the twin draws only the plain heading in their place. The copy itself is pinned in
-    /// NewMemberCopyTests; this pins that the screen hands the classifier's
-    /// result to the row.
+    /// the twin draws only the plain heading in their place. The warning
+    /// names the re-added member: every member's petname has its own
+    /// length, so another member's name is caught. The copy itself is
+    /// pinned in NewMemberCopyTests; this pins that the screen hands the
+    /// classifier's result, its member and its change, to the row.
     @MainActor
     @Test func theScreenDrawsTheReaddWarning() throws {
-        // The removed member's name as the screen shows it: its petname.
-        let name = longName
         let changes: [ReaddKeyChange] = [.dropped, .replaced, .added]
-        let lineLengths = changes.map { NewMemberCopy.readdLine(name, $0).count }
         let readdHeading = NewMemberCopy.newMachineHeading(isReadd: true).count
         let plainHeading = NewMemberCopy.newMachineHeading(isReadd: false).count
-        // Lengths identify the lines only if they differ.
-        try #require(Set(lineLengths).count == 3, "warning lengths \(lineLengths)")
         try #require(readdHeading != plainHeading)
 
         // Each change: the removed member's key and the new entry's.
@@ -576,6 +582,23 @@ struct ApprovalScreenReadd {
                 removedEndpoint: endpoint(2), removedKey: removedKey, newKey: newKey)
             let twin = readdModel(
                 removedEndpoint: endpoint(5), removedKey: removedKey, newKey: newKey)
+            // Lengths identify the lines only if they differ: the three
+            // kinds for the re-added member's name, every member's name
+            // from every other's, and any kind's line naming another
+            // member from every kind's line naming the re-added one.
+            let petnames = try #require(readd.baseline?.petnames)
+            let name = try #require(petnames[longWordsUUID])
+            let lineLengths = changes.map { NewMemberCopy.readdLine(name, $0).count }
+            try #require(Set(lineLengths).count == 3, "warning lengths \(lineLengths)")
+            try #require(
+                Set(petnames.values.map(\.count)).count == petnames.count,
+                "petname lengths \(petnames.values.map(\.count))")
+            for other in petnames.values where other != name {
+                let otherLengths = changes.map { NewMemberCopy.readdLine(other, $0).count }
+                try #require(
+                    Set(otherLengths).isDisjoint(with: lineLengths),
+                    "\(other)'s warning lengths \(otherLengths) meet \(lineLengths)")
+            }
             #expect(readd.preflightRefusals.isEmpty, "\(change): refused")
             #expect(twin.preflightRefusals.isEmpty, "\(change): twin refused")
             let drawn = drawnLengths(readd)
