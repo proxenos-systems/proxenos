@@ -144,7 +144,9 @@ fn usage() -> ! {
          signs as epoch 1 (--grants-none only; it prints the old root's\n\
          fingerprint — import it on the NEW phone only). The ceiling must be\n\
          explicit: repeat --relay per entry, or pass --lan-only for the\n\
-         deliberate empty set — neither refuses. The grant plane must be\n\
+         deliberate empty set — neither refuses. In --relay the first `|`\n\
+         marks the region, so an address whose path holds `|` cannot be\n\
+         given here. The grant plane must be\n\
          stated the same way: --grants <grants.json> (the COMPLETE desired\n\
          standing set — revocation is by omission) or --grants-none (the\n\
          plane untouched); with a manifest, state the floor: --installed-grants\n\
@@ -225,19 +227,21 @@ struct ComposeArgs {
     adopt: Vec<String>,
 }
 
-/// One `--relay` value: `name=url[|region]`.
-fn parse_relay(value: &str) -> (String, String, Option<String>) {
-    let Some((name, rest)) = value.split_once('=') else {
-        usage()
+/// One `--relay` value: `name=url[|region]`, the `position`th (1-based); a
+/// malformed value is refused by its position, never by its text.
+fn parse_relay(value: &str, position: usize) -> Result<(String, String, Option<String>), String> {
+    let malformed = || {
+        format!("--relay {position}: expected name=url or name=url|region, name and url non-empty")
     };
+    let (name, rest) = value.split_once('=').ok_or_else(malformed)?;
     let (url, region) = match rest.split_once('|') {
         Some((url, region)) => (url, Some(region.to_string())),
         None => (rest, None),
     };
     if name.is_empty() || url.is_empty() {
-        usage();
+        return Err(malformed());
     }
-    (name.to_string(), url.to_string(), region)
+    Ok((name.to_string(), url.to_string(), region))
 }
 
 fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
@@ -266,7 +270,13 @@ fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
             "--transition" => transition = true,
             "--new-root" => new_root = true,
             "--out" => out = Some(value().into()),
-            "--relay" => relays.push(parse_relay(&value())),
+            "--relay" => {
+                let relay = parse_relay(&value(), relays.len() + 1).unwrap_or_else(|e| {
+                    eprintln!("{e}");
+                    usage()
+                });
+                relays.push(relay);
+            }
             "--lan-only" => lan_only = true,
             "--grants" => grants = Some(value().into()),
             "--grants-none" => grants_none = true,
@@ -896,8 +906,8 @@ fn provision_shape_ok(from_request: bool, devices: usize, device_extras: bool) -
 #[cfg(test)]
 mod tests {
     use super::{
-        Args, ComposeArgs, check_relays, compose_request, provision, provision_shape_ok,
-        write_new_file,
+        Args, ComposeArgs, check_relays, compose_request, parse_relay, provision,
+        provision_shape_ok, write_new_file,
     };
 
     fn relay(name: &str, url: &str, region: Option<&str>) -> (String, String, Option<String>) {
@@ -1019,6 +1029,28 @@ mod tests {
             check_relays(&input).unwrap_err().to_string(),
             "--relay 1: url is not in its canonical spelling; \
              use \"https://fsn1.relay.xn--prxenos-bjg.systems\""
+        );
+    }
+
+    /// A malformed `--relay` is refused by its own position, never its text;
+    /// a well-formed one splits at the first `|`.
+    #[test]
+    fn a_malformed_relay_flag_is_named_by_its_position() {
+        let refusal = "expected name=url or name=url|region, name and url non-empty";
+        for value in ["west=", "=https://a.example", "west", "west=|eu"] {
+            assert_eq!(
+                parse_relay(value, 2),
+                Err(format!("--relay 2: {refusal}")),
+                "{value:?}"
+            );
+        }
+        assert_eq!(
+            parse_relay("west=https://a.example|eu-west", 1),
+            Ok((
+                "west".to_string(),
+                "https://a.example".to_string(),
+                Some("eu-west".to_string())
+            ))
         );
     }
 
