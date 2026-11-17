@@ -110,10 +110,13 @@ cross-node attribution shape and the audit-aggregation rule land as one spec.
 > **Later (2026-11-16, #859):** LLM Root now accepts a ceremony member that
 > holds no capability key. It mints that member's certificate with an empty
 > capability slot, and it refuses a request that drops the recorded key of a
-> member that stays in the mesh. A seat-side rule that a keyless member may
-> only coordinate is planned, not built. The text above is left as it stood
-> at this close. Recorded in the rulings ledger as rr-keyless-approval-1 and
-> rr-keyless-c-1.
+> member that stays in the mesh. A request can still drop a key by removing
+> the member and adding its endpoint back as a new member: the approval
+> screen warns when both are in one request, and shows no warning when the
+> re-add comes in a later request (owed t9/51). A seat-side rule that a
+> keyless member may only coordinate is planned, not built. The text above
+> is left as it stood at this close. Recorded in the rulings ledger as
+> rr-keyless-approval-1 and rr-keyless-c-1.
 
 ## Non-goals (each with its recorded trigger)
 
@@ -197,10 +200,13 @@ path is spent).
 > **Later (2026-11-16, #859):** LLM Root now accepts a ceremony member that
 > holds no capability key. It mints that member's certificate with an empty
 > capability slot, and it refuses a request that drops the recorded key of a
-> member that stays in the mesh. A seat-side rule that a keyless member may
-> only coordinate is planned, not built. The text above is left as it stood
-> at this close. Recorded in the rulings ledger as rr-keyless-approval-1 and
-> rr-keyless-c-1.
+> member that stays in the mesh. A request can still drop a key by removing
+> the member and adding its endpoint back as a new member: the approval
+> screen warns when both are in one request, and shows no warning when the
+> re-add comes in a later request (owed t9/51). A seat-side rule that a
+> keyless member may only coordinate is planned, not built. The text above
+> is left as it stood at this close. Recorded in the rulings ledger as
+> rr-keyless-approval-1 and rr-keyless-c-1.
 
 **3 — Envelope shape: domain-separated wrapper, device-UUID identities, no
 replay ledger, epoch-scoped revocation.** The envelope is a NEW wrapper proto
@@ -678,10 +684,13 @@ composes v2 requests.
 > **Later (2026-11-16, #859):** LLM Root now accepts a ceremony member that
 > holds no capability key. It mints that member's certificate with an empty
 > capability slot, and it refuses a request that drops the recorded key of a
-> member that stays in the mesh. A seat-side rule that a keyless member may
-> only coordinate is planned, not built. The text above is left as it stood
-> at this close. Recorded in the rulings ledger as rr-keyless-approval-1 and
-> rr-keyless-c-1.
+> member that stays in the mesh. A request can still drop a key by removing
+> the member and adding its endpoint back as a new member: the approval
+> screen warns when both are in one request, and shows no warning when the
+> re-add comes in a later request (owed t9/51). A seat-side rule that a
+> keyless member may only coordinate is planned, not built. The text above
+> is left as it stood at this close. Recorded in the rulings ledger as
+> rr-keyless-approval-1 and rr-keyless-c-1.
 
 *Resolved shapes:* the v2 schema is
 `{"version": 2, "ceremony_id": "<uuid>", "members": [{name, endpoint_id hex,
@@ -699,10 +708,13 @@ stays MANDATORY.
 > **Later (2026-11-16, #859):** LLM Root now accepts a ceremony member that
 > holds no capability key. It mints that member's certificate with an empty
 > capability slot, and it refuses a request that drops the recorded key of a
-> member that stays in the mesh. A seat-side rule that a keyless member may
-> only coordinate is planned, not built. The text above is left as it stood
-> at this close. Recorded in the rulings ledger as rr-keyless-approval-1 and
-> rr-keyless-c-1.
+> member that stays in the mesh. A request can still drop a key by removing
+> the member and adding its endpoint back as a new member: the approval
+> screen warns when both are in one request, and shows no warning when the
+> re-add comes in a later request (owed t9/51). A seat-side rule that a
+> keyless member may only coordinate is planned, not built. The text above
+> is left as it stood at this close. Recorded in the rulings ledger as
+> rr-keyless-approval-1 and rr-keyless-c-1.
 
 *Test matrix:* Swift suite — v2 decode/validate table (v1 refused, unversioned
 refused, missing/duplicate/malformed capability keys refused, key == endpoint
@@ -714,10 +726,13 @@ epoch-4-shaped snapshot vector case.
 > **Later (2026-11-16, #859):** LLM Root now accepts a ceremony member that
 > holds no capability key. It mints that member's certificate with an empty
 > capability slot, and it refuses a request that drops the recorded key of a
-> member that stays in the mesh. A seat-side rule that a keyless member may
-> only coordinate is planned, not built. The text above is left as it stood
-> at this close. Recorded in the rulings ledger as rr-keyless-approval-1 and
-> rr-keyless-c-1.
+> member that stays in the mesh. A request can still drop a key by removing
+> the member and adding its endpoint back as a new member: the approval
+> screen warns when both are in one request, and shows no warning when the
+> re-add comes in a later request (owed t9/51). A seat-side rule that a
+> keyless member may only coordinate is planned, not built. The text above
+> is left as it stood at this close. Recorded in the rulings ledger as
+> rr-keyless-approval-1 and rr-keyless-c-1.
 
 *Milestone non-goals:* no revocation ceremony (trigger unchanged); no app UX
 pass beyond the diff presentation (operator-led, later); no Android.
@@ -896,10 +911,13 @@ ADDs:*
 > **Later (2026-11-16, #859):** LLM Root now accepts a ceremony member that
 > holds no capability key. It mints that member's certificate with an empty
 > capability slot, and it refuses a request that drops the recorded key of a
-> member that stays in the mesh. A seat-side rule that a keyless member may
-> only coordinate is planned, not built. The text above is left as it stood
-> at this close. Recorded in the rulings ledger as rr-keyless-approval-1 and
-> rr-keyless-c-1.
+> member that stays in the mesh. A request can still drop a key by removing
+> the member and adding its endpoint back as a new member: the approval
+> screen warns when both are in one request, and shows no warning when the
+> re-add comes in a later request (owed t9/51). A seat-side rule that a
+> keyless member may only coordinate is planned, not built. The text above
+> is left as it stood at this close. Recorded in the rulings ledger as
+> rr-keyless-approval-1 and rr-keyless-c-1.
 
 *At byzantion/3.4 close (= the phase close):* CLAUDE.md — the phase-3 status
 entry (SHORT closed form), `workspace version **0.15.0**` and `kinds total

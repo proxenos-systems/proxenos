@@ -88,10 +88,13 @@ milestones; close version `0.15.0`. All six planning forks operator-ratified
 > **Later (2026-11-16, #859):** LLM Root now accepts a ceremony member that
 > holds no capability key. It mints that member's certificate with an empty
 > capability slot, and it refuses a request that drops the recorded key of a
-> member that stays in the mesh. A seat-side rule that a keyless member may
-> only coordinate is planned, not built. The text above is left as it stood
-> at this close. Recorded in the rulings ledger as rr-keyless-approval-1 and
-> rr-keyless-c-1.
+> member that stays in the mesh. A request can still drop a key by removing
+> the member and adding its endpoint back as a new member: the approval
+> screen warns when both are in one request, and shows no warning when the
+> re-add comes in a later request (owed t9/51). A seat-side rule that a
+> keyless member may only coordinate is planned, not built. The text above
+> is left as it stood at this close. Recorded in the rulings ledger as
+> rr-keyless-approval-1 and rr-keyless-c-1.
 
 ### byzantion/phase-4 — Fleet-aware routing — **CLOSED 2026-07-09, `0.16.0`** ([PRD](phase-4-fleet-aware-routing.md))
 

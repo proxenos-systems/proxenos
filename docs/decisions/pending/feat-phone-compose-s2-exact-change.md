@@ -1,13 +1,20 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-859-guard-2 | 2026-11-16 | Operator: approved by name the guard script's entries for the mint comment's second rewording: the signing engine file's new blob listed against the beta branch's base and main's, both citing the commit that holds it, with the earlier entries for the first rewording kept as history. [§](#rr-859-guard-2--the-guard-entries-for-the-second-rewording) |
+| rr-859-note-2 | 2026-11-16 | Operator: approved, word for word, one sentence added to each of the eight dated notes in the closed byzantion phases, after the note's key-removal refusal: a request can still drop a key by removing the member and re-adding its endpoint as a new member, warned within one request and not across two (owed t9/51). [§](#rr-859-note-2--the-byzantion-notes-name-the-re-add-path) |
+| rr-859-comment-2 | 2026-11-16 | Operator: approved by name replacing the last three lines of the signing engine's mint comment (rr-859-comment-1) with five that say the request's decode checks a present key's form and refuses one equal to its member's endpoint or repeated across members, but does not run the shim's own checks; no code changes. [§](#rr-859-comment-2--the-mint-comment-reworded-again) |
+| rr-859-tworequest-2 | 2026-11-16 | Operator: owed t9/51 blocks the product's public App Store release; it is not a Gate BETA criterion, internal or outside. [§](#rr-859-tworequest-2--the-two-request-re-add-fix-blocks-the-public-app-store-release) |
+| rr-859-tworequest-1 | 2026-11-16 | Operator: the PR states that the re-add warning covers one request only, with no code change in it; the phone remembering a removed member's endpoint and key state, so that a re-add in a later request is flagged, is tracked as owed t9/51. [§](#rr-859-tworequest-1--the-re-add-warning-covers-one-request-only) |
+| rr-ui-density-2 | 2026-11-16 | Operator: owed t9/50 blocks the product's public App Store release; it is not a Gate BETA criterion, internal or outside. [§](#rr-ui-density-2--the-density-work-blocks-the-public-app-store-release) |
+| rr-ui-density-1 | 2026-11-16 | Operator: the approval screens stand for the beta; a later change, tracked as owed t9/50, gives each row a shorter text with a control that discloses the full explanation, a legend of every row icon, and the same icons in the phone's request-building steps. [§](#rr-ui-density-1--the-approval-screens-stand-for-the-beta-and-get-shorter-rows-later) |
 | rr-859-row-heading-1 | 2026-11-16 | Operator: in the three re-add cases of rr-859-row-2, the new-member row's heading reads, in approved words, that the machine is re-added and its endpoint matches a removed member; every other new-member row keeps its heading. [§](#rr-859-row-heading-1--the-re-add-rows-heading) |
 | rr-859-row-style-1 | 2026-11-16 | Operator: the re-add warning keeps the builder's look, bold text with an orange warning icon. [§](#rr-859-row-style-1--the-re-add-warning-keeps-its-warning-look) |
 | rr-859-row-2 | 2026-11-16 | Operator: the re-add warning of rr-859-row-1 also shows, in approved words, when the new entry holds a different key than the removed member did, and when it holds a key where the removed member held none. [§](#rr-859-row-2--the-re-add-warning-covers-a-replaced-or-added-key) |
-| rr-859-guard-1 | 2026-11-16 | Operator: approved by name adding, in this PR, the guard script's entry for the beta branch's later merge to main: the signing engine file's change listed against main's base as well as the beta branch's, both citing the commit that holds the reworded file, with the older main-merge entry kept and marked as no longer matching. [§](#rr-859-guard-1--the-main-merge-guard-entry-added-now) |
-| rr-859-comment-1 | 2026-11-16 | Operator: approved by name a three-line rewording of the signing engine's mint comment, which wrongly said the request decode had already validated every present key; no code changes. [§](#rr-859-comment-1--the-mint-comment-reworded) |
+| rr-859-guard-1 | 2026-11-16 | Operator: approved by name adding, in this PR, the guard script's entry for the beta branch's later merge to main: the signing engine file's change listed against main's base as well as the beta branch's, both citing the commit that holds the reworded file, with the older main-merge entry kept and marked as no longer matching. Its entries are kept as history and no longer match since rr-859-guard-2. [§](#rr-859-guard-1--the-main-merge-guard-entry-added-now) |
+| rr-859-comment-1 | 2026-11-16 | Superseded by rr-859-comment-2. Operator: approved by name a three-line rewording of the signing engine's mint comment, which wrongly said the request decode had already validated every present key; no code changes. [§](#rr-859-comment-1--the-mint-comment-reworded) |
 | rr-859-refusal-1 | 2026-11-16 | Spent. Operator: on the PR's review, kept rr-keyless-f-4 as ruled: the key-removal refusal names a member by its local name, or by its long id when none is recorded, and is not edited. |
 | rr-859-row-1 | 2026-11-16 | Operator: the approval screen adds a warning line, in approved words, to a new member that holds no key when a member the same request removes had the same endpoint and held a key; widened the same day by rr-859-row-2. [§](#rr-859-row-1--a-warning-when-a-removed-members-endpoint-returns-without-its-key) |
-| rr-859-note-1 | 2026-11-16 | Operator: approved a dated note, in exact words, after each paragraph of the closed byzantion phases that states a ceremony member's capability key is required, saying the phone now accepts a keyless member; the old text is left as it stood. [§](#rr-859-note-1--a-dated-note-where-closed-phases-state-the-key-is-required) |
+| rr-859-note-1 | 2026-11-16 | Operator: approved a dated note, in exact words, after each paragraph of the closed byzantion phases that states a ceremony member's capability key is required, saying the phone now accepts a keyless member; the old text is left as it stood. Extended by rr-859-note-2. [§](#rr-859-note-1--a-dated-note-where-closed-phases-state-the-key-is-required) |
 | rr-s2-fragment-3 | 2026-11-16 | Spent. Arbiter: confirmed by hash the text of the phone composer's first PR's ledger fragment before its first commit, as a paraphrase of the rulings it names; not a merge clear. |
 | rr-s2-fragment-2 | 2026-11-16 | Spent. Arbiter: the sweep of that fragment's draft found the earlier corrections made and asked for one more, to the question recorded for rr-voiceover-check-3; nothing was committed before the confirmation (rr-s2-fragment-3). |
 | rr-s2-c-entries-1 | 2026-11-16 | Spent. Arbiter: verified the guard script's two approved-changes entries for the keyless guarded edit before their commit: one hunk inside the approved-changes list, six lines added and none removed, no other line of the script moved, and the base blobs (the beta branch's, unchanged at its current head), the new blobs and the holding commit re-taken by the arbiter; the commit message states the script diff's hash and the guard table's result, and the ids its comment cites have rows in the same fragment. |
@@ -59,6 +66,76 @@
 | rr-keyless-e-1 | 2026-11-14 | Operator: an empty capability key becomes absent at construction, in the request type's initializers and decoders, so "no key" has one spelling. [§](#rr-keyless-e-1--an-empty-key-becomes-absent-at-construction) |
 | rr-keyless-b-1 | 2026-11-14 | Operator: the phone refuses a request that removes an existing member's capability key, at import and again at signing, rather than rendering the removal. [§](#rr-keyless-b-1--removing-a-members-capability-key-is-refused) |
 
+### rr-859-guard-2 — the guard entries for the second rewording
+
+- **Date:** 2026-11-16
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Do the guard script's approved-change entries for the reworded mint comment (rr-859-comment-2) go in as proposed, the earlier entries kept?
+- **Decision:** Yes, the exact diff as shown: the new engine blob listed against the beta branch's base and against main's, both citing the commit that holds it; the two entries for the first rewording (rr-859-guard-1) stay as history, and the note on the older main-merge entry names the new blob.
+- **Why:** The reason the arbiter put to the operator: the entries list the approved comment change against beta-2's base and main's, in the form approved for the previous entries. The operator gave none of their own.
+- **Supersedes:** none
+
+### rr-859-note-2 — the byzantion notes name the re-add path
+
+- **Date:** 2026-11-16
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The dated notes of rr-859-note-1 say the phone refuses a request that drops the recorded key of a member that stays in the mesh. That is exact, but they say nothing of removing a member and adding its endpoint back as a new one, which still drops a key. Add a sentence, or reply only?
+- **Decision:** One sentence, in approved words, added to each of the eight notes directly after that refusal: a request can still drop a key that way; the approval screen warns when both are in one request and not when the re-add comes in a later request (owed t9/51). The rest of each note is unchanged, re-wrapped to the block.
+- **Why:** The reason the arbiter put to the operator: the note is exact, but a reader of the closed phases learns of no way a key can still be dropped. The operator gave none of their own.
+- **Supersedes:** none
+
+### rr-859-comment-2 — the mint comment, reworded again
+
+- **Date:** 2026-11-16
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The mint comment approved under rr-859-comment-1 says the decode checks only that a present key is 32 bytes of hex, while the import also refuses a key equal to its member's endpoint and a key repeated across members. Reword it, or reply only?
+- **Decision:** Replace the comment's last three lines with five, in approved words: the request's decode checks a present key's form (32 bytes of hex) and refuses one equal to its member's endpoint or repeated across members; it does not run the shim's own checks, which can still refuse a key at the mint, and the sign then fails with the shim's error. Comment lines only, in the guarded engine file.
+- **Why:** The reason the arbiter put to the operator: the approved comment's "only" was false, since the decode also refuses a key equal to its member's endpoint and a key repeated across members. The operator gave none of their own.
+- **Supersedes:** rr-859-comment-1
+
+### rr-859-tworequest-2 — the two-request re-add fix blocks the public App Store release
+
+- **Date:** 2026-11-16
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** What does owed t9/51 block?
+- **Decision:** The product's public App Store release. It is not a Gate BETA criterion, internal or outside.
+- **Why:** The reason the arbiter put to the operator: beta meshes are test meshes, so the fix should land before customers' real meshes accrue removals, each of which leaves a record the fix cannot flag afterwards. The operator gave none of their own.
+- **Supersedes:** none
+
+### rr-859-tworequest-1 — the re-add warning covers one request only
+
+- **Date:** 2026-11-16
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The re-add warning shows only when one request removes a member and re-adds its endpoint with a changed key. Across two requests the second reads as a plain new machine, because the phone keeps no endpoint or key for a removed member. How is that handled?
+- **Decision:** The PR's text states the one-request limit. An owed item (t9/51) tracks the phone remembering a removed member's endpoint and key state. No code change in this PR. The outside review's brief names the gap.
+- **Why:** The reason the arbiter put to the operator: closing the gap is a stored-shape change written at signing in a guarded file, needing by-name approval and its own proofs. The operator gave none of their own.
+- **Supersedes:** none
+
+### rr-ui-density-2 — the density work blocks the public App Store release
+
+- **Date:** 2026-11-16
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** What does owed t9/50 block, given it blocks neither beta?
+- **Decision:** The product's public App Store release. It is not a Gate BETA criterion, internal or outside.
+- **Why:** The reason the arbiter put to the operator: the coordinator's proposal, matching the operator's stated worry about less technical users. The operator gave none of their own.
+- **Supersedes:** none
+
+### rr-ui-density-1 — the approval screens stand for the beta and get shorter rows later
+
+- **Date:** 2026-11-16
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** With the final-head renders of the approval screen in front of them, do the screens stand, and what should change later?
+- **Decision:** The screens stand for the beta (TestFlight). A later change is tracked as owed t9/50: a shorter text per row with a control that discloses the full explanation, a legend of every row icon, and the same icons in the phone's request-building steps. It does not block the internal or outside beta; the operator expects another pass over the interface during the beta.
+- **Why:** The operator's own: the present text is long enough that all but the most technical readers may skim it or be confused, which is acceptable for the first, technical audience; reusing the icons where requests are built helps people learn them.
+- **Supersedes:** none
+
 ### rr-859-row-heading-1 — the re-add row's heading
 
 - **Date:** 2026-11-16
@@ -103,7 +180,7 @@
 
 - **Date:** 2026-11-16
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** superseded by rr-859-comment-2
 - **Question:** A comment in the guarded signing engine's mint says the request decode already validated every present key, so the certificate shim's own checks could never fire on an imported request. The PR's review showed it is false, and was before the keyless change: the decode checks only the key's length and hex, and the shim can still refuse it. Reword it now, or owe it?
 - **Decision:** Reword now, by name: the three comment lines say that the decode checks only that a present key is 32 bytes of hex, that the shim's own checks can still refuse one at the mint, and that the sign then fails with the shim's error. No code changes. The behaviour itself, a request approved and then refused at the sign, is owed as t9/48.
 - **Why:** The reason the arbiter put to the operator: the outside review reads this file next and the comment's claim is false; the change is three comment lines with no code, and its cost was named (a new approved version of the file, new guard entries, the proof batch re-run). The operator gave none of their own.

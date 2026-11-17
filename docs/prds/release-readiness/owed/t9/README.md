@@ -102,9 +102,9 @@
 
 <!-- owed/release-readiness/t9/49: unfiled -->
 
-<!-- owed/release-readiness/t9/50: unfiled -->
+**[50](./50-the-approval-screens-information-density.md)** the approval screen's information density — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t9/51: unfiled -->
+**[51](./51-a-re-add-in-a-later-request-is-not-flagged.md)** a removed member's endpoint re-added in a later request is not flagged — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/52: unfiled -->
 
@@ -123,5 +123,25 @@
 <!-- owed/release-readiness/t9/59: unfiled -->
 
 <!-- owed/release-readiness/t9/60: unfiled -->
+
+<!-- owed/release-readiness/t9/61: unfiled -->
+
+<!-- owed/release-readiness/t9/62: unfiled -->
+
+<!-- owed/release-readiness/t9/63: unfiled -->
+
+<!-- owed/release-readiness/t9/64: unfiled -->
+
+<!-- owed/release-readiness/t9/65: unfiled -->
+
+<!-- owed/release-readiness/t9/66: unfiled -->
+
+<!-- owed/release-readiness/t9/67: unfiled -->
+
+<!-- owed/release-readiness/t9/68: unfiled -->
+
+<!-- owed/release-readiness/t9/69: unfiled -->
+
+<!-- owed/release-readiness/t9/70: unfiled -->
 
 <!-- tracker:index:end -->
