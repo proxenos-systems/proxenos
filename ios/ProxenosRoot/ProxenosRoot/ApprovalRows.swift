@@ -356,7 +356,11 @@ struct ApprovalRows: View {
         let endpoint = row.endpointIDHex.lowercased()
         guard let prior = removed.first(where: { $0.endpointIDHex.lowercased() == endpoint })
         else { return nil }
-        switch (prior.capabilityPubkeyHex?.lowercased(), row.capabilityPubkeyHex?.lowercased()) {
+        // "" is no key, as everywhere else. A removed member is a
+        // CeremonyRequest.Member, whose initializers fold it to nil; a row
+        // can be built from plain values, so its key folds here.
+        let rowKey = row.capabilityPubkeyHex.flatMap { $0.isEmpty ? nil : $0.lowercased() }
+        switch (prior.capabilityPubkeyHex?.lowercased(), rowKey) {
         case let (old?, new?) where old != new: return (prior, .replaced)
         case (.some, nil): return (prior, .dropped)
         case (nil, .some): return (prior, .added)

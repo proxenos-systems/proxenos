@@ -82,7 +82,10 @@ struct NewMemberSummary: View {
                 Text(NewMemberCopy.endpointLine(endpointIDHex))
                     .font(.footnote.monospaced())
                     .foregroundStyle(.secondary)
-                if let key = capabilityPubkeyHex {
+                // "" is no key, as in NewMemberCopy.capabilityLine: the
+                // request's initializers fold it to nil, but this view takes
+                // plain values, so it folds too.
+                if let key = capabilityPubkeyHex, !key.isEmpty {
                     // The key's short form, monospaced like the "capability
                     // key added" row.
                     Text(NewMemberCopy.capabilityLine(key))

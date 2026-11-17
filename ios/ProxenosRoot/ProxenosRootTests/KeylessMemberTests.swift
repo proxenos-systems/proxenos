@@ -188,7 +188,7 @@ struct KeylessMemberTests {
     /// with a different key, is flagged on its row, by how the key changes:
     /// dropped, replaced or added (endpoints compared case-folded). The
     /// same key, none on both sides, or another endpoint is not flagged:
-    /// the first two read as a re-enrollment.
+    /// the first two read as a re-enrollment. A row's "" key is no key.
     @Test func aReaddWithADifferentKeyIsFlagged() {
         let endpoint = String(repeating: "ab", count: 32)
         let otherKey = String(repeating: "c2", count: 32)
@@ -219,6 +219,11 @@ struct KeylessMemberTests {
         #expect(readd(row(endpoint, nil), upperRemoved) == .dropped)
         #expect(readd(row(endpoint, Self.keyA), upperRemoved) == nil)
         #expect(readd(row(endpoint, nil), keyless) == nil)
+        // A row built from plain values may spell no key as "": it reads as
+        // none, so it drops a removed member's key and adds nothing to a
+        // keyless one.
+        #expect(readd(row(endpoint, ""), keyed) == .dropped)
+        #expect(readd(row(endpoint, ""), keyless) == nil)
         #expect(readd(row(String(repeating: "cd", count: 32), nil), keyed) == nil)
         #expect(
             NewMemberCopy.newMachineHeading(isReadd: true)

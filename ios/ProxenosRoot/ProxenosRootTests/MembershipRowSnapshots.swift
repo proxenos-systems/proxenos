@@ -216,6 +216,26 @@ struct MembershipRowLayout {
         }
     }
 
+    /// A new member whose key is spelled "" is drawn exactly as one with no
+    /// key: the request's initializers fold "" to nil, but the row takes
+    /// plain values, so it must fold too.
+    @MainActor
+    @Test func anEmptyKeyIsDrawnAsNoKey() throws {
+        let endpoint = "0123456789abcdef" + String(repeating: "22", count: 24)
+        let enrollsAs = MemberRow.identityDetail(fixtureUUID("relay"))
+        for size in sizes {
+            func png(_ key: String?) throws -> Data {
+                try #require(
+                    rendered(
+                        NewMemberSummary(
+                            reenrollmentOf: nil, enrollsAs: enrollsAs, endpointIDHex: endpoint,
+                            capabilityPubkeyHex: key),
+                        width: 320 - 64, size: size)?.pngData())
+            }
+            #expect(try png("") == png(nil), "\(size): a \"\" key is not drawn as no key")
+        }
+    }
+
     /// A new member's other long lines on their own: the enrolment line,
     /// the endpoint and the capability key. The row check above cannot see a
     /// cut on any of them, since the row's title already wraps. At 320 pt
