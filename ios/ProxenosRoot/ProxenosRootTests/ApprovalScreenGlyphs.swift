@@ -1,0 +1,820 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Proxenos Systems PBC
+//
+// The approval screen's rule: no row a person approves from shows a glyph
+// that is not in its value. When a line wraps, the text system may add a
+// hyphen at the break, and that hyphen looks like part of an address, a
+// name or a confirmation word. ApprovalRows sets every row in a language
+// with no hyphenation rules; these tests count what is drawn.
+
+import CoreFoundation
+import CryptoKit
+import SwiftUI
+import Testing
+
+@testable import ProxenosRoot
+
+/// Counts, for every Text drawn, the glyphs against the distinct source
+/// characters they come from, over the whole layout. A hyphen the text
+/// system adds at a break takes the index of the next line's first
+/// character, so it shows as one glyph more than the characters drawn.
+/// Validated against the eye on the relay renders before this rule: it
+/// counted exactly the hyphens read there, render by render.
+private final class GlyphTally: @unchecked Sendable {
+    var draws = 0
+    var added = 0
+    /// Texts whose layout was cut (a line limit, a fixed height): the
+    /// text system drew an ellipsis and dropped characters.
+    var truncated = 0
+}
+
+private struct GlyphCounting: TextRenderer {
+    let tally: GlyphTally
+
+    func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
+        var glyphs = 0
+        var indices: [Text.Layout.CharacterIndex] = []
+        for line in layout {
+            for run in line {
+                glyphs += run.count
+                indices += run.characterIndices
+            }
+            ctx.draw(line)
+        }
+        tally.draws += 1
+        tally.added += glyphs - Set(indices).count
+        if layout.isTruncated { tally.truncated += 1 }
+    }
+}
+
+/// The Form row's text column (the phone's width less the row's insets, as
+/// the other layout checks), on the narrowest phone this screen is laid out
+/// for and on a common wide one, at the default text size and the two large
+/// ones, where lines break inside words.
+private let phoneWidths: [CGFloat] = [320, 393]
+private let sizes: [DynamicTypeSize] = [.large, .accessibility1, .accessibility5]
+
+@MainActor
+private func counted(
+    _ model: CeremonyModel, _ size: DynamicTypeSize, phoneWidth: CGFloat
+) -> GlyphTally {
+    let columnWidth = phoneWidth - 64
+    let tally = GlyphTally()
+    let renderer = ImageRenderer(
+        content: VStack(alignment: .leading) { ApprovalRows(model: model) }
+            .textRenderer(GlyphCounting(tally: tally))
+            .environment(\.dynamicTypeSize, size)
+            .environment(\.colorScheme, .light)
+            .frame(width: columnWidth, alignment: .leading)
+            // Height fixed to the content: with an open height the renderer
+            // first lays each Text out on one line to measure it, and that
+            // pass reads as truncated though the drawn text is whole
+            // (measured: same image size either way).
+            .fixedSize(horizontal: false, vertical: true))
+    renderer.scale = 1
+    _ = renderer.uiImage
+    return tally
+}
+
+// MARK: - Fixtures
+
+/// A valid Ed25519 public key, as lowercase hex, from a one-byte seed.
+private func key(_ seed: UInt8) -> String {
+    let privateKey = try! Curve25519.Signing.PrivateKey(
+        rawRepresentation: Data(repeating: seed, count: 32))
+    return privateKey.publicKey.rawRepresentation.map { String(format: "%02x", $0) }.joined()
+}
+
+private func endpoint(_ seed: UInt8) -> String { key(seed &+ 100) }
+
+/// Of 400 fixture uuids, the one whose four confirmation words are
+/// longest, so the words line breaks inside a word at these sizes.
+private let longWordsUUID: String = (0..<400)
+    .map { fixtureUUID("w\($0)") }
+    .max { (DeviceIdentity.confirmationWords($0) ?? "").count
+        < (DeviceIdentity.confirmationWords($1) ?? "").count }!
+
+private let longName = "superconductivity-laboratory"
+private let seat = fixtureUUID("seat")
+private let fsn1 = CeremonyRequest.Relay(
+    name: "fsn1", url: "https://fsn1.relay.proxenos.systems", region: "eu-fsn1")
+private let beta = CeremonyRequest.Relay(
+    name: longName, url: "https://usw1-1.relay.beta.proxenos.systems", region: "us-west")
+
+private let seatMember = CeremonyRequest.Member(
+    name: seat, endpointIDHex: endpoint(1), capabilityPubkeyHex: key(1))
+private let wordsMember = CeremonyRequest.Member(
+    name: longWordsUUID, endpointIDHex: endpoint(2), capabilityPubkeyHex: key(2))
+private let keylessWordsMember = CeremonyRequest.Member(
+    name: longWordsUUID, endpointIDHex: endpoint(2))
+
+private func emptyDiff(
+    newMembers: [MembershipDiff.NewRow] = [],
+    removed: [CeremonyRequest.Member] = [],
+    unchanged: [CeremonyRequest.Member] = [],
+    keyChanged: [MembershipDiff.KeyChange] = [],
+    capabilityKeyChanged: [MembershipDiff.CapabilityKeyChange] = [],
+    relaysAdded: [CeremonyRequest.Relay] = [],
+    relaysRemoved: [CeremonyRequest.Relay] = [],
+    relayChanged: [MembershipDiff.RelayChange] = []
+) -> MembershipDiff {
+    MembershipDiff(
+        newMembers: newMembers, removed: removed, unchanged: unchanged,
+        keyChanged: keyChanged, capabilityKeyChanged: capabilityKeyChanged,
+        relaysAdded: relaysAdded, relaysRemoved: relaysRemoved,
+        relayChanged: relayChanged)
+}
+
+/// A model at epoch 3 with a stored baseline (so the sign button shows),
+/// the long name as a petname, and the given request and diff.
+@MainActor
+private func model(
+    members: [CeremonyRequest.Member] = [seatMember],
+    existing: [CeremonyRequest.Existing]? = nil,
+    new: [CeremonyRequest.New] = [],
+    relays: [CeremonyRequest.Relay] = [fsn1],
+    baselineRelays: [CeremonyRequest.Relay]? = [fsn1],
+    grants: CeremonyRequest.Grants = .none,
+    baselineGrants: GrantPlaneBaseline? = nil,
+    diff: MembershipDiff
+) -> CeremonyModel {
+    let model = CeremonyModel()
+    model.baseline = Baseline(
+        lastSignedEpoch: 3, members: members, signedRequestDigests: [:],
+        relays: baselineRelays,
+        petnames: Dictionary(uniqueKeysWithValues: members.map { ($0.name, longName) }),
+        grants: baselineGrants)
+    model.request = CeremonyRequest(
+        version: 5, ceremonyID: "glyphs", installedEpoch: 3,
+        existing: existing
+            ?? members.map {
+                .init(
+                    uuid: $0.name, endpointIDHex: $0.endpointIDHex,
+                    capabilityPubkeyHex: $0.capabilityPubkeyHex)
+            },
+        new: new, relays: relays, grants: grants)
+    model.diff = diff
+    return model
+}
+
+private let subject = "123e4567-e89b-12d3-a456-426614174000"
+private let t0: UInt64 = 1_800_000_000
+
+private func egressRecord(
+    _ id: String, host: String, expiresAt: UInt64 = t0 + 86_400
+) -> CeremonyRequest.GrantRecord {
+    CeremonyRequest.GrantRecord(
+        grantID: id, subjectUser: subject, seatDeviceUUID: seat,
+        grantClass: .inferenceEgress,
+        binding: .inferenceEgress(
+            .init(
+                providerScopes: [
+                    .init(
+                        provider: "openai_compatible", anyEndpointHost: false,
+                        endpointHost: host, anyModel: false,
+                        models: ["superconductivity-laboratory-instruct"])
+                ],
+                anyRequestClass: false, requestClasses: ["internationalization"])),
+        notBeforeUnix: t0, expiresAtUnix: expiresAt, useCount: nil, humanInLoop: false)
+}
+
+/// An ssh-admission record: a reissue pairs when the revoked and the added
+/// record differ only in id and window (`GrantDiff.reissueKey`).
+private func admissionRecord(_ id: String) -> CeremonyRequest.GrantRecord {
+    CeremonyRequest.GrantRecord(
+        grantID: id, subjectUser: subject, seatDeviceUUID: seat,
+        grantClass: .sshAdmission,
+        binding: .sshAdmission(.init(dialerDeviceUUIDs: [seat], targetServices: ["ssh"])),
+        notBeforeUnix: t0, expiresAtUnix: t0 + 86_400, useCount: nil, humanInLoop: false)
+}
+
+/// An ssh-signing record: its key and destination fingerprints draw as
+/// fingerprint chunks, and "any user" as an ANY badge.
+private func signingRecord(_ id: String) -> CeremonyRequest.GrantRecord {
+    CeremonyRequest.GrantRecord(
+        grantID: id, subjectUser: subject, seatDeviceUUID: seat,
+        grantClass: .sshSigning,
+        binding: .sshSigning(
+            .init(
+                allowSelfRequester: true, requesterDeviceUUIDs: [],
+                keyFingerprints: ["SHA256:superconductivityLaboratoryInternationalization0"],
+                kinds: ["userauth"], anyUser: true, users: [], anyDestination: false,
+                destHostkeyFingerprints: ["SHA256:internationalizationSuperconductivityLaboratory1"],
+                allowUnboundDestination: false, sshsigNamespaces: [])),
+        notBeforeUnix: t0, expiresAtUnix: t0 + 86_400, useCount: nil, humanInLoop: false)
+}
+
+/// An inference-egress record with ANY host and models chosen by request
+/// class: an ANY badge and the dynamic-pointer row.
+private func dynamicEgressRecord(_ id: String) -> CeremonyRequest.GrantRecord {
+    CeremonyRequest.GrantRecord(
+        grantID: id, subjectUser: subject, seatDeviceUUID: seat,
+        grantClass: .inferenceEgress,
+        binding: .inferenceEgress(
+            .init(
+                providerScopes: [
+                    .init(
+                        provider: "openai_compatible", anyEndpointHost: true,
+                        endpointHost: "", anyModel: true, models: [])
+                ],
+                anyRequestClass: false, requestClasses: ["internationalization"])),
+        notBeforeUnix: t0, expiresAtUnix: t0 + 86_400, useCount: nil, humanInLoop: false)
+}
+
+/// One case per row type a person approves from, each a model that shows
+/// that row. `shows` is the fixture's own check that the row is there.
+@MainActor
+private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
+    let relayHost = "api.superconductivity-laboratory.example"
+    let standing = [
+        egressRecord("egr-revoked", host: relayHost),
+        egressRecord("egr-changed", host: relayHost),
+        admissionRecord("adm-superconductivity-old"),
+        egressRecord("egr-unchanged", host: relayHost),
+    ].map { GrantBaselineRecord($0) }
+    let replacement: [CeremonyRequest.GrantRecord] = [
+        egressRecord("egr-changed", host: relayHost, expiresAt: t0 + 172_800),
+        admissionRecord("adm-superconductivity-new"),
+        egressRecord("egr-unchanged", host: relayHost),
+        egressRecord("egr-added", host: "added." + relayHost),
+        // A non-ASCII host (invented, like every host here under
+        // .example): the alarm-coloured row (an AttributedString) and its
+        // warning row.
+        egressRecord("egr-nonascii", host: "api.supercönductivity-laboratory.example"),
+        signingRecord("sign-superconductivity"),
+        dynamicEgressRecord("egr-dynamic-internationalization"),
+    ]
+    return [
+        ("re-mint, nothing changed",
+         model(diff: emptyDiff(unchanged: [seatMember])),
+         { !($0.diff?.hasChanges ?? true) }),
+        ("refusal banner",
+         model(
+            existing: [.init(uuid: fixtureUUID("ghost"), endpointIDHex: endpoint(9))],
+            diff: emptyDiff()),
+         { !$0.preflightRefusals.isEmpty }),
+        ("new member, keyed",
+         {
+             let m = model(
+                new: [.init(endpointIDHex: endpoint(3), capabilityPubkeyHex: key(3))],
+                diff: emptyDiff(newMembers: [
+                    .init(
+                        index: 0, proposedPetname: nil, endpointIDHex: endpoint(3),
+                        capabilityPubkeyHex: key(3), continuityOfUUID: nil,
+                        petnameCollision: nil)
+                ]))
+             m.allocatedNewUUIDs = [longWordsUUID]
+             return m
+         }(),
+         { $0.diff?.newMembers.first?.capabilityPubkeyHex != nil }),
+        ("new member, keyless",
+         model(
+            new: [.init(endpointIDHex: endpoint(4))],
+            diff: emptyDiff(newMembers: [
+                .init(
+                    index: 0, proposedPetname: nil, endpointIDHex: endpoint(4),
+                    capabilityPubkeyHex: nil, continuityOfUUID: nil, petnameCollision: nil)
+            ])),
+         { $0.diff?.newMembers.first?.capabilityPubkeyHex == nil }),
+        ("keyless re-add of a removed keyed member",
+         model(
+            members: [seatMember, wordsMember],
+            existing: [.init(uuid: seat, endpointIDHex: endpoint(1), capabilityPubkeyHex: key(1))],
+            new: [.init(endpointIDHex: endpoint(2))],
+            diff: emptyDiff(
+                newMembers: [
+                    .init(
+                        index: 0, proposedPetname: nil, endpointIDHex: endpoint(2),
+                        capabilityPubkeyHex: nil, continuityOfUUID: nil, petnameCollision: nil)
+                ],
+                removed: [wordsMember])),
+         { model in
+             guard let diff = model.diff, let row = diff.newMembers.first else { return false }
+             return ApprovalRows.endpointReadd(row, removed: diff.removed)?.change == .dropped
+         }),
+        ("re-add of a removed keyed member with another key",
+         model(
+            members: [seatMember, wordsMember],
+            existing: [.init(uuid: seat, endpointIDHex: endpoint(1), capabilityPubkeyHex: key(1))],
+            new: [.init(endpointIDHex: endpoint(2), capabilityPubkeyHex: key(7))],
+            diff: emptyDiff(
+                newMembers: [
+                    .init(
+                        index: 0, proposedPetname: nil, endpointIDHex: endpoint(2),
+                        capabilityPubkeyHex: key(7), continuityOfUUID: nil, petnameCollision: nil)
+                ],
+                removed: [wordsMember])),
+         { model in
+             guard let diff = model.diff, let row = diff.newMembers.first else { return false }
+             return ApprovalRows.endpointReadd(row, removed: diff.removed)?.change == .replaced
+         }),
+        ("keyed re-add of a removed keyless member",
+         model(
+            members: [seatMember, keylessWordsMember],
+            existing: [.init(uuid: seat, endpointIDHex: endpoint(1), capabilityPubkeyHex: key(1))],
+            new: [.init(endpointIDHex: endpoint(2), capabilityPubkeyHex: key(7))],
+            diff: emptyDiff(
+                newMembers: [
+                    .init(
+                        index: 0, proposedPetname: nil, endpointIDHex: endpoint(2),
+                        capabilityPubkeyHex: key(7), continuityOfUUID: nil, petnameCollision: nil)
+                ],
+                removed: [keylessWordsMember])),
+         { model in
+             guard let diff = model.diff, let row = diff.newMembers.first else { return false }
+             return ApprovalRows.endpointReadd(row, removed: diff.removed)?.change == .added
+         }),
+        ("re-enrollment of a removed member",
+         model(
+            members: [seatMember, wordsMember],
+            existing: [.init(uuid: seat, endpointIDHex: endpoint(1), capabilityPubkeyHex: key(1))],
+            new: [.init(endpointIDHex: endpoint(2), capabilityPubkeyHex: key(2))],
+            diff: emptyDiff(
+                newMembers: [
+                    .init(
+                        index: 0, proposedPetname: nil, endpointIDHex: endpoint(2),
+                        capabilityPubkeyHex: key(2), continuityOfUUID: longWordsUUID,
+                        petnameCollision: nil)
+                ],
+                removed: [wordsMember])),
+         { $0.diff?.newMembers.first?.continuityOfUUID != nil }),
+        ("petname collision",
+         model(
+            new: [.init(endpointIDHex: endpoint(5), capabilityPubkeyHex: key(5))],
+            diff: emptyDiff(newMembers: [
+                .init(
+                    index: 0, proposedPetname: longName, endpointIDHex: endpoint(5),
+                    capabilityPubkeyHex: key(5), continuityOfUUID: nil,
+                    petnameCollision: .init(
+                        petname: longName, uuid: longWordsUUID, isTombstone: false))
+            ])),
+         { $0.diff?.newMembers.first?.petnameCollision != nil }),
+        ("removed member",
+         model(
+            members: [seatMember, wordsMember],
+            existing: [.init(uuid: seat, endpointIDHex: endpoint(1), capabilityPubkeyHex: key(1))],
+            diff: emptyDiff(removed: [wordsMember])),
+         { !($0.diff?.removed.isEmpty ?? true) }),
+        ("endpoint change, with the key-binding words",
+         model(
+            members: [wordsMember],
+            existing: [
+                .init(
+                    uuid: longWordsUUID, endpointIDHex: endpoint(6),
+                    capabilityPubkeyHex: key(2))
+            ],
+            diff: emptyDiff(keyChanged: [
+                .init(
+                    uuid: longWordsUUID, oldEndpointIDHex: endpoint(2),
+                    newEndpointIDHex: endpoint(6))
+            ])),
+         { !($0.diff?.keyChanged.isEmpty ?? true) }),
+        ("capability key added",
+         model(
+            members: [
+                .init(name: longWordsUUID, endpointIDHex: endpoint(2), capabilityPubkeyHex: nil)
+            ],
+            existing: [
+                .init(uuid: longWordsUUID, endpointIDHex: endpoint(2), capabilityPubkeyHex: key(7))
+            ],
+            diff: emptyDiff(capabilityKeyChanged: [
+                .init(uuid: longWordsUUID, oldCapabilityPubkeyHex: nil, newCapabilityPubkeyHex: key(7))
+            ])),
+         { $0.diff?.capabilityKeyChanged.first?.isAddition == true }),
+        ("capability key changed",
+         model(
+            members: [wordsMember],
+            existing: [
+                .init(uuid: longWordsUUID, endpointIDHex: endpoint(2), capabilityPubkeyHex: key(8))
+            ],
+            diff: emptyDiff(capabilityKeyChanged: [
+                .init(uuid: longWordsUUID, oldCapabilityPubkeyHex: key(2), newCapabilityPubkeyHex: key(8))
+            ])),
+         { $0.diff?.capabilityKeyChanged.first?.isAddition == false }),
+        ("relay authorized",
+         model(relays: [fsn1, beta], diff: emptyDiff(relaysAdded: [beta])),
+         { !($0.diff?.relaysAdded.isEmpty ?? true) }),
+        ("relay de-authorized",
+         model(
+            relays: [fsn1], baselineRelays: [fsn1, beta],
+            diff: emptyDiff(relaysRemoved: [beta])),
+         { !($0.diff?.relaysRemoved.isEmpty ?? true) }),
+        ("relay changed",
+         {
+             let moved = CeremonyRequest.Relay(
+                name: longName, url: "https://fsn1.relay.proxenos.systems/internationalization",
+                region: "eu-fsn1")
+             return model(
+                relays: [fsn1, moved], baselineRelays: [fsn1, beta],
+                diff: emptyDiff(relayChanged: [.init(name: longName, old: beta, new: moved)]))
+         }(),
+         { !($0.diff?.relayChanged.isEmpty ?? true) }),
+        ("LAN-only banner",
+         model(relays: [], baselineRelays: nil, diff: emptyDiff(unchanged: [seatMember])),
+         { $0.request?.relays.isEmpty == true }),
+        ("grant plane: revoked, reissued, added, changed",
+         model(
+            grants: .replace(
+                .init(installedSeq: 3, refreshIntervalSecs: 604_800, records: replacement)),
+            baselineGrants: GrantPlaneBaseline(lastSignedSeq: 3, records: standing),
+            diff: emptyDiff(unchanged: [seatMember])),
+         {
+             guard let change = $0.grantDiff?.change else { return false }
+             return !change.revoked.isEmpty && !change.reissued.isEmpty
+                 && !change.added.isEmpty && !change.changed.isEmpty
+         }),
+        ("grant plane: rebuilt inventory, revoking everything",
+         model(
+            grants: .replace(.init(installedSeq: 3, refreshIntervalSecs: nil, records: [])),
+            baselineGrants: GrantPlaneBaseline(
+                lastSignedSeq: 3, records: standing, rebuiltFromAnchorAtSeq: 3),
+            diff: emptyDiff(unchanged: [seatMember])),
+         {
+             $0.grantDiff?.inventoryRebuilt == true
+                 && $0.grantDiff?.change?.revokesEverything == true
+         }),
+    ]
+}
+
+struct ApprovalScreenGlyphs {
+    /// THE RULE: on every row type, at 320 and 393 pt and at the default
+    /// and the largest text sizes, no glyph is ADDED to the text (no drawn
+    /// glyph without a character of its own), and no text is CUT (no layout
+    /// truncated: a cut draws an ellipsis and drops characters). Every case
+    /// also shows the sign button, the validity line and the grant plane's
+    /// own rows.
+    @MainActor
+    @Test func noRowShowsAGlyphItsValueDoesNotHold() throws {
+        for (name, model, shows) in cases() {
+            #expect(shows(model), "\(name): the fixture does not show its row")
+            for width in phoneWidths {
+                for size in sizes {
+                    let drawn = counted(model, size, phoneWidth: width)
+                    let at = "\(name), \(Int(width)) pt, \(size)"
+                    #expect(drawn.draws > 0, "\(at): nothing was drawn")
+                    #expect(
+                        drawn.added == 0,
+                        "\(at): \(drawn.added) glyph(s) added over \(drawn.draws) texts")
+                    #expect(
+                        drawn.truncated == 0,
+                        "\(at): \(drawn.truncated) of \(drawn.draws) texts cut")
+                }
+            }
+        }
+    }
+
+    /// The premise the rule rests on: the OS reports no hyphenation rules
+    /// for the rows' language. This alone is NOT evidence the setting
+    /// works: it also reads false for "und", which still hyphenates. It is
+    /// here to fail if the OS ever reports hyphenation rules for the
+    /// chosen language; the glyph count above is the check of record.
+    @Test func theRowsLanguageHasNoHyphenationRules() {
+        let locale = Locale(identifier: ApprovalRows.typesettingLanguageIdentifier)
+        #expect(!CFStringIsHyphenationAvailableForLocale(locale as CFLocale))
+    }
+}
+
+// MARK: - The re-add warning, on the screen
+
+/// The character count of every Text drawn, in drawing order.
+private final class DrawnLengths: @unchecked Sendable {
+    var lengths: [Int] = []
+}
+
+private struct LengthRecording: TextRenderer {
+    let record: DrawnLengths
+
+    func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
+        var indices = Set<Text.Layout.CharacterIndex>()
+        for line in layout {
+            for run in line {
+                indices.formUnion(run.characterIndices)
+            }
+            ctx.draw(line)
+        }
+        record.lengths.append(indices.count)
+    }
+}
+
+/// The length of every Text the real approval screen draws for `model`,
+/// sorted. Laid out wide enough that no line wraps: what is drawn, not how
+/// it breaks, is the question here.
+@MainActor
+private func drawnLengths(_ model: CeremonyModel) -> [Int] {
+    let record = DrawnLengths()
+    let renderer = ImageRenderer(
+        content: VStack(alignment: .leading) { ApprovalRows(model: model) }
+            .textRenderer(LengthRecording(record: record))
+            .environment(\.dynamicTypeSize, .large)
+            .environment(\.colorScheme, .light)
+            .frame(width: 2000, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true))
+    renderer.scale = 1
+    _ = renderer.uiImage
+    return record.lengths.sorted()
+}
+
+/// `a` less `b`, as multisets of lengths, sorted.
+private func lengthsLess(_ a: [Int], _ b: [Int]) -> [Int] {
+    var rest = a
+    for length in b {
+        if let at = rest.firstIndex(of: length) { rest.remove(at: at) }
+    }
+    return rest.sorted()
+}
+
+/// A model whose request removes two members and adds a new member at
+/// endpoint(2) holding `newKey`. The first removed member is unrelated
+/// (endpoint(6)). The second, `removedKey` its recorded key, sits at
+/// `removedEndpoint`: at endpoint(2) the new entry re-adds it, elsewhere
+/// it does not. Every member gets its own petname, each of a different
+/// length, so a warning naming the wrong member is a line of another
+/// length.
+@MainActor
+private func readdModel(
+    removedEndpoint: String, removedKey: String?, newKey: String?
+) -> CeremonyModel {
+    let unrelated = CeremonyRequest.Member(
+        name: fixtureUUID("other"), endpointIDHex: endpoint(6), capabilityPubkeyHex: key(6))
+    let removed = CeremonyRequest.Member(
+        name: longWordsUUID, endpointIDHex: removedEndpoint, capabilityPubkeyHex: removedKey)
+    let readdModel = model(
+        members: [seatMember, unrelated, removed],
+        existing: [.init(uuid: seat, endpointIDHex: endpoint(1), capabilityPubkeyHex: key(1))],
+        new: [.init(endpointIDHex: endpoint(2), capabilityPubkeyHex: newKey)],
+        diff: emptyDiff(
+            newMembers: [
+                .init(
+                    index: 0, proposedPetname: nil, endpointIDHex: endpoint(2),
+                    capabilityPubkeyHex: newKey, continuityOfUUID: nil, petnameCollision: nil)
+            ],
+            removed: [unrelated, removed]))
+    // The seat keeps model()'s petname (longName, 28 characters).
+    readdModel.baseline?.petnames?[unrelated.name] = "unrelated-removed-node"
+    readdModel.baseline?.petnames?[removed.name] = "removed-machine"
+    return readdModel
+}
+
+struct ApprovalScreenReadd {
+    /// The screen's new-member row shows the re-add warning the classifier
+    /// finds, for each kind of key change. The screen draws one Text per
+    /// line and Text.Layout gives no characters, so each line is found by
+    /// its length: the screen re-adding a removed member draws, beyond its
+    /// twin whose removed member had another endpoint, exactly the warning
+    /// line of that kind and the re-add heading in each drawing pass, and
+    /// the twin draws only the plain heading in their place. The warning
+    /// names the re-added member: every member's petname has its own
+    /// length, so another member's name is caught. The copy itself is
+    /// pinned in NewMemberCopyTests; this pins that the screen hands the
+    /// classifier's result, its member and its change, to the row.
+    @MainActor
+    @Test func theScreenDrawsTheReaddWarning() throws {
+        let changes: [ReaddKeyChange] = [.dropped, .replaced, .added]
+        let readdHeading = NewMemberCopy.newMachineHeading(isReadd: true).count
+        let plainHeading = NewMemberCopy.newMachineHeading(isReadd: false).count
+        try #require(readdHeading != plainHeading)
+
+        // Each change: the removed member's key and the new entry's.
+        let keys: [(String?, String?)] = [(key(2), nil), (key(2), key(7)), (nil, key(7))]
+        for (index, change) in changes.enumerated() {
+            let (removedKey, newKey) = keys[index]
+            let readd = readdModel(
+                removedEndpoint: endpoint(2), removedKey: removedKey, newKey: newKey)
+            let twin = readdModel(
+                removedEndpoint: endpoint(5), removedKey: removedKey, newKey: newKey)
+            // Lengths identify the lines only if they differ: the three
+            // kinds for the re-added member's name, every member's name
+            // from every other's, and any kind's line naming another
+            // member from every kind's line naming the re-added one.
+            let petnames = try #require(readd.baseline?.petnames)
+            let name = try #require(petnames[longWordsUUID])
+            let lineLengths = changes.map { NewMemberCopy.readdLine(name, $0).count }
+            try #require(Set(lineLengths).count == 3, "warning lengths \(lineLengths)")
+            try #require(
+                Set(petnames.values.map(\.count)).count == petnames.count,
+                "petname lengths \(petnames.values.map(\.count))")
+            for other in petnames.values where other != name {
+                let otherLengths = changes.map { NewMemberCopy.readdLine(other, $0).count }
+                try #require(
+                    Set(otherLengths).isDisjoint(with: lineLengths),
+                    "\(other)'s warning lengths \(otherLengths) meet \(lineLengths)")
+            }
+            #expect(readd.preflightRefusals.isEmpty, "\(change): refused")
+            #expect(twin.preflightRefusals.isEmpty, "\(change): twin refused")
+            let drawn = drawnLengths(readd)
+            let twinDrawn = drawnLengths(twin)
+            let beyond = lengthsLess(drawn, twinDrawn)
+            let twinBeyond = lengthsLess(twinDrawn, drawn)
+            // The renderer draws the screen more than once (measured:
+            // twice), so each line counts once per pass. In every pass
+            // where the twin draws its plain heading, the screen draws
+            // the re-add heading and this change's warning instead.
+            let passes = twinBeyond.count
+            #expect(passes > 0, "\(change): no heading differs from the twin's")
+            #expect(
+                twinBeyond == Array(repeating: plainHeading, count: passes),
+                "\(change): the twin drew beyond it \(twinBeyond)")
+            #expect(
+                beyond
+                    == Array(
+                        repeating: [lineLengths[index], readdHeading], count: passes
+                    ).flatMap { $0 }.sorted(),
+                "\(change): drawn beyond the twin \(beyond)")
+        }
+    }
+}
+
+/// The rule's second half, enforced at the source. A Text, a Label, or any
+/// other view titled from a string LITERAL is localizable: the literal
+/// carries the app's language and ignores ApprovalRows' typesetting
+/// language, so it may still add a hyphen (measured: the LAN-only banner
+/// did, with the setting on). In the approval screen's row files, a first
+/// argument holding a literal outside any call (at its top level, or only
+/// inside grouping parentheses) must be `Text(verbatim: …)` or end
+/// `as String` (the view's String overload). Literals nested in a call (a
+/// helper's argument) are not text and pass.
+///
+/// It reads the sources because the glyph count above sees only what its
+/// fixtures show; this covers every site, present and future, in these
+/// three files. It fails closed: a file it cannot read (moved, or absent
+/// where the tests run) throws, and the test fails. It does NOT cover:
+/// files outside these three (ApprovalCopy.swift's GrantSectionHeader
+/// takes a String and is reached; that file's other views, the status
+/// rows and the error sheet, are outside the rule); a localized key built
+/// some other way (a LocalizedStringKey variable, or Text from a key
+/// type; none exists in these files today); what a String value holds
+/// (values are never localized); or the petname field's text, a one-line
+/// UIKit field the glyph count cannot see, which never wraps.
+struct ApprovalRowSources {
+    static let files = ["ApprovalRows.swift", "MembershipRows.swift", "GrantCardView.swift"]
+
+    /// The views whose first argument may be a localizable title.
+    static let titled = [
+        "Text", "Label", "Button", "Toggle", "Section", "DisclosureGroup", "Link", "Menu",
+        "Picker", "TextField", "SecureField", "LabeledContent", "Stepper", "GroupBox",
+    ]
+
+    /// Each titled view whose first argument holds a string literal outside
+    /// any call (at its top level, or only inside grouping parentheses) and
+    /// is neither `verbatim: …` nor `… as String`.
+    static func localizedSites(in source: String) -> [String] {
+        let chars = Array(source)
+        func isIdentifier(_ c: Character) -> Bool { c.isLetter || c.isNumber || c == "_" }
+        // The index just past the string literal starting at `start` (its
+        // opening `#`s or quote), or nil when no literal starts there. It
+        // reads the whole literal, so no quote inside one is taken for its
+        // end: escapes (an escaped backslash included), raw strings `#"…"#`
+        // with their own `\#` escapes, multi-line `"""` literals, and
+        // interpolations holding literals of their own.
+        func stringEnd(_ start: Int) -> Int? {
+            var i = start
+            var hashes = 0
+            while i < chars.count, chars[i] == "#" {
+                hashes += 1
+                i += 1
+            }
+            guard i < chars.count, chars[i] == "\"" else { return nil }
+            let multiLine = i + 2 < chars.count && chars[i + 1] == "\"" && chars[i + 2] == "\""
+            let quotes = multiLine ? 3 : 1
+            i += quotes
+            while i < chars.count {
+                if chars[i] == "\\" {
+                    var j = i + 1
+                    var escapeHashes = 0
+                    while j < chars.count, chars[j] == "#", escapeHashes < hashes {
+                        escapeHashes += 1
+                        j += 1
+                    }
+                    guard escapeHashes == hashes, j < chars.count else {
+                        i += 1
+                        continue
+                    }
+                    if chars[j] == "(" {
+                        var depth = 1
+                        j += 1
+                        while j < chars.count, depth > 0 {
+                            if chars[j] == "\"" || chars[j] == "#", let end = stringEnd(j) {
+                                j = end
+                                continue
+                            }
+                            if chars[j] == "(" { depth += 1 } else if chars[j] == ")" { depth -= 1 }
+                            j += 1
+                        }
+                        i = j
+                    } else {
+                        i = j + 1
+                    }
+                    continue
+                }
+                if chars[i] == "\"", i + quotes + hashes <= chars.count,
+                    chars[i..<(i + quotes)].allSatisfy({ $0 == "\"" }),
+                    chars[(i + quotes)..<(i + quotes + hashes)].allSatisfy({ $0 == "#" })
+                {
+                    return i + quotes + hashes
+                }
+                i += 1
+            }
+            return chars.count
+        }
+        var found: [String] = []
+        var index = 0
+        while index < chars.count {
+            let isWordStart = index == 0 || !isIdentifier(chars[index - 1])
+            var nameEnd = index
+            while nameEnd < chars.count, isIdentifier(chars[nameEnd]) { nameEnd += 1 }
+            let name = String(chars[index..<nameEnd])
+            guard isWordStart, nameEnd < chars.count, chars[nameEnd] == "(",
+                Self.titled.contains(name)
+            else {
+                index = max(nameEnd, index + 1)
+                continue
+            }
+            let open = nameEnd + 1
+            var cursor = open
+            // One entry per open bracket: true when it shields a literal
+            // (a call's parentheses, an array, a closure), false for
+            // grouping parentheses.
+            var frames: [Bool] = []
+            var literalOutsideCalls = false
+            while cursor < chars.count {
+                let c = chars[cursor]
+                if c == "\"" || c == "#", let end = stringEnd(cursor) {
+                    if !frames.contains(true) { literalOutsideCalls = true }
+                    cursor = end
+                    continue
+                }
+                if c == "(" {
+                    var back = cursor - 1
+                    while back >= open, chars[back] == " " { back -= 1 }
+                    let call = back >= open
+                        && (isIdentifier(chars[back]) || ")]?!>".contains(chars[back]))
+                    frames.append(call)
+                } else if c == "[" || c == "{" {
+                    frames.append(true)
+                } else if ")]}".contains(c) {
+                    if frames.isEmpty { break }
+                    frames.removeLast()
+                } else if c == "," && frames.isEmpty {
+                    break
+                }
+                cursor += 1
+            }
+            let argument = String(chars[open..<cursor]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if literalOutsideCalls && !argument.hasPrefix("verbatim:")
+                && !argument.hasSuffix("as String")
+            {
+                let line = chars[0..<index].filter { $0 == "\n" }.count + 1
+                found.append("line \(line): \(String(chars[index..<min(cursor + 1, chars.count)]).prefix(80))")
+            }
+            index = open
+        }
+        return found
+    }
+
+    @Test func theRowFilesBuildNoLocalizedText() throws {
+        let appSources = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("ProxenosRoot")
+        for file in Self.files {
+            // Throws, and so fails, when the file cannot be read.
+            let source = try String(
+                contentsOf: appSources.appendingPathComponent(file), encoding: .utf8)
+            #expect(source.contains("struct "), "\(file): not the source file")
+            let sites = Self.localizedSites(in: source)
+            #expect(sites.isEmpty, "\(file): localized text: \(sites.joined(separator: "; "))")
+        }
+    }
+
+    /// The scanner itself: it must flag the shapes that localize and pass
+    /// the ones that do not, so an empty result above means something.
+    @Test func theScannerTellsLocalizedFromVerbatim() {
+        let localized = [
+            #"Text("LAN-only")"#, #"Text("was: \(old)")"#, #"Label("New machine", systemImage: "x")"#,
+            #"Text(flag ? "+" : "~")"#, #"Text(("grouped"))"#, #"Button("Sign") { }"#,
+            #"Toggle("Agree", isOn: $on)"#, #"Section("Ceremony") { }"#,
+            #"TextField("Petname", text: $name)"#,
+            // A literal at the top level after a string the old end test
+            // misread: an escaped backslash at its end, a raw string with
+            // a quote inside, a multi-line literal, and an interpolation
+            // holding a literal.
+            #"Text(f("C:\\") + "suffix")"#, ##"Text(f(#"a"b"#) + "suffix")"##,
+            "Text(f(\"\"\"\n\"quoted\"\n\"\"\") + \"suffix\")",
+            #"Text(f("\(g("x"))") + "suffix")"#,
+        ]
+        let verbatim = [
+            #"Text(verbatim: "LAN-only")"#, #"Text(name)"#, #"Label("New" as String, systemImage: "x")"#,
+            #"Text(helper(value, prefix: "\(label): "))"#, #"Label { Text(verbatim: "x") } icon: { }"#,
+            #"Toggle(isOn: $on) { Text(verbatim: "Agree") }"#, #"Button { } label: { Text(verbatim: "x") }"#,
+            #"TextField("Petname" as String, text: $name)"#, #"MyText("not a SwiftUI title")"#,
+            // The same string shapes inside a call, with nothing after them.
+            #"Text(verbatim: "C:\\")"#, ##"Text(verbatim: #"a"b"#)"##,
+            "Text(verbatim: \"\"\"\n\"quoted\"\n\"\"\")", #"Text(verbatim: "\(g("x"))")"#,
+        ]
+        for sample in localized {
+            #expect(Self.localizedSites(in: sample).count == 1, "should flag: \(sample)")
+        }
+        for sample in verbatim {
+            #expect(Self.localizedSites(in: sample).isEmpty, "should pass: \(sample)")
+        }
+    }
+}

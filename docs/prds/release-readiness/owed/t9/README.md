@@ -80,17 +80,17 @@
 
 **[38](./38-windows-ci-runner-temp-dirs-grow-without-bound.md)** the Windows CI runner's temp folder grows without bound — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t9/39: unfiled -->
+**[39](./39-a-new-members-endpoint-and-key-lines-two-line-limit-is-unpinned.md)** a two-or-more-line limit on a new member's endpoint and key lines is unpinned — Owed · limitation · later-phase.
 
 **[40](./40-sandbox-e2e-leaves-proxd-running-after-a-panic.md)** `sandbox_e2e` leaves its proxd running when the test panics — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/41: unfiled -->
+**[41](./41-the-approval-screens-petname-field-is-outside-the-screen-wide-glyph-check.md)** the approval screen's petname field is outside the screen-wide glyph check — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/42: unfiled -->
+**[42](./42-the-approval-screens-wrapping-of-long-words-and-addresses.md)** the approval screen's wrapping of long words and addresses — Owed · limitation · cost.
 
 **[43](./43-the-relay-coordinator-endpoint-handshakes-before-it-refuses-a-stranger.md)** the relay's coordinator endpoint completes a stranger's handshake before it refuses it — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/44: unfiled -->
+**[44](./44-the-script-judged-discriminate-suites-record-no-counts-in-the-verdict.md)** the script-judged discriminate suites record no counts in the verdict — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/45: unfiled -->
 
@@ -98,13 +98,13 @@
 
 <!-- owed/release-readiness/t9/47: unfiled -->
 
-<!-- owed/release-readiness/t9/48: unfiled -->
+**[48](./48-a-request-with-a-capability-key-the-certificate-shim-refuses-is-approved-then-fails-at-sign.md)** a request with a capability key the certificate shim refuses is approved, then fails at sign — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/49: unfiled -->
 
-<!-- owed/release-readiness/t9/50: unfiled -->
+**[50](./50-the-approval-screens-information-density.md)** the approval screen's information density — Owed · deferred-feature · later-phase.
 
-<!-- owed/release-readiness/t9/51: unfiled -->
+**[51](./51-a-re-add-in-a-later-request-is-not-flagged.md)** a removed member's endpoint re-added in a later request is not flagged — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/52: unfiled -->
 
@@ -123,5 +123,25 @@
 <!-- owed/release-readiness/t9/59: unfiled -->
 
 <!-- owed/release-readiness/t9/60: unfiled -->
+
+<!-- owed/release-readiness/t9/61: unfiled -->
+
+<!-- owed/release-readiness/t9/62: unfiled -->
+
+<!-- owed/release-readiness/t9/63: unfiled -->
+
+<!-- owed/release-readiness/t9/64: unfiled -->
+
+<!-- owed/release-readiness/t9/65: unfiled -->
+
+<!-- owed/release-readiness/t9/66: unfiled -->
+
+<!-- owed/release-readiness/t9/67: unfiled -->
+
+<!-- owed/release-readiness/t9/68: unfiled -->
+
+<!-- owed/release-readiness/t9/69: unfiled -->
+
+<!-- owed/release-readiness/t9/70: unfiled -->
 
 <!-- tracker:index:end -->

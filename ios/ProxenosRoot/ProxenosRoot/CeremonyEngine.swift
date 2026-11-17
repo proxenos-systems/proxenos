@@ -81,6 +81,18 @@ enum CeremonyEngine {
                     refusals.append(
                         CeremonyError.existingNotInBaseline(member.uuid).errorDescription
                             ?? "")
+                } else if member.capabilityPubkeyHex == nil,
+                    baseline.members.first(where: { $0.name == member.uuid })?
+                        .capabilityPubkeyHex != nil
+                {
+                    // A key the record holds, dropped by the request: refused,
+                    // never signed as "unchanged". Named by the local name.
+                    let petname = baseline.petnames?[member.uuid]?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    refusals.append(
+                        CeremonyError.capabilityKeyRemoved(
+                            petname.isEmpty ? member.uuid : petname
+                        ).errorDescription ?? "")
                 }
             }
         }
@@ -369,6 +381,15 @@ enum CeremonyEngine {
             guard memberUUIDs.contains(member.uuid) else {
                 throw CeremonyError.existingNotInBaseline(member.uuid)
             }
+            if member.capabilityPubkeyHex == nil,
+                baseline.members.first(where: { $0.name == member.uuid })?
+                    .capabilityPubkeyHex != nil
+            {
+                let petname = baseline.petnames?[member.uuid]?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                throw CeremonyError.capabilityKeyRemoved(
+                    petname.isEmpty ? member.uuid : petname)
+            }
         }
 
         // The grant-seat rules: a record binds a seat this ceremony signs
@@ -454,15 +475,18 @@ enum CeremonyEngine {
 
         // The mesh-root provision defaults, custody-corrected (M1.5):
         // user "operator", role "member", chain_depth 1, not_before 0,
-        // a fresh validity window per re-mint; every cert carries the
-        // member's capability key in the tag-9 slot. The v4 decode already
-        // validated every key, so the shim's guards are unreachable from
-        // an imported request.
+        // a fresh validity window per re-mint; a cert carries the member's
+        // capability key in the tag-9 slot, or an empty slot for a member
+        // that holds none. The request's decode checks a present key's form
+        // (32 bytes of hex) and refuses one equal to its member's endpoint
+        // or repeated across members. It does not run the shim's own
+        // checks, which can still refuse a key here; the sign then fails
+        // with the shim's error.
         let issuer = signer.publicKeyX963
         let notAfter = UInt64(now.timeIntervalSince1970) + validitySeconds
         var encodedCerts: [Data] = []
         var signedMembers: [CeremonyRequest.Member] = []
-        func mint(deviceUUID: String, endpointID: Data, capability: Data) throws {
+        func mint(deviceUUID: String, endpointID: Data, capability: Data?) throws {
             let signingBytes = try MeshCertFFI.certSigningBytesSE(
                 endpointID: endpointID,
                 deviceUUID: deviceUUID,
@@ -471,7 +495,7 @@ enum CeremonyEngine {
                 chainDepth: 1,
                 notBeforeUnix: 0,
                 notAfterUnix: notAfter,
-                capabilityPubkey: capability,
+                capabilityPubkey: capability ?? Data(),
                 issuerPublicKeyX963: issuer)
             let cert = try MeshCertFFI.assembleCertFromSigningBytes(
                 signingBytes: signingBytes,
@@ -481,7 +505,7 @@ enum CeremonyEngine {
                 CeremonyRequest.Member(
                     name: deviceUUID,
                     endpointIDHex: endpointID.hexString,
-                    capabilityPubkeyHex: capability.hexString))
+                    capabilityPubkeyHex: capability?.hexString))
         }
         for member in request.existing {
             try mint(
@@ -682,6 +706,7 @@ enum CeremonyError: Error, LocalizedError, Equatable {
     case epochBehindFleet(signing: UInt64, installed: UInt64)
     case existingNotInBaseline(String)
     case identityTombstoned(String)
+    case capabilityKeyRemoved(String)
     case allocationMismatch(expected: Int, got: Int)
     case allocatedNotCanonical(String)
     case restoreUnreconciled
@@ -731,6 +756,9 @@ enum CeremonyError: Error, LocalizedError, Equatable {
             return "Identity \(uuid) is RETIRED (tombstoned) — presenting it again is "
                 + "exactly the identity-reuse this design exists to refuse. A returning "
                 + "machine enrolls as new."
+        case .capabilityKeyRemoved(let member):
+            return "Refused: this request would remove \(member)'s capability key. "
+                + "This phone's record has a key for it, and the request has none."
         case .allocationMismatch(let expected, let got):
             return "Internal mismatch: \(expected) new member(s) but \(got) "
                 + "allocation(s)/petname(s) supplied."

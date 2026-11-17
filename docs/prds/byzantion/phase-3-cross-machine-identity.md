@@ -107,6 +107,17 @@ cross-node attribution shape and the audit-aggregation rule land as one spec.
    seat's chain and the refusal arms (audience-mismatch, expired,
    revoked-issuer) exercised live.
 
+> **Later (2026-11-16, #859):** LLM Root now accepts a ceremony member that
+> holds no capability key. It mints that member's certificate with an empty
+> capability slot, and it refuses a request that drops the recorded key of a
+> member that stays in the mesh. A request can still drop a key by removing
+> the member and adding its endpoint back as a new member: the approval
+> screen warns when both are in one request, and shows no warning when the
+> re-add comes in a later request (owed t9/51). A seat-side rule that a
+> keyless member may only coordinate is planned, not built. The text above
+> is left as it stood at this close. Recorded in the rulings ledger as
+> rr-keyless-approval-1 and rr-keyless-c-1.
+
 ## Non-goals (each with its recorded trigger)
 
 - **Coordinator-half-into-proxd** (`future/0043` §7 — the ratified plan of
@@ -185,6 +196,17 @@ policy in the capability layer, never key absence). Proxenos Root accepts v2
 ONLY (a v1 request → `unsupportedVersion`, the same loud refusal). The fleet
 re-mint is epoch 4 on the normal diff path (the phone baseline is 3; the loss
 path is spent).
+
+> **Later (2026-11-16, #859):** LLM Root now accepts a ceremony member that
+> holds no capability key. It mints that member's certificate with an empty
+> capability slot, and it refuses a request that drops the recorded key of a
+> member that stays in the mesh. A request can still drop a key by removing
+> the member and adding its endpoint back as a new member: the approval
+> screen warns when both are in one request, and shows no warning when the
+> re-add comes in a later request (owed t9/51). A seat-side rule that a
+> keyless member may only coordinate is planned, not built. The text above
+> is left as it stood at this close. Recorded in the rulings ledger as
+> rr-keyless-approval-1 and rr-keyless-c-1.
 
 **3 — Envelope shape: domain-separated wrapper, device-UUID identities, no
 replay ledger, epoch-scoped revocation.** The envelope is a NEW wrapper proto
@@ -659,6 +681,17 @@ the Swift fixture suite gains a capability-key-bearing cert case (byte-identity
 vs Rust, the `produceSwiftFixture` one-run regen); the spike provisioner
 composes v2 requests.
 
+> **Later (2026-11-16, #859):** LLM Root now accepts a ceremony member that
+> holds no capability key. It mints that member's certificate with an empty
+> capability slot, and it refuses a request that drops the recorded key of a
+> member that stays in the mesh. A request can still drop a key by removing
+> the member and adding its endpoint back as a new member: the approval
+> screen warns when both are in one request, and shows no warning when the
+> re-add comes in a later request (owed t9/51). A seat-side rule that a
+> keyless member may only coordinate is planned, not built. The text above
+> is left as it stood at this close. Recorded in the rulings ledger as
+> rr-keyless-approval-1 and rr-keyless-c-1.
+
 *Resolved shapes:* the v2 schema is
 `{"version": 2, "ceremony_id": "<uuid>", "members": [{name, endpoint_id hex,
 capability_pubkey hex}]}` — same envelope rules as v1 (fresh `ceremony_id`
@@ -672,12 +705,34 @@ key additions; the phone signs exactly `last_signed + 1 = 4`. The runbook
 (below) is the operator's script; step 5 (independent fingerprint comparison)
 stays MANDATORY.
 
+> **Later (2026-11-16, #859):** LLM Root now accepts a ceremony member that
+> holds no capability key. It mints that member's certificate with an empty
+> capability slot, and it refuses a request that drops the recorded key of a
+> member that stays in the mesh. A request can still drop a key by removing
+> the member and adding its endpoint back as a new member: the approval
+> screen warns when both are in one request, and shows no warning when the
+> re-add comes in a later request (owed t9/51). A seat-side rule that a
+> keyless member may only coordinate is planned, not built. The text above
+> is left as it stood at this close. Recorded in the rulings ledger as
+> rr-keyless-approval-1 and rr-keyless-c-1.
+
 *Test matrix:* Swift suite — v2 decode/validate table (v1 refused, unversioned
 refused, missing/duplicate/malformed capability keys refused, key == endpoint
 refused), diff presentation cases, replay-ledger interaction (same-id
 re-import refused naming the epoch); fixture byte-identity in the DEFAULT
 gate; Rust-side: external assembly with a populated slot round-trips + the
 epoch-4-shaped snapshot vector case.
+
+> **Later (2026-11-16, #859):** LLM Root now accepts a ceremony member that
+> holds no capability key. It mints that member's certificate with an empty
+> capability slot, and it refuses a request that drops the recorded key of a
+> member that stays in the mesh. A request can still drop a key by removing
+> the member and adding its endpoint back as a new member: the approval
+> screen warns when both are in one request, and shows no warning when the
+> re-add comes in a later request (owed t9/51). A seat-side rule that a
+> keyless member may only coordinate is planned, not built. The text above
+> is left as it stood at this close. Recorded in the rulings ledger as
+> rr-keyless-approval-1 and rr-keyless-c-1.
 
 *Milestone non-goals:* no revocation ceremony (trigger unchanged); no app UX
 pass beyond the diff presentation (operator-led, later); no Android.
@@ -852,6 +907,17 @@ ADDs:*
 > digest folds the fresh `ceremony_id` as before. Capability-key custody is
 > the transport-key idiom: `<state_dir>/mesh/capability.key`, 0600, hex-seed,
 > never logged, at-rest wrap rides `future/0036`.
+
+> **Later (2026-11-16, #859):** LLM Root now accepts a ceremony member that
+> holds no capability key. It mints that member's certificate with an empty
+> capability slot, and it refuses a request that drops the recorded key of a
+> member that stays in the mesh. A request can still drop a key by removing
+> the member and adding its endpoint back as a new member: the approval
+> screen warns when both are in one request, and shows no warning when the
+> re-add comes in a later request (owed t9/51). A seat-side rule that a
+> keyless member may only coordinate is planned, not built. The text above
+> is left as it stood at this close. Recorded in the rulings ledger as
+> rr-keyless-approval-1 and rr-keyless-c-1.
 
 *At byzantion/3.4 close (= the phase close):* CLAUDE.md — the phase-3 status
 entry (SHORT closed form), `workspace version **0.15.0**` and `kinds total
