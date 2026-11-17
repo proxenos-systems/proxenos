@@ -4,6 +4,9 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: After a peer leaves the mesh for good, a client asking for a model only
+> that peer served gets the peer-unreachable 503 (which invites a retry) instead of a 404, on
+> every seat that pulled it, until that seat's proxd restarts (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-30 — rr-endpoint-503 (future/0194), #786's whole-PR review (run 41109012876, finding 1); filed per the arbiter's ruling of 2026-10-30; number reserved by proxenos-cf
 
 ## The gap

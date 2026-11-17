@@ -2,6 +2,9 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: A tool that binds a unix socket inside a shared workspace on
+> Firecracker gets EACCES; the harness home is no longer on a share, so the harness's own sockets
+> are not on this path (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-18 — the NativeVm harness-home measurement, Firecracker half (unattended builder)
 
 Measured on odin, 5 of 5 launches: binding a unix-domain socket inside a

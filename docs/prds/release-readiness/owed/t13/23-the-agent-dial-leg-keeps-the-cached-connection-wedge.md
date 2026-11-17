@@ -4,6 +4,10 @@
 > **Kind:** defect
 > **Severity:** moderate
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: After an awake network move, the first SSH-agent forward to a peer over
+> a cached agent connection can wait the full 30 s, once; the awake wedge was not reproduced on
+> the ssh leg even before its fix (`README.md:3158-3160`), and the post-sleep half already shipped
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-29 — release-readiness t13-12 builder (#779's review round 1, a summary-only finding at `crates/proxenos-mesh/src/agent.rs` `dial`; the number assigned by the release-readiness coordinator). Narrowed the same day to the awake half: the post-sleep half landed in #779 by the operator's ruling of 2026-10-29 (rr-t13-12-16).
 
 ## The gap

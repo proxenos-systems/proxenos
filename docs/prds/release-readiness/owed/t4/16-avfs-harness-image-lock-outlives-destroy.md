@@ -3,6 +3,9 @@
 > **Kind:** defect
 > **Severity:** moderate
 > **Owed-because:** later-phase
+> **Blocking:** None (no gate; it holds only the AVF_HARNESS_IMAGE flip, as its Bounds say):
+> Nothing while the switch is off. With it on and unfixed, a relaunch right after a destroy could
+> be refused "in use" (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-03 — the AVF harness-image re-cut (#804), from its security review (unit 3, a MAJOR the lead verified); the release-readiness arbiter's ruling on rr-avf-harness-image-15, not the operator's (paraphrased: owed, gating the flip); severity moderate by the operator's ruling the same day
 
 ## The gap

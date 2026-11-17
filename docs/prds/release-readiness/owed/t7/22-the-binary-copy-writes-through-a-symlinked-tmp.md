@@ -2,6 +2,10 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** second-opinion
+> **Blocking:** after 1.0: A process that can write `<state_dir>/bin/` (the same user, or a
+> sandbox given a writable state-dir bind, WARNed at create) can plant a `.tmp` link so the app's
+> next deploy overwrites another of the user's files with a binary. Either writer can already
+> replace the stable proxd, so it adds no authority; it is a second layer (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-21 — release-readiness 0278, review round 2 (the medium fixer; the operator's ruling of 2026-10-21, paraphrased: fix the new profile write now, file the existing copy helper)
 
 ## The gap

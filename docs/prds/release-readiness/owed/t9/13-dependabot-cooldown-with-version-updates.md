@@ -2,6 +2,8 @@
 > **Status:** Owed
 > **Kind:** deferred-refinement
 > **Owed-because:** later-phase
+> **Blocking:** None: Nothing: version updates are off, so a cooldown would do nothing today. It
+> is a note for the change that ever turns them on (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-21 — rr-advisories builder (advisories signed-autofix PR), by the operator ruling of 2026-10-21
 
 ## The gap

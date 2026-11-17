@@ -4,6 +4,11 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** later-phase
+> **Blocking:** Gate RELEASE (track T13's gate; REL-9): `duration_ms` on the permanent
+> `network.connection_closed` kind means awake time on Linux and macOS and wall time on Windows,
+> and no doc says which; the item leaves the choice (change it, or document it) to its fate, and
+> it is cheaper to settle before `1.0.0` fixes the field's meaning than after
+> (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-26 — the owed/release-readiness/t13/04 suspend-measurement builder (rr-t13-04-suspend), on the arbiter's ruling of the same day: found by the measurement, filed rather than fixed in a measurement-only PR
 
 ## The gap

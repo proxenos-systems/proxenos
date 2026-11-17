@@ -4,6 +4,9 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
+> **Blocking:** after 1.0: After a shutdown that aborts a request still running past the 30 s
+> drain, the audit log shows a session that never closed and grants never revoked. No authority is
+> reachable through them after the restart; only the record is wrong (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-20 — release-readiness exec-lifecycle builder (the adversarial plan read for t13/03, finding 3; the coordinator routed it here as its own item the same day)
 
 ## The gap

@@ -2,6 +2,9 @@
 > **Status:** Owed
 > **Kind:** design-input
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: A Linux virtualized-tier user with a metadata-heavy tree on a shared
+> workspace waits longer (the item's measured 9p lookups); nothing breaks, and `future/0049`'s
+> trigger has not fired (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-18 — the NativeVm harness-home measurement, Firecracker half (unattended builder)
 
 The Firecracker half of the `future/0141` §Deferred NativeVm measurement found

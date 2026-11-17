@@ -3,6 +3,9 @@
 > **Status:** Owed
 > **Kind:** deferred-feature
 > **Owed-because:** later-phase
+> **Blocking:** None: Nothing today. The approval sheet says a recipe was edited since launch but
+> cannot show the launched values, and no operator task needs them (the item's Bounds). The table
+> is an added migration, so waiting costs nothing (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-19 — release-readiness T13 / 0268 PR 1 builder (the design's label `t13/02`; the operator's 2026-10-19 R-6 ruling)
 
 ## The gap

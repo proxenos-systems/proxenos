@@ -3,6 +3,10 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** later-phase
+> **Blocking:** None: Nothing for a new user: a write that adds a malformed `.mesh` row is
+> refused, so only a recipe stored before gortyn/5.1 can hold one, and the 2026-10-29 census found
+> none. What stays open is the operator's align-or-record ruling on the write doors
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-29 — #787's delta review (run 41011838001, finding 5), filed owed by the arbiter's ruling (rr-egress-hardening-20); number claimed from proxenos-cf
 
 ## The gap

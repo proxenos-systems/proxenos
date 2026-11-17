@@ -2,6 +2,11 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
+> **Blocking:** Gate RELEASE (T7; REL-9): Nothing fails for a user today (T7e's own read-only bind
+> covers the rootless case); the item's body already names RELEASE as the owning gate, and without
+> the bump the release ships the `=0.6.0` pin whose root remount fails in a user namespace and
+> root mode (future/0248, Open) stays unmeasured against the fix. Pins re-read at
+> `Cargo.toml:238-239`, still `=0.6.0` (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-18 — release-readiness T7e, on the operator's ruling (paraphrased: no bump now; bump before release)
 
 ## The gap

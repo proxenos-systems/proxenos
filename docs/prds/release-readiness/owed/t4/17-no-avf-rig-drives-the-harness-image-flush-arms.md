@@ -2,6 +2,9 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
+> **Blocking:** None (no gate; it holds only the AVF_HARNESS_IMAGE flip, as its Bounds say):
+> Nothing for a user: both unpinned flush arms are inert while the switch is off. It is a missing
+> test rig, and matters only when the flip is on the table (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-03 — the AVF harness-image re-cut (#804), from its security review (unit 3, a MINOR); the release-readiness arbiter's ruling on rr-avf-harness-image-15, not the operator's (paraphrased: owed, gating the flip)
 
 ## The gap

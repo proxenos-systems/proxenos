@@ -3,6 +3,12 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** fix-optimization
+> **Blocking:** after 1.0: On a Windows seat with slow file work (antivirus, a contended or
+> network volume), releasing a harness image blocks one tokio worker, and every task on it, for
+> the release's length, and on the gated paths keeps a concurrent destroy parked. Nothing slow has
+> been measured. The release is still inline in `Drop`
+> (`crates/proxenos-sandbox/src/backend/native_windows_vm.rs:273-300`); the item asks for a design
+> decision first (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-21 — PR #710's review rounds (the delta review found it; a fix built in the same PR was reverted after the xhigh re-review, on the operator's ruling the same day, paraphrased: revert it and owe the whole gap)
 
 ## The gap

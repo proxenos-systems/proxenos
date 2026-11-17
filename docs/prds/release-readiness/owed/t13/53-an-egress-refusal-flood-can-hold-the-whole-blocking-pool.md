@@ -3,6 +3,9 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** fix-optimization
+> **Blocking:** after 1.0: A flood of CONNECTs to stalling names can briefly hold all 512 blocking
+> threads, so the VM backends' helper calls queue behind it; bounded, short, and no refusal's
+> answer changes (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-04 — release-readiness refusal legibility (future/0214), local review round 2's pre-check (the review cap); fixed as a doc correction at the cap, the structural bound owed (rule B: no new mechanism inside a fix); number claimed from proxenos-cf
 
 ## The gap

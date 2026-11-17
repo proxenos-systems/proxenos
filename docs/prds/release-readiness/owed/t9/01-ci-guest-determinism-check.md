@@ -3,6 +3,10 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
+> **Blocking:** None: Nothing for a user or tester: a guest that stops being reproducible goes
+> unseen until someone compares job-log shas by hand. REL-5's control is a hand run and does not
+> need a CI lane. (The item's own trigger names "minutes free, or the first tagged release".)
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-18 — release-readiness/T9 (kickoff Q4, reversible default)
 
 ## The gap

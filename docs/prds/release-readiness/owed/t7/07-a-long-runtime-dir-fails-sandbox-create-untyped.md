@@ -3,6 +3,10 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
+> **Blocking:** after 1.0: A container-tier create on a seat whose runtime directory is long
+> (about 46 characters measured) fails as a raw `internal`, with the cause only in proxd's log;
+> default runtime directories are short. The item's filing line says no gate of its own
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-19 — release-readiness coordinator, on the operator's ruling the same day (paraphrased: file it and fold it into the refusal-legibility batch, future/0214; no gate of its own)
 
 ## The gap

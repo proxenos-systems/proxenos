@@ -2,6 +2,9 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: A host tool and a guest that both lock one workspace file do not
+> exclude each other on Firecracker; rare, and no harness home sits on a share any more
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-18 — the NativeVm harness-home measurement, Firecracker half (unattended builder)
 
 Measured on odin: inside one Firecracker guest, flock and OFD locks on a 9p

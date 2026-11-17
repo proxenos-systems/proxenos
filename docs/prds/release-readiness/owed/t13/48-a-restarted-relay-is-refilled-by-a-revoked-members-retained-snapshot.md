@@ -4,6 +4,10 @@
 > **Kind:** defect
 > **Severity:** moderate
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: After a relay restart a revoked device holding an older signed snapshot
+> can be admitted again until a member of both epochs reconnects (derived at up to about 105 s,
+> unbounded with none online); the release ships with this by the accepted-risk line already
+> written for REL-9 (`README.md:5320-5327`; the item's grant-plane-8) (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-04 — release-readiness grant-plane, Part B(i) (future/0056 item 5, hypothesis H5b), measured hermetically; filed owed with an accepted-risk line in the REL-9 exit by the operator's ruling grant-plane-8 (c)+(a); number assigned by proxenos-cf
 
 ## The gap

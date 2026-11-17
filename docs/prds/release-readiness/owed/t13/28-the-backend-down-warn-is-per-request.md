@@ -3,6 +3,9 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** fix-optimization
+> **Blocking:** after 1.0: A backend that stays down logs one WARN per refused request for as long
+> as clients retry (for a departed peer, until this seat restarts); log volume only, each line
+> accurate (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-29 — #786's `/review` (the backend-down WARN finding), filed owed per rule B, as future/0194's kickoff anticipated; number reserved by proxenos-cf
 
 ## The gap

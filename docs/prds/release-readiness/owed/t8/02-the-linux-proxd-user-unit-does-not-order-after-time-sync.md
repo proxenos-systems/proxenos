@@ -2,6 +2,9 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: On a Linux box whose boot clock is more than a day off (no RTC), proxd
+> can start before time sync and drop fresh members until the clock corrects, then heal; the item
+> lists "accept that the heal covers it" among its fixes (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-21 — T8.3 (B2), operator ruling D-e on N23 (2026-10-18)
 
 The Linux proxd user unit the app writes orders only `After=default.target`

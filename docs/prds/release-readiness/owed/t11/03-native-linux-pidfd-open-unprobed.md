@@ -3,6 +3,11 @@
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** later-phase
+> **Blocking:** Gate RELEASE (T7, batch d: the startup posture and typed-refusal contract): On a
+> Linux host that blocks `pidfd_open`, the container tier is offered and every create starts a
+> container, fails with an untyped error and rolls back, with no posture-line reason; it is also
+> t11/08's repeating trigger. No such supported host has been identified (the item's Bounds)
+> (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-25 — PR #762's `/review high opus` (run 40226937176, F5), out of that PR's scope; arbiter ruling rr-t11-01-3; number claimed by proxenos-cf
 
 

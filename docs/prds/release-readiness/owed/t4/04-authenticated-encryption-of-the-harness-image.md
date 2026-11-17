@@ -2,6 +2,9 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: An owner-authority raw create (or the owner's own symlink) can read or
+> tamper with another recipe's plaintext image, sign-ins included; `recipe_launch` refuses the
+> path, and the item's own trigger is a later one (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-19 — the harness-image design session (unattended builder; operator rulings relayed by the coordinator)
 
 ## The gap

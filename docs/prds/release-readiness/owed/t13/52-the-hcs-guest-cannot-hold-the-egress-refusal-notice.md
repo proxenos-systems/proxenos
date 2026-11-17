@@ -3,6 +3,9 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: On a Windows (HCS) seat, an agent refused egress gets no reason file;
+> it learns the reason only from a client that prints the CONNECT status phrase. Legibility only,
+> on a tier that is source-only today (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-04 — release-readiness refusal legibility (future/0214), local review round 1's MAJOR; filed owed by the operator's ruling rr-refusal-legibility-12 ((B): no file on HCS in this PR, an owed item for parity); number claimed from proxenos-cf
 
 ## The gap

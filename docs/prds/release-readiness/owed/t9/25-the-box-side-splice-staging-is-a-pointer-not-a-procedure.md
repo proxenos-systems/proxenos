@@ -2,6 +2,9 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** fix-optimization
+> **Blocking:** None: Nothing for a user or tester: evidence integrity only, no runtime effect
+> (the item's Bounds). A builder staging a splice on odin or mjolnir works from a pointer, not a
+> procedure (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-29 — rr-panoptest-process, #783's review and pre-check rounds, at the stopping point ruled in rr-panoptest-process-19
 
 ## The gap

@@ -3,6 +3,9 @@
 > **Kind:** hardening
 > **Severity:** low
 > **Owed-because:** later-phase
+> **Blocking:** None: Nothing for a user or tester. The state is one house box (mjolnir), whose
+> only interactive user is its administrator; there are no Windows testers (Gate BETA's "Not
+> needed" paragraph, PRD `:175-176`). The reinstall rides t9/20's fix (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-22 — gortyn/8.5, from the #733 review's question on `t9/05`'s Defender exclusions; measured on mjolnir read-only by the release-readiness arbiter, filed on the operator's ruling the same day
 
 ## The gap

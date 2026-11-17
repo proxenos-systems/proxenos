@@ -3,6 +3,10 @@
 > **Kind:** defect
 > **Severity:** moderate
 > **Owed-because:** later-phase
+> **Blocking:** None (no gate; it holds only the AVF_HARNESS_IMAGE flip, as its Bounds say):
+> Nothing while the switch is off (`crates/proxenos-sandbox/src/spec.rs:178`): no product sandbox
+> on macOS carries an image. If the switch ever flipped unfixed, guest-written bytes would pick
+> how the host framework parses the image (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-03 — the AVF harness-image re-cut (B24, `release-readiness/avf-harness-image`), on the operator's ruling of rr-avf-harness-image-5 the same day (paraphrased: land the PR with the attach off, record the finding for the security review, file it owed with both measurements; the NBD route's Warrant comes separately; no magic-byte denylist)
 
 ## The gap

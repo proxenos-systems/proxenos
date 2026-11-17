@@ -2,6 +2,10 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** second-opinion
+> **Blocking:** None: Nothing goes wrong for a user or tester: the startup line is right today
+> (`crates/proxenos-sandbox/src/backend/host_posture.rs:290-320`,
+> `crates/proxenos-daemon/src/main.rs:1044`). The gap is a missing pin, so a later regression in
+> the level mapping or the `log_posture` argument would pass the tests (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-19 — release-readiness T7f non-author splice verifier (branch `release-readiness/t7f-container-opt-in`)
 
 ## The gap

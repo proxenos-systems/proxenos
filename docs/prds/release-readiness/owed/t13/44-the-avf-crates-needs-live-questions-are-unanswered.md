@@ -3,6 +3,11 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
+> **Blocking:** Gate RELEASE (REL-9; T13): The macOS VM tier would go public with eight questions
+> from its security pass unmeasured. Two would be findings if their answers are wrong: a -1
+> descriptor race at the listener (question 1) and a framework connection descriptor without
+> close-on-exec, which a process proxd spawns could inherit (question 7). Each is a short live
+> probe (rr-owed-gates-1117-1).
 > **Filed:** 2026-11-02 — #796's commit 6, ruling rr-avf-port-s3-15; number assigned by proxenos-cf
 
 ## The gap

@@ -4,6 +4,10 @@
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** later-phase
+> **Blocking:** Gate RELEASE (T13: the item names T13's lane as owner; its fate under REL-9): An
+> owner who revokes an `SshDial` from another session leaves a live host-side SSH session into the
+> seat running until its client or the daemon stops, so "a revoke cuts every live SSH session into
+> a seat" holds only for sessions opened from a sandbox (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-25 — the adversarial read of owed/release-readiness/t13/04's fix (lens "a revoked capability still carries bytes"), outside that item's scope; verified in code by the rr-t13-04 builder
 
 ## The gap
