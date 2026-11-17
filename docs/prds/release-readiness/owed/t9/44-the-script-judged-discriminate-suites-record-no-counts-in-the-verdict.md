@@ -24,10 +24,10 @@ compose S2's PR 1 cites 38 such runs this way.
 
 ## Bounds
 
-- The verdict itself is not weakened: each script stops with an instrument error on zero
-  selected, or counts that disagree with the exit status, before any verdict, and
-  `discriminate-ios.sh` also on a skip. `discriminate-doc.sh` does not read libtest's ignored
-  count, so an ignored doctest is neither refused nor counted.
+- Each script stops with an instrument error before any verdict on zero selected, or on counts
+  that disagree with the exit status, and `discriminate-ios.sh` also on a skip.
+  `discriminate-doc.sh` does not read libtest's ignored count, so an ignored doctest is neither
+  refused nor counted, and a discriminate-doc verdict does not show that it never ran.
 - What is missing is the counts in the recorded verdict, so a reader (or a metric) can check a
   citation's counts without opening the log.
 
