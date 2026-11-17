@@ -392,9 +392,10 @@ def credited_headers(messages, workspace="", pr="", parts=None, notes=None):
     `notes`, when a list, gets the run log's diagnostic lines, numbers only
     (no path, no diff text: the log of a public repository's run is public):
     for each file not credited although some part of its per-file diff was
-    Read, each part not covered with its first mismatching line; then how
-    many Reads of the per-file diffs there were and how many files they
-    credited."""
+    Read, each Read part not covered with its first mismatching line, and how
+    many of its parts were never Read; then how many Reads of the per-file
+    diffs there were, how many of the parts they reached (index.txt is not a
+    part), and how many files they credited."""
     binary = {name: any(BINARY_STANZA.search(t) for _, t in ps) for name, ps in parts or []}
     seen, saved, uses, moved = set(), set(), {}, False
     reads = []
@@ -451,17 +452,32 @@ def credited_headers(messages, workspace="", pr="", parts=None, notes=None):
             by_parts.add(name)
     seen |= by_parts
     if notes is not None:
+        # `f` is this script's own name for a part (NNNN-K.diff), never a PR path.
         for name, ps in (parts or []) if diff_dir else []:
             if name in seen or not any(got.get(os.path.join(diff_dir, f)) for f, _ in ps):
                 continue
+            unread = 0
             for f, t in ps:
-                n = first_mismatch(t, got.get(os.path.join(diff_dir, f), {}))
+                part = got.get(os.path.join(diff_dir, f))
+                if not part:
+                    # Counted, not listed: a never-Read part fails at line 1,
+                    # and one line each would flood the log for a big file.
+                    unread += 1
+                    continue
+                n = first_mismatch(t, part)
                 if n:
-                    # `f` is this script's own name for the part (NNNN-K.diff).
                     notes.append(f"part {f.removesuffix('.diff')}: first mismatching line {n}")
-        n_reads = sum(1 for path, _ in reads if diff_dir and isinstance(path, str)
-                      and os.path.dirname(os.path.normpath(os.path.join(workspace, path))) == diff_dir)
-        notes.append(f"{n_reads} Reads of {DIFF_DIR} seen, {len(by_parts)} files credited by them")
+            if unread:
+                notes.append(f"file {ps[0][0].partition('-')[0]}: {unread} of {len(ps)} parts never Read")
+        read_paths = (os.path.normpath(os.path.join(workspace, path)) for path, _ in reads
+                      if diff_dir and isinstance(path, str))
+        in_dir = [p for p in read_paths if os.path.dirname(p) == diff_dir]
+        # D: the parts whose Reads returned lines, the test F5's count uses
+        # (index.txt is not a part); P: every part.
+        part_files = [f for _, ps in parts or [] for f, _ in ps]
+        reached = sum(1 for f in part_files if diff_dir and got.get(os.path.join(diff_dir, f)))
+        notes.append(f"{len(in_dir)} Reads of {DIFF_DIR} seen ({reached} of {len(part_files)} parts), "
+                     f"{len(by_parts)} files credited by them")
     return seen
 
 
@@ -959,6 +975,11 @@ def main(argv=None, run=None):
             print(f"::warning::Could not recompute the per-file diffs: {git_error(e)}")
     notes = []
     seen = credited_headers(messages, a.workspace, a.pr, parts, notes)
+    # The coverage diagnostic goes to the run log only, never into a posted
+    # comment: printed at once, so a raise on the posting path cannot lose
+    # it, and to stderr, so the dry run's payload still opens stdout.
+    for line in notes:
+        print(line, file=sys.stderr)
     unseen = [f for f in expected if f not in seen or f in uncreditable]
     for f in sorted(uncreditable):
         print(f"::notice::{sanitize(f)!r}: the name is not valid UTF-8, so this file can never certify.")
@@ -992,10 +1013,6 @@ def main(argv=None, run=None):
         posted = anchorable
         print(json.dumps(review_payload(anchorable, a.sha, a.run_id, what_short), indent=2))
     unanchorable += failed
-    # The coverage diagnostic goes to the run log only, never into a posted
-    # comment; after the dry run's payload, which a reader parses from the top.
-    for line in notes:
-        print(line)
 
     found = f"{len(posted)} inline finding(s)"
     if unanchorable:
