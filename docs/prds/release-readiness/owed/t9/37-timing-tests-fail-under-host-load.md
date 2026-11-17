@@ -9,7 +9,7 @@
 > not proved by a run under load) as the helper call outrunning the product's own 2 s timeout
 > under heavy load, which then asks for the PIN (fail-closed; nothing unlocks); the other two
 > failures are load-only on the evidence so far. Not yet put to the operator: rr-heavy-lock-2 puts
-> this line to them together with owed t8/08's.
+> this line to them together with owed t8/08's. (kept by rr-owed-bulk-1117-1)
 > **Filed:** 2026-11-16 — rr-docs-lane-f, from the relay-door builder's gate runs of 2026-11-15
 > and the arbiter's rulings rr-heavy-lock-1 and rr-heavy-lock-2; number assigned by proxenos-cf
 
