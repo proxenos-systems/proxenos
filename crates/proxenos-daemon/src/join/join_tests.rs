@@ -466,6 +466,38 @@ fn join_and_leave_refuse_while_the_state_dir_is_held() {
     drop(held);
 }
 
+/// A daemon from an older build holds only `daemon.lock`: join and leave
+/// refuse it before preparing the state directory, so its mode is unchanged.
+#[cfg(unix)]
+#[test]
+fn a_holder_of_daemon_lock_alone_is_refused_before_any_change() {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::new();
+    let root = rig.root_pub();
+    let _older = proxenos_store::StateLock::acquire(&rig.state_dir).unwrap();
+    std::fs::set_permissions(&rig.state_dir, std::fs::Permissions::from_mode(0o750)).unwrap();
+    let before = tree(&rig.state_dir);
+    let run = run_join(
+        &rig,
+        &block(&root, &rig.plain_snapshot(), ""),
+        Some(&fp(&root)),
+        None,
+    );
+    assert!(err_text(&run).contains("is in use"), "{}", err_text(&run));
+    let err = leave(&rig.state_dir, &mut Vec::new()).unwrap_err();
+    assert!(format!("{err:#}").contains("is in use"), "{err:#}");
+    let mode = std::fs::metadata(&rig.state_dir)
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(
+        mode, 0o750,
+        "a busy refusal changed the state directory's mode"
+    );
+    assert_eq!(tree(&rig.state_dir), before);
+}
+
 /// Leave removes exactly what the join installed: the keys, the identity
 /// file and config.toml stay, and it says the [mesh] table must go.
 #[test]

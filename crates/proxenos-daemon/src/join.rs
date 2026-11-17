@@ -94,6 +94,15 @@ pub struct Exclusion {
 pub fn exclude(state_dir: &Path) -> Result<Exclusion> {
     let early =
         proxenos_store::EarlyLock::acquire(state_dir).map_err(|e| lock_failure(e, state_dir))?;
+    // An older daemon holds only `daemon.lock`: an existing one is probed
+    // (taken, released) before preparing, so a busy refusal changes nothing.
+    // Not held: Windows custody's refusal path probes the same file.
+    if std::fs::symlink_metadata(state_dir.join("daemon.lock")).is_ok() {
+        drop(
+            proxenos_store::StateLock::acquire(state_dir)
+                .map_err(|e| lock_failure(e, state_dir))?,
+        );
+    }
     proxenos_store::prepare_state_dir(&early)
         .with_context(|| format!("prepare state dir at {}", state_dir.display()))?
         .log(state_dir);
