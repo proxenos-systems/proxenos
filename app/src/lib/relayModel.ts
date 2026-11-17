@@ -342,3 +342,15 @@ export function navReminder(
   if (hasDraft) return { fill: "hollow", label: "Relay changes not saved" };
   return undefined;
 }
+
+// --- the ceremony composer's address field ---------------------------------
+
+/** A new compose row's address starts with the only scheme a relay may use. */
+export const RELAY_URL_PREFIX = "https://";
+
+/** A full address pasted after the pre-filled prefix keeps its own scheme:
+ * the doubled prefix is dropped. Anything else is left for the input rule. */
+export function composedRelayUrl(value: string): string {
+  const rest = value.slice(RELAY_URL_PREFIX.length);
+  return value.startsWith(RELAY_URL_PREFIX) && /^https?:\/\//i.test(rest) ? rest : value;
+}

@@ -21,6 +21,7 @@
   import PaneLede from "../PaneLede.svelte";
   import PrefsFault from "../PrefsFault.svelte";
   import { seatTitle, unnamedSeatText } from "../fleetSeat";
+  import { RELAY_URL_PREFIX, composedRelayUrl } from "../relayModel";
   import { connect, daemon, refresh } from "../daemon.svelte";
   import FleetRelays, { type RelayReload } from "./FleetRelays.svelte";
   import {
@@ -289,7 +290,7 @@
   }
 
   function addComposeRow() {
-    composeRows = [...composeRows, { name: "", url: "", region: null }];
+    composeRows = [...composeRows, { name: "", url: RELAY_URL_PREFIX, region: null }];
     composeLanOnly = false;
     composeSavedPath = null;
     void refreshComposePreview();
@@ -706,7 +707,7 @@
               autocapitalize="off"
               autocorrect="off"
               spellcheck="false"
-              onchange={(e) => setComposeRow(i, { url: e.currentTarget.value })}
+              onchange={(e) => setComposeRow(i, { url: composedRelayUrl(e.currentTarget.value) })}
             />
           </td>
           <td>

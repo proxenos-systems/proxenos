@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 import {
   changeCount,
+  composedRelayUrl,
   changeLabel,
   diffSelections,
   draftChangeLabel,
@@ -22,6 +23,7 @@ import {
   savedSummary,
   toggle,
   undoChange,
+  RELAY_URL_PREFIX,
   type RelayFacts,
 } from "../src/lib/relayModel";
 
@@ -225,5 +227,32 @@ describe("undo of a dropped unknown name on a key-absent draft", () => {
     const undone = undoChange(draft, saved, drop!, A);
     expect(undone).toEqual(["fsn1", "beta", "ghost"]);
     expect(diffSelections(saved, undone, A)).toEqual([{ kind: "add", name: "beta" }]);
+  });
+});
+
+describe("the composer's address field", () => {
+  it("starts with https:// and leaves the untouched prefix as it is", () => {
+    expect(RELAY_URL_PREFIX).toBe("https://");
+    expect(composedRelayUrl("https://")).toBe("https://");
+  });
+  it("keeps a host typed after the prefix", () => {
+    expect(composedRelayUrl("https://fsn1.relay.proxenos.systems")).toBe(
+      "https://fsn1.relay.proxenos.systems",
+    );
+  });
+  it("drops the prefix when a full address is pasted after it", () => {
+    expect(composedRelayUrl("https://https://fsn1.relay.proxenos.systems")).toBe(
+      "https://fsn1.relay.proxenos.systems",
+    );
+    // Its own scheme is kept, for the input rule to refuse by name.
+    expect(composedRelayUrl("https://http://fsn1.relay.proxenos.systems")).toBe(
+      "http://fsn1.relay.proxenos.systems",
+    );
+  });
+  it("leaves an address that replaced the prefix alone", () => {
+    expect(composedRelayUrl("https://hel1.relay.proxenos.systems/")).toBe(
+      "https://hel1.relay.proxenos.systems/",
+    );
+    expect(composedRelayUrl("hel1.relay.proxenos.systems")).toBe("hel1.relay.proxenos.systems");
   });
 });
