@@ -30,5 +30,8 @@ and create refuses typed (`unavailable` plus the fix).
 
 The host agent door's precedent: an early check of the longest socket path the daemon will bind
 against `SUN_PATH_LEN` (`crates/proxenos-daemon/src/config.rs:510-530`, `:779`), refused before any
-state is touched with a message naming the fix (a shorter runtime directory). Carried by the T13
-refusal-legibility batch (future/0214) when it dispatches.
+state is touched with a message naming the fix (a shorter runtime directory). It was to ride the
+refusal-legibility batch (future/0214) when that dispatched; the batch dispatched as #812 (merge
+`9d8b8770`) and did not carry it: `crates/proxenos-sandbox/src/backend/native_linux.rs:1826-1827`
+still maps the bind failure to `SandboxError::Backend("bind control socket: …")`, and future/0214
+is still Open (corrected 2026-11-17 by the owed triage).

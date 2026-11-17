@@ -15,7 +15,9 @@ guest tmpfs and on the host. The vendored `p9` refuses `mknod` (`future/0049`
 that was both `HOME` and `TMPDIR` in this run, as the seeds make the harness
 folder both; which variable it follows was not separated. So if the harness
 role were ever bound on `NativeVm`, Claude Code's socket creation would be
-attempted on the share.
+attempted on the share. (Corrected 2026-11-17 by the owed triage: that case cannot arise at the pin,
+since `7e7447cb`, `crates/proxenos-recipes/src/launch.rs:100-108`. The 9p limit itself was not
+re-measured and still applies to a workspace share.)
 
 Its effect on Claude Code itself was not characterized: the measurement ran no
 live inference, so `claude -p` timed out against a refusing endpoint in every

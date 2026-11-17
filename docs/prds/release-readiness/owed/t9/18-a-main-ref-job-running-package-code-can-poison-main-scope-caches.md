@@ -15,7 +15,10 @@
 Code that runs inside a GitHub Actions job can obtain the runner's Actions runtime token and save
 cache entries under that run's ref. Entries saved from a run on `main` are restorable by later runs
 on `main` and by every PR. ci.yml's jobs restore such caches (`Swatinem/rust-cache`, setup-bun's
-binary cache), self-hosted lanes included. So any main-ref job that executes package code — a
+binary cache); at the pin every such step that can land on a self-hosted runner is guarded to
+hosted runners (`ci.yml:321`, `:685`, `:1000`, `:1315`, `:1497`, `:1501`, `:3466`), so the exposure
+is the hosted jobs (corrected 2026-11-17 by the owed triage: this said self-hosted lanes were
+included). So any main-ref job that executes package code — a
 dependency's build script or install script, svelte-check, a vite build, a test — can plant an
 entry another job later restores and executes.
 

@@ -10,7 +10,8 @@
 
 ## The gap
 
-`deploy_executable_copy_to` (app/src-tauri/src/systemd.rs), which stages the stable proxd and the
+`stage_executable_copy` (app/src-tauri/src/systemd.rs; named `deploy_executable_copy_to` when this was
+filed, renamed by `c9e384cd`, same copy at `:204-205` and `:446-448`), which stages the stable proxd and the
 Firecracker VMM, copies into `<dest>.tmp` with `std::fs::copy`, which follows a symlink planted
 there. So a process that can write `<state_dir>/bin/` can make the next deploy or refresh overwrite
 another of the user's files with the binary before the rename. The AppArmor profile's staging

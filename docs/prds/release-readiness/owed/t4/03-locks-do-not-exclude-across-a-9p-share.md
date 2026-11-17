@@ -21,3 +21,7 @@ and `future/0250`'s durable lease as the planned one. A host-side tool
 editing the home while a sandbox runs gets no lock protection (the Hermes
 config race, `future/0141` §Concurrent launches).
 A harness-bind build must state this residual or take host locks in the server.
+
+*Corrected 2026-11-17 by the owed triage.* No harness-bind build exists at the pin (`7e7447cb`,
+`crates/proxenos-recipes/src/launch.rs:100-108`), so that closing demand has nothing to bind to. The
+lock gap stands for a workspace share, which is on a live 9p share today.

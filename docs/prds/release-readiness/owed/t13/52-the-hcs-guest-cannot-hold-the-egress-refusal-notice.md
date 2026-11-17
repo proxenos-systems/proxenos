@@ -31,8 +31,12 @@ phrase (npm, go, pip, `curl -v`); curl, git over HTTPS and cargo show it nothing
 - Legibility only: every refusal is decided exactly as on the other tiers.
 - No false pointer: the status line never names a file the guest cannot hold.
 - The HCS tier is mjolnir-only today. The HCS backend's choice of `undeliverable` has no
-  CI-reachable create harness; the live mjolnir run owed by this PR is what proves "phrase present,
-  no pointer" there, and its record cites the run once it exists.
+  CI-reachable create harness; the live mjolnir run proved "phrase present, no pointer" there: the
+  test `live_hcs_a_refused_connect_names_its_reason_with_no_pointer_and_no_file`
+  (`crates/proxenos-sandbox/tests/integration/native_windows_vm.rs`, `bd26c9a6`), whose splice run
+  `docs/prds/release-readiness/README.md` cites. (Corrected 2026-11-17 by the owed triage: this
+  bullet said the run was still owed. The gap itself stands: `native_windows_vm.rs:900` still
+  registers an undeliverable notice, and the Containerfile bakes no `/run/proxenos`.)
 
 ## The fix (the ruling's option A)
 
