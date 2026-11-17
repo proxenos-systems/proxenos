@@ -24,17 +24,19 @@
 //!   but performs no liveness detection or offline buffering; keepalive and
 //!   presence live above this seam.
 
-use std::net::{Ipv4Addr, SocketAddr};
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::task::{Context, Poll};
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
 use iroh::endpoint::{
-    AfterHandshakeOutcome, ConnectingError, Connection, ConnectionError, EndpointHooks, RelayMode,
+    AfterHandshakeOutcome, ConnectingError, Connection, ConnectionError, EndpointHooks, Incoming,
+    IncomingAddr, RelayMode,
 };
 use iroh::{Endpoint, EndpointAddr, RelayUrl, SecretKey, TransportAddr};
 use proxenos_mesh_cert::AuthorizedSet;
@@ -445,6 +447,168 @@ impl EndpointHooks for AdmissionHook {
     }
 }
 
+/// The per-source cap on live connections (join-ceremony R2b; ADR 0028's
+/// door amendment, rule 7): before any handshake, a new DIRECT connection
+/// from a validated source that already holds its share of live connections
+/// is refused. An unvalidated source is first asked to prove it receives at
+/// its address (QUIC retry), so a spoofed address cannot spend a real one's
+/// share. A relayed connection has no source address of its own and is not
+/// counted. A source is an IPv4 address, or an IPv6 /64: so machines behind
+/// one address (one NAT, one prefix) SHARE one allowance, and a flood from
+/// many addresses still defeats it.
+///
+/// Counts live connections only: a source's count falls when its handshake
+/// fails or its connection closes, and an address with no live connection
+/// is forgotten. A share of 0 is off: the accept path is then exactly the
+/// uncapped one. The share is changed live through any clone
+/// ([`set_share`](Self::set_share)); it applies to the next connection.
+/// Seats bind with [`SourceCap::off`].
+#[derive(Clone, Debug, Default)]
+pub struct SourceCap {
+    inner: Arc<SourceCapInner>,
+}
+
+#[derive(Debug, Default)]
+struct SourceCapInner {
+    share: AtomicUsize,
+    live: Mutex<HashMap<IpAddr, usize>>,
+    refused: AtomicU64,
+    retried: AtomicU64,
+}
+
+/// What the cap decides for one incoming attempt.
+enum SourceGate {
+    /// Handshake it; `Some` holds the source's share until the connection
+    /// ends.
+    Take(Option<SourceSlot>),
+    /// Ask the sender to prove its address first.
+    Retry,
+    /// Over its share: refuse before any handshake.
+    Refuse,
+}
+
+/// One live connection's hold on its source's share; released on drop.
+#[derive(Debug)]
+struct SourceSlot {
+    cap: Arc<SourceCapInner>,
+    source: IpAddr,
+}
+
+impl Drop for SourceSlot {
+    fn drop(&mut self) {
+        let mut live = self.cap.live.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(n) = live.get_mut(&self.source) {
+            *n -= 1;
+            if *n == 0 {
+                live.remove(&self.source);
+            }
+        }
+    }
+}
+
+impl SourceCap {
+    /// No cap: every attempt is handshaked, as before the cap existed.
+    pub fn off() -> Self {
+        Self::default()
+    }
+
+    /// A cap of `share` live connections per source (0 = off).
+    pub fn new(share: usize) -> Self {
+        let cap = Self::default();
+        cap.set_share(share);
+        cap
+    }
+
+    /// Change the share for every endpoint bound with this cap; 0 turns it
+    /// off. Connections already live are not closed.
+    pub fn set_share(&self, share: usize) {
+        self.inner.share.store(share, Ordering::Relaxed);
+    }
+
+    /// The current share (0 = off).
+    pub fn share(&self) -> usize {
+        self.inner.share.load(Ordering::Relaxed)
+    }
+
+    /// Sources holding at least one live connection now.
+    pub fn live_sources(&self) -> usize {
+        self.inner
+            .live
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+
+    /// Attempts refused over their share, since bind.
+    pub fn refused(&self) -> u64 {
+        self.inner.refused.load(Ordering::Relaxed)
+    }
+
+    /// Attempts asked to prove their address, since bind.
+    pub fn retried(&self) -> u64 {
+        self.inner.retried.load(Ordering::Relaxed)
+    }
+
+    fn gate(&self, incoming: &Incoming) -> SourceGate {
+        let share = self.share();
+        if share == 0 {
+            return SourceGate::Take(None);
+        }
+        let IncomingAddr::Ip(addr) = incoming.remote_addr() else {
+            return SourceGate::Take(None);
+        };
+        if !incoming.remote_addr_validated() {
+            return SourceGate::Retry;
+        }
+        let source = source_of(addr.ip());
+        let mut live = self
+            .inner
+            .live
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let n = live.entry(source).or_insert(0);
+        if *n >= share {
+            if *n == 0 {
+                live.remove(&source);
+            }
+            return SourceGate::Refuse;
+        }
+        *n += 1;
+        SourceGate::Take(Some(SourceSlot {
+            cap: self.inner.clone(),
+            source,
+        }))
+    }
+}
+
+/// The unit a share is counted in: an IPv4 address (an IPv4-mapped IPv6
+/// address counts as its IPv4), or an IPv6 /64.
+fn source_of(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V4(v4) => IpAddr::V4(v4),
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => {
+                let bits = u128::from(v6) & !((1u128 << 64) - 1);
+                IpAddr::V6(bits.into())
+            }
+        },
+    }
+}
+
+/// Where an endpoint's IP sockets bind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindAddr {
+    /// iroh's defaults: `0.0.0.0` and `[::]`, each at an OS-chosen port.
+    Default,
+    /// `127.0.0.1` at an OS-chosen port in place of `0.0.0.0`; iroh's `[::]`
+    /// socket is still bound (as `bind`'s `loopback_only` always has).
+    LoopbackOnly,
+    /// Exactly this one socket and no other IP socket (the relay's snapshot
+    /// door at its fixed address).
+    Exactly(SocketAddr),
+}
+
 /// Upper bound on concurrently-driven inbound handshakes. Bounds the memory a
 /// handshake flood can pin while still preventing a single stalled peer from
 /// head-of-line-blocking admissions (a real rate limit is a mesh-phase
@@ -453,8 +617,11 @@ const MAX_INFLIGHT_HANDSHAKES: usize = 64;
 
 // Boxed because iroh's `Incoming` is `IntoFuture` (its concrete future type is
 // not re-exported); one allocation per inbound handshake is negligible.
-type InflightHandshake =
-    std::pin::Pin<Box<dyn Future<Output = Result<Connection, ConnectingError>> + Send>>;
+// Each carries the source's hold on its share, if the cap counted it, so a
+// failed handshake releases it.
+type InflightHandshake = std::pin::Pin<
+    Box<dyn Future<Output = Result<(Connection, Option<SourceSlot>), ConnectingError>> + Send>,
+>;
 
 /// The bind inputs [`IrohTransport::rebind`] must reproduce (byzantion/10.5a):
 /// everything the original bind consumed EXCEPT the relay posture (supplied
@@ -463,8 +630,9 @@ type InflightHandshake =
 struct BindRecipe {
     alpns: Vec<Vec<u8>>,
     admission: AdmissionHook,
-    loopback_only: bool,
+    bind_addr: BindAddr,
     lan_service: Option<String>,
+    source_cap: SourceCap,
 }
 
 /// The iroh implementation of the seam (ADR 0015: QUIC/TLS 1.3,
@@ -553,21 +721,46 @@ impl IrohTransport {
         loopback_only: bool,
         lan_discovery: Option<&str>,
     ) -> Result<Self, MeshError> {
-        let recipe = BindRecipe {
-            alpns: alpns.clone(),
-            admission: admission.clone(),
-            loopback_only,
-            lan_service: lan_discovery.map(str::to_string),
+        let bind_addr = if loopback_only {
+            BindAddr::LoopbackOnly
+        } else {
+            BindAddr::Default
         };
-        let endpoint = Self::build_endpoint(
+        Self::bind_at(
             secret,
             alpns,
             relay,
             admission,
-            loopback_only,
+            bind_addr,
             lan_discovery,
+            SourceCap::off(),
         )
-        .await?;
+        .await
+    }
+
+    /// [`bind`](Self::bind) at `bind_addr`, with a per-source cap. A relay
+    /// box's endpoints bind here: the snapshot door at its fixed address,
+    /// the coordinator at its own; both share one [`SourceCap`] so the
+    /// relay's setting reaches both. A [`rebind`](Self::rebind) reproduces
+    /// the address and keeps the cap.
+    pub async fn bind_at(
+        secret: SecretKey,
+        alpns: Vec<Vec<u8>>,
+        relay: RelayMode,
+        admission: AdmissionHook,
+        bind_addr: BindAddr,
+        lan_discovery: Option<&str>,
+        source_cap: SourceCap,
+    ) -> Result<Self, MeshError> {
+        let recipe = BindRecipe {
+            alpns: alpns.clone(),
+            admission: admission.clone(),
+            bind_addr,
+            lan_service: lan_discovery.map(str::to_string),
+            source_cap,
+        };
+        let endpoint =
+            Self::build_endpoint(secret, alpns, relay, admission, bind_addr, lan_discovery).await?;
         Ok(Self {
             endpoint: RwLock::new((endpoint, 0)),
             recipe,
@@ -584,7 +777,7 @@ impl IrohTransport {
         alpns: Vec<Vec<u8>>,
         relay: RelayMode,
         admission: AdmissionHook,
-        loopback_only: bool,
+        bind_addr: BindAddr,
         lan_discovery: Option<&str>,
     ) -> Result<Endpoint, MeshError> {
         let mut builder = Endpoint::builder(iroh::endpoint::presets::Minimal)
@@ -611,10 +804,23 @@ impl IrohTransport {
                     .service_name(service_name.to_string()),
             );
         }
-        if loopback_only {
-            builder = builder
-                .bind_addr((Ipv4Addr::LOCALHOST, 0))
-                .map_err(|e| MeshError::Bind(format!("bind_addr: {e}")))?;
+        match bind_addr {
+            BindAddr::Default => {}
+            // Replaces only the IPv4 default: iroh's IPv6 `[::]` socket stays
+            // bound (today's behaviour, unchanged here).
+            BindAddr::LoopbackOnly => {
+                builder = builder
+                    .bind_addr((Ipv4Addr::LOCALHOST, 0))
+                    .map_err(|e| MeshError::Bind(format!("bind_addr: {e}")))?;
+            }
+            // Exactly this socket: both of iroh's default sockets (`0.0.0.0`
+            // and `[::]`) are dropped first.
+            BindAddr::Exactly(addr) => {
+                builder = builder
+                    .clear_ip_transports()
+                    .bind_addr(addr)
+                    .map_err(|e| MeshError::Bind(format!("bind_addr: {e}")))?;
+            }
         }
         builder
             .bind()
@@ -671,7 +877,7 @@ impl IrohTransport {
             self.recipe.alpns.clone(),
             relay,
             self.recipe.admission.clone(),
-            self.recipe.loopback_only,
+            self.recipe.bind_addr,
             self.recipe.lan_service.as_deref(),
         )
         .await?;
@@ -854,7 +1060,21 @@ impl MeshTransport for IrohTransport {
             tokio::select! {
                 maybe = endpoint.accept(), if inflight.len() < MAX_INFLIGHT_HANDSHAKES => {
                     match maybe {
-                        Some(incoming) => inflight.push(Box::pin(incoming.into_future())),
+                        Some(incoming) => match self.recipe.source_cap.gate(&incoming) {
+                            SourceGate::Take(slot) => inflight.push(Box::pin(async move {
+                                incoming.await.map(|conn| (conn, slot))
+                            })),
+                            SourceGate::Retry => {
+                                self.recipe.source_cap.inner.retried.fetch_add(1, Ordering::Relaxed);
+                                if let Err(e) = incoming.retry() {
+                                    tracing::debug!(error = %e, "mesh inbound retry failed");
+                                }
+                            }
+                            SourceGate::Refuse => {
+                                self.recipe.source_cap.inner.refused.fetch_add(1, Ordering::Relaxed);
+                                incoming.refuse();
+                            }
+                        },
                         None => {
                             // Endpoint closed: drain what's already
                             // handshaking, then either follow a rebind's
@@ -865,7 +1085,7 @@ impl MeshTransport for IrohTransport {
                             // report closure.
                             while let Some(res) = inflight.next().await {
                                 match res {
-                                    Ok(conn) => return Ok(Box::new(IrohConn { conn })),
+                                    Ok((conn, slot)) => return Ok(Box::new(IrohConn::admitted(conn, slot))),
                                     Err(e) => tracing::debug!(
                                         error = %e,
                                         "mesh inbound handshake failed (admission reject or transport error)"
@@ -883,7 +1103,7 @@ impl MeshTransport for IrohTransport {
                     }
                 }
                 Some(res) = inflight.next() => match res {
-                    Ok(conn) => return Ok(Box::new(IrohConn { conn })),
+                    Ok((conn, slot)) => return Ok(Box::new(IrohConn::admitted(conn, slot))),
                     // An intended H1 rejection and a systemic failure (ALPN
                     // mismatch, clock skew rejecting every member) look the
                     // same to a silent loop — keep the error visible.
@@ -900,6 +1120,22 @@ impl MeshTransport for IrohTransport {
 /// An iroh connection behind the [`MeshConn`] seam.
 pub struct IrohConn {
     conn: Connection,
+}
+
+impl IrohConn {
+    /// An accepted connection. A source's hold on its share is released when
+    /// the CONNECTION closes, watched through a weak handle, so neither a
+    /// held application handle nor the watch keeps it alive.
+    fn admitted(conn: Connection, slot: Option<SourceSlot>) -> Self {
+        if let Some(slot) = slot {
+            let closed = conn.weak_handle().closed();
+            tokio::spawn(async move {
+                let _ = closed.await;
+                drop(slot);
+            });
+        }
+        Self { conn }
+    }
 }
 
 #[async_trait]
@@ -1785,5 +2021,261 @@ mod tests {
                 );
             }
         }
+    }
+
+    // ---- the per-source cap (join-ceremony R2b) ------------------------------
+
+    /// Admits anyone, and counts how often the post-handshake hook asked: a
+    /// connection the cap refuses never reaches it.
+    #[derive(Debug, Default)]
+    struct CountingView {
+        asked: std::sync::atomic::AtomicUsize,
+    }
+
+    impl MembershipView for CountingView {
+        fn admits(&self, _id: &MeshId) -> bool {
+            self.asked.fetch_add(1, Ordering::Relaxed);
+            true
+        }
+    }
+
+    /// A loopback server under `cap` that accepts and HOLDS every admitted
+    /// connection until `release` is notified per connection.
+    struct CapRig {
+        server: Arc<IrohTransport>,
+        view: Arc<CountingView>,
+        held: Arc<tokio::sync::Mutex<Vec<Box<dyn MeshConn>>>>,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl CapRig {
+        async fn start(cap: SourceCap) -> Self {
+            let view = Arc::new(CountingView::default());
+            let server = Arc::new(
+                IrohTransport::bind_at(
+                    random_secret(),
+                    vec![ALPN.to_vec()],
+                    RelayMode::Disabled,
+                    AdmissionHook::with_view(view.clone()),
+                    BindAddr::Exactly(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))),
+                    None,
+                    cap,
+                )
+                .await
+                .unwrap(),
+            );
+            let held = Arc::new(tokio::sync::Mutex::new(Vec::new()));
+            let (s, h) = (server.clone(), held.clone());
+            let task = tokio::spawn(async move {
+                while let Ok(conn) = s.accept().await {
+                    h.lock().await.push(conn);
+                }
+            });
+            Self {
+                server,
+                view,
+                held,
+                task,
+            }
+        }
+
+        /// A fresh-key raw client's dial; `Ok` holds the client's connection.
+        async fn dial(&self) -> Result<(Endpoint, Connection), String> {
+            let client = raw_stranger_endpoint(random_secret()).await;
+            let addr =
+                EndpointAddr::new(iroh::PublicKey::from_bytes(&self.server.local_id()).unwrap())
+                    .with_ip_addr(self.server.bound_sockets()[0]);
+            match tokio::time::timeout(Duration::from_secs(10), client.connect(addr, ALPN)).await {
+                Ok(Ok(conn)) => Ok((client, conn)),
+                Ok(Err(e)) => Err(e.to_string()),
+                Err(_) => Err("dial timed out".into()),
+            }
+        }
+
+        async fn held(&self) -> usize {
+            self.held.lock().await.len()
+        }
+
+        fn asked(&self) -> usize {
+            self.view.asked.load(Ordering::Relaxed)
+        }
+
+        /// Wait until the server has accepted `n` connections.
+        async fn until_held(&self, n: usize) {
+            for _ in 0..200 {
+                if self.held().await >= n {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            panic!("server never held {n} connections");
+        }
+    }
+
+    impl Drop for CapRig {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+
+    async fn until(what: &str, mut f: impl FnMut() -> bool) {
+        for _ in 0..200 {
+            if f() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("never: {what}");
+    }
+
+    #[tokio::test]
+    async fn a_source_over_its_share_is_refused_before_any_handshake() {
+        let cap = SourceCap::new(1);
+        let rig = CapRig::start(cap.clone()).await;
+        let first = rig
+            .dial()
+            .await
+            .expect("the first connection from 127.0.0.1");
+        rig.until_held(1).await;
+        assert_eq!(rig.asked(), 1);
+        let second = rig.dial().await;
+        assert!(
+            second.is_err(),
+            "a second live connection from one address was admitted"
+        );
+        assert_eq!(cap.refused(), 1, "the second attempt is the cap's refusal");
+        assert_eq!(
+            rig.asked(),
+            1,
+            "the refused attempt reached the post-handshake hook: it was handshaked"
+        );
+        assert_eq!(rig.held().await, 1);
+        drop(first);
+    }
+
+    #[tokio::test]
+    async fn an_unvalidated_source_is_asked_to_retry_then_admitted() {
+        let cap = SourceCap::new(4);
+        let rig = CapRig::start(cap.clone()).await;
+        let _first = rig
+            .dial()
+            .await
+            .expect("admitted after its address is proved");
+        rig.until_held(1).await;
+        assert!(
+            cap.retried() >= 1,
+            "a first direct attempt was not asked to retry"
+        );
+        assert_eq!(cap.refused(), 0);
+        assert_eq!(cap.live_sources(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_closed_connection_frees_its_share() {
+        let cap = SourceCap::new(1);
+        let rig = CapRig::start(cap.clone()).await;
+        let (client, conn) = rig.dial().await.expect("first");
+        rig.until_held(1).await;
+        assert_eq!(cap.live_sources(), 1);
+        conn.close(0u32.into(), b"done");
+        client.close().await;
+        until("the source's share released", || cap.live_sources() == 0).await;
+        let _again = rig.dial().await.expect("the address may connect again");
+        rig.until_held(2).await;
+        assert_eq!(cap.refused(), 0);
+    }
+
+    #[tokio::test]
+    async fn the_server_dropping_a_connection_frees_its_share() {
+        let cap = SourceCap::new(1);
+        let rig = CapRig::start(cap.clone()).await;
+        let _first = rig.dial().await.expect("first");
+        rig.until_held(1).await;
+        // The application drops its only handle: the connection closes, and
+        // the cap's watch (a weak handle) neither kept it open nor missed it.
+        rig.held.lock().await.clear();
+        until("the share released on the server's drop", || {
+            cap.live_sources() == 0
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn with_the_cap_off_the_accept_path_is_unchanged() {
+        let cap = SourceCap::off();
+        let rig = CapRig::start(cap.clone()).await;
+        let mut kept = Vec::new();
+        for _ in 0..4 {
+            kept.push(rig.dial().await.expect("uncapped"));
+        }
+        rig.until_held(4).await;
+        assert_eq!(
+            (cap.retried(), cap.refused(), cap.live_sources()),
+            (0, 0, 0)
+        );
+        assert_eq!(rig.asked(), 4);
+    }
+
+    #[tokio::test]
+    async fn a_changed_share_takes_effect_on_the_next_connection() {
+        let cap = SourceCap::new(1);
+        let rig = CapRig::start(cap.clone()).await;
+        let _first = rig.dial().await.expect("first");
+        rig.until_held(1).await;
+        assert!(rig.dial().await.is_err(), "share 1 refuses the second");
+        cap.set_share(2);
+        let _second = rig
+            .dial()
+            .await
+            .expect("share 2 admits the second, with no rebind");
+        rig.until_held(2).await;
+        cap.set_share(0);
+        let _third = rig.dial().await.expect("share 0 is off");
+        rig.until_held(3).await;
+    }
+
+    #[tokio::test]
+    async fn a_fixed_address_binds_there_and_a_rebind_cannot_move_it() {
+        let port = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let fixed = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let t = IrohTransport::bind_at(
+            random_secret(),
+            vec![ALPN.to_vec()],
+            RelayMode::Disabled,
+            AdmissionHook::with_view(Arc::new(CountingView::default())),
+            BindAddr::Exactly(fixed),
+            None,
+            SourceCap::new(1),
+        )
+        .await
+        .unwrap();
+        assert_eq!(t.bound_sockets(), vec![fixed], "bound exactly where asked");
+        // `rebind` builds the successor before closing the predecessor, so at
+        // a fixed address it fails while the old endpoint holds it, and the
+        // old endpoint keeps serving there: the address never moves.
+        assert!(t.rebind(RelayMode::Disabled).await.is_err());
+        assert_eq!(t.bound_sockets(), vec![fixed]);
+    }
+
+    #[test]
+    fn a_source_is_an_ipv4_address_or_an_ipv6_slash_64() {
+        let v4: IpAddr = "203.0.113.7".parse().unwrap();
+        assert_eq!(source_of(v4), v4);
+        let mapped: IpAddr = "::ffff:203.0.113.7".parse().unwrap();
+        assert_eq!(
+            source_of(mapped),
+            v4,
+            "an IPv4-mapped address counts as its IPv4"
+        );
+        let a: IpAddr = "2001:db8:1:2:aaaa::1".parse().unwrap();
+        let b: IpAddr = "2001:db8:1:2:ffff:ffff:ffff:ffff".parse().unwrap();
+        let other: IpAddr = "2001:db8:1:3::1".parse().unwrap();
+        assert_eq!(source_of(a), "2001:db8:1:2::".parse::<IpAddr>().unwrap());
+        assert_eq!(source_of(a), source_of(b), "one /64 shares one allowance");
+        assert_ne!(source_of(a), source_of(other));
     }
 }
