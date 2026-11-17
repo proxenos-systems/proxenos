@@ -4922,7 +4922,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   a peer only by it or by the `direct_hints` on that peer's `[[mesh.peers]]`
   entry, which hold only until that peer restarts (proxd binds no fixed port),
   so a Mac there with no current hints is not found until it sets
-  `lan_discovery = true`. The service name `proxenosv1` is
+  `lan_discovery = true`; on macOS that Mac also needs proxd's Local Network
+  permission, without which it reaches no peer on the LAN, and macOS asks for
+  it (a refusal is switched back on in System Settings → Privacy &
+  Security → Local Network). The service name `proxenosv1` is
   append-only like the ALPN registry. The macOS-native delegated responder
   (`DNSServiceRegister`/`Browse`, coexists with `mDNSResponder`) is
   `future/0054`.

@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-localnet-invariant-1 | 2026-11-17 | Operator: on macOS, a Mac on a mesh with no relay also needs proxd's Local Network permission; the mesh invariant says so, and the guide and the printed Mac comment tell a person to choose Allow. [§](#rr-localnet-invariant-1--the-local-network-permission-in-the-mesh-invariant) |
 | rr-join-j2-strings-3 | 2026-11-16 | Spent. Operator: approved, as written, the one line `proxd join` prints when it ignores a coordinator named in the join block because the snapshot signs no relay. |
 | rr-join-j2-strings-2 | 2026-11-16 | Spent. Operator: approved the no-relay lines' strings delta as listed, the changed other-machines comment included. |
 | rr-join-j2-lan-inv-1 | 2026-11-16 | Operator: the mesh invariant's LAN-discovery sentence no longer says the fleet never depends on it; a mesh with no relay does, unless its peer entries carry current direct hints. [§](#rr-join-j2-lan-inv-1--the-lan-discovery-sentence-in-the-mesh-invariant) |
@@ -22,6 +23,28 @@
 | rr-join-j2-code-1 | 2026-11-15 | Operator: the join code is 8 characters from a versioned hash of the installed snapshot and the endpoint id. [§](#rr-join-j2-code-1--the-join-code) |
 | rr-join-j2-plan-2 | 2026-11-15 | Arbiter: the join base part (the first build of the join design: the daemon's join, leave and identity commands)'s install record, printed config lines, `identity` lock rule, crate surface and strings review. [§](#rr-join-j2-plan-2--the-rest-of-the-join-base-plan) |
 | rr-join-j2-plan-1 | 2026-11-15 | Operator: daemon startup and the join commands share one lock file beside the state directory, taken first. [§](#rr-join-j2-plan-1--the-early-lock) |
+
+### rr-localnet-invariant-1 — the Local Network permission in the mesh invariant
+
+- **Date:** 2026-11-17
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** A measurement on a Mac with stand-in programs, not proxd itself, found that a process
+  started by launchd, as the daemon is, could not reach the local network without macOS's Local Network
+  permission (mDNS and direct LAN traffic were refused, and proxd's own mDNS discovery code found no
+  peer), and could with it. Should the mesh invariant's LAN sentence say that a Mac on a mesh with no
+  relay depends on that permission, or should only the guide say it?
+- **Decision:** The invariant says it: on macOS, a Mac on a mesh with no relay also needs proxd's
+  Local Network permission; without it the Mac reaches no peer on the LAN; macOS asks for it, and a
+  refusal is switched back on in System Settings. The guide and the printed Mac comment tell a person
+  to choose Allow. The sentence as landed, after "`lan_discovery = true`": "on macOS that Mac also
+  needs proxd's Local Network permission, without which it reaches no peer on the LAN, and macOS asks
+  for it (a refusal is switched back on in System Settings → Privacy & Security → Local Network)."
+  Nothing says that proxd's updates keep the permission: that was not measured.
+- **Why:** The reason put to the operator: the fleet's dependence on an operating-system permission is
+  a real dependency, and the sentence exists to name what a mesh with no relay depends on; left out,
+  the next reader trusts `lan_discovery = true` alone. The operator gave none of their own.
+- **Supersedes:** none (it extends rr-join-j2-lan-inv-1's sentence)
 
 ### rr-join-j2-lan-inv-1 — the LAN-discovery sentence in the mesh invariant
 

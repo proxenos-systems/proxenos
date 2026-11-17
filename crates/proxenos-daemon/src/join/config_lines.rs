@@ -158,7 +158,8 @@ fn coordinator_entry(
 /// no hints (proxd binds no fixed port), so the line is printed on every
 /// platform: on Linux and Windows it is already the default; on a Mac
 /// (`is_mac`) it is off by default for its cost to the Mac's own discovery
-/// (`future/0054`), which the comment names where the line is pasted.
+/// (`future/0054`), which the comment names where the line is pasted, with
+/// the Local Network permission macOS asks for.
 fn no_relay_lines(
     set: &AuthorizedSet,
     this_machine: &[u8; 32],
@@ -169,7 +170,9 @@ fn no_relay_lines(
         text.push_str(
             "# On a Mac this turns on LAN discovery, which a mesh with no relay needs to find \
              its peers.\n# While proxd runs, it can disrupt the Mac's own discovery (AirPrint, \
-             AirPlay, .local names).\n",
+             AirPlay, .local names).\n# macOS will ask whether proxd may find devices on the \
+             local network: choose Allow.\n# If it was refused: System Settings > Privacy & \
+             Security > Local Network.\n",
         );
     }
     text.push_str("lan_discovery = true\n");
@@ -240,7 +243,10 @@ mod tests {
         .unwrap();
         let mac_comment = "# On a Mac this turns on LAN discovery, which a mesh with no relay \
                            needs to find its peers.\n# While proxd runs, it can disrupt the \
-                           Mac's own discovery (AirPrint, AirPlay, .local names).\n";
+                           Mac's own discovery (AirPrint, AirPlay, .local names).\n# macOS \
+                           will ask whether proxd may find devices on the local network: \
+                           choose Allow.\n# If it was refused: System Settings > Privacy & \
+                           Security > Local Network.\n";
         for is_mac in [true, false] {
             let text = no_relay_lines(&set, &rig.me.endpoint_id, "[mesh]\n".into(), is_mac);
             let head = if is_mac {

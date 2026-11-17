@@ -99,6 +99,10 @@ The printed lines also turn on LAN discovery (`lan_discovery = true`), which
 a mesh with no relay needs to find its peers. On a Mac it is off by default,
 because while proxd runs it can disrupt the Mac's own discovery of printers,
 AirPlay devices and `.local` names; the line accepts that cost.
+On a Mac, macOS also asks whether proxd may find devices on your local
+network: choose Allow. Without that permission the Mac reaches no other
+machine on your local network. If you chose "Don't Allow", turn proxd on in
+System Settings → Privacy & Security → Local Network.
 
 ### What `proxd join` refuses
 
