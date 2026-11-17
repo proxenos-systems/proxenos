@@ -1153,7 +1153,7 @@ pub enum CertError {
     /// The snapshot's `format_version` is not one this validator implements.
     #[error("unsupported snapshot format_version")]
     UnsupportedSnapshotFormatVersion,
-    /// A relay entry failed mint-time validation (the canonical-form rules,
+    /// A relay entry failed mint-time validation (the relay input rule,
     /// name/URL uniqueness) — an honest phone never emits a bad entry, so the
     /// builders refuse at the source (the force-stamp discipline). The reason
     /// string is diagnostic, not a stable vocabulary.

@@ -49,9 +49,9 @@ extern "C" {
 #define PXM_ERR_BAD_CERT_BYTES 4
 /* An error the marshaling layer did not expect — a shim bug, not yours. */
 #define PXM_ERR_INTERNAL 5
-/* A relay entry failed the crate's mint-time validation: canonical https
- * URL (non-empty host, no trailing dot, no userinfo/query/fragment),
- * non-empty unique names, URL uniqueness after parse. byzantion/5.2. */
+/* A relay entry failed the crate's mint-time validation: the relay input
+ * rule (pxm_relay_entry_input_error), unique names, URL uniqueness after
+ * parse. byzantion/5.2. */
 #define PXM_ERR_INVALID_RELAY_ENTRY 6
 /* Signing bytes handed to an assembler do not start with the expected
  * domain label — a stale or cross-typed signer output. byzantion/5.2. */

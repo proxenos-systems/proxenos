@@ -100,7 +100,7 @@
 
 **[48](./48-a-request-with-a-capability-key-the-certificate-shim-refuses-is-approved-then-fails-at-sign.md)** a request with a capability key the certificate shim refuses is approved, then fails at sign — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/49: unfiled -->
+**[49](./49-relay-entries-reach-the-approval-screen-unchecked.md)** look-alike and invisible characters in a relay entry reach the approval screen and are signed — Fixed · defect · medium · second-opinion. Fixed: #862 (0e2417a3, f0c473f5, 257218d8, 64c0c14c, 16fdae4b, 0dd2eb22, 92b76ea0, 5ee19801) (2026-11-17) — one input rule, `proxenos_mesh_cert::relay_entry_input_error`, now runs at all four doors: mint (both builders), the phone's request decode through the certificate shim, the desktop app's composer and the spike's composer. The address must already be in the URL parser's canonical spelling, and the name and a present region must match the grant-id grammar. Each door names a refused entry by its own position and never echoes it. Verification of signed snapshots is unchanged. The pins were proved to discriminate in two frozen batches: 26 splices at 92b76ea0 (25 MET, the declared survivor P5 closed by 5ee19801's tests) and 4 at 5ee19801 (all MET), each beside a VIOLATED control; the run ids are in the README's T13r close text. ASCII look-alikes still pass (below).
 
 **[50](./50-the-approval-screens-information-density.md)** the approval screen's information density — Owed · deferred-feature · later-phase.
 

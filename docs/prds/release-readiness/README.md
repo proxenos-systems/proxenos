@@ -5274,6 +5274,87 @@ mac-dev, suite `discriminate-ee`, on the review re-run's fix.)*
   - **Merged is not deployed:** a host deletes nothing until it runs this build; its
     `retention_sweep` line at start shows it. Production: the future/0325 redeploy.
 
+*Close texts (2026-11-17, release-readiness/T13r — the referenced form, as T13q's block above:
+the item below is indexed by `results/T13r.jsonl`, registered in
+`results/evidence-registry.json` with its own `id_pattern`. Branch `feat/relay-inputs-one-rule`
+from `release-readiness/beta-2` ba9707bd, beta-2 9fafe50d merged in (fca28490), PR #862. The
+item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suites
+`discriminate`, `discriminate-package` (proxenos-app, desktop), `discriminate-spike` and
+`discriminate-ios`.)*
+
+- **owed/release-readiness/t9/49 — a relay entry's address, name and region pass one input rule at every door before a person sees them**
+  - **What shipped** (0e2417a3, f0c473f5, 257218d8, 64c0c14c, 16fdae4b, 0dd2eb22, 92b76ea0,
+    5ee19801): `proxenos_mesh_cert::relay_entry_input_error`, one function every door calls. The
+    address must already be in the URL parser's canonical spelling (or that less a bare final
+    `/`), so it is ASCII and its host is the form `canonical_endpoint_host` derives; the name,
+    and a present region, must match the grant-id grammar. The refusal names the field, by
+    position, and for an address the canonical spelling as the fix; it never echoes the entry.
+    Doors: mint (`validate_and_stamp_relays`, both builders), the phone's request decode
+    (`CeremonyRequest.swift`, through the shim export `pxm_relay_entry_input_error`; the
+    operator approved the behaviour and the shown sentence, rr-relayinputs2-c6-approve-1,
+    rr-relayinputs2-string-1), the desktop app's composer (`ceremony.rs`, its private copy of
+    the rider deleted) and the spike's `mesh-root compose-request`. Verification
+    (`parse_relay_entries`) is unchanged: an already-signed entry keeps its meaning. A
+    grants-side table pins that the accepted host equals `canonical_endpoint_host`'s. The app's
+    address field now starts with `https://` (rr-relayinputs2-prefill-1). The rider's amendment
+    and the phone-mirror invariant land word for word (rr-relay-inputs-norm-1).
+  - **The pins, proved to discriminate, final batch at 92b76ea0** (predictions frozen 2026-11-17
+    12:03 PST before any run, `discriminate`/`-package`/`-spike` rows read row by row, the iOS
+    rows by checker v5 once per target file with every flag, TOTAL DIFF=0 skipped-checks=0 both
+    times; rr-verifier re-ran the 29 nextest arms, all equal): S1
+    `20261117-200541Z-76123-000000` MET, 1 / 1; S2 `20261117-200607Z-82097-000000` MET, 1 / 1;
+    S3 `20261117-200621Z-83461-000000` MET, 1 / 1; S4 `20261117-200637Z-84718-000000` MET, 1 /
+    1; S5 `20261117-200657Z-86048-000000` MET, 1 / 1; S6 `20261117-200717Z-87299-000000` MET, 1
+    / 1; S7 `20261117-200733Z-88368-000000` MET, 1 / 1; S8 `20261117-200752Z-89912-000000` MET,
+    1 / 1; S9 `20261117-200810Z-91127-000000` MET, 1 / 1; S10 `20261117-200827Z-92374-000000`
+    MET, 1 / 1; S11 `20261117-200847Z-94440-000000` MET, 1 / 1; S12
+    `20261117-200908Z-96677-000000` MET, 2 / 2; S13 `20261117-200931Z-4218-000000` MET, 1 / 1;
+    S14 `20261117-200936Z-4515-000000` MET, 1 / 1; S15 `20261117-200942Z-4993-000000` MET, 2 /
+    2; S16 `20261117-200948Z-6964-000000` MET, 1 / 1; S17 `20261117-200954Z-9302-000000` MET, 1
+    / 1; S18 `20261117-200955Z-10207-000000` MET, 1 / 1; S19 `20261117-200957Z-10780-000000`
+    MET, 1 / 1; control `20261117-200958Z-11617-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201021Z-21244-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201022Z-21600-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201023Z-21964-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201024Z-22329-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201027Z-23291-000000` VIOLATED, 2 / 2 passed; control
+    `20261117-201034Z-25918-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201035Z-26262-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201036Z-26610-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201037Z-27119-000000` VIOLATED, 1 / 1 passed. Phone (`discriminate-ios`): P1
+    `20261117-201038Z-27457-000000` MET; P2 `20261117-201136Z-45291-000000` MET; P3
+    `20261117-201218Z-57267-000000` MET; P4 `20261117-201300Z-69450-000000` MET; P5
+    `20261117-201342Z-81859-000000` VIOLATED; P6 `20261117-201418Z-88119-000000` MET; P7
+    `20261117-201500Z-99841-000000` MET; control `20261117-201541Z-12860-000000` VIOLATED;
+    control `20261117-201623Z-25536-000000` VIOLATED; control `20261117-201703Z-36666-000000`
+    VIOLATED. P5 (the shown position as the entry count) was the declared survivor
+    (rr-relayinputs2-batch-1).
+  - **P5 closed, at 5ee19801** (a test per door with the refused entry FIRST; predictions frozen
+    12:31 PST; the 26 kept patches re-checked to apply there with equal edit lines): L1
+    `20261117-204203Z-50430-000000` MET, 1 / 1; L2 `20261117-204256Z-71433-000000` MET, 1 / 1;
+    L3 `20261117-204326Z-86207-000000` MET, 1 / 1; control `20261117-204332Z-88299-000000`
+    VIOLATED, 1 / 1 passed; control `20261117-204356Z-96725-000000` VIOLATED, 1 / 1 passed;
+    control `20261117-204404Z-2625-000000` VIOLATED, 1 / 1 passed. Phone: P5
+    `20261117-204406Z-4046-000000` MET; control `20261117-204501Z-23968-000000` VIOLATED;
+    checker v5 TOTAL rows=2 ok=2 DIFF=0 skipped-checks=0.
+  - **Measured, not assumed** the parser's behaviour on the spike's look-alike and invisible
+    characters (a table through the mint path before any code); the two installed snapshots
+    readable without ssh, each carrying one relay that passes (rr-relay-inputs-stepr-1); the
+    beta ring's snapshot was not read, its runbook compose line standing in.
+  - **Not closed** ASCII look-alikes (`fsnl` for `fsn1`, `rn` for `m`) pass: no character rule
+    closes them, and the approval screen's reader remains the control. A list of allowed relay
+    domains was not adopted.
+  - **The sweep** (`scripts/prose-grep.sh` for `relay_url_canonical`, `canonical-form`,
+    `canonical form`, `mint rules`, `what mint enforces`, `as mint enforces`, `mirrors mint`,
+    `mint-time validation` over `crates/ docs/ app/ ios/ spikes/`): the relay error docs in
+    mesh-cert (`InvalidRelayEntry`) and the shim (`PXM_ERR_INVALID_RELAY_ENTRY`, both the Rust
+    and C header) listed the old rules: corrected here. `RelayEntry::url`'s doc was corrected
+    with the rule. `CeremonyRequest.swift`'s `normalizedURL` doc still says it mirrors the mint
+    rules; it is true of the rider's form rules it checks, the input rule runs before it, and
+    the file is guarded, so it is left. The closed byzantion/phase-3, phase-5 and phase-6 texts
+    that say the phone or the app mirrors mint are history; phase-5's rider carries the
+    amendment. `canonical form` hits elsewhere concern other formats.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record
