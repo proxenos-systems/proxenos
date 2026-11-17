@@ -1861,6 +1861,40 @@ pub(crate) struct MemberRecord {
     pub(crate) not_after_unix: u64,
 }
 
+/// The root's signature over a snapshot, and nothing more: the payload
+/// decodes, its version is v3, its authority claim is `root_public_sec1`, and
+/// the root's signature verifies over the RECEIVED payload bytes. No member
+/// certificate, revocation list or binding rule is checked, and no clock is
+/// read. Returns the decoded payload, so a caller can compare its epoch only
+/// after the root has signed it.
+///
+/// [`AuthorizedSet::from_snapshot`] runs exactly this first, so the two can
+/// never disagree on what a root-signed snapshot is. The relay's snapshot
+/// door uses it on its own to order the root's signature before the epoch
+/// (ADR 0028's door amendment, rule 7).
+pub fn verify_snapshot_root_signature(
+    snapshot: &SignedSnapshot,
+    root_public_sec1: &[u8],
+) -> Result<SnapshotPayload, CertError> {
+    let payload =
+        SnapshotPayload::decode(snapshot.payload.as_slice()).map_err(|_| CertError::BadPayload)?;
+    // Version gate BEFORE the signature check — a v1 snapshot refuses
+    // loudly BY NAME (see the same ordering note in [`verify_cert`]).
+    if payload.format_version != SNAPSHOT_FORMAT_VERSION {
+        return Err(CertError::UnsupportedSnapshotFormatVersion);
+    }
+    let anchor = parse_root(root_public_sec1)?;
+    if payload.authority_key_sec1.as_slice() != root_public_sec1 {
+        return Err(CertError::SnapshotAuthorityMismatch);
+    }
+    verify_sig(
+        &anchor,
+        &labeled(SNAPSHOT_DOMAIN_LABEL_V3, &snapshot.payload),
+        &snapshot.root_sig,
+    )?;
+    Ok(payload)
+}
+
 impl AuthorizedSet {
     /// Rebuild from a root-signed membership snapshot (as an untrusted cache
     /// distributes it), validated against the pinned authority under
@@ -1902,22 +1936,7 @@ impl AuthorizedSet {
         now_unix: u64,
         policy: VerifierPolicy,
     ) -> Result<Self, CertError> {
-        let payload = SnapshotPayload::decode(snapshot.payload.as_slice())
-            .map_err(|_| CertError::BadPayload)?;
-        // Version gate BEFORE the signature check — a v1 snapshot refuses
-        // loudly BY NAME (see the same ordering note in [`verify_cert`]).
-        if payload.format_version != SNAPSHOT_FORMAT_VERSION {
-            return Err(CertError::UnsupportedSnapshotFormatVersion);
-        }
-        let anchor = parse_root(root_public_sec1)?;
-        if payload.authority_key_sec1.as_slice() != root_public_sec1 {
-            return Err(CertError::SnapshotAuthorityMismatch);
-        }
-        verify_sig(
-            &anchor,
-            &labeled(SNAPSHOT_DOMAIN_LABEL_V3, &snapshot.payload),
-            &snapshot.root_sig,
-        )?;
+        let payload = verify_snapshot_root_signature(snapshot, root_public_sec1)?;
         let mut revoked_devices: HashSet<String> = HashSet::new();
         if let Some(list) = &payload.revocation {
             let rev = verify_revocation(list, root_public_sec1)?;

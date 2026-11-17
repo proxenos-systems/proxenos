@@ -53,7 +53,8 @@ use proxenos_mesh_cert::{
     external_snapshot_signing_bytes, grant_record_signing_bytes, grant_set_signing_bytes,
     issuer_key_id_of, key_binding_confirmation_words, mint_envelope, mint_voucher,
     relay_registration_signing_bytes, subscribe_bind_signing_bytes, verify_basic_voucher,
-    verify_cert, verify_envelope, verify_grant_record, verify_grant_set, verify_voucher,
+    verify_cert, verify_envelope, verify_grant_record, verify_grant_set,
+    verify_snapshot_root_signature, verify_voucher,
 };
 
 const NOW: u64 = 1_800_000_000;
@@ -3367,4 +3368,108 @@ fn a_non_ceiling_drop_is_never_heal_due() {
     for t in [0, NOW - N1, NOW, NOW + N1, u64::MAX] {
         assert!(!set.ceiling_heal_due(t), "expired drop heal-due at {t}");
     }
+}
+
+// =============================================================================
+// The signature-only check (join-ceremony R2b; ADR 0028's door amendment,
+// rule 7): the root's signature and nothing more, so the relay's door can
+// compare an epoch only on bytes the root signed, before any certificate.
+// =============================================================================
+
+#[test]
+fn snapshot_root_signature_alone_table() {
+    use proxenos_mesh_cert::SnapshotPayload;
+    let root = MeshRoot::generate();
+    let other = MeshRoot::generate();
+    let a = [10u8; 32];
+    let certs = vec![
+        root.mint(member_payload(a, "00000000-0000-4000-8000-0000000000aa"))
+            .unwrap(),
+    ];
+    let snapshot = root.sign_snapshot(5, &certs, &[]).expect("sign snapshot");
+    let pk = root.root_public_sec1();
+
+    // The root signed it: the payload comes back, its epoch readable.
+    let payload = verify_snapshot_root_signature(&snapshot, &pk).expect("root-signed");
+    assert_eq!(payload.epoch, 5);
+
+    // No clock and no certificate: at a time every member cert has expired,
+    // the full verification drops the member, and the signature-only check
+    // still passes the same bytes.
+    let late = NOW + 10 * 3600;
+    let full = AuthorizedSet::from_snapshot(&snapshot, &pk, late, VerifierPolicy::AllowDevSoftware)
+        .expect("a root-signed snapshot with dropped certs still verifies");
+    assert_eq!(
+        full.len(),
+        0,
+        "the expired member is dropped by the full pass"
+    );
+    assert_eq!(
+        verify_snapshot_root_signature(&snapshot, &pk).map(|p| p.epoch),
+        Ok(5),
+        "the signature-only check reads no clock and no certificate"
+    );
+
+    type Case = (&'static str, fn(&mut SignedSnapshot), CertError);
+    let cases: &[Case] = &[
+        (
+            "signature byte flipped",
+            |s| s.root_sig[10] ^= 0x01,
+            CertError::BadSignature,
+        ),
+        (
+            "payload byte flipped",
+            |s| {
+                let i = s.payload.len() - 1;
+                s.payload[i] ^= 0x01;
+            },
+            CertError::BadSignature,
+        ),
+        (
+            "signature truncated",
+            |s| {
+                let keep = s.root_sig.len() - 1;
+                s.root_sig.truncate(keep);
+            },
+            CertError::BadSignatureEncoding,
+        ),
+        (
+            "payload undecodable",
+            |s| s.payload = vec![0xff; 8],
+            CertError::BadPayload,
+        ),
+        (
+            "a non-current version, refused before the signature",
+            |s| {
+                let mut p = SnapshotPayload::decode(s.payload.as_slice()).unwrap();
+                p.format_version = SNAPSHOT_FORMAT_VERSION - 1;
+                s.payload = p.encode_to_vec();
+            },
+            CertError::UnsupportedSnapshotFormatVersion,
+        ),
+    ];
+    for (name, tamper, want) in cases {
+        let mut t = snapshot.clone();
+        tamper(&mut t);
+        assert_eq!(
+            verify_snapshot_root_signature(&t, &pk).err().as_ref(),
+            Some(want),
+            "{name}"
+        );
+        // The full verification refuses with the same error: it runs exactly
+        // this check first.
+        assert_eq!(
+            AuthorizedSet::from_snapshot(&t, &pk, NOW, VerifierPolicy::AllowDevSoftware)
+                .err()
+                .as_ref(),
+            Some(want),
+            "{name}: from_snapshot"
+        );
+    }
+
+    // Another root's key: the authority claim names this root, not that one.
+    assert_eq!(
+        verify_snapshot_root_signature(&snapshot, &other.root_public_sec1()).map(|p| p.epoch),
+        Err(CertError::SnapshotAuthorityMismatch)
+    );
 }
