@@ -1273,9 +1273,10 @@ class WriteDiffs(unittest.TestCase):
         self.assertEqual(report.credited_headers(messages, self.ws, "5", parts), {n for n, _ in parts})
 
     def test_parts_written_at_one_hash_width_credit_when_recomputed_at_another(self):
-        # #859: the parts were written with 7-character `index` hashes and
-        # recomputed with 8 (the object count changed between the steps), so
-        # every Read failed at that line and nothing was credited.
+        # #859's shape, reproduced by forcing git's abbreviation width: a part
+        # written with 7-character `index` hashes and recomputed with 8
+        # differs at that line, so a Read of it covers nothing. What changed
+        # the width on #859's runner is not established.
         def width(w):
             return mock.patch.dict(os.environ, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.abbrev",
                                    GIT_CONFIG_VALUE_0=str(w))

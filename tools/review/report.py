@@ -188,9 +188,12 @@ def pinned_parts(workspace, base, sha):
     # all`, which would drop a gitlink change from every listing.
     # `--full-index`: an `index <a>..<b>` line's abbreviated width is chosen
     # from the repository's object count, which can change between the write
-    # and the check in one job (a later fetch). Abbreviated, each part read
-    # at one width and recomputed at the other differs at that line, and
-    # nothing is credited (#859's two runs: "unread: 24", "unread: 26").
+    # and the check in one job (a later fetch). Abbreviated, a part whose
+    # `index` line was written at one width and recomputed at the other
+    # differs at that line, so the per-file channel credits no file whose
+    # expected `index` line changed (#859's two runs ended "unread: 24" and
+    # "unread: 26"; what changed the width there is not established). Not
+    # every part holds that line, and the header channel credits on its own.
     flags = ("-c", "core.quotePath=false", f"--attr-source={EMPTY_TREE}", "diff", "--no-ext-diff", "--no-textconv",
              "--no-color", "--full-index", "--src-prefix=a/", "--dst-prefix=b/", "--ignore-submodules=none",
              "--submodule=short")
