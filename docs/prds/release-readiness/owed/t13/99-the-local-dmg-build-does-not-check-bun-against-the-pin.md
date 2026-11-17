@@ -4,8 +4,7 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
-> **Blocking:** No (the arbiter's default; not an operator ruling, and the operator may set it): a
-> local build, worked around for the tester disk image by the arbiter's ruling rr-dmg-bun-1.
+> **Blocking:** Fixed before the next tester disk image (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-15 — rr-docs-lane-e, from the tester disk-image build of 2026-11-15
 > (rr-dmg-bun-1); number assigned by proxenos-cf
 
