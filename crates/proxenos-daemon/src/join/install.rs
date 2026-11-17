@@ -24,11 +24,12 @@
 //! is read (c1). On Windows it judges the file's owner and DACL on the read
 //! handle, and its directory.
 //!
-//! **No replace.** A trust file goes in by `hard_link(temp, destination)`,
-//! which fails if the destination exists on both platforms: a file that
-//! appears after the checks (a courier, a person) is never replaced (c2). A
-//! file system with no hard links (FAT, exFAT) refuses the join by name; it
-//! never falls back to a rename or a copy (c3).
+//! **No replace.** A trust file, and the first record, go in by
+//! `hard_link(temp, destination)`, which fails if the destination exists on
+//! both platforms: a file that appears after the checks (a courier, a person)
+//! is never replaced (c2). A file system with no hard links (FAT, exFAT)
+//! refuses the join by name at its first link, the record's, before anything
+//! is installed; it never falls back to a rename or a copy (c3).
 //!
 //! **Ownership** (G(b)): the root is the join's while its bytes equal the
 //! recorded root; the snapshot is the join's while it verifies under the
@@ -223,9 +224,13 @@ fn read_in_custody(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
+/// Whether anything is at `path` itself: a symlink, dangling or not, counts.
 fn exists(path: &Path) -> Result<bool> {
-    path.try_exists()
-        .with_context(|| format!("check {}", path.display()))
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e).with_context(|| format!("check {}", path.display())),
+    }
 }
 
 /// The join's checks before it installs anything (its caller holds the
@@ -242,7 +247,9 @@ pub fn check_destinations(paths: &Paths, received_root: &[u8]) -> Result<()> {
         }
         .into());
     }
-    if exists(&paths.record)? {
+    // Only a regular file can be an interrupted join's record; anything else
+    // there (a symlink, a directory) takes the generic refusal below.
+    if std::fs::symlink_metadata(&paths.record).is_ok_and(|m| m.file_type().is_file()) {
         bail!(
             "a previous join on this machine was interrupted ({} is present): run `proxd \
              leave` first, then join again",
@@ -250,6 +257,8 @@ pub fn check_destinations(paths: &Paths, received_root: &[u8]) -> Result<()> {
         );
     }
     for (path, what) in [
+        (&paths.record, "not a regular file"),
+        (&paths.root, "a root key this command cannot read"),
         (&paths.snapshot, "a membership snapshot"),
         (&paths.record_temp, "a join record's temporary file"),
         (&paths.root_temp, "a join's temporary file"),
@@ -338,14 +347,7 @@ fn place(
                 dest.display()
             );
         }
-        return Err(e).with_context(|| {
-            format!(
-                "link {} to {}: the join needs a file system with hard links (FAT and exFAT \
-                 have none) and never falls back to a copy",
-                temp.display(),
-                dest.display()
-            )
-        });
+        return Err(no_link(e, temp, dest));
     }
     (seams.after)(points[1])?;
     std::fs::remove_file(temp).with_context(|| format!("remove {}", temp.display()))?;
@@ -354,12 +356,42 @@ fn place(
     Ok(())
 }
 
+/// A link that failed other than "already exists": named by its cause.
+fn no_link(e: std::io::Error, temp: &Path, dest: &Path) -> anyhow::Error {
+    anyhow::Error::new(e).context(format!(
+        "link {} to {}: the join needs a file system with hard links (FAT and exFAT have none) \
+         and never falls back to a copy",
+        temp.display(),
+        dest.display()
+    ))
+}
+
 fn write_record(paths: &Paths, record: &Record, seams: &mut Seams<'_>) -> Result<()> {
     let json = serde_json::to_vec(record).expect("the record always serializes");
     write_new(&paths.record_temp, &json)?;
     (seams.after)(Point::RecordTempWritten)?;
-    std::fs::rename(&paths.record_temp, &paths.record)
-        .with_context(|| format!("rename to {}", paths.record.display()))?;
+    match record.state {
+        // The first record never replaces a file: one written after the
+        // checks is someone else's.
+        State::Installing => {
+            if let Err(e) = (seams.link)(&paths.record_temp, &paths.record) {
+                let _ = std::fs::remove_file(&paths.record_temp);
+                if e.kind() == std::io::ErrorKind::AlreadyExists {
+                    bail!(
+                        "{} appeared after this join's checks (another program wrote it); it was \
+                         not replaced. If it is not needed, move it away, then join again",
+                        paths.record.display()
+                    );
+                }
+                return Err(no_link(e, &paths.record_temp, &paths.record));
+            }
+            std::fs::remove_file(&paths.record_temp)
+                .with_context(|| format!("remove {}", paths.record_temp.display()))?;
+        }
+        // Later writes replace only the join's own record.
+        State::Installed => std::fs::rename(&paths.record_temp, &paths.record)
+            .with_context(|| format!("rename to {}", paths.record.display()))?,
+    }
     sync_dir(&paths.record)?;
     (seams.after)(match record.state {
         State::Installing => Point::Recorded,

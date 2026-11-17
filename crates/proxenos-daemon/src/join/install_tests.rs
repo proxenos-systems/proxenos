@@ -165,28 +165,32 @@ fn a_destination_that_appears_at_the_link_is_never_replaced() {
     }
 }
 
-/// c3: a file system with no hard links refuses the join by name and never
-/// falls back to a rename or a copy; leave cleans what it left. The link's
+/// c3: a file system with no hard links refuses the join by name at its
+/// FIRST link (the install record's) and never falls back to a rename or a
+/// copy: nothing is left, so there is nothing for leave to clean. The link's
 /// failure is injected: no test lane mounts a FAT or exFAT volume
 /// unprivileged, so the real file system's error arm is the same code with
 /// a different `ErrorKind`.
 #[test]
 fn no_hard_links_refuses_by_name_and_never_copies() {
     let rig = Rig::new();
+    let before = tree(&rig.state_dir);
     let mut link = |_: &Path, _: &Path| -> std::io::Result<()> {
         Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
     };
     let err = format!("{:#}", install_stopping(&rig, None, &mut link).unwrap_err());
     assert!(err.contains("needs a file system with hard links"), "{err}");
-    assert!(!rig.path(ROOT_FILE).exists(), "fell back to a copy");
+    assert!(
+        err.contains(RECORD_FILE),
+        "not refused at the first link: {err}"
+    );
+    assert!(
+        !rig.path(RECORD_FILE).exists(),
+        "fell back to a rename or a copy"
+    );
+    assert!(!rig.path(ROOT_FILE).exists());
     assert!(!rig.path(SNAPSHOT_FILE).exists());
-    leave(
-        &Paths::new(&rig.state_dir),
-        proxenos_mesh_cert::VerifierPolicy::AllowDevSoftware,
-        crate::join::now_unix(),
-    )
-    .unwrap();
-    assert!(!rig.path(RECORD_FILE).exists());
+    assert_eq!(tree(&rig.state_dir), before, "the refused join left a file");
 }
 
 /// Custody from creation: every file the join writes is owner-only (Unix
@@ -236,4 +240,61 @@ fn leave_never_follows_a_record_it_did_not_write() {
         assert!(err.contains("removes nothing"), "{err}");
         assert_eq!(tree(&rig.state_dir), before);
     }
+}
+
+/// A symlink at a destination counts as present, dangling or not: the join
+/// refuses before writing anything, and the link is left as it was.
+#[cfg(unix)]
+#[test]
+fn a_symlink_at_a_destination_counts_as_present_and_is_kept() {
+    for name in [RECORD_FILE, ROOT_FILE, SNAPSHOT_FILE] {
+        let rig = Rig::new();
+        let at = rig.path(name);
+        std::os::unix::fs::symlink(rig.state_dir.join("nowhere"), &at).unwrap();
+        let before = tree(&rig.state_dir);
+        let err = format!(
+            "{:#}",
+            install_stopping(&rig, None, &mut real_link).unwrap_err()
+        );
+        assert!(err.contains("already present"), "{name}: {err}");
+        assert!(
+            !err.contains("proxd leave"),
+            "{name}: sends a person to leave: {err}"
+        );
+        assert!(
+            std::fs::symlink_metadata(&at)
+                .unwrap()
+                .file_type()
+                .is_symlink(),
+            "{name}"
+        );
+        assert_eq!(tree(&rig.state_dir), before, "{name}");
+    }
+}
+
+/// A record written after the checks (by someone else) is never overwritten
+/// by the join's first record: the join stops and names it.
+#[test]
+fn a_record_written_after_the_checks_is_never_overwritten() {
+    let rig = Rig::new();
+    let paths = Paths::new(&rig.state_dir);
+    check_destinations(&paths, &rig.root_pub()).unwrap();
+    std::fs::write(&paths.record, b"someone else's").unwrap();
+    let err = Seams::real(|seams| {
+        install(
+            &paths,
+            &rig.root_pub(),
+            &rig.plain_snapshot(),
+            &rig.me.endpoint_id,
+            seams,
+        )
+    })
+    .unwrap_err();
+    assert!(
+        format!("{err:#}").contains("appeared after this join's checks"),
+        "{err:#}"
+    );
+    assert_eq!(std::fs::read(&paths.record).unwrap(), b"someone else's");
+    assert!(!paths.record_temp.exists(), "the record's temp was left");
+    assert!(!paths.root.exists() && !paths.snapshot.exists());
 }
