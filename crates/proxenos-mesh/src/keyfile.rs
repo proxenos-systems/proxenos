@@ -143,6 +143,16 @@ pub enum KeyfileError {
         /// The offending path.
         path: String,
     },
+    /// A new key is placed by a hard link, which never replaces a file, and
+    /// there is no replacing or copying fallback.
+    #[error(
+        "mesh key at {path} cannot be created: its file system has no hard links (FAT and exFAT \
+         have none); keep the state directory on a file system that has them"
+    )]
+    NoHardLinks {
+        /// The key's path.
+        path: String,
+    },
 }
 
 impl KeyfileError {
@@ -186,7 +196,13 @@ pub fn load_or_create_transport_key(path: &Path) -> Result<TransportKey, Keyfile
             check_permissions(path, &meta)?;
             load(path)
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => create(path),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => match create_seed_file(path)? {
+            Some(seed) => Ok(TransportKey {
+                secret: iroh::SecretKey::from_bytes(&seed),
+            }),
+            // A key appeared after the check above: it is kept, and loaded.
+            None => load_or_create_transport_key(path),
+        },
         Err(e) => Err(KeyfileError::io(path, e)),
     }
 }
@@ -229,10 +245,11 @@ pub fn load_or_create_capability_key(
             let seed = read_seed(path)?;
             Ok(proxenos_mesh_cert::CapabilityKey::from_seed(&seed))
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let seed = create_seed_file(path)?;
-            Ok(proxenos_mesh_cert::CapabilityKey::from_seed(&seed))
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => match create_seed_file(path)? {
+            Some(seed) => Ok(proxenos_mesh_cert::CapabilityKey::from_seed(&seed)),
+            // A key appeared after the check above: it is kept, and loaded.
+            None => load_or_create_capability_key(path),
+        },
         Err(e) => Err(KeyfileError::io(path, e)),
     }
 }
@@ -292,16 +309,10 @@ fn load(path: &Path) -> Result<TransportKey, KeyfileError> {
     })
 }
 
-fn create(path: &Path) -> Result<TransportKey, KeyfileError> {
-    let seed = create_seed_file(path)?;
-    Ok(TransportKey {
-        secret: iroh::SecretKey::from_bytes(&seed),
-    })
-}
-
 /// Generate a fresh 32-byte seed and persist it at `path` with the custody
 /// discipline in the module docs; the one create path both keys share.
-fn create_seed_file(path: &Path) -> Result<Zeroizing<[u8; 32]>, KeyfileError> {
+/// `Ok(None)` when a file appeared at `path` meanwhile: it is never replaced.
+fn create_seed_file(path: &Path) -> Result<Option<Zeroizing<[u8; 32]>>, KeyfileError> {
     let mut seed = Zeroizing::new([0u8; 32]);
     rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, seed.as_mut());
     let hex = Zeroizing::new(encode_hex(seed.as_ref()));
@@ -323,9 +334,9 @@ fn create_seed_file(path: &Path) -> Result<Zeroizing<[u8; 32]>, KeyfileError> {
     // custody in force before the first secret byte lands (unix: 0600 at
     // open(2), never chmod-after-write; Windows: a share-nothing handle
     // whose protected owner-only DACL is set while nobody else can open the
-    // file). The rename is same-directory, which on Windows is what carries
-    // the explicit protected DACL over unchanged (a cross-directory move
-    // would re-inherit — don't relocate the tmp). `create_new` refuses to
+    // file). It is then hard-linked to `path`, which never replaces a file
+    // (a key provisioned meanwhile is kept) and is the same file, DACL
+    // included; no rename or copy fallback. `create_new` refuses to
     // follow a pre-existing tmp file; failure paths remove the tmp, else a
     // stranded one (e.g. an exFAT state dir, where the DACL set fails
     // wholesale) would make every later create fail forever.
@@ -350,12 +361,20 @@ fn create_seed_file(path: &Path) -> Result<Zeroizing<[u8; 32]>, KeyfileError> {
         let _ = std::fs::remove_file(&tmp);
         return Err(KeyfileError::io(&tmp, e));
     }
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        KeyfileError::io(path, e)
-    })?;
-
-    Ok(seed)
+    let linked = std::fs::hard_link(&tmp, path);
+    let removed = std::fs::remove_file(&tmp);
+    match linked {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {
+            return Err(KeyfileError::NoHardLinks {
+                path: path.display().to_string(),
+            });
+        }
+        Err(e) => return Err(KeyfileError::io(path, e)),
+    }
+    removed.map_err(|e| KeyfileError::io(&tmp, e))?;
+    Ok(Some(seed))
 }
 
 use proxenos_types::hex as encode_hex;
@@ -694,5 +713,20 @@ mod tests {
         provision(&path, &encode_hex(&seed));
         let key = load_or_create_transport_key(&path).unwrap();
         assert_eq!(key.endpoint_id(), expected);
+    }
+
+    /// A key written at the destination after its caller saw none (a person
+    /// provisioning one meanwhile) is kept: the create path never replaces
+    /// a file, leaves no temp, and reports it so the caller loads that key.
+    #[test]
+    fn a_key_that_appears_during_creation_is_kept_not_replaced() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("mesh").join("capability.key");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let provisioned = "11".repeat(32);
+        std::fs::write(&path, &provisioned).unwrap();
+        assert!(create_seed_file(&path).unwrap().is_none());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), provisioned);
+        assert!(!path.with_extension("key.tmp").exists(), "a temp was left");
     }
 }
