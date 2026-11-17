@@ -106,7 +106,7 @@
 
 <!-- owed/release-readiness/t9/51: unfiled -->
 
-<!-- owed/release-readiness/t9/52: unfiled -->
+**[52](./52-the-review-checker-credits-nothing-when-git-s-hash-width-changes.md)** The PR review's coverage check credits nothing when git's hash width changes between writing and checking — Owed · defect · moderate · cost.
 
 <!-- owed/release-readiness/t9/53: unfiled -->
 
@@ -123,5 +123,25 @@
 <!-- owed/release-readiness/t9/59: unfiled -->
 
 <!-- owed/release-readiness/t9/60: unfiled -->
+
+<!-- owed/release-readiness/t9/61: unfiled -->
+
+<!-- owed/release-readiness/t9/62: unfiled -->
+
+<!-- owed/release-readiness/t9/63: unfiled -->
+
+<!-- owed/release-readiness/t9/64: unfiled -->
+
+<!-- owed/release-readiness/t9/65: unfiled -->
+
+<!-- owed/release-readiness/t9/66: unfiled -->
+
+<!-- owed/release-readiness/t9/67: unfiled -->
+
+<!-- owed/release-readiness/t9/68: unfiled -->
+
+<!-- owed/release-readiness/t9/69: unfiled -->
+
+<!-- owed/release-readiness/t9/70: unfiled -->
 
 <!-- tracker:index:end -->
