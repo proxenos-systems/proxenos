@@ -2004,9 +2004,9 @@ holder of a root's voucher (anyone who knows its public key) can tell by timing 
 that root has a slot on this box and whether it is filled, and a holder of the installed
 bytes can tell that they are the installed ones.
 
-**What a refused submission costs the relay, measured.** Instrument: door decision CPU, in
-process, release build, on the development Mac above, in the vehicle's order (the epoch
-before the signature).
+**What a refused submission costs the relay, measured.** Instrument: mean elapsed time over
+200 in-process, CPU-bound door decisions, in the release build on the development Mac above,
+with the vehicle's epoch-before-signature order.
 
 | Request | Refused at | Time |
 |---|---|---|
@@ -2021,8 +2021,8 @@ before the signature).
 - Under the selected order, a genuine older snapshot also pays the root's signature before
   its epoch is compared: about 0.1 ms more, computed from the gap between the two measured
   rows (98 µs, 199 µs), not measured in that order.
-- The handshake costs more than every case short of the full pass: about 0.23 to 0.73 ms
-  of CPU per connection, from the floods (choice 3).
+- The non-full-pass floods reported about 0.23 to 0.73 ms of total child-process CPU per
+  completed flood connection. This does not isolate handshake CPU.
 - The connection bound caps live connections, not CPU: each connection completes its
   QUIC/TLS handshake before the door counts it. Until the per-source cap, the only limit
   ahead of the handshake is the transport's 64 handshakes in flight
@@ -2106,7 +2106,7 @@ tries unless a cell says otherwise):
 | Discovery on, both announcing | 10/10 either way | Coordinator dials without an address hint 0/10: the door shadows the coordinator. With the door's discovery off, 10/10 |
 | Relay registration | The door cannot register at the relay (`entitlement: missing voucher`); coordinator 10/10 | The door registers under the coordinator's id and replaces its relay forwarding: the coordinator still reports itself connected, yet relayed dials to it reach the door, 0/10. With the door's relay off, 10/10 |
 | A submission and its retry while the daemon holds the joining key, join endpoint relay off | Installed, then already current; the daemon is admitted at the relay about 2 s after the install | The same |
-| The same, join endpoint relay on | After the install the join endpoint registers at the relay under the joiner's key, and the daemon's relayed coordinator dial times out until the join endpoint closes; it recovers within milliseconds of the close | The same |
+| The same, join endpoint relay on | After the install the join endpoint registers at the relay under the joiner's key, and the daemon's relayed coordinator dial times out until the join endpoint closes; the post-close coordinator probe succeeds within the reported milliseconds, but its timer starts after a one-second sleep and a relay-status read; recovery time from closure was not measured | The same |
 | A rebuild of the door's endpoint (rebind to a new port) | Rebind 3.7 ms; permits 16/16 back; a member reaches the coordinator after it; a fresh join endpoint installs at the new address and times out at the old; that join endpoint then reaches the coordinator. A submission in flight sees close code 0, not the refusal | Rebind 2.3 ms; the same, except that the join endpoint then fails to reach the coordinator (the reused-endpoint hazard above) |
 
 **How a forgotten step fails, under each form.**
@@ -2156,7 +2156,9 @@ that root's voucher (the request carries only the key,
   connections only and keeps nothing after they close. Being in the transport, it also
   covers the coordinator endpoint that relay boxes run today. It applies to direct paths
   only: a relayed connection arrives with no source address of its own. Many addresses
-  defeat it. The pick sets no number.
+  defeat it. The pick sets no number. Owed t9/43 (the relay's coordinator endpoint
+  completes a stranger's handshake before it refuses it) names this cap as its fix; the
+  door's build closes it with the cap's pins.
 - **What the transport offers for it, read and not run:** the locked iroh 1.4.1 hands each
   inbound attempt to the application before any handshake work, with its remote address,
   whether that address is validated, and a choice to accept, refuse, ignore, or answer
@@ -2213,9 +2215,9 @@ that root's voucher (the request carries only the key,
     bounds: the flooders shared the host. The coordinator's p95 fell during the
     default-worker floods; the runs do not say why, so read it as "not degraded", nothing
     more.
-  - Sixteen are enough: in 20 s only 32 connections reached the 10 s deadline, the 16
-    holders twice over. Every other connection (145,004 of 145,035 at two workers) was
-    refused over the bound. A shorter deadline alone does not help the joiner.
+  - Sixteen are enough: the reported two-worker case had 32 deadline refusals and 145,004
+    over-bound refusals across 145,035 completed flood connections plus the one legitimate
+    probe. A shorter deadline alone does not help the joiner.
   - Under the bad-signature and full-pass floods each request is about 12 KB, so reading
     a request and verifying it are confounded: these runs cannot say which held the slots.
   - Each case had one legitimate probe. In the two-worker full pass, 5 slots were free when
@@ -2278,7 +2280,7 @@ number that moves from the one below is named in that session's close text.
 | Application state | Memory only. An install replaces the slot's snapshot and advances the existing maximum-epoch map, keyed by a hash of the root's public key, as after any publish (`crates/proxenos-agora/src/store.rs` :673-746). The snapshot ends at replacement, slot pruning or restart; the floor survives pruning and clears at restart or SIGHUP (`slots.rs` :812-813, :883-892). An application refusal retains only a box-wide count per refusal step, with no submitter, address, root or request bytes |
 | Transport state | Memory only, but not counts-only. Measured (rule 8): about 16 KB per endpoint id while its state lives, which ends 30 to 60 s after the connection closes; and a residual of about 2.0 to 2.8 KB per handshake that outlives that, kept accumulating with no plateau, and is not kept per endpoint id. The per-source cap, as picked, adds a count per validated source address while it has live connections, and nothing after |
 | It logs | One line per decision in the relay's standing event stream. Such a line names an endpoint and a slot, so it stays at `debug`, and the JSONL sink stays opt-in (`crates/proxenos-agora/src/events.rs` :11-18; `docs/future/0188`). At `info`: counts only. A new source value tells a door install from a member's publish. Not built yet. Measured: under the relay's shipped journal filter the transport logged no client address or id for the door's endpoint |
-| The fleet | Each relay box that keeps a member list (the house fleet's and the beta ring's) opens one more inbound UDP port, a rule on the host and at the provider, run by the operator, and holds one more key, the door's, injected like the coordinator's; its id reaches joining machines by choice 5. The relay's config gains one table for the door; absent means off and byte-identical. That config refuses unknown keys, so the new binary is deployed before the table is written; rollback is removing the table. The per-source cap is not behind that table: the new binary changes the coordinator endpoint the box already runs. Whether the cap has its own switch is the build's to propose. Seats need no inbound firewall opening for this path: the join makes one outbound voucher fetch and then one door submission |
+| The fleet | Each relay box that keeps a member list (the house fleet's and the beta ring's) opens one more inbound UDP port, a rule on the host and at the provider, run by the operator, and holds one more key, the door's, injected like the coordinator's; its id reaches joining machines by choice 5. The relay's config gains one table for the door; absent, no door listener starts, and existing configuration files stay valid. That config refuses unknown keys, so the new binary is deployed before the table is written; rollback is removing the table. The per-source cap is not behind that table: the new binary changes the coordinator endpoint the box already runs. Whether the cap has its own switch is the build's to propose. Seats need no inbound firewall opening for this path: the join makes one outbound voucher fetch and then one door submission |
 
 **Transport retention, rule 8: measured, three more measurements owed, still open.** Ruled
 first (`‹cf: ruling id›`): measure, then the operator picks a bound or the residual. After
@@ -2381,8 +2383,9 @@ that pick.
 > 1. **What it is.** In hosted mode a relay box may run a snapshot door: a second endpoint,
 >    under a key of its own, whose one service takes a paid voucher and a signed snapshot
 >    for that voucher's root, and offers the snapshot to that root's slot through the
->    slot's standing install gate. It is off unless configured, and a config without it is
->    byte-identical to before.
+>    slot's standing install gate. The door is off unless configured. Existing
+>    configuration files remain valid without its table; the per-source cap of rule 7 also
+>    applies to the box's coordinator endpoint, independently of that table.
 > 2. **It admits nobody.** Admission stays voucher AND membership, with the warming window
 >    and the entitlement horizon as its only relaxations. A submission grants no relay
 >    transit and binds no coordinator session; the submitter connects afterwards in the
@@ -2451,7 +2454,8 @@ that pick.
 
 1. A relay box that keeps member lists may run a second, separate listener, under its own
    key, that takes a newer signed member list for a mesh and hands it to that mesh's
-   existing slot. It is off unless configured.
+   existing slot. It is off unless configured; the per-source limit of rule 7 applies to
+   the coordinator endpoint either way.
 2. A submission lets nobody onto the relay: the machine connects afterwards and is let in,
    or not, by today's rule (a paid voucher, and listed in the slot's member list).
 3. Only a machine that the submitted member list itself names may submit it, proven by the
@@ -2592,7 +2596,7 @@ its review.
 |---|---|---|
 | Not built 1 | The config table and agora's start-up wiring | R2b |
 | Not built 2 | P1 item 6's event line and its source value | R2b, with the event names and source value approved as text |
-| Not built 3 | P1 item 8's remaining pins: a submitter not named, through the wiring; eviction; a member installing the door's epoch; a relay without the door unchanged | R2b (§What the builder pins) |
+| Not built 3 | P1 item 8's remaining pins: a submitter not named, through the wiring; eviction; a member installing the door's epoch; a relay without the door's table (no door listener starts; the coordinator's existing admission and install semantics remain, with the per-source cap added) | R2b (§What the builder pins) |
 | Not built 4 | P1 item 2's fixed bind address and port | R2b; the port is recorded in the ADR at the build |
 | Not built 5 | A rebuild that drains submissions in flight (they see close code 0, not the refusal) | R2b if rule 8's pick is a bound by rebuild. Otherwise a stated open item: a submission in flight at a close or shutdown sees code 0 |
 | Not built 6 | One decision for the door and the gate; a step-9 refusal logs no rollback line | R2b (step 9 above) |
@@ -2663,7 +2667,9 @@ is open. Every dependency below is open.
   counted); owed t9/47's reclaim bound; P1 item 8's remaining pins (a submitter the
   snapshot does not name, through the wiring; a machine the new snapshot removed is
   evicted; a member connected to the coordinator installs the epoch the door installed;
-  a relay without the door's config is unchanged); that the join endpoint admits the
+  with the door's table absent, no door listener starts, and the coordinator's existing
+  admission and install semantics remain, with the per-source cap additionally enforced);
+  that the join endpoint admits the
   door's id only for its own dial on the door's protocol; and transport retention under
   the policy rule 8 picks, including sequential refused handshakes with fresh ids.
 
@@ -2907,8 +2913,10 @@ before a join or a leave (E1; the owed E2 above).
 - **The relay door is abused.** Anyone can get a voucher for a root they know, so anyone can
   submit. Nothing unsigned installs, and nothing installs that does not name its
   submitter. A submission the root did not sign costs the voucher's check and one
-  signature check after its handshake: on the loopback rig, about 0.2 ms of decision CPU
-  after 0.23 to 0.73 ms of handshake. There, sixteen silent connections from one address
+  signature check after its handshake. On the loopback rig, the signature-failure case
+  took about 0.2 ms elapsed per in-process decision. The separate non-full-pass floods
+  reported 0.23 to 0.73 ms of total child-process CPU per completed flood connection; those
+  figures are not additive. There, sixteen silent connections from one address
   held every slot until the read deadline and refused a real joiner; the per-source cap,
   picked and unsized, bounds one address's share, and many addresses still defeat it. The
   listener does not isolate shared resources from the relay and coordinator: the
@@ -2939,7 +2947,9 @@ before a join or a leave (E1; the owed E2 above).
   works today. Who may publish and what installs do not change. Built and merged in the
   first run (#857), as a small addition. Bounded by its pins, each proved to discriminate:
   a member still publishes its own removal, and a same-epoch re-evaluation still heals.
-  That a relay without the door's config is unchanged is pinned at the door's build. A
+  That with the door's table absent no door listener starts, and the coordinator's
+  existing admission and install semantics remain with the per-source cap additionally
+  enforced, is pinned at the door's build. A
   busy slot's reclaim has no bound until the door's build closes owed t9/47.
 - **The join step picks the wrong ring.** The unsigned coordinates choose among signed
   relay addresses. By the operator's answer the join refuses its settings on mixed
