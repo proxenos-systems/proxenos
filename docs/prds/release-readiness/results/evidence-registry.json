@@ -121,6 +121,10 @@
     "T13q": {
       "id_pattern": "owed/release-readiness/t13/\\d{2}",
       "anchor": "*Close texts (2026-11-09, release-readiness/T13q — "
+    },
+    "T13r": {
+      "id_pattern": "owed/release-readiness/t9/\\d{2}",
+      "anchor": "*Close texts (2026-11-17, release-readiness/T13r — "
     }
   }
 }
