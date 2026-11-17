@@ -1,0 +1,8 @@
+range 7833d813..b95a15fd: 24 paths, 24 parts; credited 3
+  credited: crates/proxenos-mesh/proptest-regressions/supervisor.txt
+  credited: docs/decisions/pending/feat-phone-compose-s2-exact-change.md
+  credited: docs/decisions/pending/release-readiness-docs-lane-e-1116.md
+  read 0001-1.diff: 9 lines; uncovered 0
+  read 0002-1.diff: 95 lines; uncovered 0
+  read 0003-1.diff: 31 lines; uncovered 0
+  read 0004-1.diff: 177 lines; uncovered 114, first uncovered line 64

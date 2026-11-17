@@ -1,0 +1,5 @@
+range 7833d813..b95a15fd: 24 paths, 24 parts; credited 0
+  read 0001-1.diff: 9 lines; uncovered 1, first uncovered line 2
+  read 0002-1.diff: 95 lines; uncovered 1, first uncovered line 2
+  read 0003-1.diff: 31 lines; uncovered 1, first uncovered line 2
+  read 0004-1.diff: 177 lines; uncovered 115, first uncovered line 3

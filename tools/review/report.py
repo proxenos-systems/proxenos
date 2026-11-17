@@ -186,8 +186,17 @@ def pinned_parts(workspace, base, sha):
     # `Submodule …` stanza with no `diff --git` header).
     # `--ignore-submodules=none`: the PR's own .gitmodules can say `ignore =
     # all`, which would drop a gitlink change from every listing.
+    # `--full-index`: an `index <a>..<b>` line's abbreviated width is chosen
+    # from the repository's object count, which can change between the write
+    # and the check in one job (a later fetch). Abbreviated, a part whose
+    # `index` line was written at one width and recomputed at the other
+    # differs at that line, so the per-file channel credits no file whose
+    # expected `index` line changed (#859's two runs ended "unread: 24" and
+    # "unread: 26"; what changed the width there is not established). Not
+    # every part holds that line, and the header channel credits on its own.
     flags = ("-c", "core.quotePath=false", f"--attr-source={EMPTY_TREE}", "diff", "--no-ext-diff", "--no-textconv",
-             "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "--ignore-submodules=none", "--submodule=short")
+             "--no-color", "--full-index", "--src-prefix=a/", "--dst-prefix=b/", "--ignore-submodules=none",
+             "--submodule=short")
     # One name per line: core.quotePath=false still C-quotes a name holding a
     # newline, tab, quote or backslash, so "\n" never splits one.
     shown = git_bytes(workspace, *flags, "--name-only", rng).decode(errors="replace").split("\n")[:-1]
@@ -365,14 +374,31 @@ def covers(text, got):
     return all(line.rstrip("\r") in got.get(n, ()) for n, line in enumerate(lines, 1))
 
 
-def credited_headers(messages, workspace="", pr="", parts=None):
+def first_mismatch(text, got):
+    """The number of the first line of `text` the Reads in `got` did not
+    return as written, or 0 when they returned every line (covers' test)."""
+    lines = text.split("\n")
+    if text.endswith("\n"):
+        lines.pop()
+    return next((n for n, line in enumerate(lines, 1) if line.rstrip("\r") not in got.get(n, ())), 0)
+
+
+def credited_headers(messages, workspace="", pr="", parts=None, notes=None):
     """The changed files the session read: by a `diff --git` header a credited
     command printed, walked in order, or by Reads covering every part of the
     file's per-file diff (`parts`, from pinned_parts; None: that channel is
     off and no binary stanza counts). `moved` is set when a call that moves
     the directory is ISSUED (a failed one may have moved before failing: `cd x
     && false`) unless the CLI REFUSED it (it never ran), and cleared only by a
-    successful call that starts from the workspace and moves nowhere else."""
+    successful call that starts from the workspace and moves nowhere else.
+
+    `notes`, when a list, gets the run log's diagnostic lines, numbers only
+    (no path, no diff text: the log of a public repository's run is public):
+    for each file not credited although some part of its per-file diff was
+    Read, each Read part not covered with its first mismatching line, and how
+    many of its parts were never Read; then how many Reads of the per-file
+    diffs there were, how many of the parts they reached (index.txt is not a
+    part), and how many files they credited."""
     binary = {name: any(BINARY_STANZA.search(t) for _, t in ps) for name, ps in parts or []}
     seen, saved, uses, moved = set(), set(), {}, False
     reads = []
@@ -423,9 +449,38 @@ def credited_headers(messages, workspace="", pr="", parts=None):
         if isinstance(path, str) and workspace:
             read_lines(body, got.setdefault(os.path.normpath(os.path.join(workspace, path)), {}))
     diff_dir = os.path.normpath(os.path.join(workspace, DIFF_DIR)) if workspace else None
+    by_parts = set()
     for name, ps in parts or []:
         if diff_dir and all(covers(t, got.get(os.path.join(diff_dir, f), {})) for f, t in ps):
-            seen.add(name)
+            by_parts.add(name)
+    seen |= by_parts
+    if notes is not None:
+        # `f` is this script's own name for a part (NNNN-K.diff), never a PR path.
+        for name, ps in (parts or []) if diff_dir else []:
+            if name in seen or not any(got.get(os.path.join(diff_dir, f)) for f, _ in ps):
+                continue
+            unread = 0
+            for f, t in ps:
+                part = got.get(os.path.join(diff_dir, f))
+                if not part:
+                    # Counted, not listed: a never-Read part fails at line 1,
+                    # and one line each would flood the log for a big file.
+                    unread += 1
+                    continue
+                n = first_mismatch(t, part)
+                if n:
+                    notes.append(f"part {f.removesuffix('.diff')}: first mismatching line {n}")
+            if unread:
+                notes.append(f"file {ps[0][0].partition('-')[0]}: {unread} of {len(ps)} parts never Read")
+        read_paths = (os.path.normpath(os.path.join(workspace, path)) for path, _ in reads
+                      if diff_dir and isinstance(path, str))
+        in_dir = [p for p in read_paths if os.path.dirname(p) == diff_dir]
+        # D: the parts whose Reads returned lines, the test F5's count uses
+        # (index.txt is not a part); P: every part.
+        part_files = [f for _, ps in parts or [] for f, _ in ps]
+        reached = sum(1 for f in part_files if diff_dir and got.get(os.path.join(diff_dir, f)))
+        notes.append(f"{len(in_dir)} Reads of {DIFF_DIR} seen ({reached} of {len(part_files)} parts), "
+                     f"{len(by_parts)} files credited by them")
     return seen
 
 
@@ -921,7 +976,13 @@ def main(argv=None, run=None):
         except (OSError, RuntimeError, subprocess.CalledProcessError) as e:
             # Fails closed: no per-file diff credits, no binary stanza counts.
             print(f"::warning::Could not recompute the per-file diffs: {git_error(e)}")
-    seen = credited_headers(messages, a.workspace, a.pr, parts)
+    notes = []
+    seen = credited_headers(messages, a.workspace, a.pr, parts, notes)
+    # The coverage diagnostic goes to the run log only, never into a posted
+    # comment: printed at once, so a raise on the posting path cannot lose
+    # it, and to stderr, so the dry run's payload still opens stdout.
+    for line in notes:
+        print(line, file=sys.stderr)
     unseen = [f for f in expected if f not in seen or f in uncreditable]
     for f in sorted(uncreditable):
         print(f"::notice::{sanitize(f)!r}: the name is not valid UTF-8, so this file can never certify.")

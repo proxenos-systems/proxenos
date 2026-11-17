@@ -4,6 +4,15 @@
 > **Owed-because:** later-phase
 > **Filed:** 2026-10-21 — T8.3 (B2), plan consequence (e), accepted by the operator, 2026-10-21
 > **Fixed:** 9a8cb094, 5d971e62, 7afa9b3a, 5f8ebe69, 69117612 (2026-10-21) — the relay heals a ceiling drop through a same-bytes re-evaluate inside its ONE install gate (`AgoraState::gate`, `Intake::Reevaluate`: no bytes in, the installed bytes re-verified at the tick's clock, committed at the unchanged epoch through the shared commit tail), the seat's heal moved into its own gate the same way (`heal_ceiling_drops` retired); both agora tick loops (single-mesh and each hosted slot) run it before their sweep, at the real clock; a relay heal pushes the unchanged epoch so coord connections re-check membership (the one stated seat/relay divergence); deviations: the heal covers a clock that was behind only, for certs minted with `not_before = 0`, and a clock ahead, or a forward step while a heal is pending, drops members as expired, which does not heal (README residual); a refused seat re-evaluate writes one `mesh.snapshot_rejected{source=reevaluate}` row per epoch with the offer's `decode: …`/`verify: …` reason and the epoch-skew guard none; and the plan's byte-compare splice does not go red: the concurrency guards (seat S5 S6 S6b S16, relay R4 R5 R6 R7: the byte compare, the at-heal-epoch check and the pair read's epoch, the verifier's MINOR fix in 5d971e62 among them) are unpinned by design and read by hand (all the operator's rulings of 2026-10-21); pinned by the relay's `store`, `slots`, `run_loop` and `logging` pins and the seat's re-targeted heal pins, every one red under a non-author splice at 5f8ebe69 (37 of 45 splices killed, all 14 listed pins; `results/transcripts/T8-D2b/splices-5f8ebe69.jsonl`): the relay heal disabled (R13), its due check (R1), its latch (R2, R3), its skew guard (R8), a monotone heal (R9, seat S10), the unchanged-epoch push (R10, R11), the equal-epoch offer loosened (R12, seat S15), the detached slot (L1–L3), each tick call removed, commented out or given a constant clock (G1–G8, seat S12, S13, S17–S19), and the journal's bare `source` field (R14).
+>
+> As of #857 (2026-11-16), the T8-D2b transcript's L1 splice no longer applies to
+> `MeshSlot::install_by` (its refusal now names `SLOT_DETACHED_REASON`), and the two pins the
+> transcript names, `a_pruned_slot_refuses_new_seats_and_new_installs` and
+> `the_registry_reevaluate_heals_a_slot_and_skips_a_detached_one`, no longer kill L1's equivalent:
+> the slot fence (784e0147) refuses a detached slot under the decision lock with the same reason
+> (run 20261116-192619Z-29453-000000: VIOLATED, 2 run, 2 passed). L1 is now killed by
+> `a_pruned_slot_refuses_unverifiable_bytes_before_verifying` (run 20261116-192527Z-26586-000000,
+> MET, 1 run, 1 failed). The Fixed field above stays true of 5f8ebe69.
 
 T8.3's ceiling reaches the agora relay through `verify_cert`
 (`crates/proxenos-agora/src/boot.rs`, `verify_snapshot_bytes`). Suppose a

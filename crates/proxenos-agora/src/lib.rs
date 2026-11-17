@@ -46,6 +46,9 @@ pub mod config;
 #[cfg(feature = "mesh")]
 pub mod coord;
 #[cfg(feature = "mesh")]
+#[doc(hidden)]
+pub mod door;
+#[cfg(feature = "mesh")]
 pub mod events;
 #[cfg(feature = "mesh")]
 pub mod logging;

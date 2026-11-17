@@ -1,0 +1,13 @@
+diff --git a/tools/review/report.py b/tools/review/report.py
+index b15b0f44..3ee4f3ae 100644
+--- a/tools/review/report.py
++++ b/tools/review/report.py
+@@ -368,7 +368,7 @@ def covers(text, got):
+     lines = text.split("\n")
+     if text.endswith("\n"):
+         lines.pop()
+-    return all(line.rstrip("\r") in got.get(n, ()) for n, line in enumerate(lines, 1))
++    return bool(got) and all(line.rstrip("\r") in got.get(n, ()) for n, line in enumerate(lines, 1) if n <= max(got))
+ 
+ 
+ def first_mismatch(text, got):

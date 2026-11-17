@@ -1,0 +1,12 @@
+diff --git a/tools/review/report.py b/tools/review/report.py
+index b15b0f44..6ffcfbc6 100644
+--- a/tools/review/report.py
++++ b/tools/review/report.py
+@@ -450,7 +450,6 @@ def credited_headers(messages, workspace="", pr="", parts=None, notes=None):
+     for name, ps in parts or []:
+         if diff_dir and all(covers(t, got.get(os.path.join(diff_dir, f), {})) for f, t in ps):
+             by_parts.add(name)
+-    seen |= by_parts
+     if notes is not None:
+         # `f` is this script's own name for a part (NNNN-K.diff), never a PR path.
+         for name, ps in (parts or []) if diff_dir else []:

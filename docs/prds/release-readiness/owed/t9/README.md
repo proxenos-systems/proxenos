@@ -76,32 +76,72 @@
 
 **[36](./36-ci-installs-bun-with-no-integrity-check.md)** release and CI builds install bun with no integrity check — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t9/37: unfiled -->
+**[37](./37-timing-tests-fail-under-host-load.md)** five timing-bound tests fail when the host is heavily loaded — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/38: unfiled -->
+**[38](./38-windows-ci-runner-temp-dirs-grow-without-bound.md)** the Windows CI runner's temp folder grows without bound — Owed · defect · medium · cost.
 
 <!-- owed/release-readiness/t9/39: unfiled -->
 
-<!-- owed/release-readiness/t9/40: unfiled -->
+**[40](./40-sandbox-e2e-leaves-proxd-running-after-a-panic.md)** `sandbox_e2e` leaves its proxd running when the test panics — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t9/41: unfiled -->
 
 <!-- owed/release-readiness/t9/42: unfiled -->
 
-<!-- owed/release-readiness/t9/43: unfiled -->
+**[43](./43-the-relay-coordinator-endpoint-handshakes-before-it-refuses-a-stranger.md)** the relay's coordinator endpoint completes a stranger's handshake before it refuses it — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/44: unfiled -->
 
-<!-- owed/release-readiness/t9/45: unfiled -->
+**[45](./45-the-evidence-check-cannot-see-a-proof-a-later-change-voids.md)** The evidence check cannot see a proof a later change voids — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/46: unfiled -->
+**[46](./46-store-close-may-return-with-its-files-still-open-on-windows.md)** `Store::close` can return on Windows with its SQLite files still open — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/47: unfiled -->
+**[47](./47-a-busy-slot-s-reclaim-has-no-bound.md)** A busy slot's reclaim has no bound — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/48: unfiled -->
 
 <!-- owed/release-readiness/t9/49: unfiled -->
 
 <!-- owed/release-readiness/t9/50: unfiled -->
+
+<!-- owed/release-readiness/t9/51: unfiled -->
+
+**[52](./52-the-review-checker-credits-nothing-when-git-s-hash-width-changes.md)** The PR review's coverage check credits nothing when git's hash width changes between writing and checking — Fixed · defect · moderate · cost. Fixed: PR #861, 10a77610 and 03c3e9b5 (2026-11-17) — `pinned_parts` diffs with `--full-index`, so the parts written and the parts recomputed are byte-identical whatever the object count; a log-only, numbers-only diagnostic printed to stderr right after the credit step: `part NNNN-K: first mismatching line N` for each Read part not covered and `file NNNN: K of P parts never Read` for a file no channel credited whose per-file diff had a Read, and on every run `N Reads of .review-diffs seen (D of P parts), M files credited by them`; deviation: that summary line is not this item's text ("by them", the arbiter's wording, since M counts only the per-file channel; "(D of P parts)" and the counted never-Read line, from #861's first review); pinned by `test_parts_written_at_one_hash_width_credit_when_recomputed_at_another`, the two diagnostic tests and the per-file credit tests, proved to discriminate by the T9c batch at 03c3e9b5 (control MET, S1–S10 each VIOLATED at its predicted failing tests, both frozen copies matched; release-readiness README, T9c's close text); the replay of #859's two runs credits 0 and 0 raw (no retro-certification) and 3 and 4 on the SYNTHESIZED copy; the first live proof, #859's certified `/review` delta, has not run when this closes.
+
+<!-- owed/release-readiness/t9/53: unfiled -->
+
+<!-- owed/release-readiness/t9/54: unfiled -->
+
+<!-- owed/release-readiness/t9/55: unfiled -->
+
+<!-- owed/release-readiness/t9/56: unfiled -->
+
+<!-- owed/release-readiness/t9/57: unfiled -->
+
+<!-- owed/release-readiness/t9/58: unfiled -->
+
+<!-- owed/release-readiness/t9/59: unfiled -->
+
+<!-- owed/release-readiness/t9/60: unfiled -->
+
+<!-- owed/release-readiness/t9/61: unfiled -->
+
+<!-- owed/release-readiness/t9/62: unfiled -->
+
+<!-- owed/release-readiness/t9/63: unfiled -->
+
+<!-- owed/release-readiness/t9/64: unfiled -->
+
+<!-- owed/release-readiness/t9/65: unfiled -->
+
+<!-- owed/release-readiness/t9/66: unfiled -->
+
+<!-- owed/release-readiness/t9/67: unfiled -->
+
+<!-- owed/release-readiness/t9/68: unfiled -->
+
+<!-- owed/release-readiness/t9/69: unfiled -->
+
+<!-- owed/release-readiness/t9/70: unfiled -->
 
 <!-- tracker:index:end -->

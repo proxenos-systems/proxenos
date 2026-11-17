@@ -1,0 +1,3 @@
+2026-11-16 (#857): L1's splice in splices-5f8ebe69.jsonl no longer applies to MeshSlot::install_by, and the two pins it names no longer kill L1's equivalent (the slot fence, 784e0147, refuses a detached slot with the same reason): run 20261116-192619Z-29453-000000, VIOLATED, 2 run, 2 passed
+L1 is now killed by a_pruned_slot_refuses_unverifiable_bytes_before_verifying: run 20261116-192527Z-26586-000000, MET, 1 run, 1 failed, at e4e81336
+see owed/release-readiness/t8/03's dated note; splices-5f8ebe69.jsonl is unchanged and records 5f8ebe69

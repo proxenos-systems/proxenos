@@ -1,0 +1,13 @@
+diff --git a/tools/review/report.py b/tools/review/report.py
+index b15b0f44..c96958e2 100644
+--- a/tools/review/report.py
++++ b/tools/review/report.py
+@@ -978,8 +978,6 @@ def main(argv=None, run=None):
+     # The coverage diagnostic goes to the run log only, never into a posted
+     # comment: printed at once, so a raise on the posting path cannot lose
+     # it, and to stderr, so the dry run's payload still opens stdout.
+-    for line in notes:
+-        print(line, file=sys.stderr)
+     unseen = [f for f in expected if f not in seen or f in uncreditable]
+     for f in sorted(uncreditable):
+         print(f"::notice::{sanitize(f)!r}: the name is not valid UTF-8, so this file can never certify.")
