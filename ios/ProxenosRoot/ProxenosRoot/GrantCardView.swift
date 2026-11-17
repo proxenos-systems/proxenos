@@ -37,7 +37,7 @@ struct ReissuedCardView: View {
         VStack(alignment: .leading, spacing: 4) {
             GrantCardView(card: card, marker: "↻", color: .blue)
             ForEach(fieldChanges, id: \.field) { fieldChange in
-                Text("\(fieldChange.field): \(fieldChange.old) → \(fieldChange.new)")
+                Text(verbatim: "\(fieldChange.field): \(fieldChange.old) → \(fieldChange.new)")
                     .font(.footnote.monospaced())
                     .foregroundStyle(.blue)
             }
@@ -51,9 +51,9 @@ struct GrantCardRowView: View {
     var body: some View {
         switch row.emphasis {
         case .plain:
-            Text("\(row.label): \(row.value)").font(.footnote)
+            Text(verbatim: "\(row.label): \(row.value)").font(.footnote)
         case .monospace:
-            Text("\(row.label): \(row.value)").font(.footnote.monospaced())
+            Text(verbatim: "\(row.label): \(row.value)").font(.footnote.monospaced())
         case .monospaceNonASCII:
             // The verbatim value stays readable; every non-ASCII scalar
             // is painted the alarm color so the unusual characters are
@@ -91,7 +91,7 @@ struct GrantCardRowView: View {
             // Each chunk is one unbreakable Text: the line wraps between
             // chunks, and the gaps are layout, never a drawn character.
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text("\(row.label):").font(.footnote.monospaced())
+                Text(verbatim: "\(row.label):").font(.footnote.monospaced())
                 ChunkFlow(spacing: 5) {
                     ForEach(
                         Array(GrantCard.fingerprintChunks(row.value).enumerated()),
