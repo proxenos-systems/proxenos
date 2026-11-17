@@ -1252,24 +1252,29 @@ struct RequestVersionTable {
                         + "]" + relays),
                 .duplicateCapabilityKey("x")
             ),
-            // The v3 relay rules, carried forward verbatim.
+            // The v3 relay rules, carried forward. Since the relay input
+            // rule, the form rules refuse through mint's own check (the
+            // shim), in mint's words, by position.
             (Self.v5(Self.bothArrays), .missingRelays),
             (
                 relayCase(#"{"name": "", "url": "https://r.example.com"}"#),
-                .badRelayName
+                .badRelayEntry(1, RelayInputRule.nameGrammar)
             ),
             (
                 relayCase(#"{"name": "r", "url": "http://r.example.com"}"#),
-                .badRelayURL("r")
+                .badRelayEntry(1, "url: scheme must be https")
             ),
-            (relayCase(#"{"name": "r", "url": "not a url"}"#), .badRelayURL("r")),
+            (
+                relayCase(#"{"name": "r", "url": "not a url"}"#),
+                .badRelayEntry(1, "url: unparseable URL")
+            ),
             (
                 relayCase(#"{"name": "r", "url": "https://r.example.com."}"#),
-                .badRelayURL("r")
+                .badRelayEntry(1, "url: trailing dot in host")
             ),
             (
                 relayCase(#"{"name": "r", "url": "https://user@r.example.com"}"#),
-                .badRelayURL("r")
+                .badRelayEntry(1, "url: userinfo not allowed")
             ),
             (
                 relayCase(
@@ -1277,9 +1282,11 @@ struct RequestVersionTable {
                         + #"{"name": "r", "url": "https://b.example.com"}"#),
                 .duplicateRelayName("r")
             ),
+            // The two canonical spellings of one bare host (an uppercase
+            // host or `:443` is now refused by its spelling first).
             (
                 relayCase(
-                    #"{"name": "a", "url": "https://R.Example.Com:443"}, "#
+                    #"{"name": "a", "url": "https://r.example.com"}, "#
                         + #"{"name": "b", "url": "https://r.example.com/"}"#),
                 .duplicateRelayURL("b")
             ),
@@ -1312,6 +1319,119 @@ struct RequestVersionTable {
         #expect(text.contains("relays"))
         #expect(text.contains("LAN-only"))
         #expect(text.contains("stale composer"))
+    }
+}
+
+/// The relay input rule's phone door: the request decode runs mint's own
+/// check through the shim before its other relay checks, so it refuses
+/// exactly what mint refuses, names a refused entry by position in mint's
+/// words, and never echoes the entry's text.
+struct RelayInputRule {
+    static let grammar =
+        "the grant-id grammar: lowercase ASCII letters and digits in hyphen-separated "
+        + "groups, at most 128 bytes"
+    static let nameGrammar = "name is not in " + grammar
+    static let regionGrammar = "region is not in " + grammar
+
+    /// A well-formed v5 request whose relays are `relaysJSON`.
+    private func decode(_ relaysJSON: String) throws -> CeremonyRequest {
+        let json =
+            #"{"version": 5, "ceremony_id": "c-1", "installed_epoch": 7, "#
+            + #""grants": {"op": "none"}, "existing": [], "new": [{"endpoint_id": ""#
+            + String(repeating: "22", count: 32) + #"", "capability_pubkey": ""#
+            + String(repeating: "c2", count: 32) + #"", "proposed_petname": "odin"}], "#
+            + #""relays": ["# + relaysJSON + "]}"
+        return try JSONDecoder().decode(CeremonyRequest.self, from: Data(json.utf8))
+    }
+
+    private static let hel1 = #"{"name": "hel1", "url": "https://hel1.relay.proxenos.systems"}"#
+
+    /// Every relay installed today decodes, one at a time, with and without
+    /// a region.
+    @Test func installedRelaysDecode() throws {
+        let installed: [(name: String, url: String, region: String?)] = [
+            ("fsn1", "https://fsn1.relay.proxenos.systems", "eu-fsn1"),
+            ("fsn1", "https://fsn1.relay.proxenos.systems", "eu-central"),
+            ("fsn1", "https://fsn1.relay.proxenos.systems", nil),
+            ("hel1", "https://hel1.relay.proxenos.systems", "eu-hel1"),
+            ("usw1-1", "https://usw1-1.relay.beta.proxenos.systems", "us-west"),
+        ]
+        for row in installed {
+            let region = row.region.map { #", "region": ""# + $0 + "\"" } ?? ""
+            let parsed = try decode(
+                #"{"name": ""# + row.name + #"", "url": ""# + row.url + "\"" + region + "}")
+            #expect(
+                parsed.relays
+                    == [CeremonyRequest.Relay(name: row.name, url: row.url, region: row.region)])
+        }
+    }
+
+    /// Each entry the input rule refuses, placed SECOND behind a good one,
+    /// is refused as entry 2 with mint's reason; for an address the reason
+    /// names the canonical spelling to use.
+    @Test func refusalsAreMintsByPosition() {
+        let cases: [(relay: String, reason: String)] = [
+            // A Cyrillic о in the host: the punycode spelling is named.
+            (
+                #"{"name": "fsn1", "url": "https://fsn1.relay.prоxenos.systems"}"#,
+                #"url is not in its canonical spelling; use "https://fsn1.relay.xn--prxenos-bjg.systems""#
+            ),
+            // A zero-width space in the host, which the parser strips.
+            (
+                #"{"name": "fsn1", "url": "https://fsn1.relay.prox​enos.systems"}"#,
+                #"url is not in its canonical spelling; use "https://fsn1.relay.proxenos.systems""#
+            ),
+            (
+                #"{"name": "fsn1", "url": "https://FSN1.relay.proxenos.systems"}"#,
+                #"url is not in its canonical spelling; use "https://fsn1.relay.proxenos.systems""#
+            ),
+            (
+                #"{"name": "fsn1", "url": "https://fsn1.relay.proxenos.systems:443"}"#,
+                #"url is not in its canonical spelling; use "https://fsn1.relay.proxenos.systems""#
+            ),
+            // A Cyrillic ѕ in the name; a non-breaking hyphen in the region.
+            (
+                #"{"name": "fѕn1", "url": "https://fsn1.relay.proxenos.systems"}"#,
+                Self.nameGrammar
+            ),
+            (
+                #"{"name": "fsn1", "url": "https://fsn1.relay.proxenos.systems", "region": "eu‑fsn1"}"#,
+                Self.regionGrammar
+            ),
+        ]
+        for (relay, reason) in cases {
+            #expect(throws: CeremonyRequestError.badRelayEntry(2, reason), "case: \(relay)") {
+                _ = try decode(Self.hel1 + ", " + relay)
+            }
+        }
+    }
+
+    /// The presented refusal is ASCII and carries none of the refused
+    /// entry's characters: a look-alike never reaches the screen this way.
+    @Test func refusalNeverEchoesTheEntry() throws {
+        let rows: [(relay: String, refused: String)] = [
+            (#"{"name": "fѕn1", "url": "https://fsn1.relay.proxenos.systems"}"#, "f\u{455}n1"),
+            (
+                #"{"name": "fsn1", "url": "https://fsn1.relay.prоxenos.systems"}"#,
+                "pr\u{43e}xenos"
+            ),
+            (
+                #"{"name": "fsn1", "url": "https://fsn1.relay.proxenos.systems", "region": "eu‑fsn1"}"#,
+                "eu\u{2011}fsn1"
+            ),
+        ]
+        for (relay, refused) in rows {
+            do {
+                _ = try decode(relay)
+                Issue.record("decoded: \(relay)")
+            } catch {
+                let text = presentableDescription(error)
+                #expect(text.hasPrefix("Relay entry 1 is refused: "))
+                let ascii = text.unicodeScalars.allSatisfy { $0.isASCII }
+                #expect(ascii, "case: \(relay)")
+                #expect(!text.contains(refused), "case: \(relay)")
+            }
+        }
     }
 }
 

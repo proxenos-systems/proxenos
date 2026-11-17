@@ -54,7 +54,7 @@ use proxenos_mesh_cert::{
     RelayEntry, assemble_cert_from_signing_bytes, assemble_grant_record, assemble_grant_set,
     assemble_snapshot_from_signing_bytes, external_cert_signing_bytes,
     external_snapshot_signing_bytes, grant_record_signing_bytes, grant_set_signing_bytes,
-    resolve_grant_profile,
+    relay_entry_input_error, resolve_grant_profile,
 };
 
 /// Success.
@@ -1195,6 +1195,56 @@ pub unsafe extern "C" fn pxm_assemble_grant_set_v1(
     }
 }
 
+// --- the relay input rule (release-readiness rr-relay-inputs) ---------------
+
+/// Check one relay entry against the crate's mint input rule
+/// (`proxenos_mesh_cert::relay_entry_input_error`, the ONE rule every door
+/// applies): `name` and a non-empty `region` in the grant-id grammar, `url`
+/// in its canonical spelling. The phone's request decode calls this before
+/// the approval screen, so the doors refuse the same inputs by construction
+/// and a refused entry never reaches a person or the signing step.
+///
+/// On `PXM_OK` the out-buffer is the crate's refusal reason as UTF-8, EMPTY
+/// when the entry passes; it never carries the input's own text. Release it
+/// with [`pxm_buf_free`] either way. `PXM_ERR_INVALID_ARGUMENT` (out-params
+/// untouched) means a NULL pointer or a string that is not UTF-8.
+///
+/// # Safety
+///
+/// Every `(ptr, len)` input must satisfy the header's buffer contract (valid
+/// for `len` bytes; `len == 0` permits NULL); strings are UTF-8 without a NUL
+/// terminator; `out_ptr`/`out_len` must be valid for writes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pxm_relay_entry_input_error(
+    name_utf8: *const u8,
+    name_len: usize,
+    url_utf8: *const u8,
+    url_len: usize,
+    region_utf8: *const u8,
+    region_len: usize,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    // SAFETY: every arg_*/write_out call forwards this function's caller
+    // contract.
+    unsafe {
+        let name = match arg_string(name_utf8, name_len) {
+            Ok(value) => value,
+            Err(code) => return code,
+        };
+        let url = match arg_string(url_utf8, url_len) {
+            Ok(value) => value,
+            Err(code) => return code,
+        };
+        let region = match arg_string(region_utf8, region_len) {
+            Ok(value) => value,
+            Err(code) => return code,
+        };
+        let reason = relay_entry_input_error(&name, &url, &region).unwrap_or_default();
+        write_out(reason.into_bytes(), out_ptr, out_len)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2262,5 +2312,85 @@ mod tests {
             )
         };
         assert_eq!(code, PXM_ERR_SIGNING_BYTES_LABEL);
+    }
+    /// Drive the relay-input entry point exactly as the Swift caller does.
+    fn relay_input_via_abi(name: &str, url: &str, region: &str) -> String {
+        let mut out_ptr = std::ptr::null_mut();
+        let mut out_len = 0usize;
+        // SAFETY: every buffer outlives the call; out-params are valid.
+        let code = unsafe {
+            pxm_relay_entry_input_error(
+                name.as_ptr(),
+                name.len(),
+                url.as_ptr(),
+                url.len(),
+                region.as_ptr(),
+                region.len(),
+                &mut out_ptr,
+                &mut out_len,
+            )
+        };
+        assert_eq!(code, PXM_OK);
+        String::from_utf8(take(out_ptr, out_len)).unwrap()
+    }
+
+    /// The export IS the crate's rule: every installed relay passes (an
+    /// empty reason), and every refusal is the crate's own text, byte for
+    /// byte.
+    #[test]
+    fn relay_input_export_is_the_crates_rule() {
+        for (name, url, region) in [
+            ("fsn1", "https://fsn1.relay.proxenos.systems", "eu-fsn1"),
+            ("hel1", "https://hel1.relay.proxenos.systems", "eu-hel1"),
+            (
+                "usw1-1",
+                "https://usw1-1.relay.beta.proxenos.systems",
+                "us-west",
+            ),
+            ("fsn1", "https://fsn1.relay.proxenos.systems", ""),
+        ] {
+            assert_eq!(relay_input_via_abi(name, url, region), "", "{name} {url}");
+        }
+        for (name, url, region) in [
+            ("fsn1", "https://fsn1.relay.pr\u{43e}xenos.systems", ""),
+            ("fsn1", "https://fsn1.relay.prox\u{200b}enos.systems", ""),
+            ("fsn1", "https://FSN1.relay.proxenos.systems", ""),
+            ("f\u{455}n1", "https://fsn1.relay.proxenos.systems", ""),
+            (
+                "fsn1",
+                "https://fsn1.relay.proxenos.systems",
+                "eu\u{2011}fsn1",
+            ),
+            ("", "https://fsn1.relay.proxenos.systems", ""),
+        ] {
+            let got = relay_input_via_abi(name, url, region);
+            let want = relay_entry_input_error(name, url, region).expect("the crate refuses it");
+            assert_eq!(got, want, "{name:?} {url:?} {region:?}");
+        }
+    }
+
+    /// A string that is not UTF-8 is an argument error, out-params untouched.
+    #[test]
+    fn relay_input_export_refuses_non_utf8() {
+        let bad = [0xffu8, 0xfe];
+        let url = "https://fsn1.relay.proxenos.systems";
+        let mut out_ptr = std::ptr::null_mut();
+        let mut out_len = 7usize;
+        // SAFETY: every buffer outlives the call; out-params are valid.
+        let code = unsafe {
+            pxm_relay_entry_input_error(
+                bad.as_ptr(),
+                bad.len(),
+                url.as_ptr(),
+                url.len(),
+                std::ptr::null(),
+                0,
+                &mut out_ptr,
+                &mut out_len,
+            )
+        };
+        assert_eq!(code, PXM_ERR_INVALID_ARGUMENT);
+        assert!(out_ptr.is_null());
+        assert_eq!(out_len, 7);
     }
 }

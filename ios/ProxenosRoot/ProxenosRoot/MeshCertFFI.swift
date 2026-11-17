@@ -21,8 +21,8 @@ enum MeshCertFFIError: Error, Equatable {
     case unifiedKeySlots
     case badCertBytes
     case shimInternal
-    /// A relay entry failed the crate's mint-time validation (canonical
-    /// https URL, unique non-empty names, URL uniqueness after parse) —
+    /// A relay entry failed the crate's mint-time validation (the relay
+    /// input rule, unique names, URL uniqueness after parse) —
     /// byzantion/5.2. The on-phone request decode pre-validates the same
     /// rules, so reaching this from an imported request is a shim/app bug.
     case invalidRelayEntry
@@ -316,6 +316,29 @@ enum MeshCertFFI {
         let data = Data(bytes: ptr, count: Int(len))
         pxm_buf_free(ptr, len)
         return data
+    }
+
+    /// Mint's relay input rule for one entry: nil if it passes, else mint's
+    /// reason, which never carries the entry's text.
+    static func relayEntryInputError(name: String, url: String, region: String) throws -> String? {
+        let nameBytes = Array(name.utf8)
+        let urlBytes = Array(url.utf8)
+        let regionBytes = Array(region.utf8)
+        var outPtr: UnsafeMutablePointer<UInt8>?
+        var outLen: size_t = 0
+        let code = nameBytes.withUnsafeBufferPointer { np in
+            urlBytes.withUnsafeBufferPointer { up in
+                regionBytes.withUnsafeBufferPointer { rp in
+                    pxm_relay_entry_input_error(
+                        np.baseAddress, size_t(np.count),
+                        up.baseAddress, size_t(up.count),
+                        rp.baseAddress, size_t(rp.count),
+                        &outPtr, &outLen)
+                }
+            }
+        }
+        let reason = try takeBuffer(code, outPtr, outLen)
+        return reason.isEmpty ? nil : String(decoding: reason, as: UTF8.self)
     }
 
     // MARK: - The grant surface (gortyn/1.1 Chunk E)

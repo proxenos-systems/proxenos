@@ -195,9 +195,9 @@ struct CeremonyRequest: Equatable {
     /// phone-signed ceiling on whose relay infrastructure may observe the
     /// conceded metadata envelope. Authorization + service metadata, never
     /// a mesh peer. `name` is the stable human handle (the diff/selection
-    /// key); `url` is the enforcement key (canonical https — the decode
-    /// pre-validates exactly what mint enforces); `region` is advisory
-    /// display/grouping, optional.
+    /// key); `url` is the enforcement key (canonical https, already in its
+    /// canonical spelling — the decode runs mint's own input rule through
+    /// the shim); `region` is advisory display/grouping, optional.
     struct Relay: Codable, Equatable, Identifiable {
         let name: String
         let url: String
@@ -733,6 +733,15 @@ extension CeremonyRequest: Codable {
         // "no relays".
         guard let relays = try container.decodeIfPresent([Relay].self, forKey: .relays) else {
             throw CeremonyRequestError.missingRelays
+        }
+        // Mint's own input rule first, so this door refuses what mint
+        // refuses; a refused entry is named by position, never by its text.
+        for (index, relay) in relays.enumerated() {
+            if let reason = try MeshCertFFI.relayEntryInputError(
+                name: relay.name, url: relay.url, region: relay.region ?? "")
+            {
+                throw CeremonyRequestError.badRelayEntry(index + 1, reason)
+            }
         }
         var relayNames = Set<String>()
         var relayURLs = Set<String>()
@@ -1519,6 +1528,8 @@ enum CeremonyRequestError: Error, LocalizedError, Equatable {
     case missingRelays
     case badRelayName
     case badRelayURL(String)
+    /// `(position, reason)`: the 1-based entry and mint's own refusal.
+    case badRelayEntry(Int, String)
     case duplicateRelayName(String)
     case duplicateRelayURL(String)
 
@@ -1625,6 +1636,8 @@ enum CeremonyRequestError: Error, LocalizedError, Equatable {
         case .badRelayURL(let name):
             return "Relay “\(name)” has a malformed URL — expected a canonical https URL "
                 + "(non-empty host, no trailing dot, no userinfo/query/fragment)."
+        case .badRelayEntry(let position, let reason):
+            return "Relay entry \(position) is refused: \(reason)."
         case .duplicateRelayName(let name):
             return "Relay name “\(name)” appears more than once."
         case .duplicateRelayURL(let name):

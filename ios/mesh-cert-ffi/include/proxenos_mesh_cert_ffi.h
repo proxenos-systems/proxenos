@@ -332,6 +332,21 @@ int32_t pxm_assemble_grant_set_v1(
     const uint8_t *sig64, size_t sig64_len,
     uint8_t **out_ptr, size_t *out_len);
 
+/* Check one relay entry against the crate's mint input rule
+ * (proxenos_mesh_cert::relay_entry_input_error, the ONE rule every door
+ * applies): name and a non-empty region in the grant-id grammar, url in its
+ * canonical spelling. The request decode calls this before the approval
+ * screen. On PXM_OK the out-buffer is the crate's refusal reason as UTF-8,
+ * EMPTY when the entry passes; it never carries the input's own text.
+ * Release it with pxm_buf_free either way. PXM_ERR_INVALID_ARGUMENT (out
+ * params untouched): a NULL pointer or a string that is not UTF-8. An empty
+ * region string = unspecified. */
+int32_t pxm_relay_entry_input_error(
+    const uint8_t *name_utf8, size_t name_len,
+    const uint8_t *url_utf8, size_t url_len,
+    const uint8_t *region_utf8, size_t region_len,
+    uint8_t **out_ptr, size_t *out_len);
+
 /* Release a pxm_* out-buffer. NULL ptr is a no-op; (ptr, len) must be
  * exactly a pair a pxm_* function produced, released at most once. */
 void pxm_buf_free(uint8_t *ptr, size_t len);
