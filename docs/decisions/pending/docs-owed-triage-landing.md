@@ -1,0 +1,57 @@
+| Id | Date | Decision |
+|---|---|---|
+| rr-owed-groups-1117-1 | 2026-11-17 | Operator: grouping several owed items into one future waits for the release-readiness close, where it is decided (or reconsidered); the operator expects it to be possible. [§](#rr-owed-groups-1117-1--grouping-owed-items-into-futures-waits-for-the-close) |
+| rr-owed-values-1117-1 | 2026-11-17 | Operator: "None" and "after 1.0" stay two separate Blocking values. [§](#rr-owed-values-1117-1--none-and-after-10-stay-two-values) |
+| rr-owed-t13-27-1117-1 | 2026-11-17 | Operator: owed t13/27 keeps Gate RELEASE; its fix is an opt-in control in the app's recipe editor, and the editor shows a warning (an icon with hover text) when it is set, that it can let a sandbox reach the local network. [§](#rr-owed-t13-27-1117-1--t1327-keeps-gate-release-and-the-control-warns) |
+| rr-owed-bulk-1117-1 | 2026-11-17 | Operator: the triage's "after 1.0" and "None" proposals are approved, with two changes: owed t9/43 becomes Gate RELEASE, closed by the per-source cap in the relay door's build; owed t13/99 is fixed before the next tester disk image. [§](#rr-owed-bulk-1117-1--the-after-10-and-none-proposals-are-approved-with-two-changes) |
+| rr-owed-gates-1117-1 | 2026-11-17 | Operator: the 32 newly gating rows of the owed triage (28 Gate RELEASE, 4 before public launch) are approved as proposed. [§](#rr-owed-gates-1117-1--the-32-newly-gating-rows-are-approved) |
+
+### rr-owed-groups-1117-1 — grouping owed items into futures waits for the close
+
+- **Date:** 2026-11-17
+- **Decided by:** operator, first-hand in the arbiter's tab
+- **Status:** in force
+- **Question:** The triage proposed groups of "after 1.0" owed items that could each become one future. Decide the grouping with the Blocking lines?
+- **Decision:** Later. The operator expects that collapsing several owed items into one future should be possible; it is decided, or reconsidered, at the release-readiness close. A grouped future needs a tracker change first (today one owed item promotes to one future), so nothing changes in this PR.
+- **Why:** None given beyond the decision.
+- **Supersedes:** none
+
+### rr-owed-values-1117-1 — "None" and "after 1.0" stay two values
+
+- **Date:** 2026-11-17
+- **Decided by:** operator, first-hand in the arbiter's tab
+- **Status:** in force
+- **Question:** Should the Blocking values "None" and "after 1.0" be merged into one?
+- **Decision:** No. They stay two values.
+- **Why:** None given beyond the decision.
+- **Supersedes:** none
+
+### rr-owed-t13-27-1117-1 — t13/27 keeps Gate RELEASE, and the control warns
+
+- **Date:** 2026-11-17
+- **Decided by:** operator, first-hand in the arbiter's tab
+- **Status:** in force
+- **Question:** The triage proposed Gate RELEASE for owed t13/27, which has no recipe-editor control for a destination's private-address opt-in. Keep that value, and how should the control behave?
+- **Decision:** t13/27 keeps Gate RELEASE. Its fix is an opt-in control in the app's recipe editor, and when it is set the editor shows a warning, an icon with hover text, that it can let a sandbox reach the local network. The item's text says so.
+- **Why:** None given beyond the decision.
+- **Supersedes:** none
+
+### rr-owed-bulk-1117-1 — the "after 1.0" and "None" proposals are approved, with two changes
+
+- **Date:** 2026-11-17
+- **Decided by:** operator, first-hand in the arbiter's tab
+- **Status:** in force
+- **Question:** Approve the owed triage's "after 1.0" and "None" proposals, and the kept lines that already hold those values?
+- **Decision:** Approved, with two changes. Owed t9/43 becomes Gate RELEASE, closed by the per-source connection cap in the relay door's build (rr-join-r2b). Owed t13/99 is fixed before the next tester disk image.
+- **Why:** None given beyond the decision.
+- **Supersedes:** none
+
+### rr-owed-gates-1117-1 — the 32 newly gating rows are approved
+
+- **Date:** 2026-11-17
+- **Decided by:** operator, first-hand in the arbiter's tab
+- **Status:** in force
+- **Question:** Approve the owed items the triage newly gave a gating value: 28 at Gate RELEASE and 4 at before public launch?
+- **Decision:** Approved as proposed. Owed t13/27 is settled by rr-owed-t13-27-1117-1.
+- **Why:** None given beyond the decision.
+- **Supersedes:** none
