@@ -73,8 +73,8 @@
 - **Date:** 2026-11-17
 - **Decided by:** operator
 - **Status:** in force
-- **Question:** The outside review noted that the request decode's comment, in a guarded signing file this PR does not change, still says its key rules pre-validate on the phone what the certificate mint enforces; owed t9/48 shows that is not so for a key the certificate shim refuses. Is the comment reworded in this PR, or left?
-- **Decision:** Left: the file is not touched. Owed t9/48 gains a sentence that the comment is still inaccurate and is reworded by that item's fix, its Close says so, and the PR lists it as a known gap.
+- **Question:** The outside review noted that the request decode's comment, in the guarded request file (this PR's approved keyless edit changes other lines of it, not that comment), still says its key rules pre-validate on the phone what the certificate mint enforces; owed t9/48 shows that is not so for a key the certificate shim refuses. Is the comment reworded in this PR, or left?
+- **Decision:** Left: the comment stays as it was, and the outside-review fixes make no further edit to the request file. Owed t9/48 gains a sentence that the comment is still inaccurate and is reworded by that item's fix, its Close says so, and the PR lists it as a known gap.
 - **Why:** The reason the arbiter put to the operator: rewording it would need a new guard entry and a re-run of that file's proofs, for a comment that t9/48's fix, which adds a check at the same spot, rewrites anyway. The operator gave none of their own.
 - **Supersedes:** none
 
