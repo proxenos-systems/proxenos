@@ -242,6 +242,30 @@ fn a_snapshot_that_is_not_this_machines_refuses_before_the_prompt() {
     }
 }
 
+/// A block line the sender chose to be the received root's fingerprint is
+/// refused by its number: nothing of it is shown before the confirmation.
+#[test]
+fn an_unknown_block_line_is_refused_without_echoing_it() {
+    let rig = Rig::new();
+    let root = rig.root_pub();
+    let bare = fp(&root).replace(' ', "");
+    let before = tree(&rig.state_dir);
+    let run = run_join(
+        &rig,
+        &block(&root, &rig.plain_snapshot(), &format!("{bare}\n")),
+        None,
+        Some(&fp(&root)),
+    );
+    assert!(
+        err_text(&run).contains("line 4 of the join block is not one this build reads"),
+        "{}",
+        err_text(&run)
+    );
+    assert!(run.prompts.is_empty(), "asked before refusing");
+    assert_no_fingerprint(&run.all_output, &root);
+    assert_eq!(tree(&rig.state_dir), before);
+}
+
 #[test]
 fn a_join_without_the_machines_keys_refuses() {
     let rig = Rig::new();

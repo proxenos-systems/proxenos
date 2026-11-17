@@ -148,12 +148,16 @@ fn block_text(bytes: &[u8]) -> Option<&str> {
 
 /// Parse a block whose header [`block_text`] already found.
 fn parse_block(text: &str) -> Result<Received> {
-    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let mut lines = text
+        .lines()
+        .enumerate()
+        .map(|(i, l)| (i + 1, l.trim()))
+        .filter(|(_, l)| !l.is_empty());
     lines.next(); // the header
     let mut root_pub = None;
     let mut snapshot = None;
     let mut coordinator = None;
-    for line in lines {
+    for (number, line) in lines {
         let mut words = line.split_ascii_whitespace();
         let item = words.next().unwrap_or_default();
         let values: Vec<&str> = words.collect();
@@ -172,7 +176,13 @@ fn parse_block(text: &str) -> Result<Received> {
             ("root-pub" | "snapshot" | "coordinator", _) => {
                 bail!("the `{item}` line has the wrong number of values")
             }
-            _ => bail!("unknown line `{item}` (a block from a newer phone app?)"),
+            // Named by number, never echoed: the block is untrusted until the
+            // confirmation, and its text could be the root's fingerprint.
+            _ => bail!(
+                "line {number} of the join block is not one this build reads: paste the block \
+                 exactly as the phone shows it, or update Proxenos on this machine if the phone \
+                 app is newer"
+            ),
         }
     }
     let root_pub = root_pub.context("the block has no `root-pub` line")?;
@@ -238,7 +248,10 @@ mod tests {
     fn a_malformed_block_refuses() {
         let cases = [
             (block("snapshot AAAA\n"), "more than one snapshot"),
-            (block("frobnicate 1\n"), "unknown line `frobnicate`"),
+            (
+                block("frobnicate 1\n"),
+                "line 6 of the join block is not one this build reads",
+            ),
             (block("coordinator onlyone\n"), "wrong number of values"),
             (
                 block("").replace("root-pub ", "root-pub !!"),
@@ -265,6 +278,10 @@ mod tests {
         for (text, want) in cases {
             let err = format!("{:#}", from_stdin(&text).expect_err(want));
             assert!(err.contains(want), "want {want:?}, got {err}");
+            assert!(
+                !err.contains("frobnicate"),
+                "a block line was echoed: {err}"
+            );
         }
     }
 
