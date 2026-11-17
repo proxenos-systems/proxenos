@@ -195,7 +195,8 @@ held until the relay builder's first run; the third is a later session. None is 
 are deferred to after the first attended add; the phone's upload was sized and not chosen.
 The join code with pending adds is taken by the operator's answer. The sealed envelope is
 deferred with the camera. The grants work and grant-set delivery wait until the hold's path
-has shipped, and each still gets its own plan. The first-snapshot fetch and any networked
+has shipped: since 2026-11-17, slice A and the join with the config pasted by hand, not the
+relay door (`‹cf: ruling id›`). Each still gets its own plan. The first-snapshot fetch and any networked
 part stay on the default.
 
 ### The model: two transfers and what each must prove
@@ -816,7 +817,8 @@ at a third party, not security of the join. Two of these options are the operato
 ### Grants as part of the add (kickoff item 9)
 
 **When, and who composes (`‹cf: ruling id›`).** The grants work waits until the path the onboarding hold
-waits for has shipped. A grant on the add needs the phone to compose a full replacement
+waits for has shipped: since 2026-11-17, phone-compose's slice A and the join with the
+config pasted by hand, not the relay door (`‹cf: ruling id›`). A grant on the add needs the phone to compose a full replacement
 grant set: every standing record carried forward, plus the new ones. That composing belongs
 to phone-compose's engine, so there is one composer; it is not designed here. What the
 engine has to do, as a requirement on it:
@@ -946,8 +948,8 @@ is still its own later session (L1). Plan 1 is in its second form; its choices w
 on 2026-11-15, and its wording was approved by name the same day (`‹cf: ruling ids›`).
 Plan 2 was rewritten on 2026-11-17 to the relay builder's first run and the picks after
 it; its wording is PROPOSED, with rule 8 and choice 5 open. The relay rule is no longer on
-the path the onboarding hold waits for (`‹cf: ruling id›`); whether the join's settings
-are is open (§Size).
+the path the onboarding hold waits for (`‹cf: ruling id›`), and neither is the join's
+settings file (`‹cf: ruling id›`; §Size).
 
 **1. The join's own settings file (`‹cf: ruling id›`).**
 
@@ -1827,9 +1829,9 @@ completed wording. The base contract's approval stands separately from plan 1.
   its own rule. On 2026-11-17 this plan was rewritten to the first run's results and the
   picks; that CLEAR covers none of the rewrite. One read-only outside round reads it
   before it goes to the operator (`‹cf: ruling id›`).
-- **The onboarding hold no longer waits for the door** (`‹cf: ruling id›`): it ends when
-  phone-compose's slice A and the join with the by-hand copy have shipped (§Size). The door
-  continues as its own track.
+- **The onboarding hold no longer waits for the door** (`‹cf: ruling ids›`): it ends when
+  phone-compose's slice A and the join with the config pasted by hand and the by-hand copy
+  have shipped (§Size). The door continues as its own track.
 - **Preconditions, ruled:** a dedicated security review of the door's listener, once its
   builder's change is complete, before any relay runs it, the beta relay included; the
   door's config is turned on nowhere before it. And one outside review round, once, at the
@@ -2998,8 +3000,9 @@ before a join or a leave (E1; the owed E2 above).
    submitter, and any submission for an empty or absent slot are each refused, all with
    one identical answer.
 5. **An attended add** passes when a person adds a Windows machine and a headless Linux
-   machine from an iPhone with no composing machine, no spike tool, no private key leaving
-   either machine and, on the managed relay, no by-hand copy to another member.
+   machine from an iPhone with no composing machine, no spike tool and no private key leaving
+   either machine (J4, with the config pasted by hand and the by-hand copy); and, with the
+   door (R3), on the managed relay, no by-hand copy to another member.
 
 ### Size (kickoff item 10)
 
@@ -3017,14 +3020,15 @@ again on 2026-11-17, after the relay builder's first run and the operator's pick
 | J1 | The host spike (no device): the as-coded facts, both grant shapes, the file type against the guard script | 1 (done) | — |
 | P1 | The plans that return to the operator. First written 2026-11-13 (done); reviewed by another model family and fixed twice (never in a number). Then two returns that the first figures did not have: plan 1 as the join's own settings file, with plan 2's text brought to the rulings (done: plan 1's wording and the base contract's approved by name 2026-11-15), and **this one**, plan 2's return after the relay builder's first run (the form as picked, the memory measurements, choice 5, and the wording for approval by name) | 1 (done) + 1 (done) + 1 (this text) | The outside round on this text, then the operator's approval by name |
 | J2 | The seat's join step, **base part**: the keys, the identity, the intake, the fingerprint prompt as ruled, the install, the join code, the printed config lines, the reverse step for the trust files, and the exclusion and install-ownership contract (choices E and G). It writes no settings and submits nothing | 2 to 3 (was 1 to 2: E's earlier exclusion on three platforms, with its first-start demonstrations, and G's install record, with its own design; its builder re-estimates in its own plan). Unchanged by the picks: E1, G1 and G(b) are the answers this figure was estimated for | Released by the operator; E and G, on which its launch waited, answered 2026-11-15 |
-| J2b | The join's settings file and the daemon's read of it (plan 1), and the submit to the relay door (plan 2, choice 4a: the voucher fetch, the dial, the retry command); with plan 1, F's snapshot selection with F1, and H2's whole-command refusal | 1 to 2 (unchanged). F1 was the recommended answer. H2 is not: it replaces H1's residual report, its crash-recovery text and its dormancy and voucher-withholding pins with one refusal before mutation and its pins, so the earlier lean to the upper end, given for F and H, is withdrawn (a judgment, not a measurement). Under 2b the submit also builds a join endpoint whose hook admits the door's id, and takes that id as choice 5 picks; that stays inside the range. Whether the settings half is on the hold's path is open (below) | Plan 1's approval by name (given 2026-11-15); for the submit, plan 2's approval, choice 5's answer, and R2b's door |
+| J2b | The join's settings file and the daemon's read of it (plan 1), and the submit to the relay door (plan 2, choice 4a: the voucher fetch, the dial, the retry command); with plan 1, F's snapshot selection with F1, and H2's whole-command refusal | 1 to 2 (unchanged). F1 was the recommended answer. H2 is not: it replaces H1's residual report, its crash-recovery text and its dormancy and voucher-withholding pins with one refusal before mutation and its pins, so the earlier lean to the upper end, given for F and H, is withdrawn (a judgment, not a measurement). Under 2b the submit also builds a join endpoint whose hook admits the door's id, and takes that id as choice 5 picks; that stays inside the range. Not on the hold's path, by the operator's answer of 2026-11-17 (below) | Plan 1's approval by name (given 2026-11-15); for the submit, plan 2's approval, choice 5's answer, and R2b's door |
 | J3 | The phone: the file type, the intake, the words entry, the add and first-mesh screens, sharing, the fingerprint screen, pending adds and the join code | 2 to 3; plus about half under choice 5's 5a or 5b, for the door's id in the relay's coordinates | J1; phone-compose's engine and emitter (its S1 and S2); the iOS base, which is `beta-2` today |
 | R2 | The relay door, **first part**: the first run of BOTH door forms across the matrix the review named; three measurements (what a flood of refused submissions costs; one transport record's size and its growth under repeated fresh-key attempts; the close-and-rebuild); and the gate work, the final decision as one step with pruning for the door and for the publish path. The measurements run on a loopback rig on the development machine, not on a relay box. **Done:** merged as #857 on 2026-11-16 | 2 to 3 (done) | — |
 | R2b | The relay door, **the build**, in the selected form (2b): the per-source cap in the transport; the signature-only check in the certificate crate; a fixed bind address, the door's key and its config table; the door's steps, with step 9 as the gate's one decision; the answer's deadline; owed t9/47's reclaim bound; the three memory measurements, then the bound if rule 8 picks one; the counts and events; the approved ADR and invariant text; and the pins | 3 to 4 (was 2 to 3), the relay builder's estimate after its run; about one more if rule 8 picks a bound by rebuild | Plan 2's approval by name. Rule 8 may stay open at that approval: the build runs the three measurements first, and the operator picks after them |
 | SR | A dedicated security review of the door's listener, ruled as a precondition before any relay runs it, and its fixes. It also reads the per-source cap, which changes the coordinator endpoint every relay box runs today | 1 to 2 (unchanged; the upper end the likelier, a judgment) | R2b's change complete |
-| J4 | Attended adds on devices: iPhone with a Mac, with Windows, with a headless Linux machine; a first mesh; the relay door's leg on the beta relay. Whether the door's leg leaves J4 for a later session of its own is open with the hold (below) | 1 to 2, attended | J2, J2b, J3, R2b, SR (the last two for the door's leg only, if it moves); the release track's use of the phones |
+| R3 | The relay door's live leg, its own later session by the operator's answer of 2026-11-17: on devices, the join's settings file and the door's submission on the beta relay, deployed there by the operator; and what the loopback run could not measure (the read deadline over a real relay path, UDP 443 on a relay's address, flooders on other hosts) | About 1, attended (a judgment) | J2b, R2b, SR; the operator's word for the port and the config table; the phones |
+| J4 | Attended adds on devices, with the config pasted by hand: iPhone with a Mac, with Windows, with a headless Linux machine; a first mesh. The door's leg left J4 for R3 by the operator's answer of 2026-11-17 | 1 to 2, attended (estimated with the door's leg in it; a judgment) | J2, J3; the release track's use of the phones |
 | L1, L2 | Peers from membership: the plan, then its builder | 1 + 1 | L1 after J1; L2 after the operator's answer |
-| G1 | Grants on the add: the plan, then the templates and the rule change. The engine's carry-forward of the standing set is phone-compose's, and is not in this number | 1 + 2 | Path B shipped; phone-compose's engine composing a replacement grant set; J1's exact lines |
+| G1 | Grants on the add: the plan, then the templates and the rule change. The engine's carry-forward of the standing set is phone-compose's, and is not in this number | 1 + 2 | The hold's path shipped (slice A and path A, not the door); phone-compose's engine composing a replacement grant set; J1's exact lines |
 | G2 | Grant-set delivery: the plan, then the seat and the other end | 1 + 2 | G1's plan |
 | G4 | An attended add with grants on an enforcing seat | 1, attended | G1, G2 |
 | K3 | The sealed envelope, only if chosen | 1 | Decided after the first attended add |
@@ -3034,9 +3038,9 @@ again on 2026-11-17, after the relay builder's first run and the operator's pick
 | Path | What a person still does by hand at each add | Sum | Sessions |
 |---|---|---|---|
 | A. The join alone (J1, J2, J3, J4) | Pastes the config; sends the snapshot to one existing member; on a mesh with no relay, a peer entry on every machine | 1 + (2 to 3) + (2 to 3) + (1 to 2) | 6 to 9 (was 5 to 8) |
-| **B. No by-hand step on a relay that keeps a member list**, counted as before (J1, P1's first writing, J2 and J2b, J3, R2 and R2b, J4) | Nothing beyond the join itself on a Proxenos ring. On a network that blocks outbound UDP, the by-hand copy to one member. On a basic-tier relay, when one exists, the by-hand copy to one member at every add (as read of the ADR, unrun) | 1 + 1 + (3 to 5) + (2 to 3) + (5 to 7) + (1 to 2) | **13 to 19** (was 12 to 18, then 11 to 17; first 11 to 14); plus about half under choice 5's 5a or 5b, and about one if rule 8 picks a bound by rebuild |
-| **B, with what is now on its path** (adds the two plan returns and the ruled security review) | The same | B + 2 + (1 to 2) | **16 to 23** (was 15 to 22, then 14 to 21); the same additions |
-| C. B and the mesh with no relay (adds L1, L2) | Firewall entries only | B + 2 | 15 to 21 counted as before; 18 to 25 with what is now on the path (were 14 to 20 and 17 to 24) |
+| **B. No by-hand step on a relay that keeps a member list**, counted as before (J1, P1's first writing, J2 and J2b, J3, R2, R2b and R3, J4) | Nothing beyond the join itself on a Proxenos ring. On a network that blocks outbound UDP, the by-hand copy to one member. On a basic-tier relay, when one exists, the by-hand copy to one member at every add (as read of the ADR, unrun) | 1 + 1 + (3 to 5) + (2 to 3) + (5 to 7) + (1 to 2) + 1 | **14 to 20** (was 13 to 19 before R3 split from J4, then 12 to 18 and 11 to 17; first 11 to 14); plus about half under choice 5's 5a or 5b, and about one if rule 8 picks a bound by rebuild |
+| **B, with what is now on its path** (adds the two plan returns and the ruled security review) | The same | B + 2 + (1 to 2) | **17 to 24** (was 16 to 23, 15 to 22, then 14 to 21); the same additions |
+| C. B and the mesh with no relay (adds L1, L2) | Firewall entries only | B + 2 | 16 to 22 counted as before; 19 to 26 with what is now on the path (were 15 to 21 and 18 to 25) |
 | Grants, on top of any path (G1, G2, G4) | — | 3 + 3 + 1 | + 7 |
 | The sealed envelope, on top of any path | — | 1 | + 1 |
 
@@ -3048,23 +3052,18 @@ again on 2026-11-17, after the relay builder's first run and the operator's pick
   This supersedes the end point of 2026-11-14 (`‹cf: ruling id›`), and the decision of
   2026-11-15 to decide after the run (`‹cf: ruling id›`). Grants and the mesh with no
   relay are not conditions of the hold.
-- **Open: which sessions "the join with the by-hand copy" names** (asked through the
-  arbiter). Two readings, each with what it moves:
-  - *Path A as tabled* (J1, J2, J3, J4): the person pastes the printed config lines. Path
-    A is 6 to 9, and J2b is wholly off the hold.
-  - *Path A with plan 1's settings file:* J2b's settings half joins the hold's path, about
-    one session inside J2b's 1 to 2, and J2b splits into its settings half and its submit.
-    About 7 to 10.
-  - Under either reading the door's leg cannot gate the hold, so it would leave J4 for a
-    session of its own after R2b and SR; that is open with this question too.
+- **Which sessions the end point names** (`‹cf: ruling id›`, 2026-11-17): phone-compose's
+  slice A and the join with the config pasted by hand (path A: J1, J2, J3, J4). The join's
+  settings file (plan 1, built in J2b with the door's submit) is NOT part of it, so J2b is
+  wholly off the hold. J4, the attended adds, no longer waits on the door, and the door's
+  live leg became its own later session, R3, after R2b and SR. Path A is 6 to 9.
   - *The whole hold,* adding slice A at four, as counted before (its PRD at
-    `e42be891f867e418aaaec6a20e84fb0b3050edf1`): 10 to 13 under the first reading, about
-    11 to 14 under the second (was 19 to 26 with the door). Done so far, as this PRD last
-    counted on 2026-11-15: J1, and slice A's first session and plan round.
-- **Open: whether the grants work's start moves with the hold** (asked through the
-  arbiter). The answer of 2026-11-13 ties grants to the hold's path, which was then path B.
-  Read by reference, grants now start after the new end point; read as path B, after the
-  door ships. The lines on grants are unchanged until the operator answers.
+    `e42be891f867e418aaaec6a20e84fb0b3050edf1`): 10 to 13 (was 19 to 26 with the door).
+    Done so far, as this PRD last counted on 2026-11-15: J1, and slice A's first session
+    and plan round.
+- **The grants work follows the new end point** (`‹cf: ruling id›`, 2026-11-17): it may
+  start once slice A and the join with the config pasted by hand have shipped, not after
+  the door. The answer of 2026-11-13 had tied it to the hold's path, which was then path B.
 - **How the relay builder's first run moved it.**
   - *The form.* The own-key form was picked. The build grows to 3 to 4 (was 2 to 3), with
     the cap, the signature-only check and the other drivers in its row. The joining machine
@@ -3092,8 +3091,8 @@ again on 2026-11-17, after the relay builder's first run and the operator's pick
   fingerprint, and starting the daemon, which on Windows is not one step today.
 - **What "shipped" needs beyond these sessions, none of it sized here:** the daemon in a
   released bundle on each platform; a root-app build that testers can install, with slice A
-  in it; the relay door deployed on the relay the testers use, after its security review;
-  a user guide page and the tester notice's new text.
+  in it; a user guide page and the tester notice's new text. For path B, not the hold: the
+  relay door deployed on the relay the testers use, after its security review.
 - **How the figure got here.** Part 1's clarification gave path B as 8 to 11; Part 2's
   sessions summed to 8 to 10, the number the operator was first given. The spike's
   findings made it 9 to 12 (a door on its own listener with an authenticated submitter;
@@ -3121,8 +3120,9 @@ by the session before it, and carries its Warrant line; the coordinator holds th
 | R2: the relay door, first part | The run of both door forms across the matrix the review named; the three measurements, on a loopback rig; the gate's final decision as one step with pruning, for the door and the publish path. It edits no ADR, invariant or rule text | Done: merged as #857 on 2026-11-16 | What the operator picked next (the form, the order, the flood) needed these results; the memory pick waits on three more measurements in R2b |
 | R2b: the relay door, the build | The per-source cap in the transport; the signature-only check; the transport's fixed bind address; the door under its own key, its steps (step 9 the gate's one decision), bounds, answer deadline and refusals; owed t9/47's reclaim bound; the three memory measurements, then the transport's retained state under the policy rule 8 picks; the ADR and invariant text as approved | After the operator approves the amendment by name (rule 8 may be picked during it) | A relay change is deployed and proved on its own. Nothing is deployed by this session: the port and the config table are the operator's, in J4, and only after the security review |
 | SR: the listener's security review | A dedicated review of the door's listener, and its fixes | After R2b's change is complete; before any relay, the beta relay included, runs it | Ruled by the operator as a precondition |
-| J4: attended adds | The record | After J2, J2b, J3, R2b, SR and the phones are free. Attended. Whether the door's leg leaves J4 for a later session, so that J4 no longer waits on R2b and SR, is open with the hold (§Size) | The record pins an accepted head |
-| L1, G1, G2: the later plans | No code | L1 after J1; G1 after path B has shipped; G2 after G1 | Each is a plan with a Warrant before its builders exist; their builders' kickoffs are written by those sessions |
+| R3: the door's live leg | The record of the door and the join's settings file on devices, on the beta relay | After J2b, R2b and SR, the operator's word for the port and the config table, and the phones. Attended | Split from J4 so that the door does not gate the onboarding hold (ruled 2026-11-17) |
+| J4: attended adds | The record, with the config pasted by hand | After J2, J3 and the phones are free. Attended. The door's leg is R3's | The record pins an accepted head |
+| L1, G1, G2: the later plans | No code | L1 after J1; G1 after the hold's path has shipped (slice A and path A); G2 after G1 | Each is a plan with a Warrant before its builders exist; their builders' kickoffs are written by those sessions |
 
 ## The operator's answers (2026-11-13)
 
@@ -3208,10 +3208,16 @@ returns by name.
 | The onboarding hold, after the first run | It ends without the door: when slice A and the join with the by-hand copy have shipped. The door is its own track | §Size |
 | The outside review round on the door's code | Once, at the door's build; the first run's change merged on the ordinary round | §Three plans, 2 |
 
-Two readings of these answers are still open with the operator: which sessions "the join
-with the by-hand copy" names, and whether the grants work's start moves with the hold
-(§Size). Not the operator's: that step 9's floor half is kept as defence, unpinned, is the
+Two readings these answers left open were answered on 2026-11-17 (the sixth set, below).
+Not the operator's: that step 9's floor half is kept as defence, unpinned, is the
 arbiter's provisional reading (§Three plans, 2).
+
+**The sixth set, 2026-11-17,** on the two readings the fifth left open (`‹cf: ruling ids›`).
+
+| Question | Answer | Where it lands |
+|---|---|---|
+| The hold's end point: which sessions "the join with the by-hand copy" names | Slice A and the join with the config pasted by hand only. The join's settings file (plan 1, built with the door's submit) is not part of it. The attended adds stop waiting on the door, and the door's live leg becomes its own later session | §Size |
+| The grants work's start, after the hold moved | It follows the new end point: it may start once slice A and the join with the config pasted by hand have shipped, not after the door | §Size; §Grants |
 
 ## Still open
 
@@ -3227,9 +3233,9 @@ supplies. Planned after, as owed items: E2, a command that stops the daemon itse
 (`‹cf: owed id›`); and a relay picker that needs no `[mesh]` table (`‹cf: owed id›`).
 
 **The hold** ends without the door, by the operator's answer after the relay builder's
-first run (§Size). Two readings are open with the operator: which sessions "the join with
-the by-hand copy" names (plan 1's settings file, and the door's leg in J4), and whether
-the grants work's start moves with the hold.
+first run, when slice A and the join with the config pasted by hand have shipped; the
+join's settings file is not part of it, and the grants work follows that end point
+(§Size). Nothing about the hold is open.
 
 **Returning to the operator: what plan 2's normative texts require** (§Three plans, 2),
 in the plain words given with each, after one read-only outside round on this rewrite; the
