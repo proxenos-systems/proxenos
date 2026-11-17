@@ -7,14 +7,16 @@
 
 ## The gap
 
-LLM Root's request decode checks that a present capability key is 32 bytes of hex
+LLM Root's request decode checks a present capability key's form, 32 bytes of hex
 (`CeremonyRequest.Existing.capabilityPubkey()` and `New.capabilityPubkey()` in
-`ios/ProxenosRoot/ProxenosRoot/CeremonyRequest.swift`). The certificate shim's mint
-refuses more: a key that is not a canonical point, or a point of low order. A request
-carrying such a key therefore decodes, passes the import checks, shows an enabled sign
-button and is approved, and only then fails inside `CeremonyEngine.sign`, at the mint,
-with the shim's error. Nothing is signed and the record does not move, so it fails
-closed; but the person approves a request the phone cannot sign.
+`ios/ProxenosRoot/ProxenosRoot/CeremonyRequest.swift`), and refuses a key equal to its
+member's endpoint or repeated across members (`CeremonyRequest.init(from:)`). It does
+not run the certificate shim's own checks, and the shim's mint refuses more: a key that
+is not a canonical point, or a point of low order. A request carrying such a key
+therefore decodes, passes the import checks, shows an enabled sign button and is
+approved, and only then fails inside `CeremonyEngine.sign`, at the mint, with the shim's
+error. Nothing is signed and the record does not move, so it fails closed; but the
+person approves a request the phone cannot sign.
 
 `KeylessDigestTests.theReportedKeyPassesTheCrateAndTheFirstOneDoesNot()` shows one such
 key: 32 bytes the shim refuses.

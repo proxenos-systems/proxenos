@@ -202,7 +202,7 @@
 - **Decided by:** operator
 - **Status:** in force
 - **Question:** The byzantion/3.3 and 5.2 close texts still state that a ceremony member's capability key is required, and the keyless change lets the phone accept a member without one. How is that recorded without rewriting a closed phase?
-- **Decision:** One dated note, approved word for word, after each of the eight paragraphs that state the rule, in the phase-3 and phase-5 documents and the byzantion README. It says the phone now accepts a keyless member, mints its certificate with an empty slot, and refuses a request that drops the recorded key of a member that stays in the mesh; that the seat-side rule is planned, not built; and that the old text stands as it was at its close. The arbiter narrowed one phrase from the builder's draft, shown to the operator as the arbiter's.
+- **Decision:** One dated note, approved word for word, after each of the eight paragraphs that state the rule, in the byzantion/phase-3 and byzantion/phase-5 documents and the byzantion README. It says the phone now accepts a keyless member, mints its certificate with an empty slot, and refuses a request that drops the recorded key of a member that stays in the mesh; that the seat-side rule is planned, not built; and that the old text stands as it was at its close. The arbiter narrowed one phrase from the builder's draft, shown to the operator as the arbiter's.
 - **Why:** The reason the arbiter put to the operator: the close texts are history and stay, and the note must not claim more than the phone does, since a key can still be dropped by removing a member and re-adding its endpoint (rr-859-row-1). The operator gave none of their own.
 - **Supersedes:** none
 

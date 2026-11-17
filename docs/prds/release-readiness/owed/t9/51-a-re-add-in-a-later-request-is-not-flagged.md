@@ -34,7 +34,8 @@ change is the operator's by name, and it carries its own proofs when built.
 
 The fix also reconciles the two matchers that compare a new entry with removed members today:
 the re-add check in `ApprovalRows` and the continuity marker's match in `MembershipDiff.compute`
-(#859's delta review, finding 5).
+(#859's delta review, finding 5). Since it changes `MembershipDiff.compute`, the fix also
+folds a `""` key to nil once, where `NewRow` is built, as the request's initializers do.
 
 ## Close
 
