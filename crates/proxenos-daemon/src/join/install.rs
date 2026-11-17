@@ -12,7 +12,11 @@
 //! and every temporary name the join uses, so a leave after any interruption
 //! knows exactly what may be the join's. It holds the root's full public key,
 //! so a snapshot stays judgeable after the root file is gone, and this
-//! machine's endpoint id. Public bytes only; never transmitted.
+//! machine's endpoint id. Public bytes only; never transmitted. Each
+//! destination is MARKED in it only after this join's own link to it
+//! succeeded: leave deletes only marked destinations, and a destination that
+//! is present but unmarked refuses the whole leave (it may be another
+//! program's, even with equal bytes).
 //!
 //! **Custody.** Every file here is created owner-only from creation (Unix:
 //! mode 0600 at `open(2)` in the 0700 mesh directory; Windows:
@@ -109,6 +113,10 @@ struct Record {
 struct RecordFile {
     path: String,
     temp: String,
+    /// Set only after this join's own link to `path` succeeded. Absent reads
+    /// as false: a record without marks claims no destination.
+    #[serde(default)]
+    linked: bool,
 }
 
 impl Record {
@@ -133,10 +141,12 @@ fn expected_files() -> Vec<RecordFile> {
         RecordFile {
             path: rel(ROOT_FILE),
             temp: rel(ROOT_TEMP),
+            linked: false,
         },
         RecordFile {
             path: rel(SNAPSHOT_FILE),
             temp: rel(SNAPSHOT_TEMP),
+            linked: false,
         },
     ]
 }
@@ -149,11 +159,14 @@ pub enum Point {
     Recorded,
     RootTempWritten,
     RootLinked,
+    RootMarkTempWritten,
+    RootMarked,
     RootTempRemoved,
     SnapshotTempWritten,
     SnapshotLinked,
-    SnapshotTempRemoved,
+    InstalledTempWritten,
     Installed,
+    SnapshotTempRemoved,
 }
 
 /// The install's two seams: the link that places a trust file, and a call
@@ -286,41 +299,58 @@ pub fn install(
     endpoint_id: &[u8; 32],
     seams: &mut Seams<'_>,
 ) -> Result<()> {
+    let mut record = Record::new(State::Installing, root_pub, endpoint_id);
     write_record(
         paths,
-        &Record::new(State::Installing, root_pub, endpoint_id),
+        &record,
+        true,
         seams,
+        [Point::RecordTempWritten, Point::Recorded],
     )
     .context("write the join's install record")?;
     let placed = (|| -> Result<()> {
+        // Each destination is marked in the record only after this join's own
+        // link to it succeeded, and only then is its temp removed.
         place(
             &paths.root_temp,
             &paths.root,
             root_pub,
-            [
-                Point::RootTempWritten,
-                Point::RootLinked,
-                Point::RootTempRemoved,
-            ],
+            [Point::RootTempWritten, Point::RootLinked],
             seams,
         )?;
+        record.files[0].linked = true;
+        write_record(
+            paths,
+            &record,
+            false,
+            seams,
+            [Point::RootMarkTempWritten, Point::RootMarked],
+        )
+        .context("mark the root key in the join's install record")?;
+        remove_temp(&paths.root_temp, &paths.root, Point::RootTempRemoved, seams)?;
         place(
             &paths.snapshot_temp,
             &paths.snapshot,
             snapshot,
-            [
-                Point::SnapshotTempWritten,
-                Point::SnapshotLinked,
-                Point::SnapshotTempRemoved,
-            ],
+            [Point::SnapshotTempWritten, Point::SnapshotLinked],
             seams,
         )?;
+        record.files[1].linked = true;
+        record.state = State::Installed;
         write_record(
             paths,
-            &Record::new(State::Installed, root_pub, endpoint_id),
+            &record,
+            false,
+            seams,
+            [Point::InstalledTempWritten, Point::Installed],
+        )
+        .context("mark the join's install record complete")?;
+        remove_temp(
+            &paths.snapshot_temp,
+            &paths.snapshot,
+            Point::SnapshotTempRemoved,
             seams,
         )
-        .context("mark the join's install record complete")
     })();
     placed.context(
         "the join stopped part-way; nothing it placed is in use until the daemon starts: run \
@@ -329,12 +359,13 @@ pub fn install(
 }
 
 /// One trust file: an owner-only temp, written and synced, linked to its
-/// destination (never replacing one), the temp removed.
+/// destination (never replacing one). Its caller marks it, then removes the
+/// temp ([`remove_temp`]).
 fn place(
     temp: &Path,
     dest: &Path,
     bytes: &[u8],
-    points: [Point; 3],
+    points: [Point; 2],
     seams: &mut Seams<'_>,
 ) -> Result<()> {
     write_new(temp, bytes)?;
@@ -350,9 +381,13 @@ fn place(
         return Err(no_link(e, temp, dest));
     }
     (seams.after)(points[1])?;
+    Ok(())
+}
+
+fn remove_temp(temp: &Path, dest: &Path, point: Point, seams: &mut Seams<'_>) -> Result<()> {
     std::fs::remove_file(temp).with_context(|| format!("remove {}", temp.display()))?;
     sync_dir(dest)?;
-    (seams.after)(points[2])?;
+    (seams.after)(point)?;
     Ok(())
 }
 
@@ -366,14 +401,20 @@ fn no_link(e: std::io::Error, temp: &Path, dest: &Path) -> anyhow::Error {
     ))
 }
 
-fn write_record(paths: &Paths, record: &Record, seams: &mut Seams<'_>) -> Result<()> {
+fn write_record(
+    paths: &Paths,
+    record: &Record,
+    first: bool,
+    seams: &mut Seams<'_>,
+    points: [Point; 2],
+) -> Result<()> {
     let json = serde_json::to_vec(record).expect("the record always serializes");
     write_new(&paths.record_temp, &json)?;
-    (seams.after)(Point::RecordTempWritten)?;
-    match record.state {
+    (seams.after)(points[0])?;
+    if first {
         // The first record never replaces a file: one written after the
         // checks is someone else's.
-        State::Installing => {
+        {
             if let Err(e) = (seams.link)(&paths.record_temp, &paths.record) {
                 let _ = std::fs::remove_file(&paths.record_temp);
                 if e.kind() == std::io::ErrorKind::AlreadyExists {
@@ -388,15 +429,13 @@ fn write_record(paths: &Paths, record: &Record, seams: &mut Seams<'_>) -> Result
             std::fs::remove_file(&paths.record_temp)
                 .with_context(|| format!("remove {}", paths.record_temp.display()))?;
         }
+    } else {
         // Later writes replace only the join's own record.
-        State::Installed => std::fs::rename(&paths.record_temp, &paths.record)
-            .with_context(|| format!("rename to {}", paths.record.display()))?,
+        std::fs::rename(&paths.record_temp, &paths.record)
+            .with_context(|| format!("rename to {}", paths.record.display()))?;
     }
     sync_dir(&paths.record)?;
-    (seams.after)(match record.state {
-        State::Installing => Point::Recorded,
-        State::Installed => Point::Installed,
-    })?;
+    (seams.after)(points[1])?;
     Ok(())
 }
 
@@ -475,6 +514,43 @@ pub fn leave(
         .filter(|r| r.len() == 65)
         .context("the join record's root key is malformed")?;
 
+    // A destination the record does not mark as linked by this join is not
+    // proven the join's, whatever it holds: the whole leave refuses first.
+    for (dest, file) in [
+        (&paths.root, &record.files[0]),
+        (&paths.snapshot, &record.files[1]),
+    ] {
+        if !file.linked && exists(dest)? {
+            // The join's own files, whoever placed `dest`: its marked
+            // destinations, its record and its temporary names.
+            let own: Vec<String> = [
+                (&paths.root, record.files[0].linked),
+                (&paths.snapshot, record.files[1].linked),
+            ]
+            .into_iter()
+            .filter(|(_, linked)| *linked)
+            .map(|(p, _)| p)
+            .chain([
+                &paths.record,
+                &paths.record_temp,
+                &paths.root_temp,
+                &paths.snapshot_temp,
+            ])
+            .map(|p| p.display().to_string())
+            .collect();
+            bail!(
+                "{} is present, but this machine's join record does not show the join placed it \
+                 (the join may have stopped just after placing it, or another program wrote it), \
+                 so `proxd leave` removes nothing. If the join placed it: {}. If another program \
+                 placed it: keep it, and with the daemon stopped delete only the join's own files \
+                 that are present ({})",
+                dest.display(),
+                paths.by_hand(),
+                own.join(", ")
+            );
+        }
+    }
+
     if let Some(installed) = read_in_custody(&paths.root)?
         && installed != root
     {
@@ -504,13 +580,16 @@ pub fn leave(
 
     let mut removed = Vec::new();
     for path in [
-        &paths.root_temp,
-        &paths.snapshot_temp,
-        &paths.snapshot,
-        &paths.root,
-        &paths.record_temp,
-        &paths.record,
-    ] {
+        Some(&paths.root_temp),
+        Some(&paths.snapshot_temp),
+        record.files[1].linked.then_some(&paths.snapshot),
+        record.files[0].linked.then_some(&paths.root),
+        Some(&paths.record_temp),
+        Some(&paths.record),
+    ]
+    .into_iter()
+    .flatten()
+    {
         match std::fs::remove_file(path) {
             Ok(()) => removed.push(path.clone()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -535,7 +614,13 @@ fn parse_record(bytes: &[u8]) -> Result<Record> {
     if record.version != RECORD_VERSION {
         bail!("join record version {} is unknown", record.version);
     }
-    if record.files != expected_files() || record.record_temp != rel(RECORD_TEMP) {
+    let names = |files: &[RecordFile]| -> Vec<(String, String)> {
+        files
+            .iter()
+            .map(|f| (f.path.clone(), f.temp.clone()))
+            .collect()
+    };
+    if names(&record.files) != names(&expected_files()) || record.record_temp != rel(RECORD_TEMP) {
         bail!("the join record names files other than the defaults under the mesh directory");
     }
     Ok(record)

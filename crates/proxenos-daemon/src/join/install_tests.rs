@@ -9,16 +9,28 @@
 use super::super::rig::{Rig, tree};
 use super::*;
 
-const ALL_POINTS: [Point; 9] = [
+const ALL_POINTS: [Point; 12] = [
     Point::RecordTempWritten,
     Point::Recorded,
     Point::RootTempWritten,
     Point::RootLinked,
+    Point::RootMarkTempWritten,
+    Point::RootMarked,
     Point::RootTempRemoved,
     Point::SnapshotTempWritten,
     Point::SnapshotLinked,
-    Point::SnapshotTempRemoved,
+    Point::InstalledTempWritten,
     Point::Installed,
+    Point::SnapshotTempRemoved,
+];
+
+/// The stops between a destination's link and its mark in the record: the
+/// file is the join's, but the record does not show it, so leave refuses.
+const LINKED_NOT_MARKED: [Point; 4] = [
+    Point::RootLinked,
+    Point::RootMarkTempWritten,
+    Point::SnapshotLinked,
+    Point::InstalledTempWritten,
 ];
 
 /// Install `rig`'s plain snapshot with `link` and a stop after `stop_at`
@@ -67,8 +79,11 @@ fn names_in(dir: &Path) -> Vec<String> {
 /// After a stop at each point: a new join refuses before any change, and
 /// leave removes everything the join placed, record last; from the point the
 /// record exists on. A stop before the record exists (its temp written, not
-/// yet renamed) leaves only that temp: join refuses naming it, and leave,
-/// with no record, removes nothing and names the by-hand removal.
+/// yet linked) leaves only that temp: join refuses naming it, and leave,
+/// with no record, removes nothing and names the by-hand removal. A stop
+/// between a destination's link and its mark leaves a file the record does
+/// not show as the join's: leave refuses, removes nothing, names the by-hand
+/// removal (never an operator's file deleted).
 #[test]
 fn a_join_stopped_at_any_point_is_refused_again_and_cleaned_by_leave() {
     for point in ALL_POINTS {
@@ -94,6 +109,20 @@ fn a_join_stopped_at_any_point_is_refused_again_and_cleaned_by_leave() {
             proxenos_mesh_cert::VerifierPolicy::AllowDevSoftware,
             crate::join::now_unix(),
         );
+        if LINKED_NOT_MARKED.contains(&point) {
+            let err = format!("{:#}", left.unwrap_err());
+            assert!(
+                err.contains("does not show the join placed it"),
+                "{point:?}: {err}"
+            );
+            assert!(err.contains("To remove them by hand"), "{point:?}: {err}");
+            assert_eq!(
+                tree(&rig.state_dir),
+                before,
+                "{point:?}: leave removed something"
+            );
+            continue;
+        }
         if point == Point::RecordTempWritten {
             assert!(format!("{again:#}").contains(RECORD_TEMP), "{again:#}");
             let err = format!("{:#}", left.unwrap_err());
@@ -297,4 +326,89 @@ fn a_record_written_after_the_checks_is_never_overwritten() {
     assert_eq!(std::fs::read(&paths.record).unwrap(), b"someone else's");
     assert!(!paths.record_temp.exists(), "the record's temp was left");
     assert!(!paths.root.exists() && !paths.snapshot.exists());
+}
+
+/// #1: a destination present after the join's link to it failed (an equal
+/// root, or a verifying snapshot, placed there meanwhile) is not the join's:
+/// leave refuses the whole command, keeps the record, and deletes nothing.
+#[test]
+fn leave_keeps_a_destination_the_join_did_not_link() {
+    for name in [ROOT_FILE, SNAPSHOT_FILE] {
+        let rig = Rig::new();
+        let dest = rig.path(name);
+        let bytes = if name == ROOT_FILE {
+            rig.root_pub()
+        } else {
+            rig.plain_snapshot()
+        };
+        let mut link = |from: &Path, to: &Path| {
+            if to == dest {
+                std::fs::write(to, &bytes).unwrap();
+            }
+            std::fs::hard_link(from, to)
+        };
+        install_stopping(&rig, None, &mut link).unwrap_err();
+        let before = tree(&rig.state_dir);
+        let err = format!(
+            "{:#}",
+            leave(
+                &Paths::new(&rig.state_dir),
+                proxenos_mesh_cert::VerifierPolicy::AllowDevSoftware,
+                crate::join::now_unix(),
+            )
+            .unwrap_err()
+        );
+        assert!(
+            err.contains("does not show the join placed it"),
+            "{name}: {err}"
+        );
+        assert_eq!(
+            std::fs::read(&dest).unwrap(),
+            bytes,
+            "{name}: deleted or changed"
+        );
+        // Both ways, and the "another program" way never names the file kept.
+        let (joins, other) = err.split_once("If another program placed it:").unwrap();
+        assert!(
+            joins.contains("If the join placed it: To remove them by hand"),
+            "{name}: {err}"
+        );
+        assert!(other.contains("keep it"), "{name}: {err}");
+        let listed = other.rsplit_once('(').unwrap().1.trim_end_matches(')');
+        assert!(
+            !listed.split(", ").any(|p| p == dest.display().to_string()),
+            "{name}: told to delete a file that may be another program's: {other}"
+        );
+        assert!(other.contains(RECORD_FILE), "{name}: {other}");
+        assert_eq!(
+            tree(&rig.state_dir),
+            before,
+            "{name}: leave removed something"
+        );
+    }
+}
+
+/// A record without the per-destination marks (an earlier shape of version
+/// 1) claims no destination: it reads, and leave refuses the files present.
+#[test]
+fn a_record_without_marks_claims_no_destination() {
+    let rig = Rig::new();
+    install_stopping(&rig, None, &mut real_link).unwrap();
+    let paths = Paths::new(&rig.state_dir);
+    let marked = std::fs::read_to_string(&paths.record).unwrap();
+    let unmarked = marked.replace(",\"linked\":true", "");
+    assert!(!unmarked.contains("linked"), "{unmarked}");
+    std::fs::write(&paths.record, &unmarked).unwrap();
+    let before = tree(&rig.state_dir);
+    let err = format!(
+        "{:#}",
+        leave(
+            &paths,
+            proxenos_mesh_cert::VerifierPolicy::AllowDevSoftware,
+            crate::join::now_unix(),
+        )
+        .unwrap_err()
+    );
+    assert!(err.contains("does not show the join placed it"), "{err}");
+    assert_eq!(tree(&rig.state_dir), before);
 }
