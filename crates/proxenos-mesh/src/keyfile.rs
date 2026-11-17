@@ -137,20 +137,14 @@ pub enum KeyfileError {
         #[cfg(windows)]
         principal: String,
     },
-    /// The key file is not 64 hex chars encoding 32 bytes.
-    #[error("mesh key at {path} is malformed (expected 64 hex chars)")]
+    /// The key file is not 64 hex chars encoding 32 bytes (a write cut
+    /// short included): never read, never replaced.
+    #[error(
+        "mesh key at {path} is not a complete key (expected 64 hex characters); proxd will not \
+         replace it, and removing it makes this machine a new identity"
+    )]
     Malformed {
         /// The offending path.
-        path: String,
-    },
-    /// A new key is placed by a hard link, which never replaces a file, and
-    /// there is no replacing or copying fallback.
-    #[error(
-        "mesh key at {path} cannot be created: its file system has no hard links (FAT and exFAT \
-         have none); keep the state directory on a file system that has them"
-    )]
-    NoHardLinks {
-        /// The key's path.
         path: String,
     },
 }
@@ -313,6 +307,17 @@ fn load(path: &Path) -> Result<TransportKey, KeyfileError> {
 /// discipline in the module docs; the one create path both keys share.
 /// `Ok(None)` when a file appeared at `path` meanwhile: it is never replaced.
 fn create_seed_file(path: &Path) -> Result<Option<Zeroizing<[u8; 32]>>, KeyfileError> {
+    create_seed_file_with(path, &|from, to| std::fs::hard_link(from, to))
+}
+
+type Link<'a> = &'a dyn Fn(&Path, &Path) -> std::io::Result<()>;
+
+/// [`create_seed_file`] with its link as a seam: the tests make it fail as a
+/// file system without hard links does.
+fn create_seed_file_with(
+    path: &Path,
+    link: Link<'_>,
+) -> Result<Option<Zeroizing<[u8; 32]>>, KeyfileError> {
     let mut seed = Zeroizing::new([0u8; 32]);
     rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, seed.as_mut());
     let hex = Zeroizing::new(encode_hex(seed.as_ref()));
@@ -330,51 +335,55 @@ fn create_seed_file(path: &Path) -> Result<Option<Zeroizing<[u8; 32]>>, KeyfileE
             .map_err(|e| KeyfileError::io(parent, e))?;
     }
 
-    // Atomic + custody-at-creation: write `<path>.tmp` with owner-only
-    // custody in force before the first secret byte lands (unix: 0600 at
-    // open(2), never chmod-after-write; Windows: a share-nothing handle
-    // whose protected owner-only DACL is set while nobody else can open the
-    // file). It is then hard-linked to `path`, which never replaces a file
-    // (a key provisioned meanwhile is kept) and is the same file, DACL
-    // included; no rename or copy fallback. `create_new` refuses to
-    // follow a pre-existing tmp file; failure paths remove the tmp, else a
-    // stranded one (e.g. an exFAT state dir, where the DACL set fails
-    // wholesale) would make every later create fail forever.
+    // Custody at creation: `<path>.tmp` is written owner-only before the
+    // first secret byte lands (unix 0600 at open(2); Windows a share-nothing
+    // handle with the protected owner-only DACL), then hard-linked to `path`,
+    // which never replaces a file and is the same file, DACL included.
     let tmp = path.with_extension("key.tmp");
+    write_new_owner_only(&tmp, hex.as_bytes())?;
+    let linked = link(&tmp, path);
+    let removed = std::fs::remove_file(&tmp);
+    let placed = match linked {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        // No hard link here (macOS exFAT answers ENOTSUP, measured): create
+        // the key at its name directly, create-new, so still never a replace.
+        // A write cut short leaves a file the load path refuses as malformed.
+        Err(_) => match write_new_owner_only(path, hex.as_bytes()) {
+            Err(KeyfileError::Io { source, .. })
+                if source.kind() == std::io::ErrorKind::AlreadyExists =>
+            {
+                Ok(false)
+            }
+            other => other.map(|()| true),
+        },
+    };
+    removed.map_err(|e| KeyfileError::io(&tmp, e))?;
+    Ok(placed?.then_some(seed))
+}
+
+/// Create `path` (it must not exist) owner-only from creation, write `bytes`
+/// and sync. On a failed write the file this call created is removed.
+fn write_new_owner_only(path: &Path, bytes: &[u8]) -> Result<(), KeyfileError> {
     #[cfg(unix)]
     let mut file = {
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create_new(true);
         std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-        opts.open(&tmp).map_err(|e| KeyfileError::io(&tmp, e))?
+        opts.open(path).map_err(|e| KeyfileError::io(path, e))?
     };
     #[cfg(windows)]
     let mut file =
-        proxenos_ipc::create_owner_only_file(&tmp).map_err(|e| KeyfileError::io(&tmp, e))?;
-    // Close before any cleanup: with the share-nothing Windows handle open,
+        proxenos_ipc::create_owner_only_file(path).map_err(|e| KeyfileError::io(path, e))?;
+    // Closed before any cleanup: with the share-nothing Windows handle open,
     // even our own by-name remove_file would fail.
-    let written = file
-        .write_all(hex.as_bytes())
-        .and_then(|()| file.sync_all());
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
     if let Err(e) = written {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(KeyfileError::io(&tmp, e));
+        let _ = std::fs::remove_file(path);
+        return Err(KeyfileError::io(path, e));
     }
-    let linked = std::fs::hard_link(&tmp, path);
-    let removed = std::fs::remove_file(&tmp);
-    match linked {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(None),
-        Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {
-            return Err(KeyfileError::NoHardLinks {
-                path: path.display().to_string(),
-            });
-        }
-        Err(e) => return Err(KeyfileError::io(path, e)),
-    }
-    removed.map_err(|e| KeyfileError::io(&tmp, e))?;
-    Ok(Some(seed))
+    Ok(())
 }
 
 use proxenos_types::hex as encode_hex;
@@ -728,5 +737,68 @@ mod tests {
         assert!(create_seed_file(&path).unwrap().is_none());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), provisioned);
         assert!(!path.with_extension("key.tmp").exists(), "a temp was left");
+    }
+
+    /// Where the file system has no hard links (the link fails as macOS exFAT
+    /// fails it), the key is created at its name directly, owner-only, and
+    /// reloads; a key already there is still never replaced.
+    #[test]
+    fn without_hard_links_the_key_is_created_in_place_never_replacing() {
+        let no_links = |_: &Path, _: &Path| {
+            Err(std::io::Error::from_raw_os_error(
+                45, /* ENOTSUP on macOS */
+            ))
+        };
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("mesh").join("transport.key");
+        let seed = create_seed_file_with(&path, &no_links)
+            .unwrap()
+            .expect("created");
+        assert_eq!(read_seed(&path).unwrap().as_ref(), seed.as_ref());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        assert!(!path.with_extension("key.tmp").exists(), "a temp was left");
+        load_or_create_transport_key(&path).unwrap();
+        let kept = std::fs::read(&path).unwrap();
+        assert!(create_seed_file_with(&path, &no_links).unwrap().is_none());
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            kept,
+            "an existing key was replaced"
+        );
+    }
+
+    /// A key file cut short (a write that did not finish) is refused by the
+    /// load path as malformed, and left as it is: never read, never replaced.
+    #[test]
+    fn a_torn_key_file_is_refused_and_left_alone() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("transport.key");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&path)
+                .unwrap();
+        }
+        #[cfg(windows)]
+        drop(proxenos_ipc::create_owner_only_file(&path).unwrap());
+        std::fs::write(&path, "0123abcd").unwrap();
+        assert!(matches!(
+            load_or_create_transport_key(&path),
+            Err(KeyfileError::Malformed { .. })
+        ));
+        assert!(matches!(
+            load_or_create_capability_key(&path),
+            Err(KeyfileError::Malformed { .. })
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), b"0123abcd");
     }
 }
