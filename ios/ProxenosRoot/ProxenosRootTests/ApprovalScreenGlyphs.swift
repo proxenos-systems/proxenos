@@ -290,7 +290,7 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
                 removed: [wordsMember])),
          { model in
              guard let diff = model.diff, let row = diff.newMembers.first else { return false }
-             return ApprovalRows.endpointReadd(row, removed: diff.removed) != nil
+             return ApprovalRows.endpointReadd(row, removed: diff.removed)?.change == .dropped
          }),
         ("re-add of a removed keyed member with another key",
          model(
@@ -306,7 +306,7 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
                 removed: [wordsMember])),
          { model in
              guard let diff = model.diff, let row = diff.newMembers.first else { return false }
-             return ApprovalRows.endpointReadd(row, removed: diff.removed) != nil
+             return ApprovalRows.endpointReadd(row, removed: diff.removed)?.change == .replaced
          }),
         ("keyed re-add of a removed keyless member",
          model(
@@ -322,7 +322,7 @@ private func cases() -> [(String, CeremonyModel, (CeremonyModel) -> Bool)] {
                 removed: [keylessWordsMember])),
          { model in
              guard let diff = model.diff, let row = diff.newMembers.first else { return false }
-             return ApprovalRows.endpointReadd(row, removed: diff.removed) != nil
+             return ApprovalRows.endpointReadd(row, removed: diff.removed)?.change == .added
          }),
         ("re-enrollment of a removed member",
          model(
