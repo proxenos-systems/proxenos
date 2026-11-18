@@ -598,7 +598,14 @@ pub fn leave(
         && !read_in_custody(&paths.record_temp)?
             .and_then(|b| parse_record(&b).ok())
             .is_some_and(|t| {
-                t.root_pub_hex == record.root_pub_hex && t.endpoint_id_hex == record.endpoint_id_hex
+                // The record's own temp (the first record, stopped between its
+                // link and the temp's removal) or its next step: never an
+                // earlier one, which no rewrite leaves.
+                t.root_pub_hex == record.root_pub_hex
+                    && t.endpoint_id_hex == record.endpoint_id_hex
+                    && step(&t)
+                        .zip(step(&record))
+                        .is_some_and(|(t, r)| t == r || t == r + 1)
             })
     {
         bail!(
@@ -776,12 +783,31 @@ fn parse_record(bytes: &[u8]) -> Result<Record> {
         bail!("the join record names files other than the defaults under the mesh directory");
     }
     // This build always writes both: a record without them is not its own.
-    if decode_hex(&record.root_pub_hex).is_none_or(|r| r.len() != 65)
+    // The root is one the join verified a snapshot under, so it parses as a
+    // P-256 key; 65 bytes alone could be any.
+    if decode_hex(&record.root_pub_hex)
+        .is_none_or(|r| r.len() != 65 || p256::ecdsa::VerifyingKey::from_sec1_bytes(&r).is_err())
         || decode_hex(&record.endpoint_id_hex).is_none_or(|e| e.len() != 32)
     {
         bail!("the join record's root key or endpoint id is malformed");
     }
+    if step(&record).is_none() {
+        bail!("the join record's state and marks are not a combination this build writes");
+    }
     Ok(record)
+}
+
+/// Where a record stands among the only three the writer makes, in order:
+/// installing with nothing marked, installing with the root marked, then
+/// installed with both marked (the root is marked first; the snapshot's mark
+/// and "installed" are one rewrite). `None` for any other combination.
+fn step(record: &Record) -> Option<u8> {
+    match (record.state, record.files[0].linked, record.files[1].linked) {
+        (State::Installing, false, false) => Some(0),
+        (State::Installing, true, false) => Some(1),
+        (State::Installed, true, true) => Some(2),
+        _ => None,
+    }
 }
 
 fn decode_hex(text: &str) -> Option<Vec<u8>> {

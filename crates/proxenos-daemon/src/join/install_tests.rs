@@ -387,7 +387,9 @@ fn leave_keeps_a_destination_the_join_did_not_link() {
 }
 
 /// A record without the per-destination marks (an earlier shape of version
-/// 1) claims no destination: it reads, and leave refuses the files present.
+/// 1, "installed" with nothing marked) claims no destination: it is not one
+/// of the three records this build writes, and leave refuses, removing
+/// nothing.
 #[test]
 fn a_record_without_marks_claims_no_destination() {
     let rig = Rig::new();
@@ -407,7 +409,10 @@ fn a_record_without_marks_claims_no_destination() {
         )
         .unwrap_err()
     );
-    assert!(err.contains("does not show the join placed it"), "{err}");
+    assert!(
+        err.contains("state and marks are not a combination this build writes"),
+        "{err}"
+    );
     assert_eq!(tree(&rig.state_dir), before);
 }
 
@@ -798,6 +803,89 @@ fn a_record_spelled_with_a_plus_is_not_the_joins() {
     let err = format!("{:#}", leave_here(&paths).unwrap_err());
     assert!(
         err.contains("root key or endpoint id is malformed"),
+        "{err}"
+    );
+    assert_eq!(tree(&rig.state_dir), before);
+}
+
+/// A record with the given state, root, endpoint and marks, in this build's
+/// format and default names.
+fn record_with(
+    state: &str,
+    root: &str,
+    endpoint: &str,
+    root_linked: bool,
+    snap_linked: bool,
+) -> String {
+    format!(
+        r#"{{"version":1,"state":"{state}","root_pub_hex":"{root}","endpoint_id_hex":"{endpoint}","record_temp":"mesh/join-install.json.tmp","files":[{{"path":"mesh/root-pub.sec1","temp":"mesh/root-pub.sec1.join-tmp","linked":{root_linked}}},{{"path":"mesh/snapshot.bin","temp":"mesh/snapshot.bin.join-tmp","linked":{snap_linked}}}]}}"#
+    )
+}
+
+/// 3a: a record's root is one the join verified a snapshot under, so it
+/// parses as a P-256 key: a lone first-record temp naming this machine with
+/// 65 zero bytes as its root is not the join's, and is kept.
+#[test]
+fn a_lone_temp_whose_root_is_no_key_is_kept() {
+    let rig = Rig::new();
+    let paths = Paths::new(&rig.state_dir);
+    let mine = proxenos_types::hex(&rig.me.endpoint_id);
+    std::fs::write(
+        &paths.record_temp,
+        record_with("installing", &"00".repeat(65), &mine, false, false),
+    )
+    .unwrap();
+    let err = format!("{:#}", leave_here(&paths).unwrap_err());
+    assert!(err.contains("has no join record"), "{err}");
+    assert!(
+        paths.record_temp.exists(),
+        "a temp whose root is no key was deleted"
+    );
+}
+
+/// 3b: the writer makes only three records (nothing marked; the root
+/// marked; installed with both marked): a record marking the snapshot but
+/// not the root is not the join's, and leave removes nothing.
+#[test]
+fn a_record_the_writer_never_makes_is_not_the_joins() {
+    let rig = Rig::new();
+    let paths = Paths::new(&rig.state_dir);
+    let mine = proxenos_types::hex(&rig.me.endpoint_id);
+    let root = proxenos_types::hex(&rig.root_pub());
+    std::fs::write(&paths.snapshot, rig.plain_snapshot()).unwrap();
+    std::fs::write(
+        &paths.record,
+        record_with("installing", &root, &mine, false, true),
+    )
+    .unwrap();
+    let before = tree(&rig.state_dir);
+    let err = format!("{:#}", leave_here(&paths).unwrap_err());
+    assert!(
+        err.contains("state and marks are not a combination this build writes"),
+        "{err}"
+    );
+    assert_eq!(tree(&rig.state_dir), before);
+}
+
+/// 4: a temp beside the record is the record's own or its next step, never
+/// an earlier one: an installing, unmarked temp beside an installed record
+/// (restored, say) is refused, and nothing is removed.
+#[test]
+fn an_earlier_temp_beside_the_record_is_refused() {
+    let rig = Rig::new();
+    install_stopping(&rig, None, &mut real_link).unwrap();
+    let paths = Paths::new(&rig.state_dir);
+    let mine = proxenos_types::hex(&rig.me.endpoint_id);
+    let root = proxenos_types::hex(&rig.root_pub());
+    std::fs::write(
+        &paths.record_temp,
+        record_with("installing", &root, &mine, false, false),
+    )
+    .unwrap();
+    let before = tree(&rig.state_dir);
+    let err = format!("{:#}", leave_here(&paths).unwrap_err());
+    assert!(
+        err.contains("is not a join record this build wrote"),
         "{err}"
     );
     assert_eq!(tree(&rig.state_dir), before);
