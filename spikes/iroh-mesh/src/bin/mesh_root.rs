@@ -356,21 +356,30 @@ fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
     }
 }
 
-/// The relay input rule, refused at compose before anything is read or
-/// written: `proxenos_mesh_cert::relay_entry_input_error`, the one rule mint,
+/// The relay set rule, refused at compose before anything is read or
+/// written: `proxenos_mesh_cert::relay_set_input_errors`, the one rule mint,
 /// the phone's decode and the app's composer also apply, so a request this
 /// composer writes is one the phone will decode and mint will sign. The
-/// entry is named by position and its value is never echoed (a look-alike
-/// or invisible character must not reach the terminal that reports it).
+/// first refusal is named by position and never echoes a value (a
+/// look-alike or invisible character must not reach the terminal that
+/// reports it).
 fn check_relays(relays: &[(String, String, Option<String>)]) -> anyhow::Result<()> {
-    for (index, (name, url, region)) in relays.iter().enumerate() {
-        if let Some(reason) =
-            proxenos_mesh_cert::relay_entry_input_error(name, url, region.as_deref().unwrap_or(""))
-        {
-            anyhow::bail!("--relay {}: {reason}", index + 1);
-        }
+    let entries: Vec<proxenos_mesh_cert::RelayEntry> = relays
+        .iter()
+        .map(|(name, url, region)| proxenos_mesh_cert::RelayEntry {
+            name: name.clone(),
+            url: url.clone(),
+            region: region.clone().unwrap_or_default(),
+            roles: 0,
+        })
+        .collect();
+    match proxenos_mesh_cert::relay_set_input_errors(&entries)
+        .into_iter()
+        .next()
+    {
+        Some((position, reason)) => anyhow::bail!("--relay {position}: {reason}"),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
@@ -918,10 +927,11 @@ mod tests {
         )
     }
 
-    /// Every relay installed in a snapshot today composes.
+    /// Every relay installed in a snapshot today composes, alone (with and
+    /// without a region) and as one set.
     #[test]
     fn compose_accepts_every_installed_relay() {
-        check_relays(&[
+        let installed = [
             relay(
                 "fsn1",
                 "https://fsn1.relay.proxenos.systems",
@@ -937,9 +947,15 @@ mod tests {
                 "https://usw1-1.relay.beta.proxenos.systems",
                 Some("us-west"),
             ),
-            relay("fsn1", "https://fsn1.relay.proxenos.systems", None),
-        ])
-        .unwrap();
+        ];
+        check_relays(&installed).unwrap();
+        for one in installed.iter().cloned().chain([relay(
+            "fsn1",
+            "https://fsn1.relay.proxenos.systems",
+            None,
+        )]) {
+            check_relays(&[one]).unwrap();
+        }
     }
 
     /// `compose-request` applies the rule FIRST: a refused relay stops it
@@ -1029,6 +1045,29 @@ mod tests {
             check_relays(&input).unwrap_err().to_string(),
             "--relay 1: url is not in its canonical spelling; \
              use \"https://fsn1.relay.xn--prxenos-bjg.systems\""
+        );
+    }
+
+    /// A duplicate is refused at compose, as mint and the phone refuse it: by
+    /// its position and the one it repeats, never its text.
+    #[test]
+    fn compose_refuses_a_duplicate_relay_by_its_position() {
+        let names = [
+            relay("west", "https://a.relay.proxenos.systems", None),
+            relay("hel1", "https://hel1.relay.proxenos.systems", None),
+            relay("west", "https://b.relay.proxenos.systems", None),
+        ];
+        assert_eq!(
+            check_relays(&names).unwrap_err().to_string(),
+            "--relay 3: name repeats relay entry 1"
+        );
+        let urls = [
+            relay("fsn1", "https://fsn1.relay.proxenos.systems", None),
+            relay("fsn2", "https://fsn1.relay.proxenos.systems/", None),
+        ];
+        assert_eq!(
+            check_relays(&urls).unwrap_err().to_string(),
+            "--relay 2: url repeats relay entry 1 after parse"
         );
     }
 

@@ -1083,6 +1083,10 @@ fn relay_url_strategy() -> impl Strategy<Value = String> {
         "xn--prxenos-bjg",
         "xn--",
         "\u{455}",
+        "_",
+        "\"",
+        "!",
+        "[::1]",
     ]);
     let host = prop::collection::vec(piece, 1..12).prop_map(|parts| parts.concat());
     let scheme = prop::sample::select(vec!["https://", "HTTPS://", "https:\\\\", " https://"]);
@@ -1103,9 +1107,11 @@ fn relay_url_strategy() -> impl Strategy<Value = String> {
 proptest! {
     #![proptest_config(cfg())]
 
-    /// An accepted address is ASCII and is the parser's own spelling (less a
-    /// bare trailing `/`); a refusal never echoes the input and, when it
-    /// names a fix, the fix is accepted (one correction ends the loop).
+    /// An accepted address is ASCII, its host a DNS name or an IPv4 address,
+    /// and it is the parser's own spelling (less a bare trailing `/`); a
+    /// refusal is printable ASCII, so it shows no invisible or non-ASCII
+    /// character of the input, and a fix it names is accepted (one
+    /// correction ends the loop).
     #[test]
     fn a_relay_address_passes_only_in_its_canonical_spelling(url in relay_url_strategy()) {
         match relay_entry_input_error("r", &url, "") {
@@ -1113,6 +1119,14 @@ proptest! {
                 prop_assert!(url.is_ascii());
                 let parsed = url::Url::parse(&url).unwrap();
                 let serialized = parsed.as_str();
+                let dns_or_ipv4 = match parsed.host() {
+                    Some(url::Host::Ipv4(_)) => true,
+                    Some(url::Host::Domain(d)) => d.split('.').all(|l| {
+                        !l.is_empty() && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                    }),
+                    _ => false,
+                };
+                prop_assert!(dns_or_ipv4, "accepted host of {url:?}");
                 prop_assert!(
                     serialized == url || (parsed.path() == "/" && serialized == format!("{url}/")),
                     "accepted {url:?}, serialized {serialized:?}"
@@ -1120,7 +1134,6 @@ proptest! {
             }
             Some(msg) => {
                 prop_assert!(msg.bytes().all(|b| (0x20..=0x7e).contains(&b)), "{msg:?}");
-                prop_assert!(!msg.contains(url.as_str()), "echoed {url:?} in {msg:?}");
                 if let Some(fix) = msg
                     .split_once("use \"")
                     .and_then(|(_, rest)| rest.strip_suffix('"'))

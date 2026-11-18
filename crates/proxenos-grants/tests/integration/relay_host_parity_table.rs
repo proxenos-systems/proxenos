@@ -53,7 +53,8 @@ const HOSTS: &[(&str, &str)] = &[
     ),
     ("0x7f.0.0.1", "https://0x7f.0.0.1"),
     ("127.1", "https://127.1:8443/relay"),
-    ("[::1]", "https://[::1]"),
+    // No IPv6 row: the relay rule refuses an IPv6 host outright, with no
+    // spelling to compare (mesh-cert's host-profile table pins that).
 ];
 
 /// The host of the address the relay rule accepts: the input itself when it

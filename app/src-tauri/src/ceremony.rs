@@ -25,16 +25,14 @@
 //! window, and a v5 file refuses LOUDLY on-device (`unsupportedVersion`),
 //! never silently (the same gap v4 crossed at B-series).
 //!
-//! Relay validation CALLS mint's own input rule
-//! (`proxenos_mesh_cert::relay_entry_input_error`, the one rule every door
-//! shares) plus mint's two uniqueness checks: UX-loud pre-validation, never
-//! the enforcement — the cert crate re-validates authoritatively at mint
+//! Relay validation CALLS mint's own set rule
+//! (`proxenos_mesh_cert::relay_set_input_errors`, the one rule every door
+//! shares): UX-loud pre-validation, never the enforcement — the cert crate re-validates authoritatively at mint
 //! through the shim. The empty relay set needs
 //! the explicit LAN-only confirmation (the composer-side XOR discipline:
 //! `--relay …` XOR `--lan-only`; an accidental empty ceiling must be
 //! impossible to emit silently).
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use sha2::Digest;
@@ -158,33 +156,22 @@ fn request_v5_bytes(
 // --- validation (the mint mirror) ---------------------------------------
 
 /// Every mint refusal for the drafted relay set, collected (mint refuses
-/// on the first; a preview wants them all). The text is mint's own
-/// `InvalidRelayEntry` text, so the operator sees the words the
-/// authoritative check would use; an entry the input rule refuses is named
-/// by position and never echoed (a look-alike or invisible character must
-/// not reach the screen that reports it), and only entries that pass it,
-/// which are ASCII, reach the uniqueness checks.
+/// on the first; a preview wants them all), in mint's own words: each named by
+/// its position, never by its text.
 fn validate_relays(relays: &[CeremonyRelayInput]) -> Vec<String> {
-    let mut errors = Vec::new();
-    let mut seen_names: HashSet<&str> = HashSet::new();
-    let mut seen_urls: HashSet<url::Url> = HashSet::new();
-    for (index, entry) in relays.iter().enumerate() {
-        let region = entry.region.as_deref().unwrap_or("");
-        if let Some(reason) =
-            proxenos_mesh_cert::relay_entry_input_error(&entry.name, &entry.url, region)
-        {
-            errors.push(format!("relay entry {}: {reason}", index + 1));
-            continue;
-        }
-        if !seen_names.insert(&entry.name) {
-            errors.push(format!("duplicate name {:?}", entry.name));
-        }
-        let parsed = url::Url::parse(&entry.url).expect("the input rule parsed it");
-        if !seen_urls.insert(parsed) {
-            errors.push(format!("duplicate URL after parse ({:?})", entry.url));
-        }
-    }
-    errors
+    let entries: Vec<proxenos_mesh_cert::RelayEntry> = relays
+        .iter()
+        .map(|r| proxenos_mesh_cert::RelayEntry {
+            name: r.name.clone(),
+            url: r.url.clone(),
+            region: r.region.clone().unwrap_or_default(),
+            roles: 0,
+        })
+        .collect();
+    proxenos_mesh_cert::relay_set_input_errors(&entries)
+        .into_iter()
+        .map(|(position, reason)| format!("relay entry {position}: {reason}"))
+        .collect()
 }
 
 /// The composer-side XOR discipline (`--relay …` XOR `--lan-only`): an
@@ -741,7 +728,7 @@ mod tests {
             ),
             (
                 vec![relay("a", FSN1, None), relay("a", HEL1, None)],
-                "duplicate name \"a\"",
+                "relay entry 2: name repeats relay entry 1",
             ),
             // Parsed equality is the uniqueness key: the two canonical
             // spellings of one bare host.
@@ -750,7 +737,7 @@ mod tests {
                     relay("a", "https://host.example", None),
                     relay("b", "https://host.example/", None),
                 ],
-                "duplicate URL after parse",
+                "relay entry 2: url repeats relay entry 1 after parse",
             ),
             // The input rule, shared with mint: a non-canonical spelling
             // refuses naming the fix...
