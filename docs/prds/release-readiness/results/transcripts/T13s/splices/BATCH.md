@@ -1,7 +1,9 @@
 # T13s: the splice batch the close texts cite
 
 Every splice is a patch file against main `024850cb` (`024850cbf1668655c44e17f4d3e847180e78a39b`),
-the head every fix here was already on. `runner/run_batch.py` ran each arm in a clean detached tree
+the head every fix here was already on, except t13/99's: those are patches against the commit that
+adds the rows they test (`7dd34bf3` in round 1, `5ff63cf7` in round 2), run in a clean detached
+tree at that commit (the round sections below). `runner/run_batch.py` ran each arm in a clean detached tree
 at that head: it applied the patch with `git apply`, required `git diff -- <target>` to equal the
 patch byte for byte, recorded the spliced file's sha256, ran the panoptest suite, reversed the patch,
 and required the target back at the head's bytes and a clean tree. One splice was in the tree at a
@@ -185,7 +187,10 @@ Two tooling steps are disclosed:
   check above ran in a folder with S8's files alone, byte-identical copies.
 - batch1's `build_tables.py` names its controls per package, so it stopped on the per-target tables.
   `runner/build_tables-s8.py` changes only that map, to this batch's control labels. It renders
-  tables and runs nothing.
+  tables and runs nothing. The kept copy is the renderer as run, so its Usage comment still names
+  `build_tables.py`, and its control labels and head are this batch's; it ran as
+  `build_tables-s8.py`. Round 2 renders with `round2/runner/build_tables-v2.py`, which takes the
+  head, the runs file and the control labels as arguments.
 
 ### S9: t13/99's two `ci-gate-table` rows (`round1/s9/`)
 
@@ -210,3 +215,82 @@ Predictions frozen first (`b3f17a3f…`; sums `7144f299…`). Read from the raw 
   fault would. The version check passed, the new line printed with no lockfile claim; exit 1,
   `bun.lock` unchanged. The stub's path on line 2 is replaced by `<stubbin>` in this copy, and nothing
   else changed.
+
+## #865's delta review 1 (`../round2/`)
+
+The delta review (review 5950247758, at `3e49eb5f`) found that splice 11-E does not reach the
+teardown's call to `drop_session`, and that t13/99's round-1 rows could be got round. Both are
+proved here. Predictions were frozen before any run, and each batch and each new tool ran on the
+arbiter's word.
+
+### 11-F: the teardown's call (`round2/nextest/`)
+
+mac-dev, in the clean detached proof tree at `024850cb`, with `runner/run_batch.py` (`d0774d9b`)
+unchanged. Predictions frozen at 2026-11-17 19:15:56 PST (`7dbc4ea5…`; batch `3562d1e3…`, index
+`13929b7d…`, sums `d7c7486e…`). The splice's first failure is a 5 s wait, so it was re-run once in the
+quiet class.
+
+| label | patch (sha256, 16) | run id | verdict | run / passed / failed | first_issue |
+|---|---|---|---|---|---|
+| ctl-kernel-4 | — | `20261118-031857Z-85656-000000` | VIOLATED | 1 / 1 / 0 | — |
+| t13-11-F.async | `cf21949984a88e36` | `20261118-031901Z-85897-000000`; quiet `20261118-031909Z-86345-000000` | MET | 1 / 0 / 1 | `recipe_dispatch.rs:1068` ("the setup command's stop fired: Elapsed(())") |
+
+The spliced `dispatch/mod.rs` hashed `4a92af2d…` in both runs, equal to the arbiter's re-apply.
+`proof_table_check.py` v6.3, tables rendered by `round2/runner/build_tables-v2.py` (`00bb5279…`; its
+whole diff is kept): `shared/` 2 / 2 and `quiet/` 2 / 2, whole and per target with `--base-file`,
+DIFF=0.
+
+### t13/99's known-lines rows (`round2/generic-v3/`)
+
+The rows are new in `5ff63cf7`, so the splices ran in a clean detached tree at that commit, with
+`round1/runner/run_batch-v2.py` (`089949df…`), 19:45:52 to 19:49:36 PST. Predictions frozen at 19:41:47 PST
+(`ac192989…`; sums `9278ced3…`). Read from the raw logs. Row 1 is
+`local-dmg-refuses-an-unpinned-bun-before-any-bun-step`, row 2
+`local-dmg-reaches-the-package-manager-only-by-its-known-lines`, row 3
+`local-dmg-a-failed-install-stops-the-build`.
+
+| label | patch (sha256, 16) | run id | tool_exit | rows failing |
+|---|---|---|---|---|
+| ctl-cigate-9 | — | `20261118-034552Z-55363-000000` | 0 | none (`ok: 0 failing row(s)`) |
+| t13-99-Sa.gate | `39276374ce1b7881` | `20261118-034610Z-63059-000000` | 1 | 1 |
+| t13-99-Sb.bare | `3c58c12ba8e4c009` | `20261118-034639Z-74389-000000` | 1 | 2 |
+| t13-99-Sc.arm | `3946409b58e74c90` | `20261118-034704Z-84971-000000` | 1 | 3 |
+| t13-99-Sd.false | `94c63efa273ca621` | `20261118-034729Z-94361-000000` | 1 | 2 |
+| t13-99-Se.bunx | `62f11fb104743b47` | `20261118-034750Z-3573-000000` | 1 | 1 and 2 |
+| t13-99-Sf.short | `5d5d886739c914ae` | `20261118-034814Z-15294-000000` | 1 | 2 |
+| t13-99-Sg.path | `b43aeb9a60da15d9` | `20261118-034837Z-32123-000000` | 1 | 2 |
+| t13-99-Sh.var | `bcb36ea8bddc9339` | `20261118-034858Z-41032-000000` | 1 | 2 |
+| t13-99-Si.update | `00abc85594faea53` | `20261118-034917Z-48718-000000` | 1 | 2 |
+
+Two earlier prediction sets for these splices were frozen and superseded before any run, each when
+the rows or the script changed under review. Neither ran, and both are kept outside the tree:
+- `round2/generic/` (`4f6d6718…`), for pattern rows the arbiter found still open;
+- `round2/generic-v2/` (`5a01d5fd…`), for the known-lines rows before the script gained its
+  pointer comment, which changed its blob.
+
+### Clause table: each close-text clause and what breaks it
+
+**t13/11** (Fixed line):
+
+| clause | broken by |
+|---|---|
+| the close seals the session before its snapshot | 11-A breaks the seal (the window test and the seal table); that it comes before the snapshot is stated, not proved separately (both run under the one write guard, the lock row below) |
+| every mint path refuses a sealed session: `issue` | 11-B (the window test) |
+| … `issue_from_template` | 11-C (the seal table, row 6) |
+| … `attenuate` | 11-D (the seal table, row 10) |
+| … `instantiate_session_capabilities` | stated, not proved separately: it mints through `issue_from_template`, so 11-C breaks it too, but the run's first failure is row 6 |
+| … under the same lock (check, insert and row held together) | stated, not proved in this record |
+| the teardown fires a running async job's stop: the registry's loop | 11-E (the jobs test) |
+| … the teardown's call to it | 11-F (the async-launch test) |
+| deviations (`NotAuthorized` reused; the sealed set never pruned, t13/17) and residuals | stated |
+
+**t13/99** (Fixed line):
+
+| clause | broken by |
+|---|---|
+| compares `bun --version` with `.bun-version` before any build and refuses a mismatch | row 1: S-a, S-e; shown to fire by `check1.log` |
+| naming both versions and the fix | stated; shown in `check1.log`, not pinned by a row |
+| installs with `bun install --frozen-lockfile`; the bare install is gone; nothing else reaches a package manager | row 2: S-b, S-d, S-e, S-f, S-g, S-h, S-i |
+| a failed install stops the build | row 3: S-c |
+| the failure line names bun's reason and the fix by case | shown to fire (`check2b.log`, `check3.log`), not pinned by a row |
+| not seen: a package manager reached with no bun, manager or verb word in its line | stated limit |

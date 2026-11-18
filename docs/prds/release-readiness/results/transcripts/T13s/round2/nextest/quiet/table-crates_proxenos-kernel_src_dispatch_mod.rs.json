@@ -1,0 +1,42 @@
+{
+ "suite": "discriminate-package",
+ "polarity": "discriminate",
+ "head": "024850cbf1668655c44e17f4d3e847180e78a39b",
+ "rows": [
+  {
+   "label": "ctl-kernel-4",
+   "kind": "control",
+   "run_id": "20261118-031857Z-85656-000000",
+   "verdict": "violated",
+   "head": "024850cbf1668655c44e17f4d3e847180e78a39b",
+   "test": "test(=recipe_dispatch::an_async_launch_setup_command_stops_when_its_client_is_gone)",
+   "counts": {
+    "run": 1,
+    "passed": 1,
+    "failed": 0
+   },
+   "failing": [],
+   "spliced_sha256": "ad18d9f6d07a990791913a875d6005258520ef57f0d400037b4cb9b9160c9882"
+  },
+  {
+   "label": "t13-11-F.async",
+   "kind": "splice",
+   "run_id": "20261118-031909Z-86345-000000",
+   "verdict": "met",
+   "head": "024850cbf1668655c44e17f4d3e847180e78a39b",
+   "test": "test(=recipe_dispatch::an_async_launch_setup_command_stops_when_its_client_is_gone)",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-kernel::integration recipe_dispatch::an_async_launch_setup_command_stops_when_its_client_is_gone"
+   ],
+   "first_issue": "crates/proxenos-kernel/tests/integration/recipe_dispatch.rs:1068",
+   "splice": "t13-11-F",
+   "patch": "t13-11-F.patch",
+   "spliced_sha256": "4a92af2d493f48d103ed1ed10b6663d80677149359e41a73a97b23009cf7fca3"
+  }
+ ]
+}
