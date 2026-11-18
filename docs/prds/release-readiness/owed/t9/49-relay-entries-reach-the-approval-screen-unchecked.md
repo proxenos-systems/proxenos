@@ -55,6 +55,17 @@ ASCII look-alikes (`fsnl` for `fsn1`, `proxen0s`) pass: no character rule closes
 approval screen's reader remains the control. An allow-list of relay domains would be a separate
 decision.
 
+The desktop composer's display limits, left to the certified review (owed t9/69): an idle
+dialog's preview is not refreshed, so its installed epoch can lag the daemon's; and three from the
+fifth cross-model round, each labelled display-only, with no path sending rows other than the
+snapshot the shown preview checked:
+- a dialog closed and reopened mid-save can show that earlier save's result;
+- a field still being typed in can differ from the shown diff, because fields update on `change`;
+- before the first preview reply, the disabled button's title says to fix validation errors while
+  the dialog says "Loading the baseline…".
+Each is present at `release-readiness/beta-2` (9fafe50d), from #65; the third's title condition
+was rewritten by b57e4828 and 0e505f42, which kept the behaviour.
+
 ## Related
 
 - Rulings rr-relay-inputs-1, rr-relay-inputs-plan-1, rr-relay-inputs-names-1,
@@ -62,10 +73,12 @@ decision.
   PR's review round, rr-862-triage-1, rr-relay-set-rule-1, rr-relay-suggestion-1 and
   rr-relay-host-profile-1; from its second cross-model round, rr-862-codex-delta2-triage-1,
   rr-relay-host-length-1 and rr-relay-host-hyphen-1; from its third and fourth, rr-862-codex-delta3-triage-1 and
-  rr-862-codex-delta4-triage-1; and the operator's rr-862-stop-rule-1 and rr-862-review-timing-1.
+  rr-862-codex-delta4-triage-1; from its fifth, rr-862-codex-delta5-triage-1; and the operator's
+  rr-862-stop-rule-1 and rr-862-review-timing-1.
 - Filed from that round: t9/56 (the bounded-egress guard follows a symlink), t9/57 (the url/IDNA
   stack held equal only through `proxenos-grants`), and t9/60 (the gate and CI never built the
   ceremony spike's binary test modules; fixed in this PR, f7576a8d). From the second round:
-  t9/65 (a phone relay row missing a key is refused without its position).
+  t9/65 (a phone relay row missing a key is refused without its position). From the fifth: t9/69
+  (the desktop composer's display limits).
 - The byzantion/phase-5 relay-URL rider and its amendment note; `docs/architecture/invariants.md`'s
   phone-mirror sentence.

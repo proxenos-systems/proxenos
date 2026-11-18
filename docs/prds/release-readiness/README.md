@@ -5461,6 +5461,13 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
     not tested, as for J1. The fifth round is the last outside round (rr-862-stop-rule-1); after
     it, only findings that can change what is composed or signed are fixed, and the certified
     review runs once the outside rounds end (rr-862-review-timing-1).
+  - **The fifth cross-model round, the last** (read-only Codex over 0e505f42 and 77512f01,
+    last-message 55679cf5, kept outside the tree in `.claude/records/`; triage
+    rr-862-codex-delta5-triage-1): BLOCK, with three findings Codex itself labelled display-only,
+    the arbiter's read holding each label. The reviewer reported no path that sends relay rows
+    other than the snapshot the shown preview checked, and said it did not exercise native focus
+    and tooltip rendering, live reply timing, or emitted files. Under rr-862-stop-rule-1 none is fixed: each is a stated
+    limit under "Not closed" and in owed t9/69, left to the certified review.
   - **Measured, not assumed** the parser's behaviour on the spike's look-alike and invisible
     characters (a table through the mint path before any code); the two installed snapshots
     readable without ssh, each carrying one relay that passes (rr-relay-inputs-stepr-1); the
@@ -5476,7 +5483,16 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
     reaches one object at two addresses (mapped twice) is not detected, a stated limit of the
     export's contract (73ac0788); the phone passes three independent locals. An idle compose
     dialog's preview is not refreshed, so its installed epoch can lag the daemon's; Compose re-reads
-    a fresh baseline, and the phone's diff is the gate (since #65).
+    a fresh baseline, and the phone's diff is the gate (since #65). Three display-only limits from
+    the fifth round, left to the certified review, each present at `release-readiness/beta-2`
+    (9fafe50d) from #65 (the third's title condition was rewritten by b57e4828 and 0e505f42,
+    which kept the behaviour): a dialog closed and reopened
+    while a save is still running can show that earlier save's "Wrote …" line or error, though the
+    file holds the rows that save checked; a field still being typed in can differ from the shown
+    diff, because a field updates the draft on `change` (the click still sends exactly the snapshot
+    it checked); and before the first preview reply, the disabled button's title says to fix
+    validation errors while the dialog says "Loading the baseline…". Owed t9/69 holds these three
+    and the idle dialog's epoch lag.
   - **The sweep** (`scripts/prose-grep.sh` for `relay_url_canonical`, `canonical-form`,
     `canonical form`, `mint rules`, `what mint enforces`, `as mint enforces`, `mirrors mint`,
     `mint-time validation` over `crates/ docs/ app/ ios/ spikes/`): the relay error docs in

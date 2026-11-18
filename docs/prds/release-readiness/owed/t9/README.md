@@ -140,7 +140,7 @@
 
 <!-- owed/release-readiness/t9/68: unfiled -->
 
-<!-- owed/release-readiness/t9/69: unfiled -->
+**[69](./69-the-desktop-ceremony-composers-display-limits.md)** the desktop ceremony composer's display limits — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/70: unfiled -->
 
