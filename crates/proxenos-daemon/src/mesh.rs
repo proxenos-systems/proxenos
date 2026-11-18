@@ -273,7 +273,8 @@ fn audit_event_for(ev: MeshEvent) -> AuditEvent {
 pub(crate) use proxenos_types::hex;
 
 fn decode_hex32(s: &str) -> Option<[u8; 32]> {
-    if s.len() != 64 || !s.is_ascii() {
+    // Every character a hex digit: `from_str_radix` alone takes a leading `+`.
+    if s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let mut out = [0u8; 32];
@@ -318,6 +319,25 @@ mod tests {
     /// root from — the ONE read; the refresh task names the root `start`
     /// pinned — while the cache is passed through raw for `start` to judge.
     /// This pins the resolution half.
+    /// A peer's endpoint id is 64 hex digits, nothing else: "+1" x 32 is
+    /// 64 characters a radix parse would take, and the config refuses it.
+    #[test]
+    fn a_peer_id_that_is_not_all_hex_digits_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let table: MeshFileConfig = toml::from_str(&format!(
+            "[[peers]]\nendpoint_id = \"{}\"\n",
+            "+1".repeat(32)
+        ))
+        .expect("mesh table");
+        let Err(err) = config_from_file(table, dir.path()) else {
+            panic!("a peer id of \"+1\" x 32 was accepted");
+        };
+        assert!(
+            format!("{err:#}").contains("endpoint_id must be 64 hex chars"),
+            "{err:#}"
+        );
+    }
+
     #[test]
     fn an_overridden_root_path_resolves_and_the_cache_passes_through_raw() {
         let dir = tempfile::tempdir().unwrap();

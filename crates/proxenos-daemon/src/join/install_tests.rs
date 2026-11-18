@@ -781,3 +781,24 @@ fn a_records_own_text_is_never_printed() {
     assert!(!err.contains("NOW DELETE"), "{err}");
     assert_eq!(tree(&rig.state_dir), before);
 }
+
+/// A record's hex is hex digits only: the recorded root spelled with a `+`
+/// (which a radix parse alone takes, "+4" for 0x04) is not the join's.
+#[test]
+fn a_record_spelled_with_a_plus_is_not_the_joins() {
+    let rig = Rig::new();
+    let paths = Paths::new(&rig.state_dir);
+    let mine = proxenos_types::hex(&rig.me.endpoint_id);
+    let root = format!("+4{}", &proxenos_types::hex(&rig.root_pub())[2..]);
+    let record = format!(
+        r#"{{"version":1,"state":"installing","root_pub_hex":"{root}","endpoint_id_hex":"{mine}","record_temp":"mesh/join-install.json.tmp","files":[{{"path":"mesh/root-pub.sec1","temp":"mesh/root-pub.sec1.join-tmp"}},{{"path":"mesh/snapshot.bin","temp":"mesh/snapshot.bin.join-tmp"}}]}}"#
+    );
+    std::fs::write(&paths.record, record).unwrap();
+    let before = tree(&rig.state_dir);
+    let err = format!("{:#}", leave_here(&paths).unwrap_err());
+    assert!(
+        err.contains("root key or endpoint id is malformed"),
+        "{err}"
+    );
+    assert_eq!(tree(&rig.state_dir), before);
+}

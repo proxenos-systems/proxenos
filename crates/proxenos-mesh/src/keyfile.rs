@@ -419,7 +419,9 @@ fn write_new_owner_only(path: &Path, bytes: &[u8]) -> Result<(), KeyfileError> {
 use proxenos_types::hex as encode_hex;
 
 fn decode_hex32(s: &str) -> Option<Zeroizing<[u8; 32]>> {
-    if s.len() != 64 || !s.is_ascii() {
+    // Every character a hex digit: `from_str_radix` alone takes a leading
+    // `+`, so "+1" would pass as a byte.
+    if s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let mut out = Zeroizing::new([0u8; 32]);
@@ -654,6 +656,12 @@ mod tests {
 
         // Malformed content refused.
         provision(&path, "not hex");
+        assert!(matches!(
+            load_capability_key(&path).unwrap_err(),
+            KeyfileError::Malformed { .. }
+        ));
+        // 64 characters a radix parse would take, but not 64 hex digits.
+        provision(&path, &"+1".repeat(32));
         assert!(matches!(
             load_capability_key(&path).unwrap_err(),
             KeyfileError::Malformed { .. }

@@ -211,7 +211,8 @@ fn is_production(url: &str) -> bool {
 }
 
 fn decode_hex32(text: &str) -> Option<[u8; 32]> {
-    if text.len() != 64 || !text.is_ascii() {
+    // Every character a hex digit: `from_str_radix` alone takes a leading `+`.
+    if text.len() != 64 || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let bytes: Option<Vec<u8>> = (0..64)
@@ -223,6 +224,14 @@ fn decode_hex32(text: &str) -> Option<[u8; 32]> {
 
 #[cfg(test)]
 mod tests {
+    /// The coordinator id from the join block is 64 hex digits, nothing
+    /// else: "+1" x 32 is 64 characters a radix parse would take.
+    #[test]
+    fn a_coordinator_id_that_is_not_all_hex_digits_is_not_an_id() {
+        assert_eq!(super::decode_hex32(&"+1".repeat(32)), None);
+        assert!(super::decode_hex32(&"01".repeat(32)).is_some());
+    }
+
     use super::*;
     use crate::join::rig::{Member, Rig};
 
