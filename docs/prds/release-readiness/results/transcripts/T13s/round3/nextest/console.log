@@ -1,0 +1,5 @@
+ctl-caps-5 2 20261118-081527Z-62468-000000 {"counts": {"tests": {"failed": 0, "passed": 4, "run": 4, "skipped": 0}}, "evidence": "strong", "kind": "violated"}
+t13-11-G.issue 0 20261118-081540Z-63465-000000 {"counts": {"tests": {"failed": 1, "passed": 0, "run": 1, "skipped": 0}}, "evidence": "strong", "kind": "met"}
+t13-11-H.template 0 20261118-081542Z-63593-000000 {"counts": {"tests": {"failed": 1, "passed": 0, "run": 1, "skipped": 0}}, "evidence": "strong", "kind": "met"}
+t13-11-H.instantiate 0 20261118-081544Z-63765-000000 {"counts": {"tests": {"failed": 1, "passed": 0, "run": 1, "skipped": 0}}, "evidence": "strong", "kind": "met"}
+t13-11-I.attenuate 0 20261118-081546Z-63887-000000 {"counts": {"tests": {"failed": 1, "passed": 0, "run": 1, "skipped": 0}}, "evidence": "strong", "kind": "met"}

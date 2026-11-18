@@ -3,7 +3,9 @@
 Every splice is a patch file against main `024850cb` (`024850cbf1668655c44e17f4d3e847180e78a39b`),
 the head every fix here was already on, except t13/99's: those are patches against the commit that
 adds the rows they test (`7dd34bf3` in round 1, `5ff63cf7` in round 2), run in a clean detached
-tree at that commit (the round sections below). `runner/run_batch.py` ran each arm in a clean detached tree
+tree at that commit (the round sections below); t13/11's 11-G, 11-H and 11-I, which ran at
+`c8bb1532`, this branch's head after #865's delta review, whose Rust is main's; and t13/11's round 4,
+which ran at `7cc3d2ea`, which changes only `session_seal_table.rs` (the last two sections). `runner/run_batch.py` ran each arm in a clean detached tree
 at that head: it applied the patch with `git apply`, required `git diff -- <target>` to equal the
 patch byte for byte, recorded the spliced file's sha256, ran the panoptest suite, reversed the patch,
 and required the target back at the head's bytes and a clean tree. One splice was in the tree at a
@@ -294,3 +296,105 @@ the rows or the script changed under review. Neither ran, and both are kept outs
 | a failed install stops the build | row 3: S-c |
 | the failure line names bun's reason and the fix by case | shown to fire (`check2b.log`, `check3.log`), not pinned by a row |
 | not seen: a package manager reached with no bun, manager or verb word in its line | stated limit |
+
+## The seal's hold, after #865's delta review (`../round3/`)
+
+The close text said every mint path refuses a sealed session under the same lock, and this record
+had stated that without a run. Three splices now break the hold's extent, against the four existing
+`session_seal_table::*_holds_the_seal_off_until_its_row` tests. Each test parks a mint inside its
+audit append, starts the session's revoke, waits 200 ms and asserts the revoke is still waiting
+(`session_seal_table.rs:358`).
+
+mac-dev, in a clean detached tree at `c8bb1532` (`git diff 024850cb c8bb1532 -- crates` is empty),
+with `round1/runner/run_batch-v2.py` (`089949df…`) unchanged, under `macdev-lock-v2.sh --class
+quiet`, 00:15:27 to 00:15:48 PST on 2026-11-18. The whole batch ran in the quiet class because a
+splice's MET needs the revoke to finish inside the 200 ms wait. Predictions were frozen at 00:11 PST
+(`d68d5d4a…`; batch `49043ee7…`, index `c7c80e67…`, sums `8ad8a855…`, the reasons for each first
+issue `predictions-reasons.md`, `d8c2f72f…`) and ran on the arbiter's word.
+
+Each splice swaps two lines in `crates/proxenos-capabilities/src/engine.rs`, so the seal's read
+guard drops after the store insert and before the audit row:
+- 11-G: `issue`;
+- 11-H: `issue_from_template`, which `instantiate_session_capabilities` mints through, so one patch
+  serves two rows;
+- 11-I: `attenuate`.
+
+| label | patch (sha256, 16) | run id | verdict | run / passed / failed | first_issue |
+|---|---|---|---|---|---|
+| ctl-caps-5 | — | `20261118-081527Z-62468-000000` | VIOLATED | 4 / 4 / 0 | — |
+| t13-11-G.issue | `5e5de722ab8484ca` | `20261118-081540Z-63465-000000` | MET | 1 / 0 / 1 | `session_seal_table.rs:358` |
+| t13-11-H.template | `4cc5172fed9eb1ed` | `20261118-081542Z-63593-000000` | MET | 1 / 0 / 1 | `session_seal_table.rs:358` |
+| t13-11-H.instantiate | `4cc5172fed9eb1ed` | `20261118-081544Z-63765-000000` | MET | 1 / 0 / 1 | `session_seal_table.rs:358` |
+| t13-11-I.attenuate | `59716443f66a09ff` | `20261118-081546Z-63887-000000` | MET | 1 / 0 / 1 | `session_seal_table.rs:358` |
+
+The spliced `engine.rs` hashed `3dcbb0e2…` (11-G), `13878ea8…` (11-H, both rows) and `fc473f3b…`
+(11-I), equal to the arbiter's re-apply; each failing run recompiled `proxenos-capabilities` first.
+`proof_table_check.py` v6.3, tables rendered by `round2/runner/build_tables-v2.py` (`00bb5279…`)
+unchanged: 5 / 5, splice rows caught 4 of 4, whole and per target with `--base-file`, DIFF=0.
+
+What these runs prove, and what they do not:
+- Proved by the runs: on the four mint paths (`issue`, `issue_from_template`,
+  `instantiate_session_capabilities` through it, and `attenuate`), the seal's hold lasts through
+  the audit row.
+- Inferred, not a run result: each splice releases the hold at its latest point, so a release
+  anywhere earlier would also leave the row outside the hold.
+- Read in the code, not pinned by a test: the seal check reads the same hold as the insert. A
+  change that checked under one hold, or before taking it, and inserted under another would pass
+  all four tests.
+- So the "same lock" clause is proved for the hold's extent only, not whole.
+
+## Instantiate's refusal and the seal before the snapshot, #865's round 4 (`../round4/`)
+
+After round 3, three t13/11 clauses were still stated, not proved. The operator ruled on all three
+(rr-owed-verify-seal-rows-1). Two are proved here, with test-only changes committed first, in
+`7cc3d2ea`, which changes only `session_seal_table.rs`:
+- `a_sealed_session_mints_nothing_on_any_path` now runs every row and fails once, naming each
+  failing row (`session_seal_table.rs:240`). Before, the table stopped at its first failing row, so
+  11-C never reached the Instantiate row (row 16).
+- A new test, `a_close_whose_snapshot_read_fails_still_seals_its_session`, renames the
+  `capabilities` table across a session close, so the close's snapshot read fails, then restores the
+  name.
+  - It asserts that the close's error is the snapshot read's: the session holds nothing, so that
+    read is its only query on the table (`:274`).
+  - It shows that a live session still mints, so the store answers again.
+  - It then asserts that each mint path refuses the closed session (`:315`) and writes no row.
+
+mac-dev, in a clean detached tree at `7cc3d2ea`, with `round1/runner/run_batch-v2.py` (`089949df…`)
+unchanged, under `macdev-lock-v2.sh --class quiet`, 13:30:30 to 13:33:13 PST on 2026-11-18 (the
+lock waited about 2.5 minutes for another session's hold). Predictions were frozen before any run
+(`6171849d…`; batch `f871e225…`, index `d4564f64…`, sums `d2bd8afc…`, and the reasons for each first
+issue, `predictions-reasons-v2.md`, `1d720efb…`). The batch ran on the arbiter's word.
+
+11-A, 11-C and 11-D are the same patches as before, byte for byte. 11-J is new: it moves
+`sealed.insert(session);` in `revoke_session_capabilities` from above the snapshot read
+(`list_by_session`) to below it.
+
+| label | patch (sha256, 16) | run id | verdict | run / passed / failed | first_issue | rows named |
+|---|---|---|---|---|---|---|
+| ctl-caps-table | — | `20261118-213251Z-97927-000000` | VIOLATED | 1 / 1 / 0 | — | — |
+| ctl-caps-snapshot | — | `20261118-213303Z-98889-000000` | VIOLATED | 1 / 1 / 0 | — | — |
+| t13-11-A.table | `282b63a5a1a2dfc7` | `20261118-213304Z-98949-000000` | MET | 1 / 0 / 1 | `session_seal_table.rs:240` | 0, 1, 2, 4, 6, 7, 8, 10, 11, 12, 14, 16 |
+| t13-11-C.table | `7f911ec46c1c521d` | `20261118-213306Z-99048-000000` | MET | 1 / 0 / 1 | `session_seal_table.rs:240` | 6, 7, 8, 16 |
+| t13-11-D.table | `fca7d19b347094a9` | `20261118-213309Z-99155-000000` | MET | 1 / 0 / 1 | `session_seal_table.rs:240` | 10, 11, 12, 14 |
+| t13-11-J.snapshot | `0e0567ea214db609` | `20261118-213311Z-99252-000000` | MET | 1 / 0 / 1 | `session_seal_table.rs:315` | "Issue: the failed close left its session sealed, got Ok(())" |
+
+- Each table row's named rows read "refused NotAuthorized, got Ok(())" in its run's `stderr.log`.
+  A verifier read them there, because the checker compares only the failing test and the first
+  issue.
+- The spliced `engine.rs` hashed `c40b9a46…` (11-A), `13b0fdf4…` (11-C), `7831a7c8…` (11-D) and
+  `708d0fda…` (11-J), on the base `19331300…`. A verifier compared each hash with the runs' lines.
+- `proof_table_check.py` v6.3, on the table rendered by `round2/runner/build_tables-v2.py`
+  (`00bb5279…`) unchanged, read 6 / 6, splice rows caught 4 of 4, DIFF=0 on the whole table.
+- The per-target check was not run, because the table builder takes one control per package and this
+  batch has two tests. The spliced files were compared by hash instead.
+- A runner that would have run the tests uncommitted was frozen and never used. It is kept outside
+  the tree.
+- In this copy, `console.log`'s lock-wait lines that name the other session's host, user, process
+  and paths are replaced by one line. Nothing else changed.
+
+What these runs prove, and what they do not:
+- Proved: `instantiate_session_capabilities` refuses a sealed session (11-C, row 16).
+- Proved for the failed-read case only: the close seals before its snapshot. Inside the close's
+  write guard the order is otherwise not observable.
+- Read, not pinned: the seal check reads the same hold as the insert. The operator accepted it as
+  checked by reading, for #865, and its by-construction fix is owed/release-readiness/t9/71.
