@@ -1216,6 +1216,8 @@ pub unsafe extern "C" fn pxm_assemble_grant_set_v1(
 /// The columns satisfy [`pxm_external_snapshot_signing_bytes`]'s relay-column
 /// contract; `out_position`, `out_ptr` and `out_len` must be valid for writes
 /// and distinct, non-overlapping objects (overlapping ones are refused).
+/// The refusal compares addresses only: one object reached at two addresses
+/// (mapped twice) is not detected, and breaks this contract.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)] // three columns, as the snapshot export
 pub unsafe extern "C" fn pxm_relay_set_input_error(

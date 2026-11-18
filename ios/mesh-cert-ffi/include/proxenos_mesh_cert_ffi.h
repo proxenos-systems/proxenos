@@ -341,7 +341,9 @@ int32_t pxm_assemble_grant_set_v1(
  * 0 and the buffer EMPTY. Release the buffer with pxm_buf_free either way.
  * PXM_ERR_INVALID_ARGUMENT (out params untouched): a NULL pointer, out
  * params that overlap (they must be three distinct objects), or a string
- * that is not UTF-8. An empty region string = unspecified. */
+ * that is not UTF-8. The overlap check compares addresses only: one object
+ * mapped at two addresses is not detected and breaks this contract. An
+ * empty region string = unspecified. */
 int32_t pxm_relay_set_input_error(
     const uint8_t *const *relay_name_ptrs, const size_t *relay_name_lens,
     const uint8_t *const *relay_url_ptrs, const size_t *relay_url_lens,
