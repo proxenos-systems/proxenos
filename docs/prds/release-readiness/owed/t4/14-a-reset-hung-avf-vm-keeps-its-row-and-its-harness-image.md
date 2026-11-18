@@ -3,6 +3,10 @@
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: On macOS a guest reset or guest kernel fault leaves the sandbox listed
+> active with an exec that never ends, and that recipe's relaunch refused until a destroy or the
+> wall clock ends it; nothing synced is lost. It ships today with the harness folder
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-03 — the AVF harness-image re-cut (B24, `release-readiness/avf-harness-image`), carrying the finding the AVF build recorded under rr-hib-28 (2026-10-20); the release-readiness arbiter's ruling there, not the operator's (paraphrased: file it in the AVF PR as its own item, the AVF analogue of t7/16)
 
 ## The gap

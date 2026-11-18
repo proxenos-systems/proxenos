@@ -3,6 +3,9 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** cost
+> **Blocking:** None: Nothing for a user or tester: only a developer re-running one of seven
+> historical spike harnesses hits `coord-publish`'s usage exit. No tool, runbook or suite calls
+> it, and the recorded evidence is unaffected (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-04 — release-readiness grant-plane S1, the local pre-check on `2e78862d` (minor 2), filed owed by the arbiter's ruling grant-plane-16 (a); number assigned by proxenos-cf
 
 ## The gap

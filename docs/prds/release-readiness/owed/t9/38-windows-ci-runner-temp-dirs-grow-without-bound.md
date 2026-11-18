@@ -9,7 +9,7 @@
 > disk refilling is a CI-operations failure (the Windows lane fails at its free-disk check, and
 > since the required `ci-gate` job needs that lane, no PR can merge until a hand cleanup), not a
 > Gate BETA criterion. The product question it first carried (does a real proxd on Windows leave
-> anything behind) moved to `owed/release-readiness/t9/46`.
+> anything behind) moved to `owed/release-readiness/t9/46`. (kept by rr-owed-bulk-1117-1)
 > **Filed:** 2026-11-16 — rr-docs-lane-f, from the arbiter's read-only inspection of saga on
 > 2026-11-15 and the operator's rulings rr-saga-stopgap-1 and rr-t9-38-timing-1; number assigned
 > by proxenos-cf. Updated the same day from the investigator session's report and the operator's

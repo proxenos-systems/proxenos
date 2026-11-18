@@ -2,6 +2,10 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
+> **Blocking:** Gate RELEASE (REL-9; T6): Same helper, same sender: a writable Plan9 share's host
+> folder is not checked against the connecting user. Whether the share is served with more than
+> the per-VM worker account's rights is unmeasured; if it is, a guest can write a folder its user
+> cannot. The first step is one measurement on the Windows seat (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-20 — the harness-image build (PR A), found by its M5 (b) builder; filed on the release-readiness arbiter's away-mode ruling the same day, not the operator's (paraphrased: file it owed, do not build it)
 
 ## The gap

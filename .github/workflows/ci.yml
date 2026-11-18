@@ -3143,6 +3143,17 @@ jobs:
         run: python3 .claude/hooks/running-script-guard.py --test
       - name: orphan-process-report self-test
         run: python3 .claude/hooks/orphan-process-report.py --test
+      - name: compact-handoff self-test
+        run: python3 .claude/hooks/compact-handoff.py --test
+      # /flushcompact's guard decides whether a queued compaction may drop the
+      # context; a guard that wrongly passes loses state silently. Its two
+      # decisions run here; the engine wiring needs `claude plugin test`,
+      # which this runner lacks (run locally, .agents/README.md).
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+      - name: flushcompact guard decisions (bun test)
+        run: bun test ./.claude/hooks/flushcompact-guard.test.ts
       - name: Codex guard adapter and shared skill discovery
         run: python3 .codex/hooks/test_pre_tool_use.py
       - name: Codex installed-parser comparison (reports SKIP without a native binary)

@@ -128,7 +128,7 @@
 
 <!-- owed/release-readiness/t9/62: unfiled -->
 
-<!-- owed/release-readiness/t9/63: unfiled -->
+**[63](./63-the-citation-check-does-not-cover-owed-items-or-prds.md)** the tracker's citation check does not cover owed items or PRDs, so line-range citations into the release-readiness README drift silently — Owed · hardening · cost.
 
 **[64](./64-odin-staging-drops-tracked-files-gitignore-re-includes.md)** odin's staging drops the tracked files `.gitignore` re-includes — Owed · defect · moderate · cost.
 

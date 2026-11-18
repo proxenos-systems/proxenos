@@ -2,6 +2,10 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** fix-optimization
+> **Blocking:** None: Nothing for a user or tester: a mismatch stops a build before it compiles on
+> any host with npm (the local disk-image script, and `release.yml`'s runners as the item
+> assumes), so it cannot ship. The cost is a late red build that a re-resolve fixes
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-30 — rr-zip-advisory, #791's delta review, by operator ruling (via proxenos-cf)
 
 ## The gap

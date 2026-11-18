@@ -2,6 +2,9 @@
 > **Status:** Owed
 > **Kind:** deferred-feature
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: A seat whose clock runs more than a day behind the signer shows a peer
+> as absent with the cause only in the daemon log; it heals when the clock corrects
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-21 — T8.3 (B2), operator ruling D-d on N23 (2026-10-18)
 
 T8.3 makes `verify_cert` refuse a member cert whose `not_after` is more than

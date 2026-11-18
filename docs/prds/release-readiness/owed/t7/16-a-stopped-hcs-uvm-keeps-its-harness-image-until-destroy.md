@@ -3,6 +3,12 @@
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: On a Windows seat, a UVM that stops on its own (a guest reset) keeps
+> its row ACTIVE and its harness image held, so relaunching the recipe is refused "in use" until
+> an explicit destroy or the wall clock; a destroy releases everything. The missing arm is still
+> noted in the code (`crates/proxenos-sandbox/src/backend/windows_uvm_supervisor_task.rs:207-210`,
+> `:272-279`). Windows is source-only with no beta testers; it sits beside t6/04 and future/0090
+> (T6's successor phase) (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-20 — the harness-image build (PR A), its HCS live legs on mjolnir; filed on the release-readiness arbiter's away-mode ruling the same day, not the operator's (paraphrased: file it, don't build it)
 
 ## The gap

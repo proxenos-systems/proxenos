@@ -3,7 +3,7 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
-> **Blocking:** None (the arbiter's default; not an operator ruling, and the operator may set it).
+> **Blocking:** None (the arbiter's default; not an operator ruling, and the operator may set it). (kept by rr-owed-bulk-1117-1)
 > **Filed:** 2026-11-16 — rr-join-r2, from #857's delta review (finding 4), on the arbiter's ruling; number assigned by proxenos-cf
 
 ## The gap

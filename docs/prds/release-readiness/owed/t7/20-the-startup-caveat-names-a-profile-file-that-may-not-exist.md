@@ -3,6 +3,12 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** second-opinion
+> **Blocking:** after 1.0: With `[sandbox] allow_container` set on a host that restricts user
+> namespaces, the startup caveat prints an `install` line for `<state_dir>/apparmor/proxd` (an
+> unquoted placeholder) even where no such file exists (an external proxd, a custom state dir), so
+> the line fails as printed; the create-failure hint names the right file. Text unchanged at
+> `crates/proxenos-sandbox/src/backend/host_posture.rs:151-160`. The fix is a wording change for
+> the operator (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-21 — release-readiness 0278, review round 1 (the medium fixer; the operator's ruling of 2026-10-21, paraphrased: file it as owed)
 
 ## The gap

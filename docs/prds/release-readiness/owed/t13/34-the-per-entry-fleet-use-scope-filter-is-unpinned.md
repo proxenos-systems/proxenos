@@ -3,6 +3,9 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
+> **Blocking:** None: Nothing: the filter cannot drop an entry while `fleet_use_patterns` has no
+> production writer; the pin is owed with the first writer, which the item names as its trigger
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-30 — rr-endpoint-503 (future/0194), the splice re-proof of #786 at the `Any`-alias head; filed per the arbiter's ruling of 2026-10-30; number reserved by proxenos-cf
 
 ## The gap

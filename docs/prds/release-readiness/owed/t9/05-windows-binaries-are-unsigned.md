@@ -2,6 +2,10 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
+> **Blocking:** Gate RELEASE (T9): A Windows user who installs a public release can have Defender
+> kill or quarantine the helper (and `proxenos-ssh.exe`), so the HCS tier stops with no Proxenos
+> error. The item's own `## Gate` section and the track table (`README.md:308`) already say
+> RELEASE only; this row keeps that (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-20 — the harness-image HCS measurement (mjolnir); filed by the release-readiness coordinator on the operator's ruling the same day (paraphrased: file it, Gate RELEASE only, not BETA or earlier testing; the operator's next priority after the Apple account moves to the PBC team id)
 
 ## The gap

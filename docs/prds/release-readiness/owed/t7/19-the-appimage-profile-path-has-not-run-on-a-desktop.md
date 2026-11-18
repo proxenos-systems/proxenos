@@ -2,6 +2,12 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** cost
+> **Blocking:** Gate RELEASE (T7's 0278 batch; REL-9; the run uses REL-5's release AppImage): The
+> AppImage's own profile path (the app's `deploy_bundled_copies`, the two printed lines, a
+> container create) has never run on a desktop, and Ubuntu 24.04's `abi <abi/4.0>` parse is
+> unmeasured; a public Ubuntu desktop user who opts into the container tier would be the first to
+> run it. The item's body already says "before release". No desktop run is recorded under
+> `docs/prds/release-readiness/results/` (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-21 — release-readiness 0278 (the operator's ruling of 2026-10-21, paraphrased: check the extracted CI AppImage now, and owe one desktop run before release)
 
 ## The gap
