@@ -8,7 +8,8 @@
 //! issued by, a sealed session, under the same lock hold as its store insert
 //! and its audit row. The table pins the refusal per path; the `*_holds_*`
 //! tests pin the hold: a seal cannot land while a mint is between its check
-//! and its row.
+//! and its row; `a_close_whose_snapshot_read_fails_still_seals_its_session`
+//! pins the seal before the snapshot.
 
 use crate::engine::{open_engine, seed_user_session};
 use proxenos_audit::{
@@ -190,6 +191,10 @@ async fn row_count(store: &Store) -> i64 {
 
 #[tokio::test]
 async fn a_sealed_session_mints_nothing_on_any_path() {
+    // Every row runs and each failing row is named, so a broken path shows
+    // every row it opens (`instantiate` mints through `issue_from_template`),
+    // not only the table's first.
+    let mut failures: Vec<String> = Vec::new();
     for (i, r) in TABLE.iter().enumerate() {
         let (_tmp, store, engine) = open_engine().await;
         let (user, sealed) = seed_user_session(store.pool()).await;
@@ -213,21 +218,109 @@ async fn a_sealed_session_mints_nothing_on_any_path() {
         // The attenuate path's own parent is one row.
         let parent_rows = matches!(r.path, Path::Attenuate) as i64;
         let after = row_count(&store).await - parent_rows;
-        if r.refused {
-            assert!(
-                matches!(got, Err(CapabilityError::NotAuthorized)),
-                "row {i} ({:?}): refused NotAuthorized, got {got:?}",
-                r.path
-            );
-            assert_eq!(
-                after, before,
-                "row {i} ({:?}): a refusal writes no row",
-                r.path
-            );
+        let failed = if r.refused {
+            if !matches!(got, Err(CapabilityError::NotAuthorized)) {
+                Some(format!("refused NotAuthorized, got {got:?}"))
+            } else if after != before {
+                Some(format!("a refusal writes no row, wrote {}", after - before))
+            } else {
+                None
+            }
+        } else if got.is_err() {
+            Some(format!("minted, got {got:?}"))
+        } else if after != before + 1 {
+            Some(format!("one row, wrote {}", after - before))
         } else {
-            assert!(got.is_ok(), "row {i} ({:?}): minted, got {got:?}", r.path);
-            assert_eq!(after, before + 1, "row {i} ({:?}): one row", r.path);
+            None
+        };
+        if let Some(why) = failed {
+            failures.push(format!("row {i} ({:?}): {why}", r.path));
         }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} failing row(s):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+/// The seal comes before the snapshot. Inside the close's write guard that
+/// order shows only when the snapshot read fails: sealed first, the failed
+/// close still leaves its session sealed (fails closed); sealed after, the
+/// close returns before its seal and the session still mints. The read is
+/// failed from the test side, by renaming the `capabilities` table across
+/// the close; the name is restored before any mint.
+#[tokio::test]
+async fn a_close_whose_snapshot_read_fails_still_seals_its_session() {
+    let (_tmp, store, engine) = open_engine().await;
+    let (user, sealed) = seed_user_session(store.pool()).await;
+    let (_, live) = seed_user_session(store.pool()).await;
+
+    sqlx::query("ALTER TABLE capabilities RENAME TO capabilities_aside")
+        .execute(store.pool())
+        .await
+        .unwrap();
+    let closed = engine
+        .revoke_session_capabilities(sealed, "client_disconnect")
+        .await;
+    sqlx::query("ALTER TABLE capabilities_aside RENAME TO capabilities")
+        .execute(store.pool())
+        .await
+        .unwrap();
+
+    // The session holds nothing, so the close's one `capabilities` query is
+    // its snapshot (`list_by_session`): this error is that read's.
+    assert!(
+        matches!(
+            &closed,
+            Err(CapabilityError::Storage(e)) if e.to_string().contains("no such table: capabilities")
+        ),
+        "the close fails at its snapshot read, got {closed:?}"
+    );
+
+    // The table answers again: a live session still mints, so each refusal
+    // below is the seal's, not the store's.
+    let before = row_count(&store).await;
+    mint(
+        &engine,
+        &store,
+        Path::Issue,
+        CapabilityBinding::Session(live),
+        user,
+        live,
+    )
+    .await
+    .expect("a live session mints after the restore");
+    assert_eq!(row_count(&store).await, before + 1, "the restored table");
+
+    for path in [
+        Path::Issue,
+        Path::IssueFromTemplate,
+        Path::Attenuate,
+        Path::Instantiate,
+    ] {
+        let before = row_count(&store).await;
+        let got = mint(
+            &engine,
+            &store,
+            path,
+            CapabilityBinding::Session(sealed),
+            user,
+            sealed,
+        )
+        .await;
+        // The attenuate path's own parent is one row.
+        let parent_rows = matches!(path, Path::Attenuate) as i64;
+        assert!(
+            matches!(got, Err(CapabilityError::NotAuthorized)),
+            "{path:?}: the failed close left its session sealed, got {got:?}"
+        );
+        assert_eq!(
+            row_count(&store).await - parent_rows,
+            before,
+            "{path:?}: a refusal writes no row"
+        );
     }
 }
 
