@@ -5285,7 +5285,8 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
 - **owed/release-readiness/t9/49 — a relay entry's address, name and region pass one input rule at every door before a person sees them**
   - **What shipped** (0e2417a3, f0c473f5, 257218d8, 64c0c14c, 16fdae4b, 0dd2eb22, 92b76ea0,
     5ee19801; the review round's c45fa904, 1f237c5d, 84cb419e, d8a93fc2, ad57763d; the second
-    cross-model round's c93375a5, a2637c29, 99a309cc; the third's b57e4828, 73ac0788):
+    cross-model round's c93375a5, a2637c29, 99a309cc; the third's b57e4828, 73ac0788; the fourth's
+    0e505f42):
     `proxenos_mesh_cert::relay_set_input_errors`, one set rule every door calls. Each entry
     passes the input rule, `relay_entry_input_error`: the address must already be in the URL
     parser's canonical spelling (or that less a bare final `/`), so it is ASCII and its host is
@@ -5307,7 +5308,7 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
     the name and region, and of the address apart from a doubled `https://` prefix the field
     drops (rr-relayinputs2-prefill-1), reaches the rule as typed, only an empty region reading
     as absent; its preview shows no rows for a set the rule refuses, and Compose sends only the
-    draft its shown preview judged) and the spike's
+    draft its shown preview judged, never while a preview check is in flight) and the spike's
     `mesh-root compose-request`. Verification (`parse_relay_entries`) is unchanged: an
     already-signed entry keeps its meaning, now also as a property over entries signed outside
     the rule (1f237c5d). A grants-side table pins that the accepted host equals
@@ -5445,6 +5446,21 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
     arbiter's re-application. The pane's wiring to the predicate (the hidden slot, the
     "checking the changes" title, the send) is read, not tested: the app has no component
     harness. 73ac0788 changes text only (the shim's contract), so it has no splice.
+  - **The fourth cross-model round, proved to discriminate** (triage
+    rr-862-codex-delta4-triage-1). Its three findings had one cause, the compose dialog not
+    knowing a check was in flight: undoing an edit during a pending check re-enabled Compose
+    (this PR's own gap, from b57e4828); the earlier reply's members, epoch and fingerprint stayed
+    visible during a newer check; and a failed reply's error stayed up during the retry, under the
+    wrong title (both since #65). K1 at 0e505f42: Compose is off while any preview request is in
+    flight (`composeReady`'s `inFlight`), only the latest request's reply is shown, and every value
+    drawn from an earlier reply is hidden during a newer check, its slot kept. Vitest, not
+    panoptest (frozen first, the arbiter re-applying the patch, raw outputs kept): control 29 / 29
+    passed; K1 (the `inFlight` clause dropped) 1 / 29 failed, at `tests/relayModel.test.ts:285`,
+    as frozen, its spliced file hashing as the arbiter's re-application. The pane's wiring (the
+    two sequence states, which lines take the hidden class, the title, the click guard) is read,
+    not tested, as for J1. The fifth round is the last outside round (rr-862-stop-rule-1); after
+    it, only findings that can change what is composed or signed are fixed, and the certified
+    review runs once the outside rounds end (rr-862-review-timing-1).
   - **Measured, not assumed** the parser's behaviour on the spike's look-alike and invisible
     characters (a table through the mint path before any code); the two installed snapshots
     readable without ssh, each carrying one relay that passes (rr-relay-inputs-stepr-1); the
@@ -5458,7 +5474,9 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
     key, or with a wrongly typed one, is refused by Swift's decoder without its position (owed
     t9/65). The shim's out-param overlap refusal compares addresses only: a native caller that
     reaches one object at two addresses (mapped twice) is not detected, a stated limit of the
-    export's contract (73ac0788); the phone passes three independent locals.
+    export's contract (73ac0788); the phone passes three independent locals. An idle compose
+    dialog's preview is not refreshed, so its installed epoch can lag the daemon's; Compose re-reads
+    a fresh baseline, and the phone's diff is the gate (since #65).
   - **The sweep** (`scripts/prose-grep.sh` for `relay_url_canonical`, `canonical-form`,
     `canonical form`, `mint rules`, `what mint enforces`, `as mint enforces`, `mirrors mint`,
     `mint-time validation` over `crates/ docs/ app/ ios/ spikes/`): the relay error docs in
