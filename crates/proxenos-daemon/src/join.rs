@@ -97,10 +97,22 @@ pub fn exclude(state_dir: &Path) -> Result<Exclusion> {
     // An older daemon holds only `daemon.lock`: an existing one is probed
     // (taken, released) before preparing, so a busy refusal changes nothing.
     // Not held: Windows custody's refusal path probes the same file.
-    if std::fs::symlink_metadata(state_dir.join("daemon.lock")).is_ok() {
+    // Only an answer of "absent" skips the probe: any other (a permission
+    // error included) probes, and refuses before preparing if it fails.
+    if !std::fs::symlink_metadata(state_dir.join("daemon.lock"))
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        let lock = state_dir.join("daemon.lock");
         drop(
-            proxenos_store::StateLock::acquire(state_dir)
-                .map_err(|e| lock_failure(e, state_dir))?,
+            proxenos_store::StateLock::acquire(state_dir).map_err(|e| match e {
+                proxenos_store::StoreError::AlreadyLocked => lock_failure(e, state_dir),
+                other => anyhow::Error::new(other).context(format!(
+                    "could not open {} to check for a running daemon, so nothing was changed: \
+                     the account must be able to open it (was the state directory's permission \
+                     changed?)",
+                    lock.display()
+                )),
+            })?,
         );
     }
     proxenos_store::prepare_state_dir(&early)

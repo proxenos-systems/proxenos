@@ -539,6 +539,45 @@ fn a_holder_of_daemon_lock_alone_is_refused_before_any_change() {
     assert_eq!(tree(&rig.state_dir), before);
 }
 
+/// 8a: when `daemon.lock` cannot even be looked up (the state directory
+/// lost its search permission), join and leave do not take that for
+/// "absent": they refuse, naming `daemon.lock`, before preparing, so an
+/// older daemon holding it alone keeps the directory as it was.
+#[cfg(unix)]
+#[test]
+fn an_unsearchable_state_dir_is_refused_before_any_change() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode_of = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    let rig = Rig::new();
+    let root = rig.root_pub();
+    let _older = proxenos_store::StateLock::acquire(&rig.state_dir).unwrap();
+    std::fs::set_permissions(&rig.state_dir, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let run = run_join(
+        &rig,
+        &block(&root, &rig.plain_snapshot(), ""),
+        Some(&fp(&root)),
+        None,
+    );
+    let after_join = mode_of(&rig.state_dir);
+    let left = leave(&rig.state_dir, &mut Vec::new());
+    let after_leave = mode_of(&rig.state_dir);
+    // Restored before asserting, so the rig's directory can be removed.
+    std::fs::set_permissions(&rig.state_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(after_join, 0o600, "join changed the mode before refusing");
+    assert_eq!(after_leave, 0o600, "leave changed the mode before refusing");
+    let lock = rig.state_dir.join("daemon.lock").display().to_string();
+    let join_err = err_text(&run);
+    assert!(
+        join_err.contains("could not open") && join_err.contains(&lock),
+        "{join_err}"
+    );
+    let leave_err = format!("{:#}", left.unwrap_err());
+    assert!(
+        leave_err.contains("could not open") && leave_err.contains(&lock),
+        "{leave_err}"
+    );
+}
+
 /// Leave removes exactly what the join installed: the keys, the identity
 /// file and config.toml stay, and it says the [mesh] table must go.
 #[test]
