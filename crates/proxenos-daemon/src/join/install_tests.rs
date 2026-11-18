@@ -524,6 +524,43 @@ fn a_record_without_a_whole_root_and_endpoint_is_not_the_joins() {
         "{err}"
     );
     assert_eq!(tree(&rig.state_dir), before);
+    std::fs::remove_file(&paths.record).unwrap();
+
+    // Each half of the shape check on its own (rr-856-sr2a-1).
+    let shaped = |root: &str, endpoint: &str| {
+        format!(
+            r#"{{"version":1,"state":"installing","root_pub_hex":"{root}","endpoint_id_hex":"{endpoint}","record_temp":"mesh/join-install.json.tmp","files":[{{"path":"mesh/root-pub.sec1","temp":"mesh/root-pub.sec1.join-tmp"}},{{"path":"mesh/snapshot.bin","temp":"mesh/snapshot.bin.join-tmp"}}]}}"#
+        )
+    };
+    let mine = proxenos_types::hex(&rig.me.endpoint_id);
+    let whole_root = proxenos_types::hex(&rig.root_pub());
+    // the root half, lone-temp path: THIS machine's endpoint, an empty root
+    std::fs::write(&paths.record_temp, shaped("", &mine)).unwrap();
+    let err = format!("{:#}", leave_here(&paths).unwrap_err());
+    assert!(err.contains("has no join record"), "{err}");
+    assert!(
+        paths.record_temp.exists(),
+        "a temp with no root was deleted"
+    );
+    std::fs::remove_file(&paths.record_temp).unwrap();
+    // the root half, record path: a whole endpoint, a short root
+    std::fs::write(&paths.record, shaped("04abcd", &mine)).unwrap();
+    let before = tree(&rig.state_dir);
+    let err = format!("{:#}", leave_here(&paths).unwrap_err());
+    assert!(
+        err.contains("root key or endpoint id is malformed"),
+        "root half: {err}"
+    );
+    assert_eq!(tree(&rig.state_dir), before);
+    // the endpoint half: a whole root, a short endpoint, this machine's key present
+    std::fs::write(&paths.record, shaped(&whole_root, "abcd")).unwrap();
+    let before = tree(&rig.state_dir);
+    let err = format!("{:#}", leave_here(&paths).unwrap_err());
+    assert!(
+        err.contains("root key or endpoint id is malformed"),
+        "endpoint half: {err}"
+    );
+    assert_eq!(tree(&rig.state_dir), before);
 }
 
 /// 2b: a temp beside the record is the join's only if it names the record's

@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-856-sr2a-1 | 2026-11-17 | Arbiter: the leave record-shape pin covers each half of its check on its own (a record with a short root, and one with a short endpoint, each refused by the shape sentence; a lone temp naming this machine with no root is kept), after a proof showed the pin held only the two halves together. Provisional pending the review round. |
 | rr-localnet-invariant-1 | 2026-11-17 | Operator: on macOS, a Mac on a mesh with no relay also needs proxd's Local Network permission; the mesh invariant says so, and the guide and the printed Mac comment tell a person to choose Allow. [§](#rr-localnet-invariant-1--the-local-network-permission-in-the-mesh-invariant) |
 | rr-join-j2-strings-3 | 2026-11-16 | Spent. Operator: approved, as written, the one line `proxd join` prints when it ignores a coordinator named in the join block because the snapshot signs no relay. |
 | rr-join-j2-strings-2 | 2026-11-16 | Spent. Operator: approved the no-relay lines' strings delta as listed, the changed other-machines comment included. |
