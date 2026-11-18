@@ -6,8 +6,7 @@
 > younger than 3 days (a resolve that skips the setting, or a hand edit) and only review would
 > catch it; a lockfile line carries no date, and the frontend's packages ship inside the desktop
 > app. Once the repository is public, such a PR can come from outside the team. Cargo's twin
-> already runs on every PR. A judgment call: no gate criterion names it; `after 1.0` is the
-> alternative (rr-owed-gates-1117-1).
+> already runs on every PR. No gate criterion names it (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-21 — rr-advisories builder (advisories signed-autofix PR), by the operator ruling of 2026-10-21
 
 ## The gap

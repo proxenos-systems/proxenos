@@ -5,8 +5,8 @@
 > **Owed-because:** later-phase
 > **Blocking:** after 1.0: If the `sandbox.created` append fails and the guest's hello lands in
 > the short window before the forfeit, a sandbox reported failed briefly holds a live channel and
-> may have been sent its credentials; it has no egress, and no caller holds its id
-> (rr-owed-bulk-1117-1).
+> may have been sent its credentials; it has no egress, and no caller holds its id; t11/09 is the
+> case where the forfeit never happens, on Firecracker (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-29 — PR #773's narrow delta review (`/review f9878d74.. medium fable`, finding at native_linux.rs:1047); arbiter ruling rr-t11-07-10; number claimed by proxenos-cf
 
 ## The gap

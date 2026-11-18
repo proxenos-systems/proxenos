@@ -3,7 +3,7 @@
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** cost
-> **Blocking:** Gate RELEASE (T13: the tracks table names this item in T13's row, README.md:302;
+> **Blocking:** Gate RELEASE (T13: the tracks table names this item in T13's row, README.md:312;
 > its fate under REL-9): A laptop seat that changes networks can lose the whole mesh (no ssh dial,
 > no fleet inference, no fleet view) until someone restarts proxd; the item's Filed line records
 > it as a public-release blocker (rr-owed-gates-1117-1).

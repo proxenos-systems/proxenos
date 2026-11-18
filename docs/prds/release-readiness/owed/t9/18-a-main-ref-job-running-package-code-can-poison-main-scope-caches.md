@@ -5,9 +5,8 @@
 > **Blocking:** Gate RELEASE (REL-5): Package code that runs in a main-ref job (a test dependency,
 > a vite plugin) can plant a cache entry, and the tag's signing jobs restore caches with no
 > restriction (`.github/workflows/release.yml:281`, `:543`, rust-cache with no `with:`), so code
-> that is not part of the shipped build could reach a signed DMG or AppImage. This reading goes
-> past the item's text, which names `ci.yml`; if it is not accepted, `after 1.0`. See Noticed 1
-> and Not checked 1 (rr-owed-gates-1117-1).
+> that is not part of the shipped build could reach a signed DMG or AppImage. The item's text
+> names `ci.yml`; the release jobs are the reach it does not name (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-21 — rr-advisories builder (advisories signed-autofix PR), from #717's delta review, by the operator ruling of 2026-10-21
 
 ## The gap

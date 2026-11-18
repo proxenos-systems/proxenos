@@ -63,6 +63,6 @@
 - **Decided by:** operator, first-hand in the arbiter's tab
 - **Status:** in force
 - **Question:** Approve the owed items the triage newly gave a gating value: 28 at Gate RELEASE and 4 at before public launch?
-- **Decision:** Approved as proposed. Owed t13/27 is settled by rr-owed-t13-27-1117-1.
+- **Decision:** Approved as proposed. Owed t13/27 is settled by rr-owed-t13-27-1117-1. Of the 32, 31 carry a Blocking line from the PR that lands this; the 32nd, owed t13/11, is one of the ten items left to a separate verification lane.
 - **Why:** None given beyond the decision.
 - **Supersedes:** none
