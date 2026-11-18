@@ -451,10 +451,13 @@ fn an_operator_placed_snapshot_is_never_adopted_or_removed() {
     assert_eq!(tree(&rig.state_dir), before);
     let err = leave(&rig.state_dir, &mut Vec::new()).unwrap_err();
     assert!(format!("{err:#}").contains("has no join record"), "{err:#}");
+    // Nothing is proved the join's: no file is named for deletion (it is the
+    // person's own snapshot).
     assert!(
-        format!("{err:#}").contains("delete"),
-        "names the by-hand removal"
+        format!("{err:#}").contains("Nothing here is proved to be this join's"),
+        "{err:#}"
     );
+    assert!(!format!("{err:#}").contains(" delete "), "{err:#}");
     assert_eq!(tree(&rig.state_dir), before);
 
     // A root placed by hand is the root refusal, and leave keeps it too.
@@ -654,7 +657,25 @@ fn leave_refuses_files_the_join_does_not_own() {
         let before = tree(&rig.state_dir);
         let err = format!("{:#}", leave(&rig.state_dir, &mut Vec::new()).unwrap_err());
         assert!(err.contains(want), "want {want:?}, got {err}");
-        assert!(err.contains("To remove them by hand"), "{err}");
+        // The by-hand text names what is proved the join's, never the
+        // file this case disowns.
+        assert!(
+            err.contains("To remove what is proved to be this join's"),
+            "{err}"
+        );
+        let disowned = if want.contains("is not the root key") {
+            "root-pub.sec1"
+        } else {
+            "snapshot.bin"
+        };
+        let listed = err.split_once(" delete ").unwrap().1;
+        let listed = listed.split(". Then").next().unwrap();
+        assert!(
+            !listed
+                .split(", ")
+                .any(|p| p == rig.path(disowned).display().to_string()),
+            "told to delete the disowned {disowned}: {err}"
+        );
         assert_eq!(tree(&rig.state_dir), before, "{want}");
     }
 }

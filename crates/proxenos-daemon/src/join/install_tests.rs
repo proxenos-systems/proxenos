@@ -115,7 +115,10 @@ fn a_join_stopped_at_any_point_is_refused_again_and_cleaned_by_leave() {
                 err.contains("does not show the join placed it"),
                 "{point:?}: {err}"
             );
-            assert!(err.contains("To remove them by hand"), "{point:?}: {err}");
+            assert!(
+                err.contains("If the join placed it: To remove what is proved to be this join's"),
+                "{point:?}: {err}"
+            );
             assert_eq!(
                 tree(&rig.state_dir),
                 before,
@@ -366,13 +369,12 @@ fn leave_keeps_a_destination_the_join_did_not_link() {
         // Both ways, and the "another program" way never names the file kept.
         let (joins, other) = err.split_once("If another program placed it:").unwrap();
         assert!(
-            joins.contains("If the join placed it: To remove them by hand"),
+            joins.contains("If the join placed it: To remove what is proved to be this join's"),
             "{name}: {err}"
         );
         assert!(other.contains("keep it"), "{name}: {err}");
-        let listed = other.rsplit_once('(').unwrap().1.trim_end_matches(')');
         assert!(
-            !listed.split(", ").any(|p| p == dest.display().to_string()),
+            !named(other).contains(&dest.display().to_string()),
             "{name}: told to delete a file that may be another program's: {other}"
         );
         assert!(other.contains(RECORD_FILE), "{name}: {other}");
@@ -560,7 +562,11 @@ fn leave_refuses_a_record_that_is_not_this_machines() {
     let before = tree(&rig.state_dir);
     let err = format!("{:#}", leave_here(&paths).unwrap_err());
     assert!(err.contains("names a different endpoint id"), "{err}");
-    assert!(err.contains("To remove them by hand"), "{err}");
+    assert!(
+        err.contains("Nothing here is proved to be this join's"),
+        "{err}"
+    );
+    assert!(named(&err).is_empty(), "{err}");
     assert_eq!(tree(&rig.state_dir), before);
 }
 
@@ -575,7 +581,11 @@ fn leave_refuses_when_this_machines_key_cannot_be_read() {
     let before = tree(&rig.state_dir);
     let err = format!("{:#}", leave_here(&paths).unwrap_err());
     assert!(err.contains("could not be read"), "{err}");
-    assert!(err.contains("To remove them by hand"), "{err}");
+    assert!(
+        err.contains("Nothing here is proved to be this join's"),
+        "{err}"
+    );
+    assert!(named(&err).is_empty(), "{err}");
     assert_eq!(tree(&rig.state_dir), before);
 }
 
@@ -665,4 +675,49 @@ fn leave_never_follows_a_link_at_any_name() {
         assert!(err.contains("is not a regular file"), "{case}: {err}");
         assert_eq!(tree(&rig.state_dir), before, "{case}");
     }
+}
+
+/// The files a by-hand text names for deletion (after its first " delete ",
+/// up to the [mesh] sentence), whole paths; none when it names none.
+fn named(text: &str) -> Vec<String> {
+    let Some((_, list)) = text.split_once(" delete ") else {
+        return Vec::new();
+    };
+    let list = list.split(". Then").next().unwrap();
+    let list = list.split(". If another program").next().unwrap();
+    list.split(", ").map(str::to_string).collect()
+}
+
+/// 10: the by-hand text names only files proved to be the join's. With the
+/// root linked but not yet marked (the join stopped there) and a snapshot
+/// another program supplied, "If the join placed it" names the root, the
+/// record and the root's temp, and never that snapshot.
+#[test]
+fn by_hand_names_only_the_joins_proved_files() {
+    let rig = Rig::new();
+    install_stopping(&rig, Some(Point::RootLinked), &mut real_link).unwrap_err();
+    let paths = Paths::new(&rig.state_dir);
+    std::fs::write(&paths.snapshot, b"another program's").unwrap();
+    let before = tree(&rig.state_dir);
+    let err = format!("{:#}", leave_here(&paths).unwrap_err());
+    let (joins, other) = err.split_once("If another program placed it:").unwrap();
+    let joins = named(joins.split_once("If the join placed it:").unwrap().1);
+    let mut want = vec![
+        paths.record.display().to_string(),
+        rig.path(ROOT_TEMP).display().to_string(),
+        paths.root.display().to_string(),
+    ];
+    want.sort();
+    let mut got = joins.clone();
+    got.sort();
+    assert_eq!(got, want, "{err}");
+    assert!(
+        !named(other).contains(&paths.root.display().to_string()),
+        "{other}"
+    );
+    assert!(
+        !named(other).contains(&paths.snapshot.display().to_string()),
+        "{other}"
+    );
+    assert_eq!(tree(&rig.state_dir), before);
 }

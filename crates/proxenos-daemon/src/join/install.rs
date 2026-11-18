@@ -215,18 +215,27 @@ impl Paths {
         }
     }
 
-    /// The by-hand removal, for every refusal that leaves it to the person.
-    pub fn by_hand(&self) -> String {
+    /// The by-hand removal, for every refusal that leaves it to the person:
+    /// it names only `proved` files (proved to be this join's), or none.
+    pub fn by_hand(&self, proved: &[&PathBuf]) -> String {
+        if proved.is_empty() {
+            return "Nothing here is proved to be this join's, so no file is named for removal: \
+                    with the daemon stopped, check each file under the mesh directory yourself \
+                    before removing any"
+                .to_string();
+        }
+        let list: Vec<String> = proved.iter().map(|p| p.display().to_string()).collect();
+        let mesh = if proved
+            .iter()
+            .any(|p| **p == self.root || **p == self.snapshot)
+        {
+            ". Then remove the [mesh] table from config.toml, or the daemon will not start"
+        } else {
+            ""
+        };
         format!(
-            "To remove them by hand, keep the daemon stopped and delete {} and {} (and {}, {}, \
-             {} or {} if present). Then remove the [mesh] table from config.toml, or the \
-             daemon will not start",
-            self.root.display(),
-            self.snapshot.display(),
-            self.record.display(),
-            self.record_temp.display(),
-            self.root_temp.display(),
-            self.snapshot_temp.display()
+            "To remove what is proved to be this join's, keep the daemon stopped and delete {}{mesh}",
+            list.join(", ")
         )
     }
 }
@@ -550,7 +559,7 @@ pub fn leave(
             "this machine has no join record ({} is absent), so `proxd leave` cannot tell which \
              trust files a join installed, and removes nothing. {}",
             paths.record.display(),
-            paths.by_hand()
+            paths.by_hand(&[])
         );
     };
     let record = parse_record(&bytes)
@@ -560,7 +569,7 @@ pub fn leave(
                 paths.record.display()
             )
         })
-        .with_context(|| format!("`proxd leave` removes nothing. {}", paths.by_hand()))?;
+        .with_context(|| format!("`proxd leave` removes nothing. {}", paths.by_hand(&[])))?;
     let root = decode_hex(&record.root_pub_hex)
         .filter(|r| r.len() == 65)
         .context("the join record's root key is malformed")?;
@@ -572,14 +581,14 @@ pub fn leave(
              whether {} is this machine's join record, and removes nothing. {}",
             paths.transport_key.display(),
             paths.record.display(),
-            paths.by_hand()
+            paths.by_hand(&[])
         ),
         Some(mine) if mine != record.endpoint_id_hex => bail!(
             "{} names a different endpoint id from this machine's transport key (it may be \
              another machine's record, or this machine's key was replaced after the join), so \
              `proxd leave` removes nothing. {}",
             paths.record.display(),
-            paths.by_hand()
+            paths.by_hand(&[])
         ),
         Some(_) => {}
     }
@@ -614,71 +623,73 @@ pub fn leave(
         return Err(foreign_temp(&paths.root_temp));
     }
     if let Some(bytes) = read_in_custody(&paths.snapshot_temp)?
-        && !verifies_under(&bytes, &root, now_unix, policy)
+        && verify_under(&bytes, &root, now_unix, policy).is_err()
     {
         return Err(foreign_temp(&paths.snapshot_temp));
     }
 
-    // A destination the record does not mark as linked by this join is not
-    // proven the join's, whatever it holds: the whole leave refuses first.
-    for (dest, file) in [
-        (&paths.root, &record.files[0]),
-        (&paths.snapshot, &record.files[1]),
-    ] {
-        if !file.linked && exists(dest)? {
-            // The join's own files, whoever placed `dest`: its marked
-            // destinations, its record and its temporary names.
-            let own: Vec<String> = [
-                (&paths.root, record.files[0].linked),
-                (&paths.snapshot, record.files[1].linked),
-            ]
-            .into_iter()
-            .filter(|(_, linked)| *linked)
-            .map(|(p, _)| p)
-            .chain([
-                &paths.record,
-                &paths.record_temp,
-                &paths.root_temp,
-                &paths.snapshot_temp,
-            ])
-            .map(|p| p.display().to_string())
-            .collect();
-            bail!(
-                "{} is present, but this machine's join record does not show the join placed it \
-                 (the join may have stopped just after placing it, or another program wrote it), \
-                 so `proxd leave` removes nothing. If the join placed it: {}. If another program \
-                 placed it: keep it, and with the daemon stopped delete only the join's own files \
-                 that are present ({})",
-                dest.display(),
-                paths.by_hand(),
-                own.join(", ")
-            );
+    // What is proved the join's so far: its record, and each temp present
+    // (checked above); then each MARKED destination that passes its check.
+    let mut proved: Vec<&PathBuf> = vec![&paths.record];
+    for temp in [&paths.record_temp, &paths.root_temp, &paths.snapshot_temp] {
+        if exists(temp)? {
+            proved.push(temp);
         }
     }
+    let root_now = read_in_custody(&paths.root)?;
+    let snapshot_now = read_in_custody(&paths.snapshot)?;
+    let snapshot_check = snapshot_now
+        .as_ref()
+        .map(|b| verify_under(b, &root, now_unix, policy));
+    let root_owned = record.files[0].linked && root_now.as_ref().is_some_and(|b| *b == root);
+    let snapshot_owned =
+        record.files[1].linked && snapshot_check.as_ref().is_some_and(|c| c.is_ok());
+    if root_owned {
+        proved.push(&paths.root);
+    }
+    if snapshot_owned {
+        proved.push(&paths.snapshot);
+    }
 
-    if let Some(installed) = read_in_custody(&paths.root)?
-        && installed != root
-    {
+    if record.files[0].linked && root_now.is_some() && !root_owned {
         bail!(
             "{} is not the root key this machine's join installed (its bytes differ), so \
              `proxd leave` removes nothing. {}",
             paths.root.display(),
-            paths.by_hand()
+            paths.by_hand(&proved)
         );
     }
-    if let Some(snapshot) = read_in_custody(&paths.snapshot)? {
-        let verified =
-            <proxenos_mesh_cert::SignedSnapshot as prost::Message>::decode(snapshot.as_slice())
-                .map_err(|_| proxenos_mesh_cert::CertError::BadPayload)
-                .and_then(|s| {
-                    proxenos_mesh_cert::AuthorizedSet::from_snapshot(&s, &root, now_unix, policy)
-                });
-        if let Err(e) = verified {
+    if let Some(Err(e)) = &snapshot_check
+        && record.files[1].linked
+    {
+        bail!(
+            "{} does not verify under the root key this machine's join installed ({e}), so \
+             it may not be the join's and `proxd leave` removes nothing. {}",
+            paths.snapshot.display(),
+            paths.by_hand(&proved)
+        );
+    }
+
+    // A destination the record does not mark as linked by this join is not
+    // proven the join's, whatever it holds: the whole leave refuses first.
+    for (dest, linked, present) in [
+        (&paths.root, record.files[0].linked, root_now.is_some()),
+        (
+            &paths.snapshot,
+            record.files[1].linked,
+            snapshot_now.is_some(),
+        ),
+    ] {
+        if !linked && present {
+            let with_dest: Vec<&PathBuf> = proved.iter().copied().chain([dest]).collect();
             bail!(
-                "{} does not verify under the root key this machine's join installed ({e}), so \
-                 it may not be the join's and `proxd leave` removes nothing. {}",
-                paths.snapshot.display(),
-                paths.by_hand()
+                "{} is present, but this machine's join record does not show the join placed it \
+                 (the join may have stopped just after placing it, or another program wrote it), \
+                 so `proxd leave` removes nothing. If the join placed it: {}. If another program \
+                 placed it: keep it. {}",
+                dest.display(),
+                paths.by_hand(&with_dest),
+                paths.by_hand(&proved)
             );
         }
     }
@@ -732,16 +743,17 @@ fn this_endpoint(paths: &Paths) -> Option<String> {
         .map(|k| proxenos_types::hex(&k.endpoint_id()))
 }
 
-/// Whether `bytes` is a signed snapshot that verifies under `root`.
-fn verifies_under(
+/// Whether `bytes` is a signed snapshot that verifies under `root`, and if
+/// not, why (a fixed sentence: no input is in it).
+fn verify_under(
     bytes: &[u8],
     root: &[u8],
     now_unix: u64,
     policy: proxenos_mesh_cert::VerifierPolicy,
-) -> bool {
-    <proxenos_mesh_cert::SignedSnapshot as prost::Message>::decode(bytes).is_ok_and(|s| {
-        proxenos_mesh_cert::AuthorizedSet::from_snapshot(&s, root, now_unix, policy).is_ok()
-    })
+) -> Result<(), proxenos_mesh_cert::CertError> {
+    let snapshot = <proxenos_mesh_cert::SignedSnapshot as prost::Message>::decode(bytes)
+        .map_err(|_| proxenos_mesh_cert::CertError::BadPayload)?;
+    proxenos_mesh_cert::AuthorizedSet::from_snapshot(&snapshot, root, now_unix, policy).map(|_| ())
 }
 
 /// A record this build wrote: version 1, the default destinations and temps
