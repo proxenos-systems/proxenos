@@ -5285,7 +5285,7 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
 - **owed/release-readiness/t9/49 — a relay entry's address, name and region pass one input rule at every door before a person sees them**
   - **What shipped** (0e2417a3, f0c473f5, 257218d8, 64c0c14c, 16fdae4b, 0dd2eb22, 92b76ea0,
     5ee19801; the review round's c45fa904, 1f237c5d, 84cb419e, d8a93fc2, ad57763d; the second
-    cross-model round's c93375a5, a2637c29, 99a309cc):
+    cross-model round's c93375a5, a2637c29, 99a309cc; the third's b57e4828, 73ac0788):
     `proxenos_mesh_cert::relay_set_input_errors`, one set rule every door calls. Each entry
     passes the input rule, `relay_entry_input_error`: the address must already be in the URL
     parser's canonical spelling (or that less a bare final `/`), so it is ASCII and its host is
@@ -5303,9 +5303,11 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
     duplicate checks deleted; the operator
     approved the behaviour and the shown sentence, rr-relayinputs2-c6-approve-1,
     rr-relayinputs2-string-1, rr-relay-set-rule-1), the desktop app's composer (`ceremony.rs`,
-    its private copies of the rider and of the uniqueness checks deleted; every typed byte
-    reaches the rule as typed, only an empty region reading as absent; its preview shows no
-    rows for a set the rule refuses) and the spike's
+    its private copies of the rider and of the uniqueness checks deleted; every typed byte of
+    the name and region, and of the address apart from a doubled `https://` prefix the field
+    drops (rr-relayinputs2-prefill-1), reaches the rule as typed, only an empty region reading
+    as absent; its preview shows no rows for a set the rule refuses, and Compose sends only the
+    draft its shown preview judged) and the spike's
     `mesh-root compose-request`. Verification (`parse_relay_entries`) is unchanged: an
     already-signed entry keeps its meaning, now also as a property over entries signed outside
     the rule (1f237c5d). A grants-side table pins that the accepted host equals
@@ -5433,6 +5435,16 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
     `discriminate-ios` run (rr-862-batches-ghi-1: the batch runner stopped before running it,
     `KeyError` on a control with no splice on its test, kept as `batch-console-ios.log`)
     `20261118-024109Z-85927-000000` VIOLATED, 1 / 1 passed, 0 issues.
+  - **The third cross-model round, proved to discriminate** (triage
+    rr-862-codex-delta3-triage-1). J1 at b57e4828 (Compose sends only the draft its shown
+    preview judged, `composeReady` in `relayModel.ts`), vitest, not panoptest (no registered
+    suite runs vitest; the prediction and the patch frozen with their sums before any run, the
+    arbiter re-applying the patch; raw outputs kept in the batch folder): control 28 / 28
+    passed; J1 (the draft-equality clause dropped) 2 / 28 failed, at
+    `tests/relayModel.test.ts:268` and `:279`, as frozen, its spliced file hashing as the
+    arbiter's re-application. The pane's wiring to the predicate (the hidden slot, the
+    "checking the changes" title, the send) is read, not tested: the app has no component
+    harness. 73ac0788 changes text only (the shim's contract), so it has no splice.
   - **Measured, not assumed** the parser's behaviour on the spike's look-alike and invisible
     characters (a table through the mint path before any code); the two installed snapshots
     readable without ssh, each carrying one relay that passes (rr-relay-inputs-stepr-1); the
@@ -5444,7 +5456,9 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
     non-UTF-8 argument; both refuse before anything is written (a stated limit). Its `--relay`
     value splits at the first `|`, as its usage text says. On the phone, a relay row missing a
     key, or with a wrongly typed one, is refused by Swift's decoder without its position (owed
-    t9/65).
+    t9/65). The shim's out-param overlap refusal compares addresses only: a native caller that
+    reaches one object at two addresses (mapped twice) is not detected, a stated limit of the
+    export's contract (73ac0788); the phone passes three independent locals.
   - **The sweep** (`scripts/prose-grep.sh` for `relay_url_canonical`, `canonical-form`,
     `canonical form`, `mint rules`, `what mint enforces`, `as mint enforces`, `mirrors mint`,
     `mint-time validation` over `crates/ docs/ app/ ios/ spikes/`): the relay error docs in
@@ -5476,7 +5490,10 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
     doc and header (a2637c29), the app's `normalize` doc and the `region` field's doc and
     binding (c93375a5), this item's "What shipped", the rider's amendment (P1) and the
     phone-mirror invariant (P2); rr-relay-host-profile-1's ledger paraphrase stands unedited,
-    its limits added by rr-relay-host-length-1's and rr-relay-host-hyphen-1's rows.
+    its limits added by rr-relay-host-length-1's and rr-relay-host-hyphen-1's rows. The third
+    round's sweep (`typed byte`, `as typed`, `out-params`): the one overclaim, this item's
+    "every typed byte reaches the rule as typed", now names the address field's doubled-prefix
+    drop; c93375a5's commit message, which says the same, is history.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 
