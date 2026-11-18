@@ -545,6 +545,8 @@ pub fn leave(
     paths.mesh_is_a_directory()?;
     // Every name is judged as itself first: a link (even to a valid file) or
     // a directory at any of them is not the join's, and nothing is removed.
+    // Only "absent" passes unjudged: any other lookup failure refuses, so a
+    // later read cannot follow a link this check never saw.
     for path in [
         &paths.record,
         &paths.record_temp,
@@ -553,13 +555,22 @@ pub fn leave(
         &paths.root_temp,
         &paths.snapshot_temp,
     ] {
-        if std::fs::symlink_metadata(path).is_ok_and(|m| !m.file_type().is_file()) {
-            bail!(
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if !meta.file_type().is_file() => bail!(
                 "{} is present but is not a regular file (a link or a directory), so `proxd \
                  leave` removes nothing. If it is not needed, move it away, then run `proxd \
                  leave` again",
                 path.display()
-            );
+            ),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(e).with_context(|| {
+                    format!(
+                        "could not check {}, so `proxd leave` removes nothing",
+                        path.display()
+                    )
+                });
+            }
+            _ => {}
         }
     }
     let Some(bytes) = read_in_custody(&paths.record)? else {

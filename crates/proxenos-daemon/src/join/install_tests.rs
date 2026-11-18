@@ -940,3 +940,26 @@ fn leave_never_follows_a_linked_mesh_folder() {
     assert!(err.contains("is a link or not a directory"), "{err}");
     assert_eq!(tree(&there_mesh), before);
 }
+
+/// 6: a name whose lookup fails for any reason but "absent" refuses, naming
+/// it, before anything is read or removed. The failure here is a mesh folder
+/// without search permission (the lookup and every later read fail alike);
+/// the case it guards, a lookup that fails while a later read succeeds,
+/// needs an OS fault, so this pins the refusal, not that path.
+#[cfg(unix)]
+#[test]
+fn a_name_that_cannot_be_looked_up_refuses_naming_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = Rig::new();
+    install_stopping(&rig, None, &mut real_link).unwrap();
+    let paths = Paths::new(&rig.state_dir);
+    let mesh = rig.state_dir.join("mesh");
+    std::fs::set_permissions(&mesh, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let left = leave_here(&paths);
+    // Restored before asserting, so the rig's directory can be read and removed.
+    std::fs::set_permissions(&mesh, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let err = format!("{:#}", left.unwrap_err());
+    let want = format!("could not check {}", paths.record.display());
+    assert!(err.contains(&want), "{err}");
+    assert!(paths.record.exists() && paths.root.exists() && paths.snapshot.exists());
+}
