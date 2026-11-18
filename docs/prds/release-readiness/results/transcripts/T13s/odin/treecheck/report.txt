@@ -1,0 +1,38 @@
+head 024850cbf1668655c44e17f4d3e847180e78a39b: 5605 tracked paths; odin: 5572 listed outside the exclusions
+MISSING 33
+  .claude/hooks/git-destructive-guard.py  want=('100755', 'd7d865111d087d803de6a51860f1f135db8d476c') have=None
+  .claude/hooks/orphan-process-report.py  want=('100755', 'cf2c3769e9845fe442e3dc176091a9f971163c50') have=None
+  .claude/hooks/prose-grep-warn.py  want=('100755', 'b610facb3503cfc6a86fd2fca33fc6e76594dd35') have=None
+  .claude/hooks/running-script-guard.py  want=('100755', '8cdcf622df94d1c3074260ea01f350798a6efc72') have=None
+  .claude/hooks/shellsplit.py  want=('100644', '32573ea63b25d9bb6e054f0e2157fb0bb823db54') have=None
+  .claude/rules/app-distribution.md  want=('100644', '138b5250a29ae5ce971210319c31159aacf64f5f') have=None
+  .claude/rules/app-frontend.md  want=('100644', '54c522081214823e98b5e4e807685582e286b06c') have=None
+  .claude/rules/claude-review.md  want=('100644', '3c302a623c7d06ea39c90fcc703cb8513d72868d') have=None
+  .claude/rules/docs-tracker.md  want=('100644', 'c11506a1ade2ab3ecbd5fedac616d7265e86dfbc') have=None
+  .claude/rules/licensing.md  want=('100644', '1fd68ddddb7f3a8159e53aecb649f4f12a2b922b') have=None
+  .claude/rules/mesh.md  want=('100644', '069aeaefcb9ef6c0067946c20f370c0c02b3f9c0') have=None
+  .claude/rules/vm-backends.md  want=('100644', 'a39dfb1223dec9f4d42874d20b335e13866097b8') have=None
+  .claude/settings.json  want=('100644', '612c68dd2af706326a1f402ef16fc689c3686064') have=None
+  .claude/skills/draft-commit/SKILL.md  want=('100644', 'b3d426ab6f7afe14504104ac401207de4e4e4bf6') have=None
+  .claude/skills/draft-commit/agents/openai.yaml  want=('100644', '5b1f887a9138416870f64ba2fe21602e4a59cfa7') have=None
+  .claude/skills/draft-critic/SKILL.md  want=('100644', '64c2604fc92c217795ab9bac2fb138f3422660df') have=None
+  .claude/skills/draft-critic/agents/openai.yaml  want=('100644', '5b1f887a9138416870f64ba2fe21602e4a59cfa7') have=None
+  .claude/skills/draft-pr/SKILL.md  want=('100644', '1fab9d75ec78c1a2da2477d923fd9a5b1350e8e6') have=None
+  .claude/skills/draft-pr/agents/openai.yaml  want=('100644', '5b1f887a9138416870f64ba2fe21602e4a59cfa7') have=None
+  .claude/skills/gate/SKILL.md  want=('100644', 'd43afb91dd02934a37241c9fff3a9da0df1be26a') have=None
+  .claude/skills/gate/agents/openai.yaml  want=('100644', '5b1f887a9138416870f64ba2fe21602e4a59cfa7') have=None
+  .claude/skills/local-draft/SKILL.md  want=('100644', '4b038ac0dc3057c902195729ac71958d68c842f1') have=None
+  .claude/skills/local-summarize/SKILL.md  want=('100644', '050d35747f50a45936323ad677b6848beb29409f') have=None
+  .claude/skills/review-round/SKILL.md  want=('100644', '83cbe48c4619f0b6d7196507180f259bde1f3136') have=None
+  .claude/skills/review-round/agents/openai.yaml  want=('100644', '5b1f887a9138416870f64ba2fe21602e4a59cfa7') have=None
+  .claude/skills/review-round/precheck-prompt.md  want=('100644', '8a2a1b19cd93e909ba238135a261a1b602a3db68') have=None
+  .claude/skills/selfhost/SKILL.md  want=('100644', '865113f31c1545eacb5ad155876a44a37989423c') have=None
+  .claude/skills/selfhost/agents/openai.yaml  want=('100644', '5b1f887a9138416870f64ba2fe21602e4a59cfa7') have=None
+  .claude/skills/testing/SKILL.md  want=('100644', '9533fc3837e6c6e4709cef4bcbd3a143ef31dcdf') have=None
+  .codex/hooks.json  want=('100644', '064085453e493568023fc325774ae26e0219e0a6') have=None
+  .codex/hooks/pre_tool_use.py  want=('100644', 'd7f956e812c2bdb15c5abb413ec9d731699d6fc6') have=None
+  .codex/hooks/test_patch_parser.py  want=('100644', '8395b115c8c67c3aadfefebb35a0f410fb040d11') have=None
+  .codex/hooks/test_pre_tool_use.py  want=('100644', '32444ffb730a509c3ed05f94e2cbd19faa939a0e') have=None
+EXTRA 0
+DIFFER 0
+RESULT: MISMATCH

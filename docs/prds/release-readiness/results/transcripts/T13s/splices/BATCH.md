@@ -116,3 +116,34 @@ The rows are read row by row, and every other field matches the frozen predictio
 never expanded it and the env was not sourced. No build ran. The splice still applied at the spliced
 sha and reversed to the base. `run_odin-v2.sh` changes only that quoting (line 27), and it ran on
 the arbiter's word. Its log is `runs-attempt1/run_odin.log`.
+
+### The odin tree check (`../odin/treecheck/`)
+
+The odin runs record no head (the staged tree has no `.git`). So after the batch, a read-only check
+compared odin's staged tree with main `024850cb`. `odin_tree_check-v2.sh` made one non-interactive ssh
+inside odin's fleet-lock, under proxenos-cf's token, and wrote nothing there. On odin it listed
+every file and symlink outside `target/`, `.panoptest/` and `.owed-verify/` with its mode and
+`git hash-object --no-filters` blob. On mac-dev it compared that list with `git ls-tree -r 024850cb`.
+In this copy, line 32's local repository path is replaced by `<repo>`, and nothing else changed.
+
+- **The dry run, before the odin run** (`dry-run/report.txt`, `221c65fd…`), 2026-11-17 17:30:55 PST.
+  It ran the same odin-side listing and comparison over the clean mac-dev proof tree: 5605 tracked
+  paths, MISSING 0, DIFFER 0, EXTRA 1. The extra is `.git`, the worktree's pointer file, which
+  remote-gate's `--exclude '.git'` keeps off odin. The stated expectation for odin was therefore
+  MATCH, 0 / 0 / 0.
+- **The odin run** (`report.txt`, `754095d8…`; `odin-list.txt`, `fcbcf570…`; `odin-stderr.txt`,
+  `2eec0360…`), 17:31:49 to 17:31:53 PST, exit 1. It read **MISMATCH**: MISSING 33, EXTRA 0,
+  DIFFER 0. Odin listed 5572 paths outside the exclusions. The 33 missing are every tracked path
+  under `.claude/` and `.codex/`, and odin holds nothing under either:
+  - `.claude/hooks` 5, `.claude/rules` 7, `.claude/skills` 16, `.claude/settings.json` 1;
+  - `.codex/hooks.json` 1, `.codex/hooks` 3.
+- **What it shows:** the tree odin built and tested equals `024850cb` at every path outside
+  `.claude/` and `.codex/`, by blob and mode. No Rust source, build script or manifest at that head
+  reads those two folders. Their one reader is a panoptest hook self-test suite, which t11/07's
+  run did not use.
+- **The cause, found by reading and not measured:** `run_odin-v2.sh` stages with rsync's
+  `--filter=':- .gitignore'`. `.gitignore` lines 46 to 57 exclude `.claude/*` and `/.codex/*`, then
+  re-include some paths under them with `!`. Git honours those re-includes. How rsync reads them
+  was not tested.
+
+The proxenos-cf session files the staging gap as its own owed item, outside this PR.
