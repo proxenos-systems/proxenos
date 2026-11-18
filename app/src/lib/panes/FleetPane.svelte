@@ -765,7 +765,11 @@
         banner and every current relay reads as removed.
       </p>
     {/if}
-    {#if composePreview.rows.length === 0}
+    {#if composePreview.errors.length > 0}
+      <!-- A refused set previews no rows (the core returns none): a
+           refused entry's text never renders. -->
+      <p class="muted">The phone would refuse this set. Fix the refusals above to see its changes.</p>
+    {:else if composePreview.rows.length === 0}
       <p class="muted">No relays before or after — nothing to diff.</p>
     {:else}
       <table class="data compose-diff">
@@ -778,8 +782,7 @@
           </tr>
         </thead>
         <tbody>
-          <!-- Index-keyed: a drafted duplicate name (a validation error,
-               but the preview still renders) must not collide keys. -->
+          <!-- Index-keyed: a row carries no id of its own. -->
           {#each composePreview.rows as row, ri (ri)}
             <tr>
               <td><span class="badge diff {row.kind}">{row.kind}</span></td>

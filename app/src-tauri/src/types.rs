@@ -1330,8 +1330,8 @@ pub struct CeremonyRelayInput {
     pub name: String,
     /// The raw URL string (signed byte-exact if minted).
     pub url: String,
-    /// Advisory display tag; `None` = unspecified (an empty or
-    /// whitespace-only value normalizes to `None` at the boundary).
+    /// Advisory display tag; `None` = unspecified (an empty value
+    /// normalizes to `None` at the boundary).
     pub region: Option<String>,
 }
 

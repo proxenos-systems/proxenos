@@ -16,7 +16,7 @@ name: string,
  */
 url: string, 
 /**
- * Advisory display tag; `None` = unspecified (an empty or
- * whitespace-only value normalizes to `None` at the boundary).
+ * Advisory display tag; `None` = unspecified (an empty value
+ * normalizes to `None` at the boundary).
  */
 region: string | null, };

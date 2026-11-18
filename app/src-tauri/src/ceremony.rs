@@ -188,24 +188,35 @@ fn check_lan_only(relays_empty: bool, lan_only_confirmed: bool) -> Result<(), &'
     }
 }
 
-/// Boundary normalization for operator-typed rows: trim name/url, and an
-/// empty or whitespace-only region collapses to `None` (the tag-98 seed
-/// already carries `None`; typed input may carry `""`). The mint-mirror
-/// rules then apply to the normalized values.
+/// Boundary normalization for operator-typed rows: only an empty region
+/// collapses to `None` (the tag-98 seed already carries `None`; typed
+/// input may carry `""`). Every other byte reaches the set rule as typed,
+/// so a stray space draws mint's own refusal, never a silent repair.
 fn normalize(relays: Vec<CeremonyRelayInput>) -> Vec<CeremonyRelayInput> {
     relays
         .into_iter()
         .map(|r| CeremonyRelayInput {
-            name: r.name.trim().to_string(),
-            url: r.url.trim().to_string(),
-            region: r
-                .region
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string),
+            region: r.region.filter(|s| !s.is_empty()),
+            ..r
         })
         .collect()
+}
+
+/// The preview's refusals and diff rows. A set with any refusal shows no
+/// rows: a refused entry's text never renders, and dropping only the
+/// refused rows would show an installed relay under a refused entry's
+/// name as removed, which is false.
+fn preview_rows(
+    baseline: &[MeshRelayAuthorizedView],
+    relays: &[CeremonyRelayInput],
+) -> (Vec<String>, Vec<CeremonyDiffRow>) {
+    let errors = validate_relays(relays);
+    let rows = if errors.is_empty() {
+        diff_rows(baseline, relays)
+    } else {
+        Vec::new()
+    };
+    (errors, rows)
 }
 
 // --- diff projection ------------------------------------------------------
@@ -364,9 +375,10 @@ pub async fn ceremony_preview(
             Ok(fp) => (Some(fp), None),
             Err(e) => (None, Some(e)),
         };
+    let (errors, rows) = preview_rows(&status.relays.authorized, &relays);
     Ok(CeremonyPreview {
-        errors: validate_relays(&relays),
-        rows: diff_rows(&status.relays.authorized, &relays),
+        errors,
+        rows,
         lan_only: relays.is_empty(),
         member_names: status
             .members
@@ -842,15 +854,68 @@ mod tests {
     }
 
     #[test]
-    fn normalize_trims_and_collapses_empty_region() {
-        let out = normalize(vec![CeremonyRelayInput {
-            name: " fsn1 ".to_string(),
-            url: format!(" {FSN1} "),
-            region: Some("  ".to_string()),
-        }]);
-        assert_eq!(out[0].name, "fsn1");
-        assert_eq!(out[0].url, FSN1);
-        assert_eq!(out[0].region, None);
+    fn normalize_keeps_bytes_and_collapses_only_an_empty_region() {
+        let out = normalize(vec![
+            relay(" fsn1 ", &format!(" {FSN1} "), Some("  ")),
+            relay("hel1", HEL1, Some("")),
+        ]);
+        assert_eq!(out[0].name, " fsn1 ");
+        assert_eq!(out[0].url, format!(" {FSN1} "));
+        assert_eq!(out[0].region.as_deref(), Some("  "));
+        assert_eq!(out[1].region, None);
+    }
+
+    /// A typed stray space is mint's refusal, by position, at both doors'
+    /// shared path (normalize, then the set rule), never a silent repair.
+    #[test]
+    fn a_stray_space_is_refused_not_trimmed() {
+        for (row, want) in [
+            (
+                relay("fsn1", FSN1, Some(" ")),
+                "relay entry 1: region is not in the grant-id grammar",
+            ),
+            (
+                relay("fsn1", &format!(" {FSN1}"), None),
+                "relay entry 1: url",
+            ),
+            (
+                relay("fsn1", &format!("{FSN1} "), None),
+                "relay entry 1: url",
+            ),
+            (
+                relay("fsn1 ", FSN1, None),
+                "relay entry 1: name is not in the grant-id grammar",
+            ),
+        ] {
+            let errors = validate_relays(&normalize(vec![row]));
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert!(errors[0].starts_with(want), "expected {want:?}: {errors:?}");
+        }
+    }
+
+    /// A set with any refusal previews no rows, so a refused entry's text
+    /// (a directional control in its name, say) never renders; a clean set
+    /// previews exactly its diff.
+    #[test]
+    fn a_refused_set_previews_no_rows() {
+        let baseline = vec![authorized("fsn1", FSN1, None)];
+        let refused = vec![relay("fsn1", FSN1, None), relay("hel1\u{202e}", HEL1, None)];
+        let (errors, rows) = preview_rows(&baseline, &refused);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(
+            errors[0].starts_with("relay entry 2: name is not in the grant-id grammar"),
+            "{errors:?}"
+        );
+        assert!(rows.is_empty(), "{rows:?}");
+
+        let clean = vec![relay("fsn1", FSN1, None), relay("hel1", HEL1, None)];
+        let (errors, rows) = preview_rows(&baseline, &clean);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(
+            format!("{rows:?}"),
+            format!("{:?}", diff_rows(&baseline, &clean))
+        );
+        assert_eq!(rows.len(), 2);
     }
 
     // --- the diff-row projection table ---
