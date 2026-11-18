@@ -623,6 +623,30 @@ fn a_join_never_installs_through_a_linked_mesh_folder() {
     assert_eq!(tree(&there_mesh), before);
 }
 
+/// 10: the early lock never follows a link at its name: with `daemon.lock`
+/// held and the early lock's name a link to an absent file in the state
+/// directory, leave refuses naming the link, and nothing is created.
+#[cfg(unix)]
+#[test]
+fn an_early_lock_link_is_refused_and_nothing_is_created() {
+    let rig = Rig::new();
+    let _held = proxenos_store::StateLock::acquire(&rig.state_dir).unwrap();
+    let early = proxenos_store::early_lock_path(&rig.state_dir).unwrap();
+    std::fs::remove_file(&early).unwrap();
+    let target = rig.state_dir.join("made-through-the-link");
+    std::os::unix::fs::symlink(&target, &early).unwrap();
+    let left = leave(&rig.state_dir, &mut Vec::new());
+    assert!(
+        !target.exists(),
+        "a file was created through the link: {left:?}"
+    );
+    let err = format!("{:#}", left.unwrap_err());
+    assert!(
+        err.contains("is a symbolic link; proxd does not follow it"),
+        "{err}"
+    );
+}
+
 /// Leave removes exactly what the join installed: the keys, the identity
 /// file and config.toml stay, and it says the [mesh] table must go.
 #[test]

@@ -105,7 +105,8 @@ pub fn exclude(state_dir: &Path) -> Result<Exclusion> {
         let lock = state_dir.join("daemon.lock");
         drop(
             proxenos_store::StateLock::acquire(state_dir).map_err(|e| match e {
-                proxenos_store::StoreError::AlreadyLocked => lock_failure(e, state_dir),
+                proxenos_store::StoreError::AlreadyLocked
+                | proxenos_store::StoreError::LockIsALink { .. } => lock_failure(e, state_dir),
                 other => anyhow::Error::new(other).context(format!(
                     "could not open {} to check for a running daemon, so nothing was changed: \
                      the account must be able to open it (was the state directory's permission \
@@ -132,6 +133,11 @@ pub fn exclude(state_dir: &Path) -> Result<Exclusion> {
 fn lock_failure(error: proxenos_store::StoreError, state_dir: &Path) -> anyhow::Error {
     if matches!(error, proxenos_store::StoreError::AlreadyLocked) {
         return anyhow::Error::new(error).context(busy_text(state_dir));
+    }
+    // Its own sentence names the link and the fix; the access advice below
+    // would mislead.
+    if matches!(error, proxenos_store::StoreError::LockIsALink { .. }) {
+        return anyhow::Error::new(error).context("nothing was changed");
     }
     let lock = proxenos_store::early_lock_path(state_dir)
         .map(|p| format!(" ({})", p.display()))

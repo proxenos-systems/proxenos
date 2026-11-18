@@ -35,6 +35,13 @@ pub enum StoreError {
     /// Another process already holds the lockfile for this state directory.
     #[error("state directory is already locked by another process")]
     AlreadyLocked,
+    /// A lock file's name holds a symbolic link. proxd never follows one, so
+    /// taking a lock cannot create or open a file somewhere else.
+    #[error("lock file {path} is a symbolic link; proxd does not follow it: remove it")]
+    LockIsALink {
+        /// The lock file's path, as given.
+        path: String,
+    },
     /// Filesystem or OS I/O error.
     #[error("i/o error: {0}")]
     Io(#[from] std::io::Error),
@@ -100,11 +107,24 @@ impl StateLock {
 fn lock_exclusive(lock_path: &Path) -> Result<std::fs::File, StoreError> {
     #[cfg(unix)]
     {
-        let file = std::fs::OpenOptions::new()
+        use std::os::unix::fs::OpenOptionsExt;
+        // `O_NOFOLLOW`: a link at the lock's name fails the open itself
+        // (`ELOOP`), atomically, rather than creating or locking its target.
+        let file = match std::fs::OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(false)
-            .open(lock_path)?;
+            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+            .open(lock_path)
+        {
+            Ok(file) => file,
+            Err(e) if e.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error()) => {
+                return Err(StoreError::LockIsALink {
+                    path: lock_path.display().to_string(),
+                });
+            }
+            Err(e) => return Err(StoreError::Io(e)),
+        };
         use rustix::fs::{FlockOperation, flock};
         use std::os::fd::AsFd;
         match flock(file.as_fd(), FlockOperation::NonBlockingLockExclusive) {
@@ -130,6 +150,14 @@ fn lock_exclusive(lock_path: &Path) -> Result<std::fs::File, StoreError> {
     #[cfg(windows)]
     {
         use std::os::windows::fs::OpenOptionsExt;
+        // No no-follow open in std here: a link at the lock's name is judged
+        // first and refused. A link placed between this look and the open is
+        // the same-user race owed release-readiness/t9/61 records.
+        if std::fs::symlink_metadata(lock_path).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(StoreError::LockIsALink {
+                path: lock_path.display().to_string(),
+            });
+        }
         match std::fs::OpenOptions::new()
             .create(true)
             .write(true)
@@ -877,6 +905,59 @@ mod tests {
             again.path(),
             lock_path,
             "the lock file is reused, never deleted"
+        );
+    }
+
+    /// A lock file's name holding a symbolic link is refused, and the link's
+    /// target is never created: for `daemon.lock` and for the early lock.
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_file_that_is_a_link_is_refused_and_its_target_never_made() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let state_dir = tmp.path().join("state");
+        std::fs::create_dir(&state_dir).unwrap();
+        let target = tmp.path().join("made-through-the-link");
+        std::os::unix::fs::symlink(&target, state_dir.join("daemon.lock")).unwrap();
+        let got = StateLock::acquire(&state_dir);
+        assert!(!target.exists(), "daemon.lock's link target was created");
+        assert!(
+            matches!(got, Err(StoreError::LockIsALink { .. })),
+            "{:?}",
+            got.as_ref().err().map(ToString::to_string)
+        );
+
+        let early = early_lock_path(&state_dir).unwrap();
+        std::os::unix::fs::symlink(&target, &early).unwrap();
+        let got = EarlyLock::acquire(&state_dir);
+        assert!(!target.exists(), "the early lock's link target was created");
+        assert!(
+            matches!(got, Err(StoreError::LockIsALink { .. })),
+            "{:?}",
+            got.as_ref().err().map(ToString::to_string)
+        );
+    }
+
+    /// The Windows half: a link at the lock's name is judged before the open
+    /// and refused, its target never created. Making a symbolic link on
+    /// Windows needs the privilege (or Developer Mode); a runner without it
+    /// says so and checks nothing.
+    #[cfg(windows)]
+    #[test]
+    fn a_lock_file_that_is_a_link_is_refused_on_windows() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let state_dir = tmp.path().join("state");
+        std::fs::create_dir(&state_dir).unwrap();
+        let target = tmp.path().join("made-through-the-link");
+        if let Err(e) = std::os::windows::fs::symlink_file(&target, state_dir.join("daemon.lock")) {
+            eprintln!("SKIPPED: this runner cannot make a symbolic link ({e})");
+            return;
+        }
+        let got = StateLock::acquire(&state_dir);
+        assert!(!target.exists(), "daemon.lock's link target was created");
+        assert!(
+            matches!(got, Err(StoreError::LockIsALink { .. })),
+            "{:?}",
+            got.as_ref().err().map(ToString::to_string)
         );
     }
 
