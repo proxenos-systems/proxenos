@@ -24,6 +24,17 @@
 # script's APPROVED_CHANGES. CI's agent-hooks job also runs the script on the
 # real tree.
 #
+# Check 3 judges each signing file by its tree entry (mode and blob) in three
+# states: the commit (HEAD), the index and the work tree, and the cited
+# commit's entry too (owed/release-readiness/t9/56). M64 and M65 put a symlink
+# and a mode change in all three states; M66-M71 put each in ONE state only,
+# so every state's arm is proved on its own; M72 cites a commit whose entry
+# holds the approved blob as a symlink; M73 stages a gitlink (mode 160000)
+# over the regular file, the one case of the not-a-regular-file arm (an
+# unmerged index entry, its other form, is read, not pinned). The symlink
+# cases point at ios/tools/ce-approved.bytes, a copy of the approved bytes
+# that exists only in the fixture repository, never in the real tree.
+#
 # Then M0, the instrument's own proof: against a copy of the script whose
 # check 3 (then 4, 5 and 6) can only PASS, EVERY case targeting that check must
 # be reported missed.
@@ -194,10 +205,66 @@ ce_approved() {
     && to="${2:-$(git rev-parse "HEAD:$CE")}" \
     && commit="${3:-$(git rev-parse HEAD)}" || return 1
   local path="${4:-$CE}" extra="${5:+ $5}"
+  list_approved "$path $from $to $commit$extra"
+}
+# Make $1 the fixture script's only APPROVED_CHANGES entry.
+list_approved() {
   edit ios/tools/assert-bounded-egress.sh '
     /^APPROVED_CHANGES=\($/ { print; print "  \"" entry "\""; skip = 1; next }
     skip && /^\)$/ { skip = 0 }
-    !skip { print }' -v entry="$path $from $to $commit$extra"
+    !skip { print }' -v entry="$1"
+}
+fx_commit() {
+  git -c user.name=harness -c user.email=harness@invalid -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null commit -q -m "$1"
+}
+# The tree-entry cases (t9/56). Each starts from ce_approved: the approved
+# edit committed and listed, so only the symlink or the mode is wrong.
+# link_ce replaces CeremonyEngine.swift in the work tree with a relative
+# symlink to a copy of its own (approved) bytes; unlink_ce puts the regular
+# file back from that copy.
+link_ce() {
+  cp "$CE" ios/tools/ce-approved.bytes \
+    && rm "$CE" \
+    && ln -s ../../tools/ce-approved.bytes "$CE"
+}
+unlink_ce() { rm "$CE" && cp ios/tools/ce-approved.bytes "$CE"; }
+# All three states: committed, so the index and work tree agree with HEAD.
+m64() { ce_approved && link_ce && git add "$CE" ios/tools/ce-approved.bytes && fx_commit "a symlink"; }
+m65() { ce_approved && chmod +x "$CE" && git update-index --chmod=+x "$CE" && fx_commit "a mode change"; }
+# The commit only: committed, then the index and work tree put back.
+m66() { m64 && unlink_ce && git add "$CE"; }
+m67() { m65 && chmod -x "$CE" && git update-index --chmod=-x "$CE"; }
+# The index only: staged, with HEAD and the work tree regular.
+m68() { ce_approved && link_ce && git add "$CE" ios/tools/ce-approved.bytes && unlink_ce; }
+m69() { ce_approved && git update-index --chmod=+x "$CE"; }
+# The work tree only: HEAD and the index regular.
+m70() { ce_approved && link_ce; }
+m71() { ce_approved && chmod +x "$CE"; }
+# The cited commit's entry: it holds the approved blob as a symlink (mode
+# 120000, the blob as link text), and HEAD, the index and the work tree hold
+# it as the regular file. Written through the index alone, never checked out.
+m72() {
+  local from to cited
+  edit "$CE" '{ print } END { print "// an approved edit" }' \
+    && git checkout -q -b approved \
+    && from="$(git rev-parse "main:$CE")" \
+    && to="$(git hash-object -w "$CE")" \
+    && git update-index --cacheinfo "120000,$to,$CE" \
+    && fx_commit "the approved blob as a symlink entry" \
+    && cited="$(git rev-parse HEAD)" \
+    && git update-index --cacheinfo "100644,$to,$CE" \
+    && fx_commit "the approved edit as the regular file" || return 1
+  list_approved "$CE $from $to $cited"
+}
+# The index only, as a gitlink: HEAD and the work tree hold the regular
+# approved file. git's diff against the base still lists the path and reads
+# the work tree's bytes (measured with plain git, t9/56's v2 set).
+m73() {
+  local head
+  ce_approved \
+    && head="$(git rev-parse HEAD)" \
+    && git update-index --cacheinfo "160000,$head,$CE"
 }
 m38() { edit "$APP/RootSigner.swift" '{ print } END { print "// an unapproved edit" }'; }
 m39() { ce_approved && edit "$CE" '{ print } END { print "// one byte past the approval" }'; }
@@ -325,6 +392,16 @@ CASES=(
   "M44|m44|$FAIL3|CeremonyEngine.swift|an approved transition cited by a ref, not a commit id"
   "M45|m45|$FAIL3|CeremonyEngine.swift|an approved transition with a fifth field"
   "M46|m46|$FAIL3|CeremonyEngine.swift|an approved transition listed under another signing file's path"
+  "M64|m64|$FAIL3|CeremonyEngine.swift: a symlink (mode 120000) in the commit (HEAD)|an approved transition committed as a symlink to its bytes"
+  "M65|m65|$FAIL3|CeremonyEngine.swift: mode 100644 -> 100755 in the commit (HEAD)|an approved transition committed with the executable bit"
+  "M66|m66|$FAIL3|CeremonyEngine.swift: a symlink (mode 120000) in the commit (HEAD)|a committed symlink, the index and work tree put back"
+  "M67|m67|$FAIL3|CeremonyEngine.swift: mode 100644 -> 100755 in the commit (HEAD)|a committed mode change, the index and work tree put back"
+  "M68|m68|$FAIL3|CeremonyEngine.swift: a symlink (mode 120000) in the index|a staged symlink, the work tree regular"
+  "M69|m69|$FAIL3|CeremonyEngine.swift: mode 100644 -> 100755 in the index|a staged mode change, the work tree regular"
+  "M70|m70|$FAIL3|CeremonyEngine.swift: a symlink (mode 120000) in the work tree|a symlink in the work tree only"
+  "M71|m71|$FAIL3|CeremonyEngine.swift: mode 100644 -> 100755 in the work tree|a mode change in the work tree only"
+  "M72|m72|$FAIL3|whose entry is mode 120000, not 100644|an approved transition cited to a commit holding its blob as a symlink"
+  "M73|m73|$FAIL3|CeremonyEngine.swift: not a regular file in the index (160000)|a gitlink staged over the regular file"
   "M47|m47|$FAIL6|hand-off sites in SubscriptionView.swift (the two policy links), found 3|a third Link in SubscriptionView.swift"
   "M48|m48|$FAIL6|is not a Link to a pinned policy URL|a policy link moved from /terms/ to /tos/"
   "M49|m49|$FAIL6|outside SubscriptionView.swift: ContentView.swift:|a Link in ContentView.swift"

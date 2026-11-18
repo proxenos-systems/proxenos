@@ -17,10 +17,16 @@
 #   2. no App Transport Security exception anywhere — a build that could reach
 #      a plaintext or otherwise-weakened origin defeats (1) by widening what
 #      that one client may talk to;
-#   3. the ceremony and signing files listed in SIGNING_FILES are
-#      BYTE-UNCHANGED against the merge base, apart from the exact transitions
-#      listed in APPROVED_CHANGES — the claim "the signing paths were not
-#      touched" proven by diff rather than asserted in a commit message.
+#   3. the ceremony and signing files listed in SIGNING_FILES are UNCHANGED
+#      BY TREE ENTRY (mode and blob) against the merge base, apart from the
+#      exact transitions listed in APPROVED_CHANGES — the claim "the signing
+#      paths were not touched" proven from git's entries rather than asserted
+#      in a commit message. Each path is judged in three states, the commit
+#      (HEAD), the index and the work tree (read by lstat, never through a
+#      link; the executable bit by `test -x`, so core.fileMode cannot hide
+#      it), and so is the cited commit's entry: a symlink, a mode change or
+#      anything that is not a regular file is refused by name
+#      (owed/release-readiness/t9/56).
 #      (The count is interpolated from the array at run time; it has drifted
 #      in prose three times, so it is never written out here.)
 #   4. the entitlement origin is ONE immutable constant PER RING: a single
@@ -297,46 +303,146 @@ else
   printf '%s\n' "$ats_hits" | while read -r m; do [ -n "$m" ] && note "$m"; done
 fi
 
-# --- 3. the signing paths are byte-unchanged --------------------------------
+# --- 3. the signing paths are unchanged by tree entry -----------------------
+# Every entry is "<mode> <blob>": a mode git records (100644, 100755, 120000,
+# 160000, 040000 for a directory), or `unmerged` / `other`, and the blob, or
+# `-` where there is none. An absent path is "none none".
+# A git failure is never read as an absent entry: each helper returns
+# non-zero when its git call fails, and every caller captures it in a plain
+# assignment, so the failure stops the script (set -e) as the old captured
+# `git diff` did. (bash clears errexit inside a command substitution, so the
+# `|| return 1` is what carries the failure out.)
+tree_entry() {    # <commit> <path>
+  local line m o
+  line="$(git ls-tree "$1" -- "$2")" || return 1
+  if [ -z "$line" ]; then echo "none none"; return; fi
+  read -r m _ o _ <<<"$line"
+  echo "$m $o"
+}
+index_entry() {   # <path>: one stage-0 entry at exactly that path, or not single
+  local lines m o s p n
+  lines="$(git ls-files -s -- "$1")" || return 1
+  if [ -z "$lines" ]; then echo "none none"; return; fi
+  n="$(printf '%s\n' "$lines" | wc -l | tr -d ' ')"
+  IFS=$'\t' read -r m p <<<"$lines"
+  read -r m o s <<<"$m"
+  if [ "$p" != "$1" ]; then echo "040000 -"
+  elif [ "$n" -ne 1 ] || [ "$s" != 0 ]; then echo "unmerged -"
+  else echo "$m $o"; fi
+}
+worktree_entry() {   # <path>, by lstat: a link is never followed
+  if [ -L "$1" ]; then echo "120000 -"
+  elif [ -f "$1" ]; then
+    if [ -x "$1" ]; then printf '100755 '; else printf '100644 '; fi
+    git hash-object "$1" || return 1
+  elif [ -d "$1" ]; then echo "040000 -"
+  elif [ -e "$1" ]; then echo "other -"
+  else echo "none none"; fi
+}
+in_list() {   # <needle> [items...]
+  local needle="$1" x
+  shift
+  for x in "$@"; do [ "$x" = "$needle" ] && return 0; done
+  return 1
+}
+# Judges one state's entry of $f against its base entry ($base_mode,
+# $base_blob; a regular file must keep $want_mode). Appends to refusals,
+# unapproved and approved_seen.
+judge_entry() {   # <state> <mode> <blob>
+  local state="$1" mode="$2" blob="$3" entry a_path a_from a_to a_commit a_extra cited c_mode c_blob held_by="" cited_note=""
+  [ "$mode $blob" = "$base_mode $base_blob" ] && return 0
+  case "$mode" in
+    none)
+      unapproved_in "$state" absent
+      return 0 ;;
+    120000)
+      refusals+=("$f: a symlink (mode 120000) in $state, not a regular file")
+      return 0 ;;
+    100644|100755) ;;
+    unmerged)
+      refusals+=("$f: not a regular file in $state (unmerged index entry)")
+      return 0 ;;
+    *)
+      refusals+=("$f: not a regular file in $state ($mode)")
+      return 0 ;;
+  esac
+  if [ "$mode" != "$want_mode" ]; then
+    refusals+=("$f: mode $want_mode -> $mode in $state")
+    return 0
+  fi
+  # The ${…+…} form: macOS's /bin/bash 3.2 calls an empty array unbound
+  # under set -u.
+  for entry in ${APPROVED_CHANGES[@]+"${APPROVED_CHANGES[@]}"}; do
+    read -r a_path a_from a_to a_commit a_extra <<<"$entry"
+    [ "$a_path" = "$f" ] && [ "$a_from" = "$base_blob" ] && [ "$a_to" = "$blob" ] && [ -z "$a_extra" ] \
+      && [[ $a_commit =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$a_commit^{commit}" 2>/dev/null || continue
+    cited="$(tree_entry "$a_commit" "$f")"   # a plain assignment: a failing git stops here
+    read -r c_mode c_blob <<<"$cited"
+    [ "$c_blob" = "$blob" ] || continue
+    if [ "$c_mode" != "$want_mode" ]; then
+      cited_note="$f: approved transition ${base_blob:0:12} -> ${blob:0:12} is cited to ${a_commit:0:12}, whose entry is mode $c_mode, not $want_mode"
+      continue
+    fi
+    held_by="$a_commit"
+    break
+  done
+  if [ -n "$held_by" ]; then
+    if ! in_list "$f $base_blob $blob" ${approved_seen[@]+"${approved_seen[@]}"}; then
+      approved_seen+=("$f $base_blob $blob")
+      pass "approved signing-file transition: $f ${base_blob:0:12} -> ${blob:0:12} (held by ${held_by:0:12})"
+    fi
+  elif [ -n "$cited_note" ]; then
+    in_list "$cited_note" ${refusals[@]+"${refusals[@]}"} || refusals+=("$cited_note")
+  else
+    unapproved_in "$state" "${blob:0:12}"
+  fi
+}
+# Records $f as changed outside the approved transitions in one state, with a
+# note naming the base blob and that state's blob (or `absent`).
+unapproved_in() {   # <state> <shown blob>
+  local from=absent
+  [ "$base_blob" = none ] || from="${base_blob:0:12}"
+  refusals+=("$f: $from -> $2 in $1 is not an approved transition")
+  in_list "$f" ${unapproved[@]+"${unapproved[@]}"} || unapproved+=("$f")
+}
 if ! git rev-parse --verify --quiet "$BASE_REF" >/dev/null; then
   bad "base ref '$BASE_REF' not found — pass one explicitly"
 else
   merge_base="$(git merge-base HEAD "$BASE_REF")"
-  # Captured, not read from a process substitution: a failing diff must stop
-  # the script (set -e) rather than look like "nothing changed".
-  changed="$(git diff --no-renames --name-only "$merge_base" -- "${SIGNING_FILES[@]}")"
-  approved=0
+  refusals=()
   unapproved=()
-  while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    from="$(git rev-parse -q --verify "$merge_base:$f" || echo none)"
-    to="none"
-    [ ! -f "$f" ] || to="$(git hash-object "$f")"
-    held_by=""
-    # The ${…+…} form: macOS's /bin/bash 3.2 calls an empty array unbound
-    # under set -u.
-    for entry in ${APPROVED_CHANGES[@]+"${APPROVED_CHANGES[@]}"}; do
-      read -r a_path a_from a_to a_commit a_extra <<<"$entry"
-      [ "$a_path" = "$f" ] && [ "$a_from" = "$from" ] && [ "$a_to" = "$to" ] && [ -z "$a_extra" ] \
-        && [[ $a_commit =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$a_commit^{commit}" 2>/dev/null \
-        && [ "$(git rev-parse -q --verify "$a_commit:$f" || true)" = "$to" ] \
-        && { held_by="$a_commit"; break; }
-    done
-    if [ -n "$held_by" ]; then
-      pass "approved signing-file transition: $f ${from:0:12} -> ${to:0:12} (held by ${held_by:0:12})"
-      approved=$((approved + 1))
-    else
-      unapproved+=("$f")
-    fi
-  done <<<"$changed"
-  if [ "${#unapproved[@]}" -eq 0 ] && [ "$approved" -eq 0 ]; then
+  approved_seen=()
+  # Every listed path, not only those a diff names: the judgement does not
+  # rest on `git diff` or on core.fileMode.
+  for f in "${SIGNING_FILES[@]}"; do
+    # Plain assignments, never `read <<<"$(…)"`: a failing helper stops the
+    # script here rather than look like an absent path.
+    e="$(tree_entry "$merge_base" "$f")"
+    read -r base_mode base_blob <<<"$e"
+    want_mode="$base_mode"
+    case "$base_mode" in 100644|100755) ;; *) want_mode=100644 ;; esac
+    e="$(tree_entry HEAD "$f")"
+    read -r m b <<<"$e"
+    judge_entry "the commit (HEAD)" "$m" "$b"
+    e="$(index_entry "$f")"
+    read -r m b <<<"$e"
+    judge_entry "the index" "$m" "$b"
+    e="$(worktree_entry "$f")"
+    read -r m b <<<"$e"
+    judge_entry "the work tree" "$m" "$b"
+  done
+  approved="${#approved_seen[@]}"
+  if [ "${#refusals[@]}" -eq 0 ] && [ "${#unapproved[@]}" -eq 0 ] && [ "$approved" -eq 0 ]; then
     pass "the ${#SIGNING_FILES[@]} ceremony/signing files are byte-unchanged vs ${BASE_REF} (${merge_base:0:12})"
-  elif [ "${#unapproved[@]}" -eq 0 ]; then
+  elif [ "${#refusals[@]}" -eq 0 ] && [ "${#unapproved[@]}" -eq 0 ]; then
     pass "the ${#SIGNING_FILES[@]} ceremony/signing files are byte-unchanged vs ${BASE_REF} (${merge_base:0:12}) apart from $approved approved transition(s)"
   else
     bad "ceremony/signing files changed outside the approved transitions"
-    note "vs ${BASE_REF} (${merge_base:0:12}):"
-    git diff --stat "$merge_base" -- "${unapproved[@]}" | while read -r l; do note "$l"; done
+    for r in ${refusals[@]+"${refusals[@]}"}; do note "$r"; done
+    if [ "${#unapproved[@]}" -gt 0 ]; then
+      note "vs ${BASE_REF} (${merge_base:0:12}):"
+      git diff --stat "$merge_base" -- "${unapproved[@]}" | while read -r l; do note "$l"; done
+    fi
   fi
 fi
 

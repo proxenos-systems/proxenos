@@ -300,6 +300,13 @@ expect = "pass"
 timeout = "2m"
 description = "the table over scripts/discriminate-shim.sh's own logic against a fake cargo on PATH that logs its call: an empty, whitespace-holding or `-`-led filter and a second argument each end killed by signal 9 with no cargo call; a cargo exit status that disagrees with the counts either way, zero selected, no `test result:` line and a result line whose counts do not parse each end killed by signal 9 after their INSTRUMENT line (each row reads the wait status through python3, so a plain `exit 137` fails it); the control exits 1 with `selected 2, failed 0`; a caught splice (unit tests failing, doctests passing, summed) exits 0 with `selected 2, failed 1`; every row checks the cargo call (`test --locked -- <filter>`). CI runs it in agent-hooks. Without python3 on PATH the table prints an INSTRUMENT line and SIGKILLs. Unix only"
 
+[suite.bounded-egress-table]
+cmd = ["ios/tools/test-assert-bounded-egress.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "10m"
+description = "the mutation harness over ios/tools/assert-bounded-egress.sh checks 3 to 6: each case is a throwaway git repository built from the tracked phone files, in which the full guard runs against `main`; the clean tree and every must-pass edit exit 0 with no FAIL line, and every injected violation exits non-zero with its check's FAIL line and the reason naming it (check 3's include a signing file made a symlink, given a mode change or staged as a gitlink, in the commit, the index or the work tree alone, and an approved transition cited to a commit whose entry is not the base's mode); then M0 neuters each check's one FAIL call and requires every case targeting it to be reported missed. Exit 0 only when no case is missed. CI runs it in agent-hooks. Unix only (bash, git, awk)"
+
 [suite.ios-simulator]
 cmd = ["ios/tools/simulator-tests.sh", "{work}"]
 params = ["work"]
