@@ -100,7 +100,7 @@
 
 **[48](./48-a-request-with-a-capability-key-the-certificate-shim-refuses-is-approved-then-fails-at-sign.md)** a request with a capability key the certificate shim refuses is approved, then fails at sign — Owed · hardening · cost.
 
-**[49](./49-relay-entries-reach-the-approval-screen-unchecked.md)** look-alike and invisible characters in a relay entry reach the approval screen and are signed — Fixed · defect · medium · second-opinion. Fixed: #862 (0e2417a3, f0c473f5, 257218d8, 64c0c14c, 16fdae4b, 0dd2eb22, 92b76ea0, 5ee19801; the review round's c45fa904, 1f237c5d, 84cb419e, d8a93fc2, ad57763d) (2026-11-17) — one relay set rule, `proxenos_mesh_cert::relay_set_input_errors`, now runs at all four doors: mint (both builders), the phone's request decode through the certificate shim, the desktop app's composer and the spike's composer. Each entry passes the input rule (`relay_entry_input_error`): the address must already be in the URL parser's canonical spelling and its host a DNS name or an IPv4 address, and the name and a present region must match the grant-id grammar; across the set, names and parsed addresses are unique. Each door names a refused entry by its own position, and no refusal shows an invisible or non-ASCII character from the entry. Verification of signed snapshots is unchanged. The pins were proved to discriminate in frozen batches (the first proof round at 92b76ea0 and 5ee19801; the review round's batches A to D), each beside a VIOLATED control; the run ids are in the README's T13r close text. ASCII look-alikes still pass (below).
+**[49](./49-relay-entries-reach-the-approval-screen-unchecked.md)** look-alike and invisible characters in a relay entry reach the approval screen and are signed — Fixed · defect · medium · second-opinion. Fixed: #862 (0e2417a3, f0c473f5, 257218d8, 64c0c14c, 16fdae4b, 0dd2eb22, 92b76ea0, 5ee19801; the review round's c45fa904, 1f237c5d, 84cb419e, d8a93fc2, ad57763d; the second cross-model round's c93375a5, a2637c29, 99a309cc) (2026-11-17) — one relay set rule, `proxenos_mesh_cert::relay_set_input_errors`, now runs at all four doors: mint (both builders), the phone's request decode through the certificate shim, the desktop app's composer and the spike's composer. Each entry passes the input rule (`relay_entry_input_error`): the address must already be in the URL parser's canonical spelling and its host a DNS name (within DNS's length limits, no label starting or ending with a hyphen) or an IPv4 address, and the name and a present region must match the grant-id grammar; across the set, names and parsed addresses are unique. Each door names a refused entry by its own position, and no refusal shows an invisible or non-ASCII character from the entry. Verification of signed snapshots is unchanged. The pins were proved to discriminate in frozen batches (the first proof round at 92b76ea0 and 5ee19801; the review round's batches A to D; the second cross-model round's batches G to I), each beside a VIOLATED control; the run ids are in the README's T13r close text. ASCII look-alikes still pass (below).
 
 **[50](./50-the-approval-screens-information-density.md)** the approval screen's information density — Owed · deferred-feature · later-phase.
 
@@ -132,7 +132,7 @@
 
 <!-- owed/release-readiness/t9/64: unfiled -->
 
-<!-- owed/release-readiness/t9/65: unfiled -->
+**[65](./65-a-relay-row-missing-a-key-is-refused-without-its-position.md)** a relay row missing a key is refused without its position — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/66: unfiled -->
 

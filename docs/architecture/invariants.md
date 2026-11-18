@@ -5576,7 +5576,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   through the shim with the mint's own set check (the phase-5 rider as
   amended: each entry a canonical https URL (non-empty host, no trailing
   dot, no userinfo/query/fragment) already in its canonical spelling,
-  its host lowercase LDH labels or a dotted-quad IPv4 address, names and
+  its host lowercase LDH labels, none starting or ending with a hyphen,
+  within DNS's length limits (63 bytes a label, 253 in all), or a
+  dotted-quad IPv4 address, names and
   regions in the grant-id grammar; across the set, unique names and
   URLs unique after parse, a duplicate refused by its position); the
   crate re-validates authoritatively at mint through

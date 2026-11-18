@@ -5284,23 +5284,28 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
 
 - **owed/release-readiness/t9/49 — a relay entry's address, name and region pass one input rule at every door before a person sees them**
   - **What shipped** (0e2417a3, f0c473f5, 257218d8, 64c0c14c, 16fdae4b, 0dd2eb22, 92b76ea0,
-    5ee19801; the review round's c45fa904, 1f237c5d, 84cb419e, d8a93fc2, ad57763d):
+    5ee19801; the review round's c45fa904, 1f237c5d, 84cb419e, d8a93fc2, ad57763d; the second
+    cross-model round's c93375a5, a2637c29, 99a309cc):
     `proxenos_mesh_cert::relay_set_input_errors`, one set rule every door calls. Each entry
     passes the input rule, `relay_entry_input_error`: the address must already be in the URL
     parser's canonical spelling (or that less a bare final `/`), so it is ASCII and its host is
     the form `canonical_endpoint_host` derives; that host must be a DNS name (lowercase letters,
-    digits and hyphens in dot-separated labels, `xn--` labels included) or a dotted-quad IPv4
-    address (rr-relay-host-profile-1); the name, and a present region, must match the grant-id
+    digits and hyphens in dot-separated labels, `xn--` labels included, no label starting or
+    ending with a hyphen, at most 63 bytes a label and 253 in all) or a dotted-quad IPv4 address
+    (rr-relay-host-profile-1, rr-relay-host-length-1, rr-relay-host-hyphen-1); the name, and a present region, must match the grant-id
     grammar. Across the set, names are unique and addresses are unique after parse
     (rr-relay-set-rule-1). A refusal names the entry by its position and the field; a duplicate
     names the position it repeats; a spelling refusal names the canonical spelling as the fix,
     shown exactly (rr-relay-suggestion-1); no refusal shows an invisible or non-ASCII character
     from the entry. Doors: mint (`validate_and_stamp_relays`, both builders), the phone's
     request decode (`CeremonyRequest.swift`, through the shim export
-    `pxm_relay_set_input_error`; its own URL key and duplicate checks deleted; the operator
+    `pxm_relay_set_input_error`, which refuses out-params that overlap; its own URL key and
+    duplicate checks deleted; the operator
     approved the behaviour and the shown sentence, rr-relayinputs2-c6-approve-1,
     rr-relayinputs2-string-1, rr-relay-set-rule-1), the desktop app's composer (`ceremony.rs`,
-    its private copies of the rider and of the uniqueness checks deleted) and the spike's
+    its private copies of the rider and of the uniqueness checks deleted; every typed byte
+    reaches the rule as typed, only an empty region reading as absent; its preview shows no
+    rows for a set the rule refuses) and the spike's
     `mesh-root compose-request`. Verification (`parse_relay_entries`) is unchanged: an
     already-signed entry keeps its meaning, now also as a property over entries signed outside
     the rule (1f237c5d). A grants-side table pins that the accepted host equals
@@ -5403,13 +5408,43 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
     (`mesh-root`'s own test module, S16 to S19, L3, A5 to A7, C11) in the gate's and CI's spike
     pins step, which gained `--bin mesh-root` (f7576a8d, rr-862-spike-pins-1, owed t9/60);
     before it, no gate ran them.
+  - **The second cross-model round, proved to discriminate** (triage
+    rr-862-codex-delta2-triage-1; each batch's predictions and patch sums frozen before its
+    commit, the runs at that commit, read by checker v6.3). Batch G at c93375a5 (the app keeps
+    typed bytes; a refused set previews no rows; `discriminate-package`): G1
+    `20261118-022740Z-60755-000000` MET, 1 / 1; G2 `20261118-022756Z-63742-000000` MET, 1 / 1;
+    G3 `20261118-022801Z-64698-000000` MET, 1 / 1; control `20261118-022805Z-65766-000000`
+    VIOLATED, 1 / 1 passed; control `20261118-022808Z-66554-000000` VIOLATED, 1 / 1 passed;
+    checker 5 of 5 OK. Batch H at a2637c29 (the shim refuses overlapping out-params; the phone
+    test calls the export with one slot as position and length, `discriminate-ios`): H1
+    `20261118-022809Z-67178-000000` MET, 1 / 1 failed, 3 issues; H2
+    `20261118-022857Z-72802-000000` MET, 1 / 1 failed, 3 issues; control
+    `20261118-022934Z-79667-000000` VIOLATED, 1 / 1 passed; checker with every flag, DIFF 0,
+    skipped-checks 0. Beside it, the shim's own test under the same two splices, a cargo run
+    (no registered suite reads `ios/mesh-cert-ffi`): the control passes, H1 and H2 each fail at
+    `src/lib.rs:2532`, as frozen. One run of the new phone test on the unspliced tree
+    (`20261118-021621Z-61763-000000`, passed) came before the freeze. Batch I at 99a309cc (the
+    host's DNS lengths and hyphen placement, `discriminate`): I1
+    `20261118-023714Z-65325-000000` MET, 1 / 1; I2 `20261118-023742Z-68582-000000` MET, 1 / 1;
+    I3 `20261118-023756Z-72284-000000` MET, 1 / 1; I4 `20261118-023811Z-73196-000000` MET, 1 /
+    1; I5 `20261118-023827Z-73898-000000` MET, 1 / 1; I6 `20261118-023842Z-74573-000000` MET, 1
+    / 1; control `20261118-023859Z-75320-000000` VIOLATED, 1 / 1 passed; checker 7 of 7 OK;
+    phone control (the updated host reason in `theSetRuleIsMints`), one plain
+    `discriminate-ios` run (rr-862-batches-ghi-1: the batch runner stopped before running it,
+    `KeyError` on a control with no splice on its test, kept as `batch-console-ios.log`)
+    `20261118-024109Z-85927-000000` VIOLATED, 1 / 1 passed, 0 issues.
   - **Measured, not assumed** the parser's behaviour on the spike's look-alike and invisible
     characters (a table through the mint path before any code); the two installed snapshots
     readable without ssh, each carrying one relay that passes (rr-relay-inputs-stepr-1); the
     beta ring's snapshot was not read, its runbook compose line standing in.
   - **Not closed** ASCII look-alikes (`fsnl` for `fsn1`, `rn` for `m`) pass: no character rule
     closes them, and the approval screen's reader remains the control. A list of allowed relay
-    domains was not adopted.
+    domains was not adopted. The spike composer, an operator-run reference tool, names the
+    position of a malformed `--relay` value but not of a missing one, and it exits on a
+    non-UTF-8 argument; both refuse before anything is written (a stated limit). Its `--relay`
+    value splits at the first `|`, as its usage text says. On the phone, a relay row missing a
+    key, or with a wrongly typed one, is refused by Swift's decoder without its position (owed
+    t9/65).
   - **The sweep** (`scripts/prose-grep.sh` for `relay_url_canonical`, `canonical-form`,
     `canonical form`, `mint rules`, `what mint enforces`, `as mint enforces`, `mirrors mint`,
     `mint-time validation` over `crates/ docs/ app/ ios/ spikes/`): the relay error docs in
@@ -5435,7 +5470,13 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
     `relay_url_canonical`'s doc, the tests) are accurate. The phone test
     `refusalNeverEchoesTheEntry` keeps its name: each of its rows holds a look-alike or
     invisible character, which no refusal shows. `duplicate name` elsewhere concerns other
-    lists; the T13r evidence transcripts are records.
+    lists; the T13r evidence transcripts are records. The second round's sweep (`dot-separated
+    labels`, `LDH`, `whitespace-only`, `trims`, `trimmed`, `normaliz`, `out_position`,
+    `out-params`): corrected are `relay_entry_input_error`'s doc (99a309cc), the shim's export
+    doc and header (a2637c29), the app's `normalize` doc and the `region` field's doc and
+    binding (c93375a5), this item's "What shipped", the rider's amendment (P1) and the
+    phone-mirror invariant (P2); rr-relay-host-profile-1's ledger paraphrase stands unedited,
+    its limits added by rr-relay-host-length-1's and rr-relay-host-hyphen-1's rows.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

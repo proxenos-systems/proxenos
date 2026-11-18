@@ -5,7 +5,7 @@
 > **Severity:** medium
 > **Owed-because:** second-opinion
 > **Filed:** 2026-11-16 — rr-relay-inputs, on the arbiter's ruling (T13r keys to this item), from the phone composer's approval-screen spike; number assigned by proxenos-cf
-> **Fixed:** #862 (0e2417a3, f0c473f5, 257218d8, 64c0c14c, 16fdae4b, 0dd2eb22, 92b76ea0, 5ee19801; the review round's c45fa904, 1f237c5d, 84cb419e, d8a93fc2, ad57763d) (2026-11-17) — one relay set rule, `proxenos_mesh_cert::relay_set_input_errors`, now runs at all four doors: mint (both builders), the phone's request decode through the certificate shim, the desktop app's composer and the spike's composer. Each entry passes the input rule (`relay_entry_input_error`): the address must already be in the URL parser's canonical spelling and its host a DNS name or an IPv4 address, and the name and a present region must match the grant-id grammar; across the set, names and parsed addresses are unique. Each door names a refused entry by its own position, and no refusal shows an invisible or non-ASCII character from the entry. Verification of signed snapshots is unchanged. The pins were proved to discriminate in frozen batches (the first proof round at 92b76ea0 and 5ee19801; the review round's batches A to D), each beside a VIOLATED control; the run ids are in the README's T13r close text. ASCII look-alikes still pass (below).
+> **Fixed:** #862 (0e2417a3, f0c473f5, 257218d8, 64c0c14c, 16fdae4b, 0dd2eb22, 92b76ea0, 5ee19801; the review round's c45fa904, 1f237c5d, 84cb419e, d8a93fc2, ad57763d; the second cross-model round's c93375a5, a2637c29, 99a309cc) (2026-11-17) — one relay set rule, `proxenos_mesh_cert::relay_set_input_errors`, now runs at all four doors: mint (both builders), the phone's request decode through the certificate shim, the desktop app's composer and the spike's composer. Each entry passes the input rule (`relay_entry_input_error`): the address must already be in the URL parser's canonical spelling and its host a DNS name (within DNS's length limits, no label starting or ending with a hyphen) or an IPv4 address, and the name and a present region must match the grant-id grammar; across the set, names and parsed addresses are unique. Each door names a refused entry by its own position, and no refusal shows an invisible or non-ASCII character from the entry. Verification of signed snapshots is unchanged. The pins were proved to discriminate in frozen batches (the first proof round at 92b76ea0 and 5ee19801; the review round's batches A to D; the second cross-model round's batches G to I), each beside a VIOLATED control; the run ids are in the README's T13r close text. ASCII look-alikes still pass (below).
 
 Anchors: `release-readiness/beta-2` `ba9707bd` (the code as it stood); the fix's commits on
 `feat/relay-inputs-one-rule`.
@@ -60,9 +60,11 @@ decision.
 - Rulings rr-relay-inputs-1, rr-relay-inputs-plan-1, rr-relay-inputs-names-1,
   rr-relay-inputs-stepr-1 and rr-relay-inputs-norm-1 (the branch's ledger fragment); from the
   PR's review round, rr-862-triage-1, rr-relay-set-rule-1, rr-relay-suggestion-1 and
-  rr-relay-host-profile-1.
+  rr-relay-host-profile-1; from its second cross-model round, rr-862-codex-delta2-triage-1,
+  rr-relay-host-length-1 and rr-relay-host-hyphen-1.
 - Filed from that round: t9/56 (the bounded-egress guard follows a symlink), t9/57 (the url/IDNA
   stack held equal only through `proxenos-grants`), and t9/60 (the gate and CI never built the
-  ceremony spike's binary test modules; fixed in this PR, f7576a8d).
+  ceremony spike's binary test modules; fixed in this PR, f7576a8d). From the second round:
+  t9/65 (a phone relay row missing a key is refused without its position).
 - The byzantion/phase-5 relay-URL rider and its amendment note; `docs/architecture/invariants.md`'s
   phone-mirror sentence.

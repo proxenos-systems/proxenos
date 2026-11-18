@@ -461,7 +461,8 @@ lesson applied).
 > canonical spelling: exactly the string `url::Url` serializes it to, or
 > that string less its final `/` when the path is `/` alone; and its host
 > is lowercase ASCII letters, digits and hyphens in dot-separated labels
-> (`xn--` labels included) or a dotted-quad IPv4 address. So the
+> (`xn--` labels included), no label starting or ending with a hyphen,
+> at most 63 bytes a label and 253 in all, or a dotted-quad IPv4 address. So the
 > signed and shown address is ASCII, its host is the form
 > `canonical_endpoint_host` derives (IDNA to punycode, lowercase, the
 > dotted-quad IPv4), and no invisible or non-ASCII character rides in
