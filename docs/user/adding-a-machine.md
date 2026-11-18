@@ -130,10 +130,40 @@ proxd leave
 ```
 
 It removes the root key, the member list and the join's own record, if
-`proxd join` installed them. It checks every file before deleting any: a
-root key whose bytes differ from the one the join installed, or a member
-list the join's root didn't sign, stays where it is, and `proxd leave` tells
-you what to remove by hand. The machine's keys and `config.toml` stay.
+`proxd join` installed them. It checks every file before deleting any, and
+if one fails a check it deletes nothing: a root key whose bytes differ from
+the one the join installed, a member list the join's root didn't sign, or
+any file it can't tell is the join's stays where it is. Then `proxd leave`
+names the files it has confirmed are the join's, for you to remove by hand
+with the daemon stopped. Where it can't tell whether the join placed the
+root key or the member list, it names that file separately, to remove only
+if the join placed it. The machine's keys and `config.toml` stay.
+
+It names no file at all when this machine has no join record, when the
+record can't be read or is damaged, when the record is another machine's,
+or when it can't read this machine's transport key (`transport.key` in the
+state directory's `mesh` folder). See
+[When `proxd leave` names no file](#when-proxd-leave-names-no-file).
 
 After leaving, the daemon won't start until you remove the `[mesh]` table
 from `config.toml` (or join a mesh again).
+
+### When `proxd leave` names no file
+
+This can happen after this machine's transport key was removed or
+replaced, or after files were copied in from another machine. `proxd join`
+refuses too while the old join record is there. To clean up by hand:
+
+1. Stop the daemon.
+2. In the state directory's `mesh` folder, look for the files a join
+   installs: `root-pub.sec1` (the root key), `snapshot.bin` (the member
+   list), `join-install.json` (the join's record), and any
+   `root-pub.sec1.join-tmp`, `snapshot.bin.join-tmp` or
+   `join-install.json.tmp` left by a join that stopped part-way.
+3. Check each one before removing it, and remove only the files you know
+   came from a join you ran on this machine: `proxd leave` couldn't confirm
+   any of them. Keep `transport.key`, `capability.key` and
+   `identity.proxid`; they are this machine's own.
+4. Remove the `[mesh]` table from `config.toml`, or the daemon won't start.
+
+Then you can join again.
