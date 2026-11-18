@@ -36,7 +36,8 @@
 //! stream bytes.
 //!
 //! Refusals are counted by step in memory. Each decision also emits one
-//! `door_installed` or `door_refused` event at `debug` (and to the opt-in
+//! `door_installed`, `door_already_current` or `door_refused` event at
+//! `debug` (and to the opt-in
 //! JSONL sink), naming the submitter's endpoint, the slot, and on a refusal
 //! the refusing step's name ([`DoorRefusal::as_str`]), never a source
 //! address. Nothing else about a submission is kept by this type.
@@ -56,6 +57,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
+use crate::config::DoorSection;
 use crate::events::EventLog;
 use crate::slots::SlotRegistry;
 use crate::store::DoorDecision;
@@ -245,6 +247,70 @@ impl MembershipView for AdmitAny {
     }
 }
 
+/// A door [`start`] started: the door, its endpoint, and its serve task.
+pub struct RunningDoor {
+    /// The door (its counters, its permits).
+    pub door: Arc<SnapshotDoor>,
+    /// Its endpoint (its id, its bound address).
+    pub transport: Arc<IrohTransport>,
+    /// The serve task; it ends at shutdown.
+    pub task: tokio::task::JoinHandle<()>,
+}
+
+/// Start the hosted relay's door from its config table, as agora's start-up
+/// does: `None` (no table) starts nothing and binds nothing. The door's key
+/// is loaded, never generated, and must not be the coordinator's
+/// (`coordinator_id`); it binds exactly the table's address under the relay
+/// box's per-source `cap`, and serves until `shutdown`.
+pub async fn start(
+    section: Option<&DoorSection>,
+    coordinator_id: [u8; 32],
+    registry: Arc<SlotRegistry>,
+    issuers: Vec<Vec<u8>>,
+    events: Arc<EventLog>,
+    cap: proxenos_ipc::SourceCap,
+    shutdown: CancellationToken,
+) -> anyhow::Result<Option<RunningDoor>> {
+    let Some(section) = section else {
+        return Ok(None);
+    };
+    let key = proxenos_mesh::load_transport_key(&section.transport_key)?;
+    if key.endpoint_id() == coordinator_id {
+        anyhow::bail!(
+            "[relay.entitlement.door] transport_key is the coordinator's: the door runs under a \
+             key of its own"
+        );
+    }
+    let transport = Arc::new(
+        proxenos_mesh::endpoint::bind_door_endpoint(
+            &key,
+            proxenos_mesh::SUBMIT_ALPN,
+            Arc::new(AdmitAny),
+            section.bind,
+            cap,
+        )
+        .await?,
+    );
+    let door = SnapshotDoor::with_events(
+        registry,
+        issuers,
+        DoorBounds::PROVISIONAL,
+        Arc::new(crate::boot::now_unix),
+        events,
+    );
+    tracing::info!(
+        door_id = %proxenos_types::hex(&key.endpoint_id()),
+        bind = %section.bind,
+        "agora snapshot door up (proxenos/submit/1)"
+    );
+    let task = tokio::spawn(door.clone().serve(transport.clone(), shutdown));
+    Ok(Some(RunningDoor {
+        door,
+        transport,
+        task,
+    }))
+}
+
 /// The door. See the module docs.
 pub struct SnapshotDoor {
     registry: Arc<SlotRegistry>,
@@ -432,6 +498,8 @@ impl SnapshotDoor {
                 self.counters
                     .already_current
                     .fetch_add(1, Ordering::Relaxed);
+                self.events
+                    .emit_slot("door_already_current", Some(submitter), None, key, None);
                 Ok(ANSWER_ALREADY_CURRENT)
             }
             DoorDecision::Refused(step) => Err(step),

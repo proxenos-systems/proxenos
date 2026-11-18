@@ -144,8 +144,9 @@ transport_key = "/etc/proxenos-agora/door-transport.key" # the door's own key (6
 - **One address family:** an IPv4 address serves IPv4 only, an IPv6 address
   IPv6 only (owed t9/59).
 - **The per-source cap** (`[transport]`, above) covers the door too.
-- **Logging:** each decision is one `door_installed` or `door_refused` line at
-  `debug` (and in the opt-in JSONL sink), naming the submitter's endpoint and
+- **Logging:** each decision is one `door_installed`, `door_already_current`
+  or `door_refused` line at `debug` (and in the opt-in JSONL sink), naming
+  the submitter's endpoint and
   the slot only, and on a refusal the refusing step's name (e.g.
   `signature`), which identifies nobody; the client's one answer is the same
   whatever the step. At `info`, a `door counts` line when the counts move.

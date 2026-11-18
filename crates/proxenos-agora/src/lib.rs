@@ -512,42 +512,16 @@ mod run_loop {
         // The snapshot door (ADR 0028's door amendment): only when its table
         // is present. Its own key, its own fixed address, no relay and no
         // discovery; the same per-source cap as the coordinator.
-        let door = match &ent.door {
-            None => None,
-            Some(section) => {
-                let door_key = proxenos_mesh::load_transport_key(&section.transport_key)?;
-                if door_key.endpoint_id() == endpoint_id {
-                    anyhow::bail!(
-                        "[relay.entitlement.door] transport_key is the coordinator's: the door \
-                         runs under a key of its own"
-                    );
-                }
-                let door_transport = Arc::new(
-                    proxenos_mesh::endpoint::bind_door_endpoint(
-                        &door_key,
-                        proxenos_mesh::SUBMIT_ALPN,
-                        Arc::new(crate::door::AdmitAny),
-                        section.bind,
-                        source_cap.clone(),
-                    )
-                    .await?,
-                );
-                let door = crate::door::SnapshotDoor::with_events(
-                    registry.clone(),
-                    door_issuers,
-                    crate::door::DoorBounds::PROVISIONAL,
-                    Arc::new(crate::boot::now_unix),
-                    events.clone(),
-                );
-                tracing::info!(
-                    door_id = %hex(&door_key.endpoint_id()),
-                    bind = %section.bind,
-                    "agora snapshot door up (proxenos/submit/1)"
-                );
-                let task = tokio::spawn(door.clone().serve(door_transport, shutdown.child_token()));
-                Some((door, task))
-            }
-        };
+        let door = crate::door::start(
+            ent.door.as_ref(),
+            endpoint_id,
+            registry.clone(),
+            door_issuers,
+            events.clone(),
+            source_cap.clone(),
+            shutdown.child_token(),
+        )
+        .await?;
         let mut door_counts = (0u64, 0u64, 0u64);
 
         // Sweep drivers: the registry wake (every install → sweep-on-fill +
@@ -628,8 +602,8 @@ mod run_loop {
                         tracing::debug!(count = pruned.len(), "pruned idle slots");
                     }
                     // At `info`, the door's counts only, when they moved.
-                    if let Some((door, _)) = &door {
-                        let c = door.counters();
+                    if let Some(running) = &door {
+                        let c = running.door.counters();
                         let now_counts = (c.installed(), c.already_current(), c.refused_total());
                         if now_counts != door_counts {
                             door_counts = now_counts;
@@ -646,8 +620,8 @@ mod run_loop {
         }
 
         shutdown.cancel();
-        if let Some((_, task)) = door {
-            let _ = task.await;
+        if let Some(running) = door {
+            let _ = running.task.await;
         }
         let _ = coord_task.await;
         server.shutdown().await?;
