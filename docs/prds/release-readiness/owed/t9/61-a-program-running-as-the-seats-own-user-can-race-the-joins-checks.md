@@ -83,11 +83,16 @@ From #856's last outside read (stated in its description too):
 - **A key file's surrounding whitespace is trimmed** before its 64 hex
   digits are checked, so a key file ending in a newline or CRLF keeps
   loading. Intended; the digits themselves are strictly checked.
-- **The Windows lock checks are read, not run.** The look before a lock
-  file's open (C8, and the last read's findings 7 and 8: a lookup error
-  refuses; the startup probe never opens `daemon.lock` through a link)
-  is proved by no splice (Windows-only code; the development machine is a
-  Mac), and the Windows CI runner cannot make a symbolic link (os error
-  1314), so its two pins fail there by design and check nothing until the
-  operator decides about that runner. A lookup that fails while the open
-  would succeed needs fault injection and has no pin.
+- **The Windows lock checks are tested, not proved.** The look before a
+  lock file's open (C8, and the last read's findings 7 and 8: a lookup
+  error refuses; the startup probe never opens `daemon.lock` through a
+  link) is proved by no splice (Windows-only code; the development machine
+  is a Mac). Its two pins ran on the Windows CI lane at `3ac94007`:
+  attempt 1 of run 44264729141 failed both, because the CI runner could
+  not make a symbolic link (os error 1314); the runner was then granted
+  the right to make symbolic links, and in attempt 2 of the same run both
+  pins passed. On CI each pin fails, rather than skips, when it cannot
+  make a link, so a pass there means it made its link and saw the
+  refusal. That is a test run, not a discrimination proof. A lookup that
+  fails while the open would succeed needs fault injection and has no
+  pin.
