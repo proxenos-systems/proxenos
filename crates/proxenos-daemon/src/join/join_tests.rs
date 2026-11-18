@@ -726,6 +726,38 @@ fn a_trust_path_whose_lookup_fails_is_not_the_default() {
     assert_eq!(tree(&rig.state_dir), before);
 }
 
+/// D2b: `proxd identity` judges the mesh folder before anything under it:
+/// with `mesh` a link to another seat's folder (whose keys exist, so no
+/// exclusion would be taken) or a plain file, it refuses with the mesh
+/// text, prints nothing, and the other folder is unchanged.
+#[cfg(unix)]
+#[test]
+fn identity_never_works_through_a_linked_mesh_folder() {
+    let here = Rig::new();
+    let there = Rig::new();
+    let there_mesh = there.state_dir.join("mesh");
+    let before = tree(&there_mesh);
+    let mesh = here.state_dir.join("mesh");
+    std::fs::rename(&mesh, here.state_dir.join("mesh-saved")).unwrap();
+    std::os::unix::fs::symlink(&there_mesh, &mesh).unwrap();
+    let mut out = Vec::new();
+    let err = identity(&here.state_dir, &mut out).unwrap_err();
+    assert!(out.is_empty(), "printed: {}", String::from_utf8_lossy(&out));
+    assert!(
+        format!("{err:#}").contains("is a link or not a directory"),
+        "{err:#}"
+    );
+    assert_eq!(tree(&there_mesh), before);
+
+    std::fs::remove_file(&mesh).unwrap();
+    std::fs::write(&mesh, b"not a folder").unwrap();
+    let err = identity(&here.state_dir, &mut out).unwrap_err();
+    assert!(
+        format!("{err:#}").contains("is a link or not a directory"),
+        "{err:#}"
+    );
+}
+
 /// Leave removes exactly what the join installed: the keys, the identity
 /// file and config.toml stay, and it says the [mesh] table must go.
 #[test]

@@ -161,6 +161,10 @@ fn busy_text(state_dir: &Path) -> String {
 /// `proxd identity`: make both mesh keys if absent (under [`exclude`]), then
 /// write the identity file and print the identity, its path and the words.
 pub fn identity(state_dir: &Path, out: &mut impl Write) -> Result<()> {
+    // The mesh folder is judged before anything under it is looked at, read
+    // or made, on both paths below and before any exclusion: through a link,
+    // the keys and the identity file would be another seat's.
+    install::Paths::new(state_dir).mesh_is_a_directory()?;
     let mesh = mesh_dir(state_dir);
     let transport_path = mesh.join("transport.key");
     let capability_path = mesh.join("capability.key");
