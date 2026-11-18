@@ -151,12 +151,18 @@ fn lock_exclusive(lock_path: &Path) -> Result<std::fs::File, StoreError> {
     {
         use std::os::windows::fs::OpenOptionsExt;
         // No no-follow open in std here: a link at the lock's name is judged
-        // first and refused. A link placed between this look and the open is
-        // the same-user race owed release-readiness/t9/61 records.
-        if std::fs::symlink_metadata(lock_path).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Err(StoreError::LockIsALink {
-                path: lock_path.display().to_string(),
-            });
+        // first and refused, and only "absent" passes unjudged (a lookup that
+        // fails otherwise refuses, rather than an open that would follow a
+        // link). A link placed between this look and the open is the
+        // same-user race owed release-readiness/t9/61 records.
+        match std::fs::symlink_metadata(lock_path) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(StoreError::LockIsALink {
+                    path: lock_path.display().to_string(),
+                });
+            }
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(StoreError::Io(e)),
+            _ => {}
         }
         match std::fs::OpenOptions::new()
             .create(true)
@@ -638,10 +644,21 @@ mod windows_custody {
     /// everything: the holder's `share_mode(0)` open makes it fail
     /// `ERROR_SHARING_VIOLATION`, exactly as `StateLock::acquire` reads it.
     fn locked_or(state_dir: &Path, refusal: StoreError) -> StoreError {
-        match std::fs::OpenOptions::new()
-            .read(true)
-            .open(state_dir.join("daemon.lock"))
-        {
+        // Never opened through a link: a link at daemon.lock is that refusal,
+        // as `lock_exclusive` gives it; a lookup that fails otherwise keeps
+        // the given refusal without opening; a file that is not a link, or no
+        // file at all, goes on to the open.
+        let lock = state_dir.join("daemon.lock");
+        match std::fs::symlink_metadata(&lock) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return StoreError::LockIsALink {
+                    path: lock.display().to_string(),
+                };
+            }
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return refusal,
+            _ => {}
+        }
+        match std::fs::OpenOptions::new().read(true).open(&lock) {
             Err(e) if e.raw_os_error() == Some(32) => StoreError::AlreadyLocked,
             _ => refusal,
         }
@@ -1365,6 +1382,34 @@ mod tests {
             Err(other) => panic!("expected a custody refusal, got {other}"),
             Ok(_) => panic!("expected a custody refusal, got an open store"),
         }
+    }
+
+    /// The last outside read's finding 8: on the custody-refusal path the
+    /// startup probe never opens `daemon.lock` through a link; a link there is
+    /// the link refusal. A state directory that would be adoptable if empty,
+    /// holding only `daemon.lock` as a link to an absent file. On CI (`CI`
+    /// set) a runner that cannot make a link FAILS, so a green Windows lane
+    /// means this ran.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn the_startup_probe_never_opens_daemon_lock_through_a_link() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = tmp.path().join("state");
+        std::fs::create_dir(&dir).unwrap();
+        let target = tmp.path().join("made-through-the-link");
+        if let Err(e) = std::os::windows::fs::symlink_file(&target, dir.join("daemon.lock")) {
+            if std::env::var_os("CI").is_some() {
+                panic!("CI cannot make a symbolic link here ({e}), so this pin checks nothing");
+            }
+            eprintln!("SKIPPED: this runner cannot make a symbolic link ({e})");
+            return;
+        }
+        match Store::open(&dir).await {
+            Err(StoreError::LockIsALink { .. }) => {}
+            Err(other) => panic!("expected the link refusal, got {other}"),
+            Ok(_) => panic!("expected the link refusal, got an open store"),
+        }
+        assert!(!target.exists(), "the link's target was created");
     }
 
     /// Review #667 #10, the window before adoption: the second opener reads
