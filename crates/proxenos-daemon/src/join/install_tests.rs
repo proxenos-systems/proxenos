@@ -1001,3 +1001,20 @@ fn a_listed_path_is_quoted() {
     );
     assert!(!text.contains("delete /work/seat, backup"), "{text}");
 }
+
+/// 5 (the last outside read): with no record, a temp that might be this
+/// machine's first record cannot be judged without this machine's key; the
+/// refusal names the key, not only the absent record, and nothing changes.
+#[test]
+fn a_lone_temp_with_the_key_unreadable_names_the_key() {
+    let rig = Rig::new();
+    install_stopping(&rig, Some(Point::RecordTempWritten), &mut real_link).unwrap_err();
+    let paths = Paths::new(&rig.state_dir);
+    assert!(paths.record_temp.exists() && !paths.record.exists());
+    std::fs::remove_file(rig.path("transport.key")).unwrap();
+    let before = tree(&rig.state_dir);
+    let err = format!("{:#}", leave_here(&paths).unwrap_err());
+    assert!(err.contains("transport key"), "{err}");
+    assert!(err.contains("could not be read"), "{err}");
+    assert_eq!(tree(&rig.state_dir), before);
+}

@@ -336,6 +336,9 @@ fn join_with(
     // state directory is prepared under it before anything is read (c1).
     let _exclusion = exclude(state_dir)?;
     let paths = install::Paths::new(state_dir);
+    // The mesh folder is judged before anything in it is read: the keys,
+    // and the trust paths' directory, all sit under it.
+    paths.mesh_is_a_directory()?;
     let file = crate::config::load(state_dir)?;
     check_trust_paths(file.mesh.as_ref(), &paths)?;
     let policy = policy(file.mesh.as_ref())?;
@@ -420,6 +423,7 @@ fn join_with(
 pub fn leave(state_dir: &Path, out: &mut dyn Write) -> Result<()> {
     let _exclusion = exclude(state_dir)?;
     let paths = install::Paths::new(state_dir);
+    paths.mesh_is_a_directory()?;
     let file = crate::config::load(state_dir)?;
     check_trust_paths(file.mesh.as_ref(), &paths)?;
     let removed = install::leave(&paths, policy(file.mesh.as_ref())?, now_unix())?;
@@ -469,8 +473,15 @@ fn check_trust_paths(
 
 fn resolves_to(typed: &Path, default: &Path) -> bool {
     let canonical_dir = |p: &Path| p.parent().and_then(|d| std::fs::canonicalize(d).ok());
+    // Only "absent" passes unjudged: a spelling whose lookup fails otherwise
+    // (a trailing `/` on a file answers ENOTDIR) is not the default, though
+    // `file_name` and `parent` ignore the separator.
+    let not_a_link = match std::fs::symlink_metadata(typed) {
+        Ok(meta) => !meta.file_type().is_symlink(),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    };
     typed.is_absolute()
-        && !std::fs::symlink_metadata(typed).is_ok_and(|m| m.file_type().is_symlink())
+        && not_a_link
         && typed.file_name() == default.file_name()
         && canonical_dir(typed).is_some()
         && canonical_dir(typed) == canonical_dir(default)

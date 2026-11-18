@@ -222,7 +222,7 @@ impl Paths {
     /// for ownership or written: a link to another directory (another seat's
     /// restored backup, say) would make every name below someone else's, and
     /// this machine's key read through it would vouch for that seat.
-    fn mesh_is_a_directory(&self) -> Result<()> {
+    pub(crate) fn mesh_is_a_directory(&self) -> Result<()> {
         match std::fs::symlink_metadata(&self.mesh) {
             Ok(meta) if meta.is_dir() => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -585,9 +585,25 @@ pub fn leave(
             &paths.root_temp,
             &paths.snapshot_temp,
         ];
-        if own_first_record(&paths.record_temp, this_endpoint(paths).as_deref())?
-            && !others.iter().any(|p| exists(p).unwrap_or(true))
-        {
+        // A temp that might be this machine's first record cannot be judged
+        // without this machine's key: say so, naming the key, rather than
+        // report only that the record is absent.
+        let mine = this_endpoint(paths);
+        if mine.is_none() && exists(&paths.record_temp)? {
+            bail!(
+                "this machine's transport key ({}) could not be read, so `proxd leave` cannot \
+                 tell whether {} is this machine's join record, and removes nothing. {}",
+                paths.transport_key.display(),
+                paths.record_temp.display(),
+                paths.by_hand(&[])
+            );
+        }
+        // A lookup that fails is an error, named, never "present" or "absent".
+        let mut others_present = false;
+        for p in others {
+            others_present |= exists(p)?;
+        }
+        if own_first_record(&paths.record_temp, mine.as_deref())? && !others_present {
             std::fs::remove_file(&paths.record_temp)
                 .with_context(|| format!("remove {}", paths.record_temp.display()))?;
             sync_dir(&paths.record_temp)?;

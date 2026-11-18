@@ -647,6 +647,85 @@ fn an_early_lock_link_is_refused_and_nothing_is_created() {
     );
 }
 
+/// 3 (the last outside read): the mesh folder is judged before anything in
+/// it is read. A plain file at `mesh` gets the mesh refusal, not "run `proxd
+/// identity`"; a link at `mesh` refuses before the join reads its input
+/// (the reader would panic if read).
+#[cfg(unix)]
+#[test]
+fn the_mesh_folder_is_judged_before_the_keys_or_the_input_are_read() {
+    struct Unread;
+    impl std::io::Read for Unread {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            panic!("the join read its input before judging the mesh folder");
+        }
+    }
+    let here = Rig::new();
+    let mesh = here.state_dir.join("mesh");
+    std::fs::rename(&mesh, here.state_dir.join("mesh-saved")).unwrap();
+    std::fs::write(&mesh, b"not a folder").unwrap();
+    let mut out = Vec::new();
+    let err = join(
+        &here.state_dir,
+        &[Input::Stdin],
+        None,
+        &mut Unread,
+        &mut |_: &str| Ok(None),
+        &mut out,
+    )
+    .unwrap_err();
+    assert!(
+        format!("{err:#}").contains("is a link or not a directory"),
+        "{err:#}"
+    );
+
+    let there = Rig::new();
+    std::fs::remove_file(&mesh).unwrap();
+    std::os::unix::fs::symlink(there.state_dir.join("mesh"), &mesh).unwrap();
+    let err = join(
+        &here.state_dir,
+        &[Input::Stdin],
+        None,
+        &mut Unread,
+        &mut |_: &str| Ok(None),
+        &mut out,
+    )
+    .unwrap_err();
+    assert!(
+        format!("{err:#}").contains("is a link or not a directory"),
+        "{err:#}"
+    );
+}
+
+/// 4 (the last outside read): a typed trust path whose lookup fails is not
+/// the default: the default root's path with a trailing `/` (ENOTDIR on a
+/// file) refuses leave by G1, and nothing is removed.
+#[cfg(unix)]
+#[test]
+fn a_trust_path_whose_lookup_fails_is_not_the_default() {
+    let rig = Rig::new();
+    let root = rig.root_pub();
+    run_join(
+        &rig,
+        &block(&root, &rig.plain_snapshot(), ""),
+        Some(&fp(&root)),
+        None,
+    )
+    .result
+    .unwrap();
+    rig.config(&format!(
+        "root_pub_path = {:?}",
+        format!("{}/", rig.path("root-pub.sec1").display())
+    ));
+    let before = tree(&rig.state_dir);
+    let err = leave(&rig.state_dir, &mut Vec::new()).unwrap_err();
+    assert!(
+        format!("{err:#}").contains("not this state directory's default"),
+        "{err:#}"
+    );
+    assert_eq!(tree(&rig.state_dir), before);
+}
+
 /// Leave removes exactly what the join installed: the keys, the identity
 /// file and config.toml stay, and it says the [mesh] table must go.
 #[test]
