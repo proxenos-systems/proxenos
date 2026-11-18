@@ -496,8 +496,10 @@ fn verify(
 ) -> Result<proxenos_mesh_cert::AuthorizedSet> {
     use prost::Message as _;
     let now = now_unix();
+    // The decoder's own error is dropped: it can print the sender's bytes (a
+    // field key as a number), and nothing of the input shows before the prompt.
     let snapshot = proxenos_mesh_cert::SignedSnapshot::decode(received.snapshot.as_slice())
-        .context("the snapshot given is not a membership snapshot")?;
+        .map_err(|_| anyhow::anyhow!("the snapshot given is not a membership snapshot"))?;
     let set = proxenos_mesh_cert::AuthorizedSet::from_snapshot(
         &snapshot,
         &received.root_pub,

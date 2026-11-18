@@ -196,10 +196,12 @@ fn parse_block(text: &str) -> Result<Received> {
     })
 }
 
+/// The decoder's own error is dropped: it names the offending byte and its
+/// offset, which come from the sender.
 fn decode_b64(text: &str, item: &str) -> Result<Vec<u8>> {
     base64::engine::general_purpose::STANDARD
         .decode(text)
-        .with_context(|| format!("the `{item}` line is not standard base64"))
+        .map_err(|_| anyhow::anyhow!("the `{item}` line is not standard base64"))
 }
 
 #[cfg(test)]

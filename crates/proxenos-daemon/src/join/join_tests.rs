@@ -266,6 +266,44 @@ fn an_unknown_block_line_is_refused_without_echoing_it() {
     assert_eq!(tree(&rig.state_dir), before);
 }
 
+/// Every decode before the confirmation (the block's base64 lines, the
+/// snapshot's protobuf) refuses with its own sentence and nothing else: the
+/// whole error is that sentence, so nothing of the input's bytes is shown
+/// (a protobuf key of 16 decimal digits could be the root's fingerprint).
+#[test]
+fn a_decode_before_the_prompt_prints_nothing_of_the_input() {
+    let rig = Rig::new();
+    let root = rig.root_pub();
+    let mut key: u64 = 1234567890123456;
+    let mut bad_snapshot = Vec::new();
+    while key >= 0x80 {
+        bad_snapshot.push((key as u8) | 0x80);
+        key >>= 7;
+    }
+    bad_snapshot.push(key as u8);
+    let good = block(&root, &rig.plain_snapshot(), "");
+    let cases = [
+        (
+            block(&root, &bad_snapshot, ""),
+            "the snapshot given is not a membership snapshot",
+        ),
+        (
+            good.replacen("root-pub ", "root-pub !!", 1),
+            "the join block in standard input: the `root-pub` line is not standard base64",
+        ),
+        (
+            good.replacen("snapshot ", "snapshot A=A=", 1),
+            "the join block in standard input: the `snapshot` line is not standard base64",
+        ),
+    ];
+    for (text, whole) in cases {
+        let run = run_join(&rig, &text, None, Some(&fp(&root)));
+        assert_eq!(err_text(&run), whole, "more than the sentence was printed");
+        assert!(run.prompts.is_empty());
+        assert_no_fingerprint(&run.all_output, &root);
+    }
+}
+
 #[test]
 fn a_join_without_the_machines_keys_refuses() {
     let rig = Rig::new();
