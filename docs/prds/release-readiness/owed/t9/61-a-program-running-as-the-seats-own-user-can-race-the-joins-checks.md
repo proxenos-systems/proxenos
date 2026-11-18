@@ -10,7 +10,8 @@
 `proxd join`, `proxd leave` and mesh-key creation check a file, then act on
 it by name: they read it, judge it, and later rename, link, unlink or open
 it. Between the check and the act, another program can change what is at the
-name. The second outside read of #856 found six such windows:
+name. The second outside read of #856 found six such windows, and the
+fixes for its third outside read added one on Windows:
 
 | item | the window |
 |---|---|
@@ -20,6 +21,7 @@ name. The second outside read of #856 found six such windows:
 | 6b | on a file system without hard links, a key is placed at the name between the create-new and a failed write's cleanup, which then removes it |
 | 8c | a holder takes `daemon.lock` after the probe releases it, before preparation |
 | 8d | `daemon.lock` is removed between the probe's check and its open, which then creates it before preparation |
+| lock (Windows) | on Windows a lock file's name is judged for a symbolic link before its open (std has no no-follow open there), so a link placed between that look and the open is followed; on Unix the open itself refuses a link (`O_NOFOLLOW`). From the fixes for #856's third outside read (f7c3d4fe) |
 
 ## Why it is a limitation, not a defect
 
@@ -59,3 +61,9 @@ Stated in #856's description with this item:
   mesh key is created in place. If that fails and removing the key's
   temporary file fails too, the error shown is the temp's, not the
   creation's. Either way nothing is replaced and the command fails.
+- **On Windows the by-hand list shows each backslash doubled.** `proxd
+  leave` quotes each path it names for removal (Rust's quoted form, with
+  escapes), so a state directory named with ", " cannot make one path read
+  as two. On Windows that form doubles every backslash
+  (`"C:\\Users\\…"`): a display limit of the quoting, stated here, not
+  a different path.

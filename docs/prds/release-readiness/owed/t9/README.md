@@ -138,7 +138,7 @@
 
 <!-- owed/release-readiness/t9/67: unfiled -->
 
-<!-- owed/release-readiness/t9/68: unfiled -->
+**[68](./68-two-hex-decoders-outside-the-join-take-a-leading-plus.md)** Two hex decoders outside the join take a leading `+` — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/69: unfiled -->
 
