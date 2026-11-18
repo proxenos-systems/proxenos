@@ -939,8 +939,9 @@ mod tests {
 
     /// The Windows half: a link at the lock's name is judged before the open
     /// and refused, its target never created. Making a symbolic link on
-    /// Windows needs the privilege (or Developer Mode); a runner without it
-    /// says so and checks nothing.
+    /// Windows needs the privilege (or Developer Mode). On CI (`CI` set) a
+    /// runner without it FAILS, so a green Windows lane means this ran; a
+    /// developer's machine without it says so and checks nothing.
     #[cfg(windows)]
     #[test]
     fn a_lock_file_that_is_a_link_is_refused_on_windows() {
@@ -949,6 +950,9 @@ mod tests {
         std::fs::create_dir(&state_dir).unwrap();
         let target = tmp.path().join("made-through-the-link");
         if let Err(e) = std::os::windows::fs::symlink_file(&target, state_dir.join("daemon.lock")) {
+            if std::env::var_os("CI").is_some() {
+                panic!("CI cannot make a symbolic link here ({e}), so this pin checks nothing");
+            }
             eprintln!("SKIPPED: this runner cannot make a symbolic link ({e})");
             return;
         }
