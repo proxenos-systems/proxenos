@@ -2,6 +2,9 @@
 > **Status:** Owed
 > **Kind:** deferred-feature
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: A user who wants to clear a harness sign-in must find and delete the
+> image by hand; a delete while a VM holds it is not refused, and no audit entry records it
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-19 — the harness-image design session (unattended builder; operator rulings relayed by the coordinator)
 
 ## The gap

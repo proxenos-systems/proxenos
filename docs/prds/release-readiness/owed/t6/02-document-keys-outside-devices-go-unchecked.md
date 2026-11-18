@@ -2,6 +2,11 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
+> **Blocking:** Gate RELEASE (REL-9; T6): A Windows user who installs the release runs a
+> LocalSystem helper that takes its VM document from any process running as that user, and keys
+> outside `Devices` go to HCS unchecked. If HCS opens what they name on the helper's authority
+> (assumed in the item, unmeasured), that is a path from the user to files only SYSTEM may reach.
+> The allow-list is about 40 lines (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-20 — the harness-image build (PR A), found by its M5 (b) builder; filed on the release-readiness arbiter's away-mode ruling the same day, not the operator's (paraphrased: file it owed and do not build it tonight; building it widens the helper beyond the operator's M5 (b) ruling, so it is the operator's call)
 
 ## The gap

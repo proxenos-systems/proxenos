@@ -3,6 +3,9 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
+> **Blocking:** None: Nothing for a user or tester: both answers on the read-failure branch are
+> 5xx. The cost is a test gap (a change that swaps the two arms would pass the suite), which the
+> operator ruled to owe on 2026-10-30 (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-30 — rr-endpoint-503 (future/0194), #786's review thread on the read-failure branch; the operator's ruling of 2026-10-30 (owe a fault seam rather than accept the branch unpinned); number reserved by proxenos-cf
 
 ## The gap

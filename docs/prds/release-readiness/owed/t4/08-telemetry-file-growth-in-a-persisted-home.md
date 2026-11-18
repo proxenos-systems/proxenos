@@ -2,6 +2,8 @@
 > **Status:** Owed
 > **Kind:** deferred-refinement
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: Nothing for years of launches (one KB-sized file each); in the end
+> ENOSPC in an image, or slow host-disk growth in a container-tier folder (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-19 — the harness-image design session (unattended builder; operator rulings relayed by the coordinator)
 
 ## The gap

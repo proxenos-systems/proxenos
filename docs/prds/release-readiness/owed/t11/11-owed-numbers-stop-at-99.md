@@ -4,7 +4,7 @@
 > **Kind:** limitation
 > **Owed-because:** later-phase
 > **Blocking:** No (the arbiter's default; not an operator ruling, and the operator may set it):
-> new items file by subject in the owning track's open directory meanwhile (arbiter ruling rr-owed-overflow-1).
+> new items file by subject in the owning track's open directory meanwhile (arbiter ruling rr-owed-overflow-1). (kept by rr-owed-bulk-1117-1)
 > **Filed:** 2026-11-15 — rr-docs-lane-e, on rr-owed-overflow-1, after release-readiness t13
 > reached 99 items; number assigned by proxenos-cf
 

@@ -4,6 +4,9 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
+> **Blocking:** after 1.0: A client that asks through a class alias (`proxenos/small` and the
+> like) and retries only 5xx gives up while the backend restarts; a carve-out the operator chose
+> on 2026-10-30, stated in invariants.md and the changelog (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-30 — rr-endpoint-503 (future/0194), the final local pre-check of #786; the operator ruled (a) (extend the fix to `Any` aliases, carve out class aliases) in the builder's tab; number reserved by proxenos-cf
 
 ## The gap

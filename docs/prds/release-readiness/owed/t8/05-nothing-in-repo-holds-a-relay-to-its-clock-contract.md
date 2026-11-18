@@ -2,6 +2,10 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** second-opinion
+> **Blocking:** before public launch: A relay that boots with its clock far ahead drops every
+> member as expired and does not recover in band; the only defence is a README contract that
+> nothing in the repository checks, which is all an outside self-hoster of agora gets, and the
+> same outage on a public relay reaches every mesh on it (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-21 — T8.3 (B2), the PR's /review delta
 
 `crates/proxenos-agora/README.md` states a box contract: the box clock is

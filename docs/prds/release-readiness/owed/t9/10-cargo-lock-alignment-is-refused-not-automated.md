@@ -2,6 +2,9 @@
 > **Status:** Owed
 > **Kind:** deferred-feature
 > **Owed-because:** cost
+> **Blocking:** None: Nothing: the refusal is the safety property and it holds; a person runs the
+> printed `cargo update` lines on a Dependabot branch. Only the automation is owed
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-21 — rr-advisories builder (advisories signed-autofix PR), by the operator ruling of 2026-10-21
 
 ## The gap

@@ -3,6 +3,10 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
+> **Blocking:** after 1.0: A container-tier create (opt-in tier) whose guest path the image lacks
+> leaves a permanent empty directory or file in the shared base image, and its name shows to every
+> later sandbox on that seat; no content is written and a one-owner seat loses nothing
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-17 — release-readiness T7e builder (adversarial design read)
 
 ## The gap

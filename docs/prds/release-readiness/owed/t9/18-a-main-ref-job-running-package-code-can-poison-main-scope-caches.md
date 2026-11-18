@@ -2,6 +2,11 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
+> **Blocking:** Gate RELEASE (REL-5): Package code that runs in a main-ref job (a test dependency,
+> a vite plugin) can plant a cache entry, and the tag's signing jobs restore caches with no
+> restriction (`.github/workflows/release.yml:281`, `:543`, rust-cache with no `with:`), so code
+> that is not part of the shipped build could reach a signed DMG or AppImage. This reading goes
+> past the item's text, which names `ci.yml`; the gate was approved on it (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-21 — rr-advisories builder (advisories signed-autofix PR), from #717's delta review, by the operator ruling of 2026-10-21
 
 ## The gap
@@ -9,7 +14,10 @@
 Code that runs inside a GitHub Actions job can obtain the runner's Actions runtime token and save
 cache entries under that run's ref. Entries saved from a run on `main` are restorable by later runs
 on `main` and by every PR. ci.yml's jobs restore such caches (`Swatinem/rust-cache`, setup-bun's
-binary cache), self-hosted lanes included. So any main-ref job that executes package code — a
+binary cache); at the pin every such step that can land on a self-hosted runner is guarded to
+hosted runners (`ci.yml:321`, `:685`, `:1000`, `:1315`, `:1497`, `:1501`, `:3466`), so the exposure
+is the hosted jobs (corrected 2026-11-17 by the owed triage: this said self-hosted lanes were
+included). So any main-ref job that executes package code — a
 dependency's build script or install script, svelte-check, a vite build, a test — can plant an
 entry another job later restores and executes.
 

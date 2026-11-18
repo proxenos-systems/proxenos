@@ -3,6 +3,10 @@
 > **Kind:** hardening
 > **Severity:** medium
 > **Owed-because:** later-phase
+> **Blocking:** Gate RELEASE (T9; REL-9, beside t9/05): On a released Windows seat with a standard
+> user, an administrator who runs `install-service` from a folder that user can modify gives the
+> user a path to SYSTEM at the next service start. The item's own Gate section already says this;
+> the header line only restates it (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-22 — gortyn/8.5, split from `t9/19` (the #733 review's question on `t9/05`'s Defender exclusions); filed by the release-readiness arbiter's ruling the same day
 
 ## The gap

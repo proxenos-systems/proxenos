@@ -12,18 +12,22 @@
 
 ## The gap
 
-The artifacts a release distributes carry third-party licence texts for one component only:
+The artifacts a release distributes carried third-party licence texts for one component only, as
+found 2026-11-05 (the bullets below marked corrected are 2026-11-17 owed-triage fixes; what is still
+open is LLM Root's):
 
-- `scripts/package-proxd-bundle.sh` copies Firecracker's `LICENSE`, `NOTICE` and `THIRD-PARTY`
-  into `licenses/firecracker/` (~:187-215), and nothing else.
-- `scripts/build-app-appimage-linux.sh` installs the same three files under
-  `usr/share/licenses/firecracker/` (~:175-184), and nothing else.
-- No build or release step gathers licence texts for the Rust crates compiled into proxd and
-  the app, or for the app's npm packages. A search of `scripts/`, `.github/workflows/`,
-  `app/src-tauri/` and `tools/` for `cargo-about`, `cargo-bundle-licenses` or a third-party
-  licences file finds none (2026-11-05).
+- Firecracker's `LICENSE`, `NOTICE` and `THIRD-PARTY` still ship as before, in
+  `scripts/package-proxd-bundle.sh` and `scripts/build-app-appimage-linux.sh`.
+- Three of the four artifacts now gather the generated texts of the Rust crates and the app's npm
+  packages, beside the repository's `NOTICE`, and refuse to build without them unless an internal
+  build opts out: `scripts/package-proxd-bundle.sh` (:270-301), `scripts/build-app-appimage-linux.sh`
+  (:198-225) and `scripts/build-app-dmg-macos.sh` (:144-169) (`684067dc`, `a00e693f`).
+- LLM Root is the open part: `ios/mesh-cert-ffi/build-ios.sh` (:19-33) generates the crate texts, but
+  its Settings acknowledgments page and the archive check are a beta-branch PR not yet landed, and
+  no acknowledgments file is under `ios/` on main.
 - The bundle SBOM (`cargo-sbom`, SPDX 2.3) records each crate's licence id, not its text.
-- The repository's `NOTICE` is not copied into either artifact.
+- The repository's `NOTICE` was not copied into either artifact; it now ships in the proxd bundle, the
+  AppImage and the DMG (corrected 2026-11-17 by the owed triage).
 
 MIT, BSD and Apache-2.0 each require their copyright and licence notice to accompany a binary
 distribution.

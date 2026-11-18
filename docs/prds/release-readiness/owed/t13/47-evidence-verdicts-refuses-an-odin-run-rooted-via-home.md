@@ -4,6 +4,8 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
+> **Blocking:** None: Nothing for a user or tester: collecting an odin run's verdict needs `--home
+> /home/<x>` named by hand; the refusal fails closed (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-04 — #801 (B20's F2 record), found while collecting the F2 splice runs' verdicts; ruling rr-main-findings-9; number assigned by proxenos-cf
 
 ## The gap

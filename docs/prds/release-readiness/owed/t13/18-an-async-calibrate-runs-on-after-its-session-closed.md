@@ -4,6 +4,10 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** second-opinion
+> **Blocking:** after 1.0: An async calibrate whose client went away still resolves the backend's
+> credential and runs its benchmark, with `credential.resolved` attributed to a session already
+> recorded closed, and still writes throughput. No authority beyond its `PoolManage` gate
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-29 — rr-t13-11's local review round 2 (the fixer pass, F4); arbiter ruling rr-t13-11-12 (a): owed, no code in that PR; number confirmed by proxenos-cf
 
 ## The gap

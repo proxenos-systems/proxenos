@@ -3,6 +3,9 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: A launch path spelled through a symlink or another caller-side alias
+> into the harness collection is not refused. The check is a safety rail against a mistaken path,
+> not a boundary, until a launch-only principal exists (the item's trigger) (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-19 — release-readiness T13 / 0268 PR 1 builder (the design's label `t13/04`; the operator's 2026-10-19 Q5 (b) answer)
 
 ## The gap

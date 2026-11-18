@@ -3,6 +3,10 @@
 > **Status:** Owed
 > **Kind:** design-input
 > **Owed-because:** later-phase
+> **Blocking:** Gate RELEASE (REL-6, T8: the N2 and N3 derivation, T8.2): On a capped free-tier
+> relay a user's interactive ssh stalls 7 to 10 s behind a bulk transfer at 125 kB/s and a dial
+> fails outright at 50 kB/s (where the 10 s silence bound also cuts live sessions), unless T8
+> picks N2 and N3 with the queue in view or documents the limit (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-29 — release-readiness t13-12 builder (the rate-limited relay rig behind owed/release-readiness/t13/12's silence bound, the operator's ruling rr-t13-12-4; the number assigned by the release-readiness coordinator)
 
 ## The gap
