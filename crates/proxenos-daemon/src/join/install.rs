@@ -507,6 +507,25 @@ pub fn leave(
     policy: proxenos_mesh_cert::VerifierPolicy,
     now_unix: u64,
 ) -> Result<Removed> {
+    // Every name is judged as itself first: a link (even to a valid file) or
+    // a directory at any of them is not the join's, and nothing is removed.
+    for path in [
+        &paths.record,
+        &paths.record_temp,
+        &paths.root,
+        &paths.snapshot,
+        &paths.root_temp,
+        &paths.snapshot_temp,
+    ] {
+        if std::fs::symlink_metadata(path).is_ok_and(|m| !m.file_type().is_file()) {
+            bail!(
+                "{} is present but is not a regular file (a link or a directory), so `proxd \
+                 leave` removes nothing. If it is not needed, move it away, then run `proxd \
+                 leave` again",
+                path.display()
+            );
+        }
+    }
     let Some(bytes) = read_in_custody(&paths.record)? else {
         // Stopped before its first record was linked: the join's own temp,
         // judged by its content (this build's first record, nothing marked),
@@ -578,6 +597,26 @@ pub fn leave(
              nothing. If it is not needed, move it away, then run `proxd leave` again",
             paths.record_temp.display()
         );
+    }
+
+    // The trust-file temps are the join's only by their content: the root
+    // temp holds the recorded root; the snapshot temp verifies under the
+    // RECORDED root, never a root it claims itself.
+    let foreign_temp = |temp: &Path| {
+        anyhow::anyhow!(
+            "{} is present but does not hold what this machine's join wrote there, so `proxd \
+             leave` removes nothing. If it is not needed, move it away, then run `proxd leave` \
+             again",
+            temp.display()
+        )
+    };
+    if read_in_custody(&paths.root_temp)?.is_some_and(|b| b != root) {
+        return Err(foreign_temp(&paths.root_temp));
+    }
+    if let Some(bytes) = read_in_custody(&paths.snapshot_temp)?
+        && !verifies_under(&bytes, &root, now_unix, policy)
+    {
+        return Err(foreign_temp(&paths.snapshot_temp));
     }
 
     // A destination the record does not mark as linked by this join is not
@@ -691,6 +730,18 @@ fn this_endpoint(paths: &Paths) -> Option<String> {
     proxenos_mesh::load_transport_key(&paths.transport_key)
         .ok()
         .map(|k| proxenos_types::hex(&k.endpoint_id()))
+}
+
+/// Whether `bytes` is a signed snapshot that verifies under `root`.
+fn verifies_under(
+    bytes: &[u8],
+    root: &[u8],
+    now_unix: u64,
+    policy: proxenos_mesh_cert::VerifierPolicy,
+) -> bool {
+    <proxenos_mesh_cert::SignedSnapshot as prost::Message>::decode(bytes).is_ok_and(|s| {
+        proxenos_mesh_cert::AuthorizedSet::from_snapshot(&s, root, now_unix, policy).is_ok()
+    })
 }
 
 /// A record this build wrote: version 1, the default destinations and temps

@@ -578,3 +578,91 @@ fn leave_refuses_when_this_machines_key_cannot_be_read() {
     assert!(err.contains("To remove them by hand"), "{err}");
     assert_eq!(tree(&rig.state_dir), before);
 }
+
+/// 3: a file at a trust-file temp name is the join's only by its content;
+/// a foreign one, at either temp name, refuses the whole leave and is kept.
+#[test]
+fn leave_keeps_a_foreign_file_at_a_temp_name() {
+    for name in [ROOT_TEMP, SNAPSHOT_TEMP] {
+        let rig = Rig::new();
+        install_stopping(&rig, Some(Point::Recorded), &mut real_link).unwrap_err();
+        let paths = Paths::new(&rig.state_dir);
+        std::fs::write(rig.path(name), b"someone else's").unwrap();
+        let before = tree(&rig.state_dir);
+        let err = format!("{:#}", leave_here(&paths).unwrap_err());
+        assert!(
+            err.contains("does not hold what this machine's join wrote there"),
+            "{name}: {err}"
+        );
+        assert_eq!(tree(&rig.state_dir), before, "{name}");
+    }
+}
+
+/// Condition (c): the snapshot temp is judged under the RECORDED root: a
+/// snapshot signed by another root, verifying under its own, is refused.
+#[test]
+fn a_snapshot_temp_signed_by_another_root_is_refused() {
+    let rig = Rig::new();
+    install_stopping(&rig, Some(Point::Recorded), &mut real_link).unwrap_err();
+    let paths = Paths::new(&rig.state_dir);
+    let other = proxenos_mesh_cert::MeshRoot::generate();
+    let foreign = super::super::rig::snapshot_under(&other, std::slice::from_ref(&rig.me), &[]);
+    std::fs::write(rig.path(SNAPSHOT_TEMP), &foreign).unwrap();
+    let before = tree(&rig.state_dir);
+    let err = format!("{:#}", leave_here(&paths).unwrap_err());
+    assert!(
+        err.contains("does not hold what this machine's join wrote there"),
+        "{err}"
+    );
+    assert_eq!(tree(&rig.state_dir), before);
+}
+
+/// 3: a directory at one temp name refuses before ANY removal (no partial
+/// leave: the other temp is still there).
+#[test]
+fn a_directory_at_a_temp_name_refuses_before_any_removal() {
+    let rig = Rig::new();
+    install_stopping(&rig, Some(Point::RootTempWritten), &mut real_link).unwrap_err();
+    let paths = Paths::new(&rig.state_dir);
+    std::fs::create_dir(rig.path(SNAPSHOT_TEMP)).unwrap();
+    let err = format!("{:#}", leave_here(&paths).unwrap_err());
+    assert!(err.contains("is not a regular file"), "{err}");
+    assert!(
+        rig.path(ROOT_TEMP).exists(),
+        "the root temp was removed first"
+    );
+    assert!(paths.record.exists());
+}
+
+/// 5: leave judges each name as itself: a dangling link at a marked root, a
+/// link to a valid record, and a dangling link at the record's name each
+/// refuse with nothing removed; the links are left as they were.
+#[cfg(unix)]
+#[test]
+fn leave_never_follows_a_link_at_any_name() {
+    let link_at = |rig: &Rig, name: &str, to: &Path| {
+        std::os::unix::fs::symlink(to, rig.path(name)).unwrap();
+    };
+    // a dangling link where a marked root was
+    let rig = Rig::new();
+    install_stopping(&rig, None, &mut real_link).unwrap();
+    std::fs::remove_file(rig.path(ROOT_FILE)).unwrap();
+    link_at(&rig, ROOT_FILE, &rig.state_dir.join("nowhere"));
+    // a link to a valid copy of the record
+    let rig2 = Rig::new();
+    install_stopping(&rig2, None, &mut real_link).unwrap();
+    let copy = rig2.state_dir.join("record-copy.json");
+    std::fs::rename(rig2.path(RECORD_FILE), &copy).unwrap();
+    link_at(&rig2, RECORD_FILE, &copy);
+    // a dangling record link beside the join's own lone first-record temp
+    let rig3 = Rig::new();
+    install_stopping(&rig3, Some(Point::RecordTempWritten), &mut real_link).unwrap_err();
+    link_at(&rig3, RECORD_FILE, &rig3.state_dir.join("nowhere"));
+    for (case, rig) in [("root", &rig), ("record", &rig2), ("lone temp", &rig3)] {
+        let paths = Paths::new(&rig.state_dir);
+        let before = tree(&rig.state_dir);
+        let err = format!("{:#}", leave_here(&paths).unwrap_err());
+        assert!(err.contains("is not a regular file"), "{case}: {err}");
+        assert_eq!(tree(&rig.state_dir), before, "{case}");
+    }
+}
