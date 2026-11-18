@@ -1,0 +1,14 @@
+diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -500,8 +500,8 @@
+                 self.counters
+                     .already_current
+                     .fetch_add(1, Ordering::Relaxed);
+-                self.events
+-                    .emit_slot("door_already_current", Some(submitter), None, key, None);
++                let _ = &self.events;
++                let _ = ("door_already_current", key);
+                 Ok(ANSWER_ALREADY_CURRENT)
+             }
+             DoorDecision::Refused(step) => Err(step),

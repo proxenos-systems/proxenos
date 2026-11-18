@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -557,7 +557,7 @@
+         let IncomingAddr::Ip(addr) = incoming.remote_addr() else {
+             return SourceGate::Take(None);
+         };
+-        if !incoming.remote_addr_validated() {
++        if false {
+             return SourceGate::Retry;
+         }
+         let source = source_of(addr.ip());

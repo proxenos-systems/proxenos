@@ -96,7 +96,7 @@
 
 **[46](./46-store-close-may-return-with-its-files-still-open-on-windows.md)** `Store::close` can return on Windows with its SQLite files still open — Owed · limitation · cost.
 
-**[47](./47-a-busy-slot-s-reclaim-has-no-bound.md)** A busy slot's reclaim has no bound — Owed · hardening · later-phase.
+**[47](./47-a-busy-slot-s-reclaim-has-no-bound.md)** A busy slot's reclaim has no bound — Fixed · hardening · later-phase. Fixed: PR #867, 312283db (2026-11-17) — candidate (b): a prune tick that finds a slot due for reclaim but its decision lock busy marks it prune-pending, every new intake on a marked slot (a member's publish and the door's) refuses as detached BEFORE it takes the decision lock, and the next tick takes the lock and reclaims it; a tick that finds the slot no longer due clears the mark; the bound is two ticks, provisional pending the review rounds; deviations: the mark is read outside the registry lock as a hint, and the detach is still decided under the lock; the pin drives the door's intake only and S16 breaks only that intake's read of the mark (slots.rs:377), so it proves the door's intake, while the publish path's read (slots.rs:340) is not separately pinned (a pin and its splice for it are owed before the PR is marked ready); pinned by `a_slot_held_busy_at_every_tick_is_reclaimed_within_two_ticks` (an intake holds the lock at every tick), proved to discriminate by the T9d batch at 0191b794 (S16, the mark ignored by the door's intake: `20261118-023226Z-26886-000000` MET at its predicted line; the agora control `20261118-023129Z-15621-000000` VIOLATED; release-readiness README, T9d's close text).
 
 <!-- owed/release-readiness/t9/48: unfiled -->
 
@@ -108,7 +108,7 @@
 
 **[52](./52-the-review-checker-credits-nothing-when-git-s-hash-width-changes.md)** The PR review's coverage check credits nothing when git's hash width changes between writing and checking — Fixed · defect · moderate · cost. Fixed: PR #861, 10a77610 and 03c3e9b5 (2026-11-17) — `pinned_parts` diffs with `--full-index`, so the parts written and the parts recomputed are byte-identical whatever the object count; a log-only, numbers-only diagnostic printed to stderr right after the credit step: `part NNNN-K: first mismatching line N` for each Read part not covered and `file NNNN: K of P parts never Read` for a file no channel credited whose per-file diff had a Read, and on every run `N Reads of .review-diffs seen (D of P parts), M files credited by them`; deviation: that summary line is not this item's text ("by them", the arbiter's wording, since M counts only the per-file channel; "(D of P parts)" and the counted never-Read line, from #861's first review); pinned by `test_parts_written_at_one_hash_width_credit_when_recomputed_at_another`, the two diagnostic tests and the per-file credit tests, proved to discriminate by the T9c batch at 03c3e9b5 (control MET, S1–S10 each VIOLATED at its predicted failing tests, both frozen copies matched; release-readiness README, T9c's close text); the replay of #859's two runs credits 0 and 0 raw (no retro-certification) and 3 and 4 on the SYNTHESIZED copy; the first live proof, #859's certified `/review` delta, has not run when this closes.
 
-<!-- owed/release-readiness/t9/53: unfiled -->
+**[53](./53-the-relay-door-s-debug-lines-name-no-source-address-and-have-no-retention.md)** the relay door's debug lines name no source address, and their route, switch and retention are unsettled — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/54: unfiled -->
 
@@ -118,9 +118,9 @@
 
 <!-- owed/release-readiness/t9/57: unfiled -->
 
-<!-- owed/release-readiness/t9/58: unfiled -->
+**[58](./58-loopback-only-mesh-endpoints-also-bind-ipv6-on-every-interface.md)** loopback-only mesh endpoints also bind IPv6 on every interface — Owed · hardening · later-phase.
 
-<!-- owed/release-readiness/t9/59: unfiled -->
+**[59](./59-the-relay-door-serves-one-address-family-per-config.md)** the relay door serves one address family per config — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/60: unfiled -->
 
@@ -134,7 +134,7 @@
 
 <!-- owed/release-readiness/t9/65: unfiled -->
 
-<!-- owed/release-readiness/t9/66: unfiled -->
+**[66](./66-a-hosted-relay-s-coordinator-holds-state-for-every-stranger-it-refuses.md)** a hosted relay's coordinator holds state for every stranger it refuses — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/67: unfiled -->
 
@@ -143,5 +143,25 @@
 <!-- owed/release-readiness/t9/69: unfiled -->
 
 <!-- owed/release-readiness/t9/70: unfiled -->
+
+<!-- owed/release-readiness/t9/71: unfiled -->
+
+<!-- owed/release-readiness/t9/72: unfiled -->
+
+<!-- owed/release-readiness/t9/73: unfiled -->
+
+<!-- owed/release-readiness/t9/74: unfiled -->
+
+<!-- owed/release-readiness/t9/75: unfiled -->
+
+<!-- owed/release-readiness/t9/76: unfiled -->
+
+<!-- owed/release-readiness/t9/77: unfiled -->
+
+<!-- owed/release-readiness/t9/78: unfiled -->
+
+<!-- owed/release-readiness/t9/79: unfiled -->
+
+<!-- owed/release-readiness/t9/80: unfiled -->
 
 <!-- tracker:index:end -->

@@ -1,15 +1,16 @@
-# future/0121 — two upstream iroh defects: the path-open retry spin, and a relay token that cannot be refreshed live
+# future/0121 — upstream iroh defects: the path-open retry spin, a relay token that cannot be refreshed live, and refused remotes that are never pruned
 
 > **Status:** Open
 > **Kind:** defect
 > **Severity:** medium
-> **Blocking:** Nothing now. Part A was a gate on the first externally-operated seat until 0.27.2 vendored the dedup (`third_party/iroh`, pinned `=1.2.0`; operator ruling 2026-09-28 after the second incident reversed the 2026-09-18 wait-for-upstream ruling). Part A is CLOSED as of 2026-11-05: upstream released the same dedup in iroh 1.4.0/1.4.1, and the workspace now builds on registry 1.4.1 (§"As built: upstream's fix", record T13n). The note stays Open for Part B, which already ships with a working cure (the endpoint rebind) and gates nothing.
-> **First flagged:** Part A — the mac-dev selfhost incident of 2026-09-18 (proxd at 340 % CPU and a 135 GB footprint). Part B — byzantion/10.5a (the voucher-refresh rebind), measured by `proxenos-agora`'s `local_twin` pair.
-> **Owner:** founder — both halves are an upstream follow-up with n0.
+> **Blocking:** Nothing now. Part A was a gate on the first externally-operated seat until 0.27.2 vendored the dedup (`third_party/iroh`, pinned `=1.2.0`; operator ruling 2026-09-28 after the second incident reversed the 2026-09-18 wait-for-upstream ruling). Part A is CLOSED as of 2026-11-05: upstream released the same dedup in iroh 1.4.0/1.4.1, and the workspace now builds on registry 1.4.1 (§"As built: upstream's fix", record T13n). The note stays Open for Part B, which already ships with a working cure (the endpoint rebind) and gates nothing, and for Part C (2026-11-17), which gates nothing here: its effect on hosted relays is owed `release-readiness/t9/66`, Gate RELEASE.
+> **First flagged:** Part A — the mac-dev selfhost incident of 2026-09-18 (proxd at 340 % CPU and a 135 GB footprint). Part B — byzantion/10.5a (the voucher-refresh rebind), measured by `proxenos-agora`'s `local_twin` pair. Part C — the relay door build (join-ceremony R2b), 2026-11-17, measured by its heap instruments.
+> **Owner:** founder — all three parts (A, B and C) are an upstream follow-up with n0.
 
-Both defects live in upstream iroh, not in Proxenos: first measured on
+Parts A and B live in upstream iroh, not in Proxenos: first measured on
 `iroh 1.0.1` (`noq 1.0.1`), both still present in 1.2.0 (`noq 1.3.0`), which
 the workspace has built against since 0.27.2 — vendored with the part-A fix.
+Part C was found on 1.4.1; it is located in iroh's source, not yet attributed.
 They are folded into one note because they are one conversation with n0.
 
 ## Part A — a blocked path-open is re-queued once per connection, and the retry loop never ends
@@ -471,6 +472,46 @@ snippet ADAPTED from `local_twin` that has not been compiled standalone — is t
 operator's `~/workspace/iroh-relay-auth-token-refresh-issue.md`. Compile the
 snippet, or trim it to prose, before posting.
 
+## Part C — a refused remote stays registered; nothing prunes it
+
+Added 2026-11-17 by the operator's direction (rr-iroh-0121-update-1). The
+held state is LOCATED in iroh's source and measured, but NOT yet attributed:
+no heap profile has been taken, and most of the bytes are not in the map named
+below.
+
+### Read from source (iroh 1.4.1)
+
+- A finished handshake is registered with the socket BEFORE the
+  after-handshake hook runs (`endpoint/connection.rs` :346-362). A remote the
+  hook rejects is already registered.
+- Registration inserts the remote's endpoint id into a two-way address map
+  (`socket/mapped_addrs.rs` :317-366, called from `socket/remote_map.rs`
+  :377). The map has no removal function.
+- The per-remote actor ends after 60 s idle. Pruning inactive endpoints is a
+  commented-out TODO (`socket/remote_map.rs` :48-51).
+
+### Measured (mac-dev, Darwin, loopback, 2026-11-17)
+
+An endpoint that refuses a stream of strangers, each with a fresh key, holds
+about **2.1 to 2.5 KB per refused key** after 90 s idle. That was not released
+within a 13-minute run. Two endpoints were measured: a hosted relay's
+coordinator (4000 refused keys per cycle, seven cycles, live heap from
+1,024,453 B to 62,879,397 B) and the relay's snapshot door. The held state
+follows distinct keys, not ports: one key re-dialed from fresh ports left
+6 B per handshake. The map above is far smaller than 2.2 KB per id, so most of
+the bytes are held somewhere not yet located.
+
+The Proxenos side, every endpoint that completes handshakes it then refuses
+(the coordinator, the door, each seat's endpoint in proxd), and the relay's
+bound, is owed `release-readiness/t9/66`.
+
+### For the conversation with n0
+
+The ask, once attributed: prune or remove a remote's registration when its
+connection is rejected by the after-handshake hook, or when it has been
+inactive past a bound (the commented-out `MAX_INACTIVE_NODES`). Until it is
+attributed, the report is the measurement and the source reading above.
+
 ## Closing this note
 
 - Part A closes when an upstream iroh release carries the fix, the repro
@@ -481,6 +522,9 @@ snippet, or trim it to prose, before posting.
   **Closed 2026-11-05** on iroh 1.4.1, with the deviation stated in §"As
   built: upstream's fix": the outage ride is on the identical vendored guard,
   and the first 1.4.1 seat's ride is still owed.
+- Part C closes when an upstream iroh release releases a refused or inactive
+  remote's state, and the coordinator measurement above, repeated on that release, shows the
+  live heap returning after the idle. Owed t9/66 closes on its own terms.
 - Part B closes when a live token swap re-authenticates without a rebind
   (`a_live_relay_auth_swap_never_re_authenticates` starts failing — its own
   doc says to re-evaluate the rebind then), or is Declined if upstream rules

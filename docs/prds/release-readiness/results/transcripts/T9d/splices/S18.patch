@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -289,7 +289,7 @@
+             proxenos_mesh::SUBMIT_ALPN,
+             Arc::new(AdmitAny),
+             section.bind,
+-            cap,
++            proxenos_ipc::SourceCap::off(),
+         )
+         .await?,
+     );

@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/config.rs b/crates/proxenos-agora/src/config.rs
+--- a/crates/proxenos-agora/src/config.rs
++++ b/crates/proxenos-agora/src/config.rs
+@@ -142,7 +142,7 @@
+ /// where a join holds one connection for at most about 15 s (the read and
+ /// answer deadlines).
+ pub const DOOR_CAP_WHEN_ABSENT: CapSetting =
+-    CapSetting::Share(std::num::NonZeroUsize::new(4).unwrap());
++    CapSetting::Off(OffWord::Off);
+ 
+ impl CapSetting {
+     /// The transport's share (0 = off).

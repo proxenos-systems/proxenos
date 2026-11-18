@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -498,7 +498,7 @@
+     fn drop(&mut self) {
+         let mut live = self.cap.live.lock().unwrap_or_else(PoisonError::into_inner);
+         if let Some(n) = live.get_mut(&self.source) {
+-            *n -= 1;
++            *n -= 0;
+             if *n == 0 {
+                 live.remove(&self.source);
+             }

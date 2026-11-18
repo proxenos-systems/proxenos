@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-mesh-cert/src/lib.rs b/crates/proxenos-mesh-cert/src/lib.rs
+--- a/crates/proxenos-mesh-cert/src/lib.rs
++++ b/crates/proxenos-mesh-cert/src/lib.rs
+@@ -1891,7 +1891,7 @@
+         &anchor,
+         &labeled(SNAPSHOT_DOMAIN_LABEL_V3, &snapshot.payload),
+         &snapshot.root_sig,
+-    )?;
++    ).ok();
+     Ok(payload)
+ }
+ 

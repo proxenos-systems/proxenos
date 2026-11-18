@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/lib.rs b/crates/proxenos-agora/src/lib.rs
+--- a/crates/proxenos-agora/src/lib.rs
++++ b/crates/proxenos-agora/src/lib.rs
+@@ -371,7 +371,7 @@
+             );
+             return;
+         };
+-        match Config::load(path) {
++        caps.coordinator.set_share(0); caps.door.set_share(0); match Config::load(path) {
+             Ok(fresh) => {
+                 let (coordinator, door) =
+                     (fresh.coordinator_cap().share(), fresh.door_cap().share());

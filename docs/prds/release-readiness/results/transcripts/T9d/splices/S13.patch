@@ -1,0 +1,14 @@
+diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -136,8 +136,8 @@
+             Self::EmptySlot => "empty_slot",
+             Self::SlotDetached => "slot_detached",
+             Self::CurrentNotNamed => "current_not_named",
+-            Self::Decode => "decode",
+-            Self::Signature => "signature",
++            Self::Decode => "signature",
++            Self::Signature => "decode",
+             Self::EarlyEpoch => "early_epoch",
+             Self::Verify => "verify",
+             Self::NotNamed => "not_named",

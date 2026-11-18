@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -550,7 +550,7 @@
+     }
+ 
+     fn gate(&self, incoming: &Incoming) -> SourceGate {
+-        let share = self.share();
++        let share = self.share().max(1);
+         if share == 0 {
+             return SourceGate::Take(None);
+         }

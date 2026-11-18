@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/lib.rs b/crates/proxenos-agora/src/lib.rs
+--- a/crates/proxenos-agora/src/lib.rs
++++ b/crates/proxenos-agora/src/lib.rs
+@@ -564,7 +564,7 @@
+                 _ = usr1 => {
+                     // The per-source caps' own re-read (rr-door-cap-reread-1):
+                     // it touches nothing but the two caps.
+-                    reread_source_caps(config.path.as_deref(), &caps);
++                    reread_source_caps(config.path.as_deref(), &caps); registry.clear_epoch_floors();
+                 }
+                 _ = hup => {
+                     // Re-read the boot file into the boot-seeded slot ONLY;

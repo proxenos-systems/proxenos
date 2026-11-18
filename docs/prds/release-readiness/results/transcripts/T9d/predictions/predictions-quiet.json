@@ -1,0 +1,70 @@
+{
+  "rows": {
+    "control-ipc-quiet": {
+      "verdict": "violated",
+      "counts": {
+        "run": 2,
+        "passed": 2,
+        "failed": 0
+      },
+      "failing": []
+    },
+    "S4-quiet": {
+      "verdict": "met",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-ipc transport::tests::a_closed_connection_frees_its_share"
+      ],
+      "first_issue": "crates/proxenos-ipc/src/transport.rs:2127"
+    },
+    "S4b-quiet": {
+      "verdict": "met",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-ipc transport::tests::the_server_dropping_a_connection_frees_its_share"
+      ],
+      "first_issue": "crates/proxenos-ipc/src/transport.rs:2127"
+    },
+    "control-agora-quiet": {
+      "verdict": "violated",
+      "counts": {
+        "run": 2,
+        "passed": 2,
+        "failed": 0
+      },
+      "failing": []
+    },
+    "S15-quiet": {
+      "verdict": "met",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-agora::coord door::the_answer_deadline_frees_a_permit_whose_client_never_reads"
+      ],
+      "first_issue": "crates/proxenos-agora/tests/coord/door.rs:1248"
+    },
+    "V10b-quiet": {
+      "verdict": "met",
+      "counts": {
+        "run": 1,
+        "passed": 0,
+        "failed": 1
+      },
+      "failing": [
+        "proxenos-agora::coord door::the_bound_and_the_deadline_are_released_on_every_exit_path"
+      ],
+      "first_issue": "crates/proxenos-agora/tests/coord/door.rs:815"
+    }
+  }
+}

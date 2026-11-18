@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/lib.rs b/crates/proxenos-agora/src/lib.rs
+--- a/crates/proxenos-agora/src/lib.rs
++++ b/crates/proxenos-agora/src/lib.rs
+@@ -527,7 +527,7 @@
+             registry.clone(),
+             door_issuers,
+             events.clone(),
+-            caps.door.clone(),
++            caps.coordinator.clone(),
+             shutdown.child_token(),
+         )
+         .await?;

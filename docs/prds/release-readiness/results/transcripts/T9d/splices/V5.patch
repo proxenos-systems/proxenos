@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/store.rs
+--- a/crates/proxenos-agora/src/store.rs
++++ b/crates/proxenos-agora/src/store.rs
+@@ -821,7 +821,7 @@
+                 .read()
+                 .unwrap_or_else(PoisonError::into_inner);
+             if installed.bytes.as_deref() == Some(bytes) {
+-                return if set.contains(&submitter) {
++                return if true {
+                     DoorDecision::AlreadyCurrent
+                 } else {
+                     DoorDecision::Refused(R::CurrentNotNamed)

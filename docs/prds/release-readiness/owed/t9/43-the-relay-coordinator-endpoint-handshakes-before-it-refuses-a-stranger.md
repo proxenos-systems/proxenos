@@ -42,6 +42,24 @@ The ruling names its own limits, and closing this item states them as residuals:
 to direct paths only, so a stranger reaching the endpoint over a relayed path is not covered, and a
 flood from many source addresses still defeats it.
 
+## Status at the relay door build (2026-11-17): still OPEN
+
+- **Built:** the per-source cap applies to this endpoint, under its own key,
+  `[transport] coordinator_per_source_live_conns`, counted apart from the door's
+  (rr-door-cap-split-1). Its absent value is a placeholder, off, HELD for the operator's pick; no
+  merge clear is given before that pick is recorded and built.
+- **Measured, not closed:** a starvation run on odin (x86_64, a container, `--network none`) is
+  recorded INCONCLUSIVE by the reading frozen before it (rr-door-starvation-odin-result-1). Its
+  validity step failed: the member loop waits for each fetch, so the cap-off arm made 24 attempts
+  where the reading required 80. By the same frozen thresholds, the cap-off arm's own figures
+  (1 failed of 24, p95 0.93 s) did not reach "reproduced" either. The raw figures are in the build's
+  record; they are facts, not a verdict. An earlier mac-dev run and a mac-dev smoke did not close
+  it either.
+- **Owed next:** a run with a changed instrument: the member dials on a fixed cadence, and each
+  arm's validity is judged by its duration. Its reading is written first, states that its
+  thresholds were set knowing the odin figures, and goes to the arbiter by hash with the instrument.
+- This item does not claim the starvation fixed.
+
 ## Related
 
 - Operator ruling rr-join-r2-flood-1 (the rulings ledger).

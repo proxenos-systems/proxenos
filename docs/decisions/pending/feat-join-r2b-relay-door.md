@@ -1,5 +1,11 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-door-rule8-bound-1 | 2026-11-17 | Operator: the door's held memory is bounded by rebuilding its endpoint; a rebuild drains submissions in flight, each getting the one refusal; the trigger and size are proposed with measurements, and nothing is built yet. [§](#rr-door-rule8-bound-1--the-doors-memory-is-bounded-by-a-rebuild) |
+| rr-door-starvation-odin-result-1 | 2026-11-17 | Arbiter: the odin starvation run stays INCONCLUSIVE in the record, as its frozen reading says; no re-run that night, and the next run changes the instrument. [§](#rr-door-starvation-odin-result-1--the-odin-starvation-run-stays-inconclusive) |
+| rr-iroh-0121-update-1 | 2026-11-17 | Operator: the upstream iroh note gains a third part for a refused remote that stays registered, stated as located but not yet attributed, cross-linked with the relay item. [§](#rr-iroh-0121-update-1--the-iroh-note-gains-a-third-part) |
+| rr-relay-box-memory-1 | 2026-11-17 | Operator: the relay boxes have no memory limit with automatic restart, as far as the operator knows; a box-level ceiling with restart belongs in the relay memory item, and setting anything on a box stays the operator's act. [§](#rr-relay-box-memory-1--the-relay-boxes-memory-backstop) |
+| rr-t9-66-gate-1 | 2026-11-17 | Operator: owed t9/66, the coordinator's held state for refused strangers, blocks the release (Gate RELEASE). [§](#rr-t9-66-gate-1--t966-blocks-the-release) |
+| rr-door-proof-batch-1 | 2026-11-17 | Arbiter, provisional pending the review rounds: the relay door's proof batch is accepted, with no survivor and no re-run; its two misses are prediction misses, cited in the close. [§](#rr-door-proof-batch-1--the-relay-doors-proof-batch-accepted) |
 | rr-door-cap-split-plan-1 | 2026-11-17 | Arbiter, provisional pending the review round: the cap split is built as planned, with the coordinator key's absent value held as a named placeholder and no merge clear until the operator's pick is recorded and built. [§](#rr-door-cap-split-plan-1--the-cap-split-built-as-planned) |
 | rr-door-starvation-odin-1 | 2026-11-17 | Operator: the conclusive run of owed t9/43's starvation measurement may go on odin, contained as the build's earlier odin measurement runs were, its driver script to the arbiter by hash first. [§](#rr-door-starvation-odin-1--the-conclusive-starvation-run-may-go-on-odin) |
 | rr-door-cap-default-1 | 2026-11-17 | Operator: the door's per-source count is on by default at 4; an absent key means 4. [§](#rr-door-cap-default-1--the-doors-count-is-on-at-4-by-default) |
@@ -13,6 +19,66 @@
 | rr-door-debug-defer-1 | 2026-11-17 | Operator: the door's debug lines name the endpoint and the slot only; the source address on them, where they go, the switch and their retention are deferred to owed t9/53. [§](#rr-door-debug-defer-1--debug-lines-name-the-endpoint-and-the-slot-only) |
 | rr-door-cap-setting-1 | 2026-11-17 | Operator: the per-source cap is a relay setting of its own, separate from the door's table, with its own off, changeable without a new build. [§](#rr-door-cap-setting-1--the-per-source-cap-is-its-own-relay-setting) |
 | rr-door-approve-1 | 2026-11-17 | Operator: the join ceremony's relay door (plan 2) is approved as behaviour in form 2b, the door under its own key. [§](#rr-door-approve-1--the-relay-door-approved-as-behaviour-form-2b) |
+
+### rr-door-rule8-bound-1 — the door's memory is bounded by a rebuild
+
+- **Date:** 2026-11-17
+- **Decided by:** operator, first-hand in the arbiter's tab
+- **Status:** in force
+- **Question:** The door's transport holds state for every refused handshake from a new key, and a rebuild of its endpoint frees it. Bound it, or accept the growth as a residual cleared by a restart?
+- **Decision:** Bound it by rebuilding the door's endpoint. A rebuild drains the submissions in flight, each getting the one refusal. The build proposes the trigger and the size with measurements; nothing is built yet.
+- **Why:** A rebuild was measured to free all of the door's held state, so a bound is available without a restart of the relay.
+- **Supersedes:** none
+
+### rr-door-starvation-odin-result-1 — the odin starvation run stays inconclusive
+
+- **Date:** 2026-11-17
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The coordinator starvation run on odin failed its own validity step (the cap-off arm made 24 member attempts where its reading required 80). Re-read it, re-run it, or record it?
+- **Decision:** Record it INCONCLUSIVE, with its raw figures and the build's stated miss. A frozen reading is never re-cut after a result, and by the same thresholds the cap-off arm did not reach "reproduced" either. No re-run that night. The next run changes the instrument (the member dials on a fixed cadence and validity goes by each arm's duration), and its reading, written first, states that its thresholds were set knowing these figures.
+- **Why:** A reading changed after the numbers would be fitted to them.
+- **Supersedes:** none
+
+### rr-iroh-0121-update-1 — the iroh note gains a third part
+
+- **Date:** 2026-11-17
+- **Decided by:** operator, first-hand in the arbiter's tab
+- **Status:** in force
+- **Question:** The held state for refused strangers sits in iroh. Where is the upstream side tracked?
+- **Decision:** In the existing upstream iroh note (one conversation with the upstream maintainers), as a third part: a remote is registered before the after-handshake hook, the id map has no removal, pruning inactive endpoints is a commented-out TODO, and the measured bytes per refused key. It is stated as located, not yet attributed, and cross-linked with the relay item.
+- **Why:** One note keeps every upstream ask in one conversation.
+- **Supersedes:** none
+
+### rr-relay-box-memory-1 — the relay boxes' memory backstop
+
+- **Date:** 2026-11-17
+- **Decided by:** operator, first-hand in the arbiter's tab
+- **Status:** in force
+- **Question:** What stops a relay box when its memory grows?
+- **Decision:** As far as the operator knows, nothing but the hosting provider's defaults: there is no memory limit with automatic restart, and an out-of-memory crash or a reboot is the only backstop. A box-level ceiling with restart belongs in the relay memory item's scope. Setting anything on a relay box stays the operator's own act; the build only records it.
+- **Why:** The item's fix must account for what happens on a box today.
+- **Supersedes:** none
+
+### rr-t9-66-gate-1 — t9/66 blocks the release
+
+- **Date:** 2026-11-17
+- **Decided by:** operator, first-hand in the arbiter's tab
+- **Status:** in force
+- **Question:** Which gate does owed t9/66 (a hosted relay's coordinator holds state for every stranger it refuses) block?
+- **Decision:** Gate RELEASE.
+- **Why:** The growth affects every hosted relay running today, and a per-address count does not bound it.
+- **Supersedes:** none
+
+### rr-door-proof-batch-1 — the relay door's proof batch, accepted
+
+- **Date:** 2026-11-17
+- **Decided by:** arbiter
+- **Status:** provisional, pending the review rounds
+- **Question:** The proof batch at the cap split's head caught every splice; the checker read two differences. Is it accepted?
+- **Decision:** Accepted, with no survivor and no re-run. The arbiter re-applied every splice at the head by script with no mismatch. The two differences are prediction misses (one test's panic location, one assertion line), cited in the close with their runs; frozen predictions are not re-cut.
+- **Why:** A prediction miss on a caught splice does not weaken the proof; re-cutting the prediction would.
+- **Supersedes:** none
 
 ### rr-door-cap-split-plan-1 — the cap split, built as planned
 

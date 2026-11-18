@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/store.rs
+--- a/crates/proxenos-agora/src/store.rs
++++ b/crates/proxenos-agora/src/store.rs
+@@ -809,7 +809,7 @@
+         // Step 5.
+         {
+             let _decision = self.install.lock().unwrap_or_else(PoisonError::into_inner);
+-            if !fence.registered() {
++            if false {
+                 return DoorDecision::Refused(R::SlotDetached);
+             }
+             let set = self.shared.read().unwrap_or_else(PoisonError::into_inner);

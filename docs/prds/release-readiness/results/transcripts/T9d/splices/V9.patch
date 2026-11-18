@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -455,7 +455,7 @@
+             slot,
+             Some(step.as_str().to_string()),
+         );
+-        conn.close(REFUSAL_CODE, b"");
++        conn.close(REFUSAL_CODE, step.as_str().as_bytes());
+     }
+ 
+     /// Steps 2 to 9 on a complete, capped request; the answer byte or the

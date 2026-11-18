@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/store.rs
+--- a/crates/proxenos-agora/src/store.rs
++++ b/crates/proxenos-agora/src/store.rs
+@@ -582,7 +582,7 @@
+ 
+         // The slot may have been pruned since its early check; prune decides
+         // under this same mutex, so this read is exact.
+-        if fence.is_some_and(|f| !f.registered()) {
++        if false {
+             return InstallOutcome::Invalid {
+                 reason: SLOT_DETACHED_REASON.to_string(),
+             };

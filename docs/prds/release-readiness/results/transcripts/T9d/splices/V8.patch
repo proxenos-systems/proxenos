@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/store.rs
+--- a/crates/proxenos-agora/src/store.rs
++++ b/crates/proxenos-agora/src/store.rs
+@@ -847,7 +847,7 @@
+         else {
+             return DoorDecision::Refused(R::Verify);
+         };
+-        if !candidate.contains(&submitter) {
++        if false {
+             return DoorDecision::Refused(R::NotNamed);
+         }
+         // Step 9.

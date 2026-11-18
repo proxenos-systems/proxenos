@@ -1,0 +1,16 @@
+diff --git a/crates/proxenos-agora/src/config.rs b/crates/proxenos-agora/src/config.rs
+--- a/crates/proxenos-agora/src/config.rs
++++ b/crates/proxenos-agora/src/config.rs
+@@ -265,10 +265,11 @@
+     /// The snapshot door (ADR 0028's door amendment). Absent ⇒ no door
+     /// listener starts and nothing else changes. The per-source cap is NOT
+     /// behind this table: it is `[transport]`'s.
+-    pub door: Option<DoorSection>,
++    #[serde(default = "door_by_default")] pub door: Option<DoorSection>,
+ }
+ 
+ /// `[relay.entitlement.door]`: the snapshot door's own endpoint.
++fn door_by_default() -> Option<DoorSection> { Some(DoorSection { bind: "0.0.0.0:443".parse().unwrap(), transport_key: PathBuf::from("/etc/proxenos-agora/door-transport.key") }) }
+ #[derive(Debug, Deserialize)]
+ #[serde(deny_unknown_fields)]
+ pub struct DoorSection {

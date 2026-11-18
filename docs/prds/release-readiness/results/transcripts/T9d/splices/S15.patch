@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -437,7 +437,7 @@
+         // connection is closed and the permit released (the answer was
+         // decided and counted; a submitter that never read it lost nothing
+         // it lacked).
+-        let _ = tokio::time::timeout(self.bounds.answer_deadline, async {
++        let _ = tokio::time::timeout(Duration::from_secs(86_400), async {
+             stream.write_all(&[answer]).await?;
+             stream.shutdown().await
+         })

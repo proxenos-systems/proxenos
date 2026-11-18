@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -453,7 +453,7 @@
+             Some(conn.peer_id()),
+             None,
+             slot,
+-            Some(step.as_str().to_string()),
++            Some(format!("{step:?}")),
+         );
+         conn.close(REFUSAL_CODE, b"");
+     }

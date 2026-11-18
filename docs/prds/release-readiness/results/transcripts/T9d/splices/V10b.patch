@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -406,7 +406,7 @@
+     /// path.
+     async fn handle(self: Arc<Self>, conn: Arc<dyn MeshConn>, _permit: OwnedSemaphorePermit) {
+         let submitter = conn.peer_id();
+-        let read = tokio::time::timeout(self.bounds.read_deadline, async {
++        let read = tokio::time::timeout(Duration::from_secs(86_400), async {
+             let mut stream = conn
+                 .accept_stream()
+                 .await

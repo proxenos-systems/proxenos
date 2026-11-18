@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/store.rs
+--- a/crates/proxenos-agora/src/store.rs
++++ b/crates/proxenos-agora/src/store.rs
+@@ -704,7 +704,7 @@
+             drop(cur);
+             tracing::warn!(
+                 target: "agora",
+-                source = %source,
++                source = "-",
+                 current,
+                 candidate = cand,
+                 installed,

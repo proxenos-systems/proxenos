@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/store.rs
+--- a/crates/proxenos-agora/src/store.rs
++++ b/crates/proxenos-agora/src/store.rs
+@@ -553,7 +553,7 @@
+         let verified = match door {
+             // The door verified at its own clock sample; that set is the one
+             // committed, never a second verification.
+-            Some((candidate, _)) => Ok(candidate.clone()),
++            Some(_) => crate::boot::verify_snapshot_bytes(self.coord.authority(), &bytes, self.policy, crate::boot::now_unix()),
+             None => {
+                 crate::boot::verify_snapshot_bytes(self.coord.authority(), &bytes, self.policy, now)
+             }

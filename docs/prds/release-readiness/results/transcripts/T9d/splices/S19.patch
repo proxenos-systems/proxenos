@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -277,7 +277,7 @@
+         return Ok(None);
+     };
+     let key = proxenos_mesh::load_transport_key(&section.transport_key)?;
+-    if key.endpoint_id() == coordinator_id {
++    if false {
+         anyhow::bail!(
+             "[relay.entitlement.door] transport_key is the coordinator's: the door runs under a \
+              key of its own"

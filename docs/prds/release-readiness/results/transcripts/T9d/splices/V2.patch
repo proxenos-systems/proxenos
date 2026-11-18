@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/store.rs
+--- a/crates/proxenos-agora/src/store.rs
++++ b/crates/proxenos-agora/src/store.rs
+@@ -619,7 +619,7 @@
+ 
+         // The door only updates a slot that already has members; a member's
+         // publish may still fill an empty one in its warming window.
+-        if door.is_some()
++        if door.is_some() && false
+             && self
+                 .shared
+                 .read()

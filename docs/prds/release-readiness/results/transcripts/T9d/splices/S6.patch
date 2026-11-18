@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -522,7 +522,7 @@
+     /// Change the share for every endpoint bound with this cap; 0 turns it
+     /// off. Connections already live are not closed.
+     pub fn set_share(&self, share: usize) {
+-        self.inner.share.store(share, Ordering::Relaxed);
++        let _ = share;
+     }
+ 
+     /// The current share (0 = off).

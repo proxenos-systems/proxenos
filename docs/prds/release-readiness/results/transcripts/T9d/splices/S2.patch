@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -567,7 +567,7 @@
+             .lock()
+             .unwrap_or_else(PoisonError::into_inner);
+         let n = live.entry(source).or_insert(0);
+-        if *n >= share {
++        if *n >= share && false {
+             // `*n >= share >= 1` here, so the entry holds live connections
+             // and stays.
+             return SourceGate::Refuse;

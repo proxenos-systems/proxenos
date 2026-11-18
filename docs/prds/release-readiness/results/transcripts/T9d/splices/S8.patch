@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -588,7 +588,7 @@
+         IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+             Some(v4) => IpAddr::V4(v4),
+             None => {
+-                let bits = u128::from(v6) & !((1u128 << 64) - 1);
++                let bits = u128::from(v6);
+                 IpAddr::V6(bits.into())
+             }
+         },

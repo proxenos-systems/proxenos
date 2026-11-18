@@ -1,0 +1,19 @@
+diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/store.rs
+--- a/crates/proxenos-agora/src/store.rs
++++ b/crates/proxenos-agora/src/store.rs
+@@ -832,11 +832,11 @@
+         let Ok(snapshot) = SignedSnapshot::decode(bytes) else {
+             return DoorDecision::Refused(R::Decode);
+         };
+-        let Ok(payload) =
+-            proxenos_mesh_cert::verify_snapshot_root_signature(&snapshot, self.coord.authority())
+-        else {
+-            return DoorDecision::Refused(R::Signature);
++        let Ok(payload) = proxenos_mesh_cert::SnapshotPayload::decode(snapshot.payload.as_slice()) else {
++            return DoorDecision::Refused(R::Decode);
+         };
++        if payload.epoch < fence.floor() || payload.epoch <= self.epoch() { return DoorDecision::Refused(R::EarlyEpoch); }
++        if proxenos_mesh_cert::verify_snapshot_root_signature(&snapshot, self.coord.authority()).is_err() { return DoorDecision::Refused(R::Signature); }
+         // Step 7.
+         if payload.epoch < fence.floor() || payload.epoch <= self.epoch() {
+             return DoorDecision::Refused(R::EarlyEpoch);

@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -425,7 +425,7 @@
+         .await;
+         let (mut stream, body) = match read {
+             Ok(Ok(read)) => read,
+-            Ok(Err(step)) => return self.refuse(&*conn, None, step),
++            Ok(Err(step)) => { std::mem::forget(_permit); return self.refuse(&*conn, None, step) }
+             Err(_) => return self.refuse(&*conn, None, DoorRefusal::Unread),
+         };
+         let (slot, decided) = self.decide_attributed(submitter, &body);

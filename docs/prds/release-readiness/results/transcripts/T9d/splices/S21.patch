@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/store.rs
+--- a/crates/proxenos-agora/src/store.rs
++++ b/crates/proxenos-agora/src/store.rs
+@@ -709,7 +709,7 @@
+                 candidate = cand,
+                 installed,
+                 floor,
+-                "snapshot_rollback_refused"
++                "snapshot_refused"
+             );
+             return InstallOutcome::RollbackRefused {
+                 current,

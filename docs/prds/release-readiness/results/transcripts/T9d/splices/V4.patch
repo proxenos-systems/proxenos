@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/store.rs
+--- a/crates/proxenos-agora/src/store.rs
++++ b/crates/proxenos-agora/src/store.rs
+@@ -660,7 +660,7 @@
+                 .installed
+                 .read()
+                 .unwrap_or_else(PoisonError::into_inner);
+-            if installed.bytes.as_deref() == Some(&*bytes) {
++            if false && installed.bytes.as_deref() == Some(&*bytes) {
+                 // For the door, "already current" also needs the current set,
+                 // read in this same hold, to name the submitter.
+                 if let Some((_, submitter)) = door

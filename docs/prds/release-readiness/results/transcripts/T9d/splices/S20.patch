@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-agora/src/slots.rs b/crates/proxenos-agora/src/slots.rs
+--- a/crates/proxenos-agora/src/slots.rs
++++ b/crates/proxenos-agora/src/slots.rs
+@@ -789,7 +789,7 @@
+                     "entitlement_disconnect"
+                 } else if empty {
+                     "warming_expired"
+-                } else if slot.is_member(&endpoint) {
++                } else if true || slot.is_member(&endpoint) {
+                     continue; // a current member of a filled slot stays
+                 } else {
+                     "revocation_disconnect"

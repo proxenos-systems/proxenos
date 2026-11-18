@@ -1,0 +1,311 @@
+[
+  {
+    "splice": "S1",
+    "tests": [
+      "test(=snapshot_root_signature_alone_table)",
+      "test(=a_tampered_snapshot_never_passes_the_root_signature_alone)"
+    ],
+    "patch": "S1.patch"
+  },
+  {
+    "splice": "S2",
+    "tests": [
+      "test(=transport::tests::a_source_over_its_share_is_refused_before_any_handshake)"
+    ],
+    "patch": "S2.patch"
+  },
+  {
+    "splice": "S3",
+    "tests": [
+      "test(=transport::tests::an_unvalidated_source_is_asked_to_retry_then_admitted)"
+    ],
+    "patch": "S3.patch"
+  },
+  {
+    "splice": "S4",
+    "tests": [
+      "test(=transport::tests::a_closed_connection_frees_its_share)"
+    ],
+    "patch": "S4.patch"
+  },
+  {
+    "splice": "S4b",
+    "tests": [
+      "test(=transport::tests::the_server_dropping_a_connection_frees_its_share)"
+    ],
+    "patch": "S4b.patch"
+  },
+  {
+    "splice": "S5",
+    "tests": [
+      "test(=transport::tests::with_the_cap_off_the_accept_path_is_unchanged)"
+    ],
+    "patch": "S5.patch"
+  },
+  {
+    "splice": "S6",
+    "tests": [
+      "test(=transport::tests::a_changed_share_takes_effect_on_the_next_connection)"
+    ],
+    "patch": "S6.patch"
+  },
+  {
+    "splice": "S7",
+    "tests": [
+      "test(=transport::tests::a_fixed_address_binds_there_and_a_rebind_cannot_move_it)"
+    ],
+    "patch": "S7.patch"
+  },
+  {
+    "splice": "S8",
+    "tests": [
+      "test(=transport::tests::a_source_is_an_ipv4_address_or_an_ipv6_slash_64)"
+    ],
+    "patch": "S8.patch"
+  },
+  {
+    "splice": "S9",
+    "tests": [
+      "test(=door::a_relayed_coordinator_connection_is_not_counted_and_a_direct_one_is)"
+    ],
+    "patch": "S9.patch"
+  },
+  {
+    "splice": "S10",
+    "tests": [
+      "test(=run_loop::tests::sigusr1_re_reads_the_cap_and_nothing_else)"
+    ],
+    "patch": "S10.patch"
+  },
+  {
+    "splice": "S11",
+    "tests": [
+      "test(=run_loop::tests::the_cap_re_read_sets_the_share_and_keeps_it_on_a_bad_file)"
+    ],
+    "patch": "S11.patch"
+  },
+  {
+    "splice": "S12",
+    "tests": [
+      "test(=config::tests::the_cap_is_its_own_key_a_share_or_off)"
+    ],
+    "patch": "S12.patch"
+  },
+  {
+    "splice": "S13",
+    "tests": [
+      "test(=door::tests::every_refusal_step_has_its_fixed_event_name)"
+    ],
+    "patch": "S13.patch"
+  },
+  {
+    "splice": "S14",
+    "tests": [
+      "test(=slots::tests::door_pins::bytes_the_root_did_not_sign_never_reach_the_epoch_check)"
+    ],
+    "patch": "S14.patch"
+  },
+  {
+    "splice": "S15",
+    "tests": [
+      "test(=door::the_answer_deadline_frees_a_permit_whose_client_never_reads)"
+    ],
+    "patch": "S15.patch"
+  },
+  {
+    "splice": "S16",
+    "tests": [
+      "test(=slots::tests::door_pins::a_slot_held_busy_at_every_tick_is_reclaimed_within_two_ticks)"
+    ],
+    "patch": "S16.patch"
+  },
+  {
+    "splice": "S17",
+    "tests": [
+      "test(=door::the_wired_door_refuses_an_unnamed_submitter_and_logs_endpoint_and_slot_only)"
+    ],
+    "patch": "S17.patch"
+  },
+  {
+    "splice": "S17b",
+    "tests": [
+      "test(=door::the_wired_door_refuses_an_unnamed_submitter_and_logs_endpoint_and_slot_only)"
+    ],
+    "patch": "S17b.patch"
+  },
+  {
+    "splice": "S17c",
+    "tests": [
+      "test(=door::the_wired_door_refuses_an_unnamed_submitter_and_logs_endpoint_and_slot_only)"
+    ],
+    "patch": "S17c.patch"
+  },
+  {
+    "splice": "S18",
+    "tests": [
+      "test(=door::the_wired_door_carries_the_relay_boxs_cap)"
+    ],
+    "patch": "S18.patch"
+  },
+  {
+    "splice": "S19",
+    "tests": [
+      "test(=door::a_door_key_equal_to_the_coordinators_refuses_start)"
+    ],
+    "patch": "S19.patch"
+  },
+  {
+    "splice": "S20",
+    "tests": [
+      "test(=door::a_door_install_reaches_a_member_and_the_sweep_evicts_the_removed)"
+    ],
+    "patch": "S20.patch"
+  },
+  {
+    "splice": "S21",
+    "tests": [
+      "test(=slots::tests::door_pins::a_door_epoch_refusal_at_the_decision_logs_the_rollback_line)"
+    ],
+    "patch": "S21.patch"
+  },
+  {
+    "splice": "S21b",
+    "tests": [
+      "test(=slots::tests::door_pins::a_door_epoch_refusal_at_the_decision_logs_the_rollback_line)"
+    ],
+    "patch": "S21b.patch"
+  },
+  {
+    "splice": "S22",
+    "tests": [
+      "test(=config::tests::the_door_table_is_absent_unless_written_and_parses_when_it_is)"
+    ],
+    "patch": "S22.patch"
+  },
+  {
+    "splice": "N1",
+    "tests": [
+      "test(=config::tests::the_cap_is_its_own_key_a_share_or_off)"
+    ],
+    "patch": "N1.patch"
+  },
+  {
+    "splice": "N2",
+    "tests": [
+      "test(=run_loop::tests::run_hosted_gives_each_endpoint_its_own_count)"
+    ],
+    "patch": "N2.patch"
+  },
+  {
+    "splice": "N3",
+    "tests": [
+      "test(=run_loop::tests::box_caps_read_two_keys_and_an_absent_door_key_is_four)"
+    ],
+    "patch": "N3.patch"
+  },
+  {
+    "splice": "N4",
+    "tests": [
+      "test(=run_loop::tests::the_cap_re_read_sets_the_share_and_keeps_it_on_a_bad_file)"
+    ],
+    "patch": "N4.patch"
+  },
+  {
+    "splice": "V1",
+    "tests": [
+      "test(=slots::tests::door_pins::the_door_commits_the_set_verified_at_its_one_clock)"
+    ],
+    "patch": "V1.patch"
+  },
+  {
+    "splice": "V2",
+    "tests": [
+      "test(=slots::tests::door_pins::a_publish_that_empties_the_slot_mid_intake_is_refused)"
+    ],
+    "patch": "V2.patch"
+  },
+  {
+    "splice": "V3",
+    "tests": [
+      "test(=slots::tests::door_pins::a_concurrent_install_at_the_same_epoch_refuses_the_candidate)"
+    ],
+    "patch": "V3.patch"
+  },
+  {
+    "splice": "V3b",
+    "tests": [
+      "test(=slots::tests::door_pins::a_concurrent_newer_epoch_refuses_the_stale_candidate)"
+    ],
+    "patch": "V3b.patch"
+  },
+  {
+    "splice": "V4",
+    "tests": [
+      "test(=slots::tests::door_pins::a_concurrent_identical_install_answers_already_current)"
+    ],
+    "patch": "V4.patch"
+  },
+  {
+    "splice": "V5",
+    "tests": [
+      "test(=slots::tests::door_pins::already_current_follows_same_epoch_re_evaluation)"
+    ],
+    "patch": "V5.patch"
+  },
+  {
+    "splice": "V6",
+    "tests": [
+      "test(=slots::tests::door_pins::a_prune_mid_intake_refuses_the_door)"
+    ],
+    "patch": "V6.patch"
+  },
+  {
+    "splice": "V7",
+    "tests": [
+      "test(=slots::tests::door_pins::a_slot_pruned_before_the_door_is_refused_as_detached)"
+    ],
+    "patch": "V7.patch"
+  },
+  {
+    "splice": "V8",
+    "tests": [
+      "test(=slots::tests::door_pins::the_door_refuses_each_case_and_never_fills)"
+    ],
+    "patch": "V8.patch"
+  },
+  {
+    "splice": "V9",
+    "tests": [
+      "test(=door::every_door_refusal_is_one_identical_answer)"
+    ],
+    "patch": "V9.patch"
+  },
+  {
+    "splice": "V10a",
+    "tests": [
+      "test(=door::the_bound_and_the_deadline_are_released_on_every_exit_path)"
+    ],
+    "patch": "V10a.patch"
+  },
+  {
+    "splice": "V10b",
+    "tests": [
+      "test(=door::the_bound_and_the_deadline_are_released_on_every_exit_path)"
+    ],
+    "patch": "V10b.patch"
+  },
+  {
+    "splice": "V11",
+    "tests": [
+      "test(=door::the_bound_and_the_deadline_are_released_on_every_exit_path)"
+    ],
+    "patch": "V11.patch"
+  },
+  {
+    "splice": "V12",
+    "tests": [
+      "test(=slots::tests::door_pins::a_slot_pruned_for_being_empty_is_refused_as_detached)"
+    ],
+    "patch": "V12.patch"
+  }
+]

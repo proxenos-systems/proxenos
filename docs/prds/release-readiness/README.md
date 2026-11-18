@@ -5268,6 +5268,76 @@ separate verifier session before the first run; both copies are in
     are counted in one line per file instead of listed (the same review). The diagnostic fires
     for a file with any Read part that no channel credited, #859's own case included.
 
+*Close texts (2026-11-17, release-readiness/T9d — the referenced form, as T9c's block above:
+the item below is indexed by `results/T9d.jsonl`, registered in
+`results/evidence-registry.json`, and its cited runs' verdicts are
+`results/transcripts/T9d/evidence/verdicts.jsonl`. Branch `feat/join-r2b-relay-door` from main
+024850cb, PR #867 (draft); the code head is 0191b794, the batch's head. The record's rev, named in
+the record, is the CI-accepted head that carries this block. The item's fate is recorded in its own
+header. panoptest `discriminate-package` (cargo-nextest) on mac-dev, so a splice reads MET (its one
+test fails) and a control VIOLATED (its tests pass). Every row, its patch hash, run id, counts and
+first issue, is in `results/transcripts/T9d/splices/BATCH.md`; the frozen predictions and index are
+in `results/transcripts/T9d/predictions/`, and the checker's outputs in
+`results/transcripts/T9d/tables/`. Predictions were frozen and sent by hash before the first run.
+Splices were authored by the building session.)*
+
+- **owed/release-readiness/t9/47 — A busy slot's reclaim has no bound**
+  - **What shipped** (312283db): candidate (b). A prune tick that finds a slot due for reclaim but
+    its decision lock busy marks it prune-pending. Every new intake on a marked slot (a member's
+    publish and the door's) refuses as detached BEFORE it takes the decision lock, so the decisions
+    in flight drain and the next tick takes the lock and reclaims the slot. A tick that finds the
+    slot no longer due clears the mark. The bound is two ticks, provisional pending the review
+    rounds.
+  - **The pin, proved to discriminate** (head 0191b794): `a_slot_held_busy_at_every_tick_is_reclaimed_within_two_ticks`,
+    in which an intake holds the decision lock at every tick. S16 (the door's intake ignores the
+    mark) `20261118-023226Z-26886-000000` MET, 1 run, 1 failed, at its predicted line
+    (`slots.rs:2747`); the agora control `20261118-023129Z-15621-000000` VIOLATED, 28 run, 28
+    passed.
+  - **Deviations:** the mark is read outside the registry lock, as a hint; the detach is still
+    decided under the lock. The pin drives the door's intake (`door_offer`), and S16 breaks only
+    that intake's read of the mark (`slots.rs:377`): it proves the door's intake. The publish
+    path's read of the mark (`slots.rs:340`) is not separately pinned; a pin and its splice for it
+    are owed before the PR is marked ready.
+
+**Recorded with this batch, not items of this PRD.** The join ceremony's relay door (its PRD's R2b
+row, on the design branch) owes pins at the build; each was proved to discriminate in the same
+batch at 0191b794. The controls: `proxenos-mesh-cert` `20261118-023048Z-99232-000000` (2 run, 2
+passed), `proxenos-ipc --features mesh` `20261118-023054Z-3184-000000` (8/8), `proxenos-agora
+--features mesh` `20261118-023129Z-15621-000000` (28/28), each VIOLATED. Every splice row below read
+MET with 1 run and 1 failed; the checker (`proof_table_check.py` v6.3) reads `ok=46 DIFF=2
+splice-rows-caught=45 of 45` on this table, and `ok=6 DIFF=0 splice-rows-caught=4 of 4` on the
+quiet re-runs of the four timing rows (S4 `20261118-023503Z-60501-000000`, S4b
+`20261118-023511Z-60940-000000`, S15 `20261118-023527Z-61830-000000`, V10b
+`20261118-023541Z-62585-000000`; controls `20261118-023501Z-60265-000000` and
+`20261118-023520Z-61293-000000`).
+
+    - The signature-only check (mesh-cert): S1 (`snapshot_root_signature_alone_table`) `20261118-023051Z-99957-000000`; S1p (`a_tampered_snapshot_never_passes_the_root_signature_alone`) `20261118-023053Z-2226-000000`.
+    - The per-source cap and the exact bind (ipc): S2 (`a_source_over_its_share_is_refused_before_any_handshake`) `20261118-023058Z-4092-000000`; S3 (`an_unvalidated_source_is_asked_to_retry_then_admitted`) `20261118-023100Z-4815-000000`; S4 (`a_closed_connection_frees_its_share`) `20261118-023102Z-5725-000000`; S4b (`the_server_dropping_a_connection_frees_its_share`) `20261118-023110Z-9587-000000`; S5 (`with_the_cap_off_the_accept_path_is_unchanged`) `20261118-023118Z-11374-000000`; S6 (`a_changed_share_takes_effect_on_the_next_connection`) `20261118-023121Z-12370-000000`; S7 (`a_fixed_address_binds_there_and_a_rebind_cannot_move_it`) `20261118-023124Z-13009-000000`; S8 (`a_source_is_an_ipv4_address_or_an_ipv6_slash_64`) `20261118-023126Z-13823-000000`; S9 (`a_relayed_coordinator_connection_is_not_counted_and_a_direct_one_is`) `20261118-023143Z-18171-000000`.
+    - The cap as its own setting, its re-read and the two counts (agora config and wiring): S10 (`sigusr1_re_reads_the_cap_and_nothing_else`) `20261118-023151Z-20183-000000`; S11 (`the_cap_re_read_sets_the_share_and_keeps_it_on_a_bad_file`) `20261118-023157Z-23054-000000`; S12 (`the_cap_is_its_own_key_a_share_or_off`) `20261118-023200Z-23663-000000`; S22 (`the_door_table_is_absent_unless_written_and_parses_when_it_is`) `20261118-023308Z-47970-000000`; N1 (`the_cap_is_its_own_key_a_share_or_off`) `20261118-023312Z-48680-000000`; N2 (`run_hosted_gives_each_endpoint_its_own_count`) `20261118-023316Z-49187-000000`; N3 (`box_caps_read_two_keys_and_an_absent_door_key_is_four`) `20261118-023319Z-49512-000000`; N4 (`the_cap_re_read_sets_the_share_and_keeps_it_on_a_bad_file`) `20261118-023323Z-49849-000000`.
+    - The door (agora): S13 (`every_refusal_step_has_its_fixed_event_name`) `20261118-023204Z-24086-000000`; S14 (`bytes_the_root_did_not_sign_never_reach_the_epoch_check`) `20261118-023207Z-24575-000000`; S15 (`the_answer_deadline_frees_a_permit_whose_client_never_reads`) `20261118-023211Z-24964-000000`; S17 (`the_wired_door_refuses_an_unnamed_submitter_and_logs_endpoint_and_slot_only`) `20261118-023232Z-27509-000000`; S17b (`the_wired_door_refuses_an_unnamed_submitter_and_logs_endpoint_and_slot_only`) `20261118-023237Z-29250-000000`; S17c (`the_wired_door_refuses_an_unnamed_submitter_and_logs_endpoint_and_slot_only`) `20261118-023241Z-31282-000000`; S18 (`the_wired_door_carries_the_relay_boxs_cap`) `20261118-023245Z-33168-000000`; S19 (`a_door_key_equal_to_the_coordinators_refuses_start`) `20261118-023249Z-36275-000000`; S20 (`a_door_install_reaches_a_member_and_the_sweep_evicts_the_removed`) `20261118-023253Z-38955-000000`; S21 (`a_door_epoch_refusal_at_the_decision_logs_the_rollback_line`) `20261118-023301Z-42925-000000`; S21b (`a_door_epoch_refusal_at_the_decision_logs_the_rollback_line`) `20261118-023305Z-46455-000000`.
+    - The install gate's door intake, re-cut from #857 (agora slots): V1 (`the_door_commits_the_set_verified_at_its_one_clock`) `20261118-023326Z-50290-000000`; V2 (`a_publish_that_empties_the_slot_mid_intake_is_refused`) `20261118-023330Z-50489-000000`; V3 (`a_concurrent_install_at_the_same_epoch_refuses_the_candidate`) `20261118-023334Z-50771-000000`; V3b (`a_concurrent_newer_epoch_refuses_the_stale_candidate`) `20261118-023338Z-51046-000000`; V4 (`a_concurrent_identical_install_answers_already_current`) `20261118-023341Z-51279-000000`; V5 (`already_current_follows_same_epoch_re_evaluation`) `20261118-023344Z-51556-000000`; V6 (`a_prune_mid_intake_refuses_the_door`) `20261118-023348Z-51792-000000`; V7 (`a_slot_pruned_before_the_door_is_refused_as_detached`) `20261118-023351Z-52008-000000`; V8 (`the_door_refuses_each_case_and_never_fills`) `20261118-023355Z-52263-000000`; V12 (`a_slot_pruned_for_being_empty_is_refused_as_detached`) `20261118-023446Z-55515-000000`.
+    - The door's refusal and its bound and deadlines (agora, loopback): V9 (`every_door_refusal_is_one_identical_answer`) `20261118-023358Z-52485-000000`; V10a (`the_bound_and_the_deadline_are_released_on_every_exit_path`) `20261118-023402Z-52694-000000`; V10b (`the_bound_and_the_deadline_are_released_on_every_exit_path`) `20261118-023422Z-53858-000000`; V11 (`the_bound_and_the_deadline_are_released_on_every_exit_path`) `20261118-023442Z-54611-000000`.
+
+  - **Two prediction misses, not survivors** (frozen predictions are not re-cut): S1p was predicted
+    as a failure text on the reading that a proptest panics inside proptest's own source; it panics
+    at the `proptest!` line of the test's own file (`format_freeze_proptest.rs:1010`), with the
+    predicted text. V1 failed at `slots.rs:2269`, the decision's `assert_eq!`, one assertion before
+    the predicted `:2276`.
+  - **A weaker pin, stated:** N2's test, `run_hosted_gives_each_endpoint_its_own_count`, reads
+    `run_hosted`'s source text rather than running it, because no test drives `run_hosted`. It
+    catches the splice that hands the door the coordinator's count, but it is weaker than a run.
+  - **The batch's first attempt** stopped at its first fault after three runs
+    (`20261118-022359Z-26773-000000`, `20261118-022400Z-26935-000000`,
+    `20261118-022402Z-27171-000000`, kept as records): S1p's failing proptest wrote its seed file
+    beside its source, and the runner refused a dirty tree. The runner changed for that one row
+    only, and the batch restarted from its first row (BATCH.md).
+
+**Not closed by this batch.** Owed t9/43 (the coordinator handshakes before it refuses a stranger)
+stays open. The per-source cap is built for that endpoint, with its absent value held for the
+operator's pick, and the starvation it addresses is not shown closed: a run on odin is recorded
+INCONCLUSIVE by the reading frozen before it (`results/transcripts/T9d/starvation-odin.md`), and a
+run with a changed instrument is owed.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record

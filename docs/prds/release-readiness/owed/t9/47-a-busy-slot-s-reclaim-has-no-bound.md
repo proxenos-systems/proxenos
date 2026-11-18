@@ -1,10 +1,11 @@
 # owed/release-readiness/t9/47 — A busy slot's reclaim has no bound
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** later-phase
 > **Blocking:** None (the arbiter's default; not an operator ruling, and the operator may set it).
 > **Filed:** 2026-11-16 — rr-join-r2, from #857's delta review (finding 4), on the arbiter's ruling; number assigned by proxenos-cf
+> **Fixed:** PR #867, 312283db (2026-11-17) — candidate (b): a prune tick that finds a slot due for reclaim but its decision lock busy marks it prune-pending, every new intake on a marked slot (a member's publish and the door's) refuses as detached BEFORE it takes the decision lock, and the next tick takes the lock and reclaims it; a tick that finds the slot no longer due clears the mark; the bound is two ticks, provisional pending the review rounds; deviations: the mark is read outside the registry lock as a hint, and the detach is still decided under the lock; the pin drives the door's intake only and S16 breaks only that intake's read of the mark (slots.rs:377), so it proves the door's intake, while the publish path's read (slots.rs:340) is not separately pinned (a pin and its splice for it are owed before the PR is marked ready); pinned by `a_slot_held_busy_at_every_tick_is_reclaimed_within_two_ticks` (an intake holds the lock at every tick), proved to discriminate by the T9d batch at 0191b794 (S16, the mark ignored by the door's intake: `20261118-023226Z-26886-000000` MET at its predicted line; the agora control `20261118-023129Z-15621-000000` VIOLATED; release-readiness README, T9d's close text).
 
 ## The gap
 

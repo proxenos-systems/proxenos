@@ -1,0 +1,30 @@
+[
+  {
+    "splice": "S4",
+    "tests": [
+      "test(=transport::tests::a_closed_connection_frees_its_share)"
+    ],
+    "patch": "S4.patch"
+  },
+  {
+    "splice": "S4b",
+    "tests": [
+      "test(=transport::tests::the_server_dropping_a_connection_frees_its_share)"
+    ],
+    "patch": "S4b.patch"
+  },
+  {
+    "splice": "S15",
+    "tests": [
+      "test(=door::the_answer_deadline_frees_a_permit_whose_client_never_reads)"
+    ],
+    "patch": "S15.patch"
+  },
+  {
+    "splice": "V10b",
+    "tests": [
+      "test(=door::the_bound_and_the_deadline_are_released_on_every_exit_path)"
+    ],
+    "patch": "V10b.patch"
+  }
+]

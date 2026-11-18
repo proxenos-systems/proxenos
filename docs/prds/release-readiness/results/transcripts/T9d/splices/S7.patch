@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -816,7 +816,7 @@
+             // and `[::]`) are dropped first.
+             BindAddr::Exactly(addr) => {
+                 builder = builder
+-                    .clear_ip_transports()
++                    // .clear_ip_transports()
+                     .bind_addr(addr)
+                     .map_err(|e| MeshError::Bind(format!("bind_addr: {e}")))?;
+             }
