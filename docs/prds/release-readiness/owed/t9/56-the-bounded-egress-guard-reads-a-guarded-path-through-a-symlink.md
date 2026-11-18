@@ -1,10 +1,10 @@
 # owed/release-readiness/t9/56 — the bounded-egress guard reads a guarded path through a symlink
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** hardening
 > **Owed-because:** second-opinion
-> **Blocking:** Gate RELEASE — the arbiter's default: a hole in the guard that the signing-file approval rule rests on, and the public release widens who can open a pull request
 > **Filed:** 2026-11-17 — rr-relay-inputs, from the cross-model review of #862 (its finding 9), on the arbiter's ruling rr-862-triage-1; number assigned by proxenos-cf
+> **Fixed:** 19ba420b (2026-11-18) — `ios/tools/assert-bounded-egress.sh` check 3 judges each of the nine signing paths by its tree entry, mode and blob, in the commit (HEAD), the index and the work tree (by lstat, never through a link; the executable bit by `test -x`), and judges an approved entry's cited commit by its tree entry too: a symlink, a mode change, a gitlink or directory, or an unmerged index entry is refused by name, and an unapproved blob or a missing entry gets a note naming its state (rr-guard-tree-entry-1). Pinned by the harness's M64 to M73 (`ios/tools/test-assert-bounded-egress.sh`): a symlink and a mode change in all three states (M64, M65) and in each state alone (M66 to M71), a cited commit holding the approved blob as a symlink (M72), and a gitlink staged over the file (M73). Proved to discriminate through the `bounded-egress-table` panoptest suite (rr-guard-tree-entry-suite-1): `20261118-213011Z-63017-000000` VIOLATED at 33271eb7 plus 19ba420b's harness cases and suite entry, with the guard unchanged, as a patch of sha256 d4d7b517… (the old guard: M64 to M73 MISS, each with the guard exiting 0; the other 77 lines ok; M0 reports all 19 check-3 cases missed), and `20261118-225744Z-62616-000000` MET at 19ba420b (87 ok, M0 all 19). Read, not pinned: the unmerged-index form of the not-a-regular-file refusal, and the stop on a failing git in the entry helpers (checked by hand with a stand-in `git` failing only the base's `ls-tree`, then only `ls-files -s`: exit 1 at check 3, no check-3 PASS). The run-1 prediction listed the case lines, not the guard's notes the harness echoes under each MISS, and the new cases print in table order, between M46 and M47. M73's prediction rests on a plain-git measurement in a throwaway scratch repository.
 
 Anchors: `release-readiness/beta-2` at `9fafe50d`; `ios/tools/assert-bounded-egress.sh` as of
 #862's head.
