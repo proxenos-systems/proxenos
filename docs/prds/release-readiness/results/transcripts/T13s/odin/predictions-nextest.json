@@ -1,0 +1,25 @@
+{
+ "rows": {
+  "ctl-sandbox": {
+   "verdict": "violated",
+   "counts": {
+    "run": 1,
+    "passed": 1,
+    "failed": 0
+   },
+   "failing": []
+  },
+  "t11-07-A.rollback": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-sandbox backend::native_linux::tests::an_unaddressable_create_rollback_keeps_the_sandbox_for_its_supervisor"
+   ],
+   "first_issue": "crates/proxenos-sandbox/src/backend/native_linux.rs:4958"
+  }
+ }
+}

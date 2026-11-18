@@ -87,3 +87,32 @@ with an absolute root. No prediction, patch or runner changed.
 - `check2.log`: the pinned bun 1.4.2, with `marked` removed from the copy's `package.json`. bun refused
   the frozen lockfile, then the script printed its line, exit 1. `bun.lock` was byte-identical before
   and after (`af50f8cb…`), and no `node_modules` was created.
+
+## t11/07 on odin (`../odin/`)
+
+The pin is `cfg(target_os = "linux")`, so it ran on odin. `run_odin-v2.sh` staged the clean proof
+tree at `024850cb` as `remote-gate` does: rsync with its excludes, then an mtime bump that skips
+every `target/`. It then ran `odin_run.sh` inside odin's `tools/fleet/fleet-lock.sh`, with one
+non-interactive ssh. That script ran the control, applied the patch, required the spliced sha
+recorded on mac-dev (`61b09b0c…`), ran the splice, reversed the patch under a trap, and required the
+base sha (`0ea02536…`) back. panoptest 0.6.0-dev.
+
+The predictions (`predictions-nextest.json`, `1cd6ea64…`), the batch spec, the index, the patch's
+sums and both scripts were frozen before the run. In this copy of `run_odin.sh` and
+`run_odin-v2.sh` the local repository path is replaced by `<repo>`, and nothing else changed.
+
+| label | patch (sha256, 16) | run id | verdict | run / passed / failed | first_issue |
+|---|---|---|---|---|---|
+| ctl-sandbox | — | `20261118-011016Z-2814289-000000` | VIOLATED | 1 / 1 / 0 | — |
+| t11-07-A.rollback | `8181d91492bb35aa` | `20261118-011102Z-2828988-000000` | MET | 1 / 0 / 1 | `native_linux.rs:4958` |
+
+`checker-odin.txt` reads DIFF=3, all from one cause. The staged tree has no `.git`, so neither
+`meta.json` carries `context.git.head` or `dirty`, and the index pair's DIFF follows from that row.
+The rows are read row by row, and every other field matches the frozen predictions.
+
+**A first attempt is kept (instrument error):** `20261118-010805Z-2813512-000000` (control) and
+`20261118-010805Z-2813528-000000` (splice) read `instrument_error` (`tool_missing`: "no such command:
+`nextest`"). `run_odin.sh` had passed the toolchain env's path in single quotes, so the remote shell
+never expanded it and the env was not sourced. No build ran. The splice still applied at the spliced
+sha and reversed to the base. `run_odin-v2.sh` changes only that quoting (line 27), and it ran on
+the arbiter's word. Its log is `runs-attempt1/run_odin.log`.

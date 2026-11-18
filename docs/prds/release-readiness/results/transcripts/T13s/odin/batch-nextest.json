@@ -1,0 +1,20 @@
+[
+ {
+  "label": "ctl-sandbox",
+  "kind": "control",
+  "patch": null,
+  "suite": "discriminate-package",
+  "package": "proxenos-sandbox",
+  "features": "",
+  "filter": "test(=backend::native_linux::tests::an_unaddressable_create_rollback_keeps_the_sandbox_for_its_supervisor)"
+ },
+ {
+  "label": "t11-07-A.rollback",
+  "kind": "splice",
+  "patch": "t11-07-A.patch",
+  "suite": "discriminate-package",
+  "package": "proxenos-sandbox",
+  "features": "",
+  "filter": "test(=backend::native_linux::tests::an_unaddressable_create_rollback_keeps_the_sandbox_for_its_supervisor)"
+ }
+]

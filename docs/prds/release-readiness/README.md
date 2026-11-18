@@ -5379,6 +5379,25 @@ building session.)*
     1.4.2 with a dependency removed from the copy's `package.json` refused, exit 1, `bun.lock`
     byte-identical. The script has no test table, so there is no splice.
   - **Not here:** the bun binary's checksum (owed/release-readiness/t9/36).
+- **owed/release-readiness/t11/07 — create's future/0155 rollback keeps an unaddressable sandbox for its supervisor**
+  - **What shipped** (PR #773: bcc098b5, f9878d74, e3f866fc; merged 8265f17c): as the item's Shipped
+    section states. The rollback passes `CloseFor::CreateRollback`, so on Unaddressable it claims
+    nothing and keeps the row ACTIVE, while `destroy()` still orphans.
+  - **The pin, proved to discriminate** at 024850cb, on odin (the pin is
+    `cfg(target_os = "linux")`): splice A (`8181d91492bb35aa`: the rollback passes
+    `CloseFor::Destroy`) discriminate `20261118-011102Z-2828988-000000` MET, 1 selected / 1 failed
+    (`backend::native_linux::tests::an_unaddressable_create_rollback_keeps_the_sandbox_for_its_supervisor`,
+    at `native_linux.rs:4958`); control `20261118-011016Z-2814289-000000` VIOLATED, 1 / 1 passed.
+    Predictions frozen before the run (`1cd6ea64…`).
+  - **The box-run shape:** odin's tree was staged as `remote-gate` stages it, with no `.git`, so
+    neither run records a head or a dirty flag, and `proof_table_check.py` v6.3 reads DIFF on exactly
+    those fields (and the index pair that follows from them). The rows are read row by row, and every
+    other field matches. The patch was applied there at the spliced sha recorded on mac-dev
+    (`61b09b0c…`), and reversed to the base sha (`0ea02536…`).
+  - **A first odin attempt is kept:** `20261118-010805Z-2813512-000000` and
+    `20261118-010805Z-2813528-000000` read `instrument_error` (`tool_missing`: the driver passed the
+    toolchain env's path unexpanded, so `cargo nextest` was not on PATH), before any build. The
+    driver's one-line fix is `run_odin-v2.sh`.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

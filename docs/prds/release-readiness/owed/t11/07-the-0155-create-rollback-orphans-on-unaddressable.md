@@ -1,11 +1,12 @@
 # owed/release-readiness/t11/07 — future/0155's create append-failure arm orphans on Unaddressable on a non-operator path
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** later-phase
 > **Filed:** 2026-10-26 — PR #766's `/review medium opus` (run 40438224814, finding at native_linux.rs:1067) raised it for the t11/03 rollback; this is the same shape in the arm #766 leaves unchanged; arbiter ruling rr-t11-03-5; number claimed by proxenos-cf
+> **Fixed:** PR #773, bcc098b5, f9878d74 and e3f866fc (2026-10-29) — merged 8265f17c; the item's first candidate fix, as the Shipped section below states: `close_with_stop` takes a `CloseFor`, and create's future/0155 rollback (`roll_back_failed_append`) passes `CreateRollback`, so on Unaddressable it claims nothing, tears nothing down and keeps the row ACTIVE with its entry and both dirs for its supervisor and wall clock, while `destroy()` still orphans; the rollback forfeits the pending handshake before the stop; deviation: none. Pinned by `backend::native_linux::tests::an_unaddressable_create_rollback_keeps_the_sandbox_for_its_supervisor` (`proxenos-sandbox`, `cfg(target_os = "linux")`), proved to discriminate at main 024850cb on odin (record T13s): splice A (`8181d91492bb35aa`, the rollback passes `CloseFor::Destroy`) discriminate `20261118-011102Z-2828988-000000` MET, 1 selected / 1 failed, first at `native_linux.rs:4958` (the caller's "may still be running" suffix missing); control `20261118-011016Z-2814289-000000` VIOLATED, 1 selected / 1 passed. The odin tree has no `.git` (staged as remote-gate stages it), so neither run records a head or a dirty flag, and `proof_table_check.py` v6.3 reads DIFF on exactly those fields (and the index pair that follows from them), every other field matching: the rows are read row by row; the patch was applied there at the spliced sha recorded on mac-dev and reversed to the base sha. A first odin attempt read instrument_error (cargo-nextest not on PATH: the toolchain env was not sourced), kept in the record. Residuals as the Shipped section states (the live create path is not driven on Unaddressable; owed t11/09 and t11/10).
 
-## Shipped (the item stays Owed for the close triage)
+## Shipped
 
 Arbiter rulings rr-t11-07-0 (the plan), rr-t11-07-1 (the suffix's gating), rr-t11-07-2 (Status stays Owed) and rr-t11-07-3 (the suffix's text), operator present, recorded in the arbiter's questions file (`.claude/rr-questions.md` in the primary checkout, outside the tree, as for t11/03's rr-t11-03-* rulings); provisional pending the PR's review round.
 

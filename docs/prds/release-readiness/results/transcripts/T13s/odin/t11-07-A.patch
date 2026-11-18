@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-sandbox/src/backend/native_linux.rs b/crates/proxenos-sandbox/src/backend/native_linux.rs
+index 22a562f3..88caf605 100644
+--- a/crates/proxenos-sandbox/src/backend/native_linux.rs
++++ b/crates/proxenos-sandbox/src/backend/native_linux.rs
+@@ -1053,7 +1053,7 @@ impl NativeLinuxBackend {
+         }
+         self.forfeit_pending_handshake(sandbox_id).await;
+         let Err(close) = self
+-            .close_with_stop(sandbox_id, CloseFor::CreateRollback, stop)
++            .close_with_stop(sandbox_id, CloseFor::Destroy, stop)
+             .await
+         else {
+             return SandboxError::Backend(format!("audit append: {audit_err}"));

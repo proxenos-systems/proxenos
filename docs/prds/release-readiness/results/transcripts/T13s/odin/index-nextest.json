@@ -1,0 +1,9 @@
+[
+ {
+  "splice": "t11-07-A",
+  "patch": "t11-07-A.patch",
+  "tests": [
+   "test(=backend::native_linux::tests::an_unaddressable_create_rollback_keeps_the_sandbox_for_its_supervisor)"
+  ]
+ }
+]
