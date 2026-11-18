@@ -126,7 +126,7 @@
 
 <!-- owed/release-readiness/t9/61: unfiled -->
 
-<!-- owed/release-readiness/t9/62: unfiled -->
+**[62](./62-concurrent-test-processes-can-inherit-a-sibling-s-stdout-pipe.md)** Concurrent test processes can inherit a sibling's stdout pipe end, so nextest flags LEAK on tests that hold nothing — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/63: unfiled -->
 
@@ -143,5 +143,25 @@
 <!-- owed/release-readiness/t9/69: unfiled -->
 
 <!-- owed/release-readiness/t9/70: unfiled -->
+
+<!-- owed/release-readiness/t9/71: unfiled -->
+
+<!-- owed/release-readiness/t9/72: unfiled -->
+
+<!-- owed/release-readiness/t9/73: unfiled -->
+
+<!-- owed/release-readiness/t9/74: unfiled -->
+
+<!-- owed/release-readiness/t9/75: unfiled -->
+
+<!-- owed/release-readiness/t9/76: unfiled -->
+
+<!-- owed/release-readiness/t9/77: unfiled -->
+
+<!-- owed/release-readiness/t9/78: unfiled -->
+
+<!-- owed/release-readiness/t9/79: unfiled -->
+
+<!-- owed/release-readiness/t9/80: unfiled -->
 
 <!-- tracker:index:end -->
