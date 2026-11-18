@@ -45,7 +45,7 @@ if [[ "${BUN_HAVE}" != "${BUN_PIN}" ]]; then
 fi
 echo "==> installing the app's packages (bun ${BUN_HAVE}, frozen lockfile)"
 ( cd "${REPO_ROOT}/app" && bun install --frozen-lockfile ) || {
-    echo "build-app-dmg-macos.sh: app/bun.lock does not match app/package.json: update the lockfile in a reviewed change, then build" >&2
+    echo "build-app-dmg-macos.sh: bun install --frozen-lockfile failed; bun's reason is above: if it says the lockfile would change, update app/bun.lock in a reviewed change; otherwise fix what it names, then build" >&2
     exit 1
 }
 

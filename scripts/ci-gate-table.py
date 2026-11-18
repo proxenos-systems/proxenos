@@ -1137,6 +1137,29 @@ def release_rows():
           updater.get("requireSignedVersion") is True and "allowDowngrades" not in updater, json.dumps(updater))
 
 
+def local_build_rows():
+    """scripts/build-app-dmg-macos.sh, the local tester build (owed t13/99):
+    it refuses a bun other than .bun-version's before any bun step, and
+    installs only from the frozen lockfile. A message line is not a step."""
+    path = Path("scripts/build-app-dmg-macos.sh")
+    lines = [line for line in path.read_text().splitlines()
+             if line.strip() and not line.lstrip().startswith(("#", "echo "))]
+    pin = 'BUN_PIN="$(tr -d \'[:space:]\' < "${REPO_ROOT}/.bun-version")"'
+    have = 'BUN_HAVE="$(bun --version 2>/dev/null || true)"'
+    test = 'if [[ "${BUN_HAVE}" != "${BUN_PIN}" ]]; then'
+    steps = [i for i, line in enumerate(lines) if re.search(r"\bbun (install|run|tauri)\b", line)]
+    gate = lines.index(test) if test in lines else None
+    check("local-dmg-refuses-an-unpinned-bun-before-any-bun-step",
+          gate is not None and pin in lines[:gate] and have in lines[:gate]
+          and lines[gate + 1:gate + 3] == ["    exit 1", "fi"]
+          and bool(steps) and gate < steps[0],
+          "\n".join(lines[:steps[0] + 1] if steps else lines))
+    installs = [line for line in lines if re.search(r"\bbun install\b", line)]
+    check("local-dmg-installs-only-from-the-frozen-lockfile",
+          bool(installs) and all(re.search(r"\bbun install --frozen-lockfile\b", line) for line in installs),
+          "\n".join(installs))
+
+
 def tag_policy_rows(root):
     """release.yml's tag-policy job (operator ruling rr-release-env-1 Q1): it
     holds no secret, both signing jobs need it, and its step, run as written
@@ -1219,6 +1242,7 @@ def main():
     verdict_rows(all_jobs["ci-gate"])
     sbom_rows()
     release_rows()
+    local_build_rows()
     with tempfile.TemporaryDirectory() as temp:
         preflight_rows(all_jobs, Path(temp))
         directive_rows(all_jobs, Path(temp))
