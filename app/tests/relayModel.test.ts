@@ -265,24 +265,31 @@ describe("composeReady (the composer's Compose button and its click)", () => {
   const clean = { errors: [] as string[] };
 
   it("is off while the shown preview is an earlier draft's, even a clean one", () => {
-    expect(composeReady(clean, composeDraftKey(a), composeDraftKey(b), 1, false)).toBe(false);
+    expect(composeReady(clean, composeDraftKey(a), composeDraftKey(b), 1, false, false)).toBe(false);
   });
 
   it("is on when the shown preview was computed for exactly the current draft", () => {
-    expect(composeReady(clean, composeDraftKey(a), composeDraftKey(a), 1, false)).toBe(true);
+    expect(composeReady(clean, composeDraftKey(a), composeDraftKey(a), 1, false, false)).toBe(true);
   });
 
   it("is off with a refusal, with no preview, and before any reply", () => {
     const key = composeDraftKey(a);
-    expect(composeReady({ errors: ["relay entry 1: url"] }, key, key, 1, false)).toBe(false);
-    expect(composeReady(null, key, key, 1, false)).toBe(false);
-    expect(composeReady(clean, null, key, 1, false)).toBe(false);
+    expect(composeReady({ errors: ["relay entry 1: url"] }, key, key, 1, false, false)).toBe(false);
+    expect(composeReady(null, key, key, 1, false, false)).toBe(false);
+    expect(composeReady(clean, null, key, 1, false, false)).toBe(false);
+  });
+
+  it("is off while a request is in flight, even when the key matches the shown preview", () => {
+    // Preview A shown, a row added then removed before its reply: the key is A's again.
+    const key = composeDraftKey(a);
+    expect(composeReady(clean, key, key, 1, false, true)).toBe(false);
+    expect(composeReady(clean, key, key, 1, false, false)).toBe(true);
   });
 
   it("takes an empty draft only with the LAN-only confirmation", () => {
     const empty = composeDraftKey([]);
-    expect(composeReady(clean, empty, empty, 0, false)).toBe(false);
-    expect(composeReady(clean, empty, empty, 0, true)).toBe(true);
+    expect(composeReady(clean, empty, empty, 0, false, false)).toBe(false);
+    expect(composeReady(clean, empty, empty, 0, true, false)).toBe(true);
   });
 
   it("keys a draft by every row's bytes, region absence included", () => {

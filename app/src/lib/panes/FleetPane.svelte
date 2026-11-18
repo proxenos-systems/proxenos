@@ -251,10 +251,16 @@
   let composeBusy = $state(false);
   let composeError: string | null = $state(null);
   let composeSavedPath: string | null = $state(null);
-  /** Stale-response guard for the async preview round trips. */
-  let previewSeq = 0;
+  /** The latest preview request's number, and the number whose reply is
+   * shown: a reply, success or failure, is shown only when it answers the
+   * latest request, so a late one changes nothing. */
+  let composeLatestSeq = $state(0);
+  let composeShownSeq = $state(0);
+  /** Whether this dialog session has shown any reply yet. */
+  let composeReplyShown = $state(false);
 
   const composeDraft = $derived(composeDraftKey(composeRows));
+  const composeInFlight = $derived(composeShownSeq !== composeLatestSeq);
   const composeIsReady = $derived(
     composeReady(
       composePreview,
@@ -262,11 +268,12 @@
       composeDraft,
       composeRows.length,
       composeLanOnly,
+      composeInFlight,
     ),
   );
-  /** A check of the current draft is in flight: the shown preview is an
-   * earlier draft's, so it is hidden (its slot kept) and Compose is off. */
-  const composePending = $derived(composePreview != null && composePreviewDraft !== composeDraft);
+  /** A newer check is in flight after an earlier reply: everything drawn from
+   * that reply is hidden (its slot kept) and Compose is off. */
+  const composePending = $derived(composeInFlight && composeReplyShown);
 
   function openCompose() {
     composeRows = (status?.relays.authorized ?? []).map((a) => ({
@@ -279,6 +286,7 @@
     composeSavedPath = null;
     composePreview = null;
     composePreviewDraft = null;
+    composeReplyShown = false;
     composeEl?.showModal();
     void refreshComposePreview();
   }
@@ -286,21 +294,23 @@
   /** Re-run validation + diff + fingerprint against a fresh tag-98
    * baseline (a local round trip — cheap at edit cadence). */
   async function refreshComposePreview() {
-    const seq = ++previewSeq;
+    const seq = ++composeLatestSeq;
     const sent = $state.snapshot(composeRows);
     const sentDraft = composeDraftKey(sent);
     try {
       const p = await ceremonyPreview(sent);
-      if (seq !== previewSeq) return;
+      if (seq !== composeLatestSeq) return;
       composePreview = p;
       composePreviewDraft = sentDraft;
       composeError = null;
     } catch (e) {
-      if (seq !== previewSeq) return;
+      if (seq !== composeLatestSeq) return;
       composePreview = null;
       composePreviewDraft = null;
       composeError = describeError(e);
     }
+    composeShownSeq = seq;
+    composeReplyShown = true;
   }
 
   function setComposeRow(i: number, patch: Partial<CeremonyRelayInput>) {
@@ -335,6 +345,7 @@
         composeDraftKey(rows),
         rows.length,
         composeLanOnly,
+        composeInFlight,
       )
     ) {
       return;
@@ -695,11 +706,11 @@
 
   <p class="compose-members">
     Members (unchanged):
-    <span class="mono">
+    <span class="mono" class:pending={composePending}>
       {(composePreview?.member_names ?? status?.members.map((m) => m.device_uuid) ?? []).join(" · ")}
     </span>
     {#if composePreview}
-      <span class="muted">— installed epoch {composePreview.baseline_epoch}</span>
+      <span class="muted" class:pending={composePending}>— installed epoch {composePreview.baseline_epoch}</span>
     {/if}
   </p>
 
@@ -842,26 +853,30 @@
       {/if}
     </div>
   {:else}
-    <p class="muted">{composeError ? "Preview unavailable." : "Loading the baseline…"}</p>
+    <p class="muted" class:pending={composePending}>
+      {composeError ? "Preview unavailable." : "Loading the baseline…"}
+    </p>
   {/if}
 
   <p class="fingerprint">
     Root fingerprint:
-    {#if composePreview?.fingerprint}
-      <strong class="mono">{composePreview.fingerprint}</strong>
-      <span class="muted">
-        — must match the phone (Root → "Show root key QR + fingerprint")
-        before trusting the signed result.
-      </span>
-    {:else if composePreview?.fingerprint_error}
-      <span class="warn-text">{composePreview.fingerprint_error}</span>
-    {:else}
-      <span class="muted">—</span>
-    {/if}
+    <span class:pending={composePending}>
+      {#if composePreview?.fingerprint}
+        <strong class="mono">{composePreview.fingerprint}</strong>
+        <span class="muted">
+          — must match the phone (Root → "Show root key QR + fingerprint")
+          before trusting the signed result.
+        </span>
+      {:else if composePreview?.fingerprint_error}
+        <span class="warn-text">{composePreview.fingerprint_error}</span>
+      {:else}
+        <span class="muted">—</span>
+      {/if}
+    </span>
   </p>
 
   <!-- Reserved lines: dialog-level errors + the saved-path hand-off. -->
-  <p class="error compose-notice">{composeError ?? ""}</p>
+  <p class="error compose-notice" class:pending={composePending}>{composeError ?? ""}</p>
   <p class="compose-saved">
     {composeSavedPath
       ? `Wrote ${composeSavedPath} — AirDrop it to the phone from Finder.`

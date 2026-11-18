@@ -365,19 +365,23 @@ export function composeDraftKey(
   return JSON.stringify(rows.map((r) => [r.name, r.url, r.region]));
 }
 
-/** Compose is ready only when the preview on screen was computed for exactly
- * the current draft (`previewDraft`, the key of the rows SENT with the request
- * whose reply is shown, equals `currentDraft`), that preview has no refusal,
- * and the draft is non-empty or the LAN-only confirmation is given. A pending
- * check therefore never leaves a stale preview standing in for a new draft. */
+/** Compose is ready only when no preview request is in flight, the preview on
+ * screen was computed for exactly the current draft (`previewDraft`, the key
+ * of the rows SENT with the request whose reply is shown, equals
+ * `currentDraft`), that preview has no refusal, and the draft is non-empty or
+ * the LAN-only confirmation is given. A pending check therefore never leaves
+ * a stale preview standing in for a new draft, nor for an undone edit whose
+ * own check is still running. */
 export function composeReady(
   preview: { errors: readonly string[] } | null,
   previewDraft: string | null,
   currentDraft: string,
   rowCount: number,
   lanOnly: boolean,
+  inFlight: boolean,
 ): boolean {
   return (
+    !inFlight &&
     preview != null &&
     previewDraft === currentDraft &&
     preview.errors.length === 0 &&
