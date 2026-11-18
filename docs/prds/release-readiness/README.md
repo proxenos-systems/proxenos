@@ -5274,12 +5274,13 @@ the items below are indexed by `results/T13s.jsonl`, registered in
 `results/transcripts/T13s/evidence/verdicts.jsonl`. Branch `fix/owed-verify-1117` from main
 024850cb. The owed triage of 2026-11-17 flagged each item as looking fixed; this record re-reads
 each fix at main and proves its pins there. Every code fix was already on main at 024850cb, the
-head every splice ran at, except t13/99's (`21165f7b`, `7dd34bf3` and `5ff63cf7`, on this
+head every splice ran at (t13/11's 11-G, 11-H and 11-I ran at c8bb1532, this branch's
+head after #865's delta review, whose Rust is main's), except t13/99's (`21165f7b`, `7dd34bf3` and `5ff63cf7`, on this
 branch), whose `ci-gate-table` rows were proved at the commit that adds them (`5ff63cf7`; round
 1's, superseded, at `7dd34bf3`), in a clean detached tree at that commit. The
 record's rev, named in the record, is the CI-accepted head that carries this block, and each
 item's fate is in its own header. panoptest 0.6.0-dev on mac-dev, in a clean detached tree at
-024850cb (t13/99's splices: at the commit that adds the rows they test), under `macdev-lock-v2.sh --class shared`; t11/07's Linux-only pin on odin, in a tree
+024850cb (t13/99's splices: at the commit that adds the rows they test; t13/11's 11-G, 11-H and 11-I: at c8bb1532), under `macdev-lock-v2.sh --class shared` (11-G, 11-H and 11-I: `--class quiet`); t11/07's Linux-only pin on odin, in a tree
 staged with no `.git` (its entry states that tree's shape and the tree check). Nextest rows
 (`discriminate-package`): a splice reads MET and the control VIOLATED, checked by
 `proof_table_check.py` v6.3 against predictions frozen before the first run: DIFF=0 on every
@@ -5332,6 +5333,28 @@ building session.)*
     `recipe_dispatch.rs:1068`, "the setup command's stop fired": its 5 s wait, so re-run in the quiet
     class, `20261118-031909Z-86345-000000`, the same). Control `20261118-031857Z-85656-000000`
     VIOLATED, 1 / 1.
+  - **The seal's hold, proved in part after #865's delta review** at c8bb1532 (no Rust changed
+    from 024850cb), in the quiet class: splice 11-G (`5e5de722ab8484ca`: `issue` drops the seal's
+    hold after its store insert, before its audit row) `20261118-081540Z-63465-000000` MET, 1 / 1
+    (`session_seal_table::issue_holds_the_seal_off_until_its_row`); splice 11-H
+    (`4cc5172fed9eb1ed`: the same in `issue_from_template`, which
+    `instantiate_session_capabilities` mints through) `20261118-081542Z-63593-000000` MET, 1 / 1
+    (`session_seal_table::issue_from_template_holds_the_seal_off_until_its_row`), and
+    `20261118-081544Z-63765-000000` MET, 1 / 1
+    (`session_seal_table::instantiate_holds_the_seal_off_until_its_row`); splice 11-I
+    (`59716443f66a09ff`: the same in `attenuate`) `20261118-081546Z-63887-000000` MET, 1 / 1
+    (`session_seal_table::attenuate_holds_the_seal_off_until_its_row`); each at
+    `session_seal_table.rs:358` (the revoke finished while the mint was parked in its audit row).
+    Control `20261118-081527Z-62468-000000` VIOLATED, 4 selected / 4 passed.
+    - Proved by these runs: on the four mint paths (`issue`, `issue_from_template`,
+      `instantiate_session_capabilities` through it, and `attenuate`), the seal's hold lasts
+      through the audit row.
+    - Inferred, not a run result: each splice releases the hold at its latest point, so a release
+      anywhere earlier would also leave the row outside the hold.
+    - Read in the code, not pinned by a test: the seal check reads the same hold as the insert. A
+      change that checked under one hold, or before taking it, and inserted under another would
+      pass all four tests. So the "same lock" clause is proved for the hold's extent only, not
+      whole.
   - **Residuals:** as the Shipped section lists, each owed elsewhere or accepted as measured; a
     close mid-create leaving a running sandbox with no live authority is future/0073's accepted
     state, not pinned.
