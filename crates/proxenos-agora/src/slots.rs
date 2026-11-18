@@ -143,6 +143,12 @@ pub struct MeshSlot {
     /// anything seated or installed here would be invisible forever. Every
     /// path that would give a detached slot new work refuses it.
     detached: AtomicBool,
+    /// Set by a prune tick that found this slot due for reclaim but its
+    /// decision busy (owed t9/47): every new intake then refuses as detached
+    /// BEFORE it takes the decision lock, so the decisions in flight drain
+    /// and the next tick gets the lock. Cleared by a tick that finds the slot
+    /// no longer due.
+    prune_pending: AtomicBool,
     events: Arc<EventLog>,
     /// Fired on every successful install so the run loop sweeps promptly
     /// (sweep-on-fill for squatters; per-slot revocation).
@@ -177,6 +183,7 @@ impl MeshSlot {
             boot_seeded,
             live: Mutex::new(HashMap::new()),
             detached: AtomicBool::new(false),
+            prune_pending: AtomicBool::new(false),
             events: registry.events.clone(),
             wake: registry.wake.clone(),
             epoch_floors: registry.epoch_floors.clone(),
@@ -330,7 +337,7 @@ impl MeshSlot {
         // This check is early and cheap; the exact one is the gate's, under
         // the decision lock prune also takes (the fence), which also reads
         // and advances the floor.
-        if self.detached() {
+        if self.detached() || self.prune_pending.load(Ordering::Acquire) {
             return InstallOutcome::Invalid {
                 reason: SLOT_DETACHED_REASON.to_string(),
             };
@@ -366,6 +373,10 @@ impl MeshSlot {
     /// members the new set removed; it never fills, so `slot_filled` cannot
     /// follow.
     pub(crate) fn door_offer(&self, bytes: &[u8], submitter: [u8; 32], now: u64) -> DoorDecision {
+        // A slot marked for reclaim takes no new decision (owed t9/47).
+        if self.prune_pending.load(Ordering::Acquire) {
+            return DoorDecision::Refused(crate::door::DoorRefusal::SlotDetached);
+        }
         // No early "detached" or "filled" check, here or in the door's
         // `decide`: the gate's step 5 reads both under the decision lock,
         // "still registered" first, so a pruned slot (empty or not) is
@@ -830,8 +841,17 @@ impl SlotRegistry {
                 // bounds it at `warming_secs`.
                 let live = slot.live.lock().unwrap_or_else(PoisonError::into_inner);
                 if !live.is_empty() {
+                    slot.prune_pending.store(false, Ordering::Release);
                     return true;
                 }
+                let due = |slot: &MeshSlot| {
+                    let empty_past_window = slot.state.membership_is_empty()
+                        && now >= slot.created_at.saturating_add(self.warming_secs);
+                    let horizon = slot.horizon();
+                    let entitlement_lapsed =
+                        horizon > 0 && now > horizon.saturating_add(PRUNE_SLACK_SECS);
+                    empty_past_window || entitlement_lapsed
+                };
                 // And under the slot's decision lock, so this observe-and-
                 // detach is one serialized step with every intake's final
                 // decision (`SlotFence`): an install
@@ -841,18 +861,21 @@ impl SlotRegistry {
                 // tick (prune is RAM reclaim), so one tenant's decision never
                 // holds this registry write lock against every other
                 // tenant's admission.
+                //
+                // Kept, a slot due for reclaim is marked (owed t9/47): new
+                // intakes then refuse before taking the lock, so it cannot be
+                // held busy at every tick. Read outside the lock, the mark is
+                // only a hint; the detach below decides under it.
                 let Some(_decision) = slot.state.try_decision_lock() else {
+                    slot.prune_pending.store(due(slot), Ordering::Release);
                     return true;
                 };
-                let empty_past_window = slot.state.membership_is_empty()
-                    && now >= slot.created_at.saturating_add(self.warming_secs);
-                let horizon = slot.horizon();
-                let entitlement_lapsed =
-                    horizon > 0 && now > horizon.saturating_add(PRUNE_SLACK_SECS);
-                let prune = empty_past_window || entitlement_lapsed;
+                let prune = due(slot);
                 if prune {
                     slot.detached.store(true, Ordering::Release);
                     pruned.push(*key);
+                } else {
+                    slot.prune_pending.store(false, Ordering::Release);
                 }
                 !prune
             });
@@ -2626,6 +2649,48 @@ mod tests {
                     DoorDecision::Installed { epoch: 2, .. }
                 )
             });
+        }
+
+        /// Owed t9/47's bound: a slot due for reclaim whose decision lock is
+        /// held at a tick is marked, every new intake on it then refuses
+        /// before it takes the lock, and the next tick reclaims it. Each
+        /// "tick" here runs INSIDE a decision when an intake reaches one (the
+        /// adversary keeping the lock busy at every tick); with the mark, the
+        /// second intake never reaches one.
+        #[test]
+        fn a_slot_held_busy_at_every_tick_is_reclaimed_within_two_ticks() {
+            let reg = Arc::new(registry());
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
+            prunable(&slot);
+            let mut ticks = 0;
+            for epoch in 2..=3 {
+                if slot.detached() {
+                    break;
+                }
+                ticks += 1;
+                let (pruner, ran) = (reg.clone(), Arc::new(AtomicBool::new(false)));
+                let ran_inside = ran.clone();
+                once(&slot, Stage::InDecision, move || {
+                    let pruner = pruner.clone();
+                    off_thread(move || pruner.prune(NOW));
+                    ran_inside.store(true, Ordering::Release);
+                });
+                let bytes = snap(&root, epoch, &[(sub, SUB, until), (other, OTHER, until)]);
+                let _ = slot.door_offer(&bytes, sub, T0);
+                slot.state.set_stage_hook(None);
+                if !ran.load(Ordering::Acquire) {
+                    // The intake took no decision: the tick runs on its own.
+                    reg.prune(NOW);
+                }
+            }
+            assert!(
+                slot.detached(),
+                "a slot held busy at every tick was never reclaimed"
+            );
+            assert!(ticks <= 2, "reclaimed only after {ticks} ticks");
         }
     }
 }
