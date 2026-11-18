@@ -5274,6 +5274,304 @@ mac-dev, suite `discriminate-ee`, on the review re-run's fix.)*
   - **Merged is not deployed:** a host deletes nothing until it runs this build; its
     `retention_sweep` line at start shows it. Production: the future/0325 redeploy.
 
+*Close texts (2026-11-17, release-readiness/T13r — the referenced form, as T13q's block above:
+the item below is indexed by `results/T13r.jsonl`, registered in
+`results/evidence-registry.json` with its own `id_pattern`. Branch `feat/relay-inputs-one-rule`
+from `release-readiness/beta-2` ba9707bd, beta-2 9fafe50d merged in (fca28490), PR #862. The
+item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suites
+`discriminate`, `discriminate-package` (proxenos-app, desktop), `discriminate-spike` and
+`discriminate-ios`.)*
+
+- **owed/release-readiness/t9/49 — a relay entry's address, name and region pass one input rule at every door before a person sees them**
+  - **What shipped** (0e2417a3, f0c473f5, 257218d8, 64c0c14c, 16fdae4b, 0dd2eb22, 92b76ea0,
+    5ee19801; the review round's c45fa904, 1f237c5d, 84cb419e, d8a93fc2, ad57763d; the second
+    cross-model round's c93375a5, a2637c29, 99a309cc; the third's b57e4828, 73ac0788; the fourth's
+    0e505f42; the certified review's 5179f63b, 44c4669f; the delta review's 461e1606):
+    `proxenos_mesh_cert::relay_set_input_errors`, one set rule every door calls. Each entry
+    passes the input rule, `relay_entry_input_error`: the address must already be in the URL
+    parser's canonical spelling (or that less a bare final `/`), so it is ASCII and its host is
+    the form `canonical_endpoint_host` derives; that host must be a DNS name (lowercase letters,
+    digits and hyphens in dot-separated labels, `xn--` labels included, no label starting or
+    ending with a hyphen, at most 63 bytes a label and 253 in all) or a dotted-quad IPv4 address
+    (rr-relay-host-profile-1, rr-relay-host-length-1, rr-relay-host-hyphen-1); the name, and a present region, must match the grant-id
+    grammar. Across the set, names are unique and addresses are unique after parse
+    (rr-relay-set-rule-1). A refusal names the entry by its position and the field; a duplicate
+    names the position it repeats; a spelling refusal names the canonical spelling as the fix,
+    shown exactly (rr-relay-suggestion-1); no refusal shows an invisible or non-ASCII character
+    from the entry. Doors: mint (`validate_and_stamp_relays`, both builders), the phone's
+    request decode (`CeremonyRequest.swift`, through the shim export
+    `pxm_relay_set_input_error`, which refuses out-params that overlap; its own URL key and
+    duplicate checks deleted; the operator
+    approved the behaviour and the shown sentence, rr-relayinputs2-c6-approve-1,
+    rr-relayinputs2-string-1, rr-relay-set-rule-1), the desktop app's composer (`ceremony.rs`,
+    its private copies of the rider and of the uniqueness checks deleted; every byte the name,
+    address and region fields hold (a browser text field drops line breaks, and shows what it
+    keeps; read from the HTML standard, not run) reaches the rule unchanged, apart from a
+    doubled `https://` prefix the address field drops (rr-relayinputs2-prefill-1), only an
+    empty region reading as absent; its preview shows no rows for a set the rule refuses,
+    keeping the last clean table's slot, and Compose sends only the draft its shown preview
+    judged, never while a preview check is in flight, its fields held still while it saves) and
+    the spike's
+    `mesh-root compose-request`. Verification (`parse_relay_entries`) is unchanged: an
+    already-signed entry keeps its meaning, now also as a property over entries signed outside
+    the rule (1f237c5d). A grants-side table pins that the accepted host equals
+    `canonical_endpoint_host`'s. The app's address field now starts with `https://`
+    (rr-relayinputs2-prefill-1). The rider's amendment and the phone-mirror invariant land as
+    approved (rr-relay-inputs-norm-1), reworded in the review round for the set rule, the host
+    profile and the refusal's wording.
+  - **The pins, proved to discriminate, final batch at 92b76ea0** (predictions frozen 2026-11-17
+    12:03 PST before any run, `discriminate`/`-package`/`-spike` rows read row by row, the iOS
+    rows by checker v5 once per target file with every flag, TOTAL DIFF=0 skipped-checks=0 both
+    times; rr-verifier re-ran the 29 nextest arms, all equal): S1
+    `20261117-200541Z-76123-000000` MET, 1 / 1; S2 `20261117-200607Z-82097-000000` MET, 1 / 1;
+    S3 `20261117-200621Z-83461-000000` MET, 1 / 1; S4 `20261117-200637Z-84718-000000` MET, 1 /
+    1; S5 `20261117-200657Z-86048-000000` MET, 1 / 1; S6 `20261117-200717Z-87299-000000` MET, 1
+    / 1; S7 `20261117-200733Z-88368-000000` MET, 1 / 1; S8 `20261117-200752Z-89912-000000` MET,
+    1 / 1; S9 `20261117-200810Z-91127-000000` MET, 1 / 1; S10 `20261117-200827Z-92374-000000`
+    MET, 1 / 1; S11 `20261117-200847Z-94440-000000` MET, 1 / 1; S12
+    `20261117-200908Z-96677-000000` MET, 2 / 2; S13 `20261117-200931Z-4218-000000` MET, 1 / 1;
+    S14 `20261117-200936Z-4515-000000` MET, 1 / 1; S15 `20261117-200942Z-4993-000000` MET, 2 /
+    2; S16 `20261117-200948Z-6964-000000` MET, 1 / 1; S17 `20261117-200954Z-9302-000000` MET, 1
+    / 1; S18 `20261117-200955Z-10207-000000` MET, 1 / 1; S19 `20261117-200957Z-10780-000000`
+    MET, 1 / 1; control `20261117-200958Z-11617-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201021Z-21244-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201022Z-21600-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201023Z-21964-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201024Z-22329-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201027Z-23291-000000` VIOLATED, 2 / 2 passed; control
+    `20261117-201034Z-25918-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201035Z-26262-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201036Z-26610-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201037Z-27119-000000` VIOLATED, 1 / 1 passed. Phone (`discriminate-ios`): P1
+    `20261117-201038Z-27457-000000` MET, 1 / 1 failed, 6 issues; P2
+    `20261117-201136Z-45291-000000` MET, 1 / 1 failed, 5 issues; P3
+    `20261117-201218Z-57267-000000` MET, 1 / 1 failed, 1 issue; P4
+    `20261117-201300Z-69450-000000` MET, 1 / 1 failed, 6 issues; P5
+    `20261117-201342Z-81859-000000` VIOLATED, 1 / 1 passed; P6 `20261117-201418Z-88119-000000`
+    MET, 1 / 1 failed, 6 issues; P7 `20261117-201500Z-99841-000000` MET, 1 / 1 failed, 6 issues;
+    control `20261117-201541Z-12860-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201623Z-25536-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201703Z-36666-000000` VIOLATED, 1 / 1 passed. P5 (the shown position as the entry
+    count) was the declared survivor (rr-relayinputs2-batch-1).
+  - **P5 closed, at 5ee19801** (a test per door with the refused entry FIRST; predictions frozen
+    12:31 PST; the 26 kept patches re-checked to apply there with equal edit lines): L1
+    `20261117-204203Z-50430-000000` MET, 1 / 1; L2 `20261117-204256Z-71433-000000` MET, 1 / 1;
+    L3 `20261117-204326Z-86207-000000` MET, 1 / 1; control `20261117-204332Z-88299-000000`
+    VIOLATED, 1 / 1 passed; control `20261117-204356Z-96725-000000` VIOLATED, 1 / 1 passed;
+    control `20261117-204404Z-2625-000000` VIOLATED, 1 / 1 passed. Phone: P5
+    `20261117-204406Z-4046-000000` MET, 1 / 1 failed, 1 issue; control
+    `20261117-204501Z-23968-000000` VIOLATED, 1 / 1 passed; checker v5 TOTAL rows=2 ok=2 DIFF=0
+    skipped-checks=0.
+  - **The review round, proved to discriminate** (the PR's certified review and its cross-model
+    round; triage rr-862-triage-1; each batch's predictions and patch sums frozen before its
+    commit, the runs at that commit, read by checker v6.3; nextest rows in the shared class, the
+    phone's in the quiet class). Batch A at c45fa904 (the spike: m15 and m34 report a pre-rule
+    entry as an identity failure, `--relay` names its position): A1
+    `20261118-000850Z-97956-000000` MET, 1 / 1; A2 `20261118-000931Z-10222-000000` MET, 1 / 1;
+    A3 `20261118-000936Z-11186-000000` MET, 1 / 1; A4 `20261118-000940Z-12657-000000` MET, 1 /
+    1; A5 `20261118-000944Z-14431-000000` MET, 1 / 1; A6 `20261118-000948Z-16574-000000` MET, 1
+    / 1; A7 `20261118-000950Z-17379-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-000951Z-18267-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-000953Z-19116-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-000954Z-19631-000000` VIOLATED, 1 / 1 passed. A7 (the flag loop counts from 0) is
+    the declared survivor: `parse_compose_args` reaches the position only through a process
+    exit. A1 and A2 failed one line above their frozen first_issue (`src/m15.rs:404` and
+    `src/m34.rs:598` for `:405` and `:599`): the prediction named the unspliced line, recorded
+    as a prediction error (the arbiter re-applied both patches); the six m15/m34 rows'
+    path-qualified filters are a form the checker does not read, its stated limit. Batch B at
+    1f237c5d (verify keeps entries signed outside the rule, as a property): B1
+    `20261118-001829Z-54505-000000` MET, 1 / 1; B2 `20261118-002158Z-72898-000000` MET, 1 / 1;
+    B3 `20261118-002212Z-74238-000000` MET, 1 / 1; control `20261118-002223Z-75059-000000`
+    VIOLATED, 1 / 1 passed. B1's record line was rebuilt from its run folder (the runner had
+    stopped on proptest's seed file, which is kept); the checker asks a panicking row for
+    first_issue where the frozen rows named fail_text (`format_freeze_proptest.rs:460`, the
+    assertion; the panic is at `:360`, the macro), an instrument field mismatch, both lines
+    recorded. Batch C at 84cb419e (the set rule, the host profile, the suggestion shown exactly,
+    the app and the spike): C1 `20261118-004337Z-28791-000000` MET, 1 / 1; C2
+    `20261118-004404Z-38987-000000` MET, 1 / 1; C3 `20261118-004423Z-40283-000000` MET, 1 / 1;
+    C4 `20261118-004439Z-41550-000000` MET, 1 / 1; C5 `20261118-004455Z-43005-000000` MET, 1 /
+    1; C6 `20261118-004516Z-45455-000000` MET, 1 / 1; C7 `20261118-004537Z-51691-000000` MET, 1
+    / 1; C8 `20261118-004554Z-58014-000000` MET, 1 / 1; C9 `20261118-004612Z-61274-000000`
+    VIOLATED, 1 / 1 passed; C10 `20261118-004627Z-62142-000000` MET, 1 / 1; C11
+    `20261118-004812Z-68778-000000` MET, 1 / 1; control `20261118-004819Z-69494-000000`
+    VIOLATED, 1 / 1 passed; control `20261118-004833Z-71287-000000` VIOLATED, 1 / 1 passed;
+    control `20261118-004834Z-71629-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-004835Z-71869-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-004835Z-72113-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-004839Z-73547-000000` VIOLATED, 1 / 1 passed; checker 17 of 17 OK. C9 (the
+    suggestion formatted with `{:?}`) is an equivalent splice: after the host check the
+    canonical spelling is printable ASCII with no quote and no backslash, so Debug prints
+    exactly what Display does inside plain quotes. Batch D at d8a93fc2 (the phone: the decode,
+    the Swift wrapper, the shim): D1 `20261118-005606Z-74267-000000` MET, 1 / 1 failed, 3
+    issues; D2 `20261118-005654Z-3444-000000` MET, 1 / 1 failed, 1 issue; D3
+    `20261118-005728Z-22854-000000` MET, 1 / 1 failed, 1 issue; control
+    `20261118-005945Z-67975-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-010020Z-70290-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-010053Z-76228-000000` VIOLATED, 1 / 1 passed; D4 `20261118-005803Z-43067-000000`
+    MET, 1 / 1 failed, 2 issues; D6 `20261118-005910Z-65802-000000` MET, 1 / 1 failed, 6 issues;
+    D5 `20261118-005837Z-62985-000000` MET, 1 / 1 failed, 3 issues; checker per target file with
+    every flag, DIFF 0, skipped-checks 0. Where the pins now run: the spike door's
+    (`mesh-root`'s own test module, S16 to S19, L3, A5 to A7, C11) in the gate's and CI's spike
+    pins step, which gained `--bin mesh-root` (f7576a8d, rr-862-spike-pins-1, owed t9/60);
+    before it, no gate ran them.
+  - **The second cross-model round, proved to discriminate** (triage
+    rr-862-codex-delta2-triage-1; each batch's predictions and patch sums frozen before its
+    commit, the runs at that commit, read by checker v6.3). Batch G at c93375a5 (the app keeps
+    typed bytes; a refused set previews no rows; `discriminate-package`): G1
+    `20261118-022740Z-60755-000000` MET, 1 / 1; G2 `20261118-022756Z-63742-000000` MET, 1 / 1;
+    G3 `20261118-022801Z-64698-000000` MET, 1 / 1; control `20261118-022805Z-65766-000000`
+    VIOLATED, 1 / 1 passed; control `20261118-022808Z-66554-000000` VIOLATED, 1 / 1 passed;
+    checker 5 of 5 OK. Batch H at a2637c29 (the shim refuses overlapping out-params; the phone
+    test calls the export with one slot as position and length, `discriminate-ios`): H1
+    `20261118-022809Z-67178-000000` MET, 1 / 1 failed, 3 issues; H2
+    `20261118-022857Z-72802-000000` MET, 1 / 1 failed, 3 issues; control
+    `20261118-022934Z-79667-000000` VIOLATED, 1 / 1 passed; checker with every flag, DIFF 0,
+    skipped-checks 0. Beside it, the shim's own test under the same two splices, then a plain
+    cargo run (the control passes, H1 and H2 each fail at `src/lib.rs:2532`, as frozen), since
+    superseded by panoptest runs through `discriminate-shim` (the certified review's bullet
+    below). One run of the new phone test on the unspliced tree
+    (`20261118-021621Z-61763-000000`, passed) came before the freeze. Batch I at 99a309cc (the
+    host's DNS lengths and hyphen placement, `discriminate`): I1
+    `20261118-023714Z-65325-000000` MET, 1 / 1; I2 `20261118-023742Z-68582-000000` MET, 1 / 1;
+    I3 `20261118-023756Z-72284-000000` MET, 1 / 1; I4 `20261118-023811Z-73196-000000` MET, 1 /
+    1; I5 `20261118-023827Z-73898-000000` MET, 1 / 1; I6 `20261118-023842Z-74573-000000` MET, 1
+    / 1; control `20261118-023859Z-75320-000000` VIOLATED, 1 / 1 passed; checker 7 of 7 OK;
+    phone control (the updated host reason in `theSetRuleIsMints`), one plain
+    `discriminate-ios` run (rr-862-batches-ghi-1: the batch runner stopped before running it,
+    `KeyError` on a control with no splice on its test, kept as `batch-console-ios.log`)
+    `20261118-024109Z-85927-000000` VIOLATED, 1 / 1 passed, 0 issues.
+  - **The third cross-model round, proved to discriminate** (triage
+    rr-862-codex-delta3-triage-1). J1 at b57e4828 (Compose sends only the draft its shown
+    preview judged, `composeReady` in `relayModel.ts`). Its proof is the panoptest run in the
+    certified review's bullet below (M-J1). At b57e4828 a frozen vitest check stood in, before
+    any suite could select a vitest pin (control 28 / 28 passed; J1 2 / 28 failed, at
+    `tests/relayModel.test.ts:268` and `:279`, as frozen; raw outputs kept with the batch): a
+    pre-suite check, not a panoptest proof. The pane's wiring to the predicate (the hidden slot, the
+    "checking the changes" title, the send) is read, not tested: the app has no component
+    harness. 73ac0788 changes text only (the shim's contract), so it has no splice.
+  - **The fourth cross-model round, proved to discriminate** (triage
+    rr-862-codex-delta4-triage-1). Its three findings had one cause, the compose dialog not
+    knowing a check was in flight: undoing an edit during a pending check re-enabled Compose
+    (this PR's own gap, from b57e4828); the earlier reply's members, epoch and fingerprint stayed
+    visible during a newer check; and a failed reply's error stayed up during the retry, under the
+    wrong title (both since #65). K1 at 0e505f42: Compose is off while any preview request is in
+    flight (`composeReady`'s `inFlight`), only the latest request's reply is shown, and every value
+    drawn from an earlier reply is hidden during a newer check, its slot kept. Its proof is the
+    panoptest run in the certified review's bullet below (M-K1); at 0e505f42 a frozen vitest
+    check stood in (control 29 / 29 passed; K1 1 / 29 failed, at `tests/relayModel.test.ts:285`,
+    as frozen): a pre-suite check, not a panoptest proof. The pane's wiring (the
+    two sequence states, which lines take the hidden class, the title, the click guard) is read,
+    not tested, as for J1. The fifth round is the last outside round (rr-862-stop-rule-1); after
+    it, only findings that can change what is composed or signed are fixed, and the certified
+    review runs once the outside rounds end (rr-862-review-timing-1).
+  - **The fifth cross-model round, the last** (read-only Codex over 0e505f42 and 77512f01,
+    last-message 55679cf5, kept outside the tree in `.claude/records/`; triage
+    rr-862-codex-delta5-triage-1): BLOCK, with three findings Codex itself labelled display-only,
+    the arbiter's read holding each label. The reviewer reported no path that sends relay rows
+    other than the snapshot the shown preview checked, and said it did not exercise native focus
+    and tooltip rendering, live reply timing, or emitted files. Under rr-862-stop-rule-1 none is fixed: each is a stated
+    limit under "Not closed" and in owed t9/69, left to the certified review.
+  - **The certified review, proved to discriminate** (`/review delta high opus` over
+    bb63a24..0de31f6, coverage certified; triage rr-862-certified-review-triage-1). It found no
+    code bug that changes what is composed or signed. 5179f63b: the compose dialog's fields and
+    LAN-only box are disabled while a save runs, so an edit during a save can no longer put its
+    "Wrote …" line beside rows it does not hold (since #65; closing and reopening mid-save still
+    can: owed t9/69); and a refused set keeps the preview's slot (`previewSlot`: the last clean
+    table, hidden, shares one grid cell with the refusal sentence, so nothing below moves; from
+    c93375a5). 44c4669f registers two panoptest suites, `discriminate-vitest` (the frontend's
+    tests) and `discriminate-shim` (the shim crate's own tests), each proved to fire on its own
+    table first (`discriminate-vitest-table` `20261118-052607Z-99159-000000` MET, 20 rows;
+    `discriminate-shim-table` `20261118-052608Z-99642-000000` MET, 11 rows), both run in CI's
+    agent-hooks job. Through them, at 44c4669f, each splice re-cut there and frozen before any run,
+    the arbiter re-applying each: M-J1 `20261118-053027Z-4517-000000` MET, 2 / 6 failed; M-K1
+    `20261118-053027Z-4579-000000` MET, 1 / 6 failed; M-P1 (the refused slot collapsing)
+    `20261118-053028Z-4638-000000` MET, 1 / 3 failed; control `20261118-053029Z-4698-000000`
+    VIOLATED, 6 / 6 passed; control `20261118-053029Z-4765-000000` VIOLATED, 3 / 3 passed; M-H1
+    `20261118-053030Z-4812-000000` MET, 1 / 1 failed; M-H2 `20261118-053031Z-4890-000000` MET,
+    1 / 1 failed; control `20261118-053032Z-4938-000000` VIOLATED, 1 / 1 passed; every count,
+    failing test and line as frozen. The suites use panoptest's generic parser, as
+    `discriminate-doc` does: panoptest records each verdict and run id, and the counts are each
+    run's own `selected N, failed M` line, kept in its run folder. The pane's wiring (the
+    disabled fields, the slot's render) is read, not tested. The delta review (`/review delta
+    medium opus` over 0de31f6..bb5922c, the PR's last review round; triage
+    rr-862-delta-review-triage-1) found the frontend suite could run a fetched test runner and
+    could read MET on a failing lifecycle hook. 461e1606 fixed both: it runs only the
+    lockfile-pinned local vitest (`bunx --no-install`), and refuses a test file whose own text
+    declares a hook (a hook in an imported module, or in a setup file the runner's config names,
+    is not seen; the app's config names none). The runs above were shown unaffected (each used the
+    pinned vitest 5.0.2 from the app's tree, fetched nothing, and failed at its frozen line in a
+    file with no hook) and stand. The tables were re-run at 461e1606
+    (`discriminate-vitest-table` `20261118-061729Z-7141-000000` MET, 23 rows;
+    `discriminate-shim-table` `20261118-061733Z-7977-000000` MET, 11 rows), and the three
+    frontend arms through the fixed suite there, frozen first, the same patches: M-J1
+    `20261118-061910Z-10818-000000` MET, 2 / 6 failed; M-K1 `20261118-061911Z-10905-000000` MET,
+    1 / 6 failed; M-P1 `20261118-061911Z-10963-000000` MET, 1 / 3 failed; control
+    `20261118-061912Z-11009-000000` VIOLATED, 6 / 6 passed; control
+    `20261118-061913Z-11083-000000` VIOLATED, 3 / 3 passed; every count, failing test and line as
+    frozen.
+  - **Measured, not assumed** the parser's behaviour on the spike's look-alike and invisible
+    characters (a table through the mint path before any code); the two installed snapshots
+    readable without ssh, each carrying one relay that passes (rr-relay-inputs-stepr-1); the
+    beta ring's snapshot was not read, its runbook compose line standing in.
+  - **Not closed** ASCII look-alikes (`fsnl` for `fsn1`, `rn` for `m`) pass: no character rule
+    closes them, and the approval screen's reader remains the control. A list of allowed relay
+    domains was not adopted. The spike composer, an operator-run reference tool, names the
+    position of a malformed `--relay` value but not of a missing one, and it exits on a
+    non-UTF-8 argument; both refuse before anything is written (a stated limit). Its `--relay`
+    value splits at the first `|`, as its usage text says. On the phone, a relay row missing a
+    key, or with a wrongly typed one, is refused by Swift's decoder without its position (owed
+    t9/65). The shim's out-param overlap refusal compares addresses only: a native caller that
+    reaches one object at two addresses (mapped twice) is not detected, a stated limit of the
+    export's contract (73ac0788); the phone passes three independent locals. An idle compose
+    dialog's preview is not refreshed, so its installed epoch can lag the daemon's; Compose re-reads
+    a fresh baseline, and the phone's diff is the gate (since #65). Three display-only limits from
+    the fifth round, left to the certified review, each present at `release-readiness/beta-2`
+    (9fafe50d) from #65 (the third's title condition was rewritten by b57e4828 and 0e505f42,
+    which kept the behaviour): a dialog closed and reopened
+    while a save is still running can show that earlier save's "Wrote …" line or error, though the
+    file holds the rows that save checked; a field still being typed in can differ from the shown
+    diff, because a field updates the draft on `change` (the click still sends exactly the snapshot
+    it checked); and before the first preview reply, the disabled button's title says to fix
+    validation errors while the dialog says "Loading the baseline…". Owed t9/69 holds these three
+    and the idle dialog's epoch lag.
+  - **The sweep** (`scripts/prose-grep.sh` for `relay_url_canonical`, `canonical-form`,
+    `canonical form`, `mint rules`, `what mint enforces`, `as mint enforces`, `mirrors mint`,
+    `mint-time validation` over `crates/ docs/ app/ ios/ spikes/`): the relay error docs in
+    mesh-cert (`InvalidRelayEntry`) and the shim (`PXM_ERR_INVALID_RELAY_ENTRY`, both the Rust
+    and C header) listed the old rules: corrected. `RelayEntry::url`'s doc was corrected with
+    the rule. The closed byzantion/phase-3, phase-5 and phase-6 texts that say the phone or the
+    app mirrors mint are history; phase-5's rider carries the amendment. `canonical form` hits
+    elsewhere concern other formats. The review round's sweep (the terms above, plus
+    `relay_entry_input_error`, `pxm_relay_entry_input_error`, `relayEntryInputError`,
+    `normalizedURL`, `NORMALIZED URLs`, `never echoes`, `never repeats`, `duplicate name`,
+    `duplicate URL`): corrected are `sign_snapshot_with_relays`'s and `RelayEntry`'s docs
+    (84cb419e), the shim's marshaling comment at its snapshot export (d8a93fc2), the phone
+    suite's and the spike's `check_relays` doc comments (no refusal shows an invisible or
+    non-ASCII character, rather than "never echoes"), this item's own "What shipped" (the
+    function, the wording), t9/49's Fixed line, and the phone-mirror invariant's "NORMALIZED
+    URLs" (P2, reworded). The byzantion/phase-6 as-built that keeps `relay_url_canonical`
+    "textually in lockstep" and cites the invariants' "NORMALIZED URLs" gains an amendment note
+    after it; its other "mirrors mint" lines, and phase-5's `Relay.normalizedURL()` and
+    "decode-is-validation mirrors mint" lines, are history under the amendment notes: the
+    rider's, the phase-6 as-built's, and the phase-5 as-built's added by the certified review's
+    docs (the one that retires `Relay.normalizedURL()`).
+    rr-relayinputs2-string-1's ledger paraphrase ("never repeats the entry's text") stands
+    unedited, superseded by rr-relay-suggestion-1's row. `relay_entry_input_error` remains the
+    per-entry rule the set rule applies, so its other hits (the grants parity table, `grant.rs`,
+    `relay_url_canonical`'s doc, the tests) are accurate. The phone test
+    `refusalNeverEchoesTheEntry` keeps its name: each of its rows holds a look-alike or
+    invisible character, which no refusal shows. `duplicate name` elsewhere concerns other
+    lists; the T13r evidence transcripts are records. The second round's sweep (`dot-separated
+    labels`, `LDH`, `whitespace-only`, `trims`, `trimmed`, `normaliz`, `out_position`,
+    `out-params`): corrected are `relay_entry_input_error`'s doc (99a309cc), the shim's export
+    doc and header (a2637c29), the app's `normalize` doc and the `region` field's doc and
+    binding (c93375a5), this item's "What shipped", the rider's amendment (P1) and the
+    phone-mirror invariant (P2); rr-relay-host-profile-1's ledger paraphrase stands unedited,
+    its limits added by rr-relay-host-length-1's and rr-relay-host-hyphen-1's rows. The third
+    round's sweep (`typed byte`, `as typed`, `out-params`): the one overclaim, this item's
+    "every typed byte reaches the rule as typed", now names the address field's doubled-prefix
+    drop; c93375a5's commit message, which says the same, is history.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record

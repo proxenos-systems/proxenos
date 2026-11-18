@@ -144,7 +144,9 @@ fn usage() -> ! {
          signs as epoch 1 (--grants-none only; it prints the old root's\n\
          fingerprint — import it on the NEW phone only). The ceiling must be\n\
          explicit: repeat --relay per entry, or pass --lan-only for the\n\
-         deliberate empty set — neither refuses. The grant plane must be\n\
+         deliberate empty set — neither refuses. In --relay the first `|`\n\
+         marks the region, so an address whose path holds `|` cannot be\n\
+         given here. The grant plane must be\n\
          stated the same way: --grants <grants.json> (the COMPLETE desired\n\
          standing set — revocation is by omission) or --grants-none (the\n\
          plane untouched); with a manifest, state the floor: --installed-grants\n\
@@ -225,19 +227,21 @@ struct ComposeArgs {
     adopt: Vec<String>,
 }
 
-/// One `--relay` value: `name=url[|region]`.
-fn parse_relay(value: &str) -> (String, String, Option<String>) {
-    let Some((name, rest)) = value.split_once('=') else {
-        usage()
+/// One `--relay` value: `name=url[|region]`, the `position`th (1-based); a
+/// malformed value is refused by its position, never by its text.
+fn parse_relay(value: &str, position: usize) -> Result<(String, String, Option<String>), String> {
+    let malformed = || {
+        format!("--relay {position}: expected name=url or name=url|region, name and url non-empty")
     };
+    let (name, rest) = value.split_once('=').ok_or_else(malformed)?;
     let (url, region) = match rest.split_once('|') {
         Some((url, region)) => (url, Some(region.to_string())),
         None => (rest, None),
     };
     if name.is_empty() || url.is_empty() {
-        usage();
+        return Err(malformed());
     }
-    (name.to_string(), url.to_string(), region)
+    Ok((name.to_string(), url.to_string(), region))
 }
 
 fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
@@ -266,7 +270,13 @@ fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
             "--transition" => transition = true,
             "--new-root" => new_root = true,
             "--out" => out = Some(value().into()),
-            "--relay" => relays.push(parse_relay(&value())),
+            "--relay" => {
+                let relay = parse_relay(&value(), relays.len() + 1).unwrap_or_else(|e| {
+                    eprintln!("{e}");
+                    usage()
+                });
+                relays.push(relay);
+            }
             "--lan-only" => lan_only = true,
             "--grants" => grants = Some(value().into()),
             "--grants-none" => grants_none = true,
@@ -346,7 +356,34 @@ fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
     }
 }
 
+/// The relay set rule, refused at compose before anything is read or
+/// written: `proxenos_mesh_cert::relay_set_input_errors`, the one rule mint,
+/// the phone's decode and the app's composer also apply, so a request this
+/// composer writes is one the phone will decode and mint will sign. The
+/// first refusal is named by position and shows no invisible or non-ASCII
+/// character of a value (a look-alike or invisible character must not
+/// reach the terminal that reports it).
+fn check_relays(relays: &[(String, String, Option<String>)]) -> anyhow::Result<()> {
+    let entries: Vec<proxenos_mesh_cert::RelayEntry> = relays
+        .iter()
+        .map(|(name, url, region)| proxenos_mesh_cert::RelayEntry {
+            name: name.clone(),
+            url: url.clone(),
+            region: region.clone().unwrap_or_default(),
+            roles: 0,
+        })
+        .collect();
+    match proxenos_mesh_cert::relay_set_input_errors(&entries)
+        .into_iter()
+        .next()
+    {
+        Some((position, reason)) => anyhow::bail!("--relay {position}: {reason}"),
+        None => Ok(()),
+    }
+}
+
 fn compose_request(args: ComposeArgs) -> anyhow::Result<()> {
+    check_relays(&args.relays)?;
     let snapshot_bytes = std::fs::read(&args.installed)
         .map_err(|e| anyhow::anyhow!("read {}: {e}", args.installed.display()))?;
     let snapshot = installed_members(&snapshot_bytes)?;
@@ -877,7 +914,184 @@ fn provision_shape_ok(from_request: bool, devices: usize, device_extras: bool) -
 
 #[cfg(test)]
 mod tests {
-    use super::{Args, provision, provision_shape_ok, write_new_file};
+    use super::{
+        Args, ComposeArgs, check_relays, compose_request, parse_relay, provision,
+        provision_shape_ok, write_new_file,
+    };
+
+    fn relay(name: &str, url: &str, region: Option<&str>) -> (String, String, Option<String>) {
+        (
+            name.to_string(),
+            url.to_string(),
+            region.map(str::to_string),
+        )
+    }
+
+    /// Every relay installed in a snapshot today composes, alone (with and
+    /// without a region) and as one set.
+    #[test]
+    fn compose_accepts_every_installed_relay() {
+        let installed = [
+            relay(
+                "fsn1",
+                "https://fsn1.relay.proxenos.systems",
+                Some("eu-fsn1"),
+            ),
+            relay(
+                "hel1",
+                "https://hel1.relay.proxenos.systems",
+                Some("eu-hel1"),
+            ),
+            relay(
+                "usw1-1",
+                "https://usw1-1.relay.beta.proxenos.systems",
+                Some("us-west"),
+            ),
+        ];
+        check_relays(&installed).unwrap();
+        for one in installed.iter().cloned().chain([relay(
+            "fsn1",
+            "https://fsn1.relay.proxenos.systems",
+            None,
+        )]) {
+            check_relays(&[one]).unwrap();
+        }
+    }
+
+    /// `compose-request` applies the rule FIRST: a refused relay stops it
+    /// before the installed snapshot is read (it does not exist here, so a
+    /// later check would fail on the read instead) and before `--out` is
+    /// created.
+    #[test]
+    fn compose_request_refuses_a_bad_relay_before_reading_or_writing() {
+        let dir = tempfile_dir("relay-first");
+        let out = dir.join("request.json");
+        let args = ComposeArgs {
+            installed: dir.join("no-such-snapshot.bin"),
+            artifacts: None,
+            existing: vec!["00000000-0000-4000-8000-0000000000aa".to_string()],
+            new: vec![],
+            transition: false,
+            new_root: false,
+            out: out.clone(),
+            relays: vec![relay("fsn1", "https://FSN1.relay.proxenos.systems", None)],
+            lan_only: false,
+            grants: None,
+            grants_none: true,
+            installed_grants: None,
+            no_installed_grants: false,
+            mint: vec![],
+            adopt: vec![],
+        };
+        let err = compose_request(args).unwrap_err().to_string();
+        assert!(
+            err.starts_with(
+                "--relay 1: url is not in its canonical spelling; \
+                 use \"https://fsn1.relay.proxenos.systems\""
+            ),
+            "{err:?}"
+        );
+        assert!(!out.exists(), "--out was created before the relay check");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The relay input rule refuses at compose, by position, naming the fix
+    /// and never echoing the value.
+    #[test]
+    fn compose_refuses_a_relay_the_input_rule_refuses() {
+        let fsn1 = "https://fsn1.relay.proxenos.systems";
+        let cases = [
+            (
+                relay("fsn1", "https://fsn1.relay.pr\u{43e}xenos.systems", None),
+                "--relay 2: url is not in its canonical spelling; \
+                 use \"https://fsn1.relay.xn--prxenos-bjg.systems\"",
+            ),
+            (
+                relay("fsn1", "https://fsn1.relay.prox\u{200b}enos.systems", None),
+                "--relay 2: url is not in its canonical spelling; use \"https://fsn1.relay.proxenos.systems\"",
+            ),
+            (
+                relay("f\u{455}n1", fsn1, None),
+                "--relay 2: name is not in the grant-id grammar",
+            ),
+            (
+                relay("fsn1", fsn1, Some("EU fsn1")),
+                "--relay 2: region is not in the grant-id grammar",
+            ),
+        ];
+        for (bad, want) in cases {
+            let input = [
+                relay("hel1", "https://hel1.relay.proxenos.systems", None),
+                bad,
+            ];
+            let err = check_relays(&input).unwrap_err().to_string();
+            assert!(
+                err.starts_with(want),
+                "{err:?} does not start with {want:?}"
+            );
+            assert!(err.is_ascii(), "{err:?}");
+        }
+    }
+
+    /// A refused relay is named by its own position, not the last one: the
+    /// refused relay comes FIRST, ahead of an installed one.
+    #[test]
+    fn compose_names_a_refused_relay_by_its_own_position() {
+        let input = [
+            relay("fsn1", "https://fsn1.relay.pr\u{43e}xenos.systems", None),
+            relay("hel1", "https://hel1.relay.proxenos.systems", None),
+        ];
+        assert_eq!(
+            check_relays(&input).unwrap_err().to_string(),
+            "--relay 1: url is not in its canonical spelling; \
+             use \"https://fsn1.relay.xn--prxenos-bjg.systems\""
+        );
+    }
+
+    /// A duplicate is refused at compose, as mint and the phone refuse it: by
+    /// its position and the one it repeats, never its text.
+    #[test]
+    fn compose_refuses_a_duplicate_relay_by_its_position() {
+        let names = [
+            relay("west", "https://a.relay.proxenos.systems", None),
+            relay("hel1", "https://hel1.relay.proxenos.systems", None),
+            relay("west", "https://b.relay.proxenos.systems", None),
+        ];
+        assert_eq!(
+            check_relays(&names).unwrap_err().to_string(),
+            "--relay 3: name repeats relay entry 1"
+        );
+        let urls = [
+            relay("fsn1", "https://fsn1.relay.proxenos.systems", None),
+            relay("fsn2", "https://fsn1.relay.proxenos.systems/", None),
+        ];
+        assert_eq!(
+            check_relays(&urls).unwrap_err().to_string(),
+            "--relay 2: url repeats relay entry 1 after parse"
+        );
+    }
+
+    /// A malformed `--relay` is refused by its own position, never its text;
+    /// a well-formed one splits at the first `|`.
+    #[test]
+    fn a_malformed_relay_flag_is_named_by_its_position() {
+        let refusal = "expected name=url or name=url|region, name and url non-empty";
+        for value in ["west=", "=https://a.example", "west", "west=|eu"] {
+            assert_eq!(
+                parse_relay(value, 2),
+                Err(format!("--relay 2: {refusal}")),
+                "{value:?}"
+            );
+        }
+        assert_eq!(
+            parse_relay("west=https://a.example|eu-west", 1),
+            Ok((
+                "west".to_string(),
+                "https://a.example".to_string(),
+                Some("eu-west".to_string())
+            ))
+        );
+    }
 
     /// A genesis request over one real key pair (the composer's shape).
     fn genesis_request(dir: &std::path::Path) -> std::path::PathBuf {

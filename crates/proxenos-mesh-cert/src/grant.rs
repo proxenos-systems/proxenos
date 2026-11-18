@@ -864,8 +864,10 @@ fn duplicated_ids<'a>(records: impl IntoIterator<Item = &'a GrantRecord>) -> BTr
 
 /// The wire grammar for an approval-visible id and ledger key. Keeping this a
 /// positive ASCII profile avoids depending on a renderer's Unicode tables or
-/// normalization behavior across the Rust and Swift implementations.
-fn is_canonical_grant_id(value: &str) -> bool {
+/// normalization behavior across the Rust and Swift implementations. A relay
+/// entry's name and region are held to the same grammar at mint
+/// ([`crate::relay_entry_input_error`]), for the same reason.
+pub(crate) fn is_canonical_grant_id(value: &str) -> bool {
     let bytes = value.as_bytes();
     let is_alphanumeric = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit();
 

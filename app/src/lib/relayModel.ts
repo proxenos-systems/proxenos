@@ -342,3 +342,68 @@ export function navReminder(
   if (hasDraft) return { fill: "hollow", label: "Relay changes not saved" };
   return undefined;
 }
+
+// --- the ceremony composer's address field ---------------------------------
+
+/** A new compose row's address starts with the only scheme a relay may use. */
+export const RELAY_URL_PREFIX = "https://";
+
+/** A full address pasted after the pre-filled prefix keeps its own scheme:
+ * the doubled prefix is dropped. Anything else is left for the input rule. */
+export function composedRelayUrl(value: string): string {
+  const rest = value.slice(RELAY_URL_PREFIX.length);
+  return value.startsWith(RELAY_URL_PREFIX) && /^https?:\/\//i.test(rest) ? rest : value;
+}
+
+// --- the ceremony composer's readiness -------------------------------------
+
+/** One serialization of a drafted relay set, field by field, so a draft read
+ * at two moments compares equal exactly when every row's bytes do. */
+export function composeDraftKey(
+  rows: readonly { name: string; url: string; region: string | null }[],
+): string {
+  return JSON.stringify(rows.map((r) => [r.name, r.url, r.region]));
+}
+
+/** Compose is ready only when no preview request is in flight, the preview on
+ * screen was computed for exactly the current draft (`previewDraft`, the key
+ * of the rows SENT with the request whose reply is shown, equals
+ * `currentDraft`), that preview has no refusal, and the draft is non-empty or
+ * the LAN-only confirmation is given. A pending check therefore never leaves
+ * a stale preview standing in for a new draft, nor for an undone edit whose
+ * own check is still running. */
+// The draft-key equality is the literal form of "the rows sent are the rows
+// the shown preview judged": with every edit path refreshing the preview,
+// `!inFlight` implies it today, and the equality keeps holding should an edit
+// path ever skip the refresh.
+export function composeReady(
+  preview: { errors: readonly string[] } | null,
+  previewDraft: string | null,
+  currentDraft: string,
+  rowCount: number,
+  lanOnly: boolean,
+  inFlight: boolean,
+): boolean {
+  return (
+    !inFlight &&
+    preview != null &&
+    previewDraft === currentDraft &&
+    preview.errors.length === 0 &&
+    (rowCount > 0 || lanOnly)
+  );
+}
+
+// --- the ceremony composer's preview slot ----------------------------------
+
+/** What fills the preview's slot. A clean set shows its own rows. A refused
+ * set shows the refusal sentence, and the slot keeps the last clean
+ * preview's rows, hidden, so that nothing below it moves; before any clean
+ * preview there are none to keep. */
+export function previewSlot<R>(
+  errors: readonly string[],
+  rows: readonly R[],
+  lastCleanRows: readonly R[] | null,
+): { rows: readonly R[]; rowsHidden: boolean; refused: boolean } {
+  if (errors.length === 0) return { rows, rowsHidden: false, refused: false };
+  return { rows: lastCleanRows ?? [], rowsHidden: true, refused: true };
+}

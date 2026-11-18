@@ -478,10 +478,11 @@ jobs:
         # the package declares (for CARGO_BIN_EXE_*), so the 13 historical
         # harness and probe bins are `required-features = ["harness"]`
         # (grant-plane-25): this builds only the lib, mesh-root and
-        # coord-publish. Mirrors the step in scripts/gate.sh.
+        # coord-publish; `--bin mesh-root` also runs that binary's own test
+        # module (rr-862-spike-pins-1). Mirrors the step in scripts/gate.sh.
         run: >-
           cargo test --manifest-path spikes/iroh-mesh/Cargo.toml
-          --lib --test compose_mint --test coord_publish_hosted
+          --lib --bin mesh-root --test compose_mint --test coord_publish_hosted
       - name: test (nextest, serial-sandboxes enforced)
         # PROXENOS_REQUIRE_LANDLOCK turns every `DEFERRED[landlock-unenforceable]`
         # self-skip into a hard failure. The 9p share-confinement tests are the
@@ -3187,6 +3188,24 @@ jobs:
         # still refuses a skip or a short count. Hermetic: bash, jq, python3
         # and a temp dir, no Xcode; the ios lane runs neither script.
         run: scripts/discriminate-ios-table.sh
+      - name: discriminate-shim table (scripts/discriminate-shim-table.sh)
+        # The phone shim crate's discriminate suite's endings, against a fake
+        # cargo: an instrument fault (zero selected, a broken build, counts
+        # that do not parse or disagree with cargo's exit) dies by SIGKILL
+        # (panoptest's instrument_error), a control exits 1, a caught splice
+        # 0. Hermetic: bash, python3 and a temp dir, no toolchain.
+        run: scripts/discriminate-shim-table.sh
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+      - name: discriminate-vitest table (scripts/discriminate-vitest-table.sh)
+        # The frontend discriminate suite's endings, against a fake bunx in a
+        # scratch tree (no app/node_modules needed): zero selected, a report
+        # that is missing or does not parse, a todo or pending test, and an
+        # exit status that disagrees with the counts each die by SIGKILL; a
+        # control exits 1, a caught splice 0. Needs bun (the script reads its
+        # report with `bun -e`) and python3; no frontend is installed.
+        run: scripts/discriminate-vitest-table.sh
       - name: selfhost layout table (tools/selfhost/test-selfhost-layout.sh)
         # Where selfhost stages a Linux bundle's VMM and approval helper
         # (beside the daemon it resolves) and what a same-stamp reinstall

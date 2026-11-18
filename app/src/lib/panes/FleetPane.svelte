@@ -21,6 +21,13 @@
   import PaneLede from "../PaneLede.svelte";
   import PrefsFault from "../PrefsFault.svelte";
   import { seatTitle, unnamedSeatText } from "../fleetSeat";
+  import {
+    RELAY_URL_PREFIX,
+    composeDraftKey,
+    composeReady,
+    composedRelayUrl,
+    previewSlot,
+  } from "../relayModel";
   import { connect, daemon, refresh } from "../daemon.svelte";
   import FleetRelays, { type RelayReload } from "./FleetRelays.svelte";
   import {
@@ -42,6 +49,7 @@
     prefsSetLabel,
     prefsSetShowUuids,
     type AppPrefsView,
+    type CeremonyDiffRow,
     type CeremonyPreview,
     type CeremonyRelayInput,
     type FleetMergeRefusalsView,
@@ -235,6 +243,9 @@
    * ceiling on open — only the relay list is editable). */
   let composeRows: CeremonyRelayInput[] = $state([]);
   let composePreview: CeremonyPreview | null = $state(null);
+  /** The key of the rows SENT with the request whose reply is shown (never
+   * the rows read when that reply lands). */
+  let composePreviewDraft: string | null = $state(null);
   /** The explicit LAN-only confirmation — rendered only when the draft
    * is empty (the composer XOR discipline: an accidental empty ceiling
    * must be impossible to emit silently). */
@@ -242,14 +253,39 @@
   let composeBusy = $state(false);
   let composeError: string | null = $state(null);
   let composeSavedPath: string | null = $state(null);
-  /** Stale-response guard for the async preview round trips. */
-  let previewSeq = 0;
+  /** The latest preview request's number, and the number whose reply is
+   * shown: a reply, success or failure, is shown only when it answers the
+   * latest request, so a late one changes nothing. */
+  let composeLatestSeq = $state(0);
+  let composeShownSeq = $state(0);
+  /** Whether this dialog session has shown any reply yet. */
+  let composeReplyShown = $state(false);
+  /** The last clean preview's rows: they hold the diff's slot, hidden, while
+   * a refused set shows its sentence (no layout shift). */
+  let composeLastCleanRows: CeremonyDiffRow[] | null = $state(null);
 
-  const composeReady = $derived.by(
-    () =>
-      composePreview != null &&
-      composePreview.errors.length === 0 &&
-      (composeRows.length > 0 || composeLanOnly),
+  const composeDraft = $derived(composeDraftKey(composeRows));
+  const composeInFlight = $derived(composeShownSeq !== composeLatestSeq);
+  const composeIsReady = $derived(
+    composeReady(
+      composePreview,
+      composePreviewDraft,
+      composeDraft,
+      composeRows.length,
+      composeLanOnly,
+      composeInFlight,
+    ),
+  );
+  /** A newer check is in flight after an earlier reply: everything drawn from
+   * that reply is hidden (its slot kept) and Compose is off. */
+  const composePending = $derived(composeInFlight && composeReplyShown);
+  /** What fills the preview's slot (read only while a preview is shown). */
+  const composeSlot = $derived.by(() =>
+    previewSlot<CeremonyDiffRow>(
+      composePreview?.errors ?? [],
+      composePreview?.rows ?? [],
+      composeLastCleanRows,
+    ),
   );
 
   function openCompose() {
@@ -262,6 +298,9 @@
     composeError = null;
     composeSavedPath = null;
     composePreview = null;
+    composePreviewDraft = null;
+    composeReplyShown = false;
+    composeLastCleanRows = null;
     composeEl?.showModal();
     void refreshComposePreview();
   }
@@ -269,17 +308,24 @@
   /** Re-run validation + diff + fingerprint against a fresh tag-98
    * baseline (a local round trip — cheap at edit cadence). */
   async function refreshComposePreview() {
-    const seq = ++previewSeq;
+    const seq = ++composeLatestSeq;
+    const sent = $state.snapshot(composeRows);
+    const sentDraft = composeDraftKey(sent);
     try {
-      const p = await ceremonyPreview($state.snapshot(composeRows));
-      if (seq !== previewSeq) return;
+      const p = await ceremonyPreview(sent);
+      if (seq !== composeLatestSeq) return;
       composePreview = p;
+      composePreviewDraft = sentDraft;
+      if (p.errors.length === 0) composeLastCleanRows = p.rows;
       composeError = null;
     } catch (e) {
-      if (seq !== previewSeq) return;
+      if (seq !== composeLatestSeq) return;
       composePreview = null;
+      composePreviewDraft = null;
       composeError = describeError(e);
     }
+    composeShownSeq = seq;
+    composeReplyShown = true;
   }
 
   function setComposeRow(i: number, patch: Partial<CeremonyRelayInput>) {
@@ -289,7 +335,7 @@
   }
 
   function addComposeRow() {
-    composeRows = [...composeRows, { name: "", url: "", region: null }];
+    composeRows = [...composeRows, { name: "", url: RELAY_URL_PREFIX, region: null }];
     composeLanOnly = false;
     composeSavedPath = null;
     void refreshComposePreview();
@@ -304,13 +350,25 @@
   /** Compose against a FRESH baseline and hand off through the native
    * save dialog (`path: null` = canceled there — not an error). */
   async function composeAndSave() {
+    // The button's predicate, read again at the click: the rows sent are then
+    // the rows the shown preview judged, by the equality itself.
+    const rows = $state.snapshot(composeRows);
+    if (
+      !composeReady(
+        composePreview,
+        composePreviewDraft,
+        composeDraftKey(rows),
+        rows.length,
+        composeLanOnly,
+        composeInFlight,
+      )
+    ) {
+      return;
+    }
     composeBusy = true;
     composeError = null;
     try {
-      const out = await composeCeilingRequest(
-        $state.snapshot(composeRows),
-        composeLanOnly,
-      );
+      const out = await composeCeilingRequest(rows, composeLanOnly);
       composeSavedPath = out.path;
     } catch (e) {
       composeError = describeError(e);
@@ -663,11 +721,11 @@
 
   <p class="compose-members">
     Members (unchanged):
-    <span class="mono">
+    <span class="mono" class:pending={composePending}>
       {(composePreview?.member_names ?? status?.members.map((m) => m.device_uuid) ?? []).join(" · ")}
     </span>
     {#if composePreview}
-      <span class="muted">— installed epoch {composePreview.baseline_epoch}</span>
+      <span class="muted" class:pending={composePending}>— installed epoch {composePreview.baseline_epoch}</span>
     {/if}
   </p>
 
@@ -692,6 +750,7 @@
               class="mono"
               value={r.name}
               placeholder="fsn1"
+              disabled={composeBusy}
               autocapitalize="off"
               autocorrect="off"
               spellcheck="false"
@@ -703,10 +762,11 @@
               class="mono url"
               value={r.url}
               placeholder="https://…"
+              disabled={composeBusy}
               autocapitalize="off"
               autocorrect="off"
               spellcheck="false"
-              onchange={(e) => setComposeRow(i, { url: e.currentTarget.value })}
+              onchange={(e) => setComposeRow(i, { url: composedRelayUrl(e.currentTarget.value) })}
             />
           </td>
           <td>
@@ -714,6 +774,7 @@
               class="mono"
               value={r.region ?? ""}
               placeholder="eu-fsn1"
+              disabled={composeBusy}
               autocapitalize="off"
               autocorrect="off"
               spellcheck="false"
@@ -740,7 +801,7 @@
       <!-- The XOR discipline: an empty ceiling only composes with this
            explicit confirmation (and compose refuses it otherwise). -->
       <label class="lan-only">
-        <input type="checkbox" bind:checked={composeLanOnly} />
+        <input type="checkbox" bind:checked={composeLanOnly} disabled={composeBusy} />
         Compose LAN-only: an empty relay ceiling — every seat loses relay
         fallback and peers must reach each other directly.
       </label>
@@ -748,7 +809,7 @@
   </div>
 
   {#if composePreview && composePreview.errors.length > 0}
-    <ul class="compose-errors">
+    <ul class="compose-errors" class:pending={composePending}>
       <!-- Unkeyed: refusal strings can repeat across rows. -->
       {#each composePreview.errors as e}
         <li>{e}</li>
@@ -758,71 +819,88 @@
 
   <h4>Changes the phone will show</h4>
   {#if composePreview}
-    {#if composePreview.lan_only}
-      <p class="warn-text">
-        LAN-only requested: the phone renders the explicit "LAN-only"
-        banner and every current relay reads as removed.
-      </p>
-    {/if}
-    {#if composePreview.rows.length === 0}
-      <p class="muted">No relays before or after — nothing to diff.</p>
-    {:else}
-      <table class="data compose-diff">
-        <thead>
-          <tr>
-            <th></th>
-            <th>Name</th>
-            <th>URL</th>
-            <th>Region</th>
-          </tr>
-        </thead>
-        <tbody>
-          <!-- Index-keyed: a drafted duplicate name (a validation error,
-               but the preview still renders) must not collide keys. -->
-          {#each composePreview.rows as row, ri (ri)}
-            <tr>
-              <td><span class="badge diff {row.kind}">{row.kind}</span></td>
-              <td>{row.name}</td>
-              <td class="mono">
-                {#if row.kind === "changed" && row.prior_url !== row.url}
-                  <span class="old">{row.prior_url}</span> → {row.url}
-                {:else}
-                  {row.url ?? row.prior_url}
-                {/if}
-              </td>
-              <td>
-                {#if row.kind === "changed" && row.prior_region !== row.region}
-                  <span class="old">{row.prior_region ?? "—"}</span> → {row.region ?? "—"}
-                {:else}
-                  {(row.region ?? row.prior_region) ?? "—"}
-                {/if}
-              </td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    {/if}
+    <!-- While a check of a newer draft is in flight this is an earlier
+         draft's preview: hidden, its slot kept (no layout shift). -->
+    <div class="compose-preview" class:pending={composePending}>
+      {#if composePreview.lan_only}
+        <p class="warn-text">
+          LAN-only requested: the phone renders the explicit "LAN-only"
+          banner and every current relay reads as removed.
+        </p>
+      {/if}
+      <!-- One grid cell holds both the sentence and the table: the slot is
+           the taller of the two, so a refused set keeps the last clean
+           table's height (hidden) and the sentence never covers what
+           follows. A refused set previews no rows of its own (the core
+           returns none): a refused entry's text never renders. -->
+      <div class="preview-slot">
+        {#if composeSlot.refused}
+          <p class="muted">The phone would refuse this set. Fix the refusals above to see its changes.</p>
+        {:else if composeSlot.rows.length === 0}
+          <p class="muted">No relays before or after — nothing to diff.</p>
+        {/if}
+        {#if composeSlot.rows.length > 0}
+          <table class="data compose-diff" class:hidden-rows={composeSlot.rowsHidden}>
+            <thead>
+              <tr>
+                <th></th>
+                <th>Name</th>
+                <th>URL</th>
+                <th>Region</th>
+              </tr>
+            </thead>
+            <tbody>
+              <!-- Index-keyed: a row carries no id of its own. -->
+              {#each composeSlot.rows as row, ri (ri)}
+                <tr>
+                  <td><span class="badge diff {row.kind}">{row.kind}</span></td>
+                  <td>{row.name}</td>
+                  <td class="mono">
+                    {#if row.kind === "changed" && row.prior_url !== row.url}
+                      <span class="old">{row.prior_url}</span> → {row.url}
+                    {:else}
+                      {row.url ?? row.prior_url}
+                    {/if}
+                  </td>
+                  <td>
+                    {#if row.kind === "changed" && row.prior_region !== row.region}
+                      <span class="old">{row.prior_region ?? "—"}</span> → {row.region ?? "—"}
+                    {:else}
+                      {(row.region ?? row.prior_region) ?? "—"}
+                    {/if}
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {/if}
+      </div>
+    </div>
   {:else}
-    <p class="muted">{composeError ? "Preview unavailable." : "Loading the baseline…"}</p>
+    <p class="muted" class:pending={composePending}>
+      {composeError ? "Preview unavailable." : "Loading the baseline…"}
+    </p>
   {/if}
 
   <p class="fingerprint">
     Root fingerprint:
-    {#if composePreview?.fingerprint}
-      <strong class="mono">{composePreview.fingerprint}</strong>
-      <span class="muted">
-        — must match the phone (Root → "Show root key QR + fingerprint")
-        before trusting the signed result.
-      </span>
-    {:else if composePreview?.fingerprint_error}
-      <span class="warn-text">{composePreview.fingerprint_error}</span>
-    {:else}
-      <span class="muted">—</span>
-    {/if}
+    <span class:pending={composePending}>
+      {#if composePreview?.fingerprint}
+        <strong class="mono">{composePreview.fingerprint}</strong>
+        <span class="muted">
+          — must match the phone (Root → "Show root key QR + fingerprint")
+          before trusting the signed result.
+        </span>
+      {:else if composePreview?.fingerprint_error}
+        <span class="warn-text">{composePreview.fingerprint_error}</span>
+      {:else}
+        <span class="muted">—</span>
+      {/if}
+    </span>
   </p>
 
   <!-- Reserved lines: dialog-level errors + the saved-path hand-off. -->
-  <p class="error compose-notice">{composeError ?? ""}</p>
+  <p class="error compose-notice" class:pending={composePending}>{composeError ?? ""}</p>
   <p class="compose-saved">
     {composeSavedPath
       ? `Wrote ${composeSavedPath} — AirDrop it to the phone from Finder.`
@@ -833,10 +911,12 @@
     <button class="btn" onclick={() => composeEl?.close()}>Close</button>
     <button
       class="btn primary"
-      disabled={composeBusy || !composeReady}
-      title={composeReady
+      disabled={composeBusy || !composeIsReady}
+      title={composeIsReady
         ? "compose the request and choose where to save it"
-        : "fix the validation errors (an empty ceiling needs the LAN-only confirmation)"}
+        : composePending
+          ? "checking the changes"
+          : "fix the validation errors (an empty ceiling needs the LAN-only confirmation)"}
       onclick={() => composeAndSave()}
     >
       {composeBusy ? "Composing…" : "Compose & Save…"}
@@ -1085,6 +1165,22 @@
     gap: 6px;
     color: var(--warn);
     max-width: 520px;
+  }
+
+  /* An earlier draft's refusals and preview while a newer check runs. */
+  .pending {
+    visibility: hidden;
+  }
+
+  /* The preview slot: the sentence and the table share one cell. */
+  .preview-slot {
+    display: grid;
+  }
+  .preview-slot > * {
+    grid-area: 1 / 1;
+  }
+  .hidden-rows {
+    visibility: hidden;
   }
 
   .compose-errors {
