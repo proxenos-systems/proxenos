@@ -3,6 +3,7 @@
 | rr-owed-verify-plan-1 | 2026-11-17 | Arbiter, provisional pending the PR's review round: the owed triage's verify lane proceeds on its plan; t13/15 stays Owed with its titled gap recorded as fixed; t13/50 closes Fixed naming its two accepted fail-closed shapes; t13/12 closes without a new live repro; t7/11 stays Owed with its evidence; the proofs land as an in-tree record. [§](#rr-owed-verify-plan-1--the-verify-lanes-plan-and-five-fates) |
 | rr-owed-verify-closes-1 | 2026-11-17 | Arbiter, provisional pending the PR's review round: t13/11, t13/22, t13/60 and t13/99 close Fixed on their proofs, after #865's round-1 review found that rr-owed-verify-plan-1 named none of their fates. [§](#rr-owed-verify-closes-1--four-closes-on-their-proofs) |
 | rr-owed-verify-fates-1 | 2026-11-17 | Operator: t11/07, t13/12, t13/03 and t13/50, whose records left their fates to the operator's close triage, close Fixed on their proofs; t11/07's claim is narrowed to the paths outside the two agent-config folders (Claude's and Codex's), and t13/12 carries its stated deviations. [§](#rr-owed-verify-fates-1--four-fates-the-operator-set) |
+| rr-owed-verify-gate-rows-1 | 2026-11-17 | Operator: the local DMG build's package-manager check is a table of the script's exact known lines (any other line that reaches a package manager fails the check until the table changes with it), and the script carries a comment pointing to that check; the narrower pattern rows were not chosen. [§](#rr-owed-verify-gate-rows-1--the-local-dmg-builds-known-lines-table) |
 
 ### rr-owed-verify-plan-1 — the verify lane's plan and five fates
 
@@ -32,4 +33,14 @@
 - **Question:** t11/07 (rr-t11-07-2), t13/12 (T13d's block), t13/03 and t13/50 each leave their fate to the operator's close triage. Each is proved at main (record T13s). Do they close Fixed, as the arbiter recommended?
 - **Decision:** Yes, all four close Fixed on their proofs (the operator, first-hand, paraphrased). t11/07's claim is narrowed to every path outside the two agent-config folders (Claude's and Codex's), after the odin tree check read MISMATCH there. t13/12 carries its deviations: D2 retires the caches at the wake, not at first use (rr-t13-12-12), which the operator saw and did not veto; and the awake network-move repro was not reproduced. t13/50 names its two accepted fail-closed shapes as not fixed.
 - **Why:** These are the operator's fates by the items' own records. Each item is closed with its proof and its stated limits.
+- **Supersedes:** none
+
+### rr-owed-verify-gate-rows-1 — the local DMG build's known-lines table
+
+- **Date:** 2026-11-17
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #865's first delta review found that t13/99's `ci-gate-table` rows over the local DMG build could be got round, and the arbiter found the class still open under pattern rows: a bun reached by a path, in quotes or through a variable, and package-changing commands such as `bun update` after the gate. Should the check be a table of the script's exact known lines, which turns red on any new way of reaching a package manager, at the cost of friction on harmless edits to those lines? Or should it keep pattern rows, with t13/99's close text narrowed to what they see? And should the script point to the check?
+- **Decision:** The known-lines table, with a comment in the script pointing to the check (the operator, taking the arbiter's recommendation, paraphrased). The narrower pattern rows were not chosen.
+- **Why:** A check that holds the script to its reviewed lines cannot be got round by a new spelling, and the comment tells whoever edits those lines to change the table with them.
 - **Supersedes:** none

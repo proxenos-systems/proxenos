@@ -37,6 +37,8 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 # 0. The app is built with the bun CI pins and the lockfile as committed
 #    (owed release-readiness t13/99), checked before any build starts.
+#    Every line here and in step 3 that reaches bun is pinned, line for line,
+#    by scripts/ci-gate-table.py's local_build_rows(): change both together.
 BUN_PIN="$(tr -d '[:space:]' < "${REPO_ROOT}/.bun-version")"
 BUN_HAVE="$(bun --version 2>/dev/null || true)"
 if [[ "${BUN_HAVE}" != "${BUN_PIN}" ]]; then

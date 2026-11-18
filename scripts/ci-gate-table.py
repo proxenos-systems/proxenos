@@ -1139,25 +1139,57 @@ def release_rows():
 
 def local_build_rows():
     """scripts/build-app-dmg-macos.sh, the local tester build (owed t13/99):
-    it refuses a bun other than .bun-version's before any bun step, and
-    installs only from the frozen lockfile. A message line is not a step."""
+    the package manager is reached only by five known lines, so a new way of
+    reaching it fails a row until a reviewed change updates this table; the
+    bun version is refused before any of them runs; and a failed install
+    stops the build. Lines are compared stripped; comments are not read. An
+    output line (echo/printf with no chaining) is never a package-manager
+    line."""
     path = Path("scripts/build-app-dmg-macos.sh")
-    lines = [line for line in path.read_text().splitlines()
-             if line.strip() and not line.lstrip().startswith(("#", "echo "))]
+    lines = [line.strip() for line in path.read_text().splitlines()
+             if line.strip() and not line.lstrip().startswith("#")]
+
+    def output(line):
+        # Chaining is read outside quotes; a command or process substitution runs
+        # wherever it sits, so it is refused anywhere in the line.
+        bare = re.sub(r"'[^']*'", "", re.sub(r'"(?:[^"\\]|\\.)*"', "", line))
+        return (line.startswith(("echo ", "printf ")) and not re.search(r"&&|\|\||;|\||(?<![>&])&(?![&>])|\\$", bare)
+                and not re.search(r"\$\(|`|<\(|>\(", line))
+
+    # A line that reaches a package manager: bun or bunx by any spelling (a path,
+    # quotes, `$BUN`, `.bun-version`; not "bundle"), another package manager, or a
+    # package-manager verb standing as its own word (so `$PM install` is one too).
+    pm = re.compile(r"(?i)(?<![a-z])bunx?(?![a-z])|\b(?:npm|npx|pnpm|yarn)\b"
+                    r"|(?<![\w./-])(?:install|add|update|upgrade|remove|dlx|i|a|x)(?![\w./-])")
+    install = re.compile(r"(?<![\w./-])(?:install|add|i|a)(?![\w./-])")
     pin = 'BUN_PIN="$(tr -d \'[:space:]\' < "${REPO_ROOT}/.bun-version")"'
     have = 'BUN_HAVE="$(bun --version 2>/dev/null || true)"'
     test = 'if [[ "${BUN_HAVE}" != "${BUN_PIN}" ]]; then'
-    steps = [i for i, line in enumerate(lines) if re.search(r"\bbun (install|run|tauri)\b", line)]
-    gate = lines.index(test) if test in lines else None
+    frozen = '( cd "${REPO_ROOT}/app" && bun install --frozen-lockfile ) || {'
+    build = '( cd "${REPO_ROOT}/app" && bun tauri build --features desktop --bundles app --config "${TAURI_CFG}" )'
+    known = (pin, have, test, frozen, build)
+
+    def arm_stops(i, close):
+        # After the line at i: output lines only, then `exit 1`, then the arm's close.
+        k = i + 1
+        while k < len(lines) and output(lines[k]):
+            k += 1
+        return lines[k:k + 2] == ["exit 1", close]
+
+    pm_lines = [i for i, line in enumerate(lines) if not output(line) and pm.search(line)]
+    gate = lines.index(test) if lines.count(test) == 1 else None
     check("local-dmg-refuses-an-unpinned-bun-before-any-bun-step",
-          gate is not None and pin in lines[:gate] and have in lines[:gate]
-          and lines[gate + 1:gate + 3] == ["    exit 1", "fi"]
-          and bool(steps) and gate < steps[0],
-          "\n".join(lines[:steps[0] + 1] if steps else lines))
-    installs = [line for line in lines if re.search(r"\bbun install\b", line)]
-    check("local-dmg-installs-only-from-the-frozen-lockfile",
-          bool(installs) and all(re.search(r"\bbun install --frozen-lockfile\b", line) for line in installs),
-          "\n".join(installs))
+          gate is not None and arm_stops(gate, "fi")
+          and pin in lines[:gate] and have in lines[:gate]
+          and all(lines[i] in (pin, have) for i in pm_lines if i < gate),
+          "\n".join(lines[i] for i in pm_lines))
+    check("local-dmg-reaches-the-package-manager-only-by-its-known-lines",
+          bool(pm_lines) and all(lines[i] in known for i in pm_lines),
+          "\n".join(lines[i] for i in pm_lines if lines[i] not in known))
+    installs = [i for i in pm_lines if install.search(lines[i])]
+    check("local-dmg-a-failed-install-stops-the-build",
+          bool(installs) and all(lines[i].endswith("|| {") and arm_stops(i, "}") for i in installs),
+          "\n".join("\n".join(lines[i:i + 4]) for i in installs))
 
 
 def tag_policy_rows(root):
