@@ -5275,16 +5275,19 @@ the items below are indexed by `results/T13s.jsonl`, registered in
 024850cb. The owed triage of 2026-11-17 flagged each item as looking fixed; this record re-reads
 each fix at main and proves its pins there. Every code fix was already on main at 024850cb, the
 head every splice ran at (t13/11's 11-G, 11-H and 11-I ran at c8bb1532, this branch's
-head after #865's delta review, whose Rust is main's), except t13/99's (`21165f7b`, `7dd34bf3` and `5ff63cf7`, on this
+head after #865's delta review, whose Rust is main's; its round 4 ran at 7cc3d2ea, which
+changes only `session_seal_table.rs`, so its production Rust is main's), except t13/99's (`21165f7b`, `7dd34bf3` and `5ff63cf7`, on this
 branch), whose `ci-gate-table` rows were proved at the commit that adds them (`5ff63cf7`; round
 1's, superseded, at `7dd34bf3`), in a clean detached tree at that commit. The
 record's rev, named in the record, is the CI-accepted head that carries this block, and each
 item's fate is in its own header. panoptest 0.6.0-dev on mac-dev, in a clean detached tree at
-024850cb (t13/99's splices: at the commit that adds the rows they test; t13/11's 11-G, 11-H and 11-I: at c8bb1532), under `macdev-lock-v2.sh --class shared` (11-G, 11-H and 11-I: `--class quiet`); t11/07's Linux-only pin on odin, in a tree
+024850cb (t13/99's splices: at the commit that adds the rows they test; t13/11's 11-G, 11-H and 11-I: at c8bb1532; its round 4: at 7cc3d2ea), under `macdev-lock-v2.sh --class shared` (11-G, 11-H, 11-I and round 4: `--class quiet`); t11/07's Linux-only pin on odin, in a tree
 staged with no `.git` (its entry states that tree's shape and the tree check). Nextest rows
 (`discriminate-package`): a splice reads MET and the control VIOLATED, checked by
 `proof_table_check.py` v6.3 against predictions frozen before the first run: DIFF=0 on every
-mac-dev table; the odin table reads DIFF=3, all on the `context.git` fields a tree with no `.git`
+mac-dev table (t13/11's round 4 on its whole table only: the per-target check was not run,
+because the table builder takes one control per package and that batch has two tests, so the
+spliced files were compared by hash instead); the odin table reads DIFF=3, all on the `context.git` fields a tree with no `.git`
 cannot carry, so its rows are read row by row. Rows of `evidence-self-test` and
 `ci-gate-table` (generic parser, expect pass: a splice reads VIOLATED and the control MET) are read
 from their raw logs, which the checker does not read. The batch, its predictions, tables, checker
@@ -5355,6 +5358,29 @@ building session.)*
       change that checked under one hold, or before taking it, and inserted under another would
       pass all four tests. So the "same lock" clause is proved for the hold's extent only, not
       whole.
+  - **Instantiate's refusal and the seal before the snapshot, proved in #865's round 4** at
+    7cc3d2ea, which changes only `session_seal_table.rs` (no production Rust changed from 024850cb),
+    in the quiet class. The seal table now runs every row and names each failing one, at
+    `session_seal_table.rs:240`. A new test,
+    `session_seal_table::a_close_whose_snapshot_read_fails_still_seals_its_session`, fails the
+    close's snapshot read by renaming the `capabilities` table across the close. It restores the
+    name, shows a live session still mints, then asserts each mint path refuses the closed session.
+    - On the table: 11-A `20261118-213304Z-98949-000000` MET (all 12 refused rows); 11-C
+      `20261118-213306Z-99048-000000` MET (rows 6, 7 and 8, IssueFromTemplate, and row 16,
+      Instantiate); 11-D `20261118-213309Z-99155-000000` MET (rows 10, 11, 12 and 14, Attenuate).
+    - On the new test: splice 11-J (`0e0567ea214db609`: the close seals after its snapshot read)
+      `20261118-213311Z-99252-000000` MET at `session_seal_table.rs:315` ("Issue: the failed close
+      left its session sealed, got Ok(())").
+    - Each 1 selected / 1 failed. Controls `20261118-213251Z-97927-000000` (the table) and
+      `20261118-213303Z-98889-000000` (the new test) VIOLATED, 1 / 1 each. Checked on the whole
+      table only (the preamble says why); the spliced files were compared by hash.
+    - Proved by these runs: `instantiate_session_capabilities` refuses a sealed session (11-C, row
+      16); and the close seals before its snapshot in the one case where the order shows, a failed
+      snapshot read, which leaves the session sealed. Inside the close's write guard the order is
+      otherwise not observable, so it is proved for the failed-read case only.
+    - Read, not pinned: the seal check reads the same hold as the insert. The operator accepted it
+      as checked by reading for #865 (rr-owed-verify-seal-rows-1); the by-construction fix is
+      owed/release-readiness/t9/71.
   - **Residuals:** as the Shipped section lists, each owed elsewhere or accepted as measured; a
     close mid-create leaving a running sandbox with no live authority is future/0073's accepted
     state, not pinned.

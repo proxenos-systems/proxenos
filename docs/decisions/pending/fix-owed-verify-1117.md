@@ -4,6 +4,7 @@
 | rr-owed-verify-closes-1 | 2026-11-17 | Arbiter, provisional pending the PR's review round: t13/11, t13/22, t13/60 and t13/99 close Fixed on their proofs, after #865's round-1 review found t11/07 set Fixed with no ruling naming its fate; rr-owed-verify-plan-1 named none of these four fates either. [§](#rr-owed-verify-closes-1--four-closes-on-their-proofs) |
 | rr-owed-verify-fates-1 | 2026-11-17 | Operator: t11/07, t13/12, t13/03 and t13/50, whose records left their fates to the operator's close triage, close Fixed on their proofs; t11/07's claim is narrowed to the paths outside the two agent-config folders (Claude's and Codex's), and t13/12 carries its stated deviations. [§](#rr-owed-verify-fates-1--four-fates-the-operator-set) |
 | rr-owed-verify-gate-rows-1 | 2026-11-17 | Operator: the local DMG build's package-manager check is a table of the script's exact known lines (any other line that reaches a package manager fails the check until the table changes with it), and the script carries a comment pointing to that check; the narrower pattern rows were not chosen. [§](#rr-owed-verify-gate-rows-1--the-local-dmg-builds-known-lines-table) |
+| rr-owed-verify-seal-rows-1 | 2026-11-18 | Operator: t13/11's three short clause rows close as follows. Instantiate's refusal is proved by a seal table that names every failing row, and the seal before the snapshot by a test that fails the snapshot read (proved for that case only). The seal check sharing the insert's hold is accepted as checked by reading, for #865, and its by-construction fix is owed t9/71, Gate RELEASE. [§](#rr-owed-verify-seal-rows-1--t1311s-three-short-clause-rows) |
 
 ### rr-owed-verify-plan-1 — the verify lane's plan and five fates
 
@@ -43,4 +44,14 @@
 - **Question:** #865's first delta review found that t13/99's `ci-gate-table` rows over the local DMG build could be got round, and the arbiter found the class still open under pattern rows: a bun reached by a path, in quotes or through a variable, and package-changing commands such as `bun update` after the gate. Should the check be a table of the script's exact known lines, which turns red on any new way of reaching a package manager, at the cost of friction on harmless edits to those lines? Or should it keep pattern rows, with t13/99's close text narrowed to what they see? And should the script point to the check?
 - **Decision:** The known-lines table, with a comment in the script pointing to the check (the operator, taking the arbiter's recommendation, paraphrased). The narrower pattern rows were not chosen.
 - **Why:** A check that holds the script to its reviewed lines cannot be got round by a new spelling, and the comment tells whoever edits those lines to change the table with them.
+- **Supersedes:** none
+
+### rr-owed-verify-seal-rows-1 — t13/11's three short clause rows
+
+- **Date:** 2026-11-18
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** After #865's seal-hold proof (11-G, 11-H and 11-I), three clauses of t13/11's close text were still stated, not proved: `instantiate_session_capabilities` refuses a sealed session (the seal table stopped at its first failing row, so 11-C never reached the Instantiate row); the close seals before its snapshot (both run under one write guard); and each mint's seal check reads the same hold as its insert. How should each close?
+- **Decision:** As recommended (the operator, paraphrased). First, the seal table names every failing row, and 11-C is re-run against it. Second, a new test fails the close's snapshot read from the test side and then mints, with a new splice (11-J) that moves the seal after the read. It is proved for the failed-read case only, since inside the write guard the order shows nowhere else. Third, the same-hold half is accepted as checked by reading, for #865. Its by-construction fix, in which the insert requires the check's hold so the compiler enforces it, is filed as owed t9/71, which gates the release: its Blocking line reads Gate RELEASE (the operator, in a later answer, paraphrased).
+- **Why:** The first two can be proved with test-only changes and no production code. The third cannot be pinned by a test without a production seam, and the guard that fixes it belongs in a change of its own.
 - **Supersedes:** none

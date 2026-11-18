@@ -274,12 +274,12 @@ the rows or the script changed under review. Neither ran, and both are kept outs
 
 | clause | broken by |
 |---|---|
-| the close seals the session before its snapshot | 11-A breaks the seal (the window test and the seal table); that it comes before the snapshot is stated, not proved separately (both run under the one write guard, the lock row below) |
+| the close seals the session before its snapshot | 11-A breaks the seal (the window test and the seal table; in round 4 the table names all 12 refused rows); the order, 11-J (round 4, the failed-snapshot test): proved for the failed-read case only, the one case where the order shows inside the close's write guard |
 | every mint path refuses a sealed session: `issue` | 11-B (the window test) |
-| … `issue_from_template` | 11-C (the seal table, row 6) |
-| … `attenuate` | 11-D (the seal table, row 10) |
-| … `instantiate_session_capabilities` | stated, not proved separately: it mints through `issue_from_template`, so 11-C breaks it too, but the run's first failure is row 6 |
-| … under the same lock (check, insert and row held together) | stated, not proved in this record |
+| … `issue_from_template` | 11-C (the seal table, row 6; in round 4, rows 6, 7 and 8) |
+| … `attenuate` | 11-D (the seal table, row 10; in round 4, rows 10, 11, 12 and 14) |
+| … `instantiate_session_capabilities` | 11-C in round 4 (the seal table, row 16), now that the table names every failing row |
+| … under the same lock (check, insert and row held together) | in part: the hold lasting through the audit row, 11-G, 11-H and 11-I (the four hold tests); the check reading the same hold as the insert, read, not pinned, accepted by the operator for #865 (rr-owed-verify-seal-rows-1), the by-construction fix owed t9/71 |
 | the teardown fires a running async job's stop: the registry's loop | 11-E (the jobs test) |
 | … the teardown's call to it | 11-F (the async-launch test) |
 | deviations (`NotAuthorized` reused; the sealed set never pruned, t13/17) and residuals | stated |
