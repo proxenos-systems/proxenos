@@ -3,6 +3,12 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
+> **Blocking:** Gate RELEASE (T7; REL-9): Every guest image ships Bun 1.4.2, whose bundled roots
+> still trust `emSign ECC Root CA - G3`, which Debian, Node and `webpki-roots` distrust: a Bun
+> program in a public user's sandbox would accept a certificate newly chained to it. No trust path
+> to the compromised keys is known. It closes only on an upstream Bun release; if none exists at
+> the cut, the fate is an accepted-risk line, not a build. Still pinned: `.bun-version` is
+> `1.4.2`, the exception at `assets/guest-trust-check.sh:47` (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-21 — release-readiness emudhra-guest-image (the guest-image eMudhra distrust plan)
 
 ## The gap

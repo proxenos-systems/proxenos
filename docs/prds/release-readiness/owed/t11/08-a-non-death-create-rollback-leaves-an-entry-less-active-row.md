@@ -3,6 +3,10 @@
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: After two faults at once on the Linux container tier (`pidfd_open`
+> fails and the rollback's stop observes no death), the sandbox stays listed active, `destroy`
+> returns success without stopping it, and no wall clock runs until proxd restarts; it stays
+> confined (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-26 — PR #766's delta review (run 40442790339, findings at native_linux.rs:1125 and :884); arbiter ruling rr-t11-03-8; number claimed by proxenos-cf
 
 ## The gap

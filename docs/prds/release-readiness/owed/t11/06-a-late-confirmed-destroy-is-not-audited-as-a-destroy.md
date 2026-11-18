@@ -3,6 +3,10 @@
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** later-phase
+> **Blocking:** Gate RELEASE (T13, the audit-attribution class): A destroy whose stop lands after
+> its bound (Firecracker 5 s, AVF 12 s) is audited as an unexpected termination: the log keeps the
+> owner but loses the destroy's capability id and reason. The item says its AVF half would
+> otherwise have been filed under t13 (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-26 — PR #762's delta review (run 40390160077, finding 1) and its pre-check; operator ruling rr-t11-01-10 (2026-10-26); number claimed by proxenos-cf
 
 ## The gap

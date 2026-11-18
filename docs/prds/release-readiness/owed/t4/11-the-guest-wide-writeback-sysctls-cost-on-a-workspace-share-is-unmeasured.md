@@ -2,6 +2,9 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: A workspace-heavy build on Firecracker may run slower by an unmeasured
+> amount, because the 1 s writeback is guest-wide; correctness is unaffected
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-20 — the harness-image build (PR A), the #701 review (finding F9); filed on the release-readiness arbiter's away-mode ruling the same day, not the operator's (paraphrased: B1b is guest-wide as ruled; owe the measurement of its cost on the workspace mount)
 
 ## The gap

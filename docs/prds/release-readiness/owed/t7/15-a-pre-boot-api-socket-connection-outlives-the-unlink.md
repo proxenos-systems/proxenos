@@ -3,6 +3,10 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: A process that already runs as the user, or a sandbox given a bind
+> reaching the state dir (WARNed at create), that connects to a Firecracker VM's API socket in the
+> milliseconds before `InstanceStart` keeps the VMM's API for that VM's life. No new connection is
+> possible once the VM runs (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-20 — the harness-image build (PR A), the residual of closing `owed/release-readiness/t7/09`; filed on the release-readiness arbiter's away-mode ruling the same day, not the operator's (paraphrased: the stated exception is its own ticket)
 
 ## The gap

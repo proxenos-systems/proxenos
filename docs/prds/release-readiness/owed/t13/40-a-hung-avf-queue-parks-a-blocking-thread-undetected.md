@@ -3,6 +3,10 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** cost
+> **Blocking:** after 1.0: If Apple's VM queue ever hangs, a Mac user's create or drop parks a
+> daemon worker thread with no log line, metric or audit row naming it, and a late stop can be
+> labelled the guest's. No live run has shown a hung queue (slowest read measured 23 µs)
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-31 — the option-D port (#796, S2 commit 3), ruled by rr-avf-port-s1-1 and rr-avf-port-s1-7; number reserved by proxenos-cf
 
 ## The gap

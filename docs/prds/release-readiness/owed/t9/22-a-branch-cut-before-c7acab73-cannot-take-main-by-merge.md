@@ -2,6 +2,9 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
+> **Blocking:** None: Nothing for a user or tester. It costs a developer a new branch name and PR
+> number when an old branch must take `main`; branches cut after `c7acab73` never hit it
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-25 — the release-readiness coordinator, after #704's refresh push was refused (operator ruling rr-704-9, 2026-10-25)
 
 ## The gap

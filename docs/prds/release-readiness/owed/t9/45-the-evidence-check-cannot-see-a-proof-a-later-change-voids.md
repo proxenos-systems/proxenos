@@ -3,7 +3,7 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
-> **Blocking:** None (the arbiter's default; not an operator ruling, and the operator may set it).
+> **Blocking:** None (the arbiter's default; not an operator ruling, and the operator may set it). (kept by rr-owed-bulk-1117-1)
 > **Filed:** 2026-11-16 — rr-join-r2, from #857's review (finding 1), on the arbiter's ruling; number assigned by proxenos-cf
 
 ## The gap

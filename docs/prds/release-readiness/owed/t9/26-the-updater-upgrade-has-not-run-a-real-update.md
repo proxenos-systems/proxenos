@@ -2,6 +2,9 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
+> **Blocking:** Gate RELEASE (REL-5, the first tagged release): A fault in the upgraded updater
+> shows only at the second update: every user on the first tagged build would fail to update in
+> the app and would have to reinstall by hand (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-30 — rr-zip-advisory, #791, by operator ruling rr-zip-advisory-82-1
 
 ## The gap

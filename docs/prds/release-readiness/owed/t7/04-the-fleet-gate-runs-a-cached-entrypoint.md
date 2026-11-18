@@ -2,6 +2,10 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** cost
+> **Blocking:** None: Nothing goes wrong for a user or tester: it is the fleet gate's instrument.
+> A developer's fleet gate can pass an entrypoint change it never ran, or go red on a test that
+> needs a newer entrypoint, while `FLEET_BASE_IMAGE` names an old image. The in-tree half of the
+> same risk is t7/17 (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-18 — release-readiness T7e (the verifier's finding)
 
 ## The gap

@@ -3,6 +3,8 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** fix-optimization
+> **Blocking:** None: Nothing a user sees: a torn-down sandbox's control directory, holding only
+> notice text, can stay until the next daemon start's reconcile removes it (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-04 — release-readiness refusal legibility (future/0214), local review round 2's pre-check (the review cap); ruled owed rather than a residual line by the arbiter; number claimed from proxenos-cf
 
 ## The gap

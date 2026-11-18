@@ -2,6 +2,9 @@
 > **Status:** Owed
 > **Kind:** design-input
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: A Linux virtualized-tier user with a metadata-heavy tree on a shared
+> workspace waits longer (the item's measured 9p lookups); nothing breaks, and `future/0049`'s
+> trigger has not fired (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-18 — the NativeVm harness-home measurement, Firecracker half (unattended builder)
 
 The Firecracker half of the `future/0141` §Deferred NativeVm measurement found
@@ -26,3 +29,10 @@ the server-side `msize` ceiling; `cache=loose` or `fscache` for a HARNESS share
 only (the coherence cost a host-edited workspace would pay matters less for a
 home nothing else edits); per-share concurrency. The result decides between
 "tune, then bind" and "keep tmpfs" for the Firecracker tier.
+
+*Corrected 2026-11-17 by the owed triage.* The harness-home half of this is superseded: since
+`7e7447cb` the Firecracker harness role is the recipe's harness image (guest tmpfs without the
+writable axis) and a supplied harness path is refused (`crates/proxenos-recipes/src/launch.rs:100-108`),
+so no harness home is bound on a share and the "tune, then bind" or "keep tmpfs" decision no longer
+arises. What stays owed is the tuning arm for the workspace share, which keeps its live 9p share
+(`docs/future/0141-a-recipe-launch-asks-for-two-folders.md:322`).

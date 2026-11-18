@@ -2,6 +2,9 @@
 > **Status:** Owed
 > **Kind:** design-input
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: A harness in a sandbox can install a package published minutes ago; the
+> sandbox contains it, so this is defense in depth, and it needs its own design first (the item
+> says so) (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-21 — rr-advisories builder (advisories signed-autofix PR), from the advisories lane's rework list
 
 ## The gap

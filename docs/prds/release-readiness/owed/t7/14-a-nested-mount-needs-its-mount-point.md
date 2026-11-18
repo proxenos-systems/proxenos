@@ -2,6 +2,10 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: A VM-tier create whose spec nests a mount under the harness image or a
+> tmpfs never boots (the guest exits 64) instead of being refused at create with the path named;
+> no recipe role and no backend-added mount produces that layout, only an explicit raw spec
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-20 — the harness-image build (PR A), its local review round 2; filed on the release-readiness arbiter's away-mode ruling the same day, not the operator's (paraphrased: state it in the round's commit and owe it; creating mount points on demand is a design change)
 
 ## The gap

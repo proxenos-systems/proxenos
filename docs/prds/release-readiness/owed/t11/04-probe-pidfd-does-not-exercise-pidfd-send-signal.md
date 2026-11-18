@@ -3,6 +3,9 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: On a host whose seccomp profile blocks only `pidfd_send_signal` or
+> epoll on a pidfd, the micro-VM tier is offered and no destroy can be confirmed; no such profile
+> has been seen, and the wall clock still ends the VM (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-26 — PR #762's docs-commit pre-check; operator ruling rr-t11-01-6 (X7, 2026-10-26); widened by #762's delta review (run 40390160077, finding 5; arbiter ruling rr-t11-01-9 D5); number claimed by proxenos-cf
 
 ## The gap

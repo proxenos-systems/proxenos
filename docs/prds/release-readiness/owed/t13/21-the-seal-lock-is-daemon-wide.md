@@ -3,6 +3,10 @@
 > **Status:** Owed
 > **Kind:** deferred-refinement
 > **Owed-because:** fix-optimization
+> **Blocking:** after 1.0: Any revoke pauses every mint in every session for its walk: measured on
+> the Mac at 110-137 ms for a 7-grant close under load and up to 277 ms for a 400-grant close.
+> Accepted as measured (rr-t13-11-15, in the item). Linux and Windows are unmeasured, and the item
+> requires a Linux measurement before anything is built (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-29 — rr-t13-11 builder; the operator's ruling rr-t13-11-15 (accept the general lock as measured, file the narrower lock); number confirmed by proxenos-cf
 
 ## The gap

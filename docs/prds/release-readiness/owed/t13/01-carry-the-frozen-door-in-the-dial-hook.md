@@ -3,6 +3,10 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
+> **Blocking:** after 1.0: On a seat whose `HOME` is not the passwd home, or whose own earlier
+> `IdentityAgent` wins, a moved door goes unwarned or the warning describes another include; no
+> dial behaves differently, and the item folds the fix into the next `dial`-hook template change
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-18 — release-readiness ssh-door-identityagent builder (future/0129, Q1 (c), arbiter ruling of 2026-10-18, accepted by the operator the same day)
 
 ## The gap

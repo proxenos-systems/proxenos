@@ -3,6 +3,10 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** cost
+> **Blocking:** Gate RELEASE (track T13's gate, future/0214; REL-9): Firecracker is Linux's
+> default tier, and no real Firecracker guest has been seen to write
+> `/run/proxenos/egress-refusal`; if the live path fails, a refused agent there is pointed at a
+> file that does not exist. The other three tiers each have a live pin (rr-owed-gates-1117-1).
 > **Filed:** 2026-11-04 — release-readiness refusal legibility (future/0214), the #812 wording brief's live-coverage review; the operator's ruling ("Owed + hermetic test"), relayed by proxenos-cf, who assigned the number
 
 ## The gap

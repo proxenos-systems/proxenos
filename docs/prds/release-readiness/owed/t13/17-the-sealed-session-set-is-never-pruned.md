@@ -3,6 +3,9 @@
 > **Status:** Owed
 > **Kind:** deferred-refinement
 > **Owed-because:** fix-optimization
+> **Blocking:** None: Nothing. One session id (16 bytes plus table overhead) is kept per closed
+> session until the daemon restarts; lookups are unaffected. The session rate is unmeasured
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-29 — rr-t13-11 builder (owed/release-readiness/t13/11's fix; arbiter ruling rr-t13-11-1 Q3 (a): never prune in that fix, file the pruning)
 
 ## The gap

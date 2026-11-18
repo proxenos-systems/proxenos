@@ -2,6 +2,10 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: A Linux user or recipe asking for a read-only bind on the micro-VM tier
+> (the default Linux tier) is refused, typed and documented, and must make the bind writable or
+> opt into the container tier; the seeded recipes use read-write mounts only. The item's filing
+> line already says no gate (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-19 — release-readiness coordinator, on the operator's ruling the same day (paraphrased: document it in the container opt-in work; owe read-only serving, no gate)
 
 ## The gap

@@ -4,6 +4,10 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: When the `sandbox.created` append fails and the rollback's stop is
+> unconfirmed or finds the VM already stopped, the audit log later carries a terminal event for a
+> sandbox with no `sandbox.created`, which an auditor cannot explain from the log. It needs an
+> audit-store fault; no state leaks (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-01 — #796's fifth delta (run 41390636265, finding 5), ruled a found defect by rr-avf-port-s2-14 (5); number assigned by proxenos-cf (21:05 PST, rr-process-5)
 
 ## The gap

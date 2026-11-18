@@ -3,6 +3,12 @@
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** later-phase
+> **Blocking:** Gate RELEASE (T7; REL-9): On macOS and Windows the CLI, the app and a stored
+> recipe accept and show a container tier that selects nothing: the same VM runs. The error is in
+> the safe direction, but it misstates what runs, and the fix is a typed refusal that also refuses
+> stored container-tier rows until re-registered, a behaviour change that is cheaper before the
+> first stable release than after it. macOS beta testers can meet it at BETA without harm
+> (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-20 — the harness-image build (PR A), on the operator's ruling the same day while ruling the build's T7f merge text (paraphrased: refuse the container tier on Windows, and do the same on macOS, which has no containers by default either; a follow-up, not this build)
 
 ## The gap

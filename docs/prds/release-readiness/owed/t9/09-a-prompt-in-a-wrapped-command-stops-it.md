@@ -2,6 +2,9 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** fix-optimization
+> **Blocking:** None: Nothing for a user or tester. A prompt inside a fleet-locked command stops
+> it until a signal; no wrapped command prompts today, by the item's own list
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-21 — rr-fleet-lock-lifetime builder, by the operator's ruling of 2026-10-21 on the PR review of the t9/06 fix
 
 ## The gap

@@ -3,6 +3,9 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: At a daemon start on Linux, a PID that wraps inside a few synchronous
+> instructions could get an unrelated process group killed; the item's own trigger is a jailer or
+> density work (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-25 — the rr-t11-01 builder (owed/release-readiness/t11/01's fix), operator design ruling `owed-t11-01-1` (2026-10-25: reconcile's window stays its own item)
 
 ## The gap

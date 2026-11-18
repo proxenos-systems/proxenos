@@ -2,6 +2,9 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** second-opinion
+> **Blocking:** after 1.0: A fix job that did not run honestly could offer a lock holding an
+> out-of-range version or forged `os`/`bin` fields and pass verify; the lane is report-only and a
+> person reads the listed changes before committing (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-21 — rr-advisories builder (advisories signed-autofix PR), from the delta read of its fix, by the arbiter's disposition under the operator ruling of 2026-10-21
 
 ## The gap

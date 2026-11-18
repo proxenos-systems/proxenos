@@ -4,6 +4,10 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** second-opinion
+> **Blocking:** after 1.0: A launch that fails partway through its pre-issues (a missing
+> credential, a store fault) leaves the grants already minted live in the session with no sandbox
+> to use them. In the app's long-lived session they stay until the app disconnects. The owner's
+> own authority; no escalation (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-29 — #782's local review round (the fixer pass over the review-fix commit, its finding 3); filed owed per the coordinator's reading of the standing process (a deferral found during the round is an owed item); number reserved by proxenos-cf
 
 ## The gap

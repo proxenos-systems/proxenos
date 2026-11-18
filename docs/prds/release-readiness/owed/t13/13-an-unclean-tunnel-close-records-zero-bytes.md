@@ -4,6 +4,10 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** fix-optimization
+> **Blocking:** after 1.0: A tunnel that is cut, shut down or errors writes 0 bytes up and down on
+> its close row, so the audit cannot say how much a revoked capability moved; the row still exists
+> with `clean_close = false`, and `docs/architecture/network-policy.md:217` states the gap
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-25 — the owed/release-readiness/t13/04 builder (rr-t13-04), on the arbiter's ruling of the same day: file it now rather than fold it into t13/04's fix
 
 ## The gap

@@ -3,6 +3,9 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
+> **Blocking:** None: Nothing. The stop-timeout chain is pinned piece by piece and no test joins
+> the pieces. Whether any guest can hold the stop past the 12 s budget is unmeasured, so the test
+> may not be buildable at all (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-02 — #796's commit 6, the operator's ruling rr-avf-port-s3-13 (residual plus an owed item); number assigned by proxenos-cf
 
 ## The gap

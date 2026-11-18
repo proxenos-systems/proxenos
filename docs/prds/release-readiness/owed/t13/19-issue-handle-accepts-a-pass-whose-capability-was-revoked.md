@@ -4,6 +4,9 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** second-opinion
+> **Blocking:** after 1.0: A credential-handle row and a `handle.issued` row can land after the
+> session closed. The handle is unusable, since each use re-validates its revoked capability.
+> Record only. The item's first candidate is about three lines (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-29 — rr-t13-11's local review round (the fixer pass's skipped finding, F3); arbiter ruling rr-t13-11-7: owed, no code in that PR; number confirmed by proxenos-cf
 
 ## The gap

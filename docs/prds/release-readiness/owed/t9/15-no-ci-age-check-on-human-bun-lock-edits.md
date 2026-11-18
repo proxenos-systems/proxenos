@@ -2,6 +2,12 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
+> **Blocking:** before public launch: A `bun.lock` change in a person's PR can add a release
+> younger than 3 days (a resolve that skips the setting, or a hand edit) and only review would
+> catch it; a lockfile line carries no date, and the frontend's packages ship inside the desktop
+> app. Once the repository is public, such a PR can come from outside the team. Cargo's twin
+> already runs on every PR. No gate criterion names it; the gate was approved as a judgment call
+> (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-21 — rr-advisories builder (advisories signed-autofix PR), by the operator ruling of 2026-10-21
 
 ## The gap

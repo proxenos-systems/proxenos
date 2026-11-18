@@ -3,6 +3,10 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** second-opinion
+> **Blocking:** after 1.0: A user who ran the AppImage and then switched to an external proxd
+> outside `/usr{,/local}/bin` keeps the old profile file; a failed container create names it, the
+> user loads it, and the create still fails. The profile is still written or removed only on the
+> bundled path (`app/src-tauri/src/systemd.rs:503`) (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-21 — release-readiness 0278, review round 2 (the medium fixer; the operator's ruling of 2026-10-21, paraphrased: file it as owed)
 
 ## The gap

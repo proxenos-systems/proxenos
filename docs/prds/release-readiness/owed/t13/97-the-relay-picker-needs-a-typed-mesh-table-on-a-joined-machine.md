@@ -4,7 +4,7 @@
 > **Kind:** deferred-feature
 > **Owed-because:** later-phase
 > **Blocking:** No (the arbiter's default; not an operator ruling, and the operator may set it):
-> it does not block public release.
+> it does not block public release. (kept by rr-owed-bulk-1117-1)
 > **Filed:** 2026-11-15 — proxenos-cf, on the operator's ruling rr-join-p1-c-1 (relayed by
 > rr-arbiter-session); number assigned by proxenos-cf
 

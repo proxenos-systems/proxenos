@@ -3,6 +3,12 @@
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** later-phase
+> **Blocking:** Gate RELEASE (T13, future/0155's rollback on the Firecracker arm): On Firecracker
+> alone, a VM whose create was reported failed (the append failed and the kill was not confirmed)
+> can still complete its handshake and be sent its credential and SSH client frames. It has no
+> egress and its grants are revoked, so the reach is narrow; the other three backends forfeit the
+> pending handshake at the rollback, which leaves only the short window t11/10 states
+> (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-29 — PR #773's `/review high fable` (run 40939116507, finding at native_linux.rs:1419) raised it for native Linux, fixed there; this is the Firecracker twin, out of #773's scope; arbiter ruling rr-t11-07-6; number claimed by proxenos-cf
 
 ## The gap

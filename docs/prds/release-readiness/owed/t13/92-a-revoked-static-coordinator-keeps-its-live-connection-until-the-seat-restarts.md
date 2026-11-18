@@ -14,6 +14,10 @@
 
 *Severity medium is the filer's proposal; the severity is the operator's call, pending.*
 
+*Where this gate is listed (2026-11-17, the owed triage): no REL-n in the release plan names this item. It is covered by
+REL-9: T13 is a Gate-RELEASE track, and every owed item of such a track needs its fate by the cut. The
+plan's lists hold the cut's conditions, not each item, so no line is added there.*
+
 ## The gap
 
 Everything below is READ, not run, unless it says RUN. Anchors: origin/main `09a8ab52` (Rust) and

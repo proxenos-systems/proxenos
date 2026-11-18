@@ -2,6 +2,10 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** second-opinion
+> **Blocking:** before public launch: No harm is measured. An unauthenticated client can make a
+> paid relay base64- and prost-decode a token as long as iroh-relay's HTTP layer admits, a limit
+> nothing in the repository measures or pins, while the free path is capped; whether a cap is
+> wanted is the operator's call by the item's own text (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-30 — T8.4 (B3), the Fable 5.1 format review before the first push
 
 A paid relay reads the Bearer token a seat presents with

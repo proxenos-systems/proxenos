@@ -2,6 +2,9 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** fix-optimization
+> **Blocking:** None: Nothing: neither limit is reachable today (one version each of `windows`
+> 0.62.2, `windows-core` 0.62.2, `windows-result` 0.4.1 in `Cargo.lock`, all 0.x), and what it
+> guards is a red Windows build, not a runtime fault (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-31 — rr-zip-advisory, #791's second delta, by proxenos-cf's triage
 
 ## The gap

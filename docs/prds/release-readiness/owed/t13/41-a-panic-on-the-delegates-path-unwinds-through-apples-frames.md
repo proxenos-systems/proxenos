@@ -4,6 +4,10 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** second-opinion
+> **Blocking:** after 1.0: With proxd's stdout and stderr both failed (the operator's
+> environment), a guest that fills the listener backlog can make a log line panic inside Apple's
+> callback, and the daemon aborts. It needs the host precondition. The guard is about six lines
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-31 — the option-D port (#796, S2 commit 3), ruled by rr-avf-port-s1-2 C(a); number reserved by proxenos-cf
 
 ## The gap

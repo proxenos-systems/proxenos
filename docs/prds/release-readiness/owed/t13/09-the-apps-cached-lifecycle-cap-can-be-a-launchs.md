@@ -4,6 +4,10 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
+> **Blocking:** Gate RELEASE (REL-9; T13): In the desktop app, once the cached lifecycle
+> capability is a launch's and that capability is revoked (a failed create, or a revoke), every
+> Destroy is refused `revoked` until the app reconnects: the person cannot stop a sandbox from the
+> app. Read from the code, never measured (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-19 — release-readiness sandbox-lifecycle builder (#692's delta review, finding 3; the operator ruled it owed in the coordinator tab the same day)
 
 ## The gap

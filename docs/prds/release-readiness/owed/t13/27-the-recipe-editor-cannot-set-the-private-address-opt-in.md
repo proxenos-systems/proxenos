@@ -3,6 +3,11 @@
 > **Status:** Owed
 > **Kind:** deferred-feature
 > **Owed-because:** cost
+> **Blocking:** Gate RELEASE (REL-9; the work is T4's, the desktop app): A desktop-app user whose
+> recipe needs a LAN destination (a homelab git or SSH host) is refused
+> `destination_address_private`, and the refusal's own gloss says the opt-in is not in the app.
+> Only the bundled CLI (`proxenos-test-client recipe allow-private`) turns it on, and the app
+> cannot show that it is on (rr-owed-gates-1117-1, rr-owed-t13-27-1117-1).
 > **Filed:** 2026-10-29 — rr-egress-hardening (future/0158), by the operator's ruling that this PR ships the opt-in without an editor control (CLI only); number claimed from proxenos-cf
 
 ## The gap
@@ -44,3 +49,11 @@ yet in the app)" (`NETWORK_DENIAL_GLOSSES`, `crates/proxenos-audit/src/lib.rs`).
 editor control also rewrites that gloss: it drops "(not yet in the app)" and names the recipe editor. It also
 updates the verbatim pin `the_network_glosses_are_the_operators_ruled_words` to the new words, which are the
 operator's to rule.
+
+## 2026-11-17: the control is opt-in and warns
+
+The operator ruled (rr-owed-t13-27-1117-1) that this item keeps its Gate RELEASE and that the fix is an opt-in
+control in the app's recipe editor. When the control is set, the editor shows a warning, an icon with hover
+text, that setting it can let a sandbox reach the local network. The copy above (what a private address is,
+and that loopback and link-local stay refused) stays; the warning is the editor's own, shown only while the
+opt-in is on.

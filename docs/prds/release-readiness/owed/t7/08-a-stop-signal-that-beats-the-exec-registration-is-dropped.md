@@ -3,6 +3,11 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** second-opinion
+> **Blocking:** after 1.0: A per-exec stop that reaches the guest before the exec's spawn
+> registered is dropped (`crates/proxenos-agent-entrypoint/src/linux.rs:2322-2333`, an unknown id
+> is ignored): the command then runs until the SIGKILL one 5 s grace later, or, if both are lost
+> on a stalled spawn, until the sandbox's own limit. The caller is released and the audit row is
+> honest (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-19 — release-readiness t7/05 builder, local review round 2 (the fixer's finding 1)
 
 ## The gap
