@@ -11,8 +11,9 @@
 //! that root's EXISTING, FILLED slot through the slot's standing install
 //! gate. In order:
 //!
-//! 1. Before any handshake, the transport's per-source cap (a relay setting
-//!    of its own, `[transport]`). After it, one box-wide bound on live door
+//! 1. Before any handshake, the door's per-source cap (a relay setting of
+//!    its own, `[transport]`'s `door_per_source_live_conns`, on at 4 when
+//!    absent, counted apart from the coordinator's). After it, one box-wide bound on live door
 //!    connections ([`DoorBounds::max_conns`]): over it, the connection is
 //!    refused before anything is read. One request per connection, under one
 //!    read deadline from accept to a complete request; the answer's write and
@@ -260,8 +261,9 @@ pub struct RunningDoor {
 /// Start the hosted relay's door from its config table, as agora's start-up
 /// does: `None` (no table) starts nothing and binds nothing. The door's key
 /// is loaded, never generated, and must not be the coordinator's
-/// (`coordinator_id`); it binds exactly the table's address under the relay
-/// box's per-source `cap`, and serves until `shutdown`.
+/// (`coordinator_id`); it binds exactly the table's address under the door's
+/// own per-source `cap` ([`crate::config::BoxCaps::door`]), and serves until
+/// `shutdown`.
 pub async fn start(
     section: Option<&DoorSection>,
     coordinator_id: [u8; 32],

@@ -354,32 +354,40 @@ mod run_loop {
         Ok(issuers)
     }
 
-    /// SIGUSR1 on a hosted relay: re-read `[transport]`'s per-source cap from
-    /// the config file and set it, touching nothing else (no slot, no epoch
-    /// floor, no connection). The log line naming the share in force is the
-    /// only confirmation; a file that does not read or parse keeps the
-    /// current share and says so.
-    pub(crate) fn reread_source_cap(path: Option<&std::path::Path>, cap: &proxenos_ipc::SourceCap) {
+    /// SIGUSR1 on a hosted relay: re-read `[transport]`'s two per-source caps
+    /// from the config file and set both, touching nothing else (no slot, no
+    /// epoch floor, no connection). The log line naming the shares in force is
+    /// the only confirmation; a file that does not read or parse keeps both
+    /// current shares and says so.
+    pub(crate) fn reread_source_caps(
+        path: Option<&std::path::Path>,
+        caps: &crate::config::BoxCaps,
+    ) {
         let Some(path) = path else {
             tracing::warn!(
-                per_source_live_conns = cap.share(),
-                "SIGUSR1: no config file to re-read; the per-source cap is unchanged (0 = off)"
+                coordinator_per_source_live_conns = caps.coordinator.share(),
+                door_per_source_live_conns = caps.door.share(),
+                "SIGUSR1: no config file to re-read; the per-source caps are unchanged (0 = off)"
             );
             return;
         };
         match Config::load(path) {
             Ok(fresh) => {
-                let share = fresh.source_cap().share();
-                cap.set_share(share);
+                let (coordinator, door) =
+                    (fresh.coordinator_cap().share(), fresh.door_cap().share());
+                caps.coordinator.set_share(coordinator);
+                caps.door.set_share(door);
                 tracing::info!(
-                    per_source_live_conns = share,
-                    "SIGUSR1: per-source cap re-read (0 = off)"
+                    coordinator_per_source_live_conns = coordinator,
+                    door_per_source_live_conns = door,
+                    "SIGUSR1: per-source caps re-read (0 = off)"
                 );
             }
             Err(e) => tracing::warn!(
                 error = %e,
-                per_source_live_conns = cap.share(),
-                "SIGUSR1: config re-read failed; the per-source cap is unchanged (0 = off)"
+                coordinator_per_source_live_conns = caps.coordinator.share(),
+                door_per_source_live_conns = caps.door.share(),
+                "SIGUSR1: config re-read failed; the per-source caps are unchanged (0 = off)"
             ),
         }
     }
@@ -479,12 +487,13 @@ mod run_loop {
         // warming), served via the slot-resolving router.
         let shutdown = CancellationToken::new();
         let view: Arc<dyn MembershipView> = registry.clone();
-        // ONE cap for every endpoint this box binds, so the relay's one
-        // setting reaches the coordinator and the door alike.
-        let source_cap = proxenos_ipc::SourceCap::new(config.source_cap().share());
+        // Two counts, one per endpoint (rr-door-cap-split-1): a source's
+        // coordinator connections never spend its allowance at the door.
+        let caps = crate::config::BoxCaps::from_config(&config);
         tracing::info!(
-            per_source_live_conns = source_cap.share(),
-            "per-source cap (0 = off)"
+            coordinator_per_source_live_conns = caps.coordinator.share(),
+            door_per_source_live_conns = caps.door.share(),
+            "per-source caps (0 = off)"
         );
         let transport = Arc::new(
             proxenos_mesh::endpoint::bind_endpoint_view(
@@ -494,7 +503,7 @@ mod run_loop {
                 view,
                 false,
                 coord_section.lan_discovery.unwrap_or(true),
-                source_cap.clone(),
+                caps.coordinator.clone(),
             )
             .await?,
         );
@@ -511,14 +520,14 @@ mod run_loop {
 
         // The snapshot door (ADR 0028's door amendment): only when its table
         // is present. Its own key, its own fixed address, no relay and no
-        // discovery; the same per-source cap as the coordinator.
+        // discovery; its own per-source count, apart from the coordinator's.
         let door = crate::door::start(
             ent.door.as_ref(),
             endpoint_id,
             registry.clone(),
             door_issuers,
             events.clone(),
-            source_cap.clone(),
+            caps.door.clone(),
             shutdown.child_token(),
         )
         .await?;
@@ -553,9 +562,9 @@ mod run_loop {
                     break;
                 }
                 _ = usr1 => {
-                    // The per-source cap's own re-read (rr-door-cap-reread-1):
-                    // it touches nothing but the cap.
-                    reread_source_cap(config.path.as_deref(), &source_cap);
+                    // The per-source caps' own re-read (rr-door-cap-reread-1):
+                    // it touches nothing but the two caps.
+                    reread_source_caps(config.path.as_deref(), &caps);
                 }
                 _ = hup => {
                     // Re-read the boot file into the boot-seeded slot ONLY;
@@ -688,13 +697,13 @@ mod run_loop {
             assert_eq!(
                 body,
                 [concat!(
-                    "reread_source_cap(config.path.as_deref(), ",
-                    "&source_cap);"
+                    "reread_source_caps(config.path.as_deref(), ",
+                    "&caps);"
                 )],
-                "the SIGUSR1 arm does more than re-read the cap:{arm}"
+                "the SIGUSR1 arm does more than re-read the caps:{arm}"
             );
             let f_start = code
-                .find(concat!("fn reread_source", "_cap("))
+                .find(concat!("fn reread_source", "_caps("))
                 .expect("the re-read function");
             let f = &code[f_start..];
             let f = &f[..f.find("\n    }\n").expect("the function closes")];
@@ -712,39 +721,122 @@ mod run_loop {
                 .find(concat!("_ = wake", ".notified()"))
                 .expect("the next arm")];
             assert!(
-                !hup.contains(concat!("reread_source", "_cap")),
+                !hup.contains(concat!("reread_source", "_caps")),
                 "SIGHUP re-reads the cap:{hup}"
             );
         }
 
-        /// The re-read itself: a share, then "off", then a file that does not
-        /// parse (the share in force is kept).
+        /// The re-read itself: two shares from one file, then "off" for each,
+        /// then a file that does not parse and no file (both shares in force
+        /// are kept).
         #[test]
         fn the_cap_re_read_sets_the_share_and_keeps_it_on_a_bad_file() {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("agora.toml");
             let base = "root_pub = \"/r\"\nboot_snapshot = \"/s\"\n";
-            let cap = proxenos_ipc::SourceCap::new(1);
+            let caps = crate::config::BoxCaps {
+                coordinator: proxenos_ipc::SourceCap::new(1),
+                door: proxenos_ipc::SourceCap::new(1),
+            };
+            let shares = |c: &crate::config::BoxCaps| (c.coordinator.share(), c.door.share());
             std::fs::write(
                 &path,
-                format!("{base}[transport]\nper_source_live_conns = 4\n"),
+                format!(
+                    "{base}[transport]\ncoordinator_per_source_live_conns = 3\n\
+                     door_per_source_live_conns = 5\n"
+                ),
             )
             .unwrap();
-            super::reread_source_cap(Some(&path), &cap);
-            assert_eq!(cap.share(), 4);
+            super::reread_source_caps(Some(&path), &caps);
+            assert_eq!(shares(&caps), (3, 5), "each key sets its own share");
             std::fs::write(
                 &path,
-                format!("{base}[transport]\nper_source_live_conns = \"off\"\n"),
+                format!(
+                    "{base}[transport]\ncoordinator_per_source_live_conns = \"off\"\n\
+                     door_per_source_live_conns = \"off\"\n"
+                ),
             )
             .unwrap();
-            super::reread_source_cap(Some(&path), &cap);
-            assert_eq!(cap.share(), 0);
-            cap.set_share(3);
+            super::reread_source_caps(Some(&path), &caps);
+            assert_eq!(shares(&caps), (0, 0));
+            caps.coordinator.set_share(2);
+            caps.door.set_share(6);
             std::fs::write(&path, "not toml [").unwrap();
-            super::reread_source_cap(Some(&path), &cap);
-            assert_eq!(cap.share(), 3, "a bad file keeps the share in force");
-            super::reread_source_cap(None, &cap);
-            assert_eq!(cap.share(), 3, "no file keeps the share in force");
+            super::reread_source_caps(Some(&path), &caps);
+            assert_eq!(
+                shares(&caps),
+                (2, 6),
+                "a bad file keeps both shares in force"
+            );
+            super::reread_source_caps(None, &caps);
+            assert_eq!(shares(&caps), (2, 6), "no file keeps both shares in force");
+        }
+
+        /// Two keys, two counts (rr-door-cap-split-1): each share is its own
+        /// key's, an absent door key is 4 (rr-door-cap-default-1), and the two
+        /// counts are separate objects, so re-setting one leaves the other.
+        #[test]
+        fn box_caps_read_two_keys_and_an_absent_door_key_is_four() {
+            let base = "root_pub = \"/r\"\nboot_snapshot = \"/s\"\n[transport]\n";
+            let read = |keys: &str| {
+                let cfg: crate::config::Config = toml::from_str(&format!("{base}{keys}")).unwrap();
+                crate::config::BoxCaps::from_config(&cfg)
+            };
+            let caps = read("coordinator_per_source_live_conns = 2\n");
+            assert_eq!(
+                (caps.coordinator.share(), caps.door.share()),
+                (2, 4),
+                "an absent door key is 4"
+            );
+            let caps =
+                read("coordinator_per_source_live_conns = 3\ndoor_per_source_live_conns = 7\n");
+            assert_eq!((caps.coordinator.share(), caps.door.share()), (3, 7));
+            caps.door.set_share(1);
+            assert_eq!(
+                (caps.coordinator.share(), caps.door.share()),
+                (3, 1),
+                "re-setting the door's share moved the coordinator's"
+            );
+        }
+
+        /// `run_hosted` gives each endpoint its own count. No test drives
+        /// `run_hosted` (tests/coord/local_twin.rs says why), so this reads its
+        /// text, as the SIGUSR1 pin does: weaker than a run, and said so.
+        #[test]
+        fn run_hosted_gives_each_endpoint_its_own_count() {
+            let code: String = include_str!("lib.rs")
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let start = code
+                .find(concat!("async fn run_", "hosted("))
+                .expect("run_hosted");
+            let f = &code[start..];
+            let f = &f[..f.find("\n    }\n").expect("run_hosted closes")];
+            let bind = &f[f
+                .find(concat!("bind_endpoint", "_view("))
+                .expect("the coordinator's bind")..];
+            let bind = &bind[..bind.find(".await").expect("the bind's await")];
+            assert!(
+                bind.contains(concat!("caps.coordinator", ".clone()"))
+                    && !bind.contains(concat!("caps.door", ".")),
+                "the coordinator does not bind with its own count:{bind}"
+            );
+            let door = &f[f
+                .find(concat!("crate::door::", "start("))
+                .expect("the door's start")..];
+            let door = &door[..door.find(".await").expect("the start's await")];
+            assert!(
+                door.contains(concat!("caps.door", ".clone()"))
+                    && !door.contains(concat!("caps.coordinator", ".")),
+                "the door does not start with its own count:{door}"
+            );
+            assert_eq!(
+                f.matches(concat!("BoxCaps::", "from_config(")).count(),
+                1,
+                "run_hosted builds its counts once"
+            );
         }
 
         use proxenos_mesh_cert::{VoucherIssuerKey, issuer_key_id_of};

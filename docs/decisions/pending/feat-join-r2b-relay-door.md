@@ -1,5 +1,9 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-door-cap-split-plan-1 | 2026-11-17 | Arbiter, provisional pending the review round: the cap split is built as planned, with the coordinator key's absent value held as a named placeholder and no merge clear until the operator's pick is recorded and built. [§](#rr-door-cap-split-plan-1--the-cap-split-built-as-planned) |
+| rr-door-starvation-odin-1 | 2026-11-17 | Operator: the conclusive run of owed t9/43's starvation measurement may go on odin, contained as the build's earlier odin measurement runs were, its driver script to the arbiter by hash first. [§](#rr-door-starvation-odin-1--the-conclusive-starvation-run-may-go-on-odin) |
+| rr-door-cap-default-1 | 2026-11-17 | Operator: the door's per-source count is on by default at 4; an absent key means 4. [§](#rr-door-cap-default-1--the-doors-count-is-on-at-4-by-default) |
+| rr-door-cap-split-1 | 2026-11-17 | Operator: the door and the coordinator endpoint each count a source's live connections separately, under two keys that replace the one. [§](#rr-door-cap-split-1--the-door-and-the-coordinator-count-a-source-separately) |
 | rr-door-already-current-1 | 2026-11-17 | Operator: the door emits a third event, `door_already_current`, at `debug` and in the opt-in sink, naming the submitter's endpoint and the slot. [§](#rr-door-already-current-1--a-third-door-event-for-already-current) |
 | rr-door-reclaim-1 | 2026-11-17 | Arbiter, provisional pending the review rounds: owed t9/47's reclaim bound is a prune-pending mark, N = 2 ticks, never waiting under the registry lock; it fails closed, refusing only intakes on a slot already due for reclaim. [§](#rr-door-reclaim-1--the-reclaim-bound-is-a-prune-pending-mark) |
 | rr-door-cap-reread-1 | 2026-11-17 | Operator: the relay re-reads the per-source cap's setting on SIGUSR1, which touches nothing else; SIGHUP keeps its meaning. [§](#rr-door-cap-reread-1--the-cap-is-re-read-on-sigusr1) |
@@ -9,6 +13,46 @@
 | rr-door-debug-defer-1 | 2026-11-17 | Operator: the door's debug lines name the endpoint and the slot only; the source address on them, where they go, the switch and their retention are deferred to owed t9/53. [§](#rr-door-debug-defer-1--debug-lines-name-the-endpoint-and-the-slot-only) |
 | rr-door-cap-setting-1 | 2026-11-17 | Operator: the per-source cap is a relay setting of its own, separate from the door's table, with its own off, changeable without a new build. [§](#rr-door-cap-setting-1--the-per-source-cap-is-its-own-relay-setting) |
 | rr-door-approve-1 | 2026-11-17 | Operator: the join ceremony's relay door (plan 2) is approved as behaviour in form 2b, the door under its own key. [§](#rr-door-approve-1--the-relay-door-approved-as-behaviour-form-2b) |
+
+### rr-door-cap-split-plan-1 — the cap split, built as planned
+
+- **Date:** 2026-11-17
+- **Decided by:** arbiter
+- **Status:** provisional, pending the review round
+- **Question:** The build planned the operator's cap split as a new commit: two keys replacing the one, the door's absent value 4, the coordinator's absent value held. Does it proceed as planned, and under which conditions?
+- **Decision:** Proceed as planned, with the two key names accepted. The coordinator key's absent value is a named placeholder, held for the operator's pick, and no merge clear is given until that pick is recorded and built. No example in the README or docs shows a number for the coordinator's key that reads as advice. The normative texts wait for the pick and are written once. The weakness of the pin that reads `run_hosted`'s text is named in the close text.
+- **Why:** The operator ruled the split and the door's default; the coordinator's default was still open, so the build carries it as a visible placeholder rather than a guess.
+- **Supersedes:** none
+
+### rr-door-starvation-odin-1 — the conclusive starvation run may go on odin
+
+- **Date:** 2026-11-17
+- **Decided by:** operator, first-hand in the arbiter's tab
+- **Status:** in force
+- **Question:** Owed t9/43's starvation run on mac-dev showed the effect but is not conclusive there. May the conclusive run go on odin?
+- **Decision:** Yes, contained as the build's earlier odin measurement runs were: the build's own staged tree, one non-interactive script inside the fleet lock under the coordinator's token, the build's own folder only with nothing installed or changed and the shared base image untouched, and no network for the measurement. The driver script goes to the arbiter by hash first; a failed step goes back to the arbiter before any changed command. The arbiter added: IPv6 loopback is checked inside the container before the arms.
+- **Why:** The measurement needs a host whose result settles the question, and the containment keeps a shared machine unchanged.
+- **Supersedes:** none
+
+### rr-door-cap-default-1 — the door's count is on at 4 by default
+
+- **Date:** 2026-11-17
+- **Decided by:** operator, first-hand in the arbiter's tab
+- **Status:** in force
+- **Question:** What does an absent door key mean?
+- **Decision:** The door's per-source count is on, at 4. The number is computed, not measured: a quarter of the door's box-wide bound of 16 live connections, where a join holds one for at most about 15 s. The coordinator key's absent value is not decided here; it is held for the operator's pick.
+- **Why:** A door that is configured is bounded from its first start, without a second key to remember.
+- **Supersedes:** none
+
+### rr-door-cap-split-1 — the door and the coordinator count a source separately
+
+- **Date:** 2026-11-17
+- **Decided by:** operator, first-hand in the arbiter's tab
+- **Status:** in force
+- **Question:** One per-source count across the box's door and coordinator lets an address's coordinator connections spend a joiner's allowance at the door, as the household run showed. Keep one count, or split it?
+- **Decision:** Split it: one count per source for the door and one for the coordinator, under two keys that replace the one. Each is still a relay setting of its own with its own off, and SIGUSR1 re-reads both.
+- **Why:** A join must not be locked out by its own household's ordinary coordinator connections.
+- **Supersedes:** none; it refines rr-door-cap-setting-1, whose one setting becomes two. rr-door-cap-shared-1 still holds for each count.
 
 ### rr-door-already-current-1 — a third door event, for "already current"
 

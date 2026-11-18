@@ -52,33 +52,42 @@ pub struct Config {
     pub relay: Option<RelaySection>,
     /// The coordinator role (`proxenos/coord/1`). Absent = coordinator off.
     pub coordinator: Option<CoordinatorSection>,
-    /// The hosted relay box's transport settings: the per-source cap, a
-    /// setting of its OWN, independent of the snapshot door's table (ADR
-    /// 0028's door amendment, rule 7). Hosted mode only.
+    /// The hosted relay box's transport settings: the per-source caps, one
+    /// for the coordinator endpoint and one for the snapshot door, settings
+    /// of their OWN, independent of the snapshot door's table (ADR 0028's
+    /// door amendment, rule 7; rr-door-cap-split-1). Hosted mode only.
     pub transport: Option<TransportSection>,
     /// The file this config was read from, when it was read from one: the
-    /// hosted run loop re-reads `[transport]` from it on SIGUSR1.
+    /// hosted run loop re-reads `[transport]`'s two caps from it on SIGUSR1.
     #[serde(skip)]
     pub path: Option<PathBuf>,
 }
 
-/// `[transport]`: settings for every endpoint a hosted relay box binds (its
-/// coordinator, and its snapshot door when that runs).
+/// `[transport]`: the per-source caps of the endpoints a hosted relay box
+/// binds. Each endpoint counts a source's live connections SEPARATELY
+/// (rr-door-cap-split-1), so connections one address holds on the
+/// coordinator never spend its allowance at the door, nor the reverse.
+///
+/// Each key is the live connections one source may hold on that endpoint
+/// before its next DIRECT connection there is refused, before any
+/// handshake: an integer of 1 or more, or `"off"`. A source is one IPv4
+/// address or one IPv6 /64, so every machine behind one address (one NAT,
+/// one prefix) SHARES that endpoint's allowance: a busy household or office
+/// counts as one source, and one flooding machine there also refuses its
+/// neighbours. A relayed connection is not counted. A refused client sees
+/// its connection attempt refused before any handshake (a QUIC connection
+/// refusal: the dial fails; nothing names the cap). Both keys are read at
+/// start and re-read on SIGUSR1, which touches nothing else
+/// (rr-door-cap-reread-1).
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TransportSection {
-    /// Live connections one source may hold before its next DIRECT
-    /// connection is refused, before any handshake: an integer of 1 or more,
-    /// or `"off"`. A source is one IPv4 address or one IPv6 /64, so every
-    /// machine behind one address (one NAT, one prefix) SHARES this one
-    /// allowance: a busy household or office counts as one source, and one
-    /// flooding machine there also refuses its neighbours. A relayed
-    /// connection is not counted. A refused client sees its connection
-    /// attempt refused before any handshake (a QUIC connection refusal: the
-    /// dial fails; nothing names the cap). Read at start and re-read on
-    /// SIGUSR1, which touches nothing else (rr-door-cap-reread-1). Absent:
-    /// see [`CAP_WHEN_ABSENT`].
-    pub per_source_live_conns: Option<CapSetting>,
+    /// The coordinator endpoint's cap. Absent: see
+    /// [`COORDINATOR_CAP_WHEN_ABSENT`] (HELD).
+    pub coordinator_per_source_live_conns: Option<CapSetting>,
+    /// The snapshot door's cap; it matters only when the door's table is
+    /// present. Absent: [`DOOR_CAP_WHEN_ABSENT`] (4).
+    pub door_per_source_live_conns: Option<CapSetting>,
 }
 
 /// The per-source cap's setting: a share, or off.
@@ -106,7 +115,8 @@ impl<'de> Deserialize<'de> for CapSetting {
             Int(i64),
             Word(String),
         }
-        const WANT: &str = "per_source_live_conns is an integer of 1 or more, or \"off\"";
+        const WANT: &str =
+            "a per-source live-connection count is an integer of 1 or more, or \"off\"";
         match Raw::deserialize(d) {
             Ok(Raw::Int(n)) => usize::try_from(n)
                 .ok()
@@ -120,13 +130,19 @@ impl<'de> Deserialize<'de> for CapSetting {
     }
 }
 
-/// What an ABSENT `per_source_live_conns` means. PENDING the operator's
-/// pick (the build proposes; the operator decides): off keeps a relay
-/// upgraded without a config edit on today's accept behaviour (a flood stays
-/// unbounded until the key is set); on at a default bounds a flood at once
-/// (a too-low default refuses real connections at once). One line either
-/// way.
-pub const CAP_WHEN_ABSENT: CapSetting = CapSetting::Off(OffWord::Off);
+/// What an ABSENT `coordinator_per_source_live_conns` means. HELD for the
+/// operator's pick: until it is made, the placeholder is off, today's
+/// accept behaviour, and no merge clear is given before the pick is
+/// recorded and built. It is a placeholder, not a ruling.
+pub const COORDINATOR_CAP_WHEN_ABSENT: CapSetting = CapSetting::Off(OffWord::Off);
+
+/// What an ABSENT `door_per_source_live_conns` means: on at 4
+/// (rr-door-cap-default-1). Computed, not measured: a quarter of the door's
+/// box-wide bound of 16 live connections ([`crate::door::DoorBounds`]),
+/// where a join holds one connection for at most about 15 s (the read and
+/// answer deadlines).
+pub const DOOR_CAP_WHEN_ABSENT: CapSetting =
+    CapSetting::Share(std::num::NonZeroUsize::new(4).unwrap());
 
 impl CapSetting {
     /// The transport's share (0 = off).
@@ -138,10 +154,26 @@ impl CapSetting {
     }
 }
 
-impl TransportSection {
-    /// The cap in force: the key's value, or [`CAP_WHEN_ABSENT`].
-    pub fn cap(&self) -> CapSetting {
-        self.per_source_live_conns.unwrap_or(CAP_WHEN_ABSENT)
+/// The hosted box's two per-source counts, one per endpoint
+/// (rr-door-cap-split-1): the coordinator endpoint binds with `coordinator`,
+/// the snapshot door with `door`, so one address's connections on one never
+/// spend its allowance on the other. Built once at start; SIGUSR1 re-sets
+/// both shares in place.
+#[derive(Debug, Clone)]
+pub struct BoxCaps {
+    /// The coordinator endpoint's count.
+    pub coordinator: proxenos_ipc::SourceCap,
+    /// The snapshot door's count.
+    pub door: proxenos_ipc::SourceCap,
+}
+
+impl BoxCaps {
+    /// Two separate counts, each at its key's share in force.
+    pub fn from_config(config: &Config) -> Self {
+        Self {
+            coordinator: proxenos_ipc::SourceCap::new(config.coordinator_cap().share()),
+            door: proxenos_ipc::SourceCap::new(config.door_cap().share()),
+        }
     }
 }
 
@@ -282,12 +314,22 @@ impl Config {
         Ok(config)
     }
 
-    /// The per-source cap in force: `[transport]`'s key, or
-    /// [`CAP_WHEN_ABSENT`] when the table or the key is absent.
-    pub fn source_cap(&self) -> CapSetting {
+    /// The coordinator endpoint's cap in force: its `[transport]` key, or
+    /// [`COORDINATOR_CAP_WHEN_ABSENT`] when the table or the key is absent.
+    pub fn coordinator_cap(&self) -> CapSetting {
         self.transport
             .as_ref()
-            .map_or(CAP_WHEN_ABSENT, TransportSection::cap)
+            .and_then(|t| t.coordinator_per_source_live_conns)
+            .unwrap_or(COORDINATOR_CAP_WHEN_ABSENT)
+    }
+
+    /// The snapshot door's cap in force: its `[transport]` key, or
+    /// [`DOOR_CAP_WHEN_ABSENT`] when the table or the key is absent.
+    pub fn door_cap(&self) -> CapSetting {
+        self.transport
+            .as_ref()
+            .and_then(|t| t.door_per_source_live_conns)
+            .unwrap_or(DOOR_CAP_WHEN_ABSENT)
     }
 
     /// The resolved verifier policy (absent = `Production`).
@@ -515,7 +557,7 @@ surprise = true
 root_pub = "/r.sec1"
 boot_snapshot = "/s.bin"
 [transport]
-per_source_live_conns = 4
+door_per_source_live_conns = 4
 surprise = true
 "#,
         ] {
@@ -577,29 +619,63 @@ transport_key = "/k"
     #[test]
     fn the_cap_is_its_own_key_a_share_or_off() {
         let with = |v: &str| toml::from_str::<Config>(&format!("{HOSTED}\n[transport]\n{v}\n"));
-        let cap = |v: &str| with(v).unwrap().transport.unwrap().cap();
-        assert_eq!(cap("per_source_live_conns = 4").share(), 4);
-        assert_eq!(cap("per_source_live_conns = \"off\"").share(), 0);
-        assert_eq!(
-            cap("").share(),
-            CAP_WHEN_ABSENT.share(),
-            "absent means CAP_WHEN_ABSENT"
-        );
-        for bad in [
-            "per_source_live_conns = 0",
-            "per_source_live_conns = -1",
-            "per_source_live_conns = \"on\"",
-            "per_source_live_conns = \"OFF\"",
-            "per_source_live_conns = 2.5",
+        let caps = |v: &str| {
+            let cfg = with(v).unwrap();
+            (cfg.coordinator_cap().share(), cfg.door_cap().share())
+        };
+        for key in [
+            "coordinator_per_source_live_conns",
+            "door_per_source_live_conns",
         ] {
-            let err = with(bad).expect_err(bad).to_string();
-            assert!(
-                err.contains("an integer of 1 or more, or \"off\""),
-                "{bad}: the refusal does not say what is allowed: {err}"
-            );
+            for bad in ["0", "-1", "\"on\"", "\"OFF\"", "2.5"] {
+                let line = format!("{key} = {bad}");
+                let err = with(&line).expect_err(&line).to_string();
+                assert!(
+                    err.contains("an integer of 1 or more, or \"off\""),
+                    "{line}: the refusal does not say what is allowed: {err}"
+                );
+            }
         }
+        // Each key sets its own endpoint's share, and only that one.
+        assert_eq!(
+            caps("coordinator_per_source_live_conns = 3\ndoor_per_source_live_conns = 7"),
+            (3, 7)
+        );
+        assert_eq!(
+            caps(
+                "coordinator_per_source_live_conns = \"off\"\ndoor_per_source_live_conns = \"off\""
+            ),
+            (0, 0)
+        );
+        // An absent key: the door's is 4 (rr-door-cap-default-1); the
+        // coordinator's is the HELD placeholder.
+        assert_eq!(
+            caps("coordinator_per_source_live_conns = 2"),
+            (2, 4),
+            "an absent door key means 4"
+        );
+        assert_eq!(
+            caps("door_per_source_live_conns = 2"),
+            (COORDINATOR_CAP_WHEN_ABSENT.share(), 2),
+            "an absent coordinator key means COORDINATOR_CAP_WHEN_ABSENT"
+        );
+        assert_eq!(DOOR_CAP_WHEN_ABSENT.share(), 4);
+        // The one key the two replace is refused, naming the two.
+        let err = with("per_source_live_conns = 4")
+            .expect_err("the old key")
+            .to_string();
+        assert!(
+            err.contains("coordinator_per_source_live_conns")
+                && err.contains("door_per_source_live_conns"),
+            "the old key's refusal does not name the two keys: {err}"
+        );
         let cfg: Config = toml::from_str(HOSTED).unwrap();
         assert!(cfg.transport.is_none());
+        assert_eq!(
+            (cfg.coordinator_cap(), cfg.door_cap()),
+            (COORDINATOR_CAP_WHEN_ABSENT, DOOR_CAP_WHEN_ABSENT),
+            "no [transport] table: both defaults"
+        );
         assert!(
             cfg.relay.unwrap().entitlement.unwrap().door.is_none(),
             "the cap's table does not start a door"

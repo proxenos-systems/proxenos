@@ -74,21 +74,32 @@ The box contract that prevents both:
   `chrony-wait.service` for chrony. Without one, `time-sync.target` is
   reached before the clock syncs.
 
-## The hosted relay box's per-source cap (`[transport]`)
+## The hosted relay box's per-source caps (`[transport]`)
 
-A hosted relay (`[relay.entitlement]`) may cap how many live connections one
-source holds on its coordinator endpoint, and on its snapshot door when that
-runs (ADR 0028's door amendment, rule 7). The cap is its own setting,
-independent of the door's table:
+A hosted relay (`[relay.entitlement]`) caps how many live connections one
+source holds on its snapshot door when that runs, and may cap them on its
+coordinator endpoint (ADR 0028's door amendment, rule 7). The two endpoints
+count a source SEPARATELY, each under a key of its own, independent of the
+door's table: connections an address holds on the coordinator never spend
+its allowance at the door, nor the reverse. Each key is an integer of 1 or
+more, or `"off"`.
 
 ```toml
 [transport]
-per_source_live_conns = 4   # an integer of 1 or more, or "off"
+door_per_source_live_conns = 4   # the door's; absent means 4
 ```
 
+- **`door_per_source_live_conns`**: absent means 4, a quarter of the door's
+  box-wide bound of 16 live connections (a join holds one for at most about
+  15 s).
+- **`coordinator_per_source_live_conns`**: its absent value is not yet
+  chosen; see `COORDINATOR_CAP_WHEN_ABSENT` in `src/config.rs`. Until it is,
+  an absent key leaves the coordinator uncapped. Set it only with a measured
+  basis: a seat over its address's share is refused outright, not queued.
 - **A source is one IPv4 address, or one IPv6 /64.** Every machine behind one
-  address (one NAT, one household, one office, one prefix) SHARES the one
-  allowance. A machine there that floods also refuses its neighbours.
+  address (one NAT, one household, one office, one prefix) SHARES that
+  endpoint's allowance. A machine there that floods also refuses its
+  neighbours on that endpoint.
 - **Only direct connections are counted.** A connection that arrives through
   a relay has no source address of its own and is not counted. Measured: a
   seat dialing with the relay URL and no direct hint arrives relayed and is
@@ -101,24 +112,25 @@ per_source_live_conns = 4   # an integer of 1 or more, or "off"
   direct attempt from an address not yet proved is answered with QUIC's retry
   first (one more round trip), so a spoofed address cannot spend a real one's
   allowance.
-- **Absent table or key:** see `CAP_WHEN_ABSENT` in `src/config.rs`.
+- **Absent table:** both keys' absent values (above).
   `[transport]` on a single-mesh (non-hosted) relay refuses to start.
 - **The config refuses unknown keys,** so deploy the binary that knows
   `[transport]` before writing it.
-- **To change it without a restart, edit the key and send SIGUSR1**
-  (`kill -USR1 <pid>`). SIGUSR1 re-reads this one key and touches nothing
+- **To change either without a restart, edit the key and send SIGUSR1**
+  (`kill -USR1 <pid>`). SIGUSR1 re-reads these two keys and touches nothing
   else: no slot, no epoch floor, no connection. It takes effect on the next
   connection. **The only confirmation is agora's log line**
-  `SIGUSR1: per-source cap re-read (0 = off)` with `per_source_live_conns`
-  set to the share now in force; a file that does not read or parse keeps
-  the current share and logs a warning saying so.
+  `SIGUSR1: per-source caps re-read (0 = off)` with
+  `coordinator_per_source_live_conns` and `door_per_source_live_conns` set to
+  the shares now in force; a file that does not read or parse keeps both
+  current shares and logs a warning saying so.
 - **SIGUSR1 sent to an agora older than this key TERMINATES it:** such a
   binary has no handler for the signal. Deploy the binary first. SIGUSR1 also
   terminates a single-mesh (non-hosted) agora of ANY version: only the hosted
   loop handles it.
 - **SIGHUP and a restart both clear every mesh's epoch floor** (the replay
   guard against a removed machine's older member list), and a restart also
-  drops every connection. Do not use either to change this key.
+  drops every connection. Do not use either to change these keys.
 - Wiring `systemctl reload` to SIGUSR1 is the box's own unit file's choice;
   agora does not set it.
 
@@ -143,7 +155,9 @@ transport_key = "/etc/proxenos-agora/door-transport.key" # the door's own key (6
   records it when it is (whether UDP 443 is free on a relay is unrun).
 - **One address family:** an IPv4 address serves IPv4 only, an IPv6 address
   IPv6 only (owed t9/59).
-- **The per-source cap** (`[transport]`, above) covers the door too.
+- **The door's per-source cap** is `[transport]`'s
+  `door_per_source_live_conns` (above), on at 4 when absent, counted apart
+  from the coordinator's.
 - **Logging:** each decision is one `door_installed`, `door_already_current`
   or `door_refused` line at `debug` (and in the opt-in JSONL sink), naming
   the submitter's endpoint and

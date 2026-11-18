@@ -1126,6 +1126,74 @@ async fn the_wired_door_carries_the_relay_boxs_cap() {
     rig.stop().await;
 }
 
+/// rr-door-cap-split-1: the door and the coordinator count a source
+/// separately. Both counts come from one config through
+/// `BoxCaps::from_config`, each at a share of 1. An address holding a live
+/// coordinator connection still gets its first door connection; its second
+/// door connection is refused, and only the door's count records it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_door_and_the_coordinator_count_a_source_separately() {
+    let mut rig = Rig::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let shutdown = CancellationToken::new();
+    let config: proxenos_agora::Config = toml::from_str(
+        "root_pub = \"/r\"\nboot_snapshot = \"/s\"\n[transport]\n\
+         coordinator_per_source_live_conns = 1\ndoor_per_source_live_conns = 1\n",
+    )
+    .unwrap();
+    let caps = proxenos_agora::config::BoxCaps::from_config(&config);
+    let coord = rig
+        .coordinator_capped(Posture::default(), caps.coordinator.clone())
+        .await;
+    let member = rig
+        .seat(MEMBER_SEED, SeatHook::Any, Posture::default())
+        .await;
+    let held_coord = tokio::time::timeout(
+        PATIENCE,
+        member.dial(
+            id(COORD_SEED),
+            &coord.bound_sockets(),
+            proxenos_mesh::COORD_ALPN,
+        ),
+    )
+    .await
+    .expect("the coordinator dial finished")
+    .expect("the member holds a direct coordinator connection");
+    assert_eq!(
+        caps.coordinator.live_sources(),
+        1,
+        "the coordinator's count did not see the direct connection"
+    );
+    let running = wired_door(&rig, dir.path(), caps.door.clone(), &shutdown).await;
+    let (door_id, hints) = (
+        running.transport.local_id(),
+        running.transport.bound_sockets(),
+    );
+    let joiner = rig
+        .seat(JOINER_SEED, SeatHook::Any, Posture::default())
+        .await;
+    let held_door = tokio::time::timeout(PATIENCE, joiner.dial(door_id, &hints, PLACEHOLDER_ALPN))
+        .await
+        .expect("the first door dial finished")
+        .expect("the address's coordinator connection spent its door allowance");
+    let refused = tokio::time::timeout(PATIENCE, member.dial(door_id, &hints, PLACEHOLDER_ALPN))
+        .await
+        .expect("the second door dial finished");
+    assert!(
+        refused.is_err(),
+        "a second live door connection from one address reached the door"
+    );
+    assert_eq!(
+        (caps.door.refused(), caps.coordinator.refused()),
+        (1, 0),
+        "the refusal was not the door's count alone"
+    );
+    drop((held_coord, held_door));
+    shutdown.cancel();
+    let _ = running.task.await;
+    rig.stop().await;
+}
+
 /// The answer's deadline: a submitter that never reads, behind a zero stream
 /// receive window, cannot hold the door's permit past it. The door decides
 /// and counts the answer, the write cannot proceed, the deadline closes the
