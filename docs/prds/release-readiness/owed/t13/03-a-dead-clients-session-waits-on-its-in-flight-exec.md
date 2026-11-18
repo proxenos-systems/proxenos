@@ -1,10 +1,11 @@
 # owed/release-readiness/t13/03 — a dead client's session waits on its in-flight exec
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** moderate
 > **Owed-because:** cost
 > **Filed:** 2026-10-19 — release-readiness sandbox-lifecycle builder (future/0073's T13 batch; the operator ruled it owed in session the same day, paraphrased: file it, with the stop-the-exec fix built together with t7/05)
+> **Fixed:** PR #699, 47ea9c0d and f3f63eb6 (2026-10-20) — merged 13436cb0 (2026-10-21); candidate (b) at both sync doors: `await_watching_client` watches the connection while the exec door's exec or a sync launch's setup command runs and, on EOF, a frame mid-exec or shutdown, stops that exec through the sibling `SandboxRegistry::exec_in_until` (`exec_in` unchanged), after which the session closes and its grants are revoked; the full close text, its deviations and its residuals are T13c's (README); the async door is owed/release-readiness/t13/11's. Pinned by `sandbox::a_client_gone_mid_exec_stops_it_and_closes_the_session` and `recipe_dispatch::a_client_gone_during_the_setup_command_stops_it_and_closes_the_session` (`proxenos-kernel::integration`), proved to discriminate at main 024850cb (record T13s): splice 03-B (`c91332d877578476`, the EOF arm awaits the exec unwatched) discriminate `20261118-001759Z-47947-000000` and `20261118-001807Z-49841-000000` MET, 1 selected / 1 failed each, first at `sandbox.rs:1512` and `recipe_dispatch.rs:716` (each the stop's 5 s wait, so re-run in the quiet class: `20261118-002139Z-72210-000000` and `20261118-002150Z-72568-000000`, the same); control `20261118-001529Z-16753-000000` VIOLATED, 5 selected / 5 passed. Deviation: none beyond T13c's.
 
 ## The gap
 

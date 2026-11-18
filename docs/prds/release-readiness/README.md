@@ -5268,6 +5268,118 @@ separate verifier session before the first run; both copies are in
     are counted in one line per file instead of listed (the same review). The diagnostic fires
     for a file with any Read part that no channel credited, #859's own case included.
 
+*Close texts (2026-11-17, release-readiness/T13s — the referenced form, as T9c's block above:
+the items below are indexed by `results/T13s.jsonl`, registered in
+`results/evidence-registry.json`, and their cited runs' verdicts are
+`results/transcripts/T13s/evidence/verdicts.jsonl`. Branch `fix/owed-verify-1117` from main
+024850cb. The owed triage of 2026-11-17 flagged each item as looking fixed; this record re-reads
+each fix at main and proves its pins there. Every code fix was already on main at 024850cb, the
+head every splice ran at, except t13/99's (`21165f7b`, on this branch), which no splice runs. The
+record's rev, named in the record, is the CI-accepted head that carries this block, and each
+item's fate is in its own header. panoptest 0.6.0-dev on mac-dev, in a clean detached tree at
+024850cb, under `macdev-lock-v2.sh --class shared`. Nextest rows (`discriminate-package`): a
+splice reads MET and the control VIOLATED, checked by `proof_table_check.py` v6.3 against
+predictions frozen before the first run, DIFF=0 on every table. Rows of `evidence-self-test` and
+`ci-gate-table` (generic parser, expect pass: a splice reads VIOLATED and the control MET) are read
+from their raw logs, which the checker does not read. The batch, its predictions, tables, checker
+outputs and runner, and a first attempt that read instrument_error on every nextest arm before any
+build (a relative `--root`), are in `results/transcripts/T13s/`. Splices were authored by the
+building session.)*
+
+- **owed/release-readiness/t13/03 — a dead client's sync exec is stopped and its session closes**
+  - **What shipped** (PR #699: 47ea9c0d, f3f63eb6; merged 13436cb0): as T13c's close text above
+    states, with its deviations and residuals.
+  - **The pins, proved to discriminate** at 024850cb: splice 03-B (`c91332d877578476`: the EOF arm
+    of `await_watching_client` awaits the exec unwatched) discriminate
+    `20261118-001759Z-47947-000000` MET, 1 selected / 1 failed
+    (`sandbox::a_client_gone_mid_exec_stops_it_and_closes_the_session`, at `sandbox.rs:1512`),
+    and `20261118-001807Z-49841-000000` MET, 1 / 1
+    (`recipe_dispatch::a_client_gone_during_the_setup_command_stops_it_and_closes_the_session`, at
+    `recipe_dispatch.rs:716`). Both are the stop's 5 s wait, so each was re-run in the quiet class:
+    `20261118-002139Z-72210-000000` and `20261118-002150Z-72568-000000`, the same. Control
+    `20261118-001529Z-16753-000000` VIOLATED, 5 selected / 5 passed.
+- **owed/release-readiness/t13/11 — an async launch mints nothing after its session closed**
+  - **What shipped** (PR #778: 2de60827 and the commits after it; merged 0d3a7218): as the item's
+    Shipped section states. The close seals the session before its snapshot, every mint path
+    refuses a sealed session under the same lock, and the teardown fires a running async job's stop.
+  - **The pins, proved to discriminate** at 024850cb: splice 11-A (`282b63a5a1a2dfc7`: the close no
+    longer seals) discriminate `20261118-001815Z-51980-000000` MET, 1 / 1
+    (`recipe_dispatch::an_async_launch_mints_nothing_after_its_client_is_gone`, at
+    `recipe_dispatch.rs:1020`: the parked mint lands), and `20261118-001822Z-53638-000000` MET, 1 / 1
+    (`session_seal_table::a_sealed_session_mints_nothing_on_any_path`, at
+    `session_seal_table.rs:217`); splice 11-B (`6a17b87f63394c09`: `issue` without its seal check)
+    `20261118-001825Z-53838-000000` MET, 1 / 1 (the window test, at `recipe_dispatch.rs:1020`).
+    Controls `20261118-001529Z-16753-000000` (5 / 5) and `20261118-001649Z-32809-000000` (3 / 3)
+    VIOLATED.
+  - **Residuals:** as the Shipped section lists, each owed elsewhere or accepted as measured; a
+    close mid-create leaving a running sandbox with no live authority is future/0073's accepted
+    state, not pinned.
+- **owed/release-readiness/t13/22 — a launch consults its fired stop before the pre-issues and the create**
+  - **What shipped** (PR #782: abc17922, ef406db8, 1f9b3fd4, e897f5ba; merged 00ed9285): as the
+    item's Shipped section states.
+  - **The pins, proved to discriminate** at 024850cb: splice 22-A (`894135e36cc0ac29`: no check
+    before the pre-issues) discriminate `20261118-001833Z-54952-000000` MET, 1 / 1
+    (`recipe_launch::a_launch_whose_caller_is_already_gone_mints_nothing`, at
+    `recipe_launch.rs:3063`, "nothing minted"); splice 22-B (`fb290b0ce43034e0`: no check before
+    the create) `20261118-001849Z-58129-000000` MET, 1 / 1
+    (`recipe_dispatch::a_sync_launch_whose_client_goes_during_its_pre_issues_never_creates`, at
+    `recipe_dispatch.rs:1209`, "no create after the client went"). Control
+    `20261118-001529Z-16753-000000` VIOLATED, 5 / 5.
+- **owed/release-readiness/t13/12 — an ssh dial no longer wedges on a pre-move cached connection**
+  - **What shipped** (PR #779: 056f4e6d, d33ac9e4, 13aebf0e, 625d097b; merged 85286b1a): as T13d's
+    close text above states, with the repro the item asks for (arm 1b on the pre-fix build, arm 3d
+    on the fix) and its residuals. No new live repro (the arbiter, 2026-11-17).
+  - **The pins, proved to discriminate** at 024850cb (`proxenos-mesh`, feature `mesh`): splice S2
+    (`a9bc0439415786a7`: a silent cached exchange answers "timed out" instead of falling through)
+    discriminate `20261118-001909Z-61619-000000` MET, 1 / 1
+    (`ssh::dial_tests::a_cached_conn_without_a_decision_is_abandoned_at_the_cached_bound`, at
+    `ssh.rs:2635`); splice D2 (`de0ff75936db0603`: the after-sleep retire never fires)
+    `20261118-001917Z-62156-000000` MET, 1 / 1
+    (`supervisor::tests::a_host_sleep_past_the_quic_idle_timeout_retires_only_the_dial_caches`, at
+    `supervisor.rs:13775`). Control `20261118-001720Z-38725-000000` VIOLATED, 2 / 2.
+  - **Not established by these pins:** that the fresh dial completes. The pin sees it attempted in
+    the same request; a completed fresh dial is pinned for the open-failure shape only
+    (`a_dead_cached_conn_falls_through_to_a_fresh_dial_in_the_same_request`).
+- **owed/release-readiness/t13/50 — `evidence.mjs verdicts` shortens only a decoded value's whole leading path**
+  - **What shipped** (PR #805: 4a56fa3c, 4c62063e, bdd50a89, 0329622c, 2af11440; merged adb60fd0):
+    candidate (b). The Windows verbatim path and the `/var~` twin are refused, never shortened into
+    another path, and a path spelled with JSON escapes is read decoded.
+  - **Not fixed, accepted fail-closed:** a path right after a newline is refused, not shortened; a
+    short or generic local home refuses unrelated strings that contain it. Each rests on its ruling,
+    named in the item's Fixed line.
+  - **The pins, proved to discriminate** at 024850cb (`evidence-self-test`): splice E2
+    (`498c8a3f2940501b`: the raw token shortened, not the decoded value)
+    `20261118-001226Z-59711-000000` VIOLATED ("still holds the local path"); E3
+    (`2212bed19ed061e8`: `/var` admitted before `/home/`) `20261118-001228Z-59993-000000` VIOLATED
+    ("a named home inside a longer path was not refused"); E4 (`acd314e8342558e8`: the verbatim
+    prefix admitted before a drive path) `20261118-001229Z-60441-000000` VIOLATED ("a Windows home
+    behind the verbatim prefix was not refused"); each exit 1. Control
+    `20261118-001201Z-47178-000000` MET, exit 0.
+- **owed/release-readiness/t13/60 — every updater signature binds its app version**
+  - **What shipped** (PR #819: 0d331825, a4bba6d3; merged d0a2417e): `--app-version "$VERSION"` at
+    both sign sites, `requireSignedVersion: true` with `allowDowngrades` unset, `ci-gate-table.py`'s
+    release rows pinning both, and `docs/build/release.md` §2's verifier B with the mismatch negative.
+  - **The pins, proved to discriminate** at 024850cb (`ci-gate-table`): splice S1
+    (`38fd7df7ab57cd39`: the macOS site unbound) `20261118-001305Z-69094-000000` and S2
+    (`08ec0b80701445d1`: the AppImage site unbound) `20261118-001331Z-76879-000000`, each VIOLATED
+    with that site's `release-signer-sign-binds-version` row and
+    `release-signed-and-announced-version-is-VERSION` failing; S3 (`f5e7bf3fd757748a`:
+    `requireSignedVersion: false`) `20261118-001353Z-84200-000000` VIOLATED, with
+    `release-app-requires-signed-version` failing; each exit 1. Control
+    `20261118-001231Z-61028-000000` MET, 0 failing rows.
+  - **Scope:** the pins are structural (the commands and the config). No CI step checks a
+    signature's trusted comment end to end; the verifier B run is an operator step before each
+    publish.
+- **owed/release-readiness/t13/99 — the disk-image build refuses an off-pin bun and a lockfile that would change**
+  - **What shipped** (21165f7b, on this branch): the script compares `bun --version` with
+    `.bun-version` before any build and refuses a mismatch, naming both versions and the fix, then
+    installs with `bun install --frozen-lockfile` and adds one line naming the fix when bun refuses.
+  - **Each refusal shown to fire once**, in a scratch copy with no build
+    (`results/transcripts/T13s/t13-99/`): a stub bun printing 1.4.4 refused, exit 1; the pinned
+    1.4.2 with a dependency removed from the copy's `package.json` refused, exit 1, `bun.lock`
+    byte-identical. The script has no test table, so there is no splice.
+  - **Not here:** the bun binary's checksum (owed/release-readiness/t9/36).
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record

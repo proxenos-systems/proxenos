@@ -1,0 +1,13 @@
+diff --git a/scripts/build-app-appimage-linux.sh b/scripts/build-app-appimage-linux.sh
+index 827ad89f..9ded3cac 100755
+--- a/scripts/build-app-appimage-linux.sh
++++ b/scripts/build-app-appimage-linux.sh
+@@ -268,7 +268,7 @@ if [[ "${CREATE_UPDATER_ARTIFACTS:-0}" == "1" ]]; then
+     KEYFILE="$(mktemp)"
+     printf '%s' "${TAURI_SIGNING_PRIVATE_KEY}" > "${KEYFILE}"
+     ( cd "${REPO_ROOT}/app" && bun tauri signer sign -f "${KEYFILE}" \
+-        --app-version "${VERSION}" "${TARBALL}" )
++        "${TARBALL}" )
+     rm -f "${KEYFILE}"
+ fi
+ 

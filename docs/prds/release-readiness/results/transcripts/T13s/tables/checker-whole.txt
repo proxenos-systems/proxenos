@@ -1,0 +1,20 @@
+prediction file builder: sha256 7a8fc49ad747da69ba42607a59b0473edde9167d3339901ea4aa3b64d5c3a976
+table sha256 f3c26f92accf6d46aabc385d33fc24284be5bdefdbd34de241f4c3daa33ea0c3; polarity discriminate; suite discriminate-package; head 024850cbf1668655c44e17f4d3e847180e78a39b (from --head)
+OK   row 1 ctl-kernel 20261118-001529Z-16753-000000 violated
+OK   row 2 ctl-caps 20261118-001649Z-32809-000000 violated
+OK   row 3 ctl-mesh 20261118-001720Z-38725-000000 violated
+OK   row 4 t13-03-B.sandbox 20261118-001759Z-47947-000000 met
+OK   row 5 t13-03-B.setup 20261118-001807Z-49841-000000 met
+OK   row 6 t13-11-A.window 20261118-001815Z-51980-000000 met
+OK   row 7 t13-11-A.table 20261118-001822Z-53638-000000 met
+OK   row 8 t13-11-B.window 20261118-001825Z-53838-000000 met
+OK   row 9 t13-22-A.kernel 20261118-001833Z-54952-000000 met
+OK   row 10 t13-22-B.sync 20261118-001849Z-58129-000000 met
+OK   row 11 t13-15-A.row 20261118-001900Z-60255-000000 met
+OK   row 12 t13-15-B.walk 20261118-001906Z-61003-000000 met
+OK   row 13 t13-12-S2.silent 20261118-001909Z-61619-000000 met
+OK   row 14 t13-12-D2.sleep 20261118-001917Z-62156-000000 met
+run ids unique: 14 of 14
+SKIPPED --base-file/--target-path: spliced-file hashes were NOT recomputed
+SKIPPED --splice-log: the splice log was NOT compared (patch name, exit, hash)
+TOTAL rows=14 ok=14 DIFF=0 skipped-checks=2 splice-rows-caught=11 of 11 (rows declared uncaught: 0)

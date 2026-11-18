@@ -1,0 +1,37 @@
+{
+ "rows": {
+  "ctl-kernel": {
+   "verdict": "violated",
+   "counts": {
+    "run": 5,
+    "passed": 5,
+    "failed": 0
+   },
+   "failing": []
+  },
+  "t13-03-B.sandbox": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-kernel::integration sandbox::a_client_gone_mid_exec_stops_it_and_closes_the_session"
+   ],
+   "first_issue": "crates/proxenos-kernel/tests/integration/sandbox.rs:1512"
+  },
+  "t13-03-B.setup": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-kernel::integration recipe_dispatch::a_client_gone_during_the_setup_command_stops_it_and_closes_the_session"
+   ],
+   "first_issue": "crates/proxenos-kernel/tests/integration/recipe_dispatch.rs:716"
+  }
+ }
+}

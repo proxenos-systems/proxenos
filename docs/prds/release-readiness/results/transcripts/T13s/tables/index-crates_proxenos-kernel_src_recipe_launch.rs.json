@@ -1,0 +1,16 @@
+[
+ {
+  "splice": "t13-22-A",
+  "patch": "t13-22-A.patch",
+  "tests": [
+   "test(=recipe_launch::a_launch_whose_caller_is_already_gone_mints_nothing)"
+  ]
+ },
+ {
+  "splice": "t13-22-B",
+  "patch": "t13-22-B.patch",
+  "tests": [
+   "test(=recipe_dispatch::a_sync_launch_whose_client_goes_during_its_pre_issues_never_creates)"
+  ]
+ }
+]

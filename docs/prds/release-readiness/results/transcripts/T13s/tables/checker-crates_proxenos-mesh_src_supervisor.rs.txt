@@ -1,0 +1,7 @@
+prediction file builder: sha256 b48a41bf7d5b3c2e29f134c9353ceca3356e482acd6c5983dcaa4d71e0294836
+table sha256 52512ff57aaaa9abcc45add2bbfd27593a23973eb61117287749a506c8c5a8af; polarity discriminate; suite discriminate-package; head 024850cbf1668655c44e17f4d3e847180e78a39b (from --head)
+OK   row 1 ctl-mesh 20261118-001720Z-38725-000000 violated
+OK   row 2 t13-12-D2.sleep 20261118-001917Z-62156-000000 met
+run ids unique: 2 of 2
+SKIPPED --splice-log: the splice log was NOT compared (patch name, exit, hash)
+TOTAL rows=2 ok=2 DIFF=0 skipped-checks=1 splice-rows-caught=1 of 1 (rows declared uncaught: 0)

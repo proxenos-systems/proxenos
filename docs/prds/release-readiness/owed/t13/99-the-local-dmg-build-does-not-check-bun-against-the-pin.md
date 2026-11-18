@@ -1,6 +1,6 @@
 # owed/release-readiness/t13/99 — the local DMG build does not check bun against the pin and can rewrite the lockfile
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
@@ -8,6 +8,7 @@
 > local build, worked around for the tester disk image by the arbiter's ruling rr-dmg-bun-1.
 > **Filed:** 2026-11-15 — rr-docs-lane-e, from the tester disk-image build of 2026-11-15
 > (rr-dmg-bun-1); number assigned by proxenos-cf
+> **Fixed:** 21165f7b (2026-11-17) — `scripts/build-app-dmg-macos.sh` compares `bun --version` with `.bun-version` before any build and refuses a mismatch, naming both versions and the fix, then installs with `bun install --frozen-lockfile`, adding one line that names the fix when bun refuses (no dependency named); step 3's bare install is gone. Each refusal shown to fire once, in a scratch copy with no build (record T13s, `results/transcripts/T13s/t13-99/`): a stub bun printing 1.4.4 refused, exit 1; the pinned 1.4.2 with a dependency removed from the copy's `package.json` refused, exit 1, `bun.lock` byte-identical. The script has no test table, so no splice: the two transcripts are the evidence the item asked for. Not here: the bun binary's checksum (owed/release-readiness/t9/36). Deviation: none.
 
 *Severity low is the filer's proposal; the severity is the operator's call, pending.*
 

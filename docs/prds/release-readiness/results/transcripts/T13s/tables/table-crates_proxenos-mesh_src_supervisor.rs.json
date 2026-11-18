@@ -1,0 +1,42 @@
+{
+ "suite": "discriminate-package",
+ "polarity": "discriminate",
+ "head": "024850cbf1668655c44e17f4d3e847180e78a39b",
+ "rows": [
+  {
+   "label": "ctl-mesh",
+   "kind": "control",
+   "run_id": "20261118-001720Z-38725-000000",
+   "verdict": "violated",
+   "head": "024850cbf1668655c44e17f4d3e847180e78a39b",
+   "test": "test(=ssh::dial_tests::a_cached_conn_without_a_decision_is_abandoned_at_the_cached_bound) | test(=supervisor::tests::a_host_sleep_past_the_quic_idle_timeout_retires_only_the_dial_caches)",
+   "counts": {
+    "run": 2,
+    "passed": 2,
+    "failed": 0
+   },
+   "failing": [],
+   "spliced_sha256": "316ce4a954e2ea537ae23e55805cb687b5432f7ff37bdffd2e520e993d404452"
+  },
+  {
+   "label": "t13-12-D2.sleep",
+   "kind": "splice",
+   "run_id": "20261118-001917Z-62156-000000",
+   "verdict": "met",
+   "head": "024850cbf1668655c44e17f4d3e847180e78a39b",
+   "test": "test(=supervisor::tests::a_host_sleep_past_the_quic_idle_timeout_retires_only_the_dial_caches)",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-mesh supervisor::tests::a_host_sleep_past_the_quic_idle_timeout_retires_only_the_dial_caches"
+   ],
+   "first_issue": "crates/proxenos-mesh/src/supervisor.rs:13775",
+   "splice": "t13-12-D2",
+   "patch": "t13-12-D2.patch",
+   "spliced_sha256": "3554405a88f2a333ff99f716733c6e68185817cd9b93163834e6728d42b7f93b"
+  }
+ ]
+}

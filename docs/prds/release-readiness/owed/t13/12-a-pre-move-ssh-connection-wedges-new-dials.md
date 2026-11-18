@@ -1,10 +1,11 @@
 # owed/release-readiness/t13/12 — a pre-move ssh connection wedges new dials
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** moderate
 > **Owed-because:** cost
 > **Filed:** 2026-10-21 — release-readiness mesh-reconnect builder (t13/02's arm A6, a coffee-shop round trip on mac-dev); the slot was assigned by the release-readiness coordinator the same day
+> **Fixed:** PR #779, 056f4e6d, d33ac9e4, 13aebf0e and 625d097b (2026-10-29) — merged 85286b1a (2026-10-30); a cached connection that opens a stream but stays silent for `CACHED_ANSWER_TIMEOUT` (10 s) is abandoned and the same request falls through to a fresh dial, and a host sleep past QUIC's idle timeout retires the cached ssh and agent connections at wake; the close text, the repro the item asks for (arm 1b wedged on the pre-fix build after a lid sleep; arm 3d dialed in 0.2-2.3 s after a 184 s sleep, macOS only) and its residuals are T13d's (README); accepted without a new live repro (the arbiter, 2026-11-17). Pinned by `ssh::dial_tests::a_cached_conn_without_a_decision_is_abandoned_at_the_cached_bound` and `supervisor::tests::a_host_sleep_past_the_quic_idle_timeout_retires_only_the_dial_caches` (`proxenos-mesh`, feature `mesh`), proved to discriminate at main 024850cb (record T13s): splice S2 (`a9bc0439415786a7`, a silent exchange answers "timed out" instead of falling through) discriminate `20261118-001909Z-61619-000000` MET at `ssh.rs:2635`; splice D2 (`de0ff75936db0603`, the after-sleep retire never fires) `20261118-001917Z-62156-000000` MET at `supervisor.rs:13775`; each 1 selected / 1 failed; control `20261118-001720Z-38725-000000` VIOLATED, 2 selected / 2 passed. The pin shows the fresh dial attempted in the same request, not completed; a completed fresh dial is pinned for the open-failure shape only. Deviation: none.
 
 ## The gap
 

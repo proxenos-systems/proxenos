@@ -1,0 +1,12 @@
+prediction file builder: sha256 654a9c3f92469797145c48597a59bd9dacb7d5dd23ffb9ada0db415927c5869c
+table sha256 94ee79ccb393a25270286d85f18c9dee08d690b74ac3c1fc182bbe37878f3b46; polarity discriminate; suite discriminate-package; head 024850cbf1668655c44e17f4d3e847180e78a39b (from --head)
+OK   row 1 ctl-caps 20261118-001649Z-32809-000000 violated
+OK   row 2 ctl-kernel 20261118-001529Z-16753-000000 violated
+OK   row 3 t13-11-A.window 20261118-001815Z-51980-000000 met
+OK   row 4 t13-11-A.table 20261118-001822Z-53638-000000 met
+OK   row 5 t13-11-B.window 20261118-001825Z-53838-000000 met
+OK   row 6 t13-15-A.row 20261118-001900Z-60255-000000 met
+OK   row 7 t13-15-B.walk 20261118-001906Z-61003-000000 met
+run ids unique: 7 of 7
+SKIPPED --splice-log: the splice log was NOT compared (patch name, exit, hash)
+TOTAL rows=7 ok=7 DIFF=0 skipped-checks=1 splice-rows-caught=5 of 5 (rows declared uncaught: 0)

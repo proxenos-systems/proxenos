@@ -1,10 +1,11 @@
 # owed/release-readiness/t13/50 — `evidence.mjs verdicts`: the shortening's left boundary on escaped and Windows spellings
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** second-opinion
 > **Filed:** 2026-11-04 — #805's local round on its boundary fix (the fixer, `/code-review medium --fix`, findings 2, 3 and 5), filed owed by the arbiter's ruling rr-b20-record-7; number claimed from proxenos-cf
+> **Fixed:** PR #805, 4a56fa3c, 4c62063e, bdd50a89, 0329622c and 2af11440 (2026-11-04) — merged adb60fd0; candidate (b): `verdicts` shortens each string's decoded value, a root or home only as the value's whole leading path (at its start, after `panoptest:` or one `--flag=`), and refuses every other occurrence; so the Windows verbatim path and the `/var~` twin are refused, never shortened into another path, and a path spelled with JSON escapes is read decoded. NOT fixed, two accepted fail-closed shapes: a path right after a newline is refused, not shortened (rr-b20-record-9), and a short or generic local home refuses unrelated strings that contain it (rr-b20-record-12). This line supersedes the dated notes' filing as the class record. Pinned by `evidence.mjs --self-test`, proved to discriminate at main 024850cb (record T13s; suite `evidence-self-test`, generic parser, expect pass, so a splice reads VIOLATED; read from the raw log): splice E2 (`498c8a3f2940501b`, the raw token shortened, not the decoded value) `20261118-001226Z-59711-000000` VIOLATED ("still holds the local path"); E3 (`2212bed19ed061e8`, `/var` admitted before `/home/`) `20261118-001228Z-59993-000000` VIOLATED ("a named home inside a longer path was not refused"); E4 (`acd314e8342558e8`, the verbatim prefix admitted before a drive path) `20261118-001229Z-60441-000000` VIOLATED ("a Windows home behind the verbatim prefix was not refused"); each exit 1; control `20261118-001201Z-47178-000000` MET, exit 0.
 
 ## The gap
 

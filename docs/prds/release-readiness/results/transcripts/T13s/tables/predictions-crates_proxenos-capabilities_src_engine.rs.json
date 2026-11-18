@@ -1,0 +1,82 @@
+{
+ "rows": {
+  "ctl-caps": {
+   "verdict": "violated",
+   "counts": {
+    "run": 3,
+    "passed": 3,
+    "failed": 0
+   },
+   "failing": []
+  },
+  "ctl-kernel": {
+   "verdict": "violated",
+   "counts": {
+    "run": 5,
+    "passed": 5,
+    "failed": 0
+   },
+   "failing": []
+  },
+  "t13-11-A.window": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-kernel::integration recipe_dispatch::an_async_launch_mints_nothing_after_its_client_is_gone"
+   ],
+   "first_issue": "crates/proxenos-kernel/tests/integration/recipe_dispatch.rs:1020"
+  },
+  "t13-11-A.table": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-capabilities::integration session_seal_table::a_sealed_session_mints_nothing_on_any_path"
+   ],
+   "first_issue": "crates/proxenos-capabilities/tests/integration/session_seal_table.rs:217"
+  },
+  "t13-11-B.window": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-kernel::integration recipe_dispatch::an_async_launch_mints_nothing_after_its_client_is_gone"
+   ],
+   "first_issue": "crates/proxenos-kernel/tests/integration/recipe_dispatch.rs:1020"
+  },
+  "t13-15-A.row": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-capabilities::integration engine::a_session_close_revokes_every_root_past_a_failed_one"
+   ],
+   "first_issue": "crates/proxenos-capabilities/tests/integration/engine.rs:888"
+  },
+  "t13-15-B.walk": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-capabilities::integration engine::a_session_close_revokes_every_root_past_a_failed_walk"
+   ],
+   "first_issue": "crates/proxenos-capabilities/tests/integration/engine.rs:964"
+  }
+ }
+}

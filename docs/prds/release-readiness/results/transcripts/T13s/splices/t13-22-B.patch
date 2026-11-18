@@ -1,0 +1,16 @@
+diff --git a/crates/proxenos-kernel/src/recipe_launch.rs b/crates/proxenos-kernel/src/recipe_launch.rs
+index 1025842d..f798f045 100644
+--- a/crates/proxenos-kernel/src/recipe_launch.rs
++++ b/crates/proxenos-kernel/src/recipe_launch.rs
+@@ -632,11 +632,6 @@ pub async fn recipe_launch_until(
+     // Nor does a caller gone during the pre-issues start a create no one will
+     // hold (t13/22): its pre-issues are revoked first, as a failed create's are
+     // (with their own reason).
+-    if stop.is_stopped() {
+-        revoke_after_failed_create(kernel, &preissued, session_id, REVOKE_REASON_CALLER_GONE).await;
+-        stop.mark_ended();
+-        return Err(RecipeLaunchError::Stopped);
+-    }
+     let lifecycle_id_str = lifecycle.id.0.to_string();
+     let network_policy_id_str = network_policy.id.0.to_string();
+     let sandbox = match create_sandbox_in_process(

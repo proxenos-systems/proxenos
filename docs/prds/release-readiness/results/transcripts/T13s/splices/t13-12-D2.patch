@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-mesh/src/supervisor.rs b/crates/proxenos-mesh/src/supervisor.rs
+index 44e68b2b..43ca685f 100644
+--- a/crates/proxenos-mesh/src/supervisor.rs
++++ b/crates/proxenos-mesh/src/supervisor.rs
+@@ -4298,7 +4298,7 @@ impl SupervisorCore {
+     /// arm falls through to a fresh dial
+     /// (`a_cached_conn_the_peer_closed_falls_through_although_heard`).
+     fn retire_dial_caches_after_sleep(&mut self, slept: Duration) {
+-        if slept <= QUIC_MAX_IDLE {
++        if slept <= Duration::MAX {
+             return;
+         }
+         let retired: Vec<(ConnKey, &'static [u8])> = self

@@ -1,0 +1,18 @@
+diff --git a/crates/proxenos-mesh/src/ssh.rs b/crates/proxenos-mesh/src/ssh.rs
+index 4caed245..7276d8e4 100644
+--- a/crates/proxenos-mesh/src/ssh.rs
++++ b/crates/proxenos-mesh/src/ssh.rs
+@@ -928,11 +928,11 @@ async fn cached_exchange(
+             stream.reset();
+             Some(Err(A2aCallError::Unreachable(e.to_string())))
+         }
+-        Waited::Done(Err(_)) | Waited::Silent => {
++        Waited::Done(Err(_)) => {
+             stream.reset();
+             None
+         }
+-        Waited::Unanswered => {
++        Waited::Silent | Waited::Unanswered => {
+             stream.reset();
+             Some(Err(A2aCallError::Unreachable(
+                 "ssh decision timed out".into(),

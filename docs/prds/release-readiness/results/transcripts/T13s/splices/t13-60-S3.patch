@@ -1,0 +1,13 @@
+diff --git a/app/src-tauri/tauri.conf.json b/app/src-tauri/tauri.conf.json
+index e9746759..a50b5d2d 100644
+--- a/app/src-tauri/tauri.conf.json
++++ b/app/src-tauri/tauri.conf.json
+@@ -44,7 +44,7 @@
+       "endpoints": [
+         "https://github.com/proxenos-systems/proxenos/releases/latest/download/latest.json"
+       ],
+-      "requireSignedVersion": true
++      "requireSignedVersion": false
+     }
+   }
+ }
