@@ -54,7 +54,7 @@ use proxenos_mesh_cert::{
     RelayEntry, assemble_cert_from_signing_bytes, assemble_grant_record, assemble_grant_set,
     assemble_snapshot_from_signing_bytes, external_cert_signing_bytes,
     external_snapshot_signing_bytes, grant_record_signing_bytes, grant_set_signing_bytes,
-    relay_entry_input_error, resolve_grant_profile,
+    relay_set_input_errors, resolve_grant_profile,
 };
 
 /// Success.
@@ -72,9 +72,8 @@ pub const PXM_ERR_BAD_CERT_BYTES: i32 = 4;
 /// An error the marshaling layer did not expect from the crate — a shim bug
 /// (or a crate API change the shim missed), never a caller error.
 pub const PXM_ERR_INTERNAL: i32 = 5;
-/// A relay entry failed the crate's mint-time validation (the relay input
-/// rule, `relay_entry_input_error`; unique names; URL uniqueness after
-/// parse). byzantion/5.2.
+/// A relay entry failed the crate's mint-time validation (the relay set
+/// rule, `relay_set_input_errors`). byzantion/5.2.
 pub const PXM_ERR_INVALID_RELAY_ENTRY: i32 = 6;
 /// Signing bytes handed to an assembler do not start with the expected
 /// domain label — a stale or cross-typed signer output. byzantion/5.2.
@@ -410,8 +409,8 @@ unsafe fn snapshot_signing_bytes_impl(
             }
         }
         // The relay set as three parallel string columns (byzantion/5.2).
-        // Marshaling only: roles are force-stamped and every canonical-form
-        // rule enforced by the crate; an empty region string = unspecified.
+        // Marshaling only: the crate stamps the roles and applies the relay
+        // set rule; an empty region string = unspecified.
         let names = arg_string_column(relay_name_ptrs, relay_name_lens, relay_count)?;
         let urls = arg_string_column(relay_url_ptrs, relay_url_lens, relay_count)?;
         let regions = arg_string_column(relay_region_ptrs, relay_region_lens, relay_count)?;
@@ -1195,53 +1194,79 @@ pub unsafe extern "C" fn pxm_assemble_grant_set_v1(
     }
 }
 
-// --- the relay input rule (release-readiness rr-relay-inputs) ---------------
+// --- the relay set rule (release-readiness rr-relay-inputs) -----------------
 
-/// Check one relay entry against the crate's mint input rule
-/// (`proxenos_mesh_cert::relay_entry_input_error`, the ONE rule every door
-/// applies): `name` and a non-empty `region` in the grant-id grammar, `url`
-/// in its canonical spelling. The phone's request decode calls this before
-/// the approval screen, so the doors refuse the same inputs by construction
-/// and a refused entry never reaches a person or the signing step.
+/// Check a relay set against the crate's mint rule
+/// (`proxenos_mesh_cert::relay_set_input_errors`, the ONE rule every door
+/// applies), given as three parallel string columns like
+/// [`pxm_external_snapshot_signing_bytes`]'s. The phone's request decode calls
+/// this before the approval screen, so the doors refuse the same sets by
+/// construction and a refused entry never reaches a person or the signing
+/// step.
 ///
-/// On `PXM_OK` the out-buffer is the crate's refusal reason as UTF-8, EMPTY
-/// when the entry passes; it never carries the input's own text. Release it
-/// with [`pxm_buf_free`] either way. `PXM_ERR_INVALID_ARGUMENT` (out-params
-/// untouched) means a NULL pointer or a string that is not UTF-8.
+/// On `PXM_OK`: `*out_position` is the first refused entry's 1-based position
+/// and the out-buffer the crate's reason as UTF-8, which never carries an
+/// entry's text; when the set passes, `*out_position` is 0 and the buffer
+/// EMPTY. Release the buffer with [`pxm_buf_free`] either way.
+/// `PXM_ERR_INVALID_ARGUMENT` (out-params untouched) means a NULL pointer or a
+/// string that is not UTF-8.
 ///
 /// # Safety
 ///
-/// Every `(ptr, len)` input must satisfy the header's buffer contract (valid
-/// for `len` bytes; `len == 0` permits NULL); strings are UTF-8 without a NUL
-/// terminator; `out_ptr`/`out_len` must be valid for writes.
+/// The columns satisfy [`pxm_external_snapshot_signing_bytes`]'s relay-column
+/// contract; `out_position`, `out_ptr` and `out_len` must be valid for writes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pxm_relay_entry_input_error(
-    name_utf8: *const u8,
-    name_len: usize,
-    url_utf8: *const u8,
-    url_len: usize,
-    region_utf8: *const u8,
-    region_len: usize,
+#[allow(clippy::too_many_arguments)] // three columns, as the snapshot export
+pub unsafe extern "C" fn pxm_relay_set_input_error(
+    relay_name_ptrs: *const *const u8,
+    relay_name_lens: *const usize,
+    relay_url_ptrs: *const *const u8,
+    relay_url_lens: *const usize,
+    relay_region_ptrs: *const *const u8,
+    relay_region_lens: *const usize,
+    relay_count: usize,
+    out_position: *mut usize,
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
 ) -> i32 {
-    // SAFETY: every arg_*/write_out call forwards this function's caller
-    // contract.
+    if out_position.is_null() || out_ptr.is_null() || out_len.is_null() {
+        return PXM_ERR_INVALID_ARGUMENT;
+    }
+    // SAFETY: every arg_*/write_out call and the position write forward this
+    // function's caller contract.
     unsafe {
-        let name = match arg_string(name_utf8, name_len) {
-            Ok(value) => value,
+        let names = match arg_string_column(relay_name_ptrs, relay_name_lens, relay_count) {
+            Ok(column) => column,
             Err(code) => return code,
         };
-        let url = match arg_string(url_utf8, url_len) {
-            Ok(value) => value,
+        let urls = match arg_string_column(relay_url_ptrs, relay_url_lens, relay_count) {
+            Ok(column) => column,
             Err(code) => return code,
         };
-        let region = match arg_string(region_utf8, region_len) {
-            Ok(value) => value,
+        let regions = match arg_string_column(relay_region_ptrs, relay_region_lens, relay_count) {
+            Ok(column) => column,
             Err(code) => return code,
         };
-        let reason = relay_entry_input_error(&name, &url, &region).unwrap_or_default();
-        write_out(reason.into_bytes(), out_ptr, out_len)
+        let relays: Vec<RelayEntry> = names
+            .into_iter()
+            .zip(urls)
+            .zip(regions)
+            .map(|((name, url), region)| RelayEntry {
+                name,
+                url,
+                roles: 0,
+                region,
+            })
+            .collect();
+        let (position, reason) = relay_set_input_errors(&relays)
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        let code = write_out(reason.into_bytes(), out_ptr, out_len);
+        if code == PXM_OK {
+            *out_position = position;
+        }
+        code
     }
 }
 
@@ -2313,33 +2338,42 @@ mod tests {
         };
         assert_eq!(code, PXM_ERR_SIGNING_BYTES_LABEL);
     }
-    /// Drive the relay-input entry point exactly as the Swift caller does.
-    fn relay_input_via_abi(name: &str, url: &str, region: &str) -> String {
+    /// Drive the relay-set entry point exactly as the Swift caller does.
+    fn relay_set_via_abi(relays: &[(&str, &str, &str)]) -> (usize, String) {
+        let name_ptrs: Vec<*const u8> = relays.iter().map(|r| r.0.as_ptr()).collect();
+        let name_lens: Vec<usize> = relays.iter().map(|r| r.0.len()).collect();
+        let url_ptrs: Vec<*const u8> = relays.iter().map(|r| r.1.as_ptr()).collect();
+        let url_lens: Vec<usize> = relays.iter().map(|r| r.1.len()).collect();
+        let region_ptrs: Vec<*const u8> = relays.iter().map(|r| r.2.as_ptr()).collect();
+        let region_lens: Vec<usize> = relays.iter().map(|r| r.2.len()).collect();
+        let mut position = usize::MAX;
         let mut out_ptr = std::ptr::null_mut();
         let mut out_len = 0usize;
         // SAFETY: every buffer outlives the call; out-params are valid.
         let code = unsafe {
-            pxm_relay_entry_input_error(
-                name.as_ptr(),
-                name.len(),
-                url.as_ptr(),
-                url.len(),
-                region.as_ptr(),
-                region.len(),
+            pxm_relay_set_input_error(
+                name_ptrs.as_ptr(),
+                name_lens.as_ptr(),
+                url_ptrs.as_ptr(),
+                url_lens.as_ptr(),
+                region_ptrs.as_ptr(),
+                region_lens.as_ptr(),
+                relays.len(),
+                &mut position,
                 &mut out_ptr,
                 &mut out_len,
             )
         };
         assert_eq!(code, PXM_OK);
-        String::from_utf8(take(out_ptr, out_len)).unwrap()
+        (position, String::from_utf8(take(out_ptr, out_len)).unwrap())
     }
 
-    /// The export IS the crate's rule: every installed relay passes (an
-    /// empty reason), and every refusal is the crate's own text, byte for
-    /// byte.
+    /// The export IS the crate's set rule: installed relays pass (position 0,
+    /// an empty reason), and every refusal is the crate's first one, position
+    /// and text, byte for byte.
     #[test]
-    fn relay_input_export_is_the_crates_rule() {
-        for (name, url, region) in [
+    fn relay_set_export_is_the_crates_rule() {
+        let installed = [
             ("fsn1", "https://fsn1.relay.proxenos.systems", "eu-fsn1"),
             ("hel1", "https://hel1.relay.proxenos.systems", "eu-hel1"),
             (
@@ -2347,14 +2381,15 @@ mod tests {
                 "https://usw1-1.relay.beta.proxenos.systems",
                 "us-west",
             ),
-            ("fsn1", "https://fsn1.relay.proxenos.systems", ""),
-        ] {
-            assert_eq!(relay_input_via_abi(name, url, region), "", "{name} {url}");
-        }
-        for (name, url, region) in [
+        ];
+        assert_eq!(relay_set_via_abi(&installed), (0, String::new()));
+        assert_eq!(relay_set_via_abi(&[]), (0, String::new()));
+        let hel1 = ("hel1", "https://hel1.relay.proxenos.systems", "");
+        for refused in [
             ("fsn1", "https://fsn1.relay.pr\u{43e}xenos.systems", ""),
             ("fsn1", "https://fsn1.relay.prox\u{200b}enos.systems", ""),
             ("fsn1", "https://FSN1.relay.proxenos.systems", ""),
+            ("fsn1", "https://ho\"st.example", ""),
             ("f\u{455}n1", "https://fsn1.relay.proxenos.systems", ""),
             (
                 "fsn1",
@@ -2362,29 +2397,72 @@ mod tests {
                 "eu\u{2011}fsn1",
             ),
             ("", "https://fsn1.relay.proxenos.systems", ""),
+            ("hel1", "https://fsn1.relay.proxenos.systems", ""),
+            ("fsn1", "https://hel1.relay.proxenos.systems/", ""),
         ] {
-            let got = relay_input_via_abi(name, url, region);
-            let want = relay_entry_input_error(name, url, region).expect("the crate refuses it");
-            assert_eq!(got, want, "{name:?} {url:?} {region:?}");
+            let set = [hel1, refused];
+            let entries: Vec<RelayEntry> = set
+                .iter()
+                .map(|&(name, url, region)| RelayEntry {
+                    name: name.into(),
+                    url: url.into(),
+                    roles: 0,
+                    region: region.into(),
+                })
+                .collect();
+            let want = relay_set_input_errors(&entries)
+                .into_iter()
+                .next()
+                .expect("the crate refuses it");
+            assert_eq!(want.0, 2, "{refused:?}");
+            assert_eq!(relay_set_via_abi(&set), want, "{refused:?}");
         }
     }
 
-    /// A string that is not UTF-8 is an argument error, out-params untouched.
+    /// A string that is not UTF-8, or a NULL out-param, is an argument error,
+    /// out-params untouched.
     #[test]
-    fn relay_input_export_refuses_non_utf8() {
+    fn relay_set_export_refuses_bad_arguments() {
         let bad = [0xffu8, 0xfe];
         let url = "https://fsn1.relay.proxenos.systems";
+        let empty = "";
+        let (name_ptrs, name_lens) = ([bad.as_ptr()], [bad.len()]);
+        let (url_ptrs, url_lens) = ([url.as_ptr()], [url.len()]);
+        let (region_ptrs, region_lens) = ([empty.as_ptr()], [0usize]);
+        let mut position = 7usize;
         let mut out_ptr = std::ptr::null_mut();
         let mut out_len = 7usize;
         // SAFETY: every buffer outlives the call; out-params are valid.
         let code = unsafe {
-            pxm_relay_entry_input_error(
-                bad.as_ptr(),
-                bad.len(),
-                url.as_ptr(),
-                url.len(),
-                std::ptr::null(),
-                0,
+            pxm_relay_set_input_error(
+                name_ptrs.as_ptr(),
+                name_lens.as_ptr(),
+                url_ptrs.as_ptr(),
+                url_lens.as_ptr(),
+                region_ptrs.as_ptr(),
+                region_lens.as_ptr(),
+                1,
+                &mut position,
+                &mut out_ptr,
+                &mut out_len,
+            )
+        };
+        assert_eq!(code, PXM_ERR_INVALID_ARGUMENT);
+        assert!(out_ptr.is_null());
+        assert_eq!((position, out_len), (7, 7));
+        let name = "fsn1";
+        let (name_ptrs, name_lens) = ([name.as_ptr()], [name.len()]);
+        // SAFETY: as above, with a NULL position out-param.
+        let code = unsafe {
+            pxm_relay_set_input_error(
+                name_ptrs.as_ptr(),
+                name_lens.as_ptr(),
+                url_ptrs.as_ptr(),
+                url_lens.as_ptr(),
+                region_ptrs.as_ptr(),
+                region_lens.as_ptr(),
+                1,
+                std::ptr::null_mut(),
                 &mut out_ptr,
                 &mut out_len,
             )

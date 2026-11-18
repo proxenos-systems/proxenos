@@ -1280,7 +1280,7 @@ struct RequestVersionTable {
                 relayCase(
                     #"{"name": "r", "url": "https://a.example.com"}, "#
                         + #"{"name": "r", "url": "https://b.example.com"}"#),
-                .duplicateRelayName("r")
+                .badRelayEntry(2, "name repeats relay entry 1")
             ),
             // The two canonical spellings of one bare host (an uppercase
             // host or `:443` is now refused by its spelling first).
@@ -1288,7 +1288,7 @@ struct RequestVersionTable {
                 relayCase(
                     #"{"name": "a", "url": "https://r.example.com"}, "#
                         + #"{"name": "b", "url": "https://r.example.com/"}"#),
-                .duplicateRelayURL("b")
+                .badRelayEntry(2, "url repeats relay entry 1 after parse")
             ),
         ]
         for (json, expected) in cases {
@@ -1415,6 +1415,40 @@ struct RelayInputRule {
         #expect(throws: CeremonyRequestError.badRelayEntry(1, reason)) {
             _ = try decode(refused + ", " + Self.hel1)
         }
+    }
+
+    /// The set rule is mint's: a duplicate is named by its own position and
+    /// the one it repeats, FIRST or LAST; a host that is not a DNS name or an
+    /// IPv4 address is refused with no suggestion; and `/a` and `/%61`, which
+    /// mint signs as two relays, decode as two.
+    @Test func theSetRuleIsMints() throws {
+        let west = #"{"name": "west", "url": "https://a.example.com"}"#
+        let cases: [(relays: String, position: Int, reason: String)] = [
+            (
+                west + ", " + Self.hel1 + #", {"name": "west", "url": "https://b.example.com"}"#,
+                3, "name repeats relay entry 1"
+            ),
+            (
+                west + #", {"name": "east", "url": "https://a.example.com/"}, "# + Self.hel1,
+                2, "url repeats relay entry 1 after parse"
+            ),
+            (
+                #"{"name": "r", "url": "https://ho\"st.example"}, "# + Self.hel1,
+                1,
+                "url: host is not a DNS name (lowercase letters, digits and hyphens in "
+                    + "dot-separated labels) or an IPv4 address"
+            ),
+        ]
+        for (relays, position, reason) in cases {
+            #expect(
+                throws: CeremonyRequestError.badRelayEntry(position, reason), "case: \(relays)"
+            ) { _ = try decode(relays) }
+        }
+        let distinct = try decode(
+            #"{"name": "one", "url": "https://r.example.com/a"}, "#
+                + #"{"name": "two", "url": "https://r.example.com/%61"}"#)
+        #expect(
+            distinct.relays.map(\.url) == ["https://r.example.com/a", "https://r.example.com/%61"])
     }
 
     /// The presented refusal is ASCII and carries none of the refused

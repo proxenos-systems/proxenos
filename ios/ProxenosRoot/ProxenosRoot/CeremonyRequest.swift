@@ -196,7 +196,7 @@ struct CeremonyRequest: Equatable {
     /// conceded metadata envelope. Authorization + service metadata, never
     /// a mesh peer. `name` is the stable human handle (the diff/selection
     /// key); `url` is the enforcement key (canonical https, already in its
-    /// canonical spelling — the decode runs mint's own input rule through
+    /// canonical spelling — the decode runs mint's own set rule through
     /// the shim); `region` is advisory display/grouping, optional.
     struct Relay: Codable, Equatable, Identifiable {
         let name: String
@@ -209,32 +209,6 @@ struct CeremonyRequest: Equatable {
             self.name = name
             self.url = url
             self.region = region
-        }
-
-        /// The mint rules, mirrored on-phone (the ADR 0019 canonical-form
-        /// rider): parseable https URL, non-empty host, no trailing dot, no
-        /// userinfo/query/fragment. Returns the normalized form (lowercased
-        /// host, default port dropped, empty path = "/") — the uniqueness
-        /// key, approximating the crate's parsed-URL equality; the crate
-        /// re-validates authoritatively at mint.
-        func normalizedURL() throws -> String {
-            guard let components = URLComponents(string: url),
-                components.scheme?.lowercased() == "https",
-                let host = components.host, !host.isEmpty
-            else {
-                throw CeremonyRequestError.badRelayURL(name)
-            }
-            guard !host.hasSuffix(".") else {
-                throw CeremonyRequestError.badRelayURL(name)
-            }
-            guard components.user == nil, components.password == nil,
-                components.query == nil, components.fragment == nil
-            else {
-                throw CeremonyRequestError.badRelayURL(name)
-            }
-            let port = components.port.flatMap { $0 == 443 ? nil : ":\($0)" } ?? ""
-            let path = components.path.isEmpty ? "/" : components.path
-            return "https://\(host.lowercased())\(port)\(path)"
         }
     }
 
@@ -734,28 +708,12 @@ extension CeremonyRequest: Codable {
         guard let relays = try container.decodeIfPresent([Relay].self, forKey: .relays) else {
             throw CeremonyRequestError.missingRelays
         }
-        // Mint's own input rule first, so this door refuses what mint
+        // Mint's own set rule, so this door refuses exactly what mint
         // refuses; a refused entry is named by position, never by its text.
-        for (index, relay) in relays.enumerated() {
-            if let reason = try MeshCertFFI.relayEntryInputError(
-                name: relay.name, url: relay.url, region: relay.region ?? "")
-            {
-                throw CeremonyRequestError.badRelayEntry(index + 1, reason)
-            }
-        }
-        var relayNames = Set<String>()
-        var relayURLs = Set<String>()
-        for relay in relays {
-            guard !relay.name.isEmpty else {
-                throw CeremonyRequestError.badRelayName
-            }
-            guard relayNames.insert(relay.name).inserted else {
-                throw CeremonyRequestError.duplicateRelayName(relay.name)
-            }
-            let normalized = try relay.normalizedURL()
-            guard relayURLs.insert(normalized).inserted else {
-                throw CeremonyRequestError.duplicateRelayURL(relay.name)
-            }
+        if let refusal = try MeshCertFFI.relaySetInputError(
+            relays.map { FFIRelay(name: $0.name, url: $0.url, region: $0.region ?? "") })
+        {
+            throw CeremonyRequestError.badRelayEntry(refusal.position, refusal.reason)
         }
         // `grants` is REQUIRED (v5): a missing key is a stale v4 composer,
         // refused loudly — never read as "the plane untouched" (which is a
@@ -1526,12 +1484,8 @@ enum CeremonyRequestError: Error, LocalizedError, Equatable {
     case capabilityEqualsEndpoint(String)
     case duplicateCapabilityKey(String)
     case missingRelays
-    case badRelayName
-    case badRelayURL(String)
     /// `(position, reason)`: the 1-based entry and mint's own refusal.
     case badRelayEntry(Int, String)
-    case duplicateRelayName(String)
-    case duplicateRelayURL(String)
 
     // --- the v5 grant block (gortyn/1.1 Chunk E) ---
     case missingGrants
@@ -1631,17 +1585,8 @@ enum CeremonyRequestError: Error, LocalizedError, Equatable {
             return "The request carries no relays key — version "
                 + "\(CeremonyRequest.supportedVersion) requires it (an EMPTY list is the "
                 + "explicit LAN-only posture; a missing key is a stale composer)."
-        case .badRelayName:
-            return "A relay entry has an empty name."
-        case .badRelayURL(let name):
-            return "Relay “\(name)” has a malformed URL — expected a canonical https URL "
-                + "(non-empty host, no trailing dot, no userinfo/query/fragment)."
         case .badRelayEntry(let position, let reason):
             return "Relay entry \(position) is refused: \(reason)."
-        case .duplicateRelayName(let name):
-            return "Relay name “\(name)” appears more than once."
-        case .duplicateRelayURL(let name):
-            return "Relay “\(name)” repeats another relay's URL."
         case .missingGrants:
             return "The request carries no grants key — version "
                 + "\(CeremonyRequest.supportedVersion) requires it (a ceremony that "

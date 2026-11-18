@@ -49,9 +49,8 @@ extern "C" {
 #define PXM_ERR_BAD_CERT_BYTES 4
 /* An error the marshaling layer did not expect — a shim bug, not yours. */
 #define PXM_ERR_INTERNAL 5
-/* A relay entry failed the crate's mint-time validation: the relay input
- * rule (pxm_relay_entry_input_error), unique names, URL uniqueness after
- * parse. byzantion/5.2. */
+/* A relay entry failed the crate's mint-time validation: the relay set rule
+ * (pxm_relay_set_input_error). byzantion/5.2. */
 #define PXM_ERR_INVALID_RELAY_ENTRY 6
 /* Signing bytes handed to an assembler do not start with the expected
  * domain label — a stale or cross-typed signer output. byzantion/5.2. */
@@ -332,19 +331,22 @@ int32_t pxm_assemble_grant_set_v1(
     const uint8_t *sig64, size_t sig64_len,
     uint8_t **out_ptr, size_t *out_len);
 
-/* Check one relay entry against the crate's mint input rule
- * (proxenos_mesh_cert::relay_entry_input_error, the ONE rule every door
- * applies): name and a non-empty region in the grant-id grammar, url in its
- * canonical spelling. The request decode calls this before the approval
- * screen. On PXM_OK the out-buffer is the crate's refusal reason as UTF-8,
- * EMPTY when the entry passes; it never carries the input's own text.
- * Release it with pxm_buf_free either way. PXM_ERR_INVALID_ARGUMENT (out
- * params untouched): a NULL pointer or a string that is not UTF-8. An empty
- * region string = unspecified. */
-int32_t pxm_relay_entry_input_error(
-    const uint8_t *name_utf8, size_t name_len,
-    const uint8_t *url_utf8, size_t url_len,
-    const uint8_t *region_utf8, size_t region_len,
+/* Check a relay set against the crate's mint rule
+ * (proxenos_mesh_cert::relay_set_input_errors, the ONE rule every door
+ * applies), as three parallel string columns like
+ * pxm_external_snapshot_signing_bytes's. The request decode calls this
+ * before the approval screen. On PXM_OK *out_position is the first refused
+ * entry's 1-based position and the out-buffer the crate's reason as UTF-8,
+ * which never carries an entry's text; when the set passes, *out_position is
+ * 0 and the buffer EMPTY. Release the buffer with pxm_buf_free either way.
+ * PXM_ERR_INVALID_ARGUMENT (out params untouched): a NULL pointer or a
+ * string that is not UTF-8. An empty region string = unspecified. */
+int32_t pxm_relay_set_input_error(
+    const uint8_t *const *relay_name_ptrs, const size_t *relay_name_lens,
+    const uint8_t *const *relay_url_ptrs, const size_t *relay_url_lens,
+    const uint8_t *const *relay_region_ptrs, const size_t *relay_region_lens,
+    size_t relay_count,
+    size_t *out_position,
     uint8_t **out_ptr, size_t *out_len);
 
 /* Release a pxm_* out-buffer. NULL ptr is a no-op; (ptr, len) must be
