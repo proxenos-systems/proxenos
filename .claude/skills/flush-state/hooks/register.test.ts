@@ -1,35 +1,44 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 //
-// The guard in register.ts: after /flushcompact, the next /compact runs only
-// when the flush ended with FLUSHED and the named file was written after the
-// command was sent.  Run with:
+// register.ts's wiring: what /flushcompact queues, which compaction is
+// judged, and what reaches the summarizer.  The two decisions themselves
+// (the report line, the file's time) are guard.test.ts, which CI runs; this
+// needs the engine's test kit and runs locally:
 //   claude plugin test .claude/skills/flush-state
 
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 
-const SENT = 1_800_000_000_000
+// When the flush turn starts.
+const START = 1_800_000_000_000
 const STATE = '/work/state.md'
+// register.ts's QUEUE_DELAY_MS.
+const QUEUE_DELAY_MS = 50
 
 type Engine = {
   mtimeMs?: number
-  kind?: 'file' | 'dir' | 'other'
   isMissing?: boolean
 }
 
-// Each hook here stands for the engine beneath the plugin. It returns what the
-// engine was asked: the paths stat'ed, the commands queued, the compactions
-// that reached core.
-const engine = (on: any, { mtimeMs = SENT + 5000, kind = 'file', isMissing = false }: Engine = {}) => {
-  const seen = { stats: [] as string[], commands: [] as string[], compactions: 0 }
+type Message = { role: 'user' | 'assistant'; text: string; toolUses: [] }
+
+// Each hook here stands for the engine beneath the plugin, and records what
+// the plugin asked of it: the paths stat'ed, the commands queued, and the
+// instructions of each compaction that reached core.
+const engine = (on: any, { mtimeMs = START + 5000, isMissing = false }: Engine = {}) => {
+  const clock = mock.clock(on, { now: START })
+  const seen = {
+    clock,
+    stats: [] as string[],
+    commands: [] as { command: string; args?: string }[],
+    compactions: [] as (string | undefined)[],
+  }
   on('command.register', () => ({ value: { command: 'flushcompact' } }))
-  on('clock.now', () => ({ value: SENT }))
-  on('clock.after', () => ({ value: undefined }))
   on('ui.toast', () => ({ value: undefined }))
   on('session.start', (_: unknown, e: any) => ({ cwd: e.cwd }))
-  on('session.cwd', () => ({ value: '/work' }))
+  on('turn.start', (_: unknown, e: any) => ({ turnId: e.turnId }))
   on('command.run', (_: unknown, e: any) => {
-    seen.commands.push(e.command)
+    seen.commands.push({ command: e.command, args: e.args })
 
     return {}
   })
@@ -37,10 +46,10 @@ const engine = (on: any, { mtimeMs = SENT + 5000, kind = 'file', isMissing = fal
     seen.stats.push(e.path)
     if (isMissing) throw new Error('ENOENT')
 
-    return { value: { kind, size: 10, mtimeMs, isLink: false } }
+    return { value: { kind: 'file', size: 10, mtimeMs, isLink: false } }
   })
-  on('session.compact', () => {
-    seen.compactions += 1
+  on('session.compact', (_: unknown, e: any) => {
+    seen.compactions.push(e.instructions)
 
     return { messages: [{ role: 'user', text: 'the summary', toolUses: [] }] }
   })
@@ -48,38 +57,61 @@ const engine = (on: any, { mtimeMs = SENT + 5000, kind = 'file', isMissing = fal
   return seen
 }
 
-const reply = (text: string) => [
-  { role: 'user', text: 'earlier', toolUses: [] },
-  { role: 'assistant', text, toolUses: [] },
+const user = (text: string): Message => ({ role: 'user', text, toolUses: [] })
+const assistant = (text: string): Message => ({ role: 'assistant', text, toolUses: [] })
+// The transcript at a queued compaction: the flush row that send N's tag
+// rode in on, then the flush turn's reply.
+const flushed = (send: number, reply: string): Message[] => [
+  user(`<command-name>/flush-state</command-name><command-args>[flushcompact ${send}]</command-args>`),
+  assistant(reply),
 ]
 
-const start = ($: any) => $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
-const send = ($: any) => $.command.run({ command: 'flushcompact' })
-const compact = ($: any, text: string, trigger = 'manual') =>
-  $.session.compact({ trigger, messages: reply(text) })
+const start = async ($: any) => {
+  await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+  await $.turn.start({ text: '', turnId: 'flush' })
+}
+const send = ($: any, args = '') => $.command.run({ command: 'flushcompact', args })
+const compact = ($: any, instructions: string | undefined, messages: Message[], trigger = 'manual') =>
+  $.session.compact({ trigger, instructions, messages: [user('earlier'), ...messages] })
 
-test('a flush that wrote its block lets the compaction run', async ($, on) => {
+test('the command queues the flush, then the compaction, both tagged, from a timer', async ($, on) => {
   const seen = engine(on)
   await start($)
-  await send($)
+  await send($, 'keep the review ids')
 
-  const result = await compact($, `state.md, STATE BEFORE COMPACT 10:00\nFLUSHED: ${STATE}`)
+  // The runs are made from `$.clock.after`: the engine refuses `$.command.run`
+  // inside a `command.run` hook.  "One `clock.after` dispatch: `fn` runs when
+  // it resolves, and never when a hook refuses it" (the API's types), so the
+  // runs below prove the timer fired, and none are made before it does.
+  expect(seen.commands).toEqual([])
+  await seen.clock.advance(QUEUE_DELAY_MS)
+
+  expect(seen.commands).toEqual([
+    { command: 'flush-state', args: '[flushcompact 1]' },
+    { command: 'compact', args: '[flushcompact 1] keep the review ids' },
+  ])
+})
+
+test('a flush that wrote its block lets the compaction run, the tag taken off', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+  await send($, 'keep the review ids')
+
+  const result = await compact($, '[flushcompact 1] keep the review ids', flushed(1, `RESUME HERE\nFLUSHED: ${STATE}`))
 
   expect(result.skip).toBe(undefined)
-  expect(seen.compactions).toBe(1)
+  expect(seen.compactions).toEqual(['keep the review ids'])
   expect(seen.stats).toEqual([STATE])
 })
 
-test('the command queues the flush, then the compaction', async ($, on) => {
+test('with no extra instructions, nothing but the tag, the summarizer gets none', async ($, on) => {
   const seen = engine(on)
   await start($)
   await send($)
-  // The two runs are made from a timer, after the command's own hook answers.
-  for (let tries = 0; tries < 50 && seen.commands.length < 2; tries++) {
-    await new Promise(resolve => setTimeout(resolve, 10))
-  }
 
-  expect(seen.commands).toEqual(['flush-state', 'compact'])
+  await compact($, '[flushcompact 1]', flushed(1, `FLUSHED: ${STATE}`))
+
+  expect(seen.compactions).toEqual([undefined])
 })
 
 test('NOT FLUSHED skips the compaction and says why', async ($, on) => {
@@ -87,10 +119,11 @@ test('NOT FLUSHED skips the compaction and says why', async ($, on) => {
   await start($)
   await send($)
 
-  const result = await compact($, 'NOT FLUSHED: the kickoff names no state file')
+  const result = await compact($, '[flushcompact 1]', flushed(1, 'NOT FLUSHED: the kickoff names no state file'))
 
   expect(result.skip).toMatch(/wrote nothing \(the kickoff names no state file\)/)
-  expect(seen.compactions).toBe(0)
+  expect(result.skip).toMatch(/\/compact compacts anyway/)
+  expect(seen.compactions).toEqual([])
 })
 
 test('a reply with no report line skips the compaction', async ($, on) => {
@@ -98,111 +131,97 @@ test('a reply with no report line skips the compaction', async ($, on) => {
   await start($)
   await send($)
 
-  const result = await compact($, 'I was interrupted before writing anything.')
+  const result = await compact($, '[flushcompact 1]', flushed(1, 'I was interrupted before writing anything.'))
 
   expect(result.skip).toMatch(/did not end with a FLUSHED line/)
-  expect(seen.compactions).toBe(0)
+  expect(seen.compactions).toEqual([])
 })
 
-test('FLUSHED for a file not written since the command skips the compaction', async ($, on) => {
-  const seen = engine(on, { mtimeMs: SENT - 60_000 })
+test('a file last written before the flush turn skips the compaction', async ($, on) => {
+  const seen = engine(on, { mtimeMs: START - 60_000 })
   await start($)
   await send($)
 
-  const result = await compact($, `FLUSHED: ${STATE}`)
+  const result = await compact($, '[flushcompact 1]', flushed(1, `FLUSHED: ${STATE}`))
 
-  expect(result.skip).toMatch(/was not written after the command was sent/)
-  expect(seen.compactions).toBe(0)
+  expect(result.skip).toMatch(/was not written during the flush/)
+  expect(seen.compactions).toEqual([])
 })
 
-test('a write stamped just before the command, within coarse-timestamp slack, counts', async ($, on) => {
-  const seen = engine(on, { mtimeMs: SENT - 1500 })
+test('the file is judged against the latest main-loop turn, not a subagent turn', async ($, on) => {
+  // Written during the flush turn, before a subagent's turn began.
+  const seen = engine(on, { mtimeMs: START + 5000 })
   await start($)
   await send($)
+  await seen.clock.advance(60_000)
+  await $.turn.start({ text: 'look', turnId: 'sub', agentId: 'a1' })
 
-  const result = await compact($, `FLUSHED: ${STATE}`)
+  const result = await compact($, '[flushcompact 1]', flushed(1, `FLUSHED: ${STATE}`))
 
   expect(result.skip).toBe(undefined)
-  expect(seen.compactions).toBe(1)
+  expect(seen.compactions).toHaveLength(1)
 })
 
-test('FLUSHED for a missing file, or a directory, skips the compaction', async ($, on) => {
+test('a missing file skips the compaction', async ($, on) => {
   const seen = engine(on, { isMissing: true })
   await start($)
   await send($)
 
-  const result = await compact($, `FLUSHED: ${STATE}`)
+  const result = await compact($, '[flushcompact 1]', flushed(1, `FLUSHED: ${STATE}`))
 
   expect(result.skip).toMatch(/is not a readable file/)
-  expect(seen.compactions).toBe(0)
+  expect(seen.compactions).toEqual([])
 })
 
-test('a directory is not a state file', async ($, on) => {
-  const seen = engine(on, { kind: 'dir' })
+test('a typed /compact is never judged, whatever an earlier send left behind', async ($, on) => {
+  const seen = engine(on, { mtimeMs: START - 60_000 })
   await start($)
   await send($)
 
-  const result = await compact($, 'FLUSHED: /work')
+  const typed = await compact($, undefined, [assistant('no report line here')])
+  const withArgs = await compact($, 'keep the commit table', [assistant('NOT FLUSHED: nowhere')])
+  const auto = await compact($, undefined, [assistant('still working')], 'auto')
 
-  expect(result.skip).toMatch(/is not a readable file/)
-  expect(seen.compactions).toBe(0)
-})
-
-test('a formatted line and a relative path are still read', async ($, on) => {
-  const seen = engine(on)
-  await start($)
-  await send($)
-
-  const result = await compact($, 'Block written.\n**FLUSHED: `state.md`**')
-
-  expect(result.skip).toBe(undefined)
-  expect(seen.stats).toEqual([STATE])
-})
-
-test('only the last report line of the last reply counts', async ($, on) => {
-  const seen = engine(on)
-  await start($)
-  await send($)
-
-  const result = await compact($, `FLUSHED: ${STATE}\nNOT FLUSHED: the write failed after all`)
-
-  expect(result.skip).toMatch(/wrote nothing/)
-  expect(seen.compactions).toBe(0)
-})
-
-test('a plain /compact, with no /flushcompact before it, is never judged', async ($, on) => {
-  const seen = engine(on)
-  await start($)
-
-  const result = await compact($, 'no report line here')
-
-  expect(result.skip).toBe(undefined)
-  expect(seen.compactions).toBe(1)
+  expect([typed.skip, withArgs.skip, auto.skip]).toEqual([undefined, undefined, undefined])
+  expect(seen.compactions).toEqual([undefined, 'keep the commit table', undefined])
   expect(seen.stats).toEqual([])
 })
 
-test('an automatic compaction is never judged, and the next /compact still is', async ($, on) => {
+test('two sends in a row are each judged against their own flush', async ($, on) => {
   const seen = engine(on)
   await start($)
   await send($)
-
-  const auto = await compact($, 'still flushing', 'auto')
-  const manual = await compact($, 'NOT FLUSHED: interrupted')
-
-  expect(auto.skip).toBe(undefined)
-  expect(manual.skip).toMatch(/wrote nothing/)
-  expect(seen.compactions).toBe(1)
-})
-
-test('after one judged compaction, /compact compacts anyway', async ($, on) => {
-  const seen = engine(on)
-  await start($)
   await send($)
 
-  const first = await compact($, 'NOT FLUSHED: nowhere to write')
-  const second = await compact($, 'NOT FLUSHED: nowhere to write')
+  const first = await compact($, '[flushcompact 1]', flushed(1, 'NOT FLUSHED: nowhere to write'))
+  await $.turn.start({ text: '', turnId: 'flush-2' })
+  const second = await compact($, '[flushcompact 2]', flushed(2, `FLUSHED: ${STATE}`))
 
   expect(first.skip).toMatch(/wrote nothing/)
   expect(second.skip).toBe(undefined)
-  expect(seen.compactions).toBe(1)
+  expect(seen.compactions).toHaveLength(1)
+})
+
+test('a compaction whose own flush row is missing is refused', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+  await send($)
+  await send($)
+
+  // Send 2's compaction, with only send 1's flush in the transcript.
+  const result = await compact($, '[flushcompact 2]', flushed(1, `FLUSHED: ${STATE}`))
+
+  expect(result.skip).toMatch(/the flush did not run/)
+  expect(seen.compactions).toEqual([])
+})
+
+test('a tag this module does not know is refused, not passed', async ($, on) => {
+  const seen = engine(on)
+  await start($)
+
+  // No send since the module loaded: as after a reload.
+  const result = await compact($, '[flushcompact 7]', flushed(7, `FLUSHED: ${STATE}`))
+
+  expect(result.skip).toMatch(/lost track of its flush/)
+  expect(seen.compactions).toEqual([])
 })

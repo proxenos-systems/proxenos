@@ -4,7 +4,8 @@ description: Write this session's pre-compact state block to disk now, ahead of 
 disable-model-invocation: true
 ---
 The operator has queued a `/compact` right behind this command. Flush your state to
-disk now, and do nothing else in this turn.
+disk now, and do nothing else in this turn. An argument like `[flushcompact 3]` is
+`/flushcompact`'s tag for the compaction it queued: ignore it.
 
 1. **Write the pre-compact block your kickoff defines**, in the file it names (the
    coordinator's `STATE BEFORE COMPACT` block in its ledger, the arbiter's next
@@ -23,7 +24,8 @@ disk now, and do nothing else in this turn.
    block as arrived and not handled, and keep going.
 5. **End your turn with the block's heading, then exactly one last line**, alone on its
    line and unformatted:
-   - `FLUSHED: <absolute path of the state file>` once the block is written, or
+   - `FLUSHED: <absolute path of the state file>` once the block is written (the full
+     path, never starting with `~`), or
    - `NOT FLUSHED: <the reason>` if nothing was written.
 
    `/flushcompact` reads that line and checks the file: the compaction runs only after a

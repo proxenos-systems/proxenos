@@ -124,7 +124,8 @@ python3 .claude/hooks/git-destructive-guard.py --test
 python3 .claude/hooks/running-script-guard.py --test
 python3 .claude/hooks/orphan-process-report.py --test
 python3 .claude/hooks/compact-handoff.py --test
-claude plugin test .claude/skills/flush-state
+bun test ./.claude/hooks/flushcompact-guard.test.ts
+claude plugin test .claude/skills/flush-state   # local only: CI has no claude binary
 .githooks/commit-msg --test
 bun tools/tracker/tracker.mjs lint
 scripts/gate.sh
