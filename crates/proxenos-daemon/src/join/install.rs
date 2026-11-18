@@ -191,6 +191,8 @@ impl Seams<'_> {
 
 /// The destinations as the join and leave name them.
 pub struct Paths {
+    /// This machine's transport key: its endpoint id must be the record's.
+    transport_key: PathBuf,
     pub root: PathBuf,
     pub snapshot: PathBuf,
     pub record: PathBuf,
@@ -203,6 +205,7 @@ impl Paths {
     pub fn new(state_dir: &Path) -> Self {
         let mesh = state_dir.join("mesh");
         Paths {
+            transport_key: mesh.join("transport.key"),
             root: mesh.join(ROOT_FILE),
             snapshot: mesh.join(SNAPSHOT_FILE),
             record: mesh.join(RECORD_FILE),
@@ -265,7 +268,9 @@ pub fn check_destinations(paths: &Paths, received_root: &[u8]) -> Result<()> {
     let interrupted =
         if std::fs::symlink_metadata(&paths.record).is_ok_and(|m| m.file_type().is_file()) {
             Some(&paths.record)
-        } else if !exists(&paths.record)? && own_first_record(&paths.record_temp)? {
+        } else if !exists(&paths.record)?
+            && own_first_record(&paths.record_temp, this_endpoint(paths).as_deref())?
+        {
             Some(&paths.record_temp)
         } else {
             None
@@ -512,7 +517,7 @@ pub fn leave(
             &paths.root_temp,
             &paths.snapshot_temp,
         ];
-        if own_first_record(&paths.record_temp)?
+        if own_first_record(&paths.record_temp, this_endpoint(paths).as_deref())?
             && !others.iter().any(|p| exists(p).unwrap_or(true))
         {
             std::fs::remove_file(&paths.record_temp)
@@ -540,10 +545,33 @@ pub fn leave(
     let root = decode_hex(&record.root_pub_hex)
         .filter(|r| r.len() == 65)
         .context("the join record's root key is malformed")?;
+    // The record must be THIS machine's: a record of another seat of the same
+    // mesh would vouch for files with the same root and a verifying snapshot.
+    match this_endpoint(paths) {
+        None => bail!(
+            "this machine's transport key ({}) could not be read, so `proxd leave` cannot tell \
+             whether {} is this machine's join record, and removes nothing. {}",
+            paths.transport_key.display(),
+            paths.record.display(),
+            paths.by_hand()
+        ),
+        Some(mine) if mine != record.endpoint_id_hex => bail!(
+            "{} names a different endpoint id from this machine's transport key (it may be \
+             another machine's record, or this machine's key was replaced after the join), so \
+             `proxd leave` removes nothing. {}",
+            paths.record.display(),
+            paths.by_hand()
+        ),
+        Some(_) => {}
+    }
     // A temp beside the record is removed only if it holds a record this
     // build writes: a join stopped mid-rewrite. Anything else refuses first.
     if exists(&paths.record_temp)?
-        && !read_in_custody(&paths.record_temp)?.is_some_and(|b| parse_record(&b).is_ok())
+        && !read_in_custody(&paths.record_temp)?
+            .and_then(|b| parse_record(&b).ok())
+            .is_some_and(|t| {
+                t.root_pub_hex == record.root_pub_hex && t.endpoint_id_hex == record.endpoint_id_hex
+            })
     {
         bail!(
             "{} is present but is not a join record this build wrote, so `proxd leave` removes \
@@ -647,10 +675,22 @@ pub fn leave(
 
 /// Whether `temp` holds the join's own FIRST record: this build's format,
 /// "installing", nothing marked. Its content, not its name, is the evidence.
-fn own_first_record(temp: &Path) -> Result<bool> {
+fn own_first_record(temp: &Path, this_endpoint: Option<&str>) -> Result<bool> {
     Ok(read_in_custody(temp)?
         .and_then(|b| parse_record(&b).ok())
-        .is_some_and(|r| matches!(r.state, State::Installing) && r.files.iter().all(|f| !f.linked)))
+        .is_some_and(|r| {
+            matches!(r.state, State::Installing)
+                && r.files.iter().all(|f| !f.linked)
+                && Some(r.endpoint_id_hex.as_str()) == this_endpoint
+        }))
+}
+
+/// This machine's endpoint id (hex), from its transport key read load-only;
+/// `None` when the key is absent or unreadable.
+fn this_endpoint(paths: &Paths) -> Option<String> {
+    proxenos_mesh::load_transport_key(&paths.transport_key)
+        .ok()
+        .map(|k| proxenos_types::hex(&k.endpoint_id()))
 }
 
 /// A record this build wrote: version 1, the default destinations and temps
@@ -668,6 +708,12 @@ fn parse_record(bytes: &[u8]) -> Result<Record> {
     };
     if names(&record.files) != names(&expected_files()) || record.record_temp != rel(RECORD_TEMP) {
         bail!("the join record names files other than the defaults under the mesh directory");
+    }
+    // This build always writes both: a record without them is not its own.
+    if decode_hex(&record.root_pub_hex).is_none_or(|r| r.len() != 65)
+        || decode_hex(&record.endpoint_id_hex).is_none_or(|e| e.len() != 32)
+    {
+        bail!("the join record's root key or endpoint id is malformed");
     }
     Ok(record)
 }

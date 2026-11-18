@@ -492,3 +492,89 @@ fn a_temp_beside_the_record_is_judged_by_its_content() {
     assert!(removed.files.contains(&paths.record_temp), "{removed:?}");
     assert!(!paths.record_temp.exists() && !paths.record.exists());
 }
+
+fn leave_here(paths: &Paths) -> Result<Removed> {
+    leave(
+        paths,
+        proxenos_mesh_cert::VerifierPolicy::AllowDevSoftware,
+        crate::join::now_unix(),
+    )
+}
+
+/// 2a: this build always writes a 65-byte root and a 32-byte endpoint, so a
+/// record (or temp) without them is not the join's: a lone hollow temp is
+/// kept, and a hollow record refuses leave with nothing removed.
+#[test]
+fn a_record_without_a_whole_root_and_endpoint_is_not_the_joins() {
+    let rig = Rig::new();
+    let paths = Paths::new(&rig.state_dir);
+    let hollow = r#"{"version":1,"state":"installing","root_pub_hex":"","endpoint_id_hex":"","record_temp":"mesh/join-install.json.tmp","files":[{"path":"mesh/root-pub.sec1","temp":"mesh/root-pub.sec1.join-tmp"},{"path":"mesh/snapshot.bin","temp":"mesh/snapshot.bin.join-tmp"}]}"#;
+    std::fs::write(&paths.record_temp, hollow).unwrap();
+    let err = format!("{:#}", leave_here(&paths).unwrap_err());
+    assert!(err.contains("has no join record"), "{err}");
+    assert!(paths.record_temp.exists(), "a hollow temp was deleted");
+    std::fs::remove_file(&paths.record_temp).unwrap();
+    std::fs::write(&paths.record, hollow).unwrap();
+    let before = tree(&rig.state_dir);
+    let err = format!("{:#}", leave_here(&paths).unwrap_err());
+    assert!(
+        err.contains("root key or endpoint id is malformed"),
+        "{err}"
+    );
+    assert_eq!(tree(&rig.state_dir), before);
+}
+
+/// 2b: a temp beside the record is the join's only if it names the record's
+/// own root and endpoint.
+#[test]
+fn a_temp_beside_the_record_must_name_its_root_and_endpoint() {
+    let rig = Rig::new();
+    install_stopping(&rig, None, &mut real_link).unwrap();
+    let paths = Paths::new(&rig.state_dir);
+    let record = std::fs::read_to_string(&paths.record).unwrap();
+    let other_root =
+        proxenos_types::hex(&proxenos_mesh_cert::MeshRoot::generate().root_public_sec1());
+    let mine = proxenos_types::hex(&rig.root_pub());
+    std::fs::write(&paths.record_temp, record.replace(&mine, &other_root)).unwrap();
+    let before = tree(&rig.state_dir);
+    let err = format!("{:#}", leave_here(&paths).unwrap_err());
+    assert!(
+        err.contains("is not a join record this build wrote"),
+        "{err}"
+    );
+    assert_eq!(tree(&rig.state_dir), before);
+}
+
+/// 2c: a record naming another endpoint (another seat's of the same mesh,
+/// or this machine's before its key was replaced) is not this machine's:
+/// leave refuses with the by-hand removal and removes nothing.
+#[test]
+fn leave_refuses_a_record_that_is_not_this_machines() {
+    let rig = Rig::new();
+    install_stopping(&rig, None, &mut real_link).unwrap();
+    let paths = Paths::new(&rig.state_dir);
+    let record = std::fs::read_to_string(&paths.record).unwrap();
+    let mine = proxenos_types::hex(&rig.me.endpoint_id);
+    let other = proxenos_types::hex(&super::super::rig::Member::other(1).endpoint_id);
+    std::fs::write(&paths.record, record.replace(&mine, &other)).unwrap();
+    let before = tree(&rig.state_dir);
+    let err = format!("{:#}", leave_here(&paths).unwrap_err());
+    assert!(err.contains("names a different endpoint id"), "{err}");
+    assert!(err.contains("To remove them by hand"), "{err}");
+    assert_eq!(tree(&rig.state_dir), before);
+}
+
+/// Condition (a): with this machine's transport key absent, leave cannot
+/// prove the record is this machine's: it refuses with the by-hand removal.
+#[test]
+fn leave_refuses_when_this_machines_key_cannot_be_read() {
+    let rig = Rig::new();
+    install_stopping(&rig, None, &mut real_link).unwrap();
+    let paths = Paths::new(&rig.state_dir);
+    std::fs::remove_file(rig.path("transport.key")).unwrap();
+    let before = tree(&rig.state_dir);
+    let err = format!("{:#}", leave_here(&paths).unwrap_err());
+    assert!(err.contains("could not be read"), "{err}");
+    assert!(err.contains("To remove them by hand"), "{err}");
+    assert_eq!(tree(&rig.state_dir), before);
+}
