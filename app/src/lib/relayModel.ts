@@ -354,3 +354,33 @@ export function composedRelayUrl(value: string): string {
   const rest = value.slice(RELAY_URL_PREFIX.length);
   return value.startsWith(RELAY_URL_PREFIX) && /^https?:\/\//i.test(rest) ? rest : value;
 }
+
+// --- the ceremony composer's readiness -------------------------------------
+
+/** One serialization of a drafted relay set, field by field, so a draft read
+ * at two moments compares equal exactly when every row's bytes do. */
+export function composeDraftKey(
+  rows: readonly { name: string; url: string; region: string | null }[],
+): string {
+  return JSON.stringify(rows.map((r) => [r.name, r.url, r.region]));
+}
+
+/** Compose is ready only when the preview on screen was computed for exactly
+ * the current draft (`previewDraft`, the key of the rows SENT with the request
+ * whose reply is shown, equals `currentDraft`), that preview has no refusal,
+ * and the draft is non-empty or the LAN-only confirmation is given. A pending
+ * check therefore never leaves a stale preview standing in for a new draft. */
+export function composeReady(
+  preview: { errors: readonly string[] } | null,
+  previewDraft: string | null,
+  currentDraft: string,
+  rowCount: number,
+  lanOnly: boolean,
+): boolean {
+  return (
+    preview != null &&
+    previewDraft === currentDraft &&
+    preview.errors.length === 0 &&
+    (rowCount > 0 || lanOnly)
+  );
+}

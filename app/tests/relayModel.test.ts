@@ -7,6 +7,8 @@
 import { describe, expect, it } from "vitest";
 import {
   changeCount,
+  composeDraftKey,
+  composeReady,
   composedRelayUrl,
   changeLabel,
   diffSelections,
@@ -254,5 +256,38 @@ describe("the composer's address field", () => {
       "https://hel1.relay.proxenos.systems/",
     );
     expect(composedRelayUrl("hel1.relay.proxenos.systems")).toBe("hel1.relay.proxenos.systems");
+  });
+});
+
+describe("composeReady (the composer's Compose button and its click)", () => {
+  const a = [{ name: "r", url: "https://a.example", region: null }];
+  const b = [{ name: "r", url: "https://b.example", region: null }];
+  const clean = { errors: [] as string[] };
+
+  it("is off while the shown preview is an earlier draft's, even a clean one", () => {
+    expect(composeReady(clean, composeDraftKey(a), composeDraftKey(b), 1, false)).toBe(false);
+  });
+
+  it("is on when the shown preview was computed for exactly the current draft", () => {
+    expect(composeReady(clean, composeDraftKey(a), composeDraftKey(a), 1, false)).toBe(true);
+  });
+
+  it("is off with a refusal, with no preview, and before any reply", () => {
+    const key = composeDraftKey(a);
+    expect(composeReady({ errors: ["relay entry 1: url"] }, key, key, 1, false)).toBe(false);
+    expect(composeReady(null, key, key, 1, false)).toBe(false);
+    expect(composeReady(clean, null, key, 1, false)).toBe(false);
+  });
+
+  it("takes an empty draft only with the LAN-only confirmation", () => {
+    const empty = composeDraftKey([]);
+    expect(composeReady(clean, empty, empty, 0, false)).toBe(false);
+    expect(composeReady(clean, empty, empty, 0, true)).toBe(true);
+  });
+
+  it("keys a draft by every row's bytes, region absence included", () => {
+    expect(composeDraftKey(a)).toBe(composeDraftKey([{ ...a[0] }]));
+    expect(composeDraftKey(a)).not.toBe(composeDraftKey([{ ...a[0], region: "" }]));
+    expect(composeDraftKey(a)).not.toBe(composeDraftKey([{ ...a[0], name: "r " }]));
   });
 });
