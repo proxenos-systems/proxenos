@@ -1002,7 +1002,13 @@ async fn a_serving_seat_refuses_a_keyless_members_coordination_and_serves_a_keye
         .await
         .expect("the keyless member's dial hung")
     {
-        Err(_) => {}
+        // A refusal that surfaces as the dial's own error must still be this
+        // one: a refusal for another reason does not pass.
+        Err(e) => {
+            let text = format!("{e:?}");
+            let reason = std::str::from_utf8(proxenos_ipc::KEYLESS_PEER_REASON).unwrap();
+            assert!(text.contains(reason), "refused otherwise: {text}");
+        }
         Ok(conn) => {
             let cause = tokio::time::timeout(PATIENCE, conn.closed())
                 .await

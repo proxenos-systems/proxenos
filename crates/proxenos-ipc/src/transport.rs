@@ -2124,7 +2124,13 @@ mod tests {
         let label = String::from_utf8_lossy(alpn).into_owned();
         match tokio::time::timeout(d, raw.connect(addr, alpn)).await {
             Err(_) => panic!("{label}: the attempt hung instead of being refused"),
-            Ok(Err(_)) => {}
+            // A refusal that surfaces as the dial's own error must still be
+            // this one: a refusal for another reason does not pass.
+            Ok(Err(e)) => {
+                let text = format!("{e:?}");
+                let reason = std::str::from_utf8(KEYLESS_PEER_REASON).unwrap();
+                assert!(text.contains(reason), "{label}: refused otherwise: {text}");
+            }
             Ok(Ok(conn)) => match tokio::time::timeout(d, conn.closed()).await {
                 Err(_) => panic!("{label}: the seat admitted a keyless member"),
                 Ok(ConnectionError::ApplicationClosed(close)) => {
@@ -2138,6 +2144,84 @@ mod tests {
                 Ok(other) => panic!("{label}: closed otherwise: {other:?}"),
             },
         }
+    }
+
+    /// D1's two code-1 reason strings, pinned literally: they are the bytes
+    /// a peer's log shows (informational, never trust-bearing).
+    #[test]
+    fn the_keyless_peer_close_reason_is_pinned() {
+        assert_eq!(
+            KEYLESS_PEER_REASON,
+            b"unauthorized: endpoint has no capability key"
+        );
+    }
+
+    #[test]
+    fn the_keyless_local_close_reason_is_pinned() {
+        assert_eq!(
+            KEYLESS_LOCAL_REASON,
+            b"unauthorized: dialing endpoint has no capability key"
+        );
+    }
+
+    /// A view whose local slot empties between the two checks: before
+    /// connect it allows, after the handshake it answers LocalKeyless. It
+    /// stands in for an install that empties the local slot mid-handshake.
+    #[derive(Debug, Default)]
+    struct LocalSlotEmptiesMidHandshake {
+        asked: AtomicUsize,
+    }
+
+    impl MembershipView for LocalSlotEmptiesMidHandshake {
+        fn admits(&self, _: &MeshId) -> bool {
+            true
+        }
+
+        fn keyless_answer(&self, _: &MeshId, _: &[u8], _: ConnSide, _: &MeshId) -> KeylessAnswer {
+            if self.asked.fetch_add(1, Ordering::SeqCst) == 0 {
+                KeylessAnswer::Allowed
+            } else {
+                KeylessAnswer::LocalKeyless
+            }
+        }
+    }
+
+    /// The hook's own refusal when this endpoint is keyless after the
+    /// handshake sends code 1 with the local reason, which is true for the
+    /// keyed target that receives it.
+    #[tokio::test]
+    async fn a_keyless_seats_refusal_after_the_handshake_sends_the_local_reason() {
+        let d = Duration::from_secs(10);
+        let view = Arc::new(LocalSlotEmptiesMidHandshake::default());
+        let seat = IrohTransport::bind_local(
+            random_secret(),
+            seat_alpns(),
+            AdmissionHook::with_view(view.clone()),
+        )
+        .await
+        .unwrap();
+        let sk_t = random_secret();
+        let id_t = id_of(&sk_t);
+        let target = raw_endpoint(sk_t).await;
+        let t_hints: Vec<SocketAddr> = target.bound_sockets().into_iter().collect();
+        let observed = tokio::spawn(async move {
+            let incoming = target.accept().await.expect("the dial reaches the target");
+            let conn = incoming.await.expect("the target completes its handshake");
+            tokio::time::timeout(Duration::from_secs(10), conn.closed()).await
+        });
+
+        let _ = tokio::time::timeout(d, seat.dial(id_t, &t_hints, b"proxenos/presence/1")).await;
+        match observed.await.unwrap() {
+            Ok(ConnectionError::ApplicationClosed(close)) => {
+                assert_eq!(close.error_code.into_inner(), 1);
+                assert_eq!(&close.reason[..], KEYLESS_LOCAL_REASON);
+            }
+            other => panic!("the target saw no local-keyless refusal: {other:?}"),
+        }
+        assert!(
+            view.asked.load(Ordering::SeqCst) >= 2,
+            "both checks were asked"
+        );
     }
 
     /// The rule itself, row by row: who is keyless, which side, which
