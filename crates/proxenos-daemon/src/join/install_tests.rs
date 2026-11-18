@@ -939,6 +939,11 @@ fn leave_never_follows_a_linked_mesh_folder() {
     );
     assert!(err.contains("is a link or not a directory"), "{err}");
     assert_eq!(tree(&there_mesh), before);
+    // After the exclusion prepared the state directory: only what is true then.
+    assert!(
+        err.contains("so nothing was installed or removed:"),
+        "{err}"
+    );
 }
 
 /// 6: a name whose lookup fails for any reason but "absent" refuses, naming

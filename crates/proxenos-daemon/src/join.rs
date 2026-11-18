@@ -92,10 +92,12 @@ pub struct Exclusion {
 /// Take [`Exclusion`] for `state_dir`, phrasing a busy refusal for the person
 /// at the terminal.
 pub fn exclude(state_dir: &Path) -> Result<Exclusion> {
-    let early =
-        proxenos_store::EarlyLock::acquire(state_dir).map_err(|e| lock_failure(e, state_dir))?;
+    let early = proxenos_store::EarlyLock::acquire(state_dir)
+        .map_err(|e| lock_failure(e, state_dir, false))?;
     // An older daemon holds only `daemon.lock`: an existing one is probed
-    // (taken, released) before preparing, so a busy refusal changes nothing.
+    // (taken, released) before preparing, so a busy refusal changes nothing
+    // in the state directory (the early lock beside it is this exclusion's
+    // own file, never deleted).
     // Not held: Windows custody's refusal path probes the same file.
     // Only an answer of "absent" skips the probe: any other (a permission
     // error included) probes, and refuses before preparing if it fails.
@@ -106,11 +108,13 @@ pub fn exclude(state_dir: &Path) -> Result<Exclusion> {
         drop(
             proxenos_store::StateLock::acquire(state_dir).map_err(|e| match e {
                 proxenos_store::StoreError::AlreadyLocked
-                | proxenos_store::StoreError::LockIsALink { .. } => lock_failure(e, state_dir),
+                | proxenos_store::StoreError::LockIsALink { .. } => {
+                    lock_failure(e, state_dir, false)
+                }
                 other => anyhow::Error::new(other).context(format!(
-                    "could not open {} to check for a running daemon, so nothing was changed: \
-                     the account must be able to open it (was the state directory's permission \
-                     changed?)",
+                    "could not open {} to check for a running daemon, so nothing in the state \
+                     directory was changed: the account must be able to open it (was the state \
+                     directory's permission changed?)",
                     lock.display()
                 )),
             })?,
@@ -119,8 +123,8 @@ pub fn exclude(state_dir: &Path) -> Result<Exclusion> {
     proxenos_store::prepare_state_dir(&early)
         .with_context(|| format!("prepare state dir at {}", state_dir.display()))?
         .log(state_dir);
-    let state =
-        proxenos_store::StateLock::acquire(state_dir).map_err(|e| lock_failure(e, state_dir))?;
+    let state = proxenos_store::StateLock::acquire(state_dir)
+        .map_err(|e| lock_failure(e, state_dir, true))?;
     Ok(Exclusion {
         _state: state,
         _early: early,
@@ -130,14 +134,24 @@ pub fn exclude(state_dir: &Path) -> Result<Exclusion> {
 /// A failure to take one of [`exclude`]'s locks, phrased by its cause: only a
 /// held lock is "in use"; anything else (an unwritable parent, a custody or
 /// I/O fault) names the early lock's path and passes the cause through.
-fn lock_failure(error: proxenos_store::StoreError, state_dir: &Path) -> anyhow::Error {
+/// `prepared`: the state directory has been prepared (after the probe), so a
+/// refusal may claim only that nothing was installed or removed.
+fn lock_failure(
+    error: proxenos_store::StoreError,
+    state_dir: &Path,
+    prepared: bool,
+) -> anyhow::Error {
     if matches!(error, proxenos_store::StoreError::AlreadyLocked) {
         return anyhow::Error::new(error).context(busy_text(state_dir));
     }
     // Its own sentence names the link and the fix; the access advice below
     // would mislead.
     if matches!(error, proxenos_store::StoreError::LockIsALink { .. }) {
-        return anyhow::Error::new(error).context("nothing was changed");
+        return anyhow::Error::new(error).context(if prepared {
+            install::NOTHING_INSTALLED_OR_REMOVED
+        } else {
+            "nothing in the state directory was changed"
+        });
     }
     let lock = proxenos_store::early_lock_path(state_dir)
         .map(|p| format!(" ({})", p.display()))
@@ -164,7 +178,7 @@ pub fn identity(state_dir: &Path, out: &mut impl Write) -> Result<()> {
     // The mesh folder is judged before anything under it is looked at, read
     // or made, on both paths below and before any exclusion: through a link,
     // the keys and the identity file would be another seat's.
-    install::Paths::new(state_dir).mesh_is_a_directory()?;
+    install::Paths::new(state_dir).mesh_is_a_directory(install::NOTHING_CHANGED)?;
     let mesh = mesh_dir(state_dir);
     let transport_path = mesh.join("transport.key");
     let capability_path = mesh.join("capability.key");
@@ -342,7 +356,7 @@ fn join_with(
     let paths = install::Paths::new(state_dir);
     // The mesh folder is judged before anything in it is read: the keys,
     // and the trust paths' directory, all sit under it.
-    paths.mesh_is_a_directory()?;
+    paths.mesh_is_a_directory(install::NOTHING_INSTALLED_OR_REMOVED)?;
     let file = crate::config::load(state_dir)?;
     check_trust_paths(file.mesh.as_ref(), &paths)?;
     let policy = policy(file.mesh.as_ref())?;
@@ -427,7 +441,7 @@ fn join_with(
 pub fn leave(state_dir: &Path, out: &mut dyn Write) -> Result<()> {
     let _exclusion = exclude(state_dir)?;
     let paths = install::Paths::new(state_dir);
-    paths.mesh_is_a_directory()?;
+    paths.mesh_is_a_directory(install::NOTHING_INSTALLED_OR_REMOVED)?;
     let file = crate::config::load(state_dir)?;
     check_trust_paths(file.mesh.as_ref(), &paths)?;
     let removed = install::leave(&paths, policy(file.mesh.as_ref())?, now_unix())?;

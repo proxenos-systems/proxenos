@@ -189,6 +189,13 @@ impl Seams<'_> {
     }
 }
 
+/// A refusal's account of what has not changed, true at its site: before
+/// any exclusion is taken, nothing at all.
+pub(crate) const NOTHING_CHANGED: &str = "nothing was changed";
+/// After the exclusion has taken its locks and prepared the state directory
+/// (its mode, the lock files): nothing the join installs or leave removes.
+pub(crate) const NOTHING_INSTALLED_OR_REMOVED: &str = "nothing was installed or removed";
+
 /// The destinations as the join and leave name them.
 pub struct Paths {
     /// The state directory's mesh folder, holding every name below.
@@ -222,21 +229,21 @@ impl Paths {
     /// for ownership or written: a link to another directory (another seat's
     /// restored backup, say) would make every name below someone else's, and
     /// this machine's key read through it would vouch for that seat.
-    pub(crate) fn mesh_is_a_directory(&self) -> Result<()> {
+    /// `outcome` says truly what has not changed at the caller's site:
+    /// [`NOTHING_CHANGED`] before any exclusion (identity),
+    /// [`NOTHING_INSTALLED_OR_REMOVED`] after the exclusion has prepared the
+    /// state directory (join, leave).
+    pub(crate) fn mesh_is_a_directory(&self, outcome: &str) -> Result<()> {
         match std::fs::symlink_metadata(&self.mesh) {
             Ok(meta) if meta.is_dir() => Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Ok(_) => bail!(
-                "{} is a link or not a directory, so nothing was changed: the mesh folder must be \
-                 a real directory inside the state directory, not a link to another",
+                "{} is a link or not a directory, so {outcome}: the mesh folder must be a real \
+                 directory inside the state directory, not a link to another",
                 self.mesh.display()
             ),
-            Err(e) => Err(e).with_context(|| {
-                format!(
-                    "could not check {}, so nothing was changed",
-                    self.mesh.display()
-                )
-            }),
+            Err(e) => Err(e)
+                .with_context(|| format!("could not check {}, so {outcome}", self.mesh.display())),
         }
     }
 
@@ -290,7 +297,7 @@ fn exists(path: &Path) -> Result<bool> {
 /// record, or any destination or temporary name occupied without one,
 /// refuses naming what to do. Nothing is changed.
 pub fn check_destinations(paths: &Paths, received_root: &[u8]) -> Result<()> {
-    paths.mesh_is_a_directory()?;
+    paths.mesh_is_a_directory(NOTHING_INSTALLED_OR_REMOVED)?;
     if let Some(installed) = read_in_custody(&paths.root)? {
         let shown = paths.root.display().to_string();
         return Err(if installed == received_root {
@@ -544,7 +551,7 @@ pub fn leave(
     policy: proxenos_mesh_cert::VerifierPolicy,
     now_unix: u64,
 ) -> Result<Removed> {
-    paths.mesh_is_a_directory()?;
+    paths.mesh_is_a_directory(NOTHING_INSTALLED_OR_REMOVED)?;
     // Every name is judged as itself first: a link (even to a valid file) or
     // a directory at any of them is not the join's, and nothing is removed.
     // Only "absent" passes unjudged: any other lookup failure refuses, so a

@@ -593,6 +593,11 @@ fn an_unsearchable_state_dir_is_refused_before_any_change() {
         leave_err.contains("could not open") && leave_err.contains(&lock),
         "{leave_err}"
     );
+    // The probe refuses before preparation: nothing in the state directory changed.
+    assert!(
+        leave_err.contains("so nothing in the state directory was changed"),
+        "{leave_err}"
+    );
 }
 
 /// 5: a join never installs through a linked mesh folder: with this seat's
@@ -621,6 +626,12 @@ fn a_join_never_installs_through_a_linked_mesh_folder() {
         err_text(&run)
     );
     assert_eq!(tree(&there_mesh), before);
+    // After the exclusion prepared the state directory: only what is true then.
+    assert!(
+        err_text(&run).contains("so nothing was installed or removed:"),
+        "{}",
+        err_text(&run)
+    );
 }
 
 /// 10: the early lock never follows a link at its name: with `daemon.lock`
@@ -643,6 +654,11 @@ fn an_early_lock_link_is_refused_and_nothing_is_created() {
     let err = format!("{:#}", left.unwrap_err());
     assert!(
         err.contains("is a symbolic link; proxd does not follow it"),
+        "{err}"
+    );
+    // Before preparation: nothing in the state directory changed.
+    assert!(
+        err.contains("nothing in the state directory was changed"),
         "{err}"
     );
 }
@@ -754,6 +770,11 @@ fn identity_never_works_through_a_linked_mesh_folder() {
     let err = identity(&here.state_dir, &mut out).unwrap_err();
     assert!(
         format!("{err:#}").contains("is a link or not a directory"),
+        "{err:#}"
+    );
+    // Before any exclusion, nothing at all has changed.
+    assert!(
+        format!("{err:#}").contains("so nothing was changed:"),
         "{err:#}"
     );
 }
