@@ -122,6 +122,37 @@ per_source_live_conns = 4   # an integer of 1 or more, or "off"
 - Wiring `systemctl reload` to SIGUSR1 is the box's own unit file's choice;
   agora does not set it.
 
+## The snapshot door (`[relay.entitlement.door]`)
+
+A hosted relay may run the snapshot door (ADR 0028's door amendment): a
+second endpoint, under a key of its own, that takes a newer root-signed
+member list from a machine that list names and offers it to that mesh's
+existing, filled slot. It admits nobody, serves no read, and refuses
+everything else with one identical answer.
+
+```toml
+[relay.entitlement.door]
+bind = "0.0.0.0:<the door's port>"                      # one UDP address, its family only
+transport_key = "/etc/proxenos-agora/door-transport.key" # the door's own key (64 hex, 0600)
+```
+
+- **Absent table: no door.** Nothing else changes. The door's key must not
+  be the coordinator's; agora refuses to start if it is.
+- **The port** is the door's fixed port that joining machines use; change it
+  only with the join step. It is not chosen yet: ADR 0028's door amendment
+  records it when it is (whether UDP 443 is free on a relay is unrun).
+- **One address family:** an IPv4 address serves IPv4 only, an IPv6 address
+  IPv6 only (owed t9/59).
+- **The per-source cap** (`[transport]`, above) covers the door too.
+- **Logging:** each decision is one `door_installed` or `door_refused` line at
+  `debug` (and in the opt-in JSONL sink), naming the submitter's endpoint and
+  the slot only, and on a refusal the refusing step's name (e.g.
+  `signature`), which identifies nobody; the client's one answer is the same
+  whatever the step. At `info`, a `door counts` line when the counts move.
+  Debug is off by default.
+- **Deploy the binary before writing the table** (the config refuses unknown
+  tables). No relay runs the door before its security review.
+
 Everything is behind the `mesh` feature — ON by default since 2026-08-07 (the
 ADR 0015 addendum; this crate carries its own `default = ["mesh"]` because
 nothing depends on it, so the daemon's default can't reach it via feature

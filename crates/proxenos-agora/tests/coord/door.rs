@@ -14,9 +14,8 @@
 //!   only`): the 2a/2b matrix and the measurements. They print what they
 //!   observed and assert only their own controls; their output is the record.
 //!
-//! [`PLACEHOLDER_ALPN`] is NOT the protocol name: the name is the operator's,
-//! with the plan's returning text. The wire (request framing, answer bytes,
-//! refusal code) is the vehicle's placeholder too.
+//! The door speaks its approved protocol name and wire (R2b): the first
+//! run's placeholders were adopted as they were.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
@@ -63,8 +62,9 @@ pub(crate) async fn try_request(
     .map_err(|_| "round trip timed out".to_string())?
 }
 
-/// NOT the protocol name (the operator's, with the plan's returning text).
-pub(crate) const PLACEHOLDER_ALPN: &[u8] = b"test-placeholder/not-the-protocol-name/0";
+/// The door's protocol name. The first run's placeholder name is kept as the
+/// constant's name because the frozen measurement instruments use it.
+pub(crate) const PLACEHOLDER_ALPN: &[u8] = proxenos_mesh::SUBMIT_ALPN;
 
 const WARMING_SECS: u64 = 120;
 const SLACK_SECS: u64 = 86_400;
@@ -157,11 +157,7 @@ pub(crate) struct Posture {
 }
 
 pub(crate) fn bounds() -> DoorBounds {
-    DoorBounds {
-        request_cap: 16 * 1024,
-        read_deadline: Duration::from_secs(10),
-        max_conns: 16,
-    }
+    DoorBounds::PROVISIONAL
 }
 
 /// A gated relay with one boot-seeded slot (members: the coordinator and one
@@ -603,6 +599,28 @@ async fn every_door_refusal_is_one_identical_answer() {
             &joiner,
         ),
         (
+            "this root's newer snapshot, its signature failing",
+            encode_request(&token, &bad_root_signature(&snap2)),
+            &joiner,
+        ),
+        (
+            "a newer root-signed snapshot whose verification refuses (one endpoint, two names)",
+            encode_request(
+                &token,
+                &snapshot_bytes(
+                    &rig.root,
+                    3,
+                    &[
+                        (id(MEMBER_SEED), MEMBER_DEV),
+                        (id(JOINER_SEED), JOINER_DEV),
+                        (id(JOINER_SEED), "00000000-0000-4000-8000-0000000000ee"),
+                    ],
+                    &[],
+                ),
+            ),
+            &joiner,
+        ),
+        (
             "newer snapshot, submitter not named",
             encode_request(&token, &unnamed),
             &joiner,
@@ -659,6 +677,11 @@ async fn every_door_refusal_is_one_identical_answer() {
     ] {
         assert_eq!(counts.refused(step), 1, "{step:?} counted once");
     }
+    assert_eq!(
+        counts.refused(DoorRefusal::Signature),
+        2,
+        "another root's snapshot and a failing signature, both at the signature"
+    );
     rig.stop().await;
 }
 
@@ -677,9 +700,9 @@ async fn the_bound_and_the_deadline_are_released_on_every_exit_path() {
     let mut rig = Rig::start().await;
     let posture = Posture::default();
     let bounds = |read_deadline| DoorBounds {
-        request_cap: 16 * 1024,
         read_deadline,
         max_conns: 1,
+        ..DoorBounds::PROVISIONAL
     };
     // Far past any dial, handshake or submission on a loaded box: the first
     // door's deadline never fires during this test.
@@ -816,6 +839,15 @@ pub(crate) fn encode_request(voucher_token: &str, snapshot: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&token[..usize::from(len)]);
     out.extend_from_slice(snapshot);
     out
+}
+
+/// `bytes` (a signed snapshot) with its root signature's last byte flipped.
+pub(crate) fn bad_root_signature(bytes: &[u8]) -> Vec<u8> {
+    use prost::Message as _;
+    let mut snap = proxenos_mesh_cert::SignedSnapshot::decode(bytes).unwrap();
+    let last = snap.root_sig.len() - 1;
+    snap.root_sig[last] ^= 0x01;
+    snap.encode_to_vec()
 }
 
 /// rr-door-cap-shared-1's run: a seat that reaches the relay box's

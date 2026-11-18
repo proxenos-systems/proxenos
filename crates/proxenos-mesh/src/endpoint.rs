@@ -6,6 +6,7 @@
 //! `SecretKey` never leaves this crate ([`TransportKey`]'s custody
 //! discipline: no secret accessor outside the crate).
 
+use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
 
 use proxenos_ipc::{AdmissionHook, BindAddr, IrohTransport, MembershipView, SourceCap};
@@ -82,6 +83,29 @@ pub async fn bind_endpoint_view(
             BindAddr::Default
         },
         lan_discovery.then_some(crate::LAN_DISCOVERY_SERVICE_NAME),
+        source_cap,
+    )
+    .await?)
+}
+
+/// Bind the hosted relay's snapshot door (ADR 0028's door amendment): its
+/// own key, a fixed `bind` address, ONE protocol name, no relay and no
+/// discovery (it is reached directly, and a member of no mesh), the relay
+/// box's per-source cap, and `view` (the door admits any handshake).
+pub async fn bind_door_endpoint(
+    key: &TransportKey,
+    alpn: &[u8],
+    view: Arc<dyn MembershipView>,
+    bind: SocketAddr,
+    source_cap: SourceCap,
+) -> Result<IrohTransport, MeshStartError> {
+    Ok(IrohTransport::bind_at(
+        key.secret(),
+        vec![alpn.to_vec()],
+        iroh::RelayMode::Disabled,
+        AdmissionHook::with_view(view),
+        BindAddr::Exactly(bind),
+        None,
         source_cap,
     )
     .await?)

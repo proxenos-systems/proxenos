@@ -1,40 +1,49 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! The snapshot door, as the FIRST RUN'S VEHICLE (join-ceremony plan 2).
+//! The hosted relay's snapshot door (ADR 0028's door amendment;
+//! join-ceremony plan 2, form 2b). Off unless `[relay.entitlement.door]` is
+//! configured.
 //!
-//! **Not the approved door.** Plan 2 is not approved; this type exists so the
-//! first run can measure a door that refuses and decides. Only test code
-//! constructs it: there is no config table, no key name, and nothing in
-//! agora's start-up or `main` reaches it. Its protocol name is a parameter
-//! (the run's tests pass a placeholder that is not the protocol name), its
-//! wire is a placeholder, and its bounds are the caller's numbers.
+//! Its own endpoint, under its own key, a member of no mesh, offering one
+//! protocol name ([`proxenos_mesh::SUBMIT_ALPN`]). It takes a paid voucher
+//! and a signed snapshot for that voucher's root and offers the snapshot to
+//! that root's EXISTING, FILLED slot through the slot's standing install
+//! gate. In order:
 //!
-//! What it does, in the plan's order:
-//!
-//! 1. One box-wide bound on live door connections ([`DoorBounds::max_conns`]):
-//!    over it, the connection is refused before anything is read. One request
-//!    per connection, under one read deadline from accept to a complete
-//!    request.
+//! 1. Before any handshake, the transport's per-source cap (a relay setting
+//!    of its own, `[transport]`). After it, one box-wide bound on live door
+//!    connections ([`DoorBounds::max_conns`]): over it, the connection is
+//!    refused before anything is read. One request per connection, under one
+//!    read deadline from accept to a complete request; the answer's write and
+//!    the stream's shutdown under [`DoorBounds::answer_deadline`].
 //! 2. The request is capped at [`DoorBounds::request_cap`] bytes before any
 //!    of it is parsed.
 //! 3. The voucher verifies against the pinned issuers (`tier=paid`).
 //! 4. The voucher's root names a slot that EXISTS. The door never creates a
 //!    slot. "Filled" is the gate's to decide, at step 5 under the decision
-//!    lock and again at step 9, after its "still registered" check, so a
-//!    slot pruned after this lookup is counted once, as `SlotDetached`.
-//! 5. to 9. The slot's staged intake, [`AgoraState::door_gate`](crate::store::AgoraState).
+//!    lock and again at step 9.
+//! 5. to 9. The slot's staged intake, `AgoraState::door_gate`: the root's
+//!    signature alone before the epoch, then every certificate, then the
+//!    gate's one serialized decision.
 //!
-//! Two answers and ONE refusal: "installed" and "already current" are each
-//! one byte on the request's stream; every refusal, at every step, is the
+//! The wire (permanent once a seat speaks it; a change is a new protocol
+//! name): the request is a big-endian `u16` voucher-token length, the
+//! token's bytes, then the snapshot's bytes to the end. The two answers are
+//! one byte each on the request's stream ([`ANSWER_INSTALLED`],
+//! [`ANSWER_ALREADY_CURRENT`]); every refusal, at every step, is the
 //! connection closed with [`REFUSAL_CODE`] and an empty reason, with no
-//! stream bytes. Refusals are counted by step in memory; nothing else about a
-//! refused submission is kept by this type. The transport keeps its own state
-//! (the run measures it).
+//! stream bytes.
 //!
-//! It admits nobody: its endpoint's handshake accepts any endpoint (that is
-//! what lets a machine the relay refuses reach it), and nothing it decides
-//! touches relay or coordinator admission.
+//! Refusals are counted by step in memory. Each decision also emits one
+//! `door_installed` or `door_refused` event at `debug` (and to the opt-in
+//! JSONL sink), naming the submitter's endpoint, the slot, and on a refusal
+//! the refusing step's name ([`DoorRefusal::as_str`]), never a source
+//! address. Nothing else about a submission is kept by this type.
+//!
+//! It admits nobody: its handshake accepts any endpoint (that is what lets a
+//! machine the relay refuses reach it), and nothing it decides touches relay
+//! or coordinator admission.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -47,14 +56,15 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
+use crate::events::EventLog;
 use crate::slots::SlotRegistry;
 use crate::store::DoorDecision;
 
-/// The application close code of the one refusal (placeholder wire).
+/// The application close code of the one refusal (wire, permanent).
 pub const REFUSAL_CODE: u32 = 7;
-/// The answer byte for "installed" (placeholder wire).
+/// The answer byte for "installed" (wire, permanent).
 pub const ANSWER_INSTALLED: u8 = 0x01;
-/// The answer byte for "already current" (placeholder wire).
+/// The answer byte for "already current" (wire, permanent).
 pub const ANSWER_ALREADY_CURRENT: u8 = 0x02;
 /// How long the door waits for a submitter to close after an answer before
 /// closing itself. The permit is held until then.
@@ -86,11 +96,14 @@ pub enum DoorRefusal {
     CurrentNotNamed,
     /// Step 6: the snapshot did not decode.
     Decode,
+    /// Step 6: the root's signature alone failed (version, authority claim,
+    /// signature), before any epoch comparison.
+    Signature,
     /// Step 7: the epoch was not strictly above the installed epoch, or was
     /// below the floor.
     EarlyEpoch,
-    /// Step 8: the standing verification failed (version, authority, the
-    /// root's signature, revocation, bindings).
+    /// Step 8: the standing verification failed (revocation, certificates,
+    /// duplicate bindings).
     Verify,
     /// Step 8: the verified candidate does not name the submitter.
     NotNamed,
@@ -106,8 +119,34 @@ pub enum DoorRefusal {
 }
 
 impl DoorRefusal {
+    /// The step's name on a `door_refused` line (the JSONL sink's `detail`):
+    /// the ONE mapping, append-only like the event names, since operators
+    /// parse it. Never `{:?}`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::OverBound => "over_bound",
+            Self::Unread => "unread",
+            Self::Oversize => "oversize",
+            Self::Malformed => "malformed",
+            Self::Voucher => "voucher",
+            Self::NoSlot => "no_slot",
+            Self::EmptySlot => "empty_slot",
+            Self::SlotDetached => "slot_detached",
+            Self::CurrentNotNamed => "current_not_named",
+            Self::Decode => "decode",
+            Self::Signature => "signature",
+            Self::EarlyEpoch => "early_epoch",
+            Self::Verify => "verify",
+            Self::NotNamed => "not_named",
+            Self::FinalDetached => "final_detached",
+            Self::FinalEmpty => "final_empty",
+            Self::FinalCurrentNotNamed => "final_current_not_named",
+            Self::FinalEpoch => "final_epoch",
+        }
+    }
+
     /// Every step, in order (the counters' index).
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::OverBound,
         Self::Unread,
         Self::Oversize,
@@ -118,6 +157,7 @@ impl DoorRefusal {
         Self::SlotDetached,
         Self::CurrentNotNamed,
         Self::Decode,
+        Self::Signature,
         Self::EarlyEpoch,
         Self::Verify,
         Self::NotNamed,
@@ -128,15 +168,31 @@ impl DoorRefusal {
     ];
 }
 
-/// The door's numbers. Every one is the caller's: the run measures them.
+/// The door's numbers. [`DoorBounds::PROVISIONAL`] is what a relay runs;
+/// ADR 0028's door amendment records each with its basis.
 #[derive(Debug, Clone)]
 pub struct DoorBounds {
     /// Bytes per request, checked before any parse.
     pub request_cap: usize,
     /// From accept to a complete request.
     pub read_deadline: Duration,
+    /// The answer's write and the stream's shutdown: a submitter that never
+    /// reads (a zero stream window) cannot hold its permit past it.
+    pub answer_deadline: Duration,
     /// Live door connections on the box.
     pub max_conns: usize,
+}
+
+impl DoorBounds {
+    /// The build's values, provisional (the PRD's §Bounds): a request of 16
+    /// KiB holds a 67-member snapshot (59 with capability keys); a 10 s read
+    /// deadline; a 5 s answer deadline; 16 live connections.
+    pub const PROVISIONAL: Self = Self {
+        request_cap: 16 * 1024,
+        read_deadline: Duration::from_secs(10),
+        answer_deadline: Duration::from_secs(5),
+        max_conns: 16,
+    };
 }
 
 /// A clock in unix seconds, sampled ONCE per submission.
@@ -192,6 +248,7 @@ impl MembershipView for AdmitAny {
 /// The door. See the module docs.
 pub struct SnapshotDoor {
     registry: Arc<SlotRegistry>,
+    events: Arc<EventLog>,
     issuers: Vec<Vec<u8>>,
     bounds: DoorBounds,
     clock: DoorClock,
@@ -201,15 +258,34 @@ pub struct SnapshotDoor {
 
 impl SnapshotDoor {
     /// A door over `registry`, verifying vouchers against `issuers`.
+    /// Its events go to `tracing` only.
     pub fn new(
         registry: Arc<SlotRegistry>,
         issuers: Vec<Vec<u8>>,
         bounds: DoorBounds,
         clock: DoorClock,
     ) -> Arc<Self> {
+        Self::with_events(
+            registry,
+            issuers,
+            bounds,
+            clock,
+            Arc::new(EventLog::new(None)),
+        )
+    }
+
+    /// [`new`](Self::new), emitting into the relay's event stream.
+    pub fn with_events(
+        registry: Arc<SlotRegistry>,
+        issuers: Vec<Vec<u8>>,
+        bounds: DoorBounds,
+        clock: DoorClock,
+        events: Arc<EventLog>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             permits: Arc::new(Semaphore::new(bounds.max_conns)),
             registry,
+            events,
             issuers,
             bounds,
             clock,
@@ -247,8 +323,7 @@ impl SnapshotDoor {
                             tasks.spawn(self.clone().handle(Arc::from(conn), permit));
                         }
                         Err(_) => {
-                            self.counters.refuse(DoorRefusal::OverBound);
-                            conn.close(REFUSAL_CODE, b"");
+                            self.refuse(&*conn, None, DoorRefusal::OverBound);
                         }
                     },
                     Err(_) => break,
@@ -282,42 +357,75 @@ impl SnapshotDoor {
         .await;
         let (mut stream, body) = match read {
             Ok(Ok(read)) => read,
-            Ok(Err(step)) => return self.refuse(&*conn, step),
-            Err(_) => return self.refuse(&*conn, DoorRefusal::Unread),
+            Ok(Err(step)) => return self.refuse(&*conn, None, step),
+            Err(_) => return self.refuse(&*conn, None, DoorRefusal::Unread),
         };
-        let answer = match self.decide(submitter, &body) {
+        let (slot, decided) = self.decide_attributed(submitter, &body);
+        let answer = match decided {
             Ok(answer) => answer,
-            Err(step) => return self.refuse(&*conn, step),
+            Err(step) => return self.refuse(&*conn, slot, step),
         };
-        let _ = stream.write_all(&[answer]).await;
-        let _ = stream.shutdown().await;
+        // The write and the shutdown under one deadline: past it, the
+        // connection is closed and the permit released (the answer was
+        // decided and counted; a submitter that never read it lost nothing
+        // it lacked).
+        let _ = tokio::time::timeout(self.bounds.answer_deadline, async {
+            stream.write_all(&[answer]).await?;
+            stream.shutdown().await
+        })
+        .await;
         let _ = tokio::time::timeout(ANSWER_LINGER, conn.closed()).await;
         conn.close(0, b"");
     }
 
-    fn refuse(&self, conn: &dyn MeshConn, step: DoorRefusal) {
+    fn refuse(&self, conn: &dyn MeshConn, slot: Option<[u8; 32]>, step: DoorRefusal) {
         self.counters.refuse(step);
+        self.events.emit_slot(
+            "door_refused",
+            Some(conn.peer_id()),
+            None,
+            slot,
+            Some(step.as_str().to_string()),
+        );
         conn.close(REFUSAL_CODE, b"");
     }
 
     /// Steps 2 to 9 on a complete, capped request; the answer byte or the
     /// refusing step.
     pub fn decide(&self, submitter: [u8; 32], body: &[u8]) -> Result<u8, DoorRefusal> {
+        self.decide_attributed(submitter, body).1
+    }
+
+    /// [`decide`](Self::decide), with the slot it reached (for the event
+    /// line), and the `door_installed` event on an install.
+    fn decide_attributed(
+        &self,
+        submitter: [u8; 32],
+        body: &[u8],
+    ) -> (Option<[u8; 32]>, Result<u8, DoorRefusal>) {
         let now = (self.clock)();
-        let (voucher, snapshot) = split_request(body).ok_or(DoorRefusal::Malformed)?;
-        let voucher = std::str::from_utf8(voucher)
+        let Some((voucher, snapshot)) = split_request(body) else {
+            return (None, Err(DoorRefusal::Malformed));
+        };
+        let Some(voucher) = std::str::from_utf8(voucher)
             .ok()
             .and_then(|token| decode_token(token).ok())
-            .ok_or(DoorRefusal::Voucher)?;
+        else {
+            return (None, Err(DoorRefusal::Voucher));
+        };
         let issuers: Vec<&[u8]> = self.issuers.iter().map(Vec::as_slice).collect();
-        let verified = verify_voucher(&voucher, &issuers, now).map_err(|_| DoorRefusal::Voucher)?;
-        let slot = self
-            .registry
-            .resolve_by_authority(verified.root_pub_sec1())
-            .ok_or(DoorRefusal::NoSlot)?;
-        match slot.door_offer(snapshot, submitter, now) {
+        let Ok(verified) = verify_voucher(&voucher, &issuers, now) else {
+            return (None, Err(DoorRefusal::Voucher));
+        };
+        let Some(slot) = self.registry.resolve_by_authority(verified.root_pub_sec1()) else {
+            return (None, Err(DoorRefusal::NoSlot));
+        };
+        let key = Some(slot.root_pub_hash());
+        let answer = match slot.door_offer(snapshot, submitter, now) {
             DoorDecision::Installed { .. } => {
                 self.counters.installed.fetch_add(1, Ordering::Relaxed);
+                self.events
+                    .emit_slot("door_installed", Some(submitter), None, key, None);
                 Ok(ANSWER_INSTALLED)
             }
             DoorDecision::AlreadyCurrent => {
@@ -327,15 +435,51 @@ impl SnapshotDoor {
                 Ok(ANSWER_ALREADY_CURRENT)
             }
             DoorDecision::Refused(step) => Err(step),
-        }
+        };
+        (key, answer)
     }
 }
 
-/// The placeholder request: a big-endian `u16` voucher length, the voucher
-/// token's bytes, then the snapshot's bytes to the end (the submitter's half
-/// lives in the run's tests).
+/// The request: a big-endian `u16` voucher-token length, the token's bytes,
+/// then the snapshot's bytes to the end (the wire, permanent).
 fn split_request(body: &[u8]) -> Option<(&[u8], &[u8])> {
     let (len, rest) = body.split_first_chunk::<2>()?;
     let len = usize::from(u16::from_be_bytes(*len));
     (rest.len() >= len).then(|| rest.split_at(len))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DoorRefusal;
+
+    /// Every refusal step has its fixed name on the event line (the table is
+    /// the mapping's pin: a changed or swapped string fails here), and the
+    /// names are distinct.
+    #[test]
+    fn every_refusal_step_has_its_fixed_event_name() {
+        let want = [
+            "over_bound",
+            "unread",
+            "oversize",
+            "malformed",
+            "voucher",
+            "no_slot",
+            "empty_slot",
+            "slot_detached",
+            "current_not_named",
+            "decode",
+            "signature",
+            "early_epoch",
+            "verify",
+            "not_named",
+            "final_detached",
+            "final_empty",
+            "final_current_not_named",
+            "final_epoch",
+        ];
+        let got: Vec<&str> = DoorRefusal::ALL.iter().map(|s| s.as_str()).collect();
+        assert_eq!(got, want);
+        let distinct: std::collections::HashSet<&str> = got.iter().copied().collect();
+        assert_eq!(distinct.len(), DoorRefusal::ALL.len());
+    }
 }

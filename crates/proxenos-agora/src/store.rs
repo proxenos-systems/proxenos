@@ -49,7 +49,7 @@ use proxenos_mesh::coord::NodeAddr;
 use proxenos_mesh::coord_server::{
     CoordInstallSink, CoordServerState, InstallDisposition, InstalledSnapshot,
 };
-use proxenos_mesh_cert::{AuthorizedSet, SignedSnapshot, SnapshotPayload, VerifierPolicy};
+use proxenos_mesh_cert::{AuthorizedSet, SignedSnapshot, VerifierPolicy};
 
 use crate::door::DoorRefusal;
 
@@ -64,6 +64,8 @@ pub enum IngestSource {
     /// A member's `publish` over `proxenos/coord/1` (including the client's
     /// answer to the `send-me-yours` reconciliation arm).
     Publish,
+    /// The relay's snapshot door (ADR 0028's door amendment).
+    Door,
 }
 
 impl std::fmt::Display for IngestSource {
@@ -77,6 +79,7 @@ impl IngestSource {
         match self {
             Self::Boot => "boot",
             Self::Publish => "publish",
+            Self::Door => "door",
         }
     }
 }
@@ -103,6 +106,19 @@ pub(crate) enum Intake<'a> {
     /// bytes on purpose: it can never install anything but what is already
     /// installed.
     Reevaluate,
+    /// The snapshot door's candidate, already verified at the door's ONE
+    /// clock sample (its step 8): the decision commits exactly this set and
+    /// verifies nothing again. Only into a slot still registered AND filled;
+    /// identical bytes answer "already current" only when the current set
+    /// names `submitter`.
+    Door {
+        /// The submitted bytes.
+        bytes: &'a [u8],
+        /// The set step 8 verified from them.
+        candidate: &'a AuthorizedSet,
+        /// The handshake-proven submitter.
+        submitter: [u8; 32],
+    },
 }
 
 /// Outcome of one pass through the install gate.
@@ -187,10 +203,13 @@ impl SlotFence<'_> {
 /// for the early check and the serialized one.
 pub(crate) const SLOT_DETACHED_REASON: &str = "slot no longer registered (pruned); reconnect";
 
-/// The `snapshot_installed` source of a door install in this run's vehicle.
-/// A PLACEHOLDER: the door's source value is part of the unapproved plan and
-/// is chosen with it; nothing outside test-constructed code reaches this.
-const DOOR_SOURCE_PLACEHOLDER: &str = "door-placeholder";
+/// The decision's refusal of a door intake on a slot emptied since its early
+/// check. Internal only: the door's wire carries the one refusal.
+pub(crate) const DOOR_EMPTY_REASON: &str = "door: slot empty at the decision";
+
+/// The decision's refusal of a door intake whose bytes are current but whose
+/// current set does not name the submitter. Internal only.
+pub(crate) const DOOR_CURRENT_NOT_NAMED_REASON: &str = "door: current bytes, submitter not named";
 
 /// What the door's staged intake (`AgoraState::door_gate`) decided. The
 /// two answers are the only outcomes a submitter can tell apart; every
@@ -484,8 +503,17 @@ impl AgoraState {
         // read as one pair with that epoch, and it commits only at that epoch.
         // Publishes run concurrently here, so the set, the bytes and the
         // commit are each read separately and must all name the same epoch.
+        let mut door: Option<(&AuthorizedSet, [u8; 32])> = None;
         let (bytes, source, heal_epoch) = match intake {
             Intake::Offer { bytes, source } => (Cow::Borrowed(bytes), Some(source), 0),
+            Intake::Door {
+                bytes,
+                candidate,
+                submitter,
+            } => {
+                door = Some((candidate, submitter));
+                (Cow::Borrowed(bytes), Some(IngestSource::Door), 0)
+            }
             Intake::Reevaluate => {
                 let epoch = {
                     let set = self.shared.read().unwrap_or_else(PoisonError::into_inner);
@@ -522,12 +550,15 @@ impl AgoraState {
                 .unwrap_or_else(PoisonError::into_inner) = Some(heal_epoch);
             InstallOutcome::Invalid { reason }
         };
-        let candidate = match crate::boot::verify_snapshot_bytes(
-            self.coord.authority(),
-            &bytes,
-            self.policy,
-            now,
-        ) {
+        let verified = match door {
+            // The door verified at its own clock sample; that set is the one
+            // committed, never a second verification.
+            Some((candidate, _)) => Ok(candidate.clone()),
+            None => {
+                crate::boot::verify_snapshot_bytes(self.coord.authority(), &bytes, self.policy, now)
+            }
+        };
+        let candidate = match verified {
             Ok(c) => c,
             Err(e) => {
                 let reason = e.to_string();
@@ -586,6 +617,20 @@ impl AgoraState {
             return self.commit(cur, candidate, &bytes, REEVALUATE_SOURCE, fence);
         };
 
+        // The door only updates a slot that already has members; a member's
+        // publish may still fill an empty one in its warming window.
+        if door.is_some()
+            && self
+                .shared
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty()
+        {
+            return InstallOutcome::Invalid {
+                reason: DOOR_EMPTY_REASON.to_string(),
+            };
+        }
+
         // H3's self-inclusion clause (byzantion/10.5.0) — only while the slot
         // is empty; see the method docs.
         if let Some(peer) = require_self_included {
@@ -616,6 +661,19 @@ impl AgoraState {
                 .read()
                 .unwrap_or_else(PoisonError::into_inner);
             if installed.bytes.as_deref() == Some(&*bytes) {
+                // For the door, "already current" also needs the current set,
+                // read in this same hold, to name the submitter.
+                if let Some((_, submitter)) = door
+                    && !self
+                        .shared
+                        .read()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .contains(&submitter)
+                {
+                    return InstallOutcome::Invalid {
+                        reason: DOOR_CURRENT_NOT_NAMED_REASON.to_string(),
+                    };
+                }
                 return InstallOutcome::AlreadyCurrent {
                     epoch: installed.epoch,
                 };
@@ -718,34 +776,27 @@ impl AgoraState {
         }
     }
 
-    /// The door's staged intake (join-ceremony plan 2, steps 5 to 9, as the
-    /// run's vehicle: the plan is not approved). `now` is the door's ONE
-    /// clock sample; `submitter` is the handshake-proven endpoint.
+    /// The door's staged intake (ADR 0028's door amendment; the PRD's steps 5
+    /// to 9). `now` is the door's ONE clock sample; `submitter` is the
+    /// handshake-proven endpoint.
     ///
     /// 5. One coherent read under the decision lock: a detached or empty slot
     ///    refuses; byte-identical bytes answer "already current" only if the
     ///    installed set names the submitter.
-    /// 6. Decode. 7. The early epoch check against the installed epoch and
-    ///    the floor, on the payload's epoch BEFORE the root's signature is
-    ///    verified (deviation from the plan's order: `proxenos-mesh-cert`
-    ///    exposes no signature-only check, and this run may not edit it). A
-    ///    forged epoch can only refuse its own submission, with the same
-    ///    refusal: never an answer. But it is a TIMING signal: a holder of a
-    ///    valid paid voucher for the root, with no root signature, is refused
-    ///    BEFORE any signature work when its epoch is at or below the
-    ///    installed epoch (or below the floor), and AFTER the signature check
-    ///    otherwise, so by trying epochs it can learn the installed epoch and
-    ///    the floor. Under plan 2's order only root-signed bytes reach this
-    ///    comparison. The signal's size is unmeasured; accepted for this
-    ///    run's vehicle only.
-    /// 8. The standing verification at `now` (version, authority, the root's
-    ///    signature, revocation, every certificate, duplicate bindings); the
-    ///    resulting set must name the submitter. That set is the one step 9
-    ///    commits: nothing re-verifies it.
-    /// 9. The decision, serialized with installs, re-evaluation and pruning:
+    /// 6. Decode, then the root's signature ALONE (version, authority claim,
+    ///    signature): bytes the root did not sign never reach step 7, so no
+    ///    one without the root's signature learns the installed epoch or the
+    ///    floor by timing.
+    /// 7. The early epoch check against the installed epoch and the floor.
+    /// 8. The standing verification at `now` (revocation, every certificate,
+    ///    duplicate bindings); the resulting set must name the submitter.
+    ///    That set is the one step 9 commits: nothing re-verifies it.
+    /// 9. The gate's ONE serialized decision ([`Intake::Door`] through
+    ///    [`gate_fenced`](Self::gate_fenced)), shared with every other intake:
     ///    still registered and FILLED; identical bytes take step 5's rule;
     ///    otherwise strictly above the installed epoch and not below the
-    ///    floor, then commit. The door never fills an empty slot.
+    ///    floor (an epoch refusal logs `snapshot_rollback_refused`), then
+    ///    commit. The door never fills an empty slot.
     pub(crate) fn door_gate(
         &self,
         bytes: &[u8],
@@ -777,15 +828,17 @@ impl AgoraState {
                 };
             }
         }
-        // Steps 6-7.
+        // Step 6.
         let Ok(snapshot) = SignedSnapshot::decode(bytes) else {
             return DoorDecision::Refused(R::Decode);
         };
-        let Ok(payload) = SnapshotPayload::decode(snapshot.payload.as_slice()) else {
-            return DoorDecision::Refused(R::Decode);
+        let Ok(payload) =
+            proxenos_mesh_cert::verify_snapshot_root_signature(&snapshot, self.coord.authority())
+        else {
+            return DoorDecision::Refused(R::Signature);
         };
-        let installed_epoch = self.epoch();
-        if payload.epoch < fence.floor() || payload.epoch <= installed_epoch {
+        // Step 7.
+        if payload.epoch < fence.floor() || payload.epoch <= self.epoch() {
             return DoorDecision::Refused(R::EarlyEpoch);
         }
         // Step 8.
@@ -798,41 +851,25 @@ impl AgoraState {
             return DoorDecision::Refused(R::NotNamed);
         }
         // Step 9.
-        #[cfg(test)]
-        self.stage(Stage::BeforeDecision);
-        let _decision = self.install.lock().unwrap_or_else(PoisonError::into_inner);
-        if !fence.registered() {
-            return DoorDecision::Refused(R::FinalDetached);
-        }
-        #[cfg(test)]
-        self.stage(Stage::InDecision);
-        let same_bytes = self
-            .installed
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .bytes
-            .as_deref()
-            == Some(bytes);
-        let cur = self.shared.write().unwrap_or_else(PoisonError::into_inner);
-        if cur.is_empty() {
-            return DoorDecision::Refused(R::FinalEmpty);
-        }
-        if same_bytes {
-            return if cur.contains(&submitter) {
-                DoorDecision::AlreadyCurrent
-            } else {
-                DoorDecision::Refused(R::FinalCurrentNotNamed)
-            };
-        }
-        if candidate.epoch() < fence.floor() || candidate.epoch() <= cur.epoch() {
-            return DoorDecision::Refused(R::FinalEpoch);
-        }
-        match self.commit(cur, candidate, bytes, DOOR_SOURCE_PLACEHOLDER, Some(fence)) {
+        let intake = Intake::Door {
+            bytes,
+            candidate: &candidate,
+            submitter,
+        };
+        match self.gate_fenced(intake, 0, Some(fence), None, now) {
             InstallOutcome::Installed { epoch, removed, .. } => {
                 DoorDecision::Installed { epoch, removed }
             }
-            // `commit` only ever reports `Installed`.
-            _ => DoorDecision::Refused(R::FinalEpoch),
+            InstallOutcome::AlreadyCurrent { .. } => DoorDecision::AlreadyCurrent,
+            InstallOutcome::RollbackRefused { .. } => DoorDecision::Refused(R::FinalEpoch),
+            InstallOutcome::Invalid { reason } => DoorDecision::Refused(match reason.as_str() {
+                SLOT_DETACHED_REASON => R::FinalDetached,
+                DOOR_EMPTY_REASON => R::FinalEmpty,
+                DOOR_CURRENT_NOT_NAMED_REASON => R::FinalCurrentNotNamed,
+                // The candidate was verified before the decision, so no other
+                // refusal is reachable; refused all the same.
+                _ => R::FinalEpoch,
+            }),
         }
     }
 

@@ -2269,6 +2269,21 @@ mod tests {
             let foreign = snap(&MeshRoot::generate(), 5, &[(sub, SUB, until)]);
             assert_eq!(
                 slot.door_offer(&foreign, sub, T0),
+                DoorDecision::Refused(R::Signature),
+                "another root's snapshot fails the root's signature alone"
+            );
+            // Root-signed and newer, refused by the full pass: one endpoint
+            // under two names.
+            let doubled = snap(
+                &root,
+                3,
+                &[
+                    (sub, SUB, until),
+                    (sub, "00000000-0000-4000-8000-0000000000a9", until),
+                ],
+            );
+            assert_eq!(
+                slot.door_offer(&doubled, sub, T0),
                 DoorDecision::Refused(R::Verify)
             );
             assert_eq!(
@@ -2311,6 +2326,39 @@ mod tests {
                 DoorDecision::Refused(R::EmptySlot)
             );
             assert!(empty.state.membership_is_empty());
+        }
+
+        /// Step 6 before step 7: bytes the root did not sign are refused at
+        /// the signature at ANY epoch (below, at and above the installed
+        /// one), so their epoch is never compared and never tells a
+        /// voucher-holder the installed epoch or the floor.
+        #[test]
+        fn bytes_the_root_did_not_sign_never_reach_the_epoch_check() {
+            use prost::Message as _;
+            let reg = registry();
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
+            let two = snap(&root, 2, &[(sub, SUB, until), (other, OTHER, until)]);
+            assert!(matches!(
+                slot.door_offer(&two, sub, T0),
+                DoorDecision::Installed { epoch: 2, .. }
+            ));
+            for epoch in [1, 2, 9] {
+                let mut forged = proxenos_mesh_cert::SignedSnapshot::decode(
+                    snap(&root, epoch, &[(sub, SUB, until)]).as_slice(),
+                )
+                .unwrap();
+                let last = forged.root_sig.len() - 1;
+                forged.root_sig[last] ^= 0x01;
+                assert_eq!(
+                    slot.door_offer(&forged.encode_to_vec(), sub, T0),
+                    DoorDecision::Refused(R::Signature),
+                    "an unsigned epoch {epoch} reached a later step"
+                );
+            }
+            assert_eq!(slot.state.epoch(), 2);
         }
 
         /// A publish that empties the slot between the early check and the

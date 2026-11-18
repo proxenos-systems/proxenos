@@ -240,8 +240,11 @@ pub struct EntitlementSection {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DoorSection {
-    /// The fixed UDP address the door binds (e.g. `0.0.0.0:443`). Joining
-    /// machines derive the door's address from the relay host and this port.
+    /// The one UDP address the door binds (`0.0.0.0:<port>`), and no other.
+    /// A joining machine dials the relay host's resolved address at the
+    /// door's fixed port, the one ADR 0028's door amendment records and the
+    /// join step uses, so this port must be that port. The address serves
+    /// its own family only (iroh's IPv6 sockets are v6-only; owed t9/59).
     pub bind: SocketAddr,
     /// The door's own deployment-INJECTED transport key (64 hex chars, mode
     /// 0600), distinct from the coordinator's. Load-only, as the
