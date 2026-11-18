@@ -1,11 +1,16 @@
 ---
 name: flush-state
-description: Write this session's pre-compact state block to disk now, ahead of a queued /compact (operator-run, usually through /flushcompact, which queues both; pairs with .claude/hooks/compact-handoff.py).
+description: Write this session's pre-compact state block to disk now (operator-run; under Claude Code usually through /flushcompact, which then compacts; pairs with .claude/hooks/compact-handoff.py).
 disable-model-invocation: true
 ---
-The operator has queued a `/compact` right behind this command. Flush your state to
-disk now, and do nothing else in this turn. An argument like `[flushcompact 3]` is
-`/flushcompact`'s tag for the compaction it queued: ignore it.
+Flush your state to disk now, and do nothing else in this turn. What follows depends
+on how this ran:
+
+- **Under Claude Code, through `/flushcompact`:** a `/compact` is queued right behind
+  this turn. An argument like `[flushcompact 3]` is that command's tag for its
+  compaction: ignore it.
+- **Anywhere else** (Codex, or this skill run on its own): nothing follows. After the
+  last line below, stop and wait for the operator.
 
 1. **Write the pre-compact block your kickoff defines**, in the file it names (the
    coordinator's `STATE BEFORE COMPACT` block in its ledger, the arbiter's next
@@ -30,8 +35,8 @@ disk now, and do nothing else in this turn. An argument like `[flushcompact 3]` 
 
    `/flushcompact` reads that line and checks the file: the compaction runs only after a
    `FLUSHED` line naming a file written in this turn, so never write `FLUSHED` for a
-   block that is not on disk. Do not resume the earlier task: the compacted session
-   re-reads the block.
+   block that is not on disk. Do not resume the earlier task: a compacted session
+   re-reads the block, and otherwise the operator says what comes next.
 
-This instruction covers this turn only. After the compaction, messages are handled as
-your kickoff says.
+This instruction covers this turn only. After it (and after any compaction), messages
+are handled as your kickoff says.

@@ -3,7 +3,9 @@
 # Copyright 2026 Proxenos Systems PBC
 #
 # Standing compaction instructions, and the re-read rule after a compaction.
-# PreCompact and SessionStart hook, wired in .claude/settings.json.
+# PreCompact and SessionStart hook, wired in .claude/settings.json; its
+# SessionStart group matches `compact|resume`, the two sources it answers, so
+# startup and /clear start no interpreter for it.
 #
 # WHY THIS EXISTS.  A long-lived session (the coordinator, the arbiter, a
 # builder) flushes its state to disk and then hands the operator a
@@ -92,20 +94,6 @@ says, not as flush entries.
 """
 
 
-def cold_resume_message(data):
-    """The operator's one-line note for a large session resumed cold, or None."""
-    if data.get("prompt_cache_likely_expired") is not True:
-        return None
-    tokens = data.get("context_tokens")
-    if not isinstance(tokens, int) or isinstance(tokens, bool) or tokens < COLD_FLOOR_TOKENS:
-        return None
-    cost = data.get("estimated_cache_write_usd")
-    # The harness's own estimate, shown as given: no arithmetic on money here.
-    priced = " (about ${} to re-cache on this model)".format(cost) if cost is not None else ""
-    return ("Prompt cache has likely expired and this session holds {:,} tokens{}. "
-            "Cheaper: /model sonnet, then /compact, then /model back.".format(tokens, priced))
-
-
 def respond(data):
     """What to print for one hook input: a string, or None for nothing."""
     event = data.get("hook_event_name")
@@ -119,11 +107,18 @@ def respond(data):
             "hookEventName": "SessionStart",
             "additionalContext": AFTER_COMPACT,
         }})
-    if source == "resume":
-        message = cold_resume_message(data)
-        if message:
-            return json.dumps({"systemMessage": message})
-    return None
+    if source != "resume" or data.get("prompt_cache_likely_expired") is not True:
+        return None
+    # A large session resumed cold: one line for the operator.
+    tokens = data.get("context_tokens")
+    if not isinstance(tokens, int) or isinstance(tokens, bool) or tokens < COLD_FLOOR_TOKENS:
+        return None
+    cost = data.get("estimated_cache_write_usd")
+    # The harness's own estimate, shown as given: no arithmetic on money here.
+    priced = " (about ${} to re-cache on this model)".format(cost) if cost is not None else ""
+    return json.dumps({"systemMessage": (
+        "Prompt cache has likely expired and this session holds {:,} tokens{}. "
+        "Cheaper: /model sonnet, then /compact, then /model back.".format(tokens, priced))})
 
 
 def main():
