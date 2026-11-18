@@ -755,6 +755,18 @@ pub fn leave(
             snapshot_now.is_some(),
         ),
     ] {
+        // The join marks the root, durably, before it starts placing the
+        // snapshot: with the root unmarked it cannot have placed one, so a
+        // snapshot there is not offered for removal, even conditionally.
+        if !linked && present && *dest == paths.snapshot && !record.files[0].linked {
+            bail!(
+                "{} is present, but this machine's join stopped before placing a member list (its \
+                 record does not mark the root key, which the join places first), so the join did \
+                 not place it: keep it, and `proxd leave` removes nothing. {}",
+                dest.display(),
+                paths.by_hand(&proved)
+            );
+        }
         if !linked && present {
             let with_dest: Vec<&PathBuf> = proved.iter().copied().chain([dest]).collect();
             bail!(

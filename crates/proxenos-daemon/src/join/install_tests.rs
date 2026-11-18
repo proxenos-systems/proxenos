@@ -1018,3 +1018,28 @@ fn a_lone_temp_with_the_key_unreadable_names_the_key() {
     assert!(err.contains("could not be read"), "{err}");
     assert_eq!(tree(&rig.state_dir), before);
 }
+
+/// 6a (the last outside read): the join marks the root before it starts
+/// placing the snapshot, so with the root unmarked a snapshot at the
+/// destination cannot be the join's: stopped at the first record, a valid
+/// snapshot placed by someone else and no root; leave says keep it, never
+/// "If the join placed it", and names no snapshot for removal.
+#[test]
+fn a_snapshot_the_join_cannot_have_placed_is_never_offered() {
+    let rig = Rig::new();
+    install_stopping(&rig, Some(Point::Recorded), &mut real_link).unwrap_err();
+    let paths = Paths::new(&rig.state_dir);
+    std::fs::write(&paths.snapshot, rig.plain_snapshot()).unwrap();
+    let before = tree(&rig.state_dir);
+    let err = format!("{:#}", leave_here(&paths).unwrap_err());
+    assert!(!err.contains("If the join placed it"), "{err}");
+    assert!(
+        err.contains("stopped before placing a member list"),
+        "{err}"
+    );
+    assert!(
+        !named(&err).contains(&format!("{:?}", paths.snapshot)),
+        "{err}"
+    );
+    assert_eq!(tree(&rig.state_dir), before);
+}
