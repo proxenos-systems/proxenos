@@ -20,7 +20,9 @@ baseline on save. The phone's diff is the gate. All four are display-only:
    carries the fresh epoch.
 2. **A save outlives a close.** Closing and reopening the dialog while a save is still running
    keeps the busy state, and when that save returns, the new dialog can show its "Wrote …" line or
-   its error. The file holds the rows that save checked.
+   its error. The file holds the rows that save checked. (Editing the rows during a save, the
+   certified review's case, is closed by #862's 5179f63b: the fields are disabled while a save
+   runs. Close stays enabled, so this item stands.)
 3. **A field still being typed in.** The name, address and region fields update the draft on
    `change`, so while one has focus with unsaved typing, the field can differ from the shown diff,
    and Compose can look enabled. A click sends only a snapshot the shown preview checked; whether

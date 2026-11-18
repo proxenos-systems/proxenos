@@ -5286,7 +5286,7 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
   - **What shipped** (0e2417a3, f0c473f5, 257218d8, 64c0c14c, 16fdae4b, 0dd2eb22, 92b76ea0,
     5ee19801; the review round's c45fa904, 1f237c5d, 84cb419e, d8a93fc2, ad57763d; the second
     cross-model round's c93375a5, a2637c29, 99a309cc; the third's b57e4828, 73ac0788; the fourth's
-    0e505f42):
+    0e505f42; the certified review's 5179f63b, 44c4669f):
     `proxenos_mesh_cert::relay_set_input_errors`, one set rule every door calls. Each entry
     passes the input rule, `relay_entry_input_error`: the address must already be in the URL
     parser's canonical spelling (or that less a bare final `/`), so it is ASCII and its host is
@@ -5304,11 +5304,14 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
     duplicate checks deleted; the operator
     approved the behaviour and the shown sentence, rr-relayinputs2-c6-approve-1,
     rr-relayinputs2-string-1, rr-relay-set-rule-1), the desktop app's composer (`ceremony.rs`,
-    its private copies of the rider and of the uniqueness checks deleted; every typed byte of
-    the name and region, and of the address apart from a doubled `https://` prefix the field
-    drops (rr-relayinputs2-prefill-1), reaches the rule as typed, only an empty region reading
-    as absent; its preview shows no rows for a set the rule refuses, and Compose sends only the
-    draft its shown preview judged, never while a preview check is in flight) and the spike's
+    its private copies of the rider and of the uniqueness checks deleted; every byte the name,
+    address and region fields hold (a browser text field drops line breaks, and shows what it
+    keeps; read from the HTML standard, not run) reaches the rule unchanged, apart from a
+    doubled `https://` prefix the address field drops (rr-relayinputs2-prefill-1), only an
+    empty region reading as absent; its preview shows no rows for a set the rule refuses,
+    keeping the last clean table's slot, and Compose sends only the draft its shown preview
+    judged, never while a preview check is in flight, its fields held still while it saves) and
+    the spike's
     `mesh-root compose-request`. Verification (`parse_relay_entries`) is unchanged: an
     already-signed entry keeps its meaning, now also as a property over entries signed outside
     the rule (1f237c5d). A grants-side table pins that the accepted host equals
@@ -5423,9 +5426,10 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
     `20261118-022809Z-67178-000000` MET, 1 / 1 failed, 3 issues; H2
     `20261118-022857Z-72802-000000` MET, 1 / 1 failed, 3 issues; control
     `20261118-022934Z-79667-000000` VIOLATED, 1 / 1 passed; checker with every flag, DIFF 0,
-    skipped-checks 0. Beside it, the shim's own test under the same two splices, a cargo run
-    (no registered suite reads `ios/mesh-cert-ffi`): the control passes, H1 and H2 each fail at
-    `src/lib.rs:2532`, as frozen. One run of the new phone test on the unspliced tree
+    skipped-checks 0. Beside it, the shim's own test under the same two splices, then a plain
+    cargo run (the control passes, H1 and H2 each fail at `src/lib.rs:2532`, as frozen), since
+    superseded by panoptest runs through `discriminate-shim` (the certified review's bullet
+    below). One run of the new phone test on the unspliced tree
     (`20261118-021621Z-61763-000000`, passed) came before the freeze. Batch I at 99a309cc (the
     host's DNS lengths and hyphen placement, `discriminate`): I1
     `20261118-023714Z-65325-000000` MET, 1 / 1; I2 `20261118-023742Z-68582-000000` MET, 1 / 1;
@@ -5438,12 +5442,11 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
     `20261118-024109Z-85927-000000` VIOLATED, 1 / 1 passed, 0 issues.
   - **The third cross-model round, proved to discriminate** (triage
     rr-862-codex-delta3-triage-1). J1 at b57e4828 (Compose sends only the draft its shown
-    preview judged, `composeReady` in `relayModel.ts`), vitest, not panoptest (no registered
-    suite runs vitest; the prediction and the patch frozen with their sums before any run, the
-    arbiter re-applying the patch; raw outputs kept in the batch folder): control 28 / 28
-    passed; J1 (the draft-equality clause dropped) 2 / 28 failed, at
-    `tests/relayModel.test.ts:268` and `:279`, as frozen, its spliced file hashing as the
-    arbiter's re-application. The pane's wiring to the predicate (the hidden slot, the
+    preview judged, `composeReady` in `relayModel.ts`). Its proof is the panoptest run in the
+    certified review's bullet below (M-J1). At b57e4828 a frozen vitest check stood in, before
+    any suite could select a vitest pin (control 28 / 28 passed; J1 2 / 28 failed, at
+    `tests/relayModel.test.ts:268` and `:279`, as frozen; raw outputs kept with the batch): a
+    pre-suite check, not a panoptest proof. The pane's wiring to the predicate (the hidden slot, the
     "checking the changes" title, the send) is read, not tested: the app has no component
     harness. 73ac0788 changes text only (the shim's contract), so it has no splice.
   - **The fourth cross-model round, proved to discriminate** (triage
@@ -5453,10 +5456,10 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
     visible during a newer check; and a failed reply's error stayed up during the retry, under the
     wrong title (both since #65). K1 at 0e505f42: Compose is off while any preview request is in
     flight (`composeReady`'s `inFlight`), only the latest request's reply is shown, and every value
-    drawn from an earlier reply is hidden during a newer check, its slot kept. Vitest, not
-    panoptest (frozen first, the arbiter re-applying the patch, raw outputs kept): control 29 / 29
-    passed; K1 (the `inFlight` clause dropped) 1 / 29 failed, at `tests/relayModel.test.ts:285`,
-    as frozen, its spliced file hashing as the arbiter's re-application. The pane's wiring (the
+    drawn from an earlier reply is hidden during a newer check, its slot kept. Its proof is the
+    panoptest run in the certified review's bullet below (M-K1); at 0e505f42 a frozen vitest
+    check stood in (control 29 / 29 passed; K1 1 / 29 failed, at `tests/relayModel.test.ts:285`,
+    as frozen): a pre-suite check, not a panoptest proof. The pane's wiring (the
     two sequence states, which lines take the hidden class, the title, the click guard) is read,
     not tested, as for J1. The fifth round is the last outside round (rr-862-stop-rule-1); after
     it, only findings that can change what is composed or signed are fixed, and the certified
@@ -5468,6 +5471,27 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
     other than the snapshot the shown preview checked, and said it did not exercise native focus
     and tooltip rendering, live reply timing, or emitted files. Under rr-862-stop-rule-1 none is fixed: each is a stated
     limit under "Not closed" and in owed t9/69, left to the certified review.
+  - **The certified review, proved to discriminate** (`/review delta high opus` over
+    bb63a24..0de31f6, coverage certified; triage rr-862-certified-review-triage-1). It found no
+    code bug that changes what is composed or signed. 5179f63b: the compose dialog's fields and
+    LAN-only box are disabled while a save runs, so its "Wrote …" line always matches the rows
+    shown (since #65); and a refused set keeps the preview's slot (`previewSlot`: the last clean
+    table, hidden, shares one grid cell with the refusal sentence, so nothing below moves; from
+    c93375a5). 44c4669f registers two panoptest suites, `discriminate-vitest` (the frontend's
+    tests) and `discriminate-shim` (the shim crate's own tests), each proved to fire on its own
+    table first (`discriminate-vitest-table` `20261118-052607Z-99159-000000` MET, 20 rows;
+    `discriminate-shim-table` `20261118-052608Z-99642-000000` MET, 11 rows), both run in CI's
+    agent-hooks job. Through them, at 44c4669f, each splice re-cut there and frozen before any run,
+    the arbiter re-applying each: M-J1 `20261118-053027Z-4517-000000` MET, 2 / 6 failed; M-K1
+    `20261118-053027Z-4579-000000` MET, 1 / 6 failed; M-P1 (the refused slot collapsing)
+    `20261118-053028Z-4638-000000` MET, 1 / 3 failed; control `20261118-053029Z-4698-000000`
+    VIOLATED, 6 / 6 passed; control `20261118-053029Z-4765-000000` VIOLATED, 3 / 3 passed; M-H1
+    `20261118-053030Z-4812-000000` MET, 1 / 1 failed; M-H2 `20261118-053031Z-4890-000000` MET,
+    1 / 1 failed; control `20261118-053032Z-4938-000000` VIOLATED, 1 / 1 passed; every count,
+    failing test and line as frozen. The suites use panoptest's generic parser, as
+    `discriminate-doc` does: panoptest records each verdict and run id, and the counts are each
+    run's own `selected N, failed M` line, kept in its run folder. The pane's wiring (the
+    disabled fields, the slot's render) is read, not tested.
   - **Measured, not assumed** the parser's behaviour on the spike's look-alike and invisible
     characters (a table through the mint path before any code); the two installed snapshots
     readable without ssh, each carrying one relay that passes (rr-relay-inputs-stepr-1); the
