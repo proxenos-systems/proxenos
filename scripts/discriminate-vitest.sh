@@ -8,17 +8,28 @@
 #
 #   scripts/discriminate-vitest.sh <file> <filter>
 #
-# runs `bunx vitest run <file> -t <filter> --reporter=json` from app/ and
-# judges the JSON report. Exit 0 (MET) only when at least one test was
+# runs `bunx --no-install vitest run <file> -t <filter>` from app/ with the
+# JSON reporter and judges the report. `--no-install`, and the check that
+# app/node_modules/.bin/vitest exists, keep the run on the lockfile's vitest:
+# without them bunx would fetch an unpinned vitest into a global cache. Exit 0 (MET) only when at least one test was
 # selected and at least one FAILED; `selected N, failed 0` exits 1
 # (VIOLATED), the control.
 #
 # <file> is ONE test file under app/tests/, given from the tree root
 # (`app/tests/relayModel.test.ts`). <filter> is ONE non-empty test-name
-# pattern for vitest's `-t` (a regular expression matched against the full
-# name, `describe > it`). Selected = passed + failed: a test the filter
+# pattern for vitest's `-t`: a regular expression matched against the full
+# name, the describe and the test joined by a space. Selected = passed + failed: a test the filter
 # leaves out reads `skipped` in the report, as does an `it.skip`, and
 # neither counts.
+#
+# A file that declares a lifecycle hook (`beforeAll`, `beforeEach`,
+# `afterAll`, `afterEach`) is refused before vitest runs. Vitest marks every
+# test under a failing hook as failed, so a splice that broke setup would
+# read MET without the pinned assertion running. The refusal reads only the
+# test file's own text: a hook in a module the file imports, or in a setup
+# file named by the runner's config, is not seen. The app's config
+# (app/vite.config.ts) names none. Beyond this check, a proof's frozen
+# failing names and lines remain the guard.
 #
 # The suite's parser is generic: panoptest sees only how this process ended,
 # so an instrument fault (zero tests selected, no report or one that does not
@@ -58,12 +69,18 @@ esac
 root="$(cd "$(dirname "$0")/.." && pwd)" || instrument "cannot resolve the tree root"
 [ -f "$root/$1" ] || instrument "no test file $1 under $root"
 [ -d "$root/app/node_modules" ] || instrument "app/node_modules is absent: run 'cd app && bun install' once"
-work="$root/target/discriminate-vitest/$(date -u +%Y%m%dT%H%M%SZ)-$$"
-mkdir -p "$(dirname "$work")" && mkdir "$work" 2>/dev/null || instrument "cannot make a fresh work dir $work"
+[ -e "$root/app/node_modules/.bin/vitest" ] || instrument "app/node_modules/.bin/vitest is absent: the install is partial; run 'cd app && bun install'"
+if grep -Eq '(^|[^A-Za-z0-9_$.])(beforeAll|beforeEach|afterAll|afterEach)[[:space:]]*\(' "$root/$1"; then
+  instrument "$1 declares a lifecycle hook: a failing hook marks every test failed, so a MET would not show the pinned assertion ran"
+fi
+# The report lives in a fresh temp dir, removed on exit; an instrument fault
+# exits by SIGKILL, which skips the trap, so a faulted run can leave it.
+work="$(mktemp -d "${TMPDIR:-/tmp}/discriminate-vitest.XXXXXX")" || instrument "cannot make a temp work dir"
+trap 'rm -rf "$work"' EXIT
 report="$work/report.json"
 
 rel="${1#app/}"
-out="$(cd "$root/app" && bunx vitest run "$rel" -t "$2" --reporter=default --reporter=json --outputFile.json="$report" 2>&1)"
+out="$(cd "$root/app" && bunx --no-install vitest run "$rel" -t "$2" --reporter=default --reporter=json --outputFile.json="$report" 2>&1)"
 rc=$?
 printf '%s\n' "$out"
 [ -s "$report" ] || instrument "vitest wrote no JSON report (a collection or transform error?)"
