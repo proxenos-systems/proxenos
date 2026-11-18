@@ -270,6 +270,36 @@ expect = "pass"
 timeout = "2m"
 description = "the table over scripts/discriminate-doc.sh's own logic against a fake cargo on PATH: a package or filter that is empty, holds whitespace or starts with `-` each ends killed by signal 9 before cargo is called; a cargo exit status that disagrees with the counts, either way, ends killed by signal 9; zero doctests selected, no `test result:` line, and a result line whose counts do not parse each end killed by signal 9 after their INSTRUMENT line (an instrument_error to panoptest; the row reads the wait status through python3, so a plain `exit 137` fails it), a control exits 1 with `selected 2, failed 0`, a caught splice and two libtest passes summed each exit 0 with `selected 2, failed 1`, and every row checks the cargo call. Without python3 on PATH the table itself prints an INSTRUMENT line and SIGKILLs. Unix only, like the suite it pins (a shell script, a POSIX signal, python3's negative returncode): run it on the Mac or a Linux box"
 
+[suite.discriminate-vitest]
+cmd = ["scripts/discriminate-vitest.sh", "{file}", "{filter}"]
+params = ["file", "filter"]
+parser = "generic"
+expect = "pass"
+timeout = "10m"
+description = "the `discriminate` twin for a pin in the desktop app's frontend tests (`app/tests/`, vitest), which no cargo suite can select. {file} is ONE test file under app/tests/, given from the tree root (`app/tests/relayModel.test.ts`), and {filter} ONE non-empty test-name pattern for vitest's `-t`. scripts/discriminate-vitest.sh runs `bunx vitest run <file> -t <filter>` from app/ with the JSON reporter writing to a fresh work dir under `target/discriminate-vitest/`, and judges the report: selected = passed + failed (a test the filter leaves out, or an `it.skip`, reads skipped and does not count). Exit 0 (MET: the splice was caught) only when at least one test was selected and at least one FAILED; exit 1 (VIOLATED) on `selected N, failed 0`, the control. An empty, `-`-led or whitespace-holding file, one outside app/tests/, holding `..` or missing, an empty or `-`-led filter, a third argument, or a missing app/node_modules prints an `INSTRUMENT:` line and SIGKILLs before vitest runs; so does zero selected, no JSON report or one that does not parse, a test file that failed before any test ran, a `todo` or `pending` test in the report (never run, or never finished), or a vitest exit status that disagrees with the counts. panoptest records the signal death as instrument_error with reason `tool_error` (the discriminate-doc convention). Unix only; needs bun (the report is read with it). Cite the `discriminate-vitest: selected N, failed M` line for every run, and for a MET the `failed:` names"
+
+[suite.discriminate-vitest-table]
+cmd = ["scripts/discriminate-vitest-table.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "the table over scripts/discriminate-vitest.sh's own logic, run from a scratch tree (the script, an empty test file, an empty app/node_modules; nothing in the checkout), against a fake `bunx` on PATH that writes a canned JSON report and logs its call one argument per line: each refused file or filter (empty, `-`-led, whitespace in the file, outside app/tests/, holding `..`, missing), a third argument and a missing app/node_modules end killed by signal 9 with no bunx call; no report, a report that does not parse, a file that failed before any test ran, a `todo` or a `pending` test, zero selected, and a vitest exit status that disagrees with the counts either way each end killed by signal 9 after their INSTRUMENT line (each row reads the wait status through python3, so a plain `exit 137` fails it); the control exits 1 with `selected 2, failed 0` (a skipped test not counted); a caught splice exits 0 with `selected 2, failed 1`; every row checks the bunx call, `-t`'s filter as one argument included. CI runs it in agent-hooks. Without python3 or bun on PATH the table prints an INSTRUMENT line and SIGKILLs. Unix only"
+
+[suite.discriminate-shim]
+cmd = ["scripts/discriminate-shim.sh", "{filter}"]
+params = ["filter"]
+parser = "generic"
+expect = "pass"
+timeout = "20m"
+description = "the `discriminate` twin for a pin in the phone's C shim crate, `ios/mesh-cert-ffi`, which sits outside the cargo workspace, so no nextest suite can select its tests. scripts/discriminate-shim.sh runs `cargo test --locked -- {filter}` in ios/mesh-cert-ffi, {filter} being ONE non-empty, whitespace-free token without a leading `-` (matched by libtest as a substring of the test path), and sums every libtest `test result:` line (the unit tests and the doctests each print one). Exit 0 (MET: the splice was caught) only when at least one test was selected and at least one FAILED; exit 1 (VIOLATED) on `selected N, failed 0`, the control. An empty, whitespace-holding or `-`-led filter, or a second argument, prints an `INSTRUMENT:` line and SIGKILLs before cargo runs; so does zero selected, no `test result:` line (a build that broke), counts that do not parse, or a cargo exit status that disagrees with them. panoptest records the signal death as instrument_error with reason `tool_error` (the discriminate-doc convention). Unix only. Cite the `discriminate-shim: selected N, failed M` line for every run"
+
+[suite.discriminate-shim-table]
+cmd = ["scripts/discriminate-shim-table.sh"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "the table over scripts/discriminate-shim.sh's own logic against a fake cargo on PATH that logs its call: an empty, whitespace-holding or `-`-led filter and a second argument each end killed by signal 9 with no cargo call; a cargo exit status that disagrees with the counts either way, zero selected, no `test result:` line and a result line whose counts do not parse each end killed by signal 9 after their INSTRUMENT line (each row reads the wait status through python3, so a plain `exit 137` fails it); the control exits 1 with `selected 2, failed 0`; a caught splice (unit tests failing, doctests passing, summed) exits 0 with `selected 2, failed 1`; every row checks the cargo call (`test --locked -- <filter>`). CI runs it in agent-hooks. Without python3 on PATH the table prints an INSTRUMENT line and SIGKILLs. Unix only"
+
 [suite.ios-simulator]
 cmd = ["ios/tools/simulator-tests.sh", "{work}"]
 params = ["work"]
