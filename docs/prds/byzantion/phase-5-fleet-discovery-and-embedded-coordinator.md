@@ -742,7 +742,8 @@ platform/device milestone).**
 > uniqueness key are gone. The phone pre-validates a relay set through the certificate shim with the
 > crate's own set rule (`relay_set_input_errors`), as the rider's amendment note above states. So
 > addresses are unique after parse, not after the old normalization (`/a` and `/%61` are two
-> relays), and an IPv6 literal host is refused.
+> relays), and an IPv6 literal host is refused. Both changes were approved by the operator
+> (rr-relay-set-rule-1, rr-relay-host-profile-1).
 
 *What lands where:* `ios/mesh-cert-ffi` — the replaced entry points
 (`pxm_external_cert_signing_bytes_se`,

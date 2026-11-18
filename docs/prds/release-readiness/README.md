@@ -5286,7 +5286,7 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
   - **What shipped** (0e2417a3, f0c473f5, 257218d8, 64c0c14c, 16fdae4b, 0dd2eb22, 92b76ea0,
     5ee19801; the review round's c45fa904, 1f237c5d, 84cb419e, d8a93fc2, ad57763d; the second
     cross-model round's c93375a5, a2637c29, 99a309cc; the third's b57e4828, 73ac0788; the fourth's
-    0e505f42; the certified review's 5179f63b, 44c4669f):
+    0e505f42; the certified review's 5179f63b, 44c4669f; the delta review's 461e1606):
     `proxenos_mesh_cert::relay_set_input_errors`, one set rule every door calls. Each entry
     passes the input rule, `relay_entry_input_error`: the address must already be in the URL
     parser's canonical spelling (or that less a bare final `/`), so it is ASCII and its host is
@@ -5474,8 +5474,9 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
   - **The certified review, proved to discriminate** (`/review delta high opus` over
     bb63a24..0de31f6, coverage certified; triage rr-862-certified-review-triage-1). It found no
     code bug that changes what is composed or signed. 5179f63b: the compose dialog's fields and
-    LAN-only box are disabled while a save runs, so its "Wrote …" line always matches the rows
-    shown (since #65); and a refused set keeps the preview's slot (`previewSlot`: the last clean
+    LAN-only box are disabled while a save runs, so an edit during a save can no longer put its
+    "Wrote …" line beside rows it does not hold (since #65; closing and reopening mid-save still
+    can: owed t9/69); and a refused set keeps the preview's slot (`previewSlot`: the last clean
     table, hidden, shares one grid cell with the refusal sentence, so nothing below moves; from
     c93375a5). 44c4669f registers two panoptest suites, `discriminate-vitest` (the frontend's
     tests) and `discriminate-shim` (the shim crate's own tests), each proved to fire on its own
@@ -5491,7 +5492,23 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
     failing test and line as frozen. The suites use panoptest's generic parser, as
     `discriminate-doc` does: panoptest records each verdict and run id, and the counts are each
     run's own `selected N, failed M` line, kept in its run folder. The pane's wiring (the
-    disabled fields, the slot's render) is read, not tested.
+    disabled fields, the slot's render) is read, not tested. The delta review (`/review delta
+    medium opus` over 0de31f6..bb5922c, the PR's last review round; triage
+    rr-862-delta-review-triage-1) found the frontend suite could run a fetched test runner and
+    could read MET on a failing lifecycle hook. 461e1606 fixed both: it runs only the
+    lockfile-pinned local vitest (`bunx --no-install`), and refuses a test file whose own text
+    declares a hook (a hook in an imported module, or in a setup file the runner's config names,
+    is not seen; the app's config names none). The runs above were shown unaffected (each used the
+    pinned vitest 5.0.2 from the app's tree, fetched nothing, and failed at its frozen line in a
+    file with no hook) and stand. The tables were re-run at 461e1606
+    (`discriminate-vitest-table` `20261118-061729Z-7141-000000` MET, 23 rows;
+    `discriminate-shim-table` `20261118-061733Z-7977-000000` MET, 11 rows), and the three
+    frontend arms through the fixed suite there, frozen first, the same patches: M-J1
+    `20261118-061910Z-10818-000000` MET, 2 / 6 failed; M-K1 `20261118-061911Z-10905-000000` MET,
+    1 / 6 failed; M-P1 `20261118-061911Z-10963-000000` MET, 1 / 3 failed; control
+    `20261118-061912Z-11009-000000` VIOLATED, 6 / 6 passed; control
+    `20261118-061913Z-11083-000000` VIOLATED, 3 / 3 passed; every count, failing test and line as
+    frozen.
   - **Measured, not assumed** the parser's behaviour on the spike's look-alike and invisible
     characters (a table through the mint path before any code); the two installed snapshots
     readable without ssh, each carrying one relay that passes (rr-relay-inputs-stepr-1); the
@@ -5535,7 +5552,9 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
     URLs" (P2, reworded). The byzantion/phase-6 as-built that keeps `relay_url_canonical`
     "textually in lockstep" and cites the invariants' "NORMALIZED URLs" gains an amendment note
     after it; its other "mirrors mint" lines, and phase-5's `Relay.normalizedURL()` and
-    "decode-is-validation mirrors mint" lines, are history under the two amendment notes.
+    "decode-is-validation mirrors mint" lines, are history under the amendment notes: the
+    rider's, the phase-6 as-built's, and the phase-5 as-built's added by the certified review's
+    docs (the one that retires `Relay.normalizedURL()`).
     rr-relayinputs2-string-1's ledger paraphrase ("never repeats the entry's text") stands
     unedited, superseded by rr-relay-suggestion-1's row. `relay_entry_input_error` remains the
     per-entry rule the set rule applies, so its other hits (the grants parity table, `grant.rs`,
