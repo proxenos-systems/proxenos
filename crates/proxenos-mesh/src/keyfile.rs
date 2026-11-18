@@ -147,6 +147,16 @@ pub enum KeyfileError {
         /// The offending path.
         path: String,
     },
+    /// Something is at the key's name, but it does not lead to a file (a
+    /// link to nothing): never replaced.
+    #[error(
+        "mesh key at {path} is not a readable key file (a link to nothing?); proxd will not \
+         replace it"
+    )]
+    NotAKeyFile {
+        /// The offending path.
+        path: String,
+    },
 }
 
 impl KeyfileError {
@@ -195,7 +205,9 @@ pub fn load_or_create_transport_key(path: &Path) -> Result<TransportKey, Keyfile
                 secret: iroh::SecretKey::from_bytes(&seed),
             }),
             // A key appeared after the check above: it is kept, and loaded.
-            None => load_or_create_transport_key(path),
+            None => Ok(TransportKey {
+                secret: iroh::SecretKey::from_bytes(&*load_appeared(path)?),
+            }),
         },
         Err(e) => Err(KeyfileError::io(path, e)),
     }
@@ -242,7 +254,9 @@ pub fn load_or_create_capability_key(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => match create_seed_file(path)? {
             Some(seed) => Ok(proxenos_mesh_cert::CapabilityKey::from_seed(&seed)),
             // A key appeared after the check above: it is kept, and loaded.
-            None => load_or_create_capability_key(path),
+            None => Ok(proxenos_mesh_cert::CapabilityKey::from_seed(
+                &*load_appeared(path)?,
+            )),
         },
         Err(e) => Err(KeyfileError::io(path, e)),
     }
@@ -285,6 +299,22 @@ fn check_permissions(path: &Path, meta: &std::fs::Metadata) -> Result<(), Keyfil
          never fall through to Ok(())."
     );
     Ok(())
+}
+
+/// The key at `path` after the create path met a file there: loaded ONCE
+/// through the usual checks, never retried. A name that still reads absent
+/// (a link to nothing) is refused, not replaced.
+fn load_appeared(path: &Path) -> Result<Zeroizing<[u8; 32]>, KeyfileError> {
+    match std::fs::metadata(path) {
+        Ok(meta) => {
+            check_permissions(path, &meta)?;
+            read_seed(path)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(KeyfileError::NotAKeyFile {
+            path: path.display().to_string(),
+        }),
+        Err(e) => Err(KeyfileError::io(path, e)),
+    }
 }
 
 /// Read + decode the 64-hex seed file (permission check is the caller's).
@@ -800,5 +830,45 @@ mod tests {
             Err(KeyfileError::Malformed { .. })
         ));
         assert_eq!(std::fs::read(&path).unwrap(), b"0123abcd");
+    }
+
+    /// A dangling link at either key's name is refused once, never retried,
+    /// and left as it was.
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_key_link_is_refused_not_retried() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mesh = dir.path().join("mesh");
+        std::fs::create_dir_all(&mesh).unwrap();
+        for name in ["transport.key", "capability.key"] {
+            let path = mesh.join(name);
+            std::os::unix::fs::symlink(dir.path().join("nowhere"), &path).unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let p = path.clone();
+            std::thread::spawn(move || {
+                let r = if p.ends_with("transport.key") {
+                    load_or_create_transport_key(&p).err()
+                } else {
+                    load_or_create_capability_key(&p).err()
+                };
+                let _ = tx.send(matches!(r, Some(KeyfileError::NotAKeyFile { .. })));
+            });
+            let refused = rx.recv_timeout(std::time::Duration::from_secs(5));
+            assert_eq!(
+                refused,
+                Ok(true),
+                "{name}: not refused as NotAKeyFile within 5 s"
+            );
+            assert!(
+                std::fs::symlink_metadata(&path)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+            assert!(
+                !path.with_extension("key.tmp").exists(),
+                "{name}: a temp was left"
+            );
+        }
     }
 }
