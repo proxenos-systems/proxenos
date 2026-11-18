@@ -187,19 +187,12 @@ mod run_loop {
             let key = proxenos_mesh::load_transport_key(&section.transport_key)?;
             let endpoint_id = key.endpoint_id();
             let transport = Arc::new(
-                proxenos_mesh::endpoint::bind_endpoint(
+                crate::coord::bind_single_mesh(
                     &key,
-                    vec![COORD_ALPN.to_vec()],
                     &section.relay_urls,
                     shared.clone(),
                     false,
                     section.lan_discovery.unwrap_or(true),
-                    // A coordinator holds no entitlement voucher: this half
-                    // dials the relay as an ordinary client, and in hosted
-                    // mode the relay self-admits its OWN colocated
-                    // coordinator structurally (hardening H2), never by
-                    // credential.
-                    proxenos_mesh::endpoint::RelayAuth::NONE,
                 )
                 .await?,
             );

@@ -126,9 +126,10 @@ pub use pipe_server::{ERROR_PIPE_BUSY, LOCAL_SYSTEM_SID, pipe_server_admitted};
 pub use token_groups::{NETWORK_LOGON_SID, current_token_has_enabled_group};
 #[cfg(feature = "mesh")]
 pub use transport::{
-    AdmissionHook, CloseCause, IrohBiStream, IrohConn, IrohTransport, MembershipView, MeshConn,
-    MeshError, MeshId, MeshStream, MeshTransport, PathKind, PathMetrics, PlainMeshStream,
-    STREAM_RESET_PROTOCOL_ERROR,
+    AdmissionHook, BoundAdmissionHook, COORD_ALPN, CloseCause, ConnSide, IrohBiStream, IrohConn,
+    IrohTransport, KEYLESS_LOCAL_REASON, KEYLESS_PEER_REASON, KeylessAnswer, MembershipView,
+    MeshConn, MeshError, MeshId, MeshStream, MeshTransport, PathKind, PathMetrics, PlainMeshStream,
+    STREAM_RESET_PROTOCOL_ERROR, keyless_rule,
 };
 pub use user_lookup::{OsUserName, lookup_local_user, lookup_local_user_by_sid};
 #[cfg(unix)]

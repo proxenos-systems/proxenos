@@ -395,6 +395,18 @@ impl proxenos_ipc::MembershipView for SetAnd {
     fn admits(&self, id: &proxenos_ipc::MeshId) -> bool {
         *id == self.extra || self.set.contains(id)
     }
+
+    /// A seat's join endpoint carries the seat's rule (coordinator-roles part
+    /// 1); the door's id names no member, so it is never keyless.
+    fn keyless_answer(
+        &self,
+        peer: &proxenos_ipc::MeshId,
+        alpn: &[u8],
+        side: proxenos_ipc::ConnSide,
+        local: &proxenos_ipc::MeshId,
+    ) -> proxenos_ipc::KeylessAnswer {
+        proxenos_ipc::keyless_rule(&self.set, peer, alpn, side, local)
+    }
 }
 
 /// What a submitter observed.

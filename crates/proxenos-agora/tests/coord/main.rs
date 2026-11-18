@@ -149,7 +149,13 @@ fn payload(id: [u8; 32], device: &str) -> CertPayload {
         allowed_routes: vec![],
         not_after_unix: proxenos_agora::boot::now_unix() + 30 * 86_400,
         format_version: 0, // stamped by mint
-        capability_pubkey: vec![],
+        // Keyed: the keyless rule (coordinator-roles part 1) refuses a member
+        // with an empty slot at a seat on every protocol but coordination.
+        // Agora's own endpoints are exempt; `snapshot_bytes_keyless` mints
+        // the members a test wants keyless.
+        capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+            .public_bytes()
+            .to_vec(),
         transport_key_kind: 0, // stamped by mint
         not_before_unix: 0,
         key_provenance: 0,       // stamped by mint
@@ -168,6 +174,28 @@ fn snapshot_bytes(
         .map(|(id, dev)| root.mint(payload(*id, dev)).unwrap())
         .collect();
     root.sign_snapshot(epoch, &certs, revoked)
+        .expect("sign snapshot")
+        .encode_to_vec()
+}
+
+/// As [`snapshot_bytes`], with `keyless` members' capability slots empty.
+fn snapshot_bytes_keyless(
+    root: &MeshRoot,
+    epoch: u64,
+    members: &[([u8; 32], &str)],
+    keyless: &[[u8; 32]],
+) -> Vec<u8> {
+    let certs: Vec<_> = members
+        .iter()
+        .map(|(id, dev)| {
+            let mut p = payload(*id, dev);
+            if keyless.contains(id) {
+                p.capability_pubkey = vec![];
+            }
+            root.mint(p).unwrap()
+        })
+        .collect();
+    root.sign_snapshot(epoch, &certs, &[])
         .expect("sign snapshot")
         .encode_to_vec()
 }
@@ -238,7 +266,7 @@ impl TestAgora {
             InstallOutcome::Installed { .. }
         ));
         let transport = Arc::new(
-            proxenos_mesh::endpoint::bind_endpoint_local(&key, vec![COORD_ALPN.to_vec()], shared)
+            proxenos_agora::coord::bind_single_mesh(&key, &[], shared, true, false)
                 .await
                 .unwrap(),
         );
@@ -359,6 +387,36 @@ async fn fetch_arms_over_the_wire() {
         Some(coord_response::Body::FetchRefused(_))
     ));
 
+    agora.stop().await;
+}
+
+/// coordinator-roles part 1, pin 5 (single-mesh half): agora's single-mesh
+/// coordinator admits a member with no capability key and serves it, as
+/// before the rule. Its endpoint names the rule's exemption; the rule is the
+/// seat's.
+#[tokio::test]
+async fn the_single_mesh_coordinator_admits_a_keyless_member() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let id_k = *secret(1).public().as_bytes();
+    let members = [
+        (id_k, "00000000-0000-4000-8000-0000000000da"),
+        agora_member(),
+    ];
+    let snap1 = snapshot_bytes_keyless(&root, 1, &members, &[id_k]);
+    let agora = TestAgora::start(dir.path(), &root, &snap1).await;
+    let authority = root.root_public_sec1();
+    let member_set = set_from(&snap1, &authority);
+    assert!(
+        member_set.is_keyless(&id_k),
+        "the fixture's member has an empty slot"
+    );
+
+    let (_t, conn) = member_conn(1, member_set, &agora).await;
+    match request(&conn, fetch(&authority, 0)).await.body {
+        Some(coord_response::Body::Newer(n)) => assert_eq!(n.snapshot, snap1),
+        other => panic!("expected newer, got {other:?}"),
+    }
     agora.stop().await;
 }
 
@@ -1309,6 +1367,57 @@ mod hosted_multitenant {
                 .unwrap(),
         );
         (transport, conn)
+    }
+
+    /// coordinator-roles part 1, pin 5 (hosted half): the hosted
+    /// coordinator admits a member with no capability key once its slot is
+    /// filled, by membership alone, and serves it. The slot registry names
+    /// the rule's exemption; slot and entitlement conditions are unchanged.
+    #[tokio::test]
+    async fn the_hosted_coordinator_admits_a_keyless_member() {
+        let dir = tempfile::tempdir().unwrap();
+        let agora = HostedAgora::start(dir.path()).await;
+        let root = MeshRoot::generate();
+        let auth = root.root_public_sec1();
+        let id_k = *secret(0xc1).public().as_bytes();
+        agora.registry.get_or_create(&auth, now_unix());
+        let snap = snapshot_bytes_keyless(
+            &root,
+            1,
+            &[
+                (agora.id, "00000000-0000-4000-8000-00000000a90a"),
+                (id_k, "00000000-0000-4000-8000-0000000000dc"),
+            ],
+            &[id_k],
+        );
+        let set = set_from(&snap, &auth);
+        assert!(
+            set.is_keyless(&id_k),
+            "the fixture's member has an empty slot"
+        );
+
+        // Fill the slot over the member's own connection.
+        let (filler, conn) = dial(0xc1, set.clone(), &agora).await;
+        assert!(matches!(
+            request(&conn, fetch(&auth, 1)).await.body,
+            Some(coord_response::Body::SendMeYours(_))
+        ));
+        assert!(matches!(
+            request(&conn, publish(&snap)).await.body,
+            Some(coord_response::Body::Installed(_))
+        ));
+        let slot = agora.registry.resolve_by_authority(&auth).unwrap();
+        assert!(slot.is_member(&id_k));
+        drop(conn);
+        drop(filler);
+
+        // A fresh connection from the keyless member, admitted and served.
+        let (_t, conn) = dial(0xc1, set, &agora).await;
+        assert!(matches!(
+            request(&conn, fetch(&auth, 1)).await.body,
+            Some(coord_response::Body::NotNewer(_))
+        ));
+        agora.stop().await;
     }
 
     #[tokio::test]

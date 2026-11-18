@@ -50,7 +50,11 @@ fn payload(id: [u8; 32], device: &str) -> CertPayload {
         allowed_routes: vec![],
         not_after_unix: now_unix() + 30 * 86_400,
         format_version: 0, // stamped by mint
-        capability_pubkey: vec![],
+        // Keyed: the keyless rule (coordinator-roles part 1) refuses a member
+        // with an empty slot on every protocol but coordination.
+        capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+            .public_bytes()
+            .to_vec(),
         transport_key_kind: 0, // stamped by mint
         not_before_unix: 0,
         key_provenance: 0,       // stamped by mint
@@ -71,6 +75,51 @@ fn snapshot_bytes(
     root.sign_snapshot(epoch, &certs, revoked)
         .expect("sign snapshot")
         .encode_to_vec()
+}
+
+/// As [`snapshot_bytes`], with `keyless` members' capability slots empty
+/// (coordinator-roles part 1).
+fn snapshot_bytes_keyless(
+    root: &MeshRoot,
+    epoch: u64,
+    members: &[([u8; 32], &str)],
+    keyless: &[[u8; 32]],
+) -> Vec<u8> {
+    let certs: Vec<_> = members
+        .iter()
+        .map(|(id, dev)| {
+            let mut p = payload(*id, dev);
+            if keyless.contains(id) {
+                p.capability_pubkey = vec![];
+            }
+            root.mint(p).unwrap()
+        })
+        .collect();
+    root.sign_snapshot(epoch, &certs, &[])
+        .expect("sign snapshot")
+        .encode_to_vec()
+}
+
+/// A member endpoint whose admission names the keyless rule's exemption, as
+/// agora's does: membership alone. An outside publisher that no hook-side
+/// splice of the rule can stop.
+#[derive(Debug)]
+struct MembershipOnly(AuthorizedSet);
+
+impl proxenos_ipc::MembershipView for MembershipOnly {
+    fn admits(&self, id: &proxenos_ipc::MeshId) -> bool {
+        self.0.contains(id)
+    }
+
+    fn keyless_answer(
+        &self,
+        _: &proxenos_ipc::MeshId,
+        _: &[u8],
+        _: proxenos_ipc::ConnSide,
+        _: &proxenos_ipc::MeshId,
+    ) -> proxenos_ipc::KeylessAnswer {
+        proxenos_ipc::KeylessAnswer::Exempt
+    }
 }
 
 fn now_unix() -> u64 {
@@ -912,4 +961,158 @@ async fn a_seat_learns_a_second_coordinator_from_the_directory() {
     m.stop().await;
     s2.stop().await;
     s1.stop().await;
+}
+
+/// coordinator-roles part 1, pin 1 (the serving half): a seat serving the
+/// coordinator refuses a keyless member's `proxenos/coord/1` connection at
+/// admission (B1), with the keyless reason, and a keyed member's connection
+/// is served a fetch: the positive control.
+#[tokio::test]
+async fn a_serving_seat_refuses_a_keyless_members_coordination_and_serves_a_keyed_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let id_s = seat_id(&dir.path().join("s"));
+    let (id_k, id_e) = (
+        *secret(4).public().as_bytes(),
+        *secret(5).public().as_bytes(),
+    );
+    let members = [
+        (id_s, "00000000-0000-4000-8000-0000000000a1"),
+        (id_k, "00000000-0000-4000-8000-0000000000a2"),
+        (id_e, "00000000-0000-4000-8000-0000000000a3"),
+    ];
+    let snap1 = snapshot_bytes_keyless(&root, 1, &members, &[id_k]);
+    let authority = root.root_public_sec1();
+    let s = seat(
+        &dir.path().join("s"),
+        &root,
+        &snap1,
+        SeatSpec {
+            serve_coordinator: true,
+            coordinators: vec![],
+            static_peers: vec![],
+            poll: NEVER_POLLS,
+        },
+    )
+    .await;
+
+    // K's own hook lets it dial for coordination; the seat refuses it.
+    let k = member_transport(4, set_from(&snap1, &authority), vec![COORD_ALPN.to_vec()]).await;
+    match tokio::time::timeout(PATIENCE, k.dial(s.local_id, &s.hints, COORD_ALPN))
+        .await
+        .expect("the keyless member's dial hung")
+    {
+        Err(_) => {}
+        Ok(conn) => {
+            let cause = tokio::time::timeout(PATIENCE, conn.closed())
+                .await
+                .expect("the seat admitted a keyless member's coordination");
+            assert_eq!(
+                cause,
+                CloseCause::Peer {
+                    code: 1,
+                    reason: proxenos_ipc::KEYLESS_PEER_REASON.to_vec(),
+                }
+            );
+        }
+    }
+
+    let e = member_transport(5, set_from(&snap1, &authority), vec![COORD_ALPN.to_vec()]).await;
+    let e_conn = dial_coord(&e, s.local_id, &s.hints).await;
+    match request(&e_conn, fetch(&authority, 0)).await.body {
+        Some(coord_response::Body::Newer(n)) => assert_eq!(n.snapshot, snap1),
+        other => panic!("a keyed member's fetch: {other:?}"),
+    }
+    s.stop().await;
+}
+
+/// coordinator-roles part 1, pin 4: a keyless coordinator's Notify still
+/// reaches a seat over the connection the seat dialled, and the seat
+/// re-fetches. The seat's hook dials a keyless member for coordination; the
+/// stream the coordinator opens on that connection is not a connection to
+/// the seat.
+#[tokio::test]
+async fn a_keyless_coordinators_notify_reaches_the_seat_that_dialled_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = MeshRoot::generate();
+    let id_c = seat_id(&dir.path().join("c"));
+    let id_m = seat_id(&dir.path().join("m"));
+    let id_e = *secret(6).public().as_bytes();
+    let members = [
+        (id_c, "00000000-0000-4000-8000-0000000000b1"),
+        (id_m, "00000000-0000-4000-8000-0000000000b2"),
+        (id_e, "00000000-0000-4000-8000-0000000000b3"),
+    ];
+    let snap1 = snapshot_bytes_keyless(&root, 1, &members, &[id_c]);
+    let snap2 = snapshot_bytes_keyless(&root, 2, &members, &[id_c]);
+    let authority = root.root_public_sec1();
+
+    let c = seat(
+        &dir.path().join("c"),
+        &root,
+        &snap1,
+        SeatSpec {
+            serve_coordinator: true,
+            coordinators: vec![],
+            static_peers: vec![],
+            poll: NEVER_POLLS,
+        },
+    )
+    .await;
+    let mut m = seat(
+        &dir.path().join("m"),
+        &root,
+        &snap1,
+        SeatSpec {
+            serve_coordinator: false,
+            coordinators: vec![CoordinatorPeer {
+                id: c.local_id,
+                relay_url: None,
+                hints: c.hints.clone(),
+            }],
+            static_peers: vec![],
+            poll: NEVER_POLLS,
+        },
+    )
+    .await;
+
+    // The publisher's endpoint names its exemption, so only M's dial can
+    // carry the rule here.
+    let e = Arc::new(
+        IrohTransport::bind_local(
+            secret(6),
+            vec![COORD_ALPN.to_vec()],
+            AdmissionHook::with_view(Arc::new(MembershipOnly(set_from(&snap1, &authority)))),
+        )
+        .await
+        .unwrap(),
+    );
+    let e_conn = dial_coord(&e, c.local_id, &c.hints).await;
+    // M's session is established before the publish: its self-publish is in
+    // C's directory.
+    await_directory_contains(&e_conn, id_m).await;
+
+    match request(&e_conn, publish(&snap2)).await.body {
+        Some(coord_response::Body::Installed(i)) => assert_eq!(i.epoch, 2),
+        other => panic!("expected installed, got {other:?}"),
+    }
+    await_event(
+        &mut m.events,
+        "M installs via the keyless coordinator",
+        |ev| {
+            matches!(
+                ev,
+                MeshEvent::SnapshotInstalled {
+                    epoch: 2,
+                    source: "coordinator",
+                    ..
+                }
+            )
+        },
+    )
+    .await;
+    assert_eq!(std::fs::read(&m.snapshot_path).unwrap(), snap1);
+
+    m.stop().await;
+    c.stop().await;
 }

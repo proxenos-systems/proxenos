@@ -1270,6 +1270,12 @@ mod tests {
         let b_seed = [2u8; 32];
         let a_capability_pub = CapabilityKey::from_seed(&a_seed).public_bytes().to_vec();
         let b_capability_pub = CapabilityKey::from_seed(&b_seed).public_bytes().to_vec();
+        // C carries the refusal arms over its own connection, so it is keyed:
+        // the keyless rule (coordinator-roles part 1) would refuse a keyless
+        // carrier at admission, before any envelope. The keyless ISSUER arm
+        // names Z, a member with an empty slot that dials nothing.
+        let c_capability_pub = CapabilityKey::generate().public_bytes().to_vec();
+        let id_z = *iroh::SecretKey::from_bytes(&[0x5a; 32]).public().as_bytes();
         let members_epoch1 = vec![
             member_payload(
                 id_a,
@@ -1281,7 +1287,12 @@ mod tests {
                 "00000000-0000-4000-8000-0000000000db",
                 b_capability_pub.clone(),
             ),
-            member_payload(id_c, "00000000-0000-4000-8000-0000000000dc", vec![]),
+            member_payload(
+                id_c,
+                "00000000-0000-4000-8000-0000000000dc",
+                c_capability_pub.clone(),
+            ),
+            member_payload(id_z, "00000000-0000-4000-8000-0000000000df", vec![]),
             member_payload(
                 id_e,
                 "00000000-0000-4000-8000-0000000000de",
@@ -1299,7 +1310,12 @@ mod tests {
                 "00000000-0000-4000-8000-0000000000db",
                 b_capability_pub,
             ),
-            member_payload(id_c, "00000000-0000-4000-8000-0000000000dc", vec![]),
+            member_payload(
+                id_c,
+                "00000000-0000-4000-8000-0000000000dc",
+                c_capability_pub,
+            ),
+            member_payload(id_z, "00000000-0000-4000-8000-0000000000df", vec![]),
         ];
         let snap1 = snapshot_bytes(&root, 1, &members_epoch1);
         let snap2 = snapshot_bytes(&root, 2, &members_epoch2);
@@ -1689,10 +1705,10 @@ mod tests {
         let resp = present(&c_conn, Some(env), query_op()).await;
         assert_eq!(refused_reason(&resp), "expired");
 
-        // keyless issuer: dev-c's cert has an empty capability slot.
+        // keyless issuer: dev-z's cert has an empty capability slot.
         let env = mint(
             &a_key,
-            "00000000-0000-4000-8000-0000000000dc",
+            "00000000-0000-4000-8000-0000000000df",
             "00000000-0000-4000-8000-0000000000db",
             grant.clone(),
             now - 60,

@@ -2148,6 +2148,18 @@ impl AuthorizedSet {
         self.ids.contains(id)
     }
 
+    /// Whether `endpoint_id` is a *keyless member*: a member whose installed
+    /// cert carries an empty capability slot (coordinator-roles part 1). A
+    /// non-member is not keyless; whether it is a member is
+    /// [`contains`](Self::contains)'s question, and the admission hook asks
+    /// both. Read from this verified set alone, never from a request, a
+    /// directory row or the peer.
+    pub fn is_keyless(&self, endpoint_id: &[u8; 32]) -> bool {
+        self.members
+            .values()
+            .any(|m| &m.endpoint_id == endpoint_id && m.capability_pubkey.is_empty())
+    }
+
     /// Number of authorized endpoints.
     pub fn len(&self) -> usize {
         self.ids.len()
@@ -2364,6 +2376,44 @@ mod tests {
             None,
             "a device the snapshot does not bind has no deadline to report — \
              never an expiry of zero"
+        );
+    }
+
+    #[test]
+    fn is_keyless_is_true_only_for_a_member_with_an_empty_slot() {
+        let root = MeshRoot::generate();
+        let (keyed, keyless, revoked, stranger) = ([3u8; 32], [4u8; 32], [6u8; 32], [5u8; 32]);
+        let mut keyed_payload = payload_for(keyed, "00000000-0000-4000-8000-0000000000f1");
+        keyed_payload.capability_pubkey = capability_pub(7);
+        let certs = vec![
+            root.mint(keyed_payload).unwrap(),
+            mint_for(&root, keyless, "00000000-0000-4000-8000-0000000000f2"),
+            mint_for(&root, revoked, "00000000-0000-4000-8000-0000000000f3"),
+        ];
+        let snapshot = root
+            .sign_snapshot(1, &certs, &["00000000-0000-4000-8000-0000000000f3"])
+            .expect("sign snapshot");
+        let set =
+            AuthorizedSet::from_snapshot(&snapshot, &root.root_public_sec1(), NOW, POLICY).unwrap();
+
+        let rows: [(&str, [u8; 32], bool, bool); 4] = [
+            ("a member with a capability key", keyed, true, false),
+            ("a member with an empty slot", keyless, true, true),
+            (
+                "a revoked device: absent, not keyless",
+                revoked,
+                false,
+                false,
+            ),
+            ("an endpoint no cert binds", stranger, false, false),
+        ];
+        for (what, id, member, keyless) in rows {
+            assert_eq!(set.contains(&id), member, "{what}: membership");
+            assert_eq!(set.is_keyless(&id), keyless, "{what}: keylessness");
+        }
+        assert!(
+            !AuthorizedSet::default().is_keyless(&keyless),
+            "the deny-all boot posture holds no member, so none is keyless"
         );
     }
 

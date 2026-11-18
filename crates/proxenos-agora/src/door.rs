@@ -40,7 +40,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use proxenos_ipc::{IrohTransport, MembershipView, MeshConn, MeshId, MeshTransport};
+use proxenos_ipc::{
+    ConnSide, IrohTransport, KeylessAnswer, MembershipView, MeshConn, MeshId, MeshTransport,
+};
 use proxenos_mesh_cert::{decode_token, verify_voucher};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -179,13 +181,19 @@ impl DoorCounters {
 
 /// The door endpoint's transport admission: any handshake. A machine the
 /// relay refuses must be able to reach the door; the door's own steps carry
-/// its security, never who connected.
+/// its security, never who connected. It names its exemption from the keyless
+/// rule (coordinator-roles part 1) and answers that question as it answers
+/// membership: anyone.
 #[derive(Debug)]
 pub struct AdmitAny;
 
 impl MembershipView for AdmitAny {
     fn admits(&self, _id: &MeshId) -> bool {
         true
+    }
+
+    fn keyless_answer(&self, _: &MeshId, _: &[u8], _: ConnSide, _: &MeshId) -> KeylessAnswer {
+        KeylessAnswer::Exempt
     }
 }
 

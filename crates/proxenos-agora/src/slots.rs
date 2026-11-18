@@ -46,7 +46,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use iroh::EndpointId;
 use iroh_relay::server::ConnectionId;
 use iroh_relay::server::clients::Clients;
-use proxenos_ipc::{MembershipView, MeshId};
+use proxenos_ipc::{ConnSide, KeylessAnswer, MembershipView, MeshId};
 use proxenos_mesh::coord_server::{CoordInstallSink, CoordServerState, InstallDisposition};
 use proxenos_mesh_cert::{AuthorizedSet, VerifierPolicy, root_pub_hash};
 use tokio::sync::Notify;
@@ -902,6 +902,13 @@ impl SlotRegistry {
 impl MembershipView for SlotRegistry {
     fn admits(&self, id: &MeshId) -> bool {
         self.any_admits(id, crate::boot::now_unix())
+    }
+
+    /// The hosted coordinator's named exemption from the keyless rule
+    /// (coordinator-roles part 1): admission stays membership, slot and
+    /// entitlement, with no keyless restriction.
+    fn keyless_answer(&self, _: &MeshId, _: &[u8], _: ConnSide, _: &MeshId) -> KeylessAnswer {
+        KeylessAnswer::Exempt
     }
 }
 

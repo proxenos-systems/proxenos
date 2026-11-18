@@ -5476,7 +5476,11 @@ mod tests {
             // a far-future expiry at the real clock these tests install at.
             not_after_unix: now_unix() + 30 * 86_400,
             format_version: 0, // stamped by mint
-            capability_pubkey: vec![],
+            // Keyed: the keyless rule (coordinator-roles part 1) refuses a member
+            // with an empty slot on every protocol but coordination.
+            capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+                .public_bytes()
+                .to_vec(),
             transport_key_kind: 0, // stamped by mint
             not_before_unix: 0,
             key_provenance: 0,       // stamped by mint

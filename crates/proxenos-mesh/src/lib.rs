@@ -41,7 +41,7 @@
 //! | ALPN | status |
 //! |---|---|
 //! | `proxenos/presence/1` | **bound** (byzantion/1.3, `PRESENCE_ALPN`) |
-//! | `proxenos/coord/1` | **bound** (byzantion/2.1, `COORD_ALPN` — the coordination service: membership fetch/publish/notify + the advisory directory; served by `proxenos-agora` AND, as of byzantion/5.4, by the daemon supervisor IFF `serve_coordinator` (fail-closed; ADR 0020); spoken client-side by every seat) |
+//! | `proxenos/coord/1` | **bound** (byzantion/2.1, `COORD_ALPN` — the coordination service: membership fetch/publish/notify + the advisory directory; served by `proxenos-agora` AND, as of byzantion/5.4, by the daemon supervisor IFF `serve_coordinator` (fail-closed; ADR 0020); spoken client-side by every seat; the one protocol a seat dials a member with no capability key for, and the one a seat with none dials (coordinator-roles part 1)) |
 //! | `proxenos/a2a/1` | **bound** (byzantion/3.2, `A2A_ALPN` — envelope-gated agent-to-agent dispatch; offered IFF an `A2aHandler` is configured, fail-closed; the stream semantics stay a two-way door behind the ALPN version) |
 //! | `proxenos/inference/1` | **bound** (byzantion/4.3, `INFERENCE_ALPN` — the envelope-gated fleet inference data plane, ADR 0017; offered IFF an `InferenceHandler` is configured, fail-closed; chunked-symmetric framed streams with progress heartbeats; the stream semantics stay a two-way door behind the ALPN version) |
 //! | `proxenos/ssh/1` | **bound** (gortyn/1.1 admission + gortyn/2.1 splice, `SSH_ALPN`, ADR 0029 — the fleet-SSH stream bridge). Offered IFF an `SshHandler` is configured (`[mesh].serve_ssh`, fail-closed — the a2a idiom; the outbound dial leg registers handler-free, the inference `WeDialed` exemption's twin); membership gates the connection at accept, the `ssh-admission` grant gates each STREAM at its open frame, an admitted stream splices to the seat-local destination, and the grant-coverage sweep clause is scoped to `ConnKind::Ssh` + `Direction::TheyDialed` — obligations whose discriminating tests are NOT the obvious ones (see the `ssh` module docs) |
@@ -205,9 +205,10 @@ pub const A2A_ALPN: &[u8] = b"proxenos/a2a/1";
 /// `serve_coordinator` (fail-closed — the a2a/inference idiom); spoken
 /// client-side by every seat (dialed connections to configured/derived
 /// coordinators). Both personas serve the ONE `coord_server`
-/// implementation.
+/// implementation. Defined once, in `proxenos-ipc`, whose admission hook
+/// dials a keyless member for this protocol only (coordinator-roles part 1).
 #[cfg(feature = "mesh")]
-pub const COORD_ALPN: &[u8] = b"proxenos/coord/1";
+pub const COORD_ALPN: &[u8] = proxenos_ipc::COORD_ALPN;
 
 /// The fleet inference data-plane ALPN (byzantion/4.3, ADR 0017; see the
 /// crate-level registry table). Bound by the supervisor IFF an

@@ -53,9 +53,11 @@ pub async fn bind_endpoint(
 /// Bind an iroh endpoint gated by an arbitrary [`MembershipView`] rather than a
 /// single [`AuthorizedSet`] — the hosted multi-slot relay's coordinator
 /// endpoint (byzantion/10.2), whose admission widens to "member of any
-/// registered slot ∪ any endpoint while a slot warms" (ADR 0028 decision 7).
-/// Identical to [`bind_endpoint`] in every other respect; the single-mesh path
-/// (seats, supervisor, non-hosted agora) stays on [`bind_endpoint`].
+/// registered slot ∪ any endpoint while a slot warms" (ADR 0028 decision 7),
+/// and agora's single-mesh coordinator endpoint. Each such view names its
+/// exemption from the keyless rule (coordinator-roles part 1). Identical to
+/// [`bind_endpoint`] in every other respect; the seat's path (seats,
+/// supervisor) stays on [`bind_endpoint`], which carries the rule.
 pub async fn bind_endpoint_view(
     key: &TransportKey,
     alpns: Vec<Vec<u8>>,

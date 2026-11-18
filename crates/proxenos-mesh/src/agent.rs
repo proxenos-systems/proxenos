@@ -6288,7 +6288,11 @@ mod tests {
                 allowed_routes: vec![],
                 not_after_unix: crate::supervisor::now_unix() + 30 * 86_400,
                 format_version: 0, // stamped by mint
-                capability_pubkey: vec![],
+                // Keyed: the keyless rule (coordinator-roles part 1) refuses a member
+                // with an empty slot on every protocol but coordination.
+                capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+                    .public_bytes()
+                    .to_vec(),
                 transport_key_kind: 0, // stamped by mint
                 not_before_unix: 0,
                 key_provenance: 0,       // stamped by mint
@@ -6754,7 +6758,11 @@ mod tests {
                 allowed_routes: vec![],
                 not_after_unix: crate::supervisor::now_unix() + 30 * 86_400,
                 format_version: 0,
-                capability_pubkey: vec![],
+                // Keyed: the keyless rule (coordinator-roles part 1) refuses a member
+                // with an empty slot on every protocol but coordination.
+                capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+                    .public_bytes()
+                    .to_vec(),
                 transport_key_kind: 0,
                 not_before_unix: 0,
                 key_provenance: 0,
@@ -6930,6 +6938,11 @@ mod tests {
             role: "member".to_string(),
             chain_depth: 1,
             not_after_unix: crate::supervisor::now_unix() + 30 * 86_400,
+            // Keyed: the keyless rule (coordinator-roles part 1) refuses a
+            // member with an empty slot on every protocol but coordination.
+            capability_pubkey: proxenos_mesh_cert::CapabilityKey::generate()
+                .public_bytes()
+                .to_vec(),
             ..Default::default()
         };
         let certs = vec![

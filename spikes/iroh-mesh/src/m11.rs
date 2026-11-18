@@ -226,13 +226,16 @@ async fn bind_member(
                 .await?,
         )),
         (Force::PathSelector, hook) => {
+            // The production hook is bound to the endpoint that carries it
+            // (the keyless rule's local half, coordinator-roles part 1).
+            let local = *secret.public().as_bytes();
             let mut builder = Endpoint::builder(presets::Minimal)
                 .secret_key(secret)
                 .alpns(alpns)
                 .relay_mode(RelayMode::Custom(map))
                 .path_selector(Arc::new(RelayOnlySelector));
             if let Some(hook) = hook {
-                builder = builder.hooks(hook);
+                builder = builder.hooks(hook.for_endpoint(local));
             }
             Ok(Bound::Direct(builder.bind().await?))
         }
