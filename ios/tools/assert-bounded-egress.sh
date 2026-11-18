@@ -148,6 +148,13 @@ APPROVED_CHANGES=(
   "$APP_DIR/MeshCertFFI.swift 11808097e262a26bbffcda5256a47673056ae878 d156d9b6ba38f2601c415c2438c5f2c729b4b10e 0dd2eb2288d7797684c82b7f553b8b1264c7bf51"
   "$APP_DIR/CeremonyRequest.swift 2252f1adc7f08fb46873d1b3223896cfdc111187 41b08e98c790cb8dcb56925a351ee27f9145b2d6 0dd2eb2288d7797684c82b7f553b8b1264c7bf51"
   "$APP_DIR/CeremonyRequest.swift 474b1c3837982a1f65d7e294cacbbf7a3b12f6ca 41b08e98c790cb8dcb56925a351ee27f9145b2d6 0dd2eb2288d7797684c82b7f553b8b1264c7bf51"
+  # d8a93fc2 (approved): the request decode calls mint's relay set rule
+  # through the shim; the phone's own URL key and duplicate checks go.
+  # Listed against beta-2's base and main's, as above; the three 0dd2eb22
+  # entries above stay as history and no longer match.
+  "$APP_DIR/MeshCertFFI.swift 11808097e262a26bbffcda5256a47673056ae878 6620a74cba75cb9af302c53a1aa13e40640818ea d8a93fc23483dc945a2a05171c6c93b477ccef91"
+  "$APP_DIR/CeremonyRequest.swift 2252f1adc7f08fb46873d1b3223896cfdc111187 12232e8f63a2a4276192762388c54ed8773a40c0 d8a93fc23483dc945a2a05171c6c93b477ccef91"
+  "$APP_DIR/CeremonyRequest.swift 474b1c3837982a1f65d7e294cacbbf7a3b12f6ca 12232e8f63a2a4276192762388c54ed8773a40c0 d8a93fc23483dc945a2a05171c6c93b477ccef91"
 )
 
 # Every app-level way to open a socket. NSURLConnection and CFStream are long
