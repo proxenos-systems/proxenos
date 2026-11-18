@@ -10,6 +10,7 @@ import {
   composeDraftKey,
   composeReady,
   composedRelayUrl,
+  previewSlot,
   changeLabel,
   diffSelections,
   draftChangeLabel,
@@ -296,5 +297,29 @@ describe("composeReady (the composer's Compose button and its click)", () => {
     expect(composeDraftKey(a)).toBe(composeDraftKey([{ ...a[0] }]));
     expect(composeDraftKey(a)).not.toBe(composeDraftKey([{ ...a[0], region: "" }]));
     expect(composeDraftKey(a)).not.toBe(composeDraftKey([{ ...a[0], name: "r " }]));
+  });
+});
+
+describe("previewSlot (the compose preview's slot)", () => {
+  const clean = ["fsn1 row", "hel1 row"];
+
+  it("shows a clean set's own rows", () => {
+    expect(previewSlot([], ["a"], clean)).toEqual({ rows: ["a"], rowsHidden: false, refused: false });
+  });
+
+  it("keeps the last clean rows, hidden, under a refused set's sentence", () => {
+    expect(previewSlot(["relay entry 1: url"], [], clean)).toEqual({
+      rows: clean,
+      rowsHidden: true,
+      refused: true,
+    });
+  });
+
+  it("has no rows to keep before any clean preview", () => {
+    expect(previewSlot(["relay entry 1: url"], [], null)).toEqual({
+      rows: [],
+      rowsHidden: true,
+      refused: true,
+    });
   });
 });

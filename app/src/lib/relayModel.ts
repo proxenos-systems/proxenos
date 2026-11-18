@@ -372,6 +372,10 @@ export function composeDraftKey(
  * the LAN-only confirmation is given. A pending check therefore never leaves
  * a stale preview standing in for a new draft, nor for an undone edit whose
  * own check is still running. */
+// The draft-key equality is the literal form of "the rows sent are the rows
+// the shown preview judged": with every edit path refreshing the preview,
+// `!inFlight` implies it today, and the equality keeps holding should an edit
+// path ever skip the refresh.
 export function composeReady(
   preview: { errors: readonly string[] } | null,
   previewDraft: string | null,
@@ -387,4 +391,19 @@ export function composeReady(
     preview.errors.length === 0 &&
     (rowCount > 0 || lanOnly)
   );
+}
+
+// --- the ceremony composer's preview slot ----------------------------------
+
+/** What fills the preview's slot. A clean set shows its own rows. A refused
+ * set shows the refusal sentence, and the slot keeps the last clean
+ * preview's rows, hidden, so that nothing below it moves; before any clean
+ * preview there are none to keep. */
+export function previewSlot<R>(
+  errors: readonly string[],
+  rows: readonly R[],
+  lastCleanRows: readonly R[] | null,
+): { rows: readonly R[]; rowsHidden: boolean; refused: boolean } {
+  if (errors.length === 0) return { rows, rowsHidden: false, refused: false };
+  return { rows: lastCleanRows ?? [], rowsHidden: true, refused: true };
 }

@@ -26,6 +26,7 @@
     composeDraftKey,
     composeReady,
     composedRelayUrl,
+    previewSlot,
   } from "../relayModel";
   import { connect, daemon, refresh } from "../daemon.svelte";
   import FleetRelays, { type RelayReload } from "./FleetRelays.svelte";
@@ -48,6 +49,7 @@
     prefsSetLabel,
     prefsSetShowUuids,
     type AppPrefsView,
+    type CeremonyDiffRow,
     type CeremonyPreview,
     type CeremonyRelayInput,
     type FleetMergeRefusalsView,
@@ -258,6 +260,9 @@
   let composeShownSeq = $state(0);
   /** Whether this dialog session has shown any reply yet. */
   let composeReplyShown = $state(false);
+  /** The last clean preview's rows: they hold the diff's slot, hidden, while
+   * a refused set shows its sentence (no layout shift). */
+  let composeLastCleanRows: CeremonyDiffRow[] | null = $state(null);
 
   const composeDraft = $derived(composeDraftKey(composeRows));
   const composeInFlight = $derived(composeShownSeq !== composeLatestSeq);
@@ -274,6 +279,14 @@
   /** A newer check is in flight after an earlier reply: everything drawn from
    * that reply is hidden (its slot kept) and Compose is off. */
   const composePending = $derived(composeInFlight && composeReplyShown);
+  /** What fills the preview's slot (read only while a preview is shown). */
+  const composeSlot = $derived.by(() =>
+    previewSlot<CeremonyDiffRow>(
+      composePreview?.errors ?? [],
+      composePreview?.rows ?? [],
+      composeLastCleanRows,
+    ),
+  );
 
   function openCompose() {
     composeRows = (status?.relays.authorized ?? []).map((a) => ({
@@ -287,6 +300,7 @@
     composePreview = null;
     composePreviewDraft = null;
     composeReplyShown = false;
+    composeLastCleanRows = null;
     composeEl?.showModal();
     void refreshComposePreview();
   }
@@ -302,6 +316,7 @@
       if (seq !== composeLatestSeq) return;
       composePreview = p;
       composePreviewDraft = sentDraft;
+      if (p.errors.length === 0) composeLastCleanRows = p.rows;
       composeError = null;
     } catch (e) {
       if (seq !== composeLatestSeq) return;
@@ -735,6 +750,7 @@
               class="mono"
               value={r.name}
               placeholder="fsn1"
+              disabled={composeBusy}
               autocapitalize="off"
               autocorrect="off"
               spellcheck="false"
@@ -746,6 +762,7 @@
               class="mono url"
               value={r.url}
               placeholder="https://…"
+              disabled={composeBusy}
               autocapitalize="off"
               autocorrect="off"
               spellcheck="false"
@@ -757,6 +774,7 @@
               class="mono"
               value={r.region ?? ""}
               placeholder="eu-fsn1"
+              disabled={composeBusy}
               autocapitalize="off"
               autocorrect="off"
               spellcheck="false"
@@ -783,7 +801,7 @@
       <!-- The XOR discipline: an empty ceiling only composes with this
            explicit confirmation (and compose refuses it otherwise). -->
       <label class="lan-only">
-        <input type="checkbox" bind:checked={composeLanOnly} />
+        <input type="checkbox" bind:checked={composeLanOnly} disabled={composeBusy} />
         Compose LAN-only: an empty relay ceiling — every seat loses relay
         fallback and peers must reach each other directly.
       </label>
@@ -810,47 +828,53 @@
           banner and every current relay reads as removed.
         </p>
       {/if}
-      {#if composePreview.errors.length > 0}
-        <!-- A refused set previews no rows (the core returns none): a
-             refused entry's text never renders. -->
-        <p class="muted">The phone would refuse this set. Fix the refusals above to see its changes.</p>
-      {:else if composePreview.rows.length === 0}
-        <p class="muted">No relays before or after — nothing to diff.</p>
-      {:else}
-        <table class="data compose-diff">
-          <thead>
-            <tr>
-              <th></th>
-              <th>Name</th>
-              <th>URL</th>
-              <th>Region</th>
-            </tr>
-          </thead>
-          <tbody>
-            <!-- Index-keyed: a row carries no id of its own. -->
-            {#each composePreview.rows as row, ri (ri)}
+      <!-- One grid cell holds both the sentence and the table: the slot is
+           the taller of the two, so a refused set keeps the last clean
+           table's height (hidden) and the sentence never covers what
+           follows. A refused set previews no rows of its own (the core
+           returns none): a refused entry's text never renders. -->
+      <div class="preview-slot">
+        {#if composeSlot.refused}
+          <p class="muted">The phone would refuse this set. Fix the refusals above to see its changes.</p>
+        {:else if composeSlot.rows.length === 0}
+          <p class="muted">No relays before or after — nothing to diff.</p>
+        {/if}
+        {#if composeSlot.rows.length > 0}
+          <table class="data compose-diff" class:hidden-rows={composeSlot.rowsHidden}>
+            <thead>
               <tr>
-                <td><span class="badge diff {row.kind}">{row.kind}</span></td>
-                <td>{row.name}</td>
-                <td class="mono">
-                  {#if row.kind === "changed" && row.prior_url !== row.url}
-                    <span class="old">{row.prior_url}</span> → {row.url}
-                  {:else}
-                    {row.url ?? row.prior_url}
-                  {/if}
-                </td>
-                <td>
-                  {#if row.kind === "changed" && row.prior_region !== row.region}
-                    <span class="old">{row.prior_region ?? "—"}</span> → {row.region ?? "—"}
-                  {:else}
-                    {(row.region ?? row.prior_region) ?? "—"}
-                  {/if}
-                </td>
+                <th></th>
+                <th>Name</th>
+                <th>URL</th>
+                <th>Region</th>
               </tr>
-            {/each}
-          </tbody>
-        </table>
-      {/if}
+            </thead>
+            <tbody>
+              <!-- Index-keyed: a row carries no id of its own. -->
+              {#each composeSlot.rows as row, ri (ri)}
+                <tr>
+                  <td><span class="badge diff {row.kind}">{row.kind}</span></td>
+                  <td>{row.name}</td>
+                  <td class="mono">
+                    {#if row.kind === "changed" && row.prior_url !== row.url}
+                      <span class="old">{row.prior_url}</span> → {row.url}
+                    {:else}
+                      {row.url ?? row.prior_url}
+                    {/if}
+                  </td>
+                  <td>
+                    {#if row.kind === "changed" && row.prior_region !== row.region}
+                      <span class="old">{row.prior_region ?? "—"}</span> → {row.region ?? "—"}
+                    {:else}
+                      {(row.region ?? row.prior_region) ?? "—"}
+                    {/if}
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        {/if}
+      </div>
     </div>
   {:else}
     <p class="muted" class:pending={composePending}>
@@ -1145,6 +1169,17 @@
 
   /* An earlier draft's refusals and preview while a newer check runs. */
   .pending {
+    visibility: hidden;
+  }
+
+  /* The preview slot: the sentence and the table share one cell. */
+  .preview-slot {
+    display: grid;
+  }
+  .preview-slot > * {
+    grid-area: 1 / 1;
+  }
+  .hidden-rows {
     visibility: hidden;
   }
 

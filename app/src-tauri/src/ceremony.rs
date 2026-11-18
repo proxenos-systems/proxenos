@@ -190,8 +190,9 @@ fn check_lan_only(relays_empty: bool, lan_only_confirmed: bool) -> Result<(), &'
 
 /// Boundary normalization for operator-typed rows: only an empty region
 /// collapses to `None` (the tag-98 seed already carries `None`; typed
-/// input may carry `""`). Every other byte reaches the set rule as typed,
-/// so a stray space draws mint's own refusal, never a silent repair.
+/// input may carry `""`). Every other byte reaches the set rule as the
+/// field holds it, so a stray space draws mint's own refusal, never a
+/// silent repair here.
 fn normalize(relays: Vec<CeremonyRelayInput>) -> Vec<CeremonyRelayInput> {
     relays
         .into_iter()
