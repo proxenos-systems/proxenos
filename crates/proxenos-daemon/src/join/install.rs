@@ -715,6 +715,18 @@ pub fn leave(
         );
     }
 
+    // An unmarked root whose bytes are not the recorded root's cannot be the
+    // join's (the join writes only that root), so it is never offered under
+    // "If the join placed it". A snapshot that fails to verify keeps that
+    // conditional: a snapshot the join placed can since have expired.
+    if !record.files[0].linked && root_now.as_ref().is_some_and(|b| *b != root) {
+        bail!(
+            "{} is not the root key this machine's join recorded (its bytes differ), so the \
+             join did not place it: keep it, and `proxd leave` removes nothing. {}",
+            paths.root.display(),
+            paths.by_hand(&proved)
+        );
+    }
     // A destination the record does not mark as linked by this join is not
     // proven the join's, whatever it holds: the whole leave refuses first.
     for (dest, linked, present) in [

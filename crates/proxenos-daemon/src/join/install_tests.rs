@@ -963,3 +963,31 @@ fn a_name_that_cannot_be_looked_up_refuses_naming_it() {
     assert!(err.contains(&want), "{err}");
     assert!(paths.record.exists() && paths.root.exists() && paths.snapshot.exists());
 }
+
+/// 7: an unmarked root whose bytes differ from the recorded root cannot be
+/// the join's, so it is never offered for removal, even conditionally: the
+/// join stopped at its first record, another root placed at the
+/// destination; leave says to keep it, and names only the proved files.
+#[test]
+fn a_different_unmarked_root_is_never_offered_as_the_joins() {
+    let rig = Rig::new();
+    install_stopping(&rig, Some(Point::Recorded), &mut real_link).unwrap_err();
+    let paths = Paths::new(&rig.state_dir);
+    std::fs::write(
+        &paths.root,
+        proxenos_mesh_cert::MeshRoot::generate().root_public_sec1(),
+    )
+    .unwrap();
+    let before = tree(&rig.state_dir);
+    let err = format!("{:#}", leave_here(&paths).unwrap_err());
+    assert!(!err.contains("If the join placed it"), "{err}");
+    assert!(
+        err.contains("so the join did not place it: keep it"),
+        "{err}"
+    );
+    assert!(
+        !named(&err).contains(&paths.root.display().to_string()),
+        "{err}"
+    );
+    assert_eq!(tree(&rig.state_dir), before);
+}
