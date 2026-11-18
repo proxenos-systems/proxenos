@@ -425,7 +425,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - When compacting, preserve: the active kickoff path, the commit table state,
   modified files, and the gate commands. `/flushcompact` queues `/flush-state`,
   then `/compact`; the PreCompact hook (`.claude/hooks/compact-handoff.py`)
-  carries the same list.
+  carries this list, plus every open question.
 
 ## Code conventions
 

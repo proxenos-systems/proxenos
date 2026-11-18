@@ -7,8 +7,11 @@
 // whether the file it names is evidence of that flush.  register.ts makes the
 // engine calls between them.
 
-// Some filesystems keep coarse timestamps (exFAT: two seconds), which can put
-// a write made during the flush turn slightly before the turn's start.
+// Some filesystems keep coarse timestamps (FAT: two seconds, HFS+: one), which
+// can put a write made during the flush turn slightly before the turn's start.
+// Such a stamp falls on a whole second, so only a whole-second stamp gets the
+// slack: a precise one (APFS, ext4, NTFS) is compared with the start as it is,
+// and a write from the end of the turn before the flush does not pass.
 export const MTIME_SLACK_MS = 2000
 
 const REPORT = /^[\s>*`_-]*(NOT FLUSHED|FLUSHED):\s*(.*?)[\s*`_]*$/
@@ -37,7 +40,8 @@ export const notWrittenWhy = (
   flushStartedAt: number,
 ): string | undefined => {
   if (!stat || stat.kind !== 'file') return `${path} is not a readable file`
-  if (stat.mtimeMs < flushStartedAt - MTIME_SLACK_MS) return `${path} was not written during the flush`
+  const slack = stat.mtimeMs % 1000 === 0 ? MTIME_SLACK_MS : 0
+  if (stat.mtimeMs < flushStartedAt - slack) return `${path} was not written during the flush`
 
   return undefined
 }

@@ -37,6 +37,12 @@
 // hooks on a run the plugin itself queued, so the tag cannot be taken off the
 // flush's args: the skill is told to ignore it.
 //
+// WHEN THE FLUSH STARTED.  The flush turn's `turn.start` text is the
+// `/flush-state` command row, tag included (measured), so each send records
+// the start of its own flush turn.  A send whose flush start was never
+// recorded (the hook failed or never ran) is refused: the file is never
+// judged against some other turn's start.
+//
 // LOADING.  Claude Code loads a hooks module it finds in a project skill
 // folder by itself (`flush-compact@skills-dir` in the debug log), so this
 // needs no install and no launch flag: it sits beside the skill it runs.
@@ -59,13 +65,14 @@ const QUEUE_DELAY_MS = 50
 
 const TAG = /^\[flushcompact (\d+)\] ?/
 
+// The flush's command row as a turn's text: the skill's name, then its args.
+const FLUSH_ROW = /<command-name>\/flush-state<\/command-name>\s*<command-args>\[flushcompact (\d+)\]/
+
 export const register: Register = on => {
-  // The sends whose compaction has not been decided.
-  const sends = new Set<string>()
+  // The sends whose compaction has not been decided, each with the time its
+  // flush turn started once that turn has begun.
+  const sends = new Map<string, number | undefined>()
   let lastSend = 0
-  // When the main conversation's latest turn began. At a queued compaction
-  // that is the flush turn: nothing runs between the two.
-  let turnStartedAt: number | undefined
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -81,7 +88,11 @@ export const register: Register = on => {
   })
 
   on('turn.start', async ($, e, next) => {
-    if (e.agentId === undefined) turnStartedAt = await $.clock.now()
+    const send = FLUSH_ROW.exec(e.text)?.[1]
+    // Only the first start of a pending send's flush, on the main loop.
+    if (e.agentId === undefined && send !== undefined && sends.has(send) && sends.get(send) === undefined) {
+      sends.set(send, await $.clock.now())
+    }
 
     return next(e)
   })
@@ -89,7 +100,7 @@ export const register: Register = on => {
   on('command.run', { command: NAME }, ($, e) => {
     const send = String(++lastSend)
     const tag = `[flushcompact ${send}]`
-    sends.add(send)
+    sends.set(send, undefined)
     const note = (what: string) => (err: unknown) => {
       void $.ui.toast(`/${NAME}: ${what} did not run (${String(err)})`)
     }
@@ -113,6 +124,7 @@ export const register: Register = on => {
     if (!tagged) return next(e)
     const send = tagged[1] ?? ''
     const tag = tagged[0].trim()
+    const flushStartedAt = sends.get(send)
     const isKnown = sends.delete(send)
     const refuse = (why: string) => ({
       skip: `/${NAME} did not compact: ${why}. The context is unchanged; /compact compacts anyway.`,
@@ -126,7 +138,7 @@ export const register: Register = on => {
       const flushAt = e.messages.findLastIndex(
         message => message.role === 'user' && message.text.includes(tag),
       )
-      if (flushAt < 0 || turnStartedAt === undefined) return refuse('the flush did not run')
+      if (flushAt < 0 || flushStartedAt === undefined) return refuse('the flush did not run')
       const reply = e.messages
         .slice(flushAt + 1)
         .reverse()
@@ -135,7 +147,7 @@ export const register: Register = on => {
       if (path === undefined) return refuse(why)
       // A relative path is the engine's to resolve, against the working directory.
       const stat = await $.fs.stat(path).catch(() => undefined)
-      const stale = notWrittenWhy(path, stat, turnStartedAt)
+      const stale = notWrittenWhy(path, stat, flushStartedAt)
       if (stale) return refuse(stale)
     } catch (err) {
       return refuse(`the check itself failed (${String(err)})`)

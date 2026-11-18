@@ -66,17 +66,18 @@ describe('notWrittenWhy', () => {
     expect(notWrittenWhy('/s.md', file(START + 5000), START)).toBeUndefined()
   })
 
-  // guard.ts's MTIME_SLACK_MS, written out so a change to it fails here.
-  const SLACK_MS = 2000
+  // START falls on a whole second; guard.ts's MTIME_SLACK_MS is written out
+  // as 2000 below so a change to it fails here.
 
-  test('a write stamped up to two seconds before the turn counts (coarse timestamps)', () => {
-    expect(notWrittenWhy('/s.md', file(START - SLACK_MS), START)).toBeUndefined()
+  test('a whole-second stamp up to two seconds before the turn counts (FAT, HFS+)', () => {
+    expect(notWrittenWhy('/s.md', file(START - 2000), START)).toBeUndefined()
+    expect(notWrittenWhy('/s.md', file(START - 3000), START)).toBe('/s.md was not written during the flush')
   })
 
-  test('a file last written before the turn is not', () => {
-    expect(notWrittenWhy('/s.md', file(START - SLACK_MS - 1), START)).toBe(
-      '/s.md was not written during the flush',
-    )
+  test('a precise stamp before the turn is not, however close (APFS, ext4, NTFS)', () => {
+    expect(notWrittenWhy('/s.md', file(START - 1), START)).toBe('/s.md was not written during the flush')
+    expect(notWrittenWhy('/s.md', file(START - 1999), START)).toBe('/s.md was not written during the flush')
+    expect(notWrittenWhy('/s.md', file(START), START)).toBeUndefined()
   })
 
   test('a missing file or a directory is not', () => {
