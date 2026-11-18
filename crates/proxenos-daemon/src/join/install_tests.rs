@@ -889,6 +889,33 @@ fn an_earlier_temp_beside_the_record_is_refused() {
         "{err}"
     );
     assert_eq!(tree(&rig.state_dir), before);
+
+    // Nor more than one step AHEAD: the join stopped at its first record
+    // (nothing marked), and beside it an installed temp with both marked,
+    // which no single rewrite of that record writes.
+    let rig = Rig::new();
+    install_stopping(&rig, Some(Point::Recorded), &mut real_link).unwrap_err();
+    let paths = Paths::new(&rig.state_dir);
+    std::fs::write(
+        &paths.record_temp,
+        record_with("installed", &root_of(&rig), &mine_of(&rig), true, true),
+    )
+    .unwrap();
+    let before = tree(&rig.state_dir);
+    let err = format!("{:#}", leave_here(&paths).unwrap_err());
+    assert!(
+        err.contains("is not a join record this build wrote"),
+        "{err}"
+    );
+    assert_eq!(tree(&rig.state_dir), before);
+}
+
+fn root_of(rig: &Rig) -> String {
+    proxenos_types::hex(&rig.root_pub())
+}
+
+fn mine_of(rig: &Rig) -> String {
+    proxenos_types::hex(&rig.me.endpoint_id)
 }
 
 /// 5: the mesh folder is judged as itself: with this seat's `mesh` a link
