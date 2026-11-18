@@ -1620,7 +1620,9 @@ fn relay_url_canonical(raw: &str) -> Result<url::Url, &'static str> {
 ///   character rule closes those.
 /// - `url` passes the rider's rules (`relay_url_canonical`), its host is a
 ///   DNS name (lowercase ASCII letters, digits and hyphens in dot-separated
-///   labels, `xn--` included) or a dotted-quad IPv4 address, AND it is already
+///   labels, `xn--` included, no label starting or ending with a hyphen, at
+///   most 63 bytes a label and 253 in all) or a dotted-quad IPv4 address,
+///   AND it is already
 ///   in its canonical spelling: exactly what `url::Url` serializes it to, or
 ///   that less its final `/` when the path is `/` alone (the spelling every
 ///   installed relay was signed in). The host inside that serialization is
@@ -1655,20 +1657,30 @@ fn relay_entry_input(name: &str, url: &str, region: &str) -> Result<url::Url, St
     let parsed = relay_url_canonical(url).map_err(|reason| format!("url: {reason}"))?;
     // Checked on the parser's own host, before the spelling, so a suggested
     // spelling always passes this rule: one correction ends the loop.
+    // DNS's limits: `url::Url` does not apply them (non-strict WHATWG
+    // domain-to-ASCII). The parsed host never ends in a dot (the rider
+    // refuses one), so 253 bytes is the whole name's limit.
     let dns_or_ipv4 = match parsed.host() {
         Some(url::Host::Ipv4(_)) => true,
-        Some(url::Host::Domain(domain)) => domain.split('.').all(|label| {
-            !label.is_empty()
-                && label
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        }),
+        Some(url::Host::Domain(domain)) => {
+            domain.len() <= 253
+                && domain.split('.').all(|label| {
+                    !label.is_empty()
+                        && label.len() <= 63
+                        && !label.starts_with('-')
+                        && !label.ends_with('-')
+                        && label
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                })
+        }
         _ => false,
     };
     if !dns_or_ipv4 {
         return Err(
             "url: host is not a DNS name (lowercase letters, digits and hyphens in \
-                    dot-separated labels) or an IPv4 address"
+                    dot-separated labels, none starting or ending with a hyphen, at most \
+                    63 characters a label and 253 in all) or an IPv4 address"
                 .to_string(),
         );
     }

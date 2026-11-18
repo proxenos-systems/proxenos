@@ -3750,7 +3750,9 @@ fn mint_names_a_refused_entry_by_its_own_position() {
 }
 
 const NOT_A_DNS_NAME_OR_IPV4: &str = "url: host is not a DNS name (lowercase letters, digits and \
-                                      hyphens in dot-separated labels) or an IPv4 address";
+                                      hyphens in dot-separated labels, none starting or ending \
+                                      with a hyphen, at most 63 characters a label and 253 in \
+                                      all) or an IPv4 address";
 
 /// A host outside the profile is refused with the one host reason, by position,
 /// at both builders; a host inside it passes (an `xn--` label, an IPv4 address).
@@ -3796,6 +3798,66 @@ fn the_host_profile_admits_only_a_dns_name_or_an_ipv4_address() {
         "https://r-1.example.com",
     ] {
         assert_eq!(relay_entry_input_error("r", url, ""), None, "{url}");
+    }
+}
+
+/// DNS's limits and hyphen placement, at their boundaries: a label of 63 bytes
+/// and a name of 253 pass, one more byte is refused, and so is a label that
+/// starts or ends with a hyphen; refused with the one host reason, by
+/// position, at both builders.
+#[test]
+fn the_host_profile_holds_dns_lengths_and_hyphen_placement() {
+    let root = MeshRoot::generate();
+    let label = |n: usize| "a".repeat(n);
+    // Four labels and three dots: 63 * 3 + 3 + the last label's length.
+    let name = |last: usize| format!("{}.{}.{}.{}", label(63), label(63), label(63), label(last));
+    assert_eq!(name(61).len(), 253);
+    let refused = [
+        format!("https://{}.example", label(64)),
+        format!("https://{}", name(62)),
+        "https://-a.example".to_string(),
+        "https://a-.example".to_string(),
+        "https://a.-.example".to_string(),
+        "https://r.example-".to_string(),
+    ];
+    for url in &refused {
+        assert_eq!(
+            relay_entry_input_error("r", url, "").as_deref(),
+            Some(NOT_A_DNS_NAME_OR_IPV4),
+            "{url}"
+        );
+        let relays = [
+            relay("hel1", "https://hel1.relay.proxenos.systems", ""),
+            relay("r", url, ""),
+        ];
+        for got in [
+            root.sign_snapshot_with_relays(1, &[], &[], &relays)
+                .map(|_| ()),
+            external_snapshot_signing_bytes(1, &[], None, &relays, &root.root_public_sec1())
+                .map(|_| ()),
+        ] {
+            let Err(CertError::InvalidRelayEntry(msg)) = got else {
+                panic!("{url}: mint did not refuse with InvalidRelayEntry: {got:?}")
+            };
+            assert_eq!(
+                msg,
+                format!("relay entry 2: {NOT_A_DNS_NAME_OR_IPV4}"),
+                "{url}"
+            );
+        }
+    }
+    for url in [
+        format!("https://{}.example", label(63)),
+        format!("https://{}", name(61)),
+        "https://a-b.example".to_string(),
+        "https://a--b.example".to_string(),
+    ] {
+        assert_eq!(relay_entry_input_error("r", &url, ""), None, "{url}");
+        let relays = [relay("r", &url, "")];
+        assert!(
+            root.sign_snapshot_with_relays(1, &[], &[], &relays).is_ok(),
+            "{url}"
+        );
     }
 }
 

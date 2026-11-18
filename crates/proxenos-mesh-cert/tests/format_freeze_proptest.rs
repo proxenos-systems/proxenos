@@ -1087,8 +1087,12 @@ fn relay_url_strategy() -> impl Strategy<Value = String> {
         "\"",
         "!",
         "[::1]",
+        // 32 bytes: a few in a row cross DNS's 63-byte label and 253-byte
+        // name limits.
+        "abcdefghijklmnopqrstuvwxyz012345",
+        ".abcdefghijklmnopqrstuvwxyz01234",
     ]);
-    let host = prop::collection::vec(piece, 1..12).prop_map(|parts| parts.concat());
+    let host = prop::collection::vec(piece, 1..16).prop_map(|parts| parts.concat());
     let scheme = prop::sample::select(vec!["https://", "HTTPS://", "https:\\\\", " https://"]);
     let port = prop::sample::select(vec!["", ":443", ":8443", ":0443"]);
     let path = prop::sample::select(vec![
@@ -1107,7 +1111,8 @@ fn relay_url_strategy() -> impl Strategy<Value = String> {
 proptest! {
     #![proptest_config(cfg())]
 
-    /// An accepted address is ASCII, its host a DNS name or an IPv4 address,
+    /// An accepted address is ASCII, its host a DNS name (within DNS's
+    /// lengths, no label starting or ending with a hyphen) or an IPv4 address,
     /// and it is the parser's own spelling (less a bare trailing `/`); a
     /// refusal is printable ASCII, so it shows no invisible or non-ASCII
     /// character of the input, and a fix it names is accepted (one
@@ -1121,8 +1126,12 @@ proptest! {
                 let serialized = parsed.as_str();
                 let dns_or_ipv4 = match parsed.host() {
                     Some(url::Host::Ipv4(_)) => true,
-                    Some(url::Host::Domain(d)) => d.split('.').all(|l| {
-                        !l.is_empty() && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                    Some(url::Host::Domain(d)) => d.len() <= 253 && d.split('.').all(|l| {
+                        !l.is_empty()
+                            && l.len() <= 63
+                            && !l.starts_with('-')
+                            && !l.ends_with('-')
+                            && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
                     }),
                     _ => false,
                 };

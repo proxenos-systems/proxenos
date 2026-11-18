@@ -1437,7 +1437,8 @@ struct RelayInputRule {
                 #"{"name": "r", "url": "https://ho\"st.example"}, "# + Self.hel1,
                 1,
                 "url: host is not a DNS name (lowercase letters, digits and hyphens in "
-                    + "dot-separated labels) or an IPv4 address"
+                    + "dot-separated labels, none starting or ending with a hyphen, at most "
+                    + "63 characters a label and 253 in all) or an IPv4 address"
             ),
         ]
         for (relays, position, reason) in cases {
