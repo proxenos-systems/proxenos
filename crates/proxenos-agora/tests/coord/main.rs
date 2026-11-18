@@ -1261,6 +1261,7 @@ mod hosted_multitenant {
                     view,
                     true,
                     false,
+                    proxenos_ipc::SourceCap::off(),
                 )
                 .await
                 .unwrap(),

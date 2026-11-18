@@ -275,6 +275,36 @@ impl Rig {
         transport
     }
 
+    /// [`coordinator`](Self::coordinator) under a per-source `cap`, bound
+    /// as a relay box binds it (`bind_at`).
+    pub(crate) async fn coordinator_capped(
+        &mut self,
+        posture: Posture,
+        cap: proxenos_ipc::SourceCap,
+    ) -> Arc<IrohTransport> {
+        let view: Arc<dyn proxenos_ipc::MembershipView> = self.registry.clone();
+        let transport = Arc::new(
+            IrohTransport::bind_at(
+                secret(COORD_SEED),
+                vec![proxenos_mesh::COORD_ALPN.to_vec()],
+                relay_mode(posture.relay.then_some(self.url.as_str()), None),
+                AdmissionHook::with_view(view),
+                proxenos_ipc::BindAddr::LoopbackOnly,
+                self.mdns_for(posture),
+                cap,
+            )
+            .await
+            .expect("coordinator binds"),
+        );
+        self.tasks
+            .push(tokio::spawn(proxenos_agora::coord::serve_hosted(
+                self.registry.clone(),
+                transport.clone(),
+                self.shutdown.child_token(),
+            )));
+        transport
+    }
+
     /// The door, in `form`, serving until the rig stops.
     pub(crate) async fn door(
         &mut self,
@@ -786,4 +816,63 @@ pub(crate) fn encode_request(voucher_token: &str, snapshot: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&token[..usize::from(len)]);
     out.extend_from_slice(snapshot);
     out
+}
+
+/// rr-door-cap-shared-1's run: a seat that reaches the relay box's
+/// coordinator through the relay (by id and relay URL, no direct hint) is
+/// NOT counted by the per-source cap, so it neither takes nor is refused a
+/// share; a direct dial to the same endpoint is counted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_relayed_coordinator_connection_is_not_counted_and_a_direct_one_is() {
+    let mut rig = Rig::start().await;
+    let relayed = Posture {
+        relay: true,
+        discovery: false,
+    };
+    // Share 1: one more counted connection from 127.0.0.1 would be refused.
+    let cap = proxenos_ipc::SourceCap::new(1);
+    let coord = rig.coordinator_capped(relayed, cap.clone()).await;
+    let member = rig.seat(MEMBER_SEED, SeatHook::Any, relayed).await;
+    let held = tokio::time::timeout(
+        PATIENCE,
+        member.dial_with_relay(id(COORD_SEED), &rig.url, &[], proxenos_mesh::COORD_ALPN),
+    )
+    .await
+    .expect("the relayed dial finished")
+    .expect("the member reaches the coordinator through the relay");
+    assert_eq!(
+        (cap.retried(), cap.refused(), cap.live_sources()),
+        (0, 0, 0),
+        "a relayed connection reached the cap"
+    );
+    // Held: iroh may add a direct path to the same connection once it has
+    // learned the addresses. That is a path inside the connection, not a new
+    // incoming attempt, so the cap still never sees it.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let path = held.path().path_kind;
+    assert_eq!(
+        (cap.retried(), cap.refused(), cap.live_sources()),
+        (0, 0, 0),
+        "the held relayed connection reached the cap later (path now {path:?})"
+    );
+    println!("relayed coordinator connection after 5 s: path {path:?}");
+    // The direct control: the same coordinator, dialed by address.
+    let direct = rig
+        .seat(JOINER_SEED, SeatHook::Any, Posture::default())
+        .await;
+    let _ = tokio::time::timeout(
+        PATIENCE,
+        direct.dial(
+            id(COORD_SEED),
+            &coord.bound_sockets(),
+            proxenos_mesh::COORD_ALPN,
+        ),
+    )
+    .await;
+    assert!(
+        cap.retried() >= 1,
+        "a direct dial was not gated by the cap (the control)"
+    );
+    drop(held);
+    rig.stop().await;
 }

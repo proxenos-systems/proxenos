@@ -568,9 +568,8 @@ impl SourceCap {
             .unwrap_or_else(PoisonError::into_inner);
         let n = live.entry(source).or_insert(0);
         if *n >= share {
-            if *n == 0 {
-                live.remove(&source);
-            }
+            // `*n >= share >= 1` here, so the entry holds live connections
+            // and stays.
             return SourceGate::Refuse;
         }
         *n += 1;

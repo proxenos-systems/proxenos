@@ -52,6 +52,97 @@ pub struct Config {
     pub relay: Option<RelaySection>,
     /// The coordinator role (`proxenos/coord/1`). Absent = coordinator off.
     pub coordinator: Option<CoordinatorSection>,
+    /// The hosted relay box's transport settings: the per-source cap, a
+    /// setting of its OWN, independent of the snapshot door's table (ADR
+    /// 0028's door amendment, rule 7). Hosted mode only.
+    pub transport: Option<TransportSection>,
+    /// The file this config was read from, when it was read from one: the
+    /// hosted run loop re-reads `[transport]` from it on SIGUSR1.
+    #[serde(skip)]
+    pub path: Option<PathBuf>,
+}
+
+/// `[transport]`: settings for every endpoint a hosted relay box binds (its
+/// coordinator, and its snapshot door when that runs).
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TransportSection {
+    /// Live connections one source may hold before its next DIRECT
+    /// connection is refused, before any handshake: an integer of 1 or more,
+    /// or `"off"`. A source is one IPv4 address or one IPv6 /64, so every
+    /// machine behind one address (one NAT, one prefix) SHARES this one
+    /// allowance: a busy household or office counts as one source, and one
+    /// flooding machine there also refuses its neighbours. A relayed
+    /// connection is not counted. A refused client sees its connection
+    /// attempt refused before any handshake (a QUIC connection refusal: the
+    /// dial fails; nothing names the cap). Read at start and re-read on
+    /// SIGUSR1, which touches nothing else (rr-door-cap-reread-1). Absent:
+    /// see [`CAP_WHEN_ABSENT`].
+    pub per_source_live_conns: Option<CapSetting>,
+}
+
+/// The per-source cap's setting: a share, or off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapSetting {
+    /// Live connections per source (1 or more).
+    Share(std::num::NonZeroUsize),
+    /// `"off"`: the accept path is the uncapped one.
+    Off(OffWord),
+}
+
+/// The one word that turns the cap off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OffWord {
+    Off,
+}
+
+/// A bad value names what is allowed (an untagged enum's own error does not).
+impl<'de> Deserialize<'de> for CapSetting {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        use serde::de::Error as _;
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Int(i64),
+            Word(String),
+        }
+        const WANT: &str = "per_source_live_conns is an integer of 1 or more, or \"off\"";
+        match Raw::deserialize(d) {
+            Ok(Raw::Int(n)) => usize::try_from(n)
+                .ok()
+                .and_then(std::num::NonZeroUsize::new)
+                .map(Self::Share)
+                .ok_or_else(|| D::Error::custom(format!("{WANT}; got {n}"))),
+            Ok(Raw::Word(w)) if w == "off" => Ok(Self::Off(OffWord::Off)),
+            Ok(Raw::Word(w)) => Err(D::Error::custom(format!("{WANT}; got {w:?}"))),
+            Err(_) => Err(D::Error::custom(WANT)),
+        }
+    }
+}
+
+/// What an ABSENT `per_source_live_conns` means. PENDING the operator's
+/// pick (the build proposes; the operator decides): off keeps a relay
+/// upgraded without a config edit on today's accept behaviour (a flood stays
+/// unbounded until the key is set); on at a default bounds a flood at once
+/// (a too-low default refuses real connections at once). One line either
+/// way.
+pub const CAP_WHEN_ABSENT: CapSetting = CapSetting::Off(OffWord::Off);
+
+impl CapSetting {
+    /// The transport's share (0 = off).
+    pub fn share(self) -> usize {
+        match self {
+            Self::Share(n) => n.get(),
+            Self::Off(_) => 0,
+        }
+    }
+}
+
+impl TransportSection {
+    /// The cap in force: the key's value, or [`CAP_WHEN_ABSENT`].
+    pub fn cap(&self) -> CapSetting {
+        self.per_source_live_conns.unwrap_or(CAP_WHEN_ABSENT)
+    }
 }
 
 /// The config spelling of [`VerifierPolicy`].
@@ -139,6 +230,23 @@ pub struct EntitlementSection {
     /// Default 86400.
     #[serde(default = "default_sweep_slack_secs")]
     pub sweep_slack_secs: u64,
+    /// The snapshot door (ADR 0028's door amendment). Absent ⇒ no door
+    /// listener starts and nothing else changes. The per-source cap is NOT
+    /// behind this table: it is `[transport]`'s.
+    pub door: Option<DoorSection>,
+}
+
+/// `[relay.entitlement.door]`: the snapshot door's own endpoint.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DoorSection {
+    /// The fixed UDP address the door binds (e.g. `0.0.0.0:443`). Joining
+    /// machines derive the door's address from the relay host and this port.
+    pub bind: SocketAddr,
+    /// The door's own deployment-INJECTED transport key (64 hex chars, mode
+    /// 0600), distinct from the coordinator's. Load-only, as the
+    /// coordinator's: agora never generates an identity.
+    pub transport_key: PathBuf,
 }
 
 /// The coordinator role's endpoint config.
@@ -165,7 +273,18 @@ impl Config {
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         let text = std::fs::read_to_string(path)
             .map_err(|e| anyhow::anyhow!("read config {}: {e}", path.display()))?;
-        toml::from_str(&text).map_err(|e| anyhow::anyhow!("parse {}: {e}", path.display()))
+        let mut config: Self =
+            toml::from_str(&text).map_err(|e| anyhow::anyhow!("parse {}: {e}", path.display()))?;
+        config.path = Some(path.to_path_buf());
+        Ok(config)
+    }
+
+    /// The per-source cap in force: `[transport]`'s key, or
+    /// [`CAP_WHEN_ABSENT`] when the table or the key is absent.
+    pub fn source_cap(&self) -> CapSetting {
+        self.transport
+            .as_ref()
+            .map_or(CAP_WHEN_ABSENT, TransportSection::cap)
     }
 
     /// The resolved verifier policy (absent = `Production`).
@@ -375,6 +494,27 @@ http_bind = "0.0.0.0:1"
 issuer_pubs = ["/i.sec1"]
 surprise = true
 "#,
+            // door section
+            r#"
+root_pub = "/r.sec1"
+boot_snapshot = "/s.bin"
+[relay]
+http_bind = "0.0.0.0:1"
+[relay.entitlement]
+issuer_pubs = ["/i.sec1"]
+[relay.entitlement.door]
+bind = "0.0.0.0:443"
+transport_key = "/d"
+surprise = true
+"#,
+            // transport section
+            r#"
+root_pub = "/r.sec1"
+boot_snapshot = "/s.bin"
+[transport]
+per_source_live_conns = 4
+surprise = true
+"#,
         ] {
             assert!(
                 toml::from_str::<Config>(bad).is_err(),
@@ -394,5 +534,72 @@ verifier_policy = "production"
         )
         .unwrap();
         assert_eq!(cfg.policy(), VerifierPolicy::Production);
+    }
+
+    const HOSTED: &str = r#"
+root_pub = "/r.sec1"
+boot_snapshot = "/s.bin"
+[relay]
+http_bind = "0.0.0.0:3340"
+[relay.entitlement]
+issuer_pubs = ["/i.sec1"]
+[coordinator]
+transport_key = "/k"
+"#;
+
+    #[test]
+    fn the_door_table_is_absent_unless_written_and_parses_when_it_is() {
+        let cfg: Config = toml::from_str(HOSTED).unwrap();
+        let ent = cfg.relay.unwrap().entitlement.unwrap();
+        assert!(ent.door.is_none(), "an existing hosted config has no door");
+        let cfg: Config = toml::from_str(&format!(
+            "{HOSTED}\n[relay.entitlement.door]\nbind = \"0.0.0.0:443\"\ntransport_key = \"/d\"\n"
+        ))
+        .unwrap();
+        let door = cfg
+            .relay
+            .unwrap()
+            .entitlement
+            .unwrap()
+            .door
+            .expect("door on");
+        assert_eq!(door.bind, "0.0.0.0:443".parse().unwrap());
+        assert_eq!(door.transport_key, PathBuf::from("/d"));
+        assert!(
+            cfg.transport.is_none(),
+            "the door's table does not set the cap"
+        );
+    }
+
+    #[test]
+    fn the_cap_is_its_own_key_a_share_or_off() {
+        let with = |v: &str| toml::from_str::<Config>(&format!("{HOSTED}\n[transport]\n{v}\n"));
+        let cap = |v: &str| with(v).unwrap().transport.unwrap().cap();
+        assert_eq!(cap("per_source_live_conns = 4").share(), 4);
+        assert_eq!(cap("per_source_live_conns = \"off\"").share(), 0);
+        assert_eq!(
+            cap("").share(),
+            CAP_WHEN_ABSENT.share(),
+            "absent means CAP_WHEN_ABSENT"
+        );
+        for bad in [
+            "per_source_live_conns = 0",
+            "per_source_live_conns = -1",
+            "per_source_live_conns = \"on\"",
+            "per_source_live_conns = \"OFF\"",
+            "per_source_live_conns = 2.5",
+        ] {
+            let err = with(bad).expect_err(bad).to_string();
+            assert!(
+                err.contains("an integer of 1 or more, or \"off\""),
+                "{bad}: the refusal does not say what is allowed: {err}"
+            );
+        }
+        let cfg: Config = toml::from_str(HOSTED).unwrap();
+        assert!(cfg.transport.is_none());
+        assert!(
+            cfg.relay.unwrap().entitlement.unwrap().door.is_none(),
+            "the cap's table does not start a door"
+        );
     }
 }

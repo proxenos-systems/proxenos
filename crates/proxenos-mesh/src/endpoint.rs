@@ -8,7 +8,7 @@
 
 use std::sync::{Arc, RwLock};
 
-use proxenos_ipc::{AdmissionHook, IrohTransport, MembershipView};
+use proxenos_ipc::{AdmissionHook, BindAddr, IrohTransport, MembershipView, SourceCap};
 use proxenos_mesh_cert::AuthorizedSet;
 
 use crate::keyfile::TransportKey;
@@ -54,8 +54,10 @@ pub async fn bind_endpoint(
 /// single [`AuthorizedSet`] — the hosted multi-slot relay's coordinator
 /// endpoint (byzantion/10.2), whose admission widens to "member of any
 /// registered slot ∪ any endpoint while a slot warms" (ADR 0028 decision 7).
-/// Identical to [`bind_endpoint`] in every other respect; the single-mesh path
-/// (seats, supervisor, non-hosted agora) stays on [`bind_endpoint`].
+/// Identical to [`bind_endpoint`] in every other respect but one: it carries
+/// the relay box's per-source cap (`source_cap`; [`SourceCap::off`] for none).
+/// The single-mesh path (seats, supervisor, non-hosted agora) stays on
+/// [`bind_endpoint`], uncapped.
 pub async fn bind_endpoint_view(
     key: &TransportKey,
     alpns: Vec<Vec<u8>>,
@@ -63,18 +65,24 @@ pub async fn bind_endpoint_view(
     view: Arc<dyn MembershipView>,
     loopback_only: bool,
     lan_discovery: bool,
+    source_cap: SourceCap,
 ) -> Result<IrohTransport, MeshStartError> {
     // The hosted relay's own coordinator endpoint holds no voucher (it is
     // self-admitted structurally — hardening H2), so this half never carries
     // relay auth.
     let relay = relay_mode(relay_urls, RelayAuth::NONE)?;
-    Ok(IrohTransport::bind(
+    Ok(IrohTransport::bind_at(
         key.secret(),
         alpns,
         relay,
         AdmissionHook::with_view(view),
-        loopback_only,
+        if loopback_only {
+            BindAddr::LoopbackOnly
+        } else {
+            BindAddr::Default
+        },
         lan_discovery.then_some(crate::LAN_DISCOVERY_SERVICE_NAME),
+        source_cap,
     )
     .await?)
 }

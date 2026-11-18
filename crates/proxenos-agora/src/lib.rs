@@ -118,6 +118,12 @@ mod run_loop {
             }
             return run_hosted(config, policy, root_pub).await;
         }
+        if config.transport.is_some() {
+            anyhow::bail!(
+                "[transport] applies to the hosted relay only ([relay.entitlement]): it sets \
+                 the per-source cap on that box's coordinator and snapshot door"
+            );
+        }
 
         // The ONE shared set both halves gate on, fed only by the ONE
         // install gate in `state`.
@@ -349,6 +355,36 @@ mod run_loop {
         Ok(issuers)
     }
 
+    /// SIGUSR1 on a hosted relay: re-read `[transport]`'s per-source cap from
+    /// the config file and set it, touching nothing else (no slot, no epoch
+    /// floor, no connection). The log line naming the share in force is the
+    /// only confirmation; a file that does not read or parse keeps the
+    /// current share and says so.
+    pub(crate) fn reread_source_cap(path: Option<&std::path::Path>, cap: &proxenos_ipc::SourceCap) {
+        let Some(path) = path else {
+            tracing::warn!(
+                per_source_live_conns = cap.share(),
+                "SIGUSR1: no config file to re-read; the per-source cap is unchanged (0 = off)"
+            );
+            return;
+        };
+        match Config::load(path) {
+            Ok(fresh) => {
+                let share = fresh.source_cap().share();
+                cap.set_share(share);
+                tracing::info!(
+                    per_source_live_conns = share,
+                    "SIGUSR1: per-source cap re-read (0 = off)"
+                );
+            }
+            Err(e) => tracing::warn!(
+                error = %e,
+                per_source_live_conns = cap.share(),
+                "SIGUSR1: config re-read failed; the per-source cap is unchanged (0 = off)"
+            ),
+        }
+    }
+
     /// The hosted multi-tenant run path (byzantion/10.2, ADR 0028): an N-slot
     /// gate keyed by `root_pub_hash`. The operator's own mesh is a boot-seeded
     /// slot (membership bootstrap — still voucher-gated, no exempt path);
@@ -443,6 +479,13 @@ mod run_loop {
         // warming), served via the slot-resolving router.
         let shutdown = CancellationToken::new();
         let view: Arc<dyn MembershipView> = registry.clone();
+        // ONE cap for every endpoint this box binds, so the relay's one
+        // setting reaches the coordinator and the door alike.
+        let source_cap = proxenos_ipc::SourceCap::new(config.source_cap().share());
+        tracing::info!(
+            per_source_live_conns = source_cap.share(),
+            "per-source cap (0 = off)"
+        );
         let transport = Arc::new(
             proxenos_mesh::endpoint::bind_endpoint_view(
                 &key,
@@ -451,6 +494,7 @@ mod run_loop {
                 view,
                 false,
                 coord_section.lan_discovery.unwrap_or(true),
+                source_cap.clone(),
             )
             .await?,
         );
@@ -473,18 +517,30 @@ mod run_loop {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         #[cfg(unix)]
         let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+        #[cfg(unix)]
+        let mut user1 =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined1())?;
 
         loop {
             #[cfg(unix)]
             let hup = hangup.recv();
             #[cfg(not(unix))]
             let hup = std::future::pending::<Option<()>>();
+            #[cfg(unix)]
+            let usr1 = user1.recv();
+            #[cfg(not(unix))]
+            let usr1 = std::future::pending::<Option<()>>();
             tokio::select! {
                 biased;
                 _ = tokio::signal::ctrl_c() => break,
                 res = server.join() => {
                     tracing::error!(?res, "relay server task ended");
                     break;
+                }
+                _ = usr1 => {
+                    // The per-source cap's own re-read (rr-door-cap-reread-1):
+                    // it touches nothing but the cap.
+                    reread_source_cap(config.path.as_deref(), &source_cap);
                 }
                 _ = hup => {
                     // Re-read the boot file into the boot-seeded slot ONLY;
@@ -577,6 +633,86 @@ mod run_loop {
                     && hosted.contains(concat!("registry.reevaluate(", "now);")),
                 "the hosted tick sweeps without re-evaluating at the real clock:{hosted}"
             );
+        }
+
+        /// SIGUSR1 re-reads the per-source cap and touches nothing else
+        /// (rr-door-cap-reread-1); SIGHUP keeps its meaning and does not
+        /// re-read the cap. Scraped, as the tick pin above: the hosted
+        /// loop's SIGUSR1 arm is exactly one call, and that call's body names
+        /// no slot registry, floor or connection.
+        #[test]
+        fn sigusr1_re_reads_the_cap_and_nothing_else() {
+            let code: String = include_str!("lib.rs")
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let arm_start = code
+                .find(concat!("_ = usr1", " => {"))
+                .expect("the hosted loop has a SIGUSR1 arm");
+            let arm = &code[arm_start..];
+            let arm = &arm[..arm.find("\n                }").expect("the arm closes")];
+            let body: Vec<&str> = arm.lines().skip(1).map(str::trim).collect();
+            assert_eq!(
+                body,
+                [concat!(
+                    "reread_source_cap(config.path.as_deref(), ",
+                    "&source_cap);"
+                )],
+                "the SIGUSR1 arm does more than re-read the cap:{arm}"
+            );
+            let f_start = code
+                .find(concat!("fn reread_source", "_cap("))
+                .expect("the re-read function");
+            let f = &code[f_start..];
+            let f = &f[..f.find("\n    }\n").expect("the function closes")];
+            for touched in ["registry", "floor", "clear_epoch", "sweep", "slot"] {
+                assert!(
+                    !f.contains(touched),
+                    "the cap's re-read names `{touched}`:{f}"
+                );
+            }
+            let hup_start = code
+                .rfind(concat!("_ = hup", " => {"))
+                .expect("the hosted loop's SIGHUP arm");
+            let hup = &code[hup_start..];
+            let hup = &hup[..hup
+                .find(concat!("_ = wake", ".notified()"))
+                .expect("the next arm")];
+            assert!(
+                !hup.contains(concat!("reread_source", "_cap")),
+                "SIGHUP re-reads the cap:{hup}"
+            );
+        }
+
+        /// The re-read itself: a share, then "off", then a file that does not
+        /// parse (the share in force is kept).
+        #[test]
+        fn the_cap_re_read_sets_the_share_and_keeps_it_on_a_bad_file() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("agora.toml");
+            let base = "root_pub = \"/r\"\nboot_snapshot = \"/s\"\n";
+            let cap = proxenos_ipc::SourceCap::new(1);
+            std::fs::write(
+                &path,
+                format!("{base}[transport]\nper_source_live_conns = 4\n"),
+            )
+            .unwrap();
+            super::reread_source_cap(Some(&path), &cap);
+            assert_eq!(cap.share(), 4);
+            std::fs::write(
+                &path,
+                format!("{base}[transport]\nper_source_live_conns = \"off\"\n"),
+            )
+            .unwrap();
+            super::reread_source_cap(Some(&path), &cap);
+            assert_eq!(cap.share(), 0);
+            cap.set_share(3);
+            std::fs::write(&path, "not toml [").unwrap();
+            super::reread_source_cap(Some(&path), &cap);
+            assert_eq!(cap.share(), 3, "a bad file keeps the share in force");
+            super::reread_source_cap(None, &cap);
+            assert_eq!(cap.share(), 3, "no file keeps the share in force");
         }
 
         use proxenos_mesh_cert::{VoucherIssuerKey, issuer_key_id_of};

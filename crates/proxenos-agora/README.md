@@ -74,6 +74,54 @@ The box contract that prevents both:
   `chrony-wait.service` for chrony. Without one, `time-sync.target` is
   reached before the clock syncs.
 
+## The hosted relay box's per-source cap (`[transport]`)
+
+A hosted relay (`[relay.entitlement]`) may cap how many live connections one
+source holds on its coordinator endpoint, and on its snapshot door when that
+runs (ADR 0028's door amendment, rule 7). The cap is its own setting,
+independent of the door's table:
+
+```toml
+[transport]
+per_source_live_conns = 4   # an integer of 1 or more, or "off"
+```
+
+- **A source is one IPv4 address, or one IPv6 /64.** Every machine behind one
+  address (one NAT, one household, one office, one prefix) SHARES the one
+  allowance. A machine there that floods also refuses its neighbours.
+- **Only direct connections are counted.** A connection that arrives through
+  a relay has no source address of its own and is not counted. Measured: a
+  seat dialing with the relay URL and no direct hint arrives relayed and is
+  not counted; a dial of the coordinator's address directly is counted, per
+  source. Read, not run: a seat with `direct_hints`, or whose relay hint its
+  relay ceiling strips, dials directly and so is counted. A source's count
+  falls when its connection closes; nothing is kept after.
+- **What a refused client sees:** its connection attempt is refused before
+  any handshake. The dial fails; nothing on the wire names the cap. A first
+  direct attempt from an address not yet proved is answered with QUIC's retry
+  first (one more round trip), so a spoofed address cannot spend a real one's
+  allowance.
+- **Absent table or key:** see `CAP_WHEN_ABSENT` in `src/config.rs`.
+  `[transport]` on a single-mesh (non-hosted) relay refuses to start.
+- **The config refuses unknown keys,** so deploy the binary that knows
+  `[transport]` before writing it.
+- **To change it without a restart, edit the key and send SIGUSR1**
+  (`kill -USR1 <pid>`). SIGUSR1 re-reads this one key and touches nothing
+  else: no slot, no epoch floor, no connection. It takes effect on the next
+  connection. **The only confirmation is agora's log line**
+  `SIGUSR1: per-source cap re-read (0 = off)` with `per_source_live_conns`
+  set to the share now in force; a file that does not read or parse keeps
+  the current share and logs a warning saying so.
+- **SIGUSR1 sent to an agora older than this key TERMINATES it:** such a
+  binary has no handler for the signal. Deploy the binary first. SIGUSR1 also
+  terminates a single-mesh (non-hosted) agora of ANY version: only the hosted
+  loop handles it.
+- **SIGHUP and a restart both clear every mesh's epoch floor** (the replay
+  guard against a removed machine's older member list), and a restart also
+  drops every connection. Do not use either to change this key.
+- Wiring `systemctl reload` to SIGUSR1 is the box's own unit file's choice;
+  agora does not set it.
+
 Everything is behind the `mesh` feature — ON by default since 2026-08-07 (the
 ADR 0015 addendum; this crate carries its own `default = ["mesh"]` because
 nothing depends on it, so the daemon's default can't reach it via feature
