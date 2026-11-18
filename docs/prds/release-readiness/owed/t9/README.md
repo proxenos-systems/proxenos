@@ -100,7 +100,7 @@
 
 **[48](./48-a-request-with-a-capability-key-the-certificate-shim-refuses-is-approved-then-fails-at-sign.md)** a request with a capability key the certificate shim refuses is approved, then fails at sign — Owed · hardening · cost.
 
-**[49](./49-relay-entries-reach-the-approval-screen-unchecked.md)** look-alike and invisible characters in a relay entry reach the approval screen and are signed — Fixed · defect · medium · second-opinion. Fixed: #862 (0e2417a3, f0c473f5, 257218d8, 64c0c14c, 16fdae4b, 0dd2eb22, 92b76ea0, 5ee19801) (2026-11-17) — one input rule, `proxenos_mesh_cert::relay_entry_input_error`, now runs at all four doors: mint (both builders), the phone's request decode through the certificate shim, the desktop app's composer and the spike's composer. The address must already be in the URL parser's canonical spelling, and the name and a present region must match the grant-id grammar. Each door names a refused entry by its own position and never echoes it. Verification of signed snapshots is unchanged. The pins were proved to discriminate in two frozen batches: 26 splices at 92b76ea0 (25 MET, the declared survivor P5 closed by 5ee19801's tests) and 4 at 5ee19801 (all MET), each beside a VIOLATED control; the run ids are in the README's T13r close text. ASCII look-alikes still pass (below).
+**[49](./49-relay-entries-reach-the-approval-screen-unchecked.md)** look-alike and invisible characters in a relay entry reach the approval screen and are signed — Fixed · defect · medium · second-opinion. Fixed: #862 (0e2417a3, f0c473f5, 257218d8, 64c0c14c, 16fdae4b, 0dd2eb22, 92b76ea0, 5ee19801; the review round's c45fa904, 1f237c5d, 84cb419e, d8a93fc2, ad57763d) (2026-11-17) — one relay set rule, `proxenos_mesh_cert::relay_set_input_errors`, now runs at all four doors: mint (both builders), the phone's request decode through the certificate shim, the desktop app's composer and the spike's composer. Each entry passes the input rule (`relay_entry_input_error`): the address must already be in the URL parser's canonical spelling and its host a DNS name or an IPv4 address, and the name and a present region must match the grant-id grammar; across the set, names and parsed addresses are unique. Each door names a refused entry by its own position, and no refusal shows an invisible or non-ASCII character from the entry. Verification of signed snapshots is unchanged. The pins were proved to discriminate in frozen batches (the first proof round at 92b76ea0 and 5ee19801; the review round's batches A to D), each beside a VIOLATED control; the run ids are in the README's T13r close text. ASCII look-alikes still pass (below).
 
 **[50](./50-the-approval-screens-information-density.md)** the approval screen's information density — Owed · deferred-feature · later-phase.
 
@@ -114,15 +114,15 @@
 
 <!-- owed/release-readiness/t9/55: unfiled -->
 
-<!-- owed/release-readiness/t9/56: unfiled -->
+**[56](./56-the-bounded-egress-guard-reads-a-guarded-path-through-a-symlink.md)** the bounded-egress guard reads a guarded path through a symlink — Owed · hardening · second-opinion.
 
-<!-- owed/release-readiness/t9/57: unfiled -->
+**[57](./57-the-url-idna-stack-is-held-equal-only-in-graphs-that-build-proxenos-grants.md)** the url/IDNA stack is held equal only in graphs that build proxenos-grants — Owed · hardening · second-opinion.
 
 <!-- owed/release-readiness/t9/58: unfiled -->
 
 <!-- owed/release-readiness/t9/59: unfiled -->
 
-<!-- owed/release-readiness/t9/60: unfiled -->
+**[60](./60-the-gate-and-ci-never-build-the-ceremony-spikes-binary-test-modules.md)** the gate and CI never build the ceremony spike's binary test modules — Fixed · hardening · cost. Fixed: #862 (f7576a8d) (2026-11-17) — the spike's pinned test step gains `--bin mesh-root` in `scripts/gate.sh`, in `.github/workflows/ci.yml` and in the `--no-run` copy in `.github/workflows/linux-hosted-cache.yml`, so mesh-root's own test module is built and run in the gate and in CI (rr-862-spike-pins-1). Two firing checks in a scratch copy: a mesh-root test module that does not compile, and a failing mesh-root test, each pass the old step (exit 0) and fail the new one (exit 101). The step's warm time is unchanged (4.1 to 4.2 s on mac-dev); an edit to `mesh_root.rs` adds about 1.6 s.
 
 <!-- owed/release-readiness/t9/61: unfiled -->
 
@@ -143,5 +143,25 @@
 <!-- owed/release-readiness/t9/69: unfiled -->
 
 <!-- owed/release-readiness/t9/70: unfiled -->
+
+<!-- owed/release-readiness/t9/71: unfiled -->
+
+<!-- owed/release-readiness/t9/72: unfiled -->
+
+<!-- owed/release-readiness/t9/73: unfiled -->
+
+<!-- owed/release-readiness/t9/74: unfiled -->
+
+<!-- owed/release-readiness/t9/75: unfiled -->
+
+<!-- owed/release-readiness/t9/76: unfiled -->
+
+<!-- owed/release-readiness/t9/77: unfiled -->
+
+<!-- owed/release-readiness/t9/78: unfiled -->
+
+<!-- owed/release-readiness/t9/79: unfiled -->
+
+<!-- owed/release-readiness/t9/80: unfiled -->
 
 <!-- tracker:index:end -->

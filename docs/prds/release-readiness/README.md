@@ -5284,20 +5284,30 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
 
 - **owed/release-readiness/t9/49 — a relay entry's address, name and region pass one input rule at every door before a person sees them**
   - **What shipped** (0e2417a3, f0c473f5, 257218d8, 64c0c14c, 16fdae4b, 0dd2eb22, 92b76ea0,
-    5ee19801): `proxenos_mesh_cert::relay_entry_input_error`, one function every door calls. The
-    address must already be in the URL parser's canonical spelling (or that less a bare final
-    `/`), so it is ASCII and its host is the form `canonical_endpoint_host` derives; the name,
-    and a present region, must match the grant-id grammar. The refusal names the field, by
-    position, and for an address the canonical spelling as the fix; it never echoes the entry.
-    Doors: mint (`validate_and_stamp_relays`, both builders), the phone's request decode
-    (`CeremonyRequest.swift`, through the shim export `pxm_relay_entry_input_error`; the
-    operator approved the behaviour and the shown sentence, rr-relayinputs2-c6-approve-1,
-    rr-relayinputs2-string-1), the desktop app's composer (`ceremony.rs`, its private copy of
-    the rider deleted) and the spike's `mesh-root compose-request`. Verification
-    (`parse_relay_entries`) is unchanged: an already-signed entry keeps its meaning. A
-    grants-side table pins that the accepted host equals `canonical_endpoint_host`'s. The app's
-    address field now starts with `https://` (rr-relayinputs2-prefill-1). The rider's amendment
-    and the phone-mirror invariant land word for word (rr-relay-inputs-norm-1).
+    5ee19801; the review round's c45fa904, 1f237c5d, 84cb419e, d8a93fc2, ad57763d):
+    `proxenos_mesh_cert::relay_set_input_errors`, one set rule every door calls. Each entry
+    passes the input rule, `relay_entry_input_error`: the address must already be in the URL
+    parser's canonical spelling (or that less a bare final `/`), so it is ASCII and its host is
+    the form `canonical_endpoint_host` derives; that host must be a DNS name (lowercase letters,
+    digits and hyphens in dot-separated labels, `xn--` labels included) or a dotted-quad IPv4
+    address (rr-relay-host-profile-1); the name, and a present region, must match the grant-id
+    grammar. Across the set, names are unique and addresses are unique after parse
+    (rr-relay-set-rule-1). A refusal names the entry by its position and the field; a duplicate
+    names the position it repeats; a spelling refusal names the canonical spelling as the fix,
+    shown exactly (rr-relay-suggestion-1); no refusal shows an invisible or non-ASCII character
+    from the entry. Doors: mint (`validate_and_stamp_relays`, both builders), the phone's
+    request decode (`CeremonyRequest.swift`, through the shim export
+    `pxm_relay_set_input_error`; its own URL key and duplicate checks deleted; the operator
+    approved the behaviour and the shown sentence, rr-relayinputs2-c6-approve-1,
+    rr-relayinputs2-string-1, rr-relay-set-rule-1), the desktop app's composer (`ceremony.rs`,
+    its private copies of the rider and of the uniqueness checks deleted) and the spike's
+    `mesh-root compose-request`. Verification (`parse_relay_entries`) is unchanged: an
+    already-signed entry keeps its meaning, now also as a property over entries signed outside
+    the rule (1f237c5d). A grants-side table pins that the accepted host equals
+    `canonical_endpoint_host`'s. The app's address field now starts with `https://`
+    (rr-relayinputs2-prefill-1). The rider's amendment and the phone-mirror invariant land as
+    approved (rr-relay-inputs-norm-1), reworded in the review round for the set rule, the host
+    profile and the refusal's wording.
   - **The pins, proved to discriminate, final batch at 92b76ea0** (predictions frozen 2026-11-17
     12:03 PST before any run, `discriminate`/`-package`/`-spike` rows read row by row, the iOS
     rows by checker v5 once per target file with every flag, TOTAL DIFF=0 skipped-checks=0 both
@@ -5322,21 +5332,77 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
     `20261117-201035Z-26262-000000` VIOLATED, 1 / 1 passed; control
     `20261117-201036Z-26610-000000` VIOLATED, 1 / 1 passed; control
     `20261117-201037Z-27119-000000` VIOLATED, 1 / 1 passed. Phone (`discriminate-ios`): P1
-    `20261117-201038Z-27457-000000` MET; P2 `20261117-201136Z-45291-000000` MET; P3
-    `20261117-201218Z-57267-000000` MET; P4 `20261117-201300Z-69450-000000` MET; P5
-    `20261117-201342Z-81859-000000` VIOLATED; P6 `20261117-201418Z-88119-000000` MET; P7
-    `20261117-201500Z-99841-000000` MET; control `20261117-201541Z-12860-000000` VIOLATED;
-    control `20261117-201623Z-25536-000000` VIOLATED; control `20261117-201703Z-36666-000000`
-    VIOLATED. P5 (the shown position as the entry count) was the declared survivor
-    (rr-relayinputs2-batch-1).
+    `20261117-201038Z-27457-000000` MET, 1 / 1 failed, 6 issues; P2
+    `20261117-201136Z-45291-000000` MET, 1 / 1 failed, 5 issues; P3
+    `20261117-201218Z-57267-000000` MET, 1 / 1 failed, 1 issue; P4
+    `20261117-201300Z-69450-000000` MET, 1 / 1 failed, 6 issues; P5
+    `20261117-201342Z-81859-000000` VIOLATED, 1 / 1 passed; P6 `20261117-201418Z-88119-000000`
+    MET, 1 / 1 failed, 6 issues; P7 `20261117-201500Z-99841-000000` MET, 1 / 1 failed, 6 issues;
+    control `20261117-201541Z-12860-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201623Z-25536-000000` VIOLATED, 1 / 1 passed; control
+    `20261117-201703Z-36666-000000` VIOLATED, 1 / 1 passed. P5 (the shown position as the entry
+    count) was the declared survivor (rr-relayinputs2-batch-1).
   - **P5 closed, at 5ee19801** (a test per door with the refused entry FIRST; predictions frozen
     12:31 PST; the 26 kept patches re-checked to apply there with equal edit lines): L1
     `20261117-204203Z-50430-000000` MET, 1 / 1; L2 `20261117-204256Z-71433-000000` MET, 1 / 1;
     L3 `20261117-204326Z-86207-000000` MET, 1 / 1; control `20261117-204332Z-88299-000000`
     VIOLATED, 1 / 1 passed; control `20261117-204356Z-96725-000000` VIOLATED, 1 / 1 passed;
     control `20261117-204404Z-2625-000000` VIOLATED, 1 / 1 passed. Phone: P5
-    `20261117-204406Z-4046-000000` MET; control `20261117-204501Z-23968-000000` VIOLATED;
-    checker v5 TOTAL rows=2 ok=2 DIFF=0 skipped-checks=0.
+    `20261117-204406Z-4046-000000` MET, 1 / 1 failed, 1 issue; control
+    `20261117-204501Z-23968-000000` VIOLATED, 1 / 1 passed; checker v5 TOTAL rows=2 ok=2 DIFF=0
+    skipped-checks=0.
+  - **The review round, proved to discriminate** (the PR's certified review and its cross-model
+    round; triage rr-862-triage-1; each batch's predictions and patch sums frozen before its
+    commit, the runs at that commit, read by checker v6.3; nextest rows in the shared class, the
+    phone's in the quiet class). Batch A at c45fa904 (the spike: m15 and m34 report a pre-rule
+    entry as an identity failure, `--relay` names its position): A1
+    `20261118-000850Z-97956-000000` MET, 1 / 1; A2 `20261118-000931Z-10222-000000` MET, 1 / 1;
+    A3 `20261118-000936Z-11186-000000` MET, 1 / 1; A4 `20261118-000940Z-12657-000000` MET, 1 /
+    1; A5 `20261118-000944Z-14431-000000` MET, 1 / 1; A6 `20261118-000948Z-16574-000000` MET, 1
+    / 1; A7 `20261118-000950Z-17379-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-000951Z-18267-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-000953Z-19116-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-000954Z-19631-000000` VIOLATED, 1 / 1 passed. A7 (the flag loop counts from 0) is
+    the declared survivor: `parse_compose_args` reaches the position only through a process
+    exit. A1 and A2 failed one line above their frozen first_issue (`src/m15.rs:404` and
+    `src/m34.rs:598` for `:405` and `:599`): the prediction named the unspliced line, recorded
+    as a prediction error (the arbiter re-applied both patches); the six m15/m34 rows'
+    path-qualified filters are a form the checker does not read, its stated limit. Batch B at
+    1f237c5d (verify keeps entries signed outside the rule, as a property): B1
+    `20261118-001829Z-54505-000000` MET, 1 / 1; B2 `20261118-002158Z-72898-000000` MET, 1 / 1;
+    B3 `20261118-002212Z-74238-000000` MET, 1 / 1; control `20261118-002223Z-75059-000000`
+    VIOLATED, 1 / 1 passed. B1's record line was rebuilt from its run folder (the runner had
+    stopped on proptest's seed file, which is kept); the checker asks a panicking row for
+    first_issue where the frozen rows named fail_text (`format_freeze_proptest.rs:460`, the
+    assertion; the panic is at `:360`, the macro), an instrument field mismatch, both lines
+    recorded. Batch C at 84cb419e (the set rule, the host profile, the suggestion shown exactly,
+    the app and the spike): C1 `20261118-004337Z-28791-000000` MET, 1 / 1; C2
+    `20261118-004404Z-38987-000000` MET, 1 / 1; C3 `20261118-004423Z-40283-000000` MET, 1 / 1;
+    C4 `20261118-004439Z-41550-000000` MET, 1 / 1; C5 `20261118-004455Z-43005-000000` MET, 1 /
+    1; C6 `20261118-004516Z-45455-000000` MET, 1 / 1; C7 `20261118-004537Z-51691-000000` MET, 1
+    / 1; C8 `20261118-004554Z-58014-000000` MET, 1 / 1; C9 `20261118-004612Z-61274-000000`
+    VIOLATED, 1 / 1 passed; C10 `20261118-004627Z-62142-000000` MET, 1 / 1; C11
+    `20261118-004812Z-68778-000000` MET, 1 / 1; control `20261118-004819Z-69494-000000`
+    VIOLATED, 1 / 1 passed; control `20261118-004833Z-71287-000000` VIOLATED, 1 / 1 passed;
+    control `20261118-004834Z-71629-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-004835Z-71869-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-004835Z-72113-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-004839Z-73547-000000` VIOLATED, 1 / 1 passed; checker 17 of 17 OK. C9 (the
+    suggestion formatted with `{:?}`) is an equivalent splice: after the host check the
+    canonical spelling is printable ASCII with no quote and no backslash, so Debug prints
+    exactly what Display does inside plain quotes. Batch D at d8a93fc2 (the phone: the decode,
+    the Swift wrapper, the shim): D1 `20261118-005606Z-74267-000000` MET, 1 / 1 failed, 3
+    issues; D2 `20261118-005654Z-3444-000000` MET, 1 / 1 failed, 1 issue; D3
+    `20261118-005728Z-22854-000000` MET, 1 / 1 failed, 1 issue; control
+    `20261118-005945Z-67975-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-010020Z-70290-000000` VIOLATED, 1 / 1 passed; control
+    `20261118-010053Z-76228-000000` VIOLATED, 1 / 1 passed; D4 `20261118-005803Z-43067-000000`
+    MET, 1 / 1 failed, 2 issues; D6 `20261118-005910Z-65802-000000` MET, 1 / 1 failed, 6 issues;
+    D5 `20261118-005837Z-62985-000000` MET, 1 / 1 failed, 3 issues; checker per target file with
+    every flag, DIFF 0, skipped-checks 0. Where the pins now run: the spike door's
+    (`mesh-root`'s own test module, S16 to S19, L3, A5 to A7, C11) in the gate's and CI's spike
+    pins step, which gained `--bin mesh-root` (f7576a8d, rr-862-spike-pins-1, owed t9/60);
+    before it, no gate ran them.
   - **Measured, not assumed** the parser's behaviour on the spike's look-alike and invisible
     characters (a table through the mint path before any code); the two installed snapshots
     readable without ssh, each carrying one relay that passes (rr-relay-inputs-stepr-1); the
@@ -5348,12 +5414,28 @@ item's fate is recorded in its own header. panoptest 0.6.0-dev on mac-dev, suite
     `canonical form`, `mint rules`, `what mint enforces`, `as mint enforces`, `mirrors mint`,
     `mint-time validation` over `crates/ docs/ app/ ios/ spikes/`): the relay error docs in
     mesh-cert (`InvalidRelayEntry`) and the shim (`PXM_ERR_INVALID_RELAY_ENTRY`, both the Rust
-    and C header) listed the old rules: corrected here. `RelayEntry::url`'s doc was corrected
-    with the rule. `CeremonyRequest.swift`'s `normalizedURL` doc still says it mirrors the mint
-    rules; it is true of the rider's form rules it checks, the input rule runs before it, and
-    the file is guarded, so it is left. The closed byzantion/phase-3, phase-5 and phase-6 texts
-    that say the phone or the app mirrors mint are history; phase-5's rider carries the
-    amendment. `canonical form` hits elsewhere concern other formats.
+    and C header) listed the old rules: corrected. `RelayEntry::url`'s doc was corrected with
+    the rule. The closed byzantion/phase-3, phase-5 and phase-6 texts that say the phone or the
+    app mirrors mint are history; phase-5's rider carries the amendment. `canonical form` hits
+    elsewhere concern other formats. The review round's sweep (the terms above, plus
+    `relay_entry_input_error`, `pxm_relay_entry_input_error`, `relayEntryInputError`,
+    `normalizedURL`, `NORMALIZED URLs`, `never echoes`, `never repeats`, `duplicate name`,
+    `duplicate URL`): corrected are `sign_snapshot_with_relays`'s and `RelayEntry`'s docs
+    (84cb419e), the shim's marshaling comment at its snapshot export (d8a93fc2), the phone
+    suite's and the spike's `check_relays` doc comments (no refusal shows an invisible or
+    non-ASCII character, rather than "never echoes"), this item's own "What shipped" (the
+    function, the wording), t9/49's Fixed line, and the phone-mirror invariant's "NORMALIZED
+    URLs" (P2, reworded). The byzantion/phase-6 as-built that keeps `relay_url_canonical`
+    "textually in lockstep" and cites the invariants' "NORMALIZED URLs" gains an amendment note
+    after it; its other "mirrors mint" lines, and phase-5's `Relay.normalizedURL()` and
+    "decode-is-validation mirrors mint" lines, are history under the two amendment notes.
+    rr-relayinputs2-string-1's ledger paraphrase ("never repeats the entry's text") stands
+    unedited, superseded by rr-relay-suggestion-1's row. `relay_entry_input_error` remains the
+    per-entry rule the set rule applies, so its other hits (the grants parity table, `grant.rs`,
+    `relay_url_canonical`'s doc, the tests) are accurate. The phone test
+    `refusalNeverEchoesTheEntry` keeps its name: each of its rows holds a look-alike or
+    invisible character, which no refusal shows. `duplicate name` elsewhere concerns other
+    lists; the T13r evidence transcripts are records.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

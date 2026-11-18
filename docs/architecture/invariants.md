@@ -5573,12 +5573,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   covers certs + snapshot + grant records + set, and the signed
   `grant-set-<seq>.bin` exports beside the snapshot under the same
   drops-together persistence. Relay entries pre-validate on-phone
-  through the shim with the mint's own input check (the phase-5 rider as
-  amended: canonical https URL (non-empty host, no trailing dot, no
-  userinfo/query/fragment) already in its canonical spelling, names and
-  regions in the grant-id grammar), unique names, unique NORMALIZED URLs
-  (lowercased host, default port dropped — the parsed-equality
-  approximation); the crate re-validates authoritatively at mint through
+  through the shim with the mint's own set check (the phase-5 rider as
+  amended: each entry a canonical https URL (non-empty host, no trailing
+  dot, no userinfo/query/fragment) already in its canonical spelling,
+  its host lowercase LDH labels or a dotted-quad IPv4 address, names and
+  regions in the grant-id grammar; across the set, unique names and
+  URLs unique after parse, a duplicate refused by its position); the
+  crate re-validates authoritatively at mint through
   the shim, which force-stamps the
   relay roles (the phone check is UX-loud pre-validation, never the
   enforcement). The v4-era digest construction (kept VERBATIM under

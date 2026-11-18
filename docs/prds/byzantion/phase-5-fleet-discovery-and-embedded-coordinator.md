@@ -459,15 +459,20 @@ lesson applied).
 > door before it (the phone's request decode and both composers), also
 > refuses a relay entry unless (a) its `url` is already in the parser's
 > canonical spelling: exactly the string `url::Url` serializes it to, or
-> that string less its final `/` when the path is `/` alone. So the
+> that string less its final `/` when the path is `/` alone; and its host
+> is lowercase ASCII letters, digits and hyphens in dot-separated labels
+> (`xn--` labels included) or a dotted-quad IPv4 address. So the
 > signed and shown address is ASCII, its host is the form
 > `canonical_endpoint_host` derives (IDNA to punycode, lowercase, the
 > dotted-quad IPv4), and no invisible or non-ASCII character rides in
-> it; the refusal names the canonical spelling as the fix and never
-> echoes the input. And (b) its `name`, and its `region` when present,
-> match the grant-id grammar (`[a-z0-9]+(?:-[a-z0-9]+)*`, at most 128
-> bytes). One implementation in `proxenos-mesh-cert`
-> (`relay_entry_input_error`) serves every door; the phone calls it
+> it; a spelling refusal names the canonical spelling as the fix, and no
+> refusal shows an invisible or non-ASCII character from the entry. And
+> (b) its `name`, and its `region` when present, match the grant-id
+> grammar (`[a-z0-9]+(?:-[a-z0-9]+)*`, at most 128 bytes). And (c)
+> across the set, names are unique and URLs are unique after parse, at
+> every door; a duplicate is refused by its position and the position
+> it repeats. One implementation in `proxenos-mesh-cert`
+> (`relay_set_input_errors`) serves every door; the phone calls it
 > through the FFI shim. Verification is unchanged: a seat parses an
 > already-signed entry exactly as before.
 

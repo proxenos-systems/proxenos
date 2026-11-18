@@ -360,9 +360,9 @@ fn parse_compose_args(mut args: std::env::Args) -> ComposeArgs {
 /// written: `proxenos_mesh_cert::relay_set_input_errors`, the one rule mint,
 /// the phone's decode and the app's composer also apply, so a request this
 /// composer writes is one the phone will decode and mint will sign. The
-/// first refusal is named by position and never echoes a value (a
-/// look-alike or invisible character must not reach the terminal that
-/// reports it).
+/// first refusal is named by position and shows no invisible or non-ASCII
+/// character of a value (a look-alike or invisible character must not
+/// reach the terminal that reports it).
 fn check_relays(relays: &[(String, String, Option<String>)]) -> anyhow::Result<()> {
     let entries: Vec<proxenos_mesh_cert::RelayEntry> = relays
         .iter()

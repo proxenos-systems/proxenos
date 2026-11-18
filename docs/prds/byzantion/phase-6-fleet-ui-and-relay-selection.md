@@ -805,6 +805,12 @@ gets a surface).**
 > honest-descope convention; the m65 compose arm (epoch 12, the paper
 > region) is the phase's standing re-proof of exactly that flow.
 
+> **Amended (release-readiness, 2026-11-17, #862):** the app no longer
+> keeps a textual copy of mint's relay rules. Its validation calls mint's
+> own relay set rule (`proxenos_mesh_cert::relay_set_input_errors`) and
+> shows every refusal, each named by its position; see the phase-5
+> rider's amendment. "Mirrors mint" above now holds by construction.
+
 *What lands where:* `app/src-tauri/src/ceremony.rs` — the composer
 (pure v3 JSON emission + mint-rule validation) + a
 `compose_ceiling_request` command; fixture-parity tests against

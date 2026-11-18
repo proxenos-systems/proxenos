@@ -1322,10 +1322,10 @@ struct RequestVersionTable {
     }
 }
 
-/// The relay input rule's phone door: the request decode runs mint's own
-/// check through the shim before its other relay checks, so it refuses
-/// exactly what mint refuses, names a refused entry by position in mint's
-/// words, and never echoes the entry's text.
+/// The relay set rule's phone door: the request decode runs mint's own set
+/// rule through the shim, so it refuses exactly what mint refuses, names a
+/// refused entry by position in mint's words, and shows none of the entry's
+/// invisible or non-ASCII characters.
 struct RelayInputRule {
     static let grammar =
         "the grant-id grammar: lowercase ASCII letters and digits in hyphen-separated "
