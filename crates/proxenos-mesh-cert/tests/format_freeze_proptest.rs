@@ -411,6 +411,55 @@ proptest! {
         }
     }
 
+    /// Verify keeps the meaning an entry was signed with, whatever the input
+    /// rule: entries signed before it (names and regions from all of
+    /// printable ASCII; addresses that pass only the form rules, with case,
+    /// a port and a path) roundtrip in order, byte for byte.
+    #[test]
+    fn already_signed_relay_sets_verify_in_order_outside_the_input_rule(
+        entries in prop::collection::vec(
+            (
+                "[ -~]{0,8}",
+                "[a-zA-Z0-9]{1,8}",
+                prop::sample::select(vec!["", ":443", ":8443"]),
+                prop::sample::select(vec!["", "/", "/a"]),
+                "[ -~]{0,12}",
+            ),
+            0..5,
+        ),
+    ) {
+        let root = RawRoot::generate();
+        let relays: Vec<RelayEntry> = entries
+            .iter()
+            .enumerate()
+            .map(|(i, (name, host, port, path, region))| RelayEntry {
+                name: format!("r{i}-{name}"),
+                url: format!("https://R{i}-{host}.relay.example.com{port}{path}"),
+                roles: RELAY_ROLE_RELAY,
+                region: region.clone(),
+            })
+            .collect();
+        let snapshot = root.sign_snapshot_payload(&SnapshotPayload {
+            format_version: SNAPSHOT_FORMAT_VERSION,
+            epoch: EPOCH,
+            authority_key_sec1: root.public_sec1(),
+            certs: vec![],
+            revocation: None,
+            relays: relays.clone(),
+        });
+
+        let payload = SnapshotPayload::decode(snapshot.payload.as_slice()).unwrap();
+        prop_assert_eq!(payload.encode_to_vec(), snapshot.payload.clone());
+        let set = AuthorizedSet::from_snapshot(
+            &snapshot,
+            &root.public_sec1(),
+            NOW,
+            VerifierPolicy::AllowDevSoftware,
+        )
+        .unwrap();
+        prop_assert_eq!(set.relays(), relays.as_slice());
+    }
+
     #[test]
     fn non_v3_versions_are_refused_by_name(
         version in any::<u32>().prop_filter(
