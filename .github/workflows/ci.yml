@@ -478,10 +478,11 @@ jobs:
         # the package declares (for CARGO_BIN_EXE_*), so the 13 historical
         # harness and probe bins are `required-features = ["harness"]`
         # (grant-plane-25): this builds only the lib, mesh-root and
-        # coord-publish. Mirrors the step in scripts/gate.sh.
+        # coord-publish; `--bin mesh-root` also runs that binary's own test
+        # module (rr-862-spike-pins-1). Mirrors the step in scripts/gate.sh.
         run: >-
           cargo test --manifest-path spikes/iroh-mesh/Cargo.toml
-          --lib --test compose_mint --test coord_publish_hosted
+          --lib --bin mesh-root --test compose_mint --test coord_publish_hosted
       - name: test (nextest, serial-sandboxes enforced)
         # PROXENOS_REQUIRE_LANDLOCK turns every `DEFERRED[landlock-unenforceable]`
         # self-skip into a hard failure. The 9p share-confinement tests are the

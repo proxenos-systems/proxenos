@@ -311,9 +311,11 @@ run "spike (ceremony tools)" cargo check --manifest-path spikes/iroh-mesh/Cargo.
 # build every bin the package declares (for CARGO_BIN_EXE_*), so the 13
 # historical harness and probe bins are `required-features = ["harness"]`
 # (grant-plane-25): this builds only the lib, mesh-root and coord-publish, and
-# a dead experiment bin cannot red the gate. ~2.2 s warm on mac-dev.
+# a dead experiment bin cannot red the gate. `--bin mesh-root` runs that
+# binary's own test module, where the composer door's relay pins live
+# (rr-862-spike-pins-1, owed t9/60). ~2.2 s warm on mac-dev before it.
 run "spike pins (ceremony tools)" cargo test --manifest-path spikes/iroh-mesh/Cargo.toml \
-  --lib --test compose_mint --test coord_publish_hosted
+  --lib --bin mesh-root --test compose_mint --test coord_publish_hosted
 # macOS only: pre-warm the freshly-built test binaries at bounded concurrency
 # so the kernel's first-exec security assessment doesn't thrash syspolicyd
 # under nextest's concurrent `--list` enumeration (a multi-minute wedge
