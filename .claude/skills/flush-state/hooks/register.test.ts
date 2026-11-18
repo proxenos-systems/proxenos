@@ -183,7 +183,9 @@ test('a flush turn this module did not see is refused, never judged by another t
 
   const result = await compact($, '[flushcompact 1]', flushed(1, `FLUSHED: ${STATE}`))
 
-  expect(result.skip).toMatch(/the flush did not run/)
+  // After a Claude Code update that rewords the command row, this is the line
+  // every send would show, so it names that cause.
+  expect(result.skip).toMatch(/flush turn was not found: .*command row format changed/)
   expect(seen.compactions).toEqual([])
 })
 
@@ -256,7 +258,7 @@ test('a compaction whose own flush row is missing is refused', async ($, on) => 
   // Send 2's compaction, with only send 1's flush in the transcript.
   const result = await compact($, '[flushcompact 2]', flushed(1, `FLUSHED: ${STATE}`))
 
-  expect(result.skip).toMatch(/the flush did not run/)
+  expect(result.skip).toMatch(/flush turn was not found: .*command row format changed/)
   expect(seen.compactions).toEqual([])
 })
 

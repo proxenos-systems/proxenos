@@ -41,7 +41,10 @@
 // `/flush-state` command row, tag included (measured), so each send records
 // the start of its own flush turn.  A send whose flush start was never
 // recorded (the hook failed or never ran) is refused: the file is never
-// judged against some other turn's start.
+// judged against some other turn's start.  The command row's format is not
+// documented: a Claude Code update that changed it would refuse every send
+// (safely: the context stays), with a skip line that names that cause, so the
+// first /flushcompact after an update is the check.
 //
 // LOADING.  Claude Code loads a hooks module it finds in a project skill
 // folder by itself (`flush-compact@skills-dir` in the debug log), so this
@@ -138,7 +141,17 @@ export const register: Register = on => {
       const flushAt = e.messages.findLastIndex(
         message => message.role === 'user' && message.text.includes(tag),
       )
-      if (flushAt < 0 || flushStartedAt === undefined) return refuse('the flush did not run')
+      // No row carrying the tag, or no recorded start for the flush turn: the
+      // flush did not run, or the undocumented command row changed shape (an
+      // update that drops the tag from the rendered row misses both).  One
+      // line names both, so the format case is recognisable either way.
+      if (flushAt < 0 || flushStartedAt === undefined) {
+        return refuse(
+          'its flush turn was not found: the flush did not run, or, if every /flushcompact says this after a ' +
+            'Claude Code update, the command row format changed (see FLUSH_ROW in ' +
+            '.claude/skills/flush-state/hooks/register.ts)',
+        )
+      }
       const reply = e.messages
         .slice(flushAt + 1)
         .reverse()
