@@ -77,6 +77,7 @@ pub fn receive(inputs: &[Input<'_>], stdin: &mut dyn Read) -> Result<Received> {
     let mut root_pub = None;
     let mut snapshot = None;
     let mut coordinator = None;
+    let mut files = 0;
     for input in inputs {
         let (bytes, name) = match input {
             Input::Stdin => (
@@ -84,9 +85,13 @@ pub fn receive(inputs: &[Input<'_>], stdin: &mut dyn Read) -> Result<Received> {
                 "standard input".to_string(),
             ),
             Input::File(path) => {
-                let file = std::fs::File::open(path)
-                    .with_context(|| format!("open {}", path.display()))?;
-                let name = path.display().to_string();
+                // Named by its place among the files, never by its path: a
+                // file from the phone or a courier keeps the name it arrived
+                // with, which a stranger chose and could make the root's
+                // fingerprint, and these refusals come before the confirmation.
+                files += 1;
+                let name = nth_file(files);
+                let file = std::fs::File::open(path).with_context(|| format!("open {name}"))?;
                 (read_bounded(file, &name)?, name)
             }
         };
@@ -136,6 +141,18 @@ fn read_bounded(reader: impl Read, name: &str) -> Result<Vec<u8>> {
 /// P-256 point is the snapshot verifier's to judge.
 fn is_root_key(bytes: &[u8]) -> bool {
     bytes.len() == 65 && bytes[0] == 0x04
+}
+
+/// "the 1st file given", "the 2nd file given", …: a file input's name in a
+/// refusal.
+fn nth_file(n: usize) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (1, x) if x != 11 => "st",
+        (2, x) if x != 12 => "nd",
+        (3, x) if x != 13 => "rd",
+        _ => "th",
+    };
+    format!("the {n}{suffix} file given")
 }
 
 /// The text of `bytes` if it is a block (its first non-blank line is the
@@ -304,6 +321,40 @@ mod tests {
         std::fs::write(&block_file, block("")).unwrap();
         let got = receive(&[Input::File(&block_file)], &mut std::io::empty()).unwrap();
         assert_eq!(got.snapshot, b"SNAP");
+    }
+
+    /// A file is named by its place, never by its path: the name came with
+    /// the file and could be the root's fingerprint. A block file named with
+    /// 16 such characters, its `root-pub` invalid, and a repeated root: no
+    /// refusal shows the name or the path.
+    #[test]
+    fn a_file_is_named_by_its_place_never_its_path() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let named = tmp.path().join("ABCD1234EFGH5678");
+        std::fs::write(&named, block("").replace("root-pub ", "root-pub !!")).unwrap();
+        let err = format!(
+            "{:#}",
+            receive(&[Input::File(&named)], &mut std::io::empty()).unwrap_err()
+        );
+        assert!(!err.contains("ABCD1234EFGH5678"), "{err}");
+        assert!(!err.contains(&tmp.path().display().to_string()), "{err}");
+        assert!(
+            err.contains("the join block in the 1st file given"),
+            "{err}"
+        );
+
+        let root = tmp.path().join("ABCD1234EFGH5678.root");
+        std::fs::write(&root, ROOT).unwrap();
+        let err = format!(
+            "{:#}",
+            receive(
+                &[Input::File(&root), Input::File(&root)],
+                &mut std::io::empty()
+            )
+            .unwrap_err()
+        );
+        assert!(err.contains("the 2nd file given has another"), "{err}");
+        assert!(!err.contains("ABCD1234EFGH5678"), "{err}");
     }
 
     #[test]
