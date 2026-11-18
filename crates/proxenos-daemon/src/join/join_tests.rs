@@ -595,6 +595,34 @@ fn an_unsearchable_state_dir_is_refused_before_any_change() {
     );
 }
 
+/// 5: a join never installs through a linked mesh folder: with this seat's
+/// `mesh` a link to another seat's folder (whose key the snapshot names),
+/// the join refuses before writing, and that folder is unchanged.
+#[cfg(unix)]
+#[test]
+fn a_join_never_installs_through_a_linked_mesh_folder() {
+    let here = Rig::new();
+    let there = Rig::new();
+    let there_mesh = there.state_dir.join("mesh");
+    let before = tree(&there_mesh);
+    let here_mesh = here.state_dir.join("mesh");
+    std::fs::rename(&here_mesh, here.state_dir.join("mesh-saved")).unwrap();
+    std::os::unix::fs::symlink(&there_mesh, &here_mesh).unwrap();
+    let root = there.root_pub();
+    let run = run_join(
+        &here,
+        &block(&root, &there.plain_snapshot(), ""),
+        Some(&fp(&root)),
+        None,
+    );
+    assert!(
+        err_text(&run).contains("is a link or not a directory"),
+        "{}",
+        err_text(&run)
+    );
+    assert_eq!(tree(&there_mesh), before);
+}
+
 /// Leave removes exactly what the join installed: the keys, the identity
 /// file and config.toml stay, and it says the [mesh] table must go.
 #[test]

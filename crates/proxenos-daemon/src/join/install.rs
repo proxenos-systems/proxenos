@@ -191,6 +191,8 @@ impl Seams<'_> {
 
 /// The destinations as the join and leave name them.
 pub struct Paths {
+    /// The state directory's mesh folder, holding every name below.
+    mesh: PathBuf,
     /// This machine's transport key: its endpoint id must be the record's.
     transport_key: PathBuf,
     pub root: PathBuf,
@@ -205,6 +207,7 @@ impl Paths {
     pub fn new(state_dir: &Path) -> Self {
         let mesh = state_dir.join("mesh");
         Paths {
+            mesh: mesh.clone(),
             transport_key: mesh.join("transport.key"),
             root: mesh.join(ROOT_FILE),
             snapshot: mesh.join(SNAPSHOT_FILE),
@@ -212,6 +215,28 @@ impl Paths {
             record_temp: mesh.join(RECORD_TEMP),
             root_temp: mesh.join(ROOT_TEMP),
             snapshot_temp: mesh.join(SNAPSHOT_TEMP),
+        }
+    }
+
+    /// The mesh folder is judged as itself before anything in it is read
+    /// for ownership or written: a link to another directory (another seat's
+    /// restored backup, say) would make every name below someone else's, and
+    /// this machine's key read through it would vouch for that seat.
+    fn mesh_is_a_directory(&self) -> Result<()> {
+        match std::fs::symlink_metadata(&self.mesh) {
+            Ok(meta) if meta.is_dir() => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Ok(_) => bail!(
+                "{} is a link or not a directory, so nothing was changed: the mesh folder must be \
+                 a real directory inside the state directory, not a link to another",
+                self.mesh.display()
+            ),
+            Err(e) => Err(e).with_context(|| {
+                format!(
+                    "could not check {}, so nothing was changed",
+                    self.mesh.display()
+                )
+            }),
         }
     }
 
@@ -263,6 +288,7 @@ fn exists(path: &Path) -> Result<bool> {
 /// record, or any destination or temporary name occupied without one,
 /// refuses naming what to do. Nothing is changed.
 pub fn check_destinations(paths: &Paths, received_root: &[u8]) -> Result<()> {
+    paths.mesh_is_a_directory()?;
     if let Some(installed) = read_in_custody(&paths.root)? {
         let shown = paths.root.display().to_string();
         return Err(if installed == received_root {
@@ -516,6 +542,7 @@ pub fn leave(
     policy: proxenos_mesh_cert::VerifierPolicy,
     now_unix: u64,
 ) -> Result<Removed> {
+    paths.mesh_is_a_directory()?;
     // Every name is judged as itself first: a link (even to a valid file) or
     // a directory at any of them is not the join's, and nothing is removed.
     for path in [

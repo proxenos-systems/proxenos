@@ -890,3 +890,26 @@ fn an_earlier_temp_beside_the_record_is_refused() {
     );
     assert_eq!(tree(&rig.state_dir), before);
 }
+
+/// 5: the mesh folder is judged as itself: with this seat's `mesh` a link
+/// to another seat's restored mesh folder (a whole, valid join there), leave
+/// refuses and that folder is unchanged; this machine's key read through
+/// the link would otherwise vouch for the other seat's record.
+#[cfg(unix)]
+#[test]
+fn leave_never_follows_a_linked_mesh_folder() {
+    let here = Rig::new();
+    let there = Rig::new();
+    install_stopping(&there, None, &mut real_link).unwrap();
+    let there_mesh = there.state_dir.join("mesh");
+    let before = tree(&there_mesh);
+    let here_mesh = here.state_dir.join("mesh");
+    std::fs::rename(&here_mesh, here.state_dir.join("mesh-saved")).unwrap();
+    std::os::unix::fs::symlink(&there_mesh, &here_mesh).unwrap();
+    let err = format!(
+        "{:#}",
+        leave_here(&Paths::new(&here.state_dir)).unwrap_err()
+    );
+    assert!(err.contains("is a link or not a directory"), "{err}");
+    assert_eq!(tree(&there_mesh), before);
+}
