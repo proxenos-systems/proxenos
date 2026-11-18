@@ -1,0 +1,5 @@
+{
+  "name": "flush-compact",
+  "version": "0.1.0",
+  "description": "/flushcompact: queue /flush-state, then /compact, as one command."
+}

@@ -14,7 +14,7 @@ setup. Use the existing `testing` skill for platform validation of Proxenos.
 1. In a new session, ask Codex to identify its repository guide and the rules
    for the files you plan to change. It should read `CLAUDE.md`, then the
    relevant `.claude/rules/` files. Claude still loads its original guide.
-2. Check the skill picker (`/skills` in the CLI). All eight repository skills
+2. Check the skill picker (`/skills` in the CLI). All ten repository skills
    should be available. Their relative directory links work in fresh clones
    and worktrees; edit the originals under `.claude/skills/`.
 3. Open `/hooks` in the CLI and review/trust the repository hook definition.
@@ -72,6 +72,8 @@ credentials, network policy, or the chosen approval mode.
 | `draft-critic` | Explicit | Compare drafts; default task `draft-commit` |
 | `gate` | Explicit | Run the full acceptance gate |
 | `selfhost` | Explicit | Requested daemon lifecycle verb, default `status` |
+| `review-round` | Explicit | The local review round before a push; optional lens |
+| `flush-state` | Explicit | Write the session's pre-compact state block (`/flushcompact`, the queued `/compact` and its hook are Claude's) |
 
 Claude's explicit-only frontmatter is paired with Codex's
 `agents/openai.yaml` policy in the same skill directory. Keep both policies in
@@ -120,6 +122,9 @@ python3 .codex/hooks/test_patch_parser.py
 python3 .claude/hooks/prose-grep-warn.py --test
 python3 .claude/hooks/git-destructive-guard.py --test
 python3 .claude/hooks/running-script-guard.py --test
+python3 .claude/hooks/orphan-process-report.py --test
+python3 .claude/hooks/compact-handoff.py --test
+claude plugin test .claude/skills/flush-state
 .githooks/commit-msg --test
 bun tools/tracker/tracker.mjs lint
 scripts/gate.sh

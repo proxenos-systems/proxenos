@@ -422,8 +422,8 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - **A background loop a session starts names its end** (a deadline or a stop
   command) and is confirmed stopped at session close; the SessionStart hook
   `.claude/hooks/orphan-process-report.py` names survivors to the next session.
-- When compacting, preserve: the active kickoff path, the commit table state,
-  modified files, and the gate commands.
+- Compacting: `/flushcompact` (queues `/flush-state`, then `/compact`); the
+  preserve list is the PreCompact hook's (`.claude/hooks/compact-handoff.py`).
 
 ## Code conventions
 
