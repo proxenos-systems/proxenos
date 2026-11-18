@@ -11,6 +11,7 @@
 
 import CryptoKit
 import Foundation
+import ProxenosMeshCertFFI
 import Testing
 
 @testable import ProxenosRoot
@@ -1477,6 +1478,40 @@ struct RelayInputRule {
                 #expect(!text.contains(refused), "case: \(relay)")
             }
         }
+    }
+
+    /// A C caller that passes one slot as both the position and the length
+    /// is refused with nothing written: the position written over the length
+    /// would hand `pxm_buf_free` the wrong allocation size. The set itself
+    /// is refused, so a write would carry a position and a reason.
+    @Test func aliasedOutParamsAreRefusedWithNothingWritten() {
+        let name = Array("fsn1".utf8)
+        let url = Array("https://FSN1.example".utf8)
+        let region = Array("eu".utf8)
+        var outPtr: UnsafeMutablePointer<UInt8>?
+        var shared: size_t = 7
+        let code = name.withUnsafeBufferPointer { nb in
+            url.withUnsafeBufferPointer { ub in
+                region.withUnsafeBufferPointer { rb in
+                    let ptrs: [UnsafePointer<UInt8>?] = [nb.baseAddress, ub.baseAddress, rb.baseAddress]
+                    let lens = [size_t(name.count), size_t(url.count), size_t(region.count)]
+                    return ptrs.withUnsafeBufferPointer { p in
+                        lens.withUnsafeBufferPointer { l in
+                            withUnsafeMutablePointer(to: &shared) { slot in
+                                pxm_relay_set_input_error(
+                                    p.baseAddress, l.baseAddress,
+                                    p.baseAddress! + 1, l.baseAddress! + 1,
+                                    p.baseAddress! + 2, l.baseAddress! + 2,
+                                    1, slot, &outPtr, slot)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        #expect(code == PXM_ERR_INVALID_ARGUMENT)
+        #expect(shared == 7)
+        #expect(outPtr == nil)
     }
 }
 

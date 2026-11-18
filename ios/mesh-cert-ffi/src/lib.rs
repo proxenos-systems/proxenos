@@ -1208,13 +1208,14 @@ pub unsafe extern "C" fn pxm_assemble_grant_set_v1(
 /// and the out-buffer the crate's reason as UTF-8, which never carries an
 /// entry's text; when the set passes, `*out_position` is 0 and the buffer
 /// EMPTY. Release the buffer with [`pxm_buf_free`] either way.
-/// `PXM_ERR_INVALID_ARGUMENT` (out-params untouched) means a NULL pointer or a
-/// string that is not UTF-8.
+/// `PXM_ERR_INVALID_ARGUMENT` (out-params untouched) means a NULL pointer,
+/// out-params that overlap, or a string that is not UTF-8.
 ///
 /// # Safety
 ///
 /// The columns satisfy [`pxm_external_snapshot_signing_bytes`]'s relay-column
-/// contract; `out_position`, `out_ptr` and `out_len` must be valid for writes.
+/// contract; `out_position`, `out_ptr` and `out_len` must be valid for writes
+/// and distinct, non-overlapping objects (overlapping ones are refused).
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)] // three columns, as the snapshot export
 pub unsafe extern "C" fn pxm_relay_set_input_error(
@@ -1230,6 +1231,21 @@ pub unsafe extern "C" fn pxm_relay_set_input_error(
     out_len: *mut usize,
 ) -> i32 {
     if out_position.is_null() || out_ptr.is_null() || out_len.is_null() {
+        return PXM_ERR_INVALID_ARGUMENT;
+    }
+    // Three out-params, so three pairs that could alias: a length written
+    // over by the position would hand pxm_buf_free the wrong allocation size.
+    // Refused before any write; reordering the writes would instead return a
+    // wrong position silently.
+    let span = |p: usize, n: usize| (p, p.saturating_add(n));
+    let position_span = span(out_position.addr(), size_of::<usize>());
+    let ptr_span = span(out_ptr.addr(), size_of::<*mut u8>());
+    let len_span = span(out_len.addr(), size_of::<usize>());
+    let overlap = |a: (usize, usize), b: (usize, usize)| a.0 < b.1 && b.0 < a.1;
+    if overlap(position_span, ptr_span)
+        || overlap(position_span, len_span)
+        || overlap(ptr_span, len_span)
+    {
         return PXM_ERR_INVALID_ARGUMENT;
     }
     // SAFETY: every arg_*/write_out call and the position write forward this
@@ -2470,5 +2486,52 @@ mod tests {
         assert_eq!(code, PXM_ERR_INVALID_ARGUMENT);
         assert!(out_ptr.is_null());
         assert_eq!(out_len, 7);
+    }
+
+    /// Out-params that overlap, as a C caller can pass them, are an argument
+    /// error with nothing written: each aliased pair, and one slot for all
+    /// three. The set itself is refused, so a write would carry a position
+    /// and a reason.
+    #[test]
+    fn relay_set_export_refuses_overlapping_out_params() {
+        let (name, url, region) = ("fsn1", "https://FSN1.example", "");
+        let (name_ptrs, name_lens) = ([name.as_ptr()], [name.len()]);
+        let (url_ptrs, url_lens) = ([url.as_ptr()], [url.len()]);
+        let (region_ptrs, region_lens) = ([region.as_ptr()], [0usize]);
+        let call = |position: *mut usize, out_ptr: *mut *mut u8, out_len: *mut usize| {
+            // SAFETY: every buffer outlives the call; out-params are valid
+            // for writes (aliased on purpose).
+            unsafe {
+                pxm_relay_set_input_error(
+                    name_ptrs.as_ptr(),
+                    name_lens.as_ptr(),
+                    url_ptrs.as_ptr(),
+                    url_lens.as_ptr(),
+                    region_ptrs.as_ptr(),
+                    region_lens.as_ptr(),
+                    1,
+                    position,
+                    out_ptr,
+                    out_len,
+                )
+            }
+        };
+        let mut shared = 7usize;
+        let mut other = 7usize;
+        let mut out_ptr = std::ptr::null_mut::<u8>();
+        let slot: *mut usize = &mut shared;
+        let as_out_ptr = slot.cast::<*mut u8>();
+        for (position, ptr, len) in [
+            (slot, &raw mut out_ptr, slot),
+            (slot, as_out_ptr, &raw mut other),
+            (&raw mut other, as_out_ptr, slot),
+            (slot, as_out_ptr, slot),
+        ] {
+            shared = 7;
+            other = 7;
+            assert_eq!(call(position, ptr, len), PXM_ERR_INVALID_ARGUMENT);
+            assert!(out_ptr.is_null());
+            assert_eq!((shared, other), (7, 7));
+        }
     }
 }
