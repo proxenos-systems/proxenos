@@ -1,0 +1,95 @@
+{
+ "suite": "discriminate-package",
+ "polarity": "discriminate",
+ "head": "024850cbf1668655c44e17f4d3e847180e78a39b",
+ "rows": [
+  {
+   "label": "ctl-caps-3",
+   "kind": "control",
+   "run_id": "20261118-022456Z-34286-000000",
+   "verdict": "violated",
+   "head": "024850cbf1668655c44e17f4d3e847180e78a39b",
+   "test": "test(=session_seal_table::a_sealed_session_mints_nothing_on_any_path)",
+   "counts": {
+    "run": 1,
+    "passed": 1,
+    "failed": 0
+   },
+   "failing": []
+  },
+  {
+   "label": "ctl-kernel-3",
+   "kind": "control",
+   "run_id": "20261118-022459Z-34470-000000",
+   "verdict": "violated",
+   "head": "024850cbf1668655c44e17f4d3e847180e78a39b",
+   "test": "test(=jobs::tests::drop_session_stops_only_its_running_jobs)",
+   "counts": {
+    "run": 1,
+    "passed": 1,
+    "failed": 0
+   },
+   "failing": []
+  },
+  {
+   "label": "t13-11-C.table",
+   "kind": "splice",
+   "run_id": "20261118-022506Z-34782-000000",
+   "verdict": "met",
+   "head": "024850cbf1668655c44e17f4d3e847180e78a39b",
+   "test": "test(=session_seal_table::a_sealed_session_mints_nothing_on_any_path)",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-capabilities::integration session_seal_table::a_sealed_session_mints_nothing_on_any_path"
+   ],
+   "first_issue": "crates/proxenos-capabilities/tests/integration/session_seal_table.rs:217",
+   "splice": "t13-11-C",
+   "patch": "t13-11-C.patch",
+   "spliced_sha256": "13b0fdf4998983bbda274440e0a11f88f403dfe982857d2fd77a1bcc12dcab37"
+  },
+  {
+   "label": "t13-11-D.table",
+   "kind": "splice",
+   "run_id": "20261118-022508Z-34926-000000",
+   "verdict": "met",
+   "head": "024850cbf1668655c44e17f4d3e847180e78a39b",
+   "test": "test(=session_seal_table::a_sealed_session_mints_nothing_on_any_path)",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-capabilities::integration session_seal_table::a_sealed_session_mints_nothing_on_any_path"
+   ],
+   "first_issue": "crates/proxenos-capabilities/tests/integration/session_seal_table.rs:217",
+   "splice": "t13-11-D",
+   "patch": "t13-11-D.patch",
+   "spliced_sha256": "7831a7c81065480a730192be0ca6d2ce3b6524a5ea64396bd90a7a950fc606d5"
+  },
+  {
+   "label": "t13-11-E.jobs",
+   "kind": "splice",
+   "run_id": "20261118-022510Z-35105-000000",
+   "verdict": "met",
+   "head": "024850cbf1668655c44e17f4d3e847180e78a39b",
+   "test": "test(=jobs::tests::drop_session_stops_only_its_running_jobs)",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-kernel jobs::tests::drop_session_stops_only_its_running_jobs"
+   ],
+   "first_issue": "crates/proxenos-kernel/src/jobs.rs:405",
+   "splice": "t13-11-E",
+   "patch": "t13-11-E.patch",
+   "spliced_sha256": "c3a84395f68decfa6734a672a14648a33611bc070ec04d7666ef1af4c21c13ac"
+  }
+ ]
+}

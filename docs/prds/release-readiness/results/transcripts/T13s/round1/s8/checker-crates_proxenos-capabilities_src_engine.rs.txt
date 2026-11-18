@@ -1,0 +1,8 @@
+prediction file builder: sha256 8493ef281cf60dbf4eaef6a57d20d24faba51dd58df1bf944a1ceb26bee54cc1
+table sha256 df72d625a502bee1dfb9065f4193f3db92122dbb67350d232ba251d43de4ec8e; polarity discriminate; suite discriminate-package; head 024850cbf1668655c44e17f4d3e847180e78a39b (from --head)
+OK   row 1 ctl-caps-3 20261118-022456Z-34286-000000 violated
+OK   row 2 t13-11-C.table 20261118-022506Z-34782-000000 met
+OK   row 3 t13-11-D.table 20261118-022508Z-34926-000000 met
+run ids unique: 3 of 3
+SKIPPED --splice-log: the splice log was NOT compared (patch name, exit, hash)
+TOTAL rows=3 ok=3 DIFF=0 skipped-checks=1 splice-rows-caught=2 of 2 (rows declared uncaught: 0)

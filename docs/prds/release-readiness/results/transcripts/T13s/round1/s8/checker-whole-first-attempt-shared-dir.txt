@@ -1,0 +1,13 @@
+prediction file builder: sha256 635c41ea835424c41aa5e2281a6e4f6c97ec3fd32a1c51db4d2f19cc5f65c5eb
+table sha256 3d0f10384d97d691480d9d974492b61ac80dc4c2e4787a5cfee47df74b12f69e; polarity discriminate; suite discriminate-package; head 024850cbf1668655c44e17f4d3e847180e78a39b (from --head)
+OK   row 1 ctl-caps-3 20261118-022456Z-34286-000000 violated
+OK   row 2 ctl-kernel-3 20261118-022459Z-34470-000000 violated
+OK   row 3 t13-11-C.table 20261118-022506Z-34782-000000 met
+OK   row 4 t13-11-D.table 20261118-022508Z-34926-000000 met
+OK   row 5 t13-11-E.jobs 20261118-022510Z-35105-000000 met
+DIFF patch file without a sums line: t13-99-Sa.patch
+DIFF patch file without a sums line: t13-99-Sb.patch
+run ids unique: 5 of 5
+SKIPPED --base-file/--target-path: spliced-file hashes were NOT recomputed
+SKIPPED --splice-log: the splice log was NOT compared (patch name, exit, hash)
+TOTAL rows=5 ok=5 DIFF=2 skipped-checks=2 splice-rows-caught=3 of 3 (rows declared uncaught: 0)

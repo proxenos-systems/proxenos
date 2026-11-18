@@ -5274,12 +5274,16 @@ the items below are indexed by `results/T13s.jsonl`, registered in
 `results/transcripts/T13s/evidence/verdicts.jsonl`. Branch `fix/owed-verify-1117` from main
 024850cb. The owed triage of 2026-11-17 flagged each item as looking fixed; this record re-reads
 each fix at main and proves its pins there. Every code fix was already on main at 024850cb, the
-head every splice ran at, except t13/99's (`21165f7b`, on this branch), which no splice runs. The
+head every splice ran at, except t13/99's (`21165f7b` and `7dd34bf3`, on this branch), whose
+`ci-gate-table` rows were proved at `7dd34bf3`, in a clean detached tree at that commit. The
 record's rev, named in the record, is the CI-accepted head that carries this block, and each
 item's fate is in its own header. panoptest 0.6.0-dev on mac-dev, in a clean detached tree at
-024850cb, under `macdev-lock-v2.sh --class shared`. Nextest rows (`discriminate-package`): a
-splice reads MET and the control VIOLATED, checked by `proof_table_check.py` v6.3 against
-predictions frozen before the first run, DIFF=0 on every table. Rows of `evidence-self-test` and
+024850cb, under `macdev-lock-v2.sh --class shared`; t11/07's Linux-only pin on odin, in a tree
+staged with no `.git` (its entry states that tree's shape and the tree check). Nextest rows
+(`discriminate-package`): a splice reads MET and the control VIOLATED, checked by
+`proof_table_check.py` v6.3 against predictions frozen before the first run: DIFF=0 on every
+mac-dev table; the odin table reads DIFF=3, all on the `context.git` fields a tree with no `.git`
+cannot carry, so its rows are read row by row. Rows of `evidence-self-test` and
 `ci-gate-table` (generic parser, expect pass: a splice reads VIOLATED and the control MET) are read
 from their raw logs, which the checker does not read. The batch, its predictions, tables, checker
 outputs and runner, and a first attempt that read instrument_error on every nextest arm before any
@@ -5311,6 +5315,15 @@ building session.)*
     `20261118-001825Z-53838-000000` MET, 1 / 1 (the window test, at `recipe_dispatch.rs:1020`).
     Controls `20261118-001529Z-16753-000000` (5 / 5) and `20261118-001649Z-32809-000000` (3 / 3)
     VIOLATED.
+  - **The other mint paths and the stop, proved in #865's review round** at 024850cb: splice 11-C
+    (`7f911ec46c1c521d`: `issue_from_template` without its seal check)
+    `20261118-022506Z-34782-000000` MET, 1 / 1, and 11-D (`fca7d19b347094a9`: `attenuate` without
+    its seal check) `20261118-022508Z-34926-000000` MET, 1 / 1, both on the seal table at
+    `session_seal_table.rs:217` (row 6, IssueFromTemplate, and row 10, Attenuate: "refused
+    NotAuthorized, got Ok(())"); splice 11-E (`05820ea3be94797f`: `drop_session` fires no stop)
+    `20261118-022510Z-35105-000000` MET, 1 / 1 (`jobs::tests::drop_session_stops_only_its_running_jobs`,
+    at `jobs.rs:405`). Controls `20261118-022456Z-34286-000000` (the table) and
+    `20261118-022459Z-34470-000000` (the jobs test) VIOLATED, 1 / 1 each.
   - **Residuals:** as the Shipped section lists, each owed elsewhere or accepted as measured; a
     close mid-create leaving a running sandbox with no live authority is future/0073's accepted
     state, not pinned.
@@ -5327,8 +5340,14 @@ building session.)*
     `20261118-001529Z-16753-000000` VIOLATED, 5 / 5.
 - **owed/release-readiness/t13/12 — an ssh dial no longer wedges on a pre-move cached connection**
   - **What shipped** (PR #779: 056f4e6d, d33ac9e4, 13aebf0e, 625d097b; merged 85286b1a): as T13d's
-    close text above states, with the repro the item asks for (arm 1b on the pre-fix build, arm 3d
-    on the fix) and its residuals. No new live repro (the arbiter, 2026-11-17).
+    close text above states, with its residuals. No new live repro (rr-owed-verify-plan-1).
+  - **The repro, as T13d recorded it:** the awake network move the item asks for did not reproduce
+    (arm 1, 31 of 31 dials fine); the wedge reproduced after the A6 lid sleep on the pre-fix build
+    (arm 1b); the silence test alone was MIXED (arm 2); and the fix dialed in 0.2-2.3 s after a
+    184 s sleep (arm 3d, macOS only). So the close rests on S2 and D2 together.
+  - **Deviations:** D2 retires the caches at the wake, not at first use (rr-t13-12-12; the
+    operator saw it and did not veto it, rr-owed-verify-fates-1); the awake network-move repro was
+    not reproduced (arm 1).
   - **The pins, proved to discriminate** at 024850cb (`proxenos-mesh`, feature `mesh`): splice S2
     (`a9bc0439415786a7`: a silent cached exchange answers "timed out" instead of falling through)
     discriminate `20261118-001909Z-61619-000000` MET, 1 / 1
@@ -5371,20 +5390,31 @@ building session.)*
     signature's trusted comment end to end; the verifier B run is an operator step before each
     publish.
 - **owed/release-readiness/t13/99 — the disk-image build refuses an off-pin bun and a lockfile that would change**
-  - **What shipped** (21165f7b, on this branch): the script compares `bun --version` with
-    `.bun-version` before any build and refuses a mismatch, naming both versions and the fix, then
-    installs with `bun install --frozen-lockfile` and adds one line naming the fix when bun refuses.
-  - **Each refusal shown to fire once**, in a scratch copy with no build
+  - **What shipped** (21165f7b and 7dd34bf3, on this branch): the script compares `bun --version`
+    with `.bun-version` before any build and refuses a mismatch, naming both versions and the fix,
+    then installs with `bun install --frozen-lockfile`. When that install fails, one line says so,
+    says bun's own reason is printed above it, and names the fix by case (7dd34bf3, #865's review
+    round: the first line called every failure a lockfile mismatch).
+  - **The pins, proved to discriminate** at 7dd34bf3 (`ci-gate-table`; CI runs the table in
+    agent-hooks): `local-dmg-refuses-an-unpinned-bun-before-any-bun-step` and
+    `local-dmg-installs-only-from-the-frozen-lockfile`. Splice S-a (`819d03363ac172c2`: the version
+    gate removed) `20261118-022702Z-46916-000000` VIOLATED, only the first row failing; S-b
+    (`146c9ad362a65356`: a bare `bun install`) `20261118-022725Z-55115-000000` VIOLATED, only the
+    second; each exit 1. Control `20261118-022643Z-39341-000000` MET, 0 failing rows.
+  - **Each refusal also shown to fire**, in a scratch copy with no build
     (`results/transcripts/T13s/t13-99/`): a stub bun printing 1.4.4 refused, exit 1; the pinned
     1.4.2 with a dependency removed from the copy's `package.json` refused, exit 1, `bun.lock`
-    byte-identical. The script has no test table, so there is no splice.
-  - **Not here:** the bun binary's checksum (owed/release-readiness/t9/36).
+    byte-identical (at 21165f7b, and again at 7dd34bf3 with the new line); a stub that reports
+    1.4.2 and fails its install as a network fault does, exit 1, with the new line and no lockfile
+    mismatch claimed.
+  - **Not here:** the bun binary's checksum (owed/release-readiness/t9/36); the AppImage build's own
+    install (owed/release-readiness/t9/67).
 - **owed/release-readiness/t11/07 — create's future/0155 rollback keeps an unaddressable sandbox for its supervisor**
   - **What shipped** (PR #773: bcc098b5, f9878d74, e3f866fc; merged 8265f17c): as the item's Shipped
     section states. The rollback passes `CloseFor::CreateRollback`, so on Unaddressable it claims
     nothing and keeps the row ACTIVE, while `destroy()` still orphans.
-  - **The pin, proved to discriminate** at 024850cb, on odin (the pin is
-    `cfg(target_os = "linux")`): splice A (`8181d91492bb35aa`: the rollback passes
+  - **The pin, proved to discriminate** on odin (the pin is `cfg(target_os = "linux")`), in a tree
+    that equals 024850cb at every path outside `.claude/` and `.codex/` (below): splice A (`8181d91492bb35aa`: the rollback passes
     `CloseFor::Destroy`) discriminate `20261118-011102Z-2828988-000000` MET, 1 selected / 1 failed
     (`backend::native_linux::tests::an_unaddressable_create_rollback_keeps_the_sandbox_for_its_supervisor`,
     at `native_linux.rs:4958`); control `20261118-011016Z-2814289-000000` VIOLATED, 1 / 1 passed.
@@ -5394,6 +5424,16 @@ building session.)*
     those fields (and the index pair that follows from them). The rows are read row by row, and every
     other field matches. The patch was applied there at the spliced sha recorded on mac-dev
     (`61b09b0c…`), and reversed to the base sha (`0ea02536…`).
+  - **The tree check, MISMATCH as measured:** a read-only comparison of odin's staged tree with
+    `git ls-tree -r 024850cb`, by mode and `git hash-object --no-filters` blob
+    (`results/transcripts/T13s/odin/treecheck/`), read MISSING 33, EXTRA 0, DIFFER 0. The 33 are
+    every tracked path under `.claude/` (hooks 5, rules 7, skills 16, `settings.json` 1) and
+    `.codex/` (`hooks.json` 1, hooks 3), none of which the pin's build or run reads. Its dry run on
+    mac-dev read MISSING 0, DIFFER 0, EXTRA 1 (the worktree's `.git` pointer), so MATCH was the stated
+    expectation, and the kept script's header still says the staging removes no tracked file: the
+    run disproved that. The cause, found by reading and not measured: the staging's rsync
+    `--filter=':- .gitignore'` against `.gitignore`'s `!` re-includes of those folders. The staging
+    gap is owed/release-readiness/t9/64.
   - **A first odin attempt is kept:** `20261118-010805Z-2813512-000000` and
     `20261118-010805Z-2813528-000000` read `instrument_error` (`tool_missing`: the driver passed the
     toolchain env's path unexpanded, so `cargo nextest` was not on PATH), before any build. The

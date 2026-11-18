@@ -1,0 +1,11 @@
+12c12
+< # Usage: python3 -I run_batch.py <clean tree> <batch dir> <nextest|generic> [label ...]
+---
+> # Usage: python3 -I run_batch-v2.py <clean tree> <batch dir> <nextest|generic> <head> [label ...]
+15,17c15,16
+< HEAD = "024850cbf1668655c44e17f4d3e847180e78a39b"
+< root, batch, which = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3]
+< only = set(sys.argv[4:])
+---
+> root, batch, which, HEAD = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3], sys.argv[4]
+> only = set(sys.argv[5:])

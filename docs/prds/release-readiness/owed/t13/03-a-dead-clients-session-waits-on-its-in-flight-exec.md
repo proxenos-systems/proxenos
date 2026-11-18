@@ -64,6 +64,7 @@ client.
   rescheduled on its own (dated paraphrase).
   Built as (b) in PR #699 (2026-10-20) for both sync doors; the close
   triage records this item's fate.
+  Dated (2026-11-17): the operator decided that fate and closed the item Fixed (rr-owed-verify-fates-1).
   Ruled 2026-10-20 (operator, paraphrased): the stop is built as a sibling
   `SandboxRegistry::exec_in_until`, with `exec_in` unchanged (the fix's
   plan, Q1); the frozen-registry sentences carry a dated note saying so.

@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-kernel/src/jobs.rs b/crates/proxenos-kernel/src/jobs.rs
+index 803ce27a..c647007c 100644
+--- a/crates/proxenos-kernel/src/jobs.rs
++++ b/crates/proxenos-kernel/src/jobs.rs
+@@ -249,7 +249,7 @@ impl JobRegistry {
+             .flat_map(|jobs| jobs.rows.into_values())
+             .filter_map(|row| row.stop)
+         {
+-            stop.stop(cause);
++            let _ = (stop, cause);
+         }
+     }
+ }

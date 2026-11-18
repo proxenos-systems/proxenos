@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-capabilities/src/engine.rs b/crates/proxenos-capabilities/src/engine.rs
+index 68fd0137..d0e6510b 100644
+--- a/crates/proxenos-capabilities/src/engine.rs
++++ b/crates/proxenos-capabilities/src/engine.rs
+@@ -337,7 +337,6 @@ impl CapabilityEngine for CapabilityEngineImpl {
+         issued_by: SessionId,
+     ) -> Result<Capability, CapabilityError> {
+         let sealed = self.sealed.read().await;
+-        refuse_sealed(&sealed, &binding, issued_by)?;
+         let template = self
+             .store
+             .get_template(template_id)

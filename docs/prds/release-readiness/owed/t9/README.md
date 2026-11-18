@@ -130,18 +130,38 @@
 
 <!-- owed/release-readiness/t9/63: unfiled -->
 
-<!-- owed/release-readiness/t9/64: unfiled -->
+**[64](./64-odin-staging-drops-tracked-files-gitignore-re-includes.md)** odin's staging drops the tracked files `.gitignore` re-includes — Owed · defect · moderate · cost.
 
 <!-- owed/release-readiness/t9/65: unfiled -->
 
 <!-- owed/release-readiness/t9/66: unfiled -->
 
-<!-- owed/release-readiness/t9/67: unfiled -->
+**[67](./67-the-local-appimage-build-does-not-check-bun-or-freeze-the-lockfile.md)** the local AppImage build does not check bun against the pin or freeze the lockfile — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t9/68: unfiled -->
 
 <!-- owed/release-readiness/t9/69: unfiled -->
 
 <!-- owed/release-readiness/t9/70: unfiled -->
+
+<!-- owed/release-readiness/t9/71: unfiled -->
+
+<!-- owed/release-readiness/t9/72: unfiled -->
+
+<!-- owed/release-readiness/t9/73: unfiled -->
+
+<!-- owed/release-readiness/t9/74: unfiled -->
+
+<!-- owed/release-readiness/t9/75: unfiled -->
+
+<!-- owed/release-readiness/t9/76: unfiled -->
+
+<!-- owed/release-readiness/t9/77: unfiled -->
+
+<!-- owed/release-readiness/t9/78: unfiled -->
+
+<!-- owed/release-readiness/t9/79: unfiled -->
+
+<!-- owed/release-readiness/t9/80: unfiled -->
 
 <!-- tracker:index:end -->

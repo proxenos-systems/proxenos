@@ -71,6 +71,8 @@ a space in a directory name, a Unix `:` directory, and `C:` at a value's start a
 T13k re-collects byte-identical. The item stays filed at low as the class record (the operator,
 rr-b20-record-9); its fate is the close triage's.
 
+*Dated note (2026-11-17, rr-owed-verify-fates-1):* the operator decided this item's fate and closed it Fixed; the escape case it stayed Owed for is named in the Fixed line as not fixed, accepted fail-closed.
+
 *Dated note (2026-11-04, #805's delta round, rr-b20-record-12):* the local home is always among the
 homes, shortened and checked, even when `--home` names others (rr-b20-record-11). The refusal
 behind "checked" is a substring test, so a short or generic local home also refuses unrelated

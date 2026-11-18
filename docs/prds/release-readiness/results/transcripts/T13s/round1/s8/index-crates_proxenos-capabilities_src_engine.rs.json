@@ -1,0 +1,16 @@
+[
+ {
+  "splice": "t13-11-C",
+  "patch": "t13-11-C.patch",
+  "tests": [
+   "test(=session_seal_table::a_sealed_session_mints_nothing_on_any_path)"
+  ]
+ },
+ {
+  "splice": "t13-11-D",
+  "patch": "t13-11-D.patch",
+  "tests": [
+   "test(=session_seal_table::a_sealed_session_mints_nothing_on_any_path)"
+  ]
+ }
+]

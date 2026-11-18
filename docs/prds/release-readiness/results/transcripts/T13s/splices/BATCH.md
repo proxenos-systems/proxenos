@@ -84,6 +84,8 @@ with an absolute root. No prediction, patch or runner changed.
 - `check1.log`: a stub `bun` (`stub-bun.sh`, which prints 1.4.4) first on `PATH`. The script refused,
   exit 1. The scratch directory's path is replaced by `<scratch>` in this copy and nothing else changed.
   The unedited log is kept outside the tree, sha256 `5af3a276…`.
+  The kept `stub-bun.sh` adds the SPDX and copyright comment lines (#865's review round). The stub as
+  run had only `#!/bin/sh` and `echo 1.4.4`, sha256 `37e67e9c…`, kept outside the tree.
 - `check2.log`: the pinned bun 1.4.2, with `marked` removed from the copy's `package.json`. bun refused
   the frozen lockfile, then the script printed its line, exit 1. `bun.lock` was byte-identical before
   and after (`af50f8cb…`), and no `node_modules` was created.
@@ -145,5 +147,66 @@ In this copy, line 32's local repository path is replaced by `<repo>`, and nothi
   `--filter=':- .gitignore'`. `.gitignore` lines 46 to 57 exclude `.claude/*` and `/.codex/*`, then
   re-include some paths under them with `!`. Git honours those re-includes. How rsync reads them
   was not tested.
+- **The kept script's header is the pre-run expectation.** Its exclusions comment says the staging's
+  other excludes, the `.gitignore` filter among them, "remove no tracked file". That was measured
+  against the git index before the run, and the odin run disproved it. The copy is left as run, so it
+  stays tied to the frozen `4e42c492` by its one-line redaction.
 
-The proxenos-cf session files the staging gap as its own owed item, outside this PR.
+The staging gap is owed/release-readiness/t9/64, filed in this PR.
+
+## #865's review round 1 (`../round1/`)
+
+The round's `/review medium opus` (review 5949833184, at `193f7115`) found that t13/11's close
+claimed three mechanisms with two proved, and that t13/99 had no pinning test. Both are proved here,
+with predictions frozen before any run and the arbiter's word before each batch.
+
+### S8: t13/11's other mint paths and the teardown's stop (`round1/s8/`)
+
+mac-dev, in the clean detached proof tree at `024850cb`, under `--class shared`, 2026-11-17 18:24:56
+to 18:25:14 PST, with `runner/run_batch.py` (`d0774d9b`) unchanged. Predictions frozen at 18:21:42 PST
+(`635c41ea…`; batch `9145cfc7…`, index `e064a1c5…`, sums `167eec7e…`).
+
+| label | patch (sha256, 16) | run id | verdict | run / passed / failed | first_issue |
+|---|---|---|---|---|---|
+| ctl-caps-3 | — | `20261118-022456Z-34286-000000` | VIOLATED | 1 / 1 / 0 | — |
+| ctl-kernel-3 | — | `20261118-022459Z-34470-000000` | VIOLATED | 1 / 1 / 0 | — |
+| t13-11-C.table | `7f911ec46c1c521d` | `20261118-022506Z-34782-000000` | MET | 1 / 0 / 1 | `session_seal_table.rs:217` (row 6, IssueFromTemplate) |
+| t13-11-D.table | `fca7d19b347094a9` | `20261118-022508Z-34926-000000` | MET | 1 / 0 / 1 | `session_seal_table.rs:217` (row 10, Attenuate) |
+| t13-11-E.jobs | `05820ea3be94797f` | `20261118-022510Z-35105-000000` | MET | 1 / 0 / 1 | `jobs.rs:405` |
+
+C and D fail at the same line on different rows of the table; each run's panic says which ("row 6
+(IssueFromTemplate): refused NotAuthorized, got Ok(())", "row 10 (Attenuate): …").
+`proof_table_check.py` v6.3: the whole table 5 / 5, DIFF=0, 3 of 3 caught; `engine.rs` 3 / 3 and
+`jobs.rs` 2 / 2 with `--base-file`, DIFF=0.
+
+Two tooling steps are disclosed:
+- The first whole-table check, in a folder that also held S9's patches, read DIFF=2: "patch file
+  without a sums line" for those two. It is kept as `checker-whole-first-attempt-shared-dir.txt`. The
+  check above ran in a folder with S8's files alone, byte-identical copies.
+- batch1's `build_tables.py` names its controls per package, so it stopped on the per-target tables.
+  `runner/build_tables-s8.py` changes only that map, to this batch's control labels. It renders
+  tables and runs nothing.
+
+### S9: t13/99's two `ci-gate-table` rows (`round1/s9/`)
+
+The rows are new in `7dd34bf3`, so they ran in a clean detached tree at that commit, under `--class
+shared`, 18:26:43 to 18:27:52 PST. `runner/run_batch-v2.py` (`089949df…`) is `run_batch.py` with the
+head taken from a required argument and checked as before; `run_batch-v2.diff` is its whole diff.
+Predictions frozen first (`b3f17a3f…`; sums `7144f299…`). Read from the raw logs:
+
+| label | patch (sha256, 16) | run id | tool_exit | the line read |
+|---|---|---|---|---|
+| ctl-cigate-6 | — | `20261118-022643Z-39341-000000` | 0 | `ok: 0 failing row(s)` |
+| t13-99-Sa.gate | `819d03363ac172c2` | `20261118-022702Z-46916-000000` | 1 | `FAIL  local-dmg-refuses-an-unpinned-bun-before-any-bun-step`, `FAILED: 1 failing row(s)` |
+| t13-99-Sb.frozen | `146c9ad362a65356` | `20261118-022725Z-55115-000000` | 1 | `FAIL  local-dmg-installs-only-from-the-frozen-lockfile`, `FAILED: 1 failing row(s)` |
+
+### t13/99's new failure line, shown to fire (`../t13-99/`)
+
+`7dd34bf3`'s script, in scratch copies with no build, 18:28:20 PST:
+- `check2b.log`: the pinned bun 1.4.2, with `marked` removed from the copy's `package.json`. bun
+  refused the frozen lockfile, and the script printed the new line; exit 1, `bun.lock`
+  byte-identical (`af50f8cb…`).
+- `check3.log`: a stub (`stub-bun-net.sh`) that reports 1.4.2 and fails its install as a network
+  fault would. The version check passed, the new line printed with no lockfile claim; exit 1,
+  `bun.lock` unchanged. The stub's path on line 2 is replaced by `<stubbin>` in this copy, and nothing
+  else changed.

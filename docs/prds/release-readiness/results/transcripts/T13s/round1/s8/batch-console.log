@@ -1,0 +1,8 @@
+18:24:56 PST
+ctl-caps-3 2 20261118-022456Z-34286-000000 {"counts": {"tests": {"failed": 0, "passed": 1, "run": 1, "skipped": 0}}, "evidence": "strong", "kind": "violated"}
+ctl-kernel-3 2 20261118-022459Z-34470-000000 {"counts": {"tests": {"failed": 0, "passed": 1, "run": 1, "skipped": 0}}, "evidence": "strong", "kind": "violated"}
+t13-11-C.table 0 20261118-022506Z-34782-000000 {"counts": {"tests": {"failed": 1, "passed": 0, "run": 1, "skipped": 0}}, "evidence": "strong", "kind": "met"}
+t13-11-D.table 0 20261118-022508Z-34926-000000 {"counts": {"tests": {"failed": 1, "passed": 0, "run": 1, "skipped": 0}}, "evidence": "strong", "kind": "met"}
+t13-11-E.jobs 0 20261118-022510Z-35105-000000 {"counts": {"tests": {"failed": 1, "passed": 0, "run": 1, "skipped": 0}}, "evidence": "strong", "kind": "met"}
+exit=0
+18:25:14 PST

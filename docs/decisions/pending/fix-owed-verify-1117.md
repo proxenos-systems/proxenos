@@ -1,6 +1,8 @@
 | Id | Date | Decision |
 |---|---|---|
 | rr-owed-verify-plan-1 | 2026-11-17 | Arbiter, provisional pending the PR's review round: the owed triage's verify lane proceeds on its plan; t13/15 stays Owed with its titled gap recorded as fixed; t13/50 closes Fixed naming its two accepted fail-closed shapes; t13/12 closes without a new live repro; t7/11 stays Owed with its evidence; the proofs land as an in-tree record. [§](#rr-owed-verify-plan-1--the-verify-lanes-plan-and-five-fates) |
+| rr-owed-verify-closes-1 | 2026-11-17 | Arbiter, provisional pending the PR's review round: t13/11, t13/22, t13/60 and t13/99 close Fixed on their proofs, after #865's round-1 review found that rr-owed-verify-plan-1 named none of their fates. [§](#rr-owed-verify-closes-1--four-closes-on-their-proofs) |
+| rr-owed-verify-fates-1 | 2026-11-17 | Operator: t11/07, t13/12, t13/03 and t13/50, whose records left their fates to the operator's close triage, close Fixed on their proofs; t11/07's claim is narrowed to the paths outside the two agent-config folders (Claude's and Codex's), and t13/12 carries its stated deviations. [§](#rr-owed-verify-fates-1--four-fates-the-operator-set) |
 
 ### rr-owed-verify-plan-1 — the verify lane's plan and five fates
 
@@ -10,4 +12,24 @@
 - **Question:** The owed triage flagged nine release-readiness items as looking fixed. The verify lane proposed closing each only with its pins proved to discriminate at main, and asked five things. Should t13/15, whose titled gap is fixed but whose snapshot exit is not, close or get a new number? What is t13/50's fate, given that its item calls itself the class record? Does t13/12 close on #779's recorded repro, or does it need a new live one? What happens to t7/11, whose only pin runs on Windows? And where do the proof files live?
 - **Decision:** Proceed on the plan. t13/15 stays Owed, with no new number: a dated note records the titled gap as fixed and proved, and its Bounds narrow to the snapshot exit. t13/50 closes Fixed. Its Fixed line names, as not fixed, the two accepted fail-closed shapes (a path right after a newline; a generic local home refusing unrelated strings), each with the ruling it rests on, and that line supersedes the item's class-record note. t13/12 closes on #779's recorded repro plus this lane's proofs, with no new live repro. t7/11 stays Owed with the lane's evidence in it and joins the next mjolnir batch. The proofs go in-tree as a record (T13s) and are collected at a CI-accepted head, as T9c's were. Each Fixed line carries its run ids and counts.
 - **Why:** A FIXED? flag is a claim, so an item closes only on its own proof. A residual stays carried, never closed in passing. A pin that cannot run on the hosts the lane may use is not proved by it.
+- **Supersedes:** none
+
+### rr-owed-verify-closes-1 — four closes on their proofs
+
+- **Date:** 2026-11-17
+- **Decided by:** arbiter
+- **Status:** in force (provisional pending the PR's review round)
+- **Question:** #865's round-1 review found that t11/07 was set Fixed with no ruling naming its fate. rr-owed-verify-plan-1 decided to proceed on the lane's plan, but among the closes it named only t13/50's and t13/12's. Which of the other closes rest on a ruling, and which need the operator?
+- **Decision:** t13/11, t13/22, t13/60 and t13/99 close Fixed on their proofs. Their records leave no fate to the operator. t13/11's close also carries the round's three new splices (11-C, 11-D and 11-E), and t13/99's its two `ci-gate-table` rows, each proved by a splice. t11/07, t13/12, t13/03 and t13/50, whose records say their fate is the operator's close triage, go to the operator; if no answer came before the fix commit, they would go back to Owed with their proofs kept as evidence.
+- **Why:** A Fixed status rests on a decision someone named. Where an item's own record reserved its fate for the operator, the arbiter does not set it.
+- **Supersedes:** none
+
+### rr-owed-verify-fates-1 — four fates the operator set
+
+- **Date:** 2026-11-17
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** t11/07 (rr-t11-07-2), t13/12 (T13d's block), t13/03 and t13/50 each leave their fate to the operator's close triage. Each is proved at main (record T13s). Do they close Fixed, as the arbiter recommended?
+- **Decision:** Yes, all four close Fixed on their proofs (the operator, first-hand, paraphrased). t11/07's claim is narrowed to every path outside the two agent-config folders (Claude's and Codex's), after the odin tree check read MISMATCH there. t13/12 carries its deviations: D2 retires the caches at the wake, not at first use (rr-t13-12-12), which the operator saw and did not veto; and the awake network-move repro was not reproduced. t13/50 names its two accepted fail-closed shapes as not fixed.
+- **Why:** These are the operator's fates by the items' own records. Each item is closed with its proof and its stated limits.
 - **Supersedes:** none

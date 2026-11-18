@@ -1,0 +1,42 @@
+{
+ "suite": "discriminate-package",
+ "polarity": "discriminate",
+ "head": "024850cbf1668655c44e17f4d3e847180e78a39b",
+ "rows": [
+  {
+   "label": "ctl-kernel-3",
+   "kind": "control",
+   "run_id": "20261118-022459Z-34470-000000",
+   "verdict": "violated",
+   "head": "024850cbf1668655c44e17f4d3e847180e78a39b",
+   "test": "test(=jobs::tests::drop_session_stops_only_its_running_jobs)",
+   "counts": {
+    "run": 1,
+    "passed": 1,
+    "failed": 0
+   },
+   "failing": [],
+   "spliced_sha256": "f07210d3d894e1bb9c51bb5145f7cb441a629655d0f62461f73b33cb394d3ae9"
+  },
+  {
+   "label": "t13-11-E.jobs",
+   "kind": "splice",
+   "run_id": "20261118-022510Z-35105-000000",
+   "verdict": "met",
+   "head": "024850cbf1668655c44e17f4d3e847180e78a39b",
+   "test": "test(=jobs::tests::drop_session_stops_only_its_running_jobs)",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-kernel jobs::tests::drop_session_stops_only_its_running_jobs"
+   ],
+   "first_issue": "crates/proxenos-kernel/src/jobs.rs:405",
+   "splice": "t13-11-E",
+   "patch": "t13-11-E.patch",
+   "spliced_sha256": "c3a84395f68decfa6734a672a14648a33611bc070ec04d7666ef1af4c21c13ac"
+  }
+ ]
+}

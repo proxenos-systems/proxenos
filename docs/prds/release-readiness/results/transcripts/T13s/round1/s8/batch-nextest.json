@@ -1,0 +1,47 @@
+[
+ {
+  "label": "ctl-caps-3",
+  "kind": "control",
+  "patch": null,
+  "suite": "discriminate-package",
+  "package": "proxenos-capabilities",
+  "features": "",
+  "filter": "test(=session_seal_table::a_sealed_session_mints_nothing_on_any_path)"
+ },
+ {
+  "label": "ctl-kernel-3",
+  "kind": "control",
+  "patch": null,
+  "suite": "discriminate-package",
+  "package": "proxenos-kernel",
+  "features": "",
+  "filter": "test(=jobs::tests::drop_session_stops_only_its_running_jobs)"
+ },
+ {
+  "label": "t13-11-C.table",
+  "kind": "splice",
+  "patch": "t13-11-C.patch",
+  "suite": "discriminate-package",
+  "package": "proxenos-capabilities",
+  "features": "",
+  "filter": "test(=session_seal_table::a_sealed_session_mints_nothing_on_any_path)"
+ },
+ {
+  "label": "t13-11-D.table",
+  "kind": "splice",
+  "patch": "t13-11-D.patch",
+  "suite": "discriminate-package",
+  "package": "proxenos-capabilities",
+  "features": "",
+  "filter": "test(=session_seal_table::a_sealed_session_mints_nothing_on_any_path)"
+ },
+ {
+  "label": "t13-11-E.jobs",
+  "kind": "splice",
+  "patch": "t13-11-E.patch",
+  "suite": "discriminate-package",
+  "package": "proxenos-kernel",
+  "features": "",
+  "filter": "test(=jobs::tests::drop_session_stops_only_its_running_jobs)"
+ }
+]

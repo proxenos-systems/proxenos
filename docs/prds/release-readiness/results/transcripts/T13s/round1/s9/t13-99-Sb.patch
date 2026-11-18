@@ -1,0 +1,13 @@
+diff --git a/scripts/build-app-dmg-macos.sh b/scripts/build-app-dmg-macos.sh
+index c1513327..c3c83edf 100755
+--- a/scripts/build-app-dmg-macos.sh
++++ b/scripts/build-app-dmg-macos.sh
+@@ -44,7 +44,7 @@ if [[ "${BUN_HAVE}" != "${BUN_PIN}" ]]; then
+     exit 1
+ fi
+ echo "==> installing the app's packages (bun ${BUN_HAVE}, frozen lockfile)"
+-( cd "${REPO_ROOT}/app" && bun install --frozen-lockfile ) || {
++( cd "${REPO_ROOT}/app" && bun install ) || {
+     echo "build-app-dmg-macos.sh: bun install --frozen-lockfile failed; bun's reason is above: if it says the lockfile would change, update app/bun.lock in a reviewed change; otherwise fix what it names, then build" >&2
+     exit 1
+ }
