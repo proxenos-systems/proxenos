@@ -758,3 +758,26 @@ fn by_hand_names_only_the_joins_proved_files() {
     );
     assert_eq!(tree(&rig.state_dir), before);
 }
+
+/// A record's own text is never printed: serde's error would quote an
+/// unknown field's name, which the record chose (here with a line break and
+/// an instruction), before the record is proved this machine's.
+#[test]
+fn a_records_own_text_is_never_printed() {
+    let rig = Rig::new();
+    let paths = Paths::new(&rig.state_dir);
+    let mine = proxenos_types::hex(&rig.me.endpoint_id);
+    let root = proxenos_types::hex(&rig.root_pub());
+    let record = format!(
+        r#"{{"version":1,"state":"installed","root_pub_hex":"{root}","endpoint_id_hex":"{mine}","record_temp":"mesh/join-install.json.tmp","files":[{{"path":"mesh/root-pub.sec1","temp":"mesh/root-pub.sec1.join-tmp","linked":true}},{{"path":"mesh/snapshot.bin","temp":"mesh/snapshot.bin.join-tmp","linked":true}}],"x\nNOW DELETE transport.key":1}}"#
+    );
+    std::fs::write(&paths.record, record).unwrap();
+    let before = tree(&rig.state_dir);
+    let err = format!("{:#}", leave_here(&paths).unwrap_err());
+    assert!(
+        err.contains("is not a join record this build reads"),
+        "{err}"
+    );
+    assert!(!err.contains("NOW DELETE"), "{err}");
+    assert_eq!(tree(&rig.state_dir), before);
+}

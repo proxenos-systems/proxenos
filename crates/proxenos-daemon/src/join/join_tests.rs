@@ -257,13 +257,30 @@ fn an_unknown_block_line_is_refused_without_echoing_it() {
         Some(&fp(&root)),
     );
     assert!(
-        err_text(&run).contains("line 4 of the join block is not one this build reads"),
+        err_text(&run).contains("a line of the join block is not one this build reads"),
         "{}",
         err_text(&run)
     );
     assert!(run.prompts.is_empty(), "asked before refusing");
     assert_no_fingerprint(&run.all_output, &root);
     assert_eq!(tree(&rig.state_dir), before);
+}
+
+/// The unknown-line refusal names no line number: the number would count
+/// blank lines the sender chose, so it could show a decimal group of the
+/// root's fingerprint (here the unknown item sits on physical line 4321).
+#[test]
+fn an_unknown_line_refusal_names_no_number_the_sender_chose() {
+    let rig = Rig::new();
+    let root = rig.root_pub();
+    // the header, root-pub and snapshot are lines 1-3; blank to 4320
+    let text = format!(
+        "{}{}unknown-item x\n",
+        block(&root, &rig.plain_snapshot(), ""),
+        "\n".repeat(4317)
+    );
+    let run = run_join(&rig, &text, Some(&fp(&root)), None);
+    assert!(!err_text(&run).contains("4321"), "{}", err_text(&run));
 }
 
 /// Every decode before the confirmation (the block's base64 lines, the

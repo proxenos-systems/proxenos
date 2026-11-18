@@ -759,7 +759,10 @@ fn verify_under(
 /// A record this build wrote: version 1, the default destinations and temps
 /// exactly. Anything else is refused, never followed.
 fn parse_record(bytes: &[u8]) -> Result<Record> {
-    let record: Record = serde_json::from_slice(bytes).context("not a join record")?;
+    // serde's own error is dropped: it quotes the file's text (an unknown
+    // field's name, say), which is not this build's and must not be printed.
+    let record: Record =
+        serde_json::from_slice(bytes).map_err(|_| anyhow::anyhow!("not a join record"))?;
     if record.version != RECORD_VERSION {
         bail!("join record version {} is unknown", record.version);
     }

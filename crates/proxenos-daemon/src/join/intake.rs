@@ -148,16 +148,12 @@ fn block_text(bytes: &[u8]) -> Option<&str> {
 
 /// Parse a block whose header [`block_text`] already found.
 fn parse_block(text: &str) -> Result<Received> {
-    let mut lines = text
-        .lines()
-        .enumerate()
-        .map(|(i, l)| (i + 1, l.trim()))
-        .filter(|(_, l)| !l.is_empty());
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
     lines.next(); // the header
     let mut root_pub = None;
     let mut snapshot = None;
     let mut coordinator = None;
-    for (number, line) in lines {
+    for line in lines {
         let mut words = line.split_ascii_whitespace();
         let item = words.next().unwrap_or_default();
         let values: Vec<&str> = words.collect();
@@ -176,12 +172,13 @@ fn parse_block(text: &str) -> Result<Received> {
             ("root-pub" | "snapshot" | "coordinator", _) => {
                 bail!("the `{item}` line has the wrong number of values")
             }
-            // Named by number, never echoed: the block is untrusted until the
-            // confirmation, and its text could be the root's fingerprint.
+            // Neither echoed nor numbered: the block is untrusted until the
+            // confirmation, its text could be the root's fingerprint, and a
+            // line number counts blank lines the sender chose.
             _ => bail!(
-                "line {number} of the join block is not one this build reads: paste the block \
-                 exactly as the phone shows it, or update Proxenos on this machine if the phone \
-                 app is newer"
+                "a line of the join block is not one this build reads: paste the block exactly \
+                 as the phone shows it, or update Proxenos on this machine if the phone app is \
+                 newer"
             ),
         }
     }
@@ -252,7 +249,7 @@ mod tests {
             (block("snapshot AAAA\n"), "more than one snapshot"),
             (
                 block("frobnicate 1\n"),
-                "line 6 of the join block is not one this build reads",
+                "a line of the join block is not one this build reads",
             ),
             (block("coordinator onlyone\n"), "wrong number of values"),
             (
