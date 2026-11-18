@@ -2454,6 +2454,64 @@ mod tests {
             assert_eq!(floor(&reg, &slot), 4);
         }
 
+        /// Step 9 is the gate's one decision, so the door's epoch refusal
+        /// there logs the gate's own `snapshot_rollback_refused` line, with
+        /// source `door`, as every intake's does (the vehicle's second copy
+        /// logged nothing).
+        #[test]
+        fn a_door_epoch_refusal_at_the_decision_logs_the_rollback_line() {
+            let reg = registry();
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
+            let newer = snap(&root, 4, &[(sub, SUB, until), (other, OTHER, until)]);
+            let racer = slot.clone();
+            once(&slot, Stage::BeforeDecision, move || {
+                assert!(matches!(
+                    racer.install_by(
+                        Intake::Offer {
+                            bytes: &newer,
+                            source: IngestSource::Publish,
+                        },
+                        None,
+                        T0,
+                    ),
+                    InstallOutcome::Installed { epoch: 4, .. }
+                ));
+            });
+            let bytes = snap(&root, 3, &[(sub, SUB, until), (other, OTHER, until)]);
+            let buf = Arc::new(Mutex::new(Vec::<u8>::new()));
+            let sink = buf.clone();
+            let subscriber = tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_max_level(tracing::Level::WARN)
+                .with_writer(move || LineSink(sink.clone()))
+                .finish();
+            let decision =
+                tracing::subscriber::with_default(subscriber, || slot.door_offer(&bytes, sub, T0));
+            assert_eq!(decision, DoorDecision::Refused(R::FinalEpoch));
+            let logged = String::from_utf8(buf.lock().unwrap().clone()).unwrap();
+            let line = logged
+                .lines()
+                .find(|l| l.contains("snapshot_rollback_refused"))
+                .unwrap_or_else(|| panic!("no rollback line was logged: {logged}"));
+            assert!(line.contains("source=door"), "{line}");
+        }
+
+        struct LineSink(Arc<Mutex<Vec<u8>>>);
+
+        impl std::io::Write for LineSink {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
         /// A concurrent install of DIFFERENT bytes at the candidate's own
         /// epoch: the candidate is not strictly newer at the decision, so it
         /// is refused and the racing install stands. The floor alone cannot
