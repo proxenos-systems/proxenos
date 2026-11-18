@@ -142,7 +142,7 @@
 
 <!-- owed/release-readiness/t9/69: unfiled -->
 
-<!-- owed/release-readiness/t9/70: unfiled -->
+**[70](./70-the-daemon-reads-under-mesh-without-judging-the-folder.md)** The daemon reads and writes under `mesh` without judging the folder as itself — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/71: unfiled -->
 
@@ -163,5 +163,25 @@
 <!-- owed/release-readiness/t9/79: unfiled -->
 
 <!-- owed/release-readiness/t9/80: unfiled -->
+
+<!-- owed/release-readiness/t9/81: unfiled -->
+
+<!-- owed/release-readiness/t9/82: unfiled -->
+
+<!-- owed/release-readiness/t9/83: unfiled -->
+
+<!-- owed/release-readiness/t9/84: unfiled -->
+
+<!-- owed/release-readiness/t9/85: unfiled -->
+
+<!-- owed/release-readiness/t9/86: unfiled -->
+
+<!-- owed/release-readiness/t9/87: unfiled -->
+
+<!-- owed/release-readiness/t9/88: unfiled -->
+
+<!-- owed/release-readiness/t9/89: unfiled -->
+
+<!-- owed/release-readiness/t9/90: unfiled -->
 
 <!-- tracker:index:end -->

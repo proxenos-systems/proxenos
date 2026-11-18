@@ -67,3 +67,27 @@ Stated in #856's description with this item:
   as two. On Windows that form doubles every backslash
   (`"C:\\Users\\…"`): a display limit of the quoting, stated here, not
   a different path.
+
+From #856's last outside read (stated in its description too):
+
+- **Files crafted in the owner-only state directory are not refused
+  everywhere.** A record without a false `linked` field, root hex in upper
+  case, or JSON arrays in place of objects; a temp equal to the record at
+  steps 1 and 2 (only the first record's hard link can leave two equal
+  records); a valid snapshot placed at the snapshot's TEMP name beside a
+  first record, removed on its content alone. Each needs a file placed in
+  the owner-only folder, which such a program could change directly.
+- **A newline in the state directory's own name** shows as a line break
+  in leave's single-path sentences (the by-hand list quotes its paths). The
+  name is the operator's own path.
+- **A key file's surrounding whitespace is trimmed** before its 64 hex
+  digits are checked, so a key file ending in a newline or CRLF keeps
+  loading. Intended; the digits themselves are strictly checked.
+- **The Windows lock checks are read, not run.** The look before a lock
+  file's open (C8, and the last read's findings 7 and 8: a lookup error
+  refuses; the startup probe never opens `daemon.lock` through a link)
+  is proved by no splice (Windows-only code; the development machine is a
+  Mac), and the Windows CI runner cannot make a symbolic link (os error
+  1314), so its two pins fail there by design and check nothing until the
+  operator decides about that runner. A lookup that fails while the open
+  would succeed needs fault injection and has no pin.
