@@ -374,7 +374,7 @@ fn leave_keeps_a_destination_the_join_did_not_link() {
         );
         assert!(other.contains("keep it"), "{name}: {err}");
         assert!(
-            !named(other).contains(&dest.display().to_string()),
+            !named(other).contains(&format!("{dest:?}")),
             "{name}: told to delete a file that may be another program's: {other}"
         );
         assert!(other.contains(RECORD_FILE), "{name}: {other}");
@@ -745,20 +745,20 @@ fn by_hand_names_only_the_joins_proved_files() {
     let (joins, other) = err.split_once("If another program placed it:").unwrap();
     let joins = named(joins.split_once("If the join placed it:").unwrap().1);
     let mut want = vec![
-        paths.record.display().to_string(),
-        rig.path(ROOT_TEMP).display().to_string(),
-        paths.root.display().to_string(),
+        format!("{:?}", paths.record),
+        format!("{:?}", rig.path(ROOT_TEMP)),
+        format!("{:?}", paths.root),
     ];
     want.sort();
     let mut got = joins.clone();
     got.sort();
     assert_eq!(got, want, "{err}");
     assert!(
-        !named(other).contains(&paths.root.display().to_string()),
+        !named(other).contains(&format!("{:?}", paths.root)),
         "{other}"
     );
     assert!(
-        !named(other).contains(&paths.snapshot.display().to_string()),
+        !named(other).contains(&format!("{:?}", paths.snapshot)),
         "{other}"
     );
     assert_eq!(tree(&rig.state_dir), before);
@@ -959,7 +959,7 @@ fn a_name_that_cannot_be_looked_up_refuses_naming_it() {
     // Restored before asserting, so the rig's directory can be read and removed.
     std::fs::set_permissions(&mesh, std::fs::Permissions::from_mode(0o700)).unwrap();
     let err = format!("{:#}", left.unwrap_err());
-    let want = format!("could not check {}", paths.record.display());
+    let want = format!("could not check {:?}", paths.record);
     assert!(err.contains(&want), "{err}");
     assert!(paths.record.exists() && paths.root.exists() && paths.snapshot.exists());
 }
@@ -985,9 +985,19 @@ fn a_different_unmarked_root_is_never_offered_as_the_joins() {
         err.contains("so the join did not place it: keep it"),
         "{err}"
     );
-    assert!(
-        !named(&err).contains(&paths.root.display().to_string()),
-        "{err}"
-    );
+    assert!(!named(&err).contains(&format!("{:?}", paths.root)), "{err}");
     assert_eq!(tree(&rig.state_dir), before);
+}
+
+/// 8b: each path in the by-hand list is quoted, so a state directory whose
+/// name holds ", " cannot make one proved path read as two.
+#[test]
+fn a_listed_path_is_quoted() {
+    let paths = Paths::new(std::path::Path::new("/work/seat, backup"));
+    let text = paths.by_hand(&[&paths.record]);
+    assert!(
+        text.contains(&format!("delete {:?}", paths.record)),
+        "{text}"
+    );
+    assert!(!text.contains("delete /work/seat, backup"), "{text}");
 }

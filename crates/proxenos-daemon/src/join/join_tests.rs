@@ -757,7 +757,7 @@ fn leave_refuses_files_the_join_does_not_own() {
         assert!(
             !listed
                 .split(", ")
-                .any(|p| p == rig.path(disowned).display().to_string()),
+                .any(|p| p == format!("{:?}", rig.path(disowned))),
             "told to delete the disowned {disowned}: {err}"
         );
         assert_eq!(tree(&rig.state_dir), before, "{want}");

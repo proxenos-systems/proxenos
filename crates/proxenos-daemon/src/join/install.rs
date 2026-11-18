@@ -249,7 +249,9 @@ impl Paths {
                     before removing any"
                 .to_string();
         }
-        let list: Vec<String> = proved.iter().map(|p| p.display().to_string()).collect();
+        // Each path quoted (with escapes): a state directory named "seat, backup"
+        // would otherwise read as two paths in this comma-separated list.
+        let list: Vec<String> = proved.iter().map(|p| format!("{p:?}")).collect();
         let mesh = if proved
             .iter()
             .any(|p| **p == self.root || **p == self.snapshot)
@@ -565,8 +567,8 @@ pub fn leave(
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                 return Err(e).with_context(|| {
                     format!(
-                        "could not check {}, so `proxd leave` removes nothing",
-                        path.display()
+                        "could not check {:?}, so `proxd leave` removes nothing",
+                        path
                     )
                 });
             }
