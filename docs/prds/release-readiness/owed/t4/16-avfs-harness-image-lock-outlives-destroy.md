@@ -8,6 +8,8 @@
 > be refused "in use" (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-03 — the AVF harness-image re-cut (#804), from its security review (unit 3, a MAJOR the lead verified); the release-readiness arbiter's ruling on rr-avf-harness-image-15, not the operator's (paraphrased: owed, gating the flip); severity moderate by the operator's ruling the same day
 
+*Open question (2026-11-17, #863 review): t4/09 is Gate RELEASE and t4/15, t4/16 and t4/17 are None, though all four hold the same AVF_HARNESS_IMAGE trigger; the values are settled together at the release-readiness close.*
+
 ## The gap
 
 On AVF, proxd holds no descriptor of the harness image after the start: the only lock on it is

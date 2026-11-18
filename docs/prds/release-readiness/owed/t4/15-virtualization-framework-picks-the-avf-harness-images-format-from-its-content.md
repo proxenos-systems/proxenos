@@ -9,6 +9,8 @@
 > how the host framework parses the image (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-03 — the AVF harness-image re-cut (B24, `release-readiness/avf-harness-image`), on the operator's ruling of rr-avf-harness-image-5 the same day (paraphrased: land the PR with the attach off, record the finding for the security review, file it owed with both measurements; the NBD route's Warrant comes separately; no magic-byte denylist)
 
+*Open question (2026-11-17, #863 review): t4/09 is Gate RELEASE and t4/15, t4/16 and t4/17 are None, though all four hold the same AVF_HARNESS_IMAGE trigger; the values are settled together at the release-readiness close.*
+
 ## The gap
 
 The AVF harness image attaches by path through `VZDiskImageStorageDeviceAttachment`

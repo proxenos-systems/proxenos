@@ -7,6 +7,8 @@
 > test rig, and matters only when the flip is on the table (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-03 — the AVF harness-image re-cut (#804), from its security review (unit 3, a MINOR); the release-readiness arbiter's ruling on rr-avf-harness-image-15, not the operator's (paraphrased: owed, gating the flip)
 
+*Open question (2026-11-17, #863 review): t4/09 is Gate RELEASE and t4/15, t4/16 and t4/17 are None, though all four hold the same AVF_HARNESS_IMAGE trigger; the values are settled together at the release-readiness close.*
+
 ## The gap
 
 Two of the AVF backend's harness-image flush arms have no pin:
