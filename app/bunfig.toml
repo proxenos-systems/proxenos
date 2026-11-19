@@ -7,5 +7,8 @@
 # It gates resolution only — `bun install --frozen-lockfile` (CI, every lane)
 # installs what bun.lock already pins, whatever its age. `bun audit fix` (the
 # advisories lane's frontend-autofix) lets the advisory's fixed release itself
-# through and keeps the rest of the re-resolve gated (measured on bun 1.4.2).
+# through (measured on bun 1.4.4, 2026-11-17; also held on 1.4.2). On 1.4.4
+# and 1.4.2 the re-resolve changed the same 21 lock entries; that bun holds
+# back a younger release was observed on 1.4.2 only, in 62c92879
+# (2026-10-21).
 minimumReleaseAge = 259200

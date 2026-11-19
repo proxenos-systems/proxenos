@@ -145,11 +145,11 @@ jobs:
     # inside those packages' own dependency closure and off @tauri-apps/*.
     # app/bunfig.toml's minimumReleaseAge holds the rest of that closure to
     # releases at least 3 days old; `bun audit fix` lets the advisory target
-    # itself through (measured on 1.4.2). Guarantees: lockfile-only (any
-    # package.json diff aborts); narrow (the closure guard); a strict
-    # reduction (every advisory left was there before and at least one is
-    # gone, operator ruling 2026-10-21; the rest are listed as
-    # human-required).
+    # itself through (measured on 1.4.4, 2026-11-17; also held on 1.4.2).
+    # Guarantees: lockfile-only (any package.json diff aborts); narrow (the
+    # closure guard); a strict reduction (every advisory left was there before
+    # and at least one is gone, operator ruling 2026-10-21; the rest are listed
+    # as human-required).
     #
     # REPORT-ONLY (operator ruling 2026-10-21, reversing the 2026-08-09
     # self-remediation): nothing in this workflow can write to the repo.
