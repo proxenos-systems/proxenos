@@ -23,9 +23,11 @@
 #      paths were not touched" proven from git's entries rather than asserted
 #      in a commit message. Each path is judged in three states, the commit
 #      (HEAD), the index and the work tree (read by lstat, never through a
-#      link; the executable bit by `test -x`, so core.fileMode cannot hide
-#      it), and so is the cited commit's entry: a symlink, a mode change or
-#      anything that is not a regular file is refused by name
+#      link, the path's own or a leading directory's; the executable bit is
+#      the owner's, as git records it, read from the file so core.fileMode
+#      cannot hide it), and so is the cited commit's entry: a symlink, a mode
+#      change or anything that is not a regular file is refused by name, and
+#      so is a signing path that is not a regular file at the base
 #      (owed/release-readiness/t9/56).
 #      (The count is interpolated from the array at run time; it has drifted
 #      in prose three times, so it is never written out here.)
@@ -112,7 +114,9 @@ SIGNING_FILES=(
 # approved: `<path> <blob at the base> <blob after> <commit holding the blob
 # after>`. A changed signing file passes only when its exact (base blob, new
 # blob) pair is listed AND the cited commit (a full 40-hex commit id) holds
-# that new blob at that path;
+# that new blob at that path as a regular file in the base's mode (check 3
+# also refuses a symlink, a mode change or any other non-regular entry, in the
+# commit, the index or the work tree);
 # any other byte still FAILs, and a listed pair whose base blob is gone simply
 # never matches again. Adding an entry is reviewed like editing SIGNING_FILES.
 # A deletion cannot be listed (there is no new blob to hold): removing a
@@ -330,10 +334,23 @@ index_entry() {   # <path>: one stage-0 entry at exactly that path, or not singl
   elif [ "$n" -ne 1 ] || [ "$s" != 0 ]; then echo "unmerged -"
   else echo "$m $o"; fi
 }
-worktree_entry() {   # <path>, by lstat: a link is never followed
+# The work tree is read by lstat, and no link is followed: each leading
+# directory below the repository root is checked first (a symlinked one is
+# refused as `dirlink <dir>`), then the path itself. The executable bit is the
+# owner's (S_IXUSR), read with `find -perm -u+x`, the bit git records as 100755;
+# not `test -x`, which asks whether this user may execute it.
+worktree_entry() {   # <path>, repo-relative
+  local rest="$1" dir="" comp x
+  while [ "${rest#*/}" != "$rest" ]; do
+    comp="${rest%%/*}"
+    rest="${rest#*/}"
+    dir="${dir:+$dir/}$comp"
+    if [ -L "$dir" ]; then echo "dirlink $dir"; return 0; fi
+  done
   if [ -L "$1" ]; then echo "120000 -"
   elif [ -f "$1" ]; then
-    if [ -x "$1" ]; then printf '100755 '; else printf '100644 '; fi
+    x="$(find "$1" -prune -perm -u+x)" || return 1
+    if [ -n "$x" ]; then printf '100755 '; else printf '100644 '; fi
     git hash-object "$1" || return 1
   elif [ -d "$1" ]; then echo "040000 -"
   elif [ -e "$1" ]; then echo "other -"
@@ -357,6 +374,9 @@ judge_entry() {   # <state> <mode> <blob>
       return 0 ;;
     120000)
       refusals+=("$f: a symlink (mode 120000) in $state, not a regular file")
+      return 0 ;;
+    dirlink)
+      refusals+=("$f: its directory $blob is a symlink in $state")
       return 0 ;;
     100644|100755) ;;
     unmerged)
@@ -419,8 +439,15 @@ else
     # script here rather than look like an absent path.
     e="$(tree_entry "$merge_base" "$f")"
     read -r base_mode base_blob <<<"$e"
-    want_mode="$base_mode"
-    case "$base_mode" in 100644|100755) ;; *) want_mode=100644 ;; esac
+    # A signing path is a regular file; one that is not at the base is
+    # already a breach, refused by name here, never judged per state.
+    case "$base_mode" in
+      100644|100755) want_mode="$base_mode" ;;
+      none) want_mode=100644 ;;
+      *)
+        refusals+=("$f: not a regular file at the base ($base_mode)")
+        continue ;;
+    esac
     e="$(tree_entry HEAD "$f")"
     read -r m b <<<"$e"
     judge_entry "the commit (HEAD)" "$m" "$b"
@@ -432,9 +459,9 @@ else
     judge_entry "the work tree" "$m" "$b"
   done
   approved="${#approved_seen[@]}"
-  if [ "${#refusals[@]}" -eq 0 ] && [ "${#unapproved[@]}" -eq 0 ] && [ "$approved" -eq 0 ]; then
+  if [ "${#refusals[@]}" -eq 0 ] && [ "$approved" -eq 0 ]; then
     pass "the ${#SIGNING_FILES[@]} ceremony/signing files are byte-unchanged vs ${BASE_REF} (${merge_base:0:12})"
-  elif [ "${#refusals[@]}" -eq 0 ] && [ "${#unapproved[@]}" -eq 0 ]; then
+  elif [ "${#refusals[@]}" -eq 0 ]; then
     pass "the ${#SIGNING_FILES[@]} ceremony/signing files are byte-unchanged vs ${BASE_REF} (${merge_base:0:12}) apart from $approved approved transition(s)"
   else
     bad "ceremony/signing files changed outside the approved transitions"

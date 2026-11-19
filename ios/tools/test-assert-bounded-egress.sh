@@ -31,9 +31,12 @@
 # so every state's arm is proved on its own; M72 cites a commit whose entry
 # holds the approved blob as a symlink; M73 stages a gitlink (mode 160000)
 # over the regular file, the one case of the not-a-regular-file arm (an
-# unmerged index entry, its other form, is read, not pinned). The symlink
-# cases point at ios/tools/ce-approved.bytes, a copy of the approved bytes
-# that exists only in the fixture repository, never in the real tree.
+# unmerged index entry, its other form, is read, not pinned). M74 makes a
+# LEADING directory of the signing paths a symlink in the work tree alone;
+# M75 commits a symlink at a signing path on the base itself. The symlink
+# cases point at ios/tools/ce-approved.bytes (M75: ios/tools/rs.bytes, a
+# copy; M74: ios/ProxenosRoot.real, the moved directory), which exist only in
+# the fixture repository, never in the real tree.
 #
 # Then M0, the instrument's own proof: against a copy of the script whose
 # check 3 (then 4, 5 and 6) can only PASS, EVERY case targeting that check must
@@ -266,6 +269,23 @@ m73() {
     && head="$(git rev-parse HEAD)" \
     && git update-index --cacheinfo "160000,$head,$CE"
 }
+# A leading directory as a symlink, in the work tree only: ios/ProxenosRoot
+# moves aside and a relative symlink takes its place. Every byte is
+# unchanged and HEAD and the index are untouched; the other checks' walks
+# start at the app directory, below the link, so they still reach every file.
+m74() {
+  mv ios/ProxenosRoot ios/ProxenosRoot.real \
+    && ln -s ProxenosRoot.real ios/ProxenosRoot
+}
+# A non-regular entry on the BASE: a symlink at RootSigner.swift, to a copy
+# of its own bytes, committed on `main` itself (so HEAD is the base).
+m75() {
+  cp "$APP/RootSigner.swift" ios/tools/rs.bytes \
+    && rm "$APP/RootSigner.swift" \
+    && ln -s ../../tools/rs.bytes "$APP/RootSigner.swift" \
+    && git add "$APP/RootSigner.swift" ios/tools/rs.bytes \
+    && fx_commit "a symlink at a signing path, on the base"
+}
 m38() { edit "$APP/RootSigner.swift" '{ print } END { print "// an unapproved edit" }'; }
 m39() { ce_approved && edit "$CE" '{ print } END { print "// one byte past the approval" }'; }
 m40() { ce_approved "$(git rev-parse "main:$APP/RootSigner.swift")"; }
@@ -402,6 +422,8 @@ CASES=(
   "M71|m71|$FAIL3|CeremonyEngine.swift: mode 100644 -> 100755 in the work tree|a mode change in the work tree only"
   "M72|m72|$FAIL3|whose entry is mode 120000, not 100644|an approved transition cited to a commit holding its blob as a symlink"
   "M73|m73|$FAIL3|CeremonyEngine.swift: not a regular file in the index (160000)|a gitlink staged over the regular file"
+  "M74|m74|$FAIL3|CeremonyEngine.swift: its directory ios/ProxenosRoot is a symlink in the work tree|a leading directory of the signing paths symlinked in the work tree"
+  "M75|m75|$FAIL3|RootSigner.swift: not a regular file at the base (120000)|a symlink at a signing path committed on the base"
   "M47|m47|$FAIL6|hand-off sites in SubscriptionView.swift (the two policy links), found 3|a third Link in SubscriptionView.swift"
   "M48|m48|$FAIL6|is not a Link to a pinned policy URL|a policy link moved from /terms/ to /tos/"
   "M49|m49|$FAIL6|outside SubscriptionView.swift: ContentView.swift:|a Link in ContentView.swift"
