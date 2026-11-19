@@ -151,10 +151,13 @@ dropped path means the operator's directory silently fails to appear.
 **The shared workspace, post-ADR-0027.** A project's own `npm install` in a
 shared `/workspace` now works (proven live on Odin): the vendored server admits
 a contained-relative `.bin` symlink and refuses only absolute or root-escaping
-targets (and `mknod`). npm is the supported installer; bun's `file:`-dependency
-install still fails on the share for a bun-specific reason (its `.bin` link is
-relative-contained too, so it is NOT the policy refusing it) — recorded, not
-chased. The containment check is creation-time and
+targets (and `mknod`). npm is the supported installer. bun's
+`file:`-dependency install failed on the share for a bun-specific reason (its
+`.bin` link is relative-contained too, so it was NOT the policy refusing it;
+measured 2026-07-21 on bun 1.3.14, and the pin was also seen on 1.4.2 in
+PR #865's CI); on
+bun 1.4.4 `-x` finds the `.bin` (not run through the share; `future/0049` §1).
+The containment check is creation-time and
 lexical — a later `rename` can re-point a contained `..`-target, the recorded
 ADR 0027 residual — with the per-thread landlock remaining the sole boundary
 for every operation the server performs. `future/0049` §1 records the decision;
