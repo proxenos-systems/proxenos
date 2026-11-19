@@ -56,6 +56,7 @@ fn install_stopping(
         &rig.me.endpoint_id,
         &mut Seams {
             link,
+            write: &mut write_and_sync,
             after: &mut after,
         },
     )
@@ -1047,4 +1048,63 @@ fn a_snapshot_the_join_cannot_have_placed_is_never_offered() {
         "{err}"
     );
     assert_eq!(tree(&rig.state_dir), before);
+}
+
+/// A write that fails part-way (a full disk) leaves no file at the name it
+/// was creating. At the first record nothing at all is left, so a new join's
+/// checks pass; at the root's temp the join's record is left alone, and leave
+/// removes it. Either way the person runs no by-hand step.
+#[test]
+fn a_failed_write_leaves_no_file_behind() {
+    for (fail_at, name) in [(0, "the first record"), (1, "the root's temp")] {
+        let rig = Rig::new();
+        let paths = Paths::new(&rig.state_dir);
+        check_destinations(&paths, &rig.root_pub()).unwrap();
+        let mut writes = 0;
+        let mut write = |file: &mut std::fs::File, bytes: &[u8]| {
+            writes += 1;
+            if writes - 1 == fail_at {
+                std::io::Write::write_all(file, &bytes[..bytes.len() / 2])?;
+                return Err(std::io::Error::other("no space left on the test's disk"));
+            }
+            write_and_sync(file, bytes)
+        };
+        let err = install(
+            &paths,
+            &rig.root_pub(),
+            &rig.plain_snapshot(),
+            &rig.me.endpoint_id,
+            &mut Seams {
+                link: &mut real_link,
+                write: &mut write,
+                after: &mut |_| Ok(()),
+            },
+        )
+        .unwrap_err();
+        assert!(
+            format!("{err:#}").contains("no space left on the test's disk"),
+            "{name}: {err:#}"
+        );
+        assert!(
+            !paths.record_temp.exists(),
+            "{name}: the record's temp was left"
+        );
+        assert!(
+            !paths.root_temp.exists(),
+            "{name}: the root's temp was left"
+        );
+        assert!(!paths.root.exists() && !paths.snapshot.exists(), "{name}");
+        if fail_at == 0 {
+            assert!(!paths.record.exists(), "{name}");
+            check_destinations(&paths, &rig.root_pub()).expect("a new join's checks pass");
+        } else {
+            leave(
+                &paths,
+                proxenos_mesh_cert::VerifierPolicy::AllowDevSoftware,
+                crate::join::now_unix(),
+            )
+            .expect("leave removes the join's record");
+            assert!(!paths.record.exists(), "{name}: the record stayed");
+        }
+    }
 }

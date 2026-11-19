@@ -169,21 +169,27 @@ pub enum Point {
     SnapshotTempRemoved,
 }
 
-/// The install's two seams: the link that places a trust file, and a call
-/// after each [`Point`]. [`Seams::real`] is the join's; tests substitute
-/// either to stop the install at a point or to change what the link meets.
+/// The install's three seams: the link that places a trust file, the write
+/// that fills and syncs each new file, and a call after each [`Point`].
+/// [`Seams::real`] is the join's; tests substitute one to stop the install at
+/// a point, to change what the link meets, or to fail a write as a full disk
+/// does.
 pub struct Seams<'a> {
     pub link: &'a mut dyn FnMut(&Path, &Path) -> std::io::Result<()>,
+    pub write: &'a mut dyn FnMut(&mut File, &[u8]) -> std::io::Result<()>,
     pub after: &'a mut dyn FnMut(Point) -> std::io::Result<()>,
 }
 
 impl Seams<'_> {
-    /// Run `f` with the real seams: `std::fs::hard_link`, and no stop.
+    /// Run `f` with the real seams: `std::fs::hard_link`, [`write_and_sync`],
+    /// and no stop.
     pub fn real<T>(f: impl FnOnce(&mut Seams<'_>) -> T) -> T {
         let mut link = |from: &Path, to: &Path| std::fs::hard_link(from, to);
+        let mut write = write_and_sync;
         let mut after = |_: Point| Ok(());
         f(&mut Seams {
             link: &mut link,
+            write: &mut write,
             after: &mut after,
         })
     }
@@ -425,7 +431,7 @@ fn place(
     points: [Point; 2],
     seams: &mut Seams<'_>,
 ) -> Result<()> {
-    write_new(temp, bytes)?;
+    write_new(temp, bytes, seams)?;
     (seams.after)(points[0])?;
     if let Err(e) = (seams.link)(temp, dest) {
         if e.kind() == std::io::ErrorKind::AlreadyExists {
@@ -466,7 +472,7 @@ fn write_record(
     points: [Point; 2],
 ) -> Result<()> {
     let json = serde_json::to_vec(record).expect("the record always serializes");
-    write_new(&paths.record_temp, &json)?;
+    write_new(&paths.record_temp, &json, seams)?;
     (seams.after)(points[0])?;
     if first {
         // The first record never replaces a file: one written after the
@@ -497,14 +503,24 @@ fn write_record(
 }
 
 /// Create `path` (it must not exist) owner-only from creation, write `bytes`,
-/// and sync it.
-fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
+/// and sync it. On a failed write or sync the file this call created is
+/// removed: a half-written temp would block both `proxd leave` (it is not the
+/// join's by its content) and a new join (it is present).
+fn write_new(path: &Path, bytes: &[u8], seams: &mut Seams<'_>) -> Result<()> {
     let mut file = create_owner_only(path).with_context(|| format!("create {}", path.display()))?;
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    let written = (seams.write)(&mut file, bytes);
     // Closed before anything else touches it: on Windows the creating handle
     // shares nothing, not even with this process's own by-name calls.
     drop(file);
+    if written.is_err() {
+        let _ = std::fs::remove_file(path);
+    }
     written.with_context(|| format!("write {}", path.display()))
+}
+
+/// The real write: all of `bytes`, then a sync.
+fn write_and_sync(file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
+    file.write_all(bytes).and_then(|()| file.sync_all())
 }
 
 #[cfg(unix)]

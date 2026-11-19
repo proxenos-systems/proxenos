@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-856-cert-triage-1 | 2026-11-18 | Arbiter: of #856's certified review's findings, 1, 3, 4, 6 and 9 are fixed in #856, 2 is a stated limit and 8 is declined; the five record-cited pins the PR's store-open edit touched are re-verified with fresh splices; owed t9/74 is filed. Findings 5 and 10 are on the operator's approval. [§](#rr-856-cert-triage-1--the-certified-reviews-findings) |
 | rr-856-round2-fixes-1 | 2026-11-17 | Operator: the findings of #856's third outside read are fixed, including two older-code changes (the daemon's key and config decoders accept only strict hex; lock files never follow a symlink, so a daemon whose daemon.lock is a symlink refuses to start), followed by one more outside round; after it, only findings a stranger's input or a plain mistake can reach are fixed, and crafted files in the owner-only folder are stated limits. |
 | rr-856-behaviours-1 | 2026-11-17 | Operator: two #856 behaviours are approved. Join, leave and a key-making identity refuse, changing nothing, when the state directory cannot be searched, rather than repairing it silently. A retried join prepares the directory before refusing as interrupted (item 8b), kept as a stated limit, rather than reading the join record first. |
 | rr-856-guide-1 | 2026-11-17 | Arbiter: when `proxd leave` can prove nothing is the join's, it still names no file; the user guide says when leave names files and when it names none, and lists the files a join installs for the person to check before removing any. |
@@ -28,6 +29,34 @@
 | rr-join-j2-code-1 | 2026-11-15 | Operator: the join code is 8 characters from a versioned hash of the installed snapshot and the endpoint id. [§](#rr-join-j2-code-1--the-join-code) |
 | rr-join-j2-plan-2 | 2026-11-15 | Arbiter: the join base part (the first build of the join design: the daemon's join, leave and identity commands)'s install record, printed config lines, `identity` lock rule, crate surface and strings review. [§](#rr-join-j2-plan-2--the-rest-of-the-join-base-plan) |
 | rr-join-j2-plan-1 | 2026-11-15 | Operator: daemon startup and the join commands share one lock file beside the state directory, taken first. [§](#rr-join-j2-plan-1--the-early-lock) |
+
+### rr-856-cert-triage-1 — the certified review's findings
+
+- **Date:** 2026-11-18
+- **Decided by:** arbiter (findings 5 and 10: on the operator's approval)
+- **Status:** in force
+- **Question:** #856's certified review (run 44429356578, at `1ab6d57c`) returned ten findings. Which
+  are fixed in #856, and how?
+- **Decision:**
+  - Fixed, one commit each, each pin run first against the unfixed code: 1 (a failed write removes the
+    file it created); 3 (the mixed-relay check runs both ways, as rr-join-q1b-1 says); 4 (a new mesh key
+    is written in place only when the file system has no hard links, ENOTSUP or EOPNOTSUPP; any other
+    link error fails closed with its cause, and a possible regression on Linux vfat is stated beside
+    t9/54); 6 (leave's ownership check verifies the installed snapshot under the recorded root with
+    software-resident roots allowed, since it decides ownership, not use); 9 (the test trait with one
+    implementer becomes a `match`, and S6a is re-run).
+  - A stated limit: 2 (an I/O error between a trust file's link and its mark leaves what a crash there
+    leaves); its text option is declined.
+  - Declined: 8 (a duplicated hex decoder).
+  - Re-verified with fresh splices, cited in `Re-verified:` trailers: W3, W30 and W45 of gortyn/phase-8's
+    code-security review, its supervisor-root ordering pin, and the factors-directory pin of
+    gortyn/owed/phase-7/01.
+  - Owed t9/74: `evidence.mjs touched` does not read pins that docs cite.
+  - On the operator's approval: 5 (`proxd identity` takes the node-name override, with a new refusal)
+    and 10 (relays sorted by the config's entitlement settings, with changed printed text).
+- **Why:** The stop rule (rr-856-round2-fixes-1). For 4, failing closed beats hiding a link error; for
+  2, leave already names the file and gives by-hand steps.
+- **Supersedes:** none
 
 ### rr-localnet-invariant-1 — the Local Network permission in the mesh invariant
 
