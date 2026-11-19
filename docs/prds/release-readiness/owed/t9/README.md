@@ -130,13 +130,13 @@
 
 **[63](./63-the-citation-check-does-not-cover-owed-items-or-prds.md)** the tracker's citation check does not cover owed items or PRDs, so line-range citations into the release-readiness README drift silently — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/64: unfiled -->
+**[64](./64-odin-staging-drops-tracked-files-gitignore-re-includes.md)** odin's staging drops the tracked files `.gitignore` re-includes — Owed · defect · moderate · cost.
 
 <!-- owed/release-readiness/t9/65: unfiled -->
 
 <!-- owed/release-readiness/t9/66: unfiled -->
 
-<!-- owed/release-readiness/t9/67: unfiled -->
+**[67](./67-the-local-appimage-build-does-not-check-bun-or-freeze-the-lockfile.md)** the local AppImage build does not check bun against the pin or freeze the lockfile — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t9/68: unfiled -->
 
@@ -144,11 +144,11 @@
 
 <!-- owed/release-readiness/t9/70: unfiled -->
 
-<!-- owed/release-readiness/t9/71: unfiled -->
+**[71](./71-a-mint-s-seal-check-and-its-insert-share-one-hold-by-reading-only.md)** a mint's seal check and its insert share one hold by reading only — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/72: unfiled -->
+**[72](./72-eight-owed-blocking-lines-say-both-not-an-operator-ruling-and-kept-by-one.md)** eight owed Blocking lines say both "not an operator ruling" and "kept by" one — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/73: unfiled -->
+**[73](./73-flushcompact-s-hook-appends-undefined-and-can-match-its-own-compact-row.md)** /flushcompact's hook appends "undefined" to a bare compact and can match its own /compact row — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t9/74: unfiled -->
 
@@ -163,5 +163,25 @@
 <!-- owed/release-readiness/t9/79: unfiled -->
 
 <!-- owed/release-readiness/t9/80: unfiled -->
+
+<!-- owed/release-readiness/t9/81: unfiled -->
+
+<!-- owed/release-readiness/t9/82: unfiled -->
+
+<!-- owed/release-readiness/t9/83: unfiled -->
+
+<!-- owed/release-readiness/t9/84: unfiled -->
+
+<!-- owed/release-readiness/t9/85: unfiled -->
+
+<!-- owed/release-readiness/t9/86: unfiled -->
+
+<!-- owed/release-readiness/t9/87: unfiled -->
+
+<!-- owed/release-readiness/t9/88: unfiled -->
+
+<!-- owed/release-readiness/t9/89: unfiled -->
+
+<!-- owed/release-readiness/t9/90: unfiled -->
 
 <!-- tracker:index:end -->

@@ -125,6 +125,10 @@
     "T9c": {
       "id_pattern": "owed/release-readiness/t9/52",
       "anchor": "*Close texts (2026-11-17, release-readiness/T9c — "
+    },
+    "T13s": {
+      "id_pattern": "owed/release-readiness/t1[13]/\\d{2}",
+      "anchor": "*Close texts (2026-11-17, release-readiness/T13s — "
     }
   }
 }

@@ -1,0 +1,10 @@
+fleet-lock: <lock> was held by another session's run; waiting up to 3600s for the box to come free. (The holder's lines, which name its host, user, process and paths, are removed in this copy.)
+fleet-lock: still waiting — 60s elapsed, 3540s left
+fleet-lock: still waiting — 121s elapsed, 3479s left
+ctl-caps-table 2 20261118-213251Z-97927-000000 {"counts": {"tests": {"failed": 0, "passed": 1, "run": 1, "skipped": 0}}, "evidence": "strong", "kind": "violated"}
+ctl-caps-snapshot 2 20261118-213303Z-98889-000000 {"counts": {"tests": {"failed": 0, "passed": 1, "run": 1, "skipped": 0}}, "evidence": "strong", "kind": "violated"}
+t13-11-A.table 0 20261118-213304Z-98949-000000 {"counts": {"tests": {"failed": 1, "passed": 0, "run": 1, "skipped": 0}}, "evidence": "strong", "kind": "met"}
+t13-11-C.table 0 20261118-213306Z-99048-000000 {"counts": {"tests": {"failed": 1, "passed": 0, "run": 1, "skipped": 0}}, "evidence": "strong", "kind": "met"}
+t13-11-D.table 0 20261118-213309Z-99155-000000 {"counts": {"tests": {"failed": 1, "passed": 0, "run": 1, "skipped": 0}}, "evidence": "strong", "kind": "met"}
+t13-11-J.snapshot 0 20261118-213311Z-99252-000000 {"counts": {"tests": {"failed": 1, "passed": 0, "run": 1, "skipped": 0}}, "evidence": "strong", "kind": "met"}
+exit=0

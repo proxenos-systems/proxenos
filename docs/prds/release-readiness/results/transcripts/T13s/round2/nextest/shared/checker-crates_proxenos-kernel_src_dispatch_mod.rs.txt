@@ -1,0 +1,7 @@
+prediction file builder: sha256 7dbc4ea579b5b9936c46a9ae7a2d79dd6b977dfd3846c0d44bdea12fc1c0134d
+table sha256 44b95c8dfac8c47852abba6b5dac1c67c4e0c4cabe93fbb3a27207c98ee39e52; polarity discriminate; suite discriminate-package; head 024850cbf1668655c44e17f4d3e847180e78a39b (from --head)
+OK   row 1 ctl-kernel-4 20261118-031857Z-85656-000000 violated
+OK   row 2 t13-11-F.async 20261118-031901Z-85897-000000 met
+run ids unique: 2 of 2
+SKIPPED --splice-log: the splice log was NOT compared (patch name, exit, hash)
+TOTAL rows=2 ok=2 DIFF=0 skipped-checks=1 splice-rows-caught=1 of 1 (rows declared uncaught: 0)

@@ -1,6 +1,6 @@
 # owed/release-readiness/t13/60 — the updater signature does not bind the app version
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** later-phase
@@ -9,6 +9,7 @@
 > environment keys.
 > **Filed:** 2026-11-06 — rr-w1-apple-portal, during rr-w1-7's prep; confirmed by W1 at
 > ~12:4x PST; number assigned by proxenos-cf
+> **Fixed:** PR #819, 0d331825 and a4bba6d3 (2026-11-06) — merged d0a2417e (2026-11-07); the item's four bullets: `--app-version "$VERSION"` at both sign sites (`release.yml`'s macOS updater step, `build-app-appimage-linux.sh` §5); `requireSignedVersion: true` with `allowDowngrades` unset; `ci-gate-table.py`'s release rows pinning both; `docs/build/release.md` §2's verifier B with the mismatch negative. Pinned by `scripts/ci-gate-table.py`'s release rows, proved to discriminate at main 024850cb (record T13s; suite `ci-gate-table`, generic parser, expect pass, so a splice reads VIOLATED; read from the raw log): splice S1 (`38fd7df7ab57cd39`, the macOS site unbound) `20261118-001305Z-69094-000000` and S2 (`08ec0b80701445d1`, the AppImage site unbound) `20261118-001331Z-76879-000000` each VIOLATED, with `release-signer-sign-binds-version <that file>` and `release-signed-and-announced-version-is-VERSION` failing; S3 (`f5e7bf3fd757748a`, `requireSignedVersion: false`) `20261118-001353Z-84200-000000` VIOLATED, with `release-app-requires-signed-version` failing; each exit 1; control `20261118-001231Z-61028-000000` MET, 0 failing rows. Scope: the pins are structural (the commands and the config); no CI step checks a signature's trusted comment end to end, and release.md §2's verifier B run is an operator step before each publish; the scan covers `.github/workflows/*.yml` and `scripts/**/*.sh`. Deviation: none.
 
 ## The gap
 

@@ -1,0 +1,9 @@
+[
+ {
+  "splice": "t13-11-F",
+  "patch": "t13-11-F.patch",
+  "tests": [
+   "test(=recipe_dispatch::an_async_launch_setup_command_stops_when_its_client_is_gone)"
+  ]
+ }
+]

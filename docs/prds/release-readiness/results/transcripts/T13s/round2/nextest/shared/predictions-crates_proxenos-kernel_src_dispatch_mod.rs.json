@@ -1,0 +1,25 @@
+{
+ "rows": {
+  "ctl-kernel-4": {
+   "verdict": "violated",
+   "counts": {
+    "run": 1,
+    "passed": 1,
+    "failed": 0
+   },
+   "failing": []
+  },
+  "t13-11-F.async": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-kernel::integration recipe_dispatch::an_async_launch_setup_command_stops_when_its_client_is_gone"
+   ],
+   "first_issue": "crates/proxenos-kernel/tests/integration/recipe_dispatch.rs:1068"
+  }
+ }
+}
