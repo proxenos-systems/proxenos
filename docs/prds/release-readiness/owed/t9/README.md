@@ -146,9 +146,9 @@
 
 **[71](./71-a-mint-s-seal-check-and-its-insert-share-one-hold-by-reading-only.md)** a mint's seal check and its insert share one hold by reading only — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/72: unfiled -->
+**[72](./72-eight-owed-blocking-lines-say-both-not-an-operator-ruling-and-kept-by-one.md)** eight owed Blocking lines say both "not an operator ruling" and "kept by" one — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/73: unfiled -->
+**[73](./73-flushcompact-s-hook-appends-undefined-and-can-match-its-own-compact-row.md)** /flushcompact's hook appends "undefined" to a bare compact and can match its own /compact row — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t9/74: unfiled -->
 
