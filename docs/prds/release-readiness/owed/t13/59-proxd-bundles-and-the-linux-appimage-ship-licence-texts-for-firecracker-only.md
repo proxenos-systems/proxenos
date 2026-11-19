@@ -21,7 +21,7 @@ open is LLM Root's):
 - Three of the four artifacts now gather the generated texts of the Rust crates and the app's npm
   packages, beside the repository's `NOTICE`, and refuse to build without them unless an internal
   build opts out: `scripts/package-proxd-bundle.sh` (:270-301), `scripts/build-app-appimage-linux.sh`
-  (:198-225) and `scripts/build-app-dmg-macos.sh` (:144-169) (`684067dc`, `a00e693f`).
+  (:198-225) and `scripts/build-app-dmg-macos.sh` (:161-186) (`684067dc`, `a00e693f`).
 - LLM Root is the open part: `ios/mesh-cert-ffi/build-ios.sh` (:19-33) generates the crate texts, but
   its Settings acknowledgments page and the archive check are a beta-branch PR not yet landed, and
   no acknowledgments file is under `ios/` on main.

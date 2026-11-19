@@ -97,7 +97,7 @@ const TABLE: &[Row] = &[
 ];
 
 /// A session-bound template on the seeded `owner` role (the role table is
-/// foreign-keyed); each store gets at most one, so `instantiate` mints one.
+/// foreign-keyed); one per store in the table, two in the failed-snapshot test's one store.
 async fn session_template(store: &Store) -> CapabilityTemplateId {
     let tpl = CapabilityTemplate {
         id: CapabilityTemplateId(Uuid::new_v4()),

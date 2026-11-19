@@ -21,7 +21,7 @@ Measured on main at 7db94a6c, which has four mismatched pairs:
 CI's `linux-app-build` lane runs `tauri build` through `scripts/build-app-appimage-linux.sh`, inside the
 `scripts/ci-app-image` container, which installs bun and no npm. So it passed on trees with mismatched pairs:
 run 41149623515 at #791's 7ce03eff, with two. A host with npm refuses those same trees, including a Mac running
-`tools/selfhost/selfhost` or the release scripts (`scripts/build-app-dmg-macos.sh:129`,
+`tools/selfhost/selfhost` or the release scripts (`scripts/build-app-dmg-macos.sh:146`,
 `scripts/build-app-appimage-linux.sh:138`, no ignore flag in either).
 
 `release.yml` runs those scripts directly on hosted `macos-15` and `ubuntu-22.04` runners. That they carry npm,
