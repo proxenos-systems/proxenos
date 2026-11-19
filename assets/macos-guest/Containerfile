@@ -37,9 +37,9 @@ FROM node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7c
 # Same role + pin as the Linux base image's Bun donor
 # (`assets/base-image/Containerfile`): the offload CLI prefers `bun`,
 # and the single binary links only libc.so.6 (already in the rootfs).
-# Same multi-arch index digest (Bun 1.4.2) — Docker resolves the arm64
+# Same multi-arch index digest (Bun 1.4.4) — Docker resolves the arm64
 # manifest under `--platform linux/arm64`; bump the pins in lockstep.
-FROM docker.io/oven/bun:1.4.2-debian@sha256:4f6e31d1a54d6a3dd312daef655fc998101b5043d52e12592ac293ef04b9bc73 AS bun
+FROM docker.io/oven/bun:1.4.4-debian@sha256:93d5032fe06d163427822dc1598f420363759bb18155c9cc90eb1be05a64a19e AS bun
 
 # ---- Stage 1: rootfs (packaged into rootdisk.raw) ----
 FROM debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a AS rootfs
@@ -144,8 +144,8 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 
 # eMudhra distrust (CVE-2026-111943): fail the build if the system store,
-# Node's bundled roots or Bun's still trust a distrusted root (except G3 in
-# Bun 1.4.2, owed/release-readiness/t7/25), or if Node is below 24.22.1.
+# Node's bundled roots or Bun's still trust a distrusted root, or if Node is
+# below 24.22.1.
 # The script is shared by all four guest images; build.sh stages it into the
 # build context. The apt step above refuses a ca-certificates older than
 # 20250419+deb13u1 (DSA-6572-1), which also keeps a host from replaying an
