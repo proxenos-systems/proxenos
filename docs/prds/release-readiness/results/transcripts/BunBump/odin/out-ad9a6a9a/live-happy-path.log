@@ -1,0 +1,34 @@
+warning: field `ino` is never read
+  --> third_party/p9/src/server/read_dir.rs:13:9
+   |
+12 | pub struct DirEntry {
+   |            -------- field in this struct
+13 |     pub ino: libc::ino64_t,
+   |         ^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling proxenos-sandbox v0.31.0 (/var/home/dustin/fleet/proxenos-bun-bump/tree-ad9a6a9a/crates/proxenos-sandbox)
+warning: `p9` (lib) generated 1 warning
+   Compiling proxenos-recipes v0.31.0 (/var/home/dustin/fleet/proxenos-bun-bump/tree-ad9a6a9a/crates/proxenos-recipes)
+   Compiling proxenos-kernel v0.31.0 (/var/home/dustin/fleet/proxenos-bun-bump/tree-ad9a6a9a/crates/proxenos-kernel)
+   Compiling proxenos-daemon v0.31.0 (/var/home/dustin/fleet/proxenos-bun-bump/tree-ad9a6a9a/crates/proxenos-daemon)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.69s
+────────────
+ Nextest run ID f0192c56-c16a-4ae3-9ce2-d6eb118011e1 with nextest profile: default
+    Starting 1 test across 2 binaries (761 tests skipped)
+       START [         ] (1/1) proxenos-daemon::integration sandbox_live_e2e::live_happy_path_create_exec_destroy
+
+running 1 test
+[2m2026-11-19T19:05:48.821687Z[0m [33m WARN[0m [2mproxd[0m[2m:[0m starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+[2m2026-11-19T19:05:48.821734Z[0m [33m WARN[0m [2mproxd[0m[2m:[0m PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+[2m2026-11-19T19:05:50.294855Z[0m [33m WARN[0m [2mproxd[0m[2m:[0m firecracker (micro-VM) tier ABSENT: firecracker version refused: `/home/dustin/fc-spike/bin/firecracker` reports "Firecracker v1.16.1"; the micro-VM tier requires v1.16.2 or a later v1.16.x (releases before v1.16.2 carry CVE-2026-122192 / GHSA-48ww-rqpp-2mgm) (a Linux proxd bundle ships the pinned VMM beside proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` override that points elsewhere; a source checkout fetches the pinned VMM with assets/firecracker-vmm/fetch.sh and points that override at it)
+[2m2026-11-19T19:05:50.377626Z[0m [33m WARN[0m [2mlibcontainer::seccomp[0m[2m:[0m failed to resolve syscall, likely kernel doesn't support this. "gethostname"
+live_happy_path: in-guest bun 1.4.4
+test sandbox_live_e2e::live_happy_path_create_exec_destroy ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 76 filtered out; finished in 1.80s
+
+        PASS [   1.799s] (1/1) proxenos-daemon::integration sandbox_live_e2e::live_happy_path_create_exec_destroy
+────────────
+     Summary [   1.801s] 1 test run: 1 passed, 761 skipped

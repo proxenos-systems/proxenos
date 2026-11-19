@@ -325,6 +325,47 @@ The current artifact's expected SHA-256 (refresh whenever the inputs
 change):
 
 ```
+# release-readiness Bun 1.4.4 (2026-11-19) — the guest images at
+# `ad9a6a9a`: the Bun donor oven/bun:1.4.4-debian (`93d5032f…`), and no
+# BUN_G3_EXCEPTION in assets/guest-trust-check.sh. The Firecracker
+# builds (CI and Odin) and the Windows build logged `guest-trust-check: ok
+# (node 24.22.1, bun 1.4.4)`, as did the macOS build; the Linux rootfs's own
+# check line was not captured. Logs: results/transcripts/BunBump/ (release-
+# readiness PRD).
+#
+#   * Firecracker guest (proxenos-firecracker-guest.tar.zst) — the CI artifact
+#     of the head (`guest-image-firecracker`, run 44522949960; the guest that
+#     run's `linux` lane booted for its live tier):
+#       625b0b8d5983b8275bd4e14353584a6154092c41e00ad30c8f1b397e6b4f2f9c
+#     vmlinux d3ecb779… = FCGUEST_VMLINUX_SHA256, the pin. An Odin
+#     build of the head (podman; booted by the sandbox crate's live tier on
+#     Odin) differs, cross-host as T9 measured: archive
+#       1d9caccc058fe5b61b2d7a7d95778a5f0024d2584cb6d7e613ce2e113a36a5d0
+#     132,482,190 bytes; rootdisk.ext4
+#       66b44c2c56f5fee9d953515739d2caf3405443f752062735178086525a17663e
+#
+#   * Windows HCS guest (proxenos-windows-guest.tar.zst) — built on Odin by
+#     build.sh from the head's tree. NOT booted:
+#     owed/release-readiness/t9/79.
+#       - rootdisk.vhdx        sha256 = d07e7a1779692be37fcaa62b557432a654927ff16417558eba07a525c62eac48
+#         486,539,264 bytes, PER-CAPTURE (qemu-img header GUIDs).
+#       - archive              sha256 = 3a202c2d07351193a52b2622d42ae6bbf07433f1293fd7c7559d77415c5b9be2
+#         130,563,794 bytes, per-capture.
+#     The rootdisk.raw anchor was not recorded. bzImage e224dcfb… =
+#     WINGUEST_BZIMAGE_SHA256.
+#
+#   * Linux rootfs (proxenos-base-image.tar.zst) — built on Odin by build.rs
+#     from the head's tree; booted on Odin (live_happy_path_create_exec_destroy,
+#     in-guest bun 1.4.4):
+#       f05ecd06a86a1d6fd70e69024fa5ced073720bf7724f1ff77298d031dfa79519
+#     125,990,978 bytes.
+#
+#   * macOS AVF guest (proxenos-macos-guest.tar.zst) — the build.rs OUT_DIR
+#     artifact of the full gate (the same in four build dirs); the AVF live
+#     test at `ce7dbd40`, whose assets/ and sandbox build.rs equal the
+#     head's, printed in-guest bun 1.4.4:
+#       6bb32b39e8c5c51f7a8ed2e8c3fbe3826c5d65fdd09f900d15685bce54e0743c
+#
 # release-readiness eMudhra distrust (2026-10-25) — the guest images of PR
 # #718 at its CI-accepted head `68161e46`: the Node donor 24.22.1
 # (`43b9ba11…`), ca-certificates 20250419+deb13u1 from trixie-security, and

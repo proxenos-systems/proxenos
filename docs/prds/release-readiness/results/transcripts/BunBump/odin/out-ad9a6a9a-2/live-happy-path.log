@@ -1,0 +1,33 @@
+   Compiling proxenos-sandbox v0.31.0 (/var/home/dustin/fleet/proxenos-bun-bump/tree-ad9a6a9a/crates/proxenos-sandbox)
+warning: field `ino` is never read
+  --> third_party/p9/src/server/read_dir.rs:13:9
+   |
+12 | pub struct DirEntry {
+   |            -------- field in this struct
+13 |     pub ino: libc::ino64_t,
+   |         ^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `p9` (lib) generated 1 warning
+   Compiling proxenos-recipes v0.31.0 (/var/home/dustin/fleet/proxenos-bun-bump/tree-ad9a6a9a/crates/proxenos-recipes)
+   Compiling proxenos-kernel v0.31.0 (/var/home/dustin/fleet/proxenos-bun-bump/tree-ad9a6a9a/crates/proxenos-kernel)
+   Compiling proxenos-daemon v0.31.0 (/var/home/dustin/fleet/proxenos-bun-bump/tree-ad9a6a9a/crates/proxenos-daemon)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.41s
+────────────
+ Nextest run ID 89d8382c-30cf-4789-a625-433e9976b568 with nextest profile: default
+    Starting 1 test across 2 binaries (761 tests skipped)
+       START [         ] (1/1) proxenos-daemon::integration sandbox_live_e2e::live_happy_path_create_exec_destroy
+
+running 1 test
+[2m2026-11-19T19:30:30.819432Z[0m [33m WARN[0m [2mproxd[0m[2m:[0m starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+[2m2026-11-19T19:30:30.819482Z[0m [33m WARN[0m [2mproxd[0m[2m:[0m PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+[2m2026-11-19T19:30:32.373160Z[0m [33m WARN[0m [2mlibcontainer::seccomp[0m[2m:[0m failed to resolve syscall, likely kernel doesn't support this. "gethostname"
+live_happy_path: in-guest bun 1.4.4
+test sandbox_live_e2e::live_happy_path_create_exec_destroy ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 76 filtered out; finished in 1.80s
+
+        PASS [   1.807s] (1/1) proxenos-daemon::integration sandbox_live_e2e::live_happy_path_create_exec_destroy
+────────────
+     Summary [   1.809s] 1 test run: 1 passed, 761 skipped

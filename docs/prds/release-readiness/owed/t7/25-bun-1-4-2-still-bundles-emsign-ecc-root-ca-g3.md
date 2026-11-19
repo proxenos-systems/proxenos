@@ -37,7 +37,10 @@
 > `owed/release-readiness/t7/26`. (c) The pin is a docker-rig run, not a panoptest run: no panoptest
 > suite runs `assets/guest-trust-check.sh` today. Its first run was an instrument error (docker
 > looked for a file named `Dockerfile`), kept and re-run with `-f`; the rig ran on mac-dev's Docker
-> (linux/arm64), and each amd64 image build prints its own check line.
+> (linux/arm64). In `results/transcripts/BunBump/`, odin's Firecracker and Windows guest builds of
+> `ad9a6a9a` and CI's `guest-image-firecracker` (run 44522949960) each log
+> `guest-trust-check: ok (node 24.22.1, bun 1.4.4)`; the Linux base image's own check line was not
+> captured. (d) No Bun 1.4.4 Windows guest boot is claimed: `owed/release-readiness/t9/79`.
 
 ## The gap
 
