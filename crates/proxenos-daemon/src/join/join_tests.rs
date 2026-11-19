@@ -984,6 +984,14 @@ fn the_printed_coordinator_entry_follows_the_signed_relays() {
             hint: coord(&other_hex, own),
             want: Err("mix relays under this build's built-in subscription settings"),
         },
+        // The mix either way round (rr-join-q1b-1): a production coordinator
+        // with an own relay also selected is two rings too.
+        Case {
+            relays: vec![relay("eu1", prod), relay("own", own)],
+            selection: "",
+            hint: coord(&other_hex, prod),
+            want: Err("mix relays under this build's built-in subscription settings"),
+        },
     ];
     for case in cases {
         let rig = Rig::new();

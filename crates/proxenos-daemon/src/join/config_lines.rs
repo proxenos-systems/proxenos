@@ -138,7 +138,11 @@ fn coordinator_entry(
             "the coordinator's relay is not selected by this machine's relay_selection".into(),
         );
     }
-    if !is_production(signed_url) && effective.iter().any(|url| is_production(url)) {
+    // Two rings either way round (rr-join-q1b-1): whichever ring the
+    // coordinator's relay is on, a selected relay on the other is a mix.
+    if effective.iter().any(|url| is_production(url))
+        && effective.iter().any(|url| !is_production(url))
+    {
         return Err(
             "the selected relays mix relays under this build's built-in subscription \
                     settings with relays outside them"
