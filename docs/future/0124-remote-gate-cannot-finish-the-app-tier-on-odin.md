@@ -114,8 +114,8 @@ green, and that is the thing to know before running one.
   is FOR: the privileged sandbox tests, which is why a Mac session reaches for
   it in the first place.
 - **Run the app tier where CI runs it** — the lane `vars.LINUX_APP_RUNNER`
-  selects (`gh variable list` shows `linux-vm`) already builds the
-  Linux app in a container that HAS the dev packages. `remote-gate` could
+  selects (`gh variable list` shows its value) builds the
+  Linux app in a container that HAS the dev packages when it is set. `remote-gate` could
   declare the app tier out of scope and say so in its output.
 
 Until one is chosen, a session running `remote-gate` should read the per-step

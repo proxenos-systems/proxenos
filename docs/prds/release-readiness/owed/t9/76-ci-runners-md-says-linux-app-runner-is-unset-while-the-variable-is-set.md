@@ -5,7 +5,7 @@
 > **Severity:** minor
 > **Owed-because:** cost
 > **Filed:** 2026-11-19 — docs-lane-g, from proxenos-cf's kickoff for the 2026-11-19 docs lane (its item 3); number assigned by proxenos-cf
-> **Fixed:** d3a48d0fcd4965737f95a51144b98d21845194d7 (2026-11-19) — the two lines of `docs/build/ci-runners.md` (:17, the `linux-app-check`/`linux-app-build` row; :49, the hlin / syn row) now say the lever is set and cite `gh variable list`, which prints `linux-vm`. No deviation. No pin: the change is prose, and a sentence has nothing executable to splice.
+> **Fixed:** d3a48d0fcd4965737f95a51144b98d21845194d7 (2026-11-19) — corrected the two lines of `docs/build/ci-runners.md` (:17, the `linux-app-check`/`linux-app-build` row; :49, the hlin / syn row) from "unset"; PR #870's fix-forward commit rewords them to state no live value, and narrows :94 to the `linux` job. Deviation: the workflow comment below is not assessed. No pin: the change is prose, and a sentence has nothing executable to splice.
 
 ## The gap
 
@@ -15,4 +15,12 @@ since 2026-10-08"). On 2026-11-19, `gh variable list` printed `linux-vm`
 for `LINUX_APP_RUNNER`, with the update time `2026-10-15T01:58:20Z`. `ci.yml` lines 1251 and 1433 read
 `runs-on: ${{ vars.LINUX_APP_RUNNER || 'ubuntu-22.04' }}`.
 
-The fix cites the command and names no date for the variable.
+The fix-forward names no date and claims no live value for the variable; :17 states both arms, and each line cites the command.
+
+## Other lines the review named
+
+- `docs/build/ci-runners.md:94` ("so the guests serve only pull requests"): fixed. It is about the
+  `linux` job, which is hosted on queue and main-push runs, and the guests serve the app jobs on
+  every main push while the lever points at them; it now says the guests run `linux` for pull requests only.
+- `docs/build/self-hosted-ci-runner.md:772-773`: rows of its "First milestones" table; :773 names `frigg-ci`. History; unchanged.
+- `.github/workflows/ci.yml:1245-1246`: a workflow comment; this PR changes docs only, so it is unchanged and not assessed.
