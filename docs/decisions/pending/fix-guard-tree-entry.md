@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-invariants-4580-1 | 2026-11-20 | Operator: invariants.md says the ceremony and signing paths are proven byte-unchanged from each path's entry (mode and blob) in the commit, the index and the work tree, where it said by diff; the rest of the bullet is unchanged. Supersedes rr-t9-23-13 in part. [§](#rr-invariants-4580-1--the-signing-paths-are-proven-from-their-tree-entries) |
 | rr-868-round3-fix-1 | 2026-11-20 | Operator, on the arbiter's terms: #868's third review is answered in the PR. On a signing path that is not a regular file at the base, the guard also names a state whose entry changed, and the verdict stays a failure; three must-fail cases pin it, the harness drops a count and sets its fixture's core.fileMode, and one refactor finding is declined. [§](#rr-868-round3-fix-1--868s-third-review-a-changed-non-regular-base-entry-is-named) |
 | rr-arb12-answer-1 | 2026-11-19 | Operator: #868's delta review is answered by letting a listed, approved repair of a signing path that is not a regular file at the base pass (an unapproved repair is still refused), and by reading the work tree's executable bit under the checkout's core.fileMode, as git records it. [§](#rr-arb12-answer-1--868s-delta-review-an-approved-repair-passes-and-the-bit-follows-corefilemode) |
 | rr-868-r1-triage-1 | 2026-11-18 | Arbiter, with the operator's approval of the guard's behaviour: #868's first review is answered by refusing a signing path reached through a symlinked leading directory in the work tree and reading the work tree's executable bit from the owner's bit; a signing path that is not a regular file at the base, already refused, is now refused by name, once; the bytes-only wording is corrected in the guard's comments and the phone README while the PASS lines keep "byte-unchanged"; two findings are declined, and t9/56's Blocking line is restored. [§](#rr-868-r1-triage-1--868s-first-review-two-guard-refusals-the-base-named-and-two-declines) |
@@ -102,3 +103,16 @@
   - One further delta review follows.
 - **Why:** the third review: a refusal that names the change tells a reviewer what the guard saw.
 - **Supersedes:** none
+
+### rr-invariants-4580-1 — the signing paths are proven from their tree entries
+
+- **Date:** 2026-11-20
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** #868's third review found that invariants.md says the ceremony and signing paths are proven
+  byte-unchanged "by diff", while the guard now judges each path by its entry in three states. Should the
+  normative line say what the guard reads?
+- **Decision:** invariants.md says the paths are proven from each path's entry (mode and blob) in the commit, the
+  index and the work tree, rather than asserted. The rest of the bullet is unchanged.
+- **Why:** the line names how the property is proven, and since #868 the guard reads tree entries, not a diff.
+- **Supersedes:** rr-t9-23-13 (in part: the words "proven by diff" only)

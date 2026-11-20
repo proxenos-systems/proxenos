@@ -3543,7 +3543,7 @@ Field meanings:
 
 - **Date:** 2026-10-29
 - **Decided by:** operator
-- **Status:** in force
+- **Status:** partly superseded by rr-invariants-4580-1
 - **Question:** invariants.md said the ceremony and signing paths stay byte-unchanged, proven by diff, while the approved sentence just below it lets a listed transition pass. The mesh rules said the nine files stay byte-unchanged as well. Reconcile them?
 - **Decision:** Approved verbatim as proposed. invariants.md says the ceremony and signing paths stay byte-unchanged, proven by diff rather than asserted, apart from an exact, commit-cited transition listed in the script's `APPROVED_CHANGES`. The mesh rules say the nine ceremony and signing files stay byte-unchanged apart from listed, exact transitions, as the bounded-egress script asserts on the real tree in CI.
 - **Why:** The two lines say exactly what rr-t9-23-4 ruled and what the script enforces.
