@@ -143,9 +143,13 @@ test('promotion is checked both ways', async (t) => {
   }
 });
 
-test('names: 2-digit IDs only, the H1 matches the filename and the dir', async (t) => {
+test('names: 2- and 3-digit IDs, the H1 matches the filename and the dir', async (t) => {
   const files = {
     [`${P8}/100-big.md`]: item('100', 'Owed'),
+    [`${P8}/1000-huge.md`]: item('1000', 'Owed'),
+    [`${P8}/099-padded.md`]: item('099', 'Owed'),
+    [`${P8}/007-padded.md`]: item('007', 'Owed'),
+    [`${P8}/101-a.md`]: item('10', 'Owed'),
     [`${P8}/07-x.md`]: item('08', 'Owed'),
     [`${P8}/09-y.md`]: item('09', 'Owed').replace('owed/gortyn/phase-8/09', 'owed/gortyn/phase-7/09'),
     'docs/prds/gortyn/owed/Phase_9/README.md': '# x\n',
@@ -154,7 +158,12 @@ test('names: 2-digit IDs only, the H1 matches the filename and the dir', async (
     'docs/prds/byzantion/owed/t8/README.md': '# x\n',
   };
   const { msgs } = await lint(t, { files });
-  assertFinding(msgs, /100-big\.md:0: filename must match NN-<lower-kebab-slug>\.md \(2-digit/);
+  assert.ok(!msgs.some((m) => /100-big\.md/.test(m)), `100-big.md is a valid item; got:\n${msgs.join('\n')}`);
+  // Two digits, then three from 100 to 999: never four, never a zero-padded three.
+  for (const bad of ['1000-huge', '099-padded', '007-padded']) {
+    assertFinding(msgs, new RegExp(`${bad}\\.md:0: filename must match NN-<lower-kebab-slug>\\.md \\(2 digits, then 3 from 100: an owed dir holds at most 999 items\\)`));
+  }
+  assertFinding(msgs, /101-a\.md:1: H1 number 10 does not match filename number 101/);
   assertFinding(msgs, /07-x\.md:1: H1 number 08 does not match filename number 07/);
   assertFinding(msgs, /09-y\.md:1: first content line must be `# owed\/gortyn\/phase-8\/NN — Title`/);
   for (const dir of ['gortyn/owed/Phase_9', 'gortyn/owed/phase-8-capstone', 'release-readiness/owed/phase-1', 'byzantion/owed/t8']) {
@@ -162,11 +171,51 @@ test('names: 2-digit IDs only, the H1 matches the filename and the dir', async (
   }
 });
 
-test('the index ceiling clamps at 99', async (t) => {
-  const { dir, msgs } = await lint(t, { files: { [`${P8}/95-late.md`]: item('95', 'Owed') } });
+test('the index ceiling clamps at 999', async (t) => {
+  const near = await lint(t, { files: { [`${P8}/95-late.md`]: item('95', 'Owed') } });
+  assert.deepEqual(near.msgs, []);
+  const nearIdx = readFileSync(path.join(near.dir, P8, 'README.md'), 'utf8');
+  assert.match(nearIdx, /phase-8\/110: unfiled -->\n\n<!-- tracker:index:end -->/); // grid 10, margin 10, past 99
+  const top = await lint(t, { files: { [`${P8}/995-last.md`]: item('995', 'Owed') } });
+  assert.deepEqual(top.msgs, []);
+  const topIdx = readFileSync(path.join(top.dir, P8, 'README.md'), 'utf8');
+  assert.match(topIdx, /\*\*\[995\]\(\.\/995-last\.md\)\*\* Item 995/);
+  assert.match(topIdx, /phase-8\/999: unfiled -->\n\n<!-- tracker:index:end -->/);
+  assert.doesNotMatch(topIdx, /phase-8\/1000:/);
+});
+
+test('a 3-digit item sorts after 99, in the index and in triage', async (t) => {
+  const files = { [`${P8}/99-last-two.md`]: item('99', 'Owed'), [`${P8}/100-first-three.md`]: item('100', 'Owed') };
+  const { dir, msgs } = await lint(t, { files });
   assert.deepEqual(msgs, []);
   const idx = readFileSync(path.join(dir, P8, 'README.md'), 'utf8');
-  assert.match(idx, /phase-8\/99: unfiled -->\n\n<!-- tracker:index:end -->/);
+  assert.match(idx, /\*\*\[99\]\(\.\/99-last-two\.md\)\*\* Item 99 — [^\n]*\n\n\*\*\[100\]\(\.\/100-first-three\.md\)\*\* Item 100 — /);
+  const out = execFileSync('node', ['tools/tracker/tracker.mjs', 'triage', 'gortyn/phase-8'], { cwd: dir, encoding: 'utf8' });
+  assert.match(out, /\n +99 +Owed [^\n]*\n +100 +Owed /);
+});
+
+test("a future's Origin may name a 3-digit owed item", async (t) => {
+  const T13 = 'docs/prds/release-readiness/owed/t13';
+  const files = {
+    [`${T13}/README.md`]: '# owed/release-readiness/t13 — owed items\n\n> **Phase:** Open\n\n' + marked,
+    [`${T13}/104-x.md`]: item('104', 'Promoted', '> **Promoted-to:** future/0003\n', { body: 'Promoted: the content lives in future/0003.\n', because: 'cost' })
+      .replace('owed/gortyn/phase-8/104', 'owed/release-readiness/t13/104'),
+    'docs/future/0003-note-3.md': future(3, '> **Origin:** owed/release-readiness/t13/104\n\nThe full write-up.\n'),
+  };
+  assert.deepEqual((await lint(t, { files, phase: null })).msgs, []);
+});
+
+test('OWED_NUM accepts two digits, or three from 100', async () => {
+  const { OWED_NUM } = await import(pathToFileURL(trackerSource).href);
+  const re = new RegExp(`^${OWED_NUM}$`);
+  for (let n = 0; n <= 1200; n++) {
+    for (let width = 1; width <= 4; width++) {
+      const spelling = String(n).padStart(width, '0');
+      if (spelling.length !== width) continue; // n is wider than this width
+      const want = width === 2 || (width === 3 && n >= 100);
+      assert.equal(re.test(spelling), want, `${spelling}: expected ${want ? 'accepted' : 'refused'}`);
+    }
+  }
 });
 
 test('a dir README is required, with its Phase header', async (t) => {

@@ -60,7 +60,7 @@ const INDEX_END = '<!-- tracker:index:end -->';
 // main's 60 days to 2026-10-08 one merge filed at most 20 futures (151 in all,
 // and 8 ADRs). The grid only sets how often the tail moves. These are the
 // 4-digit corpora's; a corpus may set its own `slotGrid`/`slotMargin`/`maxId`
-// (the 2-digit owed dirs do).
+// (the owed dirs do).
 const INDEX_SLOT_GRID = 50;
 const INDEX_SLOT_MARGIN = 25;
 
@@ -179,8 +179,13 @@ function validateKindSeverity(corpus, doc, fields, fail) {
 // GitHub issue — only its promotion to a future does.
 
 const OWED_ROOT = 'docs/prds';
+// An owed item's number: two digits, then three from the 100th item (100 to
+// 999). A three-digit spelling never starts with 0, so each number has one
+// spelling (`099` is refused, `99` is the item). Shared by the filename, the H1
+// and the cited form; exported for owed.test.mjs's table.
+export const OWED_NUM = '(?:\\d{2}|[1-9]\\d{2})';
 // The cited form, as strict as the dir names `discoverOwed` accepts.
-const OWED_ID_RE = /^owed\/(?:release-readiness\/t\d+|(?!release-readiness\/)[a-z0-9]+(?:-[a-z0-9]+)*\/phase-\d+)\/\d{2}$/;
+const OWED_ID_RE = new RegExp(`^owed\\/(?:release-readiness\\/t\\d+|(?!release-readiness\\/)[a-z0-9]+(?:-[a-z0-9]+)*\\/phase-\\d+)\\/${OWED_NUM}$`);
 const OWED_SEGMENT_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // The phase segment: a release-readiness track's `tN`, every other track's
 // `phase-N`. Close rule 2 keys on the one shape and rule 4 on the other, so a
@@ -202,18 +207,19 @@ function owedCorpus(track, phase) {
     track,
     phase,
     owed: true,
-    h1: new RegExp(`^# ${name}/(\\d{2}) — (.+)$`),
+    h1: new RegExp(`^# ${name}/(${OWED_NUM}) — (.+)$`),
     h1Shape: `# ${name}/NN — Title`,
-    idWidth: 2,
+    idWidth: 2, // the placeholders' padding; the filename rule is idRe
+    idRe: OWED_NUM,
     fileFilter: /^\d+-.+\.md$/,
-    fileNote: ' (2-digit: an owed dir holds at most 99 items)',
-    // The 4-digit corpora's 50/25 scaled to two digits: up to ten items filed
-    // past the newest by concurrent sub-PRs land on pre-slotted lines, and the
+    fileNote: ' (2 digits, then 3 from 100: an owed dir holds at most 999 items)',
+    // The 4-digit corpora's 50/25 scaled down: up to ten items filed past the
+    // newest by concurrent sub-PRs land on pre-slotted lines, and the
     // placeholder tail stays short. Not measured per phase; the margin rule
     // above (concurrent filings must stay under it) is what to re-check.
     slotGrid: 10,
     slotMargin: 10,
-    maxId: 99,
+    maxId: 999,
     statusEnum: ['Owed', 'Fixed', 'Follow-up', 'Accepted', 'Promoted'],
     kindEnum: CORPORA.future.kindEnum,
     severityEnum: CORPORA.future.severityEnum,
@@ -426,7 +432,7 @@ function parseDoc(corpusName, file, text, findings) {
   const fail = (line, msg) => findings.push({ rel, line, msg });
 
   const width = corpus.idWidth ?? 4;
-  const idFromName = file.match(new RegExp(`^(\\d{${width}})-[a-z0-9-]+\\.md$`))?.[1];
+  const idFromName = file.match(new RegExp(`^(${corpus.idRe ?? `\\d{${width}}`})-[a-z0-9-]+\\.md$`))?.[1];
   if (!idFromName) {
     fail(0, `filename must match ${'N'.repeat(width)}-<lower-kebab-slug>.md${corpus.fileNote ?? ''}`);
     return null;
@@ -539,12 +545,14 @@ async function loadCorpus(corpusName, findings) {
   // Top-level regular NNNN-*.md files only: README.md is the index, and
   // digit-prefixed *directories* (0013-evidence/, 0023-evidence/) hold
   // non-tracked material. An owed dir takes every digit-prefixed file, so a
-  // 3-digit one is refused by parseDoc rather than skipped.
+  // misnumbered one (`1000-…`, `099-…`) is refused by parseDoc rather than
+  // skipped. Sorted by number, then bytes: an owed dir's `100-…` follows `99-…`
+  // (a byte sort puts it before `11-…`), and `triage` prints this order.
   const fileRe = corpus.fileFilter ?? /^\d{4}-.+\.md$/;
   const files = entries
     .filter((e) => e.isFile() && fileRe.test(e.name))
     .map((e) => e.name)
-    .sort();
+    .sort((a, b) => parseInt(a, 10) - parseInt(b, 10) || (a < b ? -1 : a > b ? 1 : 0));
 
   const docs = [];
   const byId = new Map();
@@ -572,7 +580,7 @@ async function loadCorpus(corpusName, findings) {
 function renderIndex(corpusName, docs) {
   const corpus = CORPORA[corpusName];
   const byNumber = new Map();
-  for (const doc of docs) { // loadCorpus's order: a byte sort, the same on every machine
+  for (const doc of docs) { // loadCorpus's order: by number, then bytes, the same on every machine
     const n = Number(doc.id);
     byNumber.set(n, [...(byNumber.get(n) ?? []), doc]); // a duplicate ID is a lint finding; keep both
   }
