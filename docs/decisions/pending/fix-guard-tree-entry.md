@@ -1,6 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
-| rr-868-r1-triage-1 | 2026-11-18 | Arbiter, with the operator's approval of the guard's behaviour: #868's first review is answered by refusing a signing path reached through a symlinked leading directory in the work tree, refusing by name a signing path that is not a regular file at the base, and reading the work tree's executable bit as git records it (the owner's); the bytes-only wording is corrected in the guard's comments and the phone README while the PASS lines keep "byte-unchanged"; two findings are declined, and t9/56's Blocking line is restored. [§](#rr-868-r1-triage-1--868s-first-review-three-guard-refusals-and-two-declines) |
+| rr-arb12-answer-1 | 2026-11-19 | Operator: #868's delta review is answered by letting a listed, approved repair of a signing path that is not a regular file at the base pass (an unapproved repair is still refused), and by reading the work tree's executable bit under the checkout's core.fileMode, as git records it. [§](#rr-arb12-answer-1--868s-delta-review-an-approved-repair-passes-and-the-bit-follows-corefilemode) |
+| rr-868-r1-triage-1 | 2026-11-18 | Arbiter, with the operator's approval of the guard's behaviour: #868's first review is answered by refusing a signing path reached through a symlinked leading directory in the work tree and reading the work tree's executable bit from the owner's bit; a signing path that is not a regular file at the base, already refused, is now refused by name, once; the bytes-only wording is corrected in the guard's comments and the phone README while the PASS lines keep "byte-unchanged"; two findings are declined, and t9/56's Blocking line is restored. [§](#rr-868-r1-triage-1--868s-first-review-two-guard-refusals-the-base-named-and-two-declines) |
 | rr-guard-tree-entry-suite-1 | 2026-11-18 | Operator: the fail-first proof of rr-guard-tree-entry-1's harness cases goes through panoptest, as one table suite that runs the guard's harness (`bounded-egress-table`), cited by run id: VIOLATED against the old guard, MET against the new one. [§](#rr-guard-tree-entry-suite-1--the-guards-fail-first-proof-goes-through-a-panoptest-table-suite) |
 | rr-guard-tree-entry-1 | 2026-11-17 | Operator: the bounded-egress guard (`ios/tools/assert-bounded-egress.sh`) judges each guarded signing path by its tree entry, mode and blob, so a symlink or a mode change is refused by name; its harness gains a case for each, proved to fail first (owed t9/56). [§](#rr-guard-tree-entry-1--the-signing-file-guard-judges-each-path-by-its-tree-entry) |
 
@@ -35,7 +36,7 @@
   panoptest run cited by run id. The operator gave no further reason.
 - **Supersedes:** none
 
-### rr-868-r1-triage-1 — #868's first review: three guard refusals, and two declines
+### rr-868-r1-triage-1 — #868's first review: two guard refusals, the base named, and two declines
 
 - **Date:** 2026-11-18
 - **Decided by:** arbiter; the operator approved the three changes to the guard's behaviour
@@ -44,10 +45,11 @@
   in this PR, which are declined, and which change what the guard refuses?
 - **Decision:**
   - Fixed, changing what the guard refuses, with the operator's approval: a signing path reached through a
-    symlinked leading directory in the work tree is refused, naming that directory; a signing path that is not
-    a regular file at the base is refused by name; and the work tree's executable bit is read as git records
-    it, from the owner's bit, not by asking whether this user may execute the file.
-  - Fixed without a change in behaviour: two PASS conditions that could never decide anything are removed; the
+    symlinked leading directory in the work tree is refused, naming that directory; and the work tree's
+    executable bit is read from the owner's bit, not by asking whether this user may execute the file.
+  - Fixed without a change in what is refused: a signing path that is not a regular file at the base, which
+    the old guard already refused through the work tree, is refused by name, once, with the three states in
+    agreement; two PASS conditions that could never decide anything are removed; the
     approved-transition comment and the phone README name the mode as well as the blob. The PASS lines keep
     "byte-unchanged", and the normative headlines are unchanged.
   - Restored: t9/56's `Blocking: Gate RELEASE` line, which the close had dropped.
@@ -58,3 +60,25 @@
 - **Why:** the symlinked-directory finding contradicted the cleared claim that the work tree is never read through a link,
   and the others are a latent inconsistency, a mismatch with git's own rule, and record and wording fixes.
 - **Supersedes:** none
+
+### rr-arb12-answer-1 — #868's delta review: an approved repair passes, and the bit follows core.fileMode
+
+- **Date:** 2026-11-19
+- **Decided by:** operator; one must-fail harness case added by the arbiter
+- **Status:** in force
+- **Question:** #868's delta review found that the first review's base refusal also refused every repair of
+  that base, approved or not, and that the work tree's executable bit was read where git would ignore it
+  (core.fileMode false). Should the guard change either?
+- **Decision:**
+  - A signing path that is not a regular file at the base is refused by name only while some state still holds
+    that entry. A state holding a regular file is judged against 100644, so a repair passes only as a listed,
+    approved transition from the base's blob, held by its commit. An unapproved repair is still refused, as not
+    an approved transition.
+  - When core.fileMode is false, the work tree's regular file takes the mode git would record: the index
+    entry's regular mode, else 100644. Otherwise it takes the owner's bit, as before.
+  - The harness gains a must-pass case for each (an approved repair; core.fileMode false with a work-tree-only
+    executable bit) and a must-fail case, an unapproved repair (the arbiter's addition), each shown to miss on
+    the previous guard.
+- **Why:** the delta review: the guard refused its own fix, and it refused a bit that can never reach a commit,
+  since `git add` keeps the index's mode when core.fileMode is false.
+- **Supersedes:** none; it narrows rr-868-r1-triage-1's base refusal.
