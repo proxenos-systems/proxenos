@@ -24,10 +24,11 @@
 #      in a commit message. Each path is judged in three states, the commit
 #      (HEAD), the index and the work tree (read by lstat, never through a
 #      link, the path's own or a leading directory's; the executable bit is
-#      the owner's, as git records it, read from the file so core.fileMode
-#      cannot hide it), and so is the cited commit's entry: a symlink, a mode
-#      change or anything that is not a regular file is refused by name, and
-#      so is a signing path that is not a regular file at the base
+#      the one git would record, under the checkout's core.fileMode), and so
+#      is the cited commit's entry: a symlink, a mode change or anything that
+#      is not a regular file is refused by name, and so is a signing path
+#      that is not a regular file at the base while any state still holds
+#      it (a repair passes only as a listed transition)
 #      (owed/release-readiness/t9/56).
 #      (The count is interpolated from the array at run time; it has drifted
 #      in prose three times, so it is never written out here.)
@@ -114,9 +115,10 @@ SIGNING_FILES=(
 # approved: `<path> <blob at the base> <blob after> <commit holding the blob
 # after>`. A changed signing file passes only when its exact (base blob, new
 # blob) pair is listed AND the cited commit (a full 40-hex commit id) holds
-# that new blob at that path as a regular file in the base's mode (check 3
-# also refuses a symlink, a mode change or any other non-regular entry, in the
-# commit, the index or the work tree);
+# that new blob at that path as a regular file in the base's mode, or 100644
+# when the base's entry is not a regular file (check 3 also refuses a
+# symlink, a mode change or any other non-regular entry, in the commit, the
+# index or the work tree);
 # any other byte still FAILs, and a listed pair whose base blob is gone simply
 # never matches again. Adding an entry is reviewed like editing SIGNING_FILES.
 # A deletion cannot be listed (there is no new blob to hold): removing a
@@ -336,10 +338,13 @@ index_entry() {   # <path>: one stage-0 entry at exactly that path, or not singl
 }
 # The work tree is read by lstat, and no link is followed: each leading
 # directory below the repository root is checked first (a symlinked one is
-# refused as `dirlink <dir>`), then the path itself. The executable bit is the
-# owner's (S_IXUSR), read with `find -perm -u+x`, the bit git records as 100755;
-# not `test -x`, which asks whether this user may execute it.
-worktree_entry() {   # <path>, repo-relative
+# refused as `dirlink <dir>`), then the path itself. A regular file's mode is
+# the one `git add` would record. Under core.fileMode=false git ignores the
+# work tree's bit and keeps the index entry's regular mode, else 100644, so
+# that is what is read. Otherwise it is the owner's bit (S_IXUSR), read with
+# `find -perm -u+x`, not `test -x`, which asks whether this user may execute
+# it.
+worktree_entry() {   # <path>, repo-relative; <the index entry's mode>
   local rest="$1" dir="" comp x
   while [ "${rest#*/}" != "$rest" ]; do
     comp="${rest%%/*}"
@@ -349,8 +354,15 @@ worktree_entry() {   # <path>, repo-relative
   done
   if [ -L "$1" ]; then echo "120000 -"
   elif [ -f "$1" ]; then
-    x="$(find "$1" -prune -perm -u+x)" || return 1
-    if [ -n "$x" ]; then printf '100755 '; else printf '100644 '; fi
+    if [ "$file_mode" = false ]; then
+      case "$2" in
+        100644|100755) printf '%s ' "$2" ;;
+        *) printf '100644 ' ;;
+      esac
+    else
+      x="$(find "$1" -prune -perm -u+x)" || return 1
+      if [ -n "$x" ]; then printf '100755 '; else printf '100644 '; fi
+    fi
     git hash-object "$1" || return 1
   elif [ -d "$1" ]; then echo "040000 -"
   elif [ -e "$1" ]; then echo "other -"
@@ -429,34 +441,48 @@ if ! git rev-parse --verify --quiet "$BASE_REF" >/dev/null; then
   bad "base ref '$BASE_REF' not found — pass one explicitly"
 else
   merge_base="$(git merge-base HEAD "$BASE_REF")"
+  # git's own policy for the work tree's executable bit. Unset (exit 1) is
+  # git's default, true; any other failure stops the script.
+  file_mode="$(git config --type=bool --get core.fileMode)" || {
+    [ $? -eq 1 ] || exit 1
+    file_mode=true
+  }
   refusals=()
   unapproved=()
   approved_seen=()
   # Every listed path, not only those a diff names: the judgement does not
-  # rest on `git diff` or on core.fileMode.
+  # rest on `git diff`.
   for f in "${SIGNING_FILES[@]}"; do
     # Plain assignments, never `read <<<"$(…)"`: a failing helper stops the
     # script here rather than look like an absent path.
     e="$(tree_entry "$merge_base" "$f")"
     read -r base_mode base_blob <<<"$e"
-    # A signing path is a regular file; one that is not at the base is
-    # already a breach, refused by name here, never judged per state.
+    # A signing path is a regular file. One that is not at the base is
+    # already a breach: a state still holding that entry's mode is
+    # unrepaired, and any unrepaired state refuses the base once, by name.
+    # Every other state is judged, against 100644, so a repair passes only
+    # as a listed transition from the base's blob.
+    base_regular=true
     case "$base_mode" in
       100644|100755) want_mode="$base_mode" ;;
       none) want_mode=100644 ;;
-      *)
-        refusals+=("$f: not a regular file at the base ($base_mode)")
-        continue ;;
+      *) want_mode=100644; base_regular=false ;;
     esac
+    unrepaired=false
     e="$(tree_entry HEAD "$f")"
     read -r m b <<<"$e"
-    judge_entry "the commit (HEAD)" "$m" "$b"
+    if [ "$base_regular" = false ] && [ "$m" = "$base_mode" ]; then unrepaired=true
+    else judge_entry "the commit (HEAD)" "$m" "$b"; fi
     e="$(index_entry "$f")"
     read -r m b <<<"$e"
-    judge_entry "the index" "$m" "$b"
-    e="$(worktree_entry "$f")"
+    index_mode="$m"
+    if [ "$base_regular" = false ] && [ "$m" = "$base_mode" ]; then unrepaired=true
+    else judge_entry "the index" "$m" "$b"; fi
+    e="$(worktree_entry "$f" "$index_mode")"
     read -r m b <<<"$e"
-    judge_entry "the work tree" "$m" "$b"
+    if [ "$base_regular" = false ] && [ "$m" = "$base_mode" ]; then unrepaired=true
+    else judge_entry "the work tree" "$m" "$b"; fi
+    [ "$unrepaired" = false ] || refusals+=("$f: not a regular file at the base ($base_mode)")
   done
   approved="${#approved_seen[@]}"
   if [ "${#refusals[@]}" -eq 0 ] && [ "$approved" -eq 0 ]; then

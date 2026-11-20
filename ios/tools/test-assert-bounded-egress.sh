@@ -33,10 +33,15 @@
 # over the regular file, the one case of the not-a-regular-file arm (an
 # unmerged index entry, its other form, is read, not pinned). M74 makes a
 # LEADING directory of the signing paths a symlink in the work tree alone;
-# M75 commits a symlink at a signing path on the base itself. The symlink
-# cases point at ios/tools/ce-approved.bytes (M75: ios/tools/rs.bytes, a
-# copy; M74: ios/ProxenosRoot.real, the moved directory), which exist only in
-# the fixture repository, never in the real tree.
+# M75 commits a symlink at a signing path on the base itself, and M76 repairs
+# that base on a branch with no approved transition listed. Two must-pass
+# cases hold the other direction: P10 is M76's repair listed as an approved
+# transition, held by its commit; P11 sets core.fileMode=false and makes a
+# signing file executable in the work tree alone, a bit git would not
+# record. The symlink cases point at ios/tools/ce-approved.bytes (M75, M76
+# and P10: ios/tools/rs.bytes, a copy; M74: ios/ProxenosRoot.real, the moved
+# directory), which exist only in the fixture repository, never in the real
+# tree.
 #
 # Then M0, the instrument's own proof: against a copy of the script whose
 # check 3 (then 4, 5 and 6) can only PASS, EVERY case targeting that check must
@@ -271,8 +276,12 @@ m73() {
 }
 # A leading directory as a symlink, in the work tree only: ios/ProxenosRoot
 # moves aside and a relative symlink takes its place. Every byte is
-# unchanged and HEAD and the index are untouched; the other checks' walks
-# start at the app directory, below the link, so they still reach every file.
+# unchanged and HEAD and the index are untouched. The other checks' Swift
+# walks start at the app directory, below the link, so they still reach every
+# Swift file; check 2's plist count (`find ios/ProxenosRoot`) starts AT the
+# link and does not descend through it, so it counts none, the same as the
+# real tree's count today (check 2's grep arm names the link on its command
+# line and does follow it; owed/release-readiness/t9/81).
 m74() {
   mv ios/ProxenosRoot ios/ProxenosRoot.real \
     && ln -s ProxenosRoot.real ios/ProxenosRoot
@@ -286,6 +295,29 @@ m75() {
     && git add "$APP/RootSigner.swift" ios/tools/rs.bytes \
     && fx_commit "a symlink at a signing path, on the base"
 }
+# M75's base, repaired on a branch: the regular file put back from its copy
+# and committed. M76 lists nothing for it; P10 lists that transition (the
+# base's link blob to the regular blob), held by the repair commit.
+m76() {
+  m75 \
+    && git checkout -q -b repair \
+    && rm "$APP/RootSigner.swift" \
+    && cp ios/tools/rs.bytes "$APP/RootSigner.swift" \
+    && git add "$APP/RootSigner.swift" \
+    && fx_commit "the signing path repaired"
+}
+p10() {
+  local from to commit
+  m76 \
+    && from="$(git rev-parse "main:$APP/RootSigner.swift")" \
+    && to="$(git rev-parse "HEAD:$APP/RootSigner.swift")" \
+    && commit="$(git rev-parse HEAD)" || return 1
+  list_approved "$APP/RootSigner.swift $from $to $commit"
+}
+# A checkout git marked core.fileMode=false: the work tree's executable bit
+# is one git ignores (`git add` keeps the index's mode), so it changes no
+# entry git would record.
+p11() { git config core.fileMode false && chmod +x "$CE"; }
 m38() { edit "$APP/RootSigner.swift" '{ print } END { print "// an unapproved edit" }'; }
 m39() { ce_approved && edit "$CE" '{ print } END { print "// one byte past the approval" }'; }
 m40() { ce_approved "$(git rev-parse "main:$APP/RootSigner.swift")"; }
@@ -362,6 +394,8 @@ PASS_CASES=(
   "P7|p7|an argument label after a subscript, handlers[0](label: x)|$PASS6"
   "P8|p8|a .linkColor identifier|$PASS6"
   "P9|p9|a generic constraint, <T: View>|$PASS6"
+  "P10|p10|a non-regular base entry repaired, the repair listed as an approved transition, held by its commit|PASS  approved signing-file transition: $APP/RootSigner.swift "
+  "P11|p11|core.fileMode=false, a signing file made executable in the work tree alone|PASS  the 9 ceremony/signing files are byte-unchanged vs main ("
 )
 
 # id | mutation | target FAIL line | reason note (a substring) | description
@@ -424,6 +458,7 @@ CASES=(
   "M73|m73|$FAIL3|CeremonyEngine.swift: not a regular file in the index (160000)|a gitlink staged over the regular file"
   "M74|m74|$FAIL3|CeremonyEngine.swift: its directory ios/ProxenosRoot is a symlink in the work tree|a leading directory of the signing paths symlinked in the work tree"
   "M75|m75|$FAIL3|RootSigner.swift: not a regular file at the base (120000)|a symlink at a signing path committed on the base"
+  "M76|m76|$FAIL3|not an approved transition|a non-regular base entry repaired with no approved transition listed"
   "M47|m47|$FAIL6|hand-off sites in SubscriptionView.swift (the two policy links), found 3|a third Link in SubscriptionView.swift"
   "M48|m48|$FAIL6|is not a Link to a pinned policy URL|a policy link moved from /terms/ to /tos/"
   "M49|m49|$FAIL6|outside SubscriptionView.swift: ContentView.swift:|a Link in ContentView.swift"
