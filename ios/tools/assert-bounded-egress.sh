@@ -338,7 +338,10 @@ index_entry() {   # <path>: one stage-0 entry at exactly that path, or not singl
 }
 # The work tree is read by lstat, and no link is followed: each leading
 # directory below the repository root is checked first (a symlinked one is
-# refused as `dirlink <dir>`), then the path itself. A regular file's mode is
+# refused as `dirlink <dir>`), then the path itself. A symlink's blob is its
+# target text, as git stores it (`git hash-object <path>` would follow the
+# link); a target ending in a newline loses it here and reads as changed,
+# which fails toward a refusal. A regular file's mode is
 # the one `git add` would record. Under core.fileMode=false git ignores the
 # work tree's bit and keeps the index entry's regular mode, else 100644, so
 # that is what is read. Otherwise it is the owner's bit (S_IXUSR), read with
@@ -352,7 +355,10 @@ worktree_entry() {   # <path>, repo-relative; <the index entry's mode>
     dir="${dir:+$dir/}$comp"
     if [ -L "$dir" ]; then echo "dirlink $dir"; return 0; fi
   done
-  if [ -L "$1" ]; then echo "120000 -"
+  if [ -L "$1" ]; then
+    x="$(readlink "$1")" || return 1
+    printf '120000 '
+    printf '%s' "$x" | git hash-object --stdin || return 1
   elif [ -f "$1" ]; then
     if [ "$file_mode" = false ]; then
       case "$2" in
@@ -459,9 +465,11 @@ else
     read -r base_mode base_blob <<<"$e"
     # A signing path is a regular file. One that is not at the base is
     # already a breach: a state still holding that entry's mode is
-    # unrepaired, and any unrepaired state refuses the base once, by name.
-    # Every other state is judged, against 100644, so a repair passes only
-    # as a listed transition from the base's blob.
+    # unrepaired, and any unrepaired state refuses the base once, by name;
+    # one whose blob also differs from the base's (a retargeted symlink, a
+    # moved gitlink) is named as that change too. Every other state is
+    # judged, against 100644, so a repair passes only as a listed
+    # transition from the base's blob.
     base_regular=true
     case "$base_mode" in
       100644|100755) want_mode="$base_mode" ;;
@@ -471,16 +479,25 @@ else
     unrepaired=false
     e="$(tree_entry HEAD "$f")"
     read -r m b <<<"$e"
-    if [ "$base_regular" = false ] && [ "$m" = "$base_mode" ]; then unrepaired=true
+    if [ "$base_regular" = false ] && [ "$m" = "$base_mode" ]; then
+      unrepaired=true
+      [ "$b" = - ] || [ "$b" = "$base_blob" ] \
+        || refusals+=("$f: the base's non-regular entry ($base_mode) changed in the commit (HEAD): ${base_blob:0:12} -> ${b:0:12}")
     else judge_entry "the commit (HEAD)" "$m" "$b"; fi
     e="$(index_entry "$f")"
     read -r m b <<<"$e"
     index_mode="$m"
-    if [ "$base_regular" = false ] && [ "$m" = "$base_mode" ]; then unrepaired=true
+    if [ "$base_regular" = false ] && [ "$m" = "$base_mode" ]; then
+      unrepaired=true
+      [ "$b" = - ] || [ "$b" = "$base_blob" ] \
+        || refusals+=("$f: the base's non-regular entry ($base_mode) changed in the index: ${base_blob:0:12} -> ${b:0:12}")
     else judge_entry "the index" "$m" "$b"; fi
     e="$(worktree_entry "$f" "$index_mode")"
     read -r m b <<<"$e"
-    if [ "$base_regular" = false ] && [ "$m" = "$base_mode" ]; then unrepaired=true
+    if [ "$base_regular" = false ] && [ "$m" = "$base_mode" ]; then
+      unrepaired=true
+      [ "$b" = - ] || [ "$b" = "$base_blob" ] \
+        || refusals+=("$f: the base's non-regular entry ($base_mode) changed in the work tree: ${base_blob:0:12} -> ${b:0:12}")
     else judge_entry "the work tree" "$m" "$b"; fi
     [ "$unrepaired" = false ] || refusals+=("$f: not a regular file at the base ($base_mode)")
   done

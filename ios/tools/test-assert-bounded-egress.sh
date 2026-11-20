@@ -34,14 +34,16 @@
 # unmerged index entry, its other form, is read, not pinned). M74 makes a
 # LEADING directory of the signing paths a symlink in the work tree alone;
 # M75 commits a symlink at a signing path on the base itself, and M76 repairs
-# that base on a branch with no approved transition listed. Two must-pass
+# that base on a branch with no approved transition listed; M77-M79 retarget
+# that base's symlink in one state each (the commit, the index, the work
+# tree), a change named apart from the unrepaired base. Two must-pass
 # cases hold the other direction: P10 is M76's repair listed as an approved
 # transition, held by its commit; P11 sets core.fileMode=false and makes a
 # signing file executable in the work tree alone, a bit git would not
 # record. The symlink cases point at ios/tools/ce-approved.bytes (M75, M76
-# and P10: ios/tools/rs.bytes, a copy; M74: ios/ProxenosRoot.real, the moved
-# directory), which exist only in the fixture repository, never in the real
-# tree.
+# and P10: ios/tools/rs.bytes, a copy; M77-M79: ios/tools/rs2.bytes, a second
+# copy; M74: ios/ProxenosRoot.real, the moved directory), which exist only in
+# the fixture repository, never in the real tree.
 #
 # Then M0, the instrument's own proof: against a copy of the script whose
 # check 3 (then 4, 5 and 6) can only PASS, EVERY case targeting that check must
@@ -112,6 +114,9 @@ make_fixture() {
   cp "$SCRIPT" "$fx/ios/tools/assert-bounded-egress.sh"
   git -C "$fx" init -q
   git -C "$fx" symbolic-ref HEAD refs/heads/main
+  # Pinned, not probed: M71 needs git to honour the work tree's bit, and P11
+  # sets it false on purpose.
+  git -C "$fx" config core.fileMode true
   git -C "$fx" add -A
   git -C "$fx" -c user.name=harness -c user.email=harness@invalid \
     -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q -m fixture
@@ -305,6 +310,29 @@ m76() {
     && git add "$APP/RootSigner.swift" \
     && fx_commit "the signing path repaired"
 }
+# M75's base symlink retargeted to a second copy of its bytes: committed
+# (M77), staged alone (M78), or in the work tree alone (M79). The verdict was
+# already FAIL; these pin that the change is named, not folded into the
+# unrepaired base.
+retarget_rs() {
+  cp ios/tools/rs.bytes ios/tools/rs2.bytes \
+    && rm "$APP/RootSigner.swift" \
+    && ln -s ../../tools/rs2.bytes "$APP/RootSigner.swift"
+}
+m77() {
+  m75 \
+    && git checkout -q -b retarget \
+    && retarget_rs \
+    && git add "$APP/RootSigner.swift" ios/tools/rs2.bytes \
+    && fx_commit "the base's symlink retargeted"
+}
+m78() {
+  local blob
+  m75 \
+    && blob="$(printf '%s' ../../tools/rs2.bytes | git hash-object -w --stdin)" \
+    && git update-index --cacheinfo "120000,$blob,$APP/RootSigner.swift"
+}
+m79() { m75 && retarget_rs; }
 p10() {
   local from to commit
   m76 \
@@ -394,7 +422,7 @@ PASS_CASES=(
   "P8|p8|a .linkColor identifier|$PASS6"
   "P9|p9|a generic constraint, <T: View>|$PASS6"
   "P10|p10|a non-regular base entry repaired, the repair listed as an approved transition, held by its commit|PASS  approved signing-file transition: $APP/RootSigner.swift "
-  "P11|p11|core.fileMode=false, a signing file made executable in the work tree alone|PASS  the 9 ceremony/signing files are byte-unchanged vs main ("
+  "P11|p11|core.fileMode=false, a signing file made executable in the work tree alone|ceremony/signing files are byte-unchanged vs main ("
 )
 
 # id | mutation | target FAIL line | reason note (a substring) | description
@@ -458,6 +486,9 @@ CASES=(
   "M74|m74|$FAIL3|CeremonyEngine.swift: its directory ios/ProxenosRoot is a symlink in the work tree|a leading directory of the signing paths symlinked in the work tree"
   "M75|m75|$FAIL3|RootSigner.swift: not a regular file at the base (120000)|a symlink at a signing path committed on the base"
   "M76|m76|$FAIL3|not an approved transition|a non-regular base entry repaired with no approved transition listed"
+  "M77|m77|$FAIL3|RootSigner.swift: the base's non-regular entry (120000) changed in the commit (HEAD)|the base's symlink retargeted and committed"
+  "M78|m78|$FAIL3|RootSigner.swift: the base's non-regular entry (120000) changed in the index|the base's symlink retargeted in the index alone"
+  "M79|m79|$FAIL3|RootSigner.swift: the base's non-regular entry (120000) changed in the work tree|the base's symlink retargeted in the work tree alone"
   "M47|m47|$FAIL6|hand-off sites in SubscriptionView.swift (the two policy links), found 3|a third Link in SubscriptionView.swift"
   "M48|m48|$FAIL6|is not a Link to a pinned policy URL|a policy link moved from /terms/ to /tos/"
   "M49|m49|$FAIL6|outside SubscriptionView.swift: ContentView.swift:|a Link in ContentView.swift"
