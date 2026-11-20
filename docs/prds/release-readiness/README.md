@@ -299,7 +299,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | Id | Track | Owner document | Gate | Size | Closes or carries |
 |---|---|---|---|---|---|
 | T1+T2 | Apple-team cutover + the beta ring | this PRD, §The beta ring and the cutover | BETA | ~9 sessions + 4 OP windows | 0041 (§1), 0057, 0061, 0067, 0071, 0093, 0130, 0157, 0197; ASC key rotation; `release.yml`'s first real run |
-| T3 | ux-phone (Proxenos Root) | this PRD (pass 1); [the UX PRD](ux.md) (pass 2) | BETA (pass 1) | M + M | 0131's membership-line `not_after`; duplicated copy; pass 2: 0062, 0173 (0068's phone half moved to a later branding pass, ruled 2026-10-12) |
+| T3 | ux-phone (Proxenos Root) | this PRD (pass 1); [the UX PRD](ux.md) (pass 2) | BETA (pass 1) | M + M | 0131's membership-line `not_after`; duplicated copy; pass 2: 0062, 0173 (0068's phone half moved to a later branding pass, ruled 2026-10-12); its owed items file under T14, `owed/release-readiness/t14/` |
 | T4 | ux-desktop (the Tauri app) | [the UX PRD](ux.md) (opened 2026-10-12) | RELEASE | M × 3 | 0065, 0141, 0142, 0213 (the key-centred view); one tier vocabulary; 0068 moved to a later branding pass (ruled 2026-10-12) |
 | T5 | factor-xplat → gortyn/phase-7 | its PRD (S0) | RELEASE | ~8 sessions | 0063's role 3; ADR 0034's amendment |
 | T6 | windows-parity → gortyn/phase-8 (gortyn/8.0–8.4, the close at 8.5), then a successor phase | its PRD (S0) | RELEASE (gortyn/phase-8) | ~6 sessions; the successor after the release | 0154, 0082; 0090 in the successor; `owed/release-readiness/t6/01` (a least-privilege HCS helper account, no gate, filed 2026-10-20) |
@@ -310,6 +310,7 @@ three, L phase-sized with its own PRD. OP = an attended operator step.
 | T11 | hygiene and the decision re-check | this PRD, §T11; [its PRD](t11-decision-recheck.md) | — (D1 open: whether Ruling 0 and the one-way rulings gate RELEASE) | S + M (operator rulings) | `future/` closures; ADR statuses (0022, 0038, 0034's body); Ruling 0, what `1.0.0` freezes; a ruling on each REVISIT and STALE-TEXT ADR; `owed/release-readiness/t11/01` (Firecracker destroy's check-then-kill window, owned by T7, filed 2026-10-25) |
 | T12 | store-release | this PRD, §T12 | RELEASE | M (OP-heavy) | the production App Store submission |
 | T13 | Appendix B RELEASE batches | this PRD, Appendix B | RELEASE | one session per batch | 0150, 0155's AVF and HCS arms, 0156 (audit attribution); 0112, 0158 (egress); 0129 (the SSH door); 0214 (refusal legibility); 0073 (the sandbox lifecycle, after the ownership ruling); 0159 (seccomp); 0194 (the endpoint); 0056, 0102 (the grant plane); 0268 (the recipe identity, with the recipe-change audit and the allowed-kinds list); `owed/release-readiness/t13/02` (the mesh reconnects after a network move) |
+| T14 | the phone app (LLM Root) and its ceremonies | this PRD, §T14 | per item | — | `owed/release-readiness/t14/`: every phone owed item filed from 2026-11-17 on, UX or not; items filed earlier keep their numbers |
 
 ### Rulings taken 2026-10-05
 
@@ -1229,6 +1230,15 @@ Swift file is `AGPL-3.0-only`, and the licensing S3 session's Apple counsel
 group must answer before submission; the real-money
 refund-before-first-bind arm, which is the definitive proof BETA-3 may leave
 NOT PROVEN.
+
+## T14 — the phone app (LLM Root) and its ceremonies
+
+The owning track for the phone app's owed items: its screens, the requests it
+imports and composes, and the ceremonies it signs. Every new phone item is
+filed in `owed/release-readiness/t14/`, whether or not it is UX, so nobody
+has to judge UX or not at filing. T3 keeps its two UX passes as work; its owed
+items file here. Items filed under t9 or t13 before 2026-11-17 keep their dirs
+and numbers. Gate: per item, on each item's Blocking line.
 
 ## Alternatives considered
 
