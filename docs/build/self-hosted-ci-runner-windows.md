@@ -99,7 +99,7 @@ gap: before this lane, no Windows test had ever executed in CI.
   frigg/fulla trust-domain argument, producer separation unchanged.
 - **Bootstrap assertions every self-hosted run**
   (`scripts/runner-bootstrap-assert-windows.ps1`, §4.4/§3.3): platform
-  pins (AMD64, build 26200), rustup channel vs `rust-toolchain.toml`,
+  pins (AMD64, build 26300), rustup channel vs `rust-toolchain.toml`,
   MSVC link.exe, protoc floor, the three z3 artifacts +
   `Z3_SYS_Z3_HEADER`, cargo-nextest/git/bash, vmcompute posture, disk
   floors, fail-closed credential ABSENCE rooted in the protected Network
@@ -232,9 +232,9 @@ distinguished the two.
   shared with fulla.
 - **One runner serializes** PR windows jobs the hosted pool ran in
   parallel — measured at flip; the variable is the rollback.
-- **OS drift is loud, not absorbed**: the build-number pin (26200) fails
-  the lane on a feature update; a deliberate upgrade bumps the pin in the
-  same change.
+- **OS drift is loud, not absorbed**: the build-number pin (26300) fails
+  the lane when the box reports another build; a deliberate upgrade bumps the
+  pin in the same change.
 - **Wi-Fi addressing**: the UniFi .26 reservation tracks the Wi-Fi MAC;
   a wired move re-reserves against the Ethernet MAC
   (`04-42-1A-F0-AD-98`, recorded in the homelab-iac DNS comment).
