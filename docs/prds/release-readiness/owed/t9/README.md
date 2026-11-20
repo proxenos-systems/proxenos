@@ -166,7 +166,7 @@
 
 **[81](./81-the-bounded-egress-guards-plist-count-stops-at-a-symlinked-app-directory.md)** the bounded-egress guard's plist count stops at a symlinked app directory — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/82: unfiled -->
+**[82](./82-the-bounded-egress-guards-naming-and-p11s-pin-have-three-limits.md)** the bounded-egress guard's naming and P11's pin have three limits — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/83: unfiled -->
 

@@ -1,6 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
 | rr-invariants-4580-1 | 2026-11-20 | Operator: invariants.md says the ceremony and signing paths are proven byte-unchanged from each path's entry (mode and blob) in the commit, the index and the work tree, where it said by diff; the rest of the bullet is unchanged. Supersedes rr-t9-23-13 in part. [§](#rr-invariants-4580-1--the-signing-paths-are-proven-from-their-tree-entries) |
+| rr-868-delta4-triage-1 | 2026-11-20 | Operator, on the arbiter's triage: #868's fourth review is answered by a comment-only commit to the guard and its harness, and the three limits that need code (P11's anchor, the exact symlink-target read, the directory base's state-dependent naming) are filed as owed t9/82; t9/56's Fixed line stands. [§](#rr-868-delta4-triage-1--868s-fourth-review-the-comments-are-corrected-and-three-limits-are-owed) |
 | rr-868-round3-fix-1 | 2026-11-20 | Operator, on the arbiter's terms: #868's third review is answered in the PR. On a signing path that is not a regular file at the base, the guard also names a state whose entry changed, and the verdict stays a failure; three must-fail cases pin it, the harness drops a count and sets its fixture's core.fileMode, and one refactor finding is declined. [§](#rr-868-round3-fix-1--868s-third-review-a-changed-non-regular-base-entry-is-named) |
 | rr-arb12-answer-1 | 2026-11-19 | Operator: #868's delta review is answered by letting a listed, approved repair of a signing path that is not a regular file at the base pass (an unapproved repair is still refused), and by reading the work tree's executable bit under the checkout's core.fileMode, as git records it. [§](#rr-arb12-answer-1--868s-delta-review-an-approved-repair-passes-and-the-bit-follows-corefilemode) |
 | rr-868-r1-triage-1 | 2026-11-18 | Arbiter, with the operator's approval of the guard's behaviour: #868's first review is answered by refusing a signing path reached through a symlinked leading directory in the work tree and reading the work tree's executable bit from the owner's bit; a signing path that is not a regular file at the base, already refused, is now refused by name, once; the bytes-only wording is corrected in the guard's comments and the phone README while the PASS lines keep "byte-unchanged"; two findings are declined, and t9/56's Blocking line is restored. [§](#rr-868-r1-triage-1--868s-first-review-two-guard-refusals-the-base-named-and-two-declines) |
@@ -102,6 +103,24 @@
   - One refactor finding is declined.
   - One further delta review follows.
 - **Why:** the third review: a refusal that names the change tells a reviewer what the guard saw.
+- **Supersedes:** none
+
+### rr-868-delta4-triage-1 — #868's fourth review: the comments are corrected and three limits are owed
+
+- **Date:** 2026-11-20
+- **Decided by:** operator; the arbiter triaged
+- **Status:** in force
+- **Question:** #868's fourth review found that P11's must line has no anchor, that the guard's comment stated only
+  one way a symlink target's trailing newlines read, that the harness header said M78's link target exists in the
+  fixture, and that the guard's comment did not say where a moved gitlink is named; it also asked that t9/56's Fixed
+  line name the comment-only commit 6b3f1d4f. How is it answered?
+- **Decision:**
+  - A comment-only commit corrects the guard's two comments and the harness header.
+  - The three limits a fix would need code for (P11's anchor, the exact read of a symlink target, the
+    state-dependent naming for a directory base) are filed as owed t9/82.
+  - t9/56's Fixed line stands: its commit list names the commits that change executable lines.
+- **Why:** the arbiter's triage: none of the three limits changes a verdict of the guard, and each code fix would
+  need its own proof run; the comments could be corrected at once.
 - **Supersedes:** none
 
 ### rr-invariants-4580-1 — the signing paths are proven from their tree entries
