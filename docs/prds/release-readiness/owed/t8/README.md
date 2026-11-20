@@ -19,7 +19,7 @@
 
 **[08](./08-a-seat-whose-clock-runs-ahead-may-step-its-tier-expiry-back.md)** a seat whose clock runs ahead may step its relay tier expiry back at each refresh — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t8/09: unfiled -->
+**[09](./09-off-lan-mesh-legs-took-the-relay-on-both-networks-measured-2026-11-16.md)** Off-LAN mesh legs took the relay on both networks measured 2026-11-16 — Owed · defect · minor · cost.
 
 <!-- owed/release-readiness/t8/10: unfiled -->
 
