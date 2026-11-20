@@ -21,12 +21,12 @@ included). So any main-ref job that executes package code — a
 dependency's build script or install script, svelte-check, a vite build, a test — can plant an
 entry another job later restores and executes.
 
-The advisories lane no longer runs package code (operator ruling 2026-10-21): every install
-passes `--ignore-scripts` (measured on bun 1.4.2, pinned in `scripts/advisories/autofix-table.sh`),
-there is no check or build there, and setup-bun's cache is off in both of its jobs. This item is the
-same exposure in the jobs outside that lane: ci.yml's `push: [main]` and merge-queue runs execute
-locked, reviewed dependencies' code, so the exposure there is "a reviewed dependency turns out to be
-malicious", not "a fresh release".
+The advisories lane no longer runs package code (operator ruling 2026-10-21): every install passes
+`--ignore-scripts` (measured on bun 1.4.4, 2026-11-17; also held on 1.4.2; pinned in
+`scripts/advisories/autofix-table.sh`), there is no check or build there, and setup-bun's cache is
+off in both of its jobs. This item is the same exposure in the jobs outside that lane: ci.yml's
+`push: [main]` and merge-queue runs execute locked, reviewed dependencies' code, so the exposure
+there is "a reviewed dependency turns out to be malicious", not "a fresh release".
 
 ## Bounds
 

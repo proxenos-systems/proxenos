@@ -158,9 +158,9 @@
 
 <!-- owed/release-readiness/t9/77: unfiled -->
 
-<!-- owed/release-readiness/t9/78: unfiled -->
+**[78](./78-the-firecracker-share-test-checks-bun-s-bin-with-x-only.md)** the Firecracker share test checks bun's `.bin` with `-x` only — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t9/79: unfiled -->
+**[79](./79-the-1-4-4-windows-guest-has-not-booted-on-hcs.md)** the Bun 1.4.4 Windows guest has not booted on HCS — Owed · defect · medium · cost.
 
 <!-- owed/release-readiness/t9/80: unfiled -->
 

@@ -3357,11 +3357,15 @@ async fn live_vm_oom_classified_memory_limit_exceeded() {
 /// root-escaping targets still refuse; `mknod` still refused). npm — whose
 /// `node_modules/.bin` entries are contained relative links — now installs
 /// cleanly on a share (the SUPPORTED path). bun's `file:`-dependency install
-/// still does not yield a usable `.bin` on the share, for a bun-specific
-/// reason: its `.bin` target is ALSO relative-contained (the mechanism arm
-/// shows it, so the containment policy is NOT what refuses it) yet its install
-/// reports "Failed to install"; this test RECORDS that divergence rather than
-/// chasing it. The old blanket-failure lines are git history, not current
+/// did not yield a usable `.bin` on the share when this was first measured
+/// (2026-07-21, bun 1.3.14), for a bun-specific reason: its `.bin` target is
+/// ALSO relative-contained (the mechanism arm shows it, so the containment
+/// policy was NOT what refused it) yet its install reported "Failed to
+/// install". That pin (ABSENT) held on the 1.4.2 guest in PR #865's CI. On bun
+/// 1.4.4 (the guest images' bun since the 1.4.4 bump) bun reports the install
+/// complete and `-x` finds the `.bin`; the bun-installed bin is not run
+/// through the share. This test RECORDS the outcome rather than chasing why
+/// it changed. The old blanket-failure lines are git history, not current
 /// truth.
 ///
 /// Mounts BOTH a 9p share (/workspace) and a guest tmpfs (/scratch) so the
@@ -3535,8 +3539,9 @@ cp -r /workspace/probe-pkg /scratch/probe-pkg
 classify() {  # $1 = label, $2 = path
   # Print the symlink TARGET too: it shows both installers realize `.bin` as a
   # relative-contained link (so the containment policy admits both), which is
-  # what makes bun's separate share-install failure attributable to something
-  # OTHER than the symlink policy.
+  # what makes bun's separate share-install outcome (a failure when first
+  # measured, 2026-07-21) attributable to something OTHER than the symlink
+  # policy.
   if [ -L "$2" ]; then echo "$1: SYMLINK -> $(readlink "$2")"
   elif [ -f "$2" ]; then echo "$1: REGULAR (links=$(stat -c %h "$2"), $(head -c 24 "$2" | tr -d '\0' | tr '\n' ' '))"
   elif [ -e "$2" ]; then echo "$1: OTHER"
@@ -3566,9 +3571,12 @@ ls -la /scratch/bunapp/node_modules/.bin/ 2>&1 | head -5
     // npm is the supported installer on a share: it realizes both the package
     // link (for a path dep) and the `.bin` link with CONTAINED RELATIVE
     // targets, which the containment policy admits. bun's `file:`-dep install
-    // still fails on the share — but NOT because of the symlink policy (its
-    // `.bin` target is relative-contained too, per the mechanism arm); the
-    // cause is bun-specific and undiagnosed here. Recorded, not chased.
+    // failed on the share when first measured (2026-07-21, bun 1.3.14; the
+    // ABSENT pin was also seen on 1.4.2 in PR #865's CI) — but NOT because of
+    // the symlink policy (its `.bin` target is relative-contained too, per
+    // the mechanism arm); that cause was bun-specific and undiagnosed. On
+    // bun 1.4.4 bun reports the install complete and `-x` finds the `.bin`
+    // (the bin is not run through the share). Recorded, not chased.
     let outcome = r#"
 export HOME=/scratch/home; export TMPDIR=/scratch/tmp
 export PATH=/usr/local/bin:/usr/bin:/bin
@@ -3684,8 +3692,8 @@ echo "SHADOW-HOSTVIEW: source visible to host, node_modules is guest-private"
     // Mechanism (recorded on tmpfs, where nothing is refused): BOTH installers
     // realize `node_modules/.bin` entries as symlinks — which is why the
     // containment policy (not a blanket refusal) is what unblocks the case that
-    // works. The classify() lines carry the TARGET, so the npm-relative vs
-    // bun-absolute divergence is visible in the transcript.
+    // works. The classify() lines carry the TARGET, so both installers'
+    // relative-contained targets are visible in the transcript.
     let mech = out(&me_);
     assert!(
         mech.contains("NPM-BIN : SYMLINK"),
@@ -3715,16 +3723,23 @@ echo "SHADOW-HOSTVIEW: source visible to host, node_modules is guest-private"
     // The registry-shaped path is proven independently by the (a0) tarball
     // control above (`TARBALL-BINLINKS rc=0`) — extract + relative `.bin`.
     //
-    // bun is CHARACTERIZED, not required: its `file:`/path-dependency install
-    // yields no usable `.bin` on the share. This is NOT the containment policy
-    // (the mechanism arm shows bun's `.bin` target is relative-contained, like
-    // npm's) — it is a bun-specific share-install failure left undiagnosed
-    // here (npm is the supported installer). If a future bun succeeds it flips
-    // to USABLE and this record gets updated (not a silent regression).
+    // bun is CHARACTERIZED, not required. When first measured (2026-07-21,
+    // bun 1.3.14) its `file:`/path-dependency install yielded no usable
+    // `.bin` on the share (ABSENT), and the pin held on the 1.4.2 guest
+    // in PR #865's CI run. That was NOT the containment policy (the mechanism
+    // arm shows bun's `.bin` target is relative-contained, like npm's) — it
+    // was a bun-specific share-install failure left undiagnosed (npm is the
+    // supported installer). On bun 1.4.4 bun reports the install complete and
+    // `-x` finds the `.bin` (USABLE), so this record flipped, as it said a
+    // future bun would (CI run 44504943005, job 135497235716; the control,
+    // where the ABSENT pin passed, is job 135254340056). USABLE is the `-x`
+    // test only: the bin is NOT run through the share here, and why 1.4.4
+    // differs is not diagnosed.
     assert!(
-        oo.contains("BUN-SHARE-BIN: ABSENT"),
-        "recorded: bun's file:-dep install yields no usable .bin on the share; \
-         outcome was:\n{oo}"
+        oo.contains("BUN-SHARE-BIN: USABLE"),
+        "recorded: bun 1.4.4's file:-dep install leaves a .bin that passes -x \
+         on the share (ABSENT on bun 1.3.14 (2026-07-21) and on 1.4.2 (PR \
+         #865's CI)); outcome was:\n{oo}"
     );
 
     fx.backend

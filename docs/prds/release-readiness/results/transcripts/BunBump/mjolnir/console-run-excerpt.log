@@ -1,0 +1,194 @@
+# EXCERPT, not the full file: lines of mjolnir/console-run.log as read off mjolnir (see README.md for the read).
+# Each line is <line number in the full read>:<that line, byte for byte, CRLF kept>. Full read: 192 lines, 12419 bytes, sha256 6e79e1de4dd5a646d927106b006cd67341169f6382c01a1e1bdb57424f47bbd5, kept out of the tree.
+# Left out: line 43 only (a link-local IPv6 address, the end-state check's '< udp:<link-local>:546' entry); no line is altered.
+1:**********************
+2:Windows PowerShell transcript start
+3:Start time: 20261119112530
+4:Username: MJOLNIR\Dustin
+5:RunAs User: MJOLNIR\Dustin
+6:Configuration Name: 
+7:Machine: MJOLNIR (Microsoft Windows NT 10.0.26300.0)
+8:Host Application: C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile -ExecutionPolicy Bypass -File C:\Users\Public\proxenos-bun-bump\mjolnir-bunbump-console-v5.ps1
+9:Process ID: 36244
+10:PSVersion: 5.1.26100.9818
+11:PSEdition: Desktop
+12:PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.26100.9818
+13:BuildVersion: 10.0.26100.9818
+14:CLRVersion: 4.0.30319.42000
+15:WSManStackVersion: 3.0
+16:PSRemotingProtocolVersion: 2.3
+17:SerializationVersion: 1.1.0.1
+18:**********************
+19:created C:\Users\Public\proxenos-bun-bump-console as mjolnir\dustin
+20:whoami /groups (as printed above): 14 groups; Hyper-V Administrators present: True
+21:owner of the new folder: MJOLNIR\Dustin
+22:JOB OK: PID 36244 is in a KILL_ON_JOB_CLOSE job; children inherit it
+23:staged OK: src.zip ac427dda9992f518be70f8483b01dbee7876ed6d7fd87ac12d47069c7dde9974
+24:staged OK: guest\bzImage e224dcfb02e50c3ce23c186dea69bc37ed41ab4f21b27cc69e754d57fbf6a8fc
+25:staged OK: guest\rootdisk.vhdx d07e7a1779692be37fcaa62b557432a654927ff16417558eba07a525c62eac48
+26:start: 67 judged listeners; 26 udp endpoints >= 49152 (printed, not judged)
+27:CARGO_HOME=C:\Users\Dustin\.cargo
+28:registry : 34696 files, 906163667 bytes
+29:git : absent
+30:rustup toolchains:
+31:stable-x86_64-pc-windows-msvc (active, default)
+32:1.98.0-x86_64-pc-windows-msvc
+33:(rustup exit 0)
+34:bun-version: 1.4.4
+35:>> 2026-11-19T11:26:18.3676957-08:00 cargo test --no-run (ceiling 2400s): cargo test -p proxenos-sandbox --test integration --no-run
+36:build exit=0
+37:>> 2026-11-19T11:26:51.4974353-08:00 native_windows_vm (ceiling 120s): cargo test -p proxenos-sandbox --test integration native_windows_vm -- --nocapture
+38:native_windows_vm exit=101
+39:running 9 tests
+40:test result: FAILED. 0 passed; 9 failed; 0 ignored; 0 measured; 49 filtered out; finished in 0.05s
+41:END-STATE OK: no process (outside this script's ancestor chain) names C:\Users\Public\proxenos-bun-bump-console
+42:END-STATE FAIL: judged listeners differ from the start (tcp listeners, udp < 49152):
+44:  (not judged) udp endpoints >= 49152: 26 at start, 28 now, 12 differ
+45:    < udp::::51157
+46:    < udp::::58943
+47:    < udp::::59717
+48:    < udp::::64912
+49:    < udp:0.0.0.0:55795
+50:    > udp::::49716
+51:    > udp::::50839
+52:    > udp::::62351
+53:    > udp::::63016
+54:    > udp::::63112
+55:    > udp::::63536
+56:    > udp:0.0.0.0:55343
+57:  (compute systems are judged from the elevated ssh side, before and after this script)
+58:state left behind (default CARGO_HOME caches and rustup toolchains; before vs after; both read in C:\Users\Public\proxenos-bun-bump-console):
+59:state left behind (this run): the folder C:\Users\Public\proxenos-bun-bump-console itself, created by mjolnir\dustin.
+60:===== last 80 lines of build.log.err (207 lines)
+61:   Compiling filetime v0.2.27
+62:   Compiling idna_adapter v1.1.0
+63:   Compiling proxenos-sandbox v0.31.0 (C:\Users\Public\proxenos-bun-bump-console\src\crates\proxenos-sandbox)
+64:   Compiling tar v0.4.46
+65:   Compiling sha1 v0.10.6
+66:   Compiling hmac v0.12.1
+67:   Compiling fnv v1.0.7
+68:   Compiling bit-vec v0.8.0
+69:   Compiling idna v1.1.0
+70:   Compiling quick-error v1.2.3
+71:   Compiling wait-timeout v0.2.1
+72:   Compiling socket2 v0.6.3
+73:   Compiling tempfile v3.27.0
+74:   Compiling rand v0.9.4
+75:   Compiling rand_xorshift v0.4.0
+76:   Compiling unarray v0.1.4
+77:   Compiling proxenos-agent-entrypoint v0.31.0 (C:\Users\Public\proxenos-bun-bump-console\src\crates\proxenos-agent-entrypoint)
+78:   Compiling bit-set v0.8.0
+79:   Compiling atoi v2.0.0
+80:   Compiling url v2.5.8
+81:   Compiling ring v0.17.14
+82:   Compiling libsqlite3-sys v0.30.1
+83:   Compiling zstd-sys v2.1.2+zstd.1.5.7
+84:   Compiling mio v1.2.0
+85:   Compiling windows-service v0.8.1
+86:   Compiling uuid v1.23.1
+87:   Compiling time v0.3.55
+88:   Compiling anstyle-query v1.1.5
+89:   Compiling anstyle-wincon v3.0.11
+90:   Compiling errno v0.3.14
+91:   Compiling nu-ansi-term v0.50.3
+92:   Compiling tokio v1.53.3
+93:   Compiling regex v1.12.3
+94:   Compiling anstream v1.0.0
+95:   Compiling rusty-fork v0.3.1
+96:   Compiling clap_builder v4.6.0
+97:   Compiling futures-executor v0.3.32
+98:   Compiling zstd v0.13.4
+99:   Compiling serde_derive v1.0.228
+100:   Compiling tracing-attributes v0.1.31
+101:   Compiling thiserror-impl v2.0.18
+102:   Compiling zeroize_derive v1.5.0
+103:   Compiling tokio-macros v2.7.0
+104:   Compiling futures-macro v0.3.32
+105:   Compiling async-trait v0.1.89
+106:   Compiling clap_derive v4.6.1
+107:   Compiling matchers v0.2.0
+108:   Compiling rustls-webpki v0.103.16
+109:   Compiling ppv-lite86 v0.2.21
+110:   Compiling keyring v3.6.3
+111:   Compiling rand_chacha v0.9.0
+112:   Compiling tracing v0.1.44
+113:   Compiling proptest v1.11.0
+114:   Compiling tokio-stream v0.1.18
+115:   Compiling tracing-subscriber v0.3.23
+116:   Compiling clap v4.6.1
+117:   Compiling either v1.15.0
+118:   Compiling serde_urlencoded v0.7.1
+119:   Compiling proxenos-types v0.31.0 (C:\Users\Public\proxenos-bun-bump-console\src\crates\proxenos-types)
+120:   Compiling itertools v0.14.0
+121:   Compiling sqlx-core v0.8.6
+122:   Compiling prost-derive v0.13.5
+123:   Compiling tokio-util v0.7.18
+124:   Compiling proxenos-hcs v0.31.0 (C:\Users\Public\proxenos-bun-bump-console\src\crates\proxenos-hcs)
+125:   Compiling prost v0.13.5
+126:   Compiling prost-types v0.13.5
+127:   Compiling sqlx-sqlite v0.8.6
+128:   Compiling prost-build v0.13.5
+129:   Compiling proxenos-proto v0.31.0 (C:\Users\Public\proxenos-bun-bump-console\src\crates\proxenos-proto)
+130:   Compiling sqlx-macros-core v0.8.6
+131:   Compiling sqlx-macros v0.8.6
+132:   Compiling sqlx v0.8.6
+133:   Compiling proxenos-ipc v0.31.0 (C:\Users\Public\proxenos-bun-bump-console\src\crates\proxenos-ipc)
+134:   Compiling proxenos-audit v0.31.0 (C:\Users\Public\proxenos-bun-bump-console\src\crates\proxenos-audit)
+135:   Compiling proxenos-hcs-helper v0.31.0 (C:\Users\Public\proxenos-bun-bump-console\src\crates\proxenos-hcs-helper)
+136:   Compiling proxenos-identity v0.31.0 (C:\Users\Public\proxenos-bun-bump-console\src\crates\proxenos-identity)
+137:   Compiling proxenos-capabilities v0.31.0 (C:\Users\Public\proxenos-bun-bump-console\src\crates\proxenos-capabilities)
+138:   Compiling proxenos-credentials v0.31.0 (C:\Users\Public\proxenos-bun-bump-console\src\crates\proxenos-credentials)
+139:    Finished `test` profile [unoptimized + debuginfo] target(s) in 32.61s
+140:  Executable tests\integration\main.rs (C:\Users\Public\proxenos-bun-bump-console\target\debug\deps\integration-8f43ea197323656f.exe)
+141:===== last 80 lines of hcs-stock.log.err (35 lines)
+142:    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.33s
+143:     Running tests\integration\main.rs (C:\Users\Public\proxenos-bun-bump-console\target\debug\deps\integration-8f43ea197323656f.exe)
+144:
+145:thread 'native_windows_vm::live_hcs_exec_caller_stop' (18688) panicked at crates\proxenos-sandbox\tests\integration\native_windows_vm.rs:131:47:
+146:called `Result::unwrap()` on an `Err` value: Custody { path: "C:\\Users\\Public\\proxenos-bun-bump-console\\tmp\\.tmphO63IM", found: "its DACL grants BUILTIN\\Administrators (S-1-5-32-544)", account: "S-1-5-21-720390108-2935705586-3133287330-1000" }
+147:note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+148:
+149:thread 'native_windows_vm::live_hcs_a_refused_connect_names_its_reason_with_no_pointer_and_no_file' (52572) panicked at crates\proxenos-sandbox\tests\integration\native_windows_vm.rs:131:47:
+150:called `Result::unwrap()` on an `Err` value: Custody { path: "C:\\Users\\Public\\proxenos-bun-bump-console\\tmp\\.tmpa8zaem", found: "its DACL grants BUILTIN\\Administrators (S-1-5-32-544)", account: "S-1-5-21-720390108-2935705586-3133287330-1000" }
+151:
+152:thread 'native_windows_vm::vm_registry_create_exec_destroy_round_trip' (6684) panicked at crates\proxenos-sandbox\tests\integration\native_windows_vm.rs:131:47:
+153:called `Result::unwrap()` on an `Err` value: Custody { path: "C:\\Users\\Public\\proxenos-bun-bump-console\\tmp\\.tmpFnvgcZ", found: "its DACL grants BUILTIN\\Administrators (S-1-5-32-544)", account: "S-1-5-21-720390108-2935705586-3133287330-1000" }
+154:
+155:thread 'native_windows_vm::live_hcs_vhdx_rootdisk_boot' (21732) panicked at crates\proxenos-sandbox\tests\integration\native_windows_vm.rs:131:47:
+156:called `Result::unwrap()` on an `Err` value: Custody { path: "C:\\Users\\Public\\proxenos-bun-bump-console\\tmp\\.tmpgFuc3q", found: "its DACL grants BUILTIN\\Administrators (S-1-5-32-544)", account: "S-1-5-21-720390108-2935705586-3133287330-1000" }
+157:
+158:thread 'native_windows_vm::vm_create_exec_destroy_round_trip' (35260) panicked at crates\proxenos-sandbox\tests\integration\native_windows_vm.rs:131:47:
+159:called `Result::unwrap()` on an `Err` value: Custody { path: "C:\\Users\\Public\\proxenos-bun-bump-console\\tmp\\.tmplYMeQd", found: "its DACL grants BUILTIN\\Administrators (S-1-5-32-544)", account: "S-1-5-21-720390108-2935705586-3133287330-1000" }
+160:
+161:thread 'native_windows_vm::live_hcs_per_exec_wall_clock' (52520) panicked at crates\proxenos-sandbox\tests\integration\native_windows_vm.rs:131:47:
+162:called `Result::unwrap()` on an `Err` value: Custody { path: "C:\\Users\\Public\\proxenos-bun-bump-console\\tmp\\.tmpA7KCSB", found: "its DACL grants BUILTIN\\Administrators (S-1-5-32-544)", account: "S-1-5-21-720390108-2935705586-3133287330-1000" }
+163:HCS-9P: icacls (OI)(CI)M granted to S-1-5-83-0 on C:\Users\Public\proxenos-bun-bump-console\tmp\.tmpJJWsot
+164:HCS-9P: icacls (OI)(CI)M granted to S-1-5-83-0 on C:\Users\Public\proxenos-bun-bump-console\tmp\.tmp5LKSSL
+165:
+166:thread 'native_windows_vm::live_hcs_share_semantics_matrix' (33264) panicked at crates\proxenos-sandbox\tests\integration\native_windows_vm.rs:131:47:
+167:called `Result::unwrap()` on an `Err` value: Custody { path: "C:\\Users\\Public\\proxenos-bun-bump-console\\tmp\\.tmpRrKp8l", found: "its DACL grants BUILTIN\\Administrators (S-1-5-32-544)", account: "S-1-5-21-720390108-2935705586-3133287330-1000" }
+168:
+169:thread 'native_windows_vm::live_hcs_workspace_share_roundtrip' (34864) panicked at crates\proxenos-sandbox\tests\integration\native_windows_vm.rs:131:47:
+170:called `Result::unwrap()` on an `Err` value: Custody { path: "C:\\Users\\Public\\proxenos-bun-bump-console\\tmp\\.tmpTJMVEI", found: "its DACL grants BUILTIN\\Administrators (S-1-5-32-544)", account: "S-1-5-21-720390108-2935705586-3133287330-1000" }
+171:HCS-9P: icacls (OI)(CI)M granted to S-1-5-83-0 on C:\Users\Public\proxenos-bun-bump-console\tmp\.tmp7cqmyu
+172:HCS-9P: icacls (OI)(CI)M granted to S-1-5-83-0 on C:\Users\Public\proxenos-bun-bump-console\tmp\.tmpyTCHtU
+173:
+174:thread 'native_windows_vm::live_hcs_ro_share_host_enforcement' (50804) panicked at crates\proxenos-sandbox\tests\integration\native_windows_vm.rs:131:47:
+175:called `Result::unwrap()` on an `Err` value: Custody { path: "C:\\Users\\Public\\proxenos-bun-bump-console\\tmp\\.tmpGA1Hl8", found: "its DACL grants BUILTIN\\Administrators (S-1-5-32-544)", account: "S-1-5-21-720390108-2935705586-3133287330-1000" }
+176:error: test failed, to rerun pass `-p proxenos-sandbox --test integration`
+177:
+178:Hash                                                             Path                                                              
+179:----                                                             ----                                                              
+180:E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855 C:\Users\Public\proxenos-bun-bump-console\build.log.out           
+181:CDD65792C85CB189B98A1A1A30E8543CCCA1DDB9ADDB1243B7B85FE86A1AA8D6 C:\Users\Public\proxenos-bun-bump-console\hcs-stock.log.out       
+182:820ED0712B9FFFDA9B03C9968167F7B1AAFF0FBB0563D2D0A4F7EFA858F99E77 C:\Users\Public\proxenos-bun-bump-console\build.log.err           
+183:14E47812BAE7B5CB8EB45137065C4E3A79908375D245938B0A90B1567C505EDE C:\Users\Public\proxenos-bun-bump-console\hcs-stock.log.err       
+184:77AA156CD24074F5F7682B5762D98214FDD7CFAE277BCE90A3EFA37CA57D90B3 C:\Users\Public\proxenos-bun-bump-console\state-left-behind.before
+185:77AA156CD24074F5F7682B5762D98214FDD7CFAE277BCE90A3EFA37CA57D90B3 C:\Users\Public\proxenos-bun-bump-console\state-left-behind.after 
+186:52BF7B576415B17295E121A35DE2DDE9D57CBADFAB3BB8F091D94C4C64C2BAE4 C:\Users\Public\proxenos-bun-bump-console\ports.start.json
+187:BATCH rc=1 (build=0 test=101 endstate=False)
+188:**********************
+189:Windows PowerShell transcript end
+190:End time: 20261119112657
+191:**********************
+192:
