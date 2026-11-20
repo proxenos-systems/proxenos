@@ -280,8 +280,7 @@ m73() {
 # walks start at the app directory, below the link, so they still reach every
 # Swift file; check 2's plist count (`find ios/ProxenosRoot`) starts AT the
 # link and does not descend through it, so it counts none, the same as the
-# real tree's count today (check 2's grep arm names the link on its command
-# line and does follow it; owed/release-readiness/t9/81).
+# real tree's count today (owed/release-readiness/t9/81).
 m74() {
   mv ios/ProxenosRoot ios/ProxenosRoot.real \
     && ln -s ProxenosRoot.real ios/ProxenosRoot
