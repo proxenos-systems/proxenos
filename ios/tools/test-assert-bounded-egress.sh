@@ -42,9 +42,10 @@
 # transition, held by its commit; P11 sets core.fileMode=false and makes a
 # signing file executable in the work tree alone, a bit git would not
 # record. The symlink cases point at ios/tools/ce-approved.bytes (M75, M76
-# and P10: ios/tools/rs.bytes, a copy; M77-M79: ios/tools/rs2.bytes, a second
-# copy; M74: ios/ProxenosRoot.real, the moved directory), which exist only in
-# the fixture repository, never in the real tree.
+# and P10: ios/tools/rs.bytes, a copy; M77 and M79: ios/tools/rs2.bytes, a
+# second copy, while M78 stages the link text alone, a dangling link; M74:
+# ios/ProxenosRoot.real, the moved directory), which exist only in the fixture
+# repository, never in the real tree.
 #
 # Then M0, the instrument's own proof: against a copy of the script whose
 # check 3 (then 4, 5 and 6) can only PASS, EVERY case targeting that check must

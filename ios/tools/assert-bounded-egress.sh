@@ -340,8 +340,10 @@ index_entry() {   # <path>: one stage-0 entry at exactly that path, or not singl
 # directory below the repository root is checked first (a symlinked one is
 # refused as `dirlink <dir>`), then the path itself. A symlink's blob is its
 # target text, as git stores it (`git hash-object <path>` would follow the
-# link); a target ending in a newline loses it here and reads as changed,
-# which fails toward a refusal. A regular file's mode is
+# link). The command substitution drops trailing newlines from the target,
+# both ways: a target ending in a newline reads as changed, and a retarget
+# that only adds trailing newlines reads as the base's blob, so it goes
+# unnamed while the base note still refuses it. A regular file's mode is
 # the one `git add` would record. Under core.fileMode=false git ignores the
 # work tree's bit and keeps the index entry's regular mode, else 100644, so
 # that is what is read. Otherwise it is the owner's bit (S_IXUSR), read with
@@ -467,7 +469,9 @@ else
     # already a breach: a state still holding that entry's mode is
     # unrepaired, and any unrepaired state refuses the base once, by name;
     # one whose blob also differs from the base's (a retargeted symlink, a
-    # moved gitlink) is named as that change too. Every other state is
+    # moved gitlink) is named as that change too, where that state reads a
+    # blob: a moved gitlink is named in the commit and the index, not in the
+    # work tree, where a gitlink reads as a directory. Every other state is
     # judged, against 100644, so a repair passes only as a listed
     # transition from the base's blob.
     base_regular=true
