@@ -191,7 +191,9 @@ ios/tools/assert-bounded-egress.sh [base-ref]    # default: main
 
 It asserts that exactly one Swift file speaks the network, that no App
 Transport Security exception exists, that the ceremony/signing files are
-byte-unchanged against the base, that the entitlement origin is one
+byte-unchanged against the base (apart from listed, approved
+transitions) and stay regular files in the base's mode, in the commit,
+the index and the work tree, that the entitlement origin is one
 immutable constant per ring (check 4), that the product ids are pinned
 per ring and agree with the compose files and `Proxenos.storekit` (check 5),
 and that the app hands a URL to the system only through the two pinned

@@ -24,6 +24,29 @@
 # script's APPROVED_CHANGES. CI's agent-hooks job also runs the script on the
 # real tree.
 #
+# Check 3 judges each signing file by its tree entry (mode and blob) in three
+# states: the commit (HEAD), the index and the work tree, and the cited
+# commit's entry too (owed/release-readiness/t9/56). M64 and M65 put a symlink
+# and a mode change in all three states; M66-M71 put each in ONE state only,
+# so every state's arm is proved on its own; M72 cites a commit whose entry
+# holds the approved blob as a symlink; M73 stages a gitlink (mode 160000)
+# over the regular file, the one case of the not-a-regular-file arm (an
+# unmerged index entry, its other form, is read, not pinned). M74 makes a
+# LEADING directory of the signing paths a symlink in the work tree alone;
+# M75 commits a symlink at a signing path on the base itself, and M76 repairs
+# that base on a branch with no approved transition listed; M77 commits a
+# retarget of that base's symlink, so all three states hold it, M78 stages
+# it alone and M79 makes it in the work tree alone, a change named apart
+# from the unrepaired base. Two must-pass
+# cases hold the other direction: P10 is M76's repair listed as an approved
+# transition, held by its commit; P11 sets core.fileMode=false and makes a
+# signing file executable in the work tree alone, a bit git would not
+# record. The symlink cases point at ios/tools/ce-approved.bytes (M75, M76
+# and P10: ios/tools/rs.bytes, a copy; M77 and M79: ios/tools/rs2.bytes, a
+# second copy, while M78 stages the link text alone, a dangling link; M74:
+# ios/ProxenosRoot.real, the moved directory), which exist only in the fixture
+# repository, never in the real tree.
+#
 # Then M0, the instrument's own proof: against a copy of the script whose
 # check 3 (then 4, 5 and 6) can only PASS, EVERY case targeting that check must
 # be reported missed.
@@ -93,6 +116,9 @@ make_fixture() {
   cp "$SCRIPT" "$fx/ios/tools/assert-bounded-egress.sh"
   git -C "$fx" init -q
   git -C "$fx" symbolic-ref HEAD refs/heads/main
+  # Set, not probed: M71 needs git to honour the work tree's bit, and P11
+  # sets it false on purpose.
+  git -C "$fx" config core.fileMode true
   git -C "$fx" add -A
   git -C "$fx" -c user.name=harness -c user.email=harness@invalid \
     -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q -m fixture
@@ -194,11 +220,133 @@ ce_approved() {
     && to="${2:-$(git rev-parse "HEAD:$CE")}" \
     && commit="${3:-$(git rev-parse HEAD)}" || return 1
   local path="${4:-$CE}" extra="${5:+ $5}"
+  list_approved "$path $from $to $commit$extra"
+}
+# Make $1 the fixture script's only APPROVED_CHANGES entry.
+list_approved() {
   edit ios/tools/assert-bounded-egress.sh '
     /^APPROVED_CHANGES=\($/ { print; print "  \"" entry "\""; skip = 1; next }
     skip && /^\)$/ { skip = 0 }
-    !skip { print }' -v entry="$path $from $to $commit$extra"
+    !skip { print }' -v entry="$1"
 }
+fx_commit() {
+  git -c user.name=harness -c user.email=harness@invalid -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null commit -q -m "$1"
+}
+# The tree-entry cases (t9/56). Each starts from ce_approved: the approved
+# edit committed and listed, so only the symlink or the mode is wrong.
+# link_ce replaces CeremonyEngine.swift in the work tree with a relative
+# symlink to a copy of its own (approved) bytes; unlink_ce puts the regular
+# file back from that copy.
+link_ce() {
+  cp "$CE" ios/tools/ce-approved.bytes \
+    && rm "$CE" \
+    && ln -s ../../tools/ce-approved.bytes "$CE"
+}
+unlink_ce() { rm "$CE" && cp ios/tools/ce-approved.bytes "$CE"; }
+# All three states: committed, so the index and work tree agree with HEAD.
+m64() { ce_approved && link_ce && git add "$CE" ios/tools/ce-approved.bytes && fx_commit "a symlink"; }
+m65() { ce_approved && chmod +x "$CE" && git update-index --chmod=+x "$CE" && fx_commit "a mode change"; }
+# The commit only: committed, then the index and work tree put back.
+m66() { m64 && unlink_ce && git add "$CE"; }
+m67() { m65 && chmod -x "$CE" && git update-index --chmod=-x "$CE"; }
+# The index only: staged, with HEAD and the work tree regular.
+m68() { ce_approved && link_ce && git add "$CE" ios/tools/ce-approved.bytes && unlink_ce; }
+m69() { ce_approved && git update-index --chmod=+x "$CE"; }
+# The work tree only: HEAD and the index regular.
+m70() { ce_approved && link_ce; }
+m71() { ce_approved && chmod +x "$CE"; }
+# The cited commit's entry: it holds the approved blob as a symlink (mode
+# 120000, the blob as link text), and HEAD, the index and the work tree hold
+# it as the regular file. Written through the index alone, never checked out.
+m72() {
+  local from to cited
+  edit "$CE" '{ print } END { print "// an approved edit" }' \
+    && git checkout -q -b approved \
+    && from="$(git rev-parse "main:$CE")" \
+    && to="$(git hash-object -w "$CE")" \
+    && git update-index --cacheinfo "120000,$to,$CE" \
+    && fx_commit "the approved blob as a symlink entry" \
+    && cited="$(git rev-parse HEAD)" \
+    && git update-index --cacheinfo "100644,$to,$CE" \
+    && fx_commit "the approved edit as the regular file" || return 1
+  list_approved "$CE $from $to $cited"
+}
+# The index only, as a gitlink: HEAD and the work tree hold the regular
+# approved file. git's diff against the base still lists the path and reads
+# the work tree's bytes (measured with plain git, t9/56's v2 set).
+m73() {
+  local head
+  ce_approved \
+    && head="$(git rev-parse HEAD)" \
+    && git update-index --cacheinfo "160000,$head,$CE"
+}
+# A leading directory as a symlink, in the work tree only: ios/ProxenosRoot
+# moves aside and a relative symlink takes its place. Every byte is
+# unchanged and HEAD and the index are untouched. The other checks' Swift
+# walks start at the app directory, below the link, so they still reach every
+# Swift file; check 2's plist count (`find ios/ProxenosRoot`) starts AT the
+# link and does not descend through it, so it counts none, the same as the
+# real tree's count today (owed/release-readiness/t9/81).
+m74() {
+  mv ios/ProxenosRoot ios/ProxenosRoot.real \
+    && ln -s ProxenosRoot.real ios/ProxenosRoot
+}
+# A non-regular entry on the BASE: a symlink at RootSigner.swift, to a copy
+# of its own bytes, committed on `main` itself (so HEAD is the base).
+m75() {
+  cp "$APP/RootSigner.swift" ios/tools/rs.bytes \
+    && rm "$APP/RootSigner.swift" \
+    && ln -s ../../tools/rs.bytes "$APP/RootSigner.swift" \
+    && git add "$APP/RootSigner.swift" ios/tools/rs.bytes \
+    && fx_commit "a symlink at a signing path, on the base"
+}
+# M75's base, repaired on a branch: the regular file put back from its copy
+# and committed. M76 lists nothing for it; P10 lists that transition (the
+# base's link blob to the regular blob), held by the repair commit.
+m76() {
+  m75 \
+    && git checkout -q -b repair \
+    && rm "$APP/RootSigner.swift" \
+    && cp ios/tools/rs.bytes "$APP/RootSigner.swift" \
+    && git add "$APP/RootSigner.swift" \
+    && fx_commit "the signing path repaired"
+}
+# M75's base symlink retargeted to a second copy of its bytes: committed
+# (M77), staged alone (M78), or in the work tree alone (M79). The verdict was
+# already FAIL; these pin that the change is named, not folded into the
+# unrepaired base.
+retarget_rs() {
+  cp ios/tools/rs.bytes ios/tools/rs2.bytes \
+    && rm "$APP/RootSigner.swift" \
+    && ln -s ../../tools/rs2.bytes "$APP/RootSigner.swift"
+}
+m77() {
+  m75 \
+    && git checkout -q -b retarget \
+    && retarget_rs \
+    && git add "$APP/RootSigner.swift" ios/tools/rs2.bytes \
+    && fx_commit "the base's symlink retargeted"
+}
+m78() {
+  local blob
+  m75 \
+    && blob="$(printf '%s' ../../tools/rs2.bytes | git hash-object -w --stdin)" \
+    && git update-index --cacheinfo "120000,$blob,$APP/RootSigner.swift"
+}
+m79() { m75 && retarget_rs; }
+p10() {
+  local from to commit
+  m76 \
+    && from="$(git rev-parse "main:$APP/RootSigner.swift")" \
+    && to="$(git rev-parse "HEAD:$APP/RootSigner.swift")" \
+    && commit="$(git rev-parse HEAD)" || return 1
+  list_approved "$APP/RootSigner.swift $from $to $commit"
+}
+# A checkout git marked core.fileMode=false: the work tree's executable bit
+# is one git ignores (`git add` keeps the index's mode), so it changes no
+# entry git would record.
+p11() { git config core.fileMode false && chmod +x "$CE"; }
 m38() { edit "$APP/RootSigner.swift" '{ print } END { print "// an unapproved edit" }'; }
 m39() { ce_approved && edit "$CE" '{ print } END { print "// one byte past the approval" }'; }
 m40() { ce_approved "$(git rev-parse "main:$APP/RootSigner.swift")"; }
@@ -275,6 +423,8 @@ PASS_CASES=(
   "P7|p7|an argument label after a subscript, handlers[0](label: x)|$PASS6"
   "P8|p8|a .linkColor identifier|$PASS6"
   "P9|p9|a generic constraint, <T: View>|$PASS6"
+  "P10|p10|a non-regular base entry repaired, the repair listed as an approved transition, held by its commit|PASS  approved signing-file transition: $APP/RootSigner.swift "
+  "P11|p11|core.fileMode=false, a signing file made executable in the work tree alone|ceremony/signing files are byte-unchanged vs main ("
 )
 
 # id | mutation | target FAIL line | reason note (a substring) | description
@@ -325,6 +475,22 @@ CASES=(
   "M44|m44|$FAIL3|CeremonyEngine.swift|an approved transition cited by a ref, not a commit id"
   "M45|m45|$FAIL3|CeremonyEngine.swift|an approved transition with a fifth field"
   "M46|m46|$FAIL3|CeremonyEngine.swift|an approved transition listed under another signing file's path"
+  "M64|m64|$FAIL3|CeremonyEngine.swift: a symlink (mode 120000) in the commit (HEAD)|an approved transition committed as a symlink to its bytes"
+  "M65|m65|$FAIL3|CeremonyEngine.swift: mode 100644 -> 100755 in the commit (HEAD)|an approved transition committed with the executable bit"
+  "M66|m66|$FAIL3|CeremonyEngine.swift: a symlink (mode 120000) in the commit (HEAD)|a committed symlink, the index and work tree put back"
+  "M67|m67|$FAIL3|CeremonyEngine.swift: mode 100644 -> 100755 in the commit (HEAD)|a committed mode change, the index and work tree put back"
+  "M68|m68|$FAIL3|CeremonyEngine.swift: a symlink (mode 120000) in the index|a staged symlink, the work tree regular"
+  "M69|m69|$FAIL3|CeremonyEngine.swift: mode 100644 -> 100755 in the index|a staged mode change, the work tree regular"
+  "M70|m70|$FAIL3|CeremonyEngine.swift: a symlink (mode 120000) in the work tree|a symlink in the work tree only"
+  "M71|m71|$FAIL3|CeremonyEngine.swift: mode 100644 -> 100755 in the work tree|a mode change in the work tree only"
+  "M72|m72|$FAIL3|whose entry is mode 120000, not 100644|an approved transition cited to a commit holding its blob as a symlink"
+  "M73|m73|$FAIL3|CeremonyEngine.swift: not a regular file in the index (160000)|a gitlink staged over the regular file"
+  "M74|m74|$FAIL3|CeremonyEngine.swift: its directory ios/ProxenosRoot is a symlink in the work tree|a leading directory of the signing paths symlinked in the work tree"
+  "M75|m75|$FAIL3|RootSigner.swift: not a regular file at the base (120000)|a symlink at a signing path committed on the base"
+  "M76|m76|$FAIL3|not an approved transition|a non-regular base entry repaired with no approved transition listed"
+  "M77|m77|$FAIL3|RootSigner.swift: the base's non-regular entry (120000) changed in the commit (HEAD)|the base's symlink retargeted and committed"
+  "M78|m78|$FAIL3|RootSigner.swift: the base's non-regular entry (120000) changed in the index|the base's symlink retargeted in the index alone"
+  "M79|m79|$FAIL3|RootSigner.swift: the base's non-regular entry (120000) changed in the work tree|the base's symlink retargeted in the work tree alone"
   "M47|m47|$FAIL6|hand-off sites in SubscriptionView.swift (the two policy links), found 3|a third Link in SubscriptionView.swift"
   "M48|m48|$FAIL6|is not a Link to a pinned policy URL|a policy link moved from /terms/ to /tos/"
   "M49|m49|$FAIL6|outside SubscriptionView.swift: ContentView.swift:|a Link in ContentView.swift"

@@ -4577,7 +4577,8 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
     its `Info.plist` from build settings, so an exception would live as
     `INFOPLIST_KEY_NSAppTransportSecurity*` in the pbxproj — that is where
     the check looks.)
-  - **The ceremony and signing paths stay byte-unchanged**, proven by diff
+  - **The ceremony and signing paths stay byte-unchanged**, proven from each
+    path's entry (mode and blob) in the commit, the index and the work tree
     rather than asserted, apart from an exact, commit-cited transition listed
     in the script's `APPROVED_CHANGES`: `CeremonyEngine`, `CeremonyRequest`,
     `RootSigner`, `SecureEnclaveSigner`, `MeshCertFFI`, `RootQR`, `Baseline`,
