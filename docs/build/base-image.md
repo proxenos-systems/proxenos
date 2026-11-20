@@ -347,12 +347,14 @@ change):
 #   * Windows HCS guest (proxenos-windows-guest.tar.zst) — built on Odin by
 #     build.sh from the head's tree. NOT booted:
 #     owed/release-readiness/t9/79.
+#       - rootdisk.raw (ext4)  sha256 = 5b2ec4d9d809a51789b33ed06a471e6ab5e6168465375be79577c96b5d9aac78
+#         the anchor; NOT shipped.
 #       - rootdisk.vhdx        sha256 = d07e7a1779692be37fcaa62b557432a654927ff16417558eba07a525c62eac48
-#         486,539,264 bytes, PER-CAPTURE (qemu-img header GUIDs).
+#         486,539,264 bytes, PER-CAPTURE (qemu-img header GUIDs); the first
+#         Odin run's.
 #       - archive              sha256 = 3a202c2d07351193a52b2622d42ae6bbf07433f1293fd7c7559d77415c5b9be2
-#         130,563,794 bytes, per-capture.
-#     The rootdisk.raw anchor was not recorded. bzImage e224dcfb… =
-#     WINGUEST_BZIMAGE_SHA256.
+#         130,563,794 bytes, per-capture; the first Odin run's.
+#     bzImage e224dcfb… = WINGUEST_BZIMAGE_SHA256.
 #
 #   * Linux rootfs (proxenos-base-image.tar.zst) — built on Odin by build.rs
 #     from the head's tree; booted on Odin (live_happy_path_create_exec_destroy,

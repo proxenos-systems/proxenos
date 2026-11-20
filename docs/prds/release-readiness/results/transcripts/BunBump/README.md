@@ -1,8 +1,8 @@
 # BunBump transcripts
 
 Raw logs, scripts and root lists behind `owed/release-readiness/t7/25`'s close and
-`owed/release-readiness/t7/26`'s facts (Bun 1.4.2 to 1.4.4, 2026-11-17 to 2026-11-19). Nothing here is
-edited; `SHA256SUMS` lists every file. The scripts name the session's scratch paths as they ran.
+`owed/release-readiness/t7/26`'s facts (Bun 1.4.2 to 1.4.4, 2026-11-17 to 2026-11-19).
+`SHA256SUMS` lists every file. The scripts name the session's scratch paths as they ran.
 
 ## The trust check on both donors (docker rig, mac-dev, linux/arm64)
 
@@ -17,8 +17,8 @@ edited; `SHA256SUMS` lists every file. The scripts name the session's scratch pa
 - `measure-c.sh`, `C-root-sets.log`, `bun144.roots` and `node24221.roots`: the bundled roots of
   each donor (`require("tls").rootCertificates`), as SHA-256 of the DER; the 118 of Bun 1.4.4 and of
   Node 24.22.1 are the same sorted list.
-- `macos-guest-build-evidence.txt`: the macOS guest image's own build output from the full gate
-  (`guest-trust-check: ok (node 24.22.1, bun 1.4.4)`) and the archive's SHA-256.
+- `macos-guest-build-evidence.txt`: lines of the macOS guest image's own build output from the full
+  gate (`guest-trust-check: ok (node 24.22.1, bun 1.4.4)`) and the archive's SHA-256.
 
 These are docker-rig runs, not panoptest runs: no panoptest suite runs
 `assets/guest-trust-check.sh` today.
@@ -41,22 +41,26 @@ SHA-256:
 
 ## The image builds and boots (odin, mjolnir, CI, mac-dev)
 
-Run 2026-11-19. The odin, mjolnir and CI runs are on the head
-`ad9a6a9a4ceda251ca2a0a9cf4caf9d0b3a06840`. The files are as written by the runs; two are declared
-excerpts (`ci/run-44522949960-excerpt.log` and `mjolnir/console-run-excerpt.log`); the scripts
-name the machines' home paths as they ran.
+Run 2026-11-19. The mjolnir run is from a tree that its method script staged from the head
+`ad9a6a9a4ceda251ca2a0a9cf4caf9d0b3a06840` (`git archive` of the head), and the CI run is on that
+head. The files are as written by the runs; two are declared excerpts
+(`ci/run-44522949960-excerpt.log` and `mjolnir/console-run-excerpt.log`); the scripts name the
+machines' home paths as they ran.
 
-- `odin/method/`: the two scripts that ran on odin. `odin-bunbump-stage.sh` copies the head's tree
-  to odin; `odin-bunbump-legs.sh` builds and runs from it, with `PROXENOS_CI_APP_CONTAINER=0`.
+- `odin/method/`: the two scripts that ran on odin. `odin-bunbump-stage.sh` extracts `git archive`
+  of the head into a new directory on odin; the staged tree was not hashed. `odin-bunbump-legs.sh`
+  builds and runs from it, with `PROXENOS_CI_APP_CONTAINER=0`.
 - `odin/legs-ssh.log`: the first launch of the legs. It never started (`legs ssh rc=127`): the
   launching shell expanded `~` to the Mac's home path. Kept as an instrument error.
 - `odin/legs-ssh-2.log`: the run (the legs' own `rc=1`), and `odin/out-ad9a6a9a/` holds the full
   logs it summarizes. `fc-build.log` (line 372) and `win-build.log` (line 302) each log
   `guest-trust-check: ok (node 24.22.1, bun 1.4.4)`. `fc-live-sandbox.log` holds the sandbox crate's
-  Firecracker live tier on the odin-built guest (14 passed). `live-happy-path.log` holds the Linux
+  Firecracker live tier on the odin-built guest (14 passed), on Firecracker v1.16.1
+  (`fc-live-sandbox.log:285`). `live-happy-path.log` holds the Linux
   rootfs boot (`live_happy_path: in-guest bun 1.4.4`). The guard files `ci-app-image.*` and
   `shared-base.*` are each identical before and after.
-- `suites.log`: 6 of 1258 failed, all daemon Firecracker tests, each before any guest ran:
+- `suites.log`: nextest's summary is "1258 tests run: 1252 passed, 6 failed, 4 skipped"
+  (`suites.log:12010`). The 6 are all daemon Firecracker tests, each failed before any guest ran:
   `PROXENOS_FIRECRACKER_BINARY` pointed at a VMM that reports v1.16.1, below proxd's v1.16.2 floor.
   An instrument error of the batch, so those six were not exercised in that run; CI's `linux` job
   passed them at the same head (`ci/`).
@@ -67,9 +71,14 @@ name the machines' home paths as they ran.
   path.
 - `odin/legs-ssh-3.log` and `odin/out-ad9a6a9a-2/`: the same legs re-run on the updated VMM
   (`odin/method/odin-bunbump-legs-v2.sh`: a new out dir, and a guard that refuses unless the VMM
-  reports the pinned version). The legs' own `rc=0`: 1258 of 1258 passed, the six included; the
-  trust-check lines, the 14 Firecracker live tests, the rootfs boot and the guards as in the first
-  run.
+  reports the pinned version). The legs' own `rc=0`. nextest's summary is "1258 tests run: 1258
+  passed, 4 skipped" (`out-ad9a6a9a-2/suites.log:11870`), the six included. In both runs' counts,
+  tests that return early without their opt-in variable count as passed; the 14 Firecracker live
+  tests return early in `suites.log` and run in `fc-live-sandbox.log` (14 passed, on Firecracker
+  v1.16.2, `out-ad9a6a9a-2/fc-live-sandbox.log:22`). The Firecracker guest archive equals the first
+  run's (`out-ad9a6a9a/fc-build.log:493`, `out-ad9a6a9a-2/fc-build.log:482`). The Windows guest's
+  vhdx and archive differ from the first run's (`legs-ssh-2.log:30,32`, `legs-ssh-3.log:31,33`), and
+  its rootdisk.raw is equal (`out-ad9a6a9a/win-build.log:471`, `out-ad9a6a9a-2/win-build.log:465`).
 - `odin/diag-*.txt`: read-only reads after the run. The failing tests' blocks from `suites.log`
   (`diag-index.txt`, `diag-blocks.txt`); the sandbox build script's `output` file, which holds no
   trust-check line, so the Linux base image's own check line was not captured

@@ -2,7 +2,7 @@
 
 > **Status:** Owed
 > **Kind:** defect
-> **Severity:** low
+> **Severity:** medium
 > **Owed-because:** cost
 > **Blocking:** Gate RELEASE (rr-bun-bump-mjolnir-2): before a release, the release head's Windows
 > guest boots on HCS in a run that passes the state directory's custody check, either under an
@@ -10,8 +10,6 @@
 > **Filed:** 2026-11-19 — PR #869 (the Bun 1.4.4 bump), from its mjolnir runs of `ad9a6a9a`, on the
 > arbiter's terms (rr-bun-bump-mjolnir-2, rr-bun-bump-mjolnir-console-5); number assigned by
 > proxenos-cf
-
-*Severity low is the filer's proposal; the severity is the operator's call, pending.*
 
 ## The gap
 
