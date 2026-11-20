@@ -34,9 +34,10 @@
 # unmerged index entry, its other form, is read, not pinned). M74 makes a
 # LEADING directory of the signing paths a symlink in the work tree alone;
 # M75 commits a symlink at a signing path on the base itself, and M76 repairs
-# that base on a branch with no approved transition listed; M77-M79 retarget
-# that base's symlink in one state each (the commit, the index, the work
-# tree), a change named apart from the unrepaired base. Two must-pass
+# that base on a branch with no approved transition listed; M77 commits a
+# retarget of that base's symlink, so all three states hold it, M78 stages
+# it alone and M79 makes it in the work tree alone, a change named apart
+# from the unrepaired base. Two must-pass
 # cases hold the other direction: P10 is M76's repair listed as an approved
 # transition, held by its commit; P11 sets core.fileMode=false and makes a
 # signing file executable in the work tree alone, a bit git would not
@@ -114,7 +115,7 @@ make_fixture() {
   cp "$SCRIPT" "$fx/ios/tools/assert-bounded-egress.sh"
   git -C "$fx" init -q
   git -C "$fx" symbolic-ref HEAD refs/heads/main
-  # Pinned, not probed: M71 needs git to honour the work tree's bit, and P11
+  # Set, not probed: M71 needs git to honour the work tree's bit, and P11
   # sets it false on purpose.
   git -C "$fx" config core.fileMode true
   git -C "$fx" add -A
