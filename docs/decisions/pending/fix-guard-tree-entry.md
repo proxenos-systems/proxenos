@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-868-round3-fix-1 | 2026-11-20 | Operator, on the arbiter's terms: #868's third review is answered in the PR. On a signing path that is not a regular file at the base, the guard also names a state whose entry changed, and the verdict stays a failure; three must-fail cases pin it, the harness drops a count and sets its fixture's core.fileMode, and one refactor finding is declined. [§](#rr-868-round3-fix-1--868s-third-review-a-changed-non-regular-base-entry-is-named) |
 | rr-arb12-answer-1 | 2026-11-19 | Operator: #868's delta review is answered by letting a listed, approved repair of a signing path that is not a regular file at the base pass (an unapproved repair is still refused), and by reading the work tree's executable bit under the checkout's core.fileMode, as git records it. [§](#rr-arb12-answer-1--868s-delta-review-an-approved-repair-passes-and-the-bit-follows-corefilemode) |
 | rr-868-r1-triage-1 | 2026-11-18 | Arbiter, with the operator's approval of the guard's behaviour: #868's first review is answered by refusing a signing path reached through a symlinked leading directory in the work tree and reading the work tree's executable bit from the owner's bit; a signing path that is not a regular file at the base, already refused, is now refused by name, once; the bytes-only wording is corrected in the guard's comments and the phone README while the PASS lines keep "byte-unchanged"; two findings are declined, and t9/56's Blocking line is restored. [§](#rr-868-r1-triage-1--868s-first-review-two-guard-refusals-the-base-named-and-two-declines) |
 | rr-guard-tree-entry-suite-1 | 2026-11-18 | Operator: the fail-first proof of rr-guard-tree-entry-1's harness cases goes through panoptest, as one table suite that runs the guard's harness (`bounded-egress-table`), cited by run id: VIOLATED against the old guard, MET against the new one. [§](#rr-guard-tree-entry-suite-1--the-guards-fail-first-proof-goes-through-a-panoptest-table-suite) |
@@ -82,3 +83,22 @@
 - **Why:** the delta review: the guard refused its own fix, and it refused a bit that can never reach a commit,
   since `git add` keeps the index's mode when core.fileMode is false.
 - **Supersedes:** none; it narrows rr-868-r1-triage-1's base refusal.
+
+### rr-868-round3-fix-1 — #868's third review: a changed non-regular base entry is named
+
+- **Date:** 2026-11-20
+- **Decided by:** operator; the arbiter set the fix's terms
+- **Status:** in force
+- **Question:** #868's third review found that a signing path that is not a regular file at the base, changed on a
+  branch, was refused only as an unrepaired base, so the change went unnamed; it also found two harness fragilities,
+  a record range one short, and a copy-pasted conditional. How is the review answered?
+- **Decision:**
+  - The review is answered in the PR.
+  - On a signing path that is not a regular file at the base, the guard also names a state whose entry changed. The
+    verdict was already a failure and stays one.
+  - Three must-fail harness cases pin the naming.
+  - The harness's P11 line drops its count, and its fixture sets core.fileMode.
+  - One refactor finding is declined.
+  - One further delta review follows.
+- **Why:** the third review: a refusal that names the change tells a reviewer what the guard saw.
+- **Supersedes:** none
