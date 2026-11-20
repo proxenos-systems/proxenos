@@ -154,7 +154,7 @@
 
 <!-- owed/release-readiness/t9/75: unfiled -->
 
-**[76](./76-ci-runners-md-says-linux-app-runner-is-unset-while-the-variable-is-set.md)** ci-runners.md says LINUX_APP_RUNNER is unset while the variable is set — Fixed · defect · minor · cost. Fixed: d3a48d0fcd4965737f95a51144b98d21845194d7 (2026-11-19) — corrected the two lines of `docs/build/ci-runners.md` (:17, the `linux-app-check`/`linux-app-build` row; :49, the hlin / syn row) from "unset"; PR #870's fix-forward commit rewords them to state no live value, and narrows :94 to the `linux` job. Deviation: the workflow comment below is not assessed. No pin: the change is prose, and a sentence has nothing executable to splice.
+**[76](./76-ci-runners-md-says-linux-app-runner-is-unset-while-the-variable-is-set.md)** ci-runners.md says LINUX_APP_RUNNER is unset while the variable is set — Fixed · defect · minor · cost. Fixed: d3a48d0fcd4965737f95a51144b98d21845194d7 (2026-11-19) — corrected the two lines of `docs/build/ci-runners.md` (:17, the `linux-app-check`/`linux-app-build` row; :49, the hlin / syn row) from "unset"; f2fc6022c0387464357f1d9e8f5a1e000709dd5d (2026-11-20) rewords them to state no live value, and narrows :94 to the `linux` job. Deviation: the workflow comment below is not fixed here; owed t9/83. No pin: the change is prose, and a sentence has nothing executable to splice.
 
 <!-- owed/release-readiness/t9/77: unfiled -->
 
@@ -168,7 +168,7 @@
 
 <!-- owed/release-readiness/t9/82: unfiled -->
 
-<!-- owed/release-readiness/t9/83: unfiled -->
+**[83](./83-ci-yml-comments-name-frigg-as-the-self-hosted-app-runner-while-ci-runners-md-names-the-guest-pool.md)** ci.yml's comments name frigg as the self-hosted app runner, while ci-runners.md names the guest pool — Owed · defect · minor · cost.
 
 <!-- owed/release-readiness/t9/84: unfiled -->
 
@@ -183,5 +183,23 @@
 <!-- owed/release-readiness/t9/89: unfiled -->
 
 <!-- owed/release-readiness/t9/90: unfiled -->
+
+<!-- owed/release-readiness/t9/91: unfiled -->
+
+<!-- owed/release-readiness/t9/92: unfiled -->
+
+<!-- owed/release-readiness/t9/93: unfiled -->
+
+<!-- owed/release-readiness/t9/94: unfiled -->
+
+<!-- owed/release-readiness/t9/95: unfiled -->
+
+<!-- owed/release-readiness/t9/96: unfiled -->
+
+<!-- owed/release-readiness/t9/97: unfiled -->
+
+<!-- owed/release-readiness/t9/98: unfiled -->
+
+<!-- owed/release-readiness/t9/99: unfiled -->
 
 <!-- tracker:index:end -->

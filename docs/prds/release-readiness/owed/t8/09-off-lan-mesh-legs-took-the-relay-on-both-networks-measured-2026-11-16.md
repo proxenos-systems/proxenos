@@ -14,8 +14,8 @@ of the measurement is in the repository; it stands on session notes.
 The cause is, so far, a code read and not confirmed on a live box. Each seat builds a relay's
 config with `iroh::RelayConfig::from(url)` (crates/proxenos-mesh/src/endpoint.rs:267 and
 crates/proxenos-ipc/src/transport.rs:749). In iroh-relay 1.4.1, the Cargo.lock version, that
-conversion asks the relay for QUIC address discovery on port 7842 (relay_map.rs:272-284 and
-:304-309, defaults.rs:7). Agora's embedded relay does not serve it (crates/proxenos-agora/src/relay.rs:12
+conversion asks the relay for QUIC address discovery on port 7842 (src/relay_map.rs:272-284 and
+:304-309, src/defaults.rs:7). Agora's embedded relay does not serve it (crates/proxenos-agora/src/relay.rs:12
 and :56-57 at e74c5c74), so no seat learns a public address from the relay.
 
 Byzantion/phase-1 M1.4's live run (docs/prds/byzantion/phase-1-mesh-transport.md:1129-1145)

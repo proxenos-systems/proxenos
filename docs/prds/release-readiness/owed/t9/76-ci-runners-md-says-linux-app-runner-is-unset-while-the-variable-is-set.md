@@ -5,7 +5,7 @@
 > **Severity:** minor
 > **Owed-because:** cost
 > **Filed:** 2026-11-19 — docs-lane-g, from proxenos-cf's kickoff for the 2026-11-19 docs lane (its item 3); number assigned by proxenos-cf
-> **Fixed:** d3a48d0fcd4965737f95a51144b98d21845194d7 (2026-11-19) — corrected the two lines of `docs/build/ci-runners.md` (:17, the `linux-app-check`/`linux-app-build` row; :49, the hlin / syn row) from "unset"; PR #870's fix-forward commit rewords them to state no live value, and narrows :94 to the `linux` job. Deviation: the workflow comment below is not assessed. No pin: the change is prose, and a sentence has nothing executable to splice.
+> **Fixed:** d3a48d0fcd4965737f95a51144b98d21845194d7 (2026-11-19) — corrected the two lines of `docs/build/ci-runners.md` (:17, the `linux-app-check`/`linux-app-build` row; :49, the hlin / syn row) from "unset"; f2fc6022c0387464357f1d9e8f5a1e000709dd5d (2026-11-20) rewords them to state no live value, and narrows :94 to the `linux` job. Deviation: the workflow comment below is not fixed here; owed t9/83. No pin: the change is prose, and a sentence has nothing executable to splice.
 
 ## The gap
 
@@ -23,4 +23,4 @@ The fix-forward names no date and claims no live value for the variable; :17 sta
   `linux` job, which is hosted on queue and main-push runs, and the guests serve the app jobs on
   every main push while the lever points at them; it now says the guests run `linux` for pull requests only.
 - `docs/build/self-hosted-ci-runner.md:772-773`: rows of its "First milestones" table; :773 names `frigg-ci`. History; unchanged.
-- `.github/workflows/ci.yml:1245-1246`: a workflow comment; this PR changes docs only, so it is unchanged and not assessed.
+- `.github/workflows/ci.yml:1245-1246`: a workflow comment; this PR changes docs only, so it is unchanged here; owed t9/83.
