@@ -1,12 +1,13 @@
 # owed/release-readiness/t11/11 — owed numbers stop at 99 per directory
 
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** limitation
 > **Owed-because:** later-phase
 > **Blocking:** No (the arbiter's default; not an operator ruling, and the operator may set it):
 > new items file by subject in the owning track's open directory meanwhile (arbiter ruling rr-owed-overflow-1). (kept by rr-owed-bulk-1117-1)
 > **Filed:** 2026-11-15 — rr-docs-lane-e, on rr-owed-overflow-1, after release-readiness t13
 > reached 99 items; number assigned by proxenos-cf
+> **Fixed:** 0a29584114c4bf95dd2429e016d83f72fbceebab (2026-11-20) — owed numbers run to three digits: an owed item's filename, H1 and cited id take two digits, then three from 100 to 999, never a zero-padded three-digit spelling (`OWED_NUM` in `tools/tracker/tracker.mjs`); the index ceiling clamps at 999; a dir's files sort by number, so `triage` lists 99 before 100; the tracker README states the number rule and filing by the track that owns the subject; the eight owed-number patterns (`\d{2}`) in the release-readiness evidence registry take the same number (485c6d5d3edbd9f6ee909b13438f1dcdec749ff4); deviation: commit 1 also registers the `owed-table` suite in `panoptest.toml` and adds the placeholders 100 to 110 to t13's generated index; pinned by `tools/tracker/owed.test.mjs`'s "names: 2- and 3-digit IDs, the H1 matches the filename and the dir", "the index ceiling clamps at 999", "a 3-digit item sorts after 99, in the index and in triage", "a future's Origin may name a 3-digit owed item" and "OWED_NUM accepts two digits, or three from 100", proved to discriminate by panoptest's `owed-table` suite at 0a295841, the failing tests and counts named from each run's node test output: splice S1 (`e4436cef82b9f338`) `20261120-203956Z-56541-000000` VIOLATED, 2 of 20 failed (the ceiling, the sort); S2 (`55b02c64b13d7f63`) `20261120-204000Z-57651-000000` VIOLATED, 4 failed (names, ceiling, sort, Origin); S3 (`0d0af705b929c7cc`) `20261120-204004Z-58719-000000` VIOLATED, 2 failed (names, OWED_NUM); S4 (`61550208c8f5e1fd`) `20261120-204009Z-59802-000000` VIOLATED, 2 failed (names, OWED_NUM); S5 (`9856968ae6892013`) `20261120-204013Z-61009-000000` VIOLATED, 1 failed (Origin); S6 (`72d9148e480ebc45`) `20261120-204017Z-62052-000000` VIOLATED, 4 failed (names, ceiling, sort, Origin); S7 (`ca47eb83d12a6bee`) `20261120-204021Z-63129-000000` VIOLATED, 1 failed (the sort); control `20261120-203952Z-55482-000000` MET, 20 of 20 passed.
 
 Anchors: origin/main `09a8ab52`.
 
