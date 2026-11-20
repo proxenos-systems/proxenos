@@ -154,7 +154,7 @@
 
 <!-- owed/release-readiness/t9/75: unfiled -->
 
-<!-- owed/release-readiness/t9/76: unfiled -->
+**[76](./76-ci-runners-md-says-linux-app-runner-is-unset-while-the-variable-is-set.md)** ci-runners.md says LINUX_APP_RUNNER is unset while the variable is set — Fixed · defect · minor · cost. Fixed: d3a48d0fcd4965737f95a51144b98d21845194d7 (2026-11-19) — the two lines of `docs/build/ci-runners.md` (:17, the `linux-app-check`/`linux-app-build` row; :49, the hlin / syn row) now say the lever is set and cite `gh variable list`, which prints `linux-vm`. No deviation. No pin: the change is prose, and a sentence has nothing executable to splice.
 
 <!-- owed/release-readiness/t9/77: unfiled -->
 
