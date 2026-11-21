@@ -25,4 +25,4 @@
 - **Question:** release-readiness t13 has reached 99 owed items and the tracker refuses a 100th. How are owed numbers and owed dirs partitioned from here?
 - **Decision:** Owed numbers run to three digits from 100 in the same dir, through a tracker tooling PR on main. New release-readiness items are filed in the dir of the track that owns their subject, with a new track for the phone app and its ceremonies.
 - **Why:** The arbiter's reasons for the recommendation the operator accepted: no dir is a hard wall, and t9 stops being a second catch-all. The operator gave no reason of their own.
-- **Supersedes:** none
+- **Supersedes:** rr-owed-overflow-1 (in part: filing by subject is the standing rule, no longer a stopgap for a full t13; three-digit owed numbers are no longer owed)
