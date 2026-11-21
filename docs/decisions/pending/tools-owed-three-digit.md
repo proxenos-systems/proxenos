@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-owed-3digit-round1-1 | 2026-11-20 | Spent. Arbiter: a review finding on this PR is fixed in the evidence tool, whose lost-item check compares by position; the registry's widened patterns stay as they are, and the change under `tools/evidence/` is allowed in this PR's scope. |
 | rr-owed-partition-text-2 | 2026-11-20 | Spent. Operator: approved by name the tracker README's filename line for three-digit owed numbers. |
 | rr-owed-partition-text-1 | 2026-11-17 | Spent. Operator: approved by name the tracker README and release-readiness PRD texts for the owed partitioning: the number rule and the filing rule, the slot grid's clamp, the track table's T3 pointer and T14 row, and the §T14 stub. |
 | rr-owed-partition-2 | 2026-11-17 | Operator: adds to rr-owed-partition-1 one phone home, T14, for every new phone owed item, with T3's owed items pointing there, and keeps t13 open for items no other track owns. [§](#rr-owed-partition-2--one-phone-home-t14-and-t13-stays-open) |
@@ -12,7 +13,7 @@
 - **Status:** in force
 - **Question:** With no owed dir for the phone app, where do new phone and ceremony owed items go, and does t13 stay open for items no other track owns?
 - **Decision:** Adds to rr-owed-partition-1: a new track, T14, the phone app and its ceremonies, holds every new phone owed item, UX or not; T3 stays the UX-pass work track and its row points at T14 for owed items. t13 stays open for items no other track owns.
-- **Why:** One phone dir means nobody judges UX or not at filing, and an unowned item needs a home. The operator gave no reason of their own.
+- **Why:** The arbiter's reasons for the options it recommended, which the operator picked: one phone dir means nobody judges UX or not at filing, and an unowned item needs a home. The operator gave no reason of their own.
 - **Supersedes:** none
 
 ### rr-owed-partition-1 — owed numbers widen to three digits, and items file by subject
@@ -22,5 +23,5 @@
 - **Status:** in force
 - **Question:** release-readiness t13 has reached 99 owed items and the tracker refuses a 100th. How are owed numbers and owed dirs partitioned from here?
 - **Decision:** Owed numbers run to three digits from 100 in the same dir, through a tracker tooling PR on main. New release-readiness items are filed in the dir of the track that owns their subject, with a new track for the phone app and its ceremonies.
-- **Why:** No dir is a hard wall, and t9 stops being a second catch-all. The operator gave no reason of their own.
+- **Why:** The arbiter's reasons for the recommendation the operator accepted: no dir is a hard wall, and t9 stops being a second catch-all. The operator gave no reason of their own.
 - **Supersedes:** none
