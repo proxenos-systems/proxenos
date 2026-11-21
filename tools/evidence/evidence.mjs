@@ -1322,9 +1322,8 @@ function selfTest() {
     try {
       expectThrow("(ii) a lost three-digit line beside its two-digit prefix", "the scrape lost 1 of 2", () => build({ ...third, record: "T3.1", rev: commit3("V-\\d{2}", "- **V-10 — the prefix, a real item.** Shipped.\n- **V-104 — a three-digit item.** Shipped.\n"), base: stub("T3.1") }));
     } catch (e) { pinFailures.push(e.message); }
-    rmSync(join(root, "results3"), { recursive: true });
-    g("add", "-A"); g("commit", "-qm", "the third PRD's scope removed");
     if (pinFailures.length) throw new Error(`self-test: ${pinFailures.join("; ")}`);
+    g("rm", "-rq", "--", "results3", "prd3.md"); g("commit", "-qm", "the third PRD and its scope removed");
     expectThrow("a block that moved", "the close-text block moved", at(prd().replace("*Close texts (2026-01-01", "*Close texts (2026-01-02")));
     expectThrow("a stub without a verdict", "lacks verdict", () => build({ ...opts, record: "T1.1", rev, base: stub("T1.1").replace('"verdict": "MET", ', "") }));
     expectThrow("an unregistered build", "is in no", () => build({ ...opts, record: "T9.9", rev, base: stub("T9.9") }));
