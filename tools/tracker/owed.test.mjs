@@ -161,7 +161,7 @@ test('names: 2- and 3-digit IDs, the H1 matches the filename and the dir', async
   assert.ok(!msgs.some((m) => /100-big\.md/.test(m)), `100-big.md is a valid item; got:\n${msgs.join('\n')}`);
   // Two digits, then three from 100 to 999: never four, never a zero-padded three.
   for (const bad of ['1000-huge', '099-padded', '007-padded']) {
-    assertFinding(msgs, new RegExp(`${bad}\\.md:0: filename must match NN-<lower-kebab-slug>\\.md \\(2 digits, then 3 from 100: an owed dir holds at most 999 items\\)`));
+    assertFinding(msgs, new RegExp(`${bad}\\.md:0: filename must match \\(NN\\|NNN\\)-<lower-kebab-slug>\\.md \\(2 digits, then 3 from 100: an owed dir holds at most 999 items\\)`));
   }
   assertFinding(msgs, /101-a\.md:1: H1 number 10 does not match filename number 101/);
   assertFinding(msgs, /07-x\.md:1: H1 number 08 does not match filename number 07/);

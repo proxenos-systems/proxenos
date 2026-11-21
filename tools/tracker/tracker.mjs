@@ -209,6 +209,7 @@ function owedCorpus(track, phase) {
     owed: true,
     h1: new RegExp(`^# ${name}/(${OWED_NUM}) — (.+)$`),
     h1Shape: `# ${name}/NN — Title`,
+    fileShape: '(NN|NNN)', // the filename refusal's number, beside fileNote's range
     idWidth: 2, // the placeholders' padding; the filename rule is idRe
     idRe: OWED_NUM,
     fileFilter: /^\d+-.+\.md$/,
@@ -434,7 +435,7 @@ function parseDoc(corpusName, file, text, findings) {
   const width = corpus.idWidth ?? 4;
   const idFromName = file.match(new RegExp(`^(${corpus.idRe ?? `\\d{${width}}`})-[a-z0-9-]+\\.md$`))?.[1];
   if (!idFromName) {
-    fail(0, `filename must match ${'N'.repeat(width)}-<lower-kebab-slug>.md${corpus.fileNote ?? ''}`);
+    fail(0, `filename must match ${corpus.fileShape ?? 'N'.repeat(width)}-<lower-kebab-slug>.md${corpus.fileNote ?? ''}`);
     return null;
   }
 
