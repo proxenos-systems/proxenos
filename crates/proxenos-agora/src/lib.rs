@@ -167,6 +167,7 @@ mod run_loop {
                 tracing::info!(
                     http = ?server.http_addr(),
                     https = ?server.https_addr(),
+                    qad = ?server.quic_addr(),
                     "agora relay up; access control ON from first accept"
                 );
                 Some(server)
@@ -432,6 +433,7 @@ mod run_loop {
         tracing::info!(
             http = ?server.http_addr(),
             https = ?server.https_addr(),
+            qad = ?server.quic_addr(),
             "agora relay up (hosted multi-tenant); voucher+membership admission ON from first accept"
         );
         let relay_service = server

@@ -54,7 +54,7 @@ const DEFAULT_FILTER: &str = "info";
 ///   `reason`, `error`, `res`, `source` (`boot`, `publish` or
 ///   `reevaluate`), `policy`;
 /// - agora's OWN identity and configuration: `coordinator_id` (its own
-///   endpoint, on the two startup lines), `http`, `https`, `domain`,
+///   endpoint, on the two startup lines), `http`, `https`, `qad`, `domain`,
 ///   `prod_acme`, `path`, `boot_snapshot`, `issuer_pub`, `issuer_key_id`.
 ///
 /// Not listed, so never printed: `peer`, `endpoint_id`, `slot`,
@@ -79,6 +79,7 @@ pub const JOURNAL_FIELDS: &[&str] = &[
     "coordinator_id",
     "http",
     "https",
+    "qad",
     "domain",
     "prod_acme",
     "path",
@@ -339,6 +340,17 @@ mod tests {
             out.contains("coordinator_id=\"5e1f5e1f5e1f\""),
             "agora's own id prints: {out}"
         );
+    }
+
+    /// The relay's posture line prints where QAD listens (`qad`, agora's own
+    /// bound address, identity-free), as it prints `http` and `https`.
+    #[test]
+    fn the_relay_up_line_prints_the_qad_listener() {
+        let qad: Option<std::net::SocketAddr> = Some("0.0.0.0:7842".parse().expect("addr"));
+        let out = written(None, || {
+            tracing::info!(target: "proxenos_agora", qad = ?qad, "agora relay up");
+        });
+        assert!(out.contains("qad=Some(0.0.0.0:7842)"), "{out}");
     }
 
     /// The install gate's lines are parsing-stable: `source` prints bare
