@@ -198,11 +198,16 @@ function parseBlock(prd, anchor, idPattern, end) {
     );
   }
   // A scrape is only trustworthy if it finds everything the document lists.
-  const listed = [...block.matchAll(new RegExp(`^- \\*\\*(${idPattern})`, "gm"))].map((m) => m[1]);
-  const lost = listed.filter((id) => !items.some((c) => c.id === id));
+  // An entry is matched to an item by POSITION, never by id: this scan has
+  // nothing after the id, so an alternation can stop at a shorter arm (`V-10`
+  // of `V-104`), and a lost line whose short id equals a real item's would pass.
+  // The listed id can be such a prefix, so each lost entry is named by its line.
+  const listed = [...block.matchAll(new RegExp(`^- \\*\\*(${idPattern})`, "gm"))].map((m) => ({ id: m[1], at: m.index }));
+  const lost = listed.filter((l) => !starts.some((s) => s.at === l.at));
   if (lost.length > 0) {
+    const named = lost.map((l) => `line ${block.slice(0, l.at).split("\n").length + blockStartLine - 1}, listed as ${l.id}`);
     throw new Error(
-      `the scrape lost ${lost.length} of ${listed.length} items (${lost.join(", ")}) — the item shape moved; fix the pattern rather than recording a short record`,
+      `the scrape lost ${lost.length} of ${listed.length} items (${named.join("; ")}) — the item shape moved; fix the pattern rather than recording a short record`,
     );
   }
   if (items.length === 0) throw new Error("scraped zero criteria — the item shape moved");
@@ -1298,6 +1303,27 @@ function selfTest() {
       ["a verdict with no `: `", "the first headline — PARTLY MET."],
     ]) expectThrow(what, "outside its verdict", at(prd().replace("the first headline.", headline)));
     expectThrow("an item the pattern loses", "the scrape lost 1 of 2", at(prd().replace("- **T-2 — a headline", "- **T-2 - a headline")));
+    // An id that may end in a digit, in a third scope: the lost-item check
+    // matches by position, so (i) a two-digit-first pattern keeps a three-digit
+    // item, and (ii) a two-digit pattern's lost three-digit line is refused even
+    // beside a real item named by its prefix. Both run before either can throw,
+    // so one run shows each case's outcome.
+    const prd3 = (items) => `# PRD three\n\n*Close texts (2026-01-03, test/3.1 — evidence \`results3/T3.1.jsonl\`).*\n\n${items}\n## Tail\n`;
+    const third = { ...opts, scopes: ["results3"] };
+    const reg3 = (idPattern) => JSON.stringify({ file: "prd3.md", id_pattern: idPattern, require_registered: "^T\\d.*\\.jsonl$", records: { "T3.1": { anchor: "*Close texts (2026-01-03, test/3.1" } } });
+    const commit3 = (idPattern, items) => { w(`results3/${REGISTRY}`, reg3(idPattern)); w("prd3.md", prd3(items)); g("add", "-A"); g("commit", "-qm", "a third PRD"); return g("rev-parse", "--short=8", "HEAD"); };
+    const pinFailures = [];
+    try {
+      const rev3 = commit3("V-(?:\\d{2}|[1-9]\\d{2})", "- **V-07 — a two-digit item.** Shipped.\n- **V-104 — a three-digit item.** Shipped.\n");
+      w("results3/T3.1.jsonl", build({ ...third, record: "T3.1", rev: rev3, base: stub("T3.1") }));
+      const p3 = validate(third);
+      if (p3.length) pinFailures.push(`(i) a three-digit item under a two-digit-first pattern did not validate: ${JSON.stringify(p3)}`);
+    } catch (e) { pinFailures.push(`(i) a three-digit item under a two-digit-first pattern did not build: ${e.message}`); }
+    try {
+      expectThrow("(ii) a lost three-digit line beside its two-digit prefix", "the scrape lost 1 of 2", () => build({ ...third, record: "T3.1", rev: commit3("V-\\d{2}", "- **V-10 — the prefix, a real item.** Shipped.\n- **V-104 — a three-digit item.** Shipped.\n"), base: stub("T3.1") }));
+    } catch (e) { pinFailures.push(e.message); }
+    rmSync(join(root, "results3"), { recursive: true });
+    if (pinFailures.length) throw new Error(`self-test: ${pinFailures.join("; ")}`);
     expectThrow("a block that moved", "the close-text block moved", at(prd().replace("*Close texts (2026-01-01", "*Close texts (2026-01-02")));
     expectThrow("a stub without a verdict", "lacks verdict", () => build({ ...opts, record: "T1.1", rev, base: stub("T1.1").replace('"verdict": "MET", ', "") }));
     expectThrow("an unregistered build", "is in no", () => build({ ...opts, record: "T9.9", rev, base: stub("T9.9") }));
