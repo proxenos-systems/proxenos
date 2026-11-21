@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-873-delta-1 | 2026-11-20 | Spent. Arbiter: after the review's fixes changed tests and code that t11/11's Fixed line cites, every cited splice is re-run at the final code head and the line records those runs; a splice whose context had moved is re-targeted with its changed lines unchanged, by a session that did not write the code. |
 | rr-owed-3digit-c8-pass-1 | 2026-11-20 | Spent. Arbiter: after the fact-check pass on t11/11's Fixed line, the sentence naming the evidence tool's deviation is reworded to say what the fix commit changes, and the sentence pairing the splice run with its patch stays as written. |
 | rr-owed-3digit-round1-1 | 2026-11-20 | Spent. Arbiter: a review finding on this PR is fixed in the evidence tool, whose lost-item check compares by position; the registry's widened patterns stay as they are, and the change under `tools/evidence/` is allowed in this PR's scope. On a second finding of the same round, the Why fields of rr-owed-partition-1 and rr-owed-partition-2 name the arbiter as the source of their reasons, in the arbiter's wording. |
 | rr-owed-partition-text-2 | 2026-11-20 | Spent. Operator: approved by name the tracker README's filename line for three-digit owed numbers. |
