@@ -165,7 +165,7 @@ test('names: 2- and 3-digit IDs, the H1 matches the filename and the dir', async
   }
   assertFinding(msgs, /101-a\.md:1: H1 number 10 does not match filename number 101/);
   assertFinding(msgs, /07-x\.md:1: H1 number 08 does not match filename number 07/);
-  assertFinding(msgs, /09-y\.md:1: first content line must be `# owed\/gortyn\/phase-8\/NN — Title`/);
+  assertFinding(msgs, /09-y\.md:1: first content line must be `# owed\/gortyn\/phase-8\/\(NN\|NNN\) — Title`/);
   for (const dir of ['gortyn/owed/Phase_9', 'gortyn/owed/phase-8-capstone', 'release-readiness/owed/phase-1', 'byzantion/owed/t8']) {
     assertFinding(msgs, new RegExp(`${dir}:0: an owed dir is docs/prds/<track>/owed/phase-N/, or docs/prds/release-readiness/owed/tN/`));
   }

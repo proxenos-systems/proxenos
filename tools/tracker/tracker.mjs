@@ -184,6 +184,8 @@ const OWED_ROOT = 'docs/prds';
 // spelling (`099` is refused, `99` is the item). Shared by the filename, the H1
 // and the cited form; exported for owed.test.mjs's table.
 export const OWED_NUM = '(?:\\d{2}|[1-9]\\d{2})';
+// OWED_NUM's shape for the refusals' messages (the filename and the H1).
+export const OWED_SHAPE = '(NN|NNN)';
 // The cited form, as strict as the dir names `discoverOwed` accepts.
 const OWED_ID_RE = new RegExp(`^owed\\/(?:release-readiness\\/t\\d+|(?!release-readiness\\/)[a-z0-9]+(?:-[a-z0-9]+)*\\/phase-\\d+)\\/${OWED_NUM}$`);
 const OWED_SEGMENT_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
@@ -208,8 +210,8 @@ function owedCorpus(track, phase) {
     phase,
     owed: true,
     h1: new RegExp(`^# ${name}/(${OWED_NUM}) — (.+)$`),
-    h1Shape: `# ${name}/NN — Title`,
-    fileShape: '(NN|NNN)', // the filename refusal's number, beside fileNote's range
+    h1Shape: `# ${name}/${OWED_SHAPE} — Title`,
+    fileShape: OWED_SHAPE, // the filename refusal's number, beside fileNote's range
     idWidth: 2, // the placeholders' padding; the filename rule is idRe
     idRe: OWED_NUM,
     fileFilter: /^\d+-.+\.md$/,
