@@ -33,7 +33,8 @@ A tracked doc's machine-read surface is its **H1 plus the metadata blockquote
 directly under it**. Everything else in the file is free.
 
 - Filename: `NNNN-<lower-kebab-slug>.md`, zero-padded 4-digit ID (2-digit in a
-  phase-owed dir), unique within the corpus, append-only. Digit-prefixed *directories* (e.g.
+  phase-owed dir, then three digits from the 100th item), unique within the
+  corpus, append-only. Digit-prefixed *directories* (e.g.
   `0013-evidence/`) and `README.md` are not tracked docs.
 - H1 is the first content line and its number must equal the filename number.
 - Blockquote fields are `> **Field:** value` — colon **outside** the bold.
@@ -92,10 +93,14 @@ the plan template's §Deferrals.
   `<phase>` is `phase-N` under every track but release-readiness, and `tN` (a
   track, `t8`) under it; a dir of any other shape is a finding, since close
   rules 2 and 4 each key on one shape.
-  `NN` is two digits, unique in the dir, never reused; a 100th item is refused
-  (`100-…` fails the filename rule). When two sub-PRs take the same number,
-  the one that integrates later renumbers its own item, so a number is stable
-  once it is on the phase branch.
+  `NN` is two digits, then three from the 100th item (`100-…` to `999-…`); it is
+  unique in the dir and never reused, and a 1000th item is refused. Under
+  release-readiness an item is filed in the dir of the track that owns its
+  subject, by the PRD's track table (for example relay `t8`, Windows `t6`,
+  tooling and CI `t9`, the phone app and its ceremonies `t14`); an item no other
+  track owns goes to `t13`. An item already filed keeps its dir and number.
+  When two sub-PRs take the same number, the one that integrates later renumbers
+  its own item, so a number is stable once it is on the phase branch.
 - **H1 and cited form:** `# owed/<track>/<phase>/NN — Title`; cite it as
   `owed/gortyn/phase-8/07` or `owed/release-readiness/t8/07`, never `8.7` (a
   milestone) and never a bare phase number.
@@ -135,7 +140,7 @@ Each dir has a `README.md`:
 
 then the generated index region (below), one line per item: status · kind ·
 severity · owed-because, then its fate field. An owed dir's slot grid is 10
-with a margin of 10, clamped at 99 (placeholders read
+with a margin of 10, clamped at 999 (placeholders read
 `<!-- owed/gortyn/phase-8/07: unfiled -->`).
 
 #### The close triage
