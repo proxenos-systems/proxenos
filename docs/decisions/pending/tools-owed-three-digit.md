@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-owed-3digit-c8-pass-1 | 2026-11-20 | Spent. Arbiter: after the fact-check pass on t11/11's Fixed line, the sentence naming the evidence tool's deviation is reworded to say what the fix commit changes, and the sentence pairing the splice run with its patch stays as written. |
 | rr-owed-3digit-round1-1 | 2026-11-20 | Spent. Arbiter: a review finding on this PR is fixed in the evidence tool, whose lost-item check compares by position; the registry's widened patterns stay as they are, and the change under `tools/evidence/` is allowed in this PR's scope. |
 | rr-owed-partition-text-2 | 2026-11-20 | Spent. Operator: approved by name the tracker README's filename line for three-digit owed numbers. |
 | rr-owed-partition-text-1 | 2026-11-17 | Spent. Operator: approved by name the tracker README and release-readiness PRD texts for the owed partitioning: the number rule and the filing rule, the slot grid's clamp, the track table's T3 pointer and T14 row, and the §T14 stub. |
