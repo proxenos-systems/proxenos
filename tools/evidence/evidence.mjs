@@ -1360,7 +1360,7 @@ function selfTest() {
     refused += 1;
 
     const touchedCases = selfTestTouched(env);
-    console.log(`self-test: three records (two PRDs) build and validate at a rev the working tree has moved past, ${refused} mutations are refused, the symlinked CLI runs, and touched decides ${touchedCases} cases`);
+    console.log(`self-test: three records (two PRDs) build and validate at a rev the working tree has moved past, a fourth from a third PRD builds and validates with a three-digit item, ${refused} mutations are refused, the symlinked CLI runs, and touched decides ${touchedCases} cases`);
   } finally { rmSync(root, { recursive: true, force: true }); }
 }
 
