@@ -3,6 +3,7 @@
 | rr-q3-row-1 | 2026-11-21 | Operator: the release-readiness data inventory gains one row for the relays' QUIC address discovery, in the existing beta-ring table, including that the relay could join the UDP port to a seat's relay connection by IP and timing. [§](#rr-q3-row-1--one-data-inventory-row-for-quic-address-discovery) |
 | rr-relay-m1a-pin-1 | 2026-11-21 | Arbiter: the non-member candidate pin asserts that every refused dial ends with the admission refusal and that at least one of ten received a candidate frame, not an exact count, because the order is a race; the measured rate stays a dated fact in the test's doc. [§](#rr-relay-m1a-pin-1--the-candidate-pin-asserts-the-leak-exists-not-a-rate) |
 | rr-relay-qad-client-1 | 2026-11-21 | Arbiter, kept by the operator: the relay's QUIC address discovery round-trip test uses an iroh endpoint as its client, with iroh's `unstable-net-report` and iroh-relay's `test-utils` on proxenos-agora's dev-dependencies only, the lock unchanged, and a ci.yml guard that refuses `test-utils` in the shipped graph. [§](#rr-relay-qad-client-1--the-qad-round-trip-uses-an-iroh-endpoint-and-two-dev-features) |
+| rr-t8-10-header-1 | 2026-11-21 | Operator: owed t8/10 is minor and not a release gate; if it is still unfixed when the release is cut, it moves to `docs/future/`. |
 
 ### rr-q3-row-1 — one data inventory row for QUIC address discovery
 
