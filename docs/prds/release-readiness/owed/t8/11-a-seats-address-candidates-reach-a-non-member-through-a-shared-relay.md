@@ -14,7 +14,7 @@ hook (crates/proxenos-ipc/src/transport.rs:425-447 at b5932d3e). iroh 1.4.1 regi
 accepted connection with its socket before that hook runs (iroh src/endpoint/connection.rs:346-361),
 and the registration queues the seat's local candidates on the connection
 (src/socket/remote_map/remote_state.rs:407-409). An in-process test
-(crates/proxenos-agora/tests/coord/nonmember_candidates.rs at 81f4d53b) dialed a seat through an
+(crates/proxenos-agora/tests/coord/nonmember_candidates.rs at 9f0e6e60) dialed a seat through an
 in-process relay from non-member endpoints: in 300 refused dials over 30 runs on one macOS arm64
 machine, 297 counted one candidate frame before the refusal closed the connection and 3 counted
 none. The order is a race that the seat's candidates usually win. The test counts frames, not
