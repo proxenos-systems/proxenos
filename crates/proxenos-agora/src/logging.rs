@@ -342,15 +342,17 @@ mod tests {
         );
     }
 
-    /// A `qad` field reaches the journal: it is in `JOURNAL_FIELDS` (agora's
-    /// own bound QAD address, identity-free). This writes its own line, so it
-    /// pins the allow-list, not the two "agora relay up" sites in lib.rs.
+    /// The "agora relay up" line carries a `qad` field and it reaches the
+    /// journal: `crate::relay::log_relay_up`, which both relay modes' sites in
+    /// lib.rs call, sets it, and it is in `JOURNAL_FIELDS` (agora's own bound
+    /// QAD address, identity-free).
     #[test]
     fn the_relay_up_line_prints_the_qad_listener() {
         let qad: Option<std::net::SocketAddr> = Some("0.0.0.0:7842".parse().expect("addr"));
         let out = written(None, || {
-            tracing::info!(target: "proxenos_agora", qad = ?qad, "agora relay up");
+            crate::relay::log_relay_up(None, None, qad, "; access control ON from first accept");
         });
+        assert!(out.contains("agora relay up; access control ON"), "{out}");
         assert!(out.contains("qad=Some(0.0.0.0:7842)"), "{out}");
     }
 

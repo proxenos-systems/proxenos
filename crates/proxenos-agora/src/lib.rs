@@ -164,11 +164,11 @@ mod run_loop {
         let mut server = match &config.relay {
             Some(section) => {
                 let server = crate::relay::spawn(section, gate.clone()).await?;
-                tracing::info!(
-                    http = ?server.http_addr(),
-                    https = ?server.https_addr(),
-                    qad = ?server.quic_addr(),
-                    "agora relay up; access control ON from first accept"
+                crate::relay::log_relay_up(
+                    server.http_addr(),
+                    server.https_addr(),
+                    server.quic_addr(),
+                    "; access control ON from first accept",
                 );
                 Some(server)
             }
@@ -430,11 +430,11 @@ mod run_loop {
             endpoint_id,
         ));
         let mut server = crate::relay::spawn(relay_section, gate.clone()).await?;
-        tracing::info!(
-            http = ?server.http_addr(),
-            https = ?server.https_addr(),
-            qad = ?server.quic_addr(),
-            "agora relay up (hosted multi-tenant); voucher+membership admission ON from first accept"
+        crate::relay::log_relay_up(
+            server.http_addr(),
+            server.https_addr(),
+            server.quic_addr(),
+            " (hosted multi-tenant); voucher+membership admission ON from first accept",
         );
         let relay_service = server
             .relay_service()

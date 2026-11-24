@@ -45,6 +45,26 @@ pub async fn spawn(
     Ok(relay::Server::spawn(server_config(section, gate)).await?)
 }
 
+/// The "agora relay up" journal line, for both relay modes; `tail` finishes
+/// the message with the admission the mode applies. Its `qad` field is the
+/// operator's journal evidence that QAD bound, so both sites share this one
+/// emitter and the logging test pins it. The target is the one both sites
+/// logged under before, so the printed line changes only by `qad`.
+pub(crate) fn log_relay_up(
+    http: Option<SocketAddr>,
+    https: Option<SocketAddr>,
+    qad: Option<SocketAddr>,
+    tail: &str,
+) {
+    tracing::info!(
+        target: "proxenos_agora::run_loop",
+        http = ?http,
+        https = ?https,
+        qad = ?qad,
+        "agora relay up{tail}"
+    );
+}
+
 /// The relay server's configuration, built without touching the network:
 /// the relay listener behind `gate`, plus the QAD listener exactly when
 /// `[relay.tls]` is set. QAD inherits the relay's TLS config (iroh-relay
