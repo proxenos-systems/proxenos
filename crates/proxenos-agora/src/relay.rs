@@ -136,6 +136,16 @@ mod tests {
             let got = config.quic.as_ref().map(|q| q.bind_addr);
             let want = want.map(|w| w.parse::<SocketAddr>().expect("want"));
             assert_eq!(got, want, "https_bind {https_bind:?}");
+            // QAD sets no TLS config of its own, so iroh-relay gives it the
+            // relay's Let's Encrypt config; the round trip below cannot
+            // show that, since it supplies a self-signed one.
+            assert!(
+                config
+                    .quic
+                    .as_ref()
+                    .is_none_or(|q| q.server_config.is_none()),
+                "https_bind {https_bind:?}: QAD must inherit the relay's TLS"
+            );
             assert_eq!(
                 config.relay.as_ref().expect("relay").tls.is_some(),
                 https_bind.is_some()

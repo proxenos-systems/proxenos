@@ -342,8 +342,9 @@ mod tests {
         );
     }
 
-    /// The relay's posture line prints where QAD listens (`qad`, agora's own
-    /// bound address, identity-free), as it prints `http` and `https`.
+    /// A `qad` field reaches the journal: it is in `JOURNAL_FIELDS` (agora's
+    /// own bound QAD address, identity-free). This writes its own line, so it
+    /// pins the allow-list, not the two "agora relay up" sites in lib.rs.
     #[test]
     fn the_relay_up_line_prints_the_qad_listener() {
         let qad: Option<std::net::SocketAddr> = Some("0.0.0.0:7842".parse().expect("addr"));
