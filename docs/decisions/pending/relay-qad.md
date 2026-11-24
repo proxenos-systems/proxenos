@@ -1,6 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
 | rr-874-qad-carveout-1 | 2026-11-24 | Operator, in the arbiter's wording: invariants.md and the mesh rules say that a relay's QUIC address discovery listener is the one thing it answers outside its access control, that it relays nothing, and that it is not admission. [§](#rr-874-qad-carveout-1--the-normative-text-names-quic-address-discovery-as-outside-access-control) |
+| rr-874-free-tier-inventory-1 | 2026-11-24 | Operator: ADR 0012's list of what a free relay sees gains its QUIC address discovery listener, in the arbiter's wording, and the free relay tier's data inventory gains a row for it in the beta-ring row's words: any prober's source IP and UDP port, returned to it, kept only for the connection's life, joinable to a device's relay connection by IP and timing. [§](#rr-874-free-tier-inventory-1--a-free-relays-quic-address-discovery-in-its-records) |
 | rr-874-round1-texts-1 | 2026-11-24 | Spent. Arbiter: cleared #874's first review round's fix texts: one t8/09 sentence on what landed and what remains, the changelog split into a short Changed entry and a short Security entry, and one function for the relay-up journal line, whose commit carries `Introduced-in: #53`. |
 | rr-q2-answer-1 | 2026-11-21 | Operator: a seat's address candidates reaching a non-member before the seat's admission refuses it are accepted within the existing envelope, with no ADR change and a disclosure line that names removed members, and the item is to be raised upstream with n0. [§](#rr-q2-answer-1--accept-the-candidate-exposure-with-a-disclosure-line) |
 | rr-q3-row-1 | 2026-11-21 | Operator: the release-readiness data inventory gains one row for the relays' QUIC address discovery, in the existing beta-ring table, including that the relay could join the UDP port to a seat's relay connection by IP and timing. [§](#rr-q3-row-1--one-data-inventory-row-for-quic-address-discovery) |
@@ -20,6 +21,16 @@
 - **Question:** #874's review found that the relay now serves QUIC address discovery outside its access control (decided in rr-relay-qad-q1-1), while invariants.md and the mesh rules say the relay has no exempt path and never record the exception. Do they gain text saying so, and in which words?
 - **Decision:** Three insertions in the arbiter's wording: one in invariants.md's mesh transport bullet, one after its hosted relay's admission predicate, and one in the mesh rules' hosted relay line. The first and third say the listener answers any prober and relays nothing; the second says it is not admission and admits nobody to the relay. The operator approved all three (the operator's words, paraphrased). The byzantion/10.2 close text is a closed record and is not edited.
 - **Why:** the operator gave no further reason; the arbiter's reason was that the normative text must state the one exception the Q1 answer made, so that "no exempt path" is not read as covering it.
+- **Supersedes:** none
+
+### rr-874-free-tier-inventory-1 — a free relay's QUIC address discovery in its records
+
+- **Date:** 2026-11-24
+- **Decided by:** operator; the ADR line in the arbiter's wording
+- **Status:** in force
+- **Question:** #874's review found that a free relay runs the same agora with `[relay.tls]`, so it serves QUIC address discovery too, while neither the free relay tier's data inventory nor ADR 0012's list of what a free relay sees names it; the beta-ring row (rr-q3-row-1) covers the managed relays only. Do those records gain it, and in which words?
+- **Decision:** ADR 0012 gains one line under "What a free relay sees", in the arbiter's wording, and the free relay tier's data inventory gains one row after "Relayed datagrams", in the words of the approved beta-ring row; the operator approved both (the operator's words, paraphrased).
+- **Why:** the operator gave no further reason. The review's was that a free box serves the listener too, so its records must name what it sees; the join clause is the one the operator kept in the beta-ring row.
 - **Supersedes:** none
 
 ### rr-q2-answer-1 — accept the candidate exposure with a disclosure line
