@@ -3,7 +3,7 @@
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** later-phase
-> **Filed:** 2026-11-21 — the relay-qad build lane, from the relay QAD plan's Q1 ruling (rr-relay-qad-plan1-3)
+> **Filed:** 2026-11-21 — the relay-qad build lane, from the relay QAD plan's Q1 ruling (rr-relay-qad-q1-1)
 > **Blocking:** None (the operator's ruling rr-t8-10-header-1, 2026-11-21): not a release gate. If it is still unfixed when the release is cut, it moves to `docs/future/`.
 
 Agora's embedded relay serves QUIC address discovery on UDP 7842 whenever `[relay.tls]` is set
