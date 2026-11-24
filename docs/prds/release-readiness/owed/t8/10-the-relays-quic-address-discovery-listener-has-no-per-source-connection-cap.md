@@ -3,7 +3,7 @@
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** later-phase
-> **Filed:** 2026-11-21 — the relay-qad build lane, from the relay QAD plan's Q1 ruling (rr-relay-qad-q1-1)
+> **Filed:** 2026-11-23 — the relay-qad build lane, from the relay QAD plan's Q1 ruling (rr-relay-qad-q1-1)
 > **Blocking:** None (the operator's ruling rr-t8-10-header-1, 2026-11-21): not a release gate. If it is still unfixed when the release is cut, it moves to `docs/future/`.
 
 Agora's embedded relay serves QUIC address discovery on UDP 7842 whenever `[relay.tls]` is set
@@ -18,5 +18,5 @@ The operator's direction for relay-box endpoints is a per-source cap in the tran
 validated source address (rr-join-r2-flood-1).
 
 Candidate fixes: agora's own QAD listener with that cap (the per-source live-connection cap on
-the branch feat/join-r2b-relay-door, unmerged at filing on 2026-11-21, for the coordinator and
+the branch feat/join-r2b-relay-door, unmerged at filing on 2026-11-23, for the coordinator and
 door endpoints, is the likely model), or an upstream hook in iroh-relay's QAD server.

@@ -118,16 +118,17 @@ seat completes the handshake, which is before the seat refuses a non-member.
 Any device that knows the seat's endpoint id and can reach the seat, through a
 relay the seat uses that admits that device or on the same local network, can
 learn them this way; endpoint ids are known to current and former members, to
-the relay's operator, to devices on the seat's local network, and to anyone
-holding a record that lists them. Two cases are realistic: a removed member,
-whose old membership snapshots list every member's endpoint id; and a device
-that has shared a local network with a seat that announces itself, which a
-seat does by default on every platform except macOS. How long a relay still
-admits a removed member's device depends on what the relay holds: a relay that
-keeps no membership and checks admission only at connect (the free relay tier)
-admits the device until its certificate expires; a relay that holds the mesh's
-membership disconnects it once it installs the snapshot that removes it,
-unless it also serves another mesh the device belongs to.
+the relay's operator, to devices on the local network of a seat that announces
+itself, and to anyone holding a record that lists them. Two cases are
+realistic: a removed member, whose old membership snapshots list every
+member's endpoint id; and a device that has shared a local network with a seat
+that announces itself, which a seat does by default on every platform except
+macOS. How long a relay still admits a removed member's device depends on what
+the relay holds: a relay that keeps no membership and checks admission only at
+connect (the free relay tier) admits the device until its certificate expires;
+a relay that holds the mesh's membership disconnects it once it installs the
+snapshot that removes it, unless it also serves another mesh the device
+belongs to.
 
 Spec: `docs/prds/byzantion/phase-2-fleet-coordination.md` (the 2.1 milestone
 section is the executable spec); normative rules in

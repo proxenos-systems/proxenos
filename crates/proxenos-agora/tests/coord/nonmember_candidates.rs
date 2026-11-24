@@ -17,8 +17,8 @@
 //! time the seat's refusal closed it. A frame carries one candidate address;
 //! the count says candidates were advertised, not which addresses. The seat
 //! is the product's own bind (`proxenos_mesh::endpoint::bind_endpoint`,
-//! loopback socket), behind an in-process relay that admits everyone — the
-//! premise the leak needs (a relay both endpoints can use). The dialers are
+//! loopback socket), behind an in-process relay that admits everyone — one of
+//! the paths the leak can use (a relay both endpoints can use). The dialers are
 //! raw iroh endpoints with no IP transport, so every packet rides the relay.
 //!
 //! The member arm is the instrument's control: an admitted connection must
