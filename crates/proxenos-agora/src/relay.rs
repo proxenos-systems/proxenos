@@ -49,19 +49,27 @@ pub async fn spawn(
 /// the message with the admission the mode applies. Its `qad` field is the
 /// operator's journal evidence that QAD bound, so both sites share this one
 /// emitter and the logging test pins it. The target is the one both sites
-/// logged under before, so the printed line changes only by `qad`.
+/// logged under before, so the old text prints unchanged, plus `qad` and,
+/// when QAD is bound, a suffix saying it answers any prober.
 pub(crate) fn log_relay_up(
     http: Option<SocketAddr>,
     https: Option<SocketAddr>,
     qad: Option<SocketAddr>,
     tail: &str,
 ) {
+    // `tail`'s admission gates the relay protocol only. A bound QAD listener
+    // answers any prober, so the line says so rather than read as all-gated.
+    let qad_note = if qad.is_some() {
+        "; QUIC address discovery answers any prober"
+    } else {
+        ""
+    };
     tracing::info!(
         target: "proxenos_agora::run_loop",
         http = ?http,
         https = ?https,
         qad = ?qad,
-        "agora relay up{tail}"
+        "agora relay up{tail}{qad_note}"
     );
 }
 
