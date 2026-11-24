@@ -62,13 +62,13 @@ lane:
   (`crates/proxenos-mesh/src/supervisor.rs:4978-4982`);
 - the daemon's serving side (`crates/proxenos-daemon/src/a2a.rs`), its fleet-view puller
   (`crates/proxenos-daemon/src/fleet.rs`) and the test client
-  (`crates/proxenos-test-client/src/main.rs`);
+  (`crates/proxenos-test-client/src/cli.rs` at `:114`, `:139` and `:145`);
 - the spike `spikes/iroh-mesh/src/bin/m74.rs` (`:124-126`, `:1149`, `:1161`) and the milestone tool
   `tools/gortyn-m24/g6-real-pair.mjs` (`:106`).
 
 The count of registered kinds is a tested claim: the test at
 `crates/proxenos-audit/src/lib.rs:2249-2280` requires every occurrence of the cited count in
-`CLAUDE.md`, and `CLAUDE.md` cites it twice (`:45` and the wrapped bullet at `:143-144`).
+`CLAUDE.md`, and `CLAUDE.md` cites it twice (`:45` and the wrapped bullet at `:142-143`).
 
 ## Wordings that are the operator's, by name, with the build lane
 
@@ -77,9 +77,9 @@ operator's own words before the build lane edits it:
 
 - `docs/architecture/invariants.md`: the ALPN and service-string registry lines (`:4781` and the
   neighbouring registry text) and the "behind the ALPN version" lines (`:4737`, `:4786`), the
-  `serve_agent` line (`:4789`), and the new one-line rule that defines a retired audit kind;
-- `CLAUDE.md`: both `kinds total **61**` citations, and the agent bullet that names
-  `proxenos/agent/1` (`:285`);
+  `serve_agent` line (`:4789`), and the new sentence that defines a retired audit kind;
+- `CLAUDE.md`: both `kinds total **61**` citations, the agent bullet that names
+  `proxenos/agent/1` (`:285`), and one line for the retired-kind rule;
 - `.claude/rules/mesh.md` (`:134`, `:141`, `:205`);
 - `docs/decisions/0017-fleet-inference-data-plane.md`: an amendment note for the references at
   `:26`, `:36` and `:53`;

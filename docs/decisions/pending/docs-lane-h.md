@@ -23,7 +23,7 @@
 - **Status:** in force
 - **Question:** The fleet-channel plan moves the mesh's fleet operations (the audit-log and pool queries) off the agent-to-agent channel they are bound to today, which is named for a different protocol. Greenlight it, and on which names, which wire-name policy, which cutover shape, which audit-kind treatment and which blocking line?
 - **Decision:** Greenlit for the next wave. The new channel is named `stoa`. Real agent-to-agent traffic, when it is built, reuses the `a2a` channel name; the operator's ground is that the current binding is an implementation mistake being corrected while the company's own seats are the only ones using it. One hard cutover in one sitting. The ssh-agent channel is renamed, with its config key. The change to the pool gate is left out. The two `a2a` audit kinds are retired and two `stoa` kinds are added. It blocks outside distribution: before the first proxd build distributed outside the company. The petname questions wait for the petname plan. Every normative wording the plan touches stays the operator's, by name, with the build lane; so do the merge and the sitting.
-- **Why:** The operator's ground for reusing the `a2a` name is the one stated in the decision. For the other picks they took the recommended option and gave no reason of their own.
+- **Why:** The operator's ground for reusing the `a2a` name is the one stated in the decision. The name `stoa` is the operator's pick over the plan's recommended `muster`; they gave no reason for it. For the other picks they took the recommended option and gave no reason of their own.
 - **Supersedes:** none
 
 ### rr-t13-102-blocking-1 — the renewal-binding gap is minor and not a release gate
