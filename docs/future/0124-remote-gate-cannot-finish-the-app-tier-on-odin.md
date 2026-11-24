@@ -25,7 +25,7 @@
 > the container. Side effect, deliberate: the nightly cache refresh's full
 > `gate.sh` on the Fedora CI guests (no `-devel` either) takes the same
 > container route via `RUNNER_ENVIRONMENT=self-hosted`. Tables below.
-> **Blocking:** Nothing today — the tier `remote-gate` exists to cover (fmt, clippy, nextest, doctests, doc) runs and passes, and CI builds the Linux app in frigg's containerized lane, not here. The cost is that a FULL `remote-gate` on odin can never report green, so its verdict has to be read per-step rather than taken whole.
+> **Blocking:** Nothing today — the tier `remote-gate` exists to cover (fmt, clippy, nextest, doctests, doc) runs and passes, and CI builds the Linux app in the lane `vars.LINUX_APP_RUNNER` selects (`docs/build/ci-runners.md:17`), not here. The cost is that a FULL `remote-gate` on odin can never report green, so its verdict has to be read per-step rather than taken whole.
 > **First flagged:** gortyn/4.4 S5a, 2026-09-19 — the C2 (`CheckContext.calling_session: Option`) remote gate, run to cover 16 sites a Mac never compiles.
 > **Owner:** founder
 
