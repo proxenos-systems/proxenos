@@ -23,7 +23,7 @@
 
 **[10](./10-the-relays-quic-address-discovery-listener-has-no-per-source-connection-cap.md)** The relay's QUIC address discovery listener has no per-source connection cap — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t8/11: unfiled -->
+**[11](./11-a-seats-address-candidates-reach-a-non-member-through-a-shared-relay.md)** A seat's address candidates reach a non-member that completes a handshake through a shared relay — Owed · defect · moderate · later-phase.
 
 <!-- owed/release-readiness/t8/12: unfiled -->
 

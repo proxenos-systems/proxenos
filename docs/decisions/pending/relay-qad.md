@@ -7,6 +7,7 @@
 | rr-relay-qad-q1-1 | 2026-11-19 | Operator: the relay serves iroh's QUIC address discovery listener without admission, with a per-source limit in the relay box's firewall as the interim bound and the transport-level cap filed as owed. [§](#rr-relay-qad-q1-1--qad-without-admission-a-firewall-limit-for-now-the-cap-owed) |
 | rr-relay-qad-round1-1 | 2026-11-23 | Spent. Arbiter: triaged the relay QAD lane's first local review round: two findings applied, one fixed by citing the Q1 answer by its own id, two left with their reasons, and the fixed UDP 7842 bind ruled not major, with no code change, with one README clause saying agora does not start if it cannot bind that port. |
 | rr-t8-10-header-1 | 2026-11-21 | Operator: owed t8/10 is minor and not a release gate; if it is still unfixed when the release is cut, it moves to `docs/future/`. |
+| rr-t811-header-1 | 2026-11-23 | Operator, on the arbiter's recommendation: owed t8/11 is moderate and gates the release; a vendored iroh fix is planned and built in its own lane, the item is raised with n0, and the relay redeploy is not held. [§](#rr-t811-header-1--t811-gates-the-release-with-a-vendored-fix-lane) |
 
 ### rr-q2-answer-1 — accept the candidate exposure with a disclosure line
 
@@ -56,4 +57,14 @@
 - **Question:** The relay QAD plan's round-trip test named iroh-relay's QUIC client, which needs a `noq` dev-dependency and so a lock change. How is the client built?
 - **Decision:** An iroh endpoint is the client, with iroh's `unstable-net-report` and iroh-relay's `test-utils` on proxenos-agora's dev-dependencies only. The lock stays unchanged, the shipped graph is shown free of both features, and ci.yml's shipped-graph guard also refuses `test-utils`. The operator kept it.
 - **Why:** both features add API only and pull no crate, so the test runs without a new edge; the guard keeps the cert-skip API out of shipped builds.
+- **Supersedes:** none
+
+### rr-t811-header-1 — t8/11 gates the release with a vendored fix lane
+
+- **Date:** 2026-11-23
+- **Decided by:** operator, on the arbiter's recommendation
+- **Status:** in force
+- **Question:** After the candidate exposure was accepted (rr-q2-answer-1), it was raised that a seat announces its endpoint id over mDNS on the local network by default on every platform except macOS, so more devices can hold a seat's id than first weighed. What are owed t8/11's Severity and Blocking lines, and does the relay redeploy wait for a fix?
+- **Decision:** t8/11 is moderate and gates the release. A vendored iroh fix that holds a connection's candidates until the admission hook accepts it is planned in its own lane, with its plan to the operator first; the item is also raised with n0. The relay redeploy is not held by it (the operator's pick, paraphrased).
+- **Why:** the arbiter recommended it once the local-network announcement widened who can hold a seat's id; the redeploy is not held because, by the operator's statement on 2026-11-23, the relays admit no mesh set up by anyone else.
 - **Supersedes:** none
