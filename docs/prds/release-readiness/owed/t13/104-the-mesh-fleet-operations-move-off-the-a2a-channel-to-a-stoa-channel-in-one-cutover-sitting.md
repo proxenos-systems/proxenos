@@ -22,8 +22,8 @@ channel named `stoa`, and that the move is made once, by a hard cutover, while n
 company runs a build that speaks the old name (rr-fleet-plan2-2). What the ruling fixes:
 
 - **The new channel.** The ALPN is `proxenos/stoa/1` and the directory service string is `stoa`
-  (today `a2a`, `crates/proxenos-mesh/src/lib.rs:272`). The frames, the capability envelope and
-  the gates are unchanged.
+  (today `a2a`: the registry row at `crates/proxenos-mesh/src/lib.rs:272`, `A2A_SERVICE` at
+  `:281`). The frames, the capability envelope and the gates are unchanged.
 - **The old string is left unbound.** Real agent-to-agent traffic, when it is built, reuses
   `proxenos/a2a/1`. Until then the string is bound to nothing. That is the arbiter's reading of
   the operator's answer, told to the operator and not corrected; it is not the
@@ -54,21 +54,41 @@ company runs a build that speaks the old name (rr-fleet-plan2-2). What the rulin
 
 ## What the build lane touches
 
-Code and tooling that name the old channel, read at the anchor and to be swept again by the build
-lane:
+The command `git grep -l -E 'A2A_ALPN|A2A_SERVICE|proxenos/a2a/1|a2a_requested|a2a_served'
+67b376f2 -- crates spikes tools`, run at the anchor, prints 18 files. Every one is named below. The
+build lane sweeps again at its own base.
 
-- `crates/proxenos-mesh/src/lib.rs` (the registry tables at `:36-48` and `:262-275`, `A2A_ALPN`,
+- `crates/proxenos-mesh/src/lib.rs` (the registry tables at `:36-48` and `:265-274`, `A2A_ALPN`,
   `A2A_SERVICE`, `AGENT_ALPN`) and the supervisor's service list
   (`crates/proxenos-mesh/src/supervisor.rs:4978-4982`);
+- the mesh crate's dialing side and the rest of the supervisor:
+  `crates/proxenos-mesh/src/a2a.rs` (`A2A_ALPN` imported at `:47`, the dial at `:385-386`, the
+  `mesh.a2a_served` filter at `:439`), the supervisor's ALPN import (`:59`), its dispatch on
+  `A2A_ALPN` (`:2879`) and the ALPN it offers (`:4954`), and `crates/proxenos-mesh/README.md`
+  (`:39`);
 - the daemon's serving side (`crates/proxenos-daemon/src/a2a.rs`), its fleet-view puller
-  (`crates/proxenos-daemon/src/fleet.rs`) and the test client
-  (`crates/proxenos-test-client/src/cli.rs` at `:114`, `:139` and `:145`);
-- the spike `spikes/iroh-mesh/src/bin/m74.rs` (`:124-126`, `:1149`, `:1161`) and the milestone tool
-  `tools/gortyn-m24/g6-real-pair.mjs` (`:106`).
+  (`crates/proxenos-daemon/src/fleet.rs`, the `mesh.a2a_requested` coalescing at `:21`, `:44` and
+  `:111`) and the test client (`crates/proxenos-test-client/src/cli.rs` at `:114`, `:139` and
+  `:145`, and the `mesh.a2a_served` lines at `:1143` and `:1156`);
+- the kernel: `crates/proxenos-kernel/src/a2a.rs` (`:32`, `:122`, `:128`),
+  `crates/proxenos-kernel/src/dispatch/mesh.rs` (`:17`) and
+  `crates/proxenos-kernel/tests/integration/handshake.rs` (six hits, `:1477` to `:1732`);
+- `crates/proxenos-mesh-cert/src/envelope.rs` (`:6`), `crates/proxenos-types/src/lib.rs` (`:288`)
+  and `crates/proxenos-audit/src/lib.rs` (the two kinds at `:450` and `:453`, comments at `:443`,
+  `:444` and `:460`);
+- the spikes: `spikes/iroh-mesh/src/bin/m74.rs` (`:124-126`, `:1149`, `:1161`; the pattern also
+  matches `:1134`, `:1366` and `:1377`), and `m34.rs` (12 hits, `:9` to `:1830`), `m44.rs` (4 hits,
+  `:1028` to `:1999`) and `m55.rs` (`:2539-2540`) in the same directory;
+- `spikes/iroh-mesh/results/M3.4.jsonl` (`:1`) is a spike's results file, a closed record. It names
+  the old string and is unchanged;
+- the milestone tool `tools/gortyn-m24/g6-real-pair.mjs` (`:106`) uses the plain word `a2a`, so the
+  command does not print it.
 
 The count of registered kinds is a tested claim: the test at
 `crates/proxenos-audit/src/lib.rs:2249-2280` requires every occurrence of the cited count in
-`CLAUDE.md`, and `CLAUDE.md` cites it twice (`:45` and the wrapped bullet at `:142-143`).
+`CLAUDE.md`, and `CLAUDE.md` cites it twice (`:45` and the wrapped bullet at `:142-143`). The same
+test also requires `docs/architecture/invariants.md` to hold the audit-kind progression ending in
+the count (`:2275-2281`; the line is `docs/architecture/invariants.md:176`).
 
 ## Wordings that are the operator's, by name, with the build lane
 
@@ -77,7 +97,8 @@ operator's own words before the build lane edits it:
 
 - `docs/architecture/invariants.md`: the ALPN and service-string registry lines (`:4781` and the
   neighbouring registry text) and the "behind the ALPN version" lines (`:4737`, `:4786`), the
-  `serve_agent` line (`:4789`), and the new sentence that defines a retired audit kind;
+  `serve_agent` line (`:4789`), the new sentence that defines a retired audit kind, and the
+  audit-kind progression line (`:176`, which ends in the registered count);
 - `CLAUDE.md`: both `kinds total **61**` citations, the agent bullet that names
   `proxenos/agent/1` (`:285`), and one line for the retired-kind rule;
 - `.claude/rules/mesh.md` (`:134`, `:141`, `:205`);
@@ -87,7 +108,8 @@ operator's own words before the build lane edits it:
   (`docs/prds/byzantion/README.md` and phases 1 to 4);
 - the crate registry tables named above.
 
-`docs/naming.md` (`:26`) reserves Greek for codenames and doc flavor, and `stoa` is Greek. Whether
+`docs/naming.md` gives the generation codenames to Greek poleis (`:34-35`) and keeps `πρόξενος`
+to doc flavor (`:26`); `stoa` is Greek. Whether
 that file needs a line is a question for the build lane, to put to the operator.
 
 ## Evidence owed to the build lane

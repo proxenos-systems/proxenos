@@ -24,5 +24,6 @@ The fix-forward names no date and claims no live value for the variable; :17 sta
   every main push while the lever points at them; it now says the guests run `linux` for pull requests only.
 - `docs/build/self-hosted-ci-runner.md:772-773`: rows of its "First milestones" table; :773 names `frigg-ci`. History; unchanged.
 - `.github/workflows/ci.yml:1245-1246`: a workflow comment; this PR changes docs only, so it is unchanged here; owed t9/83.
-- `.github/workflows/nightly-cache-refresh.yml:87-91` and `docs/build/self-hosted-ci-runner.md:922`, `:1053`: conditionals and a
-  kill-criteria action (what happens when the variable is unset); they claim no live value; unchanged.
+- `.github/workflows/nightly-cache-refresh.yml:87-91` and `docs/build/self-hosted-ci-runner.md:922`, `:1004`, `:1053`: conditionals and a
+  kill-criteria action (what happens when the variable is unset); `docs/build/self-hosted-ci-runner.md:620`: a list of lever names to
+  delete at the visibility flip. None claims a live value; unchanged.
