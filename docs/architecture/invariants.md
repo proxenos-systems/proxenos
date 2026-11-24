@@ -4634,7 +4634,10 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   Presence/keepalive is proxd's, never iroh's (H8: iroh does no liveness detection).
   Production relays are self-hosted `iroh-relay` with access control (never an open
   relay; n0's hosted relay is not a production path) — the un-exercised Custom-relay
-  round-trip is a mesh-phase entry gate.
+  round-trip is a mesh-phase entry gate. A relay's QUIC address discovery listener
+  (UDP 7842, served whenever `[relay.tls]` is set) is the one thing it answers
+  outside that access control: it tells any prober the address the relay sees it
+  at, and it relays nothing.
 - **`iroh` resolves from crates.io at a floor of `1.4.1`, the first releases
   carrying the path-open fix (future/0121 part A).** Before 1.4.0, upstream's
   `RemoteStateActor` pushed a blocked path-open onto `pending_open_paths` with
@@ -5091,7 +5094,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   its coordinator fill resolve to ONE slot. **Admission is the SINGULAR
   predicate**: a valid `tier=paid` voucher for root R AND R's endpoint in R's own
   verified snapshot — there is **no exempt path and no universal key** (the
-  boot-seeded operator slot is a membership *bootstrap*, still voucher-gated). A
+  boot-seeded operator slot is a membership *bootstrap*, still voucher-gated).
+  QUIC address discovery is not admission: it is served to any prober with no
+  voucher and no membership, and it admits nobody to the relay. A
   `MeshSlot` IS a per-root `AgoraState`, so a slot installs only against ITS OWN
   pinned root — a mesh-A snapshot can never install into slot B (verify-on-ingest
   is the isolation fence; registry routing is a convenience). Two bounded per-slot

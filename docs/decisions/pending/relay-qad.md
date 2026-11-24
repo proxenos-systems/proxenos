@@ -1,5 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-874-qad-carveout-1 | 2026-11-24 | Operator, in the arbiter's wording: invariants.md and the mesh rules say that a relay's QUIC address discovery listener is the one thing it answers outside its access control, that it relays nothing, and that it is not admission. [§](#rr-874-qad-carveout-1--the-normative-text-names-quic-address-discovery-as-outside-access-control) |
+| rr-874-round1-texts-1 | 2026-11-24 | Spent. Arbiter: cleared #874's first review round's fix texts: one t8/09 sentence on what landed and what remains, the changelog split into a short Changed entry and a short Security entry, and one function for the relay-up journal line, whose commit carries `Introduced-in: #53`. |
 | rr-q2-answer-1 | 2026-11-21 | Operator: a seat's address candidates reaching a non-member before the seat's admission refuses it are accepted within the existing envelope, with no ADR change and a disclosure line that names removed members, and the item is to be raised upstream with n0. [§](#rr-q2-answer-1--accept-the-candidate-exposure-with-a-disclosure-line) |
 | rr-q3-row-1 | 2026-11-21 | Operator: the release-readiness data inventory gains one row for the relays' QUIC address discovery, in the existing beta-ring table, including that the relay could join the UDP port to a seat's relay connection by IP and timing. [§](#rr-q3-row-1--one-data-inventory-row-for-quic-address-discovery) |
 | rr-relay-m1a-pin-1 | 2026-11-21 | Arbiter: the non-member candidate pin asserts that every refused dial ends with the admission refusal and that at least one of ten received a candidate frame, not an exact count, because the order is a race; the measured rate stays a dated fact in the test's doc. [§](#rr-relay-m1a-pin-1--the-candidate-pin-asserts-the-leak-exists-not-a-rate) |
@@ -9,6 +11,16 @@
 | rr-t8-10-header-1 | 2026-11-21 | Operator: owed t8/10 is minor and not a release gate; if it is still unfixed when the release is cut, it moves to `docs/future/`. |
 | rr-t811-header-1 | 2026-11-23 | Operator, on the arbiter's recommendation: owed t8/11 is moderate and gates the release; a vendored iroh fix was to be planned and built in its own lane (the part rr-t811-prehandshake-2 replaces), the item is to be raised with n0, and the relay redeploy is not held. [§](#rr-t811-header-1--t811-gates-the-release-with-a-vendored-fix-lane) |
 | rr-t811-prehandshake-2 | 2026-11-23 | Operator, on the arbiter's recommendation: owed t8/11 is to be fixed by a seat-side refusal, before the handshake, of relay-carried dials from non-members, built in proxd as its own change after the relay QAD PR; the vendored iroh fix lane is dropped, and t8/11 then narrows to the direct dial, still to be raised with n0. Arbiter: until the refusal lands t8/11 keeps its severity and release gate, with the refusal as its closing condition, and the direct-dial remainder's header is the operator's when it is filed. [§](#rr-t811-prehandshake-2--a-seat-side-refusal-before-the-handshake-replaces-the-vendored-fix) |
+
+### rr-874-qad-carveout-1 — the normative text names QUIC address discovery as outside access control
+
+- **Date:** 2026-11-24
+- **Decided by:** operator, approving the arbiter's wording
+- **Status:** in force
+- **Question:** #874's review found that the relay now serves QUIC address discovery outside its access control (decided in rr-relay-qad-q1-1), while invariants.md and the mesh rules say the relay has no exempt path and never record the exception. Do they gain text saying so, and in which words?
+- **Decision:** Three insertions in the arbiter's wording: one in invariants.md's mesh transport bullet, one after its hosted relay's admission predicate, and one in the mesh rules' hosted relay line. The first and third say the listener answers any prober and relays nothing; the second says it is not admission and admits nobody to the relay. The operator approved all three (the operator's words, paraphrased). The byzantion/10.2 close text is a closed record and is not edited.
+- **Why:** the operator gave no further reason; the arbiter's reason was that the normative text must state the one exception the Q1 answer made, so that "no exempt path" is not read as covering it.
+- **Supersedes:** none
 
 ### rr-q2-answer-1 — accept the candidate exposure with a disclosure line
 
