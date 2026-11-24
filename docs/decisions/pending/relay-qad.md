@@ -7,7 +7,8 @@
 | rr-relay-qad-q1-1 | 2026-11-19 | Operator: the relay serves iroh's QUIC address discovery listener without admission, with a per-source limit in the relay box's firewall as the interim bound and the transport-level cap filed as owed. [§](#rr-relay-qad-q1-1--qad-without-admission-a-firewall-limit-for-now-the-cap-owed) |
 | rr-relay-qad-round1-1 | 2026-11-23 | Spent. Arbiter: triaged the relay QAD lane's first local review round: two findings applied, one fixed by citing the Q1 answer by its own id, two left with their reasons, and the fixed UDP 7842 bind ruled not major, with no code change, with one README clause saying agora does not start if it cannot bind that port. |
 | rr-t8-10-header-1 | 2026-11-21 | Operator: owed t8/10 is minor and not a release gate; if it is still unfixed when the release is cut, it moves to `docs/future/`. |
-| rr-t811-header-1 | 2026-11-23 | Operator, on the arbiter's recommendation: owed t8/11 is moderate and gates the release; a vendored iroh fix is planned and built in its own lane, the item is raised with n0, and the relay redeploy is not held. [§](#rr-t811-header-1--t811-gates-the-release-with-a-vendored-fix-lane) |
+| rr-t811-header-1 | 2026-11-23 | Operator, on the arbiter's recommendation: owed t8/11 is moderate and gates the release; a vendored iroh fix was to be planned and built in its own lane (the part rr-t811-prehandshake-2 replaces), the item is to be raised with n0, and the relay redeploy is not held. [§](#rr-t811-header-1--t811-gates-the-release-with-a-vendored-fix-lane) |
+| rr-t811-prehandshake-2 | 2026-11-23 | Operator, on the arbiter's recommendation: owed t8/11 is to be fixed by a seat-side refusal, before the handshake, of relay-carried dials from non-members, built in proxd as its own change after the relay QAD PR; the vendored iroh fix lane is dropped, and t8/11 then narrows to the direct dial, still to be raised with n0. Arbiter: until the refusal lands t8/11 keeps its severity and release gate, with the refusal as its closing condition, and the direct-dial remainder's header is the operator's when it is filed. [§](#rr-t811-prehandshake-2--a-seat-side-refusal-before-the-handshake-replaces-the-vendored-fix) |
 
 ### rr-q2-answer-1 — accept the candidate exposure with a disclosure line
 
@@ -63,8 +64,18 @@
 
 - **Date:** 2026-11-23
 - **Decided by:** operator, on the arbiter's recommendation
-- **Status:** in force
+- **Status:** partly superseded by rr-t811-prehandshake-2
 - **Question:** After the candidate exposure was accepted (rr-q2-answer-1), it was raised that a seat announces its endpoint id over mDNS on the local network by default on every platform except macOS, so more devices can hold a seat's id than first weighed. What are owed t8/11's Severity and Blocking lines, and does the relay redeploy wait for a fix?
-- **Decision:** t8/11 is moderate and gates the release. A vendored iroh fix that holds a connection's candidates until the admission hook accepts it is planned in its own lane, with its plan to the operator first; the item is also raised with n0. The relay redeploy is not held by it (the operator's pick, paraphrased).
+- **Decision:** t8/11 is moderate and gates the release. A vendored iroh fix that holds a connection's candidates until the admission hook accepts it was to be planned in its own lane, with its plan to the operator first; the item is also to be raised with n0. The relay redeploy is not held by it (the operator's pick, paraphrased).
 - **Why:** the arbiter recommended it once the local-network announcement widened who can hold a seat's id; the redeploy is not held because, by the operator's statement on 2026-11-23, the relays admit no mesh set up by anyone else.
 - **Supersedes:** none
+
+### rr-t811-prehandshake-2 — a seat-side refusal before the handshake replaces the vendored fix
+
+- **Date:** 2026-11-23
+- **Decided by:** operator, on the arbiter's recommendation; the arbiter for the reading named in the Decision
+- **Status:** in force
+- **Question:** A seat's accept loop holds each incoming connection before the handshake, and for a dial carried by a relay it can read the dialer's endpoint id there, as the relay attributes it. Is owed t8/11 fixed by refusing such dials from non-members at that point, by the vendored iroh fix rr-t811-header-1 planned, or by both?
+- **Decision:** The seat-side refusal only. It is built in proxd as its own change after the relay QAD PR, with no iroh change, and the vendored iroh fix lane is dropped. t8/11 then narrows to the direct dial, which is still to be raised with n0 (the operator's pick, paraphrased). The arbiter's reading: until the refusal lands, t8/11 keeps its severity and its release gate, with the refusal as its closing condition; what the refusal leaves is filed under its own header, which is the operator's to set then.
+- **Why:** the operator gave no reasons beyond the pick. The arbiter's reasons for recommending it: the refusal closes the relay-carried case, the one that made the item moderate; it avoids carrying a patched iroh across each iroh bump; and vendoring can be decided again once n0 has been asked. Its stated limits: a direct dial carries no endpoint id before the handshake and still receives the candidates, and the early id is the relay's attribution, not yet verified by TLS.
+- **Supersedes:** rr-t811-header-1 (in part: the vendored iroh fix lane)
