@@ -5,7 +5,7 @@
 > **Owed-because:** later-phase
 > **Blocking:** None (the operator's ruling, 2026-11-18): not a release gate. If it is still
 > unfixed when the release is cut, it moves to `docs/future/` as high priority, minor impact.
-> **Filed:** 2026-11-18 — rr-w2b-distribution, from the future/0061 relaunch read (W2b sitting 2);
+> **Filed:** 2026-11-23 — docs-lane-h, from rr-w2b-distribution's future/0061 relaunch read (W2b sitting 2);
 > number assigned by proxenos-cf
 
 Anchors: build 4623 = `0b80cedaf5b2139e752667cc10ffdcb026a2c734` (the TestFlight build the read
