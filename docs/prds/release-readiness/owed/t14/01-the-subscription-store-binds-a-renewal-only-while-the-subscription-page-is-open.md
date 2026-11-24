@@ -76,11 +76,11 @@ find the page. The fix needs a plan and its own PR; neither is given here.
   Every delivery then binds when it arrives, page or not. Trade-off: the bind asks for Touch ID
   at launch with no tap. That is close to what t13/73 records as not owed by the operator's
   ruling ("presenting its purchase by itself at launch"), so choosing it would reopen that ruling.
-- **future/0061's wording.** Its title and body say the queued renewals are spent "on next
-  launch". They are corrected to the delivery point measured here, with future/0061's own fix or
-  with this item, whichever is worked first. The byzantion/phase-10 close text that quotes it
-  (`docs/prds/byzantion/phase-10-billing-and-subscription.md:1405-1407`) is a closed record and is
-  not edited.
+- **future/0061's wording.** The correction named under The gap (where the queued renewals are
+  delivered at build 4623) is owed to future/0061's title and body, with future/0061's own fix or
+  with this item, whichever is worked first. The byzantion/phase-10 close text that records the
+  filing of future/0061 (`docs/prds/byzantion/phase-10-billing-and-subscription.md:1405-1407`) is a
+  closed record of its own observation and is not edited; this item measured build 4623 only.
 
 ## Severity
 

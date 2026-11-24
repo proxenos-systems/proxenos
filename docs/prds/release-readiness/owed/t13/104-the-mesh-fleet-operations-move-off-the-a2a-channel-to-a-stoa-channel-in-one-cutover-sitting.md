@@ -55,29 +55,34 @@ company runs a build that speaks the old name (rr-fleet-plan2-2). What the rulin
 ## What the build lane touches
 
 The command `git grep -l -E 'A2A_ALPN|A2A_SERVICE|proxenos/a2a/1|a2a_requested|a2a_served'
-67b376f2 -- crates spikes tools`, run at the anchor, prints 18 files. Every one is named below. The
-build lane sweeps again at its own base.
+67b376f2 -- . ':!docs'`, run at the anchor, prints 19 files. Every one is named below, with every
+line the pattern matches in it or, where the lines are many, their count. The build lane sweeps
+again at its own base.
 
 - `crates/proxenos-mesh/src/lib.rs` (the registry tables at `:36-48` and `:265-274`, `A2A_ALPN`,
-  `A2A_SERVICE`, `AGENT_ALPN`) and the supervisor's service list
-  (`crates/proxenos-mesh/src/supervisor.rs:4978-4982`);
+  `A2A_SERVICE`, `AGENT_ALPN`; the lines the pattern matches are `:25`, `:45`, `:200` and `:281`)
+  and the supervisor's service list (`crates/proxenos-mesh/src/supervisor.rs:4978-4982`);
 - the mesh crate's dialing side and the rest of the supervisor:
-  `crates/proxenos-mesh/src/a2a.rs` (`A2A_ALPN` imported at `:47`, the dial at `:385-386`, the
-  `mesh.a2a_served` filter at `:439`), the supervisor's ALPN import (`:59`), its dispatch on
-  `A2A_ALPN` (`:2879`) and the ALPN it offers (`:4954`), and `crates/proxenos-mesh/README.md`
-  (`:39`);
-- the daemon's serving side (`crates/proxenos-daemon/src/a2a.rs`), its fleet-view puller
+  `crates/proxenos-mesh/src/a2a.rs` (six lines: `:4`, the `A2A_ALPN` import at `:47`, `:282`, the
+  dial at `:385-386` and the `mesh.a2a_served` filter at `:439`), the supervisor's 14 lines
+  (`crates/proxenos-mesh/src/supervisor.rs`: `:59` the ALPN import, `:299`, `:2879` the dispatch
+  on `A2A_ALPN`, `:4954` the ALPN it offers, `:4980` in the service list above, and nine lines in
+  its tests (`:5858`, `:5899`, `:5960`, `:6053`, `:6164`, `:6228`, `:6240`, `:11022` and `:11846`;
+  `:5960` and `:11022` assert the literal string)), and `crates/proxenos-mesh/README.md` (`:39`);
+- the daemon's serving side (`crates/proxenos-daemon/src/a2a.rs`, 24 hits), its fleet-view puller
   (`crates/proxenos-daemon/src/fleet.rs`, the `mesh.a2a_requested` coalescing at `:21`, `:44` and
-  `:111`) and the test client (`crates/proxenos-test-client/src/cli.rs` at `:114`, `:139` and
-  `:145`, and the `mesh.a2a_served` lines at `:1143` and `:1156`);
+  `:111`) and the test client (`crates/proxenos-test-client/src/cli.rs` at `:145`, and the
+  `mesh.a2a_served` lines at `:1143` and `:1156`);
 - the kernel: `crates/proxenos-kernel/src/a2a.rs` (`:32`, `:122`, `:128`),
   `crates/proxenos-kernel/src/dispatch/mesh.rs` (`:17`) and
   `crates/proxenos-kernel/tests/integration/handshake.rs` (six hits, `:1477` to `:1732`);
 - `crates/proxenos-mesh-cert/src/envelope.rs` (`:6`), `crates/proxenos-types/src/lib.rs` (`:288`)
   and `crates/proxenos-audit/src/lib.rs` (the two kinds at `:450` and `:453`, comments at `:443`,
   `:444` and `:460`);
-- the spikes: `spikes/iroh-mesh/src/bin/m74.rs` (`:124-126`, `:1149`, `:1161`; the pattern also
-  matches `:1134`, `:1366` and `:1377`), and `m34.rs` (12 hits, `:9` to `:1830`), `m44.rs` (4 hits,
+- `proto/audit_events.proto`: the two `// AUDITED:` markers at `:641` and `:657` and a comment at
+  `:704`; the two new kinds need markers of their own;
+- the spikes: `spikes/iroh-mesh/src/bin/m74.rs` (six lines: `:126`, `:1134`, `:1149`, `:1161`,
+  `:1366` and `:1377`), and `m34.rs` (12 hits, `:9` to `:1830`), `m44.rs` (4 hits,
   `:1028` to `:1999`) and `m55.rs` (`:2539-2540`) in the same directory;
 - `spikes/iroh-mesh/results/M3.4.jsonl` (`:1`) is a spike's results file, a closed record. It names
   the old string and is unchanged;
@@ -85,7 +90,7 @@ build lane sweeps again at its own base.
   command does not print it.
 
 The count of registered kinds is a tested claim: the test at
-`crates/proxenos-audit/src/lib.rs:2249-2280` requires every occurrence of the cited count in
+`crates/proxenos-audit/src/lib.rs:2248-2282` requires every occurrence of the cited count in
 `CLAUDE.md`, and `CLAUDE.md` cites it twice (`:45` and the wrapped bullet at `:142-143`). The same
 test also requires `docs/architecture/invariants.md` to hold the audit-kind progression ending in
 the count (`:2275-2281`; the line is `docs/architecture/invariants.md:176`).
