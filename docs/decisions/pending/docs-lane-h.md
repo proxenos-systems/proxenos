@@ -1,9 +1,20 @@
 | Id | Date | Decision |
 |---|---|---|
 | rr-docs-lane-h-1 | 2026-11-23 | Spent. Arbiter: ruled docs-lane-h's six entries: t14/01 re-cleared as an id-only copy of the cleared text and filed byte for byte; owed t13/73 gains one see-also paragraph pointing at it; four carried review items fixed in the same PR (the frigg wording in future/0124, one classification bullet in owed t9/76, the runner-lane wording in ci-runners.md, one blank line in owed t8/09). |
+| rr-filed-date-1 | 2026-11-24 | Operator, on the arbiter's recommendation: an owed item's Filed date is the author date of the commit that files it, not the day the gap was found, and the tracker README says so. [§](#rr-filed-date-1--an-owed-items-filed-date-is-its-filing-commits-author-date) |
 | rr-fleet-plan2-2 | 2026-11-19 | Operator: greenlit the fleet-channel plan for the next wave: fleet operations move to a new `stoa` channel, real A2A later reuses the `a2a` channel name, one hard cutover sitting, the ssh-agent channel is renamed, the pool-gate change is left out, two audit kinds are retired and two added, and the work blocks outside distribution. [§](#rr-fleet-plan2-2--the-fleet-channel-plan-is-greenlit-for-the-next-wave) |
 | rr-t13-102-blocking-1 | 2026-11-18 | Operator: the subscription store's renewal-binding gap (filed as owed t14/01) is minor and not a release gate; if it is still unfixed when the release is cut, the close triage moves it to `docs/future/` as high priority with minor impact. [§](#rr-t13-102-blocking-1--the-renewal-binding-gap-is-minor-and-not-a-release-gate) |
 | rr-t13-104-severity-1 | 2026-11-23 | Arbiter and operator: owed t13/104 is filed as a defect, since the operator described the current channel binding as an implementation mistake; the operator set its severity to low. |
+
+### rr-filed-date-1 — an owed item's Filed date is its filing commit's author date
+
+- **Date:** 2026-11-24
+- **Decided by:** operator, on the arbiter's recommendation
+- **Status:** in force
+- **Question:** The tracker README gives the shape of an owed item's Filed line but not which date it holds. Should the rule be recorded now, in the docs-lane-h PR, and what is it?
+- **Decision:** An owed item's Filed date is the author date of the commit that files it, not the day the gap was found, and the tracker README says so. It is recorded now, in this PR, as one new sentence in the README.
+- **Why:** The README gave the line's shape and not which date. A record pass read two items' dates against their filing commits, and three items were corrected on 2026-11-23.
+- **Supersedes:** none
 
 ### rr-fleet-plan2-2 — the fleet-channel plan is greenlit for the next wave
 
