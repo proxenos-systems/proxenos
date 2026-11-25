@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! gortyn/4.2 P4-28 through a REAL `proxd`: `[mesh].serve_agent` ABSENT is
+//! gortyn/4.2 P4-28 through a REAL `proxd`: `[mesh].serve_ssh_agent` ABSENT is
 //! OFF, end to end.
 //!
 //! The unit pins each hold one link on its own inputs — the table's parse, the
@@ -13,7 +13,7 @@
 //!
 //! The observable is the key-holding handler's own startup WARN. It is emitted
 //! in the same branch that builds the handler — and the handler is what the
-//! supervisor offers `proxenos/agent/1` for — and a boot with no grant set
+//! supervisor offers `proxenos/ssh-agent/1` for — and a boot with no grant set
 //! always takes its "unknown" arm (P4-28's third leg, pinned here at the
 //! startup call site; `grants::install`'s pin drives the function directly).
 //! `mesh_started` is the barrier: the supervisor logs it after the handler
@@ -33,10 +33,10 @@ use tempfile::TempDir;
 use tokio::process::Command;
 
 /// The key-holding handler's startup WARN on a boot with no grant set
-/// (`mesh_agent::warn_live_requester_rows`, its "unknown" arm).
-const SERVING_UNKNOWN: &str = "serve_agent is set but NO grant set is installed";
+/// (`mesh_ssh_agent::warn_live_requester_rows`, its "unknown" arm).
+const SERVING_UNKNOWN: &str = "serve_ssh_agent is set but NO grant set is installed";
 
-/// Boot a mesh seat whose `[mesh]` table sets `serve_agent` to `key` (`None`:
+/// Boot a mesh seat whose `[mesh]` table sets `serve_ssh_agent` to `key` (`None`:
 /// the key is absent) and return everything it printed up to and including
 /// `mesh_started`. The daemon is SIGKILLed after: nothing here needs its
 /// shutdown, and a mesh seat's graceful drain costs 30 s.
@@ -46,14 +46,14 @@ async fn boot_log(key: Option<bool>) -> Result<String> {
     let root_pub = state.path().join("mesh").join("root-pub.sec1");
     std::fs::create_dir_all(root_pub.parent().expect("has a parent"))?;
     std::fs::write(&root_pub, MeshRoot::generate().root_public_sec1())?;
-    let serve_agent = key
-        .map(|value| format!("serve_agent = {value}\n"))
+    let serve_ssh_agent = key
+        .map(|value| format!("serve_ssh_agent = {value}\n"))
         .unwrap_or_default();
     std::fs::write(
         state.path().join("config.toml"),
         format!(
             "[mesh]\nroot_pub_path = {root_pub:?}\nverifier_policy = \"allow-dev-software\"\n\
-             relay_urls = []\nlan_discovery = false\n{serve_agent}"
+             relay_urls = []\nlan_discovery = false\n{serve_ssh_agent}"
         ),
     )?;
 
@@ -119,15 +119,15 @@ async fn an_absent_serve_agent_builds_no_key_holding_handler() -> Result<()> {
     let before_barrier = set.split("mesh_started").next().unwrap_or_default();
     assert!(
         before_barrier.contains(SERVING_UNKNOWN),
-        "serve_agent = true printed no key-holding-handler WARN before mesh_started; \
+        "serve_ssh_agent = true printed no key-holding-handler WARN before mesh_started; \
          the instrument cannot see the handler:\n{set}"
     );
 
-    // Every serving-side line the daemon prints starts `serve_agent is set` or
-    // `serve_agent:`; an absent key must print neither.
+    // Every serving-side line the daemon prints starts `serve_ssh_agent is set` or
+    // `serve_ssh_agent:`; an absent key must print neither.
     assert!(
-        !absent.contains("serve_agent is set") && !absent.contains("serve_agent:"),
-        "an ABSENT serve_agent built the key-holding handler:\n{absent}"
+        !absent.contains("serve_ssh_agent is set") && !absent.contains("serve_ssh_agent:"),
+        "an ABSENT serve_ssh_agent built the key-holding handler:\n{absent}"
     );
     Ok(())
 }

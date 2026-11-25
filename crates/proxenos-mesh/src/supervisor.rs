@@ -56,8 +56,8 @@ use crate::presence::{
 use crate::relays::{RelayCeiling, effective_relays};
 use crate::stoa::{self, MeshCallError, StoaHandler, StoaRequest, stoa_request, stoa_response};
 use crate::{
-    AGENT_ALPN, CLOSE_PROTOCOL_ERROR, CLOSE_SHUTDOWN, COORD_ALPN, INFERENCE_ALPN, PRESENCE_ALPN,
-    SSH_ALPN, STOA_ALPN,
+    CLOSE_PROTOCOL_ERROR, CLOSE_SHUTDOWN, COORD_ALPN, INFERENCE_ALPN, PRESENCE_ALPN,
+    SSH_AGENT_ALPN, SSH_ALPN, STOA_ALPN,
 };
 
 pub(crate) use crate::coord_server::InstalledSnapshot;
@@ -327,20 +327,20 @@ pub struct MeshConfig {
     /// `advertise_inference` rule, applied to its own absence).
     pub ssh_handler: Option<Arc<dyn crate::ssh::SshHandler>>,
     /// The serving-side mesh agent-forwarding seam (gortyn/4.1, ADR 0029 —
-    /// `[mesh].serve_agent` at gortyn/4.2, default false). **Fail-closed
+    /// `[mesh].serve_ssh_agent` at gortyn/4.2, default false). **Fail-closed
     /// binding** (the `stoa_handler` precedent): the supervisor offers
-    /// `proxenos/agent/1` iff this is `Some` — no handler, no ALPN, no
-    /// serving `ConnKind::Agent` connection can exist, which is what makes
+    /// `proxenos/ssh-agent/1` iff this is `Some` — no handler, no ALPN, no
+    /// serving `ConnKind::SshAgent` connection can exist, which is what makes
     /// the sweep's agent clause unreachable rather than merely unused on a
     /// seat that does not serve.
     ///
     /// Config resolution leaves it `None`; the daemon's `main` wires its
-    /// `KernelAgentHandler` (gortyn/4.2) iff `[mesh].serve_agent` is set.
+    /// `KernelSshAgentHandler` (gortyn/4.2) iff `[mesh].serve_ssh_agent` is set.
     ///
     /// Deliberately NOT paired with a directory-service publish — see
-    /// [`AGENT_ALPN`](crate::AGENT_ALPN) on why an `agent` flag is refused
+    /// [`SSH_AGENT_ALPN`](crate::SSH_AGENT_ALPN) on why an `agent` flag is refused
     /// outright rather than deferred.
-    pub agent_handler: Option<Arc<dyn crate::agent::AgentHandler>>,
+    pub ssh_agent_handler: Option<Arc<dyn crate::ssh_agent::SshAgentHandler>>,
     /// Serve the embedded coordinator (byzantion/5.4, ADR 0020 —
     /// `[mesh].serve_coordinator`). **Fail-closed binding**: `true` offers
     /// `proxenos/coord/1` and constructs the serving state INSIDE
@@ -644,14 +644,14 @@ pub(crate) enum Event {
     /// alone; one oneshot per allowed request buys the stronger order — an
     /// install that overtakes the record cannot leave the connection
     /// unsweepable while a signature is in flight on it.
-    AgentKeyServed {
+    SshAgentKeyServed {
         key: ConnKey,
         key_fp: String,
         /// `Ok` once the record is processed and survived the re-check;
         /// `ConnectionGone` when the entry vanished or the re-check closed
         /// it — in which case the request ends with the stream and the
         /// upstream is NEVER contacted.
-        ack: oneshot::Sender<Result<(), crate::agent::AgentKeySinkError>>,
+        ack: oneshot::Sender<Result<(), crate::ssh_agent::AgentKeySinkError>>,
     },
     /// An outbound agent dial (gortyn/4.1 — the daemon's
     /// [`crate::AgentClient`] sends these): the `SshDial` discipline
@@ -662,8 +662,8 @@ pub(crate) enum Event {
     /// caller's task does.
     AgentDial {
         peer_device_uuid: String,
-        open: crate::agent::AgentOpen,
-        reply: oneshot::Sender<crate::agent::AgentDialReply>,
+        open: crate::ssh_agent::AgentOpen,
+        reply: oneshot::Sender<crate::ssh_agent::AgentDialReply>,
     },
     /// The agent dial leg's FRESH physical candidate, funneled back for
     /// canonical selection (the `SshOutbound` twin). The grant sweep remains
@@ -700,8 +700,8 @@ struct AgentDialFlights {
 
 struct ParkedAgentDial {
     peer_device_uuid: String,
-    open: crate::agent::AgentOpen,
-    reply: oneshot::Sender<crate::agent::AgentDialReply>,
+    open: crate::ssh_agent::AgentOpen,
+    reply: oneshot::Sender<crate::ssh_agent::AgentDialReply>,
 }
 
 /// One peer's advisory status snapshot (byzantion/4.2): everything the fleet
@@ -882,11 +882,11 @@ pub(crate) enum ConnKind {
     /// grant-coverage sweep clause applies to — see `sweep()`.
     Ssh,
     /// A mesh agent-forwarding connection (gortyn/4.1, ADR 0029).
-    /// Constructed iff an `AgentHandler` was configured; `register` closes it
+    /// Constructed iff an `SshAgentHandler` was configured; `register` closes it
     /// `agent-not-served` otherwise, and closes one over the per-peer
     /// CONNECTION bound `agent-connection-limit` without registering it. The
     /// kind the `ssh-signing` key-coverage sweep clause applies to.
-    Agent,
+    SshAgent,
 }
 
 struct SupervisedConn {
@@ -904,12 +904,12 @@ struct SupervisedConn {
     /// with and inventing one would fork the predicate.
     admitted_services: Vec<String>,
     /// Signing keys this connection has SERVED (gortyn/4.1) — appended on
-    /// `Event::AgentKeyServed`, empty on every other kind. Key granularity
+    /// `Event::SshAgentKeyServed`, empty on every other kind. Key granularity
     /// is a consequence, not a preference: `covered_signing_keys` answers
     /// per key, and retention has to be able to spare a connection whose
     /// other keys are still covered.
     ///
-    /// Written at ONE place, guarded there (see the `Event::AgentKeyServed`
+    /// Written at ONE place, guarded there (see the `Event::SshAgentKeyServed`
     /// arm). The sweep's agent clause only fires on a non-empty list, so
     /// what keeps agent retention policy off every other kind is that their
     /// lists stay EMPTY — the same structure, and the same load-bearing
@@ -1297,7 +1297,7 @@ pub(crate) struct SupervisorCore {
     /// by the agent clause of `sweep()`, which is what keeps the open
     /// verdict and key retention on one injected object rather than two that
     /// can disagree (the `SshHandler` two-methods-one-trait reasoning).
-    agent_handler: Option<Arc<dyn crate::agent::AgentHandler>>,
+    ssh_agent_handler: Option<Arc<dyn crate::ssh_agent::SshAgentHandler>>,
     /// The per-PEER agent stream bound, one entry per peer with at least one
     /// registered agent connection (gortyn/4.1).
     ///
@@ -1309,7 +1309,7 @@ pub(crate) struct SupervisorCore {
     /// still holds the counter (`prune_agent_slots`), so the map is bounded
     /// by membership rather than by traffic, and a reconnecting peer finds
     /// the counter — and the TURN — its old connection's streams still hold.
-    agent_slots: HashMap<MeshId, Arc<crate::agent::AgentPeerSlots>>,
+    agent_slots: HashMap<MeshId, Arc<crate::ssh_agent::AgentPeerSlots>>,
     /// Cold agent dials: one in flight per peer, the rest parked behind it.
     agent_dial_flights: AgentDialFlights,
     /// The embedded coordinator's serving state (byzantion/5.4, ADR 0020).
@@ -2482,7 +2482,7 @@ impl SupervisorCore {
             self.terminate(key, Input::GrantRevoked, None);
         }
         // The agent key-coverage clause (gortyn/4.1), SCOPED to
-        // `ConnKind::Agent` AND `Direction::TheyDialed` — target-side by
+        // `ConnKind::SshAgent` AND `Direction::TheyDialed` — target-side by
         // statement, for the ssh clause's reasons verbatim: the
         // `ssh-signing` records it re-checks name the KEY-HOLDING seat as
         // their subject and are evaluated by that seat's own plane, so a
@@ -2494,7 +2494,7 @@ impl SupervisorCore {
         // conjunct** (the gortyn/1.1 landmine, restated): the clause only
         // fires on a connection with a non-empty `served_keys`, so what
         // actually keeps agent retention policy off every other kind is that
-        // their lists stay EMPTY — enforced at `Event::AgentKeyServed`'s arm,
+        // their lists stay EMPTY — enforced at `Event::SshAgentKeyServed`'s arm,
         // the one place the list can be written. Splicing this conjunct out
         // alone SURVIVES the discriminating test; splicing that guard out
         // kills it. Both are kept; do not mistake which one is checkable.
@@ -2520,8 +2520,8 @@ impl SupervisorCore {
         // `grant-revoked` is reserved for grant omission (ruling 2). The
         // expiry test is here rather than inside `retains_key`, so that seam
         // keeps its one question (is this key still covered?).
-        let agent_kill: Vec<(ConnKey, Input)> = match &self.agent_handler {
-            // No handler means no ALPN means no SERVING `ConnKind::Agent`
+        let agent_kill: Vec<(ConnKey, Input)> = match &self.ssh_agent_handler {
+            // No handler means no ALPN means no SERVING `ConnKind::SshAgent`
             // entry can exist (an outbound dial-leg entry can — and is
             // exactly what the direction conjunct excludes), so on a
             // dialer-only seat this arm is the honest empty rather than a
@@ -2884,8 +2884,8 @@ impl SupervisorCore {
             ConnKind::Coord
         } else if alpn == SSH_ALPN {
             ConnKind::Ssh
-        } else if alpn == AGENT_ALPN {
-            ConnKind::Agent
+        } else if alpn == SSH_AGENT_ALPN {
+            ConnKind::SshAgent
         } else {
             tracing::warn!(
                 target: "mesh",
@@ -2908,7 +2908,7 @@ impl SupervisorCore {
             Inference(Arc<dyn InferenceHandler>),
             Coord(Arc<CoordServerState>),
             Ssh(Arc<dyn crate::ssh::SshHandler>),
-            Agent(Arc<dyn crate::agent::AgentHandler>),
+            SshAgent(Arc<dyn crate::ssh_agent::SshAgentHandler>),
         }
         let serving = match kind {
             ConnKind::Presence => Serving::Nothing,
@@ -2989,13 +2989,13 @@ impl SupervisorCore {
             // nothing is served on the connection, and a dialer-only seat has
             // no handler to consult, so `WeDialed` registers
             // `Serving::Nothing` unconditionally. Its `served_keys` stays
-            // empty (the `Event::AgentKeyServed` record-site guard refuses
+            // empty (the `Event::SshAgentKeyServed` record-site guard refuses
             // non-serving entries), and the sweep's agent clause is
             // target-side by its stated direction conjunct.
-            ConnKind::Agent => match direction {
+            ConnKind::SshAgent => match direction {
                 Direction::WeDialed => Serving::Nothing,
-                Direction::TheyDialed => match &self.agent_handler {
-                    Some(h) => Serving::Agent(h.clone()),
+                Direction::TheyDialed => match &self.ssh_agent_handler {
+                    Some(h) => Serving::SshAgent(h.clone()),
                     None => {
                         tracing::warn!(
                             target: "mesh",
@@ -3019,7 +3019,7 @@ impl SupervisorCore {
         // Serving direction only. `WeDialed` is this seat's own dial leg,
         // which the registry caches at exactly one entry per peer by
         // construction.
-        if kind == ConnKind::Agent && direction == Direction::TheyDialed {
+        if kind == ConnKind::SshAgent && direction == Direction::TheyDialed {
             let serving = self
                 .registry
                 .get(&conn.peer_id())
@@ -3027,17 +3027,17 @@ impl SupervisorCore {
                     conns
                         .iter()
                         .filter(|c| {
-                            c.kind == ConnKind::Agent && c.direction == Direction::TheyDialed
+                            c.kind == ConnKind::SshAgent && c.direction == Direction::TheyDialed
                         })
                         .count()
                 })
                 .unwrap_or(0);
-            if serving >= crate::agent::AGENT_PEER_CONNECTION_LIMIT {
+            if serving >= crate::ssh_agent::AGENT_PEER_CONNECTION_LIMIT {
                 tracing::warn!(
                     target: "mesh",
                     peer = %hex(&conn.peer_id()),
                     serving,
-                    cap = crate::agent::AGENT_PEER_CONNECTION_LIMIT,
+                    cap = crate::ssh_agent::AGENT_PEER_CONNECTION_LIMIT,
                     "agent connection over the per-peer bound; closing without registering"
                 );
                 conn.close(CLOSE_PROTOCOL_ERROR, b"agent-connection-limit");
@@ -3128,7 +3128,7 @@ impl SupervisorCore {
                     CancellationToken::new(),
                 ));
             }
-            Serving::Agent(handler) => {
+            Serving::SshAgent(handler) => {
                 // The watcher keeps registry cleanup uniform; the serve task
                 // owns agent streams. It holds `key` + a `tx` so an allowed
                 // signature's key can record itself on THIS entry (the
@@ -3139,14 +3139,14 @@ impl SupervisorCore {
                     .agent_slots
                     .entry(peer)
                     .or_insert_with(|| {
-                        Arc::new(crate::agent::AgentPeerSlots::new(
-                            crate::agent::AGENT_PEER_STREAM_LIMIT,
+                        Arc::new(crate::ssh_agent::AgentPeerSlots::new(
+                            crate::ssh_agent::AGENT_PEER_STREAM_LIMIT,
                         ))
                     })
                     .clone();
                 self.tasks
                     .spawn(keepalive::watcher(conn.clone(), key, self.tx.clone()));
-                self.tasks.spawn(crate::agent::serve_agent_conn(
+                self.tasks.spawn(crate::ssh_agent::serve_ssh_agent_conn(
                     conn,
                     handler,
                     self.authorized.clone(),
@@ -3541,7 +3541,7 @@ impl SupervisorCore {
                     self.sweep();
                 }
             }
-            Event::AgentKeyServed { key, key_fp, ack } => {
+            Event::SshAgentKeyServed { key, key_fp, ack } => {
                 let answer = self.record_served_key(key, key_fp);
                 // A failed send means the requesting stream is gone. Its
                 // record stands either way — the sweep is what acts on it,
@@ -3590,7 +3590,7 @@ impl SupervisorCore {
                                 .by_peer
                                 .insert(audience, (flight, Vec::new()));
                             let (relay_url, hints) = self.address_for_peer(audience);
-                            let leg = crate::agent::dial(
+                            let leg = crate::ssh_agent::dial(
                                 self.transport.clone(),
                                 audience,
                                 relay_url,
@@ -3613,7 +3613,7 @@ impl SupervisorCore {
                             return;
                         }
                         let (relay_url, hints) = self.address_for_peer(audience);
-                        self.tasks.spawn(crate::agent::dial(
+                        self.tasks.spawn(crate::ssh_agent::dial(
                             self.transport.clone(),
                             audience,
                             relay_url,
@@ -3649,7 +3649,7 @@ impl SupervisorCore {
                     for dial in parked {
                         let (relay_url, hints) = self.address_for_peer(peer);
                         let cached = self.live_dialed_agent(peer).map(|(_, conn)| conn);
-                        self.tasks.spawn(crate::agent::dial(
+                        self.tasks.spawn(crate::ssh_agent::dial(
                             self.transport.clone(),
                             peer,
                             relay_url,
@@ -3699,7 +3699,7 @@ impl SupervisorCore {
 
     /// Record one served signing key against a serving agent connection and
     /// re-check it under the CURRENT set — the acknowledged half of
-    /// [`crate::agent::AgentKeySink`].
+    /// [`crate::ssh_agent::AgentKeySink`].
     ///
     /// Three answers, and the reasoning for each:
     ///
@@ -3721,7 +3721,7 @@ impl SupervisorCore {
         &mut self,
         key: ConnKey,
         key_fp: String,
-    ) -> Result<(), crate::agent::AgentKeySinkError> {
+    ) -> Result<(), crate::ssh_agent::AgentKeySinkError> {
         let recorded = self
             .with_entry(key, |e| {
                 // THE load-bearing half of the agent sweep clause's defense,
@@ -3731,7 +3731,7 @@ impl SupervisorCore {
                 // policy off presence/stoa/coord/inference/ssh is that their
                 // lists stay EMPTY. Enforced HERE, at the one place the list
                 // can be written, rather than left to the sender:
-                // `serve_agent_conn` is the only current sender, and "the
+                // `serve_ssh_agent_conn` is the only current sender, and "the
                 // only caller is careful" is not a property a reviewer can
                 // check.
                 //
@@ -3742,7 +3742,7 @@ impl SupervisorCore {
                 // bug, and recording it would put the dialer's connection in
                 // front of the sweep's agent clause but for that clause's own
                 // direction conjunct.
-                if e.kind != ConnKind::Agent || e.direction != Direction::TheyDialed {
+                if e.kind != ConnKind::SshAgent || e.direction != Direction::TheyDialed {
                     tracing::warn!(
                         target: "mesh",
                         peer = %hex(&key.peer),
@@ -3761,7 +3761,7 @@ impl SupervisorCore {
             // refusal is a BUG rather than a revocation, but answering `Ok`
             // would be a fail-open — an unrecorded key is an unsweepable
             // signature — so both answer the same fail-closed way.
-            return Err(crate::agent::AgentKeySinkError::ConnectionGone);
+            return Err(crate::ssh_agent::AgentKeySinkError::ConnectionGone);
         }
         // The record-time re-check. An install wake can overtake this event,
         // so re-checking here is what closes the inverse ordering: whichever
@@ -3776,7 +3776,7 @@ impl SupervisorCore {
         if self.with_entry(key, |_| ()).is_some() {
             Ok(())
         } else {
-            Err(crate::agent::AgentKeySinkError::ConnectionGone)
+            Err(crate::ssh_agent::AgentKeySinkError::ConnectionGone)
         }
     }
 
@@ -3804,7 +3804,7 @@ impl SupervisorCore {
             } else if ceiling.active() && relay_deauthorized(c, &ceiling) {
                 Some(Input::RelayDeauthorized)
             } else {
-                self.agent_handler
+                self.ssh_agent_handler
                     .as_deref()
                     .and_then(|h| agent_coverage_close(h, key.peer, c, &set, now_unix))
             }
@@ -3815,14 +3815,14 @@ impl SupervisorCore {
     }
 
     /// The per-peer dialed-agent-conn cache IS the registry (the
-    /// `live_dialed_ssh` twin): the ONE `ConnKind::Agent` +
+    /// `live_dialed_ssh` twin): the ONE `ConnKind::SshAgent` +
     /// `Direction::WeDialed` entry for the peer.
     fn live_dialed_agent(&self, peer: MeshId) -> Option<(ConnKey, Arc<dyn MeshConn>)> {
         let entry = self
             .registry
             .get(&peer)?
             .iter()
-            .find(|c| c.kind == ConnKind::Agent && c.direction == Direction::WeDialed)?;
+            .find(|c| c.kind == ConnKind::SshAgent && c.direction == Direction::WeDialed)?;
         Some((ConnKey { peer, id: entry.id }, entry.conn.clone()))
     }
 
@@ -4308,7 +4308,7 @@ impl SupervisorCore {
                 conns.iter().filter_map(|c| {
                     let close: &'static [u8] = match (c.kind, c.direction) {
                         (ConnKind::Ssh, Direction::WeDialed) => b"ssh-cache-stale",
-                        (ConnKind::Agent, Direction::WeDialed) => b"agent-cache-stale",
+                        (ConnKind::SshAgent, Direction::WeDialed) => b"agent-cache-stale",
                         _ => return None,
                     };
                     Some((
@@ -4430,7 +4430,7 @@ impl SupervisorCore {
         let conns = self.registry.get_mut(&key.peer)?;
         let idx = conns.iter().position(|c| c.id == key.id)?;
         let entry = conns.swap_remove(idx);
-        let agent_left = conns.iter().any(|c| c.kind == ConnKind::Agent);
+        let agent_left = conns.iter().any(|c| c.kind == ConnKind::SshAgent);
         if conns.is_empty() {
             self.registry.remove(&key.peer);
         }
@@ -4443,7 +4443,7 @@ impl SupervisorCore {
         // ones, transiently doubling the P4-26 bound (gortyn/4.6 review
         // F-29). A counter still held is left for the sweep's
         // `prune_agent_slots` to drop once its last holder ends.
-        if entry.kind == ConnKind::Agent && !agent_left {
+        if entry.kind == ConnKind::SshAgent && !agent_left {
             self.prune_agent_slots_of(key.peer);
         }
         Some(entry)
@@ -4455,7 +4455,7 @@ impl SupervisorCore {
         let registered = self
             .registry
             .get(&peer)
-            .is_some_and(|conns| conns.iter().any(|c| c.kind == ConnKind::Agent));
+            .is_some_and(|conns| conns.iter().any(|c| c.kind == ConnKind::SshAgent));
         if !registered
             && self
                 .agent_slots
@@ -4680,13 +4680,13 @@ fn relay_deauthorized(c: &SupervisedConn, ceiling: &RelayCeiling) -> bool {
 /// requester whose cert has lapsed (membership, not grant omission; F-15),
 /// `GrantRevoked` for every other coverage loss. See `sweep()`.
 fn agent_coverage_close(
-    h: &dyn crate::agent::AgentHandler,
+    h: &dyn crate::ssh_agent::SshAgentHandler,
     peer: MeshId,
     c: &SupervisedConn,
     set: &AuthorizedSet,
     now: impl Fn() -> u64,
 ) -> Option<Input> {
-    let lost = c.kind == ConnKind::Agent
+    let lost = c.kind == ConnKind::SshAgent
         && c.direction == Direction::TheyDialed
         && c.served_keys.iter().any(|k| !h.retains_key(peer, set, k));
     if !lost {
@@ -4962,8 +4962,8 @@ impl MeshSupervisor {
         if cfg.ssh_handler.is_some() {
             alpns.push(SSH_ALPN.to_vec());
         }
-        if cfg.agent_handler.is_some() {
-            alpns.push(AGENT_ALPN.to_vec());
+        if cfg.ssh_agent_handler.is_some() {
+            alpns.push(SSH_AGENT_ALPN.to_vec());
         }
 
         // The self-published directory services (byzantion/2.1 →
@@ -5041,7 +5041,7 @@ impl MeshSupervisor {
             stoa_handler: cfg.stoa_handler,
             inference_handler: cfg.inference_handler,
             ssh_handler: cfg.ssh_handler,
-            agent_handler: cfg.agent_handler,
+            ssh_agent_handler: cfg.ssh_agent_handler,
             agent_slots: HashMap::new(),
             agent_dial_flights: AgentDialFlights::default(),
             coord,
@@ -5203,8 +5203,8 @@ impl MeshSupervisor {
     /// and `run`. Available on every seat, handler or not: dialing needs no
     /// local handler (authority lives at the key-holding seat), which is the
     /// inference/ssh `WeDialed` exemption's third instance.
-    pub fn agent_client(&self) -> crate::agent::AgentClient {
-        crate::agent::AgentClient {
+    pub fn agent_client(&self) -> crate::ssh_agent::AgentClient {
+        crate::ssh_agent::AgentClient {
             tx: self.core.tx.clone(),
         }
     }
@@ -5653,7 +5653,7 @@ mod tests {
             stoa_handler: None,
             inference_handler: None,
             ssh_handler: None,
-            agent_handler: None,
+            ssh_agent_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
             authorized: None,
@@ -5961,7 +5961,7 @@ mod tests {
         assert_eq!(INFERENCE_ALPN, b"proxenos/inference/1".as_slice());
         assert_eq!(COORD_ALPN, b"proxenos/coord/1".as_slice());
         assert_eq!(SSH_ALPN, b"proxenos/ssh/1".as_slice());
-        assert_eq!(AGENT_ALPN, b"proxenos/agent/1".as_slice());
+        assert_eq!(SSH_AGENT_ALPN, b"proxenos/ssh-agent/1".as_slice());
     }
 
     /// Enough of an [`InferenceHandler`] to make the inference ALPN bind, so
@@ -7017,7 +7017,7 @@ mod tests {
             stoa_handler: None,
             inference_handler: None,
             ssh_handler: None,
-            agent_handler: None,
+            ssh_agent_handler: None,
             agent_slots: HashMap::new(),
             agent_dial_flights: AgentDialFlights::default(),
             capability_key: None,
@@ -7151,7 +7151,7 @@ mod tests {
             stoa_handler: None,
             inference_handler: None,
             ssh_handler: None,
-            agent_handler: None,
+            ssh_agent_handler: None,
             agent_slots: HashMap::new(),
             agent_dial_flights: AgentDialFlights::default(),
             capability_key: None,
@@ -8429,7 +8429,7 @@ mod tests {
             stoa_handler: None,
             inference_handler: None,
             ssh_handler: None,
-            agent_handler: None,
+            ssh_agent_handler: None,
             agent_slots: HashMap::new(),
             agent_dial_flights: AgentDialFlights::default(),
             capability_key: Some(proxenos_mesh_cert::CapabilityKey::from_seed(&[7u8; 32])),
@@ -8571,7 +8571,7 @@ mod tests {
             stoa_handler: None,
             inference_handler: None,
             ssh_handler: None,
-            agent_handler: None,
+            ssh_agent_handler: None,
             agent_slots: HashMap::new(),
             agent_dial_flights: AgentDialFlights::default(),
             capability_key: None,
@@ -8821,7 +8821,7 @@ mod tests {
             stoa_handler: None,
             inference_handler: None,
             ssh_handler: None,
-            agent_handler: None,
+            ssh_agent_handler: None,
             agent_slots: HashMap::new(),
             agent_dial_flights: AgentDialFlights::default(),
             capability_key: None,
@@ -9917,7 +9917,7 @@ mod tests {
             stoa_handler: None,
             inference_handler: None,
             ssh_handler: None,
-            agent_handler: None,
+            ssh_agent_handler: None,
             agent_slots: HashMap::new(),
             agent_dial_flights: AgentDialFlights::default(),
             capability_key: None,
@@ -10646,9 +10646,9 @@ mod tests {
         assert!(!core.registry.contains_key(&id_d));
     }
 
-    // ---- gortyn/4.1: the proxenos/agent/1 tenant ----
+    // ---- gortyn/4.1: the proxenos/ssh-agent/1 tenant ----
 
-    /// A serving-side [`crate::agent::AgentHandler`] whose retention answer
+    /// A serving-side [`crate::ssh_agent::SshAgentHandler`] whose retention answer
     /// is scripted per key. The open verdict is never reached in these
     /// tests: `register()` is called directly, so no stream is ever served.
     struct StubAgent {
@@ -10668,14 +10668,14 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl crate::agent::AgentHandler for StubAgent {
+    impl crate::ssh_agent::SshAgentHandler for StubAgent {
         async fn open(
             &self,
             _peer: MeshId,
             _set: AuthorizedSet,
-            _open: crate::agent::AgentOpen,
-        ) -> crate::agent::AgentOpenVerdict {
-            crate::agent::AgentOpenVerdict::Refused {
+            _open: crate::ssh_agent::AgentOpen,
+        ) -> crate::ssh_agent::AgentOpenVerdict {
+            crate::ssh_agent::AgentOpenVerdict::Refused {
                 reason: "stub".into(),
             }
         }
@@ -10684,8 +10684,8 @@ mod tests {
         }
     }
 
-    /// gortyn/4.1 P4-1: `proxenos/agent/1` binds FAIL-CLOSED — offered iff an
-    /// `AgentHandler` is configured, and never otherwise. The outside-in twin
+    /// gortyn/4.1 P4-1: `proxenos/ssh-agent/1` binds FAIL-CLOSED — offered iff an
+    /// `SshAgentHandler` is configured, and never otherwise. The outside-in twin
     /// of `register_routes_agent_fail_closed_inbound_and_registers_the_outbound_dial_leg`:
     /// this one proves what reaches `start()`'s offer list, that one proves
     /// the routing arm.
@@ -10722,7 +10722,7 @@ mod tests {
             retain: true,
         }));
         cfg.serve_coordinator = true;
-        cfg.agent_handler = None;
+        cfg.ssh_agent_handler = None;
         let off = MeshSupervisor::start(cfg).await.unwrap();
         let off_hints = off.bound_sockets();
         let off_id = off.local_id();
@@ -10731,14 +10731,14 @@ mod tests {
 
         let client = IrohTransport::bind_local(
             sk_c.clone(),
-            vec![crate::AGENT_ALPN.to_vec()],
+            vec![crate::SSH_AGENT_ALPN.to_vec()],
             AdmissionHook::new(authorized.clone()),
         )
         .await
         .unwrap();
         let refused = tokio::time::timeout(
             Duration::from_secs(10),
-            client.dial(off_id, &off_hints, crate::AGENT_ALPN),
+            client.dial(off_id, &off_hints, crate::SSH_AGENT_ALPN),
         )
         .await
         .expect("the dial must not hang");
@@ -10764,7 +10764,7 @@ mod tests {
         let paths2 = write_paths(dir2.path(), &root, &snapshot2);
         let authorized2 = Arc::new(RwLock::new(set_from(&snapshot2, &root.root_public_sec1())));
         let mut cfg2 = config(&paths2, inert_keepalive(), vec![]);
-        cfg2.agent_handler = Some(StubAgent::retaining(&[]));
+        cfg2.ssh_agent_handler = Some(StubAgent::retaining(&[]));
         let on = MeshSupervisor::start(cfg2).await.unwrap();
         let on_hints = on.bound_sockets();
         let on_id = on.local_id();
@@ -10773,19 +10773,19 @@ mod tests {
 
         let client2 = IrohTransport::bind_local(
             sk_c,
-            vec![crate::AGENT_ALPN.to_vec()],
+            vec![crate::SSH_AGENT_ALPN.to_vec()],
             AdmissionHook::new(authorized2),
         )
         .await
         .unwrap();
         let conn = tokio::time::timeout(
             Duration::from_secs(10),
-            client2.dial(on_id, &on_hints, crate::AGENT_ALPN),
+            client2.dial(on_id, &on_hints, crate::SSH_AGENT_ALPN),
         )
         .await
         .expect("the dial must not hang")
         .expect("a configured agent tenant is reachable");
-        assert_eq!(conn.alpn(), crate::AGENT_ALPN);
+        assert_eq!(conn.alpn(), crate::SSH_AGENT_ALPN);
         shutdown2.cancel();
         let _ = tokio::time::timeout(Duration::from_secs(10), on_run).await;
     }
@@ -10798,6 +10798,22 @@ mod tests {
     /// constant names it any more.
     #[tokio::test]
     async fn a_seat_refuses_the_unbound_a2a_literal() {
+        a_seat_with_every_service_refuses(b"proxenos/a2a/1").await;
+    }
+
+    /// stoa (owed release-readiness t13/104): after the ssh-agent rename no
+    /// seat offers the retired `proxenos/agent/1`, the ssh-agent tenant
+    /// included: the same refusal at negotiation as the unbound a2a literal.
+    #[tokio::test]
+    async fn a_seat_refuses_the_renamed_agent_literal() {
+        a_seat_with_every_service_refuses(b"proxenos/agent/1").await;
+    }
+
+    /// A seat with every conditional service on (stoa, inference, ssh, coord
+    /// and the ssh-agent tenant) refuses a member's dial on `literal` at ALPN
+    /// negotiation, after serving that member stoa.
+    async fn a_seat_with_every_service_refuses(literal: &[u8]) {
+        let name = String::from_utf8_lossy(literal).into_owned();
         let dir = custody_tempdir();
         let id_s = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
             .unwrap()
@@ -10821,7 +10837,7 @@ mod tests {
             retain: true,
         }));
         cfg.serve_coordinator = true;
-        cfg.agent_handler = Some(StubAgent::retaining(&[]));
+        cfg.ssh_agent_handler = Some(StubAgent::retaining(&[]));
         let sup = MeshSupervisor::start(cfg).await.unwrap();
         let hints = sup.bound_sockets();
         let id = sup.local_id();
@@ -10846,15 +10862,13 @@ mod tests {
         assert!(served.is_ok(), "the seat serves stoa to a member");
         drop(served);
 
-        let refused = tokio::time::timeout(
-            Duration::from_secs(10),
-            client.dial(id, &hints, b"proxenos/a2a/1"),
-        )
-        .await
-        .expect("the dial must not hang");
+        let refused =
+            tokio::time::timeout(Duration::from_secs(10), client.dial(id, &hints, literal))
+                .await
+                .expect("the dial must not hang");
         assert!(
             refused.is_err(),
-            "proxenos/a2a/1 must be refused at negotiation: {:?}",
+            "{name} must be refused at negotiation: {:?}",
             refused.map(|c| c.alpn())
         );
         shutdown.cancel();
@@ -10866,7 +10880,7 @@ mod tests {
     /// registers `Serving::Nothing` regardless of the handler (the
     /// inference/ssh `Direction::WeDialed` exemption's third instance: a
     /// dialer-only seat has no handler and its dial-leg connections must
-    /// still be supervised); serving ON registers `ConnKind::Agent` inbound
+    /// still be supervised); serving ON registers `ConnKind::SshAgent` inbound
     /// with an EMPTY record set; and the per-peer CONNECTION bound closes an
     /// excess connection `agent-connection-limit` WITHOUT registering it,
     /// leaving the peer's existing connections untouched.
@@ -10926,7 +10940,7 @@ mod tests {
         )));
 
         // Serving OFF: the inbound leg is refused, fail-closed.
-        let inbound = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        let inbound = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         core.register(Arc::new(inbound.clone()), Direction::TheyDialed);
         assert_eq!(
             inbound.closes(),
@@ -10935,7 +10949,7 @@ mod tests {
         assert!(!core.registry.contains_key(&id_d));
 
         // The dial leg registers with NO handler.
-        let outbound = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        let outbound = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         core.register(Arc::new(outbound.clone()), Direction::WeDialed);
         assert!(
             outbound.closes().is_empty(),
@@ -10943,8 +10957,8 @@ mod tests {
         );
         let dial_entry = core.registry[&id_d]
             .iter()
-            .find(|c| c.kind == ConnKind::Agent)
-            .expect("the dial leg routed to ConnKind::Agent");
+            .find(|c| c.kind == ConnKind::SshAgent)
+            .expect("the dial leg routed to ConnKind::SshAgent");
         assert_eq!(dial_entry.direction, Direction::WeDialed);
         assert!(
             dial_entry.served_keys.is_empty(),
@@ -10956,8 +10970,8 @@ mod tests {
         );
 
         // Serving ON: the inbound leg registers, with an empty record set.
-        core.agent_handler = Some(StubAgent::retaining(&[]));
-        let serving = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        core.ssh_agent_handler = Some(StubAgent::retaining(&[]));
+        let serving = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         core.register(Arc::new(serving.clone()), Direction::TheyDialed);
         assert!(
             serving.closes().is_empty(),
@@ -10965,8 +10979,8 @@ mod tests {
         );
         let entry = core.registry[&id_d]
             .iter()
-            .find(|c| c.kind == ConnKind::Agent && c.direction == Direction::TheyDialed)
-            .expect("routed to ConnKind::Agent");
+            .find(|c| c.kind == ConnKind::SshAgent && c.direction == Direction::TheyDialed)
+            .expect("routed to ConnKind::SshAgent");
         assert!(entry.served_keys.is_empty());
         assert!(
             core.agent_slots.contains_key(&id_d),
@@ -10979,11 +10993,11 @@ mod tests {
         let mut held = Vec::new();
         while core.registry[&id_d]
             .iter()
-            .filter(|c| c.kind == ConnKind::Agent && c.direction == Direction::TheyDialed)
+            .filter(|c| c.kind == ConnKind::SshAgent && c.direction == Direction::TheyDialed)
             .count()
-            < crate::agent::AGENT_PEER_CONNECTION_LIMIT
+            < crate::ssh_agent::AGENT_PEER_CONNECTION_LIMIT
         {
-            let extra = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+            let extra = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
             core.register(Arc::new(extra.clone()), Direction::TheyDialed);
             assert!(
                 extra.closes().is_empty(),
@@ -10992,7 +11006,7 @@ mod tests {
             held.push(extra);
         }
         let at_bound = core.registry[&id_d].len();
-        let over = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        let over = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         let registered = core.register(Arc::new(over.clone()), Direction::TheyDialed);
         assert!(!registered, "an over-bound connection is never registered");
         assert_eq!(
@@ -11016,7 +11030,7 @@ mod tests {
         // so an unclosed connection alone does not prove its streams stand.
         for entry in core.registry[&id_d]
             .iter()
-            .filter(|c| c.kind == ConnKind::Agent)
+            .filter(|c| c.kind == ConnKind::SshAgent)
         {
             assert!(
                 !entry.seat_closing.is_cancelled(),
@@ -11025,7 +11039,7 @@ mod tests {
         }
         // An OUTBOUND connection is still admitted at the bound: the cap
         // counts serving connections only.
-        let dial_again = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        let dial_again = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         core.register(Arc::new(dial_again.clone()), Direction::WeDialed);
         assert!(
             dial_again.closes().is_empty(),
@@ -11033,13 +11047,13 @@ mod tests {
         );
     }
 
-    /// gortyn/4.1 P4-1, "`ConnKind::Agent` ... appended and frozen by
+    /// gortyn/4.1 P4-1, "`ConnKind::SshAgent` ... appended and frozen by
     /// literal" (future/0140). A `ConnKind` renders nowhere — no string, no
     /// discriminant, no ordering — so the one literal that names a kind is
     /// the ALPN `register()` routes to it. `alpn_registry_literals_are_frozen`
     /// freezes the constants, and every routing test names them BY constant;
     /// this freezes the route by the wire bytes themselves, for every kind,
-    /// so the appended agent literal lands on `ConnKind::Agent` and no earlier
+    /// so the appended agent literal lands on `ConnKind::SshAgent` and no earlier
     /// literal moved.
     #[tokio::test]
     async fn every_alpn_literal_routes_to_its_frozen_kind() {
@@ -11075,7 +11089,7 @@ mod tests {
             core.try_install(&snap1, SnapshotSource::File, now_unix())
                 .installed()
         );
-        core.agent_handler = Some(StubAgent::retaining(&[]));
+        core.ssh_agent_handler = Some(StubAgent::retaining(&[]));
         core.stoa_handler = Some(StubHandler::new());
         core.inference_handler = Some(Arc::new(StubInference));
         core.ssh_handler = Some(Arc::new(StubSsh {
@@ -11094,7 +11108,7 @@ mod tests {
             (b"proxenos/inference/1", ConnKind::Inference),
             (b"proxenos/coord/1", ConnKind::Coord),
             (b"proxenos/ssh/1", ConnKind::Ssh),
-            (b"proxenos/agent/1", ConnKind::Agent),
+            (b"proxenos/ssh-agent/1", ConnKind::SshAgent),
         ];
         for (literal, kind) in table {
             let name = String::from_utf8_lossy(literal).into_owned();
@@ -11114,24 +11128,27 @@ mod tests {
             );
         }
 
-        // stoa (owed t13/104): the fleet operations' former literal routes to
-        // NO kind. It reaches `register()` only if something offered it, and
-        // then it closes unread like any other unexpected ALPN.
-        let dropped = StubConn::with_alpn(id_d, b"proxenos/a2a/1");
-        assert!(
-            !core.register(Arc::new(dropped.clone()), Direction::TheyDialed),
-            "proxenos/a2a/1 must not register"
-        );
-        assert_eq!(
-            dropped.closes(),
-            vec![(CLOSE_PROTOCOL_ERROR, b"unexpected-alpn".to_vec())],
-            "proxenos/a2a/1 closes unread"
-        );
+        // stoa (owed t13/104): the two former literals route to NO kind. A
+        // literal reaches `register()` only if something offered it, and then
+        // it closes unread like any other unexpected ALPN.
+        for literal in [b"proxenos/a2a/1".as_slice(), b"proxenos/agent/1"] {
+            let name = String::from_utf8_lossy(literal).into_owned();
+            let dropped = StubConn::with_alpn(id_d, literal);
+            assert!(
+                !core.register(Arc::new(dropped.clone()), Direction::TheyDialed),
+                "{name} must not register"
+            );
+            assert_eq!(
+                dropped.closes(),
+                vec![(CLOSE_PROTOCOL_ERROR, b"unexpected-alpn".to_vec())],
+                "{name} closes unread"
+            );
+        }
     }
 
-    /// gortyn/4.6 review F-72: `proxenos/agent/1` publishes NO directory
+    /// gortyn/4.6 review F-72: `proxenos/ssh-agent/1` publishes NO directory
     /// string (rules/mesh.md). The one exact services assertion elsewhere
-    /// runs with no agent handler, so a push gated on `agent_handler` would
+    /// runs with no agent handler, so a push gated on `ssh_agent_handler` would
     /// have passed it. Here a seat that SERVES the agent tenant (and ssh,
     /// its sibling) must still publish presence alone.
     #[tokio::test]
@@ -11149,7 +11166,7 @@ mod tests {
         );
         let paths = write_paths(dir.path(), &root, &snap1);
         let mut cfg = config(&paths, inert_keepalive(), vec![]);
-        cfg.agent_handler = Some(StubAgent::retaining(&[]));
+        cfg.ssh_agent_handler = Some(StubAgent::retaining(&[]));
         cfg.ssh_handler = Some(Arc::new(StubSsh {
             admit: false,
             retain: true,
@@ -11208,7 +11225,7 @@ mod tests {
             let (reply, rx) = oneshot::channel();
             core.on_event(Event::AgentDial {
                 peer_device_uuid: D.into(),
-                open: crate::agent::AgentOpen {
+                open: crate::ssh_agent::AgentOpen {
                     correlation_id: "11111111-1111-4111-8111-111111111111".into(),
                     principal: None,
                 },
@@ -11225,7 +11242,7 @@ mod tests {
         assert_eq!(core.agent_dial_flights.by_peer[&id_d].1.len(), 2);
         let (registered, selected) = oneshot::channel();
         core.on_event(Event::AgentOutbound {
-            conn: Arc::new(StubConn::with_alpn(id_d, crate::AGENT_ALPN)),
+            conn: Arc::new(StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN)),
             stale: None,
             registered,
         });
@@ -11305,15 +11322,15 @@ mod tests {
             core.try_install(&snap1, SnapshotSource::File, now_unix())
                 .installed()
         );
-        core.agent_handler = Some(StubAgent::retaining(&[]));
+        core.ssh_agent_handler = Some(StubAgent::retaining(&[]));
 
-        let old = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        let old = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         core.register(Arc::new(old.clone()), Direction::TheyDialed);
         let old_key = ConnKey {
             peer: id_d,
             id: core.registry[&id_d]
                 .iter()
-                .find(|c| c.kind == ConnKind::Agent)
+                .find(|c| c.kind == ConnKind::SshAgent)
                 .unwrap()
                 .id,
         };
@@ -11325,7 +11342,7 @@ mod tests {
         );
 
         core.register(
-            Arc::new(StubConn::with_alpn(id_d, crate::AGENT_ALPN)),
+            Arc::new(StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN)),
             Direction::TheyDialed,
         );
         assert!(
@@ -11375,11 +11392,11 @@ mod tests {
             core.try_install(&snap1, SnapshotSource::File, now_unix())
                 .installed()
         );
-        core.agent_handler = Some(StubAgent::retaining(&[]));
+        core.ssh_agent_handler = Some(StubAgent::retaining(&[]));
         let mut seen = Vec::new();
-        for _ in 0..crate::agent::AGENT_PEER_CONNECTION_LIMIT {
+        for _ in 0..crate::ssh_agent::AGENT_PEER_CONNECTION_LIMIT {
             core.register(
-                Arc::new(StubConn::with_alpn(id_d, crate::AGENT_ALPN)),
+                Arc::new(StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN)),
                 Direction::TheyDialed,
             );
             seen.push(
@@ -11392,9 +11409,9 @@ mod tests {
         assert_eq!(
             core.registry[&id_d]
                 .iter()
-                .filter(|c| c.kind == ConnKind::Agent)
+                .filter(|c| c.kind == ConnKind::SshAgent)
                 .count(),
-            crate::agent::AGENT_PEER_CONNECTION_LIMIT
+            crate::ssh_agent::AGENT_PEER_CONNECTION_LIMIT
         );
         assert!(
             seen.iter().all(|slots| Arc::ptr_eq(slots, &seen[0])),
@@ -11402,7 +11419,7 @@ mod tests {
         );
         assert_eq!(
             seen[0].cap(),
-            crate::agent::AGENT_PEER_STREAM_LIMIT,
+            crate::ssh_agent::AGENT_PEER_STREAM_LIMIT,
             "the counter carries the production stream bound"
         );
     }
@@ -11439,7 +11456,7 @@ mod tests {
             self.peer
         }
         fn alpn(&self) -> Vec<u8> {
-            crate::AGENT_ALPN.to_vec()
+            crate::SSH_AGENT_ALPN.to_vec()
         }
         fn path(&self) -> PathMetrics {
             PathMetrics::default()
@@ -11543,23 +11560,23 @@ mod tests {
     struct HeldAgent {
         retains: std::sync::atomic::AtomicBool,
         requests: Arc<std::sync::atomic::AtomicUsize>,
-        ended: Arc<std::sync::Mutex<Vec<(crate::agent::AgentStreamEnd, u64)>>>,
+        ended: Arc<std::sync::Mutex<Vec<(crate::ssh_agent::AgentStreamEnd, u64)>>>,
     }
 
     struct HeldSession {
         requests: Arc<std::sync::atomic::AtomicUsize>,
-        ended: Arc<std::sync::Mutex<Vec<(crate::agent::AgentStreamEnd, u64)>>>,
+        ended: Arc<std::sync::Mutex<Vec<(crate::ssh_agent::AgentStreamEnd, u64)>>>,
     }
 
     #[async_trait::async_trait]
-    impl crate::agent::AgentHandler for HeldAgent {
+    impl crate::ssh_agent::SshAgentHandler for HeldAgent {
         async fn open(
             &self,
             _peer: MeshId,
             _set: AuthorizedSet,
-            _open: crate::agent::AgentOpen,
-        ) -> crate::agent::AgentOpenVerdict {
-            crate::agent::AgentOpenVerdict::Accepted(Box::new(HeldSession {
+            _open: crate::ssh_agent::AgentOpen,
+        ) -> crate::ssh_agent::AgentOpenVerdict {
+            crate::ssh_agent::AgentOpenVerdict::Accepted(Box::new(HeldSession {
                 requests: self.requests.clone(),
                 ended: self.ended.clone(),
             }))
@@ -11570,19 +11587,19 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl crate::agent::AgentSession for HeldSession {
+    impl crate::ssh_agent::AgentSession for HeldSession {
         async fn request(
             &mut self,
             _peer: MeshId,
             _set: AuthorizedSet,
             _message: zeroize::Zeroizing<Vec<u8>>,
-            _keys: &dyn crate::agent::AgentKeySink,
-        ) -> crate::agent::AgentOutcome {
+            _keys: &dyn crate::ssh_agent::AgentKeySink,
+        ) -> crate::ssh_agent::AgentOutcome {
             self.requests
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             std::future::pending().await
         }
-        async fn ended(self: Box<Self>, end: crate::agent::AgentStreamEnd, requests: u64) {
+        async fn ended(self: Box<Self>, end: crate::ssh_agent::AgentStreamEnd, requests: u64) {
             self.ended.lock().unwrap().push((end, requests));
         }
     }
@@ -11609,8 +11626,8 @@ mod tests {
     async fn agent_close_rows(
         how: AgentConnEnd,
         linger: Duration,
-    ) -> Vec<(crate::agent::AgentStreamEnd, u64)> {
-        use crate::agent::{
+    ) -> Vec<(crate::ssh_agent::AgentStreamEnd, u64)> {
+        use crate::ssh_agent::{
             AgentDecision, AgentFrame, AgentOpenFrame, AgentRequest, AgentWire, agent_decision,
             agent_frame,
         };
@@ -11654,7 +11671,7 @@ mod tests {
             requests: requests.clone(),
             ended: ended.clone(),
         });
-        core.agent_handler = Some(agent.clone());
+        core.ssh_agent_handler = Some(agent.clone());
 
         let (incoming_tx, incoming_rx) = mpsc::unbounded_channel();
         let conn = Arc::new(ClosingConn {
@@ -11670,7 +11687,7 @@ mod tests {
             peer: id_d,
             id: core.registry[&id_d]
                 .iter()
-                .find(|c| c.kind == ConnKind::Agent)
+                .find(|c| c.kind == ConnKind::SshAgent)
                 .expect("the agent connection is registered and served")
                 .id,
         };
@@ -11700,7 +11717,7 @@ mod tests {
             open_len = 4 + open.encoded_len();
             wire.write_frame(&open).await.unwrap();
             let decision: AgentDecision = wire
-                .read_frame(crate::agent::AGENT_MAX_FRAME_LEN)
+                .read_frame(crate::ssh_agent::AGENT_MAX_FRAME_LEN)
                 .await
                 .unwrap();
             assert!(
@@ -11806,7 +11823,7 @@ mod tests {
     /// noq's) cannot decide the row.
     #[tokio::test]
     async fn the_seats_own_close_is_mesh_closed_on_every_stream_and_a_dead_connection_is_io() {
-        use crate::agent::AgentStreamEnd::{Io, MeshClosed};
+        use crate::ssh_agent::AgentStreamEnd::{Io, MeshClosed};
         for how in [AgentConnEnd::Sweep, AgentConnEnd::Shutdown] {
             assert_eq!(
                 agent_close_rows(how, Duration::ZERO).await,
@@ -11826,7 +11843,7 @@ mod tests {
     /// The same, where the stream tasks and the supervisor really race.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn the_seats_own_close_is_mesh_closed_under_a_multi_thread_runtime() {
-        use crate::agent::AgentStreamEnd::MeshClosed;
+        use crate::ssh_agent::AgentStreamEnd::MeshClosed;
         for round in 0..16 {
             let how = if round % 2 == 0 {
                 AgentConnEnd::Sweep
@@ -11891,7 +11908,7 @@ mod tests {
                 .installed()
         );
         let agent = StubAgent::retaining(&[KEY]);
-        core.agent_handler = Some(agent.clone());
+        core.ssh_agent_handler = Some(agent.clone());
         core.ssh_handler = Some(Arc::new(StubSsh {
             admit: false,
             retain: true,
@@ -11906,13 +11923,13 @@ mod tests {
 
         // The agent connection under test, with one served key recorded
         // through the production event (never by reaching into the entry).
-        let target = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        let target = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         core.register(Arc::new(target.clone()), Direction::TheyDialed);
         let agent_key = ConnKey {
             peer: id_d,
             id: core.registry[&id_d]
                 .iter()
-                .find(|c| c.kind == ConnKind::Agent)
+                .find(|c| c.kind == ConnKind::SshAgent)
                 .unwrap()
                 .id,
         };
@@ -11976,7 +11993,7 @@ mod tests {
         }
         let kinds: Vec<ConnKind> = core.registry[&id_d].iter().map(|c| c.kind).collect();
         assert!(
-            !kinds.contains(&ConnKind::Agent),
+            !kinds.contains(&ConnKind::SshAgent),
             "the agent entry is deregistered"
         );
         for kind in [
@@ -12058,17 +12075,17 @@ mod tests {
                 .installed()
         );
         let agent = StubAgent::retaining(&[KEY_D, KEY_E]);
-        core.agent_handler = Some(agent.clone());
+        core.ssh_agent_handler = Some(agent.clone());
 
         let mut conns = Vec::new();
         for (peer, served) in [(id_d, KEY_D), (id_e, KEY_E)] {
-            let conn = StubConn::with_alpn(peer, crate::AGENT_ALPN);
+            let conn = StubConn::with_alpn(peer, crate::SSH_AGENT_ALPN);
             core.register(Arc::new(conn.clone()), Direction::TheyDialed);
             let key = ConnKey {
                 peer,
                 id: core.registry[&peer]
                     .iter()
-                    .find(|c| c.kind == ConnKind::Agent)
+                    .find(|c| c.kind == ConnKind::SshAgent)
                     .unwrap()
                     .id,
             };
@@ -12139,14 +12156,14 @@ mod tests {
             advance_to: Option<u64>,
         }
         #[async_trait::async_trait]
-        impl crate::agent::AgentHandler for Losing {
+        impl crate::ssh_agent::SshAgentHandler for Losing {
             async fn open(
                 &self,
                 _peer: MeshId,
                 _set: AuthorizedSet,
-                _open: crate::agent::AgentOpen,
-            ) -> crate::agent::AgentOpenVerdict {
-                crate::agent::AgentOpenVerdict::Refused {
+                _open: crate::ssh_agent::AgentOpen,
+            ) -> crate::ssh_agent::AgentOpenVerdict {
+                crate::ssh_agent::AgentOpenVerdict::Refused {
                     reason: "stub".into(),
                 }
             }
@@ -12191,9 +12208,9 @@ mod tests {
             core.try_install(&snap1, SnapshotSource::File, now_unix())
                 .installed()
         );
-        core.agent_handler = Some(StubAgent::retaining(&[KEY]));
+        core.ssh_agent_handler = Some(StubAgent::retaining(&[KEY]));
         core.register(
-            Arc::new(StubConn::with_alpn(id_d, crate::AGENT_ALPN)),
+            Arc::new(StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN)),
             Direction::TheyDialed,
         );
         let key = ConnKey {
@@ -12309,31 +12326,31 @@ mod tests {
             core.try_install(&snap1, SnapshotSource::File, now_unix())
                 .installed()
         );
-        core.agent_handler = Some(StubAgent::retaining(&[KEY]));
+        core.ssh_agent_handler = Some(StubAgent::retaining(&[KEY]));
 
         // Aim a key record at a PRESENCE entry, and at the seat's own
         // OUTBOUND agent entry. Both are the shapes the guard forbids.
         let presence = StubConn::new(id_d);
         core.register(Arc::new(presence), Direction::TheyDialed);
-        let outbound = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        let outbound = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         core.register(Arc::new(outbound), Direction::WeDialed);
 
         for (label, wanted) in [
             ("presence", ConnKind::Presence),
-            ("outbound agent", ConnKind::Agent),
+            ("outbound agent", ConnKind::SshAgent),
         ] {
             let id = core.registry[&id_d]
                 .iter()
                 .find(|c| {
                     c.kind == wanted
-                        && (wanted != ConnKind::Agent || c.direction == Direction::WeDialed)
+                        && (wanted != ConnKind::SshAgent || c.direction == Direction::WeDialed)
                 })
                 .expect("the fixture entry")
                 .id;
             let key = ConnKey { peer: id_d, id };
             assert_eq!(
                 core.record_served_key(key, KEY.to_string()),
-                Err(crate::agent::AgentKeySinkError::ConnectionGone),
+                Err(crate::ssh_agent::AgentKeySinkError::ConnectionGone),
                 "{label}: the guard must REFUSE, fail-closed — an accepted-but-unrecorded \
                  key would be an unsweepable signature"
             );
@@ -12355,7 +12372,7 @@ mod tests {
         };
         assert_eq!(
             core.record_served_key(gone, KEY.to_string()),
-            Err(crate::agent::AgentKeySinkError::ConnectionGone)
+            Err(crate::ssh_agent::AgentKeySinkError::ConnectionGone)
         );
     }
 
@@ -12398,8 +12415,8 @@ mod tests {
         );
         // Retains NOTHING: if the clause judged peer-wide rather than
         // per-record, this connection would die.
-        core.agent_handler = Some(StubAgent::retaining(&[]));
-        let conn = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        core.ssh_agent_handler = Some(StubAgent::retaining(&[]));
+        let conn = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         core.register(Arc::new(conn.clone()), Direction::TheyDialed);
         core.sweep();
         assert!(
@@ -12451,7 +12468,7 @@ mod tests {
             core.try_install(&snap1, SnapshotSource::File, now_unix())
                 .installed()
         );
-        core.agent_handler = Some(StubAgent::retaining(&[]));
+        core.ssh_agent_handler = Some(StubAgent::retaining(&[]));
         core.ssh_handler = Some(Arc::new(StubSsh {
             admit: false,
             retain: true,
@@ -12460,7 +12477,7 @@ mod tests {
         core.register(Arc::new(presence.clone()), Direction::TheyDialed);
         let ssh = StubConn::with_alpn(id_d, SSH_ALPN);
         core.register(Arc::new(ssh.clone()), Direction::TheyDialed);
-        let outbound = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        let outbound = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         core.register(Arc::new(outbound.clone()), Direction::WeDialed);
         for entry in core.registry.get_mut(&id_d).unwrap().iter_mut() {
             entry.served_keys.push(KEY.to_string());
@@ -12531,8 +12548,8 @@ mod tests {
                 .installed()
         );
         let agent = StubAgent::retaining(&[KEY]);
-        core.agent_handler = Some(agent.clone());
-        let conn = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        core.ssh_agent_handler = Some(agent.clone());
+        let conn = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         core.register(Arc::new(conn.clone()), Direction::TheyDialed);
         let key = ConnKey {
             peer: id_d,
@@ -12552,7 +12569,7 @@ mod tests {
         // and refuse the acknowledgment.
         assert_eq!(
             core.record_served_key(key, KEY.to_string()),
-            Err(crate::agent::AgentKeySinkError::ConnectionGone),
+            Err(crate::ssh_agent::AgentKeySinkError::ConnectionGone),
             "the record-time re-check refuses, so the upstream is never contacted"
         );
         assert_eq!(
@@ -12608,11 +12625,11 @@ mod tests {
                 .installed()
         );
         let agent = StubAgent::retaining(&[KEY_D, KEY_E]);
-        core.agent_handler = Some(agent.clone());
+        core.ssh_agent_handler = Some(agent.clone());
         let mut keys = Vec::new();
         let mut conns = Vec::new();
         for peer in [id_d, id_e] {
-            let conn = StubConn::with_alpn(peer, crate::AGENT_ALPN);
+            let conn = StubConn::with_alpn(peer, crate::SSH_AGENT_ALPN);
             core.register(Arc::new(conn.clone()), Direction::TheyDialed);
             keys.push(ConnKey {
                 peer,
@@ -12683,7 +12700,7 @@ mod tests {
                 core.try_install(&snap1, SnapshotSource::File, now_unix())
                     .installed()
             );
-            core.agent_handler = Some(StubAgent::retaining(&[KEY]));
+            core.ssh_agent_handler = Some(StubAgent::retaining(&[KEY]));
             // The ceiling row's connection rides a relay; the membership
             // row's does not, so the ceiling clause cannot be what closes it
             // (the install already activated a ceiling with no relays).
@@ -12698,7 +12715,7 @@ mod tests {
                 PathMetrics::default()
             };
             let conn = StubConn {
-                alpn: crate::AGENT_ALPN.to_vec(),
+                alpn: crate::SSH_AGENT_ALPN.to_vec(),
                 ..StubConn::with_metrics(id_d, path)
             };
             core.register(Arc::new(conn.clone()), Direction::TheyDialed);
@@ -12730,7 +12747,7 @@ mod tests {
             assert!(conn.closes().is_empty(), "{clause}: nothing swept yet");
             assert_eq!(
                 core.record_served_key(key, KEY.to_string()),
-                Err(crate::agent::AgentKeySinkError::ConnectionGone),
+                Err(crate::ssh_agent::AgentKeySinkError::ConnectionGone),
                 "{clause}: the record-time re-check must refuse"
             );
             assert_eq!(conn.closes(), vec![expected], "{clause}");
@@ -12776,8 +12793,8 @@ mod tests {
                 .installed()
         );
         let agent = StubAgent::retaining(&[KEY]);
-        core.agent_handler = Some(agent.clone());
-        let conn = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        core.ssh_agent_handler = Some(agent.clone());
+        let conn = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         core.register(Arc::new(conn.clone()), Direction::TheyDialed);
         let key = ConnKey {
             peer: id_d,
@@ -12836,15 +12853,15 @@ mod tests {
                 .installed()
         );
         let agent = StubAgent::retaining(&[KEEP, LOSE]);
-        core.agent_handler = Some(agent.clone());
+        core.ssh_agent_handler = Some(agent.clone());
 
-        let keeper = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        let keeper = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         core.register(Arc::new(keeper.clone()), Direction::TheyDialed);
         let keeper_key = ConnKey {
             peer: id_d,
             id: core.registry[&id_d].last().unwrap().id,
         };
-        let loser = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        let loser = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         core.register(Arc::new(loser.clone()), Direction::TheyDialed);
         let loser_key = ConnKey {
             peer: id_d,
@@ -12852,7 +12869,7 @@ mod tests {
         };
         // The connection that served BOTH keys: the clause's `any` is what it
         // exercises — under `all` it would outlive the omission of one.
-        let both = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        let both = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         core.register(Arc::new(both.clone()), Direction::TheyDialed);
         let both_key = ConnKey {
             peer: id_d,
@@ -13629,7 +13646,7 @@ mod tests {
                 .installed()
         );
 
-        let conn = StubConn::with_alpn(id_d, crate::AGENT_ALPN);
+        let conn = StubConn::with_alpn(id_d, crate::SSH_AGENT_ALPN);
         let (registered, registration) = oneshot::channel();
         core.on_event(Event::AgentOutbound {
             conn: Arc::new(conn.clone()),
@@ -13700,7 +13717,7 @@ mod tests {
         let (_b_far, b_near) = tokio::io::duplex(64);
         let candidate_a = SeededConn::with_alpn(
             id_d,
-            crate::AGENT_ALPN,
+            crate::SSH_AGENT_ALPN,
             vec![
                 Box::new(PlainMeshStream::new(a_near_one)) as Box<dyn MeshStream>,
                 Box::new(PlainMeshStream::new(a_near_two)) as Box<dyn MeshStream>,
@@ -13708,7 +13725,7 @@ mod tests {
         );
         let candidate_b = SeededConn::with_alpn(
             id_d,
-            crate::AGENT_ALPN,
+            crate::SSH_AGENT_ALPN,
             vec![Box::new(PlainMeshStream::new(b_near)) as Box<dyn MeshStream>],
         );
         let conn_a: Arc<dyn MeshConn> = Arc::new(candidate_a.clone());
@@ -13718,7 +13735,9 @@ mod tests {
         let open_a = {
             let conn = conn_a.clone();
             let tx = loop_tx.clone();
-            tokio::spawn(async move { crate::agent::open_registered_stream(conn, None, &tx).await })
+            tokio::spawn(
+                async move { crate::ssh_agent::open_registered_stream(conn, None, &tx).await },
+            )
         };
         let event_a = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
             .await
@@ -13727,7 +13746,9 @@ mod tests {
         let open_b = {
             let conn = conn_b.clone();
             let tx = loop_tx.clone();
-            tokio::spawn(async move { crate::agent::open_registered_stream(conn, None, &tx).await })
+            tokio::spawn(
+                async move { crate::ssh_agent::open_registered_stream(conn, None, &tx).await },
+            )
         };
         let event_b = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
             .await
@@ -13755,7 +13776,7 @@ mod tests {
 
         let outbound: Vec<_> = core.registry[&id_d]
             .iter()
-            .filter(|c| c.kind == ConnKind::Agent && c.direction == Direction::WeDialed)
+            .filter(|c| c.kind == ConnKind::SshAgent && c.direction == Direction::WeDialed)
             .collect();
         assert_eq!(outbound.len(), 1, "one canonical outbound agent entry");
         assert!(Arc::ptr_eq(&outbound[0].conn, &conn_a));
@@ -13842,13 +13863,13 @@ mod tests {
                 admit: false,
                 retain: true,
             }));
-            core.agent_handler = Some(StubAgent::retaining(&[]));
+            core.ssh_agent_handler = Some(StubAgent::retaining(&[]));
 
             let cached = SeededConn::new(id_d, vec![]);
             let inbound_ssh = SeededConn::new(id_d, vec![]);
             let inference = SeededConn::with_alpn(id_d, INFERENCE_ALPN, vec![]);
-            let agent = SeededConn::with_alpn(id_d, AGENT_ALPN, vec![]);
-            let inbound_agent = SeededConn::with_alpn(id_d, AGENT_ALPN, vec![]);
+            let agent = SeededConn::with_alpn(id_d, SSH_AGENT_ALPN, vec![]);
+            let inbound_agent = SeededConn::with_alpn(id_d, SSH_AGENT_ALPN, vec![]);
             assert!(core.register(Arc::new(cached.clone()), Direction::WeDialed));
             assert!(core.register(Arc::new(inbound_ssh.clone()), Direction::TheyDialed));
             assert!(core.register(Arc::new(inference.clone()), Direction::WeDialed));
@@ -14056,7 +14077,7 @@ mod tests {
     /// gortyn/4.6 review F-57: the AGENT dial leg's twin of
     /// `a_fresh_candidate_replaces_the_exact_canonical_that_fails_to_open` —
     /// the agent leg carries its own copy of the ssh leg's logic
-    /// (`crate::agent::open_registered_stream`, `select_dialed_agent`), which
+    /// (`crate::ssh_agent::open_registered_stream`, `select_dialed_agent`), which
     /// only liveness tests reached. The ssh test's doc, verbatim:
     ///
     /// A canonical can die after it is selected but before `open_stream`.
@@ -14102,14 +14123,14 @@ mod tests {
                 .installed()
         );
 
-        let stale = SeededConn::with_alpn(id_d, crate::AGENT_ALPN, vec![]);
+        let stale = SeededConn::with_alpn(id_d, crate::SSH_AGENT_ALPN, vec![]);
         let stale_conn: Arc<dyn MeshConn> = Arc::new(stale.clone());
         assert!(core.register(stale_conn.clone(), Direction::WeDialed));
         let (_far_one, near_one) = tokio::io::duplex(64);
         let (_far_two, near_two) = tokio::io::duplex(64);
         let candidate = SeededConn::with_alpn(
             id_d,
-            crate::AGENT_ALPN,
+            crate::SSH_AGENT_ALPN,
             vec![
                 Box::new(PlainMeshStream::new(near_one)) as Box<dyn MeshStream>,
                 Box::new(PlainMeshStream::new(near_two)) as Box<dyn MeshStream>,
@@ -14120,7 +14141,9 @@ mod tests {
         let open = {
             let conn = candidate_conn.clone();
             let tx = loop_tx.clone();
-            tokio::spawn(async move { crate::agent::open_registered_stream(conn, None, &tx).await })
+            tokio::spawn(
+                async move { crate::ssh_agent::open_registered_stream(conn, None, &tx).await },
+            )
         };
 
         let first = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
@@ -14176,7 +14199,7 @@ mod tests {
         let (_late_far, late_near) = tokio::io::duplex(64);
         let late_candidate = SeededConn::with_alpn(
             id_d,
-            crate::AGENT_ALPN,
+            crate::SSH_AGENT_ALPN,
             vec![Box::new(PlainMeshStream::new(late_near)) as Box<dyn MeshStream>],
         );
         let late_conn: Arc<dyn MeshConn> = Arc::new(late_candidate.clone());
@@ -14185,7 +14208,7 @@ mod tests {
             let stale = stale_conn.clone();
             let tx = loop_tx.clone();
             tokio::spawn(async move {
-                crate::agent::open_registered_stream(conn, Some(stale), &tx).await
+                crate::ssh_agent::open_registered_stream(conn, Some(stale), &tx).await
             })
         };
         let late_retry = tokio::time::timeout(Duration::from_secs(5), loop_rx.recv())
@@ -14216,7 +14239,7 @@ mod tests {
         assert!(candidate.closes.lock().unwrap().is_empty());
         let outbound: Vec<_> = core.registry[&id_d]
             .iter()
-            .filter(|c| c.kind == ConnKind::Agent && c.direction == Direction::WeDialed)
+            .filter(|c| c.kind == ConnKind::SshAgent && c.direction == Direction::WeDialed)
             .collect();
         assert_eq!(outbound.len(), 1);
         assert!(Arc::ptr_eq(&outbound[0].conn, &candidate_conn));
@@ -16192,7 +16215,7 @@ mod tests {
                 stoa_handler: None,
                 inference_handler: None,
                 ssh_handler: None,
-                agent_handler: None,
+                ssh_agent_handler: None,
                 agent_slots: HashMap::new(),
                 agent_dial_flights: AgentDialFlights::default(),
                 capability_key: None,

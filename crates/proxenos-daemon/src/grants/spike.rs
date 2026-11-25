@@ -295,7 +295,7 @@ impl LiveLeg {
                 sshd_port,
             ))),
             // This spike exercises the ssh tenant only.
-            agent_handler: None,
+            ssh_agent_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
             authorized: Some(authorized.clone()),
@@ -728,7 +728,7 @@ impl TwoSeatRig {
                 sshd_port,
             ))),
             // This spike exercises the ssh tenant only.
-            agent_handler: None,
+            ssh_agent_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
             authorized: Some(authorized.clone()),
@@ -775,7 +775,7 @@ impl TwoSeatRig {
             inference_handler: None,
             ssh_handler: None,
             // This spike exercises the ssh tenant only.
-            agent_handler: None,
+            ssh_agent_handler: None,
             advertise_inference: false,
             serve_coordinator: false,
             authorized: None,

@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! The `proxenos/agent/1` mesh agent-forwarding tenant (gortyn/4.1) — the
-//! WIRE only. The daemon's `KernelAgentHandler` (gortyn/4.2) serves it when
-//! `[mesh].serve_agent` is set, and the daemon's forwarding door
+//! The `proxenos/ssh-agent/1` mesh agent-forwarding tenant (gortyn/4.1) — the
+//! WIRE only. The daemon's `KernelSshAgentHandler` (gortyn/4.2) serves it when
+//! `[mesh].serve_ssh_agent` is set, and the daemon's forwarding door
 //! (gortyn/4.3) dials it through [`AgentClient`].
 //!
 //! Like the stoa, inference and ssh modules this crate carries the wire and
-//! stays audit-free and grant-blind: the daemon-injected [`AgentHandler`]
+//! stays audit-free and grant-blind: the daemon-injected [`SshAgentHandler`]
 //! runs the whole gate — the per-request requester resolution, the
 //! `ssh-signing` verdict, the identities filter, the audit chain — and this
 //! module never learns what a grant is. Binding is FAIL-CLOSED: the
-//! supervisor offers the ALPN iff [`MeshConfig::agent_handler`](crate::MeshConfig::agent_handler) resolved a
+//! supervisor offers the ALPN iff [`MeshConfig::ssh_agent_handler`](crate::MeshConfig::ssh_agent_handler) resolved a
 //! handler, so an unconfigured seat is UNREACHABLE on this plane rather than
 //! merely refusing on it, and `register()`'s `None` leg closes
 //! `agent-not-served` as the refusal a missing handler must produce.
@@ -104,7 +104,7 @@
 //! On a verdict ALLOW the handler reports the key fingerprint through
 //! [`AgentKeySink`] BEFORE any upstream contact, and `served()` resolves only
 //! once the supervisor has RECORDED it and re-checked it under the current
-//! set. The supervisor records it only against a `ConnKind::Agent` +
+//! set. The supervisor records it only against a `ConnKind::SshAgent` +
 //! `Direction::TheyDialed` entry: **that write-site guard is the
 //! load-bearing control**, not the sweep clause's own kind conjunct — the
 //! gortyn/1.1 landmine lesson, restated. The sweep's agent clause only fires
@@ -128,7 +128,7 @@ use crate::stoa::MeshCallError;
 #[cfg(test)]
 use crate::supervisor::path_kind_str;
 use crate::supervisor::{ConnKey, Event, hex};
-use crate::{AGENT_ALPN, CLOSE_SHUTDOWN};
+use crate::{CLOSE_SHUTDOWN, SSH_AGENT_ALPN};
 
 // =============================================================================
 // Caps and timers
@@ -794,18 +794,18 @@ pub fn agent_stream_end_str(end: AgentStreamEnd) -> &'static str {
 }
 
 /// The serving-side agent seam: injected via
-/// [`MeshConfig::agent_handler`](crate::MeshConfig) by the daemon (which
+/// [`MeshConfig::ssh_agent_handler`](crate::MeshConfig) by the daemon (which
 /// wraps its `GrantPlane` and the broker crate), keeping the dependency
 /// direction intact — this crate never depends on the kernel and never
 /// learns what a grant is.
 ///
 /// **Fail-closed binding** (the [`crate::stoa::StoaHandler`] precedent): the
-/// supervisor offers `proxenos/agent/1` iff a handler is configured, so no
-/// handler means no ALPN and therefore no serving `ConnKind::Agent`
+/// supervisor offers `proxenos/ssh-agent/1` iff a handler is configured, so no
+/// handler means no ALPN and therefore no serving `ConnKind::SshAgent`
 /// connection can exist — which is what makes the sweep's agent clause
 /// unreachable rather than merely unused on a seat that does not serve.
 #[async_trait::async_trait]
-pub trait AgentHandler: Send + Sync {
+pub trait SshAgentHandler: Send + Sync {
     /// Judge one stream's open against `set`, snapshotted for this call.
     ///
     /// The handler resolves the requester from `peer` through `set` and
@@ -825,7 +825,7 @@ pub trait AgentHandler: Send + Sync {
 }
 
 /// One accepted stream's session. Created by
-/// [`AgentHandler::open`]; owns the stream's upstream agent connection and
+/// [`SshAgentHandler::open`]; owns the stream's upstream agent connection and
 /// its own instance of the broker's per-connection state.
 #[async_trait::async_trait]
 pub trait AgentSession: Send {
@@ -1044,9 +1044,9 @@ impl Drop for AgentStreamSlot {
 ///   1 KiB buffer. A refusal still owes the peer an answer, so it cannot be
 ///   an unread reset; it must not be able to displace a serving stream, so
 ///   it cannot hold a slot.
-pub(crate) async fn serve_agent_conn(
+pub(crate) async fn serve_ssh_agent_conn(
     conn: Arc<dyn MeshConn>,
-    handler: Arc<dyn AgentHandler>,
+    handler: Arc<dyn SshAgentHandler>,
     authorized: Arc<RwLock<AuthorizedSet>>,
     key: ConnKey,
     slots: Arc<AgentPeerSlots>,
@@ -1198,7 +1198,7 @@ async fn serve_one_agent_stream(
     mut wire: AgentWire,
     peer: MeshId,
     key: ConnKey,
-    handler: Arc<dyn AgentHandler>,
+    handler: Arc<dyn SshAgentHandler>,
     authorized: Arc<RwLock<AuthorizedSet>>,
     tx: mpsc::Sender<Event>,
     slot: AgentStreamSlot,
@@ -1313,7 +1313,7 @@ async fn refuse_decided(wire: &mut AgentWire, peer: MeshId, reason: &str) {
 /// await the audit log). A closing connection therefore ENDS its streams —
 /// the supervisor's `closing` token, or the close failing their reads — and
 /// the serve loop DRAINS them rather than aborting them; see
-/// `serve_agent_conn`.
+/// `serve_ssh_agent_conn`.
 ///
 /// The STREAM is released before `ended` is awaited: `ended` appends the
 /// close row, and a slow audit store must not keep a finished stream's QUIC
@@ -1734,7 +1734,7 @@ enum Pending {
 }
 
 /// The [`AgentKeySink`] the serving loop hands each request: one
-/// `Event::AgentKeyServed` per allowed signature, ACKNOWLEDGED rather than
+/// `Event::SshAgentKeyServed` per allowed signature, ACKNOWLEDGED rather than
 /// merely enqueued.
 struct SupervisorKeySink {
     key: ConnKey,
@@ -1750,7 +1750,7 @@ impl AgentKeySink for SupervisorKeySink {
         // waiting costs this request its own latency and nobody else's.
         if self
             .tx
-            .send(Event::AgentKeyServed {
+            .send(Event::SshAgentKeyServed {
                 key: self.key,
                 key_fp: key_fp.to_owned(),
                 ack,
@@ -2040,7 +2040,7 @@ async fn handshake(
 /// lives at the key-holding seat).
 ///
 /// Reuses the loop's cached live `WeDialed` conn when one was handed over;
-/// otherwise dials `proxenos/agent/1` fresh and funnels that physical
+/// otherwise dials `proxenos/ssh-agent/1` fresh and funnels that physical
 /// candidate back into the loop for canonical selection (the
 /// `proxenos/ssh/1` discipline, verbatim). **The stale-cache fall-through
 /// applies only when opening a stream for a NEW local connection** — never
@@ -2075,10 +2075,10 @@ pub(crate) async fn dial(
         match &relay_url {
             Some(url) => {
                 transport
-                    .dial_with_relay(peer, url, &hints, AGENT_ALPN)
+                    .dial_with_relay(peer, url, &hints, SSH_AGENT_ALPN)
                     .await
             }
-            None => transport.dial(peer, &hints, AGENT_ALPN).await,
+            None => transport.dial(peer, &hints, SSH_AGENT_ALPN).await,
         }
     };
     let conn = match tokio::time::timeout(FIRST_FRAME_TIMEOUT, dial).await {
@@ -2594,7 +2594,7 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl AgentHandler for StubHandler {
+    impl SshAgentHandler for StubHandler {
         async fn open(
             &self,
             _peer: MeshId,
@@ -3304,7 +3304,7 @@ mod tests {
             incoming: tokio::sync::Mutex::new(incoming),
         });
         let (tx, _events) = mpsc::channel(16);
-        let serve = tokio::spawn(serve_agent_conn(
+        let serve = tokio::spawn(serve_ssh_agent_conn(
             conn,
             handler,
             Arc::new(RwLock::new(AuthorizedSet::default())),
@@ -3489,7 +3489,7 @@ mod tests {
             release: Arc<tokio::sync::Notify>,
         }
         #[async_trait::async_trait]
-        impl AgentHandler for H {
+        impl SshAgentHandler for H {
             async fn open(&self, _p: MeshId, _s: AuthorizedSet, _o: AgentOpen) -> AgentOpenVerdict {
                 AgentOpenVerdict::Accepted(Box::new(ParkedEnd {
                     entered: self.entered.clone(),
@@ -3749,7 +3749,7 @@ mod tests {
             observed: Arc<Mutex<Observed>>,
         }
         #[async_trait::async_trait]
-        impl AgentHandler for ParkedHandler {
+        impl SshAgentHandler for ParkedHandler {
             async fn open(
                 &self,
                 _peer: MeshId,
@@ -3831,7 +3831,7 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl AgentHandler for GateBySlot {
+    impl SshAgentHandler for GateBySlot {
         async fn open(&self, _p: MeshId, _s: AuthorizedSet, open: AgentOpen) -> AgentOpenVerdict {
             if open.principal.is_none() {
                 return AgentOpenVerdict::Refused {
@@ -3884,7 +3884,7 @@ mod tests {
             incoming: tokio::sync::Mutex::new(incoming),
         });
         let (tx, _events) = mpsc::channel(16);
-        let serve = tokio::spawn(serve_agent_conn(
+        let serve = tokio::spawn(serve_ssh_agent_conn(
             conn,
             Arc::new(GateBySlot {
                 ended: ended.clone(),
@@ -4083,7 +4083,7 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl AgentHandler for ParkingHandler {
+    impl SshAgentHandler for ParkingHandler {
         async fn open(&self, _p: MeshId, _s: AuthorizedSet, _o: AgentOpen) -> AgentOpenVerdict {
             AgentOpenVerdict::Accepted(Box::new(Parked {
                 observed: self.observed.clone(),
@@ -4447,7 +4447,7 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl AgentHandler for TurnSession {
+    impl SshAgentHandler for TurnSession {
         async fn open(&self, _p: MeshId, _s: AuthorizedSet, _o: AgentOpen) -> AgentOpenVerdict {
             AgentOpenVerdict::Accepted(Box::new(self.clone()))
         }
@@ -4769,7 +4769,7 @@ mod tests {
             release: Arc<tokio::sync::Notify>,
         }
         #[async_trait::async_trait]
-        impl AgentHandler for H {
+        impl SshAgentHandler for H {
             async fn open(&self, _p: MeshId, _s: AuthorizedSet, _o: AgentOpen) -> AgentOpenVerdict {
                 AgentOpenVerdict::Accepted(Box::new(Parked {
                     observed: self.observed.clone(),
@@ -5074,7 +5074,7 @@ mod tests {
             [7u8; 32]
         }
         fn alpn(&self) -> Vec<u8> {
-            AGENT_ALPN.to_vec()
+            SSH_AGENT_ALPN.to_vec()
         }
         fn path(&self) -> proxenos_ipc::PathMetrics {
             proxenos_ipc::PathMetrics::default()
@@ -5116,7 +5116,7 @@ mod tests {
             incoming: tokio::sync::Mutex::new(incoming),
         });
         let (tx, _events) = mpsc::channel(16);
-        let serve = tokio::spawn(serve_agent_conn(
+        let serve = tokio::spawn(serve_ssh_agent_conn(
             conn,
             handler,
             Arc::new(RwLock::new(AuthorizedSet::default())),
@@ -5221,7 +5221,7 @@ mod tests {
         }
         struct H;
         #[async_trait::async_trait]
-        impl AgentHandler for H {
+        impl SshAgentHandler for H {
             async fn open(&self, _p: MeshId, _s: AuthorizedSet, _o: AgentOpen) -> AgentOpenVerdict {
                 AgentOpenVerdict::Accepted(Box::new(Parked))
             }
@@ -5440,7 +5440,7 @@ mod tests {
                 .await
                 .expect("the key record reaches the supervisor")
                 .expect("the rig keeps its receiver");
-            let Event::AgentKeyServed { key, key_fp, ack } = event else {
+            let Event::SshAgentKeyServed { key, key_fp, ack } = event else {
                 panic!("expected the key record");
             };
             assert_eq!((key.id, key_fp.as_str()), (1, KEY));
@@ -5881,7 +5881,7 @@ mod tests {
         );
         assert!(
             offenders.is_empty(),
-            "`proxenos/agent/1` must never ride 0-RTT: a replayed sign request would spend a \
+            "`proxenos/ssh-agent/1` must never ride 0-RTT: a replayed sign request would spend a \
              counted budget (gortyn/4.1 P4-9). Offenders: {offenders:#?}"
         );
     }
@@ -6019,10 +6019,10 @@ mod tests {
     // the `proxenos-mesh-cert` golden-vector discipline, applied to this
     // wire.
     //
-    // The files live at `tests/vectors/agent/`, beside the crate's other
+    // The files live at `tests/vectors/ssh-agent/`, beside the crate's other
     // fixtures, but the tests are IN-CRATE rather than a `tests/` binary:
     // the macOS test-binary count is this repo's standing build-time pain
-    // and these need no harness of their own. `pub mod agent` means a
+    // and these need no harness of their own. `pub mod ssh_agent` means a
     // future integration test could still reach every type by path.
 
     /// Fixed inputs. Every committed byte is a pure function of these, so a
@@ -6033,7 +6033,7 @@ mod tests {
     const VECTOR_INNER: &[u8] = &[11, 0, 0, 0, 1];
 
     fn vectors_dir() -> std::path::PathBuf {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors/agent")
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/vectors/ssh-agent")
     }
 
     /// Every vector: its filename stem and the bytes it must hold.
@@ -6128,7 +6128,7 @@ mod tests {
             });
             assert_eq!(
                 committed, expected,
-                "{stem}: the committed encoding changed. `proxenos/agent/1` is \
+                "{stem}: the committed encoding changed. `proxenos/ssh-agent/1` is \
                  append-only from birth, so this is a wire break unless the change is \
                  purely additive and deliberate."
             );
@@ -6326,14 +6326,14 @@ mod tests {
 
         let server = IrohTransport::bind_local(
             sk_s,
-            vec![crate::AGENT_ALPN.to_vec()],
+            vec![crate::SSH_AGENT_ALPN.to_vec()],
             AdmissionHook::new(authorized.clone()),
         )
         .await
         .unwrap();
         let client = IrohTransport::bind_local(
             sk_c,
-            vec![crate::AGENT_ALPN.to_vec()],
+            vec![crate::SSH_AGENT_ALPN.to_vec()],
             AdmissionHook::new(authorized.clone()),
         )
         .await
@@ -6354,7 +6354,7 @@ mod tests {
         let (accepted, dialed) = tokio::time::timeout(Duration::from_secs(10), async {
             tokio::join!(
                 server.accept(),
-                client.dial(peer, &hints, crate::AGENT_ALPN)
+                client.dial(peer, &hints, crate::SSH_AGENT_ALPN)
             )
         })
         .await
@@ -6434,7 +6434,7 @@ mod tests {
 
         let conn = tokio::time::timeout(
             Duration::from_secs(10),
-            client.dial(id_s, &hints, crate::AGENT_ALPN),
+            client.dial(id_s, &hints, crate::SSH_AGENT_ALPN),
         )
         .await
         .expect("dial must not hang")
@@ -6530,7 +6530,7 @@ mod tests {
 
         let conn = tokio::time::timeout(
             Duration::from_secs(10),
-            client.dial(id_s, &hints, crate::AGENT_ALPN),
+            client.dial(id_s, &hints, crate::SSH_AGENT_ALPN),
         )
         .await
         .expect("dial must not hang")
@@ -6792,14 +6792,14 @@ mod tests {
         ));
         let server = IrohTransport::bind_local(
             sk_s,
-            vec![crate::AGENT_ALPN.to_vec()],
+            vec![crate::SSH_AGENT_ALPN.to_vec()],
             AdmissionHook::new(authorized.clone()),
         )
         .await
         .unwrap();
         let client = IrohTransport::bind_local(
             sk_c,
-            vec![crate::AGENT_ALPN.to_vec()],
+            vec![crate::SSH_AGENT_ALPN.to_vec()],
             AdmissionHook::new(authorized.clone()),
         )
         .await
@@ -6845,7 +6845,7 @@ mod tests {
 
         let conn = tokio::time::timeout(
             Duration::from_secs(10),
-            client.dial(id_s, &hints, crate::AGENT_ALPN),
+            client.dial(id_s, &hints, crate::SSH_AGENT_ALPN),
         )
         .await
         .expect("dial")
@@ -6958,7 +6958,7 @@ mod tests {
         Arc::new(
             IrohTransport::bind_local(
                 random_secret(),
-                vec![AGENT_ALPN.to_vec()],
+                vec![SSH_AGENT_ALPN.to_vec()],
                 proxenos_ipc::AdmissionHook::new(Arc::new(RwLock::new(AuthorizedSet::default()))),
             )
             .await
@@ -6993,7 +6993,7 @@ mod tests {
             [9u8; 32]
         }
         fn alpn(&self) -> Vec<u8> {
-            AGENT_ALPN.to_vec()
+            SSH_AGENT_ALPN.to_vec()
         }
         fn path(&self) -> proxenos_ipc::PathMetrics {
             proxenos_ipc::PathMetrics::default()
@@ -7155,7 +7155,7 @@ mod tests {
             [9u8; 32]
         }
         fn alpn(&self) -> Vec<u8> {
-            AGENT_ALPN.to_vec()
+            SSH_AGENT_ALPN.to_vec()
         }
         fn path(&self) -> proxenos_ipc::PathMetrics {
             proxenos_ipc::PathMetrics::default()
@@ -7457,7 +7457,7 @@ mod tests {
         let dialer_transport = Arc::new(
             IrohTransport::bind_local(
                 sk_dialer,
-                vec![AGENT_ALPN.to_vec()],
+                vec![SSH_AGENT_ALPN.to_vec()],
                 proxenos_ipc::AdmissionHook::new(Arc::new(RwLock::new(set.clone()))),
             )
             .await
@@ -7466,7 +7466,7 @@ mod tests {
         let target_transport = Arc::new(
             IrohTransport::bind_local(
                 sk_target,
-                vec![AGENT_ALPN.to_vec()],
+                vec![SSH_AGENT_ALPN.to_vec()],
                 proxenos_ipc::AdmissionHook::new(Arc::new(RwLock::new(set))),
             )
             .await
@@ -7506,7 +7506,7 @@ mod tests {
                 registered,
             }) => {
                 assert_eq!(conn.peer_id(), id_target);
-                assert_eq!(conn.alpn(), AGENT_ALPN.to_vec());
+                assert_eq!(conn.alpn(), SSH_AGENT_ALPN.to_vec());
                 assert!(
                     stale
                         .as_ref()

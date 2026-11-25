@@ -1066,7 +1066,7 @@ mod tests {
             ("grants/egress.rs", 1),
             ("grants/signing.rs", 3),
             ("grants/signing/ask.rs", 5),
-            ("mesh_agent/tests.rs", 1),
+            ("mesh_ssh_agent/tests.rs", 1),
             ("ssh.rs", 1),
         ]
         .into_iter()

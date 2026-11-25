@@ -540,7 +540,7 @@ pub enum CapabilityGrant {
 
     // ---- gortyn/4.3 (the mesh agent-forwarding dialing seat) ----
     /// Authority for a forwarding SSH-agent door to reach the named
-    /// key-holding seats over `proxenos/agent/1`. A DIALING-seat control:
+    /// key-holding seats over `proxenos/ssh-agent/1`. A DIALING-seat control:
     /// it scopes WHICH SEAT a sandbox (or the host door) may forward to,
     /// never which keys — every key the target seat covers for this seat
     /// is reachable under it, and the signature verdict is the target

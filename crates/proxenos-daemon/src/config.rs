@@ -277,7 +277,7 @@ pub struct MeshFileConfig {
     pub ssh_target_port: Option<NonZeroU16>,
     /// Serve the mesh agent-forwarding tenant (gortyn/4.2, ADR 0029).
     /// **Absent = OFF** (the byte-identical-daemon default): `true` binds
-    /// `proxenos/agent/1` (fail-closed — the ALPN is offered iff the handler
+    /// `proxenos/ssh-agent/1` (fail-closed — the ALPN is offered iff the handler
     /// is configured) and makes this seat a KEY-HOLDING seat, whose upstream
     /// ssh-agent signs for named peer requesters through its own `ssh-signing`
     /// verdict. It publishes NO directory service, decided against rather than
@@ -291,16 +291,16 @@ pub struct MeshFileConfig {
     /// upstream to sign with, and every request would answer
     /// `upstream_unavailable` forever. Windows is no longer refused: since
     /// gortyn/8.1 the upstream dials the OpenSSH agent's pipe and since
-    /// gortyn/8.2 the tenant is offered there (`refuse_serve_agent_if_unsatisfiable`).
+    /// gortyn/8.2 the tenant is offered there (`refuse_serve_ssh_agent_if_unsatisfiable`).
     /// A Windows NETWORK logon refuses startup instead
-    /// (`refuse_serve_agent_on_network_logon`, gortyn/phase-8 review W3).
+    /// (`refuse_serve_ssh_agent_on_network_logon`, gortyn/phase-8 review W3).
     ///
     /// Unlike `serve_ssh`, arming this on a seat whose `[grants]` posture is
     /// `off` does NOT make it inert-by-refusal-at-`off`: the tenant enforces
     /// at EVERY posture for a peer (PRD decision 4), so an unarmed seat
     /// refuses because no grant covers the requester, not because the posture
     /// declines to look.
-    pub serve_agent: Option<bool>,
+    pub serve_ssh_agent: Option<bool>,
     /// Use fleet inference (byzantion/4.2). **Absent = OFF**: `true` runs
     /// the fleet-view puller and merges peers' pools into routing snapshots
     /// (and, from 4.3, permits the remote divert).
@@ -403,7 +403,7 @@ fn parse_read(path: &Path, read: std::io::Result<Vec<u8>>) -> anyhow::Result<Fil
     toml::from_str(&text).with_context(|| format!("parse daemon config at {}", path.display()))
 }
 
-/// `[mesh].serve_agent` refuses STARTUP when this seat cannot honour it
+/// `[mesh].serve_ssh_agent` refuses STARTUP when this seat cannot honour it
 /// (gortyn/4.2, P4-28).
 ///
 /// The `Settings::resolve` doctrine, applied to a second key: honour the
@@ -426,29 +426,33 @@ fn parse_read(path: &Path, read: std::io::Result<Vec<u8>>) -> anyhow::Result<Fil
 /// red, rather than going unrun everywhere it is not Windows. No arm reads
 /// the flag today; an arm that does must add a call-site pin that `main`
 /// passes the real platform (the forward seat's P4-48 scrape is the shape).
-pub fn refuse_serve_agent_if_unsatisfiable(
+pub fn refuse_serve_ssh_agent_if_unsatisfiable(
     mesh: &Option<MeshFileConfig>,
     agent_socket: Option<&Path>,
     _on_windows: bool,
 ) -> anyhow::Result<()> {
-    if !mesh.as_ref().and_then(|m| m.serve_agent).unwrap_or(false) {
+    if !mesh
+        .as_ref()
+        .and_then(|m| m.serve_ssh_agent)
+        .unwrap_or(false)
+    {
         return Ok(());
     }
     if agent_socket.is_none() {
         anyhow::bail!(
-            "[mesh] serve_agent = true requires a resolvable ssh_agent_socket: a \
+            "[mesh] serve_ssh_agent = true requires a resolvable ssh_agent_socket: a \
              key-holding seat with no upstream agent has nothing to sign with, and \
              every forwarded request would answer upstream_unavailable. Set \
              ssh_agent_socket in config.toml (or --ssh-agent-socket / \
              PROXENOS_SSH_AGENT_SOCKET, or export SSH_AUTH_SOCK for the daemon on a \
              seat without ssh_agent_forward_seat; on Windows the OpenSSH agent's pipe, \
-             \\\\.\\pipe\\openssh-ssh-agent), or remove serve_agent."
+             \\\\.\\pipe\\openssh-ssh-agent), or remove serve_ssh_agent."
         );
     }
     Ok(())
 }
 
-/// `[mesh].serve_agent` refuses STARTUP on a NETWORK logon (gortyn/phase-8
+/// `[mesh].serve_ssh_agent` refuses STARTUP on a NETWORK logon (gortyn/phase-8
 /// code security review, W3; operator ruling 2026-10-16) — a Windows token
 /// carrying the enabled `NETWORK` group (`S-1-5-2`), e.g. a proxd started from
 /// an SSH session. The OpenSSH agent lists keys to such a client but refuses
@@ -459,32 +463,36 @@ pub fn refuse_serve_agent_if_unsatisfiable(
 ///
 /// `network_logon` is the token read (`main` passes
 /// `proxenos_ipc::current_token_has_enabled_group(NETWORK_LOGON_SID)`, Windows
-/// only), taken only when `serve_agent` is set; a read that fails refuses too
+/// only), taken only when `serve_ssh_agent` is set; a read that fails refuses too
 /// (fail closed: a seat that cannot tell must not spend uses it may not sign
 /// for). Pure over that answer so its table runs on every lane. S4U (saga's
 /// batch logon) is not a network logon and is not judged here.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn refuse_serve_agent_on_network_logon(
+pub fn refuse_serve_ssh_agent_on_network_logon(
     mesh: &Option<MeshFileConfig>,
     network_logon: impl FnOnce() -> std::io::Result<bool>,
 ) -> anyhow::Result<()> {
-    if !mesh.as_ref().and_then(|m| m.serve_agent).unwrap_or(false) {
+    if !mesh
+        .as_ref()
+        .and_then(|m| m.serve_ssh_agent)
+        .unwrap_or(false)
+    {
         return Ok(());
     }
     match network_logon() {
         Ok(false) => Ok(()),
         Ok(true) => anyhow::bail!(
-            "[mesh] serve_agent = true, but this proxd runs from a network logon (its token \
+            "[mesh] serve_ssh_agent = true, but this proxd runs from a network logon (its token \
              holds the enabled NETWORK group, S-1-5-2; an SSH session is one): the OpenSSH \
              agent lists keys to such a process but refuses to sign for it, so every \
              forwarded sign would spend a grant use and fail upstream_refused. Start proxd \
              from an interactive logon (the seat's Interactive scheduled task), or remove \
-             serve_agent."
+             serve_ssh_agent."
         ),
         Err(error) => anyhow::bail!(
-            "[mesh] serve_agent = true, but whether this proxd runs from a network logon \
+            "[mesh] serve_ssh_agent = true, but whether this proxd runs from a network logon \
              could not be read ({error}); refusing to serve signs that may all fail. Start \
-             proxd from an interactive logon, or remove serve_agent."
+             proxd from an interactive logon, or remove serve_ssh_agent."
         ),
     }
 }
@@ -512,7 +520,7 @@ pub const WINDOWS_AGENT_PIPE: &str = r"\\.\pipe\openssh-ssh-agent";
 ///   `\\.\UNC\host\pipe\name`, a REMOTE pipe (gortyn/phase-8 review W2,
 ///   measured on mjolnir). Refused, never rewritten.
 ///
-/// `on_windows` is passed IN (the `refuse_serve_agent_if_unsatisfiable` idiom)
+/// `on_windows` is passed IN (the `refuse_serve_ssh_agent_if_unsatisfiable` idiom)
 /// and the Unix test is byte-level (`/`, exactly Unix's `is_absolute`), so the
 /// table exercises both arms on every lane.
 pub fn refuse_agent_socket_if_unusable(
@@ -562,7 +570,7 @@ pub fn refuse_agent_socket_if_unusable(
 /// `ssh_agent_forward_seat` refuses STARTUP when this seat cannot honour it
 /// (gortyn/4.4, P4-48).
 ///
-/// The `refuse_serve_agent_if_unsatisfiable` mould, one key later, and the same
+/// The `refuse_serve_ssh_agent_if_unsatisfiable` mould, one key later, and the same
 /// doctrine: honour the intent or refuse it loudly; never accept it and do
 /// nothing. Every refusal names `source.describe()`, so an operator who never
 /// typed the flag learns that their ENVIRONMENT turned the door on.
@@ -656,7 +664,7 @@ pub fn refuse_forward_seat_if_local(
 ///
 /// `sun_path_len` is a PARAMETER rather than a read of [`SUN_PATH_LEN`] so the
 /// table test runs both platforms' limits on every lane — the
-/// `refuse_serve_agent_if_unsatisfiable` pivot, applied to a number.
+/// `refuse_serve_ssh_agent_if_unsatisfiable` pivot, applied to a number.
 ///
 /// `cfg_attr(windows, allow(dead_code))`, not `cfg(unix)`: its one caller needs
 /// the daemon's socket path, which Windows has none of — but the refusal is
@@ -1495,6 +1503,22 @@ mod tests {
         assert!(load(dir.path()).is_err());
     }
 
+    /// stoa (owed release-readiness t13/104): `[mesh].serve_agent` is renamed
+    /// `serve_ssh_agent`, with no alias. The new key parses; a file still
+    /// holding the old key refuses to load and the refusal names it, so a seat
+    /// left unedited in the cutover sitting stops at startup saying why.
+    #[test]
+    fn mesh_serve_ssh_agent_parses_and_the_old_serve_agent_key_refuses() {
+        let dir = state_dir();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[mesh]\nserve_ssh_agent = true\n").unwrap();
+        let file = load(dir.path()).expect("the new key parses");
+        assert_eq!(file.mesh.and_then(|m| m.serve_ssh_agent), Some(true));
+        std::fs::write(&path, "[mesh]\nserve_agent = true\n").unwrap();
+        let err = format!("{:#}", load(dir.path()).expect_err("the old key refuses"));
+        assert!(err.contains("`serve_agent`"), "{err}");
+    }
+
     /// Astra review A8-01: `load`'s judgment of the read, on every lane. Only
     /// a file the read did not find is absent (the defaults); a custody
     /// refusal refuses startup naming the file and the rule, and so does
@@ -1724,7 +1748,7 @@ mod tests {
             "absent = OFF, applied at wiring (gortyn/1.1)"
         );
         assert!(
-            mesh.serve_agent.is_none(),
+            mesh.serve_ssh_agent.is_none(),
             "absent = OFF, applied at wiring (gortyn/4.2)"
         );
         assert!(
@@ -1797,7 +1821,7 @@ mod tests {
              serve_inference = true\n\
              serve_coordinator = true\n\
              serve_ssh = true\n\
-             serve_agent = true\n\
+             serve_ssh_agent = true\n\
              ssh_target_port = 2222\n\
              use_fleet_inference = true\n\
              fleet_view_poll_secs = 10\n\
@@ -1838,7 +1862,7 @@ mod tests {
         assert_eq!(mesh.serve_inference, Some(true));
         assert_eq!(mesh.serve_coordinator, Some(true));
         assert_eq!(mesh.serve_ssh, Some(true));
-        assert_eq!(mesh.serve_agent, Some(true));
+        assert_eq!(mesh.serve_ssh_agent, Some(true));
         assert_eq!(mesh.ssh_target_port.map(NonZeroU16::get), Some(2222));
         assert_eq!(mesh.use_fleet_inference, Some(true));
         assert_eq!(mesh.fleet_view_poll_secs, Some(10));
@@ -1890,9 +1914,9 @@ mod tests {
     /// (gortyn/phase-8 decision 6) makes an upstream sufficient everywhere.
     #[test]
     fn serve_agent_refuses_startup_without_an_upstream_on_both_platforms() {
-        let with_agent = |serve_agent: Option<bool>| {
+        let with_agent = |serve_ssh_agent: Option<bool>| {
             Some(MeshFileConfig {
-                serve_agent,
+                serve_ssh_agent,
                 ..empty_mesh()
             })
         };
@@ -1908,67 +1932,71 @@ mod tests {
 
             // Absent and false are both OFF, with or without an upstream.
             for serve in [None, Some(false)] {
-                refuse_serve_agent_if_unsatisfiable(&with_agent(serve), None, on_windows)
+                refuse_serve_ssh_agent_if_unsatisfiable(&with_agent(serve), None, on_windows)
                     .unwrap_or_else(|e| {
                         panic!("absent or false asks for nothing ({on_windows}): {e}")
                     });
             }
             // No table at all is the same.
-            refuse_serve_agent_if_unsatisfiable(&None, None, on_windows)
+            refuse_serve_ssh_agent_if_unsatisfiable(&None, None, on_windows)
                 .unwrap_or_else(|e| panic!("no [mesh] table ({on_windows}): {e}"));
 
             // Set, with an upstream: serves, on Windows as on Unix.
-            refuse_serve_agent_if_unsatisfiable(&with_agent(Some(true)), Some(&socket), on_windows)
-                .unwrap_or_else(|e| {
-                    panic!("an upstream is exactly what serves (on_windows = {on_windows}): {e}")
-                });
+            refuse_serve_ssh_agent_if_unsatisfiable(
+                &with_agent(Some(true)),
+                Some(&socket),
+                on_windows,
+            )
+            .unwrap_or_else(|e| {
+                panic!("an upstream is exactly what serves (on_windows = {on_windows}): {e}")
+            });
 
             // Set with no upstream: refused, naming BOTH keys so an operator
             // can tell which one to change.
             let err =
-                refuse_serve_agent_if_unsatisfiable(&with_agent(Some(true)), None, on_windows)
+                refuse_serve_ssh_agent_if_unsatisfiable(&with_agent(Some(true)), None, on_windows)
                     .expect_err("no upstream must refuse startup");
             let text = format!("{err}");
-            assert!(text.contains("serve_agent"), "{text}");
+            assert!(text.contains("serve_ssh_agent"), "{text}");
             assert!(text.contains("ssh_agent_socket"), "{text}");
             // gortyn/8.1 (P8-11): the remedy names the Windows pipe too.
             assert!(text.contains(WINDOWS_AGENT_PIPE), "{text}");
         }
     }
 
-    /// W3 (gortyn/phase-8 review): `serve_agent` on a network logon refuses,
+    /// W3 (gortyn/phase-8 review): `serve_ssh_agent` on a network logon refuses,
     /// naming the cause and the remedy; so does a token read that failed; an
-    /// interactive logon serves; and with `serve_agent` off the token is never
+    /// interactive logon serves; and with `serve_ssh_agent` off the token is never
     /// read (a seat that serves nothing, saga's S4U runner, asks nothing).
     #[test]
     fn serve_agent_refuses_startup_on_a_network_logon_table() {
-        let with_agent = |serve_agent: Option<bool>| {
+        let with_agent = |serve_ssh_agent: Option<bool>| {
             Some(MeshFileConfig {
-                serve_agent,
+                serve_ssh_agent,
                 ..empty_mesh()
             })
         };
         for mesh in [None, with_agent(None), with_agent(Some(false))] {
-            refuse_serve_agent_on_network_logon(&mesh, || -> std::io::Result<bool> {
-                panic!("the token is read only when serve_agent is set")
+            refuse_serve_ssh_agent_on_network_logon(&mesh, || -> std::io::Result<bool> {
+                panic!("the token is read only when serve_ssh_agent is set")
             })
             .unwrap_or_else(|e| panic!("off asks for nothing: {e}"));
         }
         let on = with_agent(Some(true));
-        refuse_serve_agent_on_network_logon(&on, || Ok(false))
+        refuse_serve_ssh_agent_on_network_logon(&on, || Ok(false))
             .unwrap_or_else(|e| panic!("an interactive logon serves: {e}"));
-        let text = refuse_serve_agent_on_network_logon(&on, || Ok(true))
+        let text = refuse_serve_ssh_agent_on_network_logon(&on, || Ok(true))
             .expect_err("a network logon must refuse")
             .to_string();
         for named in [
-            "serve_agent",
+            "serve_ssh_agent",
             "network logon",
             "S-1-5-2",
             "interactive logon",
         ] {
             assert!(text.contains(named), "{named}: {text}");
         }
-        let text = refuse_serve_agent_on_network_logon(&on, || {
+        let text = refuse_serve_ssh_agent_on_network_logon(&on, || {
             Err(std::io::Error::other("the token read failed"))
         })
         .expect_err("an unreadable token must refuse")
@@ -1984,7 +2012,7 @@ mod tests {
         let main = crate::main_rs_code();
         let store = main.find("Store::open(").expect("main opens the store");
         let calls: Vec<usize> = main
-            .match_indices("config::refuse_serve_agent_on_network_logon(")
+            .match_indices("config::refuse_serve_ssh_agent_on_network_logon(")
             .map(|(at, _)| at)
             .collect();
         assert_eq!(calls.len(), 1, "main calls the network-logon refusal once");
@@ -2063,7 +2091,7 @@ mod tests {
                 serve_inference: None,
                 serve_coordinator: None,
                 serve_ssh: None,
-                serve_agent: None,
+                serve_ssh_agent: None,
                 ssh_host_keys_dir: None,
                 ssh_target_port: None,
                 use_fleet_inference: None,

@@ -202,7 +202,7 @@ iroh.workspace = true
 proxenos-mesh = { workspace = true, features = ["test-registry-count"] }
 # gortyn/4.2 P4-30: the attested slot's invariance twin. In-module rather than
 # `tests/*_proptest.rs` because proxd is a BINARY crate and an integration
-# target cannot construct `KernelAgentHandler`; the table twin sits beside it.
+# target cannot construct `KernelSshAgentHandler`; the table twin sits beside it.
 proptest.workspace = true
 # gortyn/phase-6 P6-1: the runner table signs as the factor does (P-256 over
 # the approval request) to prove the runner's `ok` composes with the verify.

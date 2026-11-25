@@ -737,7 +737,7 @@ mod tests {
             inference_handler: None,
             ssh_handler: None,
             // gortyn/4.1: `None` IS the inertness claim.
-            agent_handler: None,
+            ssh_agent_handler: None,
             serve_coordinator: false,
             authorized: None,
         };
@@ -1244,7 +1244,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stoa_two_seat_end_to_end() {
+    async fn a2a_two_seat_end_to_end() {
         let root = MeshRoot::generate();
         let dir_a = tempfile::tempdir().unwrap();
         let dir_b = tempfile::tempdir().unwrap();

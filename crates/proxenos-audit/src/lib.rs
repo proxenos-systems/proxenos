@@ -666,7 +666,7 @@ pub const GRANT_DENIAL_REASONS: &[&str] = &[
 ///
 /// Why they are local-only: an approval is asked only at the local door of the
 /// seat holding the enrolled factor, for that seat's own sandboxes (decision
-/// 2). The `proxenos/agent/1` tenant never prompts, and neither does admission
+/// 2). The `proxenos/ssh-agent/1` tenant never prompts, and neither does admission
 /// or inference egress (decision 7), so no peer can honestly author one — and
 /// a forged `approval_declined` would read on the relaying seat's chain as a
 /// human's decision. So both REGISTRY-GATED relays of a peer's refusal reason

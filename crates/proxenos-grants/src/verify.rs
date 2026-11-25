@@ -186,7 +186,7 @@ pub enum DenyReason {
     /// for its human (ADR 0029 decision 6): this seat, door, class or sandbox
     /// cannot prompt (gortyn/phase-6 decision 3's sharpened meaning). [`verify`]
     /// answers it for every such record — a peer through the
-    /// `proxenos/agent/1` tenant never prompts, nor does admission or inference
+    /// `proxenos/ssh-agent/1` tenant never prompts, nor does admission or inference
     /// egress; the local door's [`self_seat_verify`] answers it only when no
     /// factor is enrolled.
     PromptUnavailable,
@@ -216,7 +216,7 @@ pub enum DenyReason {
     /// **This and the three below are LOCAL-ONLY** (PRD decision 3). Each is
     /// the outcome of an ask on THIS seat's local agent door, decided after
     /// the verdict by the ask's lifecycle — no verdict function in this module
-    /// returns one. The `proxenos/agent/1` tenant never prompts, so no peer can
+    /// returns one. The `proxenos/ssh-agent/1` tenant never prompts, so no peer can
     /// honestly author one, and every relay of a peer-authored reason refuses
     /// them (`proxenos_audit::LOCAL_ONLY_REASONS`).
     ApprovalTimeout,
@@ -856,7 +856,7 @@ async fn standing_walk<'s>(
 ///
 /// There is no requester field, and that is the point: the entry judges the
 /// seat's OWN request by construction ([`Requester::SelfSeat`]), so a peer's
-/// request cannot even be expressed to it. The `proxenos/agent/1` tenant,
+/// request cannot even be expressed to it. The `proxenos/ssh-agent/1` tenant,
 /// which never prompts, keeps [`verify`] (PRD decision 2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SelfSeatSign<'a> {

@@ -220,7 +220,7 @@ fn fake_agent_path(dir: &std::path::Path, tag: &str) -> std::path::PathBuf {
 /// The key-holding seat under test, with a REAL store, audit chain, grant
 /// ledger and upstream ssh-agent.
 struct Rig {
-    handler: KernelAgentHandler,
+    handler: KernelSshAgentHandler,
     root: MeshRoot,
     membership: Arc<RwLock<AuthorizedSet>>,
     plane: Arc<GrantPlane>,
@@ -263,7 +263,7 @@ impl Rig {
     /// No pipe of that name exists at all, so the Windows dial fails NotFound
     /// at once rather than waiting out the busy retry.
     fn unserve_upstream(&mut self) {
-        self.handler = KernelAgentHandler::new(
+        self.handler = KernelSshAgentHandler::new(
             self.plane.clone(),
             self.audit.clone(),
             Arc::new(proxenos_kernel::ssh::SshPinStore::new(self._dir.path())),
@@ -437,7 +437,7 @@ impl Rig {
         });
 
         Self {
-            handler: KernelAgentHandler::new(
+            handler: KernelSshAgentHandler::new(
                 plane.clone(),
                 audit.clone(),
                 Arc::new(proxenos_kernel::ssh::SshPinStore::new(dir.path())),

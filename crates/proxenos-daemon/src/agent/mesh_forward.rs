@@ -2,7 +2,7 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! The forwarding door's mesh half (gortyn/4.3): [`AgentForwarder`] over the
-//! supervisor's `proxenos/agent/1` dial leg. Everything that names a
+//! supervisor's `proxenos/ssh-agent/1` dial leg. Everything that names a
 //! `proxenos_mesh` type lives HERE, behind the `mesh` feature, so the door
 //! itself builds — and its tests run — on the mesh-less lane.
 //!

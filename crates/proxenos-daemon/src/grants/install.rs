@@ -195,7 +195,7 @@ pub(crate) async fn install_grant_set(
     bytes: &[u8],
     source: GrantSetSource,
     sweep: Option<&GrantSweepClient>,
-    serve_agent: bool,
+    serve_ssh_agent: bool,
 ) -> GrantSetOutcome {
     let Some(seat) = plane.seat_device_uuid() else {
         // DEBUG, not WARN: on a seat that is simply not enrolled this is the
@@ -267,9 +267,9 @@ pub(crate) async fn install_grant_set(
     // Capture the exact candidate before moving it into the install gate. The
     // warning describes this installation even if another source races it.
     #[cfg(feature = "mesh")]
-    let warning_sets = serve_agent.then(|| (plane.installed(), verified.clone()));
+    let warning_sets = serve_ssh_agent.then(|| (plane.installed(), verified.clone()));
     #[cfg(not(feature = "mesh"))]
-    let _ = serve_agent;
+    let _ = serve_ssh_agent;
     match plane.install_if_greater(verified) {
         GrantSetDisposition::Installed {
             seq,
@@ -277,7 +277,7 @@ pub(crate) async fn install_grant_set(
         } => {
             #[cfg(feature = "mesh")]
             if let Some((previous, installed)) = warning_sets {
-                crate::mesh_agent::warn_changed_requester_rows(
+                crate::mesh_ssh_agent::warn_changed_requester_rows(
                     plane,
                     &installed,
                     previous.as_deref(),
@@ -394,7 +394,7 @@ pub(crate) struct GrantSetPoller {
     /// The supervisor's install-triggered sweep wake, handed through to the
     /// gate on every install attempt. `None` on rigs without a supervisor.
     sweep: Option<GrantSweepClient>,
-    serve_agent: bool,
+    serve_ssh_agent: bool,
     /// Astra review A8-02: one WARN and one `grant.set_rejected` row per
     /// refused grant-set file, not one per tick.
     refusals: proxenos_ipc::RefusalLatch,
@@ -429,7 +429,7 @@ impl GrantSetPoller {
             root_pub_sec1,
             last_bytes: None,
             sweep: None,
-            serve_agent: false,
+            serve_ssh_agent: false,
             refusals: proxenos_ipc::RefusalLatch::default(),
             read_failure: None,
             held_at_last_poll: false,
@@ -444,8 +444,8 @@ impl GrantSetPoller {
         self
     }
 
-    fn with_serve_agent(mut self, serve_agent: bool) -> Self {
-        self.serve_agent = serve_agent;
+    fn with_serve_ssh_agent(mut self, serve_ssh_agent: bool) -> Self {
+        self.serve_ssh_agent = serve_ssh_agent;
         self
     }
 
@@ -632,7 +632,7 @@ impl GrantSetPoller {
             &bytes,
             GrantSetSource::File,
             self.sweep.as_ref(),
-            self.serve_agent,
+            self.serve_ssh_agent,
         )
         .await;
         // Remember the bytes on every verdict EXCEPT a park. A rejected file
@@ -704,12 +704,12 @@ pub(crate) async fn grant_set_file_task(
     set_path: PathBuf,
     interval: Duration,
     sweep: Option<GrantSweepClient>,
-    serve_agent: bool,
+    serve_ssh_agent: bool,
     shutdown: CancellationToken,
 ) {
     let mut poller = GrantSetPoller::new(plane, audit, root_pub_sec1)
         .with_sweep(sweep)
-        .with_serve_agent(serve_agent);
+        .with_serve_ssh_agent(serve_ssh_agent);
     let mut ticker = tokio::time::interval(interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
@@ -952,7 +952,7 @@ mod tests {
             3600,
             EnforcePosture::Off,
         ));
-        crate::mesh_agent::warn_live_requester_rows(&rig.plane);
+        crate::mesh_ssh_agent::warn_live_requester_rows(&rig.plane);
         let now = super::super::now_unix();
         let record = |namespace: &str, not_before_unix: u64| {
             rig.root
@@ -984,7 +984,7 @@ mod tests {
         };
         let first = record("git", now - 60);
         let changed = record("file", now - 60);
-        let mut poller = rig.poller_at(|| NOW).with_serve_agent(true);
+        let mut poller = rig.poller_at(|| NOW).with_serve_ssh_agent(true);
         let future = record("scheduled", now + 600);
         for (seq, record) in [
             (1, first.clone()),
@@ -1099,7 +1099,7 @@ mod tests {
         rig.enroll();
         assert_eq!(rig.plane.subject_user(), None, "a seat nobody has used yet");
         let pins = tempfile::tempdir().unwrap();
-        let _handler = crate::mesh_agent::KernelAgentHandler::new(
+        let _handler = crate::mesh_ssh_agent::KernelSshAgentHandler::new(
             rig.plane.clone(),
             rig.audit.clone(),
             Arc::new(proxenos_kernel::ssh::SshPinStore::new(pins.path())),
@@ -1107,7 +1107,7 @@ mod tests {
             endpoint(1),
             tokio_util::task::TaskTracker::new(),
         );
-        let mut poller = rig.poller_at(|| NOW).with_serve_agent(true);
+        let mut poller = rig.poller_at(|| NOW).with_serve_ssh_agent(true);
         assert_eq!(
             poller
                 .on_tick(Some(signing_set_bytes(&rig, 1, &[OTHER])))
@@ -1157,7 +1157,7 @@ mod tests {
             3600,
             EnforcePosture::Off,
         ));
-        let mut poller = rig.poller_at(|| NOW).with_serve_agent(true);
+        let mut poller = rig.poller_at(|| NOW).with_serve_ssh_agent(true);
         assert_eq!(
             poller
                 .on_tick(Some(signing_set_bytes(&rig, 1, &[SEAT])))

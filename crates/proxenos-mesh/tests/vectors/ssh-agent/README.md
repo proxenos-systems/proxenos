@@ -1,4 +1,8 @@
-# `proxenos/agent/1` wire vectors (gortyn/4.1, P4-2)
+# `proxenos/ssh-agent/1` wire vectors (gortyn/4.1, P4-2)
+
+The ALPN was `proxenos/agent/1` until stoa (owed release-readiness t13/104)
+renamed it, and these files moved here from `tests/vectors/agent/` with the
+rename; no `.bin` vector changed.
 
 Frozen raw bytes for every message on the mesh agent-forwarding wire. The
 ALPN is append-only from birth and a peer on an older binary is a permanent
@@ -70,4 +74,4 @@ cargo test -p proxenos-mesh --features mesh --lib \
 The regeneration test is `#[ignore]`d so it never runs in the gate. **A diff
 in these files is reviewed as a WIRE change, never accepted as a fixture
 refresh**: the only legitimate diff is a purely additive, deliberate one, and
-a semantic break is a new `proxenos/agent/2`.
+a semantic break is a new `proxenos/ssh-agent/2`.

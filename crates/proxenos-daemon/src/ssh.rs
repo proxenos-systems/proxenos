@@ -13,7 +13,7 @@
 //! division, verbatim. [`crate::grants::signing::signing_verdict`] is the ssh-agent signing gate,
 //! whose wires are the per-sandbox `agent.sock` door (`crate::agent`; the
 //! door is `cfg(unix)`, gortyn/3.2) and the key-holding seat's tenant
-//! (`crate::mesh_agent`, every platform since gortyn/8.2).
+//! (`crate::mesh_ssh_agent`, every platform since gortyn/8.2).
 //!
 //! The entry points ask DIFFERENT predicates, and the split is the one thing a
 //! reviewer should check hardest:
@@ -29,7 +29,7 @@
 //! handle for the local door because a SIGN_REQUEST arrives on an agent
 //! socket rather than on a mesh stream: there is no per-request snapshot it
 //! could answer against, so the current set is both the right one and the only
-//! one available. The `proxenos/agent/1` key-holding seat (gortyn/4.2) DOES
+//! one available. The `proxenos/ssh-agent/1` key-holding seat (gortyn/4.2) DOES
 //! have one — the same snapshot its requester was resolved from — and hands it
 //! in, because re-reading the live handle there would judge a set the
 //! requester was not resolved in. Which of the two runs is the caller's
@@ -1383,7 +1383,7 @@ mod tests {
             .verdict
         }
 
-        /// Ask the signing point as the `proxenos/agent/1` KEY-HOLDING SEAT
+        /// Ask the signing point as the `proxenos/ssh-agent/1` KEY-HOLDING SEAT
         /// does: a per-request membership snapshot, the presenting endpoint,
         /// and a peer requester — so the posture short-circuits are
         /// unreachable (gortyn/4.2, decision 4).

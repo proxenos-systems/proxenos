@@ -32,7 +32,7 @@ mod approval;
 mod agent;
 mod cli;
 mod config;
-// gortyn/4.2: the `proxenos/agent/1` key-holding seat. `feature = "mesh"`
+// gortyn/4.2: the `proxenos/ssh-agent/1` key-holding seat. `feature = "mesh"`
 // because the whole module — handler, session and tests — speaks
 // `proxenos_mesh`'s seam types, which the `--no-default-features` opt-out does
 // not link. Every platform since gortyn/8.2 (P8-13): it was Unix-only while a
@@ -40,7 +40,7 @@ mod config;
 // upstream dial is 8.1's `agent::upstream`, a Unix socket or the OpenSSH
 // agent's pipe.
 #[cfg(feature = "mesh")]
-mod mesh_agent;
+mod mesh_ssh_agent;
 // gortyn/1.1 (ADR 0029): the factor-grant plane's daemon half. Unconditional —
 // the plane exists on every seat, mesh or not, and answers honestly on a
 // mesh-less one rather than being structurally absent.
@@ -225,11 +225,11 @@ async fn daemon_main() -> anyhow::Result<()> {
     #[cfg(not(feature = "mesh"))]
     config::refuse_mesh_config_if_unbuilt(&mesh_file)?;
 
-    // gortyn/4.2 P4-28: the same doctrine, one key later. `serve_agent` names
+    // gortyn/4.2 P4-28: the same doctrine, one key later. `serve_ssh_agent` names
     // a SECOND prerequisite (a resolvable upstream agent), refused here —
     // before the store opens, and before anything can bind an ALPN this seat
     // could not serve. Windows refused too until gortyn/8.2 (P8-12).
-    config::refuse_serve_agent_if_unsatisfiable(
+    config::refuse_serve_ssh_agent_if_unsatisfiable(
         &mesh_file,
         launch.ssh_agent_socket.as_deref(),
         cfg!(target_os = "windows"),
@@ -238,7 +238,7 @@ async fn daemon_main() -> anyhow::Result<()> {
     // OpenSSH agent lists keys but signs nothing — refused here, naming the
     // cause, rather than spending every peer's uses on `upstream_refused`.
     #[cfg(windows)]
-    config::refuse_serve_agent_on_network_logon(&mesh_file, || {
+    config::refuse_serve_ssh_agent_on_network_logon(&mesh_file, || {
         proxenos_ipc::current_token_has_enabled_group(proxenos_ipc::NETWORK_LOGON_SID)
     })?;
 
@@ -1795,7 +1795,7 @@ async fn daemon_main() -> anyhow::Result<()> {
         // gortyn/4.2: read before the move, like its `serve_ssh` sibling. Its
         // two prerequisites were already refused at startup, so `true` here
         // means the handler can be built.
-        let serve_agent = mesh_file.serve_agent.unwrap_or(false);
+        let serve_ssh_agent = mesh_file.serve_ssh_agent.unwrap_or(false);
         let ssh_host_keys_dir = mesh_file
             .ssh_host_keys_dir
             .clone()
@@ -1884,20 +1884,22 @@ async fn daemon_main() -> anyhow::Result<()> {
         //
         // Windows too since gortyn/8.2 (P8-14): the handler dials the same
         // upstream the local door names, a pipe there (8.1).
-        if serve_agent {
+        if serve_ssh_agent {
             let upstream = launch
                 .ssh_agent_socket
                 .clone()
-                .expect("serve_agent without an upstream refuses at startup");
-            cfg.agent_handler = Some(std::sync::Arc::new(mesh_agent::KernelAgentHandler::new(
-                grant_plane.clone(),
-                audit.clone(),
-                ssh_pins.clone(),
-                upstream,
-                local_id,
-                agent_work.clone(),
-            )));
-            mesh_agent::warn_live_requester_rows(&grant_plane);
+                .expect("serve_ssh_agent without an upstream refuses at startup");
+            cfg.ssh_agent_handler = Some(std::sync::Arc::new(
+                mesh_ssh_agent::KernelSshAgentHandler::new(
+                    grant_plane.clone(),
+                    audit.clone(),
+                    ssh_pins.clone(),
+                    upstream,
+                    local_id,
+                    agent_work.clone(),
+                ),
+            ));
+            mesh_ssh_agent::warn_live_requester_rows(&grant_plane);
         }
         let capability_key_path = cfg.capability_key_path.clone();
         // byzantion/10.5a: `start` consumes the config — so capture the
@@ -1966,7 +1968,7 @@ async fn daemon_main() -> anyhow::Result<()> {
         let _ = kernel.ssh_dialer.set(ssh_dialer);
         // gortyn/4.3: the forwarding door's dial seam — wired whenever mesh
         // is on, like the ssh one and for its reason: a dialer-only seat is
-        // legal, and `serve_agent` gates only the SERVING side. Every
+        // legal, and `serve_ssh_agent` gates only the SERVING side. Every
         // platform since gortyn/8.3 (the Windows host pipe door).
         #[cfg(feature = "mesh")]
         let _ = agent_forwarder.set(std::sync::Arc::new(
@@ -2059,7 +2061,7 @@ async fn daemon_main() -> anyhow::Result<()> {
             // sweep — a strictly-newer install wakes the supervisor's sweep so
             // a revocation-by-omission never waits out a poll tick.
             Some(supervisor.grant_sweep_client()),
-            serve_agent,
+            serve_ssh_agent,
             shutdown.clone(),
         ));
         // owed/release-readiness/t13/12: forward proxd's wakes to the loop.
@@ -2403,7 +2405,7 @@ fn is_release_signed() -> bool {
 /// the documented ceiling a portable caller may ask for; reading
 /// `kern.maxfilesperproc` would need `sysctlbyname`, which is `unsafe` FFI this
 /// crate does not carry. It is 40x launchd's default of 256, far above the
-/// 128 upstream sockets a serving seat may hold (`mesh_agent`) plus egress's
+/// 128 upstream sockets a serving seat may hold (`mesh_ssh_agent`) plus egress's
 /// ~512.
 #[cfg(target_os = "macos")]
 const MACOS_NOFILE_TARGET: u64 = 10_240;

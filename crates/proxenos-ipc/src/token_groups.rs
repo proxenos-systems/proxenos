@@ -2,7 +2,7 @@
 // Copyright 2026 Proxenos Systems PBC
 
 //! Whether this process's token holds a group, ENABLED (gortyn/phase-8 code
-//! security review, W3): the daemon's startup refuses `[mesh] serve_agent` on
+//! security review, W3): the daemon's startup refuses `[mesh] serve_ssh_agent` on
 //! a network logon, which a token marks with the enabled `NETWORK` group
 //! (`S-1-5-2`). Windows-only beside the crate's other Win32 FFI.
 

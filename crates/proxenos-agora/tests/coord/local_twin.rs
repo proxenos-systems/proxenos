@@ -670,7 +670,7 @@ async fn no_voucher_deny_reaches_the_seat_classifier() {
         ssh_handler: None,
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
-        agent_handler: None,
+        ssh_agent_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
         authorized: None,
@@ -924,7 +924,7 @@ async fn voucher_refresh_rebinds_and_admits_live() {
         ssh_handler: None,
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
-        agent_handler: None,
+        ssh_agent_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
         authorized: None,
@@ -1026,7 +1026,7 @@ async fn bootstrap_gate_reaches_the_wire_live() {
         ssh_handler: None,
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
-        agent_handler: None,
+        ssh_agent_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
         authorized: None,
@@ -1231,7 +1231,7 @@ fn switch_seat_config(
         ssh_handler: None,
         // gortyn/4.1: `None` IS the inertness claim — no daemon
         // handler exists, so no configuration here can serve.
-        agent_handler: None,
+        ssh_agent_handler: None,
         advertise_inference: false,
         serve_coordinator: false,
         authorized: None,
