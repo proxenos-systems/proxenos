@@ -6,7 +6,7 @@
 > **Blocking:** Nothing for this beta (it has no Windows testers). Due before any Windows tester
 > is admitted to a mesh, with its own plan. Not a condition of the outside-onboarding hold
 > (operator ruling rr-windows-join-1, 2026-11-13).
-> **Filed:** 2026-11-13 — proxenos-cf, on the operator's ruling rr-windows-join-1 (relayed by
+> **Filed:** 2026-11-15 — proxenos-cf, on the operator's ruling rr-windows-join-1 (relayed by
 > rr-arbiter-session; the gap was a residual in the join-ceremony design); number assigned by
 > proxenos-cf
 
