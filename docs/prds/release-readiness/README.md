@@ -5555,7 +5555,7 @@ splice applied; the candidate-leak comparison's three runs, made on da1f7e1a's t
 da1f7e1a up to this record's rev change docs, transcripts, changelog.d, `.claude/rules/mesh.md`,
 the root manifest's two floor lines and its comments, the mesh-cert manifest's comment,
 `spikes/iroh-mesh`'s iroh floor (f02dd928) and the route-table test's one new assertion and two
-doc lines (1cef2015) only (rr-876-t13t-rev-2). future/0121 stays Open for its Part B.)*
+doc-comment edits (1cef2015) only (rr-876-t13t-rev-2). future/0121 stays Open for its Part B.)*
 
 - **future/0121 — Part A holds on registry iroh 1.5.0, and the floor is 1.5.0**
   - **What shipped** (PR #876): iroh, iroh-base, iroh-dns and iroh-relay 1.4.1 to 1.5.0, and
@@ -5589,9 +5589,9 @@ doc lines (1cef2015) only (rr-876-t13t-rev-2). future/0121 stays Open for its Pa
       `20261125-041649Z-10990-000000` (`:201`) each MET, 1 run / 1 failed; control
       `20261125-041643Z-10652-000000` VIOLATED, 3 run / 3 passed;
     - at f02dd928, after the first review round added the plain arm's `/generate_204`
-      assertion (1cef2015), every run again (rr-876-t13t-rev-2): control
+      assertion (1cef2015), run again (rr-876-t13t-rev-2): control
       `20261125-083209Z-27472-000000` VIOLATED, 3 run / 3 passed, and eight splices, each MET,
-      1 run / 1 failed at its spliced line: the plain arm's unlisted 404
+      1 run / 1 failed at its spliced assertion: the plain arm's unlisted 404
       `20261125-083211Z-27607-000000` (`:153`), listed pages' 200 `20261125-083217Z-27936-000000`
       (`:150`) and `/generate_204` 204 `20261125-083220Z-28036-000000` (`:152`); the TLS arm's
       unlisted 404 over TLS `20261125-083213Z-27731-000000` (`:170`), listed pages' 200 over TLS
@@ -5599,12 +5599,14 @@ doc lines (1cef2015) only (rr-876-t13t-rev-2). future/0121 stays Open for its Pa
       `20261125-083224Z-28324-000000` (`:172`) and plain-port 404s
       `20261125-083226Z-28437-000000` (`:174`); and the access arm's refusal
       `20261125-083215Z-27844-000000` (`:202`).
-    Every failing excerpt above is in `transcripts/T13t/splice-failures.txt`. So each of the
-    test's assertions is shown to fail when weakened: a listed page dropped or changed, on either
-    listener; `/generate_204` dropped on either relay mode; the plain port in TLS mode serving a
-    listed page or the unlisted path; the unlisted path no longer answering 404; and a key outside
-    the set admitted. It does not catch a page a release adds (rr-iroh-bump-relay-pages-3). The
-    plain arm's `/generate_204` assertion was added after the move and was not run at iroh 1.4.1.
+    Every failing excerpt above is in `transcripts/T13t/splice-failures.txt`. So eight of the
+    test's nine assertion statements are shown to fail when weakened (the ninth, the member
+    control `member.is_ok()` at `relay_pages.rs:207`, is not spliced): a listed page dropped or
+    changed, on either listener; `/generate_204` dropped on either relay mode; the plain port in
+    TLS mode serving a listed page or the unlisted path; the unlisted path no longer answering 404;
+    and a key outside the set admitted. It does not catch a page a release adds
+    (rr-iroh-bump-relay-pages-3). The plain arm's `/generate_204` assertion was added after the
+    move and was not run at iroh 1.4.1.
   - **Mixed versions interoperate** (`tools/iroh-interop`, panoptest `iroh-interop-matrix`):
     1.4.1 against 1.5.0, on a clean tree at da1f7e1a: `20261125-035913Z-82252-000000` MET,
     `SUMMARY cells=16 passed=16 controls=4 controls_failed=4`
@@ -5613,9 +5615,9 @@ doc lines (1cef2015) only (rr-876-t13t-rev-2). future/0121 stays Open for its Pa
     20/20 datagrams with the expected selected path, among them v14 dialers and acceptors behind
     the v12 relay and v12 ones behind the v14 relay; every control exited `CONNECT_TIMED_OUT`
     (rc 3). panoptest labels the run WEAK (exit code only), so the SUMMARY and RESULT lines are
-    the per-cell evidence. 1.2.0, the version the 2026-11-05 notes give the deployed seats,
-    against 1.5.0, at a2bbb826 with v12's two pinned files spliced back to main's earlier 1.2.0
-    pins and run.sh's v12 versions to match (`transcripts/T13t/splice-interop-v12-1.2.0.patch`):
+    the per-cell evidence. 1.2.0, the version T13n moved from, against 1.5.0, at a2bbb826 with
+    v12's two pinned files spliced back to main's earlier 1.2.0 pins and run.sh's v12 versions to
+    match (`transcripts/T13t/splice-interop-v12-1.2.0.patch`):
     `20261125-082138Z-4268-000000` MET, `SUMMARY cells=16 passed=16 controls=4
     controls_failed=4` (`transcripts/T13t/interop-matrix-20261125-082138Z-4268-000000.txt`). v12
     reports iroh 1.2.0, noq 1.3.0, iroh-relay 1.2.0; every cell moved 2/2 streams and 20/20
