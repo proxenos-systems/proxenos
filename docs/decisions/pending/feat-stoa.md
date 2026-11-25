@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-878-reverified-1 | 2026-11-25 | Arbiter: the record pins the stoa rename touched are re-verified by trailers on the next stoa commit: mechanical for renames, identifiers, doc and failure-message text; the operator-ruling form, with the date of the ruling that moved it, for a pin whose expected value is a registered string that moved. |
 | rr-stoa-agent1-retired-1 | 2026-11-25 | Operator: after the ssh-agent rename, `proxenos/agent/1` is retired: never bound again. The registry wording stays the operator's, by name. [§](#rr-stoa-agent1-retired-1--proxenosagent1-is-retired-after-the-rename) |
 | rr-stoa-batch1-1 | 2026-11-25 | Operator: approved by name the six registry rows in the mesh crate's two tables that the stoa move changes; the `proxenos/a2a/1` and `a2a` rows read unbound and record the move as a correction of a mis-implementation, with the registry still append-only. |
 | rr-stoa-cutover-window-1 | 2026-11-25 | Operator: the date of the stoa cutover sitting is picked once the stoa change has its merge clear; it is not the day of the grant re-issue sitting, and it is done before 2026-12-20. [§](#rr-stoa-cutover-window-1--the-cutover-sittings-date-is-picked-at-the-merge-clear) |

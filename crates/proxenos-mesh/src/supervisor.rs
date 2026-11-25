@@ -16858,4 +16858,197 @@ mod tests {
             );
         }
     }
+
+    /// stoa (owed release-readiness t13/104; rr-stoa-plan3-1 (G)): the
+    /// outbound stoa call is request-scoped, and its own close is what ends
+    /// the connection (iroh's keepalive holds a reachable peer's idle
+    /// connection open, the `stoa` module docs). Every exit after the dial
+    /// reaches the one close line in `stoa::call_inner`. This pins it on the
+    /// three exits a scripted serving seat produces at once: a body, a
+    /// refusal, and a response with no body. The stream-open, write,
+    /// read-error and response-timeout exits pass through the same line and
+    /// are not driven here (the response timeout is 30 s).
+    mod stoa_lifecycle {
+        use super::*;
+        use crate::stoa::{
+            StoaHandler, StoaQueryAuditResult, StoaRefused, StoaRequest, StoaResponse,
+            stoa_request, stoa_response,
+        };
+
+        const A_UUID: &str = "00000000-0000-4000-8000-0000000000f1";
+        const B_UUID: &str = "00000000-0000-4000-8000-0000000000f2";
+        /// The serving seat's view of the requester's close.
+        const SERVER_SEES: &str = r#"peer_closed(code=0, reason="stoa-done")"#;
+
+        /// The exits a serving seat can choose.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        enum Exit {
+            /// A query-audit body.
+            Clean,
+            /// A refusal body.
+            Refused,
+            /// A response frame with no body: the caller's protocol error.
+            NoBody,
+        }
+
+        impl Exit {
+            const ALL: [Exit; 3] = [Exit::Clean, Exit::Refused, Exit::NoBody];
+
+            fn script(self) -> &'static str {
+                match self {
+                    Exit::Clean => "clean",
+                    Exit::Refused => "refused",
+                    Exit::NoBody => "no-body",
+                }
+            }
+        }
+
+        /// The serving seat's handler: the request's `event_kind_filter`
+        /// picks the response.
+        struct Scripted;
+
+        #[async_trait::async_trait]
+        impl StoaHandler for Scripted {
+            async fn handle(
+                &self,
+                _peer: MeshId,
+                _set: AuthorizedSet,
+                request: StoaRequest,
+            ) -> StoaResponse {
+                let Some(stoa_request::Op::QueryAudit(query)) = request.op else {
+                    panic!("unscripted op");
+                };
+                let body = match query.event_kind_filter.as_str() {
+                    "clean" => Some(stoa_response::Body::QueryAudit(StoaQueryAuditResult {
+                        origin_device_uuid: B_UUID.into(),
+                        response: Some(Default::default()),
+                    })),
+                    "refused" => Some(stoa_response::Body::Refused(StoaRefused {
+                        reason: "scripted".into(),
+                    })),
+                    "no-body" => None,
+                    other => panic!("unscripted exit {other}"),
+                };
+                StoaResponse { body }
+            }
+        }
+
+        /// One request from the dialing seat, ending by `exit`; asserts the
+        /// caller saw exactly that end.
+        async fn drive(client: crate::stoa::StoaClient, exit: Exit) {
+            let got = tokio::time::timeout(
+                PATIENCE,
+                client.query_peer_audit(
+                    B_UUID.into(),
+                    vec![1],
+                    "00000000-0000-0000-0000-000000000000".into(),
+                    proxenos_proto::ipc::QueryAuditLogRequest {
+                        since_sequence: None,
+                        limit: 1,
+                        event_kind_filter: exit.script().into(),
+                    },
+                ),
+            )
+            .await
+            .expect("the call timed out");
+            match exit {
+                Exit::Clean => {
+                    assert_eq!(got.expect("a body").origin_device_uuid, B_UUID);
+                }
+                Exit::Refused => {
+                    assert!(
+                        matches!(&got, Err(MeshCallError::Refused(r)) if r == "scripted"),
+                        "{:?}",
+                        got.err()
+                    );
+                }
+                Exit::NoBody => {
+                    assert!(
+                        matches!(&got, Err(MeshCallError::Protocol(_))),
+                        "{:?}",
+                        got.err()
+                    );
+                }
+            }
+        }
+
+        /// The table: each exit alone, all three at once, then four clean
+        /// requests at once. Each request's connection closes on the
+        /// serving seat with the requester's `stoa-done`, and nothing else
+        /// closes there.
+        #[tokio::test]
+        async fn every_stoa_call_exit_closes_its_connection() {
+            let (dir_a, dir_b) = (custody_tempdir(), custody_tempdir());
+            let id_a = load_or_create_transport_key(&dir_a.path().join("mesh/transport.key"))
+                .unwrap()
+                .endpoint_id();
+            let id_b = load_or_create_transport_key(&dir_b.path().join("mesh/transport.key"))
+                .unwrap()
+                .endpoint_id();
+            let root = MeshRoot::generate();
+            let snap = snapshot_bytes(&root, 1, &[(id_a, A_UUID), (id_b, B_UUID)], &[]);
+            let paths_a = write_paths(dir_a.path(), &root, &snap);
+            let paths_b = write_paths(dir_b.path(), &root, &snap);
+
+            let mut cfg_b = config(&paths_b, inert_keepalive(), vec![]);
+            cfg_b.stoa_handler = Some(Arc::new(Scripted));
+            let (mut b_tap, sup_b) = start_tapped(cfg_b).await;
+            let static_b = StaticPeer {
+                id: id_b,
+                relay_url: None,
+                hints: sup_b.bound_sockets(),
+            };
+            let mut sup_a =
+                MeshSupervisor::start(config(&paths_a, inert_keepalive(), vec![static_b]))
+                    .await
+                    .unwrap();
+            // The mint needs a key; the scripted handler verifies nothing.
+            sup_a.core.capability_key =
+                Some(proxenos_mesh_cert::CapabilityKey::from_seed(&[7u8; 32]));
+            let client = sup_a.stoa_client();
+            let token = CancellationToken::new();
+            let runs = [
+                tokio::spawn(sup_a.run(token.clone())),
+                tokio::spawn(sup_b.run(token.clone())),
+            ];
+
+            let mut groups: Vec<Vec<Exit>> = Exit::ALL.iter().map(|&e| vec![e]).collect();
+            groups.push(Exit::ALL.to_vec());
+            groups.push(vec![Exit::Clean; 4]);
+            for group in &groups {
+                let flights: Vec<_> = group
+                    .iter()
+                    .map(|&exit| tokio::spawn(drive(client.clone(), exit)))
+                    .collect();
+                for flight in flights {
+                    flight.await.expect("a request's assertions failed");
+                }
+            }
+
+            let requests: usize = groups.iter().map(Vec::len).sum();
+            for n in 0..requests {
+                let ev = await_tap(
+                    &mut b_tap,
+                    "a stoa conn_closed",
+                    |e| matches!(e, TapEvent::Closed { peer, .. } if *peer == id_a),
+                )
+                .await;
+                let TapEvent::Closed { reason, .. } = ev else {
+                    unreachable!()
+                };
+                assert_eq!(reason, SERVER_SEES, "close {n} of {requests}");
+            }
+            while let Ok(ev) = b_tap.try_recv() {
+                assert!(
+                    !matches!(ev, TapEvent::Closed { .. }),
+                    "extra close: {ev:?}"
+                );
+            }
+
+            token.cancel();
+            for run in runs {
+                run.await.unwrap();
+            }
+        }
+    }
 }
