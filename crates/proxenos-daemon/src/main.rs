@@ -176,11 +176,17 @@ impl Drop for BoundedShutdown {
 }
 
 /// Run one `proxd <step>` (the join ceremony's machine side) to completion.
+/// `node_name` is the `--node-name` / `PROXENOS_NODE_NAME` override, which
+/// `identity` proposes as the daemon's first start would pin it.
 #[cfg(feature = "mesh")]
-fn run_ceremony_step(command: &cli::Command, state_dir: &std::path::Path) -> anyhow::Result<()> {
+fn run_ceremony_step(
+    command: &cli::Command,
+    state_dir: &std::path::Path,
+    node_name: Option<&str>,
+) -> anyhow::Result<()> {
     let mut out = std::io::stdout().lock();
     match command {
-        cli::Command::Identity => join::identity(state_dir, &mut out),
+        cli::Command::Identity => join::identity(state_dir, node_name, &mut out),
         cli::Command::Join {
             inputs,
             root_fingerprint,
@@ -210,7 +216,11 @@ fn run_ceremony_step(command: &cli::Command, state_dir: &std::path::Path) -> any
 
 /// A build without the mesh has no join ceremony: refuse the step by name.
 #[cfg(not(feature = "mesh"))]
-fn run_ceremony_step(command: &cli::Command, _state_dir: &std::path::Path) -> anyhow::Result<()> {
+fn run_ceremony_step(
+    command: &cli::Command,
+    _state_dir: &std::path::Path,
+    _node_name: Option<&str>,
+) -> anyhow::Result<()> {
     // The step as the CLI spells it, never its Debug form.
     let step = match command {
         cli::Command::Identity => "identity",
@@ -260,7 +270,7 @@ async fn daemon_main() -> anyhow::Result<()> {
     // exclusion (or, for `identity` with nothing to change, none) and never
     // reaches the config layer, the store or a listener below.
     if let Some(command) = &args.command {
-        return run_ceremony_step(command, &state_dir);
+        return run_ceremony_step(command, &state_dir, args.node_name.as_deref());
     }
 
     // The join ceremony's base contract (choice E1; its form "P",
@@ -2955,7 +2965,7 @@ mod main_rs_code_tests {
             body.find(needle)
                 .unwrap_or_else(|| panic!("daemon_main lacks `{needle}`"))
         };
-        let step = at("return run_ceremony_step(command, &state_dir);");
+        let step = at("return run_ceremony_step(command, &state_dir, args.node_name.as_deref());");
         let lock = at("let early_lock = proxenos_store::EarlyLock::acquire(&state_dir)");
         assert!(
             step < lock,

@@ -746,7 +746,7 @@ fn identity_never_works_through_a_linked_mesh_folder() {
     std::fs::rename(&mesh, here.state_dir.join("mesh-saved")).unwrap();
     std::os::unix::fs::symlink(&there_mesh, &mesh).unwrap();
     let mut out = Vec::new();
-    let err = identity(&here.state_dir, &mut out).unwrap_err();
+    let err = identity(&here.state_dir, None, &mut out).unwrap_err();
     assert!(out.is_empty(), "printed: {}", String::from_utf8_lossy(&out));
     assert!(
         format!("{err:#}").contains("is a link or not a directory"),
@@ -756,7 +756,7 @@ fn identity_never_works_through_a_linked_mesh_folder() {
 
     std::fs::remove_file(&mesh).unwrap();
     std::fs::write(&mesh, b"not a folder").unwrap();
-    let err = identity(&here.state_dir, &mut out).unwrap_err();
+    let err = identity(&here.state_dir, None, &mut out).unwrap_err();
     assert!(
         format!("{err:#}").contains("is a link or not a directory"),
         "{err:#}"

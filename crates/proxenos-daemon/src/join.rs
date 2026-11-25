@@ -174,11 +174,15 @@ fn busy_text(state_dir: &Path) -> String {
 
 /// `proxd identity`: make both mesh keys if absent (under [`exclude`]), then
 /// write the identity file and print the identity, its path and the words.
-pub fn identity(state_dir: &Path, out: &mut impl Write) -> Result<()> {
+/// `node_name` is the `--node-name` / `PROXENOS_NODE_NAME` override.
+pub fn identity(state_dir: &Path, node_name: Option<&str>, out: &mut impl Write) -> Result<()> {
     // The mesh folder is judged before anything under it is looked at, read
     // or made, on both paths below and before any exclusion: through a link,
     // the keys and the identity file would be another seat's.
     install::Paths::new(state_dir).mesh_is_a_directory(install::NOTHING_CHANGED)?;
+    // The name the daemon's first start will pin, resolved before anything is
+    // made: a pin and a differing override refuse here as that start would.
+    let proposed_petname = crate::node::peek_node_name(state_dir, node_name)?.to_string();
     let mesh = mesh_dir(state_dir);
     let transport_path = mesh.join("transport.key");
     let capability_path = mesh.join("capability.key");
@@ -203,7 +207,7 @@ pub fn identity(state_dir: &Path, out: &mut impl Write) -> Result<()> {
     let identity = Identity {
         endpoint_id: transport.endpoint_id(),
         capability_pubkey: capability.public_bytes(),
-        proposed_petname: crate::node::peek_node_name(state_dir)?.to_string(),
+        proposed_petname,
     };
 
     let entry = identity.new_member_entry();
@@ -634,7 +638,7 @@ mod tests {
 
     fn run(state_dir: &Path) -> Result<String> {
         let mut out = Vec::new();
-        identity(state_dir, &mut out)?;
+        identity(state_dir, None, &mut out)?;
         Ok(String::from_utf8(out).unwrap())
     }
 

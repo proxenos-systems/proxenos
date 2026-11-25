@@ -10,7 +10,7 @@
 //! authoritative, so renaming a node is a deliberate act (delete the pin
 //! and migrate its registry rows), never an accident of a changed hostname.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use proxenos_types::NodeId;
 use std::path::Path;
 
@@ -37,22 +37,16 @@ pub fn resolve_and_pin_node_name(state_dir: &Path, cli_node_name: Option<&str>) 
             format!("node-name pin {} holds an invalid name", pin_path.display())
         })?;
         if let Some(requested) = cli_node_name {
-            let requested = NodeId::new(requested)
-                .context("--node-name / PROXENOS_NODE_NAME is not a valid node name")?;
+            let requested = requested_name(requested)?;
             if requested != pinned {
-                bail!(
-                    "node identity is pinned as `{pinned}`, but `{requested}` was supplied; \
-                     renaming a node requires migrating its registry rows — remove {} to re-pin",
-                    pin_path.display()
-                );
+                return Err(pin_conflict(&pinned, &requested, &pin_path));
             }
         }
         return Ok(pinned);
     }
 
     let resolved = match cli_node_name {
-        Some(name) => NodeId::new(name)
-            .context("--node-name / PROXENOS_NODE_NAME is not a valid node name")?,
+        Some(name) => requested_name(name)?,
         None => derive_from_hostname(),
     };
 
@@ -61,19 +55,47 @@ pub fn resolve_and_pin_node_name(state_dir: &Path, cli_node_name: Option<&str>) 
     Ok(resolved)
 }
 
-/// This daemon's node name WITHOUT pinning it: the pin when one exists
-/// (validated), else what a first start would derive from the hostname. For
-/// `proxd identity`'s proposed name, which must not write the pin a later
-/// daemon start owns.
+/// This daemon's node name WITHOUT pinning it: what
+/// [`resolve_and_pin_node_name`] would resolve from the same override, which
+/// it refuses the same way (a pin and a differing override). For `proxd
+/// identity`'s proposed name, which must not write the pin a later daemon
+/// start owns.
 #[cfg(feature = "mesh")]
-pub fn peek_node_name(state_dir: &Path) -> Result<NodeId> {
+pub fn peek_node_name(state_dir: &Path, cli_node_name: Option<&str>) -> Result<NodeId> {
     let pin_path = state_dir.join(PIN_FILE);
-    match std::fs::read_to_string(&pin_path) {
-        Ok(raw) => NodeId::new(raw.trim())
-            .with_context(|| format!("node-name pin {} holds an invalid name", pin_path.display())),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(derive_from_hostname()),
-        Err(e) => Err(e).with_context(|| format!("read node-name pin {}", pin_path.display())),
+    let pinned = match std::fs::read_to_string(&pin_path) {
+        Ok(raw) => Some(NodeId::new(raw.trim()).with_context(|| {
+            format!("node-name pin {} holds an invalid name", pin_path.display())
+        })?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => {
+            return Err(e).with_context(|| format!("read node-name pin {}", pin_path.display()));
+        }
+    };
+    let requested = cli_node_name.map(requested_name).transpose()?;
+    match (pinned, requested) {
+        (Some(pinned), Some(requested)) if requested != pinned => {
+            Err(pin_conflict(&pinned, &requested, &pin_path))
+        }
+        (Some(pinned), _) => Ok(pinned),
+        (None, Some(requested)) => Ok(requested),
+        (None, None) => Ok(derive_from_hostname()),
     }
+}
+
+/// The `--node-name` / `PROXENOS_NODE_NAME` override, validated.
+fn requested_name(name: &str) -> Result<NodeId> {
+    NodeId::new(name).context("--node-name / PROXENOS_NODE_NAME is not a valid node name")
+}
+
+/// The refusal for a pinned name and a differing override: the daemon's
+/// start and `proxd identity` give the same sentence.
+fn pin_conflict(pinned: &NodeId, requested: &NodeId, pin_path: &Path) -> anyhow::Error {
+    anyhow::anyhow!(
+        "node identity is pinned as `{pinned}`, but `{requested}` was supplied; \
+         renaming a node requires migrating its registry rows — remove {} to re-pin",
+        pin_path.display()
+    )
 }
 
 /// Derive a [`NodeId`] from the OS hostname, falling back to `local` if

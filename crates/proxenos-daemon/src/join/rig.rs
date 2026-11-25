@@ -44,7 +44,7 @@ impl Rig {
     pub fn new() -> Rig {
         let tmp = tempfile::TempDir::new().unwrap();
         let state_dir = tmp.path().join("state");
-        super::identity(&state_dir, &mut Vec::new()).unwrap();
+        super::identity(&state_dir, None, &mut Vec::new()).unwrap();
         let mesh = state_dir.join("mesh");
         let transport = proxenos_mesh::load_transport_key(&mesh.join("transport.key")).unwrap();
         let capability = proxenos_mesh::load_capability_key(&mesh.join("capability.key"))
