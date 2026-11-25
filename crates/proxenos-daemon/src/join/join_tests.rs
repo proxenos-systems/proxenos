@@ -920,6 +920,32 @@ fn leave_refuses_files_the_join_does_not_own() {
     }
 }
 
+/// A join under `allow-dev-software` whose `[mesh]` table is then removed
+/// still leaves cleanly (rr-856-fix6-declined-1). It holds because a cert the
+/// current policy rejects drops from the set rather than refusing the
+/// snapshot, and leave's check reads only whether the snapshot verifies under
+/// the root this join recorded, never who is in the set.
+#[test]
+fn leave_removes_a_software_rooted_join_after_the_mesh_table_is_removed() {
+    let rig = Rig::new();
+    let root = rig.root_pub();
+    run_join(
+        &rig,
+        &block(&root, &rig.plain_snapshot(), ""),
+        Some(&fp(&root)),
+        None,
+    )
+    .result
+    .unwrap();
+    assert!(rig.path("snapshot.bin").exists());
+    assert!(rig.path("root-pub.sec1").exists());
+    std::fs::write(rig.state_dir.join("config.toml"), "").unwrap();
+    let left = leave(&rig.state_dir, &mut Vec::new());
+    assert!(left.is_ok(), "{:#}", left.unwrap_err());
+    assert!(!rig.path("snapshot.bin").exists());
+    assert!(!rig.path("root-pub.sec1").exists());
+}
+
 /// The printed lines (Q6): a coordinator entry only when the verified
 /// snapshot confirms it; each unconfirmed case says why and prints none.
 #[test]
