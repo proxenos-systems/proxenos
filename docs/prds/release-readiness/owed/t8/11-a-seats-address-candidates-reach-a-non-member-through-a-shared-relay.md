@@ -20,6 +20,9 @@ machine, 297 counted one candidate frame before the refusal closed the connectio
 none. The order is a race that the seat's candidates usually win. The test counts frames, not
 addresses; its seat was bound to loopback, with one loopback IP address as its only direct
 address (its address set also held the in-process relay's URL).
+Re-measured 2026-11-24 (record T13t): at iroh 1.5.0, 298 of 300 refused dials counted 3
+candidate frames and 2 counted none, and three runs with main's 1.4.1 lock counted 3 at every
+dial. The count changed at both versions, and the cause was not measured.
 
 To do it, the dialer needs the seat's endpoint id and a path to the seat: in practice a relay
 that admits both of them (on a multi-tenant relay, any device the relay admits, including a

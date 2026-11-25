@@ -156,3 +156,249 @@ error: test run failed
      Summary [   0.027s] 1 test run: 0 passed, 1 failed, 149 skipped
         FAIL [   0.026s] (1/1) proxenos-agora::coord relay_pages::the_relay_protocol_refuses_a_non_member_and_admits_a_member
 error: test run failed
+
+=== run 20261125-083211Z-27607-000000 (panoptest discriminate, splice route-table-f02dd928/splice-plain.patch, at f02dd928): stderr.log lines 3-31, sha256 of the whole log 7995e9956cc3a7fda2827832f357490bb0cc5ed9741ae70b470f0f73675b69c3
+────────────
+ Nextest run ID c5a62405-fd64-4dbf-a4b3-861acfdcbebc with nextest profile: panoptest_isolated
+    Starting 1 test across 3 binaries (149 tests and 68 binaries skipped)
+        FAIL [   0.023s] (1/1) proxenos-agora::coord relay_pages::the_plain_listener_serves_the_listed_pages_and_404s_the_rest
+  stdout ───
+
+    running 1 test
+    test relay_pages::the_plain_listener_serves_the_listed_pages_and_404s_the_rest ... FAILED
+
+    failures:
+
+    failures:
+        relay_pages::the_plain_listener_serves_the_listed_pages_and_404s_the_rest
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 60 filtered out; finished in 0.01s
+
+  stderr ───
+
+    thread 'relay_pages::the_plain_listener_serves_the_listed_pages_and_404s_the_rest' (129422737) panicked at crates/proxenos-agora/tests/coord/relay_pages.rs:153:5:
+    assertion `left == right` failed: /not-a-relay-page
+      left: 404
+     right: 200
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  Cancelling due to test failure: 
+────────────
+     Summary [   0.024s] 1 test run: 0 passed, 1 failed, 149 skipped
+        FAIL [   0.023s] (1/1) proxenos-agora::coord relay_pages::the_plain_listener_serves_the_listed_pages_and_404s_the_rest
+error: test run failed
+
+=== run 20261125-083213Z-27731-000000 (panoptest discriminate, splice route-table-f02dd928/splice-tls.patch, at f02dd928): stderr.log lines 3-31, sha256 of the whole log 10f7cb8c8720d308af36df24877b90560cb270b9c6094a575166cca6dafe8970
+────────────
+ Nextest run ID 85decd3b-04a0-4338-9ad4-4479db43fd8a with nextest profile: panoptest_isolated
+    Starting 1 test across 3 binaries (149 tests and 68 binaries skipped)
+        FAIL [   0.034s] (1/1) proxenos-agora::coord relay_pages::the_tls_listener_serves_the_listed_pages_and_plain_http_only_the_portal_check
+  stdout ───
+
+    running 1 test
+    test relay_pages::the_tls_listener_serves_the_listed_pages_and_plain_http_only_the_portal_check ... FAILED
+
+    failures:
+
+    failures:
+        relay_pages::the_tls_listener_serves_the_listed_pages_and_plain_http_only_the_portal_check
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 60 filtered out; finished in 0.02s
+
+  stderr ───
+
+    thread 'relay_pages::the_tls_listener_serves_the_listed_pages_and_plain_http_only_the_portal_check' (129423530) panicked at crates/proxenos-agora/tests/coord/relay_pages.rs:170:5:
+    assertion `left == right` failed: /not-a-relay-page over TLS
+      left: 404
+     right: 200
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  Cancelling due to test failure: 
+────────────
+     Summary [   0.035s] 1 test run: 0 passed, 1 failed, 149 skipped
+        FAIL [   0.034s] (1/1) proxenos-agora::coord relay_pages::the_tls_listener_serves_the_listed_pages_and_plain_http_only_the_portal_check
+error: test run failed
+
+=== run 20261125-083215Z-27844-000000 (panoptest discriminate, splice route-table-f02dd928/splice-access.patch, at f02dd928): stderr.log lines 3-29, sha256 of the whole log b3f3940055127f56bc0f554160ee0eedcf2830685529e0754b281f3c632b319f
+────────────
+ Nextest run ID 018bdbeb-fe73-4166-8b77-b5e3b332a435 with nextest profile: panoptest_isolated
+    Starting 1 test across 3 binaries (149 tests and 68 binaries skipped)
+        FAIL [   0.023s] (1/1) proxenos-agora::coord relay_pages::the_relay_protocol_refuses_a_non_member_and_admits_a_member
+  stdout ───
+
+    running 1 test
+    test relay_pages::the_relay_protocol_refuses_a_non_member_and_admits_a_member ... FAILED
+
+    failures:
+
+    failures:
+        relay_pages::the_relay_protocol_refuses_a_non_member_and_admits_a_member
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 60 filtered out; finished in 0.01s
+
+  stderr ───
+
+    thread 'relay_pages::the_relay_protocol_refuses_a_non_member_and_admits_a_member' (129424254) panicked at crates/proxenos-agora/tests/coord/relay_pages.rs:202:5:
+    a key outside the set must be refused
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  Cancelling due to test failure: 
+────────────
+     Summary [   0.024s] 1 test run: 0 passed, 1 failed, 149 skipped
+        FAIL [   0.023s] (1/1) proxenos-agora::coord relay_pages::the_relay_protocol_refuses_a_non_member_and_admits_a_member
+error: test run failed
+
+=== run 20261125-083217Z-27936-000000 (panoptest discriminate, splice route-table-f02dd928/splice-plain-pages.patch, at f02dd928): stderr.log lines 3-31, sha256 of the whole log b035e241a57d018c7a641c14d274ce555d98740958bd3e10218615f8dcabf833
+────────────
+ Nextest run ID 6c5965fc-7f4c-4efc-b509-822a380ae620 with nextest profile: panoptest_isolated
+    Starting 1 test across 3 binaries (149 tests and 68 binaries skipped)
+        FAIL [   0.022s] (1/1) proxenos-agora::coord relay_pages::the_plain_listener_serves_the_listed_pages_and_404s_the_rest
+  stdout ───
+
+    running 1 test
+    test relay_pages::the_plain_listener_serves_the_listed_pages_and_404s_the_rest ... FAILED
+
+    failures:
+
+    failures:
+        relay_pages::the_plain_listener_serves_the_listed_pages_and_404s_the_rest
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 60 filtered out; finished in 0.01s
+
+  stderr ───
+
+    thread 'relay_pages::the_plain_listener_serves_the_listed_pages_and_404s_the_rest' (129424987) panicked at crates/proxenos-agora/tests/coord/relay_pages.rs:150:9:
+    assertion `left == right` failed: /
+      left: 200
+     right: 404
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  Cancelling due to test failure: 
+────────────
+     Summary [   0.023s] 1 test run: 0 passed, 1 failed, 149 skipped
+        FAIL [   0.022s] (1/1) proxenos-agora::coord relay_pages::the_plain_listener_serves_the_listed_pages_and_404s_the_rest
+error: test run failed
+
+=== run 20261125-083220Z-28036-000000 (panoptest discriminate, splice route-table-f02dd928/splice-plain-portal.patch, at f02dd928): stderr.log lines 3-31, sha256 of the whole log 3ff0e57757099eed0678395df7fce1d256ec05f4aabd33b9e078a63183b88886
+────────────
+ Nextest run ID 9d1878b1-cc90-4e1f-8c1c-3954c2b26ff6 with nextest profile: panoptest_isolated
+    Starting 1 test across 3 binaries (149 tests and 68 binaries skipped)
+        FAIL [   0.017s] (1/1) proxenos-agora::coord relay_pages::the_plain_listener_serves_the_listed_pages_and_404s_the_rest
+  stdout ───
+
+    running 1 test
+    test relay_pages::the_plain_listener_serves_the_listed_pages_and_404s_the_rest ... FAILED
+
+    failures:
+
+    failures:
+        relay_pages::the_plain_listener_serves_the_listed_pages_and_404s_the_rest
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 60 filtered out; finished in 0.01s
+
+  stderr ───
+
+    thread 'relay_pages::the_plain_listener_serves_the_listed_pages_and_404s_the_rest' (129425822) panicked at crates/proxenos-agora/tests/coord/relay_pages.rs:152:5:
+    assertion `left == right` failed: /generate_204
+      left: 204
+     right: 404
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  Cancelling due to test failure: 
+────────────
+     Summary [   0.018s] 1 test run: 0 passed, 1 failed, 149 skipped
+        FAIL [   0.017s] (1/1) proxenos-agora::coord relay_pages::the_plain_listener_serves_the_listed_pages_and_404s_the_rest
+error: test run failed
+
+=== run 20261125-083222Z-28202-000000 (panoptest discriminate, splice route-table-f02dd928/splice-tls-pages.patch, at f02dd928): stderr.log lines 3-31, sha256 of the whole log 1b12e388bf063c2415e97c880711d4d39909cf9835a8a72d37b321748aba1205
+────────────
+ Nextest run ID 185c8e90-91fb-4306-9f1f-5e158fbe2d7b with nextest profile: panoptest_isolated
+    Starting 1 test across 3 binaries (149 tests and 68 binaries skipped)
+        FAIL [   0.026s] (1/1) proxenos-agora::coord relay_pages::the_tls_listener_serves_the_listed_pages_and_plain_http_only_the_portal_check
+  stdout ───
+
+    running 1 test
+    test relay_pages::the_tls_listener_serves_the_listed_pages_and_plain_http_only_the_portal_check ... FAILED
+
+    failures:
+
+    failures:
+        relay_pages::the_tls_listener_serves_the_listed_pages_and_plain_http_only_the_portal_check
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 60 filtered out; finished in 0.01s
+
+  stderr ───
+
+    thread 'relay_pages::the_tls_listener_serves_the_listed_pages_and_plain_http_only_the_portal_check' (129426784) panicked at crates/proxenos-agora/tests/coord/relay_pages.rs:168:9:
+    assertion `left == right` failed: / over TLS
+      left: 200
+     right: 404
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  Cancelling due to test failure: 
+────────────
+     Summary [   0.028s] 1 test run: 0 passed, 1 failed, 149 skipped
+        FAIL [   0.026s] (1/1) proxenos-agora::coord relay_pages::the_tls_listener_serves_the_listed_pages_and_plain_http_only_the_portal_check
+error: test run failed
+
+=== run 20261125-083224Z-28324-000000 (panoptest discriminate, splice route-table-f02dd928/splice-tls-portal.patch, at f02dd928): stderr.log lines 3-31, sha256 of the whole log cf49020f2dec7bdd1b4e39eb99d269f8d41dfe190ffd629db710d2e0bff58c49
+────────────
+ Nextest run ID 2d9a1f05-3e6c-4699-9e47-3ede09ff3521 with nextest profile: panoptest_isolated
+    Starting 1 test across 3 binaries (149 tests and 68 binaries skipped)
+        FAIL [   0.035s] (1/1) proxenos-agora::coord relay_pages::the_tls_listener_serves_the_listed_pages_and_plain_http_only_the_portal_check
+  stdout ───
+
+    running 1 test
+    test relay_pages::the_tls_listener_serves_the_listed_pages_and_plain_http_only_the_portal_check ... FAILED
+
+    failures:
+
+    failures:
+        relay_pages::the_tls_listener_serves_the_listed_pages_and_plain_http_only_the_portal_check
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 60 filtered out; finished in 0.02s
+
+  stderr ───
+
+    thread 'relay_pages::the_tls_listener_serves_the_listed_pages_and_plain_http_only_the_portal_check' (129427610) panicked at crates/proxenos-agora/tests/coord/relay_pages.rs:172:5:
+    assertion `left == right` failed: /generate_204
+      left: 204
+     right: 404
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  Cancelling due to test failure: 
+────────────
+     Summary [   0.036s] 1 test run: 0 passed, 1 failed, 149 skipped
+        FAIL [   0.035s] (1/1) proxenos-agora::coord relay_pages::the_tls_listener_serves_the_listed_pages_and_plain_http_only_the_portal_check
+error: test run failed
+
+=== run 20261125-083226Z-28437-000000 (panoptest discriminate, splice route-table-f02dd928/splice-tls-plain-404.patch, at f02dd928): stderr.log lines 3-31, sha256 of the whole log c2e221397872774e7985205209c802472ffdc9ef18d3b98a9ce9993044bb1b65
+────────────
+ Nextest run ID b203e92d-b564-401d-be9c-f01debbcea2e with nextest profile: panoptest_isolated
+    Starting 1 test across 3 binaries (149 tests and 68 binaries skipped)
+        FAIL [   0.033s] (1/1) proxenos-agora::coord relay_pages::the_tls_listener_serves_the_listed_pages_and_plain_http_only_the_portal_check
+  stdout ───
+
+    running 1 test
+    test relay_pages::the_tls_listener_serves_the_listed_pages_and_plain_http_only_the_portal_check ... FAILED
+
+    failures:
+
+    failures:
+        relay_pages::the_tls_listener_serves_the_listed_pages_and_plain_http_only_the_portal_check
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 60 filtered out; finished in 0.02s
+
+  stderr ───
+
+    thread 'relay_pages::the_tls_listener_serves_the_listed_pages_and_plain_http_only_the_portal_check' (129428376) panicked at crates/proxenos-agora/tests/coord/relay_pages.rs:174:9:
+    assertion `left == right` failed: / on plain HTTP
+      left: 404
+     right: 200
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  Cancelling due to test failure: 
+────────────
+     Summary [   0.034s] 1 test run: 0 passed, 1 failed, 149 skipped
+        FAIL [   0.033s] (1/1) proxenos-agora::coord relay_pages::the_tls_listener_serves_the_listed_pages_and_plain_http_only_the_portal_check
+error: test run failed
