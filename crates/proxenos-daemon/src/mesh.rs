@@ -158,7 +158,7 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // `lan_discovery = true` opts back in on macOS (accepting the trade).
         lan_discovery: file.lan_discovery.unwrap_or(LAN_DISCOVERY_DEFAULT),
         // Absent = OFF (byzantion/4.2 — the byte-identical-daemon default):
-        // the flag publishes only beside a configured a2a handler (the
+        // the flag publishes only beside a configured stoa handler (the
         // supervisor's honest-signal AND).
         advertise_inference: file.serve_inference.unwrap_or(false),
         // Absent = OFF (byzantion/5.4, ADR 0020 — the same default): the
@@ -169,9 +169,9 @@ pub fn config_from_file(file: MeshFileConfig, state_dir: &Path) -> anyhow::Resul
         // The audit pump's sender is wired by main (startup owns the
         // channel); config resolution stays pure.
         events: None,
-        // The serving-side a2a handler is wired by main beside the events
+        // The serving-side stoa handler is wired by main beside the events
         // sender (it wraps the kernel, which config resolution never sees).
-        a2a_handler: None,
+        stoa_handler: None,
         inference_handler: None,
         // gortyn/1.1: the serving-side ssh handler is wired by main (it wraps
         // the grant plane, which config resolution never sees). Deliberately

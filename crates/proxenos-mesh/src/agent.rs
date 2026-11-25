@@ -6,7 +6,7 @@
 //! `[mesh].serve_agent` is set, and the daemon's forwarding door
 //! (gortyn/4.3) dials it through [`AgentClient`].
 //!
-//! Like the a2a, inference and ssh modules this crate carries the wire and
+//! Like the stoa, inference and ssh modules this crate carries the wire and
 //! stays audit-free and grant-blind: the daemon-injected [`AgentHandler`]
 //! runs the whole gate — the per-request requester resolution, the
 //! `ssh-signing` verdict, the identities filter, the audit chain — and this
@@ -109,7 +109,7 @@
 //! load-bearing control**, not the sweep clause's own kind conjunct — the
 //! gortyn/1.1 landmine lesson, restated. The sweep's agent clause only fires
 //! on a connection with a non-empty record set, so what keeps agent
-//! retention policy off presence/a2a/coord/inference/ssh connections is that
+//! retention policy off presence/stoa/coord/inference/ssh connections is that
 //! their record sets stay EMPTY.
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -124,7 +124,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 use zeroize::{Zeroize as _, Zeroizing};
 
-use crate::a2a::A2aCallError;
+use crate::stoa::MeshCallError;
 #[cfg(test)]
 use crate::supervisor::path_kind_str;
 use crate::supervisor::{ConnKey, Event, hex};
@@ -293,7 +293,7 @@ pub mod agent_decision {
 pub struct AgentAccepted {}
 
 /// A refusal. `reason` is carried VERBATIM from a registered vocabulary (the
-/// [`crate::a2a::A2aRefused`] / [`crate::ssh::SshRefused`] discipline); the
+/// [`crate::stoa::StoaRefused`] / [`crate::ssh::SshRefused`] discipline); the
 /// dialing seat relays it only if it is in that seat's OWN registered set.
 #[derive(Clone, PartialEq, Message)]
 pub struct AgentRefused {
@@ -799,7 +799,7 @@ pub fn agent_stream_end_str(end: AgentStreamEnd) -> &'static str {
 /// direction intact — this crate never depends on the kernel and never
 /// learns what a grant is.
 ///
-/// **Fail-closed binding** (the [`crate::a2a::A2aHandler`] precedent): the
+/// **Fail-closed binding** (the [`crate::stoa::StoaHandler`] precedent): the
 /// supervisor offers `proxenos/agent/1` iff a handler is configured, so no
 /// handler means no ALPN and therefore no serving `ConnKind::Agent`
 /// connection can exist — which is what makes the sweep's agent clause
@@ -1787,7 +1787,7 @@ pub struct AgentDialed {
 }
 
 /// What the dial leg hands back through the oneshot.
-pub type AgentDialReply = Result<AgentDialed, A2aCallError>;
+pub type AgentDialReply = Result<AgentDialed, MeshCallError>;
 
 /// A dialer-side agent stream: one request at a time, progress frames
 /// consumed, the gap timeout applied for the stream's whole life.
@@ -1978,8 +1978,8 @@ impl AgentClientStream {
 /// own doctrine — teardown authority is the sweep's). An absent decision body
 /// is FATAL: this message's shape is closed. It and every other wire
 /// violation on the decision frame reset the stream and answer
-/// [`A2aCallError::Protocol`]; a path fault answers
-/// [`A2aCallError::Unreachable`].
+/// [`MeshCallError::Protocol`]; a path fault answers
+/// [`MeshCallError::Unreachable`].
 async fn handshake(
     conn: &dyn MeshConn,
     stream: Box<dyn MeshStream>,
@@ -2012,17 +2012,21 @@ async fn handshake(
         // path's.
         Ok(Err(e)) if e.is_violation() => {
             wire.reset();
-            return Err(A2aCallError::Protocol(e.to_string()));
+            return Err(MeshCallError::Protocol(e.to_string()));
         }
-        Ok(Err(e)) => return Err(A2aCallError::Unreachable(e.to_string())),
-        Err(_) => return Err(A2aCallError::Unreachable("agent decision timed out".into())),
+        Ok(Err(e)) => return Err(MeshCallError::Unreachable(e.to_string())),
+        Err(_) => {
+            return Err(MeshCallError::Unreachable(
+                "agent decision timed out".into(),
+            ));
+        }
     };
     match decision.body {
         None => {
             wire.reset();
-            Err(A2aCallError::Protocol("empty agent decision".into()))
+            Err(MeshCallError::Protocol("empty agent decision".into()))
         }
-        Some(agent_decision::Body::Refused(r)) => Err(A2aCallError::Refused(r.reason)),
+        Some(agent_decision::Body::Refused(r)) => Err(MeshCallError::Refused(r.reason)),
         Some(agent_decision::Body::Accepted(_)) => Ok(AgentDialed {
             path_open: conn.path().path_kind,
             stream: AgentClientStream::accepted(wire),
@@ -2080,11 +2084,11 @@ pub(crate) async fn dial(
     let conn = match tokio::time::timeout(FIRST_FRAME_TIMEOUT, dial).await {
         Ok(Ok(c)) => c,
         Ok(Err(e)) => {
-            let _ = reply.send(Err(A2aCallError::Unreachable(e.to_string())));
+            let _ = reply.send(Err(MeshCallError::Unreachable(e.to_string())));
             return;
         }
         Err(_) => {
-            let _ = reply.send(Err(A2aCallError::Unreachable("dial timed out".into())));
+            let _ = reply.send(Err(MeshCallError::Unreachable("dial timed out".into())));
             return;
         }
     };
@@ -2110,7 +2114,7 @@ pub(crate) async fn open_registered_stream(
     candidate: Arc<dyn MeshConn>,
     mut stale: Option<Arc<dyn MeshConn>>,
     loop_tx: &mpsc::Sender<Event>,
-) -> Result<(Arc<dyn MeshConn>, Box<dyn MeshStream>), A2aCallError> {
+) -> Result<(Arc<dyn MeshConn>, Box<dyn MeshStream>), MeshCallError> {
     loop {
         let (registration_complete, registered) = oneshot::channel();
         if loop_tx
@@ -2123,14 +2127,14 @@ pub(crate) async fn open_registered_stream(
             .is_err()
         {
             candidate.close(CLOSE_SHUTDOWN, b"shutdown");
-            return Err(A2aCallError::SupervisorStopped);
+            return Err(MeshCallError::SupervisorStopped);
         }
         let selected = tokio::select! {
             result = registered => match result {
                 Ok(selected) => selected,
                 Err(_) => {
                     candidate.close(CLOSE_SHUTDOWN, b"shutdown");
-                    return Err(A2aCallError::SupervisorStopped);
+                    return Err(MeshCallError::SupervisorStopped);
                 }
             },
             // `run()` closes the receiver before draining leaf tasks. Observe
@@ -2139,12 +2143,12 @@ pub(crate) async fn open_registered_stream(
             // undelivered ack.
             _ = loop_tx.closed() => {
                 candidate.close(CLOSE_SHUTDOWN, b"shutdown");
-                return Err(A2aCallError::SupervisorStopped);
+                return Err(MeshCallError::SupervisorStopped);
             }
         };
         let Some(selected) = selected else {
             // `register()` already removed and closed the candidate.
-            return Err(A2aCallError::Unreachable(
+            return Err(MeshCallError::Unreachable(
                 "peer left the installed authorized set during agent dial".into(),
             ));
         };
@@ -2160,7 +2164,7 @@ pub(crate) async fn open_registered_stream(
                 if !Arc::ptr_eq(&selected, &candidate) {
                     candidate.close(CLOSE_SHUTDOWN, b"shutdown");
                 }
-                return Err(A2aCallError::SupervisorStopped);
+                return Err(MeshCallError::SupervisorStopped);
             }
         };
         match opened {
@@ -2171,7 +2175,7 @@ pub(crate) async fn open_registered_stream(
                 return Ok((selected, stream));
             }
             Err(e) if Arc::ptr_eq(&selected, &candidate) => {
-                return Err(A2aCallError::Unreachable(e.to_string()));
+                return Err(MeshCallError::Unreachable(e.to_string()));
             }
             Err(_) => {
                 stale = Some(selected);
@@ -2206,7 +2210,7 @@ impl EnqueuedAgentDial {
     pub async fn wait(self) -> AgentDialReply {
         self.reply
             .await
-            .map_err(|_| A2aCallError::SupervisorStopped)?
+            .map_err(|_| MeshCallError::SupervisorStopped)?
     }
 }
 
@@ -2216,7 +2220,7 @@ impl AgentClient {
         &self,
         peer_device_uuid: String,
         open: AgentOpen,
-    ) -> Result<EnqueuedAgentDial, A2aCallError> {
+    ) -> Result<EnqueuedAgentDial, MeshCallError> {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(Event::AgentDial {
@@ -2225,7 +2229,7 @@ impl AgentClient {
                 reply,
             })
             .await
-            .map_err(|_| A2aCallError::SupervisorStopped)?;
+            .map_err(|_| MeshCallError::SupervisorStopped)?;
         Ok(EnqueuedAgentDial { reply: rx })
     }
 
@@ -2235,7 +2239,7 @@ impl AgentClient {
         &self,
         peer_device_uuid: String,
         open: AgentOpen,
-    ) -> Result<AgentDialed, A2aCallError> {
+    ) -> Result<AgentDialed, MeshCallError> {
         self.enqueue_open(peer_device_uuid, open)
             .await?
             .wait()
@@ -7071,13 +7075,13 @@ mod tests {
             let reset = observer.load(std::sync::atomic::Ordering::SeqCst);
             if row == "a FIN before any decision" {
                 assert!(
-                    matches!(result, Err(A2aCallError::Unreachable(_))),
+                    matches!(result, Err(MeshCallError::Unreachable(_))),
                     "{row}: a path fault stays Unreachable"
                 );
                 assert!(!reset, "{row}: a clean end is not reset");
             } else {
                 assert!(
-                    matches!(result, Err(A2aCallError::Protocol(_))),
+                    matches!(result, Err(MeshCallError::Protocol(_))),
                     "{row}: a violating decision is Protocol, got {:?}",
                     result.map(|_| ())
                 );
@@ -7124,7 +7128,7 @@ mod tests {
             .await
             .unwrap_or_else(|_| panic!("reads_the_open={reads_the_open}: no deadline fired"));
             assert!(
-                matches!(&result, Err(A2aCallError::Unreachable(m)) if m.contains("timed out")),
+                matches!(&result, Err(MeshCallError::Unreachable(m)) if m.contains("timed out")),
                 "reads_the_open={reads_the_open}: got {:?}",
                 result.map(|_| ())
             );
@@ -7192,7 +7196,7 @@ mod tests {
             .expect("no deadline fired on the wedged open")
             .unwrap();
         assert!(
-            matches!(&outcome, Err(A2aCallError::Unreachable(m)) if m.contains("timed out")),
+            matches!(&outcome, Err(MeshCallError::Unreachable(m)) if m.contains("timed out")),
             "got {:?}",
             outcome.map(|_| ())
         );
@@ -7227,7 +7231,7 @@ mod tests {
         // answered the timeout instead of falling through would say
         // "timed out" here.
         assert!(
-            matches!(&answer, Err(A2aCallError::Unreachable(m)) if m.starts_with("mesh dial")),
+            matches!(&answer, Err(MeshCallError::Unreachable(m)) if m.starts_with("mesh dial")),
             "the wedged cached connection must be treated as stale and the leg fall \
              through to a fresh dial, got {:?}",
             answer.map(|_| ())
@@ -7263,7 +7267,7 @@ mod tests {
             .expect("loop closure wakes the registration wait within the bound")
             .unwrap();
         assert!(
-            matches!(outcome, Err(A2aCallError::SupervisorStopped)),
+            matches!(outcome, Err(MeshCallError::SupervisorStopped)),
             "shutdown preserves the supervisor-stopped error"
         );
         assert_eq!(
@@ -7366,7 +7370,7 @@ mod tests {
             .expect("the rejected open completes within the bound")
             .unwrap();
         assert!(
-            matches!(outcome, Err(A2aCallError::Unreachable(_))),
+            matches!(outcome, Err(MeshCallError::Unreachable(_))),
             "registration rejection is an unreachable peer, never a stream"
         );
         assert_eq!(

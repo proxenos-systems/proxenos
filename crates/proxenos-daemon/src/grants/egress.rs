@@ -305,7 +305,7 @@ impl GrantEgressAuthorizer {
     }
 }
 
-/// Wall-clock unix seconds — the `grants`/`a2a`/`inference` helper, restated
+/// Wall-clock unix seconds — the `grants`/`stoa`/`inference` helper, restated
 /// for the same reason they each restate it.
 fn now_unix() -> u64 {
     std::time::SystemTime::now()

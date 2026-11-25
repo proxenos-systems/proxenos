@@ -111,7 +111,7 @@ pub enum Command {
     /// named-target table; `PoolManage`-gated (writes audited).
     #[command(subcommand)]
     RouteAlias(RouteAliasCommand),
-    /// Cross-node a2a operations over the mesh (byzantion/3.2).
+    /// Cross-node stoa operations over the mesh (byzantion/3.2).
     #[command(subcommand)]
     Peer(PeerCommand),
     /// Fleet-view operations (byzantion/4.2): the LOCAL RAM view of mesh
@@ -136,13 +136,13 @@ pub enum FleetCommand {
     Status,
 }
 
-/// Cross-node a2a operations (byzantion/3.2 — the mesh ingress). Gated like
+/// Cross-node stoa operations (byzantion/3.2 — the mesh ingress). Gated like
 /// their local twins: `peer audit` requires HOLDING `SystemMetadata` (the
 /// grant the envelope wraps — you cannot delegate what you do not hold) and
 /// a provisioned seat capability key; the daemon refuses loudly otherwise.
 #[derive(Debug, Subcommand)]
 pub enum PeerCommand {
-    /// Query a fleet peer's audit log over `proxenos/a2a/1` (tag 96). The
+    /// Query a fleet peer's audit log over `proxenos/stoa/1` (tag 96). The
     /// response is origin-tagged with the serving seat's device UUID;
     /// fetched entries are never persisted locally.
     Audit {

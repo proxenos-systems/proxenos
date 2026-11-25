@@ -46,7 +46,6 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
-use crate::a2a::{self, A2aCallError, A2aHandler, A2aRequest, a2a_request, a2a_response};
 use crate::coord_server::{self, CoordInstallSink, CoordServerState, InstallDisposition};
 use crate::inference::{self, InferenceHandler};
 use crate::keepalive;
@@ -55,9 +54,10 @@ use crate::presence::{
     ConnHealth, ConnMachine, GoneReason, Input, PeerPresence, Thresholds, derive_peer,
 };
 use crate::relays::{RelayCeiling, effective_relays};
+use crate::stoa::{self, MeshCallError, StoaHandler, StoaRequest, stoa_request, stoa_response};
 use crate::{
-    A2A_ALPN, AGENT_ALPN, CLOSE_PROTOCOL_ERROR, CLOSE_SHUTDOWN, COORD_ALPN, INFERENCE_ALPN,
-    PRESENCE_ALPN, SSH_ALPN,
+    AGENT_ALPN, CLOSE_PROTOCOL_ERROR, CLOSE_SHUTDOWN, COORD_ALPN, INFERENCE_ALPN, PRESENCE_ALPN,
+    SSH_ALPN, STOA_ALPN,
 };
 
 pub(crate) use crate::coord_server::InstalledSnapshot;
@@ -295,19 +295,19 @@ pub struct MeshConfig {
     /// The consequential-event feed (see [`MeshEvent`]). The daemon wires
     /// its audit pump here; `None` = log-only.
     pub events: Option<mpsc::UnboundedSender<MeshEvent>>,
-    /// The serving-side a2a dispatch seam (byzantion/3.2). **Fail-closed
-    /// binding**: the supervisor offers `proxenos/a2a/1` iff this is `Some`
-    /// — no handler, no ALPN, no a2a connections. The daemon injects its
+    /// The serving-side stoa dispatch seam (byzantion/3.2). **Fail-closed
+    /// binding**: the supervisor offers `proxenos/stoa/1` iff this is `Some`
+    /// — no handler, no ALPN, no stoa connections. The daemon injects its
     /// kernel-wrapping handler; every other construction site (agora, the
-    /// hermetic helpers) passes `None` and never serves a2a.
-    pub a2a_handler: Option<Arc<dyn A2aHandler>>,
+    /// hermetic helpers) passes `None` and never serves stoa.
+    pub stoa_handler: Option<Arc<dyn StoaHandler>>,
     /// Self-publish the `inference` directory service flag (byzantion/4.2 —
     /// `[mesh].serve_inference`). Advisory reachability only, and honest
-    /// only beside a configured `a2a_handler` (the flag names a served op);
+    /// only beside a configured `stoa_handler` (the flag names a served op);
     /// the publish site requires both.
     pub advertise_inference: bool,
     /// The serving-side inference dispatch seam (byzantion/4.3).
-    /// **Fail-closed binding** (the `a2a_handler` precedent): the supervisor
+    /// **Fail-closed binding** (the `stoa_handler` precedent): the supervisor
     /// offers `proxenos/inference/1` iff this is `Some` — no handler, no
     /// ALPN, no inference connections. The daemon injects its
     /// serve-core-wrapping handler iff `[mesh].serve_inference` (the same
@@ -316,7 +316,7 @@ pub struct MeshConfig {
     pub inference_handler: Option<Arc<dyn crate::inference::InferenceHandler>>,
     /// The serving-side ssh admission seam (gortyn/1.1, ADR 0029 —
     /// `[mesh].serve_ssh`, default false). **Fail-closed binding** (the
-    /// `a2a_handler` precedent): the supervisor offers `proxenos/ssh/1` iff
+    /// `stoa_handler` precedent): the supervisor offers `proxenos/ssh/1` iff
     /// this is `Some` — no handler, no ALPN, no `ConnKind::Ssh` connection can
     /// exist, which is what makes the grant sweep's clause unreachable rather
     /// than merely unused on a seat that does not serve ssh.
@@ -328,7 +328,7 @@ pub struct MeshConfig {
     pub ssh_handler: Option<Arc<dyn crate::ssh::SshHandler>>,
     /// The serving-side mesh agent-forwarding seam (gortyn/4.1, ADR 0029 —
     /// `[mesh].serve_agent` at gortyn/4.2, default false). **Fail-closed
-    /// binding** (the `a2a_handler` precedent): the supervisor offers
+    /// binding** (the `stoa_handler` precedent): the supervisor offers
     /// `proxenos/agent/1` iff this is `Some` — no handler, no ALPN, no
     /// serving `ConnKind::Agent` connection can exist, which is what makes
     /// the sweep's agent clause unreachable rather than merely unused on a
@@ -489,20 +489,20 @@ pub(crate) enum Event {
         source: MeshId,
         entries: Vec<crate::coord::NodeAddr>,
     },
-    /// An outbound a2a call (byzantion/3.2 — the daemon's [`crate::A2aClient`]
+    /// An outbound stoa call (byzantion/3.2 — the daemon's [`crate::StoaClient`]
     /// sends these; op-agnostic since byzantion/4.2): the loop owns the mint
     /// (capability key + installed-set resolution) and spawns the
     /// dial/round-trip leg. `grant_payload` is the capabilities codec's
     /// stable encoding, opaque here (the caller has already performed the
     /// grant-kind pre-check); `ttl_secs` is the op's envelope window (the
     /// typed client methods pin the per-op TTL table).
-    A2aCall {
+    StoaCall {
         peer_device_uuid: String,
         grant_payload: Vec<u8>,
         on_behalf_of: String,
         ttl_secs: u64,
-        op: a2a_request::Op,
-        reply: oneshot::Sender<Result<a2a_response::Body, A2aCallError>>,
+        op: stoa_request::Op,
+        reply: oneshot::Sender<Result<stoa_response::Body, MeshCallError>>,
     },
     /// A status-snapshot request (byzantion/4.2 — the daemon's
     /// [`crate::PeerStatusClient`] sends these): answered synchronously from
@@ -513,7 +513,7 @@ pub(crate) enum Event {
     },
     /// An outbound inference dial (byzantion/4.3 — the daemon's
     /// [`crate::InferenceClient`] sends these): the loop owns the mint (the
-    /// `A2aCall` discipline — the capability key never leaves it) and spawns
+    /// `StoaCall` discipline — the capability key never leaves it) and spawns
     /// the dial leg; the leg registers the connection
     /// (`ConnKind::Inference`, sweep-covered) and hands `(envelope, stream,
     /// conn)` back through the oneshot — `conn` closes the connection when
@@ -596,7 +596,7 @@ pub(crate) enum Event {
     /// loop-owned state (the `PeerStatuses` discipline), so the report
     /// leaves the loop as a point-in-time copy, never as shared state. The
     /// body is the tag-98 wire message directly — one assembly, no parallel
-    /// report type (the a2a precedent: proto is already the loop's
+    /// report type (the stoa precedent: proto is already the loop's
     /// cross-boundary currency).
     MeshStatus {
         reply: oneshot::Sender<proxenos_proto::ipc::QueryMeshStatusResponse>,
@@ -716,7 +716,7 @@ pub struct PeerStatus {
     /// The peer's endpoint id (display/log identity).
     pub endpoint_id: MeshId,
     /// Advisory presence: `Up` or `Degraded` over PRESENCE connections
-    /// (`Gone` peers report `false`; a2a connections never feed this).
+    /// (`Gone` peers report `false`; stoa connections never feed this).
     pub present: bool,
     /// Transport-smoothed round-trip time in milliseconds (the best across
     /// the peer's live presence connections, read from
@@ -735,7 +735,7 @@ pub struct PeerStatus {
 /// The daemon-facing status handle (byzantion/4.2): a clonable sender into
 /// the supervisor loop, obtained from
 /// [`MeshSupervisor::peer_status_client`](crate::MeshSupervisor::peer_status_client)
-/// between `start` and `run` — the [`crate::A2aClient`] pattern.
+/// between `start` and `run` — the [`crate::StoaClient`] pattern.
 #[derive(Clone)]
 pub struct PeerStatusClient {
     pub(crate) tx: mpsc::Sender<Event>,
@@ -744,13 +744,13 @@ pub struct PeerStatusClient {
 impl PeerStatusClient {
     /// A point-in-time status snapshot of every peer with at least one
     /// supervised connection. Fails only when the supervisor stopped.
-    pub async fn peers(&self) -> Result<Vec<PeerStatus>, A2aCallError> {
+    pub async fn peers(&self) -> Result<Vec<PeerStatus>, MeshCallError> {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(Event::PeerStatuses { reply })
             .await
-            .map_err(|_| A2aCallError::SupervisorStopped)?;
-        rx.await.map_err(|_| A2aCallError::SupervisorStopped)
+            .map_err(|_| MeshCallError::SupervisorStopped)?;
+        rx.await.map_err(|_| MeshCallError::SupervisorStopped)
     }
 }
 
@@ -770,13 +770,13 @@ impl MeshStatusClient {
     /// the supervisor stopped.
     pub async fn status(
         &self,
-    ) -> Result<proxenos_proto::ipc::QueryMeshStatusResponse, A2aCallError> {
+    ) -> Result<proxenos_proto::ipc::QueryMeshStatusResponse, MeshCallError> {
         let (reply, rx) = oneshot::channel();
         self.tx
             .send(Event::MeshStatus { reply })
             .await
-            .map_err(|_| A2aCallError::SupervisorStopped)?;
-        rx.await.map_err(|_| A2aCallError::SupervisorStopped)
+            .map_err(|_| MeshCallError::SupervisorStopped)?;
+        rx.await.map_err(|_| MeshCallError::SupervisorStopped)
     }
 }
 
@@ -860,7 +860,7 @@ impl HostResumeClient {
 pub(crate) const QUIC_MAX_IDLE: Duration = Duration::from_secs(30);
 
 /// Which protocol a supervised connection negotiated — the byzantion/3.2
-/// ALPN routing discriminant. A2a and inference connections share the
+/// ALPN routing discriminant. Stoa and inference connections share the
 /// registry (the epoch sweep covers them) but carry NO presence machinery:
 /// no pinger/attendant, and they never feed presence derivation. Inference
 /// connections register BOTH directions (byzantion/4.3 — the sweep must
@@ -870,7 +870,7 @@ pub(crate) const QUIC_MAX_IDLE: Duration = Duration::from_secs(30);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConnKind {
     Presence,
-    A2a,
+    Stoa,
     Inference,
     /// An inbound embedded-coordinator connection (byzantion/5.4): served
     /// by the shared `coord_server::serve_conn`, registered so the epoch
@@ -1280,10 +1280,10 @@ pub(crate) struct SupervisorCore {
     stripped_hint_warned: HashSet<(MeshId, u64)>,
     /// The consequential-event feed (None = log-only).
     events: Option<mpsc::UnboundedSender<MeshEvent>>,
-    /// The serving-side a2a dispatch seam (byzantion/3.2). `Some` iff the
-    /// a2a ALPN is bound — fail-closed by construction (`start` offers the
+    /// The serving-side stoa dispatch seam (byzantion/3.2). `Some` iff the
+    /// stoa ALPN is bound — fail-closed by construction (`start` offers the
     /// ALPN iff a handler is configured).
-    a2a_handler: Option<Arc<dyn A2aHandler>>,
+    stoa_handler: Option<Arc<dyn StoaHandler>>,
     /// The serving-side inference dispatch seam (byzantion/4.3). `Some` iff
     /// the inference ALPN is bound — the same fail-closed construction.
     inference_handler: Option<Arc<dyn InferenceHandler>>,
@@ -2323,7 +2323,7 @@ impl SupervisorCore {
     }
 
     /// The ceiling chokepoint (byzantion/5.3): every composed relay hint —
-    /// static, derived, a2a/inference resolution — passes through here
+    /// static, derived, stoa/inference resolution — passes through here
     /// before it can reach a dial. Inactive ceiling (the epoch-0 bootstrap
     /// window) passes everything; active, an out-of-ceiling hint is
     /// STRIPPED — the dial proceeds on its remaining paths, never refused
@@ -2352,7 +2352,7 @@ impl SupervisorCore {
     ///
     /// The first two clauses are deliberately KIND-AGNOSTIC — they sweep the
     /// whole registry. The THIRD is not (gortyn/1.1): a grant-coverage clause
-    /// applies `ssh-admission` policy, and presence, a2a, coord and inference
+    /// applies `ssh-admission` policy, and presence, stoa, coord and inference
     /// are not grant-covered in the general case, so an unscoped one would
     /// close nearly every connection on the mesh.
     ///
@@ -2774,8 +2774,8 @@ impl SupervisorCore {
         let targets = self.dial_targets();
         for target in targets {
             let peer = target.id;
-            // A live PRESENCE connection suppresses the redial; an a2a-only
-            // entry must not (byzantion/3.2 — a request-scoped a2a conn is
+            // A live PRESENCE connection suppresses the redial; an stoa-only
+            // entry must not (byzantion/3.2 — a request-scoped stoa conn is
             // not presence coverage).
             if self
                 .registry
@@ -2864,7 +2864,7 @@ impl SupervisorCore {
     ///
     /// Real ALPN routing since byzantion/3.2 (the deliberate, ratified growth
     /// the M1.3 `debug_assert` reserved this site for): presence connections
-    /// get the full keepalive/presence machinery; a2a connections get a
+    /// get the full keepalive/presence machinery; stoa connections get a
     /// closure watcher + the serving loop and NOTHING presence-shaped — they
     /// share the registry so the epoch sweep tears them down like any other,
     /// but never feed presence derivation. Any other ALPN is closed unread
@@ -2876,8 +2876,8 @@ impl SupervisorCore {
         let alpn = conn.alpn();
         let kind = if alpn == PRESENCE_ALPN {
             ConnKind::Presence
-        } else if alpn == A2A_ALPN {
-            ConnKind::A2a
+        } else if alpn == STOA_ALPN {
+            ConnKind::Stoa
         } else if alpn == INFERENCE_ALPN {
             ConnKind::Inference
         } else if alpn == COORD_ALPN {
@@ -2896,7 +2896,7 @@ impl SupervisorCore {
             conn.close(CLOSE_PROTOCOL_ERROR, b"unexpected-alpn");
             return false;
         };
-        // Fail closed: an a2a/inference/coord connection can only exist
+        // Fail closed: an stoa/inference/coord connection can only exist
         // when the ALPN was offered, which start() gates on a configured
         // handler (or the serve_coordinator state) — but a missing one here
         // must still refuse, never panic or hang. An OUTBOUND inference
@@ -2904,7 +2904,7 @@ impl SupervisorCore {
         // stream; nothing is served on it).
         enum Serving {
             Nothing,
-            A2a(Arc<dyn A2aHandler>),
+            Stoa(Arc<dyn StoaHandler>),
             Inference(Arc<dyn InferenceHandler>),
             Coord(Arc<CoordServerState>),
             Ssh(Arc<dyn crate::ssh::SshHandler>),
@@ -2912,15 +2912,15 @@ impl SupervisorCore {
         }
         let serving = match kind {
             ConnKind::Presence => Serving::Nothing,
-            ConnKind::A2a => match &self.a2a_handler {
-                Some(h) => Serving::A2a(h.clone()),
+            ConnKind::Stoa => match &self.stoa_handler {
+                Some(h) => Serving::Stoa(h.clone()),
                 None => {
                     tracing::warn!(
                         target: "mesh",
                         peer = %hex(&conn.peer_id()),
-                        "a2a connection without a configured handler; closing"
+                        "stoa connection without a configured handler; closing"
                     );
-                    conn.close(CLOSE_PROTOCOL_ERROR, b"a2a-not-served");
+                    conn.close(CLOSE_PROTOCOL_ERROR, b"stoa-not-served");
                     return false;
                 }
             },
@@ -2952,7 +2952,7 @@ impl SupervisorCore {
                 }
             },
             // gortyn/1.1 (serving) + gortyn/2.1 P2-1 (dialing). The serving
-            // leg is fail-closed exactly like a2a/coord: `None` is
+            // leg is fail-closed exactly like stoa/coord: `None` is
             // unreachable through the transport — `start()` only offers the
             // ALPN when a handler is configured — but a missing one must
             // still refuse rather than panic or hang. The OUTBOUND leg is
@@ -2981,7 +2981,7 @@ impl SupervisorCore {
                 },
             },
             // gortyn/4.1. The serving leg is fail-closed exactly like
-            // a2a/coord/ssh: `None` is unreachable through the transport —
+            // stoa/coord/ssh: `None` is unreachable through the transport —
             // `start()` only offers the ALPN when a handler is configured —
             // but a missing one must still refuse rather than panic or hang.
             // The OUTBOUND leg is the inference/ssh `Direction::WeDialed`
@@ -3091,14 +3091,14 @@ impl SupervisorCore {
                 self.tasks
                     .spawn(keepalive::watcher(conn, key, self.tx.clone()));
             }
-            Serving::A2a(handler) => {
+            Serving::Stoa(handler) => {
                 // The watcher (protocol-neutral: awaits closure, reports the
                 // cause) keeps registry cleanup uniform; the serving loop
                 // handles request streams until the connection dies.
                 self.tasks
                     .spawn(keepalive::watcher(conn.clone(), key, self.tx.clone()));
                 self.tasks
-                    .spawn(a2a::serve_conn(conn, handler, self.authorized.clone()));
+                    .spawn(stoa::serve_conn(conn, handler, self.authorized.clone()));
             }
             Serving::Inference(handler) => {
                 self.tasks
@@ -3342,14 +3342,14 @@ impl SupervisorCore {
                     ids: self.directory_union().keys().copied().collect(),
                 });
             }
-            Event::A2aCall {
+            Event::StoaCall {
                 peer_device_uuid,
                 grant_payload,
                 on_behalf_of,
                 ttl_secs,
                 op,
                 reply,
-            } => self.handle_a2a_call(
+            } => self.handle_stoa_call(
                 peer_device_uuid,
                 grant_payload,
                 on_behalf_of,
@@ -3388,7 +3388,7 @@ impl SupervisorCore {
                 ttl_secs,
                 reply,
             } => {
-                // The A2aCall discipline: mint + set/address resolution in
+                // The StoaCall discipline: mint + set/address resolution in
                 // the loop (the key never leaves it), then spawn the dial
                 // leg — which registers the connection and hands the stream
                 // to the client's pump. The loop never pumps.
@@ -3439,7 +3439,7 @@ impl SupervisorCore {
                     .endpoint_of(&peer_device_uuid);
                 match audience {
                     None => {
-                        let _ = reply.send(Err(A2aCallError::UnknownPeer(peer_device_uuid)));
+                        let _ = reply.send(Err(MeshCallError::UnknownPeer(peer_device_uuid)));
                     }
                     Some(audience) => {
                         let cached = self.live_dialed_ssh(audience).map(|(_, conn)| conn);
@@ -3501,7 +3501,7 @@ impl SupervisorCore {
                         // THE load-bearing half of the sweep landmine's defense.
                         // The grant clause only ever fires on a connection with a
                         // non-empty `admitted_services`, so what actually keeps
-                        // ssh admission policy off presence/a2a/coord/inference is
+                        // ssh admission policy off presence/stoa/coord/inference is
                         // that their lists stay EMPTY — not the clause's own
                         // `ConnKind::Ssh` conjunct, which is unreachable
                         // belt-and-braces while this guard holds. Enforced here,
@@ -3566,7 +3566,7 @@ impl SupervisorCore {
                     .endpoint_of(&peer_device_uuid);
                 match audience {
                     None => {
-                        let _ = reply.send(Err(A2aCallError::UnknownPeer(peer_device_uuid)));
+                        let _ = reply.send(Err(MeshCallError::UnknownPeer(peer_device_uuid)));
                     }
                     Some(audience) => {
                         let cached = self.live_dialed_agent(audience).map(|(_, conn)| conn);
@@ -3728,7 +3728,7 @@ impl SupervisorCore {
                 // and the ssh landmine's lesson applied from birth. The
                 // clause only fires on a connection with a non-empty
                 // `served_keys`, so what actually keeps agent retention
-                // policy off presence/a2a/coord/inference/ssh is that their
+                // policy off presence/stoa/coord/inference/ssh is that their
                 // lists stay EMPTY. Enforced HERE, at the one place the list
                 // can be written, rather than left to the sender:
                 // `serve_agent_conn` is the only current sender, and "the
@@ -4126,20 +4126,20 @@ impl SupervisorCore {
         }
     }
 
-    /// The outbound a2a leg's loop half (byzantion/3.2): refuse without a
+    /// The outbound stoa leg's loop half (byzantion/3.2): refuse without a
     /// capability key (naming the keyfile — the phase-3 rider), resolve
     /// issuer + audience against the CURRENT installed set (the caller names
     /// a stable device UUID; the cert binds the endpoint to dial), mint the
     /// envelope HERE (the key never leaves the loop), then spawn the
     /// dial/round-trip leg so the loop never blocks on the network.
-    fn handle_a2a_call(
+    fn handle_stoa_call(
         &mut self,
         peer_device_uuid: String,
         grant_payload: Vec<u8>,
         on_behalf_of: String,
         ttl_secs: u64,
-        op: a2a_request::Op,
-        reply: oneshot::Sender<Result<a2a_response::Body, A2aCallError>>,
+        op: stoa_request::Op,
+        reply: oneshot::Sender<Result<stoa_response::Body, MeshCallError>>,
     ) {
         let (envelope, audience_endpoint, relay_url, hints) =
             match self.mint_for_peer(&peer_device_uuid, grant_payload, on_behalf_of, ttl_secs) {
@@ -4149,11 +4149,11 @@ impl SupervisorCore {
                     return;
                 }
             };
-        let frame = A2aRequest {
+        let frame = StoaRequest {
             envelope: Some(envelope),
             op: Some(op),
         };
-        self.tasks.spawn(a2a::call(
+        self.tasks.spawn(stoa::call(
             self.transport.clone(),
             audience_endpoint,
             relay_url,
@@ -4175,9 +4175,9 @@ impl SupervisorCore {
         grant_payload: Vec<u8>,
         on_behalf_of: String,
         ttl_secs: u64,
-    ) -> Result<(CapabilityEnvelope, MeshId, Option<String>, Vec<SocketAddr>), A2aCallError> {
+    ) -> Result<(CapabilityEnvelope, MeshId, Option<String>, Vec<SocketAddr>), MeshCallError> {
         let Some(key) = &self.capability_key else {
-            return Err(A2aCallError::NoCapabilityKey {
+            return Err(MeshCallError::NoCapabilityKey {
                 path: self.capability_key_path.clone(),
             });
         };
@@ -4187,10 +4187,10 @@ impl SupervisorCore {
                 .read()
                 .unwrap_or_else(PoisonError::into_inner);
             let Some(audience_endpoint) = set.endpoint_of(peer_device_uuid) else {
-                return Err(A2aCallError::UnknownPeer(peer_device_uuid.to_string()));
+                return Err(MeshCallError::UnknownPeer(peer_device_uuid.to_string()));
             };
             let Some(issuer) = set.device_uuid_of(&self.local_id) else {
-                return Err(A2aCallError::SelfNotInSet);
+                return Err(MeshCallError::SelfNotInSet);
             };
             (audience_endpoint, issuer.to_string())
         };
@@ -4206,7 +4206,7 @@ impl SupervisorCore {
             expires_at_unix: now + ttl_secs,
             on_behalf_of_session: on_behalf_of,
         };
-        let envelope = mint_envelope(key, payload).map_err(|e| A2aCallError::Mint(e.reason()))?;
+        let envelope = mint_envelope(key, payload).map_err(|e| MeshCallError::Mint(e.reason()))?;
         let (relay_url, hints) = self.address_for_peer(audience_endpoint);
         Ok((envelope, audience_endpoint, relay_url, hints))
     }
@@ -4217,7 +4217,7 @@ impl SupervisorCore {
     /// hints/relay), else the directory's advisory relay URL. No path is
     /// also fine — iroh discovery may still connect; failures surface as
     /// Unreachable. Every caller passes through the ceiling chokepoint here
-    /// (byzantion/5.3) — a2a, inference, and ssh dials share this
+    /// (byzantion/5.3) — stoa, inference, and ssh dials share this
     /// resolution.
     fn address_for_peer(&mut self, audience_endpoint: MeshId) -> (Option<String>, Vec<SocketAddr>) {
         let (relay_url, hints) = match self.static_peers.iter().find(|p| p.id == audience_endpoint)
@@ -4528,7 +4528,7 @@ impl SupervisorCore {
 
     /// Recompute the peer's derived presence and log `presence_changed` if it
     /// moved. `reason` is the observation that triggered the recompute.
-    /// Presence derives from PRESENCE connections only (byzantion/3.2): a2a
+    /// Presence derives from PRESENCE connections only (byzantion/3.2): stoa
     /// connections are request-scoped transport, never a liveness signal.
     fn emit_presence(&mut self, peer: MeshId, reason: &str) {
         let now = self
@@ -4755,7 +4755,7 @@ impl MeshSupervisor {
     ///    window — `RelayMode::Custom` via `RelayMap`, or `Disabled` when
     ///    none; never the n0 default);
     /// 5. bind the endpoint on [`PRESENCE_ALPN`] plus each service ALPN whose
-    ///    handler is configured (a2a, inference, coord, ssh — fail-closed;
+    ///    handler is configured (stoa, inference, coord, ssh — fail-closed;
     ///    [`SSH_ALPN`] is offered iff `[mesh].serve_ssh` resolved an
     ///    [`crate::ssh::SshHandler`]), with the
     ///    [`AdmissionHook`](proxenos_ipc::AdmissionHook) over the ONE shared
@@ -4786,7 +4786,7 @@ impl MeshSupervisor {
             None => tracing::info!(
                 target: "mesh",
                 path = %cfg.capability_key_path.display(),
-                "no capability key; outbound a2a (byzantion/3.2) will refuse \
+                "no capability key; outbound stoa (byzantion/3.2) will refuse \
                  until one is provisioned"
             ),
         }
@@ -4945,13 +4945,13 @@ impl MeshSupervisor {
             ))
         });
 
-        // Fail-closed a2a binding (byzantion/3.2): the ALPN is offered iff a
-        // handler is configured — no handler, no a2a surface at all. The
+        // Fail-closed stoa binding (byzantion/3.2): the ALPN is offered iff a
+        // handler is configured — no handler, no stoa surface at all. The
         // inference ALPN (byzantion/4.3) and the coord ALPN (byzantion/5.4)
         // bind by the same rule.
         let mut alpns = vec![PRESENCE_ALPN.to_vec()];
-        if cfg.a2a_handler.is_some() {
-            alpns.push(A2A_ALPN.to_vec());
+        if cfg.stoa_handler.is_some() {
+            alpns.push(STOA_ALPN.to_vec());
         }
         if cfg.inference_handler.is_some() {
             alpns.push(INFERENCE_ALPN.to_vec());
@@ -4967,17 +4967,17 @@ impl MeshSupervisor {
         }
 
         // The self-published directory services (byzantion/2.1 →
-        // byzantion/5.4): `presence` always; `a2a` iff the handler is
+        // byzantion/5.4): `presence` always; `stoa` iff the handler is
         // configured (advisory reachability only, never authorization);
-        // `inference` iff configured AND the a2a handler exists (the flag
-        // names an op served over a2a — publishing it handler-less would be
+        // `inference` iff configured AND the stoa handler exists (the flag
+        // names an op served over stoa — publishing it handler-less would be
         // an honest-signal violation, byzantion/4.2); `coord` iff this seat
         // serves the embedded coordinator (published AND consumed — derived
         // coordinator polling). The `ssh` and `agent` tenants publish
         // nothing (`a_seat_serving_the_agent_tenant_publishes_no_agent_service`).
         let mut services = vec![crate::PRESENCE_SERVICE.to_string()];
-        if cfg.a2a_handler.is_some() {
-            services.push(crate::A2A_SERVICE.to_string());
+        if cfg.stoa_handler.is_some() {
+            services.push(crate::STOA_SERVICE.to_string());
             if cfg.advertise_inference {
                 services.push(crate::INFERENCE_SERVICE.to_string());
             }
@@ -5038,7 +5038,7 @@ impl MeshSupervisor {
             stripped_hint_warned: HashSet::new(),
             rejection_throttle,
             events: cfg.events,
-            a2a_handler: cfg.a2a_handler,
+            stoa_handler: cfg.stoa_handler,
             inference_handler: cfg.inference_handler,
             ssh_handler: cfg.ssh_handler,
             agent_handler: cfg.agent_handler,
@@ -5113,19 +5113,19 @@ impl MeshSupervisor {
         self.core.capability_key.as_ref()
     }
 
-    /// The outbound a2a handle (byzantion/3.2): a clonable sender into the
+    /// The outbound stoa handle (byzantion/3.2): a clonable sender into the
     /// supervisor loop, obtained between [`start`](Self::start) and
     /// [`run`](Self::run) — the daemon wires it into its dispatch seam.
     /// Calls refuse cleanly once the loop stops.
-    pub fn a2a_client(&self) -> crate::a2a::A2aClient {
-        crate::a2a::A2aClient {
+    pub fn stoa_client(&self) -> crate::stoa::StoaClient {
+        crate::stoa::StoaClient {
             tx: self.core.tx.clone(),
         }
     }
 
     /// The peer-status handle (byzantion/4.2): the fleet puller's window
     /// into presence/RTT/directory state, obtained like
-    /// [`a2a_client`](Self::a2a_client) — loop-owned data leaves only as
+    /// [`stoa_client`](Self::stoa_client) — loop-owned data leaves only as
     /// point-in-time [`PeerStatus`] snapshots.
     pub fn peer_status_client(&self) -> PeerStatusClient {
         PeerStatusClient {
@@ -5135,7 +5135,7 @@ impl MeshSupervisor {
 
     /// The mesh-status handle (byzantion/6.1, ADR 0021): the tag-98 read's
     /// window into the seat's own mesh state, obtained like
-    /// [`a2a_client`](Self::a2a_client) — loop-owned data leaves only as a
+    /// [`stoa_client`](Self::stoa_client) — loop-owned data leaves only as a
     /// point-in-time report.
     pub fn mesh_status_client(&self) -> MeshStatusClient {
         MeshStatusClient {
@@ -5190,7 +5190,7 @@ impl MeshSupervisor {
 
     /// The outbound inference handle (byzantion/4.3): the daemon's mesh
     /// dialer wires it into the endpoint's divert seam, obtained like
-    /// [`a2a_client`](Self::a2a_client). The loop owns the mint and the
+    /// [`stoa_client`](Self::stoa_client). The loop owns the mint and the
     /// dial; the byte pump runs on the caller's task.
     pub fn inference_client(&self) -> crate::inference::InferenceClient {
         crate::inference::InferenceClient {
@@ -5211,7 +5211,7 @@ impl MeshSupervisor {
 
     /// The outbound ssh handle (gortyn/2.1 P2-2): the daemon's `SshDialer`
     /// seam wires it into the kernel's OnceLock, obtained like
-    /// [`a2a_client`](Self::a2a_client). The loop owns membership + address
+    /// [`stoa_client`](Self::stoa_client). The loop owns membership + address
     /// resolution and the dial (NO mint — admission authority is the
     /// target's); the byte pump runs on the caller's task.
     pub fn ssh_client(&self) -> crate::ssh::SshClient {
@@ -5650,7 +5650,7 @@ mod tests {
             lan_discovery: false,
             loopback_only: true,
             events: None,
-            a2a_handler: None,
+            stoa_handler: None,
             inference_handler: None,
             ssh_handler: None,
             agent_handler: None,
@@ -5795,20 +5795,20 @@ mod tests {
     }
 
     #[async_trait::async_trait]
-    impl crate::a2a::A2aHandler for StubHandler {
+    impl crate::stoa::StoaHandler for StubHandler {
         async fn handle(
             &self,
             peer: MeshId,
             set: AuthorizedSet,
-            request: crate::a2a::A2aRequest,
-        ) -> crate::a2a::A2aResponse {
+            request: crate::stoa::StoaRequest,
+        ) -> crate::stoa::StoaResponse {
             self.seen
                 .lock()
                 .unwrap()
                 .push((peer, set.epoch(), request.envelope.is_some()));
-            crate::a2a::A2aResponse {
-                body: Some(crate::a2a::a2a_response::Body::Refused(
-                    crate::a2a::A2aRefused {
+            crate::stoa::StoaResponse {
+                body: Some(crate::stoa::stoa_response::Body::Refused(
+                    crate::stoa::StoaRefused {
                         reason: "stub".into(),
                     },
                 )),
@@ -5817,10 +5817,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a2a_alpn_bound_iff_handler_configured_and_presence_unaffected() {
+    async fn stoa_alpn_bound_iff_handler_configured_and_presence_unaffected() {
         // Fail-closed binding (byzantion/3.2): no handler => the ALPN is not
-        // offered and an a2a dial cannot connect; with a handler, a member
-        // peer round-trips a request stream — and the a2a connection never
+        // offered and an stoa dial cannot connect; with a handler, a member
+        // peer round-trips a request stream — and the stoa connection never
         // moves presence (it is transport, not liveness).
         let dir = custody_tempdir();
         let id_s = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
@@ -5855,21 +5855,21 @@ mod tests {
         let s_hints = sup.bound_sockets();
         let token = CancellationToken::new();
         let run = tokio::spawn(sup.run(token.clone()));
-        let refused = tokio::time::timeout(PATIENCE, p.dial(id_s, &s_hints, A2A_ALPN)).await;
+        let refused = tokio::time::timeout(PATIENCE, p.dial(id_s, &s_hints, STOA_ALPN)).await;
         assert!(
             matches!(refused, Ok(Err(_))),
-            "a2a dial without a configured handler must be refused"
+            "stoa dial without a configured handler must be refused"
         );
         token.cancel();
         run.await.unwrap();
 
         // With a handler: the round trip works, the handler sees the
         // TLS-verified peer + the CURRENT set + the envelope, and no
-        // presence event fires for the a2a-only peer.
+        // presence event fires for the stoa-only peer.
         let handler = StubHandler::new();
         let mut cfg = config(&paths, inert_keepalive(), vec![]);
         cfg.transport_key_path = dir.path().join("mesh2/transport.key");
-        cfg.a2a_handler = Some(handler.clone());
+        cfg.stoa_handler = Some(handler.clone());
         let (mut tap2, sup) = start_tapped(cfg).await;
         let id_s2 = sup.local_id();
         // dev-s2's cert: re-sign the world at epoch 2 including it (fresh
@@ -5896,36 +5896,36 @@ mod tests {
             matches!(e, TapEvent::SnapshotInstalled { epoch: 2, .. })
         })
         .await;
-        let conn = tokio::time::timeout(PATIENCE, p.dial(id_s2, &s_hints, A2A_ALPN))
+        let conn = tokio::time::timeout(PATIENCE, p.dial(id_s2, &s_hints, STOA_ALPN))
             .await
-            .expect("a2a dial timed out")
-            .expect("a2a dial with a configured handler must be admitted");
+            .expect("stoa dial timed out")
+            .expect("stoa dial with a configured handler must be admitted");
         let mut stream = conn.open_stream().await.unwrap();
-        let request = crate::a2a::A2aRequest {
+        let request = crate::stoa::StoaRequest {
             envelope: Some(proxenos_mesh_cert::CapabilityEnvelope {
                 payload: vec![1],
                 sig: vec![2],
             }),
-            op: Some(a2a_request::Op::QueryAudit(
+            op: Some(stoa_request::Op::QueryAudit(
                 proxenos_proto::ipc::QueryAuditLogRequest::default(),
             )),
         };
         crate::coord::write_frame(&mut stream, &request)
             .await
             .unwrap();
-        let response: crate::a2a::A2aResponse =
+        let response: crate::stoa::StoaResponse =
             tokio::time::timeout(PATIENCE, crate::coord::read_frame(&mut stream))
                 .await
-                .expect("a2a response timed out")
+                .expect("stoa response timed out")
                 .unwrap();
         match response.body {
-            Some(crate::a2a::a2a_response::Body::Refused(r)) => assert_eq!(r.reason, "stub"),
+            Some(crate::stoa::stoa_response::Body::Refused(r)) => assert_eq!(r.reason, "stub"),
             other => panic!("expected the stub refusal, got {other:?}"),
         }
         let seen = handler.seen.lock().unwrap().clone();
         assert_eq!(seen, vec![(id_p, 2, true)]);
 
-        // The a2a connection registered (sweep coverage) but never fed
+        // The stoa connection registered (sweep coverage) but never fed
         // presence: drain the tap and assert no presence event for dev-p.
         drop(conn);
         token.cancel();
@@ -5935,14 +5935,14 @@ mod tests {
             match ev {
                 TapEvent::Registered { peer, .. } if peer == id_p => saw_registered = true,
                 TapEvent::Presence { peer, .. } => {
-                    assert_ne!(peer, id_p, "an a2a connection must never move presence");
+                    assert_ne!(peer, id_p, "an stoa connection must never move presence");
                 }
                 _ => {}
             }
         }
         assert!(
             saw_registered,
-            "the a2a connection must register (sweep coverage)"
+            "the stoa connection must register (sweep coverage)"
         );
         let _ = tap.try_recv();
     }
@@ -5957,7 +5957,7 @@ mod tests {
     #[test]
     fn alpn_registry_literals_are_frozen() {
         assert_eq!(PRESENCE_ALPN, b"proxenos/presence/1".as_slice());
-        assert_eq!(A2A_ALPN, b"proxenos/a2a/1".as_slice());
+        assert_eq!(STOA_ALPN, b"proxenos/stoa/1".as_slice());
         assert_eq!(INFERENCE_ALPN, b"proxenos/inference/1".as_slice());
         assert_eq!(COORD_ALPN, b"proxenos/coord/1".as_slice());
         assert_eq!(SSH_ALPN, b"proxenos/ssh/1".as_slice());
@@ -6031,7 +6031,7 @@ mod tests {
         // bound", which a mis-conditioned ssh push also satisfies; with all
         // three conditions true, a push mis-gated on ANY of them is caught.
         let mut cfg = config(&paths, inert_keepalive(), vec![]);
-        cfg.a2a_handler = Some(StubHandler::new());
+        cfg.stoa_handler = Some(StubHandler::new());
         cfg.inference_handler = Some(Arc::new(StubInference));
         cfg.serve_coordinator = true;
         let (_tap, sup) = start_tapped(cfg).await;
@@ -6050,7 +6050,7 @@ mod tests {
         // supervisor's blanket answer to every dial, and no service
         // condition can be the one an ssh push was wrongly gated on.
         for (alpn, what) in [
-            (A2A_ALPN, "a2a"),
+            (STOA_ALPN, "stoa"),
             (INFERENCE_ALPN, "inference"),
             (COORD_ALPN, "coord"),
         ] {
@@ -6120,9 +6120,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sweep_kills_inflight_a2a_conn_on_epoch_advance() {
-        // The epoch sweep covers a2a connections like any other: a revoked
-        // peer's held-open a2a connection dies on the next poll tick with
+    async fn sweep_kills_inflight_stoa_conn_on_epoch_advance() {
+        // The epoch sweep covers stoa connections like any other: a revoked
+        // peer's held-open stoa connection dies on the next poll tick with
         // the revoked close code.
         let dir = custody_tempdir();
         let id_s = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
@@ -6155,19 +6155,19 @@ mod tests {
         );
 
         let mut cfg = config(&paths, inert_keepalive(), vec![]);
-        cfg.a2a_handler = Some(StubHandler::new());
+        cfg.stoa_handler = Some(StubHandler::new());
         let (mut tap, sup) = start_tapped(cfg).await;
         let s_hints = sup.bound_sockets();
         let token = CancellationToken::new();
         let run = tokio::spawn(sup.run(token.clone()));
 
-        let conn = tokio::time::timeout(PATIENCE, p.dial(id_s, &s_hints, A2A_ALPN))
+        let conn = tokio::time::timeout(PATIENCE, p.dial(id_s, &s_hints, STOA_ALPN))
             .await
-            .expect("a2a dial timed out")
-            .expect("member a2a dial must be admitted");
+            .expect("stoa dial timed out")
+            .expect("member stoa dial must be admitted");
         await_tap(
             &mut tap,
-            "a2a registered",
+            "stoa registered",
             |e| matches!(e, TapEvent::Registered { peer, .. } if *peer == id_p),
         )
         .await;
@@ -6176,7 +6176,7 @@ mod tests {
         std::fs::write(&paths.snapshot, &snap2).unwrap();
         let cause = tokio::time::timeout(PATIENCE, conn.closed())
             .await
-            .expect("the sweep must close the in-flight a2a connection");
+            .expect("the sweep must close the in-flight stoa connection");
         match cause {
             CloseCause::Peer { code, .. } => assert_eq!(code, u64::from(crate::CLOSE_REVOKED)),
             other => panic!("expected the revoked close, got {other:?}"),
@@ -6186,7 +6186,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn outbound_a2a_call_refuses_keyless_then_round_trips() {
+    async fn outbound_stoa_call_refuses_keyless_then_round_trips() {
         // The outbound arm's postures, end to end at the mesh layer:
         // keyless => NoCapabilityKey naming the keyfile (the phase-3 rider);
         // self-not-in-set => SelfNotInSet; unknown peer => UnknownPeer;
@@ -6219,13 +6219,13 @@ mod tests {
         );
         let paths = write_paths(dir.path(), &root, &snap1);
 
-        // The raw seam peer serves a canned a2a result and reports what the
+        // The raw seam peer serves a canned stoa result and reports what the
         // request frame carried.
         let full_set = Arc::new(RwLock::new(set_from(&snap2, &root.root_public_sec1())));
         let p = Arc::new(
             IrohTransport::bind_local(
                 sk_p,
-                vec![PRESENCE_ALPN.to_vec(), A2A_ALPN.to_vec()],
+                vec![PRESENCE_ALPN.to_vec(), STOA_ALPN.to_vec()],
                 AdmissionHook::new(full_set),
             )
             .await
@@ -6237,21 +6237,21 @@ mod tests {
             tokio::spawn(async move {
                 let mut held = vec![];
                 while let Ok(conn) = p.accept().await {
-                    if conn.alpn() != A2A_ALPN {
+                    if conn.alpn() != STOA_ALPN {
                         held.push(conn); // hold presence redials open, inert
                         continue;
                     }
                     let mut stream = conn.accept_stream().await.unwrap();
-                    let req: crate::a2a::A2aRequest =
+                    let req: crate::stoa::StoaRequest =
                         crate::coord::read_frame(&mut stream).await.unwrap();
                     let payload = proxenos_mesh_cert::CapabilityEnvelopePayload::decode(
                         req.envelope.as_ref().unwrap().payload.as_slice(),
                     )
                     .unwrap();
                     let _ = seen_tx.send(payload);
-                    let resp = crate::a2a::A2aResponse {
-                        body: Some(crate::a2a::a2a_response::Body::QueryAudit(
-                            crate::a2a::A2aQueryAuditResult {
+                    let resp = crate::stoa::StoaResponse {
+                        body: Some(crate::stoa::stoa_response::Body::QueryAudit(
+                            crate::stoa::StoaQueryAuditResult {
                                 origin_device_uuid: "00000000-0000-4000-8000-0000000000d3".into(),
                                 response: Some(
                                     proxenos_proto::ipc::QueryAuditLogResponse::default(),
@@ -6274,7 +6274,7 @@ mod tests {
         let cap_path = paths.key.with_file_name("capability.key");
         let cfg = config(&paths, inert_keepalive(), static_p.clone());
         let sup = MeshSupervisor::start(cfg).await.unwrap();
-        let client = sup.a2a_client();
+        let client = sup.stoa_client();
         let token = CancellationToken::new();
         let run = tokio::spawn(sup.run(token.clone()));
         let err = client
@@ -6287,7 +6287,7 @@ mod tests {
             .await
             .unwrap_err();
         match err {
-            crate::a2a::A2aCallError::NoCapabilityKey { path } => assert_eq!(path, cap_path),
+            crate::stoa::MeshCallError::NoCapabilityKey { path } => assert_eq!(path, cap_path),
             other => panic!("expected NoCapabilityKey, got {other:?}"),
         }
         token.cancel();
@@ -6304,7 +6304,7 @@ mod tests {
         #[cfg(windows)]
         proxenos_ipc::set_owner_only_acl(&cap_path).unwrap();
         let (mut tap, sup) = start_tapped(config(&paths, inert_keepalive(), static_p)).await;
-        let client = sup.a2a_client();
+        let client = sup.stoa_client();
         let token = CancellationToken::new();
         let run = tokio::spawn(sup.run(token.clone()));
         let err = client
@@ -6317,7 +6317,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            matches!(err, crate::a2a::A2aCallError::SelfNotInSet),
+            matches!(err, crate::stoa::MeshCallError::SelfNotInSet),
             "issuer outside its own set must refuse: {err:?}"
         );
 
@@ -6336,7 +6336,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(matches!(err, crate::a2a::A2aCallError::UnknownPeer(_)));
+        assert!(matches!(err, crate::stoa::MeshCallError::UnknownPeer(_)));
 
         let result = tokio::time::timeout(
             PATIENCE,
@@ -6348,7 +6348,7 @@ mod tests {
             ),
         )
         .await
-        .expect("outbound a2a call timed out")
+        .expect("outbound stoa call timed out")
         .expect("the provisioned two-member call must succeed");
         assert_eq!(
             result.origin_device_uuid,
@@ -7014,7 +7014,7 @@ mod tests {
             stripped_hint_warned: HashSet::new(),
             rejection_throttle: Mutex::new(RejectionThrottle::default()),
             events: None,
-            a2a_handler: None,
+            stoa_handler: None,
             inference_handler: None,
             ssh_handler: None,
             agent_handler: None,
@@ -7148,7 +7148,7 @@ mod tests {
             stripped_hint_warned: HashSet::new(),
             rejection_throttle: Mutex::new(RejectionThrottle::default()),
             events: None,
-            a2a_handler: None,
+            stoa_handler: None,
             inference_handler: None,
             ssh_handler: None,
             agent_handler: None,
@@ -7736,7 +7736,7 @@ mod tests {
     /// meant that narrowing `relay_selection` or de-authorizing a region while
     /// that relay was gated left the trigger armed for the process lifetime —
     /// and every daily voucher rotation then dropped every live QUIC
-    /// connection (presence, a2a, in-flight mesh inference) on a seat where
+    /// connection (presence, stoa, in-flight mesh inference) on a seat where
     /// nothing was refusing anything.
     ///
     /// Two arms, and the second is why the predicate is the fix rather than
@@ -8365,7 +8365,7 @@ mod tests {
         accept_b.abort();
     }
 
-    /// The second composition site (a2a + inference share `mint_for_peer`):
+    /// The second composition site (stoa + inference share `mint_for_peer`):
     /// an out-of-ceiling directory hint strips at mint resolution — once
     /// per (peer, epoch) — and an in-ceiling hint passes through verbatim.
     #[tokio::test]
@@ -8426,7 +8426,7 @@ mod tests {
             stripped_hint_warned: HashSet::new(),
             rejection_throttle: Mutex::new(RejectionThrottle::default()),
             events: None,
-            a2a_handler: None,
+            stoa_handler: None,
             inference_handler: None,
             ssh_handler: None,
             agent_handler: None,
@@ -8568,7 +8568,7 @@ mod tests {
             stripped_hint_warned: HashSet::new(),
             rejection_throttle: Mutex::new(RejectionThrottle::default()),
             events: None,
-            a2a_handler: None,
+            stoa_handler: None,
             inference_handler: None,
             ssh_handler: None,
             agent_handler: None,
@@ -8599,12 +8599,12 @@ mod tests {
             },
         );
         core.register(Arc::new(d_conn), Direction::TheyDialed);
-        // dev-e: an a2a-only connection — transport, never a liveness signal.
+        // dev-e: an stoa-only connection — transport, never a liveness signal.
         let e_entry = SupervisedConn {
             id: 100,
             conn: Arc::new(StubConn::new(id_e)),
             direction: Direction::TheyDialed,
-            kind: ConnKind::A2a,
+            kind: ConnKind::Stoa,
             machine: ConnMachine::new(core.thresholds()),
             admitted_services: Vec::new(),
             served_keys: Vec::new(),
@@ -8657,7 +8657,7 @@ mod tests {
         assert!(d.advertises_inference);
         let e = &statuses[1];
         assert_eq!(e.device_uuid, "00000000-0000-4000-8000-0000000000de");
-        assert!(!e.present, "a2a conns never feed presence");
+        assert!(!e.present, "stoa conns never feed presence");
         assert!(!e.advertises_inference);
 
         // Degraded (missed pings under the gone threshold) still presents.
@@ -8818,7 +8818,7 @@ mod tests {
             stripped_hint_warned: HashSet::new(),
             rejection_throttle: Mutex::new(RejectionThrottle::default()),
             events: None,
-            a2a_handler: None,
+            stoa_handler: None,
             inference_handler: None,
             ssh_handler: None,
             agent_handler: None,
@@ -9914,7 +9914,7 @@ mod tests {
             entitlement_refresh: None,
             stripped_hint_warned: HashSet::new(),
             events,
-            a2a_handler: None,
+            stoa_handler: None,
             inference_handler: None,
             ssh_handler: None,
             agent_handler: None,
@@ -10561,7 +10561,7 @@ mod tests {
     }
 
     /// register()'s coord routing (byzantion/5.4): serving-off closes
-    /// `coord-not-served` (fail closed, the a2a idiom); serving-on registers
+    /// `coord-not-served` (fail closed, the stoa idiom); serving-on registers
     /// `ConnKind::Coord` and the epoch sweep covers it like everything
     /// else; the unknown-ALPN arm is unchanged.
     #[tokio::test]
@@ -10691,7 +10691,7 @@ mod tests {
     /// the routing arm.
     ///
     /// The handler-OFF leg is the load-bearing half, and it runs against a
-    /// supervisor with EVERY other conditional service ON — a2a, inference,
+    /// supervisor with EVERY other conditional service ON — stoa, inference,
     /// coord and ssh — so a refusal cannot be "this supervisor refuses
     /// everything", and an offer mis-gated on any OTHER service's condition
     /// is caught. The serving-on leg is a second supervisor, because the
@@ -10715,7 +10715,7 @@ mod tests {
 
         // ---- leg 1: NO agent handler, every other service ON.
         let mut cfg = config(&paths, inert_keepalive(), vec![]);
-        cfg.a2a_handler = Some(StubHandler::new());
+        cfg.stoa_handler = Some(StubHandler::new());
         cfg.inference_handler = Some(Arc::new(StubInference));
         cfg.ssh_handler = Some(Arc::new(StubSsh {
             admit: false,
@@ -10790,6 +10790,77 @@ mod tests {
         let _ = tokio::time::timeout(Duration::from_secs(10), on_run).await;
     }
 
+    /// stoa (owed release-readiness t13/104): no seat offers the fleet
+    /// operations' former ALPN. A dial on the literal `proxenos/a2a/1` fails at
+    /// ALPN negotiation, before any frame, against a supervisor with EVERY
+    /// conditional service ON, so the refusal is the literal's and not a
+    /// supervisor that refuses everything. Spelled as a literal because no
+    /// constant names it any more.
+    #[tokio::test]
+    async fn a_seat_refuses_the_unbound_a2a_literal() {
+        let dir = custody_tempdir();
+        let id_s = load_or_create_transport_key(&dir.path().join("mesh/transport.key"))
+            .unwrap()
+            .endpoint_id();
+        let root = MeshRoot::generate();
+        let sk_c = random_secret();
+        let id_c = *sk_c.public().as_bytes();
+        let members = [
+            (id_s, "00000000-0000-4000-8000-0000000000b7"),
+            (id_c, "00000000-0000-4000-8000-0000000000b8"),
+        ];
+        let snapshot = snapshot_bytes(&root, 1, &members, &[]);
+        let paths = write_paths(dir.path(), &root, &snapshot);
+        let authorized = Arc::new(RwLock::new(set_from(&snapshot, &root.root_public_sec1())));
+
+        let mut cfg = config(&paths, inert_keepalive(), vec![]);
+        cfg.stoa_handler = Some(StubHandler::new());
+        cfg.inference_handler = Some(Arc::new(StubInference));
+        cfg.ssh_handler = Some(Arc::new(StubSsh {
+            admit: false,
+            retain: true,
+        }));
+        cfg.serve_coordinator = true;
+        cfg.agent_handler = Some(StubAgent::retaining(&[]));
+        let sup = MeshSupervisor::start(cfg).await.unwrap();
+        let hints = sup.bound_sockets();
+        let id = sup.local_id();
+        let shutdown = CancellationToken::new();
+        let run = tokio::spawn(sup.run(shutdown.clone()));
+
+        let client = IrohTransport::bind_local(
+            sk_c,
+            vec![PRESENCE_ALPN.to_vec()],
+            AdmissionHook::new(authorized),
+        )
+        .await
+        .unwrap();
+        // Liveness first: the seat serves stoa to this member, so the refusal
+        // below is not an accept loop that was not yet polled.
+        let served = tokio::time::timeout(
+            Duration::from_secs(10),
+            client.dial(id, &hints, crate::STOA_ALPN),
+        )
+        .await
+        .expect("the dial must not hang");
+        assert!(served.is_ok(), "the seat serves stoa to a member");
+        drop(served);
+
+        let refused = tokio::time::timeout(
+            Duration::from_secs(10),
+            client.dial(id, &hints, b"proxenos/a2a/1"),
+        )
+        .await
+        .expect("the dial must not hang");
+        assert!(
+            refused.is_err(),
+            "proxenos/a2a/1 must be refused at negotiation: {:?}",
+            refused.map(|c| c.alpn())
+        );
+        shutdown.cancel();
+        let _ = tokio::time::timeout(Duration::from_secs(10), run).await;
+    }
+
     /// gortyn/4.1 P4-1 + P4-7: `register()`'s agent routing. Serving OFF
     /// refuses the INBOUND leg `agent-not-served`; the OUTBOUND leg
     /// registers `Serving::Nothing` regardless of the handler (the
@@ -10842,7 +10913,7 @@ mod tests {
         // future/0140): the agent arm's refusal cannot then be "this core
         // refuses everything", and an arm mis-gated on another service's
         // handler registers instead of refusing.
-        core.a2a_handler = Some(StubHandler::new());
+        core.stoa_handler = Some(StubHandler::new());
         core.inference_handler = Some(Arc::new(StubInference));
         core.ssh_handler = Some(Arc::new(StubSsh {
             admit: false,
@@ -11005,7 +11076,7 @@ mod tests {
                 .installed()
         );
         core.agent_handler = Some(StubAgent::retaining(&[]));
-        core.a2a_handler = Some(StubHandler::new());
+        core.stoa_handler = Some(StubHandler::new());
         core.inference_handler = Some(Arc::new(StubInference));
         core.ssh_handler = Some(Arc::new(StubSsh {
             admit: false,
@@ -11019,7 +11090,7 @@ mod tests {
 
         let table: [(&[u8], ConnKind); 6] = [
             (b"proxenos/presence/1", ConnKind::Presence),
-            (b"proxenos/a2a/1", ConnKind::A2a),
+            (b"proxenos/stoa/1", ConnKind::Stoa),
             (b"proxenos/inference/1", ConnKind::Inference),
             (b"proxenos/coord/1", ConnKind::Coord),
             (b"proxenos/ssh/1", ConnKind::Ssh),
@@ -11042,6 +11113,20 @@ mod tests {
                 "{name}: the wire literal routes to its frozen kind"
             );
         }
+
+        // stoa (owed t13/104): the fleet operations' former literal routes to
+        // NO kind. It reaches `register()` only if something offered it, and
+        // then it closes unread like any other unexpected ALPN.
+        let dropped = StubConn::with_alpn(id_d, b"proxenos/a2a/1");
+        assert!(
+            !core.register(Arc::new(dropped.clone()), Direction::TheyDialed),
+            "proxenos/a2a/1 must not register"
+        );
+        assert_eq!(
+            dropped.closes(),
+            vec![(CLOSE_PROTOCOL_ERROR, b"unexpected-alpn".to_vec())],
+            "proxenos/a2a/1 closes unread"
+        );
     }
 
     /// gortyn/4.6 review F-72: `proxenos/agent/1` publishes NO directory
@@ -11763,7 +11848,7 @@ mod tests {
     /// **The complementary assertion is the discriminating one** (the ssh
     /// clause's lesson, verbatim): every "the agent conn dies" assertion
     /// passes whether the clause is scoped or registry-wide. What catches an
-    /// unscoped clause is that the peer's live presence, a2a, coord,
+    /// unscoped clause is that the peer's live presence, stoa, coord,
     /// inference and SSH connections — including an ssh conn with a valid
     /// admission of its own — are still REGISTERED after the sweep.
     ///
@@ -11811,7 +11896,7 @@ mod tests {
             admit: false,
             retain: true,
         }));
-        core.a2a_handler = Some(StubHandler::new());
+        core.stoa_handler = Some(StubHandler::new());
         core.inference_handler = Some(Arc::new(StubInference));
         core.coord = Some(Arc::new(CoordServerState::new(
             root.root_public_sec1(),
@@ -11843,7 +11928,7 @@ mod tests {
         let mut others = Vec::new();
         for alpn in [
             PRESENCE_ALPN,
-            A2A_ALPN,
+            STOA_ALPN,
             INFERENCE_ALPN,
             COORD_ALPN,
             SSH_ALPN,
@@ -11896,7 +11981,7 @@ mod tests {
         );
         for kind in [
             ConnKind::Presence,
-            ConnKind::A2a,
+            ConnKind::Stoa,
             ConnKind::Inference,
             ConnKind::Coord,
             ConnKind::Ssh,
@@ -12959,7 +13044,7 @@ mod tests {
 
     /// **The landmine test** (gortyn/1.1). The grant-coverage sweep clause is
     /// scoped to `ConnKind::Ssh`; unscoped it applies `ssh-admission` policy
-    /// to EVERY connection kind, and presence/a2a/coord/inference are not
+    /// to EVERY connection kind, and presence/stoa/coord/inference are not
     /// grant-covered in the general case — so the blast radius is the whole
     /// mesh.
     ///
@@ -14305,7 +14390,7 @@ mod tests {
             .expect("the refusal is synchronous in the loop")
             .unwrap()
         {
-            Err(A2aCallError::UnknownPeer(uuid)) => {
+            Err(MeshCallError::UnknownPeer(uuid)) => {
                 assert_eq!(uuid, "00000000-0000-4000-8000-0000000000ee");
             }
             other => panic!("expected UnknownPeer, got {:?}", other.map(|_| ())),
@@ -14363,12 +14448,12 @@ mod tests {
             .expect("the dial leg answers within its first-frame bound")
             .unwrap()
         {
-            Err(A2aCallError::Unreachable(_)) => {}
+            Err(MeshCallError::Unreachable(_)) => {}
             other => panic!("expected Unreachable, got {:?}", other.map(|_| ())),
         }
     }
 
-    /// The THIRD composition site (gortyn/2.1 P2-2 — a2a/inference mint
+    /// The THIRD composition site (gortyn/2.1 P2-2 — stoa/inference mint
     /// resolution and now ssh dials share `address_for_peer`): an
     /// out-of-ceiling static-peer hint strips at the chokepoint on the ssh
     /// dial path, tap-observed. The strip itself is
@@ -16104,7 +16189,7 @@ mod tests {
                 coordinator_sessions: HashSet::new(),
                 redial: HashMap::new(),
                 events: None,
-                a2a_handler: None,
+                stoa_handler: None,
                 inference_handler: None,
                 ssh_handler: None,
                 agent_handler: None,
@@ -16467,7 +16552,7 @@ mod tests {
                 Exit::Refused => {
                     let got = client.serve_remote(request(exit)).await;
                     assert!(
-                        matches!(&got, Err(A2aCallError::Refused(r)) if r == "saturated"),
+                        matches!(&got, Err(MeshCallError::Refused(r)) if r == "saturated"),
                         "{got:?}"
                     );
                 }

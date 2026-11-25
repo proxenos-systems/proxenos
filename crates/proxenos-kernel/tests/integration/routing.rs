@@ -469,7 +469,7 @@ async fn dry_run_merges_the_fleet_view_when_opted_in() {
     assert!(
         h.kernel
             .fleet_view
-            .set(proxenos_kernel::a2a::FleetViewHandle {
+            .set(proxenos_kernel::stoa::FleetViewHandle {
                 view,
                 route_merge: true,
             })
@@ -573,7 +573,7 @@ async fn dry_run_applies_a_class_override_to_a_remote_only_model() {
     assert!(
         h.kernel
             .fleet_view
-            .set(proxenos_kernel::a2a::FleetViewHandle {
+            .set(proxenos_kernel::stoa::FleetViewHandle {
                 view,
                 route_merge: true,
             })

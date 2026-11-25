@@ -1,0 +1,27 @@
+| Id | Date | Decision |
+|---|---|---|
+| rr-stoa-agent1-retired-1 | 2026-11-25 | Operator: after the ssh-agent rename, `proxenos/agent/1` is retired: never bound again. The registry wording stays the operator's, by name. [§](#rr-stoa-agent1-retired-1--proxenosagent1-is-retired-after-the-rename) |
+| rr-stoa-batch1-1 | 2026-11-25 | Operator: approved by name the six registry rows in the mesh crate's two tables that the stoa move changes; the `proxenos/a2a/1` and `a2a` rows read unbound and record the move as a correction of a mis-implementation, with the registry still append-only. |
+| rr-stoa-cutover-window-1 | 2026-11-25 | Operator: the date of the stoa cutover sitting is picked once the stoa change has its merge clear; it is not the day of the grant re-issue sitting, and it is done before 2026-12-20. [§](#rr-stoa-cutover-window-1--the-cutover-sittings-date-is-picked-at-the-merge-clear) |
+| rr-stoa-naming-1 | 2026-11-25 | Operator: `docs/naming.md` gains no line for `stoa`; it covers the product name and the generation codenames, and names no component. |
+| rr-stoa-plan3-1 | 2026-11-25 | Arbiter: the stoa build proceeds on its plan v3 and two addenda (merge order and push pattern), provisionally until the review round: the shared outbound-call error type is renamed for the mesh as a whole and the rename of ssh-agent names stops at the mesh tenant's; a test pins that a retired audit kind is never written again; a test pins the outbound call's connection close; a seat also refuses the old ssh-agent name at negotiation; the prose sweep is a record text of this change, with a script-written hit list. |
+
+### rr-stoa-agent1-retired-1 — `proxenos/agent/1` is retired after the rename
+
+- **Date:** 2026-11-25
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The ssh-agent forwarding channel moves from `proxenos/agent/1` to `proxenos/ssh-agent/1`, and the registry is append-only. Is the old string retired (never bound again) or left unbound for later reuse, as `proxenos/a2a/1` is?
+- **Decision:** Retired: never bound again. A seat on an older build can then never reach a different protocol under that name. The wording of the registry entry comes to the operator by name with the build.
+- **Why:** The operator took the recommended option and gave no reason of their own.
+- **Supersedes:** none
+
+### rr-stoa-cutover-window-1 — the cutover sitting's date is picked at the merge clear
+
+- **Date:** 2026-11-25
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The stoa change ends in a cutover sitting the operator runs on every seat. When: which dates, given that the standing grants lapse on 2026-12-20 and a grant re-issue sitting is owed before then?
+- **Decision:** The date is picked once the change has its merge clear, because the merge date is not known yet. The sitting is not held on the day of the grant re-issue sitting, and it is done before 2026-12-20.
+- **Why:** The operator took the recommended option and gave no reason of their own.
+- **Supersedes:** none

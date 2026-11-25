@@ -29,8 +29,8 @@ use std::sync::Arc;
 
 use proxenos_audit::AuditLog;
 use proxenos_capabilities::CapabilityGrant;
-use proxenos_kernel::a2a::{A2A_OP_QUERY_POOLS, encode_delegated_grant};
-use proxenos_mesh::a2a::A2aClient;
+use proxenos_kernel::stoa::{STOA_OP_QUERY_POOLS, encode_delegated_grant};
+use proxenos_mesh::stoa::StoaClient;
 use proxenos_mesh::{PeerStatus, PeerStatusClient};
 use proxenos_pools::FleetView;
 use proxenos_pools::codec::{proto_to_cross_node_view, proto_to_pool};
@@ -38,7 +38,7 @@ use proxenos_proto::audit as audit_proto;
 
 pub(crate) struct FleetPuller {
     status: PeerStatusClient,
-    a2a: A2aClient,
+    stoa: StoaClient,
     view: Arc<FleetView>,
     audit: Arc<dyn AuditLog>,
     /// The per-(peer, boot) coalescing set for `mesh.a2a_requested
@@ -50,13 +50,13 @@ pub(crate) struct FleetPuller {
 impl FleetPuller {
     pub(crate) fn new(
         status: PeerStatusClient,
-        a2a: A2aClient,
+        stoa: StoaClient,
         view: Arc<FleetView>,
         audit: Arc<dyn AuditLog>,
     ) -> Self {
         Self {
             status,
-            a2a,
+            stoa,
             view,
             audit,
             requested: HashSet::new(),
@@ -101,7 +101,7 @@ impl FleetPuller {
         if !self.requested.contains(&peer.device_uuid) {
             let requested = audit_proto::MeshA2aRequestedPayload {
                 audience_device_uuid: peer.device_uuid.clone(),
-                op: A2A_OP_QUERY_POOLS.to_string(),
+                op: STOA_OP_QUERY_POOLS.to_string(),
             };
             self.audit
                 .append(proxenos_audit::build_event(
@@ -116,7 +116,7 @@ impl FleetPuller {
         let grant = encode_delegated_grant(&CapabilityGrant::PoolManage)
             .map_err(|e| format!("encode grant: {e}"))?;
         let reply = self
-            .a2a
+            .stoa
             .query_peer_pools(
                 peer.device_uuid.clone(),
                 grant,

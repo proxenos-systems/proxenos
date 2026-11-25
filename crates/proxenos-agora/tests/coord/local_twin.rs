@@ -665,7 +665,7 @@ async fn no_voucher_deny_reaches_the_seat_classifier() {
         lan_discovery: false,
         loopback_only: true,
         events: None,
-        a2a_handler: None,
+        stoa_handler: None,
         inference_handler: None,
         ssh_handler: None,
         // gortyn/4.1: `None` IS the inertness claim — no daemon
@@ -919,7 +919,7 @@ async fn voucher_refresh_rebinds_and_admits_live() {
         lan_discovery: false,
         loopback_only: true,
         events: None,
-        a2a_handler: None,
+        stoa_handler: None,
         inference_handler: None,
         ssh_handler: None,
         // gortyn/4.1: `None` IS the inertness claim — no daemon
@@ -1021,7 +1021,7 @@ async fn bootstrap_gate_reaches_the_wire_live() {
         lan_discovery: false,
         loopback_only: true,
         events: None,
-        a2a_handler: None,
+        stoa_handler: None,
         inference_handler: None,
         ssh_handler: None,
         // gortyn/4.1: `None` IS the inertness claim — no daemon
@@ -1226,7 +1226,7 @@ fn switch_seat_config(
         lan_discovery: false,
         loopback_only: true,
         events: None,
-        a2a_handler: None,
+        stoa_handler: None,
         inference_handler: None,
         ssh_handler: None,
         // gortyn/4.1: `None` IS the inertness claim — no daemon

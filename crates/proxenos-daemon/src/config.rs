@@ -228,7 +228,7 @@ pub struct MeshFileConfig {
     /// on macOS. See `mesh::LAN_DISCOVERY_DEFAULT` for the rationale.
     pub lan_discovery: Option<bool>,
     /// Serve fleet inference (byzantion/4.2). **Absent = OFF** (the
-    /// byte-identical-daemon default): `true` serves the `query_pools` a2a
+    /// byte-identical-daemon default): `true` serves the `query_pools` stoa
     /// op and self-publishes the `inference` directory flag (and, from 4.3,
     /// binds `proxenos/inference/1`). Because unknown keys refuse at
     /// startup, the fleet rollout is BINARY-BEFORE-CONFIG: deploy the 4.x

@@ -18,7 +18,7 @@
 //! **Why the kernel and not the daemon.** Three of the four consumers are
 //! daemon-side, but the installed-grants IPC read is a dispatch arm, and a
 //! daemon-resident plane would need a trait seam purely to be reachable from
-//! it. That seam would be ceremony: `a2a::MeshStatusSource` exists because the
+//! it. That seam would be ceremony: `stoa::MeshStatusSource` exists because the
 //! mesh-status report is assembled *inside the supervisor loop* over iroh-laden
 //! state the kernel must not name, and nothing here is like that —
 //! `proxenos-grants` has been a kernel runtime dep since Chunk B, and

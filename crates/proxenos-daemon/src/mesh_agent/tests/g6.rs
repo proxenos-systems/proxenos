@@ -241,7 +241,7 @@ impl G6 {
             lan_discovery: false,
             loopback_only: true,
             events: None,
-            a2a_handler: None,
+            stoa_handler: None,
             inference_handler: None,
             ssh_handler: None,
             agent_handler: Some(Arc::new(KernelAgentHandler::new(

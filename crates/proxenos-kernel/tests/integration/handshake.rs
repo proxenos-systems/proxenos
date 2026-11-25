@@ -1502,12 +1502,12 @@ struct StubDialer {
 }
 
 #[async_trait::async_trait]
-impl proxenos_kernel::a2a::PeerAuditDialer for StubDialer {
-    fn outbound_ready(&self) -> Result<(), proxenos_kernel::a2a::PeerAuditError> {
+impl proxenos_kernel::stoa::PeerAuditDialer for StubDialer {
+    fn outbound_ready(&self) -> Result<(), proxenos_kernel::stoa::PeerAuditError> {
         match &self.ready {
             Ok(()) => Ok(()),
             Err(path) => {
-                Err(proxenos_kernel::a2a::PeerAuditError::NoCapabilityKey { path: path.clone() })
+                Err(proxenos_kernel::stoa::PeerAuditError::NoCapabilityKey { path: path.clone() })
             }
         }
     }
@@ -1520,19 +1520,19 @@ impl proxenos_kernel::a2a::PeerAuditDialer for StubDialer {
         _since_sequence: Option<u64>,
         _limit: u32,
         _event_kind_filter: String,
-    ) -> Result<proxenos_kernel::a2a::PeerAuditReply, proxenos_kernel::a2a::PeerAuditError> {
+    ) -> Result<proxenos_kernel::stoa::PeerAuditReply, proxenos_kernel::stoa::PeerAuditError> {
         self.calls
             .lock()
             .unwrap()
             .push((peer_device_uuid.clone(), grant_payload, on_behalf_of));
         match peer_device_uuid.as_str() {
-            "dev-refuses" => Err(proxenos_kernel::a2a::PeerAuditError::Refused(
+            "dev-refuses" => Err(proxenos_kernel::stoa::PeerAuditError::Refused(
                 "insufficient_grant".to_string(),
             )),
-            "dev-unknown" => Err(proxenos_kernel::a2a::PeerAuditError::UnknownPeer(
+            "dev-unknown" => Err(proxenos_kernel::stoa::PeerAuditError::UnknownPeer(
                 peer_device_uuid,
             )),
-            _ => Ok(proxenos_kernel::a2a::PeerAuditReply {
+            _ => Ok(proxenos_kernel::stoa::PeerAuditReply {
                 origin_device_uuid: peer_device_uuid,
                 entries: vec![proto::AuditEntry {
                     id: "remote-1".to_string(),
@@ -1843,7 +1843,7 @@ async fn query_fleet_view_gates_and_renders_the_ram_view() {
     assert!(
         h.kernel
             .fleet_view
-            .set(proxenos_kernel::a2a::FleetViewHandle {
+            .set(proxenos_kernel::stoa::FleetViewHandle {
                 view,
                 route_merge: false,
             })
@@ -1956,12 +1956,12 @@ struct FakeMeshStatus {
 }
 
 #[async_trait::async_trait]
-impl proxenos_kernel::a2a::MeshStatusSource for FakeMeshStatus {
+impl proxenos_kernel::stoa::MeshStatusSource for FakeMeshStatus {
     async fn status(
         &self,
-    ) -> Result<proto::QueryMeshStatusResponse, proxenos_kernel::a2a::MeshStatusError> {
+    ) -> Result<proto::QueryMeshStatusResponse, proxenos_kernel::stoa::MeshStatusError> {
         if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(proxenos_kernel::a2a::MeshStatusError {
+            return Err(proxenos_kernel::stoa::MeshStatusError {
                 message: "the mesh supervisor stopped".to_string(),
             });
         }

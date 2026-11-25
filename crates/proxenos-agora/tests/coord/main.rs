@@ -911,10 +911,10 @@ async fn daemon_supervisor_full_loop_via_real_agora() {
         lan_discovery: false,
         loopback_only: true,
         events: None,
-        // Agora's supervisor half never serves a2a (fail-closed: no handler,
+        // Agora's supervisor half never serves stoa (fail-closed: no handler,
         // no ALPN — the byzantion/3.2 binding rule), and never fleet
         // inference either.
-        a2a_handler: None,
+        stoa_handler: None,
         inference_handler: None,
         ssh_handler: None,
         // gortyn/4.1: `None` IS the inertness claim — no daemon
@@ -1105,7 +1105,7 @@ async fn install_gate_parity_across_personas() {
         lan_discovery: false,
         loopback_only: true,
         events: Some(ev_tx),
-        a2a_handler: None,
+        stoa_handler: None,
         inference_handler: None,
         ssh_handler: None,
         // gortyn/4.1: `None` IS the inertness claim — no daemon
@@ -1720,7 +1720,7 @@ mod hosted_multitenant {
             lan_discovery: false,
             loopback_only: true,
             events: None,
-            a2a_handler: None,
+            stoa_handler: None,
             inference_handler: None,
             ssh_handler: None,
             // gortyn/4.1: `None` IS the inertness claim.
@@ -2038,7 +2038,7 @@ async fn the_real_client_still_publishes_to_a_single_mesh_directory() {
         lan_discovery: false,
         loopback_only: true,
         events: None,
-        a2a_handler: None,
+        stoa_handler: None,
         inference_handler: None,
         ssh_handler: None,
         // gortyn/4.1: `None` IS the inertness claim — no daemon

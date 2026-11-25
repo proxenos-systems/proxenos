@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! The kernel's a2a seams (byzantion/3.2 — the mesh ingress): the outbound
+//! The kernel's stoa seams (byzantion/3.2 — the mesh ingress): the outbound
 //! [`PeerAuditDialer`] trait the daemon implements over its mesh supervisor,
 //! and the grant-side halves of the envelope contract that the mesh layers
 //! deliberately cannot perform (they never decode grants):
@@ -32,10 +32,10 @@ use proxenos_capabilities::{Attenuable, CapabilityGrant, codec};
 /// `mesh.a2a_requested`/`mesh.a2a_served` payloads' `op` field carries. The
 /// op-string vocabulary is APPEND-ONLY from birth (audit-payload row data);
 /// the pin test below is its append guard.
-pub const A2A_OP_QUERY_AUDIT: &str = "query_audit";
+pub const STOA_OP_QUERY_AUDIT: &str = "query_audit";
 
 /// The `op` string for the fleet-view pool read (byzantion/4.2).
-pub const A2A_OP_QUERY_POOLS: &str = "query_pools";
+pub const STOA_OP_QUERY_POOLS: &str = "query_pools";
 
 /// The daemon-installed handle to the RAM-only fleet view (byzantion/4.2):
 /// set ONCE into [`crate::Kernel::fleet_view`] at startup (the `peer_audit`
@@ -111,8 +111,8 @@ pub enum PeerAuditError {
     Internal(String),
 }
 
-/// The outbound a2a seam: implemented by the daemon over its mesh
-/// supervisor's `A2aClient` and installed into [`crate::Kernel::peer_audit`]
+/// The outbound stoa seam: implemented by the daemon over its mesh
+/// supervisor's `StoaClient` and installed into [`crate::Kernel::peer_audit`]
 /// after mesh startup. The kernel side stays mesh-free: no iroh, no
 /// capability key — minting happens inside the mesh supervisor loop.
 #[async_trait]
@@ -125,7 +125,7 @@ pub trait PeerAuditDialer: Send + Sync {
 
     /// The cross-node audit read: mint an envelope wrapping `grant_payload`
     /// (already pre-checked by [`encode_delegated_grant`]) on behalf of
-    /// `on_behalf_of`, dial `peer_device_uuid` on `proxenos/a2a/1`, and
+    /// `on_behalf_of`, dial `peer_device_uuid` on `proxenos/stoa/1`, and
     /// return the origin-tagged result.
     async fn query_peer_audit(
         &self,
@@ -234,13 +234,13 @@ mod tests {
         );
     }
 
-    /// The a2a op-string vocabulary is append-only: this pins the COMPLETE
+    /// The stoa op-string vocabulary is append-only: this pins the COMPLETE
     /// set. Growing it is an append here plus the proto `op`-field comment
     /// (`MeshA2aRequestedPayload`/`MeshA2aServedPayload`), never a rename.
     #[test]
-    fn a2a_op_vocabulary_is_append_only() {
+    fn stoa_op_vocabulary_is_append_only() {
         assert_eq!(
-            [A2A_OP_QUERY_AUDIT, A2A_OP_QUERY_POOLS],
+            [STOA_OP_QUERY_AUDIT, STOA_OP_QUERY_POOLS],
             ["query_audit", "query_pools"]
         );
     }

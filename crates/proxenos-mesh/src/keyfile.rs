@@ -184,7 +184,7 @@ pub fn load_or_create_transport_key(path: &Path) -> Result<TransportKey, Keyfile
 
 /// Load the seat's OPTIONAL capability signing key at `path`
 /// (byzantion/3.1): `Ok(None)` when the file is absent — the outbound-refusal
-/// startup posture (a keyless seat serves a2a and verifies envelopes fine;
+/// startup posture (a keyless seat serves stoa and verifies envelopes fine;
 /// the byzantion/3.2 outbound arm refuses loudly naming this file). This
 /// loader NEVER generates — see the module docs. A present file gets exactly
 /// the transport key's permission and format checks.

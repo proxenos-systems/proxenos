@@ -11,10 +11,10 @@
 //! timeout), then close the store pool to flush WAL; the runtime then
 //! waits at most `RUNTIME_SHUTDOWN_BOUND` for its blocking jobs.
 
-// byzantion/3.2: the mesh-ingress halves — the kernel-wrapping A2aHandler
+// byzantion/3.2: the mesh-ingress halves — the kernel-wrapping StoaHandler
 // (the serving gate) + the PeerAuditDialer impl (the outbound seam).
 #[cfg(feature = "mesh")]
-mod a2a;
+mod stoa;
 // gortyn/phase-6: the runtime-approval factor's daemon half — the `[approval]`
 // settings, the enrollment read and the `proxenos-approval` runner.
 // Unconditional: the settings validate on every platform (review F12), and the
@@ -1486,7 +1486,7 @@ async fn daemon_main() -> anyhow::Result<()> {
     // on the operator's opt-in.
     let _ = kernel
         .fleet_view
-        .set(proxenos_kernel::a2a::FleetViewHandle {
+        .set(proxenos_kernel::stoa::FleetViewHandle {
             view: fleet_view.clone(),
             route_merge: use_fleet_inference,
         });
@@ -1822,7 +1822,7 @@ async fn daemon_main() -> anyhow::Result<()> {
         // serves against can never be two different things. The supervisor
         // stays the one writer; the plane only reads.
         cfg.authorized = Some(grant_membership.clone());
-        // byzantion/3.2: the serving-side a2a handler — the a2a ALPN binds
+        // byzantion/3.2: the serving-side stoa handler — the stoa ALPN binds
         // IFF this is Some (fail-closed). The handler needs the seat's own
         // endpoint id for the clause-4 audience resolution; the transport
         // key is created here on first start and re-read by start() (the
@@ -1834,7 +1834,7 @@ async fn daemon_main() -> anyhow::Result<()> {
         // arm AND the `inference` directory flag — one resolved value
         // (`cfg.advertise_inference`) feeds both, so the handler and the
         // published flag can never disagree.
-        cfg.a2a_handler = Some(std::sync::Arc::new(a2a::KernelA2aHandler::new(
+        cfg.stoa_handler = Some(std::sync::Arc::new(stoa::KernelStoaHandler::new(
             kernel.clone(),
             local_id,
             cfg.advertise_inference,
@@ -1923,8 +1923,8 @@ async fn daemon_main() -> anyhow::Result<()> {
         // byzantion/3.2: the outbound dialer into the kernel's OnceLock seam
         // (the kernel was built first; the handler wraps it; the dialer
         // closes the loop). Capability-key presence is static per daemon run.
-        let dialer = a2a::MeshPeerAuditDialer::new(
-            supervisor.a2a_client(),
+        let dialer = stoa::MeshPeerAuditDialer::new(
+            supervisor.stoa_client(),
             supervisor.capability_key().is_some(),
             capability_key_path,
         );
@@ -1934,7 +1934,7 @@ async fn daemon_main() -> anyhow::Result<()> {
         // tag-98 read answers on every mesh seat.
         let _ = kernel
             .mesh_status
-            .set(std::sync::Arc::new(a2a::MeshStatusAdapter::new(
+            .set(std::sync::Arc::new(stoa::MeshStatusAdapter::new(
                 supervisor.mesh_status_client(),
                 // gortyn/2.2: the bound sockets ride tag 98 (field 10) so a
                 // same-host peer can discover this seat's port without
@@ -2016,7 +2016,7 @@ async fn daemon_main() -> anyhow::Result<()> {
         if use_fleet_inference {
             let mut puller = fleet::FleetPuller::new(
                 supervisor.peer_status_client(),
-                supervisor.a2a_client(),
+                supervisor.stoa_client(),
                 fleet_view.clone(),
                 audit.clone(),
             );

@@ -3,12 +3,12 @@
 
 //! The daemon's two halves of the byzantion/3.2 mesh ingress:
 //!
-//! - [`KernelA2aHandler`] — the SERVING gate: the `proxenos-mesh`
-//!   [`A2aHandler`] impl that wraps the kernel and runs the five-clause
+//! - [`KernelStoaHandler`] — the SERVING gate: the `proxenos-mesh`
+//!   [`StoaHandler`] impl that wraps the kernel and runs the five-clause
 //!   envelope contract per request (clauses 1–4 via
 //!   [`proxenos_mesh::verify_envelope`] against the per-request snapshot of
 //!   the CURRENT installed set; clause 5 via
-//!   [`proxenos_kernel::a2a::enforce_envelope_grant`]), then the EXISTING
+//!   [`proxenos_kernel::stoa::enforce_envelope_grant`]), then the EXISTING
 //!   query internals verbatim ([`Kernel::query_audit_wire`] —
 //!   `MAX_QUERY_LIMIT` included). On pass it constructs
 //!   [`Requestor::FleetPeer`] — the enum's first real construction site —
@@ -17,7 +17,7 @@
 //!   fleet peer). Every denial audits `mesh.envelope_denied` with the
 //!   append-only reason.
 //! - [`MeshPeerAuditDialer`] — the OUTBOUND seam: the kernel's
-//!   [`PeerAuditDialer`] impl over the mesh supervisor's [`A2aClient`],
+//!   [`PeerAuditDialer`] impl over the mesh supervisor's [`StoaClient`],
 //!   installed into `Kernel::peer_audit` after mesh startup. Key presence
 //!   is captured at wiring time (static per daemon run), so the dispatch
 //!   arm refuses a keyless seat loudly — naming the keyfile — before any
@@ -30,13 +30,13 @@ use std::sync::Arc;
 use prost::Message as _;
 use proxenos_ipc::MeshId;
 use proxenos_kernel::Kernel;
-use proxenos_kernel::a2a::{
-    A2A_OP_QUERY_AUDIT, A2A_OP_QUERY_POOLS, MeshStatusError, MeshStatusSource, PeerAuditDialer,
-    PeerAuditError, PeerAuditReply,
+use proxenos_kernel::stoa::{
+    MeshStatusError, MeshStatusSource, PeerAuditDialer, PeerAuditError, PeerAuditReply,
+    STOA_OP_QUERY_AUDIT, STOA_OP_QUERY_POOLS,
 };
-use proxenos_mesh::a2a::{
-    A2aCallError, A2aClient, A2aHandler, A2aQueryAuditResult, A2aQueryPoolsResult, A2aRefused,
-    A2aRequest, A2aResponse, a2a_request, a2a_response,
+use proxenos_mesh::stoa::{
+    MeshCallError, StoaClient, StoaHandler, StoaQueryAuditResult, StoaQueryPoolsResult,
+    StoaRefused, StoaRequest, StoaResponse, stoa_request, stoa_response,
 };
 use proxenos_mesh::{AuthorizedSet, CapabilityEnvelopePayload, verify_envelope};
 use proxenos_pools::codec::{cross_node_view_to_proto, pool_cross_node_proto};
@@ -49,7 +49,7 @@ use crate::mesh::hex;
 /// The serving-side handler (see the module docs). Fail-closed everywhere:
 /// verification failures, clause-5 refusals, unexpected ops, and even an
 /// audit-append failure on the success path all refuse the request.
-pub(crate) struct KernelA2aHandler {
+pub(crate) struct KernelStoaHandler {
     kernel: Arc<Kernel>,
     /// This seat's own endpoint id — the clause-4 resolution input: the
     /// envelope's audience must be THIS device (resolved through the
@@ -73,7 +73,7 @@ pub(crate) struct KernelA2aHandler {
     pools_served: tokio::sync::Mutex<HashSet<String>>,
 }
 
-impl KernelA2aHandler {
+impl KernelStoaHandler {
     pub(crate) fn new(
         kernel: Arc<Kernel>,
         local_endpoint_id: MeshId,
@@ -92,7 +92,7 @@ impl KernelA2aHandler {
     /// observation: the TLS-verified presenting endpoint + the CLAIMED
     /// issuer when the payload decoded). An append failure here warns and
     /// still refuses — the refusal is already the fail-closed outcome.
-    async fn deny(&self, peer: MeshId, issuer_claim: &str, reason: &str) -> A2aResponse {
+    async fn deny(&self, peer: MeshId, issuer_claim: &str, reason: &str) -> StoaResponse {
         if let Err(e) = self
             .kernel
             .audit
@@ -115,9 +115,9 @@ impl KernelA2aHandler {
     }
 }
 
-fn refused(reason: &str) -> A2aResponse {
-    A2aResponse {
-        body: Some(a2a_response::Body::Refused(A2aRefused {
+fn refused(reason: &str) -> StoaResponse {
+    StoaResponse {
+        body: Some(stoa_response::Body::Refused(StoaRefused {
             reason: reason.to_string(),
         })),
     }
@@ -131,8 +131,8 @@ fn now_unix() -> u64 {
 }
 
 #[async_trait::async_trait]
-impl A2aHandler for KernelA2aHandler {
-    async fn handle(&self, peer: MeshId, set: AuthorizedSet, request: A2aRequest) -> A2aResponse {
+impl StoaHandler for KernelStoaHandler {
+    async fn handle(&self, peer: MeshId, set: AuthorizedSet, request: StoaRequest) -> StoaResponse {
         // The CLAIMED issuer for denial attribution — decoded, NOT verified
         // ("" when the payload never decodes); the verified value replaces
         // it the moment clauses 1–4 pass.
@@ -161,28 +161,28 @@ impl A2aHandler for KernelA2aHandler {
         // already holding a `query_audit` envelope would gain this seat's
         // binding graph with no new authorization decision anywhere. Mint a
         // narrower grant and move tag 99 onto it BEFORE adding such an op —
-        // see `a2a_request::Op`'s docs.
+        // see `stoa_request::Op`'s docs.
         let Some(op) = request.op else {
             return self
                 .deny(peer, verified.issuer_device_uuid(), "unexpected_op")
                 .await;
         };
         let required = match &op {
-            a2a_request::Op::QueryAudit(_) => {
+            stoa_request::Op::QueryAudit(_) => {
                 proxenos_capabilities::CapabilityGrant::SystemMetadata
             }
             // An unserved op IS an unexpected op on this seat (fail-closed;
             // `serve_inference` is static per boot, and the vocabulary
             // gains no reason string for it).
-            a2a_request::Op::QueryPools(_) if !self.serve_inference => {
+            stoa_request::Op::QueryPools(_) if !self.serve_inference => {
                 return self
                     .deny(peer, verified.issuer_device_uuid(), "unexpected_op")
                     .await;
             }
-            a2a_request::Op::QueryPools(_) => proxenos_capabilities::CapabilityGrant::PoolManage,
+            stoa_request::Op::QueryPools(_) => proxenos_capabilities::CapabilityGrant::PoolManage,
         };
         if let Err(reason) =
-            proxenos_kernel::a2a::enforce_envelope_grant(verified.grant_payload(), &required)
+            proxenos_kernel::stoa::enforce_envelope_grant(verified.grant_payload(), &required)
         {
             return self.deny(peer, verified.issuer_device_uuid(), reason).await;
         }
@@ -213,15 +213,15 @@ impl A2aHandler for KernelA2aHandler {
         let origin = origin.to_string();
 
         match op {
-            a2a_request::Op::QueryAudit(query) => {
+            stoa_request::Op::QueryAudit(query) => {
                 self.serve_query_audit(query, requestor, origin).await
             }
-            a2a_request::Op::QueryPools(_) => self.serve_query_pools(requestor, origin).await,
+            stoa_request::Op::QueryPools(_) => self.serve_query_pools(requestor, origin).await,
         }
     }
 }
 
-impl KernelA2aHandler {
+impl KernelStoaHandler {
     /// The audit-read arm: the EXISTING query internals verbatim (the shared
     /// wire-shape door — `MAX_QUERY_LIMIT` included), audited PER REQUEST
     /// (the tag-96 session-initiated rule, unchanged at 4.2).
@@ -230,7 +230,7 @@ impl KernelA2aHandler {
         query: proxenos_proto::ipc::QueryAuditLogRequest,
         requestor: Requestor,
         origin: String,
-    ) -> A2aResponse {
+    ) -> StoaResponse {
         let response = match self
             .kernel
             .query_audit_wire(query.since_sequence, query.limit, query.event_kind_filter)
@@ -238,7 +238,7 @@ impl KernelA2aHandler {
         {
             Ok(r) => r,
             Err(e) => {
-                tracing::warn!(target: "mesh", error = %e, "a2a query internals failed");
+                tracing::warn!(target: "mesh", error = %e, "stoa query internals failed");
                 // An internal fault is NOT an envelope denial: no
                 // mesh.envelope_denied, just the wire refusal.
                 return refused("internal");
@@ -260,7 +260,7 @@ impl KernelA2aHandler {
             issuer_device_uuid: device_uuid.clone(),
             issuer_endpoint_id: hex(endpoint_id),
             on_behalf_of_session: on_behalf_of.to_string(),
-            op: A2A_OP_QUERY_AUDIT.to_string(),
+            op: STOA_OP_QUERY_AUDIT.to_string(),
             entries_returned: u32::try_from(response.entries.len()).unwrap_or(u32::MAX),
             views_returned: 0,
             pools_returned: 0,
@@ -275,8 +275,8 @@ impl KernelA2aHandler {
             return refused("internal");
         }
 
-        A2aResponse {
-            body: Some(a2a_response::Body::QueryAudit(A2aQueryAuditResult {
+        StoaResponse {
+            body: Some(stoa_response::Body::QueryAudit(StoaQueryAuditResult {
                 origin_device_uuid: origin,
                 response: Some(response),
             })),
@@ -290,7 +290,7 @@ impl KernelA2aHandler {
     /// through the documented field-by-field projection (never a reflexive
     /// pool encode). The served set is the same routable set the local
     /// snapshot uses: what this seat would route is what it offers.
-    async fn serve_query_pools(&self, requestor: Requestor, origin: String) -> A2aResponse {
+    async fn serve_query_pools(&self, requestor: Requestor, origin: String) -> StoaResponse {
         let Requestor::FleetPeer {
             device_uuid,
             endpoint_id,
@@ -307,14 +307,14 @@ impl KernelA2aHandler {
         let backends = match registry.list_backends().await {
             Ok(b) => b,
             Err(e) => {
-                tracing::warn!(target: "mesh", error = %e, "a2a pools internals failed");
+                tracing::warn!(target: "mesh", error = %e, "stoa pools internals failed");
                 return refused("internal");
             }
         };
         let routable = match registry.list_routable_pools(PoolFilter::default()).await {
             Ok(p) => p,
             Err(e) => {
-                tracing::warn!(target: "mesh", error = %e, "a2a pools internals failed");
+                tracing::warn!(target: "mesh", error = %e, "stoa pools internals failed");
                 return refused("internal");
             }
         };
@@ -355,7 +355,7 @@ impl KernelA2aHandler {
                 issuer_device_uuid: device_uuid.clone(),
                 issuer_endpoint_id: hex(endpoint_id),
                 on_behalf_of_session: on_behalf_of.to_string(),
-                op: A2A_OP_QUERY_POOLS.to_string(),
+                op: STOA_OP_QUERY_POOLS.to_string(),
                 entries_returned: 0,
                 views_returned: u32::try_from(views.len()).unwrap_or(u32::MAX),
                 pools_returned: u32::try_from(pools.len()).unwrap_or(u32::MAX),
@@ -373,8 +373,8 @@ impl KernelA2aHandler {
         }
         drop(served_peers);
 
-        A2aResponse {
-            body: Some(a2a_response::Body::QueryPools(A2aQueryPoolsResult {
+        StoaResponse {
+            body: Some(stoa_response::Body::QueryPools(StoaQueryPoolsResult {
                 origin_device_uuid: origin,
                 views,
                 pools,
@@ -385,7 +385,7 @@ impl KernelA2aHandler {
 
 /// The outbound seam (see the module docs).
 pub(crate) struct MeshPeerAuditDialer {
-    client: A2aClient,
+    client: StoaClient,
     /// Capability-key presence, captured at wiring time — static per daemon
     /// run (the keyfile is read once at supervisor start, never reloaded).
     has_capability_key: bool,
@@ -394,7 +394,7 @@ pub(crate) struct MeshPeerAuditDialer {
 
 impl MeshPeerAuditDialer {
     pub(crate) fn new(
-        client: A2aClient,
+        client: StoaClient,
         has_capability_key: bool,
         capability_key_path: PathBuf,
     ) -> Self {
@@ -505,24 +505,24 @@ impl MeshStatusSource for MeshStatusAdapter {
 
 /// Map the mesh-layer call error onto the kernel seam's vocabulary (the
 /// dispatch arm maps THAT onto the eight wire codes).
-fn map_call_error(e: A2aCallError) -> PeerAuditError {
+fn map_call_error(e: MeshCallError) -> PeerAuditError {
     match e {
-        A2aCallError::NoCapabilityKey { path } => PeerAuditError::NoCapabilityKey {
+        MeshCallError::NoCapabilityKey { path } => PeerAuditError::NoCapabilityKey {
             path: path.display().to_string(),
         },
-        A2aCallError::UnknownPeer(device) => PeerAuditError::UnknownPeer(device),
-        A2aCallError::SelfNotInSet | A2aCallError::SupervisorStopped => {
+        MeshCallError::UnknownPeer(device) => PeerAuditError::UnknownPeer(device),
+        MeshCallError::SelfNotInSet | MeshCallError::SupervisorStopped => {
             PeerAuditError::Unavailable(e.to_string())
         }
-        A2aCallError::Unreachable(_) => PeerAuditError::Unavailable(e.to_string()),
-        A2aCallError::Refused(reason) => PeerAuditError::Refused(reason),
-        A2aCallError::Mint(_) | A2aCallError::Protocol(_) => {
+        MeshCallError::Unreachable(_) => PeerAuditError::Unavailable(e.to_string()),
+        MeshCallError::Refused(reason) => PeerAuditError::Refused(reason),
+        MeshCallError::Mint(_) | MeshCallError::Protocol(_) => {
             PeerAuditError::Internal(e.to_string())
         }
     }
 }
 
-// The hermetic two-seat a2a e2e (the PRD 3.2 mesh-lane matrix): two full
+// The hermetic two-seat stoa e2e (the PRD 3.2 mesh-lane matrix): two full
 // in-process seats (Store + SqliteAuditLog + Kernel + MeshSupervisor +
 // handler + dialer) over real loopback iroh endpoints, software certs WITH
 // capability keys, `AllowDevSoftware` stated — the M1.3/coord.rs full-loop
@@ -539,9 +539,9 @@ mod tests {
     use proxenos_credentials::backend::MemoryBackend;
     use proxenos_credentials::{Broker, BrokerImpl};
     use proxenos_identity::{IdentityStore, SqliteIdentityStore};
-    use proxenos_kernel::a2a::encode_delegated_grant;
-    use proxenos_mesh::a2a::a2a_response;
+    use proxenos_kernel::stoa::encode_delegated_grant;
     use proxenos_mesh::coord::{read_frame, write_frame};
+    use proxenos_mesh::stoa::stoa_response;
     use proxenos_mesh::{
         KeepaliveConfig, MeshConfig, MeshSupervisor, StaticPeer, VerifierPolicy,
         load_or_create_transport_key,
@@ -640,7 +640,7 @@ mod tests {
             proxenos_routing::PolicyPreset::PreferLocal,
             proxenos_types::NodeId::local(),
             "0.0.1-test",
-            None, // grants: the a2a gate is envelope-plane, not factor-plane
+            None, // grants: the stoa gate is envelope-plane, not factor-plane
         ));
         (kernel, store)
     }
@@ -650,7 +650,7 @@ mod tests {
         _store: Store,
         local_id: MeshId,
         dialer: MeshPeerAuditDialer,
-        client: A2aClient,
+        client: StoaClient,
         status: proxenos_mesh::PeerStatusClient,
         token: CancellationToken,
         run: tokio::task::JoinHandle<()>,
@@ -661,7 +661,7 @@ mod tests {
         host_resume: crate::host_clock::HostResumeSlot,
     }
 
-    /// Bring up one full seat: kernel + supervisor (handler configured, a2a
+    /// Bring up one full seat: kernel + supervisor (handler configured, stoa
     /// bound) + dialer, mesh state under `dir`. `serve_inference` is the
     /// seat's `[mesh].serve_inference` (byzantion/4.2 — gates the
     /// query_pools arm).
@@ -725,13 +725,13 @@ mod tests {
             lan_discovery: false,
             loopback_only: true,
             events: None,
-            a2a_handler: Some(Arc::new(KernelA2aHandler::new(
+            stoa_handler: Some(Arc::new(KernelStoaHandler::new(
                 kernel.clone(),
                 local_id,
                 serve_inference,
             ))),
             advertise_inference: serve_inference,
-            // The a2a-focused harness serves no inference plane; the 4.3
+            // The stoa-focused harness serves no inference plane; the 4.3
             // two-seat e2e (inference.rs tests) builds its own seats with a
             // real handler.
             inference_handler: None,
@@ -743,11 +743,11 @@ mod tests {
         };
         let supervisor = MeshSupervisor::start(cfg).await.unwrap();
         let dialer = MeshPeerAuditDialer::new(
-            supervisor.a2a_client(),
+            supervisor.stoa_client(),
             supervisor.capability_key().is_some(),
             cap_path,
         );
-        let client = supervisor.a2a_client();
+        let client = supervisor.stoa_client();
         let status = supervisor.peer_status_client();
         let bound = supervisor.bound_sockets();
         let host_resume = crate::host_clock::HostResumeSlot::default();
@@ -784,18 +784,18 @@ mod tests {
         kernel.audit.query(AuditQuery::default()).await.unwrap()
     }
 
-    /// One hand-crafted a2a request over an open stream: envelope + op.
+    /// One hand-crafted stoa request over an open stream: envelope + op.
     async fn present(
         conn: &Arc<dyn proxenos_ipc::MeshConn>,
         envelope: Option<CapabilityEnvelope>,
-        op: Option<proxenos_mesh::a2a::a2a_request::Op>,
-    ) -> A2aResponse {
+        op: Option<proxenos_mesh::stoa::stoa_request::Op>,
+    ) -> StoaResponse {
         let mut stream = conn.open_stream().await.unwrap();
-        let frame = A2aRequest { envelope, op };
+        let frame = StoaRequest { envelope, op };
         write_frame(&mut stream, &frame).await.unwrap();
         tokio::time::timeout(PATIENCE, read_frame(&mut stream))
             .await
-            .expect("a2a response timed out")
+            .expect("stoa response timed out")
             .unwrap()
     }
 
@@ -838,7 +838,7 @@ mod tests {
         sqlx::query(
             "INSERT INTO sessions (id, user_id, auth_method_id, client_name, client_version, \
                 client_host, opened_at, expires_at) \
-             VALUES (?, ?, ?, 'a2a-fixture', '0.0.0', 'localhost', ?, ?)",
+             VALUES (?, ?, ?, 'stoa-fixture', '0.0.0', 'localhost', ?, ?)",
         )
         .bind(session_id.to_string())
         .bind(user_id.to_string())
@@ -851,14 +851,14 @@ mod tests {
         SessionId(session_id)
     }
 
-    fn pools_op() -> Option<proxenos_mesh::a2a::a2a_request::Op> {
-        Some(proxenos_mesh::a2a::a2a_request::Op::QueryPools(
-            proxenos_mesh::a2a::A2aQueryPoolsRequest {},
+    fn pools_op() -> Option<proxenos_mesh::stoa::stoa_request::Op> {
+        Some(proxenos_mesh::stoa::stoa_request::Op::QueryPools(
+            proxenos_mesh::stoa::StoaQueryPoolsRequest {},
         ))
     }
 
-    fn query_op() -> Option<proxenos_mesh::a2a::a2a_request::Op> {
-        Some(proxenos_mesh::a2a::a2a_request::Op::QueryAudit(
+    fn query_op() -> Option<proxenos_mesh::stoa::stoa_request::Op> {
+        Some(proxenos_mesh::stoa::stoa_request::Op::QueryAudit(
             proxenos_proto::ipc::QueryAuditLogRequest::default(),
         ))
     }
@@ -1002,7 +1002,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (kernel, _store, mut entered, release, real) =
             kernel_with_gated_audit(dir.path(), true).await;
-        let handler = Arc::new(KernelA2aHandler::new(kernel, [7u8; 32], true));
+        let handler = Arc::new(KernelStoaHandler::new(kernel, [7u8; 32], true));
 
         let h1 = handler.clone();
         let first = tokio::spawn(async move {
@@ -1057,7 +1057,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (kernel, _store, mut entered, release, real) =
             kernel_with_gated_audit(dir.path(), false).await;
-        let handler = Arc::new(KernelA2aHandler::new(kernel, [7u8; 32], true));
+        let handler = Arc::new(KernelStoaHandler::new(kernel, [7u8; 32], true));
 
         let h1 = handler.clone();
         let first = tokio::spawn(async move {
@@ -1079,7 +1079,7 @@ mod tests {
             within("the second request", second).await.unwrap(),
         ] {
             assert!(
-                matches!(r.body, Some(a2a_response::Body::QueryPools(_))),
+                matches!(r.body, Some(stoa_response::Body::QueryPools(_))),
                 "both requests are served: {r:?}"
             );
         }
@@ -1090,9 +1090,9 @@ mod tests {
         );
     }
 
-    fn refused_reason(resp: &A2aResponse) -> &str {
+    fn refused_reason(resp: &StoaResponse) -> &str {
         match &resp.body {
-            Some(a2a_response::Body::Refused(r)) => &r.reason,
+            Some(stoa_response::Body::Refused(r)) => &r.reason,
             other => panic!("expected a refusal, got {other:?}"),
         }
     }
@@ -1244,7 +1244,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a2a_two_seat_end_to_end() {
+    async fn stoa_two_seat_end_to_end() {
         let root = MeshRoot::generate();
         let dir_a = tempfile::tempdir().unwrap();
         let dir_b = tempfile::tempdir().unwrap();
@@ -1372,7 +1372,7 @@ mod tests {
             ),
         )
         .await
-        .expect("outbound a2a timed out")
+        .expect("outbound stoa timed out")
         .expect("the two-member happy path must serve");
         assert_eq!(
             reply.origin_device_uuid,
@@ -1625,7 +1625,7 @@ mod tests {
         let c_transport = Arc::new(
             proxenos_mesh::endpoint::bind_endpoint_local(
                 &c_key,
-                vec![proxenos_mesh::A2A_ALPN.to_vec()],
+                vec![proxenos_mesh::STOA_ALPN.to_vec()],
                 c_set,
             )
             .await
@@ -1635,7 +1635,7 @@ mod tests {
         let c_conn: Arc<dyn proxenos_ipc::MeshConn> = Arc::from(
             tokio::time::timeout(
                 PATIENCE,
-                c_transport.dial(id_b, &b.bound, proxenos_mesh::A2A_ALPN),
+                c_transport.dial(id_b, &b.bound, proxenos_mesh::STOA_ALPN),
             )
             .await
             .expect("c dial timed out")
@@ -1792,7 +1792,7 @@ mod tests {
         let ca_conn: Arc<dyn proxenos_ipc::MeshConn> = Arc::from(
             tokio::time::timeout(
                 PATIENCE,
-                c_transport.dial(a.local_id, &a.bound, proxenos_mesh::A2A_ALPN),
+                c_transport.dial(a.local_id, &a.bound, proxenos_mesh::STOA_ALPN),
             )
             .await
             .expect("c dial to a timed out")
@@ -1834,7 +1834,7 @@ mod tests {
         );
         let resp = present(&c_conn, Some(e_env.clone()), query_op()).await;
         assert!(
-            matches!(resp.body, Some(a2a_response::Body::QueryAudit(_))),
+            matches!(resp.body, Some(stoa_response::Body::QueryAudit(_))),
             "dev-e is a valid issuer under epoch 1"
         );
         std::fs::write(dir_b.path().join("snapshot.bin"), &snap2).unwrap();
@@ -1842,11 +1842,13 @@ mod tests {
         loop {
             let resp = present(&c_conn, Some(e_env.clone()), query_op()).await;
             match resp.body {
-                Some(a2a_response::Body::Refused(r)) => {
+                Some(stoa_response::Body::Refused(r)) => {
                     assert_eq!(r.reason, "unknown_issuer");
                     break;
                 }
-                Some(a2a_response::Body::QueryAudit(_)) if std::time::Instant::now() < deadline => {
+                Some(stoa_response::Body::QueryAudit(_))
+                    if std::time::Instant::now() < deadline =>
+                {
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
                 other => panic!("expected unknown_issuer before the deadline, got {other:?}"),
@@ -1888,14 +1890,14 @@ mod tests {
                 .all(|e| e.actor_user.is_none() && e.actor_session.is_none())
         );
 
-        // ---- non-member admission refusal (before any a2a byte) ----
+        // ---- non-member admission refusal (before any stoa byte) ----
         let d_dir = tempfile::tempdir().unwrap();
         let d_key = load_or_create_transport_key(&d_dir.path().join("transport.key")).unwrap();
         let d_set = Arc::new(RwLock::new(set_from(&snap1, &root.root_public_sec1())));
         let d_transport = Arc::new(
             proxenos_mesh::endpoint::bind_endpoint_local(
                 &d_key,
-                vec![proxenos_mesh::A2A_ALPN.to_vec()],
+                vec![proxenos_mesh::STOA_ALPN.to_vec()],
                 d_set,
             )
             .await
@@ -1903,7 +1905,7 @@ mod tests {
         );
         let refused = tokio::time::timeout(
             PATIENCE,
-            d_transport.dial(id_b, &b.bound, proxenos_mesh::A2A_ALPN),
+            d_transport.dial(id_b, &b.bound, proxenos_mesh::STOA_ALPN),
         )
         .await;
         match refused {
@@ -1920,7 +1922,7 @@ mod tests {
                     assert_eq!(code, u64::from(proxenos_mesh::CLOSE_ADMISSION_REJECT));
                 }
             }
-            Err(_) => panic!("a non-member a2a dial must not hang"),
+            Err(_) => panic!("a non-member stoa dial must not hang"),
         }
 
         // ---- The fleet puller (byzantion/4.2): pull → view → merge →

@@ -479,7 +479,7 @@ impl BackendInstance {
     }
 
     /// The serving-side projection to what a remote node is allowed to see
-    /// (byzantion/4.1; wire-consumed by the `query_pools` a2a op at 4.2).
+    /// (byzantion/4.1; wire-consumed by the `query_pools` stoa op at 4.2).
     ///
     /// Field-by-field on purpose — never a reflexive encode — so a future
     /// `BackendInstance` field requires a deliberate decision here before it

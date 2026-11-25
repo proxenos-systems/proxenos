@@ -445,7 +445,7 @@ impl AuditPayload for proxenos_proto::audit::MeshPeerRemovedPayload {
 // Requestor::FleetPeer via append-only payload fields (the actor columns
 // stay reserved for local principals), mesh.envelope_denied reasons are
 // append-only from birth. Emitted by the kernel dispatch arm (requested)
-// and the daemon's kernel-wrapping A2aHandler (served/denied).
+// and the daemon's kernel-wrapping StoaHandler (served/denied).
 impl AuditPayload for proxenos_proto::audit::MeshA2aRequestedPayload {
     const KIND: &'static str = "mesh.a2a_requested";
 }
@@ -676,7 +676,7 @@ pub const GRANT_DENIAL_REASONS: &[&str] = &[
 /// at 36 while the registered set grows; and the fleet-SSH dial door (tag 102,
 /// `relayable_deny_reason`) does the same for a target's admission refusal,
 /// so it still relays exactly gortyn/1.1's twelve. Two peer-refusal paths
-/// consult no registry and so not this list either: the a2a peer-audit
+/// consult no registry and so not this list either: the stoa peer-audit
 /// refusal (an IPC error message) and the fleet inference dial (a WARN line
 /// and the error body) print the peer's own words, attributed to the peer,
 /// and neither writes the reason to this seat's chain (the gortyn/phase-6
