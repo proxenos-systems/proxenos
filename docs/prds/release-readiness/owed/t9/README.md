@@ -150,9 +150,9 @@
 
 **[73](./73-flushcompact-s-hook-appends-undefined-and-can-match-its-own-compact-row.md)** /flushcompact's hook appends "undefined" to a bare compact and can match its own /compact row — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/74: unfiled -->
+**[74](./74-evidence-touched-does-not-read-pins-that-only-docs-cite.md)** `evidence.mjs touched` does not read pins that only docs cite — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/75: unfiled -->
+**[75](./75-a-census-of-pins-cited-in-closed-docs-before-the-public-release.md)** A census, before the public release, of pins cited in closed docs and edited since — Owed · hardening · cost.
 
 **[76](./76-ci-runners-md-says-linux-app-runner-is-unset-while-the-variable-is-set.md)** ci-runners.md says LINUX_APP_RUNNER is unset while the variable is set — Fixed · defect · minor · cost. Fixed: d3a48d0fcd4965737f95a51144b98d21845194d7 (2026-11-19) — corrected the two lines of `docs/build/ci-runners.md` (:17, the `linux-app-check`/`linux-app-build` row; :49, the hlin / syn row) from "unset"; f2fc6022c0387464357f1d9e8f5a1e000709dd5d (2026-11-20) rewords them to state no live value, and narrows :94 to the `linux` job. Deviation: the workflow comment below is not fixed here; owed t9/83. No pin: the change is prose, and a sentence has nothing executable to splice.
 

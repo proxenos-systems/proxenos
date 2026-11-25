@@ -96,3 +96,21 @@ From #856's last outside read (stated in its description too):
   refusal. That is a test run, not a discrimination proof. A lookup that
   fails while the open would succeed needs fault injection and has no
   pin.
+
+From #856's certified review (stated in its description too):
+
+- **An I/O error between a trust file's link and its mark** (the review's
+  finding 2) leaves what a crash at that point leaves: the join record
+  does not mark the file, and `proxd leave` names it under "If the join
+  placed it", with the by-hand steps. The join does not undo it in line.
+- **A mesh key written in place can be cut short** (finding 4). Where the
+  file system has no hard links, the key is written at its own name, so a
+  crash during the write leaves a short key file; every load refuses it
+  as malformed and leaves it, and a person deletes it. That path is taken
+  only when the link fails with ENOTSUP or EOPNOTSUPP; any other link
+  error fails the creation, naming it. On Windows no link error takes it.
+- **What Linux vfat answers to a hard link was read, not measured**
+  (finding 4; vfat beside exFAT's t9/54). Before #856 a new key was
+  written to a temporary file and renamed into place. If vfat answers a
+  link with an error other than ENOTSUP or EOPNOTSUPP, a key creation
+  there that worked before #856 now fails, naming the link error.
