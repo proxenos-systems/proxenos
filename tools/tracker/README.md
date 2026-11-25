@@ -120,7 +120,9 @@ the plan template's §Deferrals.
 
 `second-opinion` is rule A, `fix-optimization` rule B; `cost` is any other gap
 too costly to fix at this stage, `later-phase` one a named later phase owns.
-Each fate field appears on its status alone. **Fixed**'s close-text line is
+Each fate field appears on its status alone. **Filed**'s date is the author
+date of the commit that files the item, not the day the gap was found; the
+source after the dash says where it came from. **Fixed**'s close-text line is
 the per-item one CLAUDE.md requires (what shipped, the deviation, the pin
 proved to discriminate). **Promotion** moves the content and leaves a pointer:
 the future takes the whole body plus `> **Origin:** owed/<track>/<phase>/NN`;

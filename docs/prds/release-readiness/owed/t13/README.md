@@ -209,7 +209,7 @@
 
 <!-- owed/release-readiness/t13/103: unfiled -->
 
-<!-- owed/release-readiness/t13/104: unfiled -->
+**[104](./104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md)** the mesh's fleet operations move off the a2a channel to a stoa channel in one cutover sitting — Owed · defect · low · later-phase.
 
 <!-- owed/release-readiness/t13/105: unfiled -->
 
@@ -222,6 +222,26 @@
 <!-- owed/release-readiness/t13/109: unfiled -->
 
 <!-- owed/release-readiness/t13/110: unfiled -->
+
+<!-- owed/release-readiness/t13/111: unfiled -->
+
+<!-- owed/release-readiness/t13/112: unfiled -->
+
+<!-- owed/release-readiness/t13/113: unfiled -->
+
+<!-- owed/release-readiness/t13/114: unfiled -->
+
+<!-- owed/release-readiness/t13/115: unfiled -->
+
+<!-- owed/release-readiness/t13/116: unfiled -->
+
+<!-- owed/release-readiness/t13/117: unfiled -->
+
+<!-- owed/release-readiness/t13/118: unfiled -->
+
+<!-- owed/release-readiness/t13/119: unfiled -->
+
+<!-- owed/release-readiness/t13/120: unfiled -->
 
 <!-- tracker:index:end -->
 

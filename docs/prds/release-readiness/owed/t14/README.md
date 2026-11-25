@@ -4,7 +4,7 @@
 
 <!-- tracker:index:begin -->
 
-<!-- owed/release-readiness/t14/01: unfiled -->
+**[01](./01-the-subscription-store-binds-a-renewal-only-while-the-subscription-page-is-open.md)** the subscription store binds a renewal only while the subscription page is open — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t14/02: unfiled -->
 
