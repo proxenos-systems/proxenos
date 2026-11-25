@@ -13,7 +13,8 @@
 #   2. If a `Draft-Provenance:` trailer is present it is the LAST line of the
 #      whole message (folded continuation lines, indented, may follow it).
 #   3. No `Claude-Session:` line anywhere in the file, below a scissors line
-#      too: unless `commit.verbose` is set, `-F` and `-m` store what is there.
+#      too: unless `-v` or `commit.verbose` is in effect, `-F` and `-m` store
+#      what is there.
 #   4. Every `Co-Authored-By:` value is `Name <email>`.
 #   5. No private-network address literal, and no address on the local
 #      public-infrastructure denylist, in a NEW message
@@ -32,10 +33,12 @@
 #      paragraph mixed with prose, is not a trailer. git's parse reads above
 #      the scissors line, where git's own trailer parser stops; the scan for
 #      column-0 `Ruling:` lines reads the whole file, as CI's scan of the
-#      stored text does (rr-877-r1-triage-1). Whether the id has a
-#      ledger row stays CI's (the row rides the PR). No `node`: the check is
-#      SKIPPED with a line saying so; a skipped check is not a passed one, and
-#      CI's `ruling trailers` step judges the message instead. A `trailer.*`
+#      stored text does (rr-hook-lints-plan-1). Whether the id has a
+#      ledger row stays CI's (the row rides the PR). With no column-0
+#      `Ruling:` line in the file the rule does not run, since it could find
+#      nothing. With one and no `node`, the check is SKIPPED with a line saying
+#      so; a skipped check is not a passed one, and CI's `ruling trailers`
+#      step judges the message instead. A `trailer.*`
 #      key in a local git config changes what git reads as a trailer block
 #      here but not in CI, which sets none.
 # Comment lines (`#` first column, git's default cleanup) are ignored, so the
@@ -44,13 +47,14 @@
 # trailer parser stops (`commit -v` puts the diff below it); rules 3 and 5,
 # and rule 6's line scan, read the whole file.
 # Residuals: under `-F` or `-m` git stores the text below a scissors line,
-# while rules 1, 2 and 4 judge only the text above it; with `commit.verbose =
-# true`, git cuts a `-F` or `-m` message at that line instead, so rules 3 and
-# 6 can refuse a line git would drop, never pass one it keeps; and the comment
-# character is `#`, hard-coded as before rule 6 (`core.commentChar` is not
-# read). Each line's trailing CR is dropped before rules 1 to 4 read it
-# (rules 5 and 6 read the file themselves); under `--cleanup=verbatim` (or
-# `commit.cleanup = verbatim`) git stores the CRs the hook does not judge.
+# while rules 1, 2 and 4 judge only the text above it; with `-v` or
+# `commit.verbose = true`, git cuts a `-F` or `-m` message at that line
+# instead, so rules 3 and 6 can refuse a line git would drop, never pass one
+# it keeps; and the comment character is `#`, hard-coded as before rule 6
+# (`core.commentChar` is not read). Each line's trailing CR is dropped before
+# rules 1 to 4 read it (rules 5 and 6 read the file themselves); under
+# `--cleanup=verbatim` (or `commit.cleanup = verbatim`) git stores the CRs the
+# hook does not judge.
 # A message with no trailers at all -- a server-side merge, `git merge`'s
 # default text -- passes untouched.
 #
@@ -80,7 +84,7 @@ check_message() {
   # lines: above git's scissors line (rules 1, 2 and 4); all_lines: the whole
   # file (rule 3). `#` lines are dropped from both.
   local -a lines=() all_lines=() all_nums=()
-  local line above=1 num=0
+  local line above=1 num=0 has_ruling=0
   local scissors='# ------------------------ >8 ------------------------'
   while IFS= read -r line || [ -n "$line" ]; do
     # One trailing CR off each line, before rules 1 to 4: git stores LF on
@@ -88,6 +92,9 @@ check_message() {
     line="${line%$'\r'}"
     num=$((num+1))
     [ "$line" = "$scissors" ] && above=0
+    # Without a `Ruling:` line rule 6 can find nothing: the matcher's own key
+    # test (tracker.mjs, /^ruling[ \t]*:/i), over every line of the file.
+    [[ "$line" =~ ^[Rr][Uu][Ll][Ii][Nn][Gg][[:blank:]]*: ]] && has_ruling=1
     case "$line" in
       '#'*) continue ;;
     esac
@@ -111,12 +118,9 @@ check_message() {
     unset 'lines[${#lines[@]}-1]'
   done
   # Nothing above the scissors line: no block for rules 1, 2 and 4, but rule 6
-  # still reads the whole file, unless every line is blank or a `#` line (an
-  # empty or comment-only message, which git aborts after this hook).
+  # still reads the whole file.
   if [ "${#lines[@]}" -eq 0 ]; then
-    for line in "${all_lines[@]+"${all_lines[@]}"}"; do
-      [ -n "${line// }" ] && { rule6 "$file"; return; }
-    done
+    [ "$has_ruling" -eq 1 ] && { rule6 "$file"; return; }
     return 0
   fi
 
@@ -188,7 +192,10 @@ check_message() {
     esac
   fi
 
-  # Rule 6, last, so a misordered block gets rule 1's message first.
+  # Rule 6, last, so a misordered block gets rule 1's message first. With no
+  # `Ruling:` line in the file it can find nothing, so it does not run (no node
+  # start, and no SKIPPED line for an empty or comment-only message).
+  [ "$has_ruling" -eq 1 ] || return 0
   rule6 "$file"
 }
 
@@ -304,6 +311,8 @@ run_tests() {
   fixture "Ruling value with a note" 1 \
     $'fix: y\n\nBody.\n\n'"$CAB"$'\nRuling: rr-x-1 (provisional PROCEED).\n'
   fixture "two ids on one Ruling line" 1 $'fix: y\n\nBody.\n\n'"$CAB"$'\nRuling: rr-x-1 rr-x-2\n'
+  fixture "an odd-case key with a tab before the colon, in the body" 1 \
+    $'fix: y\n\nrUlInG\t: rr-x-1\nis prose.\n\n'"$CAB"$'\n'
   # No node: rule 6 is skipped, loudly, and the message passes the rest.
   # The interpreter itself, not `command -v python3`: a pyenv or asdf shim is a
   # script that needs the real PATH.
@@ -333,6 +342,27 @@ run_tests() {
     [ -n "$skip_out" ] && echo "     $skip_out"
     failures=$((failures+1))
   fi
+  # Rule 6 runs only when the file holds a `Ruling:` line (the matcher's key
+  # test: any case, spaces or tabs before the colon, column 0).
+  nonode() { # name | expect rc | expect SKIPPED (1/0) | message
+    printf '%s' "$4" > "$tmp/msg"
+    n=$((n+1))
+    skip_out="$(PATH="$tmp/nonode" check_message "$tmp/msg" 2>&1)"; skip_rc=$?
+    local seen=0; [[ "$skip_out" == *"SKIPPED rule 6"* ]] && seen=1
+    if [ "$skip_rc" -eq "$2" ] && [ "$seen" -eq "$3" ]; then
+      echo "PASS no node: $1"
+    else
+      echo "FAIL no node: $1 (rc=$skip_rc, SKIPPED=$seen)"
+      [ -n "$skip_out" ] && echo "     $skip_out"
+      failures=$((failures+1))
+    fi
+  }
+  nonode "no Ruling line: no rule 6, no SKIPPED line" 0 0 \
+    $'fix: y\n\nBody.\n\n'"$CAB"$'\n'
+  nonode "an empty commit -v (a diff below the scissors): no SKIPPED line" 0 0 \
+    $'\n# Please enter the commit message\n'"$SC"$'\n'"$DIFF"
+  nonode "an odd-case key with a tab before the colon: SKIPPED" 0 1 \
+    $'fix: y\n\nrUlInG\t: rr-x-1\nis prose.\n\n'"$CAB"$'\n'
   # Rule 5, with the address assembled so this file carries no literal.
   local priv="192.168"; priv="$priv.1.2"
   local pub="203.0.113"; pub="$pub.50"

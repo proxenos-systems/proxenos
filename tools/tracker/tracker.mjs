@@ -1451,7 +1451,7 @@ export async function lintCorpora(findings) {
 // add, carried across every rename, plus the set of paths tracked at HEAD. The index's own
 // renames against HEAD (a staged `git mv`) are carried the same way, with the same -M
 // detection, so a lint run before the commit says what one after it will
-// (rr-877-r1-triage-1). A rename made with plain `mv` and not staged reads as a new file.
+// (rr-hook-lints-plan-1). A rename made with plain `mv` and not staged reads as a new file.
 export function readFilings(cwd = REPO_ROOT) {
   const git = (args) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 }).toString();
   if (git(['rev-parse', '--is-shallow-repository']).trim() === 'true') {
@@ -1459,8 +1459,9 @@ export function readFilings(cwd = REPO_ROOT) {
   }
   // --date-order, read reversed below: no commit is read before its parents, so an add is
   // read before the renames that carry it whatever the machines' clocks say (git's default
-  // order does not promise that); and parallel lines go by commit date, so of two adds of one
-  // path on two lines the older-committed is read first and kept (rr-877-r2-triage-1).
+  // order does not promise that) (rr-hook-lints-plan-1). A known limit
+  // (owed/release-readiness/t9/85): a path added on two lines of history takes the add the walk
+  // reads first, after git's history simplification, which may not be the oldest by author date.
   const log = git(['log', '--date-order', '-M', '--diff-filter=AR', '--name-status', '--format=%x01%H%x09%as', '--', OWED_ROOT]);
   const filings = new Map();
   // One commit's (or the index's) entries. A rename drops its source, so a later add at a
@@ -1474,7 +1475,9 @@ export function readFilings(cwd = REPO_ROOT) {
         if (!filings.has(from)) filings.set(from, at);
       } else if (status.startsWith('R')) {
         // A second rename of a source already renamed away (the same renumber on another line
-        // of history, a cherry-pick merged back) keeps the target's filing.
+        // of history, a cherry-pick merged back) keeps the target's filing. A known limit
+        // (owed/release-readiness/t9/85): deletes are not read, so a deleted item's path keeps its
+        // entry, and a rename onto that path whose source has no filing takes the deleted item's.
         const carried = filings.get(from) ?? filings.get(to) ?? at;
         filings.delete(from);
         if (carried) filings.set(to, carried);
@@ -1738,7 +1741,8 @@ export function rulingEntries(sha, trailers, body) {
 }
 
 // git's scissors line: git's trailer parser stops there, and an edited `commit -v` message is
-// cut there; unless `commit.verbose` is set, `-F` and `-m` keep what is below it.
+// cut there; unless `-v` or `commit.verbose` is in effect, `-F` and `-m` keep what is
+// below it.
 export const SCISSORS_LINE = '# ------------------------ >8 ------------------------';
 
 // The text above the scissors line, `#` lines dropped: what git's trailer parser reads
@@ -1756,8 +1760,8 @@ export function hookMessageView(text) {
 // a commit message has no patch part, and without it a `---` body line hides the block.
 // git's parse reads above the scissors line, as git's own trailer parser does in a stored
 // message; the column-0 line scan reads the whole file, as CI's scan of the stored text (%B)
-// does, since, unless `commit.verbose` is set, `-F` and `-m` store what is below that line
-// (rr-877-r1-triage-1). Below it, a real `commit -v` holds only a diff, whose lines never
+// does, since, unless `-v` or `commit.verbose` is in effect, `-F` and `-m` store what is
+// below that line (rr-hook-lints-plan-1). Below it, a real `commit -v` holds only a diff, whose lines never
 // start with a key.
 // It runs in the caller's directory: a hook's GIT_DIR may be relative to it.
 export function readMessageRulings(text) {

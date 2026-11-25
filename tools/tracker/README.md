@@ -140,7 +140,13 @@ checked against today's local date, except a staged rename (`git mv`), which is
 judged against the filing commit of the file it renames. Two cases git does
 not see as renames: a rename made with plain `mv` and not staged reads as a new
 file, and a content swap between two paths in one commit reads as two edits, so
-each path keeps its own filing. The check reads the full history, so a shallow
+each path keeps its own filing. History is read in git's date order, so no
+commit is read before its parents. Two known limits (`owed/release-readiness/t9/85`): a path
+added on two lines of history takes the add the walk reads first, after git's
+history simplification, which may not be the oldest by author date, so such an
+item is flagged and its Filed date is set by hand; and deletes are not read, so
+a rename onto a deleted item's path, from a file with no filing of its own,
+takes the deleted item's filing. The check reads the full history, so a shallow
 clone or a tree without git is a finding, never a pass; `index`, `sync` and
 `triage` do not read it.
 

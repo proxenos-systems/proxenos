@@ -422,12 +422,12 @@ test('Filed: a shallow clone or a tree without git is a finding, never a pass', 
   assert.match(none[0], /^docs\/prds:0: the Filed-date check needs this repository's full git history: /);
 });
 
-// rr-877-r1-triage-1: the commit order is topological (a rename committed under an older clock
-// than its add still carries the add's date), a rename drops its source (a later add at the old
-// path is a filing of its own), and a staged `git mv` is judged against the filing commit.
-// git's default order is by commit date; on a straight line a child still comes out before its
-// parent, but across a merge the walk can reach the add down the other parent before the
-// rename, when the rename's clock is behind. Both sides touch docs/prds, so neither is dropped.
+// rr-877-r1-triage-1: no commit is read before its parents (a rename committed under an older
+// clock than its add still carries the add's date), a rename drops its source (a later add at
+// the old path is a filing of its own), and a staged `git mv` is judged against the filing
+// commit. git's default order does not promise the first: across a merge the walk can reach the
+// add down the other parent before the rename, when the rename's clock is behind; --date-order
+// (read reversed) does. Both sides touch docs/prds, so neither is dropped.
 test('Filed: a rename committed under an older clock than its add keeps the add\'s date', async (t) => {
   const { run } = await filedRepo(t, [
     (git, dir) => fileAt(git, dir, `${P8}/15-skewed.md`, filedItem('15', '2026-11-18'), '2026-11-18T12:00:00Z'),
@@ -493,9 +493,10 @@ test('Filed: a content swap in one commit is two edits; each path keeps its own 
   assertFinding(msgs, /22-swap\.md:\d+: Filed 2026-11-18 is not the author date of the commit that files this item: [0-9a-f]{12} on 2026-11-19/);
 });
 
-// rr-877-r2-triage-1: of two adds of one path on two lines of history, the older-committed is
-// the filing, whichever side the merge takes first (--date-order); and a second rename of a
-// source already renamed away (the same renumber on another line) keeps the target's filing.
+// rr-877-r2-triage-1: when both lines are walked (here each side also files an item of its own,
+// so git's history simplification keeps both), the older-committed of two adds of one path is
+// the filing, whichever side the merge takes first; and a second rename of a source already
+// renamed away (the same renumber on another line) keeps the target's filing.
 for (const into of ['main', 'early']) {
   test(`Filed: one path added on two lines, merged into ${into}: the older add is the filing`, async (t) => {
     const { run } = await filedRepo(t, [
