@@ -13,7 +13,7 @@
 #   2. If a `Draft-Provenance:` trailer is present it is the LAST line of the
 #      whole message (folded continuation lines, indented, may follow it).
 #   3. No `Claude-Session:` line anywhere in the file, below a scissors line
-#      too: `-F` and `-m` store what is there.
+#      too: unless `commit.verbose` is set, `-F` and `-m` store what is there.
 #   4. Every `Co-Authored-By:` value is `Name <email>`.
 #   5. No private-network address literal, and no address on the local
 #      public-infrastructure denylist, in a NEW message
@@ -44,7 +44,9 @@
 # trailer parser stops (`commit -v` puts the diff below it); rules 3 and 5,
 # and rule 6's line scan, read the whole file.
 # Residuals: under `-F` or `-m` git stores the text below a scissors line,
-# while rules 1, 2 and 4 judge only the text above it; and the comment
+# while rules 1, 2 and 4 judge only the text above it; with `commit.verbose =
+# true`, git cuts a `-F` or `-m` message at that line instead, so rules 3 and
+# 6 can refuse a line git would drop, never pass one it keeps; and the comment
 # character is `#`, hard-coded as before rule 6 (`core.commentChar` is not
 # read). Each line's trailing CR is dropped before rules 1 to 4 read it
 # (rules 5 and 6 read the file themselves); under `--cleanup=verbatim` (or
@@ -77,18 +79,20 @@ check_message() {
 
   # lines: above git's scissors line (rules 1, 2 and 4); all_lines: the whole
   # file (rule 3). `#` lines are dropped from both.
-  local -a lines=() all_lines=()
-  local line above=1
+  local -a lines=() all_lines=() all_nums=()
+  local line above=1 num=0
   local scissors='# ------------------------ >8 ------------------------'
   while IFS= read -r line || [ -n "$line" ]; do
     # One trailing CR off each line, before rules 1 to 4: git stores LF on
     # every cleanup mode but verbatim, and its trailer parser ignores the CR.
     line="${line%$'\r'}"
+    num=$((num+1))
     [ "$line" = "$scissors" ] && above=0
     case "$line" in
       '#'*) continue ;;
     esac
     all_lines+=("$line")
+    all_nums+=("$num")
     [ "$above" -eq 1 ] && lines+=("$line")
   done < "$file"
 
@@ -96,7 +100,7 @@ check_message() {
   for i in "${!all_lines[@]}"; do
     case "${all_lines[$i]}" in
       Claude-Session:*)
-        echo "commit-msg: no Claude-Session trailer in this repo (line $((i+1))):"
+        echo "commit-msg: no Claude-Session trailer in this repo (line ${all_nums[$i]}):"
         echo "  ${all_lines[$i]}"
         return 1 ;;
     esac
@@ -107,8 +111,14 @@ check_message() {
     unset 'lines[${#lines[@]}-1]'
   done
   # Nothing above the scissors line: no block for rules 1, 2 and 4, but rule 6
-  # still reads the whole file.
-  [ "${#lines[@]}" -eq 0 ] && { rule6 "$file"; return; }
+  # still reads the whole file, unless every line is blank or a `#` line (an
+  # empty or comment-only message, which git aborts after this hook).
+  if [ "${#lines[@]}" -eq 0 ]; then
+    for line in "${all_lines[@]+"${all_lines[@]}"}"; do
+      [ -n "${line// }" ] && { rule6 "$file"; return; }
+    done
+    return 0
+  fi
 
   # The final paragraph: from the line after the last blank line.
   local start=0
@@ -308,6 +318,18 @@ run_tests() {
     echo "PASS no node: rule 6 skipped with a line saying so"
   else
     echo "FAIL no node: rule 6 skipped with a line saying so (rc=$skip_rc)"
+    [ -n "$skip_out" ] && echo "     $skip_out"
+    failures=$((failures+1))
+  fi
+  # An empty or comment-only message (git aborts it after this hook): no rule 6,
+  # so no SKIPPED line either.
+  printf '%s' $'# Please enter the commit message\n# On branch main\n' > "$tmp/msg"
+  n=$((n+1))
+  skip_out="$(PATH="$tmp/nonode" check_message "$tmp/msg" 2>&1)"; skip_rc=$?
+  if [ "$skip_rc" -eq 0 ] && [[ "$skip_out" != *"SKIPPED"* ]]; then
+    echo "PASS comment-only message: no rule 6, no SKIPPED line"
+  else
+    echo "FAIL comment-only message: no rule 6, no SKIPPED line (rc=$skip_rc)"
     [ -n "$skip_out" ] && echo "     $skip_out"
     failures=$((failures+1))
   fi

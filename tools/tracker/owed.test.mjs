@@ -492,3 +492,48 @@ test('Filed: a content swap in one commit is two edits; each path keeps its own 
   assertFinding(msgs, /21-swap\.md:\d+: Filed 2026-11-19 is not the author date of the commit that files this item: [0-9a-f]{12} on 2026-11-18/);
   assertFinding(msgs, /22-swap\.md:\d+: Filed 2026-11-18 is not the author date of the commit that files this item: [0-9a-f]{12} on 2026-11-19/);
 });
+
+// rr-877-r2-triage-1: of two adds of one path on two lines of history, the older-committed is
+// the filing, whichever side the merge takes first (--date-order); and a second rename of a
+// source already renamed away (the same renumber on another line) keeps the target's filing.
+for (const into of ['main', 'early']) {
+  test(`Filed: one path added on two lines, merged into ${into}: the older add is the filing`, async (t) => {
+    const { run } = await filedRepo(t, [
+      (git, dir) => {
+        git(['checkout', '-q', '-b', 'early']);
+        write(dir, `${P8}/26-twice.md`, filedItem('26', '2026-11-18'));
+        write(dir, `${P8}/27-early-only.md`, filedItem('27', '2026-11-18'));
+        git(['add', '.']);
+        git(['commit', '-q', '-m', 'file 26 on the early line'], '2026-11-18T12:00:00Z');
+        git(['checkout', '-q', 'main']);
+        write(dir, `${P8}/26-twice.md`, filedItem('26', '2026-11-18'));
+        write(dir, `${P8}/28-main-only.md`, filedItem('28', '2026-11-20'));
+        git(['add', '.']);
+        git(['commit', '-q', '-m', 'file 26 again on main'], '2026-11-20T12:00:00Z');
+        if (into === 'early') git(['checkout', '-q', 'early']);
+        git(['merge', '-q', '--no-ff', '-m', 'merge', into === 'main' ? 'early' : 'main'], '2026-11-21T12:00:00Z');
+      },
+    ]);
+    assert.deepEqual(await run(), []);
+  });
+}
+
+test('Filed: the same renumber on a second line of history keeps the item\'s filing', async (t) => {
+  const { run } = await filedRepo(t, [
+    (git, dir) => fileAt(git, dir, `${P8}/29-renumbered.md`, filedItem('29', '2026-11-18'), '2026-11-18T12:00:00Z'),
+    (git, dir) => {
+      git(['checkout', '-q', '-b', 'side']);
+      git(['checkout', '-q', 'main']);
+      git(['mv', `${P8}/29-renumbered.md`, `${P8}/30-renumbered.md`]);
+      git(['commit', '-q', '-m', 'renumber'], '2026-11-19T12:00:00Z');
+      const renumber = git(['rev-parse', 'HEAD']);
+      fileAt(git, dir, `${P8}/31-main-only.md`, filedItem('31', '2026-11-20'), '2026-11-20T12:00:00Z');
+      git(['checkout', '-q', 'side']);
+      git(['cherry-pick', renumber]); // keeps its author date, 2026-11-19
+      fileAt(git, dir, `${P8}/32-side-only.md`, filedItem('32', '2026-11-21'), '2026-11-21T12:00:00Z');
+      git(['checkout', '-q', 'main']);
+      git(['merge', '-q', '--no-ff', '-m', 'merge', 'side'], '2026-11-22T12:00:00Z');
+    },
+  ]);
+  assert.deepEqual(await run(), []);
+});

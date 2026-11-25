@@ -284,7 +284,11 @@ const classOf = (texts) =>
   texts.some((t) => t.includes('outside the trailer block')) ? 'outside' : texts.some((t) => t.includes('is not one ruling id')) ? 'id' : 'accept';
 // A hook refusal with no Ruling finding in it is its own class, so a message the hook refuses
 // for another reason never reads as agreeing with CI's accept.
-const hookClassOf = (status, text) => (status === 0 ? 'accept' : classOf([text]) === 'accept' ? 'other' : classOf([text]));
+const hookClassOf = (status, text) => {
+  if (status === 0) return 'accept';
+  const c = classOf([text]);
+  return c === 'accept' ? 'other' : c;
+};
 const HOOK = path.join(here, '..', '..', '.githooks', 'commit-msg');
 
 // The hook's class from its exit and output: a refusal with no Ruling finding is `other`, never

@@ -1457,9 +1457,11 @@ export function readFilings(cwd = REPO_ROOT) {
   if (git(['rev-parse', '--is-shallow-repository']).trim() === 'true') {
     throw new Error('this clone is shallow (git fetch --unshallow)');
   }
-  // --topo-order: git's default order is by commit date, and machines' clocks differ, so only
-  // the topological order puts every add before the renames that carry it.
-  const log = git(['log', '--topo-order', '-M', '--diff-filter=AR', '--name-status', '--format=%x01%H%x09%as', '--', OWED_ROOT]);
+  // --date-order, read reversed below: no commit is read before its parents, so an add is
+  // read before the renames that carry it whatever the machines' clocks say (git's default
+  // order does not promise that); and parallel lines go by commit date, so of two adds of one
+  // path on two lines the older-committed is read first and kept (rr-877-r2-triage-1).
+  const log = git(['log', '--date-order', '-M', '--diff-filter=AR', '--name-status', '--format=%x01%H%x09%as', '--', OWED_ROOT]);
   const filings = new Map();
   // One commit's (or the index's) entries. A rename drops its source, so a later add at a
   // renamed-away path is a filing of its own. Under -M git pairs a rename only between a path
@@ -1471,7 +1473,9 @@ export function readFilings(cwd = REPO_ROOT) {
       if (status === 'A') {
         if (!filings.has(from)) filings.set(from, at);
       } else if (status.startsWith('R')) {
-        const carried = filings.get(from) ?? at;
+        // A second rename of a source already renamed away (the same renumber on another line
+        // of history, a cherry-pick merged back) keeps the target's filing.
+        const carried = filings.get(from) ?? filings.get(to) ?? at;
         filings.delete(from);
         if (carried) filings.set(to, carried);
       }
@@ -1733,12 +1737,13 @@ export function rulingEntries(sha, trailers, body) {
   return entries;
 }
 
-// git's scissors line: `commit -v` (and `--cleanup=scissors`) stores nothing from it down.
+// git's scissors line: git's trailer parser stops there, and an edited `commit -v` message is
+// cut there; unless `commit.verbose` is set, `-F` and `-m` keep what is below it.
 export const SCISSORS_LINE = '# ------------------------ >8 ------------------------';
 
-// A message file as the commit-msg hook gets it, before git cleans it up, read as git will
-// store it: cut at the scissors line, `#` lines dropped (git's trailer parser skips them
-// even where `-m` keeps them, so dropping them changes no verdict).
+// The text above the scissors line, `#` lines dropped: what git's trailer parser reads
+// (it skips `#` lines even where `-m` keeps them, so dropping them changes no verdict). The
+// line scan does not use it: it reads the whole file.
 export function hookMessageView(text) {
   const lines = text.split('\n');
   const cut = lines.findIndex((l) => l.replace(/\r$/, '') === SCISSORS_LINE);
@@ -1751,8 +1756,9 @@ export function hookMessageView(text) {
 // a commit message has no patch part, and without it a `---` body line hides the block.
 // git's parse reads above the scissors line, as git's own trailer parser does in a stored
 // message; the column-0 line scan reads the whole file, as CI's scan of the stored text (%B)
-// does, since `-F` and `-m` store what is below that line (rr-877-r1-triage-1). Below it, a
-// real `commit -v` holds only a diff, whose lines never start with a key.
+// does, since, unless `commit.verbose` is set, `-F` and `-m` store what is below that line
+// (rr-877-r1-triage-1). Below it, a real `commit -v` holds only a diff, whose lines never
+// start with a key.
 // It runs in the caller's directory: a hook's GIT_DIR may be relative to it.
 export function readMessageRulings(text) {
   const parsed = execFileSync('git', ['interpret-trailers', '--parse', '--no-divider'], { input: hookMessageView(text) }).toString();
