@@ -30,7 +30,7 @@
 //!   own client.
 //!
 //! Limits:
-//! - It catches a listed page that is dropped or answers differently, and
+//! - It catches a listed page or `/generate_204` dropped or changed, and
 //!   an unlisted path that stops answering 404. It cannot catch a page an
 //!   iroh-relay release ADDS, because it asks only for the listed pages and
 //!   one unlisted path. Added pages are found by re-reading iroh-relay's
@@ -59,7 +59,7 @@ use crate::{PATIENCE, secret, set_from, snapshot_bytes};
 const PAGES: [&str; 5] = ["/", "/index.html", "/ping", "/robots.txt", "/healthz"];
 /// A path no listener registers.
 const UNLISTED: &str = "/not-a-relay-page";
-/// Served on the plain-HTTP port when TLS is on.
+/// Served on the plain-HTTP port, with TLS on or off.
 const CAPTIVE_PORTAL: &str = "/generate_204";
 
 const MEMBER_SEED: u8 = 0x51;
