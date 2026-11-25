@@ -8,15 +8,15 @@
 //! `docs/architecture/invariants.md`'s mesh transport bullet says the relay's
 //! access control gates the relay protocol only (iroh-relay's `/relay`
 //! upgrade), and that the HTTP(S) listener serves iroh-relay's fixed pages
-//! to anyone: `/`, `/index.html`, `/ping`, `/robots.txt` and `/healthz`, and,
-//! with TLS on, `/generate_204` on the plain-HTTP port. The list is stamped
+//! to anyone: `/`, `/index.html`, `/ping`, `/robots.txt` and `/healthz`, and
+//! `/generate_204` on the plain-HTTP port. The list is stamped
 //! with the iroh-relay version it was read at. If a test here fails after an
 //! iroh move, that sentence is what needs re-reading, and so does this file.
 //!
 //! Three arms:
 //! - **plain HTTP:** agora's own `relay::spawn` with no TLS (the shipped
-//!   config minus `[relay.tls]`). Each listed page answers 200, and an
-//!   unlisted path answers 404.
+//!   config minus `[relay.tls]`). Each listed page answers 200,
+//!   `/generate_204` answers 204, and an unlisted path answers 404.
 //! - **TLS:** iroh-relay's `testing::tls_config` (a self-signed
 //!   certificate, `CertConfig::Manual`) with agora's gate. After the TLS
 //!   handshake, each listed page answers 200 and the unlisted path 404. The
@@ -149,6 +149,7 @@ async fn the_plain_listener_serves_the_listed_pages_and_404s_the_rest() {
     for page in PAGES {
         assert_eq!(get(addr, page).await, 200, "{page}");
     }
+    assert_eq!(get(addr, CAPTIVE_PORTAL).await, 204, "{CAPTIVE_PORTAL}");
     assert_eq!(get(addr, UNLISTED).await, 404, "{UNLISTED}");
     server.shutdown().await.expect("relay stops");
 }
