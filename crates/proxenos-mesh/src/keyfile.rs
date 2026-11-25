@@ -374,8 +374,8 @@ fn create_seed_file_with(
     let linked = link(&tmp, path);
     let removed = std::fs::remove_file(&tmp);
     // Only a file system with no hard links answers these (macOS exFAT
-    // answers ENOTSUP, measured). Windows has no such code here, so every
-    // link error there is returned.
+    // answers ENOTSUP, measured). Windows has no such code here, so no link
+    // error there takes the in-place path; an existing key is still loaded.
     #[cfg(unix)]
     let no_hard_links = |e: &std::io::Error| matches!(e.raw_os_error(), Some(code) if code == libc::ENOTSUP || code == libc::EOPNOTSUPP);
     #[cfg(not(unix))]

@@ -644,10 +644,10 @@ mod windows_custody {
     /// everything: the holder's `share_mode(0)` open makes it fail
     /// `ERROR_SHARING_VIOLATION`, exactly as `StateLock::acquire` reads it.
     fn locked_or(state_dir: &Path, refusal: StoreError) -> StoreError {
-        // Never opened through a link: a link at daemon.lock is that refusal,
-        // as `lock_exclusive` gives it; a lookup that fails otherwise keeps
-        // the given refusal without opening; a file that is not a link, or no
-        // file at all, goes on to the open.
+        // A link at daemon.lock is that refusal when the look finds it, as
+        // `lock_exclusive` gives it (one placed after the look is followed:
+        // owed release-readiness/t9/61); any other lookup error keeps the given
+        // refusal without opening; a file that is not a link, or none, goes on to the open.
         let lock = state_dir.join("daemon.lock");
         match std::fs::symlink_metadata(&lock) {
             Ok(meta) if meta.file_type().is_symlink() => {
@@ -1385,7 +1385,7 @@ mod tests {
     }
 
     /// The last outside read's finding 8: on the custody-refusal path the
-    /// startup probe never opens `daemon.lock` through a link; a link there is
+    /// startup probe refuses a `daemon.lock` that is a link when it looks, giving
     /// the link refusal. A state directory that would be adoptable if empty,
     /// holding only `daemon.lock` as a link to an absent file. On CI (`CI`
     /// set) a runner that cannot make a link FAILS, so a green Windows lane
