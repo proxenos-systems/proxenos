@@ -373,13 +373,20 @@ fn create_seed_file_with(
     write_new_owner_only(&tmp, hex.as_bytes())?;
     let linked = link(&tmp, path);
     let removed = std::fs::remove_file(&tmp);
+    // Only a file system with no hard links answers these (macOS exFAT
+    // answers ENOTSUP, measured). Windows has no such code here, so every
+    // link error there is returned.
+    #[cfg(unix)]
+    let no_hard_links = |e: &std::io::Error| matches!(e.raw_os_error(), Some(code) if code == libc::ENOTSUP || code == libc::EOPNOTSUPP);
+    #[cfg(not(unix))]
+    let no_hard_links = |_: &std::io::Error| false;
     let placed = match linked {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
-        // No hard link here (macOS exFAT answers ENOTSUP, measured): create
-        // the key at its name directly, create-new, so still never a replace.
-        // A write cut short leaves a file the load path refuses as malformed.
-        Err(_) => match write_new_owner_only(path, hex.as_bytes()) {
+        // No hard link here: create the key at its name directly,
+        // create-new, so still never a replace. A write cut short leaves a
+        // file the load path refuses as malformed.
+        Err(e) if no_hard_links(&e) => match write_new_owner_only(path, hex.as_bytes()) {
             Err(KeyfileError::Io { source, .. })
                 if source.kind() == std::io::ErrorKind::AlreadyExists =>
             {
@@ -387,6 +394,9 @@ fn create_seed_file_with(
             }
             other => other.map(|()| true),
         },
+        // Any other link error is returned, never hidden behind a write in
+        // place: the temp is removed and nothing is at the key's name.
+        Err(e) => Err(KeyfileError::io(path, e)),
     };
     removed.map_err(|e| KeyfileError::io(&tmp, e))?;
     Ok(placed?.then_some(seed))
@@ -777,37 +787,60 @@ mod tests {
         assert!(!path.with_extension("key.tmp").exists(), "a temp was left");
     }
 
-    /// Where the file system has no hard links (the link fails as macOS exFAT
-    /// fails it), the key is created at its name directly, owner-only, and
-    /// reloads; a key already there is still never replaced.
+    /// Where the file system has no hard links (the link fails with ENOTSUP,
+    /// as macOS exFAT fails it, or EOPNOTSUPP), the key is created at its name
+    /// directly, owner-only, and reloads; a key already there is still never
+    /// replaced. Unix only: Windows has no such code, so it never falls back.
+    #[cfg(unix)]
     #[test]
     fn without_hard_links_the_key_is_created_in_place_never_replacing() {
-        let no_links = |_: &Path, _: &Path| {
-            Err(std::io::Error::from_raw_os_error(
-                45, /* ENOTSUP on macOS */
-            ))
-        };
+        for code in [libc::ENOTSUP, libc::EOPNOTSUPP] {
+            let no_links = |_: &Path, _: &Path| Err(std::io::Error::from_raw_os_error(code));
+            let dir = tempfile::TempDir::new().unwrap();
+            let path = dir.path().join("mesh").join("transport.key");
+            let seed = create_seed_file_with(&path, &no_links)
+                .unwrap()
+                .expect("created");
+            assert_eq!(read_seed(&path).unwrap().as_ref(), seed.as_ref());
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o600);
+            }
+            assert!(!path.with_extension("key.tmp").exists(), "a temp was left");
+            load_or_create_transport_key(&path).unwrap();
+            let kept = std::fs::read(&path).unwrap();
+            assert!(create_seed_file_with(&path, &no_links).unwrap().is_none());
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                kept,
+                "an existing key was replaced (code {code})"
+            );
+        }
+    }
+
+    /// A link error that does not say "no hard links here" fails closed
+    /// (finding 4): it is returned with the key's path, nothing is written at
+    /// the key's name, and no temp is left. Only ENOTSUP/EOPNOTSUPP fall back.
+    #[test]
+    fn a_link_error_other_than_no_hard_links_fails_closed() {
+        let denied =
+            |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
         let dir = tempfile::TempDir::new().unwrap();
         let path = dir.path().join("mesh").join("transport.key");
-        let seed = create_seed_file_with(&path, &no_links)
-            .unwrap()
-            .expect("created");
-        assert_eq!(read_seed(&path).unwrap().as_ref(), seed.as_ref());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode, 0o600);
-        }
-        assert!(!path.with_extension("key.tmp").exists(), "a temp was left");
-        load_or_create_transport_key(&path).unwrap();
-        let kept = std::fs::read(&path).unwrap();
-        assert!(create_seed_file_with(&path, &no_links).unwrap().is_none());
-        assert_eq!(
-            std::fs::read(&path).unwrap(),
-            kept,
-            "an existing key was replaced"
+        let created = create_seed_file_with(&path, &denied);
+        assert!(
+            matches!(
+                &created,
+                Err(KeyfileError::Io { path: p, source })
+                    if source.kind() == std::io::ErrorKind::PermissionDenied
+                        && *p == path.display().to_string()
+            ),
+            "{:?}",
+            created.map(|s| s.is_some())
         );
+        assert!(!path.exists(), "a key was written in place");
+        assert!(!path.with_extension("key.tmp").exists(), "a temp was left");
     }
 
     /// A key file cut short (a write that did not finish) is refused by the

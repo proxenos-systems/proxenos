@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-856-fix4-libc-1 | 2026-11-25 | Arbiter: proxenos-mesh takes the workspace `libc` dependency, unix-only and under its `mesh` feature, so the mesh key's in-place fallback is chosen by libc's own ENOTSUP and EOPNOTSUPP values rather than numbers copied by hand. [§](#rr-856-fix4-libc-1--the-mesh-keys-fallback-codes-come-from-libc) |
 | rr-856-cert-triage-1 | 2026-11-18 | Arbiter: of #856's certified review's findings, 1, 3, 4, 6 and 9 are fixed in #856, 2 is a stated limit and 8 is declined; the five record-cited pins the PR's store-open edit touched are re-verified with fresh splices; owed t9/74 is filed. The operator approved 5 and 10. [§](#rr-856-cert-triage-1--the-certified-reviews-findings) |
 | rr-856-round2-fixes-1 | 2026-11-17 | Operator: the findings of #856's third outside read are fixed, including two older-code changes (the daemon's key and config decoders accept only strict hex; lock files never follow a symlink, so a daemon whose daemon.lock is a symlink refuses to start), followed by one more outside round; after it, only findings a stranger's input or a plain mistake can reach are fixed, and crafted files in the owner-only folder are stated limits. |
 | rr-856-behaviours-1 | 2026-11-17 | Operator: two #856 behaviours are approved. Join, leave and a key-making identity refuse, changing nothing, when the state directory cannot be searched, rather than repairing it silently. A retried join prepares the directory before refusing as interrupted (item 8b), kept as a stated limit, rather than reading the join record first. |
@@ -29,6 +30,24 @@
 | rr-join-j2-code-1 | 2026-11-15 | Operator: the join code is 8 characters from a versioned hash of the installed snapshot and the endpoint id. [§](#rr-join-j2-code-1--the-join-code) |
 | rr-join-j2-plan-2 | 2026-11-15 | Arbiter: the join base part (the first build of the join design: the daemon's join, leave and identity commands)'s install record, printed config lines, `identity` lock rule, crate surface and strings review. [§](#rr-join-j2-plan-2--the-rest-of-the-join-base-plan) |
 | rr-join-j2-plan-1 | 2026-11-15 | Operator: daemon startup and the join commands share one lock file beside the state directory, taken first. [§](#rr-join-j2-plan-1--the-early-lock) |
+
+### rr-856-fix4-libc-1 — the mesh key's fallback codes come from libc
+
+- **Date:** 2026-11-25
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** Fix 4 (rr-856-cert-triage-1) lets the mesh key be written in place only when the
+  link error says the file system has no hard links, ENOTSUP or EOPNOTSUPP. Rust's standard error
+  kinds do not map those two to one kind, and proxenos-mesh had no `libc` dependency. Should the
+  crate take `libc`, or carry the numbers itself?
+- **Decision:** proxenos-mesh takes `libc` from the workspace's dependencies, unix-only and under
+  its `mesh` feature, and compares the link error with `libc::ENOTSUP` and `libc::EOPNOTSUPP`. The
+  lock files change by that one edge only. Windows has no such code, so every link error there is
+  returned.
+- **Why:** An already-registered workspace dependency may be wired in, and libc's own values are
+  right on every unix target, where numbers copied by hand could be wrong on a later target without
+  anyone noticing.
+- **Supersedes:** none
 
 ### rr-856-cert-triage-1 — the certified review's findings
 
