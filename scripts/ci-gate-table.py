@@ -1137,6 +1137,61 @@ def release_rows():
           updater.get("requireSignedVersion") is True and "allowDowngrades" not in updater, json.dumps(updater))
 
 
+def local_build_rows():
+    """scripts/build-app-dmg-macos.sh, the local tester build (owed t13/99):
+    the package manager is reached only by five known lines, so a new way of
+    reaching it fails a row until a reviewed change updates this table; the
+    bun version is refused before any of them runs; and a failed install
+    stops the build. Lines are compared stripped; comments are not read. An
+    output line (echo/printf with no chaining) is never a package-manager
+    line."""
+    path = Path("scripts/build-app-dmg-macos.sh")
+    lines = [line.strip() for line in path.read_text().splitlines()
+             if line.strip() and not line.lstrip().startswith("#")]
+
+    def output(line):
+        # Chaining is read outside quotes; a command or process substitution runs
+        # wherever it sits, so it is refused anywhere in the line.
+        bare = re.sub(r"'[^']*'", "", re.sub(r'"(?:[^"\\]|\\.)*"', "", line))
+        return (line.startswith(("echo ", "printf ")) and not re.search(r"&&|\|\||;|\||(?<![>&])&(?![&>])|\\$", bare)
+                and not re.search(r"\$\(|`|<\(|>\(", line))
+
+    # A line that reaches a package manager: bun or bunx by any spelling (a path,
+    # quotes, `$BUN`, `.bun-version`; not "bundle"), another package manager, or a
+    # package-manager verb standing as its own word (so `$PM install` is one too).
+    pm = re.compile(r"(?i)(?<![a-z])bunx?(?![a-z])|\b(?:npm|npx|pnpm|yarn)\b"
+                    r"|(?<![\w./-])(?:install|add|update|upgrade|remove|dlx|i|a|x)(?![\w./-])")
+    install = re.compile(r"(?<![\w./-])(?:install|add|i|a)(?![\w./-])")
+    pin = 'BUN_PIN="$(tr -d \'[:space:]\' < "${REPO_ROOT}/.bun-version")"'
+    have = 'BUN_HAVE="$(bun --version 2>/dev/null || true)"'
+    test = 'if [[ "${BUN_HAVE}" != "${BUN_PIN}" ]]; then'
+    frozen = '( cd "${REPO_ROOT}/app" && bun install --frozen-lockfile ) || {'
+    build = '( cd "${REPO_ROOT}/app" && bun tauri build --features desktop --bundles app --config "${TAURI_CFG}" )'
+    known = (pin, have, test, frozen, build)
+
+    def arm_stops(i, close):
+        # After the line at i: output lines only, then `exit 1`, then the arm's close.
+        k = i + 1
+        while k < len(lines) and output(lines[k]):
+            k += 1
+        return lines[k:k + 2] == ["exit 1", close]
+
+    pm_lines = [i for i, line in enumerate(lines) if not output(line) and pm.search(line)]
+    gate = lines.index(test) if lines.count(test) == 1 else None
+    check("local-dmg-refuses-an-unpinned-bun-before-any-bun-step",
+          gate is not None and arm_stops(gate, "fi")
+          and pin in lines[:gate] and have in lines[:gate]
+          and all(lines[i] in (pin, have) for i in pm_lines if i < gate),
+          "\n".join(lines[i] for i in pm_lines))
+    check("local-dmg-reaches-the-package-manager-only-by-its-known-lines",
+          bool(pm_lines) and all(lines[i] in known for i in pm_lines),
+          "\n".join(lines[i] for i in pm_lines if lines[i] not in known))
+    installs = [i for i in pm_lines if install.search(lines[i])]
+    check("local-dmg-a-failed-install-stops-the-build",
+          bool(installs) and all(lines[i].endswith("|| {") and arm_stops(i, "}") for i in installs),
+          "\n".join("\n".join(lines[i:i + 4]) for i in installs))
+
+
 def tag_policy_rows(root):
     """release.yml's tag-policy job (operator ruling rr-release-env-1 Q1): it
     holds no secret, both signing jobs need it, and its step, run as written
@@ -1219,6 +1274,7 @@ def main():
     verdict_rows(all_jobs["ci-gate"])
     sbom_rows()
     release_rows()
+    local_build_rows()
     with tempfile.TemporaryDirectory() as temp:
         preflight_rows(all_jobs, Path(temp))
         directive_rows(all_jobs, Path(temp))

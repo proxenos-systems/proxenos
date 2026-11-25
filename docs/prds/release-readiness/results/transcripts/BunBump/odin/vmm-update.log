@@ -1,0 +1,19 @@
+CMD: ssh odin-dev 'bash /home/dustin/fleet/proxenos-bun-bump/odin-fc-vmm-update.sh'
+Thu Nov 19 11:19:26 PST 2026
+pinned FC_VERSION=v1.16.2 (from /home/dustin/fleet/proxenos-bun-bump/tree-ad9a6a9a/assets/firecracker-vmm/fetch.sh, sha256 34d51286101e92f49b221e50b4092d9e0b878ca856dac1d896c19e37093902a2)
+== before
+2fd0171309af7e24cf8dafc8a6f921c1434c49b5f9349bb996b7ed0a4deb8aa7  /home/dustin/fc-spike/bin/firecracker
+Firecracker v1.16.1
+== fetch
+fetch-firecracker: downloading firecracker-v1.16.2-x86_64.tgz
+fetch-firecracker: ok -> /home/dustin/fleet/proxenos-bun-bump/fc-vmm-fetch/firecracker (v1.16.2, sha256 8227875ceda44177a4d501052dae4a2f9d7837362f5399f02cf0748e68418377)
+fetched: Firecracker v1.16.2
+8227875ceda44177a4d501052dae4a2f9d7837362f5399f02cf0748e68418377  /home/dustin/fleet/proxenos-bun-bump/fc-vmm-fetch/firecracker
+== swap
+== after
+8227875ceda44177a4d501052dae4a2f9d7837362f5399f02cf0748e68418377  /home/dustin/fc-spike/bin/firecracker
+2fd0171309af7e24cf8dafc8a6f921c1434c49b5f9349bb996b7ed0a4deb8aa7  /home/dustin/fc-spike/bin/firecracker.v1.16.1
+Firecracker v1.16.2
+UPDATE OK
+update ssh rc=0
+Thu Nov 19 11:19:26 PST 2026

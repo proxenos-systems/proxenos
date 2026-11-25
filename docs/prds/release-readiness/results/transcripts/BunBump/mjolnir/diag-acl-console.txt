@@ -1,0 +1,21 @@
+leftover .tmp dirs in tmp: 0
+== C:\Users\Public\proxenos-bun-bump-console
+Owner: MJOLNIR\Dustin
+AreAccessRulesProtected: False
+  BUILTIN\Administrators Allow FullControl inherited=True flags=ContainerInherit, ObjectInherit/None
+  MJOLNIR\Dustin Allow FullControl inherited=True flags=None/None
+  CREATOR OWNER Allow FullControl inherited=True flags=ContainerInherit, ObjectInherit/InheritOnly
+  NT AUTHORITY\SYSTEM Allow FullControl inherited=True flags=ContainerInherit, ObjectInherit/None
+  NT AUTHORITY\INTERACTIVE Allow DeleteSubdirectoriesAndFiles, Modify, Synchronize inherited=True flags=ContainerInherit, ObjectInherit/None
+  NT AUTHORITY\SERVICE Allow DeleteSubdirectoriesAndFiles, Modify, Synchronize inherited=True flags=ContainerInherit, ObjectInherit/None
+  NT AUTHORITY\BATCH Allow DeleteSubdirectoriesAndFiles, Modify, Synchronize inherited=True flags=ContainerInherit, ObjectInherit/None
+== C:\Users\Public\proxenos-bun-bump-console\tmp
+Owner: MJOLNIR\Dustin
+AreAccessRulesProtected: False
+  BUILTIN\Administrators Allow FullControl inherited=True flags=ContainerInherit, ObjectInherit/None
+  MJOLNIR\Dustin Allow FullControl inherited=True flags=None/None
+  CREATOR OWNER Allow FullControl inherited=True flags=ContainerInherit, ObjectInherit/InheritOnly
+  NT AUTHORITY\SYSTEM Allow FullControl inherited=True flags=ContainerInherit, ObjectInherit/None
+  NT AUTHORITY\INTERACTIVE Allow DeleteSubdirectoriesAndFiles, Modify, Synchronize inherited=True flags=ContainerInherit, ObjectInherit/None
+  NT AUTHORITY\SERVICE Allow DeleteSubdirectoriesAndFiles, Modify, Synchronize inherited=True flags=ContainerInherit, ObjectInherit/None
+  NT AUTHORITY\BATCH Allow DeleteSubdirectoriesAndFiles, Modify, Synchronize inherited=True flags=ContainerInherit, ObjectInherit/None

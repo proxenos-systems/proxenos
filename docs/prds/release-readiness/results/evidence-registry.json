@@ -34,7 +34,7 @@
       "anchor": "*Close texts (2026-10-19, release-readiness/T13b — "
     },
     "T7g": {
-      "id_pattern": "t7/\\d{2}",
+      "id_pattern": "t7/(?:\\d{2}|[1-9]\\d{2})",
       "anchor": "*Close texts (2026-10-19, release-readiness/T7g — "
     },
     "T7f": {
@@ -45,11 +45,11 @@
       "anchor": "*Close texts (2026-10-20, release-readiness/HarnessImage — "
     },
     "T13c": {
-      "id_pattern": "t13/\\d{2}",
+      "id_pattern": "t13/(?:\\d{2}|[1-9]\\d{2})",
       "anchor": "*Close texts (2026-10-20, release-readiness/T13c — "
     },
     "T13d": {
-      "id_pattern": "t13/\\d{2}",
+      "id_pattern": "t13/(?:\\d{2}|[1-9]\\d{2})",
       "anchor": "*Close texts (2026-10-29, release-readiness/T13d — "
     },
     "T7i": {
@@ -64,7 +64,7 @@
       "anchor": "*Close texts (2026-10-21, release-readiness/T7h — "
     },
     "T13e": {
-      "id_pattern": "future/\\d{4}|owed/release-readiness/t13/\\d{2}",
+      "id_pattern": "future/\\d{4}|owed/release-readiness/t13/(?:\\d{2}|[1-9]\\d{2})",
       "anchor": "*Close texts (2026-10-29, release-readiness/T13e — "
     },
     "T13f": {
@@ -87,7 +87,7 @@
       "anchor": "*Close texts (2026-10-30, release-readiness/T8.4 — "
     },
     "T9v": {
-      "id_pattern": "t9/\\d{2}",
+      "id_pattern": "t9/(?:\\d{2}|[1-9]\\d{2})",
       "anchor": "*Close texts (2026-11-03, release-readiness/T9v — "
     },
     "T13j": {
@@ -115,16 +115,20 @@
       "anchor": "*Close texts (2026-11-05, release-readiness/T13n — "
     },
     "T13p": {
-      "id_pattern": "owed/release-readiness/t13/\\d{2}",
+      "id_pattern": "owed/release-readiness/t13/(?:\\d{2}|[1-9]\\d{2})",
       "anchor": "*Close texts (2026-11-09, release-readiness/T13p — "
     },
     "T13q": {
-      "id_pattern": "owed/release-readiness/t13/\\d{2}",
+      "id_pattern": "owed/release-readiness/t13/(?:\\d{2}|[1-9]\\d{2})",
       "anchor": "*Close texts (2026-11-09, release-readiness/T13q — "
     },
     "T9c": {
       "id_pattern": "owed/release-readiness/t9/52",
       "anchor": "*Close texts (2026-11-17, release-readiness/T9c — "
+    },
+    "T13s": {
+      "id_pattern": "owed/release-readiness/t1[13]/(?:\\d{2}|[1-9]\\d{2})",
+      "anchor": "*Close texts (2026-11-17, release-readiness/T13s — "
     }
   }
 }

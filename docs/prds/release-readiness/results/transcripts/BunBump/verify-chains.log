@@ -1,0 +1,20 @@
+OpenSSL 4.1.0 23 Oct 2026 (Library: OpenSSL 4.1.0 23 Oct 2026)
+bun 1.4.2: 121 roots, sha256 4f67727b9cf8f1da
+bun 1.4.4: 118 roots, sha256 15783a1767136519
+dv-g3b-aaa | 1.4.4: C=NL, O=eMudhra BV, CN=EM DV TLS CA - G3B error 20 at 1 depth lookup: unable to get local  | 1.4.2: C=NL, O=eMudhra BV, CN=EM DV TLS CA - G3B error 20 at 1 depth lookup: unable to get local 
+dv-g3b-aaa-noct | 1.4.4: C=NL, O=eMudhra BV, CN=EM DV TLS CA - G3B error 20 at 1 depth lookup: unable to get local  | 1.4.2: C=NL, O=eMudhra BV, CN=EM DV TLS CA - G3B error 20 at 1 depth lookup: unable to get local 
+dv-g3b | 1.4.4: C=IN, O=eMudhra Technologies Limited, CN=emSign Root TLS CA - G3 error 20 at 2 depth looku | 1.4.2:  OK
+dv-g3b-noct | 1.4.4: C=IN, O=eMudhra Technologies Limited, CN=emSign Root TLS CA - G3 error 20 at 2 depth looku | 1.4.2:  OK
+dv-g3c-aaa | 1.4.4: C=US, O=eMudhra Inc, CN=EM DV TLS CA - G3C error 20 at 1 depth lookup: unable to get local | 1.4.2: C=US, O=eMudhra Inc, CN=EM DV TLS CA - G3C error 20 at 1 depth lookup: unable to get local
+dv-g3c | 1.4.4: C=IN, O=eMudhra Technologies Limited, CN=emSign Root TLS CA - G3 error 20 at 2 depth looku | 1.4.2:  OK
+ev-g3b-aaa | 1.4.4: C=NL, O=eMudhra BV, CN=EM EV TLS CA - G3B error 20 at 1 depth lookup: unable to get local  | 1.4.2: C=NL, O=eMudhra BV, CN=EM EV TLS CA - G3B error 20 at 1 depth lookup: unable to get local 
+ev-g3b | 1.4.4: C=IN, O=eMudhra Technologies Limited, CN=emSign Root TLS CA - G3 error 20 at 2 depth looku | 1.4.2:  OK
+ev-g3c-aaa | 1.4.4: C=US, O=eMudhra Inc, CN=EM EV TLS CA - G3C error 20 at 1 depth lookup: unable to get local | 1.4.2: C=US, O=eMudhra Inc, CN=EM EV TLS CA - G3C error 20 at 1 depth lookup: unable to get local
+ev-g3c | 1.4.4: C=IN, O=eMudhra Technologies Limited, CN=emSign Root TLS CA - G3 error 20 at 2 depth looku | 1.4.2:  OK
+ov-g3b-aaa | 1.4.4: C=NL, O=eMudhra BV, CN=EM OV TLS CA - G3B error 20 at 1 depth lookup: unable to get local  | 1.4.2: C=NL, O=eMudhra BV, CN=EM OV TLS CA - G3B error 20 at 1 depth lookup: unable to get local 
+ov-g3b | 1.4.4: C=IN, O=eMudhra Technologies Limited, CN=emSign Root TLS CA - G3 error 20 at 2 depth looku | 1.4.2:  OK
+ov-g3c-aaa | 1.4.4: C=US, O=eMudhra Inc, CN=EM OV TLS CA - G3C error 20 at 1 depth lookup: unable to get local | 1.4.2: C=US, O=eMudhra Inc, CN=EM OV TLS CA - G3C error 20 at 1 depth lookup: unable to get local
+ov-g3c | 1.4.4: C=IN, O=eMudhra Technologies Limited, CN=emSign Root TLS CA - G3 error 20 at 2 depth looku | 1.4.2:  OK
+dv-g3b-aaa-noct-rollover | 1.4.4: C=NL, O=eMudhra BV, CN=EM DV TLS CA - G3B error 20 at 2 depth lookup: unable to get local  | 1.4.2: C=NL, O=eMudhra BV, CN=EM DV TLS CA - G3B error 20 at 2 depth lookup: unable to get local 
+dv-g3b-noct-rollover | 1.4.4: C=IN, O=eMudhra Technologies Limited, CN=emSign Root TLS CA - G3 error 20 at 3 depth looku | 1.4.2:  OK
+chains 16; verify OK under bun 1.4.2's roots: 8; under bun 1.4.4's roots: 0

@@ -82,7 +82,8 @@ only cross-cutting rules.
   per source AT THE GATE (memo + tick-refilled budget, `suppressed` rolled up;
   a refused re-evaluate's row is bounded by its per-epoch latch instead).
 - The hosted multi-tenant relay is entitlement-gated (ADR 0028): paid voucher
-  AND verified-snapshot membership, NO exempt path; RAM-only, ZDR-green.
+  AND verified-snapshot membership, NO exempt path (QUIC address discovery on
+  UDP 7842 answers any prober and relays nothing); RAM-only, ZDR-green.
 - The seat boundary is ENFORCED at the mesh ingress (envelope-gated dispatch,
   `FleetPeer` attribution); the host listener gained nothing.
 - A FIRST bind on the Apple rail confirms liveness with the App Store Server

@@ -130,13 +130,13 @@
 
 **[63](./63-the-citation-check-does-not-cover-owed-items-or-prds.md)** the tracker's citation check does not cover owed items or PRDs, so line-range citations into the release-readiness README drift silently — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/64: unfiled -->
+**[64](./64-odin-staging-drops-tracked-files-gitignore-re-includes.md)** odin's staging drops the tracked files `.gitignore` re-includes — Owed · defect · moderate · cost.
 
 <!-- owed/release-readiness/t9/65: unfiled -->
 
 <!-- owed/release-readiness/t9/66: unfiled -->
 
-<!-- owed/release-readiness/t9/67: unfiled -->
+**[67](./67-the-local-appimage-build-does-not-check-bun-or-freeze-the-lockfile.md)** the local AppImage build does not check bun against the pin or freeze the lockfile — Owed · defect · low · cost.
 
 **[68](./68-two-hex-decoders-outside-the-join-take-a-leading-plus.md)** Two hex decoders outside the join take a leading `+` — Owed · hardening · cost.
 
@@ -144,23 +144,23 @@
 
 **[70](./70-the-daemon-reads-under-mesh-without-judging-the-folder.md)** The daemon reads and writes under `mesh` without judging the folder as itself — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/71: unfiled -->
+**[71](./71-a-mint-s-seal-check-and-its-insert-share-one-hold-by-reading-only.md)** a mint's seal check and its insert share one hold by reading only — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/72: unfiled -->
+**[72](./72-eight-owed-blocking-lines-say-both-not-an-operator-ruling-and-kept-by-one.md)** eight owed Blocking lines say both "not an operator ruling" and "kept by" one — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/73: unfiled -->
+**[73](./73-flushcompact-s-hook-appends-undefined-and-can-match-its-own-compact-row.md)** /flushcompact's hook appends "undefined" to a bare compact and can match its own /compact row — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t9/74: unfiled -->
 
 <!-- owed/release-readiness/t9/75: unfiled -->
 
-<!-- owed/release-readiness/t9/76: unfiled -->
+**[76](./76-ci-runners-md-says-linux-app-runner-is-unset-while-the-variable-is-set.md)** ci-runners.md says LINUX_APP_RUNNER is unset while the variable is set — Fixed · defect · minor · cost. Fixed: d3a48d0fcd4965737f95a51144b98d21845194d7 (2026-11-19) — corrected the two lines of `docs/build/ci-runners.md` (:17, the `linux-app-check`/`linux-app-build` row; :49, the hlin / syn row) from "unset"; f2fc6022c0387464357f1d9e8f5a1e000709dd5d (2026-11-20) rewords them to state no live value, and narrows :94 to the `linux` job. Deviation: the workflow comment below is not fixed here; owed t9/83. No pin: the change is prose, and a sentence has nothing executable to splice.
 
 <!-- owed/release-readiness/t9/77: unfiled -->
 
-<!-- owed/release-readiness/t9/78: unfiled -->
+**[78](./78-the-firecracker-share-test-checks-bun-s-bin-with-x-only.md)** the Firecracker share test checks bun's `.bin` with `-x` only — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t9/79: unfiled -->
+**[79](./79-the-1-4-4-windows-guest-has-not-booted-on-hcs.md)** the Bun 1.4.4 Windows guest has not booted on HCS — Owed · defect · medium · cost.
 
 <!-- owed/release-readiness/t9/80: unfiled -->
 
@@ -168,7 +168,7 @@
 
 <!-- owed/release-readiness/t9/82: unfiled -->
 
-<!-- owed/release-readiness/t9/83: unfiled -->
+**[83](./83-ci-yml-comments-name-frigg-as-the-self-hosted-app-runner-while-ci-runners-md-names-the-guest-pool.md)** ci.yml's comments name frigg as the self-hosted app runner, while ci-runners.md names the guest pool — Owed · defect · minor · cost.
 
 <!-- owed/release-readiness/t9/84: unfiled -->
 
@@ -183,5 +183,25 @@
 <!-- owed/release-readiness/t9/89: unfiled -->
 
 <!-- owed/release-readiness/t9/90: unfiled -->
+
+<!-- owed/release-readiness/t9/91: unfiled -->
+
+<!-- owed/release-readiness/t9/92: unfiled -->
+
+<!-- owed/release-readiness/t9/93: unfiled -->
+
+<!-- owed/release-readiness/t9/94: unfiled -->
+
+<!-- owed/release-readiness/t9/95: unfiled -->
+
+<!-- owed/release-readiness/t9/96: unfiled -->
+
+<!-- owed/release-readiness/t9/97: unfiled -->
+
+<!-- owed/release-readiness/t9/98: unfiled -->
+
+<!-- owed/release-readiness/t9/99: unfiled -->
+
+<!-- owed/release-readiness/t9/100: unfiled -->
 
 <!-- tracker:index:end -->

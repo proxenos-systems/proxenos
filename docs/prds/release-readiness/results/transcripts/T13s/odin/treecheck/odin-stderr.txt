@@ -1,0 +1,3 @@
+EXCLUDED .panoptest 32
+EXCLUDED .owed-verify 4
+EXCLUDED target-dirs 1

@@ -1,0 +1,25 @@
+{
+ "rows": {
+  "ctl-kernel-3": {
+   "verdict": "violated",
+   "counts": {
+    "run": 1,
+    "passed": 1,
+    "failed": 0
+   },
+   "failing": []
+  },
+  "t13-11-E.jobs": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-kernel jobs::tests::drop_session_stops_only_its_running_jobs"
+   ],
+   "first_issue": "crates/proxenos-kernel/src/jobs.rs:405"
+  }
+ }
+}

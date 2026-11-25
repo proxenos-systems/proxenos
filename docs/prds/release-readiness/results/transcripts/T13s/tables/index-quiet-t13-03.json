@@ -1,0 +1,1 @@
+[{"splice": "t13-03-B", "patch": "t13-03-B.patch", "tests": ["test(=sandbox::a_client_gone_mid_exec_stops_it_and_closes_the_session)", "test(=recipe_dispatch::a_client_gone_during_the_setup_command_stops_it_and_closes_the_session)"]}]
