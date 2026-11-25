@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-856-pass-call-1 | 2026-11-25 | Arbiter: after #856's record pass, eleven corrections narrow sentences of its record texts (the ledger fragment and owed t9/61, t9/68 and t9/74) to what the code and the record show, or make a status true, and the code comments that carried two of those claims are worded to match; no behaviour changes and no run is made. |
 | rr-856-fix6-declined-1 | 2026-11-25 | Arbiter, replacing in part rr-856-cert-triage-1's fix 6: declined, the failure case was run and leave did not refuse; the behaviour is pinned instead. |
 | rr-856-fix4-libc-1 | 2026-11-25 | Arbiter: proxenos-mesh takes the workspace `libc` dependency, unix-only and under its `mesh` feature, so the mesh key's in-place fallback is chosen by libc's own ENOTSUP and EOPNOTSUPP values rather than numbers copied by hand. [§](#rr-856-fix4-libc-1--the-mesh-keys-fallback-codes-come-from-libc) |
 | rr-t974-scope-2 | 2026-11-18 | Operator: owed t9/74 (`evidence.mjs touched` does not read pins that only docs cite) is low and blocks nothing; owed t9/75 (a census of pins cited in closed docs) blocks the public release. |
@@ -45,8 +46,8 @@
   crate take `libc`, or carry the numbers itself?
 - **Decision:** proxenos-mesh takes `libc` from the workspace's dependencies, unix-only and under
   its `mesh` feature, and compares the link error with `libc::ENOTSUP` and `libc::EOPNOTSUPP`. The
-  lock files change by that one edge only. Windows has no such code, so every link error there is
-  returned.
+  lock files change by that one edge only. Windows has no such code, so no link error there takes
+  the in-place path.
 - **Why:** An already-registered workspace dependency may be wired in, and libc's own values are
   right on every unix target, where numbers copied by hand could be wrong on a later target without
   anyone noticing.
@@ -56,7 +57,7 @@
 
 - **Date:** 2026-11-18
 - **Decided by:** arbiter (findings 5 and 10: the operator approved them)
-- **Status:** in force
+- **Status:** partly superseded by rr-856-fix6-declined-1
 - **Question:** #856's certified review (run 44429356578, at `1ab6d57c`) returned ten findings. Which
   are fixed in #856, and how?
 - **Decision:**
@@ -73,7 +74,7 @@
   - Re-verified with fresh splices, cited in `Re-verified:` trailers: W3, W30 and W45 of gortyn/phase-8's
     code-security review, its supervisor-root ordering pin, and the factors-directory pin of
     gortyn/owed/phase-7/01.
-  - Owed t9/74: `evidence.mjs touched` does not read pins that docs cite.
+  - Owed t9/74: `evidence.mjs touched` does not read pins that only docs cite.
   - Owed t9/75 beside it (rr-t974-scope-1): a census, before the public release, of the pins closed docs
     cite.
   - The operator approved: 5 (`proxd identity` takes the node-name override, with a new refusal)
@@ -447,8 +448,9 @@
   daemons are still excluded through `daemon.lock`, except one started in the
   middle of a join, which the user guide covers. This ruling does not decide
   where the store's state-directory preparation runs relative to the config
-  read. A code fact check found no shipped layout whose state-directory parent
-  the daemon's account cannot write.
+  read. A code fact check of the layouts in the repository found none whose
+  state-directory parent the daemon's account cannot write; the Windows seat's
+  task is defined outside the repository and was not checked.
 - **Why:** None recorded beyond the trade-offs shown: the alternative's Windows
   custody costs.
 - **Supersedes:** none

@@ -13,7 +13,8 @@ pair such as "+1" parses as 0x01. A decoder that checks only length and
 then parses pair by pair therefore takes text that is not all hex digits.
 #856 fixed four such decoders (the mesh key files, the daemon's mesh
 config ids, the join record, the join block's coordinator id; 7a788da1).
-The same sweep found two more in product code, outside that change:
+The same sweep found two more places in product code, outside that
+change, with three such functions between them:
 
 - `crates/proxenos-agent-entrypoint/src/linux.rs`, `parse_sandbox_id` and
   `parse_nonce_hex` (the pairs at :2209 and :2221): the in-guest agent's

@@ -22,14 +22,17 @@ with no trailer.
 needle in five tests that such docs cite as proofs, three in
 gortyn/phase-8's code-security review (W3, W30, W45), its ordering pin for
 A8-02, and the factors-directory pin of owed/gortyn/phase-7/01. `touched`
-named none of them; the certified review did. #856 re-verifies the five
+named none of them; the certified review named three (W3, W30, W45), and
+its triage's measurement found the other two. #856 re-verifies the five
 with fresh splices.
 
 ## Bounds
 
-The check still covers every pin a registered record names. The gap is
-only the docs outside the registry. t9/75 is the one-time census of what
-merged work already left uncovered; this item is the check for later PRs.
+The check still reads the pins a registered record's close texts name,
+within the limits its own header states (tools/evidence/evidence.mjs:635-638)
+and a renamed pin (future/0314). This item's gap is the docs outside the
+registry. t9/75 is the one-time census of what merged work already left
+uncovered; this item is the check for later PRs.
 
 ## What closing it would take
 

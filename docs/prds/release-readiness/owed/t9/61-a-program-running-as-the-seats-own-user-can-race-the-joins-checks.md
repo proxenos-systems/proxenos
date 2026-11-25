@@ -31,7 +31,8 @@ Unix 0700, the custody rule), so such a program can already read both mesh
 keys and replace, write or delete any file under the state directory,
 directly and at any time. Winning a race gives it nothing it could not do
 without one. A finding that needed no race (a file merely left in place by a
-person, a restored backup or a stopped join) was fixed in #856 instead.
+person, a restored backup or a stopped join) was fixed in #856 instead,
+except item 8b, kept as a stated limit below.
 
 This does not hold where the owner-only check itself does not hold: on a
 macOS exFAT mount without ownership, `owed/release-readiness/t9/54`.
@@ -52,10 +53,12 @@ Stated in #856's description with this item:
 - **A retried join resets the state directory's mode before refusing**
   (the outside read's item 8b). A join run after an interrupted one (its
   record present) prepares the state directory, so a 0750 directory becomes
-  0700, and only then refuses as interrupted. That is the ruled order: join
-  and leave prepare the directory under their exclusion before reading
-  anything in it (`rr-join-j2-startorder-1`). The busy refusal still comes
-  before every change.
+  0700, and only then refuses as interrupted. That is the ruled order
+  (`rr-join-j2-startorder-1`): under the early lock, join and leave look at
+  `daemon.lock` and open it to probe it, then prepare the directory before
+  reading anything else in it. A busy refusal from that probe comes before
+  any change to the state directory; one from a holder that takes
+  `daemon.lock` after the probe (item 8c) comes after the preparation.
 - **One error can hide another when a key is made without hard links.** On
   a file system without hard links (macOS exFAT answers ENOTSUP), a new
   mesh key is created in place. If that fails and removing the key's
@@ -85,16 +88,16 @@ From #856's last outside read (stated in its description too):
   loading. Intended; the digits themselves are strictly checked.
 - **The Windows lock checks are tested, not proved.** The look before a
   lock file's open (C8, and the last read's findings 7 and 8: a lookup
-  error refuses; the startup probe never opens `daemon.lock` through a
-  link) is proved by no splice (Windows-only code; the development machine
-  is a Mac). Its two pins ran on the Windows CI lane at `3ac94007`:
-  attempt 1 of run 44264729141 failed both, because the CI runner could
-  not make a symbolic link (os error 1314); the runner was then granted
-  the right to make symbolic links, and in attempt 2 of the same run both
-  pins passed. On CI each pin fails, rather than skips, when it cannot
-  make a link, so a pass there means it made its link and saw the
-  refusal. That is a test run, not a discrimination proof. A lookup that
-  fails while the open would succeed needs fault injection and has no
+  error refuses; the startup probe refuses a `daemon.lock` that is a link
+  when it looks) is proved by no splice (Windows-only code; the
+  development machine is a Mac). Its two pins ran on the Windows CI lane
+  at `3ac94007`: attempt 1 of run 44264729141 failed both, because the CI
+  runner could not make a symbolic link (os error 1314); the runner was
+  then granted the right to make symbolic links, and in attempt 2 of the
+  same run both pins passed. On CI each pin fails, rather than skips, when
+  it cannot make a link, so a pass there means it made its link and saw
+  the refusal. That is a test run, not a discrimination proof. A lookup
+  that fails while the open would succeed needs fault injection and has no
   pin.
 
 From #856's certified review (stated in its description too):
@@ -107,8 +110,9 @@ From #856's certified review (stated in its description too):
   file system has no hard links, the key is written at its own name, so a
   crash during the write leaves a short key file; every load refuses it
   as malformed and leaves it, and a person deletes it. That path is taken
-  only when the link fails with ENOTSUP or EOPNOTSUPP; any other link
-  error fails the creation, naming it. On Windows no link error takes it.
+  only when the link fails with ENOTSUP or EOPNOTSUPP. A key already at
+  the name is loaded; any other link error fails the creation, naming it.
+  On Windows no link error takes it.
 - **What Linux vfat answers to a hard link was read, not measured**
   (finding 4; vfat beside exFAT's t9/54). Before #856 a new key was
   written to a temporary file and renamed into place. If vfat answers a
