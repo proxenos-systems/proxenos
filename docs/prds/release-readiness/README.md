@@ -5599,8 +5599,9 @@ doc-comment edits (1cef2015) only (rr-876-t13t-rev-2). future/0121 stays Open fo
       `20261125-083224Z-28324-000000` (`:172`) and plain-port 404s
       `20261125-083226Z-28437-000000` (`:174`); and the access arm's refusal
       `20261125-083215Z-27844-000000` (`:202`).
-    Every failing excerpt above is in `transcripts/T13t/splice-failures.txt`. So eight of the
-    test's nine assertion statements are shown to fail when weakened (the ninth, the member
+    The failing excerpts of the da1f7e1a and f02dd928 runs are in
+    `transcripts/T13t/splice-failures.txt`; the three e3ba77bd runs have none there. So eight of
+    the test's nine assertion statements are shown to fail when weakened (the ninth, the member
     control `member.is_ok()` at `relay_pages.rs:207`, is not spliced): a listed page dropped or
     changed, on either listener; `/generate_204` dropped on either relay mode; the plain port in
     TLS mode serving a listed page or the unlisted path; the unlisted path no longer answering 404;
