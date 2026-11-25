@@ -10,6 +10,7 @@ header grammar** the lint enforces.
 node tools/tracker/tracker.mjs lint     # schemas + index freshness + citations + shape + changelog (CI: docs-tracker)
 node tools/tracker/tracker.mjs cite     # the citation checks alone (they also run inside lint)
 node tools/tracker/tracker.mjs rulings <base> [<head>]   # each `Ruling:` trailer in base..head is one id with a ledger row at head (CI: docs-tracker)
+node tools/tracker/tracker.mjs ruling-message <file>     # one message file: no `Ruling:` line outside git's trailer block, each value one id (the commit-msg hook's rule 6)
 node tools/tracker/tracker.mjs index    # regenerate the README index regions in place
 node tools/tracker/tracker.mjs triage <track>/<phase>
                                         # one phase-owed dir's items and fates (the close triage)

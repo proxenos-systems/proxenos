@@ -82,6 +82,13 @@ expect = "pass"
 timeout = "5m"
 description = "the pre-push hook's evidence lane checks every pushed ref's tip in a temporary worktree (a bad second tip blocks the push) and never skips a lane when the changed-path list outgrows the pipe buffer, with a fake validator; its avf lane blocks a push whose gate.sh avf exits 75 (fleet-lock refused the mac-dev lock) or 2 (the gate could not start), each with its own message and never as a red suite"
 
+[suite.commit-msg-hook]
+cmd = [".githooks/commit-msg", "--test"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "the commit-msg hook's fixtures: the trailer order (Co-Authored-By first, Draft-Provenance last, read above git's scissors line so commit -v passes), no Claude-Session line, the Co-Authored-By value shape, the address lint, and rule 6: a Ruling: line git does not read as a trailer (in the body, in a last paragraph mixed with prose, a spaced key in the body, a body line a prefix of a block trailer) and a value that is not one ruling id (bare, a note, two ids) are refused, while block trailers, a spaced key in the block, comment lines, a --- body line and a diff below the scissors line pass; without node rule 6 is skipped with a line saying so. CI's agent-hooks job runs the same command; this registers it for splice proofs"
+
 [suite.watch-pr-checks-table]
 cmd = ["tools/fleet/test-watch-pr-checks.sh"]
 parser = "generic"

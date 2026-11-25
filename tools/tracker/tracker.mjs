@@ -28,7 +28,7 @@
 // The schema this enforces is documented in tools/tracker/README.md.
 
 import { execFileSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -1551,6 +1551,16 @@ async function cmdTriage(target) {
 export { RULING_ID_RE };
 const RULINGS_LEDGER = 'docs/decisions/rulings.md';
 
+// The message's own shape, which needs no ledger: a line git did not read as a trailer, or a
+// value that is not one ruling id. The commit-msg hook refuses the same two through
+// `ruling-message` (its rule 6), so both word them alike. null when the shape is right.
+export function rulingShapeFinding({ value, outside }) {
+  const v = value.trim();
+  if (outside) return `a \`Ruling:\` line outside the trailer block (git does not read it): Ruling: ${v}`;
+  if (!RULING_ID_RE.test(v)) return `Ruling: ${v || '(empty)'} is not one ruling id (one id per trailer line)`;
+  return null;
+}
+
 // entries: [{ sha, value, outside? }] in log order (`outside`: a `Ruling:` line git did not
 // read as a trailer); ledgerText: the ledger at the range's head; fragmentTexts: its pending
 // fragments there. Returns { findings, ids }.
@@ -1561,17 +1571,14 @@ export function checkRulingTrailers(entries, ledgerText, fragmentTexts = []) {
   const rows = new Set([...ledgerIds(ledgerText), ...fragmentTexts.flatMap(fragmentIds)]);
   const findings = [];
   let ids = 0;
-  for (const { sha, value, outside } of entries) {
-    const v = value.trim();
-    const at = sha.slice(0, 12);
-    if (outside) {
-      findings.push(`${at}: a \`Ruling:\` line outside the trailer block (git does not read it): Ruling: ${v}`);
+  for (const entry of entries) {
+    const v = entry.value.trim();
+    const shape = rulingShapeFinding(entry);
+    if (shape) {
+      findings.push(`${entry.sha.slice(0, 12)}: ${shape}`);
       continue;
     }
-    if (!RULING_ID_RE.test(v)) {
-      findings.push(`${at}: Ruling: ${v || '(empty)'} is not one ruling id (one id per trailer line)`);
-      continue;
-    }
+    const at = entry.sha.slice(0, 12);
     ids += 1;
     if (!rows.has(v)) {
       findings.push(`${at}: Ruling: ${v} has no row in ${RULINGS_LEDGER} or ${PENDING_DIR}/ (an entry rides the PR that carries the ruling)`);
@@ -1592,37 +1599,93 @@ export function readRulingTrailers(base, head, cwd = REPO_ROOT) {
     ['log', '--format=%H%x00%(trailers:key=Ruling,unfold,separator=%x1f)%x00%B%x01', `${base}..${head}`],
     { cwd, maxBuffer: 64 * 1024 * 1024 },
   ).toString();
-  // git also reads `Ruling : x` in the block (and prints it `Ruling: x`), so the strip and
-  // the line scan take the same spacing; a narrower strip would leave such a line
-  // matching no trailer and refuse a valid one (rr-rulings-ledger-34).
-  const strip = (line) => line.replace(/^ruling[ \t]*:[ \t]?/i, '');
   const entries = [];
   for (const rec of out.split('\x01')) {
     const [sha, trailers, body = ''] = rec.replace(/^\n/, '').split('\x00');
     if (!sha) continue;
-    const values = trailers ? trailers.split('\x1f').map(strip) : [];
-    for (const value of values) entries.push({ sha, value });
-    // Each parsed trailer accounts for one message line: the same value once trimmed
-    // (git trims it), or its first line when `unfold` joined a folded one (an empty first
-    // line when the value starts on the continuation line). Exact matches
-    // are taken over every line first, so a prefix match never takes another line's
-    // trailer (`rr-x-1` in the body above an `rr-x-12` trailer), and an empty line takes
-    // only a trailer no other line could. A line left over sat outside the block.
-    const unread = values.map((v) => v.trim());
-    const lines = body.split('\n').filter((l) => /^ruling[ \t]*:/i.test(l)).map((l) => strip(l).trim());
-    const left = lines.map(() => true);
-    for (const matches of [(u, v) => u === v, (u, v) => v !== '' && u.startsWith(v), (u, v) => v === '']) {
-      lines.forEach((v, i) => {
-        const j = left[i] ? unread.findIndex((u) => matches(u, v)) : -1;
-        if (j >= 0) {
-          unread.splice(j, 1);
-          left[i] = false;
-        }
-      });
-    }
-    lines.forEach((v, i) => left[i] && entries.push({ sha, value: v, outside: true }));
+    entries.push(...rulingEntries(sha, trailers ? trailers.split('\x1f') : [], body));
   }
   return entries;
+}
+
+// git also reads `Ruling : x` in the block (and prints it `Ruling: x`), so the strip and
+// the line scan take the same spacing; a narrower strip would leave such a line
+// matching no trailer and refuse a valid one (rr-rulings-ledger-34).
+const stripRulingKey = (line) => line.replace(/^ruling[ \t]*:[ \t]?/i, '');
+
+// One message: `trailers` are git's parsed `Ruling` trailers as it prints them (`Ruling: x`,
+// unfolded), `body` the message's text. Returns the trailers' entries, then one `outside`
+// entry for each column-0 `Ruling:` line no trailer accounts for. The one matcher: CI's range
+// read above and the commit-msg hook's `ruling-message` both come here.
+export function rulingEntries(sha, trailers, body) {
+  const values = trailers.map(stripRulingKey);
+  const entries = values.map((value) => ({ sha, value }));
+  // Each parsed trailer accounts for one message line: the same value once trimmed
+  // (git trims it), or its first line when `unfold` joined a folded one (an empty first
+  // line when the value starts on the continuation line). Exact matches
+  // are taken over every line first, so a prefix match never takes another line's
+  // trailer (`rr-x-1` in the body above an `rr-x-12` trailer), and an empty line takes
+  // only a trailer no other line could. A line left over sat outside the block.
+  const unread = values.map((v) => v.trim());
+  const lines = body.split('\n').filter((l) => /^ruling[ \t]*:/i.test(l)).map((l) => stripRulingKey(l).trim());
+  const left = lines.map(() => true);
+  for (const matches of [(u, v) => u === v, (u, v) => v !== '' && u.startsWith(v), (u, v) => v === '']) {
+    lines.forEach((v, i) => {
+      const j = left[i] ? unread.findIndex((u) => matches(u, v)) : -1;
+      if (j >= 0) {
+        unread.splice(j, 1);
+        left[i] = false;
+      }
+    });
+  }
+  lines.forEach((v, i) => left[i] && entries.push({ sha, value: v, outside: true }));
+  return entries;
+}
+
+// git's scissors line: `commit -v` (and `--cleanup=scissors`) stores nothing from it down.
+export const SCISSORS_LINE = '# ------------------------ >8 ------------------------';
+
+// A message file as the commit-msg hook gets it, before git cleans it up, read as git will
+// store it: cut at the scissors line, `#` lines dropped (git's trailer parser skips them
+// even where `-m` keeps them, so dropping them changes no verdict).
+export function hookMessageView(text) {
+  const lines = text.split('\n');
+  const cut = lines.findIndex((l) => l.replace(/\r$/, '') === SCISSORS_LINE);
+  return (cut >= 0 ? lines.slice(0, cut) : lines).filter((l) => !l.startsWith('#')).join('\n');
+}
+
+// The hook's door (rule 6 of .githooks/commit-msg; rr-hook-lints-plan-1): the same entries
+// CI's `rulings` would read from the stored commit, from git's own parser.
+// `interpret-trailers --parse` is the parser behind `%(trailers)`; `--no-divider` because
+// a commit message has no patch part, and without it a `---` body line hides the block.
+// It runs in the caller's directory: a hook's GIT_DIR may be relative to it.
+export function readMessageRulings(text) {
+  const view = hookMessageView(text);
+  const parsed = execFileSync('git', ['interpret-trailers', '--parse', '--no-divider'], { input: view }).toString();
+  return rulingEntries('', parsed.split('\n').filter((l) => /^ruling[ \t]*:/i.test(l)), view);
+}
+
+// Exit 0 with nothing printed, 1 with one `commit-msg:` line per finding, 2 when the file
+// or git cannot be read (the hook refuses on any non-zero).
+export function runRulingMessage(file) {
+  let entries;
+  try {
+    entries = readMessageRulings(readFileSync(file, 'utf8'));
+  } catch (e) {
+    return { code: 2, err: [`commit-msg: the Ruling-line check could not run: ${String(e.message ?? e).split('\n')[0]}`] };
+  }
+  const err = entries.map(rulingShapeFinding).filter(Boolean).map((f) => `commit-msg: ${f}`);
+  return { code: err.length > 0 ? 1 : 0, err };
+}
+
+function cmdRulingMessage(file) {
+  if (!file) {
+    console.error('usage: tracker.mjs ruling-message <message file>');
+    process.exit(2);
+  }
+  const { code, err } = runRulingMessage(file);
+  for (const line of err) console.error(line);
+  if (code) process.exit(code);
 }
 
 // The ledger as the range's head has it, never the working tree: the row must ride the
@@ -1776,6 +1839,9 @@ USAGE
                                           every \`Ruling:\` trailer in base..head is one id with a row in
                                           docs/decisions/rulings.md or a pending/ fragment at head, and no
                                           fragment at base gains an id (CI: docs-tracker, PR and queue)
+  node tools/tracker/tracker.mjs ruling-message <file>
+                                          the commit-msg hook's rule 6: no \`Ruling:\` line outside git's
+                                          trailer block, and each value one ruling id (no ledger read)
   node tools/tracker/tracker.mjs triage <track>/<phase>
                                           print one phase-owed dir's items and fates (the close triage)
   node tools/tracker/tracker.mjs sync [--dry-run] [--expect-clean]
@@ -1799,6 +1865,7 @@ if (!isMain) {
 else if (cmd === 'cite') await cmdCite();
 else if (cmd === 'index') await cmdIndex();
 else if (cmd === 'rulings') cmdRulings(flags[0], flags[1]);
+else if (cmd === 'ruling-message') cmdRulingMessage(flags[0]);
 else if (cmd === 'triage') await cmdTriage(flags[0]);
 else if (cmd === 'sync')
   await cmdSync({ dryRun: flags.includes('--dry-run'), expectClean: flags.includes('--expect-clean') });

@@ -47,7 +47,7 @@ function fixtureRepo(t, prefix) {
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const trackerSource = process.env.TRACKER_SOURCE || path.join(here, 'tracker.mjs');
-const { checkRulingTrailers, lintRulingsPrivacy, readLedgerAt, readRulingTrailers, runRulings, scanRulingsPrivacy } = await import(
+const { checkRulingTrailers, lintRulingsPrivacy, readLedgerAt, readRulingTrailers, rulingShapeFinding, runRulingMessage, runRulings, scanRulingsPrivacy } = await import(
   pathToFileURL(trackerSource).href
 );
 
@@ -243,6 +243,58 @@ test('folded and spaced trailers are read; a spaced body line is refused', (t) =
   const r = runRulings(good, 'HEAD', dir);
   assert.equal(r.code, 1);
   assert.equal(r.err.filter((l) => l.includes('outside the trailer block')).length, 4);
+});
+
+// rr-hook-lints-plan-1: the commit-msg hook (rule 6) refuses what CI refuses for the message's
+// own shape, no more and no less: a `Ruling:` line git does not read, and a value that is not
+// one ruling id. Each message is committed in a fixture repo and judged three ways: CI's range
+// reader (with the shape test checkRulingTrailers applies), `tracker.mjs ruling-message` on
+// the file the hook would get, and the hook itself. All three must give the expected class.
+const CAB = 'Co-Authored-By: A <a@a>';
+const SC = '# ------------------------ >8 ------------------------';
+const DIFF = '# Do not modify or remove the line above.\ndiff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+Ruling: rr-x-2';
+const AGREE = [
+  // [name, message file, expected class, cleanup]
+  ['P1 a Ruling line in a body paragraph', `s\n\nRuling: rr-x-1\nis prose.\n\n${CAB}\n`, 'outside'],
+  ['P2 a last paragraph mixed with prose', `s\n\n${CAB}\nRuling: rr-x-1\nSee the PR body.\n`, 'outside'],
+  ['P3 its own paragraph above the block', `s\n\nRuling: rr-x-1\n\n${CAB}\n`, 'outside'],
+  ['P4 a body line a prefix of a block trailer', `s\n\nRuling: rr-x-1\n\n${CAB}\nRuling: rr-x-12\n`, 'outside'],
+  ['P5 an id split across a fold', `s\n\n${CAB}\nRuling: rr-x-\n 1\n`, 'id'],
+  ['P6 the value on the continuation line', `s\n\n${CAB}\nRuling:\n rr-x-1\n`, 'accept'],
+  ['P7 Ruling : x in the block', `s\n\n${CAB}\nRuling : rr-x-1\n`, 'accept'],
+  ['P8 Ruling : x in a body paragraph', `s\n\nRuling : rr-x-1\n\n${CAB}\n`, 'outside'],
+  ['P9 a bare Ruling: in the block', `s\n\n${CAB}\nRuling:\n`, 'id'],
+  ['P11 no trailers', 'Merge pull request #1 from x/y\n\nfeat: x\n', 'accept'],
+  ['P12 a commented-out Ruling in the block', `s\n\n${CAB}\n# Ruling: rr-x-1\n`, 'accept'],
+  ['P13 a comment line inside the block', `s\n\n${CAB}\n# a comment\nRuling: rr-x-1\n`, 'accept'],
+  ['P14 a diff Ruling line below the scissors line', `s\n\n${CAB}\nRuling: rr-x-1\n${SC}\n${DIFF}\n`, 'accept', 'scissors'],
+  ['P15 a --- line in the body', `s\n\nbody\n---\nmore\n\n${CAB}\nRuling: rr-x-1\n`, 'accept'],
+  ['P16 a lowercase key', `s\n\n${CAB}\nruling: rr-x-1\n`, 'accept'],
+  ['P17 CRLF line ends', `s\r\n\r\n${CAB}\r\nRuling: rr-x-1\r\n`, 'accept'],
+  ['P18 an indented line in the body', `s\n\n  Ruling: indented prose\n\n${CAB}\n`, 'accept'],
+  ['P22 a value with a note', `s\n\n${CAB}\nRuling: rr-x-1 (provisional PROCEED).\n`, 'id'],
+  ['P23 two ids on one line', `s\n\n${CAB}\nRuling: rr-x-1 rr-x-2\n`, 'id'],
+  ['P24 an uppercase id', `s\n\n${CAB}\nRuling: RR-X-1\n`, 'id'],
+  ['P25 an id with no number', `s\n\n${CAB}\nRuling: rr-x\n`, 'id'],
+];
+const classOf = (texts) =>
+  texts.some((t) => t.includes('outside the trailer block')) ? 'outside' : texts.some((t) => t.includes('is not one ruling id')) ? 'id' : 'accept';
+const HOOK = path.join(here, '..', '..', '.githooks', 'commit-msg');
+
+test('the commit-msg hook and CI give each message the same verdict', (t) => {
+  const { dir, git } = fixtureRepo(t, 'rulings-agree-');
+  git('commit', '-q', '--allow-empty', '-m', 'base');
+  for (const [name, msg, want, cleanup = 'default'] of AGREE) {
+    const file = path.join(dir, 'MSG');
+    writeFileSync(file, msg);
+    const base = git('rev-parse', 'HEAD');
+    git('commit', '-q', '--allow-empty', `--cleanup=${cleanup}`, '-F', file);
+    const ci = classOf(readRulingTrailers(base, 'HEAD', dir).map(rulingShapeFinding).filter(Boolean));
+    const door = classOf(runRulingMessage(file).err);
+    const hook = spawnSync(HOOK, [file], { cwd: dir, encoding: 'utf8', env: { ...process.env, PROXENOS_ADDRESS_DENYLIST: path.join(dir, 'no-denylist') } });
+    const hookClass = hook.status === 0 ? 'accept' : classOf([hook.stdout + hook.stderr]);
+    assert.deepEqual([ci, door, hookClass], [want, want, want], `${name}: CI ${ci}, ruling-message ${door}, hook ${hookClass} (${hook.stderr.trim()})`);
+  }
 });
 
 // rr-rulings-ledger-30: `tracker cite` skips the ledger (its entries are immutable, so a

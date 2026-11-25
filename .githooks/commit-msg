@@ -23,8 +23,22 @@
 #      commit without -v there). The pre-push hook
 #      re-reads the pushed range's stored messages (a `--no-verify` commit
 #      included). No python3, or no script: skipped.
+#   6. Every line that starts `Ruling:` (any case; spaces or tabs before the
+#      colon) is a trailer git reads, and its value is one ruling id: the
+#      shape CI's `tracker.mjs rulings` requires (rr-rulings-ledger-28), judged
+#      by the same matcher on git's own parse (`tracker.mjs ruling-message`,
+#      rr-hook-lints-plan-1). A `Ruling:` line in the body, or in a last
+#      paragraph mixed with prose, is not a trailer. Whether the id has a
+#      ledger row stays CI's (the row rides the PR). No `node`: the check is
+#      SKIPPED with a line saying so; a skipped check is not a passed one, and
+#      CI's `ruling trailers` step judges the message instead. A `trailer.*`
+#      key in a local git config changes what git reads as a trailer block
+#      here but not in CI, which sets none.
 # Comment lines (`#` first column, git's default cleanup) are ignored, so the
 # commented-out `# Please enter the commit message` boilerplate never counts.
+# Rules 1-4 and 6 read the message above git's scissors line (`commit -v`
+# puts the diff below it, and git stores nothing from it down); rule 5 reads
+# the whole file.
 # A message with no trailers at all -- a server-side merge, `git merge`'s
 # default text -- passes untouched.
 #
@@ -53,7 +67,9 @@ check_message() {
 
   local -a lines=()
   local line
+  local scissors='# ------------------------ >8 ------------------------'
   while IFS= read -r line || [ -n "$line" ]; do
+    [ "${line%$'\r'}" = "$scissors" ] && break
     case "$line" in
       '#'*) continue ;;
     esac
@@ -143,6 +159,16 @@ check_message() {
         return 1 ;;
     esac
   fi
+
+  # Rule 6, last, so a misordered block gets rule 1's message first.
+  local tracker
+  tracker="$(dirname "${BASH_SOURCE[0]}")/../tools/tracker/tracker.mjs"
+  if command -v node >/dev/null 2>&1 && [ -f "$tracker" ]; then
+    node "$tracker" ruling-message "$file" || return 1
+  else
+    echo "commit-msg: SKIPPED rule 6 (Ruling lines): no node or no $tracker." >&2
+    echo "  Not passed: CI's ruling-trailers step judges this message." >&2
+  fi
   return 0
 }
 
@@ -197,6 +223,53 @@ run_tests() {
     $'fix: y\n\n'"$DP"$'\n\nMore body.\n\n'"$CAB"$'\n'
   fixture "empty message (git refuses anyway)" 0 ''
   fixture "subject only" 0 $'fix: y\n'
+  # Rules 1-4 read above the scissors line (`commit -v`'s diff is below it).
+  local SC='# ------------------------ >8 ------------------------'
+  local DIFF=$'# Do not modify or remove the line above.\ndiff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n'
+  fixture "commit -v: Draft-Provenance last above the scissors line" 0 \
+    $'fix: y\n\nBody.\n\n'"$CAB"$'\n'"$DP"$'\n'"$SC"$'\n'"$DIFF"
+  # Rule 6: the shape tracker.mjs rulings refuses, on git's own parse. The
+  # agreement with CI's reader on each shape: tools/tracker/rulings.test.mjs.
+  local R='Ruling: rr-x-1'
+  fixture "Ruling in the trailer block" 0 $'fix: y\n\nBody.\n\n'"$CAB"$'\n'"$R"$'\n'
+  fixture "Ruling in a body paragraph" 1 \
+    $'fix: y\n\n'"$R"$'\nis prose.\n\n'"$CAB"$'\n'
+  fixture "Ruling in a last paragraph mixed with prose" 1 \
+    $'fix: y\n\nBody.\n\n'"$CAB"$'\n'"$R"$'\nSee the PR body.\n'
+  fixture "Ruling in its own paragraph above the block" 1 \
+    $'fix: y\n\nBody.\n\n'"$R"$'\n\n'"$CAB"$'\n'
+  fixture "body Ruling a prefix of a block Ruling" 1 \
+    $'fix: y\n\n'"$R"$'\n\n'"$CAB"$'\nRuling: rr-x-12\n'
+  fixture "Ruling : x (spaced) in a body paragraph" 1 \
+    $'fix: y\n\nRuling : rr-x-1\n\n'"$CAB"$'\n'
+  fixture "Ruling : x (spaced) in the block" 0 $'fix: y\n\nBody.\n\n'"$CAB"$'\nRuling : rr-x-1\n'
+  fixture "Ruling before Co-Authored-By (rule 1's message)" 1 \
+    $'fix: y\n\nBody.\n\n'"$R"$'\n'"$CAB"$'\n'
+  fixture "commented-out Ruling in the block" 0 $'fix: y\n\nBody.\n\n'"$CAB"$'\n# '"$R"$'\n'
+  fixture "comment line inside the block" 0 \
+    $'fix: y\n\nBody.\n\n'"$CAB"$'\n# a comment\n'"$R"$'\n'
+  fixture "a diff's Ruling line below the scissors line" 0 \
+    $'fix: y\n\nBody.\n\n'"$CAB"$'\n'"$R"$'\n'"$SC"$'\n'"$DIFF"$'+Ruling: rr-x-2\n'
+  fixture "a --- line in the body" 0 $'fix: y\n\nBody.\n---\nMore.\n\n'"$CAB"$'\n'"$R"$'\n'
+  fixture "bare Ruling: in the block" 1 $'fix: y\n\nBody.\n\n'"$CAB"$'\nRuling:\n'
+  fixture "Ruling value with a note" 1 \
+    $'fix: y\n\nBody.\n\n'"$CAB"$'\nRuling: rr-x-1 (provisional PROCEED).\n'
+  fixture "two ids on one Ruling line" 1 $'fix: y\n\nBody.\n\n'"$CAB"$'\nRuling: rr-x-1 rr-x-2\n'
+  # No node: rule 6 is skipped, loudly, and the message passes the rest.
+  mkdir -p "$tmp/nonode"
+  local tool
+  for tool in python3 dirname; do ln -s "$(command -v "$tool")" "$tmp/nonode/$tool"; done
+  printf '%s' $'fix: y\n\n'"$R"$'\nis prose.\n\n'"$CAB"$'\n' > "$tmp/msg"
+  n=$((n+1))
+  local skip_out skip_rc
+  skip_out="$(PATH="$tmp/nonode" check_message "$tmp/msg" 2>&1)"; skip_rc=$?
+  if [ "$skip_rc" -eq 0 ] && [[ "$skip_out" == *"SKIPPED rule 6"* ]]; then
+    echo "PASS no node: rule 6 skipped with a line saying so"
+  else
+    echo "FAIL no node: rule 6 skipped with a line saying so (rc=$skip_rc)"
+    [ -n "$skip_out" ] && echo "     $skip_out"
+    failures=$((failures+1))
+  fi
   # Rule 5, with the address assembled so this file carries no literal.
   local priv="192.168"; priv="$priv.1.2"
   local pub="203.0.113"; pub="$pub.50"
