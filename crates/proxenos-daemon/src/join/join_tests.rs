@@ -982,7 +982,7 @@ fn the_printed_coordinator_entry_follows_the_signed_relays() {
             relays: vec![relay("eu1", prod), relay("own", own)],
             selection: "",
             hint: coord(&other_hex, own),
-            want: Err("mix relays under this build's built-in subscription settings"),
+            want: Err("mix relays under this machine's relay-subscription settings"),
         },
         // The mix either way round (rr-join-q1b-1): a production coordinator
         // with an own relay also selected is two rings too.
@@ -990,7 +990,7 @@ fn the_printed_coordinator_entry_follows_the_signed_relays() {
             relays: vec![relay("eu1", prod), relay("own", own)],
             selection: "",
             hint: coord(&other_hex, prod),
-            want: Err("mix relays under this build's built-in subscription settings"),
+            want: Err("mix relays under this machine's relay-subscription settings"),
         },
     ];
     for case in cases {
@@ -1049,6 +1049,41 @@ fn the_printed_coordinator_entry_follows_the_signed_relays() {
         "{}",
         run.all_output
     );
+}
+
+/// The join sorts relays by this machine's own `[mesh.entitlement]`, as the
+/// daemon will (finding 10): with suffixes that cover an own relay, that relay
+/// gets no notice comment, and beside production's relay it is no mix.
+#[test]
+fn the_printed_lines_sort_relays_by_this_machines_entitlement_settings() {
+    let prod = "https://eu1.relay.proxenos.systems";
+    let own = "https://relay.example.org";
+    let other = Member::other(1);
+    let other_hex = proxenos_types::hex(&other.endpoint_id);
+    let covered = "[mesh.entitlement]\n\
+                   managed_suffixes = [\"relay.proxenos.systems\", \"relay.example.org\"]\n";
+    for relays in [
+        vec![relay("own", own)],
+        vec![relay("eu1", prod), relay("own", own)],
+    ] {
+        let rig = Rig::new();
+        rig.config(covered);
+        let root = rig.root_pub();
+        let snapshot = rig.snapshot(&[rig.me.clone(), other.clone()], &relays);
+        let hint = format!("coordinator {other_hex} {own}\n");
+        let run = run_join(
+            &rig,
+            &block(&root, &snapshot, &hint),
+            Some(&fp(&root)),
+            None,
+        );
+        run.result.as_ref().unwrap();
+        let out = &run.all_output;
+        assert!(!out.contains("relay-subscription settings"), "{out}");
+        assert!(out.contains("[[mesh.coordinators]]"), "{out}");
+        assert!(out.contains(&format!("relay_url = \"{own}\"")), "{out}");
+        assert!(!out.contains("No coordinator entry is printed"), "{out}");
+    }
 }
 
 /// The signed record decides (rr-join-j2-strings-3): a snapshot that signs no

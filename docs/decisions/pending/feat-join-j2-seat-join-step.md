@@ -1,6 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
-| rr-856-cert-triage-1 | 2026-11-18 | Arbiter: of #856's certified review's findings, 1, 3, 4, 6 and 9 are fixed in #856, 2 is a stated limit and 8 is declined; the five record-cited pins the PR's store-open edit touched are re-verified with fresh splices; owed t9/74 is filed. Findings 5 and 10 are on the operator's approval. [§](#rr-856-cert-triage-1--the-certified-reviews-findings) |
+| rr-856-cert-triage-1 | 2026-11-18 | Arbiter: of #856's certified review's findings, 1, 3, 4, 6 and 9 are fixed in #856, 2 is a stated limit and 8 is declined; the five record-cited pins the PR's store-open edit touched are re-verified with fresh splices; owed t9/74 is filed. The operator approved 5 and 10. [§](#rr-856-cert-triage-1--the-certified-reviews-findings) |
 | rr-856-round2-fixes-1 | 2026-11-17 | Operator: the findings of #856's third outside read are fixed, including two older-code changes (the daemon's key and config decoders accept only strict hex; lock files never follow a symlink, so a daemon whose daemon.lock is a symlink refuses to start), followed by one more outside round; after it, only findings a stranger's input or a plain mistake can reach are fixed, and crafted files in the owner-only folder are stated limits. |
 | rr-856-behaviours-1 | 2026-11-17 | Operator: two #856 behaviours are approved. Join, leave and a key-making identity refuse, changing nothing, when the state directory cannot be searched, rather than repairing it silently. A retried join prepares the directory before refusing as interrupted (item 8b), kept as a stated limit, rather than reading the join record first. |
 | rr-856-guide-1 | 2026-11-17 | Arbiter: when `proxd leave` can prove nothing is the join's, it still names no file; the user guide says when leave names files and when it names none, and lists the files a join installs for the person to check before removing any. |
@@ -33,7 +33,7 @@
 ### rr-856-cert-triage-1 — the certified review's findings
 
 - **Date:** 2026-11-18
-- **Decided by:** arbiter (findings 5 and 10: on the operator's approval)
+- **Decided by:** arbiter (findings 5 and 10: the operator approved them)
 - **Status:** in force
 - **Question:** #856's certified review (run 44429356578, at `1ab6d57c`) returned ten findings. Which
   are fixed in #856, and how?
@@ -52,7 +52,7 @@
     code-security review, its supervisor-root ordering pin, and the factors-directory pin of
     gortyn/owed/phase-7/01.
   - Owed t9/74: `evidence.mjs touched` does not read pins that docs cite.
-  - On the operator's approval: 5 (`proxd identity` takes the node-name override, with a new refusal)
+  - The operator approved: 5 (`proxd identity` takes the node-name override, with a new refusal)
     and 10 (relays sorted by the config's entitlement settings, with changed printed text).
 - **Why:** The stop rule (rr-856-round2-fixes-1). For 4, failing closed beats hiding a link error; for
   2, leave already names the file and gives by-hand steps.

@@ -9,13 +9,14 @@
 //! why. The coordinator's id and relay come from the block's UNSIGNED hint;
 //! the relay address printed is the signed set's own string.
 //!
-//! **Rings.** The only built-in ring on this branch is production's, whose
-//! entitlement pair is the daemon's default (`entitlement.rs`), so no
-//! `[mesh.entitlement]` table is ever printed. For a relay outside it the
-//! person is pointed at that relay's notice, the tester notice for the beta
-//! relays (Q6 (a): no beta constant on `main`). A suffix match classifies
-//! which subscription settings apply, never who operates a host, so no text
-//! here says who runs a relay.
+//! **Rings.** Relays are sorted by this machine's relay-subscription
+//! settings, the managed suffixes of its own `[mesh.entitlement]` (the
+//! daemon's default, production's, when the table is absent), as the daemon
+//! will sort them. No `[mesh.entitlement]` table is ever printed. For a relay
+//! outside those settings the person is pointed at that relay's notice, the
+//! tester notice for the beta relays (Q6 (a): no beta constant on `main`). A
+//! suffix match classifies which subscription settings apply, never who
+//! operates a host, so no text here says who runs a relay.
 
 use std::fmt::Write as _;
 
@@ -46,11 +47,13 @@ pub const IGNORED_HINT: &str = "The coordinator named in the join block was igno
 
 /// The lines for this machine. `relay_selection` is `config.toml`'s, as the
 /// daemon will apply it: the effective relays are the signed ones it names
-/// (all of them when absent).
+/// (all of them when absent). `managed_suffixes` are the ones the daemon
+/// resolves from `config.toml`'s `[mesh.entitlement]`.
 pub fn printed(
     set: &AuthorizedSet,
     hint: Option<&CoordinatorHint>,
     relay_selection: Option<&[String]>,
+    managed_suffixes: &[String],
     this_machine: &[u8; 32],
 ) -> Printed {
     let signed = set.relays();
@@ -70,7 +73,14 @@ pub fn printed(
             ignored_hint: hint.is_some(),
         };
     }
-    let coordinator = match coordinator_entry(signed, &effective, hint, set, this_machine) {
+    let coordinator = match coordinator_entry(
+        signed,
+        &effective,
+        hint,
+        set,
+        managed_suffixes,
+        this_machine,
+    ) {
         Ok(entry) => entry,
         Err(reason) => {
             return Printed {
@@ -87,9 +97,9 @@ pub fn printed(
     );
     // The suffix match says which subscription settings apply, never who
     // runs the relay (the PRD's own caution): say only the former.
-    if !is_production(&coordinator.relay_url) {
+    if !is_managed(&coordinator.relay_url, managed_suffixes) {
         text.push_str(
-            "\n# This relay is outside this build's built-in relay-subscription settings. \
+            "\n# This relay is outside this machine's relay-subscription settings. \
              If it needs a\n# subscription, add the [mesh.entitlement] lines its notice \
              gives (for the beta\n# relays, the tester notice).\n",
         );
@@ -108,6 +118,7 @@ fn coordinator_entry(
     effective: &[&str],
     hint: Option<&CoordinatorHint>,
     set: &AuthorizedSet,
+    managed_suffixes: &[String],
     this_machine: &[u8; 32],
 ) -> Result<CoordinatorHint, String> {
     let Some(hint) = hint else {
@@ -140,11 +151,15 @@ fn coordinator_entry(
     }
     // Two rings either way round (rr-join-q1b-1): whichever ring the
     // coordinator's relay is on, a selected relay on the other is a mix.
-    if effective.iter().any(|url| is_production(url))
-        && effective.iter().any(|url| !is_production(url))
+    if effective
+        .iter()
+        .any(|url| is_managed(url, managed_suffixes))
+        && effective
+            .iter()
+            .any(|url| !is_managed(url, managed_suffixes))
     {
         return Err(
-            "the selected relays mix relays under this build's built-in subscription \
+            "the selected relays mix relays under this machine's relay-subscription \
                     settings with relays outside them"
                 .into(),
         );
@@ -205,13 +220,10 @@ fn same_url(a: &str, b: &str) -> bool {
     matches!((url::Url::parse(a), url::Url::parse(b)), (Ok(a), Ok(b)) if a == b)
 }
 
-/// Whether `url` is in production's ring: the daemon's own managed-relay rule
-/// over its default suffixes.
-fn is_production(url: &str) -> bool {
-    proxenos_mesh::relay_url_is_managed(
-        url,
-        &crate::entitlement::Settings::resolve(None).managed_suffixes,
-    )
+/// Whether `url` is under this machine's relay-subscription settings: the
+/// daemon's own managed-relay rule over the suffixes it resolved.
+fn is_managed(url: &str, managed_suffixes: &[String]) -> bool {
+    proxenos_mesh::relay_url_is_managed(url, managed_suffixes)
 }
 
 fn decode_hex32(text: &str) -> Option<[u8; 32]> {

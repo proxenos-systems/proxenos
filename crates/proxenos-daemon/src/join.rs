@@ -394,12 +394,17 @@ fn join_with(
         seams,
     )?;
 
+    // Sorted by this machine's own `[mesh.entitlement]`, as the daemon's
+    // `config_from_file` resolves it, so the join and the daemon agree.
+    let entitlement = file.mesh.as_ref().and_then(|m| m.entitlement.as_ref());
+    let managed_suffixes = crate::entitlement::Settings::resolve(entitlement).managed_suffixes;
     let lines = config_lines::printed(
         &set,
         received.coordinator.as_ref(),
         file.mesh
             .as_ref()
             .and_then(|m| m.relay_selection.as_deref()),
+        &managed_suffixes,
         &endpoint_id,
     );
     writeln!(out)?;
