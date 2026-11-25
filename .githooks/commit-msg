@@ -12,7 +12,8 @@
 #      cross-model reviewer -- follows the first; both precede everything else.
 #   2. If a `Draft-Provenance:` trailer is present it is the LAST line of the
 #      whole message (folded continuation lines, indented, may follow it).
-#   3. No `Claude-Session:` line anywhere.
+#   3. No `Claude-Session:` line anywhere in the file, below a scissors line
+#      too: `-F` and `-m` store what is there.
 #   4. Every `Co-Authored-By:` value is `Name <email>`.
 #   5. No private-network address literal, and no address on the local
 #      public-infrastructure denylist, in a NEW message
@@ -28,7 +29,10 @@
 #      shape CI's `tracker.mjs rulings` requires (rr-rulings-ledger-28), judged
 #      by the same matcher on git's own parse (`tracker.mjs ruling-message`,
 #      rr-hook-lints-plan-1). A `Ruling:` line in the body, or in a last
-#      paragraph mixed with prose, is not a trailer. Whether the id has a
+#      paragraph mixed with prose, is not a trailer. git's parse reads above
+#      the scissors line, where git's own trailer parser stops; the scan for
+#      column-0 `Ruling:` lines reads the whole file, as CI's scan of the
+#      stored text does (rr-877-r1-triage-1). Whether the id has a
 #      ledger row stays CI's (the row rides the PR). No `node`: the check is
 #      SKIPPED with a line saying so; a skipped check is not a passed one, and
 #      CI's `ruling trailers` step judges the message instead. A `trailer.*`
@@ -36,9 +40,15 @@
 #      here but not in CI, which sets none.
 # Comment lines (`#` first column, git's default cleanup) are ignored, so the
 # commented-out `# Please enter the commit message` boilerplate never counts.
-# Rules 1-4 and 6 read the message above git's scissors line (`commit -v`
-# puts the diff below it, and git stores nothing from it down); rule 5 reads
-# the whole file.
+# Rules 1, 2 and 4 read the message above git's scissors line, where git's
+# trailer parser stops (`commit -v` puts the diff below it); rules 3 and 5,
+# and rule 6's line scan, read the whole file.
+# Residuals: under `-F` or `-m` git stores the text below a scissors line,
+# while rules 1, 2 and 4 judge only the text above it; and the comment
+# character is `#`, hard-coded as before rule 6 (`core.commentChar` is not
+# read). Each line's trailing CR is dropped before rules 1 to 4 read it
+# (rules 5 and 6 read the file themselves); under `--cleanup=verbatim` (or
+# `commit.cleanup = verbatim`) git stores the CRs the hook does not judge.
 # A message with no trailers at all -- a server-side merge, `git merge`'s
 # default text -- passes untouched.
 #
@@ -65,32 +75,40 @@ check_message() {
     python3 -I "$lint" --message "$file" || return 1
   fi
 
-  local -a lines=()
-  local line
+  # lines: above git's scissors line (rules 1, 2 and 4); all_lines: the whole
+  # file (rule 3). `#` lines are dropped from both.
+  local -a lines=() all_lines=()
+  local line above=1
   local scissors='# ------------------------ >8 ------------------------'
   while IFS= read -r line || [ -n "$line" ]; do
-    [ "${line%$'\r'}" = "$scissors" ] && break
+    # One trailing CR off each line, before rules 1 to 4: git stores LF on
+    # every cleanup mode but verbatim, and its trailer parser ignores the CR.
+    line="${line%$'\r'}"
+    [ "$line" = "$scissors" ] && above=0
     case "$line" in
       '#'*) continue ;;
     esac
-    lines+=("$line")
+    all_lines+=("$line")
+    [ "$above" -eq 1 ] && lines+=("$line")
   done < "$file"
+
+  local i
+  for i in "${!all_lines[@]}"; do
+    case "${all_lines[$i]}" in
+      Claude-Session:*)
+        echo "commit-msg: no Claude-Session trailer in this repo (line $((i+1))):"
+        echo "  ${all_lines[$i]}"
+        return 1 ;;
+    esac
+  done
 
   # Drop trailing blank lines.
   while [ "${#lines[@]}" -gt 0 ] && [ -z "${lines[${#lines[@]}-1]// }" ]; do
     unset 'lines[${#lines[@]}-1]'
   done
-  [ "${#lines[@]}" -eq 0 ] && return 0
-
-  local i
-  for i in "${!lines[@]}"; do
-    case "${lines[$i]}" in
-      Claude-Session:*)
-        echo "commit-msg: no Claude-Session trailer in this repo (line $((i+1))):"
-        echo "  ${lines[$i]}"
-        return 1 ;;
-    esac
-  done
+  # Nothing above the scissors line: no block for rules 1, 2 and 4, but rule 6
+  # still reads the whole file.
+  [ "${#lines[@]}" -eq 0 ] && { rule6 "$file"; return; }
 
   # The final paragraph: from the line after the last blank line.
   local start=0
@@ -161,10 +179,15 @@ check_message() {
   fi
 
   # Rule 6, last, so a misordered block gets rule 1's message first.
+  rule6 "$file"
+}
+
+rule6() {
+  # $1 = path to the message file.  Returns 1 on a finding, 0 otherwise.
   local tracker
   tracker="$(dirname "${BASH_SOURCE[0]}")/../tools/tracker/tracker.mjs"
   if command -v node >/dev/null 2>&1 && [ -f "$tracker" ]; then
-    node "$tracker" ruling-message "$file" || return 1
+    node "$tracker" ruling-message "$1" || return 1
   else
     echo "commit-msg: SKIPPED rule 6 (Ruling lines): no node or no $tracker." >&2
     echo "  Not passed: CI's ruling-trailers step judges this message." >&2
@@ -250,15 +273,33 @@ run_tests() {
     $'fix: y\n\nBody.\n\n'"$CAB"$'\n# a comment\n'"$R"$'\n'
   fixture "a diff's Ruling line below the scissors line" 0 \
     $'fix: y\n\nBody.\n\n'"$CAB"$'\n'"$R"$'\n'"$SC"$'\n'"$DIFF"$'+Ruling: rr-x-2\n'
+  # Below the scissors line: `-F` and `-m` store it, so rule 3 and rule 6's
+  # line scan read it; a real `commit -v` diff never starts a line with a key.
+  fixture "a column-0 Ruling line below the scissors line" 1 \
+    $'fix: y\n\nBody.\n\n'"$CAB"$'\n'"$SC"$'\nRuling: rr-x-2\n'
+  fixture "a column-0 Claude-Session line below the scissors line" 1 \
+    $'fix: y\n\nBody.\n\n'"$CAB"$'\n'"$SC"$'\nClaude-Session: https://claude.ai/code/session_abc\n'
+  fixture "nothing above the scissors line, a column-0 Ruling below it" 1 \
+    "$SC"$'\nRuling: rr-x-2\n'
+  fixture "a diff's Claude-Session line below the scissors line" 0 \
+    $'fix: y\n\nBody.\n\n'"$CAB"$'\n'"$SC"$'\n'"$DIFF"$'+Claude-Session: x\n'
+  # CRLF line ends: one trailing CR per line is dropped before rules 1 to 4.
+  local CR=$'\r'
+  fixture "CRLF: Co-Authored-By, Ruling and Draft-Provenance" 0 \
+    "fix: y${CR}"$'\n'"${CR}"$'\n'"Body.${CR}"$'\n'"${CR}"$'\n'"${CAB}${CR}"$'\n'"${R}${CR}"$'\n'"${DP}${CR}"$'\n'
+  fixture "CRLF: Ruling before Co-Authored-By (rule 1's message)" 1 \
+    "fix: y${CR}"$'\n'"${CR}"$'\n'"Body.${CR}"$'\n'"${CR}"$'\n'"${R}${CR}"$'\n'"${CAB}${CR}"$'\n'
   fixture "a --- line in the body" 0 $'fix: y\n\nBody.\n---\nMore.\n\n'"$CAB"$'\n'"$R"$'\n'
   fixture "bare Ruling: in the block" 1 $'fix: y\n\nBody.\n\n'"$CAB"$'\nRuling:\n'
   fixture "Ruling value with a note" 1 \
     $'fix: y\n\nBody.\n\n'"$CAB"$'\nRuling: rr-x-1 (provisional PROCEED).\n'
   fixture "two ids on one Ruling line" 1 $'fix: y\n\nBody.\n\n'"$CAB"$'\nRuling: rr-x-1 rr-x-2\n'
   # No node: rule 6 is skipped, loudly, and the message passes the rest.
+  # The interpreter itself, not `command -v python3`: a pyenv or asdf shim is a
+  # script that needs the real PATH.
   mkdir -p "$tmp/nonode"
-  local tool
-  for tool in python3 dirname; do ln -s "$(command -v "$tool")" "$tmp/nonode/$tool"; done
+  ln -s "$(python3 -c 'import sys; print(sys.executable)')" "$tmp/nonode/python3"
+  ln -s "$(command -v dirname)" "$tmp/nonode/dirname"
   printf '%s' $'fix: y\n\n'"$R"$'\nis prose.\n\n'"$CAB"$'\n' > "$tmp/msg"
   n=$((n+1))
   local skip_out skip_rc

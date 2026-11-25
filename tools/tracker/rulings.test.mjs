@@ -276,10 +276,25 @@ const AGREE = [
   ['P23 two ids on one line', `s\n\n${CAB}\nRuling: rr-x-1 rr-x-2\n`, 'id'],
   ['P24 an uppercase id', `s\n\n${CAB}\nRuling: RR-X-1\n`, 'id'],
   ['P25 an id with no number', `s\n\n${CAB}\nRuling: rr-x\n`, 'id'],
+  // Stored by -F (whitespace cleanup): git keeps the text below the scissors line, and CI's
+  // line scan reads it; git's trailer parser stops at that line.
+  ['P26 a column-0 Ruling line below the scissors line', `s\n\n${CAB}\nRuling: rr-x-1\n${SC}\nRuling: rr-x-2\n`, 'outside'],
 ];
 const classOf = (texts) =>
   texts.some((t) => t.includes('outside the trailer block')) ? 'outside' : texts.some((t) => t.includes('is not one ruling id')) ? 'id' : 'accept';
+// A hook refusal with no Ruling finding in it is its own class, so a message the hook refuses
+// for another reason never reads as agreeing with CI's accept.
+const hookClassOf = (status, text) => (status === 0 ? 'accept' : classOf([text]) === 'accept' ? 'other' : classOf([text]));
 const HOOK = path.join(here, '..', '..', '.githooks', 'commit-msg');
+
+// The hook's class from its exit and output: a refusal with no Ruling finding is `other`, never
+// `accept`, so the agreement below cannot pass on a refusal for another reason.
+test('the hook class: a refusal for another reason is other, not accept', () => {
+  assert.equal(hookClassOf(0, ''), 'accept');
+  assert.equal(hookClassOf(1, "commit-msg: Co-Authored-By value must be 'Name <email>':"), 'other');
+  assert.equal(hookClassOf(1, 'commit-msg: a `Ruling:` line outside the trailer block (git does not read it): Ruling: rr-x-1'), 'outside');
+  assert.equal(hookClassOf(1, 'commit-msg: Ruling: rr-x is not one ruling id (one id per trailer line)'), 'id');
+});
 
 test('the commit-msg hook and CI give each message the same verdict', (t) => {
   const { dir, git } = fixtureRepo(t, 'rulings-agree-');
@@ -292,7 +307,7 @@ test('the commit-msg hook and CI give each message the same verdict', (t) => {
     const ci = classOf(readRulingTrailers(base, 'HEAD', dir).map(rulingShapeFinding).filter(Boolean));
     const door = classOf(runRulingMessage(file).err);
     const hook = spawnSync(HOOK, [file], { cwd: dir, encoding: 'utf8', env: { ...process.env, PROXENOS_ADDRESS_DENYLIST: path.join(dir, 'no-denylist') } });
-    const hookClass = hook.status === 0 ? 'accept' : classOf([hook.stdout + hook.stderr]);
+    const hookClass = hookClassOf(hook.status, hook.stdout + hook.stderr);
     assert.deepEqual([ci, door, hookClass], [want, want, want], `${name}: CI ${ci}, ruling-message ${door}, hook ${hookClass} (${hook.stderr.trim()})`);
   }
 });

@@ -421,3 +421,74 @@ test('Filed: a shallow clone or a tree without git is a finding, never a pass', 
   assert.equal(none.length, 1, none.join('\n'));
   assert.match(none[0], /^docs\/prds:0: the Filed-date check needs this repository's full git history: /);
 });
+
+// rr-877-r1-triage-1: the commit order is topological (a rename committed under an older clock
+// than its add still carries the add's date), a rename drops its source (a later add at the old
+// path is a filing of its own), and a staged `git mv` is judged against the filing commit.
+// git's default order is by commit date; on a straight line a child still comes out before its
+// parent, but across a merge the walk can reach the add down the other parent before the
+// rename, when the rename's clock is behind. Both sides touch docs/prds, so neither is dropped.
+test('Filed: a rename committed under an older clock than its add keeps the add\'s date', async (t) => {
+  const { run } = await filedRepo(t, [
+    (git, dir) => fileAt(git, dir, `${P8}/15-skewed.md`, filedItem('15', '2026-11-18'), '2026-11-18T12:00:00Z'),
+    (git) => {
+      git(['checkout', '-q', '-b', 'slow-clock']);
+      git(['mv', `${P8}/15-skewed.md`, `${P8}/16-skewed.md`]);
+      git(['commit', '-q', '-m', 'renumber on a slow clock'], '2026-11-10T12:00:00Z');
+      git(['checkout', '-q', 'main']);
+    },
+    (git, dir) => fileAt(git, dir, `${P8}/25-other.md`, filedItem('25', '2026-11-19'), '2026-11-19T12:00:00Z'),
+    (git) => git(['merge', '-q', '--no-ff', '-m', 'merge', 'slow-clock'], '2026-11-20T12:00:00Z'),
+  ]);
+  assert.deepEqual(await run(), []);
+});
+
+test('Filed: an add at a renamed-away path is a filing of its own', async (t) => {
+  const { run } = await filedRepo(t, [
+    (git, dir) => fileAt(git, dir, `${P8}/17-first.md`, filedItem('17', '2026-11-18'), '2026-11-18T12:00:00Z'),
+    (git) => {
+      git(['mv', `${P8}/17-first.md`, `${P8}/18-first.md`]);
+      git(['commit', '-q', '-m', 'renumber'], '2026-11-19T12:00:00Z');
+    },
+    (git, dir) => fileAt(git, dir, `${P8}/17-first.md`, filedItem('17', '2026-11-20').replace('The gap, its bounds', 'Another gap entirely, with its own bounds'), '2026-11-20T12:00:00Z'),
+  ]);
+  assert.deepEqual(await run(), []);
+});
+
+test('Filed: a staged git mv is judged against its filing commit, not today', async (t) => {
+  const { run, git } = await filedRepo(t, [
+    (g, dir) => {
+      write(dir, `${P8}/19-right.md`, filedItem('19', '2026-11-18'));
+      write(dir, `${P8}/20-wrong.md`, filedItem('20', '2026-11-17'));
+      g(['add', '.']);
+      g(['commit', '-q', '-m', 'file 19 and 20'], '2026-11-18T12:00:00Z');
+    },
+  ]);
+  git(['mv', `${P8}/19-right.md`, `${P8}/23-right.md`]);
+  git(['mv', `${P8}/20-wrong.md`, `${P8}/24-wrong.md`]);
+  const filing = git(['rev-parse', 'HEAD']).slice(0, 12);
+  const msgs = await run(undefined, '2026-11-25');
+  assert.deepEqual(msgs.map((m) => m.replace(/:\d+: /, ': ')), [
+    `${P8}/24-wrong.md: Filed 2026-11-17 is not the author date of the commit that files this item: ${filing} on 2026-11-18 (rr-filed-date-1: the oldest commit that added the file, renames followed, in the author's own offset)`,
+  ]);
+});
+
+// What git prints for a content swap between two paths in one commit: two edits (M, M), not two
+// renames, so each path keeps its own add's filing (a residual the tracker README states).
+test('Filed: a content swap in one commit is two edits; each path keeps its own filing', async (t) => {
+  const { run, dir, git } = await filedRepo(t, [
+    (g, d) => fileAt(g, d, `${P8}/21-swap.md`, filedItem('21', '2026-11-18'), '2026-11-18T12:00:00Z'),
+    (g, d) => fileAt(g, d, `${P8}/22-swap.md`, filedItem('22', '2026-11-19'), '2026-11-19T12:00:00Z'),
+  ]);
+  const a = readFileSync(path.join(dir, `${P8}/21-swap.md`), 'utf8');
+  const b = readFileSync(path.join(dir, `${P8}/22-swap.md`), 'utf8');
+  write(dir, `${P8}/21-swap.md`, b);
+  write(dir, `${P8}/22-swap.md`, a);
+  git(['add', '.']);
+  git(['commit', '-q', '-m', 'swap'], '2026-11-20T12:00:00Z');
+  assert.deepEqual(git(['log', '-1', '-M', '--name-status', '--format=']).split('\n').filter(Boolean), [`M\t${P8}/21-swap.md`, `M\t${P8}/22-swap.md`]);
+  const msgs = await run();
+  assert.equal(msgs.length, 2, msgs.join('\n'));
+  assertFinding(msgs, /21-swap\.md:\d+: Filed 2026-11-19 is not the author date of the commit that files this item: [0-9a-f]{12} on 2026-11-18/);
+  assertFinding(msgs, /22-swap\.md:\d+: Filed 2026-11-18 is not the author date of the commit that files this item: [0-9a-f]{12} on 2026-11-19/);
+});

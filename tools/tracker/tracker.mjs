@@ -1448,27 +1448,43 @@ export async function lintCorpora(findings) {
 // (tracker.yml's sync) and never call it (rr-hook-lints-plan-1).
 
 // One log over all of OWED_ROOT's history: Map(path -> { sha, date }) of each file's oldest
-// add, carried across every rename, plus the set of paths tracked at HEAD.
+// add, carried across every rename, plus the set of paths tracked at HEAD. The index's own
+// renames against HEAD (a staged `git mv`) are carried the same way, with the same -M
+// detection, so a lint run before the commit says what one after it will
+// (rr-877-r1-triage-1). A rename made with plain `mv` and not staged reads as a new file.
 export function readFilings(cwd = REPO_ROOT) {
   const git = (args) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 }).toString();
   if (git(['rev-parse', '--is-shallow-repository']).trim() === 'true') {
     throw new Error('this clone is shallow (git fetch --unshallow)');
   }
-  const log = git(['log', '-M', '--diff-filter=AR', '--name-status', '--format=%x01%H%x09%as', '--', OWED_ROOT]);
+  // --topo-order: git's default order is by commit date, and machines' clocks differ, so only
+  // the topological order puts every add before the renames that carry it.
+  const log = git(['log', '--topo-order', '-M', '--diff-filter=AR', '--name-status', '--format=%x01%H%x09%as', '--', OWED_ROOT]);
   const filings = new Map();
+  // One commit's (or the index's) entries. A rename drops its source, so a later add at a
+  // renamed-away path is a filing of its own. Under -M git pairs a rename only between a path
+  // the commit removes and one it adds, so one commit's sources and targets never overlap (a
+  // content swap between two paths is two edits to git, not two renames).
+  const step = (lines, at) => {
+    for (const line of lines.filter(Boolean)) {
+      const [status, from, to] = line.split('\t');
+      if (status === 'A') {
+        if (!filings.has(from)) filings.set(from, at);
+      } else if (status.startsWith('R')) {
+        const carried = filings.get(from) ?? at;
+        filings.delete(from);
+        if (carried) filings.set(to, carried);
+      }
+    }
+  };
   // Oldest first, so an add is seen before the renames that carry it.
   for (const rec of log.split('\x01').slice(1).reverse()) {
     const [head, ...lines] = rec.trim().split('\n');
     const [sha, date] = head.split('\t');
-    for (const line of lines.filter(Boolean)) {
-      const [status, from, to] = line.split('\t');
-      if (status === 'A') {
-        if (!filings.has(from)) filings.set(from, { sha, date });
-      } else if (status.startsWith('R')) {
-        filings.set(to, filings.get(from) ?? { sha, date });
-      }
-    }
+    step(lines, { sha, date });
   }
+  // A staged rename carries a filing only when its source has one: the index is no commit.
+  step(git(['diff', '--cached', '-M', '--name-status', '--diff-filter=R', 'HEAD', '--', OWED_ROOT]).split('\n'), null);
   const tracked = new Set(git(['ls-tree', '-r', '--name-only', 'HEAD', '--', OWED_ROOT]).split('\n').filter(Boolean));
   return { filings, tracked };
 }
@@ -1733,11 +1749,14 @@ export function hookMessageView(text) {
 // CI's `rulings` would read from the stored commit, from git's own parser.
 // `interpret-trailers --parse` is the parser behind `%(trailers)`; `--no-divider` because
 // a commit message has no patch part, and without it a `---` body line hides the block.
+// git's parse reads above the scissors line, as git's own trailer parser does in a stored
+// message; the column-0 line scan reads the whole file, as CI's scan of the stored text (%B)
+// does, since `-F` and `-m` store what is below that line (rr-877-r1-triage-1). Below it, a
+// real `commit -v` holds only a diff, whose lines never start with a key.
 // It runs in the caller's directory: a hook's GIT_DIR may be relative to it.
 export function readMessageRulings(text) {
-  const view = hookMessageView(text);
-  const parsed = execFileSync('git', ['interpret-trailers', '--parse', '--no-divider'], { input: view }).toString();
-  return rulingEntries('', parsed.split('\n').filter((l) => /^ruling[ \t]*:/i.test(l)), view);
+  const parsed = execFileSync('git', ['interpret-trailers', '--parse', '--no-divider'], { input: hookMessageView(text) }).toString();
+  return rulingEntries('', parsed.split('\n').filter((l) => /^ruling[ \t]*:/i.test(l)), text);
 }
 
 // Exit 0 with nothing printed, 1 with one `commit-msg:` line per finding, 2 when the file

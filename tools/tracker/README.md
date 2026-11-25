@@ -136,9 +136,13 @@ follow-up that is cut is promoted the same way, when it is cut.
 `tracker.mjs lint` checks each owed item's **Filed** date against the commit
 that files it: the oldest commit that added the item's file, renames followed,
 dated in the author's own offset (git's `%as`). An item not yet committed is
-checked against today's local date. The check reads the full history, so a
-shallow clone or a tree without git is a finding, never a pass; `index`,
-`sync` and `triage` do not read it.
+checked against today's local date, except a staged rename (`git mv`), which is
+judged against the filing commit of the file it renames. Two cases git does
+not see as renames: a rename made with plain `mv` and not staged reads as a new
+file, and a content swap between two paths in one commit reads as two edits, so
+each path keeps its own filing. The check reads the full history, so a shallow
+clone or a tree without git is a finding, never a pass; `index`, `sync` and
+`triage` do not read it.
 
 Each dir has a `README.md`:
 
