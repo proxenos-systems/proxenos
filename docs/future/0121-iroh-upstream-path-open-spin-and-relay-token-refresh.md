@@ -406,7 +406,9 @@ and a spin there reopens Part A.
 `iroh = "1.5.0"`; the guard is at `remote_state.rs:1086` in 1.5.0 too. On mac-dev, panoptest
 `discriminate-ignored`, at da1f7e1a: the control at registry 1.5.0,
 `20261125-034728Z-69443-000000`, VIOLATED, 1 run / 1 passed; registry 1.2.0 still fails it,
-`20261125-035116Z-73450-000000`, MET, 1 run / 1 failed at `[relay-down 29]` (record T13t).
+`20261125-035116Z-73450-000000`, MET, 1 run / 1 failed at `[relay-down 29]` (record T13t; the
+failing excerpt is in
+`docs/prds/release-readiness/results/transcripts/T13t/splice-failures.txt`).
 
 ## Part B — a relay `auth_token` cannot be refreshed on a live endpoint; a denied home relay never recovers
 

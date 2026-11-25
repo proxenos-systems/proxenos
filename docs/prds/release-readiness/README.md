@@ -5545,11 +5545,14 @@ building session.)*
 the item below is indexed by `results/T13t.jsonl`, registered in
 `results/evidence-registry.json`, and its cited runs' verdicts are
 `results/transcripts/T13t/evidence/verdicts.jsonl`. Branch `chore/iroh-bump` from main e3ba77bd,
-PR #876. Every leg ran at da1f7e1a on mac-dev (macOS 27.2, arm64; panoptest 0.6.0-dev) under
-the mac-dev lock, except the route-table test's first proof, run at registry iroh 1.4.1 on the
-uncommitted tree of 2b9094ba, and the candidate-leak comparison's three runs, made on da1f7e1a's
-tree with main's 1.4.1 lock in place. The commits after da1f7e1a up to this record's rev change docs, the
-root manifest's two floor lines and comments only. future/0121 stays Open for its Part B.)*
+PR #876. Every leg ran on mac-dev (macOS 27.2, arm64; panoptest 0.6.0-dev) under the mac-dev
+lock, and every leg and gate ran at da1f7e1a except these: the route-table test's first proof, run
+on main e3ba77bd with the test not yet committed, at registry iroh 1.4.1 (main's lock); the
+informational interop run, at ae4b2a47 with da1f7e1a's re-pin uncommitted; the candidate-leak
+comparison's three runs, made on da1f7e1a's tree with main's 1.4.1 lock in place; and the gates,
+at the bytes the Gates bullet names. The commits after da1f7e1a up to this record's rev change
+docs, transcripts, changelog.d, `.claude/rules/mesh.md`, the root manifest's two floor lines and
+its comments, and the mesh-cert manifest's comment only. future/0121 stays Open for its Part B.)*
 
 - **future/0121 — Part A holds on registry iroh 1.5.0, and the floor is 1.5.0**
   - **What shipped** (PR #876): iroh, iroh-base, iroh-dns and iroh-relay 1.4.1 to 1.5.0, and
@@ -5564,18 +5567,22 @@ root manifest's two floor lines and comments only. future/0121 stays Open for it
     VIOLATED, 1 run / 1 passed; splice `transcripts/T13t/splice-spin-1.2.0.patch` (iroh,
     iroh-relay and iroh-base 1.2.0, iroh-dns 1.3.0, noq, noq-proto and noq-udp 1.3.0,
     iroh-metrics 1.0.1) `20261125-035116Z-73450-000000` MET, 1 run / 1 failed at
-    `[relay-down 29]`. **Deviations:** the outgoing 1.4.1 carries the fix, so the failing side
+    `[relay-down 29]` (its failing excerpt is in `transcripts/T13t/splice-failures.txt`).
+    **Deviations:** the outgoing 1.4.1 carries the fix, so the failing side
     is registry 1.2.0, T13n's splice version; and the host is mac-dev, where T13n's ran on odin.
   - **The relay's public pages, pinned** (`crates/proxenos-agora/tests/coord/relay_pages.rs`,
     2b9094ba; panoptest `discriminate`; splices `transcripts/T13t/splice-{plain,tls,access}.patch`):
-    - at registry 1.4.1 (the test commit's uncommitted tree, before one comment-only change):
-      plain `20261125-024417Z-12315-000000`, TLS `20261125-024603Z-16833-000000` and access
-      `20261125-024618Z-17242-000000` each MET, 1 run / 1 failed; control
-      `20261125-024633Z-17658-000000` VIOLATED, 3 run / 3 passed;
+    - on main e3ba77bd with the test not yet committed, at registry iroh 1.4.1 (main's lock;
+      the run records show head e3ba77bd, dirty): plain `20261125-024417Z-12315-000000`, TLS
+      `20261125-024603Z-16833-000000` and access `20261125-024618Z-17242-000000` each MET, 1 run
+      / 1 failed; control `20261125-024633Z-17658-000000` VIOLATED, 3 run / 3 passed. By the
+      builder's account, one comment-only change to the test followed before its commit; no
+      copy of the file as it was run is kept;
     - at da1f7e1a (1.5.0): plain `20261125-041644Z-10751-000000` (failed at
       `relay_pages.rs:152`), TLS `20261125-041647Z-10845-000000` (`:169`) and access
       `20261125-041649Z-10990-000000` (`:201`) each MET, 1 run / 1 failed; control
-      `20261125-041643Z-10652-000000` VIOLATED, 3 run / 3 passed.
+      `20261125-041643Z-10652-000000` VIOLATED, 3 run / 3 passed. The three failing excerpts
+      are in `transcripts/T13t/splice-failures.txt`.
     The test catches a listed page dropped or changed and the unlisted path no longer answering
     404; it does not catch a page a release adds (rr-iroh-bump-relay-pages-3).
   - **Mixed versions interoperate** (`tools/iroh-interop`, panoptest `iroh-interop-matrix`, a
@@ -5586,8 +5593,8 @@ root manifest's two floor lines and comments only. future/0121 stays Open for it
     20/20 datagrams with the expected selected path, among them v14 dialers and acceptors behind
     the v12 relay and v12 ones behind the v14 relay; every control exited `CONNECT_TIMED_OUT`
     (rc 3). panoptest labels the run WEAK (exit code only), so the SUMMARY and RESULT lines are
-    the per-cell evidence. `20261125-032501Z-41730-000000`, on the uncommitted tree before
-    da1f7e1a, is informational. This re-verifies T13n's interop pins, which da1f7e1a re-pinned.
+    the per-cell evidence. `20261125-032501Z-41730-000000`, at ae4b2a47 with the re-pin
+    uncommitted, is informational. This re-verifies T13n's interop pins, which da1f7e1a re-pinned.
   - **The candidate leak on 1.5.0** (owed/release-readiness/t8/11; a re-measure, not a close):
     `nonmember_candidates`, 30 runs of its two tests at da1f7e1a, 21:54:43 to 21:58:08 CST
     (`transcripts/T13t/m1a-30-runs-1.5.0.log`): 60 tests passed; of 300 refused dials, 298
@@ -5598,19 +5605,29 @@ root manifest's two floor lines and comments only. future/0121 stays Open for it
     frame at 297 of 300 dials. The cause of the change was not measured; it shows at both
     versions, so the M1a result is unchanged and t8/11 stands (rr-876-m1a-retake-1).
   - **The prose sweep for the one-frame count** (CLAUDE.md's measured-correction rule):
-    `scripts/prose-grep.sh` over the tree for `one candidate frame`, `one frame`,
+    `scripts/prose-grep.sh` on bfee9b22's tree for `one candidate frame`, `one frame`,
     `one ADD_ADDRESS`, `1 frame`, `counted one`, `a single frame`, `one candidate`,
     `single ADD_ADDRESS`, `frame per dial`, `frames per dial`, `per dial`, `candidate frame`,
-    `297` and `ADD_ADDRESS frame`. The hits that state a frame count, classified:
+    `297` and `ADD_ADDRESS frame`: 3,401 hits. Each command and its hits are in
+    `transcripts/T13t/prose-sweep-hits.txt`, and every hit's class is in
+    `transcripts/T13t/prose-sweep-classes.tsv`. The hits about the seat's candidate frames:
     - dated, stays: `owed/release-readiness/t8/11-…md:19` (2026-11-21, 297 counted one candidate
       frame) and `crates/proxenos-agora/tests/coord/nonmember_candidates.rs:32-33` (measured
       2026-11-21, 297 of 300 counted one frame);
+    - naming the counted frames with no per-dial count, stays: `nonmember_candidates.rs:12`,
+      `:15`, `:153`, `:172`, `:173`, `:177` and `:200`;
     - not a per-dial count, stays: `nonmember_candidates.rs:17` (a frame carries one candidate
-      address), `nonmember_candidates.rs:25` and `:30` and the relay-qad fragment's
-      rr-relay-m1a-pin-1 row and section (at least one frame, or one of ten dials), and
-      `t8/11-…md:46`, `:55-56` (zero frames; a later measurement).
-    No general statement of one frame per dial was found, so nothing is corrected. Every other
-    hit is about other frames (agent, egress, context-delta) or other counts.
+      address), `:25`, `:30` and `:203` (at least one frame, or none), the relay-qad fragment's
+      rr-relay-m1a-pin-1 row and section (`relay-qad.md:10`, `:73`, `:74`; at least one of ten
+      dials), and `t8/11-…md:46`, `:55-56` (zero frames; a later measurement);
+    - this PR's own text, stays: the rr-876-m1a-retake-1 row, and this block, its record and its
+      transcripts (172 hits).
+    The other 3,202: 117 are about other frames or use the words in another sense (the app's
+    render frames; ssh-agent, mesh agent, inference and spike framing; tag-21 egress-notice
+    frames; "one candidate", "counted one" and "per dial" in other subjects), and 3,085 are `297`
+    as something other than this count (3,042 inside a hash, decimal or longer number, 35 a
+    whole number in a machine record, 5 ending a source line range, 3 another quantity). No
+    general statement of one frame per dial was found, so nothing is corrected.
   - **CI at da1f7e1a** (run 45541848614, `gh pr checks 876`): 17 pass, 7 skipping, 2 fail.
     `license` failed on one line, `FAIL  lru@0.19.2 — published 38 h ago, under the 72 h
     minimum`; `ci-gate` failed because `license` did, its one reason line. For this record

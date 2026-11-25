@@ -21,8 +21,9 @@ redeploy. A failed order is retried with a doubling wait, capped at 2^16 s
 a failed ACME event at error level and a successful one at debug (its `src/server.rs:776-778`).
 Agora's journal admits a target other than its own only at error
 (`crates/proxenos-agora/src/logging.rs:91-97`, `journal_admits`), so a failed order reaches the
-relay's journal and a successful order or renewal does not. Nothing else shows a failure until
-the certificate lapses.
+relay's journal and a successful order or renewal does not. Besides that line, a failure shows
+only in the served certificate's validity dates, which do not move past the renewal point, and
+then in the lapse.
 
 Read in 0.10.0's source, not measured: a relay started with an empty certificate cache orders
 at once. `AcmeState::new` starts the cache load (`src/state.rs:177-185`). The directory cache
