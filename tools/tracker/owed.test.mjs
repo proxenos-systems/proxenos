@@ -30,9 +30,9 @@ function future(n, extra = '') {
   return `# future/${id} — Note ${n}\n\n> **Status:** Open\n> **Kind:** design-input\n> **Blocking:** Not blocking.\n${extra}`;
 }
 
-function item(nn, status, fate = '', { body = 'The gap, its bounds, and the candidate fixes.\n', because = 'second-opinion', title = `Item ${nn}` } = {}) {
+function item(nn, status, fate = '', { body = 'The gap, its bounds, and the candidate fixes.\n', because = 'second-opinion', title = `Item ${nn}`, filed = '2026-10-17' } = {}) {
   return `# owed/gortyn/phase-8/${nn} — ${title}\n\n> **Status:** ${status}\n> **Kind:** defect\n> **Severity:** minor\n` +
-    `> **Owed-because:** ${because}\n> **Filed:** 2026-10-17 — the phase-8 security round, finding F3\n${fate}\n${body}`;
+    `> **Owed-because:** ${because}\n> **Filed:** ${filed} — the phase-8 security round, finding F3\n${fate}\n${body}`;
 }
 
 function readme(phase, closedAt) {
@@ -278,4 +278,146 @@ test('triage prints every item with its fate', async (t) => {
   assert.match(out, /5 item\(s\); 1 still Owed/);
   const none = spawnSync('node', ['tools/tracker/tracker.mjs', 'triage', 'gortyn/phase-9'], { cwd: dir, encoding: 'utf8' });
   assert.equal(none.status, 1);
+});
+
+// rr-filed-date-1, checked by lintFiledDates (rr-hook-lints-plan-1): an item's Filed date is
+// the author date, in the author's own offset, of the oldest commit that added its file,
+// renames followed; an uncommitted item is held to today's local date; the check needs the
+// full history and says so when it is missing. Each case is a real git repo.
+// lintFiledDates runs git in this process, so an inherited GIT_DIR or GIT_INDEX_FILE (a hook
+// exports them) is dropped from process.env itself, as rulings.test.mjs does.
+const gitEnv = (() => {
+  const local = spawnSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' });
+  if (local.status !== 0 || !local.stdout) throw new Error('git rev-parse --local-env-vars failed: the env scrub would be empty');
+  for (const name of local.stdout.split('\n').filter(Boolean)) delete process.env[name];
+  return { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+})();
+const gitIn = (dir) => (args, date) =>
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], {
+    cwd: dir,
+    env: date ? { ...gitEnv, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : gitEnv,
+    stdio: 'pipe',
+  }).toString().trim();
+const filedItem = (nn, filed) => item(nn, 'Owed', '', { filed });
+const localToday = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+// Lays the WORKED repo down (no item of its own), commits it as the base, then files each
+// step's items in a commit of its own at that step's author date. Returns the dir and a
+// runner for the dir's copy of lintFiledDates.
+async function filedRepo(t, steps) {
+  const { dir } = await lint(t, { files: {} });
+  const git = gitIn(dir);
+  git(['init', '-q', '-b', 'main']);
+  git(['add', '.']);
+  git(['commit', '-q', '-m', 'base'], '2026-10-01T12:00:00Z');
+  for (const step of steps) step(git, dir);
+  return { dir, git, run: (root = dir, today = localToday()) => filedFindings(root, today) };
+}
+async function filedFindings(root, today) {
+  const mod = await import(`${pathToFileURL(path.join(root, 'tools/tracker/tracker.mjs')).href}?${Math.random()}`);
+  const scratch = [];
+  const { owed } = await mod.lintCorpora(scratch);
+  const findings = [];
+  mod.lintFiledDates(owed, findings, today);
+  return findings.map((f) => `${f.rel}:${f.line}: ${f.msg}`);
+}
+const fileAt = (git, dir, rel, text, date, msg = 'file') => {
+  write(dir, rel, text);
+  git(['add', rel]);
+  git(['commit', '-q', '-m', msg], date);
+};
+
+test('Filed: the filing commit\'s author date, in the author\'s own offset', async (t) => {
+  const { run } = await filedRepo(t, [
+    (git, dir) => {
+      write(dir, `${P8}/01-same-day.md`, filedItem('01', '2026-11-20'));
+      write(dir, `${P8}/02-a-day-early.md`, filedItem('02', '2026-11-19'));
+      git(['add', '.']);
+      git(['commit', '-q', '-m', 'file 01 and 02'], '2026-11-20T10:00:00-08:00');
+    },
+    // 23:30 at -08:00 is 07:30 UTC the next day: the author's own date is the 20th.
+    (git, dir) => {
+      write(dir, `${P8}/03-late-evening.md`, filedItem('03', '2026-11-20'));
+      write(dir, `${P8}/04-utc-date.md`, filedItem('04', '2026-11-21'));
+      git(['add', '.']);
+      git(['commit', '-q', '-m', 'file 03 and 04'], '2026-11-20T23:30:00-08:00');
+    },
+  ]);
+  const msgs = await run();
+  assert.equal(msgs.length, 2, msgs.join('\n'));
+  assertFinding(msgs, /02-a-day-early\.md:\d+: Filed 2026-11-19 is not the author date of the commit that files this item: [0-9a-f]{12} on 2026-11-20/);
+  assertFinding(msgs, /04-utc-date\.md:\d+: Filed 2026-11-21 is not the author date of the commit that files this item: [0-9a-f]{12} on 2026-11-20/);
+});
+
+test('Filed: a rename is not a filing; the oldest add counts', async (t) => {
+  const { run, git } = await filedRepo(t, [
+    (git, dir) => {
+      write(dir, `${P8}/05-kept-date.md`, filedItem('05', '2026-11-18'));
+      write(dir, `${P8}/06-moved-date.md`, filedItem('06', '2026-11-19'));
+      git(['add', '.']);
+      git(['commit', '-q', '-m', 'file 05 and 06'], '2026-11-18T12:00:00Z');
+    },
+    (git) => {
+      git(['mv', `${P8}/05-kept-date.md`, `${P8}/07-kept-date.md`]);
+      git(['mv', `${P8}/06-moved-date.md`, `${P8}/08-moved-date.md`]);
+      git(['commit', '-q', '-m', 'renumber'], '2026-11-19T12:00:00Z');
+    },
+  ]);
+  const first = git(['rev-list', '--max-count=1', 'HEAD~1']).slice(0, 12);
+  const msgs = await run();
+  assert.deepEqual(msgs.map((m) => m.replace(/:\d+: /, ': ')), [
+    `${P8}/08-moved-date.md: Filed 2026-11-19 is not the author date of the commit that files this item: ${first} on 2026-11-18 (rr-filed-date-1: the oldest commit that added the file, renames followed, in the author's own offset)`,
+  ]);
+});
+
+test('Filed: an item not yet committed is held to today\'s local date', async (t) => {
+  const { run, dir } = await filedRepo(t, []);
+  write(dir, `${P8}/09-today.md`, filedItem('09', '2026-11-25'));
+  write(dir, `${P8}/10-not-today.md`, filedItem('10', '2026-11-24'));
+  const msgs = await run(dir, '2026-11-25');
+  assert.equal(msgs.length, 1, msgs.join('\n'));
+  assertFinding(msgs, /10-not-today\.md:\d+: Filed 2026-11-24, and this item is not committed yet: it is checked against today's local date, 2026-11-25, the author date a commit made today carries/);
+});
+
+test('Filed: an item only a merge adds has no filing commit', async (t) => {
+  const { run } = await filedRepo(t, [
+    (git, dir) => {
+      git(['checkout', '-q', '-b', 'side']);
+      git(['commit', '-q', '--allow-empty', '-m', 'side'], '2026-11-20T12:00:00Z');
+      git(['checkout', '-q', 'main']);
+      git(['commit', '-q', '--allow-empty', '-m', 'main'], '2026-11-20T12:00:00Z');
+      git(['merge', '-q', '--no-ff', '--no-commit', 'side']);
+      write(dir, `${P8}/11-in-a-merge.md`, filedItem('11', '2026-11-20'));
+      git(['add', '.']);
+      git(['commit', '-q', '-m', 'merge'], '2026-11-20T12:00:00Z');
+    },
+  ]);
+  const msgs = await run();
+  assert.equal(msgs.length, 1, msgs.join('\n'));
+  assertFinding(msgs, /11-in-a-merge\.md:\d+: no commit adds this item's file \(a merge's own change is not a filing\)/);
+});
+
+test('Filed: a shallow clone or a tree without git is a finding, never a pass', async (t) => {
+  const { dir } = await filedRepo(t, [
+    (git, d) => fileAt(git, d, `${P8}/12-x.md`, filedItem('12', '2026-11-20'), '2026-11-20T12:00:00Z'),
+    (git, d) => fileAt(git, d, `${P8}/13-y.md`, filedItem('13', '2026-11-21'), '2026-11-21T12:00:00Z'),
+  ]);
+  const shallow = mkdtempSync(path.join(tmpdir(), 'tracker-owed-shallow-'));
+  t.after(() => rmSync(shallow, { recursive: true, force: true }));
+  execFileSync('git', ['clone', '-q', '--depth', '1', pathToFileURL(dir).href, shallow], { env: gitEnv, stdio: 'pipe' });
+  const msgs = await filedFindings(shallow, localToday());
+  assert.deepEqual(msgs, [`${'docs/prds'}:0: the Filed-date check needs this repository's full git history: this clone is shallow (git fetch --unshallow)`]);
+  // The corpora themselves still load there: index, sync and triage never read history.
+  const mod = await import(`${pathToFileURL(path.join(shallow, 'tools/tracker/tracker.mjs')).href}?${Math.random()}`);
+  const scratch = [];
+  await mod.lintCorpora(scratch);
+  assert.ok(!scratch.some((f) => /history/.test(f.msg)), scratch.map((f) => f.msg).join('\n'));
+
+  const { dir: bare } = await lint(t, { files: { [`${P8}/14-z.md`]: filedItem('14', '2026-11-20') } });
+  const none = await filedFindings(bare, localToday());
+  assert.equal(none.length, 1, none.join('\n'));
+  assert.match(none[0], /^docs\/prds:0: the Filed-date check needs this repository's full git history: /);
 });

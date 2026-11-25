@@ -1441,9 +1441,84 @@ export async function lintCorpora(findings) {
   return { total, owed };
 }
 
+// An owed item's Filed date is the author date of the commit that files it (rr-filed-date-1).
+// "Files" is the oldest commit that added the item's file, renames followed back (a renumber
+// is not a filing), dated in the author's own offset (`%as`). This reads history, so it runs
+// from `lint` alone: `index`, `sync` and `triage` load the same corpora on shallow checkouts
+// (tracker.yml's sync) and never call it (rr-hook-lints-plan-1).
+
+// One log over all of OWED_ROOT's history: Map(path -> { sha, date }) of each file's oldest
+// add, carried across every rename, plus the set of paths tracked at HEAD.
+export function readFilings(cwd = REPO_ROOT) {
+  const git = (args) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 }).toString();
+  if (git(['rev-parse', '--is-shallow-repository']).trim() === 'true') {
+    throw new Error('this clone is shallow (git fetch --unshallow)');
+  }
+  const log = git(['log', '-M', '--diff-filter=AR', '--name-status', '--format=%x01%H%x09%as', '--', OWED_ROOT]);
+  const filings = new Map();
+  // Oldest first, so an add is seen before the renames that carry it.
+  for (const rec of log.split('\x01').slice(1).reverse()) {
+    const [head, ...lines] = rec.trim().split('\n');
+    const [sha, date] = head.split('\t');
+    for (const line of lines.filter(Boolean)) {
+      const [status, from, to] = line.split('\t');
+      if (status === 'A') {
+        if (!filings.has(from)) filings.set(from, { sha, date });
+      } else if (status.startsWith('R')) {
+        filings.set(to, filings.get(from) ?? { sha, date });
+      }
+    }
+  }
+  const tracked = new Set(git(['ls-tree', '-r', '--name-only', 'HEAD', '--', OWED_ROOT]).split('\n').filter(Boolean));
+  return { filings, tracked };
+}
+
+// The decision, apart from git: each owed doc's Filed date against its filing, or, for a file
+// HEAD does not hold yet, against today's local date (the date a commit made today carries).
+export function filedDateFindings(docs, { filings, tracked }, today) {
+  const out = [];
+  for (const doc of docs) {
+    const filed = doc.fields.get('Filed');
+    const date = filed?.value.match(/^(\d{4}-\d{2}-\d{2}) — /)?.[1];
+    if (!date) continue; // the shape check in validate() reports it
+    const at = filings.get(doc.rel);
+    const fail = (msg) => out.push({ rel: doc.rel, line: filed.line, msg });
+    if (at) {
+      if (at.date !== date) {
+        fail(`Filed ${date} is not the author date of the commit that files this item: ${at.sha.slice(0, 12)} on ${at.date} (rr-filed-date-1: the oldest commit that added the file, renames followed, in the author's own offset)`);
+      }
+    } else if (tracked.has(doc.rel)) {
+      fail("no commit adds this item's file (a merge's own change is not a filing)");
+    } else if (date !== today) {
+      fail(`Filed ${date}, and this item is not committed yet: it is checked against today's local date, ${today}, the author date a commit made today carries`);
+    }
+  }
+  return out;
+}
+
+function localDate(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// No history (a shallow clone, no git, not a repository) is one finding: never a silent pass.
+export function lintFiledDates(owed, findings, today = localDate()) {
+  const docs = owed.flatMap((o) => o.docs);
+  if (docs.length === 0) return;
+  let read;
+  try {
+    read = readFilings();
+  } catch (e) {
+    const why = String(e.stderr || e.message || e).trim().split('\n')[0];
+    findings.push({ rel: OWED_ROOT, line: 0, msg: `the Filed-date check needs this repository's full git history: ${why}` });
+    return;
+  }
+  findings.push(...filedDateFindings(docs, read, today));
+}
+
 async function cmdLint() {
   const findings = [];
   const { total, owed } = await lintCorpora(findings);
+  lintFiledDates(owed, findings);
   const owedItems = owed.reduce((n, o) => n + o.docs.length, 0);
   const cite = await runCite(findings);
   await lintClaudeMdShape(findings);

@@ -133,6 +133,13 @@ checks both directions: `Promoted-to:` names a future whose `Origin:` names the
 item back, and every future's `Origin:` names an item promoted to it. A
 follow-up that is cut is promoted the same way, when it is cut.
 
+`tracker.mjs lint` checks each owed item's **Filed** date against the commit
+that files it: the oldest commit that added the item's file, renames followed,
+dated in the author's own offset (git's `%as`). An item not yet committed is
+checked against today's local date. The check reads the full history, so a
+shallow clone or a tree without git is a finding, never a pass; `index`,
+`sync` and `triage` do not read it.
+
 Each dir has a `README.md`:
 
 ```
