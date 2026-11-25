@@ -381,20 +381,29 @@ ts-rs = { version = "12", features = ["serde-compat"] }
 # queue no longer multiplies every 333 ms tick (the multi-core spin, the
 # PATHS_BLOCKED flood, tens of GB of queue; mac-dev 2026-09-18 and
 # 2026-09-28). 1.4.1 adds the rustls-webpki update (#4624); 1.4.0 lacks it.
+# Floor 1.5.0 (2026-11-24, PR #876): 1.4.2 and 1.5.0 fix the relay actor
+# (a reconnect-waiting or unreachable relay connection, and a graceful
+# close, could stop outbound relay traffic) and the relay server (an
+# admitted member could disconnect another with one crafted frame), among
+# them 1.5.0's bound on the relay handshake (#4621); and 1.5.0 takes noq
+# 1.5.0, whose noq-udp carries upstream's fix for a busy spin in the macOS
+# receive path (read in its diff, not reproduced here).
 # A caret, not an exact pin: Cargo.lock holds the resolved version, and the
 # floor keeps a resolution off every release without the fix. An iroh move
 # is a transport change: diff the lock by edges, run
 # `relay_outage_does_not_spin` (crates/proxenos-agora/tests/coord/
 # path_open_spin.rs, #[ignore]d; panoptest `discriminate-ignored`) and check
 # a mixed-version fleet interoperates.
-iroh = "1.4.1"
+iroh = "1.5.0"
 # byzantion/2.1 (ADR 0010 / fork 1): the embedded relay half of proxenos-agora —
 # the spike's relay-server graduated into the workspace. Server-side only (the
 # `server` feature is enabled at the consumer); optional/feature-gated exactly
 # like iroh, so the default `--workspace` gate never compiles it while the full
 # transitive tree sits in the lock for cargo-deny (vetted green at 2.1 start
 # under [graph].targets; pulls a second reqwest major — warn-only under [bans]).
-iroh-relay = "1"
+# Floor 1.5.0 with iroh's (above): the relay-server fixes and the handshake
+# bound agora embeds.
+iroh-relay = "1.5.0"
 # byzantion/2.1 (the ratified mDNS rider): LAN address lookup. iroh 1.0
 # externalized mDNS — the 0.x in-tree `discovery-local-network` feature does
 # not exist; the mechanism is this adapter crate over the swarm-discovery

@@ -165,3 +165,18 @@ answers the lead only if the lead is the cause, which no traced stall has shown.
 condition is unchanged: a stalled drop traced under debug logging, or a run of drops that
 recovers every time on a build that ships 1.4.1. No seat runs one yet: the fleet rollout is a
 separate operator decision.
+
+## 2026-11-24: the workspace moves to iroh 1.5.0 (not a close)
+
+The floor rises to iroh 1.5.0 (PR #876), whose 1.4.2 part changes the relay actor in three ways,
+by the bump lane's read of the 1.4.1 to 1.5.0 diff: a relay connection waiting to reconnect now
+reads its inbox (a 64-slot channel, `src/socket/transports/relay/actor.rs:1410` in 1.5.0); an
+unreachable relay connection other than the home relay now exits; and a graceful close is now
+bounded in time and answers route queries. The home relay drains its inbox once it is connected,
+so for these fixes to explain a stall that outlasts the network's return, a second relay
+connection would have to stay unreachable or stuck closing, and this note's evidence does not show
+one. What would show it: a test that makes more than 64 `network_change()` calls with an
+unreachable relay in the relay map, expecting 1.4.1 to wedge and 1.5.0 not to; or a run across a
+real drop with `iroh=debug`. Neither was run. The closing condition is unchanged, read with 1.5.0
+for 1.4.1: a stalled drop traced under debug logging, or a run of drops that recovers every time
+on a build that ships 1.5.0.
