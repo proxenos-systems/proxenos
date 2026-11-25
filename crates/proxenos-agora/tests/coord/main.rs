@@ -36,6 +36,7 @@ mod door;
 mod door_measure;
 mod door_run;
 mod local_twin;
+mod nonmember_candidates;
 mod path_open_spin;
 mod relay_liveness;
 

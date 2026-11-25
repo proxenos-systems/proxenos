@@ -19,6 +19,11 @@ conversion asks the relay for QUIC address discovery on port 7842 (src/relay_map
 :304-309, src/defaults.rs:7). Agora's embedded relay does not serve it (crates/proxenos-agora/src/relay.rs:12
 and :56-57 at e74c5c74), so no seat learns a public address from the relay.
 
+The relay side landed at 99d9d753 (agora serves QUIC address discovery on UDP 7842 whenever
+`[relay.tls]` is set); what remains is M2, the redeploy with UDP 7842 open and the host firewall's
+per-source limit in place, which first exercises QAD under the relay's inherited Let's Encrypt
+certificate, and M3, the live re-measure.
+
 Byzantion/phase-1 M1.4's live run (docs/prds/byzantion/phase-1-mesh-transport.md:1129-1145)
 recorded the pair kinds apart: its CGNAT-to-public pair held 1.0 direct, and both CGNAT-to-NAT
 pairs read 0.0 direct. The 2026-11-16 links were not compared with those pair kinds.

@@ -4634,7 +4634,15 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   Presence/keepalive is proxd's, never iroh's (H8: iroh does no liveness detection).
   Production relays are self-hosted `iroh-relay` with access control (never an open
   relay; n0's hosted relay is not a production path) — the un-exercised Custom-relay
-  round-trip is a mesh-phase entry gate.
+  round-trip is a mesh-phase entry gate. That access control gates the relay
+  protocol only (iroh-relay's `/relay` upgrade). Outside it, a relay's QUIC address
+  discovery listener (UDP 7842, served whenever `[relay.tls]` is set) tells any
+  prober the address the relay sees it at, and it relays nothing; and its HTTP(S)
+  listener serves iroh-relay's fixed pages to anyone (at iroh-relay 1.4.1: `/`,
+  `/index.html`, `/ping`, `/robots.txt`, `/healthz`, and `/generate_204` on the
+  plain-HTTP port). With `[relay.tls]` set, those pages come after a TLS
+  handshake any prober completes, and agora's Let's Encrypt setup also answers
+  ACME's TLS-ALPN-01 challenge on that listener.
 - **`iroh` resolves from crates.io at a floor of `1.4.1`, the first releases
   carrying the path-open fix (future/0121 part A).** Before 1.4.0, upstream's
   `RemoteStateActor` pushed a blocked path-open onto `pending_open_paths` with
@@ -5091,7 +5099,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   its coordinator fill resolve to ONE slot. **Admission is the SINGULAR
   predicate**: a valid `tier=paid` voucher for root R AND R's endpoint in R's own
   verified snapshot — there is **no exempt path and no universal key** (the
-  boot-seeded operator slot is a membership *bootstrap*, still voucher-gated). A
+  boot-seeded operator slot is a membership *bootstrap*, still voucher-gated).
+  QUIC address discovery is not admission: it is served to any prober with no
+  voucher and no membership, and it admits nobody to the relay. A
   `MeshSlot` IS a per-root `AgoraState`, so a slot installs only against ITS OWN
   pinned root — a mesh-A snapshot can never install into slot B (verify-on-ingest
   is the isolation fence; registry routing is a convenience). Two bounded per-slot
@@ -5281,7 +5291,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   has). The voucher gates who PAYS; membership gates who gets IN — so the "wardrive
   and use it free" worry has no surface. The honest limit, stated: a relay's
   EXISTENCE stays discoverable (public DNS/TLS + ADR 0015's liveness-to-any-prober
-  concession) — discovery is possible, USE is not.
+  concession) — discovery is possible, USE is not. With `[relay.tls]` set, the
+  relay also tells any prober that prober's own address by QUIC address discovery,
+  and relays nothing for it.
 - **The mesh-status read (byzantion/6.1, ADR 0021).** `query_mesh_status`
   (IPC tag 98, `PoolManage`-gated — the tag-97 twin; the `PoolObserve`
   split stays the recorded org-tier trigger) surfaces the seat's OWN
