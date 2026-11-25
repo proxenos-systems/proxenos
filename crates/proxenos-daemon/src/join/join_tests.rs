@@ -361,12 +361,15 @@ fn an_installed_root_refuses_same_and_different_apart() {
         Some(&fp(&other_pub)),
         None,
     );
-    let refusal = |run: &Run| {
-        run.result
-            .as_ref()
-            .unwrap_err()
-            .downcast_ref::<install::RootRefusal>()
-            .cloned_kind()
+    let refusal = |run: &Run| match run
+        .result
+        .as_ref()
+        .unwrap_err()
+        .downcast_ref::<install::RootRefusal>()
+    {
+        Some(install::RootRefusal::SameRoot(_)) => "same",
+        Some(install::RootRefusal::DifferentRoot(_)) => "different",
+        None => "not a root refusal",
     };
     assert_eq!(refusal(&same), "same");
     assert_eq!(refusal(&different), "different");
@@ -375,20 +378,6 @@ fn an_installed_root_refuses_same_and_different_apart() {
     assert!(err_text(&different).contains("belongs to another mesh"));
     assert_no_fingerprint(&different.all_output, &other_pub);
     assert_eq!(tree(&rig.state_dir), before);
-}
-
-trait Kind {
-    fn cloned_kind(self) -> &'static str;
-}
-
-impl Kind for Option<&install::RootRefusal> {
-    fn cloned_kind(self) -> &'static str {
-        match self {
-            Some(install::RootRefusal::SameRoot(_)) => "same",
-            Some(install::RootRefusal::DifferentRoot(_)) => "different",
-            None => "not a root refusal",
-        }
-    }
 }
 
 /// G1: a typed trust path that is relative, elsewhere, or a symlink refuses
