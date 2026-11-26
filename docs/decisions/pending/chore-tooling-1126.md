@@ -1,5 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-tooling-h1-1 | 2026-11-26 | Arbiter: the cite sweep corrects every open owed item's cite into the release-readiness README that a change moved, each to its entry's anchor with the lines and the commit they were read at beside it; a cite into another file or branch, or inside a closed record, is left; the classification is a record text (T13w) the commit points to. [§](#rr-tooling-h1-1--moved-readme-cites-in-open-owed-items-become-anchors) |
+| rr-856-delta-routing-1 | 2026-11-25 | Arbiter: routed #856's delta-review findings on main's code: owed t13/48's moved README cite is corrected now with a sweep for others the same shift moved; the closed texts that still say bun's share install fails and T13s's close text naming a 1.4.4 stub as refused become owed items, not edits. [§](#rr-856-delta-routing-1--856s-delta-review-findings-on-mains-code-are-routed) |
 | rr-t980-assigned-1 | 2026-11-19 | Arbiter, recording the coordinator's assignment: owed t9/80 is a non-administrator local account on mjolnir in Hyper-V Administrators with its own ssh key, so sessions can run the HCS tests unelevated; creating the account and its `authorized_keys` entry is the operator's act. [§](#rr-t980-assigned-1--owed-t980-is-a-non-administrator-account-on-mjolnir) |
 | rr-tooling-late-hits-1 | 2026-11-26 | Arbiter: the merged PRs that the stricter `touched` flags are reported in a record text, each pin with its later commit and what that commit changed inside it, read from the diff; merged history gets no new trailer, and nothing is re-run unless the operator asks. [§](#rr-tooling-late-hits-1--the-merged-prs-the-stricter-touched-flags-go-in-a-record-text) |
 | rr-arb148-answered-1 | 2026-11-26 | Operator: approved by name the evidence README's sentences on how `touched` reads a merge after a trailer, and that the PR fixing the address check marks owed t13/63 Fixed (recorded under rr-tooling-t1363-1). [§](#rr-arb148-answered-1--the-touched-merge-sentences-are-approved) |
@@ -98,4 +100,24 @@
 - **Question:** #869's mjolnir runs were refused by the state directory's custody check under an elevated token. What does the next owed item ask for, and who acts on it?
 - **Decision:** Owed t9/80: a local account on mjolnir that is not an administrator, a member of Hyper-V Administrators, with its own ssh key, so a session can run the HCS tests unelevated. Creating the account, the group membership and the `authorized_keys` entry are the operator's act. Whether HCS and the tests' ACL steps need more than that group is not known. A later docs lane files the item.
 - **Why:** An elevated token's owner refusal hides whatever else the tests would show; the account removes that one refusal.
+- **Supersedes:** none
+
+### rr-tooling-h1-1 — moved README cites in open owed items become anchors
+
+- **Date:** 2026-11-26
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The sweep for cites into the release-readiness README found open owed items whose cited lines moved, some by the shift that moved owed t13/48's cite and one by an earlier change. Which are corrected, in what form, and where does the classification go?
+- **Decision:** Every open owed item's cite into that README whose target moved is corrected in this PR, whichever change moved it, to the anchor of its entry (the heading and the entry), with its lines and the commit they were read at beside it so it cannot rot unseen. A cite into another file named README.md, or into another branch's README, is left; so is a cite inside a closed record. The classification of every cite is a record text, T13w, read cite by cite in its sentence; the commit body points to it.
+- **Why:** A line number into a README that many PRs edit rots in days; an anchor does not.
+- **Supersedes:** none
+
+### rr-856-delta-routing-1 — #856's delta-review findings on main's code are routed
+
+- **Date:** 2026-11-25
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** #856's delta review raised eight findings on code and texts already on main, outside #856's own change. Where does each go?
+- **Decision:** Four are covered by existing rulings and owed items. Owed t13/48's Blocking cite, off by eleven lines, is corrected now in a docs commit, with a sweep for other cites the same shift moved. The closed byzantion/phase-9 as-built and ADR 0027, which still say bun's share install fails, become an owed item: a closed record and an ADR are not edited by a docs sweep. T13s's close text, which names a 1.4.4 stub as refused while the pin is now 1.4.4, becomes an owed item, since that text is indexed by its evidence record. The tooling lane carries the correction and the filings. One finding on a test that races a seat's close goes to the lane whose plan rewrites those tests.
+- **Why:** A finding on main's code is routed to the owner of what it touches; a closed text is never rewritten by a sweep.
 - **Supersedes:** none
