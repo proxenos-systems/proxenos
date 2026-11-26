@@ -21,7 +21,6 @@ use sqlx::{Pool, Sqlite};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
-use tempfile::TempDir;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tokio::process::{Child, Command};
@@ -30,7 +29,7 @@ use uuid::Uuid;
 
 #[tokio::test]
 async fn capability_lifecycle_through_ipc() -> Result<()> {
-    let state_dir = TempDir::new().context("create tempdir")?;
+    let (_state_parent, state_dir) = crate::isolated::state_tempdir().context("create tempdir")?;
 
     // Spawn the daemon first; it auto-creates the OS user (user A) on
     // first connection. We pre-seed user B via a side-channel sqlx

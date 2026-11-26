@@ -3165,6 +3165,7 @@ version = "0.31.0"
 dependencies = [
  "async-trait",
  "iroh",
+ "libc",
  "prost",
  "proxenos-ipc",
  "proxenos-mesh-cert",

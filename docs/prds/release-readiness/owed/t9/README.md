@@ -110,7 +110,7 @@
 
 <!-- owed/release-readiness/t9/53: unfiled -->
 
-<!-- owed/release-readiness/t9/54: unfiled -->
+**[54](./54-on-a-macos-exfat-mount-without-ownership-the-owner-only-checks-pass-on-every-file.md)** On a macOS exFAT mount without ownership, the owner-only checks pass on every file — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/55: unfiled -->
 
@@ -124,7 +124,7 @@
 
 <!-- owed/release-readiness/t9/60: unfiled -->
 
-<!-- owed/release-readiness/t9/61: unfiled -->
+**[61](./61-a-program-running-as-the-seats-own-user-can-race-the-joins-checks.md)** A program running as the seat's own user can race the join's checks and acts in the state directory — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/62: unfiled -->
 
@@ -138,11 +138,11 @@
 
 **[67](./67-the-local-appimage-build-does-not-check-bun-or-freeze-the-lockfile.md)** the local AppImage build does not check bun against the pin or freeze the lockfile — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/68: unfiled -->
+**[68](./68-two-hex-decoders-outside-the-join-take-a-leading-plus.md)** Two hex decoders outside the join take a leading `+` — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/69: unfiled -->
 
-<!-- owed/release-readiness/t9/70: unfiled -->
+**[70](./70-the-daemon-reads-under-mesh-without-judging-the-folder.md)** The daemon reads and writes under `mesh` without judging the folder as itself — Owed · hardening · cost.
 
 **[71](./71-a-mint-s-seal-check-and-its-insert-share-one-hold-by-reading-only.md)** a mint's seal check and its insert share one hold by reading only — Owed · hardening · cost.
 
@@ -150,9 +150,9 @@
 
 **[73](./73-flushcompact-s-hook-appends-undefined-and-can-match-its-own-compact-row.md)** /flushcompact's hook appends "undefined" to a bare compact and can match its own /compact row — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/74: unfiled -->
+**[74](./74-evidence-touched-does-not-read-pins-that-only-docs-cite.md)** `evidence.mjs touched` does not read pins that only docs cite — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/75: unfiled -->
+**[75](./75-a-census-of-pins-cited-in-closed-docs-before-the-public-release.md)** A census, before the public release, of pins cited in closed docs and edited since — Owed · hardening · cost.
 
 **[76](./76-ci-runners-md-says-linux-app-runner-is-unset-while-the-variable-is-set.md)** ci-runners.md says LINUX_APP_RUNNER is unset while the variable is set — Fixed · defect · minor · cost. Fixed: d3a48d0fcd4965737f95a51144b98d21845194d7 (2026-11-19) — corrected the two lines of `docs/build/ci-runners.md` (:17, the `linux-app-check`/`linux-app-build` row; :49, the hlin / syn row) from "unset"; f2fc6022c0387464357f1d9e8f5a1e000709dd5d (2026-11-20) rewords them to state no live value, and narrows :94 to the `linux` job. Deviation: the workflow comment below is not fixed here; owed t9/83. No pin: the change is prose, and a sentence has nothing executable to splice.
 
@@ -178,7 +178,7 @@
 
 <!-- owed/release-readiness/t9/87: unfiled -->
 
-<!-- owed/release-readiness/t9/88: unfiled -->
+**[88](./88-key-and-join-creation-name-a-file-they-left-behind-on-some-failure-arms-not-all.md)** Key and join creation name a file they left behind on some failure arms, not all, in two copies of the approved clause — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/89: unfiled -->
 
