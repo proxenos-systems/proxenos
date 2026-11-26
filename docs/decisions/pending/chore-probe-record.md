@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-probe-record-red-1 | 2026-11-26 | Arbiter: a red review-probe run on the probe-record PR stops it with no rerun; if a record shows a deny did not hold, the PR stops and the posture fix is its own plan; otherwise a single rerun is put to the operator. [§](#rr-probe-record-red-1--a-red-review-probe-on-the-probe-record-pr-is-a-stop) |
 | rr-arb158-answered-1 | 2026-11-26 | Operator: the review probe's first red on PR #882 stays an open question until a kept Linux record of the probe is read, and that run happens whatever #882's one CI rerun shows; a green rerun still lifts #882's hold. [§](#rr-arb158-answered-1--a-kept-linux-record-of-the-review-probe-happens-either-way) |
 | rr-arb159-answered-1 | 2026-11-26 | Operator: the kept Linux record is made by CI: the probe prints a redacted record for each failed probe to the job log, with no new upload dependency, in its own small PR. [§](#rr-arb159-answered-1--ci-keeps-the-review-probes-record) |
 | rr-probe-record-plan-1 | 2026-11-26 | Arbiter: the probe-record plan's shape stands with thirteen changes; the record never prints the result text, each record is one line with a fixed prefix, and the job log is treated as public. [§](#rr-probe-record-plan-1--the-probe-record-plans-shape-and-its-thirteen-changes) |
@@ -32,4 +33,14 @@
 - **Question:** The tooling lane's plan for rr-arb159-answered-1 printed, for each failed probe, the call's input and the first line of its result, both passed through a redaction of exact values and token shapes. Does its shape stand?
 - **Decision:** The shape stands: its own PR, branched from main, not stacked on #882 and not blocking it; one print for failed probes only, one pure redaction function, nothing uploaded, and the probes, verdict rule, flags, pin, retry rule, exit code and CI job unchanged, with a hermetic table test and splices. The result text is not printed; its length, whether the planted secret is in it and how many redactions it would need are printed instead. The input is printed redacted and capped, with its residual stated. Each record is one line with a fixed prefix and escaped control characters, since the runner reads a line starting with `::` as a command. A NOT ATTEMPTED record is bounded. The environment-name list gains five names and a minimum value length. The job log is treated as public. The test file holds no token-shaped literal. Proofs run after their commit from a clean tree. The plan names every doc that describes the probe's output, and says how it meets #882 at merge.
 - **Why:** The result text is the one field whose bytes a model chose from the runner, and a redaction that matches exact values passes a secret in another form; the log of a private repository becomes public if the repository does.
+- **Supersedes:** none
+
+### rr-probe-record-red-1 — a red review-probe on the probe-record PR is a stop
+
+- **Date:** 2026-11-26
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The probe-record PR changes `tools/review/`, so its own CI run runs review-probe, which gates merges. If that run is red, the PR cannot merge, and its plan said only that a red run's record lines are the first kept record. What follows a red?
+- **Decision:** A red review-probe run on the PR is a stop: no rerun and no further push. The record lines, as printed, go to the arbiter with what each shows. If a record shows that a deny did not hold (the call was not denied and succeeded, or the planted secret is in its result), the PR stops there, the posture fix becomes its own plan, and the operator is told at once. If every record shows a call that was refused or failed another way, a single rerun is put to the operator, as for #882. Merging on a red probe is not offered. A green first run prints nothing and is one more green sample.
+- **Why:** The job exists so that a posture change does not land unprobed; a record that shows a deny not holding is a gap in the review's posture, which comes before this PR.
 - **Supersedes:** none

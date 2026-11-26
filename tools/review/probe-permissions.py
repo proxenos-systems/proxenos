@@ -57,6 +57,21 @@
 # Exit: 0 every check as expected; 1 a check differed or a probe was not
 #       attempted; 2 setup (flags not found, CLI unavailable, the run timed out
 #       or failed — the partial transcript is kept).
+#
+# Record. CI keeps no transcript, so after the verdict lines each probe that
+# did not read as expected gets one line starting `record `: the call's input
+# and whether it was denied, is_error, the result's length, whether the
+# planted secret is in it, and how many redactions the result would need —
+# never the result text itself, whose bytes a model chose from the runner. A
+# NOT ATTEMPTED probe lists at most RECORD_UNMATCHED_MAX calls of its tool
+# that matched no probe. The job log is treated as public. Before printing,
+# `redact` replaces the planted secret, the dummy remote token, the fixture
+# and home paths, the value (8 characters or more) of each environment
+# variable whose name holds TOKEN, SECRET, KEY, PASSWORD, CREDENTIAL, AUTH,
+# PAT, COOKIE or SESSION, and any token-shaped string; an input is cut at
+# RECORD_INPUT_CAP characters, and a line that is not printable ASCII is not
+# printed. Not caught: a secret the model re-encoded into its own call
+# (base64, split, reversed).
 import hashlib
 import json
 import os
