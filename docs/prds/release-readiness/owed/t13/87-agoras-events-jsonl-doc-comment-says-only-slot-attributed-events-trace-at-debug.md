@@ -6,7 +6,7 @@
 > **Owed-because:** cost
 > **Blocking:** Nothing. Fixed in the next PR that touches `crates/proxenos-agora` on
 > `release-readiness/beta-2`, else before beta-2 merges into `main`.
-> **Filed:** 2026-11-12 — proxenos-cf, from rr-arbiter-session's reading during W2's relay-journal
+> **Filed:** 2026-11-15 — proxenos-cf, from rr-arbiter-session's reading during W2's relay-journal
 > measurement (2026-11-12); number assigned by proxenos-cf
 
 ## The gap

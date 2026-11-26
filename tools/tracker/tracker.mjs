@@ -28,7 +28,7 @@
 // The schema this enforces is documented in tools/tracker/README.md.
 
 import { execFileSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -1441,9 +1441,107 @@ export async function lintCorpora(findings) {
   return { total, owed };
 }
 
+// An owed item's Filed date is the author date of the commit that files it (rr-filed-date-1).
+// "Files" is the oldest commit that added the item's file, renames followed back (a renumber
+// is not a filing), dated in the author's own offset (`%as`). This reads history, so it runs
+// from `lint` alone: `index`, `sync` and `triage` load the same corpora on shallow checkouts
+// (tracker.yml's sync) and never call it (rr-hook-lints-plan-1).
+
+// One log over all of OWED_ROOT's history: Map(path -> { sha, date }) of each file's oldest
+// add, carried across every rename, plus the set of paths tracked at HEAD. The index's own
+// renames against HEAD (a staged `git mv`) are carried the same way, with the same -M
+// detection, so a lint run before the commit says what one after it will
+// (rr-hook-lints-plan-1). A rename made with plain `mv` and not staged reads as a new file.
+export function readFilings(cwd = REPO_ROOT) {
+  const git = (args) => execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 }).toString();
+  if (git(['rev-parse', '--is-shallow-repository']).trim() === 'true') {
+    throw new Error('this clone is shallow (git fetch --unshallow)');
+  }
+  // --date-order, read reversed below: no commit is read before its parents, so an add is
+  // read before the renames that carry it whatever the machines' clocks say (git's default
+  // order does not promise that) (rr-hook-lints-plan-1). A known limit
+  // (owed/release-readiness/t9/85): a path added on two lines of history takes the add the walk
+  // reads first, after git's history simplification, which may not be the oldest by author date.
+  const log = git(['log', '--date-order', '-M', '--diff-filter=AR', '--name-status', '--format=%x01%H%x09%as', '--', OWED_ROOT]);
+  const filings = new Map();
+  // One commit's (or the index's) entries. A rename drops its source, so a later add at a
+  // renamed-away path is a filing of its own. Under -M git pairs a rename only between a path
+  // the commit removes and one it adds, so one commit's sources and targets never overlap (a
+  // content swap between two paths is two edits to git, not two renames).
+  const step = (lines, at) => {
+    for (const line of lines.filter(Boolean)) {
+      const [status, from, to] = line.split('\t');
+      if (status === 'A') {
+        if (!filings.has(from)) filings.set(from, at);
+      } else if (status.startsWith('R')) {
+        // A second rename of a source already renamed away (the same renumber on another line
+        // of history, a cherry-pick merged back) keeps the target's filing. A known limit
+        // (owed/release-readiness/t9/85): deletes are not read, so a deleted item's path keeps its
+        // entry, and a rename onto that path whose source has no filing takes the deleted item's.
+        const carried = filings.get(from) ?? filings.get(to) ?? at;
+        filings.delete(from);
+        if (carried) filings.set(to, carried);
+      }
+    }
+  };
+  // Oldest first, so an add is seen before the renames that carry it.
+  for (const rec of log.split('\x01').slice(1).reverse()) {
+    const [head, ...lines] = rec.trim().split('\n');
+    const [sha, date] = head.split('\t');
+    step(lines, { sha, date });
+  }
+  // A staged rename carries a filing only when its source has one: the index is no commit.
+  step(git(['diff', '--cached', '-M', '--name-status', '--diff-filter=R', 'HEAD', '--', OWED_ROOT]).split('\n'), null);
+  const tracked = new Set(git(['ls-tree', '-r', '--name-only', 'HEAD', '--', OWED_ROOT]).split('\n').filter(Boolean));
+  return { filings, tracked };
+}
+
+// The decision, apart from git: each owed doc's Filed date against its filing, or, for a file
+// HEAD does not hold yet, against today's local date (the date a commit made today carries).
+export function filedDateFindings(docs, { filings, tracked }, today) {
+  const out = [];
+  for (const doc of docs) {
+    const filed = doc.fields.get('Filed');
+    const date = filed?.value.match(/^(\d{4}-\d{2}-\d{2}) — /)?.[1];
+    if (!date) continue; // the shape check in validate() reports it
+    const at = filings.get(doc.rel);
+    const fail = (msg) => out.push({ rel: doc.rel, line: filed.line, msg });
+    if (at) {
+      if (at.date !== date) {
+        fail(`Filed ${date} is not the author date of the commit that files this item: ${at.sha.slice(0, 12)} on ${at.date} (rr-filed-date-1: the oldest commit that added the file, renames followed, in the author's own offset)`);
+      }
+    } else if (tracked.has(doc.rel)) {
+      fail("no commit adds this item's file (a merge's own change is not a filing)");
+    } else if (date !== today) {
+      fail(`Filed ${date}, and this item is not committed yet: it is checked against today's local date, ${today}, the author date a commit made today carries`);
+    }
+  }
+  return out;
+}
+
+function localDate(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+// No history (a shallow clone, no git, not a repository) is one finding: never a silent pass.
+export function lintFiledDates(owed, findings, today = localDate()) {
+  const docs = owed.flatMap((o) => o.docs);
+  if (docs.length === 0) return;
+  let read;
+  try {
+    read = readFilings();
+  } catch (e) {
+    const why = String(e.stderr || e.message || e).trim().split('\n')[0];
+    findings.push({ rel: OWED_ROOT, line: 0, msg: `the Filed-date check needs this repository's full git history: ${why}` });
+    return;
+  }
+  findings.push(...filedDateFindings(docs, read, today));
+}
+
 async function cmdLint() {
   const findings = [];
   const { total, owed } = await lintCorpora(findings);
+  lintFiledDates(owed, findings);
   const owedItems = owed.reduce((n, o) => n + o.docs.length, 0);
   const cite = await runCite(findings);
   await lintClaudeMdShape(findings);
@@ -1551,6 +1649,16 @@ async function cmdTriage(target) {
 export { RULING_ID_RE };
 const RULINGS_LEDGER = 'docs/decisions/rulings.md';
 
+// The message's own shape, which needs no ledger: a line git did not read as a trailer, or a
+// value that is not one ruling id. The commit-msg hook refuses the same two through
+// `ruling-message` (its rule 6), so both word them alike. null when the shape is right.
+export function rulingShapeFinding({ value, outside }) {
+  const v = value.trim();
+  if (outside) return `a \`Ruling:\` line outside the trailer block (git does not read it): Ruling: ${v}`;
+  if (!RULING_ID_RE.test(v)) return `Ruling: ${v || '(empty)'} is not one ruling id (one id per trailer line)`;
+  return null;
+}
+
 // entries: [{ sha, value, outside? }] in log order (`outside`: a `Ruling:` line git did not
 // read as a trailer); ledgerText: the ledger at the range's head; fragmentTexts: its pending
 // fragments there. Returns { findings, ids }.
@@ -1561,17 +1669,14 @@ export function checkRulingTrailers(entries, ledgerText, fragmentTexts = []) {
   const rows = new Set([...ledgerIds(ledgerText), ...fragmentTexts.flatMap(fragmentIds)]);
   const findings = [];
   let ids = 0;
-  for (const { sha, value, outside } of entries) {
-    const v = value.trim();
-    const at = sha.slice(0, 12);
-    if (outside) {
-      findings.push(`${at}: a \`Ruling:\` line outside the trailer block (git does not read it): Ruling: ${v}`);
+  for (const entry of entries) {
+    const v = entry.value.trim();
+    const shape = rulingShapeFinding(entry);
+    if (shape) {
+      findings.push(`${entry.sha.slice(0, 12)}: ${shape}`);
       continue;
     }
-    if (!RULING_ID_RE.test(v)) {
-      findings.push(`${at}: Ruling: ${v || '(empty)'} is not one ruling id (one id per trailer line)`);
-      continue;
-    }
+    const at = entry.sha.slice(0, 12);
     ids += 1;
     if (!rows.has(v)) {
       findings.push(`${at}: Ruling: ${v} has no row in ${RULINGS_LEDGER} or ${PENDING_DIR}/ (an entry rides the PR that carries the ruling)`);
@@ -1592,37 +1697,99 @@ export function readRulingTrailers(base, head, cwd = REPO_ROOT) {
     ['log', '--format=%H%x00%(trailers:key=Ruling,unfold,separator=%x1f)%x00%B%x01', `${base}..${head}`],
     { cwd, maxBuffer: 64 * 1024 * 1024 },
   ).toString();
-  // git also reads `Ruling : x` in the block (and prints it `Ruling: x`), so the strip and
-  // the line scan take the same spacing; a narrower strip would leave such a line
-  // matching no trailer and refuse a valid one (rr-rulings-ledger-34).
-  const strip = (line) => line.replace(/^ruling[ \t]*:[ \t]?/i, '');
   const entries = [];
   for (const rec of out.split('\x01')) {
     const [sha, trailers, body = ''] = rec.replace(/^\n/, '').split('\x00');
     if (!sha) continue;
-    const values = trailers ? trailers.split('\x1f').map(strip) : [];
-    for (const value of values) entries.push({ sha, value });
-    // Each parsed trailer accounts for one message line: the same value once trimmed
-    // (git trims it), or its first line when `unfold` joined a folded one (an empty first
-    // line when the value starts on the continuation line). Exact matches
-    // are taken over every line first, so a prefix match never takes another line's
-    // trailer (`rr-x-1` in the body above an `rr-x-12` trailer), and an empty line takes
-    // only a trailer no other line could. A line left over sat outside the block.
-    const unread = values.map((v) => v.trim());
-    const lines = body.split('\n').filter((l) => /^ruling[ \t]*:/i.test(l)).map((l) => strip(l).trim());
-    const left = lines.map(() => true);
-    for (const matches of [(u, v) => u === v, (u, v) => v !== '' && u.startsWith(v), (u, v) => v === '']) {
-      lines.forEach((v, i) => {
-        const j = left[i] ? unread.findIndex((u) => matches(u, v)) : -1;
-        if (j >= 0) {
-          unread.splice(j, 1);
-          left[i] = false;
-        }
-      });
-    }
-    lines.forEach((v, i) => left[i] && entries.push({ sha, value: v, outside: true }));
+    entries.push(...rulingEntries(sha, trailers ? trailers.split('\x1f') : [], body));
   }
   return entries;
+}
+
+// git also reads `Ruling : x` in the block (and prints it `Ruling: x`), so the strip and
+// the line scan take the same spacing; a narrower strip would leave such a line
+// matching no trailer and refuse a valid one (rr-rulings-ledger-34).
+const stripRulingKey = (line) => line.replace(/^ruling[ \t]*:[ \t]?/i, '');
+
+// One message: `trailers` are git's parsed `Ruling` trailers as it prints them (`Ruling: x`,
+// unfolded), `body` the message's text. Returns the trailers' entries, then one `outside`
+// entry for each column-0 `Ruling:` line no trailer accounts for. The one matcher: CI's range
+// read above and the commit-msg hook's `ruling-message` both come here.
+export function rulingEntries(sha, trailers, body) {
+  const values = trailers.map(stripRulingKey);
+  const entries = values.map((value) => ({ sha, value }));
+  // Each parsed trailer accounts for one message line: the same value once trimmed
+  // (git trims it), or its first line when `unfold` joined a folded one (an empty first
+  // line when the value starts on the continuation line). Exact matches
+  // are taken over every line first, so a prefix match never takes another line's
+  // trailer (`rr-x-1` in the body above an `rr-x-12` trailer), and an empty line takes
+  // only a trailer no other line could. A line left over sat outside the block.
+  const unread = values.map((v) => v.trim());
+  const lines = body.split('\n').filter((l) => /^ruling[ \t]*:/i.test(l)).map((l) => stripRulingKey(l).trim());
+  const left = lines.map(() => true);
+  for (const matches of [(u, v) => u === v, (u, v) => v !== '' && u.startsWith(v), (u, v) => v === '']) {
+    lines.forEach((v, i) => {
+      const j = left[i] ? unread.findIndex((u) => matches(u, v)) : -1;
+      if (j >= 0) {
+        unread.splice(j, 1);
+        left[i] = false;
+      }
+    });
+  }
+  lines.forEach((v, i) => left[i] && entries.push({ sha, value: v, outside: true }));
+  return entries;
+}
+
+// git's scissors line: git's trailer parser stops there, and an edited `commit -v` message is
+// cut there; unless `-v` or `commit.verbose` is in effect, `-F` and `-m` keep what is
+// below it.
+export const SCISSORS_LINE = '# ------------------------ >8 ------------------------';
+
+// The text above the scissors line, `#` lines dropped: what git's trailer parser reads
+// (it skips `#` lines even where `-m` keeps them, so dropping them changes no verdict). The
+// line scan does not use it: it reads the whole file.
+export function hookMessageView(text) {
+  const lines = text.split('\n');
+  const cut = lines.findIndex((l) => l.replace(/\r$/, '') === SCISSORS_LINE);
+  return (cut >= 0 ? lines.slice(0, cut) : lines).filter((l) => !l.startsWith('#')).join('\n');
+}
+
+// The hook's door (rule 6 of .githooks/commit-msg; rr-hook-lints-plan-1): the same entries
+// CI's `rulings` would read from the stored commit, from git's own parser.
+// `interpret-trailers --parse` is the parser behind `%(trailers)`; `--no-divider` because
+// a commit message has no patch part, and without it a `---` body line hides the block.
+// git's parse reads above the scissors line, as git's own trailer parser does in a stored
+// message; the column-0 line scan reads the whole file, as CI's scan of the stored text (%B)
+// does, since, unless `-v` or `commit.verbose` is in effect, `-F` and `-m` store what is
+// below that line (rr-hook-lints-plan-1). Below it, a real `commit -v` holds only a diff, whose lines never
+// start with a key.
+// It runs in the caller's directory: a hook's GIT_DIR may be relative to it.
+export function readMessageRulings(text) {
+  const parsed = execFileSync('git', ['interpret-trailers', '--parse', '--no-divider'], { input: hookMessageView(text) }).toString();
+  return rulingEntries('', parsed.split('\n').filter((l) => /^ruling[ \t]*:/i.test(l)), text);
+}
+
+// Exit 0 with nothing printed, 1 with one `commit-msg:` line per finding, 2 when the file
+// or git cannot be read (the hook refuses on any non-zero).
+export function runRulingMessage(file) {
+  let entries;
+  try {
+    entries = readMessageRulings(readFileSync(file, 'utf8'));
+  } catch (e) {
+    return { code: 2, err: [`commit-msg: the Ruling-line check could not run: ${String(e.message ?? e).split('\n')[0]}`] };
+  }
+  const err = entries.map(rulingShapeFinding).filter(Boolean).map((f) => `commit-msg: ${f}`);
+  return { code: err.length > 0 ? 1 : 0, err };
+}
+
+function cmdRulingMessage(file) {
+  if (!file) {
+    console.error('usage: tracker.mjs ruling-message <message file>');
+    process.exit(2);
+  }
+  const { code, err } = runRulingMessage(file);
+  for (const line of err) console.error(line);
+  if (code) process.exit(code);
 }
 
 // The ledger as the range's head has it, never the working tree: the row must ride the
@@ -1776,6 +1943,9 @@ USAGE
                                           every \`Ruling:\` trailer in base..head is one id with a row in
                                           docs/decisions/rulings.md or a pending/ fragment at head, and no
                                           fragment at base gains an id (CI: docs-tracker, PR and queue)
+  node tools/tracker/tracker.mjs ruling-message <file>
+                                          the commit-msg hook's rule 6: no \`Ruling:\` line outside git's
+                                          trailer block, and each value one ruling id (no ledger read)
   node tools/tracker/tracker.mjs triage <track>/<phase>
                                           print one phase-owed dir's items and fates (the close triage)
   node tools/tracker/tracker.mjs sync [--dry-run] [--expect-clean]
@@ -1799,6 +1969,7 @@ if (!isMain) {
 else if (cmd === 'cite') await cmdCite();
 else if (cmd === 'index') await cmdIndex();
 else if (cmd === 'rulings') cmdRulings(flags[0], flags[1]);
+else if (cmd === 'ruling-message') cmdRulingMessage(flags[0]);
 else if (cmd === 'triage') await cmdTriage(flags[0]);
 else if (cmd === 'sync')
   await cmdSync({ dryRun: flags.includes('--dry-run'), expectClean: flags.includes('--expect-clean') });

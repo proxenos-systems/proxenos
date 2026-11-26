@@ -50,12 +50,21 @@
 //! **capability signing key** (`<state_dir>/mesh/capability.key` — the
 //! private half of the cert's tag-9 slot, [`load_capability_key`]): same
 //! file format, same owner-only refusal (the custody equivalence above),
-//! same never-logged rule. Two deliberate
-//! differences from the transport key: it is OPTIONAL (absent = the
+//! same never-logged rule. It is OPTIONAL at daemon startup (absent = the
 //! outbound-refusal posture of the phase-3 rider — inbound serving and
-//! envelope verification need only cert slots), and it is NEVER generated
-//! here (a self-minted key no cert attests can sign nothing anyone accepts;
-//! keys are provisioned and enter certs at a ceremony).
+//! envelope verification need only cert slots), and daemon startup never
+//! generates it.
+//!
+//! Since the join ceremony's seat step (`proxd identity` / `proxd join`), the
+//! seat MAY make its own capability key, [`load_or_create_capability_key`],
+//! through the same create path as the transport key. This reverses the
+//! byzantion/3.1 choice that keys are only ever provisioned elsewhere: that
+//! choice's reason was that a self-minted key no cert attests can sign
+//! nothing anyone accepts, and the join step makes the key exactly so that a
+//! ceremony puts it into a cert. What it removes is the one place owed
+//! release-readiness/t13/83 says a private key must never be made: a
+//! composing machine. A provisioned key copied into place is still loaded
+//! unchanged, and a build without this generator still loads a key one made.
 
 use std::io::Write;
 use std::path::Path;
@@ -128,9 +137,23 @@ pub enum KeyfileError {
         #[cfg(windows)]
         principal: String,
     },
-    /// The key file is not 64 hex chars encoding 32 bytes.
-    #[error("mesh key at {path} is malformed (expected 64 hex chars)")]
+    /// The key file is not 64 hex chars encoding 32 bytes (a write cut
+    /// short included): never read, never replaced.
+    #[error(
+        "mesh key at {path} is not a complete key (expected 64 hex characters); proxd will not \
+         replace it, and removing it makes this machine a new identity"
+    )]
     Malformed {
+        /// The offending path.
+        path: String,
+    },
+    /// Something is at the key's name, but it does not lead to a file (a
+    /// link to nothing): never replaced.
+    #[error(
+        "mesh key at {path} is not a readable key file (a link to nothing?); proxd will not \
+         replace it"
+    )]
+    NotAKeyFile {
         /// The offending path.
         path: String,
     },
@@ -177,7 +200,15 @@ pub fn load_or_create_transport_key(path: &Path) -> Result<TransportKey, Keyfile
             check_permissions(path, &meta)?;
             load(path)
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => create(path),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => match create_seed_file(path)? {
+            Some(seed) => Ok(TransportKey {
+                secret: iroh::SecretKey::from_bytes(&seed),
+            }),
+            // A key appeared after the check above: it is kept, and loaded.
+            None => Ok(TransportKey {
+                secret: iroh::SecretKey::from_bytes(&*load_appeared(path)?),
+            }),
+        },
         Err(e) => Err(KeyfileError::io(path, e)),
     }
 }
@@ -186,8 +217,10 @@ pub fn load_or_create_transport_key(path: &Path) -> Result<TransportKey, Keyfile
 /// (byzantion/3.1): `Ok(None)` when the file is absent — the outbound-refusal
 /// startup posture (a keyless seat serves stoa and verifies envelopes fine;
 /// the byzantion/3.2 outbound arm refuses loudly naming this file). This
-/// loader NEVER generates — see the module docs. A present file gets exactly
-/// the transport key's permission and format checks.
+/// loader never generates: daemon startup uses it, and a seat makes its key
+/// only through the join step's [`load_or_create_capability_key`] (or has one
+/// provisioned). A present file gets exactly the transport key's permission
+/// and format checks.
 pub fn load_capability_key(
     path: &Path,
 ) -> Result<Option<proxenos_mesh_cert::CapabilityKey>, KeyfileError> {
@@ -198,6 +231,33 @@ pub fn load_capability_key(
             Ok(Some(proxenos_mesh_cert::CapabilityKey::from_seed(&seed)))
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(KeyfileError::io(path, e)),
+    }
+}
+
+/// Load the seat's capability signing key at `path`, generating and
+/// persisting a fresh one when the file is absent — the join ceremony's seat
+/// step, never daemon startup (see the module docs). Exactly the transport
+/// key's custody: the same create path (owner-only from creation, atomic,
+/// the 0700 parent on unix), and a present file gets the same permission and
+/// format checks as `load_capability_key`. This module owns the seed bytes:
+/// `CapabilityKey` exports none, so the key is built from the seed it wrote.
+pub fn load_or_create_capability_key(
+    path: &Path,
+) -> Result<proxenos_mesh_cert::CapabilityKey, KeyfileError> {
+    match std::fs::metadata(path) {
+        Ok(meta) => {
+            check_permissions(path, &meta)?;
+            let seed = read_seed(path)?;
+            Ok(proxenos_mesh_cert::CapabilityKey::from_seed(&seed))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => match create_seed_file(path)? {
+            Some(seed) => Ok(proxenos_mesh_cert::CapabilityKey::from_seed(&seed)),
+            // A key appeared after the check above: it is kept, and loaded.
+            None => Ok(proxenos_mesh_cert::CapabilityKey::from_seed(
+                &*load_appeared(path)?,
+            )),
+        },
         Err(e) => Err(KeyfileError::io(path, e)),
     }
 }
@@ -241,6 +301,22 @@ fn check_permissions(path: &Path, meta: &std::fs::Metadata) -> Result<(), Keyfil
     Ok(())
 }
 
+/// The key at `path` after the create path met a file there: loaded ONCE
+/// through the usual checks, never retried. A name that still reads absent
+/// (a link to nothing) is refused, not replaced.
+fn load_appeared(path: &Path) -> Result<Zeroizing<[u8; 32]>, KeyfileError> {
+    match std::fs::metadata(path) {
+        Ok(meta) => {
+            check_permissions(path, &meta)?;
+            read_seed(path)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(KeyfileError::NotAKeyFile {
+            path: path.display().to_string(),
+        }),
+        Err(e) => Err(KeyfileError::io(path, e)),
+    }
+}
+
 /// Read + decode the 64-hex seed file (permission check is the caller's).
 fn read_seed(path: &Path) -> Result<Zeroizing<[u8; 32]>, KeyfileError> {
     let text =
@@ -257,7 +333,32 @@ fn load(path: &Path) -> Result<TransportKey, KeyfileError> {
     })
 }
 
-fn create(path: &Path) -> Result<TransportKey, KeyfileError> {
+/// Generate a fresh 32-byte seed and persist it at `path` with the custody
+/// discipline in the module docs; the one create path both keys share.
+/// `Ok(None)` when a file appeared at `path` meanwhile: it is never replaced.
+fn create_seed_file(path: &Path) -> Result<Option<Zeroizing<[u8; 32]>>, KeyfileError> {
+    create_seed_file_with(path, &|from, to| std::fs::hard_link(from, to))
+}
+
+type Link<'a> = &'a dyn Fn(&Path, &Path) -> std::io::Result<()>;
+type WriteAll<'a> = &'a dyn Fn(&mut std::fs::File, &[u8]) -> std::io::Result<()>;
+
+/// [`create_seed_file`] with its link as a seam: the tests make it fail as a
+/// file system without hard links does.
+fn create_seed_file_with(
+    path: &Path,
+    link: Link<'_>,
+) -> Result<Option<Zeroizing<[u8; 32]>>, KeyfileError> {
+    create_seed_file_seams(path, link, &write_and_sync)
+}
+
+/// [`create_seed_file_with`] with each file's write and sync as a seam too:
+/// the tests make a write fail part-way, as a full disk does.
+fn create_seed_file_seams(
+    path: &Path,
+    link: Link<'_>,
+    write: WriteAll<'_>,
+) -> Result<Option<Zeroizing<[u8; 32]>>, KeyfileError> {
     let mut seed = Zeroizing::new([0u8; 32]);
     rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, seed.as_mut());
     let hex = Zeroizing::new(encode_hex(seed.as_ref()));
@@ -275,51 +376,131 @@ fn create(path: &Path) -> Result<TransportKey, KeyfileError> {
             .map_err(|e| KeyfileError::io(parent, e))?;
     }
 
-    // Atomic + custody-at-creation: write `<path>.tmp` with owner-only
-    // custody in force before the first secret byte lands (unix: 0600 at
-    // open(2), never chmod-after-write; Windows: a share-nothing handle
-    // whose protected owner-only DACL is set while nobody else can open the
-    // file). The rename is same-directory, which on Windows is what carries
-    // the explicit protected DACL over unchanged (a cross-directory move
-    // would re-inherit — don't relocate the tmp). `create_new` refuses to
-    // follow a pre-existing tmp file; failure paths remove the tmp, else a
-    // stranded one (e.g. an exFAT state dir, where the DACL set fails
-    // wholesale) would make every later create fail forever.
+    // Custody at creation: `<path>.tmp` is written owner-only before the
+    // first secret byte lands (unix 0600 at open(2); Windows a share-nothing
+    // handle with the protected owner-only DACL), then hard-linked to `path`,
+    // which never replaces a file and is the same file, DACL included.
     let tmp = path.with_extension("key.tmp");
+    write_new_owner_only(&tmp, hex.as_bytes(), write)?;
+    let linked = link(&tmp, path);
+    let removed = std::fs::remove_file(&tmp);
+    // Only a file system with no hard links answers these (macOS exFAT
+    // answers ENOTSUP, measured). Linux's link(2) gives EPERM for one too, as
+    // vfat, which has no link operation (read, not measured). Its other three
+    // EPERM causes (a directory, another owner's file under
+    // protected_hardlinks, a file marked immutable or append-only) do not fit
+    // the temp, our own file just created, and the in-place path never
+    // replaces a key either way. Elsewhere EPERM means other things, so it
+    // stays Linux only. Windows has no such code here, so no link
+    // error there takes the in-place path; an existing key is still loaded.
+    #[cfg(unix)]
+    let no_hard_links = |e: &std::io::Error| {
+        e.raw_os_error().is_some_and(|code| {
+            code == libc::ENOTSUP
+                || code == libc::EOPNOTSUPP
+                || (cfg!(target_os = "linux") && code == libc::EPERM)
+        })
+    };
+    #[cfg(not(unix))]
+    let no_hard_links = |_: &std::io::Error| false;
+    let placed = match linked {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        // No hard link here: create the key at its name directly,
+        // create-new, so still never a replace. A write cut short leaves a
+        // file the load path refuses as malformed.
+        Err(e) if no_hard_links(&e) => match write_new_owner_only(path, hex.as_bytes(), write) {
+            Err(KeyfileError::Io { source, .. })
+                if source.kind() == std::io::ErrorKind::AlreadyExists =>
+            {
+                Ok(false)
+            }
+            other => other.map(|()| true),
+        },
+        // Any other link error is returned, never hidden behind a write in
+        // place: the temp is removed and nothing is at the key's name.
+        Err(e) => Err(KeyfileError::io(path, e)),
+    };
+    match placed {
+        // The link step failed (or the write in place after it): its error
+        // is the cause, and a temp that could not be removed is named on it,
+        // never hidden behind it.
+        Err(KeyfileError::Io { path, source }) => Err(KeyfileError::Io {
+            path,
+            source: left_behind(source, &tmp, removed),
+        }),
+        // Unreachable today: write_new_owner_only returns only `Io`. Kept
+        // so a new variant fails as before, the removal's error first.
+        Err(other) => {
+            removed.map_err(|e| KeyfileError::io(&tmp, e))?;
+            Err(other)
+        }
+        Ok(placed) => {
+            removed.map_err(|e| KeyfileError::io(&tmp, e))?;
+            Ok(placed.then_some(seed))
+        }
+    }
+}
+
+/// `err`, the failed step's error, after the removal of `left`, a file this
+/// creation made: when that removal failed too (other than NotFound, a file
+/// already gone), the error says the file was left and to delete it, with
+/// `err` underneath. Its kind stays `err`'s, which the in-place branch
+/// matches on.
+fn left_behind(err: std::io::Error, left: &Path, removal: std::io::Result<()>) -> std::io::Error {
+    match removal {
+        Ok(()) => err,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => err,
+        Err(e) => std::io::Error::new(
+            err.kind(),
+            format!(
+                "{} was left, since removing it failed ({e}); delete it by hand: {err}",
+                left.display()
+            ),
+        ),
+    }
+}
+
+/// Create `path` (it must not exist) owner-only from creation, write `bytes`
+/// and sync. On a failed write the file this call created is removed, and a
+/// removal that fails too is named on the error ([`left_behind`]).
+fn write_new_owner_only(
+    path: &Path,
+    bytes: &[u8],
+    write: WriteAll<'_>,
+) -> Result<(), KeyfileError> {
     #[cfg(unix)]
     let mut file = {
         let mut opts = std::fs::OpenOptions::new();
         opts.write(true).create_new(true);
         std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-        opts.open(&tmp).map_err(|e| KeyfileError::io(&tmp, e))?
+        opts.open(path).map_err(|e| KeyfileError::io(path, e))?
     };
     #[cfg(windows)]
     let mut file =
-        proxenos_ipc::create_owner_only_file(&tmp).map_err(|e| KeyfileError::io(&tmp, e))?;
-    // Close before any cleanup: with the share-nothing Windows handle open,
+        proxenos_ipc::create_owner_only_file(path).map_err(|e| KeyfileError::io(path, e))?;
+    // Closed before any cleanup: with the share-nothing Windows handle open,
     // even our own by-name remove_file would fail.
-    let written = file
-        .write_all(hex.as_bytes())
-        .and_then(|()| file.sync_all());
+    let written = write(&mut file, bytes);
     drop(file);
     if let Err(e) = written {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(KeyfileError::io(&tmp, e));
+        let removed = std::fs::remove_file(path);
+        return Err(KeyfileError::io(path, left_behind(e, path, removed)));
     }
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        KeyfileError::io(path, e)
-    })?;
+    Ok(())
+}
 
-    Ok(TransportKey {
-        secret: iroh::SecretKey::from_bytes(&seed),
-    })
+/// The real write: all of `bytes`, then a sync.
+fn write_and_sync(file: &mut std::fs::File, bytes: &[u8]) -> std::io::Result<()> {
+    file.write_all(bytes).and_then(|()| file.sync_all())
 }
 
 use proxenos_types::hex as encode_hex;
 
 fn decode_hex32(s: &str) -> Option<Zeroizing<[u8; 32]>> {
-    if s.len() != 64 || !s.is_ascii() {
+    // Every character a hex digit: `from_str_radix` alone takes a leading
+    // `+`, so "+1" would pass as a byte.
+    if s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let mut out = Zeroizing::new([0u8; 32]);
@@ -558,6 +739,93 @@ mod tests {
             load_capability_key(&path).unwrap_err(),
             KeyfileError::Malformed { .. }
         ));
+        // 64 characters a radix parse would take, but not 64 hex digits.
+        provision(&path, &"+1".repeat(32));
+        assert!(matches!(
+            load_capability_key(&path).unwrap_err(),
+            KeyfileError::Malformed { .. }
+        ));
+    }
+
+    /// The join step's generator (owed release-readiness/t13/83's seat-made
+    /// key): absent → created with the transport key's custody at creation,
+    /// and a reload (by either loader) yields the same public key; a
+    /// provisioned key is adopted, never replaced; loose permissions and
+    /// malformed content refuse exactly as the load-only loader does.
+    #[test]
+    fn capability_key_generator_creates_in_custody_and_adopts_a_provisioned_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mesh").join("capability.key");
+
+        let made = load_or_create_capability_key(&path).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let mode = std::fs::metadata(&path).unwrap().mode();
+            assert_eq!(mode & 0o777, 0o600, "mode set at creation");
+            let dir_mode = std::fs::metadata(path.parent().unwrap()).unwrap().mode();
+            assert_eq!(dir_mode & 0o777, 0o700, "key dir created private");
+        }
+        #[cfg(windows)]
+        assert_eq!(
+            proxenos_ipc::acl_grants_beyond_owner(&path).unwrap(),
+            None,
+            "owner-only DACL set at creation"
+        );
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text.len(), 64);
+        assert!(text.chars().all(|c| c.is_ascii_hexdigit()));
+        assert!(
+            !path.with_extension("key.tmp").exists(),
+            "no temp file is left behind"
+        );
+
+        // Stable: both loaders read back the key the generator made.
+        let again = load_or_create_capability_key(&path).unwrap();
+        assert_eq!(again.public_bytes(), made.public_bytes());
+        let loaded = load_capability_key(&path).unwrap().expect("present");
+        assert_eq!(loaded.public_bytes(), made.public_bytes());
+
+        // A provisioned key is adopted as is.
+        let other = dir.path().join("provisioned.key");
+        let seed = [9u8; 32];
+        provision(&other, &encode_hex(&seed));
+        assert_eq!(
+            load_or_create_capability_key(&other)
+                .unwrap()
+                .public_bytes(),
+            proxenos_mesh_cert::CapabilityKey::from_seed(&seed).public_bytes()
+        );
+        assert_eq!(
+            std::fs::read_to_string(&other).unwrap(),
+            encode_hex(&seed),
+            "the generator never rewrites a present key"
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o640)).unwrap();
+            assert!(matches!(
+                load_or_create_capability_key(&other).unwrap_err(),
+                KeyfileError::InsecurePermissions { mode: 0o640, .. }
+            ));
+        }
+        #[cfg(windows)]
+        {
+            grant_everyone_read(&other);
+            assert!(matches!(
+                load_or_create_capability_key(&other).unwrap_err(),
+                KeyfileError::InsecurePermissions { .. }
+            ));
+        }
+
+        provision(&other, "not hex");
+        assert!(matches!(
+            load_or_create_capability_key(&other).unwrap_err(),
+            KeyfileError::Malformed { .. }
+        ));
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "not hex");
     }
 
     #[test]
@@ -571,5 +839,276 @@ mod tests {
         provision(&path, &encode_hex(&seed));
         let key = load_or_create_transport_key(&path).unwrap();
         assert_eq!(key.endpoint_id(), expected);
+    }
+
+    /// A key written at the destination after its caller saw none (a person
+    /// provisioning one meanwhile) is kept: the create path never replaces
+    /// a file, leaves no temp, and reports it so the caller loads that key.
+    #[test]
+    fn a_key_that_appears_during_creation_is_kept_not_replaced() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("mesh").join("capability.key");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let provisioned = "11".repeat(32);
+        std::fs::write(&path, &provisioned).unwrap();
+        assert!(create_seed_file(&path).unwrap().is_none());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), provisioned);
+        assert!(!path.with_extension("key.tmp").exists(), "a temp was left");
+    }
+
+    /// Where the file system has no hard links (the link fails with ENOTSUP,
+    /// as macOS exFAT fails it, or EOPNOTSUPP, or on Linux EPERM, as vfat
+    /// fails it), the key is created at its name directly, owner-only, and
+    /// reloads; a key already there is still never replaced. Unix only:
+    /// Windows has no such code, so it never falls back.
+    #[cfg(unix)]
+    #[test]
+    fn without_hard_links_the_key_is_created_in_place_never_replacing() {
+        #[cfg(target_os = "linux")]
+        let codes = [libc::ENOTSUP, libc::EOPNOTSUPP, libc::EPERM];
+        #[cfg(not(target_os = "linux"))]
+        let codes = [libc::ENOTSUP, libc::EOPNOTSUPP];
+        for code in codes {
+            let no_links = |_: &Path, _: &Path| Err(std::io::Error::from_raw_os_error(code));
+            let dir = tempfile::TempDir::new().unwrap();
+            let path = dir.path().join("mesh").join("transport.key");
+            let seed = create_seed_file_with(&path, &no_links)
+                .unwrap()
+                .expect("created");
+            assert_eq!(read_seed(&path).unwrap().as_ref(), seed.as_ref());
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o600);
+            }
+            assert!(!path.with_extension("key.tmp").exists(), "a temp was left");
+            load_or_create_transport_key(&path).unwrap();
+            let kept = std::fs::read(&path).unwrap();
+            assert!(create_seed_file_with(&path, &no_links).unwrap().is_none());
+            assert_eq!(
+                std::fs::read(&path).unwrap(),
+                kept,
+                "an existing key was replaced (code {code})"
+            );
+        }
+    }
+
+    /// A link error that does not say "no hard links here" fails closed
+    /// (finding 4): it is returned with the key's path, nothing is written at
+    /// the key's name, and no temp is left. Only ENOTSUP/EOPNOTSUPP (and on
+    /// Linux EPERM) fall back. The rows: an error with no raw code, on every
+    /// platform; a raw EACCES on every unix; a raw EPERM on a unix that is not
+    /// Linux, where EPERM does not mean "no hard links".
+    #[test]
+    fn a_link_error_other_than_no_hard_links_fails_closed() {
+        #[cfg(target_os = "linux")]
+        let codes: &[i32] = &[libc::EACCES];
+        #[cfg(all(unix, not(target_os = "linux")))]
+        let codes: &[i32] = &[libc::EACCES, libc::EPERM];
+        #[cfg(not(unix))]
+        let codes: &[i32] = &[];
+        for raw in std::iter::once(None).chain(codes.iter().copied().map(Some)) {
+            let make = || match raw {
+                None => std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+                Some(code) => std::io::Error::from_raw_os_error(code),
+            };
+            let denied = |_: &Path, _: &Path| Err(make());
+            let dir = tempfile::TempDir::new().unwrap();
+            let path = dir.path().join("mesh").join("transport.key");
+            let created = create_seed_file_with(&path, &denied);
+            assert!(
+                matches!(
+                    &created,
+                    Err(KeyfileError::Io { path: p, source })
+                        if source.kind() == make().kind()
+                            && source.raw_os_error() == raw
+                            && *p == path.display().to_string()
+                ),
+                "raw {raw:?}: {:?}",
+                created.map(|s| s.is_some())
+            );
+            assert!(!path.exists(), "a key was written in place (raw {raw:?})");
+            assert!(
+                !path.with_extension("key.tmp").exists(),
+                "a temp was left (raw {raw:?})"
+            );
+        }
+    }
+
+    /// When a removal after a failed step fails too, the error says which
+    /// file was left and to delete it by hand, with the step's own cause
+    /// underneath, at each place key creation removes a file it made: the
+    /// temp after its own write fails, the temp after a link that fails
+    /// closed, and the key itself after a write in place fails (the scoped
+    /// review's finding 1 and its keyfile.rs:435). Unix only: a directory its
+    /// owner cannot write is how the removal is made to fail, and root
+    /// ignores the mode, so it skips. The mode is restored on every exit.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_removal_after_a_failed_step_is_named_never_hidden() {
+        use std::os::unix::fs::PermissionsExt;
+        struct Writable<'a>(&'a Path);
+        impl Drop for Writable<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o700));
+            }
+        }
+        // Root's own files are uid 0 (no `unsafe` geteuid in this crate).
+        let probe = tempfile::NamedTempFile::new().unwrap();
+        if std::os::unix::fs::MetadataExt::uid(&probe.as_file().metadata().unwrap()) == 0 {
+            eprintln!("SKIP: root ignores the directory's mode");
+            return;
+        }
+        let full = "no space left on the test's disk";
+        let refused = "a link the test refuses";
+        for row in [
+            "the temp's write",
+            "a link that fails closed",
+            "the write in place",
+            "a temp already gone",
+        ] {
+            let dir = tempfile::TempDir::new().unwrap();
+            let mesh = dir.path().join("mesh");
+            std::fs::create_dir_all(&mesh).unwrap();
+            let _writable = Writable(&mesh);
+            let path = mesh.join("transport.key");
+            let tmp = path.with_extension("key.tmp");
+            let read_only =
+                || std::fs::set_permissions(&mesh, std::fs::Permissions::from_mode(0o500));
+            let writes = std::cell::Cell::new(0);
+            let write = |file: &mut std::fs::File, bytes: &[u8]| {
+                writes.set(writes.get() + 1);
+                if row == "a temp already gone" && writes.get() == 1 {
+                    std::fs::remove_file(&tmp)?;
+                    return Err(std::io::Error::other(full));
+                }
+                let failing = match row {
+                    "the temp's write" => writes.get() == 1,
+                    "the write in place" => writes.get() == 2,
+                    _ => false,
+                };
+                if failing {
+                    file.write_all(&bytes[..bytes.len() / 2])?;
+                    read_only()?;
+                    return Err(std::io::Error::other(full));
+                }
+                write_and_sync(file, bytes)
+            };
+            let link = |from: &Path, to: &Path| match row {
+                "a link that fails closed" => {
+                    read_only()?;
+                    Err(std::io::Error::other(refused))
+                }
+                "the write in place" => Err(std::io::Error::from_raw_os_error(libc::ENOTSUP)),
+                _ => std::fs::hard_link(from, to),
+            };
+            let created = create_seed_file_seams(&path, &link, &write);
+            let (left, cause, named) = match row {
+                "the temp's write" | "a temp already gone" => (&tmp, full, &tmp),
+                "a link that fails closed" => (&tmp, refused, &path),
+                _ => (&path, full, &path),
+            };
+            let text = match &created {
+                Err(e @ KeyfileError::Io { path: p, .. }) => {
+                    assert_eq!(*p, named.display().to_string(), "{row}: {e}");
+                    e.to_string()
+                }
+                other => panic!("{row}: {:?}", other.as_ref().map(|s| s.is_some())),
+            };
+            if row == "a temp already gone" {
+                // Already gone: not left, so the cause alone, no clause.
+                assert!(text.contains(cause), "{row}: {text}");
+                assert!(!text.contains("was left"), "{row}: {text}");
+                assert!(!tmp.exists() && !path.exists(), "{row}: {text}");
+                continue;
+            }
+            let clause = format!("{} was left, since removing it failed (", left.display());
+            let at_left = text
+                .find(&clause)
+                .unwrap_or_else(|| panic!("{row}: {text}"));
+            let at_hand = text
+                .find("); delete it by hand: ")
+                .unwrap_or_else(|| panic!("{row}: {text}"));
+            let at_cause = text.find(cause).unwrap_or_else(|| panic!("{row}: {text}"));
+            assert!(at_left < at_hand && at_hand < at_cause, "{row}: {text}");
+            assert!(
+                left.exists(),
+                "{row}: the error says {} was left, but it is gone",
+                left.display()
+            );
+            if row != "the write in place" {
+                assert!(!path.exists(), "{row}: a key was placed");
+            }
+        }
+    }
+
+    /// A key file cut short (a write that did not finish) is refused by the
+    /// load path as malformed, and left as it is: never read, never replaced.
+    #[test]
+    fn a_torn_key_file_is_refused_and_left_alone() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("transport.key");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&path)
+                .unwrap();
+        }
+        #[cfg(windows)]
+        drop(proxenos_ipc::create_owner_only_file(&path).unwrap());
+        std::fs::write(&path, "0123abcd").unwrap();
+        assert!(matches!(
+            load_or_create_transport_key(&path),
+            Err(KeyfileError::Malformed { .. })
+        ));
+        assert!(matches!(
+            load_or_create_capability_key(&path),
+            Err(KeyfileError::Malformed { .. })
+        ));
+        assert_eq!(std::fs::read(&path).unwrap(), b"0123abcd");
+    }
+
+    /// A dangling link at either key's name is refused once, never retried,
+    /// and left as it was.
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_key_link_is_refused_not_retried() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let mesh = dir.path().join("mesh");
+        std::fs::create_dir_all(&mesh).unwrap();
+        for name in ["transport.key", "capability.key"] {
+            let path = mesh.join(name);
+            std::os::unix::fs::symlink(dir.path().join("nowhere"), &path).unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let p = path.clone();
+            std::thread::spawn(move || {
+                let r = if p.ends_with("transport.key") {
+                    load_or_create_transport_key(&p).err()
+                } else {
+                    load_or_create_capability_key(&p).err()
+                };
+                let _ = tx.send(matches!(r, Some(KeyfileError::NotAKeyFile { .. })));
+            });
+            let refused = rx.recv_timeout(std::time::Duration::from_secs(5));
+            assert_eq!(
+                refused,
+                Ok(true),
+                "{name}: not refused as NotAKeyFile within 5 s"
+            );
+            assert!(
+                std::fs::symlink_metadata(&path)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+            assert!(
+                !path.with_extension("key.tmp").exists(),
+                "{name}: a temp was left"
+            );
+        }
     }
 }

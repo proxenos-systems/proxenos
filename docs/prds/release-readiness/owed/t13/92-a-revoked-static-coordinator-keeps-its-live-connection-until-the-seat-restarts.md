@@ -8,7 +8,7 @@
 > the testing releases are still running (a goal, not a gate) (the operator's ruling
 > rr-t13-92-blocking-1, 2026-11-14). The arbiter's reading: the beta and outside testers are not
 > held on it.
-> **Filed:** 2026-11-14 — proxenos-cf, on rr-arbiter-session's direction (from the
+> **Filed:** 2026-11-15 — proxenos-cf, on rr-arbiter-session's direction (from the
 > coordinator-roles design's first read) and the operator's ruling rr-t13-92-blocking-1; number
 > assigned by proxenos-cf
 

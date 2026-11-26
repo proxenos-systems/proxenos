@@ -71,7 +71,7 @@ use crate::common::{
     LiveDaemon, destroy_live_vms, find_cap, list_capabilities, network_connection_rows,
     no_internet_launch_recipe_proto, no_internet_vm_launch_recipe_proto, open_session,
     recipe_launch_or_skip, recipe_launch_workspace_share_or_skip, recipe_register, recipe_sh,
-    revoke_capability, sandbox_destroy, sandbox_exec_when_ready, sandbox_get,
+    revoke_capability, sandbox_destroy, sandbox_exec_when_ready, sandbox_get, state_tempdir,
 };
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use base64::Engine as _;
@@ -699,15 +699,15 @@ impl G1Rig {
         };
         let (mut daemon, root) = match posture {
             Posture::Off => {
-                let state_dir = TempDir::new().context("state dir")?;
+                let (state_parent, state_dir) = state_tempdir().context("state dir")?;
                 opt_in(state_dir.path())?;
                 (
-                    LiveDaemon::spawn_prepared(state_dir, &env_refs).await?,
+                    LiveDaemon::spawn_prepared((state_parent, state_dir), &env_refs).await?,
                     None,
                 )
             }
             Posture::On => {
-                let state_dir = TempDir::new().context("armed state dir")?;
+                let (state_parent, state_dir) = state_tempdir().context("armed state dir")?;
                 let mesh_dir = state_dir.path().join("mesh");
                 std::fs::create_dir_all(&mesh_dir)?;
                 let endpoint =
@@ -729,7 +729,7 @@ impl G1Rig {
                 )?;
                 opt_in(state_dir.path())?;
                 (
-                    LiveDaemon::spawn_prepared(state_dir, &env_refs).await?,
+                    LiveDaemon::spawn_prepared((state_parent, state_dir), &env_refs).await?,
                     Some(root),
                 )
             }

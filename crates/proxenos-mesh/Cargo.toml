@@ -30,6 +30,7 @@ mesh = [
     "dep:prost",
     "dep:rand_core",
     "dep:time",
+    "dep:libc",
 ]
 # Test builds only (the `proxenos-credentials` `test-memory-backend` pattern):
 # exposes `InferenceClient::registered_connections`, the supervisor's count of
@@ -62,6 +63,11 @@ rand_core = { workspace = true, optional = true }
 # byzantion/6.1: the status report's retention timestamps (RFC 3339 on the
 # wire — the house time convention).
 time = { workspace = true, optional = true }
+
+# The keyfile's link fallback names ENOTSUP/EOPNOTSUPP by their libc values
+# (rr-856-fix4-libc-1): std's ErrorKind does not map both to one kind.
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true, optional = true }
 
 [dev-dependencies]
 proptest.workspace = true

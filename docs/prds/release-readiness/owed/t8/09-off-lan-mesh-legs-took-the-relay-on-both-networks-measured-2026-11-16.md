@@ -4,7 +4,7 @@
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** cost
-> **Filed:** 2026-11-19 — the orchestrator, from a code-read diagnosis and its plan; number assigned by the orchestrator
+> **Filed:** 2026-11-20 — the orchestrator, from a code-read diagnosis and its plan; number assigned by the orchestrator
 > **Blocking:** None (the operator's ruling rr-relay-qad-plan1-3, 2026-11-19): not a release gate. If it is still unfixed when the release is cut, it moves to `docs/future/`.
 
 On 2026-11-16, both off-LAN networks measured (a public Wi-Fi, and a phone

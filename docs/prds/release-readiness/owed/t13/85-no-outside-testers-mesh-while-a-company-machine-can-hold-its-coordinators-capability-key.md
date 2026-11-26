@@ -7,7 +7,7 @@
 > the line itself rr-compose-path-4): no outside tester's mesh is composed, hand-held first testers
 > included, unless the coordinator's capability key is made and destroyed on the tester's own machine
 > and never reaches a company machine. Internal testing is not gated; does not gate W3.
-> **Filed:** 2026-11-12 — proxenos-cf, from the operator's ruling rr-compose-path-3 of 2026-11-12
+> **Filed:** 2026-11-15 — proxenos-cf, from the operator's ruling rr-compose-path-3 of 2026-11-12
 > (its last clause confirmed the same day) on a finding of the phone-compose design session; number
 > assigned by proxenos-cf
 

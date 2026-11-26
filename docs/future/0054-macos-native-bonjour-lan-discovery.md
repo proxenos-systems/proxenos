@@ -3,8 +3,12 @@
 > **Status:** Open
 > **Kind:** deferred-feature
 > **Severity:** low
-> **Blocking:** Not blocking — LAN discovery on macOS is a same-segment
-> convenience; the fleet always finds peers via the relay + coordinator. Fix =
+> **Blocking:** Not blocking (the operator may set this verdict and the
+> severity; see the 2026-11-16 note) — on a mesh with a relay, LAN discovery
+> on macOS is a same-segment convenience, since peers are found via the relay
+> + coordinator; a mesh with NO relay finds a peer only by LAN discovery or by
+> current `direct_hints` on its peer entry, so a Mac there with no current
+> hints is not found until it sets `lan_discovery = true`. Fix =
 > a macOS-native `AddressLookup` provider that delegates to the system
 > `mDNSResponder` (`DNSServiceRegister`/`DNSServiceBrowse`) instead of binding a
 > private 5353 socket, so macOS LAN discovery can be default-on again.
@@ -36,6 +40,25 @@ Linux/Windows. The config knob still overrides either way
 (`lan_discovery = true` opts macOS back in and accepts the Bonjour trade-off).
 This removes the *default* macOS LAN-discovery capability rather than fixing the
 underlying incompatibility.
+
+## Note (2026-11-16): a mesh with no relay, and `proxd join`
+
+- A mesh with no relay finds a peer's address only by LAN discovery or by
+  the `direct_hints` on its `[[mesh.peers]]` entry (which hold only until that
+  peer restarts: proxd binds no fixed port). This is a reading of the code,
+  not a run: `proxenos-ipc` `transport.rs` builds the endpoint on iroh's
+  `Minimal` preset, and the only address lookup it adds is mDNS, when
+  `lan_discovery` is set; a static entry's hints are dialed
+  (`proxenos-mesh` `supervisor.rs`, the static-peer dial and
+  `address_for_peer`); with no relay nothing else supplies the address.
+  `tools/fleet/test-mesh.md`'s LAN-only test mesh sets `lan_discovery = true`
+  on every seat for this reason.
+- `proxd join` (the join ceremony's base part) now prints, for a mesh with no
+  relay, `lan_discovery = true` under `[mesh]`, with a comment on a Mac naming
+  the cost to the Mac's own discovery: the person pasting the lines accepts
+  the Bonjour trade-off this item describes.
+- The Blocking verdict and the severity above stand as written until the
+  operator sets them.
 
 ## The real fix (this item)
 
