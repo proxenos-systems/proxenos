@@ -1,0 +1,161 @@
+diff --git a/tools/iroh-interop/run.sh b/tools/iroh-interop/run.sh
+index e67e2f8a..4b3a1c32 100755
+--- a/tools/iroh-interop/run.sh
++++ b/tools/iroh-interop/run.sh
+@@ -49,7 +49,7 @@ connect_timed_out=3
+ sides=(12 14)
+ want() {
+   case "$1" in
+-    12) echo "iroh=1.4.1 noq=1.4.0 iroh-relay=1.4.1" ;;
++    12) echo "iroh=1.2.0 noq=1.3.0 iroh-relay=1.2.0" ;;
+     14) echo "iroh=1.5.0 noq=1.5.0 iroh-relay=1.5.0" ;;
+   esac
+ }
+diff --git a/tools/iroh-interop/v12/Cargo.lock.pinned b/tools/iroh-interop/v12/Cargo.lock.pinned
+index 6788d8e5..734311f7 100644
+--- a/tools/iroh-interop/v12/Cargo.lock.pinned
++++ b/tools/iroh-interop/v12/Cargo.lock.pinned
+@@ -1396,9 +1396,9 @@ checksum = "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0"
+ 
+ [[package]]
+ name = "iroh"
+-version = "1.4.1"
++version = "1.2.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "e3689cab508af9bcef7816c1201b403595ec6aa20e7d15e1f9683bb4be4a5b17"
++checksum = "b2f8d1cfffc83efe39a1031aab423ce09cb8048071baba550508931e9a81ce46"
+ dependencies = [
+  "backon",
+  "blake3",
+@@ -1446,9 +1446,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "iroh-base"
+-version = "1.4.1"
++version = "1.2.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "43b72366b16001af3a51574233df88ca6d62da0215807549a769e7de887da803"
++checksum = "ffd1efd1aaecd68d4d1b0727a30c5811f43fb822843e48f65f6e5db3b7256cc9"
+ dependencies = [
+  "curve25519-dalek",
+  "data-encoding",
+@@ -1465,9 +1465,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "iroh-dns"
+-version = "1.4.1"
++version = "1.3.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "7481d0792dde1035a2b06ec06ed3cf6d01fcb1a494e6931b489e32073382048d"
++checksum = "80276761b56e904e26ea71d0863beef0bb8d5ab6b639cbd1338e4b615209e3a1"
+ dependencies = [
+  "arc-swap",
+  "cfg_aliases",
+@@ -1488,9 +1488,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "iroh-metrics"
+-version = "1.0.2"
++version = "1.0.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8ede55536349842337f7cdc63012ec33dc637945f3259c98a0763aac364cdf09"
++checksum = "291065721ad7c477b972e581bbc528df031dc8eb5e39fe1ff3300ae5dfb157ef"
+ dependencies = [
+  "http-body-util",
+  "hyper",
+@@ -1523,9 +1523,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "iroh-relay"
+-version = "1.4.1"
++version = "1.2.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "7e5589e7c1475700686603a970275687f760df853bc6525c7eb1347aa31d7230"
++checksum = "beb2294a9749d6a25fd7cd8bcf0fccd932f20716d4f967d85d3f23c7135ae6a2"
+ dependencies = [
+  "blake3",
+  "bytes",
+@@ -1548,7 +1548,6 @@ dependencies = [
+  "noq",
+  "noq-proto",
+  "num_enum",
+- "percent-encoding",
+  "pin-project",
+  "postcard",
+  "rand",
+@@ -2046,9 +2045,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "noq"
+-version = "1.4.0"
++version = "1.3.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "6249a065adc1edbc1704a95436f38dd60476064dbc3b7c47cf279e02d1590eb5"
++checksum = "b78be567e796cfa74bb9bdc4117790af2d505eb887019cf8803244353eb09d89"
+ dependencies = [
+  "bytes",
+  "cfg_aliases",
+@@ -2068,9 +2067,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "noq-proto"
+-version = "1.4.0"
++version = "1.3.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c01a35be3ed37558c8db69554419f24eff8a63599b54f711bbe3863ec727c47d"
++checksum = "7c1e5b6fe668491eca022f745a0a9402585626c73a7b839b3424ace15d6a9c8f"
+ dependencies = [
+  "aes-gcm",
+  "bytes",
+@@ -2097,9 +2096,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "noq-udp"
+-version = "1.4.0"
++version = "1.3.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8d0160422832eea1cc11c34be04ee6d5a046452b0b46cfb14695d55a1f24c954"
++checksum = "4dc50afea61aff926e150a36c31f06094608848e114a3fe667d76ec233163b1c"
+ dependencies = [
+  "cfg_aliases",
+  "libc",
+diff --git a/tools/iroh-interop/v12/Cargo.toml.pinned b/tools/iroh-interop/v12/Cargo.toml.pinned
+index 19e3c463..0bec5a2f 100644
+--- a/tools/iroh-interop/v12/Cargo.toml.pinned
++++ b/tools/iroh-interop/v12/Cargo.toml.pinned
+@@ -1,7 +1,7 @@
+ # SPDX-License-Identifier: AGPL-3.0-only
+ # Copyright 2026 Proxenos Systems PBC
+ #
+-# The iroh 1.4.1 side of tools/iroh-interop (README.md). NOT a workspace member
++# The iroh 1.2.0 side of tools/iroh-interop (README.md). NOT a workspace member
+ # (the empty [workspace] below), and named .pinned so no manifest scanner reads it;
+ # run.sh copies it into a scratch dir as Cargo.toml, with
+ # Cargo.lock.pinned as its Cargo.lock and builds --locked.
+@@ -18,17 +18,17 @@ name = "peer"
+ path = "src/main.rs"
+ 
+ [dependencies]
+-iroh = "=1.4.1"
+-iroh-relay = { version = "=1.4.1", features = ["server"] }
++iroh = "=1.2.0"
++iroh-relay = { version = "=1.2.0", features = ["server"] }
+ tokio = { version = "1", features = ["full"] }
+ anyhow = "1"
+ bytes = "1"
+-# Match the proxenos lock (main e3ba77bd for v12, chore/iroh-bump for v14).
+-iroh-base = "=1.4.1"
+-iroh-dns = "=1.4.1"
+-iroh-metrics = "=1.0.2"
+-noq = "=1.4.0"
+-noq-proto = "=1.4.0"
+-noq-udp = "=1.4.0"
++# Match the proxenos lock (main 1624ec3b for v12, the branch for v14).
++iroh-base = "=1.2.0"
++iroh-dns = "=1.3.0"
++iroh-metrics = "=1.0.1"
++noq = "=1.3.0"
++noq-proto = "=1.3.0"
++noq-udp = "=1.3.0"
+ 
+ [workspace]

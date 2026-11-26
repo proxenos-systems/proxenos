@@ -4638,43 +4638,47 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   protocol only (iroh-relay's `/relay` upgrade). Outside it, a relay's QUIC address
   discovery listener (UDP 7842, served whenever `[relay.tls]` is set) tells any
   prober the address the relay sees it at, and it relays nothing; and its HTTP(S)
-  listener serves iroh-relay's fixed pages to anyone (at iroh-relay 1.4.1: `/`,
+  listener serves iroh-relay's fixed pages to anyone (at iroh-relay 1.5.0: `/`,
   `/index.html`, `/ping`, `/robots.txt`, `/healthz`, and `/generate_204` on the
   plain-HTTP port). With `[relay.tls]` set, those pages come after a TLS
   handshake any prober completes, and agora's Let's Encrypt setup also answers
   ACME's TLS-ALPN-01 challenge on that listener.
-- **`iroh` resolves from crates.io at a floor of `1.4.1`, the first releases
-  carrying the path-open fix (future/0121 part A).** Before 1.4.0, upstream's
-  `RemoteStateActor` pushed a blocked path-open onto `pending_open_paths` with
-  no dedup. The 333 ms retry drains the queue through every connection to that
-  remote, and each still-blocked connection pushed the address again. So after a
-  relay loss (an fsn1 outage, or the seat's own link dropping) the queue
-  multiplied per tick: a multi-core spin in a drain that never awaits (every
-  new dial to that remote timed out), a PATHS_BLOCKED datagram flood at a
-  healthy peer, and tens of GB of queue (mac-dev: 135 GB on 2026-09-18, 22 GB
-  on 2026-09-28; upstream n0-computer/iroh #4390 / #4509). n0-computer/iroh
-  #4551 (in 1.4.0 and 1.4.1, not 1.3.0) guards that single `push_back` with
-  `if !pending_open_paths.contains(..)`, the dedup the workspace vendored
-  under `third_party/iroh` from 0.27.2 until 2026-11-05. The requirement is a
-  caret (`iroh = "1.4.1"`), not an exact pin. No patch has to stay in use,
-  `Cargo.lock` holds the resolved version, and the floor keeps every
-  resolution off a release without the fix. It is 1.4.1, not 1.4.0, for the
-  rustls-webpki update (#4624). The discriminating test is
+- **`iroh` resolves from crates.io at a floor of `1.5.0`.** 1.4.0 is the first
+  release carrying the path-open fix (future/0121 part A); 1.4.1 adds the
+  rustls-webpki update (#4624); 1.4.2 and 1.5.0 add relay-actor and relay-server
+  fixes, among them 1.5.0's bound on the relay handshake (#4621); and 1.5.0
+  moves noq to 1.5.0, whose noq-udp carries upstream's fix for a busy spin in
+  the macOS receive path (read in its diff, not reproduced here). Before 1.4.0,
+  upstream's `RemoteStateActor` pushed a blocked path-open onto
+  `pending_open_paths` with no dedup. The 333 ms retry drains the queue through
+  every connection to that remote, and each still-blocked connection pushed the
+  address again. So after a relay loss (an fsn1 outage, or the seat's own link
+  dropping) the queue multiplied per tick: a multi-core spin in a drain that
+  never awaits (every new dial to that remote timed out), a PATHS_BLOCKED
+  datagram flood at a healthy peer, and tens of GB of queue (mac-dev: 135 GB on
+  2026-09-18, 22 GB on 2026-09-28; upstream n0-computer/iroh #4390 / #4509).
+  n0-computer/iroh #4551 (in 1.4.0, 1.4.1 and 1.5.0, not 1.3.0) guards that
+  single `push_back` with `if !pending_open_paths.contains(..)`, the dedup the
+  workspace vendored under `third_party/iroh` from 0.27.2 until 2026-11-05. The
+  requirement is a caret (`iroh = "1.5.0"`), not an exact pin. No patch has to
+  stay in use, `Cargo.lock` holds the resolved version, and the floor keeps
+  every resolution off a release without the fix. The discriminating test is
   `relay_outage_does_not_spin`
   (`crates/proxenos-agora/tests/coord/path_open_spin.rs`: raw iroh endpoints,
-  three held connections, a short-lived dial every 0.5 s, the relay shut
-  down). It FAILS on registry 1.2.0 (220 % of one core ~145 s into the
-  outage) and PASSES on 1.4.1 (record T13n). It stays `#[ignore]`d by
-  decision (~3.5–5 min of wall clock) and is RUN BY HAND at every iroh
-  version move through panoptest's `discriminate-ignored` suite: the old
-  version must fail it and the new one pass it. iroh is visible to `cargo
-  deny check advisories`: a fixture advisory naming every iroh version fails
-  the registry lock and passed the old path-patched one (record T13n; `p9`
-  keeps the path-patch blind spot, `future/0172`). Each iroh version move is a
-  security-sensitive review: diff `Cargo.lock` by edges, run the repro both
-  ways, read what moved in `noq*` and `iroh-relay`, and show that the new
-  version interoperates with the fleet's deployed seats and relays (panoptest
-  `iroh-interop-matrix`, `tools/iroh-interop`, re-pinned to the two versions).
+  three held connections, a short-lived dial every 0.5 s, the relay shut down).
+  It FAILS on registry 1.2.0 (220 % of one core ~145 s into the outage) and
+  PASSES on 1.4.1 (record T13n) and on 1.5.0 (record T13t). It stays
+  `#[ignore]`d by decision (~3.5–5 min of wall clock) and is RUN BY HAND at
+  every iroh version move through panoptest's `discriminate-ignored` suite: a
+  version without the fix (registry 1.2.0) must fail it and the new one pass it.
+  iroh is visible to `cargo deny check advisories`: a fixture advisory naming
+  every iroh version fails the registry lock and passed the old path-patched one
+  (record T13n; `p9` keeps the path-patch blind spot, `future/0172`). Each iroh
+  version move is a security-sensitive review: diff `Cargo.lock` by edges, run
+  the repro both ways, read what moved in `noq*` and `iroh-relay`, and show that
+  the new version interoperates with the fleet's deployed seats and relays
+  (panoptest `iroh-interop-matrix`, `tools/iroh-interop`, re-pinned to the two
+  versions).
 - **The mesh endpoint resolves names through the system's nameservers only:
   iroh's public resolver fallback is off, and a system resolver failure is a
   resolution failure.**

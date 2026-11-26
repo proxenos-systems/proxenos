@@ -49,8 +49,8 @@ connect_timed_out=3
 sides=(12 14)
 want() {
   case "$1" in
-    12) echo "iroh=1.2.0 noq=1.3.0 iroh-relay=1.2.0" ;;
-    14) echo "iroh=1.4.1 noq=1.4.0 iroh-relay=1.4.1" ;;
+    12) echo "iroh=1.4.1 noq=1.4.0 iroh-relay=1.4.1" ;;
+    14) echo "iroh=1.5.0 noq=1.5.0 iroh-relay=1.5.0" ;;
   esac
 }
 

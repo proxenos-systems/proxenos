@@ -1,0 +1,681 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 451627d5..fbd96fba 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -133,7 +133,7 @@ version = "1.1.5"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "40c48f72fd53cd289104fc64099abca73db4166ad86ea0b4341abe65af83dadc"
+ dependencies = [
+- "windows-sys 0.60.2",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -144,7 +144,7 @@ checksum = "291e6a250ff86cd4a820112fb8898808a366d8f9f58ce16d1f538353ad55747d"
+ dependencies = [
+  "anstyle",
+  "once_cell_polyfill",
+- "windows-sys 0.60.2",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -398,6 +398,18 @@ version = "1.1.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
+ 
++[[package]]
++name = "attohttpc"
++version = "0.30.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "16e2cdb6d5ed835199484bb92bb8b3edd526effe995c61732580439c1a67e2e9"
++dependencies = [
++ "base64 0.22.1",
++ "http",
++ "log",
++ "url",
++]
++
+ [[package]]
+ name = "autocfg"
+ version = "1.5.0"
+@@ -804,10 +816,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "c673075a2e0e5f4a1dde27ce9dee1ea4558c7ffe648f576438a20ca1d2acc4b0"
+ dependencies = [
+  "iana-time-zone",
+- "js-sys",
+  "num-traits",
+  "serde",
+- "wasm-bindgen",
+  "windows-link",
+ ]
+ 
+@@ -1345,7 +1355,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "ccc2776f0c61eca1ca32528f85548abd1a4be8fb53d1b21c013e4f18da1e7090"
+ dependencies = [
+  "data-encoding",
+- "syn 1.0.109",
++ "syn 2.0.117",
+ ]
+ 
+ [[package]]
+@@ -1566,7 +1576,7 @@ dependencies = [
+  "libc",
+  "option-ext",
+  "redox_users",
+- "windows-sys 0.60.2",
++ "windows-sys 0.59.0",
+ ]
+ 
+ [[package]]
+@@ -1910,7 +1920,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
+ dependencies = [
+  "libc",
+- "windows-sys 0.60.2",
++ "windows-sys 0.59.0",
+ ]
+ 
+ [[package]]
+@@ -3023,10 +3033,11 @@ dependencies = [
+ 
+ [[package]]
+ name = "igd-next"
+-version = "0.18.0"
++version = "0.17.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c71312255fdc5364bff7eec0adf68146bc4e72aba85075261af40d234c11be99"
++checksum = "de7238d487a9aff61f81b5ab41c0a841532a115a398b5fa92a2fadd0885e2581"
+ dependencies = [
++ "attohttpc",
+  "bytes",
+  "futures",
+  "http",
+@@ -3035,10 +3046,8 @@ dependencies = [
+  "hyper-util",
+  "log",
+  "rand 0.10.1",
+- "thiserror 2.0.18",
+  "tokio",
+  "url",
+- "xml-rs",
+  "xmltree",
+ ]
+ 
+@@ -3105,9 +3114,9 @@ checksum = "d98f6fed1fde3f8c21bc40a1abb88dd75e67924f9cffc3ef95607bad8017f8e2"
+ 
+ [[package]]
+ name = "iroh"
+-version = "1.5.0"
++version = "1.2.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "40ac5d8330439176254581b6db4bc6f1d947d7cc741fda4e04b96d758addf1db"
++checksum = "b2f8d1cfffc83efe39a1031aab423ce09cb8048071baba550508931e9a81ce46"
+ dependencies = [
+  "backon",
+  "blake3",
+@@ -3155,9 +3164,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "iroh-base"
+-version = "1.5.0"
++version = "1.2.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "eff8f9146946feac461ef2e5fcf7b4b795eff44958ef6faa85cba3cecea62ab3"
++checksum = "ffd1efd1aaecd68d4d1b0727a30c5811f43fb822843e48f65f6e5db3b7256cc9"
+ dependencies = [
+  "curve25519-dalek 5.0.0-rc.0",
+  "data-encoding",
+@@ -3168,16 +3177,15 @@ dependencies = [
+  "n0-error",
+  "rand 0.10.1",
+  "serde",
+- "tracing",
+  "url",
+  "zeroize",
+ ]
+ 
+ [[package]]
+ name = "iroh-dns"
+-version = "1.5.0"
++version = "1.3.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "2cf4ac424ab7e13357c7bff7b6320b865e6ffc2320d726b58d1c8162f52a1406"
++checksum = "80276761b56e904e26ea71d0863beef0bb8d5ab6b639cbd1338e4b615209e3a1"
+ dependencies = [
+  "arc-swap",
+  "cfg_aliases",
+@@ -3189,7 +3197,7 @@ dependencies = [
+  "portable-atomic",
+  "rand 0.10.1",
+  "rustls",
+- "simple-dns 0.13.1",
++ "simple-dns",
+  "strum 0.28.0",
+  "tokio",
+  "tracing",
+@@ -3218,9 +3226,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "iroh-metrics"
+-version = "1.0.2"
++version = "1.0.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8ede55536349842337f7cdc63012ec33dc637945f3259c98a0763aac364cdf09"
++checksum = "291065721ad7c477b972e581bbc528df031dc8eb5e39fe1ff3300ae5dfb157ef"
+ dependencies = [
+  "http-body-util",
+  "hyper",
+@@ -3253,9 +3261,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "iroh-relay"
+-version = "1.5.0"
++version = "1.2.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "aef6e9c979c78b0dadf6a2aac4ff629c4ffb91ec34586275673524248dc72f55"
++checksum = "beb2294a9749d6a25fd7cd8bcf0fccd932f20716d4f967d85d3f23c7135ae6a2"
+ dependencies = [
+  "blake3",
+  "bytes",
+@@ -3272,13 +3280,12 @@ dependencies = [
+  "iroh-base",
+  "iroh-dns",
+  "iroh-metrics",
+- "lru 0.19.2",
++ "lru",
+  "n0-error",
+  "n0-future",
+  "noq",
+  "noq-proto",
+  "num_enum",
+- "percent-encoding",
+  "pin-project",
+  "postcard",
+  "rand 0.10.1",
+@@ -3736,15 +3743,6 @@ dependencies = [
+  "hashbrown 0.17.0",
+ ]
+ 
+-[[package]]
+-name = "lru"
+-version = "0.19.2"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d4e2a1b977b42ee8b53a2a4adbd1183431c493f1d1960b7ccd893e2f0b9407ba"
+-dependencies = [
+- "hashbrown 0.17.0",
+-]
+-
+ [[package]]
+ name = "lru-slab"
+ version = "0.1.2"
+@@ -3865,7 +3863,7 @@ dependencies = [
+  "png",
+  "serde",
+  "thiserror 2.0.18",
+- "windows-sys 0.60.2",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -3883,7 +3881,7 @@ dependencies = [
+  "derive_more",
+  "ipconfig",
+  "jni 0.22.4",
+- "lru 0.18.5",
++ "lru",
+  "n0-error",
+  "n0-future",
+  "ndk-context",
+@@ -3891,7 +3889,7 @@ dependencies = [
+  "reqwest 0.13.4",
+  "rustc-hash",
+  "rustls",
+- "simple-dns 0.12.0",
++ "simple-dns",
+  "system-configuration",
+  "tokio",
+  "tokio-rustls",
+@@ -3993,9 +3991,36 @@ dependencies = [
+ 
+ [[package]]
+ name = "netdev"
+-version = "0.47.0"
++version = "0.45.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "096c44b66a9b09b99b4dd36b1c295ff3a492039ccecaf55466bd6ddcdba59968"
++dependencies = [
++ "block2",
++ "dispatch2",
++ "dlopen2",
++ "ipnet",
++ "jni 0.21.1",
++ "libc",
++ "mac-addr",
++ "ndk-context",
++ "netlink-packet-core 0.8.1",
++ "netlink-packet-route 0.31.0",
++ "netlink-sys 0.8.8",
++ "objc2",
++ "objc2-core-foundation",
++ "objc2-core-wlan",
++ "objc2-foundation",
++ "objc2-system-configuration",
++ "once_cell",
++ "plist",
++ "windows-sys 0.61.2",
++]
++
++[[package]]
++name = "netdev"
++version = "0.46.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "98a4d13f8061600697d721c5fd45262aba533a7d4a7670e7c64fd02d68e4a9fb"
++checksum = "c3c52c2584961c68f5a6e3356797344061f818c93b8acc9cd6d7e284795e563e"
+ dependencies = [
+  "block2",
+  "dispatch2",
+@@ -4042,6 +4067,18 @@ dependencies = [
+  "netlink-packet-core 0.8.1",
+ ]
+ 
++[[package]]
++name = "netlink-packet-route"
++version = "0.31.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e2288fcb784eb3defd5fb16f4c4160d5f477de192eac730f43e1d11c24d9a007"
++dependencies = [
++ "bitflags 2.11.1",
++ "libc",
++ "log",
++ "netlink-packet-core 0.8.1",
++]
++
+ [[package]]
+ name = "netlink-packet-route"
+ version = "0.33.0"
+@@ -4057,16 +4094,16 @@ dependencies = [
+ 
+ [[package]]
+ name = "netlink-proto"
+-version = "0.13.0"
++version = "0.12.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "97e03ae6247c6cdb499e8f14e98c72b83954d85822b687056e3a21150b438f2b"
++checksum = "93af8261786086024cd5e96e0a991dd65ced07bbf7c233a487bbc96b971d5539"
+ dependencies = [
+  "bytes",
+  "futures-channel",
+  "futures-util",
+  "log",
+- "netlink-packet-core 0.9.0",
+- "netlink-sys 0.9.0",
++ "netlink-packet-core 0.8.1",
++ "netlink-sys 0.8.8",
+  "thiserror 2.0.18",
+ ]
+ 
+@@ -4077,8 +4114,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "cd6c30ed10fa69cc491d491b85cc971f6bdeb8e7367b7cde2ee6cc878d583fae"
+ dependencies = [
+  "bytes",
++ "futures-util",
+  "libc",
+  "log",
++ "tokio",
+ ]
+ 
+ [[package]]
+@@ -4088,22 +4127,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "c99d38e00b420df49e940fe0826e667c3dad82ac68eb4c2bbf754c1c14a83a10"
+ dependencies = [
+  "bytes",
+- "futures-util",
+  "libc",
+  "log",
+- "tokio",
+ ]
+ 
+ [[package]]
+ name = "netwatch"
+-version = "0.20.2"
++version = "0.19.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "2acf7a1ca9205d7c1fc9a1595193a8cbaa7537b4a07dca93c6ae3de7c8d0e597"
++checksum = "39da9cad5f23aa43401f09497d3b280e51b5feba115d9ffbf38ca35d6ff95e96"
+ dependencies = [
+  "atomic-waker",
+  "bytes",
+  "cfg_aliases",
+- "chrono",
+  "derive_more",
+  "ipnet",
+  "js-sys",
+@@ -4111,17 +4147,19 @@ dependencies = [
+  "n0-error",
+  "n0-future",
+  "n0-watcher",
+- "netdev",
+- "netlink-packet-core 0.9.0",
+- "netlink-packet-route 0.33.0",
++ "netdev 0.45.1",
++ "netdev 0.46.3",
++ "netlink-packet-core 0.8.1",
++ "netlink-packet-route 0.31.0",
+  "netlink-proto",
+- "netlink-sys 0.9.0",
++ "netlink-sys 0.8.8",
+  "noq-udp",
+  "objc2-core-foundation",
+  "objc2-system-configuration",
+  "pin-project-lite",
+  "serde",
+  "socket2",
++ "time",
+  "tokio",
+  "tokio-util",
+  "tracing",
+@@ -4175,9 +4213,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "noq"
+-version = "1.5.0"
++version = "1.3.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "0c2cf8bf3b78c2684a8485782c3357344416f264050f8d08a06c45c4642d87a2"
++checksum = "b78be567e796cfa74bb9bdc4117790af2d505eb887019cf8803244353eb09d89"
+ dependencies = [
+  "bytes",
+  "cfg_aliases",
+@@ -4197,9 +4235,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "noq-proto"
+-version = "1.5.0"
++version = "1.3.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "afb15c81d1f9b529d0c1f5095ee2e799eca9f361aa5f712424e758ce90f825d3"
++checksum = "7c1e5b6fe668491eca022f745a0a9402585626c73a7b839b3424ace15d6a9c8f"
+ dependencies = [
+  "aes-gcm",
+  "bytes",
+@@ -4225,9 +4263,9 @@ dependencies = [
+ 
+ [[package]]
+ name = "noq-udp"
+-version = "1.5.0"
++version = "1.3.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "716df6621d528211d75608903c0dd54bee78745444cdcbb791bcfbc55717a29f"
++checksum = "4dc50afea61aff926e150a36c31f06094608848e114a3fe667d76ec233163b1c"
+ dependencies = [
+  "cfg_aliases",
+  "libc",
+@@ -4242,7 +4280,7 @@ version = "0.50.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
+ dependencies = [
+- "windows-sys 0.60.2",
++ "windows-sys 0.59.0",
+ ]
+ 
+ [[package]]
+@@ -4367,7 +4405,7 @@ version = "0.7.6"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "680998035259dcfcafe653688bf2aa6d3e2dc05e98be6ab46afb089dc84f1df8"
+ dependencies = [
+- "proc-macro-crate 1.3.1",
++ "proc-macro-crate 3.5.0",
+  "proc-macro2",
+  "quote",
+  "syn 2.0.117",
+@@ -4476,6 +4514,20 @@ dependencies = [
+  "objc2-core-graphics",
+ ]
+ 
++[[package]]
++name = "objc2-core-wlan"
++version = "0.3.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c71e34919aba0d701380d911702455038a8a3587467fe0141d6a71501e7ffe48"
++dependencies = [
++ "bitflags 2.11.1",
++ "objc2",
++ "objc2-core-foundation",
++ "objc2-foundation",
++ "objc2-security",
++ "objc2-security-foundation",
++]
++
+ [[package]]
+ name = "objc2-encode"
+ version = "4.1.0"
+@@ -4550,6 +4602,16 @@ dependencies = [
+  "objc2-core-foundation",
+ ]
+ 
++[[package]]
++name = "objc2-security-foundation"
++version = "0.3.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "ef76382e9cedd18123099f17638715cc3d81dba3637d4c0d39ab69df2ef345a5"
++dependencies = [
++ "objc2",
++ "objc2-foundation",
++]
++
+ [[package]]
+ name = "objc2-system-configuration"
+ version = "0.3.2"
+@@ -4921,16 +4983,6 @@ dependencies = [
+  "serde_core",
+ ]
+ 
+-[[package]]
+-name = "pem"
+-version = "4.0.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d354a98a3d1251555de99e8fdd8afda05573c31b82f59063a7b0a29b5527f120"
+-dependencies = [
+- "base64 0.23.1",
+- "serde_core",
+-]
+-
+ [[package]]
+ name = "pem-rfc7468"
+ version = "0.7.0"
+@@ -5177,10 +5229,11 @@ dependencies = [
+ 
+ [[package]]
+ name = "portmapper"
+-version = "0.20.2"
++version = "0.19.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "d36ce759df600731dd2511cd2d640bd551086b2f7b68bceb9bbcfd8c7ff86053"
++checksum = "ca97242f016e090a25330613bc2382aab65eb22f9149dbe84d8f8e711d49a530"
+ dependencies = [
++ "base64 0.22.1",
+  "bytes",
+  "derive_more",
+  "hyper-util",
+@@ -5195,8 +5248,10 @@ dependencies = [
+  "serde",
+  "smallvec",
+  "socket2",
++ "time",
+  "tokio",
+  "tokio-util",
++ "tower-layer",
+  "tracing",
+  "url",
+ ]
+@@ -6307,7 +6362,7 @@ dependencies = [
+  "once_cell",
+  "socket2",
+  "tracing",
+- "windows-sys 0.60.2",
++ "windows-sys 0.59.0",
+ ]
+ 
+ [[package]]
+@@ -6437,7 +6492,7 @@ version = "0.14.7"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "10b99e0098aa4082912d4c649628623db6aba77335e4f4569ff5083a6448b32e"
+ dependencies = [
+- "pem 3.0.6",
++ "pem",
+  "ring",
+  "rustls-pki-types",
+  "time",
+@@ -6785,7 +6840,7 @@ dependencies = [
+  "errno",
+  "libc",
+  "linux-raw-sys 0.12.1",
+- "windows-sys 0.60.2",
++ "windows-sys 0.59.0",
+ ]
+ 
+ [[package]]
+@@ -6877,7 +6932,7 @@ dependencies = [
+  "security-framework 3.7.0",
+  "security-framework-sys",
+  "webpki-root-certs",
+- "windows-sys 0.60.2",
++ "windows-sys 0.59.0",
+ ]
+ 
+ [[package]]
+@@ -7110,7 +7165,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "5b55fb86dfd3a2f5f76ea78310a88f96c4ea21a3031f8d212443d56123fd0521"
+ dependencies = [
+  "libc",
+- "windows-sys 0.60.2",
++ "windows-sys 0.59.0",
+ ]
+ 
+ [[package]]
+@@ -7475,15 +7530,6 @@ dependencies = [
+  "bitflags 2.11.1",
+ ]
+ 
+-[[package]]
+-name = "simple-dns"
+-version = "0.13.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "8aea2b78df6bbe38fb98d2c8140ada65fb63a314246a0c38626140dd21c69ff7"
+-dependencies = [
+- "bitflags 2.11.1",
+-]
+-
+ [[package]]
+ name = "siphasher"
+ version = "1.0.3"
+@@ -7518,7 +7564,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "3a766e1110788c36f4fa1c2b71b387a7815aa65f88ce0229841826633d93723e"
+ dependencies = [
+  "libc",
+- "windows-sys 0.60.2",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -7988,7 +8034,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "72b64191b275b66ffe2469e8af2c1cfe3bafa67b529ead792a6d0160888b4237"
+ dependencies = [
+  "proc-macro2",
+- "quote",
+  "unicode-ident",
+ ]
+ 
+@@ -8445,7 +8490,7 @@ dependencies = [
+  "serde_with",
+  "swift-rs",
+  "thiserror 2.0.18",
+- "toml 0.9.12+spec-1.1.0",
++ "toml 1.1.2+spec-1.1.0",
+  "url",
+  "urlpattern",
+  "uuid",
+@@ -8470,10 +8515,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
+ dependencies = [
+  "fastrand",
+- "getrandom 0.4.2",
++ "getrandom 0.3.4",
+  "once_cell",
+  "rustix 1.1.4",
+- "windows-sys 0.60.2",
++ "windows-sys 0.59.0",
+ ]
+ 
+ [[package]]
+@@ -8640,16 +8685,17 @@ dependencies = [
+ 
+ [[package]]
+ name = "tokio-rustls-acme"
+-version = "0.10.0"
++version = "0.9.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "14303ebe76ff697adc251341c800c56e7a6a15c53dcd6e45986dbc291e2ae9a4"
++checksum = "1af8573b15fdad8d66da116198cd8fd8d87ff62a67c1c6c3df7f62da1170793f"
+ dependencies = [
+  "async-trait",
+- "base64 0.23.1",
++ "base64 0.22.1",
++ "chrono",
+  "futures",
+  "log",
+  "num-bigint",
+- "pem 4.0.0",
++ "pem",
+  "proc-macro2",
+  "rcgen",
+  "reqwest 0.13.4",
+@@ -8961,7 +9007,7 @@ dependencies = [
+  "png",
+  "serde",
+  "thiserror 2.0.18",
+- "windows-sys 0.60.2",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -9018,7 +9064,7 @@ checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
+ dependencies = [
+  "memoffset",
+  "tempfile",
+- "windows-sys 0.60.2",
++ "windows-sys 0.61.2",
+ ]
+ 
+ [[package]]
+@@ -9638,7 +9684,7 @@ dependencies = [
+  "objc2-foundation",
+  "objc2-quartz-core",
+  "raw-window-handle",
+- "windows-sys 0.60.2",
++ "windows-sys 0.61.2",
+  "windows-version",
+ ]
+ 
+diff --git a/Cargo.toml b/Cargo.toml
+index 26b2e0d6..fef9c6b3 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -387,14 +387,14 @@ ts-rs = { version = "12", features = ["serde-compat"] }
+ # `relay_outage_does_not_spin` (crates/proxenos-agora/tests/coord/
+ # path_open_spin.rs, #[ignore]d; panoptest `discriminate-ignored`) and check
+ # a mixed-version fleet interoperates.
+-iroh = "1.4.1"
++iroh = "=1.2.0"
+ # byzantion/2.1 (ADR 0010 / fork 1): the embedded relay half of proxenos-agora —
+ # the spike's relay-server graduated into the workspace. Server-side only (the
+ # `server` feature is enabled at the consumer); optional/feature-gated exactly
+ # like iroh, so the default `--workspace` gate never compiles it while the full
+ # transitive tree sits in the lock for cargo-deny (vetted green at 2.1 start
+ # under [graph].targets; pulls a second reqwest major — warn-only under [bans]).
+-iroh-relay = "1"
++iroh-relay = "=1.2.0"
+ # byzantion/2.1 (the ratified mDNS rider): LAN address lookup. iroh 1.0
+ # externalized mDNS — the 0.x in-tree `discovery-local-network` feature does
+ # not exist; the mechanism is this adapter crate over the swarm-discovery
