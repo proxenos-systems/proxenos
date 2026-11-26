@@ -1,0 +1,23 @@
+Thu Nov 19 00:23:30 PST 2026
+ce7dbd400094b84af5dab277b9103c05c505f32f
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.26s
+────────────
+ Nextest run ID a4579f86-2fa2-4075-b398-97687577d086 with nextest profile: default
+    Starting 1 test across 2 binaries (745 tests and 69 binaries skipped)
+       START [         ] (1/1) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_happy_path_create_exec_destroy
+
+running 1 test
+/Users/dustin/workspace/proxenos/.claude/worktrees/bun-bump/target/debug/proxd: replacing existing signature
+[2m2026-11-19T08:23:35.906940Z[0m [33m WARN[0m [2mproxd[0m[2m:[0m starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+[2m2026-11-19T08:23:35.907032Z[0m [33m WARN[0m [2mproxd[0m[2m:[0m PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+[2m2026-11-19T08:23:36.041260Z[0m [33m WARN[0m [2mproxd[0m[2m:[0m macOS vsock generic-bind unavailable as expected; per-VM VZVirtioSocketListener installs at VM start time. This WARN is informational, not an operational failure. [3merror[0m[2m=[0mfailed to bind socket at vsock://2:52000: Operation not supported by device (os error 19)
+live_macos_happy_path: in-guest bun 1.4.4
+test sandbox_live_e2e_macos::live_macos_happy_path_create_exec_destroy ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 61 filtered out; finished in 5.38s
+
+        PASS [   5.392s] (1/1) proxenos-daemon::integration sandbox_live_e2e_macos::live_macos_happy_path_create_exec_destroy
+────────────
+     Summary [   5.394s] 1 test run: 1 passed, 745 skipped
+exit=0
+Thu Nov 19 00:23:36 PST 2026

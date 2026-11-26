@@ -2,6 +2,9 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
+> **Blocking:** None: Nothing for a user or tester: evidence integrity only. A reviewer who wants
+> to re-check a re-verified pin's splice finds the run id but no kept verdict
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-03 — the cited-run-verdicts builder (owed t9/04's fix), on the arbiter's ruling rr-cited-run-verdicts-1 Q2 the same day: trailers are out of that PR's scope
 
 ## The gap

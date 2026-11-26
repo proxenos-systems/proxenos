@@ -5,7 +5,7 @@
 > **Owed-because:** later-phase
 > **Blocking:** PRD REL-2 (the repository going public), beside its scrub commit and RFC1918 lint.
 > Not a Gate BETA criterion; does not gate W3.
-> **Filed:** 2026-11-12 — proxenos-cf, from the operator's ruling rr-addr-check-4 of 2026-11-12;
+> **Filed:** 2026-11-15 — proxenos-cf, from the operator's ruling rr-addr-check-4 of 2026-11-12;
 > number assigned by proxenos-cf
 
 ## The gap

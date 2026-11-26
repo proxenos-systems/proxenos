@@ -1,0 +1,18 @@
+== state-dir config.toml
+-rw-r--r--. 1 dustin dustin 878 Oct 22 13:27 /home/dustin/.proxenos/selfhost/state/config.toml
+== pid 2066494 env FIRECRACKER
+== pid 2066494 exe
+/var/home/dustin/.proxenos/selfhost/bin/builds/a544eb1/proxd
+== beside-the-executable firecracker
+-rwxr-xr-x. 1 dustin dustin   3539456 Nov 10 17:21 firecracker
+total 1007164
+drwxr-xr-x. 1 dustin dustin        28 Nov 10 17:21 builds
+lrwxrwxrwx. 1 dustin dustin        49 Nov 10 17:21 current -> /home/dustin/.proxenos/selfhost/bin/proxd-a544eb1
+-rwxr-xr-x. 1 dustin dustin   3539456 Oct  2 11:38 firecracker-a0fa773
+-rwxr-xr-x. 1 dustin dustin   3539456 Oct 22 13:36 firecracker-d519ce7
+lrwxrwxrwx. 1 dustin dustin        49 Sep 25 00:19 lkg -> /home/dustin/.proxenos/selfhost/bin/proxd-595e12f
+-rwxr-xr-x. 1 dustin dustin 168934296 Sep 25 00:19 proxd-595e12f
+-rw-r--r--. 1 dustin dustin        62 Sep 25 00:19 proxd-595e12f.origin
+-rwxr-xr-x. 1 dustin dustin 167696704 Oct  1 18:22 proxd-673f8c1
+-rw-r--r--. 1 dustin dustin        62 Oct  1 18:22 proxd-673f8c1.origin
+== PATH firecracker

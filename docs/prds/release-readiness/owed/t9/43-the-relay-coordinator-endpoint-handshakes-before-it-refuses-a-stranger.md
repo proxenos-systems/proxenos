@@ -3,9 +3,9 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
-> **Blocking:** None (the arbiter's default; not an operator ruling, and the operator may set it).
-> Its fix is the per-source connection cap in the transport the operator ruled for the relay's
-> submission door (rr-join-r2-flood-1), which covers this endpoint too.
+> **Blocking:** Gate RELEASE (REL-9): closed by the per-source connection cap in the relay door's
+> build (rr-join-r2b), the transport cap the operator ruled in rr-join-r2-flood-1, which covers
+> this endpoint too (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-16 — rr-docs-lane-f, from the relay-door builder's reading of the transport
 > at `184dd739`, routed by the arbiter; number assigned by proxenos-cf
 

@@ -3,6 +3,10 @@
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** fix-optimization
+> **Blocking:** after 1.0: On a Windows seat, when both HCS stop calls fail on a VM that is still
+> running, the helper reports it stopped: the harness image's lock and ACE are released and the
+> row closes. The VM worker's own exclusive open still blocks a second attach. Not observed
+> (terminate succeeded on every running VM measured) (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-20 — the harness-image build (PR A), its local review round 2; filed on the release-readiness arbiter's away-mode ruling the same day, not the operator's (paraphrased: keep the forced terminate, reply stopped when it fails too, and owe the classification; its code is the operator's call)
 
 ## The gap

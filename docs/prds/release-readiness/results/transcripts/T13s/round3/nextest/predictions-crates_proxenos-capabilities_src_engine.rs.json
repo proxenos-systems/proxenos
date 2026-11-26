@@ -1,0 +1,61 @@
+{
+ "rows": {
+  "ctl-caps-5": {
+   "verdict": "violated",
+   "counts": {
+    "run": 4,
+    "passed": 4,
+    "failed": 0
+   },
+   "failing": []
+  },
+  "t13-11-G.issue": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-capabilities::integration session_seal_table::issue_holds_the_seal_off_until_its_row"
+   ],
+   "first_issue": "crates/proxenos-capabilities/tests/integration/session_seal_table.rs:358"
+  },
+  "t13-11-H.template": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-capabilities::integration session_seal_table::issue_from_template_holds_the_seal_off_until_its_row"
+   ],
+   "first_issue": "crates/proxenos-capabilities/tests/integration/session_seal_table.rs:358"
+  },
+  "t13-11-H.instantiate": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-capabilities::integration session_seal_table::instantiate_holds_the_seal_off_until_its_row"
+   ],
+   "first_issue": "crates/proxenos-capabilities/tests/integration/session_seal_table.rs:358"
+  },
+  "t13-11-I.attenuate": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-capabilities::integration session_seal_table::attenuate_holds_the_seal_off_until_its_row"
+   ],
+   "first_issue": "crates/proxenos-capabilities/tests/integration/session_seal_table.rs:358"
+  }
+ }
+}

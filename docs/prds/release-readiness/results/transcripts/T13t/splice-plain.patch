@@ -1,0 +1,11 @@
+--- a/crates/proxenos-agora/tests/coord/relay_pages.rs
++++ b/crates/proxenos-agora/tests/coord/relay_pages.rs
+@@ -149,7 +149,7 @@
+     for page in PAGES {
+         assert_eq!(get(addr, page).await, 200, "{page}");
+     }
+-    assert_eq!(get(addr, UNLISTED).await, 404, "{UNLISTED}");
++    assert_eq!(get(addr, UNLISTED).await, 200, "{UNLISTED}");
+     server.shutdown().await.expect("relay stops");
+ }
+ 

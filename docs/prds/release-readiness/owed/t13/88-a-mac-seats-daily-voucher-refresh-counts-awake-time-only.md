@@ -7,7 +7,7 @@
 > **Blocking:** Nothing today. Triaged at the release-readiness close; fixed with the next change
 > to the daemon's entitlement loop if one comes first (operator ruling rr-sleep-refresh-1,
 > 2026-11-12).
-> **Filed:** 2026-11-12 — proxenos-cf, from a risk rr-arbiter-session read in the code while the W3
+> **Filed:** 2026-11-15 — proxenos-cf, from a risk rr-arbiter-session read in the code while the W3
 > kickoff was refreshed, measured the same day on mac-dev; number assigned by proxenos-cf
 
 ## The gap

@@ -36,8 +36,10 @@ mod door;
 mod door_measure;
 mod door_run;
 mod local_twin;
+mod nonmember_candidates;
 mod path_open_spin;
 mod relay_liveness;
+mod relay_pages;
 
 /// Everything the production log subscriber writes, for the journal tests
 /// (`future/0188`).

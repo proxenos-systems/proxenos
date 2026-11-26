@@ -40,11 +40,12 @@ only cross-cutting rules.
 - Transport is iroh behind the `MeshTransport` seam — the `mesh` feature ON by
   default, runtime `[mesh]`-table-gated; the membership gate applies
   symmetrically (dial-side too); relays are self-hosted only.
-- iroh resolves from crates.io at a floor of `1.4.1` (upstream's path-open
-  dedup, n0-computer/iroh#4551; `docs/future/0121` A); no vendor, no exact
-  pin. Each iroh version move is a security review: the ignored spin repro
-  both ways (`discriminate-ignored`), the lock diffed by edges, and the
-  mixed-version interop matrix (`iroh-interop-matrix`).
+- iroh resolves from crates.io at a floor of `1.5.0` (upstream's path-open
+  dedup from 1.4.0, n0-computer/iroh#4551, `docs/future/0121` A; 1.5.0's
+  relay and noq fixes); no vendor, no exact pin. Each iroh version move is a
+  security review: the ignored spin repro both ways (`discriminate-ignored`),
+  the lock diffed by edges, and the mixed-version interop matrix
+  (`iroh-interop-matrix`).
 - The mesh endpoint resolves names through the system's nameservers only:
   iroh's public resolver fallback is off, and a system resolver failure is a
   resolution failure.
@@ -82,7 +83,8 @@ only cross-cutting rules.
   per source AT THE GATE (memo + tick-refilled budget, `suppressed` rolled up;
   a refused re-evaluate's row is bounded by its per-epoch latch instead).
 - The hosted multi-tenant relay is entitlement-gated (ADR 0028): paid voucher
-  AND verified-snapshot membership, NO exempt path; RAM-only, ZDR-green.
+  AND verified-snapshot membership, NO exempt path (QUIC address discovery on
+  UDP 7842 answers any prober and relays nothing); RAM-only, ZDR-green.
 - The seat boundary is ENFORCED at the mesh ingress (envelope-gated dispatch,
   `FleetPeer` attribution); the host listener gained nothing.
 - A FIRST bind on the Apple rail confirms liveness with the App Store Server

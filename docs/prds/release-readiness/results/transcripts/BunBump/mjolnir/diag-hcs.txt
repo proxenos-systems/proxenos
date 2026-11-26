@@ -1,0 +1,23 @@
+
+> C:\Users\Public\proxenos-bun-bump\hcs-stock.log.out:3:test native_windows_vm::live_hcs_exec_caller_stop ... FAILED
+> C:\Users\Public\proxenos-bun-bump\hcs-stock.log.out:4:test native_windows_vm::live_hcs_a_refused_connect_names_its_reason_with_no_pointer_and_no_file ... FAILED
+> C:\Users\Public\proxenos-bun-bump\hcs-stock.log.out:5:test native_windows_vm::vm_create_exec_destroy_round_trip ... FAILED
+> C:\Users\Public\proxenos-bun-bump\hcs-stock.log.out:6:test native_windows_vm::live_hcs_per_exec_wall_clock ... FAILED
+> C:\Users\Public\proxenos-bun-bump\hcs-stock.log.out:7:test native_windows_vm::live_hcs_vhdx_rootdisk_boot ... FAILED
+> C:\Users\Public\proxenos-bun-bump\hcs-stock.log.out:8:test native_windows_vm::vm_registry_create_exec_destroy_round_trip ... FAILED
+> C:\Users\Public\proxenos-bun-bump\hcs-stock.log.out:9:test native_windows_vm::live_hcs_workspace_share_roundtrip ... FAILED
+> C:\Users\Public\proxenos-bun-bump\hcs-stock.log.out:10:test native_windows_vm::live_hcs_share_semantics_matrix ... FAILED
+> C:\Users\Public\proxenos-bun-bump\hcs-stock.log.out:11:test native_windows_vm::live_hcs_ro_share_host_enforcement ... FAILED
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.out:12:
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.out:13:failures:
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.out:14:
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.out:15:failures:
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.out:16:    native_windows_vm::live_hcs_a_refused_connect_names_its_reason_with_no_pointer_and_no_file
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.out:17:    native_windows_vm::live_hcs_exec_caller_stop
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.out:18:    native_windows_vm::live_hcs_per_exec_wall_clock
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.out:19:    native_windows_vm::live_hcs_ro_share_host_enforcement
+> C:\Users\Public\proxenos-bun-bump\hcs-stock.log.out:26:test result: FAILED. 0 passed; 9 failed; 0 ignored; 0 measured; 49 filtered out; finished in 0.04s
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.out:27:
+
+
+

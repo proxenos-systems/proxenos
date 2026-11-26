@@ -3,7 +3,7 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
-> **Blocking:** None (the arbiter's default; not an operator ruling, and the operator may set it).
+> **Blocking:** None (the arbiter's default; not an operator ruling, and the operator may set it). (kept by rr-owed-bulk-1117-1)
 > **Filed:** 2026-11-16 — rr-join-r2, from #857's review (finding 1), on the arbiter's ruling; number assigned by proxenos-cf
 
 ## The gap
@@ -46,3 +46,5 @@ answer.
 - owed/release-readiness/t8/03, its dated note (#857).
 - #857's review, finding 1.
 - `tools/evidence/evidence.mjs` (`touched`).
+- owed/release-readiness/t9/74, whose Bounds say this item's first bullet is
+  its owed-item case; the two close together.

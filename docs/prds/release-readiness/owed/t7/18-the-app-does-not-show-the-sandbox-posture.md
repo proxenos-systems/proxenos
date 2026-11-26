@@ -2,6 +2,10 @@
 > **Status:** Owed
 > **Kind:** deferred-feature
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: A Linux AppImage user on Ubuntu 24.04+ who opts into the container tier
+> first learns of the AppArmor restriction from a failed create (`unavailable`, with the hint and
+> the fix), not from the app's status view. Nothing is admitted or refused differently. It needs a
+> wire field and a plan first (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-21 — release-readiness 0278 (the operator's ruling on who installs the AppArmor profile, paraphrased: ship the profile with the AppImage, and file the posture on the status read as owed)
 
 ## The gap

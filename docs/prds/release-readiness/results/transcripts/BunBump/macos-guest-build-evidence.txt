@@ -1,0 +1,12 @@
+build dir: .claude/worktrees/bun-bump/target/debug/build/proxenos-sandbox-62caceb17595bbfc (branch chore/bun-bump, gate full 2026-11-19)
+36:#8 resolve docker.io/oven/bun:1.4.4-debian@sha256:93d5032fe06d163427822dc1598f420363759bb18155c9cc90eb1be05a64a19e done
+71:#19 0.169 guest-trust-check: ok (node 24.22.1, bun 1.4.4)
+120:#6 resolve docker.io/oven/bun:1.4.4-debian@sha256:93d5032fe06d163427822dc1598f420363759bb18155c9cc90eb1be05a64a19e done
+
+archive sha256 (four build dirs, identical):
+6bb32b39e8c5c51f7a8ed2e8c3fbe3826c5d65fdd09f900d15685bce54e0743c  proxenos-sandbox-8ba6ec87927358a9/out/proxenos-macos-guest.tar.zst
+6bb32b39e8c5c51f7a8ed2e8c3fbe3826c5d65fdd09f900d15685bce54e0743c  proxenos-sandbox-e735d3784640a781/out/proxenos-macos-guest.tar.zst
+6bb32b39e8c5c51f7a8ed2e8c3fbe3826c5d65fdd09f900d15685bce54e0743c  proxenos-sandbox-a43b3c2ca4976a64/out/proxenos-macos-guest.tar.zst
+6bb32b39e8c5c51f7a8ed2e8c3fbe3826c5d65fdd09f900d15685bce54e0743c  proxenos-sandbox-62caceb17595bbfc/out/proxenos-macos-guest.tar.zst
+
+11-19 00:01:47 target/debug/build/proxenos-sandbox-62caceb17595bbfc/out/proxenos-macos-guest.tar.zst

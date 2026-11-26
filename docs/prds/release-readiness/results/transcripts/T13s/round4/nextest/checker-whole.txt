@@ -1,0 +1,12 @@
+prediction file nextest: sha256 6171849dbcc78b73c0b9092dbf61dc1ea503ba7d8dc9f74285721e221d9884eb
+table sha256 8413376e6810a874e6de7eb6b8821e546005d3a509afbb826d385585ae5fa68c; polarity discriminate; suite discriminate-package; head 7cc3d2ea85877c8bb5878a6b873bf092cf85ff40 (from --head)
+OK   row 1 ctl-caps-table 20261118-213251Z-97927-000000 violated
+OK   row 2 ctl-caps-snapshot 20261118-213303Z-98889-000000 violated
+OK   row 3 t13-11-A.table 20261118-213304Z-98949-000000 met
+OK   row 4 t13-11-C.table 20261118-213306Z-99048-000000 met
+OK   row 5 t13-11-D.table 20261118-213309Z-99155-000000 met
+OK   row 6 t13-11-J.snapshot 20261118-213311Z-99252-000000 met
+run ids unique: 6 of 6
+SKIPPED --base-file/--target-path: spliced-file hashes were NOT recomputed
+SKIPPED --splice-log: the splice log was NOT compared (patch name, exit, hash)
+TOTAL rows=6 ok=6 DIFF=0 skipped-checks=2 splice-rows-caught=4 of 4 (rows declared uncaught: 0)

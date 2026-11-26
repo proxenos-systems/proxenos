@@ -3,6 +3,9 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** later-phase
+> **Blocking:** None: Nothing for a user or tester: a fuzz instrument fault is counted as a
+> violation in panoptest's metrics instead of `instrument_error`; CI fails the step either way
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-03 — #800's `/review` round 1, finding 3; ruling rr-discriminate-doc-8 (b); number assigned by proxenos-cf
 
 ## The gap

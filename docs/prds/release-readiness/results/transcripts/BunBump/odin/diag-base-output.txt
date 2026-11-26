@@ -1,0 +1,3 @@
+-rw-r--r--. 1 dustin dustin 1788 Nov 19 11:05 /home/dustin/fleet/proxenos-bun-bump/tree-ad9a6a9a/target/debug/build/proxenos-sandbox-386df044cd8fb384/output
+43310b7690f3d7f91a6b32240dea111f532aad95c7e6a4bb166608f98da48f61  /home/dustin/fleet/proxenos-bun-bump/tree-ad9a6a9a/target/debug/build/proxenos-sandbox-386df044cd8fb384/output
+3:cargo:rerun-if-changed=/var/home/dustin/fleet/proxenos-bun-bump/tree-ad9a6a9a/assets/guest-trust-check.sh

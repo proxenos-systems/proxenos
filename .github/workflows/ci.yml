@@ -2722,6 +2722,11 @@ jobs:
         # each shipped build's, so it can only over-report. `--target all`
         # covers the Windows-only edges; `-e features,normal` is the shipped
         # graph, not dev-deps.
+        # The same graph must not enable iroh-relay's `test-utils` either
+        # (ruling rr-relay-qad-client-1): it carries
+        # `CaTlsConfig::insecure_skip_verify`, a client that accepts any
+        # relay certificate. proxenos-agora turns it on for its QAD round-trip
+        # test, from dev-deps only.
         run: |
           set -euo pipefail
           # Capture, then grep: `if cargo tree | grep` reads grep's status, so
@@ -2732,6 +2737,10 @@ jobs:
             echo "::error::a shipped binary's graph enables a test-seams feature (W28)"; exit 1
           fi
           echo "test-seams guard holds: no shipped binary's graph enables test-seams."
+          if grep -F 'iroh-relay feature "test-utils"' <<<"$deps"; then
+            echo "::error::a shipped binary's graph enables iroh-relay's test-utils (rr-relay-qad-client-1)"; exit 1
+          fi
+          echo "test-utils guard holds: no shipped binary's graph enables iroh-relay's test-utils."
       - name: cargo-deny license + sources + bans gate
         # Every dependency must be redistributable under an AGPL-3.0-only
         # outbound (allow-list in deny.toml), and every dependency must
@@ -3143,6 +3152,17 @@ jobs:
         run: python3 .claude/hooks/running-script-guard.py --test
       - name: orphan-process-report self-test
         run: python3 .claude/hooks/orphan-process-report.py --test
+      - name: compact-handoff self-test
+        run: python3 .claude/hooks/compact-handoff.py --test
+      # /flushcompact's guard decides whether a queued compaction may drop the
+      # context; a guard that wrongly passes loses state silently. Its two
+      # decisions run here; the engine wiring needs `claude plugin test`,
+      # which this runner lacks (run locally, .agents/README.md).
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+      - name: flushcompact guard decisions (bun test)
+        run: bun test ./.claude/hooks/flushcompact-guard.test.ts
       - name: Codex guard adapter and shared skill discovery
         run: python3 .codex/hooks/test_pre_tool_use.py
       - name: Codex installed-parser comparison (reports SKIP without a native binary)

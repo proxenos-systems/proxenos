@@ -2,6 +2,8 @@
 > **Status:** Owed
 > **Kind:** deferred-feature
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: A harness home that fills its fixed 8 GiB image gets ENOSPC, and the
+> only remedy is deleting the image; the measured home is about 600 MB (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-19 — the harness-image design session (unattended builder; operator rulings relayed by the coordinator)
 
 ## The gap

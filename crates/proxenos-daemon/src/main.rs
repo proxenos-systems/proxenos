@@ -58,6 +58,8 @@ mod fleet;
 // MeshInferenceDialer impl over the supervisor (the outbound divert).
 #[cfg(feature = "mesh")]
 mod inference;
+#[cfg(feature = "mesh")]
+mod join;
 // byzantion/1.3: the `[mesh]` table → supervisor-config conversion. Wiring
 // only; the supervisor itself lives in proxenos-mesh (behind its `mesh`
 // feature). The `MeshFileConfig` TYPES stay unconditional in `config` so a
@@ -173,6 +175,80 @@ impl Drop for BoundedShutdown {
     }
 }
 
+/// Run one `proxd <step>` (the join ceremony's machine side) to completion.
+/// `node_name` is the `--node-name` / `PROXENOS_NODE_NAME` override, which
+/// `identity` proposes as the daemon's first start would pin it.
+#[cfg(feature = "mesh")]
+fn run_ceremony_step(
+    command: &cli::Command,
+    state_dir: &std::path::Path,
+    node_name: Option<&str>,
+) -> anyhow::Result<()> {
+    let mut out = std::io::stdout().lock();
+    match command {
+        cli::Command::Identity => join::identity(state_dir, node_name, &mut out),
+        cli::Command::Join {
+            inputs,
+            root_fingerprint,
+        } => {
+            let inputs: Vec<join::Input<'_>> = inputs
+                .iter()
+                .map(|path| {
+                    if path.as_os_str() == "-" {
+                        join::Input::Stdin
+                    } else {
+                        join::Input::File(path)
+                    }
+                })
+                .collect();
+            join::join(
+                state_dir,
+                &inputs,
+                root_fingerprint.as_deref(),
+                &mut std::io::stdin().lock(),
+                &mut join::terminal_prompt,
+                &mut out,
+            )
+        }
+        cli::Command::Leave => join::leave(state_dir, &mut out),
+    }
+}
+
+/// A build without the mesh has no join ceremony: refuse the step by name.
+#[cfg(not(feature = "mesh"))]
+fn run_ceremony_step(
+    command: &cli::Command,
+    _state_dir: &std::path::Path,
+    _node_name: Option<&str>,
+) -> anyhow::Result<()> {
+    // The step as the CLI spells it, never its Debug form.
+    let step = match command {
+        cli::Command::Identity => "identity",
+        cli::Command::Join { .. } => "join",
+        cli::Command::Leave => "leave",
+    };
+    anyhow::bail!("`proxd {step}` needs the mesh, which this build was compiled without")
+}
+
+/// The context for a failed [`proxenos_store::EarlyLock::acquire`]: who may
+/// hold it, what to do, and the older-daemon caveat (a proxd built before the
+/// lock does not take it).
+fn busy_or_lock_failure(state_dir: &std::path::Path) -> String {
+    // The lock file's own path, so a parent the account cannot write (the
+    // one new way a start can fail, rr-join-j2-plan-1) names where it looked.
+    let lock = proxenos_store::early_lock_path(state_dir)
+        .map(|p| format!(" ({})", p.display()))
+        .unwrap_or_default();
+    format!(
+        "could not take the state directory's lock{lock} for {}: if it is busy, another \
+         proxd, `proxd join` or `proxd leave` is using this state directory; stop it first. A \
+         proxd built before this lock does not take it: stop such a daemon before running a \
+         newer one, a join or a leave, and keep it stopped. If the cause below is a permission \
+         error, the account must be able to create that file beside the state directory",
+        state_dir.display()
+    )
+}
+
 async fn daemon_main() -> anyhow::Result<()> {
     // Parse to `ArgMatches` first (not the `Args::parse()` shortcut) so the
     // config layer can see each value's *source* — a flag/env value wins
@@ -189,6 +265,26 @@ async fn daemon_main() -> anyhow::Result<()> {
         Some(p) => p.clone(),
         None => proxenos_store::default_state_dir().context("resolve default state dir")?,
     };
+
+    // A join-ceremony step runs INSTEAD of the daemon: it takes its own
+    // exclusion (or, for `identity` with nothing to change, none) and never
+    // reaches the config layer, the store or a listener below.
+    if let Some(command) = &args.command {
+        return run_ceremony_step(command, &state_dir, args.node_name.as_deref());
+    }
+
+    // The join ceremony's base contract (choice E1; its form "P",
+    // rr-join-j2-plan-1): daemon startup, `proxd join` and `proxd leave`
+    // share ONE exclusion over the state directory, and startup takes it
+    // HERE — before its first config or trust read and before anything in the
+    // state directory is created, chmodded or (Windows) adopted. It is held for
+    // the daemon's life inside the store (`Store::open_prepared` below), so
+    // there is no gap at store open. Busy refuses with nothing changed.
+    // Everything after it is as before (rr-join-j2-startorder-1): the
+    // config layer and its refusals run under the held lock, and the state
+    // directory's preparation stays inside the store open.
+    let early_lock = proxenos_store::EarlyLock::acquire(&state_dir)
+        .map_err(|e| anyhow::Error::new(e).context(busy_or_lock_failure(&state_dir)))?;
 
     // Layer the config file under the parsed flag/env values. A malformed
     // (or unknown-key) file fails startup here, before tracing is up, so
@@ -340,7 +436,7 @@ async fn daemon_main() -> anyhow::Result<()> {
     #[cfg(not(unix))]
     let approval_helpers = approval::Helpers::default();
 
-    let store = Store::open(&state_dir)
+    let store = Store::open_prepared(early_lock)
         .await
         .with_context(|| format!("open store at {}", state_dir.display()))?;
 
@@ -2851,6 +2947,56 @@ mod main_rs_code_tests {
         );
     }
 
+    /// The join ceremony's base contract (E1, form "P", rr-join-j2-plan-1):
+    /// daemon startup takes the early lock FIRST — before `config.toml` is
+    /// read and before anything that reads or changes state (the store and
+    /// its preparation, the node-name pin) — and the store is opened ON that
+    /// lock, so it is held for the daemon's life with no release at store
+    /// open (rr-join-j2-startorder-1: the rest of the order is unchanged). A
+    /// ceremony step returns before the daemon's lock: it takes its own.
+    #[test]
+    fn main_takes_the_early_lock_before_any_state_read_or_change() {
+        let main = super::main_rs_code();
+        let body = &main[main.find("async fn daemon_main()").expect("main")..];
+        // daemon_main's own body only (it ends at the first column-0 brace),
+        // so this test's needles further down the file do not count.
+        let body = &body[..body.find("\n}\n").expect("daemon_main closes")];
+        let at = |needle: &str| {
+            body.find(needle)
+                .unwrap_or_else(|| panic!("daemon_main lacks `{needle}`"))
+        };
+        let step = at("return run_ceremony_step(command, &state_dir, args.node_name.as_deref());");
+        let lock = at("let early_lock = proxenos_store::EarlyLock::acquire(&state_dir)");
+        assert!(
+            step < lock,
+            "a ceremony step leaves before the daemon's lock"
+        );
+        let config = at("config::load(&state_dir)");
+        let store = at("let store = Store::open_prepared(early_lock)");
+        let pin = at("node::resolve_and_pin_node_name(");
+        assert!(lock < config && config < store);
+        assert!(
+            !body.contains("prepare_state_dir"),
+            "the state dir is prepared inside the store open, not before the config read"
+        );
+        assert!(store < pin);
+        assert_eq!(
+            body.matches("EarlyLock::acquire(").count(),
+            1,
+            "one early lock"
+        );
+        assert!(
+            !body.contains(concat!("Store::open", "(&")),
+            "the store opens only on the early lock"
+        );
+        // Nothing reads or writes under the state dir before the lock but
+        // the state dir's own resolution: no path joined onto it.
+        assert!(
+            !body[..lock].contains("state_dir.join("),
+            "a state-dir path is used before the early lock"
+        );
+    }
+
     /// Astra review A8-02, the pre-check and #676 round 1, on every lane:
     /// main checks the grant set's custody once, after the store opens and
     /// BEFORE the first task is spawned (a refusal leaves nothing to drain),
@@ -2873,7 +3019,7 @@ mod main_rs_code_tests {
             "(&grant_settings.set_path).await?;"
         );
         assert_eq!(code.matches(check_call).count(), 1, "checked once");
-        let opened = at("let store = Store::open(&state_dir)", 0);
+        let opened = at("let store = Store::open_prepared(early_lock)", 0);
         let gated = at("if mesh_file.is_some() {", opened);
         let check = at(check_call, gated);
         assert!(opened < gated && gated < check, "after the store opens");
@@ -3369,7 +3515,9 @@ mod nofile_tests {
             body[..raise].ends_with("#[cfg(target_os = \"macos\")]"),
             "the raise is gated to macOS"
         );
-        let store = body.find("Store::open(").expect("main opens the store");
+        let store = body
+            .find("Store::open_prepared(")
+            .expect("main opens the store");
         let bind = body
             .find("Listener::bind(")
             .expect("main binds the IPC listener");
@@ -3391,7 +3539,9 @@ mod nofile_tests {
             body[..ensure].ends_with("#[cfg(target_os = \"linux\")]"),
             "the call is gated to Linux"
         );
-        let store = body.find("Store::open(").expect("main opens the store");
+        let store = body
+            .find("Store::open_prepared(")
+            .expect("main opens the store");
         let line = body
             .find("approval::log_startup(")
             .expect("main logs the approval startup line");
@@ -3437,7 +3587,9 @@ mod host_pipe_tests {
         let pipe = body
             .find("let pipe = std::path::Path::new(&pipe_name);")
             .expect("the checked name is the daemon's pipe name");
-        let store = body.find("Store::open(").expect("main opens the store");
+        let store = body
+            .find("Store::open_prepared(")
+            .expect("main opens the store");
         let bind = body
             .find("Listener::bind_pipe(pipe_name)")
             .expect("main binds the host pipe");

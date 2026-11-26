@@ -5,7 +5,7 @@
 > **Owed-because:** later-phase
 > **Blocking:** No. Planned AFTER the release work, nothing built before public release (the
 > operator's word, rr-signed-names-when-1, 2026-11-14).
-> **Filed:** 2026-11-14 — proxenos-cf, on the operator's rulings rr-signed-names-when-1,
+> **Filed:** 2026-11-15 — proxenos-cf, on the operator's rulings rr-signed-names-when-1,
 > rr-signed-names-rename-1 and rr-signed-names-holder-1 (relayed by rr-arbiter-session), from
 > the coordinator-roles design's part 3 survey; number assigned by proxenos-cf
 

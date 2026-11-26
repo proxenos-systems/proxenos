@@ -3,6 +3,9 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
+> **Blocking:** after 1.0: A keyed local backend whose credential is refused answers the "retry
+> shortly" 503, so a client waits out a fault no retry clears; the item's own Bounds record this
+> as accepted for the release (the operator, 2026-10-29) (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-29 — rr-endpoint-503 (future/0194), the PR's local pre-check (a keyed local backend's credential failure answers the backend-down 503); filed owed per the operator's ruling of 2026-10-29 (option (c) of rr-endpoint-503-5); number reserved by proxenos-cf
 
 ## The gap

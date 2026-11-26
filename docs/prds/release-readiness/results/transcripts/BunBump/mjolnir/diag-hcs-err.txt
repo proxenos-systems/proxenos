@@ -1,0 +1,42 @@
+
+Algorithm       Hash                                                                   Path                            
+---------       ----                                                                   ----                            
+SHA256          649572D9FF433962A32439B1E1E23B3909906F4E5E74469E40D7F6B98C4F65D3       C:\Users\Public\proxenos-bun-...
+
+> C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:4:thread 'native_windows_vm::vm_create_exec_destroy_round_trip' (49596) panicked at crates\proxenos-sandbox\tests\integration\native_windows_vm.rs:131:47:
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:5:called `Result::unwrap()` on an `Err` value: Custody { path: "C:\\Users\\Public\\proxenos-bun-bump\\tmp\\.tmpkNFfZq", found: "it is owned by BUILTIN\\Administrators (S-1-5-32-544)", account: "S-1-5-21-720390108-2935705586-3133287330-1000" }
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:6:note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:7:
+> C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:8:thread 'native_windows_vm::live_hcs_a_refused_connect_names_its_reason_with_no_pointer_and_no_file' (13432) panicked at crates\proxenos-sandbox\tests\integration\native_windows_vm.rs:131:47:
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:9:called `Result::unwrap()` on an `Err` value: Custody { path: "C:\\Users\\Public\\proxenos-bun-bump\\tmp\\.tmpHsqVmc", found: "it is owned by BUILTIN\\Administrators (S-1-5-32-544)", account: "S-1-5-21-720390108-2935705586-3133287330-1000" }
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:10:
+> C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:11:thread 'native_windows_vm::live_hcs_exec_caller_stop' (48624) panicked at crates\proxenos-sandbox\tests\integration\native_windows_vm.rs:131:47:
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:12:called `Result::unwrap()` on an `Err` value: Custody { path: "C:\\Users\\Public\\proxenos-bun-bump\\tmp\\.tmpOXS3GK", found: "it is owned by BUILTIN\\Administrators (S-1-5-32-544)", account: "S-1-5-21-720390108-2935705586-3133287330-1000" }
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:13:
+> C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:14:thread 'native_windows_vm::live_hcs_per_exec_wall_clock' (44704) panicked at crates\proxenos-sandbox\tests\integration\native_windows_vm.rs:131:47:
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:15:called `Result::unwrap()` on an `Err` value: Custody { path: "C:\\Users\\Public\\proxenos-bun-bump\\tmp\\.tmpMpoy1V", found: "it is owned by BUILTIN\\Administrators (S-1-5-32-544)", account: "S-1-5-21-720390108-2935705586-3133287330-1000" }
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:16:
+> C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:17:thread 'native_windows_vm::live_hcs_vhdx_rootdisk_boot' (51180) panicked at crates\proxenos-sandbox\tests\integration\native_windows_vm.rs:131:47:
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:18:called `Result::unwrap()` on an `Err` value: Custody { path: "C:\\Users\\Public\\proxenos-bun-bump\\tmp\\.tmpA83Ik7", found: "it is owned by BUILTIN\\Administrators (S-1-5-32-544)", account: "S-1-5-21-720390108-2935705586-3133287330-1000" }
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:19:
+> C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:20:thread 'native_windows_vm::vm_registry_create_exec_destroy_round_trip' (48596) panicked at crates\proxenos-sandbox\tests\integration\native_windows_vm.rs:131:47:
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:21:called `Result::unwrap()` on an `Err` value: Custody { path: "C:\\Users\\Public\\proxenos-bun-bump\\tmp\\.tmpswQsOE", found: "it is owned by BUILTIN\\Administrators (S-1-5-32-544)", account: "S-1-5-21-720390108-2935705586-3133287330-1000" }
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:22:HCS-9P: icacls (OI)(CI)M granted to S-1-5-83-0 on C:\Users\Public\proxenos-bun-bump\tmp\.tmp0CmrtU
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:23:HCS-9P: icacls (OI)(CI)M granted to S-1-5-83-0 on C:\Users\Public\proxenos-bun-bump\tmp\.tmpPdnvhC
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:24:
+> C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:25:thread 'native_windows_vm::live_hcs_workspace_share_roundtrip' (39272) panicked at crates\proxenos-sandbox\tests\integration\native_windows_vm.rs:131:47:
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:26:called `Result::unwrap()` on an `Err` value: Custody { path: "C:\\Users\\Public\\proxenos-bun-bump\\tmp\\.tmprhO5OZ", found: "it is owned by BUILTIN\\Administrators (S-1-5-32-544)", account: "S-1-5-21-720390108-2935705586-3133287330-1000" }
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:27:HCS-9P: icacls (OI)(CI)M granted to S-1-5-83-0 on C:\Users\Public\proxenos-bun-bump\tmp\.tmpnbowlI
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:28:
+> C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:29:thread 'native_windows_vm::live_hcs_share_semantics_matrix' (37064) panicked at crates\proxenos-sandbox\tests\integration\native_windows_vm.rs:131:47:
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:30:called `Result::unwrap()` on an `Err` value: Custody { path: "C:\\Users\\Public\\proxenos-bun-bump\\tmp\\.tmpzDikKq", found: "it is owned by BUILTIN\\Administrators (S-1-5-32-544)", account: "S-1-5-21-720390108-2935705586-3133287330-1000" }
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:31:HCS-9P: icacls (OI)(CI)M granted to S-1-5-83-0 on C:\Users\Public\proxenos-bun-bump\tmp\.tmpVNi0Qe
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:32:
+> C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:33:thread 'native_windows_vm::live_hcs_ro_share_host_enforcement' (46836) panicked at crates\proxenos-sandbox\tests\integration\native_windows_vm.rs:131:47:
+  C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:34:called `Result::unwrap()` on an `Err` value: Custody { path: "C:\\Users\\Public\\proxenos-bun-bump\\tmp\\.tmpXnCDiJ", found: "it is owned by BUILTIN\\Administrators (S-1-5-32-544)", account: "S-1-5-21-720390108-2935705586-3133287330-1000" }
+> C:\Users\Public\proxenos-bun-bump\hcs-stock.log.err:35:error: test failed, to rerun pass `-p proxenos-sandbox --test integration`
+
+
+
+
+

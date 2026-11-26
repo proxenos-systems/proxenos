@@ -1,0 +1,103 @@
+START 2026-11-17 16:08:40 PST head 024850cbf1668655c44e17f4d3e847180e78a39b load { 5.21 7.99 7.55 }
+B42 1.4.2+744846f84  B44 1.4.4+38afee6c8
+== A. bundled roots per donor (network none)
+-- docker.io/oven/bun:1.4.2-debian@sha256:4f6e31d1a54d6a3dd312daef655fc998101b5043d52e12592ac293ef04b9bc73
+version 1.4.2 roots 121
+40f6af0346a99aa1cd1d555a4e9cce62c7f9634603ee406615833dc8c8d00367 C=IN, OU=emSign PKI, O=eMudhra Technologies Limited, CN=emSign Root CA - G1
+86a1ecba089c4a8d3bbe2734c612ba341d813e043cf9e8a862cd5c57a36bbe6b C=IN, OU=emSign PKI, O=eMudhra Technologies Limited, CN=emSign ECC Root CA - G3
+125609aa301da0a249b97a8239cb6a34216f44dcac9f3954b14292f2e8c8608f C=US, OU=emSign PKI, O=eMudhra Inc, CN=emSign Root CA - C1
+bc4d809b15189d78db3e1d8cf4f9726a795da1643ca5f1358e1ddb0edc0d7eb3 C=US, OU=emSign PKI, O=eMudhra Inc, CN=emSign ECC Root CA - C3
+rc=0
+-- docker.io/oven/bun:1.4.4-debian@sha256:93d5032fe06d163427822dc1598f420363759bb18155c9cc90eb1be05a64a19e
+version 1.4.4 roots 118
+40f6af0346a99aa1cd1d555a4e9cce62c7f9634603ee406615833dc8c8d00367 C=IN, OU=emSign PKI, O=eMudhra Technologies Limited, CN=emSign Root CA - G1
+rc=0
+== B. trust check rows (old/new donor x current/proposed check)
+-- row donor=42 check=cur sha256(check)=9a3a6ab5a176d3403ab3184ddc9d6aef843e1b02f01dbb3d1c9a0af21fffdcb6 2026-11-17 16:08:40 PST
+ERROR: failed to build: failed to solve: failed to read dockerfile: open Dockerfile: no such file or directory
+row donor=42 check=cur build_rc=1
+-- row donor=42 check=prop sha256(check)=15af34dc0926008024627db8932973c84f341132434b7edbe6827db828129e85 2026-11-17 16:08:40 PST
+ERROR: failed to build: failed to solve: failed to read dockerfile: open Dockerfile: no such file or directory
+row donor=42 check=prop build_rc=1
+-- row donor=44 check=cur sha256(check)=9a3a6ab5a176d3403ab3184ddc9d6aef843e1b02f01dbb3d1c9a0af21fffdcb6 2026-11-17 16:08:40 PST
+ERROR: failed to build: failed to solve: failed to read dockerfile: open Dockerfile: no such file or directory
+row donor=44 check=cur build_rc=1
+-- row donor=44 check=prop sha256(check)=15af34dc0926008024627db8932973c84f341132434b7edbe6827db828129e85 2026-11-17 16:08:41 PST
+ERROR: failed to build: failed to solve: failed to read dockerfile: open Dockerfile: no such file or directory
+row donor=44 check=prop build_rc=1
+== C. frozen lockfile (fresh copies of app/'s tracked files)
+bun.lock at head af50f8cb5f769d7d9ad5b6a53c3a8c3f680bec8bdcbc052e23760a575aef8914
+bun 42 frozen install rc=0
+bun 42 lock after af50f8cb5f769d7d9ad5b6a53c3a8c3f680bec8bdcbc052e23760a575aef8914
+bun 42: byte-unchanged
++ marked@18.1.1
+
+75 packages installed [59.00ms]
+bun 44 frozen install rc=0
+bun 44 lock after af50f8cb5f769d7d9ad5b6a53c3a8c3f680bec8bdcbc052e23760a575aef8914
+bun 44: byte-unchanged
++ marked@18.1.1
+
+75 packages installed [36.00ms]
+== D. autofix-table.sh
+table bun 42 rc=0
+table bun 42 PASS rows: 46
+all rows passed
+table bun 44 rc=0
+table bun 44 PASS rows: 46
+all rows passed
+== E. bun audit fix vs minimumReleaseAge (pre-#706 lock 5d5793ca, gate 60 d = 5184000 s)
+2026-11-17 16:08:43 PST bun 42 audit fix
+bun 42 audit fix rc=1
+  ^ dompurify 3.4.16 -> 3.4.17 (newer than --minimum-release-age)
+  ^ vite 8.2.1 -> 8.2.4 (newer than --minimum-release-age)
+bun 42 changed entries: 21
+> @oxc-project/types @oxc-project/types@0.150.0
+> @rolldown/binding-android-arm-eabi @rolldown/binding-android-arm-eabi@1.2.9
+> @rolldown/binding-android-arm64 @rolldown/binding-android-arm64@1.2.9
+> @rolldown/binding-darwin-arm64 @rolldown/binding-darwin-arm64@1.2.9
+> @rolldown/binding-darwin-x64 @rolldown/binding-darwin-x64@1.2.9
+> @rolldown/binding-freebsd-x64 @rolldown/binding-freebsd-x64@1.2.9
+> @rolldown/binding-linux-arm-gnueabihf @rolldown/binding-linux-arm-gnueabihf@1.2.9
+> @rolldown/binding-linux-arm64-gnu @rolldown/binding-linux-arm64-gnu@1.2.9
+> @rolldown/binding-linux-arm64-musl @rolldown/binding-linux-arm64-musl@1.2.9
+> @rolldown/binding-linux-ppc64-gnu @rolldown/binding-linux-ppc64-gnu@1.2.9
+> @rolldown/binding-linux-s390x-gnu @rolldown/binding-linux-s390x-gnu@1.2.9
+> @rolldown/binding-linux-x64-gnu @rolldown/binding-linux-x64-gnu@1.2.9
+> @rolldown/binding-linux-x64-musl @rolldown/binding-linux-x64-musl@1.2.9
+> @rolldown/binding-openharmony-arm64 @rolldown/binding-openharmony-arm64@1.2.9
+> @rolldown/binding-win32-arm64-msvc @rolldown/binding-win32-arm64-msvc@1.2.9
+> @rolldown/binding-win32-x64-msvc @rolldown/binding-win32-x64-msvc@1.2.9
+> dompurify dompurify@3.4.17
+> picomatch picomatch@4.0.7
+> rolldown rolldown@1.2.9
+> tinyglobby/picomatch picomatch@4.0.5
+> vite vite@8.2.4
+2026-11-17 16:08:46 PST bun 44 audit fix
+bun 44 audit fix rc=1
+  ^ dompurify 3.4.16 -> 3.4.17 (newer than --minimum-release-age)
+  ^ vite 8.2.1 -> 8.2.4 (newer than --minimum-release-age)
+bun 44 changed entries: 21
+> @oxc-project/types @oxc-project/types@0.150.0
+> @rolldown/binding-android-arm-eabi @rolldown/binding-android-arm-eabi@1.2.9
+> @rolldown/binding-android-arm64 @rolldown/binding-android-arm64@1.2.9
+> @rolldown/binding-darwin-arm64 @rolldown/binding-darwin-arm64@1.2.9
+> @rolldown/binding-darwin-x64 @rolldown/binding-darwin-x64@1.2.9
+> @rolldown/binding-freebsd-x64 @rolldown/binding-freebsd-x64@1.2.9
+> @rolldown/binding-linux-arm-gnueabihf @rolldown/binding-linux-arm-gnueabihf@1.2.9
+> @rolldown/binding-linux-arm64-gnu @rolldown/binding-linux-arm64-gnu@1.2.9
+> @rolldown/binding-linux-arm64-musl @rolldown/binding-linux-arm64-musl@1.2.9
+> @rolldown/binding-linux-ppc64-gnu @rolldown/binding-linux-ppc64-gnu@1.2.9
+> @rolldown/binding-linux-s390x-gnu @rolldown/binding-linux-s390x-gnu@1.2.9
+> @rolldown/binding-linux-x64-gnu @rolldown/binding-linux-x64-gnu@1.2.9
+> @rolldown/binding-linux-x64-musl @rolldown/binding-linux-x64-musl@1.2.9
+> @rolldown/binding-openharmony-arm64 @rolldown/binding-openharmony-arm64@1.2.9
+> @rolldown/binding-win32-arm64-msvc @rolldown/binding-win32-arm64-msvc@1.2.9
+> @rolldown/binding-win32-x64-msvc @rolldown/binding-win32-x64-msvc@1.2.9
+> dompurify dompurify@3.4.17
+> picomatch picomatch@4.0.7
+> rolldown rolldown@1.2.9
+> tinyglobby/picomatch picomatch@4.0.5
+> vite vite@8.2.4
+E: 1.4.2 and 1.4.4 deltas IDENTICAL
+END 2026-11-17 16:08:48 PST

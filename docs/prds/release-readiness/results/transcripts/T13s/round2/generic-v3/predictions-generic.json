@@ -1,0 +1,112 @@
+{
+ "note": "Generic-parser suite (ci-gate-table, expect = pass), run at commit 9 5ff63cf77326d264a444a0fab3bcd3c564dcfc64 (the three local-dmg rows: the known-lines table; the script's pointer comment) in a clean detached tree, with run_batch-v2.py: read row by row. The control passes (exit 0, all three local-dmg rows PASS); each splice fails (exit 1) on exactly the rows named. The rows and expectations are generic-v2's; the patches are regenerated against commit 9's script (blob 064ead8f).",
+ "rows": {
+  "ctl-cigate-9": {
+   "suite": "ci-gate-table",
+   "kind": "control",
+   "verdict": "met",
+   "tool_exit": 0,
+   "last_line": "ok: 0 failing row(s)"
+  },
+  "t13-99-Sa.gate": {
+   "suite": "ci-gate-table",
+   "kind": "splice",
+   "patch": "t13-99-Sa.patch",
+   "verdict": "violated",
+   "tool_exit": 1,
+   "fail_rows": [
+    "local-dmg-refuses-an-unpinned-bun-before-any-bun-step"
+   ],
+   "last_line": "FAILED: 1 failing row(s)"
+  },
+  "t13-99-Sb.bare": {
+   "suite": "ci-gate-table",
+   "kind": "splice",
+   "patch": "t13-99-Sb.patch",
+   "verdict": "violated",
+   "tool_exit": 1,
+   "fail_rows": [
+    "local-dmg-reaches-the-package-manager-only-by-its-known-lines"
+   ],
+   "last_line": "FAILED: 1 failing row(s)"
+  },
+  "t13-99-Sc.arm": {
+   "suite": "ci-gate-table",
+   "kind": "splice",
+   "patch": "t13-99-Sc.patch",
+   "verdict": "violated",
+   "tool_exit": 1,
+   "fail_rows": [
+    "local-dmg-a-failed-install-stops-the-build"
+   ],
+   "last_line": "FAILED: 1 failing row(s)"
+  },
+  "t13-99-Sd.false": {
+   "suite": "ci-gate-table",
+   "kind": "splice",
+   "patch": "t13-99-Sd.patch",
+   "verdict": "violated",
+   "tool_exit": 1,
+   "fail_rows": [
+    "local-dmg-reaches-the-package-manager-only-by-its-known-lines"
+   ],
+   "last_line": "FAILED: 1 failing row(s)"
+  },
+  "t13-99-Se.bunx": {
+   "suite": "ci-gate-table",
+   "kind": "splice",
+   "patch": "t13-99-Se.patch",
+   "verdict": "violated",
+   "tool_exit": 1,
+   "fail_rows": [
+    "local-dmg-refuses-an-unpinned-bun-before-any-bun-step",
+    "local-dmg-reaches-the-package-manager-only-by-its-known-lines"
+   ],
+   "last_line": "FAILED: 2 failing row(s)"
+  },
+  "t13-99-Sf.short": {
+   "suite": "ci-gate-table",
+   "kind": "splice",
+   "patch": "t13-99-Sf.patch",
+   "verdict": "violated",
+   "tool_exit": 1,
+   "fail_rows": [
+    "local-dmg-reaches-the-package-manager-only-by-its-known-lines"
+   ],
+   "last_line": "FAILED: 1 failing row(s)"
+  },
+  "t13-99-Sg.path": {
+   "suite": "ci-gate-table",
+   "kind": "splice",
+   "patch": "t13-99-Sg.patch",
+   "verdict": "violated",
+   "tool_exit": 1,
+   "fail_rows": [
+    "local-dmg-reaches-the-package-manager-only-by-its-known-lines"
+   ],
+   "last_line": "FAILED: 1 failing row(s)"
+  },
+  "t13-99-Sh.var": {
+   "suite": "ci-gate-table",
+   "kind": "splice",
+   "patch": "t13-99-Sh.patch",
+   "verdict": "violated",
+   "tool_exit": 1,
+   "fail_rows": [
+    "local-dmg-reaches-the-package-manager-only-by-its-known-lines"
+   ],
+   "last_line": "FAILED: 1 failing row(s)"
+  },
+  "t13-99-Si.update": {
+   "suite": "ci-gate-table",
+   "kind": "splice",
+   "patch": "t13-99-Si.patch",
+   "verdict": "violated",
+   "tool_exit": 1,
+   "fail_rows": [
+    "local-dmg-reaches-the-package-manager-only-by-its-known-lines"
+   ],
+   "last_line": "FAILED: 1 failing row(s)"
+  }
+ }
+}

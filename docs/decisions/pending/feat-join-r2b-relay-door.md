@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-join-r2b-replan2-1 | 2026-11-26 | Arbiter: the relay door's branch takes main by merge commits, now and again as the cert-lapse warning, seat-refusal and stoa changes land; the record section that conflicts with main keeps both sides, the door's block in close-date order. [§](#rr-join-r2b-replan2-1--the-door-branch-takes-main-by-merge-commits) |
 | rr-door-rule8-bound-1 | 2026-11-17 | Operator: the door's held memory is bounded by rebuilding its endpoint; a rebuild drains submissions in flight, each getting the one refusal; the trigger and size are proposed with measurements, and nothing is built yet. [§](#rr-door-rule8-bound-1--the-doors-memory-is-bounded-by-a-rebuild) |
 | rr-door-starvation-odin-result-1 | 2026-11-17 | Arbiter: the odin starvation run stays INCONCLUSIVE in the record, as its frozen reading says; no re-run that night, and the next run changes the instrument. [§](#rr-door-starvation-odin-result-1--the-odin-starvation-run-stays-inconclusive) |
 | rr-iroh-0121-update-1 | 2026-11-17 | Operator: the upstream iroh note gains a third part for a refused remote that stays registered, stated as located but not yet attributed, cross-linked with the relay item. [§](#rr-iroh-0121-update-1--the-iroh-note-gains-a-third-part) |
@@ -19,6 +20,16 @@
 | rr-door-debug-defer-1 | 2026-11-17 | Operator: the door's debug lines name the endpoint and the slot only; the source address on them, where they go, the switch and their retention are deferred to owed t9/53. [§](#rr-door-debug-defer-1--debug-lines-name-the-endpoint-and-the-slot-only) |
 | rr-door-cap-setting-1 | 2026-11-17 | Operator: the per-source cap is a relay setting of its own, separate from the door's table, with its own off, changeable without a new build. [§](#rr-door-cap-setting-1--the-per-source-cap-is-its-own-relay-setting) |
 | rr-door-approve-1 | 2026-11-17 | Operator: the join ceremony's relay door (plan 2) is approved as behaviour in form 2b, the door under its own key. [§](#rr-door-approve-1--the-relay-door-approved-as-behaviour-form-2b) |
+
+### rr-join-r2b-replan2-1 — the door branch takes main by merge commits
+
+- **Date:** 2026-11-26
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The relay door's branch is behind main, and three open changes (the relay certificate-lapse warning, seat-refusal and stoa) touch the same files. How does the branch take them, and how is the one conflict in the release-readiness close texts resolved?
+- **Decision:** By merge commits, not a rebase: main first, then main again after each of the three lands, the certificate-lapse warning first. The close-text conflict keeps both sides whole, with the door's block placed by its close date among the others.
+- **Why:** A merge keeps the pushed history, which is never rewritten, and the close texts already run by date.
+- **Supersedes:** none
 
 ### rr-door-rule8-bound-1 — the door's memory is bounded by a rebuild
 
