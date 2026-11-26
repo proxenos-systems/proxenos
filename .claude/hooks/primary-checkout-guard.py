@@ -44,10 +44,15 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 ESCAPE = "PROXENOS_ALLOW_PRIMARY_EDIT"
-GIT_TIMEOUT = 5
+# One budget for every git call a check makes, below settings.json's 10 s hook
+# timeout: past it the harness cancels the hook and the edit goes through, so
+# the guard fails open on its own path first.
+GIT_BUDGET = 8.0
+_deadline = None
 
 
 def git_env():
@@ -57,8 +62,11 @@ def git_env():
 
 
 def git(cwd, *args, git_bin="git"):
+    left = GIT_BUDGET if _deadline is None else _deadline - time.monotonic()
+    if left <= 0:
+        raise subprocess.TimeoutExpired([git_bin, *args], 0)
     return subprocess.run([git_bin, "-C", cwd, *args], capture_output=True, text=True,
-                          timeout=GIT_TIMEOUT, env=git_env())
+                          timeout=left, env=git_env())
 
 
 def target_path(hook_input):
@@ -79,6 +87,8 @@ def own_common_dir(git_bin="git"):
 def check(hook_input, env=None, git_bin="git", home=None):
     """The refusal text, or None to let the edit through. `home` is the git
     common dir of the repository the guard protects (default: its own)."""
+    global _deadline
+    _deadline = time.monotonic() + GIT_BUDGET
     env = os.environ if env is None else env
     if hook_input.get("tool_name") not in EDIT_TOOLS:
         return None
@@ -108,7 +118,7 @@ def check(hook_input, env=None, git_bin="git", home=None):
         if branch.returncode != 0 or branch.stdout.strip() != "main":
             return None
         rel = os.path.relpath(os.path.realpath(path), os.path.realpath(top))
-        if rel.startswith(".."):
+        if rel == ".." or rel.startswith(".." + os.sep):
             return None
         tracked = git(top, "ls-files", "--error-unmatch", "--", rel, git_bin=git_bin)
         if tracked.returncode == 0:
@@ -242,6 +252,29 @@ def run_tests():
                guard({"tool_name": "Bash", "tool_input": {"command": "sed -i x " + tracked}}, none) is None)
         report("no tool_name (allow)", guard({"tool_input": {"file_path": tracked}}, none) is None)
         report("no path (allow)", guard({"tool_name": "Edit", "tool_input": {}}, none) is None)
+        dotted = os.path.join(primary, "..notes.md")
+        with open(dotted, "w") as f:
+            f.write("x\n")
+        r = guard(edit(dotted, "Write"), none)
+        report("primary on main, a new top-level file named `..notes.md` (deny)",
+               r is not None and "a new file git does not ignore" in r, r or "")
+        os.remove(dotted)
+        slow = os.path.join(root, "slow-git")
+        with open(slow, "w") as f:
+            # One process, so the timeout's kill ends it and no child holds the pipe.
+            f.write("#!/usr/bin/env python3\nimport os, sys, time\ntime.sleep(0.4)\n"
+                    "os.execvp('git', ['git'] + sys.argv[1:])\n")
+        os.chmod(slow, 0o755)
+        global GIT_BUDGET
+        saved_budget, GIT_BUDGET = GIT_BUDGET, 1.0
+        try:
+            began = time.monotonic()
+            r = guard(edit(tracked), none, git_bin=slow)
+            took = time.monotonic() - began
+        finally:
+            GIT_BUDGET = saved_budget
+        report("primary on main, a slow git past the whole check's budget (allow: fail open, in budget)",
+               r is None and took < 1.5, "took {:.2f} s, {}".format(took, r))
 
         g(primary, "switch", "-q", "-c", "side")
         r = guard(edit(tracked), none)

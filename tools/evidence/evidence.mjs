@@ -898,7 +898,7 @@ export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
           if (!after) { cover = t; break; }
           late ??= `changed after its Re-verified trailer at ${t.commit.slice(0, 8)} (${after})`;
         }
-        hits.push({ record, pin: name, file: pin.file, start: pin.start, end: pin.end, why: late ?? why, cover });
+        hits.push({ record, pin: name, file: pin.file, start: pin.start, end: pin.end, why: cover ? why : (late ?? why), cover });
       }
     }
   }
@@ -1552,7 +1552,7 @@ ${extra}`;
       for (const [change, message] of steps) commit(change, message);
       after();
       const t = touched({ ...opts, base, head: head() });
-      const got = { failed: t.hits.filter((h) => !h.cover).map((h) => h.pin).join(","), covered: t.hits.filter((h) => h.cover).map((h) => h.pin).join(","), advisory: t.advisory.map((a) => a.files.join(",")).join(";"), refused: String(t.refused.length) };
+      const got = { failed: t.hits.filter((h) => !h.cover).map((h) => h.pin).join(","), covered: t.hits.filter((h) => h.cover).map((h) => h.pin).join(","), advisory: t.advisory.map((a) => a.files.join(",")).join(";"), refused: String(t.refused.length), late: String(t.hits.some((h) => h.cover && h.why.startsWith("changed after"))) };
       for (const [k, v] of Object.entries(want)) if (got[k] !== v) throw new Error(`self-test: touched, ${label}: ${k} is ${JSON.stringify(got[k])}, expected ${JSON.stringify(v)} (${JSON.stringify(got)})`);
       cases += 1;
     };
@@ -1606,6 +1606,8 @@ ${extra}`;
     seq("a change, a trailer, a change, a second trailer", [[weaken, `weaken\n\n${splice}`], [again, `again\n\n${splice}`]], { failed: "", covered: "the_pinned_case" });
     seq("a later change answered by a record-wide ruling after it", [[weaken, `weaken\n\n${splice}`], [again, "again"], [() => {}, "ruled\n\nRe-verified: T1.1 — operator ruling 2026-11-26"]], { failed: "", covered: "the_pinned_case" });
     seq("a later change reverted before the tip", [[weaken, `weaken\n\n${splice}`], [again, "again"], [weaken, "back"]], { failed: "", covered: "the_pinned_case" });
+    // The newer trailer sees the revert as a later change; the older one covers, and a covered hit keeps its own reason.
+    seq("a second trailer, then a revert: covered by the first, with no late reason", [[weaken, `weaken\n\n${splice}`], [again, `again\n\n${splice}`], [weaken, "back"]], { failed: "", covered: "the_pinned_case", late: "false" });
     // Main moves under the branch and is merged in: main's change to another
     // line of the pin is main's; a line the merge itself writes is the branch's.
     const liveSplice = "Re-verified: T1.1 live_case — mechanical: the helper's literal is spelled differently; the assertions are unchanged";
