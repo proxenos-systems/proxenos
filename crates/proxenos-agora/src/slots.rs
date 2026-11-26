@@ -2750,5 +2750,53 @@ mod tests {
             );
             assert!(ticks <= 2, "reclaimed only after {ticks} ticks");
         }
+
+        /// The publish path's read of owed t9/47's mark (`install_by`): the
+        /// same bound as the door's intake above, driven by a member's
+        /// publish. A tick inside the first publish's decision marks the
+        /// slot; the second publish then refuses before it takes the lock,
+        /// so the tick runs on its own and reclaims the slot.
+        #[test]
+        fn a_slot_held_busy_by_publishes_is_reclaimed_within_two_ticks() {
+            let reg = Arc::new(registry());
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
+            prunable(&slot);
+            let mut ticks = 0;
+            for epoch in 2..=3 {
+                if slot.detached() {
+                    break;
+                }
+                ticks += 1;
+                let (pruner, ran) = (reg.clone(), Arc::new(AtomicBool::new(false)));
+                let ran_inside = ran.clone();
+                once(&slot, Stage::InDecision, move || {
+                    let pruner = pruner.clone();
+                    off_thread(move || pruner.prune(NOW));
+                    ran_inside.store(true, Ordering::Release);
+                });
+                let bytes = snap(&root, epoch, &[(sub, SUB, until), (other, OTHER, until)]);
+                let _ = slot.install_by(
+                    Intake::Offer {
+                        bytes: &bytes,
+                        source: IngestSource::Publish,
+                    },
+                    Some(other),
+                    T0,
+                );
+                slot.state.set_stage_hook(None);
+                if !ran.load(Ordering::Acquire) {
+                    // The publish took no decision: the tick runs on its own.
+                    reg.prune(NOW);
+                }
+            }
+            assert!(
+                slot.detached(),
+                "a slot held busy by publishes at every tick was never reclaimed"
+            );
+            assert!(ticks <= 2, "reclaimed only after {ticks} ticks");
+        }
     }
 }
