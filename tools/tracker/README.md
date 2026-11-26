@@ -144,11 +144,12 @@ each path keeps its own filing. History is read in git's date order, so no
 commit is read before its parents. Two known limits (`owed/release-readiness/t9/85`): a path
 added on two lines of history takes the add the walk reads first, after git's
 history simplification, which may not be the oldest by author date, so such an
-item is flagged and its Filed date is set by hand; and deletes are not read, so
-a rename onto a deleted item's path, from a file with no filing of its own,
-takes the deleted item's filing. The check reads the full history, so a shallow
-clone or a tree without git is a finding, never a pass; `index`, `sync` and
-`triage` do not read it.
+item is flagged, and until t9/85 is fixed the finding clears only by writing the
+date of the add the walk read, which is not the item's oldest add; and deletes
+are not read, so a rename onto a deleted item's path, from a file with no filing
+of its own, takes the deleted item's filing. The check reads the full history,
+so a shallow clone or a tree without git is a finding, never a pass; `index`,
+`sync` and `triage` do not read it.
 
 Each dir has a `README.md`:
 

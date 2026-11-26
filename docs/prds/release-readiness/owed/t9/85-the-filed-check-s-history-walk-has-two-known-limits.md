@@ -23,8 +23,9 @@ that is not its oldest add.
    always the oldest by author date, the date the lint compares: git's history simplification
    can leave out a merged-in line whose only `docs/prds` change equals the other side's, and
    `--date-order` orders parallel lines by commit date, so a rebased add with an old author date
-   can lose to a newer-authored one. The lint then flags an item whose Filed date is right; its
-   date is set by hand.
+   can lose to a newer-authored one. The lint then flags an item whose Filed date is right, and
+   until this item is fixed the finding clears only by writing the date of the add the walk read,
+   which is not the item's oldest add.
 
 ## Bounds
 
@@ -41,4 +42,8 @@ against the wrong commit: it flags a right Filed date and accepts that commit's 
   lint's "no commit adds this item's file" finding can never clear. Or limit the target fallback
   to a rename the walk has already seen for that target.
 - For 2: `git log --full-history`, so every line is walked (it changes what every history read
-  walks); or take the minimum author date over all of a path's adds, not the first one read.
+  walks); or take the minimum author date over all of a path's adds, not the first one read; or
+  an exception route, a recorded list of items whose Filed date the lint accepts against its
+  finding. A list was once ruled out: rr-hook-lints-filed-fix-1 declined a grandfather list for
+  the 17 Filed dates corrected when the lint was added, as a permanent exception for the lint to
+  carry.
