@@ -1,5 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-arb165-answered-1 | 2026-11-26 | Operator: owed t9/94 stays open after the probe-record PR lands, and the review-probe job is rerun 20 times after that PR merges; the item closes when the batch ends green or a red's record is read. [§](#rr-arb165-answered-1--twenty-review-probe-reruns-after-the-probe-record-pr-merges) |
+| rr-arb155-answered-1 | 2026-11-26 | Operator: one CI rerun of the failed review-probe job on PR #882, at the same head; a green rerun lifts #882's hold and the missing probe transcript is filed as an owed item; a red keeps the hold, and a Linux run with the transcript kept comes to them as the next step. [§](#rr-arb155-answered-1--one-ci-rerun-of-882s-review-probe) |
 | rr-flip-delete-runs-1 | 2026-11-26 | Operator: before the repository is made public, every workflow run is deleted with its logs and artifacts, not only the review workflow's, after the runs are backed up to a private repository. [§](#rr-flip-delete-runs-1--every-workflow-run-is-deleted-before-the-go-public-flip) |
 | rr-home-path-owed-1 | 2026-11-26 | Operator, as the arbiter records it: the Mac's home directory path already in committed files on `main` is filed as one owed item and nothing is cleaned now; the item states the exposure, that most files are closed records whose clean-up is a record revision, that a broader pattern is unsorted, and two ends, neither chosen; its Blocking line is the operator's to set at filing. [§](#rr-home-path-owed-1--the-home-path-already-on-main-is-an-owed-item) |
 | rr-tooling-guard-reach-1 | 2026-11-26 | Arbiter: the primary-checkout guard and the git hooks reach a checkout only through what that checkout holds: a session loads its project hooks from the checkout it runs in, and every worktree runs the primary checkout's git hooks through the shared `core.hooksPath`; the PR body states both reaches, and the second is owed t9/92. [§](#rr-tooling-guard-reach-1--the-guards-and-the-git-hooks-reach-is-stated-and-owed) |
@@ -179,4 +181,24 @@
 - **Question:** The go-public flip step in `docs/release-engineering-followups.md` deleted only the review workflow's logs before the visibility switch, because those runs wrote full review transcripts into their logs. Does the same step cover the repository's other workflow runs?
 - **Decision:** Yes. Before the switch, every workflow run is deleted, with its logs and artifacts, after the runs are backed up to a private repository. The review transcripts' own reason and the step's timing, in the same window as the scrub commit, are unchanged. The deletion is the operator's act at the switch; nothing is deleted before it.
 - **Why:** The arbiter's proposal, which the operator accepted: making the repository public exposes all its retained run history (90 days), and the ordinary CI logs come from the project's own runners.
+- **Supersedes:** none
+
+### rr-arb155-answered-1 — one CI rerun of #882's review-probe
+
+- **Date:** 2026-11-26
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** On PR #882, CI's review-probe printed two deny probes as allowed, while local runs from main and from #882's head printed every probe as expected, so the red was neither reproduced nor explained. Hold #882 until it is explained, lift the hold now, or rerun the failed job once?
+- **Decision:** The orchestrator reruns the failed job once at the same head. If it is green, the hold lifts, #882 proceeds, and the missing probe transcript is filed as an owed item so that the next red can be read. If it is red again, the hold stays, and a Linux run with the transcript kept comes to the operator as the next step.
+- **Why:** The operator picked the recommended option and gave no reason of their own. They were told first that a green rerun means #882 proceeds with one unexplained red on a security probe behind it.
+- **Supersedes:** none
+
+### rr-arb165-answered-1 — twenty review-probe reruns after the probe-record PR merges
+
+- **Date:** 2026-11-26
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The probe-record PR prints a record only for a failed probe, so a green run leaves #882's first red unexplained, and the PR would close owed t9/94. Two questions went to the operator: whether the review-probe job is rerun 20 times, 10 times or not at all after the PR merges; and where the open question lives: t9/94 kept open, a separate owed item, or the ledger row only.
+- **Decision:** t9/94 does not close when the probe-record PR lands. Its close gains a second condition: the rerun batch ended green, or a red's record was read. The review-probe job is rerun 20 times after the probe-record PR merges. Twenty green runs close the question as not reproduced in 20 runs, with the count stated. The arbiter's term on top: a red stops the batch and its record is read.
+- **Why:** The operator picked the recommended option for t9/94. On the reruns they asked first how long the batch would take, and chose 20 once told that one rerun takes about a minute.
 - **Supersedes:** none

@@ -190,7 +190,7 @@
 
 **[93](./93-the-macs-home-directory-path-is-in-committed-files-on-main.md)** the Mac's home directory path is in committed files on main — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/94: unfiled -->
+**[94](./94-the-review-probe-ci-job-keeps-no-transcript-so-a-red-cannot-be-read.md)** the review-probe CI job keeps no transcript, so a red cannot be read — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/95: unfiled -->
 
