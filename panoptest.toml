@@ -208,6 +208,13 @@ expect = "pass"
 timeout = "5m"
 description = "scripts/ci-gate-table.py: ci.yml's ci-gate verdict and preflight against fixtures, the workflow's structural pins, and release.yml's release path (the nine signing secrets read only in `desktop-release` jobs, which cannot write the Release; one secret-less job writes it, as a draft; every `signer sign` passes --app-version; tauri.conf.json requires a signed version). Run from the repo root. CI runs the same script (agent-hooks); this registers it for splice proofs"
 
+[suite.private-address-self-test]
+cmd = ["python3", "-I", "scripts/check-private-addresses.py", "--test"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "scripts/check-private-addresses.py's fixture rows: the private and denylisted literals each mode refuses, the marker, the redacted output, the allow-list pin, and `--diff` input that is not a git diff, an empty input included, refused as nothing checked. CI runs the same command (agent-hooks); this registers it for splice proofs"
+
 [suite.git-guard-self-test]
 cmd = ["python3", ".claude/hooks/git-destructive-guard.py", "--test"]
 parser = "generic"

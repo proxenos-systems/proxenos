@@ -1,5 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-tooling-t1363-1 | 2026-11-26 | Operator: the PR that fixes the address check's empty-input pass marks owed t13/63 Fixed with its close text. Arbiter: fixing it needed no new operator word, since rr-addr-check-1 decided only that #821 would not carry the fix. [§](#rr-tooling-t1363-1--the-address-check-fix-marks-owed-t1363-fixed) |
+| rr-seat-refusal-push-refused-1 | 2026-11-26 | Arbiter: an unpushed commit the pre-push address check refuses is remade by amend, not fixed forward; and the check's `--diff` refuses input with no `diff --git` header, an empty input included, as nothing checked, while the pre-push hook skips a pushed range that changes no file, with a line saying so. [§](#rr-seat-refusal-push-refused-1--the-address-checks-diff-mode-refuses-an-empty-input) |
 | rr-tooling-merge-read-1 | 2026-11-26 | Arbiter: in `touched`, a merge after a pin's trailer is read by its own resolution only when every parent but the first is on the base; any other merge, a side branch's, is read as a plain change from its first parent. [§](#rr-tooling-merge-read-1--touched-reads-a-merge-by-its-own-resolution-only-when-it-merges-the-base) |
 | rr-tooling-plan-2 | 2026-11-26 | Operator: approved by name the evidence README's `touched` rule sentence, under which a trailer re-verifies a pin only from a commit at or after the last commit that changes it; the primary-checkout guard is built as proposed; the CLAUDE.md commit-message bullet becomes two bullets, the approved sentences word for word. [§](#rr-tooling-plan-2--the-touched-rule-sentence-the-primary-checkout-guard-and-the-two-commit-message-bullets) |
 | rr-tooling-plan-1 | 2026-11-26 | Arbiter: the tooling lane's plan proceeds: a `Re-verified:` trailer covers a pin's changes in its own commit and the commits before it, a merge is read as rr-tooling-merge-read-1 says, and future/0314 stays a separate item. [§](#rr-tooling-plan-1--a-trailer-covers-a-pins-changes-up-to-its-own-commit) |
@@ -32,4 +34,24 @@
 - **Question:** `evidence.mjs touched` passed a pin once any matching `Re-verified:` trailer sat in the range, so a later commit's change to an already-signed pin went unflagged. What counts as covered, and does future/0314 (a renamed pin loses its guard) fold in?
 - **Decision:** A trailer covers a pin's changes in its own commit and the commits before it; a change in a later commit needs a trailer at or after that commit. Merges are read as rr-tooling-merge-read-1 says. The merged PRs and open branches the stricter check would flag are reported in the PR and none is acted on. future/0314 stays a separate item.
 - **Why:** A trailer is written for the change in front of it; a later change to the same pin was never re-verified.
+- **Supersedes:** none
+
+### rr-seat-refusal-push-refused-1 — the address check's diff mode refuses an empty input
+
+- **Date:** 2026-11-26
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** `scripts/check-private-addresses.py --diff` exited 0 on an empty stdin, so a run with nothing piped in read as a clean check, and a push was later refused on a literal that run never saw. How is the refused commit handled, and how is the check fixed, given that the pre-push hook can pipe a legitimately empty diff (a range that changes no file)?
+- **Decision:** The commit the check refused, never pushed, is remade by amend without the literal, not fixed forward. The script refuses `--diff` input with no `diff --git` header, the empty input included, with its existing "nothing was checked" line. The pre-push hook checks each range first and, where no file changed, prints that there is nothing to check and skips the lint. Self-test and table rows pin both. The PR that carries the fix marks owed/release-readiness/t13/63 Fixed (rr-tooling-t1363-1).
+- **Why:** An exit code from a check that read nothing must not read as a pass.
+- **Supersedes:** none
+
+### rr-tooling-t1363-1 — the address-check fix marks owed t13/63 Fixed
+
+- **Date:** 2026-11-26
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Owed t13/63 (the address check's `--diff` mode passes empty input; Gate RELEASE) was owed, not fixed, by operator ruling rr-addr-check-1 on #821. The PR that now fixes the gap: does it mark the item Fixed, a fate the close triage otherwise sets?
+- **Decision:** The PR marks owed t13/63 Fixed with its close text (what shipped, the deviation from the item's candidate, the pins proved to discriminate, and each caller the item names said checked or not). The arbiter's part: fixing the gap needed no new operator word, since rr-addr-check-1 decided only that #821 would not carry the fix.
+- **Why:** The operator picked the recommended option and gave no reason. The arbiter's reason, which they accepted: the record matches the code the day it merges.
 - **Supersedes:** none

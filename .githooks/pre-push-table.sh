@@ -37,6 +37,7 @@
 #  15. a private literal added to an allow-listed file → passes (CI pins it)
 #  16. a clean file, the commit MESSAGE carries a literal → blocked
 #  17. that commit already on origin/main, a new clean one on top → passes
+#  21. a push of an empty commit (no file changed)    → passes, said as nothing to check
 #
 # And the avf lane, on the Darwin/arm64 shims with a FAKE scripts/gate.sh
 # (gate.sh avf itself takes the mac-dev lock: scripts/gate-avf-lock-table.sh):
@@ -194,6 +195,10 @@ old="$(g rev-parse HEAD)"
 g update-ref refs/remotes/origin/main "$old"   # as if that commit had landed
 row "17 the same message, already on origin/main → passes" 0 "$(run_hook "$(put "ok" b.txt)")"
 g update-ref -d refs/remotes/origin/main
+g checkout -q -b a21 "$base"
+row "21 a push of an empty commit → passes" 0 "$(g commit -q --allow-empty -m "empty"; run_hook "$(g rev-parse HEAD)")"
+row "21 … said as nothing to check" yes \
+  "$(grep -q 'no file changed, nothing to check' "$root/out" && echo yes || echo no)"
 
 # --- the avf lane: the launchd stamp current, so only win and avf run.
 g checkout -q -b avf "$base"
@@ -219,5 +224,5 @@ g checkout -q main
 # Nothing left behind: every temporary worktree was removed.
 [[ "$(g worktree list | wc -l | tr -d ' ')" == 1 ]] || { echo "FAIL a temporary worktree was left registered"; g worktree list; fail=1; }
 
-((fail == 0)) && echo "pre-push-table: OK (21 rows)"
+((fail == 0)) && echo "pre-push-table: OK (22 rows)"
 exit "$fail"
