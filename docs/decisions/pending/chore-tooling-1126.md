@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-tooling-guard-scope-1 | 2026-11-26 | Arbiter: the primary-checkout guard refuses only in the repository it is installed in (the file's checkout shares the hook's own git common dir); an edit in any other repository, a symlink into one included, passes. [§](#rr-tooling-guard-scope-1--the-primary-checkout-guard-judges-only-its-own-repository) |
 | rr-tooling-t1363-1 | 2026-11-26 | Operator: the PR that fixes the address check's empty-input pass marks owed t13/63 Fixed with its close text. Arbiter: fixing it needed no new operator word, since rr-addr-check-1 decided only that #821 would not carry the fix. [§](#rr-tooling-t1363-1--the-address-check-fix-marks-owed-t1363-fixed) |
 | rr-seat-refusal-push-refused-1 | 2026-11-26 | Arbiter: an unpushed commit the pre-push address check refuses is remade by amend, not fixed forward; and the check's `--diff` refuses input with no `diff --git` header, an empty input included, as nothing checked, while the pre-push hook skips a pushed range that changes no file, with a line saying so. [§](#rr-seat-refusal-push-refused-1--the-address-checks-diff-mode-refuses-an-empty-input) |
 | rr-tooling-merge-read-1 | 2026-11-26 | Arbiter: in `touched`, a merge after a pin's trailer is read by its own resolution only when every parent but the first is on the base; any other merge, a side branch's, is read as a plain change from its first parent. [§](#rr-tooling-merge-read-1--touched-reads-a-merge-by-its-own-resolution-only-when-it-merges-the-base) |
@@ -54,4 +55,14 @@
 - **Question:** Owed t13/63 (the address check's `--diff` mode passes empty input; Gate RELEASE) was owed, not fixed, by operator ruling rr-addr-check-1 on #821. The PR that now fixes the gap: does it mark the item Fixed, a fate the close triage otherwise sets?
 - **Decision:** The PR marks owed t13/63 Fixed with its close text (what shipped, the deviation from the item's candidate, the pins proved to discriminate, and each caller the item names said checked or not). The arbiter's part: fixing the gap needed no new operator word, since rr-addr-check-1 decided only that #821 would not carry the fix.
 - **Why:** The operator picked the recommended option and gave no reason. The arbiter's reason, which they accepted: the record matches the code the day it merges.
+- **Supersedes:** none
+
+### rr-tooling-guard-scope-1 — the primary-checkout guard judges only its own repository
+
+- **Date:** 2026-11-26
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The guard as first built judged the target file's own checkout in any repository, so a Write into a session's memory folder, a symlink into another repository whose primary is on `main`, was refused. Which repositories does it judge?
+- **Decision:** Only the repository the hook is installed in: a file whose checkout does not share the hook's own git common dir passes, a symlink into another repository included. Self-test rows pin both cases.
+- **Why:** The guard protects this repository's primary; a refusal elsewhere would block every session's memory writes.
 - **Supersedes:** none
