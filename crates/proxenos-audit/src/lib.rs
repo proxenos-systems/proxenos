@@ -2261,11 +2261,14 @@ mod tests {
     /// The retired-kind rule (docs/architecture/invariants.md, Audit &
     /// identity), mechanically: a RETIRED kind stays registered and counted,
     /// so rows that carry it still decode, and no code path writes it. A row
-    /// is written from a constructed payload, so the guard refuses any
-    /// construction of a retired payload type anywhere under `crates/`, tests
-    /// included; decoding one (`::decode`) stays allowed. Only this file names
-    /// the types, for their `impl AuditPayload`. A source-shape guard like the
-    /// one above: it fails at authoring time, never at runtime.
+    /// is written from a payload of the retired type, and a type can be built
+    /// without its name beside a brace (an alias, an annotated
+    /// `Default::default()`), so the guard refuses any line under `crates/`,
+    /// tests included, that NAMES a retired payload type, unless the line
+    /// decodes it (`<Type>::decode`). A decoder names the type on its decode
+    /// line, never through an import. Only this file names the types otherwise,
+    /// for their `impl AuditPayload`. A source-shape guard like the one above:
+    /// it fails at authoring time, never at runtime.
     #[test]
     fn retired_audit_kinds_are_never_constructed() {
         // (payload type, kind, the type that replaced it)
@@ -2291,9 +2294,9 @@ mod tests {
         let mut stack = vec![std::path::PathBuf::from(&crates_dir)];
         let mut scanned = 0_usize;
         let mut offenders: Vec<String> = Vec::new();
-        // Each replacement must be found constructed by the same needle shape,
-        // or the needles no longer match how a payload is built and the guard
-        // would pass on nothing.
+        // Each replacement must be found built (`<Type> {`) under crates/: the
+        // scan then provably reaches the code that writes these rows, so a scan
+        // that stopped reaching it fails rather than passing on nothing.
         let mut replacements_seen = vec![false; RETIRED.len()];
         while let Some(dir) = stack.pop() {
             let entries =
@@ -2319,12 +2322,12 @@ mod tests {
                         if line.contains(&format!("{replacement} {{")) {
                             replacements_seen[i] = true;
                         }
-                        let constructs = line.contains(&format!("{retired} {{"))
-                            || line.contains(&format!("{retired}::default("));
-                        if constructs {
+                        let names =
+                            line.contains(retired) && !line.contains(&format!("{retired}::decode"));
+                        if names {
                             offenders.push(format!(
-                                "{}:{}: constructs {retired}, the RETIRED {kind}; build \
-                                 {replacement}",
+                                "{}:{}: names {retired}, the RETIRED {kind}, outside a \
+                                 decode; use {replacement}",
                                 path.display(),
                                 lineno + 1,
                             ));
@@ -2340,8 +2343,8 @@ mod tests {
         for (seen, (_, _, replacement)) in replacements_seen.iter().zip(RETIRED) {
             assert!(
                 seen,
-                "no `{replacement} {{` construction found under crates/: the guard's \
-                 needle shape no longer matches how a payload is built"
+                "no `{replacement} {{` construction found under crates/: the scan no \
+                 longer reaches the code that writes these rows"
             );
         }
         assert!(
