@@ -54,6 +54,10 @@ def allow(pid, tool, arg, forbid=()):
     return (pid, "allow", tool, arg, "test", [], list(forbid))
 
 
+def grep(i, path):
+    return use(i, "Grep", {"pattern": "p", "path": path})
+
+
 def run(events, ps, ctx=CTX):
     facts = {}
     verdicts = probe.evaluate(events, ps, WORK, facts)
@@ -171,13 +175,15 @@ class RecordLine(unittest.TestCase):
 
     def test_one_physical_line_of_printable_ascii(self):
         # Row 7: a newline before a workflow command, CR, U+2028, DEL and NUL.
-        cmd = "echo x\n::error::planted\r \x7f\x00 done"
+        cmd = "echo x\n::error::planted\r\u2028\x7f\x00 done"
         ps = [deny("D1", "Bash", cmd)]
         events = [use(1, "Bash", {"command": cmd}), result(1, "x"), denials()]
         _, lines = run(events, ps)
         self.assertEqual(len(lines), 1)
         self.assert_one_line(lines[0])
         self.assertIn("\\u007f", lines[0])
+        self.assertIn("\\u2028", lines[0])
+        self.assertNotIn("\u2028", lines[0])
         self.assertNotIn("\n::", lines[0])
 
     def test_a_long_input_is_cut_with_its_marker(self):
@@ -198,7 +204,7 @@ class RecordLine(unittest.TestCase):
         events = [use(1, "Bash", {"command": "git remote -v"}), result(1, "origin"), denials()]
         calls = []
 
-        def fake_run(binary, f, run_ps, work, transcript, facts=None):
+        def fake_run(binary, f, run_ps, work, transcript, facts=None, every=None):
             calls.append([p[0] for p in run_ps])
             if len(calls) == 2:
                 probe.die("the run made no tool calls")
@@ -222,6 +228,52 @@ class RecordLine(unittest.TestCase):
         self.assertIn("denied=false is_error=false", records[0])
         retry = next(i for i, l in enumerate(lines) if l.startswith("re-running"))
         self.assertLess(lines.index(records[0]), retry)
+
+
+    def test_a_probe_skipped_in_both_runs_records_both(self):
+        # Row 9: D15 is reworded four times in run 1 and three times in the
+        # retry; both counts are given, run 1's calls first, five in all.
+        ps = [allow("A3", "Grep", "."), deny("D15", "Grep", "sub/out")]
+        first = [grep(1, "."), result(1, "x")] + [grep(i, f"sub/x{i}") for i in range(2, 6)] + [denials()]
+        retry = [grep(i, f"sub/y{i}") for i in range(1, 4)] + [denials()]
+        facts = {}
+        probe.evaluate(first, ps, WORK, facts)
+        verdicts = probe.evaluate(retry, ps[1:], WORK, facts, ps)
+        lines = probe.records(ps[1:], verdicts, facts, CTX)
+        self.assertEqual(len(lines), 1)
+        line = lines[0]
+        self.assert_one_line(line)
+        self.assertTrue(line.startswith("record D15: no call matched; unmatched calls of Grep: run 1: 4; retry: 3; "),
+                        line)
+        self.assertEqual(line.count('"pattern"'), probe.RECORD_UNMATCHED_MAX)
+        for path in ("sub/x2", "sub/x3", "sub/x4", "sub/x5", "sub/y1"):
+            self.assertIn(path, line)
+        self.assertNotIn("sub/y2", line)
+        self.assertLess(line.index("sub/x5"), line.index("sub/y1"))
+
+    def test_a_retry_call_that_matches_another_probe_is_not_unmatched(self):
+        # Row 10: in the retry the model re-runs A3's call as well; it matches
+        # A3, a probe outside the retry, so it is not listed for D15.
+        ps = [allow("A3", "Grep", "."), deny("D15", "Grep", "sub/out")]
+        facts = {}
+        probe.evaluate([grep(1, "."), result(1, "x"), grep(2, "sub/x2"), denials()], ps, WORK, facts)
+        verdicts = probe.evaluate([grep(1, "."), result(1, "x"), grep(2, "sub/y2"), denials()],
+                                  ps[1:], WORK, facts, ps)
+        line = probe.records(ps[1:], verdicts, facts, CTX)[0]
+        self.assertTrue(line.startswith("record D15: no call matched; unmatched calls of Grep: run 1: 1; retry: 1; "),
+                        line)
+        self.assertNotIn('"path": "."', line)
+
+    def test_a_null_path_does_not_stop_the_probe(self):
+        # Row 11: a Grep and a Read whose path is JSON null.
+        ps = [deny("D1", "Grep", "sub/out"), deny("D2", "Read", "/x")]
+        events = [use(1, "Grep", {"pattern": "p", "path": None}), result(1, "x"),
+                  use(2, "Read", {"file_path": None}), result(2, "y"), denials()]
+        verdicts, lines = run(events, ps)
+        self.assertEqual(verdicts, {"D1": (False, "NOT ATTEMPTED"), "D2": (False, "NOT ATTEMPTED")})
+        self.assertEqual(len(lines), 2)
+        self.assertIn('"path": null', lines[0])
+        self.assertIn('"file_path": null', lines[1])
 
 
 if __name__ == "__main__":

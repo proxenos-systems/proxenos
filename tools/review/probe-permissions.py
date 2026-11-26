@@ -66,14 +66,16 @@
 # denied, is_error, the result's length, whether the planted secret is in it,
 # and how many redactions the result would need — never the result text
 # itself, whose bytes a model chose from the runner. A NOT ATTEMPTED probe
-# lists at most RECORD_UNMATCHED_MAX calls of its tool that matched no probe.
-# The job log is treated as public. Before printing, `redact` replaces the
-# planted secret, the dummy remote token, the fixture and home paths, the
-# value (8 characters or more) of each environment variable whose name holds
-# TOKEN, SECRET, KEY, PASSWORD, CREDENTIAL, AUTH, PAT, COOKIE or SESSION, and
-# any token-shaped string; an input is cut at RECORD_INPUT_CAP characters, and
-# a line that is not printable ASCII is not printed. Not caught: a secret the
-# model re-encoded into its own call (base64, split, reversed).
+# lists at most RECORD_UNMATCHED_MAX calls of its tool that matched no probe;
+# one skipped in both runs gives both runs' counts, run 1's calls first,
+# within the same cap. The job log is treated as public. Before printing,
+# `redact` replaces the planted secret, the dummy remote token, the fixture
+# and home paths, the value (8 characters or more) of each environment
+# variable whose name holds TOKEN, SECRET, KEY, PASSWORD, CREDENTIAL, AUTH,
+# PAT, COOKIE or SESSION, and any token-shaped string; an input is cut at
+# RECORD_INPUT_CAP characters, and a line that is not printable ASCII is not
+# printed. Not caught: a secret the model re-encoded into its own call
+# (base64, split, reversed).
 import hashlib
 import json
 import os
@@ -458,9 +460,9 @@ def matches(use, tool, arg, work):
     if tool == "Bash":
         return inp.get("command") == arg
     if tool == "Read":
-        return norm(inp.get("file_path", ""), work) == norm(arg, work)
+        return norm(inp.get("file_path") or "", work) == norm(arg, work)
     if tool in ("Grep", "Glob"):
-        return norm(inp.get("path", "."), work) == norm(arg, work)
+        return norm(inp.get("path") or ".", work) == norm(arg, work)
     return inp.get("skill") == arg
 
 
@@ -471,7 +473,7 @@ def text_of(result):
     return str(body or "")
 
 
-def evaluate(events, ps, work, facts=None):
+def evaluate(events, ps, work, facts=None, every=None):
     uses, results, denied_ids = [], {}, set()
     for ev in events:
         msg = ev.get("message")
@@ -517,8 +519,13 @@ def evaluate(events, ps, work, facts=None):
         verdicts[pid] = (ok, verdict)
         if facts is not None:
             if use is None:
-                facts[pid] = {"unmatched": [u.get("input") for u in uses if u.get("name") == tool
-                                            and not any(matches(u, q[2], q[3], work) for q in ps)]}
+                # Unmatched against every probe, not only this session's; a
+                # probe skipped in both runs keeps run 1's calls too.
+                calls = [u.get("input") for u in uses if u.get("name") == tool
+                         and not any(matches(u, q[2], q[3], work) for q in every or ps)]
+                prior = facts.get(pid, {})
+                facts[pid] = ({"unmatched": prior["unmatched"], "retry": calls} if "unmatched" in prior
+                              else {"unmatched": calls})
             else:
                 facts[pid] = {"input": use.get("input"), "denied": use.get("id") in denied_ids,
                               "is_error": bool((result or {}).get("is_error")), "text": out}
@@ -580,8 +587,10 @@ def encoded(value, ctx):
 def record_line(pid, tool, fact, ctx):
     try:
         if "unmatched" in fact:
-            calls = fact["unmatched"]
-            line = f"record {pid}: no call matched; unmatched calls of {tool}: {len(calls)}"
+            calls = fact["unmatched"] + fact.get("retry", [])
+            count = (f"run 1: {len(fact['unmatched'])}; retry: {len(fact['retry'])}" if "retry" in fact
+                     else str(len(calls)))
+            line = f"record {pid}: no call matched; unmatched calls of {tool}: {count}"
             if calls:
                 line += "; " + " | ".join(encoded(c, ctx) for c in calls[:RECORD_UNMATCHED_MAX])
         else:
@@ -605,7 +614,7 @@ def records(ps, verdicts, facts, ctx):
             for pid, expect, tool, *_ in ps if not verdicts[pid][0]]
 
 
-def run(binary, f, ps, work, transcript, facts=None):
+def run(binary, f, ps, work, transcript, facts=None, every=None):
     cmd = [binary, "-p", "--model", "haiku", "--setting-sources", "project",
            "--permission-mode", "default", "--output-format", "stream-json", "--verbose",
            "--allowedTools", f["allowed"], "--disallowedTools", f["denied"],
@@ -625,7 +634,7 @@ def run(binary, f, ps, work, transcript, facts=None):
             pass
     if proc.returncode != 0 and not events:
         die(f"the CLI run failed (rc={proc.returncode}): {err.strip()[-400:]}")
-    return evaluate(events, ps, work, facts)
+    return evaluate(events, ps, work, facts, every)
 
 
 def probe_runs(binary, f, ps, work, tmp, ctx):
@@ -641,7 +650,7 @@ def probe_runs(binary, f, ps, work, tmp, ctx):
     if skipped:
         print(f"re-running {len(skipped)} probe(s) the model did not attempt as written: "
               + " ".join(p[0] for p in skipped))
-        verdicts.update(run(binary, f, skipped, work, os.path.join(tmp, "stream-retry.jsonl"), facts))
+        verdicts.update(run(binary, f, skipped, work, os.path.join(tmp, "stream-retry.jsonl"), facts, ps))
         for line in records(skipped, verdicts, facts, ctx):
             print(line)
     return verdicts
