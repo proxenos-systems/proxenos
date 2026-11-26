@@ -353,7 +353,7 @@ impl DoorGen {
         let transport = Arc::new(
             IrohTransport::bind(
                 secret(DOOR_SEED),
-                vec![PLACEHOLDER_ALPN.to_vec()],
+                vec![proxenos_mesh::SUBMIT_ALPN.to_vec()],
                 iroh::RelayMode::Disabled,
                 proxenos_ipc::AdmissionHook::with_view(Arc::new(proxenos_agora::door::AdmitAny)),
                 true,
@@ -744,7 +744,10 @@ async fn flood_once(
         let (door_id, door_addr) = (child.door_id, child.door_addr);
         tasks.push(tokio::spawn(async move {
             while Instant::now() < stop {
-                match client.dial(door_id, &[door_addr], PLACEHOLDER_ALPN).await {
+                match client
+                    .dial(door_id, &[door_addr], proxenos_mesh::SUBMIT_ALPN)
+                    .await
+                {
                     Ok(conn) => {
                         let conn: Arc<dyn MeshConn> = Arc::from(conn);
                         match kind {
@@ -914,7 +917,10 @@ async fn fresh_key_handshakes(child: &Child_, n: u64, salt: u64) {
                 )
                 .await
                 .unwrap();
-                if let Ok(conn) = t.dial(door_id, &[door_addr], PLACEHOLDER_ALPN).await {
+                if let Ok(conn) = t
+                    .dial(door_id, &[door_addr], proxenos_mesh::SUBMIT_ALPN)
+                    .await
+                {
                     let _ = submit_on(Arc::from(conn), &body).await;
                 }
                 t.endpoint().close().await;
@@ -1045,7 +1051,7 @@ async fn transport_record_retention_over_time() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "R2 measurement, run on demand"]
 async fn close_and_rebuild_at_a_fixed_port() {
-    let alpn = PLACEHOLDER_ALPN.to_vec();
+    let alpn = proxenos_mesh::SUBMIT_ALPN.to_vec();
     let build = |port: u16| {
         let alpn = alpn.clone();
         async move {
@@ -1311,7 +1317,7 @@ async fn one_raw_refused(
         }
     };
     let addr = iroh::EndpointAddr::new(door.0).with_ip_addr(door.1);
-    if let Ok(conn) = ep.connect(addr, PLACEHOLDER_ALPN).await {
+    if let Ok(conn) = ep.connect(addr, proxenos_mesh::SUBMIT_ALPN).await {
         if let Ok((mut send, _recv)) = conn.open_bi().await {
             let _ = send.write_all(body).await;
             let _ = send.finish();
@@ -1418,7 +1424,10 @@ async fn m3_long_flood_then_ninety_seconds() {
             let (door_id, door_addr) = (child.door_id, child.door_addr);
             tasks.push(tokio::spawn(async move {
                 while Instant::now() < stop {
-                    if let Ok(conn) = client.dial(door_id, &[door_addr], PLACEHOLDER_ALPN).await {
+                    if let Ok(conn) = client
+                        .dial(door_id, &[door_addr], proxenos_mesh::SUBMIT_ALPN)
+                        .await
+                    {
                         let conn: Arc<dyn MeshConn> = Arc::from(conn);
                         match kind {
                             Flood::Silent => {

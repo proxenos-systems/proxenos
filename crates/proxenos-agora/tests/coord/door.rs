@@ -62,10 +62,6 @@ pub(crate) async fn try_request(
     .map_err(|_| "round trip timed out".to_string())?
 }
 
-/// The door's protocol name. The first run's placeholder name is kept as the
-/// constant's name because the frozen measurement instruments use it.
-pub(crate) const PLACEHOLDER_ALPN: &[u8] = proxenos_mesh::SUBMIT_ALPN;
-
 const WARMING_SECS: u64 = 120;
 const SLACK_SECS: u64 = 86_400;
 
@@ -311,7 +307,7 @@ impl Rig {
         let transport = Arc::new(
             IrohTransport::bind(
                 secret(form.seed()),
-                vec![PLACEHOLDER_ALPN.to_vec()],
+                vec![proxenos_mesh::SUBMIT_ALPN.to_vec()],
                 relay_mode(posture.relay.then_some(self.url.as_str()), None),
                 AdmissionHook::with_view(Arc::new(AdmitAny)),
                 true,
@@ -484,7 +480,7 @@ pub(crate) async fn submit(
     hints: &[SocketAddr],
     body: &[u8],
 ) -> Reply {
-    match seat.dial(door_id, hints, PLACEHOLDER_ALPN).await {
+    match seat.dial(door_id, hints, proxenos_mesh::SUBMIT_ALPN).await {
         Ok(conn) => submit_on(Arc::from(conn), body).await,
         Err(e) => Reply::Failed(format!("dial: {e}")),
     }
@@ -719,7 +715,7 @@ async fn the_bound_and_the_deadline_are_released_on_every_exit_path() {
     // A connection that sends nothing holds the one permit.
     let silent: Arc<dyn MeshConn> = Arc::from(
         joiner
-            .dial(door_id, &hints, PLACEHOLDER_ALPN)
+            .dial(door_id, &hints, proxenos_mesh::SUBMIT_ALPN)
             .await
             .expect("dial"),
     );
@@ -806,7 +802,7 @@ async fn the_bound_and_the_deadline_are_released_on_every_exit_path() {
     let (hints, door_id) = (door_t.bound_sockets(), door_t.local_id());
     let silent: Arc<dyn MeshConn> = Arc::from(
         joiner
-            .dial(door_id, &hints, PLACEHOLDER_ALPN)
+            .dial(door_id, &hints, proxenos_mesh::SUBMIT_ALPN)
             .await
             .expect("dial the second door"),
     );
@@ -1106,15 +1102,18 @@ async fn the_wired_door_carries_the_relay_boxs_cap() {
         .seat(JOINER_SEED, SeatHook::Any, Posture::default())
         .await;
     let held = first
-        .dial(door_id, &hints, PLACEHOLDER_ALPN)
+        .dial(door_id, &hints, proxenos_mesh::SUBMIT_ALPN)
         .await
         .expect("the first connection from 127.0.0.1");
     let second = rig
         .seat(MEMBER_SEED, SeatHook::Any, Posture::default())
         .await;
-    let refused = tokio::time::timeout(PATIENCE, second.dial(door_id, &hints, PLACEHOLDER_ALPN))
-        .await
-        .expect("the second dial finished");
+    let refused = tokio::time::timeout(
+        PATIENCE,
+        second.dial(door_id, &hints, proxenos_mesh::SUBMIT_ALPN),
+    )
+    .await
+    .expect("the second dial finished");
     assert!(
         refused.is_err(),
         "a second live connection from one address reached the door"
@@ -1172,13 +1171,19 @@ async fn the_door_and_the_coordinator_count_a_source_separately() {
     let joiner = rig
         .seat(JOINER_SEED, SeatHook::Any, Posture::default())
         .await;
-    let held_door = tokio::time::timeout(PATIENCE, joiner.dial(door_id, &hints, PLACEHOLDER_ALPN))
-        .await
-        .expect("the first door dial finished")
-        .expect("the address's coordinator connection spent its door allowance");
-    let refused = tokio::time::timeout(PATIENCE, member.dial(door_id, &hints, PLACEHOLDER_ALPN))
-        .await
-        .expect("the second door dial finished");
+    let held_door = tokio::time::timeout(
+        PATIENCE,
+        joiner.dial(door_id, &hints, proxenos_mesh::SUBMIT_ALPN),
+    )
+    .await
+    .expect("the first door dial finished")
+    .expect("the address's coordinator connection spent its door allowance");
+    let refused = tokio::time::timeout(
+        PATIENCE,
+        member.dial(door_id, &hints, proxenos_mesh::SUBMIT_ALPN),
+    )
+    .await
+    .expect("the second door dial finished");
     assert!(
         refused.is_err(),
         "a second live door connection from one address reached the door"
@@ -1224,7 +1229,7 @@ async fn the_answer_deadline_frees_a_permit_whose_client_never_reads() {
     let addr = iroh::EndpointAddr::new(iroh::PublicKey::from_bytes(&door_t.local_id()).unwrap())
         .with_ip_addr(door_t.bound_sockets()[0]);
     let conn = client
-        .connect(addr, PLACEHOLDER_ALPN)
+        .connect(addr, proxenos_mesh::SUBMIT_ALPN)
         .await
         .expect("connects");
     let (mut send, _never_read) = conn.open_bi().await.expect("a stream");

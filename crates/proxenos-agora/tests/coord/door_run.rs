@@ -726,7 +726,7 @@ async fn leg_rebuild_under_both_forms() {
         let joiner = rig.seat(JOINER_SEED, join_hook(), Posture::default()).await;
         let inflight: Arc<dyn MeshConn> = Arc::from(
             joiner
-                .dial(door_t.local_id(), &old_hints, PLACEHOLDER_ALPN)
+                .dial(door_t.local_id(), &old_hints, proxenos_mesh::SUBMIT_ALPN)
                 .await
                 .expect("in-flight dial"),
         );
@@ -846,8 +846,9 @@ fn household_member(i: u8) -> ([u8; 32], String) {
     )
 }
 
-/// The household case end to end, under ONE cap shared by the coordinator
-/// and the door (as commits 3 and 4 build it), share 2, every machine on one
+/// The household case end to end, with ONE cap that the test passes to both
+/// the coordinator and the door on purpose (this measurement's setup; the
+/// relay gives each endpoint its own count), share 2, every machine on one
 /// address (127.0.0.1). Three seats already in the mesh connect to the
 /// coordinator; then a new machine joins through the door from the same
 /// address. Once with the seats connecting as a seat configured with the
