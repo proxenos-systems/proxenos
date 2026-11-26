@@ -1,5 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-arb170-answered-1 | 2026-11-26 | Operator: the door's refusal event keeps the refused endpoint's id; the relay door's held texts are reworded to match, saying the relay's own refusal state is counts only, and that with the opt-in event file on a refusal's event names the endpoint and the slot, never an address. [§](#rr-arb170-answered-1--the-doors-refusal-event-keeps-the-endpoint) |
+| rr-join-r2b-local1-triage-1 | 2026-11-26 | Spent. Arbiter: triaged the relay door branch's first local review round: the reclaim mark's fix (an intake refuses only on a slot still due for reclaim), the decode count and three doc fixes are built; the runtime-worker finding is declined there and filed as owed t9/95 for both intakes, minor and not a release gate by default; the cap's count after it is turned on is stated in code docs only; the event-record finding went to the operator (rr-arb170-answered-1). |
 | rr-join-r2b-replan2-1 | 2026-11-26 | Arbiter: the relay door's branch takes main by merge commits, now and again as the cert-lapse warning, seat-refusal and stoa changes land; the record section that conflicts with main keeps both sides, the door's block in close-date order. [§](#rr-join-r2b-replan2-1--the-door-branch-takes-main-by-merge-commits) |
 | rr-door-rule8-bound-1 | 2026-11-17 | Operator: the door's held memory is bounded by rebuilding its endpoint; a rebuild drains submissions in flight, each getting the one refusal; the trigger and size are proposed with measurements, and nothing is built yet. [§](#rr-door-rule8-bound-1--the-doors-memory-is-bounded-by-a-rebuild) |
 | rr-door-starvation-odin-result-1 | 2026-11-17 | Arbiter: the odin starvation run stays INCONCLUSIVE in the record, as its frozen reading says; no re-run that night, and the next run changes the instrument. [§](#rr-door-starvation-odin-result-1--the-odin-starvation-run-stays-inconclusive) |
@@ -20,6 +22,17 @@
 | rr-door-debug-defer-1 | 2026-11-17 | Operator: the door's debug lines name the endpoint and the slot only; the source address on them, where they go, the switch and their retention are deferred to owed t9/53. [§](#rr-door-debug-defer-1--debug-lines-name-the-endpoint-and-the-slot-only) |
 | rr-door-cap-setting-1 | 2026-11-17 | Operator: the per-source cap is a relay setting of its own, separate from the door's table, with its own off, changeable without a new build. [§](#rr-door-cap-setting-1--the-per-source-cap-is-its-own-relay-setting) |
 | rr-door-approve-1 | 2026-11-17 | Operator: the join ceremony's relay door (plan 2) is approved as behaviour in form 2b, the door under its own key. [§](#rr-door-approve-1--the-relay-door-approved-as-behaviour-form-2b) |
+
+
+### rr-arb170-answered-1 — the door's refusal event keeps the endpoint
+
+- **Date:** 2026-11-26
+- **Decided by:** operator, choosing the option the arbiter recommended
+- **Status:** in force
+- **Question:** The door's refusal event names the refused endpoint and the slot in the opt-in event file. The held texts say the relay keeps refusals as counts only. Does the event change, or do the texts?
+- **Decision:** The event is unchanged. The held texts are reworded: the relay's own refusal state is counts only, and with the opt-in event file on, a refusal's event names the endpoint and the slot, never an address. The exact wording goes to the operator by name with the other held texts.
+- **Why:** The operator picked the recommended option and gave no reason of their own. The reasons shown with it: the event file is off unless a relay's config names a path; it already names endpoint ids in its allow, deny and disconnect events; a relay that must retain nothing leaves it off; and dropping the id is a code change that re-derives three proofs.
+- **Supersedes:** none
 
 ### rr-join-r2b-replan2-1 — the door branch takes main by merge commits
 

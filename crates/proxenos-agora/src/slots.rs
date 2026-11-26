@@ -131,6 +131,9 @@ pub struct MeshSlot {
     horizon: AtomicU64,
     /// Wall-clock seconds at creation — the warming window origin.
     created_at: u64,
+    /// The registry's warming window, kept so the slot can say on its own
+    /// whether it is due for reclaim ([`MeshSlot::due_for_reclaim`]).
+    warming_secs: u64,
     /// The operator's boot-seeded slot is pre-filled at startup and NEVER warms
     /// (membership bootstrap; SIGHUP-preserved; never pruned).
     boot_seeded: bool,
@@ -144,10 +147,12 @@ pub struct MeshSlot {
     /// path that would give a detached slot new work refuses it.
     detached: AtomicBool,
     /// Set by a prune tick that found this slot due for reclaim but its
-    /// decision busy (owed t9/47): every new intake then refuses as detached
-    /// BEFORE it takes the decision lock, so the decisions in flight drain
-    /// and the next tick gets the lock. Cleared by a tick that finds the slot
-    /// no longer due.
+    /// decision busy (owed t9/47): every new intake on a slot still due then
+    /// refuses as detached BEFORE it takes the decision lock, so the
+    /// decisions in flight drain and the next tick gets the lock. Cleared by
+    /// a tick that finds the slot no longer due. The tick reads "due" while a
+    /// decision may be changing it, so an intake re-reads it
+    /// ([`MeshSlot::reclaim_pending`]).
     prune_pending: AtomicBool,
     events: Arc<EventLog>,
     /// Fired on every successful install so the run loop sweeps promptly
@@ -180,6 +185,7 @@ impl MeshSlot {
             state,
             horizon: AtomicU64::new(0),
             created_at: now,
+            warming_secs: registry.warming_secs,
             boot_seeded,
             live: Mutex::new(HashMap::new()),
             detached: AtomicBool::new(false),
@@ -255,6 +261,25 @@ impl MeshSlot {
     pub fn entitlement_lapsed(&self, now: u64, slack_secs: u64) -> bool {
         let horizon = self.horizon();
         horizon > 0 && now > horizon.saturating_add(slack_secs)
+    }
+
+    /// Whether this slot is due for reclaim at `now`: empty past its warming
+    /// window, or its entitlement horizon lapsed past `PRUNE_SLACK_SECS`. The
+    /// ONE spelling, shared by [`SlotRegistry::prune`] and by the intakes'
+    /// read of the mark.
+    fn due_for_reclaim(&self, now: u64) -> bool {
+        let empty_past_window = self.state.membership_is_empty()
+            && now >= self.created_at.saturating_add(self.warming_secs);
+        empty_past_window || self.entitlement_lapsed(now, PRUNE_SLACK_SECS)
+    }
+
+    /// Owed t9/47's mark as an intake reads it: set by a tick that found this
+    /// slot due while its decision was busy, AND the slot still due at the
+    /// intake's `now`. The decision the tick could not wait for may have
+    /// filled the slot, or a voucher may have moved its horizon, so the mark
+    /// alone is not a reason to refuse.
+    fn reclaim_pending(&self, now: u64) -> bool {
+        self.prune_pending.load(Ordering::Acquire) && self.due_for_reclaim(now)
     }
 
     /// May `peer` hold a session on this slot right now? The singular
@@ -337,7 +362,7 @@ impl MeshSlot {
         // This check is early and cheap; the exact one is the gate's, under
         // the decision lock prune also takes (the fence), which also reads
         // and advances the floor.
-        if self.detached() || self.prune_pending.load(Ordering::Acquire) {
+        if self.detached() || self.reclaim_pending(now) {
             return InstallOutcome::Invalid {
                 reason: SLOT_DETACHED_REASON.to_string(),
             };
@@ -373,8 +398,9 @@ impl MeshSlot {
     /// members the new set removed; it never fills, so `slot_filled` cannot
     /// follow.
     pub(crate) fn door_offer(&self, bytes: &[u8], submitter: [u8; 32], now: u64) -> DoorDecision {
-        // A slot marked for reclaim takes no new decision (owed t9/47).
-        if self.prune_pending.load(Ordering::Acquire) {
+        // A slot marked for reclaim, and still due, takes no new decision
+        // (owed t9/47).
+        if self.reclaim_pending(now) {
             return DoorDecision::Refused(crate::door::DoorRefusal::SlotDetached);
         }
         // No early "detached" or "filled" check, here or in the door's
@@ -844,14 +870,6 @@ impl SlotRegistry {
                     slot.prune_pending.store(false, Ordering::Release);
                     return true;
                 }
-                let due = |slot: &MeshSlot| {
-                    let empty_past_window = slot.state.membership_is_empty()
-                        && now >= slot.created_at.saturating_add(self.warming_secs);
-                    let horizon = slot.horizon();
-                    let entitlement_lapsed =
-                        horizon > 0 && now > horizon.saturating_add(PRUNE_SLACK_SECS);
-                    empty_past_window || entitlement_lapsed
-                };
                 // And under the slot's decision lock, so this observe-and-
                 // detach is one serialized step with every intake's final
                 // decision (`SlotFence`): an install
@@ -867,10 +885,11 @@ impl SlotRegistry {
                 // held busy at every tick. Read outside the lock, the mark is
                 // only a hint; the detach below decides under it.
                 let Some(_decision) = slot.state.try_decision_lock() else {
-                    slot.prune_pending.store(due(slot), Ordering::Release);
+                    slot.prune_pending
+                        .store(slot.due_for_reclaim(now), Ordering::Release);
                     return true;
                 };
-                let prune = due(slot);
+                let prune = slot.due_for_reclaim(now);
                 if prune {
                     slot.detached.store(true, Ordering::Release);
                     pruned.push(*key);
@@ -2797,6 +2816,117 @@ mod tests {
                 "a slot held busy by publishes at every tick was never reclaimed"
             );
             assert!(ticks <= 2, "reclaimed only after {ticks} ticks");
+        }
+
+        /// The mark is a hint, read again at the intake (owed t9/47's
+        /// mark): a tick inside the decision that FILLS an empty slot past
+        /// its warming window marks it, and the commit then makes it no longer
+        /// due. The next publish and the next door offer are decided, not
+        /// refused as pruned.
+        #[test]
+        fn a_mark_left_by_a_tick_during_a_fill_refuses_nothing_after_it() {
+            let reg = Arc::new(registry());
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = reg.get_or_create(&root.root_public_sec1(), T0);
+            let past_window = T0 + WARMING;
+            let pruner = reg.clone();
+            once(&slot, Stage::InDecision, move || {
+                let pruner = pruner.clone();
+                off_thread(move || pruner.prune(past_window));
+            });
+            let fill = snap(&root, 1, &[(other, OTHER, until)]);
+            let filled = slot.install_by(
+                Intake::Offer {
+                    bytes: &fill,
+                    source: IngestSource::Publish,
+                },
+                Some(other),
+                past_window,
+            );
+            slot.state.set_stage_hook(None);
+            assert!(matches!(filled, InstallOutcome::Installed { epoch: 1, .. }));
+            assert!(
+                slot.prune_pending.load(Ordering::Acquire) && !slot.detached(),
+                "the tick inside the fill did not leave its mark"
+            );
+            the_next_intakes_are_decided(&slot, &root, (sub, other), until, past_window);
+        }
+
+        /// The same, for a horizon that lapsed and was renewed: a tick
+        /// inside a publish's decision marks the lapsed slot, a voucher then
+        /// moves its horizon, and the next publish and the next door offer
+        /// are decided.
+        #[test]
+        fn a_mark_left_before_a_renewal_refuses_nothing_after_it() {
+            let reg = Arc::new(registry());
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
+            prunable(&slot);
+            let pruner = reg.clone();
+            once(&slot, Stage::InDecision, move || {
+                let pruner = pruner.clone();
+                off_thread(move || pruner.prune(NOW));
+            });
+            let publish = snap(&root, 2, &[(other, OTHER, until)]);
+            let published = slot.install_by(
+                Intake::Offer {
+                    bytes: &publish,
+                    source: IngestSource::Publish,
+                },
+                Some(other),
+                T0,
+            );
+            slot.state.set_stage_hook(None);
+            assert!(matches!(
+                published,
+                InstallOutcome::Installed { epoch: 2, .. }
+            ));
+            assert!(
+                slot.prune_pending.load(Ordering::Acquire) && !slot.detached(),
+                "the tick inside the publish did not leave its mark"
+            );
+            slot.ratchet(until);
+            the_next_intakes_are_decided(&slot, &root, (sub, other), until, T0);
+        }
+
+        /// After a mark the slot no longer warrants: a member's publish
+        /// installs the next epoch, and a door offer naming `sub` the one
+        /// after it.
+        fn the_next_intakes_are_decided(
+            slot: &MeshSlot,
+            root: &MeshRoot,
+            (sub, other): ([u8; 32], [u8; 32]),
+            until: u64,
+            now: u64,
+        ) {
+            let current = slot.state.epoch();
+            let publish = snap(root, current + 1, &[(other, OTHER, until)]);
+            let published = slot.install_by(
+                Intake::Offer {
+                    bytes: &publish,
+                    source: IngestSource::Publish,
+                },
+                Some(other),
+                now,
+            );
+            assert!(
+                matches!(published, InstallOutcome::Installed { .. }),
+                "a publish to a slot no longer due was refused: {published:?}"
+            );
+            let offer = snap(
+                root,
+                current + 2,
+                &[(sub, SUB, until), (other, OTHER, until)],
+            );
+            let offered = slot.door_offer(&offer, sub, now);
+            assert!(
+                matches!(offered, DoorDecision::Installed { .. }),
+                "a door offer to a slot no longer due was refused: {offered:?}"
+            );
         }
     }
 }
