@@ -10,6 +10,7 @@ header grammar** the lint enforces.
 node tools/tracker/tracker.mjs lint     # schemas + index freshness + citations + shape + changelog (CI: docs-tracker)
 node tools/tracker/tracker.mjs cite     # the citation checks alone (they also run inside lint)
 node tools/tracker/tracker.mjs rulings <base> [<head>]   # each `Ruling:` trailer in base..head is one id with a ledger row at head (CI: docs-tracker)
+node tools/tracker/tracker.mjs ruling-message <file>     # one message file: no `Ruling:` line outside git's trailer block, each value one id (the commit-msg hook's rule 6)
 node tools/tracker/tracker.mjs index    # regenerate the README index regions in place
 node tools/tracker/tracker.mjs triage <track>/<phase>
                                         # one phase-owed dir's items and fates (the close triage)
@@ -131,6 +132,24 @@ one nonblank line, so every citation of the owed path still resolves. The lint
 checks both directions: `Promoted-to:` names a future whose `Origin:` names the
 item back, and every future's `Origin:` names an item promoted to it. A
 follow-up that is cut is promoted the same way, when it is cut.
+
+`tracker.mjs lint` checks each owed item's **Filed** date against the commit
+that files it: the oldest commit that added the item's file, renames followed,
+dated in the author's own offset (git's `%as`). An item not yet committed is
+checked against today's local date, except a staged rename (`git mv`), which is
+judged against the filing commit of the file it renames. Two cases git does
+not see as renames: a rename made with plain `mv` and not staged reads as a new
+file, and a content swap between two paths in one commit reads as two edits, so
+each path keeps its own filing. History is read in git's date order, so no
+commit is read before its parents. Two known limits (`owed/release-readiness/t9/85`): a path
+added on two lines of history takes the add the walk reads first, after git's
+history simplification, which may not be the oldest by author date, so such an
+item is flagged, and until t9/85 is fixed the finding clears only by writing the
+date of the add the walk read, which is not the item's oldest add; and deletes
+are not read, so a rename onto a deleted item's path, from a file with no filing
+of its own, takes the deleted item's filing. The check reads the full history,
+so a shallow clone or a tree without git is a finding, never a pass; `index`,
+`sync` and `triage` do not read it.
 
 Each dir has a `README.md`:
 

@@ -9,7 +9,7 @@
 > for this beta; fixed with the relay door's gate work (R2), which the operator has already ruled
 > must close this window for both the door and a member's publish; if R2's code does not land,
 > due before the public production release.
-> **Filed:** 2026-11-14 — proxenos-cf, on rr-arbiter-session's direction, from the join-ceremony
+> **Filed:** 2026-11-15 — proxenos-cf, on rr-arbiter-session's direction, from the join-ceremony
 > design's plan 2 (the join design branch at `3b9aaef0`); number assigned by proxenos-cf
 > **Fixed:** 784e0147, 51792846 (2026-11-16) — the slot fence: "still registered" is decided under
 > the slot's install mutex in the same step as the commit (`AgoraState::gate_fenced`), the root's

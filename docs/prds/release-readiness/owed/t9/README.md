@@ -172,7 +172,7 @@
 
 **[84](./84-two-measured-cargo-update-forms-re-pick-unmoved-packages-dependencies.md)** Two measured cargo update forms re-pick unmoved packages' dependencies in the root lock — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/85: unfiled -->
+**[85](./85-the-filed-check-s-history-walk-has-two-known-limits.md)** The Filed check's history walk has two known limits — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/86: unfiled -->
 

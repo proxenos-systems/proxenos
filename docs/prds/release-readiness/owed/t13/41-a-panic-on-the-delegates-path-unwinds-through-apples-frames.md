@@ -8,7 +8,7 @@
 > environment), a guest that fills the listener backlog can make a log line panic inside Apple's
 > callback, and the daemon aborts. It needs the host precondition. The guard is about six lines
 > (rr-owed-bulk-1117-1).
-> **Filed:** 2026-10-31 — the option-D port (#796, S2 commit 3), ruled by rr-avf-port-s1-2 C(a); number reserved by proxenos-cf
+> **Filed:** 2026-11-01 — the option-D port (#796, S2 commit 3), ruled by rr-avf-port-s1-2 C(a); number reserved by proxenos-cf
 
 ## The gap
 
