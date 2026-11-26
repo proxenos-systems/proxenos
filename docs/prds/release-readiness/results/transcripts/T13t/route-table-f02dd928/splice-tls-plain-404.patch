@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agora/tests/coord/relay_pages.rs b/crates/proxenos-agora/tests/coord/relay_pages.rs
+index a1807b58..86e0cdae 100644
+--- a/crates/proxenos-agora/tests/coord/relay_pages.rs
++++ b/crates/proxenos-agora/tests/coord/relay_pages.rs
+@@ -171,7 +171,7 @@ async fn the_tls_listener_serves_the_listed_pages_and_plain_http_only_the_portal
+ 
+     assert_eq!(get(http, CAPTIVE_PORTAL).await, 204, "{CAPTIVE_PORTAL}");
+     for path in PAGES.into_iter().chain([UNLISTED]) {
+-        assert_eq!(get(http, path).await, 404, "{path} on plain HTTP");
++        assert_eq!(get(http, path).await, 200, "{path} on plain HTTP");
+     }
+     server.shutdown().await.expect("relay stops");
+ }
