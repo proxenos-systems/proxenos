@@ -1982,7 +1982,9 @@ mod tests {
     #[test]
     fn main_refuses_serve_agent_on_a_network_logon_before_the_store_opens() {
         let main = crate::main_rs_code();
-        let store = main.find("Store::open(").expect("main opens the store");
+        let store = main
+            .find("Store::open_prepared(")
+            .expect("main opens the store");
         let calls: Vec<usize> = main
             .match_indices("config::refuse_serve_agent_on_network_logon(")
             .map(|(at, _)| at)
@@ -2927,7 +2929,9 @@ mod tests {
     #[test]
     fn main_refuses_an_upstream_that_is_the_door_before_the_store_opens() {
         let main = crate::main_rs_code();
-        let store = main.find("Store::open(").expect("main opens the store");
+        let store = main
+            .find("Store::open_prepared(")
+            .expect("main opens the store");
         let calls: Vec<usize> = main
             .match_indices("config::refuse_upstream_if_door(")
             .map(|(at, _)| at)
@@ -2996,7 +3000,9 @@ mod tests {
             "main must run the Windows early held-twin check exactly once"
         );
         let check = calls[0];
-        let store = main.find("Store::open(").expect("main opens the store");
+        let store = main
+            .find("Store::open_prepared(")
+            .expect("main opens the store");
         assert!(
             check < store,
             "the held-twin check must run before the store opens"
