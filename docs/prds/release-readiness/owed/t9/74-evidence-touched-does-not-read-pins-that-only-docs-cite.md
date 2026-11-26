@@ -32,7 +32,10 @@ The check still reads the pins a registered record's close texts name,
 within the limits its own header states (tools/evidence/evidence.mjs:635-638)
 and a renamed pin (future/0314). This item's gap is the docs outside the
 registry. t9/75 is the one-time census of what merged work already left
-uncovered; this item is the check for later PRs.
+uncovered; this item is the check for later PRs. Owed t9/45's first
+bullet (a proof cited by an owed item's close text, when no results
+record names its pins) is the owed-item case of this gap; the two close
+together.
 
 ## What closing it would take
 

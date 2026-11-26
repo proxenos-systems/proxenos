@@ -10,8 +10,9 @@
 `proxd join`, `proxd leave` and mesh-key creation check a file, then act on
 it by name: they read it, judge it, and later rename, link, unlink or open
 it. Between the check and the act, another program can change what is at the
-name. The second outside read of #856 found six such windows, and the
-fixes for its third outside read added one on Windows:
+name. The second outside read of #856 found six such windows, the fixes
+for its third outside read added one on Windows, and its scoped review
+found one in `proxd identity`:
 
 | item | the window |
 |---|---|
@@ -22,6 +23,7 @@ fixes for its third outside read added one on Windows:
 | 8c | a holder takes `daemon.lock` after the probe releases it, before preparation |
 | 8d | `daemon.lock` is removed between the probe's check and its open, which then creates it before preparation |
 | lock (Windows) | on Windows a lock file's name is judged for a symbolic link before its open (std has no no-follow open there), so a link placed between that look and the open is followed; on Unix the open itself refuses a link (`O_NOFOLLOW`). From the fixes for #856's third outside read (f7c3d4fe) |
+| identity (node name) | `proxd identity` looks at the node-name pin before its lock, so a daemon started and stopped between that look and identity's write can pin another name, and identity saves the name it looked up. A later `proxd identity` rewrites the file with the pinned name: it saves the file whenever its content differs and it can take the lock. From #856's scoped review (its finding 4) |
 
 ## Why it is a limitation, not a defect
 
@@ -59,11 +61,6 @@ Stated in #856's description with this item:
   reading anything else in it. A busy refusal from that probe comes before
   any change to the state directory; one from a holder that takes
   `daemon.lock` after the probe (item 8c) comes after the preparation.
-- **One error can hide another when a key is made without hard links.** On
-  a file system without hard links (macOS exFAT answers ENOTSUP), a new
-  mesh key is created in place. If that fails and removing the key's
-  temporary file fails too, the error shown is the temp's, not the
-  creation's. Either way nothing is replaced and the command fails.
 - **On Windows the by-hand list shows each backslash doubled.** `proxd
   leave` quotes each path it names for removal (Rust's quoted form, with
   escapes), so a state directory named with ", " cannot make one path read
@@ -106,16 +103,40 @@ From #856's certified review (stated in its description too):
   finding 2) leaves what a crash at that point leaves: the join record
   does not mark the file, and `proxd leave` names it under "If the join
   placed it", with the by-hand steps. The join does not undo it in line.
-- **A mesh key written in place can be cut short** (finding 4). Where the
-  file system has no hard links, the key is written at its own name, so a
-  crash during the write leaves a short key file; every load refuses it
-  as malformed and leaves it, and a person deletes it. That path is taken
-  only when the link fails with ENOTSUP or EOPNOTSUPP, or on Linux EPERM.
-  A key already at the name is loaded; any other link error fails the
-  creation, naming it. On Windows no link error takes it.
-- **What Linux vfat answers to a hard link was read, not measured**
-  (finding 4; vfat beside exFAT's t9/54). Linux's link(2) gives EPERM
-  where the file system has no hard links, and vfat has none, so on Linux
-  EPERM takes the in-place path too, whatever its cause; it still never
-  replaces a key. No vfat mount was tried: the pin gives the link that
-  error.
+- **A mesh key written in place can be left after a failed write**
+  (finding 4). Where the file system has no hard links, the key is written
+  at its own name. A crash during the write leaves a short key file; every
+  load refuses it as malformed and leaves it, and a person deletes it. A
+  write that fails while the process runs removes the file; if that
+  removal fails too, the file is left, cut short or complete with a
+  failed sync, and the error says "<path> was left, since removing it
+  failed (<OS error>); delete it by hand", with the write's cause after
+  it. That path is taken only when the link fails with ENOTSUP or
+  EOPNOTSUPP, or on Linux EPERM. A key already at the name is loaded; any
+  other link error fails the creation, naming it.
+- **A new mesh key on a file system without hard links, per platform**
+  (finding 4, and the scoped review's finding 2; the operator kept the
+  rule and chose this stated limit, rr-856-nolinks-limit-1). Each fact is
+  marked measured, read, or neither:
+  - Released builds made a new key by a same-directory rename, which needs
+    no hard link (`main`'s crates/proxenos-mesh/src/keyfile.rs at
+    `e3ba77bd`, :309; read).
+  - macOS: exFAT answers the link with ENOTSUP (measured), which takes the
+    in-place path above.
+  - Linux: vfat answers EPERM (read in link(2), which gives EPERM where the
+    file system does not support hard links; not measured on a vfat
+    mount). EPERM takes the in-place path, whatever its cause, and still
+    never replaces a key. A FUSE mount without a link operation takes the
+    in-place path where its link answers EPERM, and fails the key's
+    creation where it answers a code other than ENOTSUP, EOPNOTSUPP or
+    EPERM, such as ENOSYS. What the kernel's FUSE code answers was not
+    read or measured.
+  - Windows: no link error takes the in-place path, so a new key on a
+    file system without hard links fails there. On exFAT the owner-only
+    file's DACL cannot be set (`main`'s keyfile.rs comment at `e3ba77bd`,
+    :285-287, and byzantion/phase-7-windows-seat.md:660-662), so a
+    released build could not make a key there either (read, not
+    measured).
+  - No state directory on such a mount is known or documented. A report of
+    one reopens this.
+  The macOS exFAT custody question itself is owed t9/54.

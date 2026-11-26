@@ -110,7 +110,7 @@
 
 <!-- owed/release-readiness/t9/53: unfiled -->
 
-<!-- owed/release-readiness/t9/54: unfiled -->
+**[54](./54-on-a-macos-exfat-mount-without-ownership-the-owner-only-checks-pass-on-every-file.md)** On a macOS exFAT mount without ownership, the owner-only checks pass on every file — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/55: unfiled -->
 
