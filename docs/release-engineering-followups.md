@@ -981,9 +981,10 @@ links here rather than carrying the detail inline.
   ruling 2026-10-21, so one advisory that needs a person never holds back
   the others; the remaining ones are listed as human-required). It runs
   NO package code (operator ruling 2026-10-21, from #717's delta review):
-  every install passes `--ignore-scripts`, which on bun 1.4.2 runs no
-  dependency lifecycle script, trusted ones included (measured and pinned
-  in `scripts/advisories/autofix-table.sh`); `bun audit fix` runs none; and
+  every install passes `--ignore-scripts`, which on bun 1.4.4 runs no
+  dependency lifecycle script, trusted ones included (measured on bun 1.4.4,
+  2026-11-17; also held on 1.4.2; pinned in
+  `scripts/advisories/autofix-table.sh`); `bun audit fix` runs none; and
   svelte-check and the build run only in the PR that commits the lock.
   Code running in a main-ref job could take the Actions runtime token and
   save main-scope cache entries that other jobs, self-hosted ones

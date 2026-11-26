@@ -2,6 +2,8 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: A PR can list a made-up advisory id to pass its own young crate; the
+> exception line is plain in the diff, so review is a real control here (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-21 — rr-advisories builder (advisories signed-autofix PR), from its pre-push adversarial read, by the operator ruling of 2026-10-21
 
 ## The gap

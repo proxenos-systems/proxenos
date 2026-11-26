@@ -8,8 +8,10 @@
 > per role (workspace: shared when a path is supplied; harness: always guest
 > scratch). **(1) the symlink refusal is now RESOLVED** (ADR 0027: a vendored
 > `p9` creates symlinks under a target-containment policy, so `npm` installs
-> into a shared workspace — §1 below; bun's `file:`-dep install is a separate,
-> undiagnosed bun-on-9p failure, npm is the supported path). **(2) the
+> into a shared workspace — §1 below; bun's `file:`-dep install left no usable
+> `.bin` on the share on bun 1.3.14 (2026-07-21) and on 1.4.2 (PR #865's CI)
+> for an undiagnosed reason and leaves one that passes `-x` on bun 1.4.4, npm
+> remains the supported path). **(2) the
 > performance ceiling of
 > 9p** stays open, for which Cloud Hypervisor remains the recorded virtio-fs
 > revisit path (ADR 0023 alternatives), now behind a measured threshold rather
@@ -65,9 +67,14 @@ npm's `.bin` links are relative and contained, so they pass — the same
 characterization test (proven on Odin 2026-07-21) now asserts `npm install`
 succeeding and its `.bin` executing through the share. bun's `.bin` link is
 ALSO relative-contained, so the policy admits it too, yet bun's
-`file:`-dependency install still fails on the share for a bun-specific reason
-not diagnosed here; npm is the supported installer and bun's failure is
-recorded, not chased. QEMU's `mapped`/`mapped-xattr` models were
+`file:`-dependency install failed on the share for a bun-specific reason not
+diagnosed here (measured 2026-07-21 on bun 1.3.14; the ABSENT pin held on
+the 1.4.2 guest in PR #865's CI); npm is the supported installer and that failure was
+recorded, not chased. On bun 1.4.4 bun reports the install complete and `-x`
+finds the `.bin` on the share (CI run 44504943005, job 135497235716; the
+control, where the ABSENT pin passed, is job 135254340056). The bun-installed
+bin is not run through the share, and why 1.4.4 differs is not diagnosed.
+QEMU's `mapped`/`mapped-xattr` models were
 rejected (they keep the host safe but make host-side tools see garbage,
 defeating the point of sharing). The threat is a guest planting a link that
 HOST-side tools later follow (grep, backup, editor); the containment check

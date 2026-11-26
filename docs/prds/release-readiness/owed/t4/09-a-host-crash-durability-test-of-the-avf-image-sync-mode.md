@@ -2,7 +2,13 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
+> **Blocking:** Gate RELEASE (T4; the item's own ## Gate, which applies once AVF_HARNESS_IMAGE
+> turns on): With the AVF attach on and this test not run, a macOS user's harness home after a
+> host crash or power loss rests on a sync mode nobody crashed a host to check. With the switch
+> off (`crates/proxenos-sandbox/src/spec.rs:178`) nothing goes wrong (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-20 — the harness-image build (PR A), on the operator's ruling r2-2 the same day (paraphrased: fulla runs the host-crash test at some point before the release)
+
+*Open question (2026-11-17, #863 review): t4/09 is Gate RELEASE and t4/15, t4/16 and t4/17 are None, though all four hold the same AVF_HARNESS_IMAGE trigger; the values are settled together at the release-readiness close.*
 
 ## The gap
 

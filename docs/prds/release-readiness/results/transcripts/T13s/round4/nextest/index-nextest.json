@@ -1,0 +1,30 @@
+[
+ {
+  "splice": "t13-11-A",
+  "patch": "t13-11-A.patch",
+  "tests": [
+   "test(=session_seal_table::a_sealed_session_mints_nothing_on_any_path)"
+  ]
+ },
+ {
+  "splice": "t13-11-C",
+  "patch": "t13-11-C.patch",
+  "tests": [
+   "test(=session_seal_table::a_sealed_session_mints_nothing_on_any_path)"
+  ]
+ },
+ {
+  "splice": "t13-11-D",
+  "patch": "t13-11-D.patch",
+  "tests": [
+   "test(=session_seal_table::a_sealed_session_mints_nothing_on_any_path)"
+  ]
+ },
+ {
+  "splice": "t13-11-J",
+  "patch": "t13-11-J.patch",
+  "tests": [
+   "test(=session_seal_table::a_close_whose_snapshot_read_fails_still_seals_its_session)"
+  ]
+ }
+]

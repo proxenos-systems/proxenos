@@ -3,7 +3,7 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
-> **Filed:** 2026-10-17 — release-readiness T7e builder (adversarial design read)
+> **Filed:** 2026-10-18 — release-readiness T7e builder (adversarial design read)
 > **Fixed:** #682 (2026-10-18) — the wipe in `unpack_if_needed` first restores owner `rwx` on every directory (`restore_owner_dir_access`, never following a symlink), the daemon runs it only after the native reconcile's kill pass over the restart survivors it can identify, and T7e's changed image re-unpacks every upgraded host; deviation: the robust wipe and the reorder in place of the release-note remedy first ruled, and no forced re-unpack (operator rulings, 2026-10-18); pinned by `a_locked_tree_re_unpacks` (red without the repair; defers as root, and fails there under `PROXENOS_REQUIRE_LIVE_SANDBOX`) and `the_wipe_leaves_a_symlinks_target_untouched` (red when the walk follows symlinks: both no-follow guards removed; either alone stays green), each under a verifier splice on odin; the order is pinned only by `main_wipes_the_base_image_after_the_native_reconcile`, a source-order pin and not a behavioural proof (red with the unpack moved back before the native reconcile, a verifier splice on odin and the Mac); no live pin is possible for it; residuals: an unidentifiable survivor, and an entry the daemon's user cannot chmod (both fail-closed).
 
 ## The gap

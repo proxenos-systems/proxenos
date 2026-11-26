@@ -25,7 +25,7 @@
 > the container. Side effect, deliberate: the nightly cache refresh's full
 > `gate.sh` on the Fedora CI guests (no `-devel` either) takes the same
 > container route via `RUNNER_ENVIRONMENT=self-hosted`. Tables below.
-> **Blocking:** Nothing today — the tier `remote-gate` exists to cover (fmt, clippy, nextest, doctests, doc) runs and passes, and CI builds the Linux app in frigg's containerized lane, not here. The cost is that a FULL `remote-gate` on odin can never report green, so its verdict has to be read per-step rather than taken whole.
+> **Blocking:** Nothing today — the tier `remote-gate` exists to cover (fmt, clippy, nextest, doctests, doc) runs and passes, and CI builds the Linux app in the lane `vars.LINUX_APP_RUNNER` selects (`docs/build/ci-runners.md:17`), not here. The cost is that a FULL `remote-gate` on odin can never report green, so its verdict has to be read per-step rather than taken whole.
 > **First flagged:** gortyn/4.4 S5a, 2026-09-19 — the C2 (`CheckContext.calling_session: Option`) remote gate, run to cover 16 sites a Mac never compiles.
 > **Owner:** founder
 
@@ -113,9 +113,9 @@ green, and that is the thing to know before running one.
   `gate.sh` tier that runs the workspace steps only. This matches what the box
   is FOR: the privileged sandbox tests, which is why a Mac session reaches for
   it in the first place.
-- **Run the app tier where CI runs it** — frigg's ubuntu-22.04 podman lane
-  (`vars.LINUX_APP_RUNNER=frigg-ci`, live since PR #179) already builds the
-  Linux app in a container that HAS the dev packages. `remote-gate` could
+- **Run the app tier where CI runs it** — the lane `vars.LINUX_APP_RUNNER`
+  selects (`gh variable list` shows its value) builds the
+  Linux app with the dev packages present whether the variable is set or unset. `remote-gate` could
   declare the app tier out of scope and say so in its output.
 
 Until one is chosen, a session running `remote-gate` should read the per-step

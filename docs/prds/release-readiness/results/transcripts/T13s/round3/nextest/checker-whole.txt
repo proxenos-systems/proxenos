@@ -1,0 +1,11 @@
+prediction file builder: sha256 d68d5d4a57f98aad84c025fe59e8587a292074fff5d60f470b4b1784722e2be2
+table sha256 31eb5a7876e90140ff374311772a0729fb5b4d9f7ae16169445cf66e0bda4f49; polarity discriminate; suite discriminate-package; head c8bb153241b4148bb2af4f469866ede7bd72d001 (from --head)
+OK   row 1 ctl-caps-5 20261118-081527Z-62468-000000 violated
+OK   row 2 t13-11-G.issue 20261118-081540Z-63465-000000 met
+OK   row 3 t13-11-H.template 20261118-081542Z-63593-000000 met
+OK   row 4 t13-11-H.instantiate 20261118-081544Z-63765-000000 met
+OK   row 5 t13-11-I.attenuate 20261118-081546Z-63887-000000 met
+run ids unique: 5 of 5
+SKIPPED --base-file/--target-path: spliced-file hashes were NOT recomputed
+SKIPPED --splice-log: the splice log was NOT compared (patch name, exit, hash)
+TOTAL rows=5 ok=5 DIFF=0 skipped-checks=2 splice-rows-caught=4 of 4 (rows declared uncaught: 0)

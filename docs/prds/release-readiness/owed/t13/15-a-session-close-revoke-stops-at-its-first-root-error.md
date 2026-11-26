@@ -20,6 +20,17 @@ rows are still appended (future/0156's revoke-wins order). Pinned by
 kernel's WARN-and-close and the "refuse to report the session closed" candidate are
 unchanged.
 
+*Dated note (2026-11-17, rr-owed-verify, on the arbiter's word):* the titled gap is fixed
+(8ea57b2e, 2026-10-29; PR #788, merged f1888fc2, 2026-10-30) and proved to discriminate at main
+024850cb: splice A (`84116f8e62b6e729`, a failed row returns at once) discriminate
+`20261118-001900Z-60255-000000` MET, 1 selected / 1 failed, first at the test file's
+`engine.rs:888` (`engine::a_session_close_revokes_every_root_past_a_failed_one`); splice B
+(`3a6b0dc936a9800f`, a failed walk returns at once) `20261118-001906Z-61003-000000` MET, 1 / 1,
+at `engine.rs:964` (`engine::a_session_close_revokes_every_root_past_a_failed_walk`); control
+`20261118-001649Z-32809-000000` VIOLATED, 3 selected / 3 passed (`proxenos-capabilities::integration`;
+the batch is in `results/transcripts/T13s/`, where these rows are not one of the record's criteria).
+The item stays Owed for the snapshot exit alone, which §Bounds now names; §The gap is kept as filed.
+
 ## The gap
 
 `CapabilityEngineImpl::revoke_session_capabilities`
@@ -38,16 +49,14 @@ refusal, not on the revoke call.
 
 ## Bounds
 
-- It needs a store or audit fault during the session close. On the happy
-  path every root is revoked.
-- The first failing root's own subtree is revoked if its store write
-  committed and only the audit append failed. Otherwise it is untouched.
-- The same holds one step earlier: when the snapshot read itself
-  (`list_by_session`) fails, the function returns before any root, the
-  kernel WARNs and closes the session, and every grant bound to it stays
-  live (found by rr-t13-11's adversarial read, 2026-10-29; since
-  owed/release-readiness/t13/11 the session is sealed first, so later mints
-  are refused, but the grants it already held are not revoked).
+Narrowed 2026-11-17: the per-root loop is fixed (the dated note above). What remains is the
+snapshot exit.
+
+- It needs the snapshot read itself (`list_by_session`) to fail during the session close. The
+  function then returns before any root, the kernel WARNs and closes the session, and every grant
+  bound to it stays live (found by rr-t13-11's adversarial read, 2026-10-29). Since
+  owed/release-readiness/t13/11 the session is sealed first, so later mints are refused, but the
+  grants it already held are not revoked.
 - Nothing retries: there is no later sweep of a closed session's grants.
   The WARN is the only record of what remains.
 

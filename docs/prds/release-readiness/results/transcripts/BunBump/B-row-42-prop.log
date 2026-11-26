@@ -1,0 +1,118 @@
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Containerfile
+#1 transferring dockerfile: 663B done
+#1 WARN: InvalidDefaultArgInFrom: Default value for ARG ${BUN_DONOR} results in empty or invalid base image name (line 4)
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/oven/bun:1.4.2-debian@sha256:4f6e31d1a54d6a3dd312daef655fc998101b5043d52e12592ac293ef04b9bc73
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a
+#3 DONE 0.0s
+
+#4 [internal] load metadata for docker.io/library/node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea
+#4 DONE 0.0s
+
+#5 [internal] load .dockerignore
+#5 transferring context: 2B done
+#5 DONE 0.0s
+
+#6 [stage-2 1/6] FROM docker.io/library/debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a
+#6 resolve docker.io/library/debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a done
+#6 CACHED
+
+#7 [bun 1/1] FROM docker.io/oven/bun:1.4.2-debian@sha256:4f6e31d1a54d6a3dd312daef655fc998101b5043d52e12592ac293ef04b9bc73
+#7 resolve docker.io/oven/bun:1.4.2-debian@sha256:4f6e31d1a54d6a3dd312daef655fc998101b5043d52e12592ac293ef04b9bc73 done
+#7 CACHED
+
+#8 [node 1/1] FROM docker.io/library/node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea
+#8 resolve docker.io/library/node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea done
+#8 CACHED
+
+#9 [internal] load build context
+#9 transferring context: 4.95kB done
+#9 DONE 0.0s
+
+#10 [stage-2 2/6] RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates  && dpkg-query -W ca-certificates
+#10 0.080 Get:1 http://deb.debian.org/debian trixie InRelease [140 kB]
+#10 0.085 Get:2 http://deb.debian.org/debian trixie-updates InRelease [47.3 kB]
+#10 0.085 Get:3 http://deb.debian.org/debian-security trixie-security InRelease [43.4 kB]
+#10 0.092 Get:4 http://deb.debian.org/debian trixie/main arm64 Packages [9614 kB]
+#10 0.235 Get:5 http://deb.debian.org/debian trixie-updates/main arm64 Packages [1108 B]
+#10 0.236 Get:6 http://deb.debian.org/debian-security trixie-security/main arm64 Packages [306 kB]
+#10 0.762 Fetched 10.2 MB in 1s (14.7 MB/s)
+#10 0.762 Reading package lists...
+#10 1.009 Reading package lists...
+#10 1.248 Building dependency tree...
+#10 1.305 Reading state information...
+#10 1.396 The following additional packages will be installed:
+#10 1.396   libssl3t64 openssl openssl-provider-legacy
+#10 1.407 The following NEW packages will be installed:
+#10 1.407   ca-certificates openssl
+#10 1.407 The following packages will be upgraded:
+#10 1.407   libssl3t64 openssl-provider-legacy
+#10 1.432 2 upgraded, 2 newly installed, 0 to remove and 28 not upgraded.
+#10 1.432 Need to get 4718 kB of archives.
+#10 1.432 After this operation, 3022 kB of additional disk space will be used.
+#10 1.432 Get:1 http://deb.debian.org/debian-security trixie-security/main arm64 openssl-provider-legacy arm64 3.5.7-1~deb13u3 [314 kB]
+#10 1.451 Get:2 http://deb.debian.org/debian-security trixie-security/main arm64 libssl3t64 arm64 3.5.7-1~deb13u3 [2770 kB]
+#10 1.587 Get:3 http://deb.debian.org/debian-security trixie-security/main arm64 openssl arm64 3.5.7-1~deb13u3 [1473 kB]
+#10 1.692 Get:4 http://deb.debian.org/debian-security trixie-security/main arm64 ca-certificates all 20250419+deb13u1 [161 kB]
+#10 1.983 Preconfiguring packages ...
+#10 2.008 Fetched 4718 kB in 0s (16.6 MB/s)
+#10 2.013 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 4934 files and directories currently installed.)
+#10 2.015 Preparing to unpack .../openssl-provider-legacy_3.5.7-1~deb13u3_arm64.deb ...
+#10 2.018 Unpacking openssl-provider-legacy (3.5.7-1~deb13u3) over (3.5.5-1~deb13u2) ...
+#10 2.031 Setting up openssl-provider-legacy (3.5.7-1~deb13u3) ...
+#10 2.040 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 4934 files and directories currently installed.)
+#10 2.042 Preparing to unpack .../libssl3t64_3.5.7-1~deb13u3_arm64.deb ...
+#10 2.045 Unpacking libssl3t64:arm64 (3.5.7-1~deb13u3) over (3.5.5-1~deb13u2) ...
+#10 2.128 Setting up libssl3t64:arm64 (3.5.7-1~deb13u3) ...
+#10 2.137 Selecting previously unselected package openssl.
+#10 2.137 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 4934 files and directories currently installed.)
+#10 2.139 Preparing to unpack .../openssl_3.5.7-1~deb13u3_arm64.deb ...
+#10 2.139 Unpacking openssl (3.5.7-1~deb13u3) ...
+#10 2.194 Selecting previously unselected package ca-certificates.
+#10 2.194 Preparing to unpack .../ca-certificates_20250419+deb13u1_all.deb ...
+#10 2.195 Unpacking ca-certificates (20250419+deb13u1) ...
+#10 2.212 Setting up openssl (3.5.7-1~deb13u3) ...
+#10 2.217 Setting up ca-certificates (20250419+deb13u1) ...
+#10 2.371 Updating certificates in /etc/ssl/certs...
+#10 2.570 148 added, 0 removed; done.
+#10 2.581 Processing triggers for libc-bin (2.41-12+deb13u2) ...
+#10 2.586 Processing triggers for ca-certificates (20250419+deb13u1) ...
+#10 2.588 Updating certificates in /etc/ssl/certs...
+#10 2.732 0 added, 0 removed; done.
+#10 2.732 Running hooks in /etc/ca-certificates/update.d...
+#10 2.732 done.
+#10 2.745 ca-certificates	20250419+deb13u1
+#10 DONE 2.8s
+
+#11 [stage-2 3/6] COPY --from=node /usr/local/bin/node /usr/local/bin/node
+#11 DONE 0.0s
+
+#12 [stage-2 4/6] COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+#12 DONE 0.0s
+
+#13 [stage-2 5/6] COPY check.sh /tmp/check.sh
+#13 DONE 0.0s
+
+#14 [stage-2 6/6] RUN sh /tmp/check.sh
+#14 0.108 guest-trust-check: FAIL bun 1.4.2 bundled roots: distrusted emSign ECC Root CA - G3 (mozilla/emSign_ECC_Root_CA_-_G3.crt)
+#14 ERROR: process "/bin/sh -c sh /tmp/check.sh" did not complete successfully: exit code: 1
+------
+ > [stage-2 6/6] RUN sh /tmp/check.sh:
+0.108 guest-trust-check: FAIL bun 1.4.2 bundled roots: distrusted emSign ECC Root CA - G3 (mozilla/emSign_ECC_Root_CA_-_G3.crt)
+------
+
+ [33m1 warning found (use docker --debug to expand):
+[0m - InvalidDefaultArgInFrom: Default value for ARG ${BUN_DONOR} results in empty or invalid base image name (line 4)
+Containerfile:11
+--------------------
+   9 |     COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+  10 |     COPY check.sh /tmp/check.sh
+  11 | >>> RUN sh /tmp/check.sh
+  12 |     
+--------------------
+ERROR: failed to build: failed to solve: process "/bin/sh -c sh /tmp/check.sh" did not complete successfully: exit code: 1

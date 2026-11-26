@@ -101,6 +101,12 @@ proxenos-piv-attestation.workspace = true
 proxenos-ssh-agent-broker.workspace = true
 zeroize.workspace = true
 proxenos-mesh-cert.workspace = true
+# #856 round 3: `proxd leave` reads a join record as the join's only if its
+# root parses as a P-256 key (a root the join could have verified). Also the
+# tests' signer (gortyn/phase-6 P6-1: the runner table signs as the factor
+# does). Graph-neutral: already in the shipped graph via proxenos-grants and
+# proxenos-mesh-cert; this moves the direct edge from dev to normal.
+p256.workspace = true
 # gortyn/1.1: `egress_endpoint_host` — the ONE derivation of the string an
 # `inference-egress` binding is matched on. Deliberately the SAME parser
 # `proxenos-pools::normalize_endpoint_url` admits the URL with, so the host the
@@ -153,6 +159,10 @@ rustix.workspace = true
 time.workspace = true
 uuid.workspace = true
 gethostname.workspace = true
+# The join ceremony (J2): the root fingerprint and the join code are SHA-256.
+# Promoted from dev-dependencies; graph-neutral — sha2 0.10 is already a normal
+# dependency of proxenos-mesh-cert.
+sha2.workspace = true
 
 # Phase 12 (M12.5b): the per-user daemon delegates the elevated HCS lifecycle to
 # the privileged helper via its client (the privilege split). Windows-only.
@@ -179,7 +189,6 @@ proxenos-credentials = { workspace = true, features = ["test-memory-backend"] }
 wiremock = { workspace = true }
 anyhow.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 sqlx.workspace = true
 time.workspace = true
 uuid.workspace = true
@@ -204,10 +213,6 @@ proxenos-mesh = { workspace = true, features = ["test-registry-count"] }
 # `tests/*_proptest.rs` because proxd is a BINARY crate and an integration
 # target cannot construct `KernelAgentHandler`; the table twin sits beside it.
 proptest.workspace = true
-# gortyn/phase-6 P6-1: the runner table signs as the factor does (P-256 over
-# the approval request) to prove the runner's `ok` composes with the verify.
-# Already in the shipped graph via proxenos-grants; dev-only as a direct edge.
-p256.workspace = true
 
 # Phase 12 (M12.5b slice F): the Windows daemon e2e launches a console helper
 # child alongside proxd (the split's separate privileged process) and resolves

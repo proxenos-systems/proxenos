@@ -45,3 +45,5 @@ For production, before the first paid public release:
 Not owed, by the operator's ruling: LLM Root presenting its purchase by itself at launch. A bind
 needs the root's signature, so it would ask for Face ID at every launch and add a contact with
 the service at every launch.
+
+See also owed/release-readiness/t14/01 (the store binds a renewal only while the subscription page is open).

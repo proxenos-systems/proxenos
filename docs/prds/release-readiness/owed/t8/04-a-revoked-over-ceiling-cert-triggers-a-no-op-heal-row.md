@@ -3,6 +3,10 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** second-opinion
+> **Blocking:** None: Nothing for a user: it needs a snapshot an honest phone never emits (a
+> revoked device with an over-ceiling cert, or two certs for one device), and the effect is one
+> extra `mesh.snapshot_installed{source=reevaluate}` row per such cert per epoch, with membership
+> unchanged (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-21 — T8.3 (B2), the Fable adversarial pass on the ceiling and the heal
 
 `AuthorizedSet::from_snapshot` records a cert's expiry for the heal when

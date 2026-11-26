@@ -5,7 +5,7 @@
 > **Severity:** low
 > **Owed-because:** cost
 > **Blocking:** No (the arbiter's default; not an operator ruling, and the operator may set it): CI
-> is not exposed, and it does not block Gate BETA or public release.
+> is not exposed, and it does not block Gate BETA or public release. (kept by rr-owed-bulk-1117-1)
 > **Filed:** 2026-11-15 — rr-docs-lane-e, from a finding of #851's third review round (run
 > 43558520072), answered there as not changed; number assigned by proxenos-cf
 

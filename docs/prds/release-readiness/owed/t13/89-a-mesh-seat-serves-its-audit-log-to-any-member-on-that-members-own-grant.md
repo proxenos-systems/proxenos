@@ -7,7 +7,7 @@
 > under one root can hold a member its owner does not control, other than a relay's coordinator
 > (t13/85): a second person's seat, an organization's mesh (operator ruling rr-audit-read-1,
 > 2026-11-12).
-> **Filed:** 2026-11-12 — proxenos-cf, from rr-arbiter-session's reading while it fact-checked the
+> **Filed:** 2026-11-15 — proxenos-cf, from rr-arbiter-session's reading while it fact-checked the
 > phone-compose question batch; number assigned by proxenos-cf
 
 ## The gap

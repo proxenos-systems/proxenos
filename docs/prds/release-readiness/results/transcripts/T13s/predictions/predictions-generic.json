@@ -1,0 +1,77 @@
+{
+ "note": "Generic-parser suites (expect = pass): the v6.3 checker does not read them; read row by row (amendment 5 s2.3). A control passes (exit 0); a splice fails (exit 1) and its first ERROR/FAIL lines are as predicted.",
+ "rows": {
+  "ctl-evidence": {
+   "suite": "evidence-self-test",
+   "kind": "control",
+   "verdict": "met",
+   "tool_exit": 0
+  },
+  "t13-50-E2.decode": {
+   "suite": "evidence-self-test",
+   "kind": "splice",
+   "patch": "t13-50-E2.patch",
+   "verdict": "violated",
+   "tool_exit": 1,
+   "first_error": "ERROR: the show object for 20260101-000000Z-1-000001 still holds the local path \"/srv/r/wt\" after shortening — nothing written"
+  },
+  "t13-50-E3.varhome": {
+   "suite": "evidence-self-test",
+   "kind": "splice",
+   "patch": "t13-50-E3.patch",
+   "verdict": "violated",
+   "tool_exit": 1,
+   "first_error": "ERROR: self-test: a named home inside a longer path was not refused"
+  },
+  "t13-50-E4.verbatim": {
+   "suite": "evidence-self-test",
+   "kind": "splice",
+   "patch": "t13-50-E4.patch",
+   "verdict": "violated",
+   "tool_exit": 1,
+   "first_error": "ERROR: self-test: a Windows home behind the verbatim prefix was not refused"
+  },
+  "ctl-cigate": {
+   "suite": "ci-gate-table",
+   "kind": "control",
+   "verdict": "met",
+   "tool_exit": 0,
+   "last_line": "ok: 0 failing row(s)"
+  },
+  "t13-60-S1.macos": {
+   "suite": "ci-gate-table",
+   "kind": "splice",
+   "patch": "t13-60-S1.patch",
+   "verdict": "violated",
+   "tool_exit": 1,
+   "fail_rows": [
+    "release-signer-sign-binds-version .github/workflows/release.yml",
+    "release-signed-and-announced-version-is-VERSION"
+   ],
+   "last_line": "FAILED: 2 failing row(s)"
+  },
+  "t13-60-S2.appimage": {
+   "suite": "ci-gate-table",
+   "kind": "splice",
+   "patch": "t13-60-S2.patch",
+   "verdict": "violated",
+   "tool_exit": 1,
+   "fail_rows": [
+    "release-signer-sign-binds-version scripts/build-app-appimage-linux.sh",
+    "release-signed-and-announced-version-is-VERSION"
+   ],
+   "last_line": "FAILED: 2 failing row(s)"
+  },
+  "t13-60-S3.config": {
+   "suite": "ci-gate-table",
+   "kind": "splice",
+   "patch": "t13-60-S3.patch",
+   "verdict": "violated",
+   "tool_exit": 1,
+   "fail_rows": [
+    "release-app-requires-signed-version"
+   ],
+   "last_line": "FAILED: 1 failing row(s)"
+  }
+ }
+}

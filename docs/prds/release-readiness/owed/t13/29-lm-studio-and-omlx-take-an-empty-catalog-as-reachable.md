@@ -4,6 +4,11 @@
 > **Kind:** defect
 > **Severity:** moderate
 > **Owed-because:** cost
+> **Blocking:** Gate RELEASE (track T13's gate, the future/0194 batch; REL-9): If LM Studio or
+> oMLX answers a 200 with an empty list while it restarts (unmeasured), its pools are deleted and
+> a retrying client gets the 404 that future/0194 was a release item to remove; and invariants.md,
+> CLAUDE.md and the closed v1.0/phase-9 PRD each claim a guard the code does not have
+> (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-29 — rr-endpoint-503 (future/0194). The plan's adversarial reader found it; the PR's first local review round dropped its fix (arbiter ruling, provisional while the operator was away); number reserved by proxenos-cf
 
 ## The gap

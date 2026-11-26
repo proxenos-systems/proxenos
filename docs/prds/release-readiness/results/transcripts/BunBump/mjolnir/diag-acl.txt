@@ -1,0 +1,39 @@
+
+NT AUTHORITY\Local account and member of Administrators group Well-known group S-1-5-114    Mandatory group, Enabled 
+by default, Enabled group             
+BUILTIN\Administrators                                        Alias            S-1-5-32-544 Mandatory group, Enabled 
+by default, Enabled group, Group owner
+BUILTIN\Hyper-V Administrators                                Alias            S-1-5-32-578 Mandatory group, Enabled 
+by default, Enabled group             
+Mandatory Label\High Mandatory Level                          Label            S-1-16-12288                            
+                                    
+
+
+Path           : Microsoft.PowerShell.Core\FileSystem::C:\Users\Public\proxenos-bun-bump
+Owner          : BUILTIN\Administrators
+AccessToString : BUILTIN\Administrators Allow  FullControl
+                 CREATOR OWNER Allow  FullControl
+                 NT AUTHORITY\SYSTEM Allow  FullControl
+                 NT AUTHORITY\INTERACTIVE Allow  DeleteSubdirectoriesAndFiles, Modify, Synchronize
+                 NT AUTHORITY\SERVICE Allow  DeleteSubdirectoriesAndFiles, Modify, Synchronize
+                 NT AUTHORITY\BATCH Allow  DeleteSubdirectoriesAndFiles, Modify, Synchronize
+
+
+
+
+
+
+Path           : Microsoft.PowerShell.Core\FileSystem::C:\Users\Public\proxenos-bun-bump\tmp
+Owner          : BUILTIN\Administrators
+AccessToString : BUILTIN\Administrators Allow  FullControl
+                 CREATOR OWNER Allow  FullControl
+                 NT AUTHORITY\SYSTEM Allow  FullControl
+                 NT AUTHORITY\INTERACTIVE Allow  DeleteSubdirectoriesAndFiles, Modify, Synchronize
+                 NT AUTHORITY\SERVICE Allow  DeleteSubdirectoriesAndFiles, Modify, Synchronize
+                 NT AUTHORITY\BATCH Allow  DeleteSubdirectoriesAndFiles, Modify, Synchronize
+
+
+
+
+
+

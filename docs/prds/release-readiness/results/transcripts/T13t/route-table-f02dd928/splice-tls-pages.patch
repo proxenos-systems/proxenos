@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agora/tests/coord/relay_pages.rs b/crates/proxenos-agora/tests/coord/relay_pages.rs
+index a1807b58..edc3cd54 100644
+--- a/crates/proxenos-agora/tests/coord/relay_pages.rs
++++ b/crates/proxenos-agora/tests/coord/relay_pages.rs
+@@ -165,7 +165,7 @@ async fn the_tls_listener_serves_the_listed_pages_and_plain_http_only_the_portal
+     let http = server.http_addr().expect("plain-HTTP listener");
+ 
+     for page in PAGES {
+-        assert_eq!(get_tls(https, page).await, 200, "{page} over TLS");
++        assert_eq!(get_tls(https, page).await, 404, "{page} over TLS");
+     }
+     assert_eq!(get_tls(https, UNLISTED).await, 404, "{UNLISTED} over TLS");
+ 

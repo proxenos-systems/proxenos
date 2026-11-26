@@ -2,6 +2,10 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
+> **Blocking:** Gate RELEASE (REL-5): If GitHub starts refusing `node20`-declared actions, every
+> artifact step fails at once, `release.yml` included (17 of them), so a tag builds nothing, and
+> nothing is staged for the bump. The item's own trigger names the next release cut and the
+> go-public gate (rr-owed-gates-1117-1).
 > **Filed:** 2026-11-04 — rr-advisories-lane builder (the advisories drill), by the operator ruling of 2026-11-04 (advlane-3 Q9: the advisories-lane plan, its question 9)
 
 ## The gap

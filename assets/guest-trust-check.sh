@@ -42,9 +42,6 @@ const DISTRUSTED = {
 // eight-intermediate key blocklist. Each line gets its own fixed release, so
 // a donor on a line with no floor here fails until its floor is added.
 const NODE_FLOOR = { 24: [22, 1] };
-// Bun 1.4.2 still bundles G3 (owed/release-readiness/t7/25). The exception
-// names that exact version, so any Bun bump has to pass the check in full.
-const BUN_G3_EXCEPTION = "1.4.2";
 
 const failures = [];
 
@@ -108,10 +105,6 @@ if (bun.pems.length === 0) {
   failures.push(`bun ${bun.version}: no bundled roots; the check cannot see them`);
 }
 for (const h of distrustedIn(bun.pems)) {
-  if (h === G3 && bun.version === BUN_G3_EXCEPTION) {
-    console.log(`guest-trust-check: bun ${bun.version} still bundles ${DISTRUSTED[h]} (owed/release-readiness/t7/25)`);
-    continue;
-  }
   failures.push(`bun ${bun.version} bundled roots: distrusted ${DISTRUSTED[h]}`);
 }
 

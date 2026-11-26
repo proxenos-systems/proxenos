@@ -2,6 +2,9 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** cost
+> **Blocking:** after 1.0: A newly pinned action SHA or image digest younger than 3 days gets no
+> automatic check; such an edit is rare, plain in the diff, and a person reviews it
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-21 — rr-advisories builder (advisories signed-autofix PR), by the operator ruling of 2026-10-21
 
 ## The gap

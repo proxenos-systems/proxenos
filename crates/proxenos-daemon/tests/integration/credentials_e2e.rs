@@ -36,7 +36,6 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
-use tempfile::TempDir;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tokio::process::{Child, Command};
@@ -45,7 +44,7 @@ use uuid::Uuid;
 
 #[tokio::test]
 async fn credential_lifecycle_through_ipc() -> Result<()> {
-    let state_dir = TempDir::new().context("create tempdir")?;
+    let (_state_parent, state_dir) = crate::isolated::state_tempdir().context("create tempdir")?;
 
     // Spawn the daemon with --backend memory. PROXENOS_SKIP_BACKEND_DOCTOR
     // is left UNSET on purpose: the memory backend's doctor probe is a

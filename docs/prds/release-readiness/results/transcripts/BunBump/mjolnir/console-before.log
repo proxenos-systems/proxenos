@@ -1,0 +1,9 @@
+CMD: /Users/dustin/workspace/proxenos/.claude/bun-bump-drafts/batches/mjolnir-console-before.sh
+Thu Nov 19 11:23:52 PST 2026
+preconditions OK
+console ps1: f7df29a3aaa4c3af35050b737f9d53dee8a8479cd953751bd347a3b35efbbff1
+BEFORE: 1 compute system(s) in hcsdiag list
+  bf49f2a1-2d97-48ef-abc1-8195fd8de389
+2026-11-19T11:23:59.2110546-08:00 before-step done
+before rc=0
+Thu Nov 19 11:23:54 PST 2026

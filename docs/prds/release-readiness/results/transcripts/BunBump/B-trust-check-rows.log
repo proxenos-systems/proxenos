@@ -1,0 +1,24 @@
+START 2026-11-17 16:11:37 PST head 024850cbf1668655c44e17f4d3e847180e78a39b load { 11.45 11.51 9.23 }
+== node donor emSign/AAA roots
+node v24.22.1 roots 118
+40f6af0346a99aa1cd1d555a4e9cce62c7f9634603ee406615833dc8c8d00367 C=IN, OU=emSign PKI, O=eMudhra Technologies Limited, CN=emSign Root CA - G1
+== B. trust check rows
+-- row donor=42 check=cur sha256(check)=9a3a6ab5a176d3403ab3184ddc9d6aef843e1b02f01dbb3d1c9a0af21fffdcb6 2026-11-17 16:11:37 PST
+row donor=42 check=cur build_rc=0
+#10 3.073 ca-certificates	20250419+deb13u1
+#14 0.108 guest-trust-check: bun 1.4.2 still bundles emSign ECC Root CA - G3 (mozilla/emSign_ECC_Root_CA_-_G3.crt) (owed/release-readiness/t7/25)
+#14 0.108 guest-trust-check: ok (node 24.22.1, bun 1.4.2)
+-- row donor=42 check=prop sha256(check)=15af34dc0926008024627db8932973c84f341132434b7edbe6827db828129e85 2026-11-17 16:11:43 PST
+row donor=42 check=prop build_rc=1
+#10 2.745 ca-certificates	20250419+deb13u1
+#14 0.108 guest-trust-check: FAIL bun 1.4.2 bundled roots: distrusted emSign ECC Root CA - G3 (mozilla/emSign_ECC_Root_CA_-_G3.crt)
+0.108 guest-trust-check: FAIL bun 1.4.2 bundled roots: distrusted emSign ECC Root CA - G3 (mozilla/emSign_ECC_Root_CA_-_G3.crt)
+-- row donor=44 check=cur sha256(check)=9a3a6ab5a176d3403ab3184ddc9d6aef843e1b02f01dbb3d1c9a0af21fffdcb6 2026-11-17 16:11:46 PST
+row donor=44 check=cur build_rc=0
+#10 2.684 ca-certificates	20250419+deb13u1
+#14 0.111 guest-trust-check: ok (node 24.22.1, bun 1.4.4)
+-- row donor=44 check=prop sha256(check)=15af34dc0926008024627db8932973c84f341132434b7edbe6827db828129e85 2026-11-17 16:11:52 PST
+row donor=44 check=prop build_rc=0
+#10 4.870 ca-certificates	20250419+deb13u1
+#14 0.109 guest-trust-check: ok (node 24.22.1, bun 1.4.4)
+END 2026-11-17 16:12:01 PST

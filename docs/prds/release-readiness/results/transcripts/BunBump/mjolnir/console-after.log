@@ -1,0 +1,17 @@
+CMD: /Users/dustin/workspace/proxenos/.claude/bun-bump-drafts/batches/mjolnir-console-after.sh
+Thu Nov 19 11:27:47 PST 2026
+END-STATE OK (HCS): no compute system that was not present before the console run (1 before, 1 now)
+END-STATE OK: no process names C:\Users\Public\proxenos-bun-bump-console
+console folder owner: MJOLNIR\Dustin
+820ed0712b9fffda9b03c9968167f7b1aaff0fbb0563d2d0a4f7efa858f99e77  C:\Users\Public\proxenos-bun-bump-console\build.log.err
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  C:\Users\Public\proxenos-bun-bump-console\build.log.out
+801153e2920e1494cc7b6bfd0ea9133414465f8557865ed8e9bd92fe6c074e61  C:\Users\Public\proxenos-bun-bump-console\console-run.log
+14e47812bae7b5cb8eb45137065c4e3a79908375d245938b0a90b1567c505ede  C:\Users\Public\proxenos-bun-bump-console\hcs-stock.log.err
+cdd65792c85cb189b98a1a1a30e8543ccca1ddb9addb1243b7b85fe86a1aa8d6  C:\Users\Public\proxenos-bun-bump-console\hcs-stock.log.out
+52bf7b576415b17295e121a35de2dde9d57cbadfab3bb8f091d94c4c64c2bae4  C:\Users\Public\proxenos-bun-bump-console\ports.start.json
+ac427dda9992f518be70f8483b01dbee7876ed6d7fd87ac12d47069c7dde9974  C:\Users\Public\proxenos-bun-bump-console\src.zip
+77aa156cd24074f5f7682b5762d98214fdd7cfae277bce90a3efa37ca57d90b3  C:\Users\Public\proxenos-bun-bump-console\state-left-behind.after
+77aa156cd24074f5f7682b5762d98214fdd7cfae277bce90a3efa37ca57d90b3  C:\Users\Public\proxenos-bun-bump-console\state-left-behind.before
+2026-11-19T11:27:53.9413234-08:00 after-step done: OK
+after rc=0
+Thu Nov 19 11:27:48 PST 2026

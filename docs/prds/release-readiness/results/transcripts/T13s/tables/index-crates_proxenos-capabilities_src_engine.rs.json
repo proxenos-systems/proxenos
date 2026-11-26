@@ -1,0 +1,31 @@
+[
+ {
+  "splice": "t13-11-A",
+  "patch": "t13-11-A.patch",
+  "tests": [
+   "test(=recipe_dispatch::an_async_launch_mints_nothing_after_its_client_is_gone)",
+   "test(=session_seal_table::a_sealed_session_mints_nothing_on_any_path)"
+  ]
+ },
+ {
+  "splice": "t13-11-B",
+  "patch": "t13-11-B.patch",
+  "tests": [
+   "test(=recipe_dispatch::an_async_launch_mints_nothing_after_its_client_is_gone)"
+  ]
+ },
+ {
+  "splice": "t13-15-A",
+  "patch": "t13-15-A.patch",
+  "tests": [
+   "test(=engine::a_session_close_revokes_every_root_past_a_failed_one)"
+  ]
+ },
+ {
+  "splice": "t13-15-B",
+  "patch": "t13-15-B.patch",
+  "tests": [
+   "test(=engine::a_session_close_revokes_every_root_past_a_failed_walk)"
+  ]
+ }
+]

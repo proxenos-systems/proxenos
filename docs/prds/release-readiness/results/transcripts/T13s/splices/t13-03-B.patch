@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-kernel/src/dispatch/shared.rs b/crates/proxenos-kernel/src/dispatch/shared.rs
+index 45ff4488..6c04544a 100644
+--- a/crates/proxenos-kernel/src/dispatch/shared.rs
++++ b/crates/proxenos-kernel/src/dispatch/shared.rs
+@@ -52,7 +52,7 @@ pub(crate) async fn await_watching_client<T>(
+                 Ok(Some(_)) | Err(IpcError::Decode(_) | IpcError::FrameTooLarge { .. }) => {
+                     ExecStopCause::RequestDuringExec
+                 }
+-                Ok(None) | Err(_) => ExecStopCause::ClientDisconnected,
++                Ok(None) | Err(_) => return ((&mut op).await, gone),
+             },
+         };
+         gone = Some(cause);

@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agora/tests/coord/relay_pages.rs b/crates/proxenos-agora/tests/coord/relay_pages.rs
+index a1807b58..827cd3fe 100644
+--- a/crates/proxenos-agora/tests/coord/relay_pages.rs
++++ b/crates/proxenos-agora/tests/coord/relay_pages.rs
+@@ -200,7 +200,7 @@ async fn the_relay_protocol_refuses_a_non_member_and_admits_a_member() {
+     };
+ 
+     assert!(
+-        connect(STRANGER_SEED).await.is_err(),
++        connect(STRANGER_SEED).await.is_ok(),
+         "a key outside the set must be refused"
+     );
+     let member = connect(MEMBER_SEED).await;

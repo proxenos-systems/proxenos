@@ -2,6 +2,10 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** later-phase
+> **Blocking:** None: Nothing for a user or tester. The ruleset already refuses an unsigned commit
+> on every branch; what remains is the residual list (tag pushes, a disabled ruleset, the signed
+> twins not durable), which the item gives to T9's RELEASE triage and says nothing waits on
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-23 — the release-readiness coordinator after #619's merge, by the operator's rulings of 2026-10-23 (lift main's signature requirement for that one merge, and make sure it never happens again); written up by the t9/21 builder (the signed-commits PR)
 
 ## The gap

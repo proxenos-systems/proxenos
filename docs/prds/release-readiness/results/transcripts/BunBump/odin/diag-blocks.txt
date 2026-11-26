@@ -1,0 +1,291 @@
+=== suites.log lines 3629,3672
+        FAIL [   5.228s] ( 382/1258) proxenos-daemon::integration attach_live_e2e::live_fc_pty_tty_hardening
+  stdout ───
+
+    running 1 test
+    2026-11-19T19:01:54.305156Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-11-19T19:01:54.305191Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-11-19T19:01:57.323961Z  WARN proxd: firecracker (micro-VM) tier ABSENT: firecracker version refused: `/home/dustin/fc-spike/bin/firecracker` reports "Firecracker v1.16.1"; the micro-VM tier requires v1.16.2 or a later v1.16.x (releases before v1.16.2 carry CVE-2026-122192 / GHSA-48ww-rqpp-2mgm) (a Linux proxd bundle ships the pinned VMM beside proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` override that points elsewhere; a source checkout fetches the pinned VMM with assets/firecracker-vmm/fetch.sh and points that override at it)
+    test attach_live_e2e::live_fc_pty_tty_hardening ... FAILED
+
+    failures:
+
+    failures:
+        attach_live_e2e::live_fc_pty_tty_hardening
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 76 filtered out; finished in 5.22s
+
+  stderr ───
+
+    thread 'attach_live_e2e::live_fc_pty_tty_hardening' (3220318) panicked at crates/proxenos-daemon/tests/integration/common/mod.rs:4491:17:
+    PROXENOS_REQUIRE_FIRECRACKER_TIER is set, but live_fc_pty_tty_hardening could not run on the Firecracker tier: sandbox create failed: SandboxCreate error unavailable: isolation tier unavailable: the virtualized (micro-VM) tier is not offered by this daemon: firecracker version refused: `/home/dustin/fc-spike/bin/firecracker` reports "Firecracker v1.16.1"; the micro-VM tier requires v1.16.2 or a later v1.16.x (releases before v1.16.2 carry CVE-2026-122192 / GHSA-48ww-rqpp-2mgm) (a Linux proxd bundle ships the pinned VMM beside proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` override that points elsewhere; a source checkout fetches the pinned VMM with assets/firecracker-vmm/fetch.sh and points that override at it). The container tier (the host's shared kernel) is opt-in: set `allow_container = true` under `[sandbox]` in /tmp/.tmpB3dJK2/config.toml, restart proxd, and request `--tier container` for a recipe, `--kind native` for a raw create
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   5.240s] ( 383/1258) proxenos-daemon::integration recipes_e2e::fc_vm_floor_launch_refusals_bad_request_and_unavailable
+  stdout ───
+
+    running 1 test
+    2026-11-19T19:01:54.304201Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-11-19T19:01:54.304259Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-11-19T19:01:57.314095Z  WARN proxd: firecracker (micro-VM) tier ABSENT: firecracker binary not runnable at `/nonexistent/proxenos-stubbed-firecracker`: No such file or directory (os error 2) (a Linux proxd bundle ships the pinned VMM beside proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` override that points elsewhere; a source checkout fetches the pinned VMM with assets/firecracker-vmm/fetch.sh and points that override at it)
+    test recipes_e2e::fc_vm_floor_launch_refusals_bad_request_and_unavailable ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 76 filtered out; finished in 5.23s
+
+  stderr ───
+    fc_vm_floor_launch_refusals_bad_request_and_unavailable: harness path refused: bad_request host path supplied for the harness role on a tier where it is the recipe's harness image; that role takes no host path on this tier (ADR 0026 decision 6, as amended for the harness image)
+    fc_vm_floor_launch_refusals_bad_request_and_unavailable: tier-less VM-floor launch refused: unavailable isolation tier unavailable: the virtualized (micro-VM) tier is not offered by this daemon: firecracker binary not runnable at `/nonexistent/proxenos-stubbed-firecracker`: No such file or directory (os error 2) (a Linux proxd bundle ships the pinned VMM beside proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` override that points elsewhere; a source checkout fetches the pinned VMM with assets/firecracker-vmm/fetch.sh and points that override at it). The container tier (the host's shared kernel) is opt-in: set `allow_container = true` under `[sandbox]` in /tmp/.tmpihtumI/config.toml, restart proxd, and request `--tier container` for a recipe, `--kind native` for a raw create
+    fc_vm_floor_launch_refusals_bad_request_and_unavailable: workspace-only launch reached the tier check: unavailable isolation tier unavailable: the virtualized (micro-VM) tier is not offered by this daemon: firecracker binary not runnable at `/nonexistent/proxenos-stubbed-firecracker`: No such file or directory (os error 2) (a Linux proxd bundle ships the pinned VMM beside proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` override that points elsewhere; a source checkout fetches the pinned VMM with assets/firecracker-vmm/fetch.sh and points that override at it). The container tier (the host's shared kernel) is opt-in: set `allow_container = true` under `[sandbox]` in /tmp/.tmpihtumI/config.toml, restart proxd, and request `--tier container` for a recipe, `--kind native` for a raw create
+
+        PASS [   0.166s] ( 384/1258) proxenos-daemon::bin/proxd grants::signing::ask::tests::one_sandboxs_asks_are_served_in_order
+  stdout ───
+
+    running 1 test
+    test grants::signing::ask::tests::one_sandboxs_asks_are_served_in_order ... ok
+
+=== suites.log lines 4643,4686
+        FAIL [   1.762s] ( 487/1258) proxenos-daemon::integration attach_live_e2e::live_fc_tmux_session_survives_a_dropped_attach
+  stdout ───
+
+    running 1 test
+    2026-11-19T19:01:57.584152Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-11-19T19:01:57.584202Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-11-19T19:01:59.109365Z  WARN proxd: firecracker (micro-VM) tier ABSENT: firecracker version refused: `/home/dustin/fc-spike/bin/firecracker` reports "Firecracker v1.16.1"; the micro-VM tier requires v1.16.2 or a later v1.16.x (releases before v1.16.2 carry CVE-2026-122192 / GHSA-48ww-rqpp-2mgm) (a Linux proxd bundle ships the pinned VMM beside proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` override that points elsewhere; a source checkout fetches the pinned VMM with assets/firecracker-vmm/fetch.sh and points that override at it)
+    test attach_live_e2e::live_fc_tmux_session_survives_a_dropped_attach ... FAILED
+
+    failures:
+
+    failures:
+        attach_live_e2e::live_fc_tmux_session_survives_a_dropped_attach
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 76 filtered out; finished in 1.76s
+
+  stderr ───
+
+    thread 'attach_live_e2e::live_fc_tmux_session_survives_a_dropped_attach' (3223916) panicked at crates/proxenos-daemon/tests/integration/common/mod.rs:4274:17:
+    PROXENOS_REQUIRE_FIRECRACKER_TIER is set, but live_fc_tmux_session_survives_a_dropped_attach could not run on the Firecracker tier: sandbox create failed: SandboxCreate error unavailable: isolation tier unavailable: the virtualized (micro-VM) tier is not offered by this daemon: firecracker version refused: `/home/dustin/fc-spike/bin/firecracker` reports "Firecracker v1.16.1"; the micro-VM tier requires v1.16.2 or a later v1.16.x (releases before v1.16.2 carry CVE-2026-122192 / GHSA-48ww-rqpp-2mgm) (a Linux proxd bundle ships the pinned VMM beside proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` override that points elsewhere; a source checkout fetches the pinned VMM with assets/firecracker-vmm/fetch.sh and points that override at it). The container tier (the host's shared kernel) is opt-in: set `allow_container = true` under `[sandbox]` in /tmp/.tmpLDp78O/config.toml, restart proxd, and request `--tier container` for a recipe, `--kind native` for a raw create
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.003s] ( 488/1258) proxenos-daemon::integration attach_live_e2e::live_linux_pty_attach_interactive_session
+  stdout ───
+
+    running 1 test
+    test attach_live_e2e::live_linux_pty_attach_interactive_session ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 76 filtered out; finished in 0.00s
+
+  stderr ───
+    skipping live_linux_pty_attach_interactive_session: PROXENOS_LIVE_PTY_TESTS not set (opt-in live PTY attach; hosted rootless CI cannot stand up the in-container PTY substrate — see docs/future/0052)
+
+        PASS [   0.002s] ( 489/1258) proxenos-daemon::integration attach_live_e2e::live_linux_pty_tty_hardening
+  stdout ───
+
+    running 1 test
+    test attach_live_e2e::live_linux_pty_tty_hardening ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 76 filtered out; finished in 0.00s
+
+  stderr ───
+    skipping live_linux_pty_tty_hardening: PROXENOS_LIVE_PTY_TESTS not set (opt-in live PTY attach; hosted rootless CI cannot stand up the in-container PTY substrate — see docs/future/0052)
+
+=== suites.log lines 5626,5670
+        FAIL [   1.756s] ( 592/1258) proxenos-daemon::integration recipes_live_e2e::live_fc_coexists_with_youki_sandbox
+  stdout ───
+
+    running 1 test
+    2026-11-19T19:01:59.339528Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-11-19T19:01:59.339571Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-11-19T19:02:00.843802Z  WARN proxd: firecracker (micro-VM) tier ABSENT: firecracker version refused: `/home/dustin/fc-spike/bin/firecracker` reports "Firecracker v1.16.1"; the micro-VM tier requires v1.16.2 or a later v1.16.x (releases before v1.16.2 carry CVE-2026-122192 / GHSA-48ww-rqpp-2mgm) (a Linux proxd bundle ships the pinned VMM beside proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` override that points elsewhere; a source checkout fetches the pinned VMM with assets/firecracker-vmm/fetch.sh and points that override at it)
+    2026-11-19T19:02:00.907646Z  WARN libcontainer::seccomp: failed to resolve syscall, likely kernel doesn't support this. "gethostname"
+    test recipes_live_e2e::live_fc_coexists_with_youki_sandbox ... FAILED
+
+    failures:
+
+    failures:
+        recipes_live_e2e::live_fc_coexists_with_youki_sandbox
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 76 filtered out; finished in 1.75s
+
+  stderr ───
+
+    thread 'recipes_live_e2e::live_fc_coexists_with_youki_sandbox' (3226191) panicked at crates/proxenos-daemon/tests/integration/common/mod.rs:1873:5:
+    PROXENOS_REQUIRE_FIRECRACKER_TIER is set, but live_fc_coexists_with_youki_sandbox could not run on the Firecracker tier: LaunchRecipe failed (live-backend prerequisites missing): unavailable isolation tier unavailable: the virtualized (micro-VM) tier is not offered by this daemon: firecracker version refused: `/home/dustin/fc-spike/bin/firecracker` reports "Firecracker v1.16.1"; the micro-VM tier requires v1.16.2 or a later v1.16.x (releases before v1.16.2 carry CVE-2026-122192 / GHSA-48ww-rqpp-2mgm) (a Linux proxd bundle ships the pinned VMM beside proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` override that points elsewhere; a source checkout fetches the pinned VMM with assets/firecracker-vmm/fetch.sh and points that override at it). The container tier is enabled here: request `--tier container` for a recipe, `--kind native` for a raw create
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+    proxenos-agent-entrypoint: peer closed or recv error: read length: failed to fill whole buffer
+
+        PASS [   0.016s] ( 593/1258) proxenos-daemon::bin/proxd mesh_agent::tests::retains_key_stays_standing_only_for_a_key_only_an_allowance_covers
+  stdout ───
+
+    running 1 test
+    test mesh_agent::tests::retains_key_stays_standing_only_for_a_key_only_an_allowance_covers ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 684 filtered out; finished in 0.01s
+
+
+        PASS [   0.081s] ( 594/1258) proxenos-daemon::bin/proxd mesh_agent::tests::past_its_share_a_peer_is_refused_the_reserve_and_a_peer_within_its_share_is_not
+  stdout ───
+
+    running 1 test
+    test mesh_agent::tests::past_its_share_a_peer_is_refused_the_reserve_and_a_peer_within_its_share_is_not ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 684 filtered out; finished in 0.08s
+
+
+        PASS [   3.368s] ( 595/1258) proxenos-daemon::bin/proxd grants::signing::ask::token_first::tests::an_allowance_revoked_or_expired_while_queued_refuses_unspent
+  stdout ───
+
+=== suites.log lines 9565,9608
+        FAIL [   1.823s] (1028/1258) proxenos-daemon::integration recipes_live_e2e::live_fc_daemon_restart_reconciles_orphan
+  stdout ───
+
+    running 1 test
+    2026-11-19T19:02:01.099888Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-11-19T19:02:01.099934Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-11-19T19:02:02.679144Z  WARN proxd: firecracker (micro-VM) tier ABSENT: firecracker version refused: `/home/dustin/fc-spike/bin/firecracker` reports "Firecracker v1.16.1"; the micro-VM tier requires v1.16.2 or a later v1.16.x (releases before v1.16.2 carry CVE-2026-122192 / GHSA-48ww-rqpp-2mgm) (a Linux proxd bundle ships the pinned VMM beside proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` override that points elsewhere; a source checkout fetches the pinned VMM with assets/firecracker-vmm/fetch.sh and points that override at it)
+    test recipes_live_e2e::live_fc_daemon_restart_reconciles_orphan ... FAILED
+
+    failures:
+
+    failures:
+        recipes_live_e2e::live_fc_daemon_restart_reconciles_orphan
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 76 filtered out; finished in 1.82s
+
+  stderr ───
+
+    thread 'recipes_live_e2e::live_fc_daemon_restart_reconciles_orphan' (3228014) panicked at crates/proxenos-daemon/tests/integration/common/mod.rs:1873:5:
+    PROXENOS_REQUIRE_FIRECRACKER_TIER is set, but live_fc_daemon_restart_reconciles_orphan could not run on the Firecracker tier: LaunchRecipe failed (live-backend prerequisites missing): unavailable isolation tier unavailable: the virtualized (micro-VM) tier is not offered by this daemon: firecracker version refused: `/home/dustin/fc-spike/bin/firecracker` reports "Firecracker v1.16.1"; the micro-VM tier requires v1.16.2 or a later v1.16.x (releases before v1.16.2 carry CVE-2026-122192 / GHSA-48ww-rqpp-2mgm) (a Linux proxd bundle ships the pinned VMM beside proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` override that points elsewhere; a source checkout fetches the pinned VMM with assets/firecracker-vmm/fetch.sh and points that override at it). The container tier (the host's shared kernel) is opt-in: set `allow_container = true` under `[sandbox]` in /tmp/.tmptquoLs/config.toml, restart proxd, and request `--tier container` for a recipe, `--kind native` for a raw create
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.004s] (1029/1258) proxenos-daemon::integration recipes_live_e2e::live_fc_recipe_launch_claude_code_broker_lmstudio
+  stdout ───
+
+    running 1 test
+    test recipes_live_e2e::live_fc_recipe_launch_claude_code_broker_lmstudio ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 76 filtered out; finished in 0.00s
+
+  stderr ───
+    skipping live_fc_recipe_launch_claude_code_broker_lmstudio: PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)
+
+        PASS [   0.004s] (1030/1258) proxenos-daemon::integration recipes_live_e2e::live_fc_recipe_launch_claude_code_broker_vllm
+  stdout ───
+
+    running 1 test
+    test recipes_live_e2e::live_fc_recipe_launch_claude_code_broker_vllm ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 76 filtered out; finished in 0.00s
+
+  stderr ───
+    skipping live_fc_recipe_launch_claude_code_broker_vllm: PROXENOS_LIVE_INTERNET_TESTS not set (opt-in real-internet test)
+
+=== suites.log lines 9836,9850
+    test runtime_shutdown_tests::a_panic_with_a_stuck_blocking_job_still_unwinds_within_the_bound ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 684 filtered out; finished in 2.03s
+
+  stderr ───
+
+    thread '<unnamed>' (3228288) panicked at crates/proxenos-daemon/src/main.rs:3212:21:
+    the daemon's body panics with a stuck blocking job
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.270s] (1055/1258) proxenos-sandbox::integration egress_uds::egress_listener_recovers_descriptor_exhaustion_and_serves_the_queued_peer
+  stdout ───
+
+    running 1 test
+    test egress_uds::egress_listener_recovers_descriptor_exhaustion_and_serves_the_queued_peer ... ok
+=== suites.log lines 10889,10935
+        FAIL [   1.874s] (1153/1258) proxenos-daemon::integration ssh_e2e::g1::g1_firecracker_clone_push_refusal_and_revocation
+  stdout ───
+
+    running 1 test
+    2026-11-19T19:02:37.385892Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-11-19T19:02:37.385933Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-11-19T19:02:38.853134Z  WARN proxd: firecracker (micro-VM) tier ABSENT: firecracker version refused: `/home/dustin/fc-spike/bin/firecracker` reports "Firecracker v1.16.1"; the micro-VM tier requires v1.16.2 or a later v1.16.x (releases before v1.16.2 carry CVE-2026-122192 / GHSA-48ww-rqpp-2mgm) (a Linux proxd bundle ships the pinned VMM beside proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` override that points elsewhere; a source checkout fetches the pinned VMM with assets/firecracker-vmm/fetch.sh and points that override at it)
+    test ssh_e2e::g1::g1_firecracker_clone_push_refusal_and_revocation ... FAILED
+
+    failures:
+
+    failures:
+        ssh_e2e::g1::g1_firecracker_clone_push_refusal_and_revocation
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 76 filtered out; finished in 1.87s
+
+  stderr ───
+
+    thread 'ssh_e2e::g1::g1_firecracker_clone_push_refusal_and_revocation' (3237347) panicked at crates/proxenos-daemon/tests/integration/common/mod.rs:1908:5:
+    PROXENOS_REQUIRE_FIRECRACKER_TIER is set, but g1_firecracker_clone_push_refusal_and_revocation could not run on the Firecracker tier: LaunchRecipe failed (live-backend prerequisites missing): unavailable isolation tier unavailable: the virtualized (micro-VM) tier is not offered by this daemon: firecracker version refused: `/home/dustin/fc-spike/bin/firecracker` reports "Firecracker v1.16.1"; the micro-VM tier requires v1.16.2 or a later v1.16.x (releases before v1.16.2 carry CVE-2026-122192 / GHSA-48ww-rqpp-2mgm) (a Linux proxd bundle ships the pinned VMM beside proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` override that points elsewhere; a source checkout fetches the pinned VMM with assets/firecracker-vmm/fetch.sh and points that override at it). The container tier (the host's shared kernel) is opt-in: set `allow_container = true` under `[sandbox]` in /tmp/.tmpf0X148/config.toml, restart proxd, and request `--tier container` for a recipe, `--kind native` for a raw create
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   4.939s] (1154/1258) proxenos-daemon::integration ssh_e2e::g1::g3_brokered_sign_latency_vs_direct_upstream
+  stdout ───
+
+    running 1 test
+    2026-11-19T19:02:39.257856Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-11-19T19:02:39.257890Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-11-19T19:02:40.760671Z  WARN proxd: firecracker (micro-VM) tier ABSENT: firecracker version refused: `/home/dustin/fc-spike/bin/firecracker` reports "Firecracker v1.16.1"; the micro-VM tier requires v1.16.2 or a later v1.16.x (releases before v1.16.2 carry CVE-2026-122192 / GHSA-48ww-rqpp-2mgm) (a Linux proxd bundle ships the pinned VMM beside proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` override that points elsewhere; a source checkout fetches the pinned VMM with assets/firecracker-vmm/fetch.sh and points that override at it)
+    2026-11-19T19:02:40.808841Z  WARN libcontainer::seccomp: failed to resolve syscall, likely kernel doesn't support this. "gethostname"
+    2026-11-19T19:02:41.205979Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-11-19T19:02:41.206008Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-11-19T19:02:42.685888Z  WARN proxd: firecracker (micro-VM) tier ABSENT: firecracker version refused: `/home/dustin/fc-spike/bin/firecracker` reports "Firecracker v1.16.1"; the micro-VM tier requires v1.16.2 or a later v1.16.x (releases before v1.16.2 carry CVE-2026-122192 / GHSA-48ww-rqpp-2mgm) (a Linux proxd bundle ships the pinned VMM beside proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` override that points elsewhere; a source checkout fetches the pinned VMM with assets/firecracker-vmm/fetch.sh and points that override at it)
+    2026-11-19T19:02:42.687842Z  WARN mesh: mesh verifier policy is allow-dev-software: software-custody issuer chains are accepted (a dev/evidence posture, never production)
+    2026-11-19T19:02:43.700501Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=1 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1795201361
+    2026-11-19T19:02:43.737537Z  WARN libcontainer::seccomp: failed to resolve syscall, likely kernel doesn't support this. "gethostname"
+    2026-11-19T19:02:43.842647Z ERROR iroh::socket: Endpoint dropped without calling `Endpoint::close`. Aborting ungracefully.
+    test ssh_e2e::g1::g3_brokered_sign_latency_vs_direct_upstream ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 76 filtered out; finished in 4.93s
+
+  stderr ───
+    evidence: G3 off: brokered p95 892 µs / direct p95 358 µs / delta 534 µs; on: brokered p95 1541 µs / direct p95 496 µs / delta 1045 µs; verdict cost (on − off) 511 µs (N = 30 per leg)
+
+        PASS [  26.240s] (1155/1258) proxenos-daemon::integration ssh_e2e::notice::notice_container_refusal_is_read_in_the_guest_and_its_lag_measured
+  stdout ───
+
+=== suites.log lines 10951,10995
+        FAIL [   2.843s] (1156/1258) proxenos-daemon::integration ssh_e2e::notice::notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured
+  stdout ───
+
+    running 1 test
+    2026-11-19T19:03:10.441264Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-11-19T19:03:10.441303Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-11-19T19:03:11.914119Z  WARN proxd: firecracker (micro-VM) tier ABSENT: firecracker version refused: `/home/dustin/fc-spike/bin/firecracker` reports "Firecracker v1.16.1"; the micro-VM tier requires v1.16.2 or a later v1.16.x (releases before v1.16.2 carry CVE-2026-122192 / GHSA-48ww-rqpp-2mgm) (a Linux proxd bundle ships the pinned VMM beside proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` override that points elsewhere; a source checkout fetches the pinned VMM with assets/firecracker-vmm/fetch.sh and points that override at it)
+    2026-11-19T19:03:11.916273Z  WARN mesh: mesh verifier policy is allow-dev-software: software-custody issuer chains are accepted (a dev/evidence posture, never production)
+    2026-11-19T19:03:12.926894Z  WARN grants: the installed grant set is over halfway to its staleness ceiling; re-run the ceremony before it starts denying seq=1 age_secs=1 effective_ceiling_secs=7776000 ceiling_source="local" cert_not_after_unix=1795201390
+    test ssh_e2e::notice::notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured ... FAILED
+
+    failures:
+
+    failures:
+        ssh_e2e::notice::notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 76 filtered out; finished in 2.84s
+
+  stderr ───
+
+    thread 'ssh_e2e::notice::notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured' (3237920) panicked at crates/proxenos-daemon/tests/integration/common/mod.rs:1908:5:
+    PROXENOS_REQUIRE_FIRECRACKER_TIER is set, but notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured could not run on the Firecracker tier: LaunchRecipe failed (live-backend prerequisites missing): unavailable isolation tier unavailable: the virtualized (micro-VM) tier is not offered by this daemon: firecracker version refused: `/home/dustin/fc-spike/bin/firecracker` reports "Firecracker v1.16.1"; the micro-VM tier requires v1.16.2 or a later v1.16.x (releases before v1.16.2 carry CVE-2026-122192 / GHSA-48ww-rqpp-2mgm) (a Linux proxd bundle ships the pinned VMM beside proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` override that points elsewhere; a source checkout fetches the pinned VMM with assets/firecracker-vmm/fetch.sh and points that override at it). The container tier (the host's shared kernel) is opt-in: set `allow_container = true` under `[sandbox]` in /tmp/.tmpjBADXh/config.toml, restart proxd, and request `--tier container` for a recipe, `--kind native` for a raw create
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   3.530s] (1157/1258) proxenos-daemon::integration ssh_e2e::probes::openssh_probes_the_identity_agent_guidance_rests_on
+  stdout ───
+
+    running 1 test
+    test ssh_e2e::probes::openssh_probes_the_identity_agent_guidance_rests_on ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 76 filtered out; finished in 3.53s
+
+
+        PASS [   1.694s] (1158/1258) proxenos-daemon::integration ssh_e2e::ssh_doors_on_a_mesh_less_daemon_answer_empty_pins_and_unavailable_dial
+  stdout ───
+
+    running 1 test
+    2026-11-19T19:03:16.638203Z  WARN proxd: starting daemon with --backend memory: secrets will not persist across restart, intended for tests only
+    2026-11-19T19:03:16.638244Z  WARN proxd: PROXENOS_SKIP_BACKEND_DOCTOR set; skipping backend probe
+    2026-11-19T19:03:18.118161Z  WARN proxd: firecracker (micro-VM) tier ABSENT: firecracker version refused: `/home/dustin/fc-spike/bin/firecracker` reports "Firecracker v1.16.1"; the micro-VM tier requires v1.16.2 or a later v1.16.x (releases before v1.16.2 carry CVE-2026-122192 / GHSA-48ww-rqpp-2mgm) (a Linux proxd bundle ships the pinned VMM beside proxd, so unset a PROXENOS_FIRECRACKER_BINARY or config.toml `firecracker_binary` override that points elsewhere; a source checkout fetches the pinned VMM with assets/firecracker-vmm/fetch.sh and points that override at it)
+    test ssh_e2e::ssh_doors_on_a_mesh_less_daemon_answer_empty_pins_and_unavailable_dial ... ok
+
+    test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 76 filtered out; finished in 1.69s
+
+

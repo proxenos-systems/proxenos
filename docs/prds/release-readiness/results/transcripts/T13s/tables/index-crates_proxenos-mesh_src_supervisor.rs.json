@@ -1,0 +1,9 @@
+[
+ {
+  "splice": "t13-12-D2",
+  "patch": "t13-12-D2.patch",
+  "tests": [
+   "test(=supervisor::tests::a_host_sleep_past_the_quic_idle_timeout_retires_only_the_dial_caches)"
+  ]
+ }
+]

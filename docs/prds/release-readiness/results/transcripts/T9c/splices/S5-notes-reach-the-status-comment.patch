@@ -1,0 +1,12 @@
+diff --git a/tools/review/report.py b/tools/review/report.py
+index b15b0f44..c38d6405 100644
+--- a/tools/review/report.py
++++ b/tools/review/report.py
+@@ -1023,6 +1023,7 @@ def main(argv=None, run=None):
+                            sha=a.sha, kind=a.kind, fallback=a.fallback == "1", posted=posted,
+                            unanchorable=unanchorable, prose=prose, findings=findings, conclusion=a.conclusion,
+                            uncreditable=uncreditable, withheld=withheld)
++    status += "\n".join(notes)
+     if a.status_out:
+         with open(a.status_out, "w", encoding="utf-8") as f:
+             f.write(status)

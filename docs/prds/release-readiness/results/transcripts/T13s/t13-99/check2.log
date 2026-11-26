@@ -1,0 +1,17 @@
+Tue Nov 17 15:55:19 PST 2026
+bun on PATH: /opt/homebrew/bin/bun 1.4.2
+package.json change: dependencies.marked removed
+bun.lock before: af50f8cb5f769d7d9ad5b6a53c3a8c3f680bec8bdcbc052e23760a575aef8914  c2/app/bun.lock
+$ bash c2/scripts/build-app-dmg-macos.sh
+==> installing the app's packages (bun 1.4.2, frozen lockfile)
+bun install v1.4.2 (744846f84)
+error: lockfile had changes, but lockfile is frozen
+note: try re-running without --frozen-lockfile and commit the updated lockfile
+build-app-dmg-macos.sh: app/bun.lock does not match app/package.json: update the lockfile in a reviewed change, then build
+exit=1
+bun.lock after: af50f8cb5f769d7d9ad5b6a53c3a8c3f680bec8bdcbc052e23760a575aef8914  c2/app/bun.lock
+.
+..
+bun.lock
+bunfig.toml
+package.json

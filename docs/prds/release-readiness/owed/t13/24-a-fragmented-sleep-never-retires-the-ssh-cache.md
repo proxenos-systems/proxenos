@@ -3,6 +3,9 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** second-opinion
+> **Blocking:** after 1.0: Nothing observed: three attended fragmented-sleep arms produced no
+> wedge. The unobserved cost is one 30 s first-dial wedge after a wake whose dark wakes reached no
+> peer, or after a 15 to 30 s sleep on a connection with no relay path (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-29 — release-readiness t13-12 builder (#779's `/review` high round on the D2 commit, finding at `crates/proxenos-mesh/src/supervisor.rs` `retire_dial_caches_after_sleep`, named `retire_ssh_cache_after_sleep` when reviewed; filed as a measurement item by arbiter ruling rr-t13-12-16; the number assigned by the release-readiness coordinator)
 
 ## The gap

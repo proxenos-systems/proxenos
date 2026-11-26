@@ -1,0 +1,25 @@
+892:    thread 'agent::host_door_tests::the_door_fail_stop_table' (3220893) panicked at crates/proxenos-daemon/src/agent/host_door_tests.rs:672:9:
+2609:    thread 'grants::egress::tests::a_panicked_verdict_task_denies_and_names_the_sandbox' (3221556) panicked at crates/proxenos-daemon/src/grants/egress.rs:1174:13:
+2704:    thread 'tokio-rt-worker' (3221579) panicked at crates/proxenos-daemon/src/grants/install.rs:2078:17:
+2708:    thread 'tokio-rt-worker' (3221579) panicked at crates/proxenos-daemon/src/grants/install.rs:2078:17:
+2711:    thread 'tokio-rt-worker' (3221579) panicked at crates/proxenos-daemon/src/grants/install.rs:2078:17:
+3629:        FAIL [   5.228s] ( 382/1258) proxenos-daemon::integration attach_live_e2e::live_fc_pty_tty_hardening
+3647:    thread 'attach_live_e2e::live_fc_pty_tty_hardening' (3220318) panicked at crates/proxenos-daemon/tests/integration/common/mod.rs:4491:17:
+4643:        FAIL [   1.762s] ( 487/1258) proxenos-daemon::integration attach_live_e2e::live_fc_tmux_session_survives_a_dropped_attach
+4661:    thread 'attach_live_e2e::live_fc_tmux_session_survives_a_dropped_attach' (3223916) panicked at crates/proxenos-daemon/tests/integration/common/mod.rs:4274:17:
+5088:    thread 'mesh_agent::tests::a_close_reason_on_a_served_reply_fails_closed' (3226943) panicked at crates/proxenos-daemon/src/mesh_agent.rs:1376:9:
+5626:        FAIL [   1.756s] ( 592/1258) proxenos-daemon::integration recipes_live_e2e::live_fc_coexists_with_youki_sandbox
+5645:    thread 'recipes_live_e2e::live_fc_coexists_with_youki_sandbox' (3226191) panicked at crates/proxenos-daemon/tests/integration/common/mod.rs:1873:5:
+9565:        FAIL [   1.823s] (1028/1258) proxenos-daemon::integration recipes_live_e2e::live_fc_daemon_restart_reconciles_orphan
+9583:    thread 'recipes_live_e2e::live_fc_daemon_restart_reconciles_orphan' (3228014) panicked at crates/proxenos-daemon/tests/integration/common/mod.rs:1873:5:
+9842:    thread '<unnamed>' (3228288) panicked at crates/proxenos-daemon/src/main.rs:3212:21:
+10889:        FAIL [   1.874s] (1153/1258) proxenos-daemon::integration ssh_e2e::g1::g1_firecracker_clone_push_refusal_and_revocation
+10907:    thread 'ssh_e2e::g1::g1_firecracker_clone_push_refusal_and_revocation' (3237347) panicked at crates/proxenos-daemon/tests/integration/common/mod.rs:1908:5:
+10951:        FAIL [   2.843s] (1156/1258) proxenos-daemon::integration ssh_e2e::notice::notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured
+10971:    thread 'ssh_e2e::notice::notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured' (3237920) panicked at crates/proxenos-daemon/tests/integration/common/mod.rs:1908:5:
+12011:        FAIL [   5.228s] ( 382/1258) proxenos-daemon::integration attach_live_e2e::live_fc_pty_tty_hardening
+12012:        FAIL [   1.762s] ( 487/1258) proxenos-daemon::integration attach_live_e2e::live_fc_tmux_session_survives_a_dropped_attach
+12013:        FAIL [   1.756s] ( 592/1258) proxenos-daemon::integration recipes_live_e2e::live_fc_coexists_with_youki_sandbox
+12014:        FAIL [   1.823s] (1028/1258) proxenos-daemon::integration recipes_live_e2e::live_fc_daemon_restart_reconciles_orphan
+12015:        FAIL [   1.874s] (1153/1258) proxenos-daemon::integration ssh_e2e::g1::g1_firecracker_clone_push_refusal_and_revocation
+12016:        FAIL [   2.843s] (1156/1258) proxenos-daemon::integration ssh_e2e::notice::notice_firecracker_refusal_is_read_in_the_guest_and_its_lag_measured

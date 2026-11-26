@@ -8,7 +8,7 @@
 //! live beside it in `ssh_e2e.rs` (`two_proxd`) and `baselines.rs`; this
 //! module holds no tests.
 
-use crate::common::{LiveDaemon, open_session, round_trip};
+use crate::common::{LiveDaemon, open_session, round_trip, state_tempdir};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use prost::Message as _;
 use proxenos_audit::{AuditEntry, AuditLog, AuditQuery};
@@ -503,8 +503,8 @@ pub(super) async fn boot_pair(
     sshd_port: u16,
     host_key_pub_contents: &str,
 ) -> Result<Pair> {
-    let target_dir = TempDir::new()?;
-    let dialer_dir = TempDir::new()?;
+    let (target_parent, target_dir) = state_tempdir()?;
+    let (dialer_parent, dialer_dir) = state_tempdir()?;
     let shared = TempDir::new()?;
     let target_ep =
         load_or_create_transport_key(&target_dir.path().join("mesh/transport.key"))?.endpoint_id();
@@ -533,7 +533,7 @@ pub(super) async fn boot_pair(
             host_keys
         ),
     )?;
-    let mut target = LiveDaemon::spawn_prepared(target_dir, &[]).await?;
+    let mut target = LiveDaemon::spawn_prepared((target_parent, target_dir), &[]).await?;
     let session = open_session(&mut target).await?;
     let id = target.req_id();
     let identity = match round_trip(
@@ -570,7 +570,7 @@ pub(super) async fn boot_pair(
             hints_toml.join(", ")
         ),
     )?;
-    let mut dialer = LiveDaemon::spawn_prepared(dialer_dir, &[]).await?;
+    let mut dialer = LiveDaemon::spawn_prepared((dialer_parent, dialer_dir), &[]).await?;
     open_session(&mut dialer).await?;
     wait_installed(&mut dialer, DIALER).await?;
     let dialer_state = dialer.state_dir.path().to_path_buf();
