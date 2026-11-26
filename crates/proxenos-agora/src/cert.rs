@@ -5,8 +5,8 @@
 //!
 //! With `[relay.tls]` set, iroh-relay orders and renews the relay's
 //! certificate itself, and agora holds no handle to it: a failed renewal
-//! writes an ACME error line, a successful one writes nothing, and the first
-//! sign of a renewal that keeps failing is otherwise the lapse. So agora
+//! writes an ACME error line, a successful one writes no journal line, and the
+//! first sign of a renewal that keeps failing is otherwise the lapse. So agora
 //! dials its OWN HTTPS listener on a schedule and reads the dates of the
 //! certificate it is serving right now. It never opens the ACME cache, whose
 //! file starts with the private key.
