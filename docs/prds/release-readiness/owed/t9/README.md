@@ -178,7 +178,7 @@
 
 <!-- owed/release-readiness/t9/87: unfiled -->
 
-<!-- owed/release-readiness/t9/88: unfiled -->
+**[88](./88-key-and-join-creation-name-a-file-they-left-behind-on-some-failure-arms-not-all.md)** Key and join creation name a file they left behind on some failure arms, not all, in two copies of the approved clause — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/89: unfiled -->
 

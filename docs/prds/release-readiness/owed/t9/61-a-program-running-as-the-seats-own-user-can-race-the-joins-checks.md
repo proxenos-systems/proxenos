@@ -3,7 +3,7 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** cost
-> **Filed:** 2026-11-17 — rr-join-j2, from the second outside read of PR #856 (items 1, 4a, 4b, 6b, 8c, 8d); recorded, not fixed, by the operator's scope ruling rr-856-delta-scope-1; number assigned by proxenos-cf
+> **Filed:** 2026-11-17 — rr-join-j2, from the second outside read of PR #856 (items 1, 4a, 4b, 6b, 8c, 8d); recorded, not fixed, by the operator's scope ruling rr-856-delta-scope-1; widened by #856's third outside read and its scoped review (run 45740634670, finding 4; rr-856-scoped-triage-1); number assigned by proxenos-cf
 
 ## The gap
 
@@ -139,4 +139,5 @@ From #856's certified review (stated in its description too):
     measured).
   - No state directory on such a mount is known or documented. A report of
     one reopens this.
+
   The macOS exFAT custody question itself is owed t9/54.

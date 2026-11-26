@@ -51,10 +51,14 @@ words. Send the line or the file to your phone (mail, a message, a shared
 folder or a nearby transfer all work: it holds only public keys and the
 machine's name). The `.proxid` extension is provisional.
 
-The name is the one the daemon pins on its first start: the `--node-name` or
-`PROXENOS_NODE_NAME` you give, or else this machine's host name. Once the
-daemon has pinned a name, `proxd identity` refuses a different `--node-name`
-or `PROXENOS_NODE_NAME`, as the daemon's start does.
+The name is the one the daemon pins on its first start: the `--node-name`
+or `PROXENOS_NODE_NAME` that start is given, or else this machine's host
+name, made into a valid name (lowercase, `local` if nothing usable is
+left). `proxd identity` pins nothing, so until the daemon has started once,
+give `proxd identity` the same `--node-name` or `PROXENOS_NODE_NAME` the
+daemon's first start will have, or neither. Once the daemon has pinned a
+name, `proxd identity` shows it, and refuses a different `--node-name` or
+`PROXENOS_NODE_NAME`, as the daemon's start does.
 
 The first run makes the keys, so the daemon must be stopped for it. Once the
 keys exist, `proxd identity` shows them even while the daemon runs.

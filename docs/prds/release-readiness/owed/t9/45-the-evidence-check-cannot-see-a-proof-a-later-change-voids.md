@@ -46,3 +46,5 @@ answer.
 - owed/release-readiness/t8/03, its dated note (#857).
 - #857's review, finding 1.
 - `tools/evidence/evidence.mjs` (`touched`).
+- owed/release-readiness/t9/74, whose Bounds say this item's first bullet is
+  its owed-item case; the two close together.
