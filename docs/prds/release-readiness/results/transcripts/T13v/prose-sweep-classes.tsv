@@ -13,10 +13,10 @@
 #   14  left: names real A2A (the reserved purpose)
 #   13  left: an accepted ADR as ratified
 #   10  stoa: an approved forward note (rr-stoa-batch4-2, rr-stoa-batch4-3)
+#   10  left: rulings ledger (immutable)
 #   10  left: closed record (plan v3 N7.2)
 #    8  left: history clause or text as written before the retirement
 #    8  left: invariants' byzantion/3.2 history clause (left as written)
-#    8  left: rulings ledger (immutable)
 #    8  left: another owed item's text
 #    6  stoa: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)
 #    4  left: the release-readiness PRD's wave record
@@ -35,22 +35,22 @@ left: history clause or text as written before the retirement	crates/proxenos-da
 left: history clause or text as written before the retirement	crates/proxenos-mesh/README.md:24
 stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/lib.rs:45
 stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/lib.rs:49
-stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/lib.rs:274
+stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/lib.rs:277
 stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/stoa.rs:6
-stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/supervisor.rs:10794
-stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/supervisor.rs:10801
-stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/supervisor.rs:10806
-stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/supervisor.rs:11134
+stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/supervisor.rs:10796
+stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/supervisor.rs:10803
+stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/supervisor.rs:10808
+stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/supervisor.rs:11136
 left: names real A2A (the reserved purpose)	docs/architecture/capabilities.md:6
 left: invariants' byzantion/3.2 history clause (left as written)	docs/architecture/invariants.md:100
 stoa: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)	docs/architecture/invariants.md:179
-stoa: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)	docs/architecture/invariants.md:4799
-stoa: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)	docs/architecture/invariants.md:4803
-stoa: states the move, retirement or refusal	docs/architecture/invariants.md:4861
-left: invariants' byzantion/3.2 history clause (left as written)	docs/architecture/invariants.md:4873
-left: invariants' byzantion/3.2 history clause (left as written)	docs/architecture/invariants.md:4874
-stoa: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)	docs/architecture/invariants.md:4881
-stoa: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)	docs/architecture/invariants.md:4882
+stoa: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)	docs/architecture/invariants.md:4816
+stoa: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)	docs/architecture/invariants.md:4820
+stoa: states the move, retirement or refusal	docs/architecture/invariants.md:4878
+left: invariants' byzantion/3.2 history clause (left as written)	docs/architecture/invariants.md:4890
+left: invariants' byzantion/3.2 history clause (left as written)	docs/architecture/invariants.md:4891
+stoa: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)	docs/architecture/invariants.md:4898
+stoa: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)	docs/architecture/invariants.md:4899
 stoa: an approved forward note (rr-stoa-batch4-2, rr-stoa-batch4-3)	docs/decisions/0017-fleet-inference-data-plane.md:20
 stoa: an approved forward note (rr-stoa-batch4-2, rr-stoa-batch4-3)	docs/decisions/0017-fleet-inference-data-plane.md:21
 stoa: an approved forward note (rr-stoa-batch4-2, rr-stoa-batch4-3)	docs/decisions/0017-fleet-inference-data-plane.md:23
@@ -68,7 +68,8 @@ left: rulings ledger (immutable)	docs/decisions/pending/docs-lane-h.md:8
 left: rulings ledger (immutable)	docs/decisions/pending/docs-lane-h.md:28
 left: rulings ledger (immutable)	docs/decisions/pending/docs-lane-h.md:29
 left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:6
-left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:25
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:47
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:88
 left: closed PRD/phase record	docs/foundation/phase-2-capability-system.md:10
 left: names real A2A (the reserved purpose)	docs/foundation/phase-2-capability-system.md:39
 left: closed PRD/phase record	docs/foundation/phase-2-capability-system.md:155
@@ -582,17 +583,18 @@ left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh
 left: released changelog	CHANGELOG.md:62
 stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/lib.rs:48
 stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/lib.rs:50
-stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/supervisor.rs:10805
-stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/supervisor.rs:10809
-stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/supervisor.rs:11134
+stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/supervisor.rs:10807
+stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/supervisor.rs:10811
+stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/supervisor.rs:11136
 stoa: states the move, retirement or refusal	crates/proxenos-mesh/tests/vectors/ssh-agent/README.md:3
-stoa: states the move, retirement or refusal	docs/architecture/invariants.md:4808
-stoa: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)	docs/architecture/invariants.md:4865
+stoa: states the move, retirement or refusal	docs/architecture/invariants.md:4825
+stoa: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)	docs/architecture/invariants.md:4882
 left: an accepted ADR as ratified	docs/decisions/0031-agent-durable-principal.md:147
 left: an accepted ADR as ratified	docs/decisions/0035-organization-root-of-trust.md:194
 left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:4
-left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:20
-left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:25
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:42
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:47
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:88
 left: a filed future item (names the channel as filed)	docs/future/0065-fleet-pane-display-names.md:31
 left: a filed future item (names the channel as filed)	docs/future/0120-membership-is-time-blind-between-snapshot-installs.md:28
 left: a filed future item (names the channel as filed)	docs/future/0134-the-agent-dial-leg-is-a-copy-of-the-ssh-dial-leg.md:21
@@ -810,8 +812,8 @@ left: query_pools is the unchanged op string	crates/proxenos-daemon/src/config.r
 left: query_pools is the unchanged op string	crates/proxenos-daemon/src/fleet.rs:11
 left: query_pools is the unchanged op string	crates/proxenos-daemon/src/fleet.rs:21
 left: query_pools is the unchanged op string	crates/proxenos-daemon/src/fleet.rs:45
-left: query_pools is the unchanged op string	crates/proxenos-daemon/src/main.rs:1833
-left: query_pools is the unchanged op string	crates/proxenos-daemon/src/main.rs:1844
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/main.rs:1929
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/main.rs:1940
 left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:60
 left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:64
 left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:72
@@ -840,14 +842,14 @@ left: query_pools is the unchanged op string	crates/proxenos-kernel/src/dispatch
 left: query_pools is the unchanged op string	crates/proxenos-kernel/src/stoa.rs:38
 left: query_pools is the unchanged op string	crates/proxenos-kernel/src/stoa.rs:244
 left: query_pools is the unchanged op string	crates/proxenos-mesh-cert/src/envelope.rs:73
-left: query_pools is the unchanged op string	crates/proxenos-mesh/src/lib.rs:275
+left: query_pools is the unchanged op string	crates/proxenos-mesh/src/lib.rs:278
 left: query_pools is the unchanged op string	crates/proxenos-pools/src/codec.rs:63
 left: query_pools is the unchanged op string	crates/proxenos-pools/src/codec.rs:97
 left: query_pools is the unchanged op string	crates/proxenos-pools/src/types.rs:482
-left: query_pools is the unchanged op string	docs/architecture/invariants.md:4762
-left: query_pools is the unchanged op string	docs/architecture/invariants.md:4767
-left: query_pools is the unchanged op string	docs/architecture/invariants.md:5687
-left: query_pools is the unchanged op string	docs/architecture/invariants.md:5894
+left: query_pools is the unchanged op string	docs/architecture/invariants.md:4779
+left: query_pools is the unchanged op string	docs/architecture/invariants.md:4784
+left: query_pools is the unchanged op string	docs/architecture/invariants.md:5711
+left: query_pools is the unchanged op string	docs/architecture/invariants.md:5918
 left: query_pools is the unchanged op string	docs/future/0075-durable-seat-device-uuid-artifact.md:93
 left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:102
 left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:144

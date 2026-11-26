@@ -1,6 +1,8 @@
 T13v: the classified prose sweep for release-readiness t13/104 (stoa), every hit of the owed item's terms.
-Run 2026-11-26 11:44 CST on mac-dev, by .claude/sweep/sweep.py in the stoa worktree, on the tree staged for stoa's commit 5 (parent 7e52597f937783c44d6374791daf612d1ea1d4e3),
-read from the index; the base is e3ba77bdddef82036f43ce507232f9036af6a5d7, the origin/main the lane started from.
+Run 2026-11-26 16:13 CST on mac-dev, by .claude/sweep/sweep.py in the stoa worktree, on the tree of the commit that carries this record
+(parent 6fd78505db4ade8eab98d1cb03f9b65edb89bbda), read from the index; every line number is that tree's. The base is
+e3ba77bdddef82036f43ce507232f9036af6a5d7, the origin/main the lane started from. The earlier copy, in stoa's commit 5, had three
+cites into docs/decisions/pending/feat-stoa.md off by one and line numbers from before the merge of main (#856) (rr-stoa-t13v-regen-1).
 Each term is one `git grep -n -I -E` over the whole tree (`-w` for a2a, AGENT_ALPN and serve_agent; `-i` for a2a), outside
 .claude/ and this directory. Every term is one token, so no hit wraps across a line and scripts/prose-grep.sh adds none.
 Columns: term, path, line, text (the first 160 characters). The class of each hit, in the same order, is in
@@ -13,22 +15,22 @@ a2a	crates/proxenos-daemon/src/stoa.rs:1103	/// pins the daemon's real impl (the
 a2a	crates/proxenos-mesh/README.md:24	(Service ALPNs joined later — a2a at byzantion/3.2, inference at 4.3, coord
 a2a	crates/proxenos-mesh/src/lib.rs:45	//! | `proxenos/a2a/1` | **unbound** (bound byzantion/3.2 to the fleet operations until stoa, owed release-readiness t13/104, moved them to `proxenos/stoa/1`; t
 a2a	crates/proxenos-mesh/src/lib.rs:49	//! | `proxenos/stoa/1` | **bound** (stoa, owed release-readiness t13/104, `STOA_ALPN` — the fleet operations: one seat's envelope-gated audit and pool reads of
-a2a	crates/proxenos-mesh/src/lib.rs:274	/// | `a2a` | **unbound** (bound byzantion/3.2 until stoa, t13/104; this build does not publish it. Reserved for real A2A, with `proxenos/a2a/1`) |
+a2a	crates/proxenos-mesh/src/lib.rs:277	/// | `a2a` | **unbound** (bound byzantion/3.2 until stoa, t13/104; this build does not publish it. Reserved for real A2A, with `proxenos/a2a/1`) |
 a2a	crates/proxenos-mesh/src/stoa.rs:6	//! `proxenos/a2a/1`; moved to its own ALPN by stoa (owed release-readiness
-a2a	crates/proxenos-mesh/src/supervisor.rs:10794	/// operations' former ALPN. A dial on the literal `proxenos/a2a/1` fails at
-a2a	crates/proxenos-mesh/src/supervisor.rs:10801	a_seat_with_every_service_refuses(b"proxenos/a2a/1").await;
-a2a	crates/proxenos-mesh/src/supervisor.rs:10806	/// included: the same refusal at negotiation as the unbound a2a literal.
-a2a	crates/proxenos-mesh/src/supervisor.rs:11134	for literal in [b"proxenos/a2a/1".as_slice(), b"proxenos/agent/1"] {
+a2a	crates/proxenos-mesh/src/supervisor.rs:10796	/// operations' former ALPN. A dial on the literal `proxenos/a2a/1` fails at
+a2a	crates/proxenos-mesh/src/supervisor.rs:10803	a_seat_with_every_service_refuses(b"proxenos/a2a/1").await;
+a2a	crates/proxenos-mesh/src/supervisor.rs:10808	/// included: the same refusal at negotiation as the unbound a2a literal.
+a2a	crates/proxenos-mesh/src/supervisor.rs:11136	for literal in [b"proxenos/a2a/1".as_slice(), b"proxenos/agent/1"] {
 a2a	docs/architecture/capabilities.md:6	> syscall context manager (Phase 5), MCP (Phase 6), A2A (Phase 7),
 a2a	docs/architecture/invariants.md:100	byzantion/3.2 — the a2a kinds carry the requestor: `mesh.a2a_requested`
 a2a	docs/architecture/invariants.md:179	the fleet operations' request and serving records on `proxenos/stoa/1`, the a2a pair's
-a2a	docs/architecture/invariants.md:4799	`proxenos/a2a/1` (**UNBOUND** — bound byzantion/3.2 to the fleet operations until stoa, owed
-a2a	docs/architecture/invariants.md:4803	precedent, and the registry stays append-only. Reserved for real A2A); `proxenos/inference/1`
-a2a	docs/architecture/invariants.md:4861	envelope-gated audit and pool reads of another, moved from `proxenos/a2a/1` with their frames,
-a2a	docs/architecture/invariants.md:4873	service-string registry gained `a2a` beside `presence` (byzantion/3.2 —
-a2a	docs/architecture/invariants.md:4874	self-published IFF the seat serves a2a; advisory only); `inference`
-a2a	docs/architecture/invariants.md:4881	`a2a` is UNBOUND since then (this build does not publish it; reserved for real A2A, with
-a2a	docs/architecture/invariants.md:4882	`proxenos/a2a/1`).
+a2a	docs/architecture/invariants.md:4816	`proxenos/a2a/1` (**UNBOUND** — bound byzantion/3.2 to the fleet operations until stoa, owed
+a2a	docs/architecture/invariants.md:4820	precedent, and the registry stays append-only. Reserved for real A2A); `proxenos/inference/1`
+a2a	docs/architecture/invariants.md:4878	envelope-gated audit and pool reads of another, moved from `proxenos/a2a/1` with their frames,
+a2a	docs/architecture/invariants.md:4890	service-string registry gained `a2a` beside `presence` (byzantion/3.2 —
+a2a	docs/architecture/invariants.md:4891	self-published IFF the seat serves a2a; advisory only); `inference`
+a2a	docs/architecture/invariants.md:4898	`a2a` is UNBOUND since then (this build does not publish it; reserved for real A2A, with
+a2a	docs/architecture/invariants.md:4899	`proxenos/a2a/1`).
 a2a	docs/decisions/0017-fleet-inference-data-plane.md:20	> **Note (2026-11-26):** the fleet operations this ADR calls the a2a control
 a2a	docs/decisions/0017-fleet-inference-data-plane.md:21	> ALPN (`proxenos/a2a/1`, four mentions in the body) moved to
 a2a	docs/decisions/0017-fleet-inference-data-plane.md:23	> and gates unchanged; read "a2a" in this ADR as that channel. The inference
@@ -45,8 +47,9 @@ a2a	docs/decisions/0033-off-box-audit-attestation.md:175	a receiver handler is c
 a2a	docs/decisions/pending/docs-lane-h.md:8	| rr-fleet-plan2-2 | 2026-11-19 | Operator: greenlit the fleet-channel plan for the next wave: fleet operations move to a new `stoa` channel, real A2A later reu
 a2a	docs/decisions/pending/docs-lane-h.md:28	- **Decision:** Greenlit for the next wave. The new channel is named `stoa`. Real agent-to-agent traffic, when it is built, reuses the `a2a` channel name; the o
 a2a	docs/decisions/pending/docs-lane-h.md:29	- **Why:** The operator's ground for reusing the `a2a` name is the one stated in the decision. The name `stoa` is the operator's pick over the plan's recommende
-a2a	docs/decisions/pending/feat-stoa.md:6	| rr-stoa-batch1-1 | 2026-11-25 | Operator: approved by name the six registry rows in the mesh crate's two tables that the stoa move changes; the `proxenos/a2a/
-a2a	docs/decisions/pending/feat-stoa.md:25	- **Question:** The ssh-agent forwarding channel moves from `proxenos/agent/1` to `proxenos/ssh-agent/1`, and the registry is append-only. Is the old string ret
+a2a	docs/decisions/pending/feat-stoa.md:6	| rr-stoa-batch1-1 | 2026-11-25 | Spent. Operator: approved by name the six registry rows in the mesh crate's two tables that the stoa move changes; the `proxen
+a2a	docs/decisions/pending/feat-stoa.md:47	- **Question:** The ssh-agent forwarding channel moves from `proxenos/agent/1` to `proxenos/ssh-agent/1`, and the registry is append-only. Is the old string ret
+a2a	docs/decisions/pending/feat-stoa.md:88	- **Decision:** Accepted for this class: a pin whose only change is a registered string that ruling moved (`proxenos/a2a/1` to `proxenos/stoa/1`, or `proxenos/a
 a2a	docs/foundation/phase-2-capability-system.md:10	Phase 2 introduces the **capability engine**, the subsystem that gates every consequential operation in the daemon. A capability is an unforgeable, attenuable g
 a2a	docs/foundation/phase-2-capability-system.md:39	- Signed capability tokens (for transmission off-host or across A2A peers). Phase 7 will add a signed-token wrapper for cross-host capability delegation; v1 cap
 a2a	docs/foundation/phase-2-capability-system.md:155	// ---- Phase 7 (forward-declared; A2A) ----
@@ -560,17 +563,18 @@ A2A_SERVICE	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-m
 agent/1	CHANGELOG.md:62	- **On Windows, `[mesh] serve_agent = true` now serves `proxenos/agent/1`
 agent/1	crates/proxenos-mesh/src/lib.rs:48	//! | `proxenos/agent/1` | **retired** (bound gortyn/4.1 to mesh agent forwarding until stoa, owed release-readiness t13/104, renamed it `proxenos/ssh-agent/1`;
 agent/1	crates/proxenos-mesh/src/lib.rs:50	//! | `proxenos/ssh-agent/1` | **bound** (stoa, owed release-readiness t13/104, `SSH_AGENT_ALPN`, ADR 0029 — mesh ssh-agent forwarding, renamed from `proxenos/a
-agent/1	crates/proxenos-mesh/src/supervisor.rs:10805	/// seat offers the retired `proxenos/agent/1`, the ssh-agent tenant
-agent/1	crates/proxenos-mesh/src/supervisor.rs:10809	a_seat_with_every_service_refuses(b"proxenos/agent/1").await;
-agent/1	crates/proxenos-mesh/src/supervisor.rs:11134	for literal in [b"proxenos/a2a/1".as_slice(), b"proxenos/agent/1"] {
+agent/1	crates/proxenos-mesh/src/supervisor.rs:10807	/// seat offers the retired `proxenos/agent/1`, the ssh-agent tenant
+agent/1	crates/proxenos-mesh/src/supervisor.rs:10811	a_seat_with_every_service_refuses(b"proxenos/agent/1").await;
+agent/1	crates/proxenos-mesh/src/supervisor.rs:11136	for literal in [b"proxenos/a2a/1".as_slice(), b"proxenos/agent/1"] {
 agent/1	crates/proxenos-mesh/tests/vectors/ssh-agent/README.md:3	The ALPN was `proxenos/agent/1` until stoa (owed release-readiness t13/104)
-agent/1	docs/architecture/invariants.md:4808	`proxenos/agent/1` (**RETIRED** — bound gortyn/4.1 to mesh agent forwarding until stoa, owed
-agent/1	docs/architecture/invariants.md:4865	`proxenos/agent/1` (bound gortyn/4.1–4.2) with its frames byte-identical; offered IFF a
+agent/1	docs/architecture/invariants.md:4825	`proxenos/agent/1` (**RETIRED** — bound gortyn/4.1 to mesh agent forwarding until stoa, owed
+agent/1	docs/architecture/invariants.md:4882	`proxenos/agent/1` (bound gortyn/4.1–4.2) with its frames byte-identical; offered IFF a
 agent/1	docs/decisions/0031-agent-durable-principal.md:147	cheap across the mesh: `proxenos/agent/1`'s open frame names a
 agent/1	docs/decisions/0035-organization-root-of-trust.md:194	`proxenos/agent/1` is gated by `[mesh].serve_agent` plus a class-2
 agent/1	docs/decisions/pending/feat-stoa.md:4	| rr-stoa-agent1-retired-1 | 2026-11-25 | Operator: after the ssh-agent rename, `proxenos/agent/1` is retired: never bound again. The registry wording stays the
-agent/1	docs/decisions/pending/feat-stoa.md:20	### rr-stoa-agent1-retired-1 — `proxenos/agent/1` is retired after the rename
-agent/1	docs/decisions/pending/feat-stoa.md:25	- **Question:** The ssh-agent forwarding channel moves from `proxenos/agent/1` to `proxenos/ssh-agent/1`, and the registry is append-only. Is the old string ret
+agent/1	docs/decisions/pending/feat-stoa.md:42	### rr-stoa-agent1-retired-1 — `proxenos/agent/1` is retired after the rename
+agent/1	docs/decisions/pending/feat-stoa.md:47	- **Question:** The ssh-agent forwarding channel moves from `proxenos/agent/1` to `proxenos/ssh-agent/1`, and the registry is append-only. Is the old string ret
+agent/1	docs/decisions/pending/feat-stoa.md:88	- **Decision:** Accepted for this class: a pin whose only change is a registered string that ruling moved (`proxenos/a2a/1` to `proxenos/stoa/1`, or `proxenos/a
 agent/1	docs/future/0065-fleet-pane-display-names.md:31	> seat BEFORE the dial, so neither `proxenos/agent/1` nor any grant ever
 agent/1	docs/future/0120-membership-is-time-blind-between-snapshot-installs.md:28	`proxenos/agent/1` closes the gap for itself: the key-holding seat refuses a
 agent/1	docs/future/0134-the-agent-dial-leg-is-a-copy-of-the-ssh-dial-leg.md:21	gortyn/4.3 built the `proxenos/agent/1` dial leg by copying the
@@ -788,8 +792,8 @@ query_pools	crates/proxenos-daemon/src/config.rs:231	/// byte-identical-daemon d
 query_pools	crates/proxenos-daemon/src/fleet.rs:11	//! point-in-time snapshots), pull each candidate over `query_pools`
 query_pools	crates/proxenos-daemon/src/fleet.rs:21	//! Audit: COALESCED `mesh.stoa_requested { op: query_pools }` — one record
 query_pools	crates/proxenos-daemon/src/fleet.rs:45	/// {op=query_pools}` — in-memory, lost on restart: exactly the
-query_pools	crates/proxenos-daemon/src/main.rs:1833	// byzantion/4.2: `[mesh].serve_inference` gates the query_pools op
-query_pools	crates/proxenos-daemon/src/main.rs:1844	// resolved value as the query_pools arm and the directory flag
+query_pools	crates/proxenos-daemon/src/main.rs:1929	// byzantion/4.2: `[mesh].serve_inference` gates the query_pools op
+query_pools	crates/proxenos-daemon/src/main.rs:1940	// resolved value as the query_pools arm and the directory flag
 query_pools	crates/proxenos-daemon/src/stoa.rs:60	/// the `query_pools` op. Static per boot; `false` refuses the op as
 query_pools	crates/proxenos-daemon/src/stoa.rs:64	/// {op=query_pools}` (ledger entry 3): keyed by the VERIFIED issuer
 query_pools	crates/proxenos-daemon/src/stoa.rs:72	/// per-peer serving is acceptable — `query_pools` is a low-cadence pull.
@@ -818,14 +822,14 @@ query_pools	crates/proxenos-kernel/src/dispatch/grants.rs:42	///    adds such an
 query_pools	crates/proxenos-kernel/src/stoa.rs:38	pub const STOA_OP_QUERY_POOLS: &str = "query_pools";
 query_pools	crates/proxenos-kernel/src/stoa.rs:244	["query_audit", "query_pools"]
 query_pools	crates/proxenos-mesh-cert/src/envelope.rs:73	/// The per-op envelope TTL for the fleet-view pull (`query_pools`,
-query_pools	crates/proxenos-mesh/src/lib.rs:275	/// | `inference` | **bound** (byzantion/4.2 — self-published IFF the seat serves fleet inference (`[mesh].serve_inference`); advisory only, and NO model IDs or
+query_pools	crates/proxenos-mesh/src/lib.rs:278	/// | `inference` | **bound** (byzantion/4.2 — self-published IFF the seat serves fleet inference (`[mesh].serve_inference`); advisory only, and NO model IDs or
 query_pools	crates/proxenos-pools/src/codec.rs:63	/// wire-consumed by the `query_pools` stoa op at 4.2; the domain-side
 query_pools	crates/proxenos-pools/src/codec.rs:97	/// Project a [`Pool`] to its cross-node proto form — what the `query_pools`
 query_pools	crates/proxenos-pools/src/types.rs:482	/// (byzantion/4.1; wire-consumed by the `query_pools` stoa op at 4.2).
-query_pools	docs/architecture/invariants.md:4762	gates). Cross-node pool visibility is P2P over stoa (`query_pools`, the
-query_pools	docs/architecture/invariants.md:4767	coordinator or the directory. `query_pools` serving/requesting audits
-query_pools	docs/architecture/invariants.md:5687	inference bytes. Daemon-initiated mints (`query_pools`, inference) carry
-query_pools	docs/architecture/invariants.md:5894	`query_audit` + `query_pools` — but the coupling is invisible from the stoa
+query_pools	docs/architecture/invariants.md:4779	gates). Cross-node pool visibility is P2P over stoa (`query_pools`, the
+query_pools	docs/architecture/invariants.md:4784	coordinator or the directory. `query_pools` serving/requesting audits
+query_pools	docs/architecture/invariants.md:5711	inference bytes. Daemon-initiated mints (`query_pools`, inference) carry
+query_pools	docs/architecture/invariants.md:5918	`query_audit` + `query_pools` — but the coupling is invisible from the stoa
 query_pools	docs/future/0075-durable-seat-device-uuid-artifact.md:93	existing a2a request/response vocabulary (`query_audit`, `query_pools`),
 query_pools	docs/prds/byzantion/phase-4-fleet-aware-routing.md:102	2. **Cross-node pool visibility, P2P** (byzantion/4.2): the `query_pools` a2a
 query_pools	docs/prds/byzantion/phase-4-fleet-aware-routing.md:144	- **`PoolObserve` (the read-only pool-grant split)** — `query_pools` wraps
