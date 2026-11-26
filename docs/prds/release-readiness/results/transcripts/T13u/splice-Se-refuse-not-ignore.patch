@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
+index 3fc70ad04..aea5d3b5f 100644
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -913,7 +913,7 @@ impl MeshTransport for IrohTransport {
+                                     }
+                                     // `ignore`, not `refuse`: a refusal is a reply,
+                                     // which would tell the dialer the seat is up.
+-                                    incoming.ignore();
++                                    incoming.refuse();
+                                 }
+                                 Early::Handshake => {
+                                     inflight.push(Box::pin(incoming.into_future()))

@@ -21,8 +21,12 @@ run, each refused with code 1 after the dialer's handshake; the seat's advertise
 addresses counted by class, no address recorded:
 - the committed test (`nonmember_candidates.rs`,
   `a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames`), whose seat is bound
-  `loopback_only` (its IPv6 socket on every interface, owed t8/17): one loopback and two public
-  IPv6 addresses, three candidate frames per dial;
+  `loopback_only` (its IPv6 socket on every interface, owed t8/17), in 30 runs: the seat
+  advertised one loopback and two public IPv6 addresses at every dial of 29 runs, and one
+  loopback and three public at every dial of the other; of the 300 dials, 260 counted three
+  candidate frames, 10 (that run's) counted four and 30 counted none, and every run had a dial
+  that counted frames. The cause of the third address and of the dials that counted none was not
+  measured;
 - one uncommitted run with the seat bound to the host's interfaces and iroh's portmapper
   disabled: one private-range, one shared-range (the RFC 6598 shared address space) and two public
   addresses, four candidate frames per dial.

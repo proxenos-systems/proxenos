@@ -1,0 +1,3 @@
+2026-11-26 10:51:13 CST
+host arm64 27.2.1; main.rs 19acbf3fffed2fca77efff3e378696a68b8a260bab094c93dfd0c820ca5d8a4a  ~/workspace/proxenos-wt/seat-refusal/.claude/v4-measure/probe-ignore-150/src/main.rs; Cargo.toml fad89795dac4793d5e63f845819668b085be06a1feab90da0d032112515d6432  ~/workspace/proxenos-wt/seat-refusal/.claude/v4-measure/probe-ignore-150/Cargo.toml; Cargo.lock 048a5fd6a9b77f48044c7fc188c9a416d126046b3394a27ca6d95d6e48861e9c  ~/workspace/proxenos-wt/seat-refusal/.claude/v4-measure/probe-ignore-150/Cargo.lock
+bash: line 8: ~/workspace/proxenos-wt/seat-refusal/.claude/v4-measure/probe-ignore-150/target/debug/probe-ignore: No such file or directory

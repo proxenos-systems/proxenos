@@ -13,9 +13,11 @@ socket stays bound to every interface. The doc of `IrohTransport::bind` says `lo
 `127.0.0.1:0` "(no LAN exposure)"; that is false on a host with IPv6. spikes/iroh-mesh's own
 transport carries the same doc line.
 
-Measured 2026-11-26 on mac-dev (record T13u): a seat bound `loopback_only` held an IPv6 socket on
-the unspecified address and advertised one loopback and two public IPv6 addresses, on its own
-bound port; with iroh's portmapper disabled the two remained.
+Measured 2026-11-26 on mac-dev (record T13u): in one diagnostic run, a seat bound
+`loopback_only` held an IPv6 socket on the unspecified address, and in another, with iroh's
+portmapper disabled, it advertised two public IPv6 addresses on its own bound port. In 30 runs of
+the direct-dial test it advertised one loopback and two public IPv6 addresses in 29, and one
+loopback and three public in the other; the cause of the third was not measured.
 
 No production path: proxd's mesh config sets `loopback_only: false`
 (crates/proxenos-daemon/src/mesh.rs), and agora's coordinator binds pass `false`. Every bind that

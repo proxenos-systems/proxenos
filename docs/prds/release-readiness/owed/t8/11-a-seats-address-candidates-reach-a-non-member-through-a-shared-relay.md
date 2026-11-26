@@ -32,7 +32,10 @@ in-process relay from non-member endpoints: in 300 refused dials over 30 runs on
 machine, 297 counted one candidate frame before the refusal closed the connection and 3 counted
 none. The order is a race that the seat's candidates usually win. The test counts frames, not
 addresses; its seat was bound to loopback, with one loopback IP address as its only direct
-address (its address set also held the in-process relay's URL).
+address (its address set also held the in-process relay's URL). Noted 2026-11-26 (record T13u):
+that address set was not measured at 9f0e6e60. `loopback_only` confines only the IPv4 socket
+(owed t8/17), and at 5242e402 the same rig's seat advertised one loopback and two or three public
+IPv6 addresses.
 Re-measured 2026-11-24 (record T13t): at iroh 1.5.0, 298 of 300 refused dials counted 3
 candidate frames and 2 counted none, and three runs with main's 1.4.1 lock counted 3 at every
 dial. The count changed at both versions, and the cause was not measured.

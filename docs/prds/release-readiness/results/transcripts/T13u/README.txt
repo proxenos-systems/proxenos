@@ -1,0 +1,88 @@
+T13u transcripts: the saved output of every run record T13u cites that is not a panoptest run,
+and the splice patches its panoptest runs applied, from mac-dev (arm64, macOS 27.2.1),
+2026-11-26. Every file is a byte copy of the file the run wrote or read, its sha256 unchanged by
+the copy, except five: in hostif-run.log (lines 3-8), measure-ignore-timeout-150.log (line 2),
+probe-ignore-150.log (line 2), probe-ignore-150-attempt1-wrongpath.log (lines 2-3) and
+run-p1p3-30.sh.txt (line 4), the home directory's prefix is shortened to `~` by one scripted
+substitution of that exact prefix, and nothing else is changed. For each of the five, the
+original's sha256 and the copy's are given below; the originals are kept outside the repository
+with those hashes. A source file is renamed with a .txt suffix so that no build or licence check
+reads it as code. Nothing here was committed to a branch before this record.
+
+The five shortened copies, original sha256 then committed copy's:
+- hostif-run.log: 739b0d5fc0a5c61b15d1d4cbb6b7285968dcd80efa15580f252561133c3e3deb,
+  d3bfcc7eddbdbd0c4780db451489c4194a46cb1a708a41e9ce44ef6e8dd7c180
+- measure-ignore-timeout-150.log: 1284bbe6d761f16589912c910cdd092edc92b35b895673f97699befeaa2b1de6,
+  93371fac0dd2107b49959d1eb0f0f11971cd4016dc6eb43429d00b16a5570cc1
+- probe-ignore-150.log: 44482acfcaee7d7fb8e515660245c841bfa568af0fec476059204c4eaf1eefc7,
+  9a3f76b5edaa32d13b536ce495c8a839f57218a9c098e562312aa2385339fd3b
+- probe-ignore-150-attempt1-wrongpath.log:
+  266d1d55e78ae26399a215f92a9fd965c94545e2849da7d62bfc7a27eba3a33a,
+  87cb087382974c4fc1fa73f6eccc6948d0d31367a7da35c03876ce79d483a60f
+- run-p1p3-30.sh.txt: f838c501316ec7faa31b97f9c0ea7deae057b801a31eed84c5c594256b2369ad,
+  51ff1e9a728444ed9ea7fbf97e1a2d2c75fd700b6afc996807c5f12e09f30e7c
+
+The hashes a log's own header names (an instrument's, a patch's, a binary's) are of the
+originals, which those lines' paths named.
+
+The uncommitted runs that owed t8/13, t8/15 and t8/17 quote:
+
+- hostif-run.log (original 739b0d5f…): t8/13's host-interface run. The committed direct-dial test
+  `a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames`, once, in the detached
+  worktree seat-refusal-hostif at fedcaf82 (tree 961aec94; it differs from e414e9e1's only in a
+  doc comment of nonmember_candidates.rs) with hostif-instrument.patch applied. Its predictions
+  were frozen first (sha256 f4cac385…, named in the log's header; not copied here).
+- hostif-instrument.patch (fb0153e5…): the run's two throwaway edits: the seat bound to the
+  host's interfaces (`loopback_only` false, the dialer still on 127.0.0.1), and iroh's
+  portmapper disabled in that worktree's `IrohTransport` build.
+- probe-ignore-150.log (original 44482acf…): t8/15's throwaway probe, a standalone crate at iroh,
+  iroh-relay and iroh-base 1.5.0 (probe-ignore-150-main.rs.txt 19acbf3f…,
+  probe-ignore-150-Cargo.toml.txt fad89795…, the two hashes the log's header names). The crate's
+  Cargo.lock (sha256 048a5fd6…, in the log's header) is not copied. Lines C7: four crafted
+  packets to a raw iroh seat that ignores every incoming dial, three runs. Lines C8: a dialer
+  added to the seat's set mid-dial is admitted by a later retransmit, five runs.
+- probe-ignore-150-attempt1-wrongpath.log (original 266d1d55…): the probe's first attempt, which looked
+  for the binary under the wrong target directory and ran nothing. Kept as the error it is.
+- diag-public-pm-off.log (cafca981…) and diag-bound-sockets.log (1410de2d…): t8/17's two
+  diagnostic runs, the committed direct-dial test once each, in the throwaway worktree
+  seat-refusal-m150 at 11:24 and 11:26 CST with HEAD 0656bc33 and this lane's change uncommitted
+  in the tree (it was committed there at 11:32 as 737dbf55, tree 961aec94). The first ran with
+  iroh's portmapper disabled and a print of each advertised non-loopback address's family and
+  whether its port is one the seat bound; the second added a print of each bound socket's
+  family and whether it is on the unspecified or the loopback address. Each log keeps only the
+  lines a grep selected, and the trees' exact bytes were not recorded; the edits were made with
+  a script, not a patch file.
+
+The measurement the plan's section 3 re-ran (the dialer's wait), quoted by owed t8/14:
+
+- measure-ignore-timeout-150.log (original 1284bbe6…): in seat-refusal-m150 at 0656bc33 with the
+  throwaway test scratch_ignore_timeout.rs.txt (5b0371b9…) added under
+  crates/proxenos-agora/tests/: proxd's relay dial to a seat that ignores every incoming dial,
+  against a dial to an id that is not on the relay, three runs each.
+
+The repeat runs:
+
+- p1p3-30-runs.log (b9429348…): 30 runs of the committed tests
+  `a_relay_dialer_the_seat_does_not_admit_is_left_unanswered` (P1) and
+  `a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames` (P3) at 5242e402 on a
+  clean tree, cargo nextest with `--no-capture` and one test thread, each run's output filtered
+  to the tests' own lines and nextest's PASS, FAIL and Summary lines.
+  run-p1p3-30.sh.txt (original f838c501…) is the script that ran them, under the mac-dev lock.
+
+The prose sweep:
+
+- prose-sweep-hits.txt: each scripts/prose-grep.sh command the block's sweep ran, then its hits,
+  over 5242e402's tree of the PR's text files (exported with git archive), the PR's three commit
+  messages and its draft description.
+
+The splices (panoptest discriminate-package, features mesh; verdicts under evidence/):
+
+- splice-Sa-check-reverted.patch, splice-Sb-ignore-every-ip.patch, splice-Sc-poison-admits.patch,
+  splice-Se-refuse-not-ignore.patch, splice-Sg-probe-version-1-v2.patch: applied with git apply
+  at daaca000, a measurement commit of e414e9e1's tree 1aed0534, in seat-refusal-m150, each
+  checked to land as made and reversed with its file's sha256 checked back.
+  splice-batch-e414e9e1.log is that batch's output.
+- splice-Sf-backoff-zero.patch: the same, at 11f2ae35, a measurement commit of 0e1571d1's tree
+  2adc82a9. splice-batch-0e1571d1.log is that batch's output.
+- splice-failures.txt: the failing excerpt of each of the eight MET splice runs, verbatim from
+  its stderr.log after cargo's Finished line, with the whole log's sha256.

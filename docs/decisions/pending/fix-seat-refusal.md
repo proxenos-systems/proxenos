@@ -10,6 +10,8 @@
 | rr-seat-refusal-p3-classes-1 | 2026-11-26 | Arbiter: iroh gives a dialer no read of the candidate addresses it was sent, so the direct-dial test reports, per dial, the dialer's candidate-frame count beside the seat's own advertised direct addresses counted by class, never an address; one uncommitted run against a seat bound to the host's interfaces, with iroh's portmapper off, adds the classes such a seat advertises. [§](#rr-seat-refusal-p3-classes-1--the-direct-dial-test-reports-address-classes-from-the-seat) |
 | rr-seat-refusal-plan-4 | 2026-11-24 | Arbiter: proxenos-agora's tests take `futures-util`, already a workspace dependency, as a dev-dependency (one lock edge, no new package) for the relay prober test, whose proof adds a test-side splice; owed t8/15 is Kind hardening. [§](#rr-seat-refusal-plan-4--a-dev-dependency-edge-for-the-prober-test-t815-is-hardening) |
 | rr-seat-refusal-ignore-1 | 2026-11-24 | Operator, on the arbiter's recommendation: a seat sends nothing in answer to a dial that a relay attributes to a non-member (iroh's `ignore`), rather than refusing it with a reply (`refuse`). [§](#rr-seat-refusal-ignore-1--a-relay-attributed-non-member-dial-goes-unanswered) |
+| rr-seat-refusal-owed-texts-1 | 2026-11-26 | Spent. Arbiter: owed t8/13, t8/15 and t8/17's texts are accepted, and t8/14's returns for one phrase, an absence claim that must say how it is known; each run that t8/13 or t8/15 quotes and that was never committed has its saved output held as a file in record T13u, and a number with no saved output is cut or goes to the operator. |
+| rr-seat-refusal-t13u-form-1 | 2026-11-26 | Arbiter: record T13u takes T13t's two-commit form: one commit adds the close-text block, its transcripts and its fragment rows; after CI is green at that commit, a second adds the record built with that commit as its rev, its registry entry and its cited runs' verdicts. The limit of the two diagnostic runs behind owed t8/17 is stated in the record's block. [§](#rr-seat-refusal-t13u-form-1--record-t13u-takes-t13ts-two-commit-form) |
 | rr-874-review1-triage-1 | 2026-11-24 | Spent. Arbiter: triaged #874's first review; for the seat-side refusal's change, the refused-dial test's rewrite fails with a message saying the leak is back, never a panic on `connect`, uses `RelayAuth::NONE`, and shares the coord suite's existing relay and endpoint helpers in place of copies. |
 
 ### rr-seat-refusal-p3-classes-1 — the direct-dial test reports address classes from the seat
@@ -90,4 +92,14 @@
 - **Question:** Under the seat-side refusal, a seat removed from a mesh no longer sees its old peers refuse it over a relay; its dials time out and its mesh status shows those peers as it would offline ones. Is that disclosed, filed, or both?
 - **Decision:** It is disclosed in the changelog and filed as owed t8/14, Severity minor and not a release gate; if it is unfixed at the release cut it converts to a minor docs/future item (the operator's words, paraphrased).
 - **Why:** the operator gave none of their own.
+- **Supersedes:** none
+
+### rr-seat-refusal-t13u-form-1 — record T13u takes T13t's two-commit form
+
+- **Date:** 2026-11-26
+- **Decided by:** arbiter, on the builder's option
+- **Status:** in force
+- **Question:** A record's rev must be a commit whose tree holds the record's close-text block, and the block cites CI at the change's last head. Does T13u's block, its record file and its registry entry go in one commit or two?
+- **Decision:** Two, as record T13t did (rr-876-t13t-rev-1): the first commit adds the close-text block, its transcripts and its fragment rows; after CI is green at that commit, a second adds the record built with that commit as its rev, its registry entry and its cited runs' verdicts. The limit of the two diagnostic runs behind owed t8/17 (filtered output, the tree's bytes not recorded) is stated in the record's own block.
+- **Why:** a record built at 5242e402 would index a block that does not exist at that rev, so the evidence check refuses it.
 - **Supersedes:** none

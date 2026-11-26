@@ -1,0 +1,25 @@
+2026-11-26 10:48:08 CST
+host arm64 27.2.1; head 0656bc33988756836e956972557ced0a5a6012ae; instrument 5b0371b97e04445dd05f60de73cccda5746e3f5f26c1b8961a793e00e1e4d706  ~/workspace/proxenos-wt/seat-refusal-m150/crates/proxenos-agora/tests/scratch_ignore_timeout.rs
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.44s
+────────────
+ Nextest run ID bab80232-b3e7-445c-aa7a-a224ed1d5815 with nextest profile: default
+    Starting 1 test across 1 binary
+       START [         ] (1/1) proxenos-agora::scratch_ignore_timeout measure_ignore_vs_offline
+
+running 1 test
+MEASURE run=0 target=ignored elapsed_ms=30004 seat_incomings=15 outcome=err: mesh dial: timed out
+test measure_ignore_vs_offline has been running for over 60 seconds
+MEASURE run=0 target=offline elapsed_ms=30003 seat_incomings=0 outcome=err: mesh dial: timed out
+MEASURE run=1 target=ignored elapsed_ms=30002 seat_incomings=15 outcome=err: mesh dial: timed out
+        SLOW [>120.000s] (───) proxenos-agora::scratch_ignore_timeout measure_ignore_vs_offline
+MEASURE run=1 target=offline elapsed_ms=30002 seat_incomings=0 outcome=err: mesh dial: timed out
+MEASURE run=2 target=ignored elapsed_ms=30002 seat_incomings=15 outcome=err: mesh dial: timed out
+MEASURE run=2 target=offline elapsed_ms=30002 seat_incomings=0 outcome=err: mesh dial: timed out
+test measure_ignore_vs_offline ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 183.32s
+
+        PASS [ 183.336s] (1/1) proxenos-agora::scratch_ignore_timeout measure_ignore_vs_offline
+────────────
+     Summary [ 183.336s] 1 test run: 1 passed (1 slow), 0 skipped
+2026-11-26 10:51:13 CST

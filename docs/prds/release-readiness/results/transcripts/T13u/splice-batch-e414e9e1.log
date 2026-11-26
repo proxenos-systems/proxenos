@@ -1,0 +1,63 @@
+2026-11-26 11:53:53 CST
+panoptest 0.6.0-dev
+== SPLICE Sa-check-reverted patch 255c04bc3c7e6394 spliced-file fd8f5251541ecad2
+== RUN Sa-check-reverted package=proxenos-agora filter=test(/(^|::)a_relay_dialer_the_seat_does_not_admit_is_left_unanswered$/)
+suite discriminate-package: MET (strong evidence, 14.4s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261126-175353Z-42199-000000
+full output: .panoptest/runs/20261126-175353Z-42199-000000/
+rc=0
+== RUN Sa-check-reverted package=proxenos-ipc filter=test(/(^|::)early_admission_leaves_only_a_relay_attributed_non_member_unanswered$/)
+suite discriminate-package: MET (strong evidence, 3.7s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261126-175407Z-56757-000000
+full output: .panoptest/runs/20261126-175407Z-56757-000000/
+rc=0
+== SPLICE Sb-ignore-every-ip patch d5772219b94c3722 spliced-file bd64c7a041187ce1
+== RUN Sb-ignore-every-ip package=proxenos-agora filter=test(/(^|::)a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames$/) | test(/(^|::)an_admitted_direct_dialer_counts_the_seats_candidate_frames$/)
+suite discriminate-package: MET (strong evidence, 25.7s, tool exit 100)
+tests: 2 run, 0 passed, 2 failed, 0 skipped
+run 20261126-175411Z-60822-000000
+full output: .panoptest/runs/20261126-175411Z-60822-000000/
+rc=0
+== RUN Sb-ignore-every-ip package=proxenos-ipc filter=test(/(^|::)early_admission_leaves_only_a_relay_attributed_non_member_unanswered$/)
+suite discriminate-package: MET (strong evidence, 3.3s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261126-175437Z-88889-000000
+full output: .panoptest/runs/20261126-175437Z-88889-000000/
+rc=0
+== SPLICE Sc-poison-admits patch 76b36a3ccfe538d4 spliced-file 034fda0018253527
+== RUN Sc-poison-admits package=proxenos-ipc filter=test(/(^|::)early_admission_leaves_only_a_relay_attributed_non_member_unanswered$/)
+suite discriminate-package: MET (strong evidence, 3.3s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261126-175440Z-92459-000000
+full output: .panoptest/runs/20261126-175440Z-92459-000000/
+rc=0
+== SPLICE Se-refuse-not-ignore patch 866b979892efb2fb spliced-file 6d613cbbc3bcf3fa
+== RUN Se-refuse-not-ignore package=proxenos-agora filter=test(/(^|::)a_relay_dialer_the_seat_does_not_admit_is_left_unanswered$/)
+suite discriminate-package: MET (strong evidence, 10.4s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261126-175444Z-95965-000000
+full output: .panoptest/runs/20261126-175444Z-95965-000000/
+rc=0
+== SPLICE Sg-probe-version-1-v2 patch 40aa8475c93078c5 spliced-file 30ef9bee22f196ed
+== RUN Sg-probe-version-1-v2 package=proxenos-agora filter=test(/(^|::)a_wrong_version_probe_through_the_relay_draws_a_version_negotiation$/)
+suite discriminate-package: MET (strong evidence, 10.2s, tool exit 100)
+tests: 1 run, 0 passed, 1 failed, 0 skipped
+run 20261126-175454Z-7426-000000
+full output: .panoptest/runs/20261126-175454Z-7426-000000/
+rc=0
+== CONTROL (unspliced head)
+== RUN control package=proxenos-agora filter=test(/(^|::)a_relay_dialer_the_seat_does_not_admit_is_left_unanswered$/) | test(/(^|::)a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames$/) | test(/(^|::)an_admitted_direct_dialer_counts_the_seats_candidate_frames$/) | test(/(^|::)a_wrong_version_probe_through_the_relay_draws_a_version_negotiation$/)
+suite discriminate-package: VIOLATED (strong evidence, 23.3s, tool exit 0)
+tests: 4 run, 4 passed, 0 failed, 0 skipped
+run 20261126-175505Z-18377-000000
+full output: .panoptest/runs/20261126-175505Z-18377-000000/
+rc=2
+== RUN control package=proxenos-ipc filter=test(/(^|::)early_admission_leaves_only_a_relay_attributed_non_member_unanswered$/)
+suite discriminate-package: VIOLATED (strong evidence, 2.2s, tool exit 0)
+tests: 1 run, 1 passed, 0 failed, 0 skipped
+run 20261126-175528Z-47800-000000
+full output: .panoptest/runs/20261126-175528Z-47800-000000/
+rc=2
+2026-11-26 11:55:30 CST
