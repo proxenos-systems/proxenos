@@ -258,7 +258,17 @@ diff from `merge-base(<base>, <head>)` and:
   refused, operator),
   `Re-verified: <record> <pin> — mechanical: <why the
   assertions are unchanged>`, or `Re-verified: <record> [<pin>] —
-  operator ruling <YYYY-MM-DD>`. Only a ruling may name the record alone and
+  operator ruling <YYYY-MM-DD>`.
+  When a merge follows the trailer, the commits after it are read one by one,
+  so a change a later commit reverts still counts. A merge of the base (every
+  parent but the first is an ancestor of the base the check runs against)
+  changes the pin only where a line of its result inside the pin differs from
+  every parent, git's `--cc` reading: what it brings in was the base's own
+  PR's to answer. Any other merge, a side branch's, is a plain change from its
+  first parent. With no merge after the trailer, or a trailer on a commit off
+  the tip's first-parent line, the whole diff from that commit to the tip is
+  read, so a change reverted before the tip does not count.
+  Only a ruling may name the record alone and
   cover all its pins. "CI run" is refused: CI passing a pin weakened with its
   code is the failure this exists for. A refused line is listed and covers
   nothing. A flag on a claim a later milestone deliberately superseded (a
