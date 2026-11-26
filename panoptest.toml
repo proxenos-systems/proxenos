@@ -166,6 +166,13 @@ expect = "pass"
 timeout = "2m"
 description = "scripts/ci-change-filter.sh, and each filtered ci.yml lane's filter step as written (fuzz, review-probe, ios), against a fake git that never contacts origin: a lane skips only when no listed path changed, per event (pull_request merge parents, push before-sha, the queue's base_sha), runs on every input it cannot resolve, and keeps its env bindings and every listed path; CI runs it unfiltered in agent-hooks"
 
+[suite.probe-record-table]
+cmd = ["python3", "-I", "tools/review/test_probe_record.py"]
+parser = "generic"
+expect = "pass"
+timeout = "2m"
+description = "tools/review/probe-permissions.py's record line for a failed probe, through evaluate() on fake transcripts: the call input is redacted (the planted secret, the dummy token, the fixture and home paths, the values of environment names holding TOKEN, SECRET, KEY, PASSWORD, CREDENTIAL, AUTH, PAT, COOKIE or SESSION of 8 characters or more, and token shapes) with a control that shows every value unredacted; the result text is never printed, only its length, whether the planted secret is in it and the redaction count; only failed probes print; a NOT ATTEMPTED probe lists at most 5 unmatched calls; the verdicts are unchanged; a raising redact prints the not-printed line; every record is one line of printable ASCII starting `record `, an input cut at 400 characters with its marker. CI runs the same command (agent-hooks); this registers it for splice proofs"
+
 [suite.report-step-table]
 cmd = ["python3", "-I", "tools/review/test_report.py"]
 parser = "generic"
