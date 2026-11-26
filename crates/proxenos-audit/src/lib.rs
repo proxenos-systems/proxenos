@@ -446,11 +446,23 @@ impl AuditPayload for proxenos_proto::audit::MeshPeerRemovedPayload {
 // stay reserved for local principals), mesh.envelope_denied reasons are
 // append-only from birth. Emitted by the kernel dispatch arm (requested)
 // and the daemon's kernel-wrapping StoaHandler (served/denied).
+//
+// The two mesh.a2a_* kinds are RETIRED (release-readiness t13/104): still
+// registered and counted, so rows that carry them still decode; no code path
+// writes them (`retired_audit_kinds_are_never_constructed`). The fleet
+// operations write the mesh.stoa_* pair below in their place, field for
+// field.
 impl AuditPayload for proxenos_proto::audit::MeshA2aRequestedPayload {
     const KIND: &'static str = "mesh.a2a_requested";
 }
 impl AuditPayload for proxenos_proto::audit::MeshA2aServedPayload {
     const KIND: &'static str = "mesh.a2a_served";
+}
+impl AuditPayload for proxenos_proto::audit::MeshStoaRequestedPayload {
+    const KIND: &'static str = "mesh.stoa_requested";
+}
+impl AuditPayload for proxenos_proto::audit::MeshStoaServedPayload {
+    const KIND: &'static str = "mesh.stoa_served";
 }
 impl AuditPayload for proxenos_proto::audit::MeshEnvelopeDeniedPayload {
     const KIND: &'static str = "mesh.envelope_denied";
@@ -572,6 +584,8 @@ pub const REGISTERED_AUDIT_KINDS: &[&str] = &[
     <proxenos_proto::audit::MeshPeerRemovedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::MeshA2aRequestedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::MeshA2aServedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::MeshStoaRequestedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::MeshStoaServedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::MeshEnvelopeDeniedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::MeshInferenceServedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::MeshInferenceDeniedPayload as AuditPayload>::KIND,
@@ -2241,6 +2255,99 @@ mod tests {
             offenders.is_empty(),
             "`path_kind_str` / `backend_kind_str` are the ONE mapping for their \
              enum (docs/architecture/invariants.md, Capabilities): {offenders:#?}"
+        );
+    }
+
+    /// The retired-kind rule (docs/architecture/invariants.md, Audit &
+    /// identity), mechanically: a RETIRED kind stays registered and counted,
+    /// so rows that carry it still decode, and no code path writes it. A row
+    /// is written from a constructed payload, so the guard refuses any
+    /// construction of a retired payload type anywhere under `crates/`, tests
+    /// included; decoding one (`::decode`) stays allowed. Only this file names
+    /// the types, for their `impl AuditPayload`. A source-shape guard like the
+    /// one above: it fails at authoring time, never at runtime.
+    #[test]
+    fn retired_audit_kinds_are_never_constructed() {
+        // (payload type, kind, the type that replaced it)
+        const RETIRED: &[(&str, &str, &str)] = &[
+            (
+                "MeshA2aRequestedPayload",
+                "mesh.a2a_requested",
+                "MeshStoaRequestedPayload",
+            ),
+            (
+                "MeshA2aServedPayload",
+                "mesh.a2a_served",
+                "MeshStoaServedPayload",
+            ),
+        ];
+        for (_, kind, _) in RETIRED {
+            assert!(
+                REGISTERED_AUDIT_KINDS.contains(kind),
+                "retired kind {kind} must stay registered, so rows that carry it decode"
+            );
+        }
+        let crates_dir = format!("{}/..", env!("CARGO_MANIFEST_DIR"));
+        let mut stack = vec![std::path::PathBuf::from(&crates_dir)];
+        let mut scanned = 0_usize;
+        let mut offenders: Vec<String> = Vec::new();
+        // Each replacement must be found constructed by the same needle shape,
+        // or the needles no longer match how a payload is built and the guard
+        // would pass on nothing.
+        let mut replacements_seen = vec![false; RETIRED.len()];
+        while let Some(dir) = stack.pop() {
+            let entries =
+                std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("read {}: {e}", dir.display()));
+            for entry in entries {
+                let path = entry.expect("directory entry").path();
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if path.is_dir() {
+                    // `target/` holds generated copies of workspace sources.
+                    if name != "target" {
+                        stack.push(path);
+                    }
+                    continue;
+                }
+                if !name.ends_with(".rs") || path.ends_with("proxenos-audit/src/lib.rs") {
+                    continue; // this file names the types for their impls
+                }
+                let text = std::fs::read_to_string(&path)
+                    .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+                scanned += 1;
+                for (lineno, line) in text.lines().enumerate() {
+                    for (i, (retired, kind, replacement)) in RETIRED.iter().enumerate() {
+                        if line.contains(&format!("{replacement} {{")) {
+                            replacements_seen[i] = true;
+                        }
+                        let constructs = line.contains(&format!("{retired} {{"))
+                            || line.contains(&format!("{retired}::default("));
+                        if constructs {
+                            offenders.push(format!(
+                                "{}:{}: constructs {retired}, the RETIRED {kind}; build \
+                                 {replacement}",
+                                path.display(),
+                                lineno + 1,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            scanned > 100,
+            "the workspace scan found only {scanned} source files"
+        );
+        for (seen, (_, _, replacement)) in replacements_seen.iter().zip(RETIRED) {
+            assert!(
+                seen,
+                "no `{replacement} {{` construction found under crates/: the guard's \
+                 needle shape no longer matches how a payload is built"
+            );
+        }
+        assert!(
+            offenders.is_empty(),
+            "no code path writes a RETIRED audit kind (docs/architecture/invariants.md, \
+             Audit & identity): {offenders:#?}"
         );
     }
 

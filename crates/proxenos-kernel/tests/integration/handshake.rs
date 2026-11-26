@@ -1474,7 +1474,7 @@ async fn a_future_expiry_session_grant_authorizes() {
 
 // =============================================================================
 // byzantion/3.2: the tag-96 outbound arm (query_peer_audit) — gate refusals,
-// error mapping, and the mesh.a2a_requested attribution, hermetic + iroh-free
+// error mapping, and the mesh.stoa_requested attribution, hermetic + iroh-free
 // (the mesh side is a stub PeerAuditDialer behind the kernel seam).
 // =============================================================================
 
@@ -1591,7 +1591,7 @@ async fn query_peer_audit_unavailable_without_mesh() {
 #[tokio::test]
 async fn query_peer_audit_keyless_names_keyfile_and_leaves_no_phantom_audit() {
     // The phase-3 rider: a keyless seat refuses loudly NAMING the keyfile,
-    // BEFORE mesh.a2a_requested — no phantom delegation record.
+    // BEFORE mesh.stoa_requested — no phantom delegation record.
     let h = Harness::start().await;
     let stub = Arc::new(StubDialer {
         ready: Err("/state/mesh/capability.key".to_string()),
@@ -1617,7 +1617,7 @@ async fn query_peer_audit_keyless_names_keyfile_and_leaves_no_phantom_audit() {
     );
     assert!(stub.calls.lock().unwrap().is_empty(), "no dial happened");
 
-    // No phantom mesh.a2a_requested on the chain.
+    // No phantom mesh.stoa_requested on the chain.
     conn.send(&query_audit_frame(3)).await.unwrap();
     let frame: proto::ServerFrame =
         tokio::time::timeout(std::time::Duration::from_secs(5), conn.recv())
@@ -1630,7 +1630,7 @@ async fn query_peer_audit_keyless_names_keyfile_and_leaves_no_phantom_audit() {
             assert!(
                 q.entries
                     .iter()
-                    .all(|e| e.event_kind != "mesh.a2a_requested"),
+                    .all(|e| e.event_kind != "mesh.stoa_requested"),
                 "a keyless refusal must not record a delegation"
             );
         }
@@ -1714,7 +1714,7 @@ async fn query_peer_audit_round_trips_and_maps_dialer_errors() {
         }
     }
 
-    // mesh.a2a_requested rides REAL local actors — one per attempted
+    // mesh.stoa_requested rides REAL local actors — one per attempted
     // delegation (the empty-device bad_request produced none; the refused
     // and unknown dials still recorded the authorized intent).
     conn.send(&query_audit_frame(6)).await.unwrap();
@@ -1729,14 +1729,14 @@ async fn query_peer_audit_round_trips_and_maps_dialer_errors() {
             let requested: Vec<_> = q
                 .entries
                 .iter()
-                .filter(|e| e.event_kind == "mesh.a2a_requested")
+                .filter(|e| e.event_kind == "mesh.stoa_requested")
                 .collect();
             assert_eq!(requested.len(), 3);
             for e in &requested {
                 assert_eq!(e.actor_session, session_id, "real local actors");
                 assert!(!e.actor_user.is_empty(), "real local actors");
                 let payload =
-                    proxenos_proto::audit::MeshA2aRequestedPayload::decode(e.payload.as_slice())
+                    proxenos_proto::audit::MeshStoaRequestedPayload::decode(e.payload.as_slice())
                         .unwrap();
                 assert_eq!(payload.op, "query_audit");
                 assert!(!payload.audience_device_uuid.is_empty());

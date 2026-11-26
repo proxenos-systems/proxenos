@@ -29,7 +29,7 @@ use async_trait::async_trait;
 use proxenos_capabilities::{Attenuable, CapabilityGrant, codec};
 
 /// The `op` string for the cross-node audit read — what the
-/// `mesh.a2a_requested`/`mesh.a2a_served` payloads' `op` field carries. The
+/// `mesh.stoa_requested`/`mesh.stoa_served` payloads' `op` field carries. The
 /// op-string vocabulary is APPEND-ONLY from birth (audit-payload row data);
 /// the pin test below is its append guard.
 pub const STOA_OP_QUERY_AUDIT: &str = "query_audit";
@@ -119,7 +119,7 @@ pub enum PeerAuditError {
 pub trait PeerAuditDialer: Send + Sync {
     /// The fast, static outbound-readiness check (capability-key presence is
     /// fixed per daemon run): lets the dispatch arm refuse loudly BEFORE
-    /// auditing `mesh.a2a_requested`, so a keyless seat produces no phantom
+    /// auditing `mesh.stoa_requested`, so a keyless seat produces no phantom
     /// "delegation requested" record.
     fn outbound_ready(&self) -> Result<(), PeerAuditError>;
 
@@ -236,7 +236,7 @@ mod tests {
 
     /// The stoa op-string vocabulary is append-only: this pins the COMPLETE
     /// set. Growing it is an append here plus the proto `op`-field comment
-    /// (`MeshA2aRequestedPayload`/`MeshA2aServedPayload`), never a rename.
+    /// (`MeshStoaRequestedPayload`/`MeshStoaServedPayload`), never a rename.
     #[test]
     fn stoa_op_vocabulary_is_append_only() {
         assert_eq!(

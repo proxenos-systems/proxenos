@@ -442,7 +442,7 @@ mod tests {
                     proxenos_proto::ipc::QueryAuditLogRequest {
                         since_sequence: Some(7),
                         limit: 100,
-                        event_kind_filter: "mesh.a2a_served".into(),
+                        event_kind_filter: "mesh.stoa_served".into(),
                     },
                 )),
             },

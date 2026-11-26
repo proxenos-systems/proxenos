@@ -1140,7 +1140,7 @@ mod tests {
             "--device",
             "dev-odin",
             "--kind",
-            "mesh.a2a_served",
+            "mesh.stoa_served",
         ])
         .unwrap();
         match args.command {
@@ -1153,7 +1153,7 @@ mod tests {
                 assert_eq!(device, "dev-odin");
                 assert_eq!(since, None);
                 assert_eq!(limit, 100);
-                assert_eq!(kind, "mesh.a2a_served");
+                assert_eq!(kind, "mesh.stoa_served");
             }
             other => panic!("expected Peer Audit, got {other:?}"),
         }

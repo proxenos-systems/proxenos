@@ -18,7 +18,7 @@
 //! via the typed client method; `on_behalf_of` is the nil-UUID sentinel
 //! (kernel work — no originating session exists).
 //!
-//! Audit: COALESCED `mesh.a2a_requested { op: query_pools }` — one record
+//! Audit: COALESCED `mesh.stoa_requested { op: query_pools }` — one record
 //! per (peer, daemon boot), all-`None` actors BY DESIGN (the
 //! `mesh.snapshot_*` precedent; the tag-96 real-actors rule is unchanged
 //! for session-initiated ops) — appended BEFORE the dial (the tag-96
@@ -41,7 +41,7 @@ pub(crate) struct FleetPuller {
     stoa: StoaClient,
     view: Arc<FleetView>,
     audit: Arc<dyn AuditLog>,
-    /// The per-(peer, boot) coalescing set for `mesh.a2a_requested
+    /// The per-(peer, boot) coalescing set for `mesh.stoa_requested
     /// {op=query_pools}` — in-memory, lost on restart: exactly the
     /// "(peer, boot)" key.
     requested: HashSet<String>,
@@ -99,7 +99,7 @@ impl FleetPuller {
 
     async fn pull_one(&mut self, peer: &PeerStatus) -> Result<(), String> {
         if !self.requested.contains(&peer.device_uuid) {
-            let requested = audit_proto::MeshA2aRequestedPayload {
+            let requested = audit_proto::MeshStoaRequestedPayload {
                 audience_device_uuid: peer.device_uuid.clone(),
                 op: STOA_OP_QUERY_POOLS.to_string(),
             };
@@ -108,7 +108,7 @@ impl FleetPuller {
                     requested, None, None, None, None,
                 ))
                 .await
-                .map_err(|e| format!("audit mesh.a2a_requested: {e}"))?;
+                .map_err(|e| format!("audit mesh.stoa_requested: {e}"))?;
             // Inserted only on append success: a failed append re-attempts
             // next pass — the delegation record precedes the dial.
             self.requested.insert(peer.device_uuid.clone());

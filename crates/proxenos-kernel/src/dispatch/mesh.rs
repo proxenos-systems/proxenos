@@ -14,7 +14,7 @@
 //!
 //! Ordering (the ratified shape): gate → outbound-readiness (a keyless seat
 //! refuses loudly NAMING the keyfile, producing no phantom audit) →
-//! `mesh.a2a_requested` with REAL local actors (the delegation record —
+//! `mesh.stoa_requested` with REAL local actors (the delegation record —
 //! fail-closed: an append failure refuses the call; authority must not
 //! cross a node boundary unaudited) → the dial. Errors map onto the eight
 //! wire codes only.
@@ -85,7 +85,7 @@ pub(crate) async fn handle_query_peer_audit(
     kernel
         .audit
         .append(proxenos_audit::build_event(
-            proxenos_proto::audit::MeshA2aRequestedPayload {
+            proxenos_proto::audit::MeshStoaRequestedPayload {
                 audience_device_uuid: req.peer_device_uuid.clone(),
                 op: crate::stoa::STOA_OP_QUERY_AUDIT.to_string(),
             },

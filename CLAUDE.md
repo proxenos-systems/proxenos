@@ -42,7 +42,7 @@ standing grants and K_U, carried onto the new root with their windows, lapse
 first, 2026-12-20 (the Windows seat's re-issue, with a live signature check, is
 owed t6/05): under `on` a lapse is a silent git outage in sandboxes.
 
-Registered audit kinds total **61**; workspace version **0.31.0** (the
+Registered audit kinds total **63**; workspace version **0.31.0** (the
 gortyn/phase-8 close). Closed phases:
 `docs/versioning.md` (phase↔version table) + the PRD as-builts
 (`docs/prds/*/`, `docs/foundation/phase-N-summary.md`).
@@ -140,8 +140,11 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   means `audit_entries_v2`, never an edit to the function.
 - `GENESIS_HASH` ↔ the genesis hex literal in `0001_initial.sql` stay in lockstep.
 - Every `// AUDITED:` marker ↔ a registered `AuditPayload`; registered kinds
-  total **61** (test `proto_audited_markers_match_registered_kinds`; the
+  total **63** (test `proto_audited_markers_match_registered_kinds`; the
   docs-cited count is CI-checked).
+- A retired audit kind stays registered and counted (its rows still decode); no
+  code path writes it and its name is never reused (`mesh.a2a_*`, retired for
+  `mesh.stoa_*`; test `retired_audit_kinds_are_never_constructed`).
 - IPC error codes are append-only — exactly the **8** strings; every
   `*Error`→wire mapping targets these.
 - `auth_methods.parameters` is canonical JSON from a `BTreeMap<&str,&str>`;

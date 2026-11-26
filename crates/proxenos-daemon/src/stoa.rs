@@ -12,7 +12,7 @@
 //!   query internals verbatim ([`Kernel::query_audit_wire`] —
 //!   `MAX_QUERY_LIMIT` included). On pass it constructs
 //!   [`Requestor::FleetPeer`] — the enum's first real construction site —
-//!   and threads it into the `mesh.a2a_served` payload enrichment (the
+//!   and threads it into the `mesh.stoa_served` payload enrichment (the
 //!   actor columns stay `None` BY DESIGN: no session is ever minted for a
 //!   fleet peer). Every denial audits `mesh.envelope_denied` with the
 //!   append-only reason.
@@ -60,7 +60,7 @@ pub(crate) struct KernelStoaHandler {
     /// the `query_pools` op. Static per boot; `false` refuses the op as
     /// `unexpected_op` (an unserved op IS unexpected on this seat).
     serve_inference: bool,
-    /// The per-(peer, boot) coalescing set for `mesh.a2a_served
+    /// The per-(peer, boot) coalescing set for `mesh.stoa_served
     /// {op=query_pools}` (ledger entry 3): keyed by the VERIFIED issuer
     /// device UUID; in-memory, lost on restart — which is exactly the
     /// "(peer, boot)" key.
@@ -244,7 +244,7 @@ impl KernelStoaHandler {
                 return refused("internal");
             }
         };
-        // mesh.a2a_served — the FleetPeer requestor rides these APPEND-ONLY
+        // mesh.stoa_served — the FleetPeer requestor rides these APPEND-ONLY
         // payload fields; the actor columns stay None BY DESIGN (reserved
         // for local principals). Fail closed: a request this consequential
         // is not served unaudited.
@@ -256,7 +256,7 @@ impl KernelStoaHandler {
         else {
             unreachable!("constructed as FleetPeer by the caller");
         };
-        let served = audit_proto::MeshA2aServedPayload {
+        let served = audit_proto::MeshStoaServedPayload {
             issuer_device_uuid: device_uuid.clone(),
             issuer_endpoint_id: hex(endpoint_id),
             on_behalf_of_session: on_behalf_of.to_string(),
@@ -271,7 +271,7 @@ impl KernelStoaHandler {
             .append(proxenos_audit::build_event(served, None, None, None, None))
             .await
         {
-            tracing::warn!(target: "mesh", error = %e, "failed to audit mesh.a2a_served; refusing");
+            tracing::warn!(target: "mesh", error = %e, "failed to audit mesh.stoa_served; refusing");
             return refused("internal");
         }
 
@@ -332,7 +332,7 @@ impl KernelStoaHandler {
             .map(pool_cross_node_proto)
             .collect();
 
-        // COALESCED serving audit (ledger entry 3): ONE mesh.a2a_served
+        // COALESCED serving audit (ledger entry 3): ONE mesh.stoa_served
         // {op=query_pools} per (peer, boot) — the boundary crossing lands
         // on the chain without the pull cadence spamming it.
         //
@@ -346,12 +346,12 @@ impl KernelStoaHandler {
         // and the chain never recorded a crossing that had already happened.
         // `handle` is `&self` on an `Arc`-shared handler driven per stream,
         // so concurrent same-peer requests are the normal shape, not a race
-        // to argue about. (Contrast `fleet.rs`'s `mesh.a2a_requested`, which
+        // to argue about. (Contrast `fleet.rs`'s `mesh.stoa_requested`, which
         // already appends BEFORE it inserts — but is single-task `&mut self`
         // and so had no window to close.)
         let mut served_peers = self.pools_served.lock().await;
         if !served_peers.contains(device_uuid) {
-            let served = audit_proto::MeshA2aServedPayload {
+            let served = audit_proto::MeshStoaServedPayload {
                 issuer_device_uuid: device_uuid.clone(),
                 issuer_endpoint_id: hex(endpoint_id),
                 on_behalf_of_session: on_behalf_of.to_string(),
@@ -366,7 +366,7 @@ impl KernelStoaHandler {
                 .append(proxenos_audit::build_event(served, None, None, None, None))
                 .await
             {
-                tracing::warn!(target: "mesh", error = %e, "failed to audit mesh.a2a_served; refusing");
+                tracing::warn!(target: "mesh", error = %e, "failed to audit mesh.stoa_served; refusing");
                 return refused("internal");
             }
             served_peers.insert(device_uuid.clone());
@@ -977,7 +977,7 @@ mod tests {
     async fn served_rows(audit: &Arc<dyn AuditLog>) -> usize {
         audit
             .query(AuditQuery {
-                event_kind: Some("mesh.a2a_served".into()),
+                event_kind: Some("mesh.stoa_served".into()),
                 ..Default::default()
             })
             .await
@@ -1051,7 +1051,7 @@ mod tests {
 
     /// The bound on the fix: the coalescing contract itself is unchanged —
     /// concurrent same-peer requests are BOTH served off exactly ONE
-    /// `mesh.a2a_served` row (ledger entry 3's per-(peer, boot) rule).
+    /// `mesh.stoa_served` row (ledger entry 3's per-(peer, boot) rule).
     #[tokio::test]
     async fn concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row() {
         let dir = tempfile::tempdir().unwrap();
@@ -1086,7 +1086,7 @@ mod tests {
         assert_eq!(
             served_rows(&real).await,
             1,
-            "ONE mesh.a2a_served per (peer, boot), not one per request"
+            "ONE mesh.stoa_served per (peer, boot), not one per request"
         );
     }
 
@@ -1343,7 +1343,7 @@ mod tests {
         b.kernel
             .audit
             .append(build_event(
-                audit_proto::MeshA2aRequestedPayload {
+                audit_proto::MeshStoaRequestedPayload {
                     audience_device_uuid: "marker".to_string(),
                     op: "query_audit".to_string(),
                 },
@@ -1382,16 +1382,16 @@ mod tests {
             reply
                 .entries
                 .iter()
-                .any(|e| e.event_kind == "mesh.a2a_requested"),
+                .any(|e| e.event_kind == "mesh.stoa_requested"),
             "the marker entry travels verbatim"
         );
 
-        // The serving chain: mesh.a2a_served with all-None actors and the
+        // The serving chain: mesh.stoa_served with all-None actors and the
         // FleetPeer payload attribution.
         let b_chain = full_chain(&b.kernel).await;
         let served: Vec<_> = b_chain
             .iter()
-            .filter(|e| e.event_kind == "mesh.a2a_served")
+            .filter(|e| e.event_kind == "mesh.stoa_served")
             .collect();
         assert_eq!(served.len(), 1);
         let e = served[0];
@@ -1399,7 +1399,7 @@ mod tests {
             e.actor_user.is_none() && e.actor_session.is_none(),
             "None BY DESIGN"
         );
-        let payload = audit_proto::MeshA2aServedPayload::decode(e.payload.as_slice()).unwrap();
+        let payload = audit_proto::MeshStoaServedPayload::decode(e.payload.as_slice()).unwrap();
         assert_eq!(
             payload.issuer_device_uuid,
             "00000000-0000-4000-8000-0000000000da"
@@ -1593,16 +1593,16 @@ mod tests {
         .unwrap();
         assert_eq!(second.pools.len(), 1);
         let b_chain_now = full_chain(&b.kernel).await;
-        let pools_served: Vec<audit_proto::MeshA2aServedPayload> = b_chain_now
+        let pools_served: Vec<audit_proto::MeshStoaServedPayload> = b_chain_now
             .iter()
-            .filter(|e| e.event_kind == "mesh.a2a_served")
-            .map(|e| audit_proto::MeshA2aServedPayload::decode(e.payload.as_slice()).unwrap())
+            .filter(|e| e.event_kind == "mesh.stoa_served")
+            .map(|e| audit_proto::MeshStoaServedPayload::decode(e.payload.as_slice()).unwrap())
             .filter(|p| p.op == "query_pools")
             .collect();
         assert_eq!(
             pools_served.len(),
             1,
-            "exactly ONE mesh.a2a_served{{op=query_pools}} per (peer, boot)"
+            "exactly ONE mesh.stoa_served{{op=query_pools}} per (peer, boot)"
         );
         assert_eq!(
             pools_served[0].issuer_device_uuid,
@@ -1615,7 +1615,7 @@ mod tests {
         assert!(
             b_chain_now
                 .iter()
-                .filter(|e| e.event_kind == "mesh.a2a_served")
+                .filter(|e| e.event_kind == "mesh.stoa_served")
                 .all(|e| e.actor_user.is_none() && e.actor_session.is_none()),
             "all-None actors BY DESIGN on every served record"
         );
@@ -1962,15 +1962,15 @@ mod tests {
         assert_eq!(slices[0].views.len(), 1, "the Local backend crossed");
         assert_eq!(slices[0].pools.len(), 1, "the hosted pool did NOT cross");
         assert_eq!(slices[0].pools[0].model_variant_id, "odin-model");
-        // A second pass re-pulls but audits NOTHING new: mesh.a2a_requested
+        // A second pass re-pulls but audits NOTHING new: mesh.stoa_requested
         // {op=query_pools} is coalesced per (peer, boot), all-None actors.
         puller.pass_over(vec![b_status.clone()]).await;
         let a_requested: Vec<_> = full_chain(&a.kernel)
             .await
             .into_iter()
-            .filter(|e| e.event_kind == "mesh.a2a_requested")
+            .filter(|e| e.event_kind == "mesh.stoa_requested")
             .filter(|e| {
-                audit_proto::MeshA2aRequestedPayload::decode(e.payload.as_slice())
+                audit_proto::MeshStoaRequestedPayload::decode(e.payload.as_slice())
                     .map(|p| p.op == "query_pools")
                     .unwrap_or(false)
             })
@@ -1978,7 +1978,7 @@ mod tests {
         assert_eq!(
             a_requested.len(),
             1,
-            "exactly ONE mesh.a2a_requested{{op=query_pools}} per (peer, boot)"
+            "exactly ONE mesh.stoa_requested{{op=query_pools}} per (peer, boot)"
         );
         assert!(
             a_requested[0].actor_user.is_none() && a_requested[0].actor_session.is_none(),
