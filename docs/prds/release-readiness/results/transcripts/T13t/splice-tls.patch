@@ -1,0 +1,11 @@
+--- a/crates/proxenos-agora/tests/coord/relay_pages.rs
++++ b/crates/proxenos-agora/tests/coord/relay_pages.rs
+@@ -166,7 +166,7 @@
+     for page in PAGES {
+         assert_eq!(get_tls(https, page).await, 200, "{page} over TLS");
+     }
+-    assert_eq!(get_tls(https, UNLISTED).await, 404, "{UNLISTED} over TLS");
++    assert_eq!(get_tls(https, UNLISTED).await, 200, "{UNLISTED} over TLS");
+ 
+     assert_eq!(get(http, CAPTIVE_PORTAL).await, 204, "{CAPTIVE_PORTAL}");
+     for path in PAGES.into_iter().chain([UNLISTED]) {

@@ -11,11 +11,11 @@ unchanged.
   it was built with, read from its own lock at build time.
 - `v12/`, `v14/`: the same source built against each side's pins.
   `Cargo.lock.pinned` holds the exact iroh family of the proxenos lock on
-  that side: main `1624ec3b` for 1.2.0, the iroh-bump branch for 1.4.1. The
-  files are `Cargo.toml.pinned` and `Cargo.lock.pinned`, not `Cargo.toml` and
-  `Cargo.lock`, so the lockfile check, the advisories lane and GitHub's
-  dependency graph do not read the old 1.2.0 graph as a shipped one. Neither
-  side is a workspace member.
+  that side: main `e3ba77bd` for 1.4.1, the chore/iroh-bump branch for 1.5.0.
+  The files are `Cargo.toml.pinned` and `Cargo.lock.pinned`, not `Cargo.toml`
+  and `Cargo.lock`, so the lockfile check, the advisories lane and GitHub's
+  dependency graph do not read the outgoing version's graph as a shipped
+  one. Neither side is a workspace member.
 - `run.sh`: copies each side into a scratch dir, builds it `--locked` into a
   persistent target dir keyed by that side's sources' sha256 (under
   `$IROH_INTEROP_CACHE`, default `~/.cache/proxenos-iroh-interop`), and runs
@@ -35,4 +35,5 @@ version and `v14` the incoming one, with `want()` in `run.sh` and each
 manifest's `=` pins. Regenerate each `Cargo.lock.pinned` from that side's
 proxenos lock, and check the `version` line each build prints.
 
-First run: record T13n (iroh 1.2.0 → 1.4.1, 2026-11-05).
+First run: record T13n (iroh 1.2.0 → 1.4.1, 2026-11-05). Second: iroh
+1.4.1 → 1.5.0, record T13t.

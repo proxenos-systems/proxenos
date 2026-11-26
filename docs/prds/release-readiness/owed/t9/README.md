@@ -170,7 +170,7 @@
 
 **[83](./83-ci-yml-comments-name-frigg-as-the-self-hosted-app-runner-while-ci-runners-md-names-the-guest-pool.md)** ci.yml's comments name frigg as the self-hosted app runner, while ci-runners.md names the guest pool — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t9/84: unfiled -->
+**[84](./84-two-measured-cargo-update-forms-re-pick-unmoved-packages-dependencies.md)** Two measured cargo update forms re-pick unmoved packages' dependencies in the root lock — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t9/85: unfiled -->
 

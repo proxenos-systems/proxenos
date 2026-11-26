@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Proxenos Systems PBC
 #
-# The iroh 1.4.1 side of tools/iroh-interop (README.md). NOT a workspace member
+# The iroh 1.5.0 side of tools/iroh-interop (README.md). NOT a workspace member
 # (the empty [workspace] below), and named .pinned so no manifest scanner reads it;
 # run.sh copies it into a scratch dir as Cargo.toml, with
 # Cargo.lock.pinned as its Cargo.lock and builds --locked.
@@ -18,17 +18,17 @@ name = "peer"
 path = "src/main.rs"
 
 [dependencies]
-iroh = "=1.4.1"
-iroh-relay = { version = "=1.4.1", features = ["server"] }
+iroh = "=1.5.0"
+iroh-relay = { version = "=1.5.0", features = ["server"] }
 tokio = { version = "1", features = ["full"] }
 anyhow = "1"
 bytes = "1"
-# Match the proxenos lock (main 1624ec3b for v12, the branch for v14).
-iroh-base = "=1.4.1"
-iroh-dns = "=1.4.1"
+# Match the proxenos lock (main e3ba77bd for v12, chore/iroh-bump for v14).
+iroh-base = "=1.5.0"
+iroh-dns = "=1.5.0"
 iroh-metrics = "=1.0.2"
-noq = "=1.4.0"
-noq-proto = "=1.4.0"
-noq-udp = "=1.4.0"
+noq = "=1.5.0"
+noq-proto = "=1.5.0"
+noq-udp = "=1.5.0"
 
 [workspace]

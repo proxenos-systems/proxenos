@@ -1,0 +1,183 @@
+2026-11-24 21:54:43 CST
+head da1f7e1a835ec51b86ab3236a6ebbc54ee528876
+== run 1
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.207s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.100s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.308s] 2 tests run: 2 passed, 148 skipped
+== run 2
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.197s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.135s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.333s] 2 tests run: 2 passed, 148 skipped
+== run 3
+refused dials: ADD_ADDRESS frames per dial [0, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.206s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.084s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.291s] 2 tests run: 2 passed, 148 skipped
+== run 4
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.200s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.091s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.292s] 2 tests run: 2 passed, 148 skipped
+== run 5
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.227s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.135s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.363s] 2 tests run: 2 passed, 148 skipped
+== run 6
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.208s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.069s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.277s] 2 tests run: 2 passed, 148 skipped
+== run 7
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.238s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.077s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.316s] 2 tests run: 2 passed, 148 skipped
+== run 8
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.205s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.133s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.339s] 2 tests run: 2 passed, 148 skipped
+== run 9
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.208s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.090s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.298s] 2 tests run: 2 passed, 148 skipped
+== run 10
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.223s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.099s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.323s] 2 tests run: 2 passed, 148 skipped
+== run 11
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.256s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.087s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.344s] 2 tests run: 2 passed, 148 skipped
+== run 12
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.257s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.133s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.390s] 2 tests run: 2 passed, 148 skipped
+== run 13
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.242s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.089s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.331s] 2 tests run: 2 passed, 148 skipped
+== run 14
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.207s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.140s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.348s] 2 tests run: 2 passed, 148 skipped
+== run 15
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.191s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.089s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.280s] 2 tests run: 2 passed, 148 skipped
+== run 16
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.201s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.075s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.277s] 2 tests run: 2 passed, 148 skipped
+== run 17
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.197s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.122s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.320s] 2 tests run: 2 passed, 148 skipped
+== run 18
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.173s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.145s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.319s] 2 tests run: 2 passed, 148 skipped
+== run 19
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.252s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.134s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.387s] 2 tests run: 2 passed, 148 skipped
+== run 20
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.189s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.127s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.317s] 2 tests run: 2 passed, 148 skipped
+== run 21
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.241s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.116s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.357s] 2 tests run: 2 passed, 148 skipped
+== run 22
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.192s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.088s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.281s] 2 tests run: 2 passed, 148 skipped
+== run 23
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.219s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.143s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.363s] 2 tests run: 2 passed, 148 skipped
+== run 24
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.197s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.137s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.335s] 2 tests run: 2 passed, 148 skipped
+== run 25
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 0, 3, 3]
+        PASS [   3.205s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.139s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.345s] 2 tests run: 2 passed, 148 skipped
+== run 26
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.248s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.085s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.334s] 2 tests run: 2 passed, 148 skipped
+== run 27
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.174s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.139s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.313s] 2 tests run: 2 passed, 148 skipped
+== run 28
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.202s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.089s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.292s] 2 tests run: 2 passed, 148 skipped
+== run 29
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.222s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.135s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.358s] 2 tests run: 2 passed, 148 skipped
+== run 30
+refused dials: ADD_ADDRESS frames per dial [3, 3, 3, 3, 3, 3, 3, 3, 3, 3]
+        PASS [   3.247s] (1/2) proxenos-agora::coord nonmember_candidates::a_refused_dialer_counts_the_seats_candidate_frames
+member: 3 ADD_ADDRESS frame(s)
+        PASS [   3.092s] (2/2) proxenos-agora::coord nonmember_candidates::an_admitted_dialer_counts_the_seats_candidate_frames
+     Summary [   6.340s] 2 tests run: 2 passed, 148 skipped
+2026-11-24 21:58:08 CST
