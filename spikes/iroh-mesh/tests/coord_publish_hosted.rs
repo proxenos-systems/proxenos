@@ -141,6 +141,7 @@ impl Hosted {
                 view,
                 true,
                 false,
+                proxenos_ipc::SourceCap::off(),
             )
             .await
             .unwrap(),
@@ -550,6 +551,7 @@ async fn a_voucher_carries_the_publish_through_a_gated_relay() {
             view,
             true,
             false,
+            proxenos_ipc::SourceCap::off(),
         )
         .await
         .unwrap(),
