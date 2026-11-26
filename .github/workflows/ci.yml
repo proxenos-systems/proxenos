@@ -3094,10 +3094,13 @@ jobs:
         # (tools/evidence/README.md "touched"): CI re-runs a pin, but cannot
         # see one weakened together with the code it pins. A PR diffs from its
         # base branch, a queue entry from the queue's base; pushes have none.
+        # HEAD here is GitHub's merge commit, and --from-merge reads from its
+        # second parent, the PR head; it assumes a merge-commit queue and
+        # fails (exit 2) on any HEAD that is not a two-parent merge.
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
           BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.merge_group.base_sha }}
-        run: node tools/evidence/evidence.mjs touched "$BASE" HEAD
+        run: node tools/evidence/evidence.mjs touched "$BASE" --from-merge
       - name: ruling trailers
         # Every `Ruling:` trailer in the range is exactly one id with a row in
         # docs/decisions/rulings.md or a docs/decisions/pending/ fragment at the

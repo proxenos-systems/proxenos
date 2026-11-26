@@ -804,6 +804,18 @@ function changedAfter(repo, c, tip, file, name, firstParents, base) {
   return null;
 }
 
+// CI checks out the merge commit GitHub builds: the PR merged into its base,
+// or a queue entry merged onto the entry ahead of it. Its second parent is the
+// PR head, the shape the walk reads; from the merge itself, a PR commit off the
+// first-parent chain falls back to a net diff that holds the base's changes.
+// A merge-commit queue is assumed: any other HEAD is an instrument error, never
+// read as the head itself (rr-tooling-t2-v2-1).
+export function prHead(repo, rev = "HEAD") {
+  const parents = mustGit(repo, ["log", "-1", "--format=%P", rev]).trim().split(" ").filter(Boolean);
+  if (parents.length !== 2) throw new InstrumentError(`--from-merge: ${rev} has ${parents.length} parent(s), not the two of the merge commit CI checks out`);
+  return parents[1];
+}
+
 export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
   if (git(repo, ["rev-parse", "--is-shallow-repository"]).stdout.trim() === "true") {
     throw new InstrumentError("this is a shallow clone — the records' revs and the merge-base cannot be resolved here (CI: fetch-depth: 0)");
@@ -916,7 +928,7 @@ function printTouched(t) {
 const USAGE = `usage: evidence.mjs build --record NAME --rev SHA --base FILE [--scrape-splices] [--note TEXT]
        evidence.mjs validate
        evidence.mjs resolve NAME ID
-       evidence.mjs touched BASE [HEAD]
+       evidence.mjs touched BASE [HEAD | --from-merge]
        evidence.mjs verdicts --record NAME [--root DIR] [--from DIR]... [--home DIR]... [--out FILE]
        evidence.mjs --self-test`;
 
@@ -953,6 +965,10 @@ function main(argv) {
     return;
   }
   if (cmd === "resolve" && rest.length === 2) return void process.stdout.write(resolveCriterion({ record: rest[0], id: rest[1] }));
+  if (cmd === "touched" && rest.length === 2 && rest[1] === "--from-merge") {
+    if (!printTouched(touched({ base: rest[0], head: prHead(REPO) }))) process.exit(1);
+    return;
+  }
   if (cmd === "touched" && (rest.length === 1 || rest.length === 2)) {
     if (!printTouched(touched({ base: rest[0], head: rest[1] ?? "HEAD" }))) process.exit(1);
     return;
@@ -1531,11 +1547,11 @@ ${extra}`;
     const commit = (change, message) => { change(); g("add", "-A"); g("commit", "-q", "--allow-empty", "-m", message); };
     const expect = (label, change, message, want) => seq(label, [[change, message]], want);
     // Several commits on one case branch, then the verdict against `base`.
-    const seq = (label, steps, want, base = "main", after = () => {}) => {
+    const seq = (label, steps, want, base = "main", after = () => {}, head = () => "HEAD") => {
       g("checkout", "-q", "-B", `case-${cases}`, "main");
       for (const [change, message] of steps) commit(change, message);
       after();
-      const t = touched({ ...opts, base, head: "HEAD" });
+      const t = touched({ ...opts, base, head: head() });
       const got = { failed: t.hits.filter((h) => !h.cover).map((h) => h.pin).join(","), covered: t.hits.filter((h) => h.cover).map((h) => h.pin).join(","), advisory: t.advisory.map((a) => a.files.join(",")).join(";"), refused: String(t.refused.length) };
       for (const [k, v] of Object.entries(want)) if (got[k] !== v) throw new Error(`self-test: touched, ${label}: ${k} is ${JSON.stringify(got[k])}, expected ${JSON.stringify(v)} (${JSON.stringify(got)})`);
       cases += 1;
@@ -1632,6 +1648,37 @@ ${extra}`;
         g("merge", "-q", "--no-ff", "--no-edit", side);
       };
       seq("a side branch's pin change merged in after the trailer", [[branchSide, `branch\n\n${liveSplice}`]], { failed: "live_case", covered: "" }, "main", sideMerge);
+    }
+    {
+      // CI's head: GitHub's merge commit, read with --from-merge from its second
+      // parent, the PR head. A pull request's merge into a base that has since
+      // changed another line of the pin (the base is the merge's first parent,
+      // as origin/<base> is in CI), and a second queue entry merged onto an
+      // earlier entry that did (the base is merge_group.base_sha, main here).
+      const moved = (name) => { g("checkout", "-q", "-B", name, "main"); commit(() => w("tests/live_e2e.rs", live("    assert!(ready && true);")), name); };
+      const prMerge = (n) => () => { moved(`base-${n}`); g("merge", "-q", "--no-ff", "--no-edit", `case-${n}`); };
+      const queueEntry2 = (n) => () => {
+        moved(`entry1-${n}`);
+        g("checkout", "-q", "-B", `queue-${n}`, "main");
+        g("merge", "-q", "--no-ff", "--no-edit", `entry1-${n}`);
+        g("merge", "-q", "--no-ff", "--no-edit", `case-${n}`);
+      };
+      const fromMerge = () => prHead(root);
+      let n = cases;
+      seq("a pull request's merge, read --from-merge", [[branchSide, `branch\n\n${liveSplice}`]], { failed: "", covered: "live_case" }, `base-${n}^1`, prMerge(n), fromMerge);
+      n = cases;
+      seq("a second queue entry, read --from-merge", [[branchSide, `branch\n\n${liveSplice}`]], { failed: "", covered: "live_case" }, "main", queueEntry2(n), fromMerge);
+      // A known limit of the walk, pinned: from the merge commit itself, the
+      // PR's commit is off the first-parent chain, its trailer falls back to the
+      // net diff to the merge, and the base's change reads as a later one.
+      n = cases;
+      seq("a pull request's merge read as the head: the walk's known false failure", [[branchSide, `branch\n\n${liveSplice}`]], { failed: "live_case", covered: "" }, `base-${n}^1`, prMerge(n));
+      // --from-merge on a HEAD that is no merge is an instrument error, never HEAD.
+      g("checkout", "-q", "main");
+      let refused = false;
+      try { prHead(root); } catch (e) { if (!(e instanceof InstrumentError)) throw e; refused = true; }
+      if (!refused) throw new Error("self-test: touched, --from-merge on a one-parent HEAD: no instrument error");
+      cases += 1;
     }
     // The user's git config must not reshape the diff the parse reads.
     for (const [k, v] of [["diff.noprefix", "true"], ["color.ui", "always"], ["color.diff", "always"]]) g("config", k, v);

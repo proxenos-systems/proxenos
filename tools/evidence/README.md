@@ -12,7 +12,7 @@ the **normative record grammar** the validator enforces.
 node tools/evidence/evidence.mjs build --record M4.4 --rev <sha> --base stub.json [--scrape-splices] [--note "<sentence>"]
 node tools/evidence/evidence.mjs validate            # CI: docs-tracker; the pre-push `evidence` lane
 node tools/evidence/evidence.mjs resolve M4.2 SR-1   # print the close text a criterion points at
-node tools/evidence/evidence.mjs touched <base> [<head>]   # CI: docs-tracker, on PRs and queue entries
+node tools/evidence/evidence.mjs touched <base> [<head> | --from-merge]   # CI: docs-tracker, --from-merge, on PRs and queue entries
 node tools/evidence/evidence.mjs verdicts --record T9v [--root <abs worktree>] [--from <dir>]... [--out <file>]
 node tools/evidence/evidence.mjs --self-test         # hermetic; a throwaway git repo
 ```
@@ -277,6 +277,17 @@ diff from `merge-base(<base>, <head>)` and:
   a closed claim is the operator's call;
 - prints, as advice, the records whose close texts backtick a path the diff
   touches: the rows of the PR template's "Evidence touched" block.
+
+In CI the step runs `touched <base> --from-merge`. HEAD there is the merge
+commit GitHub builds: the PR merged into its base, or a queue entry merged onto
+the entry ahead of it. `--from-merge` takes the head from its second parent,
+the PR head. Read from the merge itself, a PR commit is off the first-parent
+line, so its trailer falls back to the diff from that commit to the merge,
+which holds the base's changes: a pin the base changed on another line reads as
+changed after its trailer (a self-test row pins that limit). A HEAD that is not
+a two-parent merge is exit 2, never read as the head, so the flag assumes a
+merge-commit queue. The self-test pins the resolver and its failure; no row
+reads `ci.yml`, so the step's use of the flag is not pinned.
 
 The rule that goes with it is plan-template §Evidence: a flagged pin of a
 clause-1 or clause-3 record needs a re-run or an operator ruling before merge;
