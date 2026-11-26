@@ -2,7 +2,7 @@
 |---|---|---|
 | rr-seat-refusal-plan-3 | 2026-11-24 | Arbiter: the relay arm of the non-member candidate test asserts that each dial is still pending at its deadline, with no connection and no answer; the direct arm keeps rr-relay-m1a-pin-1's form. [§](#rr-seat-refusal-plan-3--the-relay-arm-asserts-the-dial-goes-unanswered) |
 | rr-seat-refusal-t813-2 | 2026-11-26 | Operator, choosing the options the arbiter recommended: owed t8/13, the direct-dial remainder, is Severity moderate and not a release gate, with the limit stated in the agora README and the changelog; owed t8/15, the prober residual, carries no Severity line and is not a release gate. [§](#rr-seat-refusal-t813-2--the-direct-dial-remainder-is-moderate-neither-item-gates-the-release) |
-| rr-seat-refusal-loopback-1 | 2026-11-26 | Spent. Arbiter: the test rig's `loopback_only` seat keeps an IPv6 socket on every interface; the gap is filed as owed t8/17, Severity minor and not a release gate by default, and is not fixed in the change that found it, whose measurements were taken on the rig as it is. |
+| rr-seat-refusal-loopback-1 | 2026-11-26 | Partly superseded by rr-arb152-answered-1; rr-880-record-call-1. Arbiter: the test rig's `loopback_only` seat keeps an IPv6 socket on every interface; the gap is filed as owed t8/17, Severity minor and not a release gate by default, and is not fixed in the change that found it, whose measurements were taken on the rig as it is. |
 | rr-arb90-arb91-answered-1 | 2026-11-24 | Operator, on the arbiter's recommendation: the seat-side refusal leaves a relay-attributed non-member's dial unanswered (`ignore` stands); invariants.md's admission sentence gains a second clause, approved by name, saying the QUIC layer below still answers a malformed or wrong-version packet statelessly, so the silence does not hide a seat from a prober on its relay; that residual is owed t8/15, Kind hardening; the same answer also approved three texts of #874, which landed with #874. [§](#rr-arb90-arb91-answered-1--ignore-stands-and-the-prober-limit-enters-the-invariant) |
 | rr-seat-refusal-invariant-1 | 2026-11-24 | Operator, approving the arbiter's wording by name: invariants.md's admission sentence gains the clause that a dial a relay attributes to a non-member goes unanswered before the handshake, that the relay's attribution can only turn a dial away and never admit one, and that the hook stays the authority. [§](#rr-seat-refusal-invariant-1--the-invariant-names-the-pre-handshake-refusal) |
 | rr-seat-refusal-removed-seat-1 | 2026-11-24 | Operator: that a removed seat sees its old peers time out over a relay, rather than refuse it, is disclosed in the changelog and filed as owed t8/14, Severity minor and not a release gate, converting to a minor docs/future item if it is unfixed at the release cut. [§](#rr-seat-refusal-removed-seat-1--a-removed-seat-sees-its-peers-time-out-over-a-relay) |
@@ -12,17 +12,19 @@
 | rr-seat-refusal-ignore-1 | 2026-11-24 | Operator, on the arbiter's recommendation: a seat sends nothing in answer to a dial that a relay attributes to a non-member (iroh's `ignore`), rather than refusing it with a reply (`refuse`). [§](#rr-seat-refusal-ignore-1--a-relay-attributed-non-member-dial-goes-unanswered) |
 | rr-seat-refusal-owed-texts-1 | 2026-11-26 | Spent. Arbiter: owed t8/13, t8/15 and t8/17's texts are accepted, and t8/14's returns for one phrase, an absence claim that must say how it is known; each run that t8/13 or t8/15 quotes and that was never committed has its saved output held as a file in record T13u, and a number with no saved output is cut or goes to the operator. |
 | rr-seat-refusal-t13u-form-1 | 2026-11-26 | Arbiter: record T13u takes T13t's two-commit form: one commit adds the close-text block, its transcripts and its fragment rows; after CI is green at that commit, a second adds the record built with that commit as its rev, its registry entry and its cited runs' verdicts. The limit of the two diagnostic runs behind owed t8/17 is stated in the record's block. [§](#rr-seat-refusal-t13u-form-1--record-t13u-takes-t13ts-two-commit-form) |
-| rr-874-review1-triage-1 | 2026-11-24 | Spent. Arbiter: triaged #874's first review; for the seat-side refusal's change, the refused-dial test's rewrite fails with a message saying the leak is back, never a panic on `connect`, uses `RelayAuth::NONE`, and shares the coord suite's existing relay and endpoint helpers in place of copies. |
+| rr-874-review1-triage-1 | 2026-11-24 | Spent. Arbiter: triaged #874's first review; for the seat-side refusal's change, the refused-dial test's rewrite uses `RelayAuth::NONE` and shares the coord suite's existing relay and endpoint helpers in place of copies. That the rewrite fails with a message saying the leak is back, never an `expect` panic on `connect`, is the builder's plan v3. |
+| rr-arb152-answered-1 | 2026-11-26 | Spent. Operator: the seat-refusal docs commit is pushed unchanged, with its inexact address count kept in history, and the next commit on the same draft PR rewords owed t8/13 and t8/17 to the 30-run counts; the PR stays draft until the arbiter has read that correction. Arbiter, on that pick: the arbiter's record sentence of rr-seat-refusal-loopback-1 is amended to the 30-run counts. |
+| rr-880-record-call-1 | 2026-11-26 | Spent. Arbiter: the one call on this PR's record pass: the sentences the pass contradicted or could not show are corrected in two docs commits, the texts first and the rebuilt record second; owed t8/13 says a refused direct dialer needs only an address and port; owed t8/14 is rewritten against the code; the record sentence of rr-seat-refusal-loopback-1 loses its address family and its cause. |
 
 ### rr-seat-refusal-p3-classes-1 — the direct-dial test reports address classes from the seat
 
 - **Date:** 2026-11-26
 - **Decided by:** arbiter, on the builder's option
-- **Status:** in force
+- **Status:** partly superseded by rr-seat-refusal-loopback-1
 - **Question:** The operator is to rule on the direct-dial remainder of owed t8/11 (owed t8/13) knowing which classes of address a refused direct dialer is sent. iroh 1.5.0 keeps the candidates a connection receives inside a private field, so a dialer cannot read them. How is the class measured?
 - **Decision:** The committed direct-dial test prints, per dial, the dialer's ADD_ADDRESS frame count and the seat's own advertised direct addresses at that dial, counted by class, with no address printed. One measurement, never committed, runs the same refused dial against a seat bound to the host's interfaces with iroh's portmapper disabled, the rig's in-process relay only and rig keys only, with its predictions frozen first; the record states any class it could not observe.
 - **Why:** the seat's advertised set is the only source of the frames a dialer counts. A mapping request to the operator's router is an act on their network, so the portmapper stays off.
-- **Supersedes:** none
+- **Supersedes:** in part, the means of the second condition the arbiter set when it accepted the lane's plan v4
 
 ### rr-seat-refusal-plan-4 — a dev-dependency edge for the prober test; t8/15 is hardening
 
@@ -50,8 +52,8 @@
 - **Decided by:** operator, choosing the option the arbiter recommended for each of two questions
 - **Status:** in force
 - **Question:** After the seat-side refusal closes owed t8/11 for a relay-carried dial, what are the headers of the two items it leaves: owed t8/13 (a refused direct dialer can still be sent the seat's other addresses, public ones included, as measured on one host) and owed t8/15 (a prober on the seat's relay can still tell the seat is online)?
-- **Decision:** t8/13 is Kind defect, Severity moderate, not a release gate, with the limit stated in the agora README and the changelog. t8/15 is Kind hardening with no Severity line, not a release gate, and joins the report to n0 (the operator's picks, paraphrased).
-- **Why:** the operator gave no further reason. The option they chose said the dialer needs a working address of the seat first, the fix sits in iroh, and a release gate can still be set later.
+- **Decision:** t8/13 is Kind defect, Severity moderate, not a release gate, with the limit stated in the agora README and the changelog. t8/15 is Kind hardening with no Severity line, not a release gate, and joins the report to n0 (Severity and Blocking are the operator's picks, paraphrased; Kind is the arbiter's).
+- **Why:** the operator gave no further reason. The option they chose said the dialer needs a working address of the seat first, the fix sits in iroh, and a release gate can still be set later. The same day the operator confirmed the same grade on the corrected reach: an address and port are enough, and the dialer learns the seat's endpoint id (a code read of iroh 1.5.0, not a run).
 - **Supersedes:** none
 
 ### rr-arb90-arb91-answered-1 — ignore stands, and the prober limit enters the invariant
@@ -71,7 +73,7 @@
 - **Status:** in force
 - **Question:** invariants.md's mesh bullet says a non-member is rejected at `after_handshake`. With the seat now leaving a relay-attributed non-member's dial unanswered before the handshake, which words does the bullet gain?
 - **Decision:** After "rejected at `after_handshake` before any application byte", the clause: a dial that a relay attributes to a non-member goes unanswered before the handshake; the relay's attribution can only turn a dial away, never admit one, and the hook stays the authority (the arbiter's wording, which the operator approved).
-- **Why:** the operator gave no further reason. The arbiter's: the early id is the relay's attribution, not verified by TLS, so the invariant must say it only refuses and that the hook remains the one admission authority.
+- **Why:** the operator gave no further reason. The arbiter's: the wording is tighter on what the attribution can do.
 - **Supersedes:** none
 
 ### rr-seat-refusal-plan-3 — the relay arm asserts the dial goes unanswered
@@ -81,7 +83,7 @@
 - **Status:** in force
 - **Question:** Under the seat-side refusal, a relay-carried dial from a non-member gets no answer, so the non-member candidate test's relay arm can no longer require the dial to complete and then be refused. What does that arm assert, and what happens to the pin rr-relay-m1a-pin-1 set?
 - **Decision:** The relay arm asserts that each of its dials is still pending at the test's deadline, with no connection and no answer, the deadline below the dialer's own idle timeout. The direct arm keeps rr-relay-m1a-pin-1's form: every refused dial ends with the admission refusal, and at least one of ten received a candidate frame.
-- **Why:** the relay arm now pins that the leak is closed; the direct arm pins the remainder that is still open, as rr-relay-m1a-pin-1's arm did.
+- **Why:** the arbiter accepted the two arms' forms as ruled and gave no reason of its own; the forms' reasons are in the test's doc comment (crates/proxenos-agora/tests/coord/nonmember_candidates.rs:32-42).
 - **Supersedes:** rr-relay-m1a-pin-1 (in part)
 
 ### rr-seat-refusal-removed-seat-1 — a removed seat sees its peers time out over a relay
@@ -99,7 +101,7 @@
 - **Date:** 2026-11-26
 - **Decided by:** arbiter, on the builder's option
 - **Status:** in force
-- **Question:** A record's rev must be a commit whose tree holds the record's close-text block, and the block cites CI at the change's last head. Does T13u's block, its record file and its registry entry go in one commit or two?
+- **Question:** A record's rev must be a commit whose tree holds the record's close-text block, and the block cites CI at the change's head before the record's commits, 5242e402. Does T13u's block, its record file and its registry entry go in one commit or two?
 - **Decision:** Two, as record T13t did (rr-876-t13t-rev-1): the first commit adds the close-text block, its transcripts and its fragment rows; after CI is green at that commit, a second adds the record built with that commit as its rev, its registry entry and its cited runs' verdicts. The limit of the two diagnostic runs behind owed t8/17 (filtered output, the tree's bytes not recorded) is stated in the record's own block.
 - **Why:** a record built at 5242e402 would index a block that does not exist at that rev, so the evidence check refuses it.
 - **Supersedes:** none

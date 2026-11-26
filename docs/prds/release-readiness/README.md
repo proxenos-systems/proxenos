@@ -5675,12 +5675,14 @@ doc-comment edits (1cef2015) only (rr-876-t13t-rev-2). future/0121 stays Open fo
 the item below is indexed by `results/T13u.jsonl`, registered in
 `results/evidence-registry.json`, and its cited runs' verdicts are
 `results/transcripts/T13u/evidence/verdicts.jsonl`. Branch `fix/seat-refusal` from main 0656bc33,
-PR #880. Every leg ran on mac-dev (macOS 27.2.1, arm64; panoptest 0.6.0-dev) under the mac-dev
-lock: the splices at daaca000, a measurement commit of e414e9e1's tree, and at 11f2ae35, one of
+PR #880. Every leg ran on mac-dev (macOS 27.2.1, arm64; panoptest 0.6.0-dev): the splices at
+daaca000, a measurement commit of e414e9e1's tree, and at 11f2ae35, one of
 0e1571d1's; the repeat runs at 5242e402; and the runs never committed where
 `results/transcripts/T13u/README.txt` says, each one's saved output there. The commits after
-5242e402 up to this record's rev add this block, its transcripts, two fragment rows and the
-corrections to owed t8/11, t8/13 and t8/17 that the sweep below names, and nothing else.)*
+5242e402 up to this record's rev add this block, its transcripts, the fragment's rows, the
+corrections to owed t8/13 and t8/17 and the dated note on owed t8/11 that the sweep below names,
+the record's first build (00bb3ef1), and the corrections from this record's pass; they change no
+source, test, tool, manifest or lock file.)*
 
 - **owed/release-readiness/t8/11 — A seat leaves a relay-carried dial from a non-member
   unanswered, before the handshake**
@@ -5688,8 +5690,11 @@ corrections to owed t8/11, t8/13 and t8/17 that the sweep below names, and nothi
     with iroh's `Incoming::ignore()`, a dial that a relay attributes to an endpoint id the
     admission hook refuses; every other dial goes to the handshake, and the hook stays the
     authority (`crates/proxenos-ipc/src/transport.rs`: `early_admission` over the hook's one
-    membership decision, `refuses_non_member`; e414e9e1). So through a relay a non-member
-    completes no handshake and is sent no candidate. `ignore` rather than `refuse` is the
+    membership decision, `refuses_non_member`; e414e9e1). So a non-member whose dial a relay
+    attributes to it completes no handshake and is sent no candidate; a dial that a relay
+    attributes to an id the hook admits, rightly or not, goes to the handshake and the hook, as a
+    direct dial does.
+    `ignore` rather than `refuse` is the
     operator's pick (rr-seat-refusal-ignore-1). Normative text: `invariants.md`'s mesh bullet,
     its two approved clauses (rr-seat-refusal-invariant-1, rr-arb90-arb91-answered-1; 5242e402).
   - **Deviations:** a direct dial carries no endpoint id before the handshake and still reaches
@@ -5724,25 +5729,28 @@ corrections to owed t8/11, t8/13 and t8/17 that the sweep below names, and nothi
     frames, 10 (every dial of run 17) counted 4 and 30, in 13 runs, counted none, and every run had
     a dial that counted frames. The cause of the dials that counted none was not measured.
   - **The direct-dial remainder (owed t8/13), by class:** in those runs the rig's seat, bound
-    `loopback_only`, advertised one loopback and two public IPv6 addresses at every dial of 29
+    `loopback_only`, advertised one loopback and two public addresses at every dial of 29
     runs, and one loopback and three public at every dial of run 17; the cause of the third was
     not measured. The rig binds the seat's IPv4 socket to loopback; its IPv6 socket is on every
-    interface (`loopback_only` restricts IPv4 only), so on mac-dev in 29 of the 30 runs it
-    advertised one loopback and two public IPv6 addresses, and in one, three (owed t8/17,
-    rr-seat-refusal-loopback-1; `transcripts/T13u/diag-public-pm-off.log` and
-    `diag-bound-sockets.log`: with iroh's portmapper disabled the two public addresses remained,
-    on a port the seat bound, and the seat's IPv6 socket was on the unspecified address; both are
-    single runs never committed, in seat-refusal-m150 at HEAD 0656bc33 with this lane's change
-    uncommitted and throwaway prints added by a script, each log only the lines a grep selected,
-    and the exact bytes of the tree they ran on were not recorded). One run
+    interface (`loopback_only` restricts IPv4 only; owed t8/17, rr-seat-refusal-loopback-1;
+    `transcripts/T13u/diag-public-pm-off.log` and `diag-bound-sockets.log`: with iroh's
+    portmapper disabled two public IPv6 addresses remained, on a port the seat bound, and the
+    seat's IPv6 socket was on the unspecified address; both are single runs never committed, by
+    the lane's account in seat-refusal-m150 at HEAD 0656bc33 with this lane's change uncommitted
+    and throwaway prints added by a script; their instrument and command were not kept, each log
+    holds only the lines a grep selected, and the exact bytes of the tree they ran on were not
+    recorded). One run
     never committed, with the seat bound to the host's interfaces and iroh's portmapper disabled
     (`transcripts/T13u/hostif-run.log`, its patch `hostif-instrument.patch`, rr-seat-refusal-p3-classes-1):
     ten refused direct dials, each refused with code 1 after the dialer's handshake, each counting
     4 ADD_ADDRESS frames, the seat advertising one private-range, one shared-range and two public
-    addresses at every dial. A seat with the portmapper on was not measured.
+    addresses at every dial. The 30 repeat runs' seat ran with iroh's default, the portmapper on
+    (proxd's endpoint builder sets no portmapper config, `crates/proxenos-ipc/src/transport.rs`
+    627-671); a seat bound to the host's interfaces with the portmapper on was not measured.
   - **The prober (owed t8/15):** P7 draws one Version Negotiation from a proxd seat through the
-    relay (it passes in the control run above), and its control,
-    `a_garbage_initial_through_the_relay_draws_no_answer`, draws none. One probe never committed,
+    relay (it passes in the control run above), and its control, the committed test
+    `a_garbage_initial_through_the_relay_draws_no_answer`, asserts that a garbage Initial draws
+    none. One probe never committed,
     against a raw iroh 1.5.0 seat that ignores every incoming dial
     (`transcripts/T13u/probe-ignore-150.log`), three runs: an unsupported-version probe drew one
     55-byte answer and a 4-byte-DCID Initial one 77-byte answer, with no `Incoming` at the seat, and
@@ -5759,14 +5767,16 @@ corrections to owed t8/11, t8/13 and t8/17 that the sweep below names, and nothi
     for every attempt, `20261126-180522Z-86176-000000` MET, 1 selected / 1 failed (attempt 1: 0ns
     outside [1s, 1.25s]); control `20261126-180529Z-88245-000000` VIOLATED, 1 / 1 passed.
   - **The prose sweep for the corrected count** (CLAUDE.md's measured-correction rule):
-    `scripts/prose-grep.sh` over the PR's 18 text files at 5242e402, its three commit messages
+    `scripts/prose-grep.sh` over 18 of the PR's text files at 5242e402 (the sweep's header gives
+    18 and does not list them; the PR changed 20 files there, `git diff --numstat`), its three
+    commit messages
     and its draft description, for `two public`, `three public`, `one loopback`,
     `three candidate frames`, `three frames`, `3 frames`, `3 ADD_ADDRESS`, `frames per dial`,
     `per dial`, `four candidate frames`, `loopback 1` and `public 2`
     (`transcripts/T13u/prose-sweep-hits.txt`). Classified:
-    - corrected in this record's commit: `owed/release-readiness/t8/13-…md:24-25` (the rig's
+    - corrected in c1267a74: `owed/release-readiness/t8/13-…md:24-25` (the rig's
       classes and frames, now the 30-run counts) and `t8/17-…md:17` (now split by run);
-    - noted, dated, in this record's commit: `t8/11-…md:34` (the 2026-11-21 seat's address set,
+    - noted, dated, in c1267a74: `t8/11-…md:34` (the 2026-11-21 seat's address set,
       not measured then);
     - a single run, true as worded, stays: `t8/13-…md:27-28` (the host-interface run, four frames
       at every dial);

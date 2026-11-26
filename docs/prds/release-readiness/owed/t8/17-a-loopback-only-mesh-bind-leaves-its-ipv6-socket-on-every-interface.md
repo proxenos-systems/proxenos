@@ -15,17 +15,24 @@ transport carries the same doc line.
 
 Measured 2026-11-26 on mac-dev (record T13u): in one diagnostic run, a seat bound
 `loopback_only` held an IPv6 socket on the unspecified address, and in another, with iroh's
-portmapper disabled, it advertised two public IPv6 addresses on its own bound port. In 30 runs of
-the direct-dial test it advertised one loopback and two public IPv6 addresses in 29, and one
-loopback and three public in the other; the cause of the third was not measured.
+portmapper disabled, it advertised two public IPv6 addresses on its own bound port (two single
+runs, by the lane's account; their instrument was not kept). In 30 runs of the direct-dial test
+it advertised one loopback and two public addresses in 29, and one loopback and three public in
+the other; the cause of the third was not measured.
 
 No production path: proxd's mesh config sets `loopback_only: false`
-(crates/proxenos-daemon/src/mesh.rs), and agora's coordinator binds pass `false`. Every bind that
-sets it true is test or spike code. So a test or spike seat listens briefly on the host's global
-IPv6 and advertises it, on a developer machine and a CI runner alike.
+(crates/proxenos-daemon/src/mesh.rs), and agora's coordinator binds pass `false`. Two public
+functions outside test code pass `true`, `IrohTransport::bind_local`
+(crates/proxenos-ipc/src/transport.rs:550-556) and `bind_endpoint_local`
+(crates/proxenos-mesh/src/endpoint.rs:84-90); every caller found of either, and every other site
+found that sets it true, is test code (`git grep -n -E
+'bind_local\(|bind_endpoint_local\(|loopback_only: true' 00bb3ef1 -- crates`: 123 lines; besides
+the two definitions and the one wrapper's call, each is under a `tests/` directory, after its
+file's `mod tests`, or in a `#[cfg(test)]` module). So a test seat listens briefly on the host's
+global IPv6 and advertises it, as measured on a developer machine; a CI runner was not measured.
 
 Candidate fixes, none chosen:
 - `clear_ip_transports()` before binding `127.0.0.1:0` and `[::1]:0`, as iroh's own doc example
-  does, with a pin on the bound sockets; this moves the counts any test measured under the old
-  bind.
+  does, with a pin on the bound sockets; this would be expected to move the counts the tests
+  measured under the old bind.
 - Correct the doc line only, and leave the bind as it is.

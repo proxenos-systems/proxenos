@@ -38,7 +38,9 @@ The uncommitted runs that owed t8/13, t8/15 and t8/17 quote:
 - probe-ignore-150.log (original 44482acf…): t8/15's throwaway probe, a standalone crate at iroh,
   iroh-relay and iroh-base 1.5.0 (probe-ignore-150-main.rs.txt 19acbf3f…,
   probe-ignore-150-Cargo.toml.txt fad89795…, the two hashes the log's header names). The crate's
-  Cargo.lock (sha256 048a5fd6…, in the log's header) is not copied. Lines C7: four crafted
+  Cargo.lock (sha256 048a5fd6…, in the log's header) is not copied. It ran on mac-dev (the
+  header: arm64, macOS 27.2.1), from a throwaway crate in the seat-refusal worktree's ignored
+  .claude/ folder (the header's main.rs path, home prefix shortened). Lines C7: four crafted
   packets to a raw iroh seat that ignores every incoming dial, three runs. Lines C8: a dialer
   added to the seat's set mid-dial is admitted by a later retransmit, five runs.
 - probe-ignore-150-attempt1-wrongpath.log (original 266d1d55…): the probe's first attempt, which looked
@@ -67,7 +69,7 @@ The repeat runs:
   `a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames` (P3) at 5242e402 on a
   clean tree, cargo nextest with `--no-capture` and one test thread, each run's output filtered
   to the tests' own lines and nextest's PASS, FAIL and Summary lines.
-  run-p1p3-30.sh.txt (original f838c501…) is the script that ran them, under the mac-dev lock.
+  run-p1p3-30.sh.txt (original f838c501…) is the script that ran them.
 
 The prose sweep:
 

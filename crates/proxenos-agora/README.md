@@ -113,17 +113,19 @@ plain-HTTP relay serves no address discovery.
 Once a relay a seat uses serves QUIC address discovery, which an agora relay
 does only after it is redeployed from this release with `[relay.tls]` set and
 UDP 7842 open, the addresses the seat advertises include its public address
-and port. A device learns those addresses as soon as its connection to the
+and port. A device can be sent those addresses once its connection to the
 seat completes the handshake, which is before the seat refuses a non-member.
 A seat running this release leaves a dial that a relay attributes to a
 non-member unanswered before the handshake, so a device that reaches it only
 through a relay learns none of them (owed release-readiness t8/11); a seat
 that predates this release still sends them. A direct dial still completes
-the handshake: any device that knows the seat's endpoint id and already
-reaches one of its addresses, on the same local network for instance, can
-still be sent the others, public ones included (owed t8/13). And a device on
-the seat's relay can still tell from a crafted packet that the seat is online
-(owed t8/15). Endpoint ids are known to current and former members, to
+the handshake: a device that reaches one of the seat's addresses and its
+port, on the same local network for instance, needs nothing else of the
+seat's; it learns the seat's endpoint id in the handshake and can still be
+sent the others, public ones included (owed t8/13, from a code read of iroh
+1.5.0). And a device on the seat's relay that holds the seat's endpoint id
+can still tell from a crafted packet that the seat is online (owed t8/15).
+Endpoint ids are known to current and former members, to
 the relay's operator, to devices on the local network of a seat that announces
 itself, and to anyone holding a record that lists them. Two cases are
 realistic: a removed member, whose old membership snapshots list every
