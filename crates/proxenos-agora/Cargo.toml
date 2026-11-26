@@ -51,6 +51,7 @@ mesh = [
     "dep:toml",
     "dep:tracing",
     "dep:tracing-subscriber",
+    "dep:x509-cert",
 ]
 
 [dependencies]
@@ -75,6 +76,9 @@ tokio-util = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 tracing-subscriber = { workspace = true, optional = true }
+# The certificate check decodes the validity dates of the leaf its own HTTPS
+# listener serves (src/cert.rs); the workspace's one X.509 decoder.
+x509-cert = { workspace = true, optional = true }
 
 [dev-dependencies]
 # ClientRequest construction in the migrated relay-gate tests (post-handshake
@@ -83,6 +87,9 @@ http = "1"
 # Signs a voucher of a tier `mint_voucher` refuses (the rule-1 test).
 p256 = { workspace = true }
 proptest = { workspace = true }
+# A self-signed certificate of a chosen lifetime for the certificate check's
+# in-process read (src/cert.rs).
+rcgen = { workspace = true }
 tempfile = { workspace = true }
 # Test-only features for relay.rs's QAD round trip (ruling
 # rr-relay-qad-client-1): iroh-relay's `test-utils` gives the self-signed QAD

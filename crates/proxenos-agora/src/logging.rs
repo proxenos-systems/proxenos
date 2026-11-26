@@ -55,7 +55,11 @@ const DEFAULT_FILTER: &str = "info";
 ///   `reevaluate`), `policy`;
 /// - agora's OWN identity and configuration: `coordinator_id` (its own
 ///   endpoint, on the two startup lines), `http`, `https`, `qad`, `domain`,
-///   `prod_acme`, `path`, `boot_snapshot`, `issuer_pub`, `issuer_key_id`.
+///   `prod_acme`, `path`, `boot_snapshot`, `issuer_pub`, `issuer_key_id`;
+/// - agora's OWN certificate's dates, which every TLS client of the relay
+///   receives: `not_before`, `not_after`, `renew_at` ([`crate::cert`]). On
+///   the certificate check's lines, `error` carries only that check's own
+///   error text about agora's own listener.
 ///
 /// Not listed, so never printed: `peer`, `endpoint_id`, `slot`,
 /// `connection_id`, and any field a future line adds until it is listed here.
@@ -86,6 +90,9 @@ pub const JOURNAL_FIELDS: &[&str] = &[
     "boot_snapshot",
     "issuer_pub",
     "issuer_key_id",
+    "not_before",
+    "not_after",
+    "renew_at",
 ];
 
 /// Whether the journal layer may write `meta`: agora's own targets at
@@ -368,6 +375,77 @@ mod tests {
             "{out}"
         );
         assert!(!out.contains("QUIC address discovery"), "{out}");
+    }
+
+    /// The certificate check's lines (owed release-readiness/t8/16): each
+    /// verdict at its level under `proxenos_agora::cert`, the dates printed
+    /// bare as RFC 3339, the "served certificate" line only when the dates
+    /// change, and a failed read as one `warn` with a bare `reason`.
+    #[test]
+    fn the_certificate_check_lines() {
+        use crate::cert::{ReadError, Validity, report};
+        // 2026-01-01T00:00:00Z, a 90-day certificate: renew_at is day 60.
+        let t0 = 1_767_225_600u64;
+        let day = 86_400u64;
+        let v = Validity::new(t0, t0 + 90 * day).expect("valid");
+        let dates = "not_before=2026-01-01T00:00:00Z not_after=2026-04-01T00:00:00Z \
+                     renew_at=2026-03-02T00:00:00Z";
+
+        let out = written(None, || {
+            assert_eq!(report(Ok(v), None, t0 + day), Some(v));
+        });
+        assert_eq!(
+            out.lines().count(),
+            1,
+            "a healthy first check writes one line: {out}"
+        );
+        assert!(
+            out.contains(&format!(
+                " INFO proxenos_agora::cert: served certificate {dates}\n"
+            )),
+            "{out:?}"
+        );
+        let out = written(None, || {
+            report(Ok(v), Some(v), t0 + day);
+        });
+        assert_eq!(out, "", "unchanged dates, healthy: nothing");
+
+        let overdue = "not_after=2026-04-01T00:00:00Z renew_at=2026-03-02T00:00:00Z";
+        let cases = [
+            (t0 - 1, " WARN", "served certificate is not yet valid"),
+            (t0 + 61 * day, " WARN", "certificate renewal overdue"),
+            (t0 + 83 * day, "ERROR", "certificate renewal overdue"),
+            (t0 + 90 * day, "ERROR", "served certificate has lapsed"),
+        ];
+        for (now, level, message) in cases {
+            let out = written(None, || {
+                report(Ok(v), Some(v), now);
+            });
+            assert!(
+                out.contains(&format!("{level} proxenos_agora::cert: {message} ")),
+                "{message} at {now}: {out:?}"
+            );
+            if message.contains("overdue") {
+                assert!(out.contains(overdue), "{out:?}");
+            }
+            assert_eq!(out.lines().count(), 1, "{out}");
+        }
+
+        let out = written(None, || {
+            let kept = report(
+                Err(ReadError::Connect("Connection refused".to_string())),
+                Some(v),
+                t0,
+            );
+            assert_eq!(kept, Some(v), "a failed read keeps the last dates");
+        });
+        assert!(
+            out.contains(
+                " WARN proxenos_agora::cert: certificate check failed reason=connect \
+                 error=Connection refused\n"
+            ),
+            "{out:?}"
+        );
     }
 
     /// The install gate's lines are parsing-stable: `source` prints bare

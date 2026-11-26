@@ -42,6 +42,8 @@ pub mod access;
 #[cfg(feature = "mesh")]
 pub mod boot;
 #[cfg(feature = "mesh")]
+pub mod cert;
+#[cfg(feature = "mesh")]
 pub mod config;
 #[cfg(feature = "mesh")]
 pub mod coord;
@@ -182,6 +184,9 @@ mod run_loop {
 
         // The coordinator half.
         let shutdown = CancellationToken::new();
+        if let (Some(section), Some(server)) = (&config.relay, &server) {
+            crate::cert::spawn(section, server.https_addr(), shutdown.child_token());
+        }
         let sweep_interval = Duration::from_secs(config.sweep_secs.max(1));
         let mut coord_task = None;
         if let Some(section) = &config.coordinator {
@@ -444,6 +449,7 @@ mod run_loop {
         // The coordinator half — admission over the registry view (any slot ∪
         // warming), served via the slot-resolving router.
         let shutdown = CancellationToken::new();
+        crate::cert::spawn(relay_section, server.https_addr(), shutdown.child_token());
         let view: Arc<dyn MembershipView> = registry.clone();
         let transport = Arc::new(
             proxenos_mesh::endpoint::bind_endpoint_view(
@@ -579,6 +585,25 @@ mod run_loop {
                     && hosted.contains(concat!("registry.reevaluate(", "now);")),
                 "the hosted tick sweeps without re-evaluating at the real clock:{hosted}"
             );
+        }
+
+        /// Both run loops start the certificate check (owed
+        /// release-readiness/t8/16); `cert::target` decides it is a no-op
+        /// for a plain-HTTP relay. Scraped, as above: no test rig runs the
+        /// loops.
+        #[test]
+        fn both_run_loops_start_the_certificate_check() {
+            let code: String = include_str!("lib.rs")
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let call = concat!("crate::cert::", "spawn(");
+            let (single, hosted) = code
+                .split_once(concat!("async fn run_", "hosted("))
+                .expect("the hosted run loop");
+            assert_eq!(single.matches(call).count(), 1, "the single-mesh run loop");
+            assert_eq!(hosted.matches(call).count(), 1, "the hosted run loop");
         }
 
         use proxenos_mesh_cert::{VoucherIssuerKey, issuer_key_id_of};
