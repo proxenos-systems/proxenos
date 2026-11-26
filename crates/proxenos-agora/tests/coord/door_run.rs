@@ -836,3 +836,341 @@ async fn leg_relay_client_table_after_a_refusal() {
     );
     rig.stop().await;
 }
+
+// ---- R2b: the per-source cap's household case and a re-dial (for the default's proposal) --
+
+fn household_member(i: u8) -> ([u8; 32], String) {
+    (
+        id(0x30 + i),
+        format!("00000000-0000-4000-8000-0000000000{:02x}", 0x30 + i),
+    )
+}
+
+/// The household case end to end, under ONE cap shared by the coordinator
+/// and the door (as commits 3 and 4 build it), share 2, every machine on one
+/// address (127.0.0.1). Three seats already in the mesh connect to the
+/// coordinator; then a new machine joins through the door from the same
+/// address. Once with the seats connecting as a seat configured with the
+/// relay URL and no direct hints does, once with direct hints. Then F: a
+/// seat whose relayed connection has had time to learn a direct path closes
+/// it and dials again by relay URL alone. Observation, not pins.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+#[ignore = "R2b cap measurement, run on demand"]
+async fn household_then_a_join_from_the_same_address_and_a_redial() {
+    for (arm, relayed_seats) in [("relayed seats", true), ("direct-hint seats", false)] {
+        let mut rig = Rig::start().await;
+        let relayed = Posture {
+            relay: true,
+            discovery: false,
+        };
+        let cap = proxenos_ipc::SourceCap::new(2);
+        let coord = rig.coordinator_capped(relayed, cap.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let door = wired_door(&rig, dir.path(), cap.clone(), &shutdown).await;
+        // The household's three seats are members at epoch 2 (seeded as the
+        // operator's boot file would be); the joiner is not.
+        let seats: Vec<([u8; 32], String)> = (1..=3).map(household_member).collect();
+        let mut members: Vec<([u8; 32], &str)> = vec![(id(COORD_SEED), COORD_DEV)];
+        members.extend(seats.iter().map(|(i, d)| (*i, d.as_str())));
+        let epoch2 = crate::snapshot_bytes(&rig.root, 2, &members, &[]);
+        rig.registry.seed_boot_slot(
+            &rig.root.root_public_sec1(),
+            &epoch2,
+            proxenos_agora::boot::now_unix(),
+        );
+        let mut held = Vec::new();
+        for i in 1..=3u8 {
+            let seat = rig.seat(0x30 + i, SeatHook::Any, relayed).await;
+            let conn = if relayed_seats {
+                seat.dial_with_relay(id(COORD_SEED), &rig.url, &[], proxenos_mesh::COORD_ALPN)
+                    .await
+            } else {
+                seat.dial_with_relay(
+                    id(COORD_SEED),
+                    &rig.url,
+                    &coord.bound_sockets(),
+                    proxenos_mesh::COORD_ALPN,
+                )
+                .await
+            };
+            println!(
+                "R2BCAP|{arm}|seat {i} to the coordinator|{}; path {:?}",
+                if conn.is_ok() { "connected" } else { "refused" },
+                conn.as_ref().map(|c| c.path().path_kind).ok()
+            );
+            held.push((seat, conn));
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        println!(
+            "R2BCAP|{arm}|after 5 s: sources live / retried / refused|{} / {} / {}",
+            cap.live_sources(),
+            cap.retried(),
+            cap.refused()
+        );
+        // The joiner, from the same address, through the door.
+        let mut with_joiner = members.clone();
+        with_joiner.push((id(JOINER_SEED), JOINER_DEV));
+        let epoch3 = crate::snapshot_bytes(&rig.root, 3, &with_joiner, &[]);
+        let joiner = rig
+            .seat(JOINER_SEED, SeatHook::Any, Posture::default())
+            .await;
+        let reply = submit(
+            &joiner,
+            door.transport.local_id(),
+            &door.transport.bound_sockets(),
+            &encode_request(&rig.token, &epoch3),
+        )
+        .await;
+        println!("R2BCAP|{arm}|the join through the door from the same address|{reply:?}");
+        println!(
+            "R2BCAP|{arm}|after the join: retried / refused|{} / {}",
+            cap.retried(),
+            cap.refused()
+        );
+        if relayed_seats {
+            // F: seat 1's relayed connection has had 5 s or more; close it and
+            // dial again by relay URL alone.
+            let (seat, conn) = held.remove(0);
+            if let Ok(conn) = conn {
+                println!(
+                    "R2BCAP|F|the first connection's path before the re-dial|{:?}",
+                    conn.path().path_kind
+                );
+                conn.close(0, b"");
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let before = (cap.retried(), cap.refused(), cap.live_sources());
+            let again = seat
+                .dial_with_relay(id(COORD_SEED), &rig.url, &[], proxenos_mesh::COORD_ALPN)
+                .await;
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            println!(
+                "R2BCAP|F|re-dial by relay URL alone|{}; path {:?}; retried/refused/live before {:?} after {:?}",
+                if again.is_ok() {
+                    "connected"
+                } else {
+                    "refused"
+                },
+                again.as_ref().map(|c| c.path().path_kind).ok(),
+                before,
+                (cap.retried(), cap.refused(), cap.live_sources())
+            );
+        }
+        drop(held);
+        shutdown.cancel();
+        let _ = door.task.await;
+        rig.stop().await;
+    }
+}
+
+/// The household's epoch-2 snapshot (the coordinator and three seats),
+/// seeded as the operator's boot file would be.
+fn seed_household(rig: &Rig) {
+    let seats: Vec<([u8; 32], String)> = (1..=3).map(household_member).collect();
+    let mut members: Vec<([u8; 32], &str)> = vec![(id(COORD_SEED), COORD_DEV)];
+    members.extend(seats.iter().map(|(i, d)| (*i, d.as_str())));
+    let epoch2 = crate::snapshot_bytes(&rig.root, 2, &members, &[]);
+    let _ = rig.registry.seed_boot_slot(
+        &rig.root.root_public_sec1(),
+        &epoch2,
+        proxenos_agora::boot::now_unix(),
+    );
+}
+
+/// (b): what a seat over its address's share experiences, with a relay URL.
+/// Share 1 on the coordinator; seat 1 holds it with a direct dial. Seat 2
+/// dials by relay URL alone (relayed, uncounted), holds it 5 s, closes and
+/// dials again (direct, as F found); seat 3 dials with the relay URL AND
+/// the direct hint. Observation, not pins.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+#[ignore = "R2b cap measurement, run on demand"]
+async fn an_over_share_seat_with_a_relay_url() {
+    let mut rig = Rig::start().await;
+    let relayed = Posture {
+        relay: true,
+        discovery: false,
+    };
+    let cap = proxenos_ipc::SourceCap::new(1);
+    let coord = rig.coordinator_capped(relayed, cap.clone()).await;
+    seed_household(&rig);
+    let hints = coord.bound_sockets();
+    let s1 = rig.seat(0x31, SeatHook::Any, relayed).await;
+    let h1 = s1
+        .dial_with_relay(id(COORD_SEED), &rig.url, &hints, proxenos_mesh::COORD_ALPN)
+        .await;
+    println!(
+        "R2BCAP|b|seat 1 direct (holds the share)|{}; path {:?}; live {}",
+        if h1.is_ok() { "connected" } else { "refused" },
+        h1.as_ref().map(|c| c.path().path_kind).ok(),
+        cap.live_sources()
+    );
+    let s2 = rig.seat(0x32, SeatHook::Any, relayed).await;
+    let first = s2
+        .dial_with_relay(id(COORD_SEED), &rig.url, &[], proxenos_mesh::COORD_ALPN)
+        .await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    println!(
+        "R2BCAP|b|seat 2 by relay URL alone, after 5 s|{}; path {:?}",
+        if first.is_ok() {
+            "connected"
+        } else {
+            "refused"
+        },
+        first.as_ref().map(|c| c.path().path_kind).ok()
+    );
+    if let Ok(c) = first {
+        c.close(0, b"");
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let before = (cap.retried(), cap.refused());
+    let started = Instant::now();
+    let again = tokio::time::timeout(
+        Duration::from_secs(30),
+        s2.dial_with_relay(id(COORD_SEED), &rig.url, &[], proxenos_mesh::COORD_ALPN),
+    )
+    .await;
+    let again = again
+        .map_err(|_| "timed out after 30 s".to_string())
+        .and_then(|r| r.map_err(|e| e.to_string()));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    println!(
+        "R2BCAP|b|seat 2 re-dials by relay URL alone, over the share|{} after {:?}; path {:?}; retried/refused before {before:?} after {:?}",
+        match &again {
+            Ok(_) => "connected".to_string(),
+            Err(e) => format!("failed: {e}"),
+        },
+        started.elapsed(),
+        again.as_ref().map(|c| c.path().path_kind).ok(),
+        (cap.retried(), cap.refused())
+    );
+    let s3 = rig.seat(0x33, SeatHook::Any, relayed).await;
+    let started = Instant::now();
+    let both = tokio::time::timeout(
+        Duration::from_secs(30),
+        s3.dial_with_relay(id(COORD_SEED), &rig.url, &hints, proxenos_mesh::COORD_ALPN),
+    )
+    .await;
+    let both = both
+        .map_err(|_| "timed out after 30 s".to_string())
+        .and_then(|r| r.map_err(|e| e.to_string()));
+    println!(
+        "R2BCAP|b|seat 3 with the relay URL and the direct hint, over the share|{} after {:?}; path {:?}; refused {}",
+        match &both {
+            Ok(_) => "connected".to_string(),
+            Err(e) => format!("failed: {e}"),
+        },
+        started.elapsed(),
+        both.as_ref().map(|c| c.path().path_kind).ok(),
+        cap.refused()
+    );
+    drop((h1, again, both));
+    rig.stop().await;
+}
+
+/// (c): owed t9/43's starvation with and without the cap. 128 strangers on
+/// one address (127.0.0.1) dial the coordinator directly for 20 s, each in a
+/// loop (handshaked and refused by membership when uncapped; refused before
+/// the handshake over the share when capped). Meanwhile a member on ANOTHER
+/// address (IPv6 ::1) fetches from the coordinator every 200 ms, each fetch
+/// a fresh connection. Cap off, at 64 and at 16. Observation, not pins.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+#[ignore = "R2b cap measurement, run on demand"]
+async fn t9_43_starvation_with_and_without_the_cap() {
+    // (workers, share): the first arm is the control, no flood at all.
+    for (workers, share) in [(0u64, 0usize), (128, 0), (128, 64), (128, 16)] {
+        let mut rig = Rig::start().await;
+        let cap = proxenos_ipc::SourceCap::new(share);
+        let coord = rig
+            .coordinator_capped(Posture::default(), cap.clone())
+            .await;
+        let v4 = *coord.bound_sockets().iter().find(|a| a.is_ipv4()).unwrap();
+        let v6 = coord
+            .bound_sockets()
+            .iter()
+            .find(|a| a.is_ipv6())
+            .map(|a| std::net::SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, a.port())))
+            .expect("the coordinator's IPv6 socket");
+        let member = Arc::new(
+            IrohTransport::bind_at(
+                crate::secret(MEMBER_SEED),
+                vec![b"x".to_vec()],
+                iroh::RelayMode::Disabled,
+                proxenos_ipc::AdmissionHook::with_view(Arc::new(proxenos_agora::door::AdmitAny)),
+                proxenos_ipc::BindAddr::Exactly("[::1]:0".parse().unwrap()),
+                None,
+                proxenos_ipc::SourceCap::off(),
+            )
+            .await
+            .expect("the member binds on ::1"),
+        );
+        let authority = rig.root.root_public_sec1();
+        let stop = Instant::now() + Duration::from_secs(20);
+        let attempts = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let mut flood = Vec::new();
+        for w in 0..workers {
+            let attempts = attempts.clone();
+            flood.push(tokio::spawn(async move {
+                let mut seed = [0u8; 32];
+                seed[..8].copy_from_slice(&(0x5150_0000_0000 + w).to_be_bytes());
+                let ep = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+                    .secret_key(iroh::SecretKey::from_bytes(&seed))
+                    .relay_mode(iroh::RelayMode::Disabled)
+                    .bind_addr((std::net::Ipv4Addr::LOCALHOST, 0))
+                    .unwrap()
+                    .bind()
+                    .await
+                    .unwrap();
+                let addr =
+                    iroh::EndpointAddr::new(iroh::PublicKey::from_bytes(&id(COORD_SEED)).unwrap())
+                        .with_ip_addr(v4);
+                while Instant::now() < stop {
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(5),
+                        ep.connect(addr.clone(), proxenos_mesh::COORD_ALPN),
+                    )
+                    .await;
+                    attempts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                ep.close().await;
+            }));
+        }
+        let (mut ok, mut failed, mut times) = (0u32, 0u32, Vec::new());
+        while Instant::now() < stop {
+            let t = Instant::now();
+            match tokio::time::timeout(
+                Duration::from_secs(5),
+                member_fetch_epoch(&member, &[v6], &authority),
+            )
+            .await
+            {
+                Ok(Ok(_)) => {
+                    ok += 1;
+                    times.push(t.elapsed());
+                }
+                _ => failed += 1,
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        for f in flood {
+            let _ = f.await;
+        }
+        times.sort();
+        let pct = |p: f64| {
+            times
+                .get(((times.len() as f64 - 1.0) * p) as usize)
+                .copied()
+        };
+        println!(
+            "R2BCAP|c|{workers} flooders, share {} (0 = off)|the other address's fetches ok/failed {ok}/{failed}; p50 {:?} p95 {:?} max {:?}; flood attempts {}; cap retried/refused {}/{}",
+            share,
+            pct(0.5),
+            pct(0.95),
+            times.last(),
+            attempts.load(std::sync::atomic::Ordering::Relaxed),
+            cap.retried(),
+            cap.refused()
+        );
+        rig.stop().await;
+    }
+}
