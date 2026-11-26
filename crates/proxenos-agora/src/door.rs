@@ -97,7 +97,7 @@ pub enum DoorRefusal {
     /// Step 5: identical bytes whose installed set does not name the
     /// submitter.
     CurrentNotNamed,
-    /// Step 6: the snapshot did not decode.
+    /// Step 6: the snapshot, or the payload inside it, did not decode.
     Decode,
     /// Step 6: the root's signature alone failed (version, authority claim,
     /// signature), before any epoch comparison.

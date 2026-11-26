@@ -460,8 +460,11 @@ impl EndpointHooks for AdmissionHook {
 /// Counts live connections only: a source's count falls when its handshake
 /// fails or its connection closes, and an address with no live connection
 /// is forgotten. A share of 0 is off: the accept path is then exactly the
-/// uncapped one. The share is changed live through any clone
-/// ([`set_share`](Self::set_share)); it applies to the next connection.
+/// uncapped one, and nothing is counted. The share is changed live through
+/// any clone ([`set_share`](Self::set_share)); it applies to the next
+/// connection, so a cap turned on counts only the connections accepted
+/// after it, and a source's connections from while it was off are not in
+/// its count.
 /// Seats bind with [`SourceCap::off`].
 #[derive(Clone, Debug, Default)]
 pub struct SourceCap {
@@ -739,9 +742,10 @@ impl IrohTransport {
 
     /// [`bind`](Self::bind) at `bind_addr`, with a per-source cap. A relay
     /// box's endpoints bind here: the snapshot door at its fixed address,
-    /// the coordinator at its own; both share one [`SourceCap`] so the
-    /// relay's setting reaches both. A [`rebind`](Self::rebind) reproduces
-    /// the address and keeps the cap.
+    /// the coordinator at its own, each with its own [`SourceCap`] (a hosted
+    /// box passes its `BoxCaps::door` and `BoxCaps::coordinator`), so a
+    /// source's connections to one never spend its share of the other. A
+    /// [`rebind`](Self::rebind) reproduces the address and keeps the cap.
     pub async fn bind_at(
         secret: SecretKey,
         alpns: Vec<Vec<u8>>,

@@ -78,7 +78,10 @@ pub struct Config {
 /// its connection attempt refused before any handshake (a QUIC connection
 /// refusal: the dial fails; nothing names the cap). Both keys are read at
 /// start and re-read on SIGUSR1, which touches nothing else
-/// (rr-door-cap-reread-1).
+/// (rr-door-cap-reread-1). A cap turned on by a re-read counts only the
+/// connections accepted after it: those a source already holds from while
+/// it was off are not counted, so until they close that source can hold
+/// them plus its share.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TransportSection {
@@ -139,8 +142,9 @@ pub const COORDINATOR_CAP_WHEN_ABSENT: CapSetting = CapSetting::Off(OffWord::Off
 /// What an ABSENT `door_per_source_live_conns` means: on at 4
 /// (rr-door-cap-default-1). Computed, not measured: a quarter of the door's
 /// box-wide bound of 16 live connections ([`crate::door::DoorBounds`]),
-/// where a join holds one connection for at most about 15 s (the read and
-/// answer deadlines).
+/// where a join holds one connection for at most about 17 s (the 10 s read
+/// and 5 s answer deadlines, then up to 2 s waiting for the submitter to
+/// close).
 pub const DOOR_CAP_WHEN_ABSENT: CapSetting =
     CapSetting::Share(std::num::NonZeroUsize::new(4).unwrap());
 

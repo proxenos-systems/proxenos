@@ -832,10 +832,18 @@ impl AgoraState {
         let Ok(snapshot) = SignedSnapshot::decode(bytes) else {
             return DoorDecision::Refused(R::Decode);
         };
-        let Ok(payload) =
-            proxenos_mesh_cert::verify_snapshot_root_signature(&snapshot, self.coord.authority())
-        else {
-            return DoorDecision::Refused(R::Signature);
+        // The payload is decoded before any signature is checked, so bytes
+        // no key signed that do not decode are a decode refusal, not a
+        // signature one.
+        let payload = match proxenos_mesh_cert::verify_snapshot_root_signature(
+            &snapshot,
+            self.coord.authority(),
+        ) {
+            Ok(payload) => payload,
+            Err(proxenos_mesh_cert::CertError::BadPayload) => {
+                return DoorDecision::Refused(R::Decode);
+            }
+            Err(_) => return DoorDecision::Refused(R::Signature),
         };
         // Step 7.
         if payload.epoch < fence.floor() || payload.epoch <= self.epoch() {

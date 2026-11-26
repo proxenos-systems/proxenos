@@ -192,7 +192,7 @@
 
 <!-- owed/release-readiness/t9/94: unfiled -->
 
-<!-- owed/release-readiness/t9/95: unfiled -->
+**[95](./95-a-hosted-slot-s-install-decisions-run-on-the-relay-s-runtime-workers.md)** A hosted slot's install decisions run on the relay's runtime workers — Owed · hardening · minor · cost.
 
 <!-- owed/release-readiness/t9/96: unfiled -->
 
@@ -203,5 +203,25 @@
 <!-- owed/release-readiness/t9/99: unfiled -->
 
 <!-- owed/release-readiness/t9/100: unfiled -->
+
+<!-- owed/release-readiness/t9/101: unfiled -->
+
+<!-- owed/release-readiness/t9/102: unfiled -->
+
+<!-- owed/release-readiness/t9/103: unfiled -->
+
+<!-- owed/release-readiness/t9/104: unfiled -->
+
+<!-- owed/release-readiness/t9/105: unfiled -->
+
+<!-- owed/release-readiness/t9/106: unfiled -->
+
+<!-- owed/release-readiness/t9/107: unfiled -->
+
+<!-- owed/release-readiness/t9/108: unfiled -->
+
+<!-- owed/release-readiness/t9/109: unfiled -->
+
+<!-- owed/release-readiness/t9/110: unfiled -->
 
 <!-- tracker:index:end -->

@@ -2403,6 +2403,30 @@ mod tests {
             assert_eq!(slot.state.epoch(), 2);
         }
 
+        /// A wrapper that decodes around a payload that does not: the payload
+        /// is decoded before any signature is checked, so no key signed these
+        /// bytes, and the door counts a decode refusal, not a signature one.
+        #[test]
+        fn a_payload_that_does_not_decode_is_a_decode_refusal() {
+            use prost::Message as _;
+            let reg = registry();
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
+            let mut junk = proxenos_mesh_cert::SignedSnapshot::decode(
+                snap(&root, 2, &[(sub, SUB, until), (other, OTHER, until)]).as_slice(),
+            )
+            .unwrap();
+            // An unterminated varint: no payload decodes from it.
+            junk.payload = vec![0xff; 8];
+            assert_eq!(
+                slot.door_offer(&junk.encode_to_vec(), sub, T0),
+                DoorDecision::Refused(R::Decode)
+            );
+            assert_eq!(slot.state.epoch(), 1);
+        }
+
         /// A publish that empties the slot between the early check and the
         /// decision: the door refuses at the decision and the slot stays
         /// empty. The candidate's epoch is ABOVE the emptying one, so only the
