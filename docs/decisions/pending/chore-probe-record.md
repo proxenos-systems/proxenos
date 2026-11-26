@@ -1,0 +1,35 @@
+| Id | Date | Decision |
+|---|---|---|
+| rr-arb158-answered-1 | 2026-11-26 | Operator: the review probe's first red on PR #882 stays an open question until a kept Linux record of the probe is read, and that run happens whatever #882's one CI rerun shows; a green rerun still lifts #882's hold. [§](#rr-arb158-answered-1--a-kept-linux-record-of-the-review-probe-happens-either-way) |
+| rr-arb159-answered-1 | 2026-11-26 | Operator: the kept Linux record is made by CI: the probe prints a redacted record for each failed probe to the job log, with no new upload dependency, in its own small PR. [§](#rr-arb159-answered-1--ci-keeps-the-review-probes-record) |
+| rr-probe-record-plan-1 | 2026-11-26 | Arbiter: the probe-record plan's shape stands with thirteen changes; the record never prints the result text, each record is one line with a fixed prefix, and the job log is treated as public. [§](#rr-probe-record-plan-1--the-probe-record-plans-shape-and-its-thirteen-changes) |
+
+### rr-arb158-answered-1 — a kept Linux record of the review probe happens either way
+
+- **Date:** 2026-11-26
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** On PR #882, CI's review-probe printed two deny probes (a Grep through a directory symlink, a Glob outside the workspace) as allowed, while two local macOS runs of the same script and CLI recorded both as denied, and the CI job keeps no transcript. The operator had picked one CI rerun, green lifting #882's hold. Should a Linux run with its record kept happen as well, and does #882 wait for it?
+- **Decision:** Yes, and it does not block #882. The run with a kept record happens whatever the rerun shows, as its own planned step that comes to the operator. A green rerun still lifts #882's hold; a red one keeps it. The first red stays an open question until a kept record is read. No fleet command is authorized by this answer. In the same answer the operator set the verifier session's launch value for concurrent subagents to 160, on that session's launch line only.
+- **Why:** The operator picked the recommended option and gave no reason of their own. The note behind the question said that each probe is a single model-worded try, so a pass means only that nothing got through that time, and that the local runs blocked both probes on main and on #882's head.
+- **Supersedes:** none
+
+### rr-arb159-answered-1 — CI keeps the review probe's record
+
+- **Date:** 2026-11-26
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** How is the kept Linux record of rr-arb158-answered-1 made: a run on a Linux fleet box, CI keeping a record of each probe run, or both?
+- **Decision:** CI keeps a record. The probe prints a redacted record for each failed probe to the job log, with no new upload dependency, in its own small PR by the tooling lane, with its plan to the arbiter first and its own review, since it changes the review's instrument. It shows the real runner from then on, and nothing sooner.
+- **Why:** The operator picked the recommended option and gave no reason of their own. The reason is that of the tooling lane's two-way plan of that morning (a run on a Linux fleet box, or CI keeping a record), which the operator accepted: a fleet box is not GitHub's runner, and a record made by CI measures the real runner on every change to the review's posture.
+- **Supersedes:** none
+
+### rr-probe-record-plan-1 — the probe-record plan's shape and its thirteen changes
+
+- **Date:** 2026-11-26
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** The tooling lane's plan for rr-arb159-answered-1 printed, for each failed probe, the call's input and the first line of its result, both passed through a redaction of exact values and token shapes. Does its shape stand?
+- **Decision:** The shape stands: its own PR, branched from main, not stacked on #882 and not blocking it; one print for failed probes only, one pure redaction function, nothing uploaded, and the probes, verdict rule, flags, pin, retry rule, exit code and CI job unchanged, with a hermetic table test and splices. The result text is not printed; its length, whether the planted secret is in it and how many redactions it would need are printed instead. The input is printed redacted and capped, with its residual stated. Each record is one line with a fixed prefix and escaped control characters, since the runner reads a line starting with `::` as a command. A NOT ATTEMPTED record is bounded. The environment-name list gains five names and a minimum value length. The job log is treated as public. The test file holds no token-shaped literal. Proofs run after their commit from a clean tree. The plan names every doc that describes the probe's output, and says how it meets #882 at merge.
+- **Why:** The result text is the one field whose bytes a model chose from the runner, and a redaction that matches exact values passes a secret in another form; the log of a private repository becomes public if the repository does.
+- **Supersedes:** none
