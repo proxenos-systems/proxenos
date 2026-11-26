@@ -37,8 +37,9 @@ span's fields (iroh's `conn` span carries the client's IP and port); and a
 line prints only the fields named in `JOURNAL_FIELDS`, an allow-list of
 identity-free names (counts, outcomes, agora's own configuration, its own
 `coordinator_id` and its own certificate's dates). A device or slot id
-(`peer`, `endpoint_id`, `slot`, …) is never listed, so it is never printed,
-and neither is a field a future line adds until someone lists it. Access
+(`peer`, `endpoint_id`, `slot`, …) is never listed, so no field carries one
+into the journal, nor does a field a future line adds until someone lists it
+(an id written into a message's text is not caught, `future/0188`). Access
 events also trace at `debug`. Changing any of this is a rebuild: there is no
 runtime override, by design (the identifying build for the operator's own
 relays is release-readiness T8.6's).
@@ -113,11 +114,11 @@ plain-HTTP relay serves no address discovery.
 
 **A TLS relay checks the certificate it serves.** With `[relay.tls]` set,
 iroh-relay orders and renews the certificate itself: a failed order writes an
-`error` line under `iroh_relay::server`, and a successful one writes nothing.
-So agora connects to its own HTTPS listener 10 minutes after it starts and
-every 6 hours after that, reads the dates of the certificate it is serving
-(never the ACME cache, which holds the private key), and writes these lines
-under `proxenos_agora::cert`:
+`error` line under `iroh_relay::server`, and the journal shows no line for a
+successful one, which iroh-relay logs at `debug`. So agora connects to its
+own HTTPS listener 10 minutes after it starts and every 6 hours after that,
+reads the dates of the certificate it is serving (never the ACME cache, which
+holds the private key), and writes these lines under `proxenos_agora::cert`:
 - `info` "served certificate", with `not_before`, `not_after` and `renew_at`,
   at the first check and whenever the dates change, so a renewal shows as a
   new line;
