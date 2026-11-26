@@ -1,0 +1,909 @@
+T13v: the classified prose sweep for release-readiness t13/104 (stoa), every hit of the owed item's terms.
+Run 2026-11-26 11:44 CST on mac-dev, by .claude/sweep/sweep.py in the stoa worktree, on the tree staged for stoa's commit 5 (parent 7e52597f937783c44d6374791daf612d1ea1d4e3),
+read from the index; the base is e3ba77bdddef82036f43ce507232f9036af6a5d7, the origin/main the lane started from.
+Each term is one `git grep -n -I -E` over the whole tree (`-w` for a2a, AGENT_ALPN and serve_agent; `-i` for a2a), outside
+.claude/ and this directory. Every term is one token, so no hit wraps across a line and scripts/prose-grep.sh adds none.
+Columns: term, path, line, text (the first 160 characters). The class of each hit, in the same order, is in
+prose-sweep-classes.tsv; the open items' rewritten path cites are in prose-sweep-cite-rewrites.tsv.
+a2a	changelog.d/mesh-fleet-operations-move-to-stoa.md:4	and peer audit reads move off `proxenos/a2a/1`, and their audit rows are
+a2a	crates/proxenos-capabilities/src/grant.rs:423	/// Delegate tasks to A2A peers, restricted to the listed peer and
+a2a	crates/proxenos-capabilities/src/grant.rs:432	/// Configure A2A peers (add, remove, trust, distrust).
+a2a	crates/proxenos-daemon/src/stoa.rs:821	.bind("A2a Fixture")
+a2a	crates/proxenos-daemon/src/stoa.rs:1103	/// pins the daemon's real impl (the a2a.rs sweep's one survivor).
+a2a	crates/proxenos-mesh/README.md:24	(Service ALPNs joined later — a2a at byzantion/3.2, inference at 4.3, coord
+a2a	crates/proxenos-mesh/src/lib.rs:45	//! | `proxenos/a2a/1` | **unbound** (bound byzantion/3.2 to the fleet operations until stoa, owed release-readiness t13/104, moved them to `proxenos/stoa/1`; t
+a2a	crates/proxenos-mesh/src/lib.rs:49	//! | `proxenos/stoa/1` | **bound** (stoa, owed release-readiness t13/104, `STOA_ALPN` — the fleet operations: one seat's envelope-gated audit and pool reads of
+a2a	crates/proxenos-mesh/src/lib.rs:274	/// | `a2a` | **unbound** (bound byzantion/3.2 until stoa, t13/104; this build does not publish it. Reserved for real A2A, with `proxenos/a2a/1`) |
+a2a	crates/proxenos-mesh/src/stoa.rs:6	//! `proxenos/a2a/1`; moved to its own ALPN by stoa (owed release-readiness
+a2a	crates/proxenos-mesh/src/supervisor.rs:10794	/// operations' former ALPN. A dial on the literal `proxenos/a2a/1` fails at
+a2a	crates/proxenos-mesh/src/supervisor.rs:10801	a_seat_with_every_service_refuses(b"proxenos/a2a/1").await;
+a2a	crates/proxenos-mesh/src/supervisor.rs:10806	/// included: the same refusal at negotiation as the unbound a2a literal.
+a2a	crates/proxenos-mesh/src/supervisor.rs:11134	for literal in [b"proxenos/a2a/1".as_slice(), b"proxenos/agent/1"] {
+a2a	docs/architecture/capabilities.md:6	> syscall context manager (Phase 5), MCP (Phase 6), A2A (Phase 7),
+a2a	docs/architecture/invariants.md:100	byzantion/3.2 — the a2a kinds carry the requestor: `mesh.a2a_requested`
+a2a	docs/architecture/invariants.md:179	the fleet operations' request and serving records on `proxenos/stoa/1`, the a2a pair's
+a2a	docs/architecture/invariants.md:4799	`proxenos/a2a/1` (**UNBOUND** — bound byzantion/3.2 to the fleet operations until stoa, owed
+a2a	docs/architecture/invariants.md:4803	precedent, and the registry stays append-only. Reserved for real A2A); `proxenos/inference/1`
+a2a	docs/architecture/invariants.md:4861	envelope-gated audit and pool reads of another, moved from `proxenos/a2a/1` with their frames,
+a2a	docs/architecture/invariants.md:4873	service-string registry gained `a2a` beside `presence` (byzantion/3.2 —
+a2a	docs/architecture/invariants.md:4874	self-published IFF the seat serves a2a; advisory only); `inference`
+a2a	docs/architecture/invariants.md:4881	`a2a` is UNBOUND since then (this build does not publish it; reserved for real A2A, with
+a2a	docs/architecture/invariants.md:4882	`proxenos/a2a/1`).
+a2a	docs/decisions/0017-fleet-inference-data-plane.md:20	> **Note (2026-11-26):** the fleet operations this ADR calls the a2a control
+a2a	docs/decisions/0017-fleet-inference-data-plane.md:21	> ALPN (`proxenos/a2a/1`, four mentions in the body) moved to
+a2a	docs/decisions/0017-fleet-inference-data-plane.md:23	> and gates unchanged; read "a2a" in this ADR as that channel. The inference
+a2a	docs/decisions/0017-fleet-inference-data-plane.md:32	`proxenos/a2a/1`; `Requestor::FleetPeer`), but the mesh moves no product
+a2a	docs/decisions/0017-fleet-inference-data-plane.md:42	a separate data-plane ALPN, never a new op on the a2a control ALPN (the
+a2a	docs/decisions/0017-fleet-inference-data-plane.md:46	— fail-closed, the a2a-handler precedent. Stream/frame semantics
+a2a	docs/decisions/0017-fleet-inference-data-plane.md:59	descriptors replicate directly between peers over the a2a control ALPN
+a2a	docs/decisions/0020-embedded-coordinator-serving-in-proxd.md:55	`a2a_handler`, which is an injection seam because a2a wraps the
+a2a	docs/decisions/0020-embedded-coordinator-serving-in-proxd.md:106	flips true (the a2a/inference fail-closed idiom); a defensive
+a2a	docs/decisions/0020-embedded-coordinator-serving-in-proxd.md:118	against their own pinned root — H9; the a2a five-clause gate is not
+a2a	docs/decisions/0030-device-identity-returns-to-uuid.md:421	supervisor peer orderings, a2a/inference call shapes, the app's Fleet and
+a2a	docs/decisions/0032-continuous-capabilities.md:212	only SSH connections. The scoping is deliberate and correct: presence, a2a,
+a2a	docs/decisions/0033-off-box-audit-attestation.md:175	a receiver handler is configured, fail-closed — the `proxenos/a2a/1` and
+a2a	docs/decisions/pending/docs-lane-h.md:8	| rr-fleet-plan2-2 | 2026-11-19 | Operator: greenlit the fleet-channel plan for the next wave: fleet operations move to a new `stoa` channel, real A2A later reu
+a2a	docs/decisions/pending/docs-lane-h.md:28	- **Decision:** Greenlit for the next wave. The new channel is named `stoa`. Real agent-to-agent traffic, when it is built, reuses the `a2a` channel name; the o
+a2a	docs/decisions/pending/docs-lane-h.md:29	- **Why:** The operator's ground for reusing the `a2a` name is the one stated in the decision. The name `stoa` is the operator's pick over the plan's recommende
+a2a	docs/decisions/pending/feat-stoa.md:6	| rr-stoa-batch1-1 | 2026-11-25 | Operator: approved by name the six registry rows in the mesh crate's two tables that the stoa move changes; the `proxenos/a2a/
+a2a	docs/decisions/pending/feat-stoa.md:25	- **Question:** The ssh-agent forwarding channel moves from `proxenos/agent/1` to `proxenos/ssh-agent/1`, and the registry is append-only. Is the old string ret
+a2a	docs/foundation/phase-2-capability-system.md:10	Phase 2 introduces the **capability engine**, the subsystem that gates every consequential operation in the daemon. A capability is an unforgeable, attenuable g
+a2a	docs/foundation/phase-2-capability-system.md:39	- Signed capability tokens (for transmission off-host or across A2A peers). Phase 7 will add a signed-token wrapper for cross-host capability delegation; v1 cap
+a2a	docs/foundation/phase-2-capability-system.md:155	// ---- Phase 7 (forward-declared; A2A) ----
+a2a	docs/foundation/phase-2-capability-system.md:157	/// Delegate tasks to specific A2A peers via the agent-to-agent protocol.
+a2a	docs/foundation/phase-2-capability-system.md:164	/// Configure A2A peers (add, remove, trust, distrust).
+a2a	docs/foundation/phase-2-capability-system.md:778	- **A2A capability transmission.** Phase 7's design will need to transmit attenuated capabilities to remote A2A peers. This requires a signed token wrapper (Ed2
+a2a	docs/foundation/phase-2-summary.md:55	- Signed capability tokens for cross-host A2A delegation — v3+ work.
+a2a	docs/foundation/phase-3-credential-broker.md:5	> **Required by**: Phase 4 (MCP stdio subprocess env injection — Phase 6 rewires this to use the sandbox substrate), Phase 5 (credential handles referenced from
+a2a	docs/foundation/phase-4-sandboxing-substrate.md:5	> **Required by**: Phase 5 (context manager spawns agents inside sandboxes), Phase 6 (MCP stdio servers run inside sandboxes), Phase 7 (A2A peer handlers run in
+a2a	docs/future/0022-cross-host-capability-token.md:31	The A2A grant variants (`a2a_task`, `a2a_peer_manage`) are forward-declared but
+a2a	docs/future/0022-cross-host-capability-token.md:85	v2.0 mesh work / A2A peers that hold issue authority — pairs with
+a2a	docs/future/0022-cross-host-capability-token.md:93	(`CapabilityGrantProto`, A2A tags 16–17).
+a2a	docs/future/0055-iroh-endpoint-hook-completion.md:137	filter** — watchers run for ALL ConnKinds (a2a/coord/inference), so an
+a2a	docs/future/0060-attenuation-empty-ports-are-read-two-ways.md:102	order, but no a2a op requires a `NetworkPolicy` grant and cross-variant grants
+a2a	docs/future/0060-attenuation-empty-ports-are-read-two-ways.md:103	are never comparable. **Adding a `NetworkPolicy`-requiring a2a op would have
+a2a	docs/future/0075-durable-seat-device-uuid-artifact.md:93	existing a2a request/response vocabulary (`query_audit`, `query_pools`),
+a2a	docs/future/0075-durable-seat-device-uuid-artifact.md:97	a2a's rule that each op's envelope must dominate the same grant its local gate
+a2a	docs/future/0075-durable-seat-device-uuid-artifact.md:118	(`presence`, `a2a`, `inference`) — neither of which requires anyone to assert
+a2a	docs/future/0120-membership-is-time-blind-between-snapshot-installs.md:55	verify path), and the envelope-gated `a2a` and `inference` planes (whose
+a2a	docs/future/0121-iroh-upstream-path-open-spin-and-relay-token-refresh.md:271	dials closing `a2a-done`. Not applicable to fulla: it does not advertise
+a2a	docs/future/0194-a-restarting-backend-answers-404-not-503.md:36	- The serving seat advertises only its routable pools (`crates/proxenos-daemon/src/a2a.rs:314-332`,
+a2a	docs/future/0271-an-unelevated-windows-seat-cannot-read-the-ssh-host-public-keys.md:42	proxenos-ssh: internal: ssh dial protocol fault: a2a protocol error: ssh
+a2a	docs/history/founding-readme.md:5	> A2A federation, trust-labeled context with taint propagation, and time-travel
+a2a	docs/history/founding-readme.md:38	6. **A2A protocol support.** The daemon speaks Google's Agent-to-Agent protocol for federation across daemon instances. Attenuated capabilities can be transmitt
+a2a	docs/history/founding-readme.md:54	founding sketch's context/MCP/A2A/checkpoint/memory crates arrive with their
+a2a	docs/history/founding-readme.md:151	| 7 | A2A protocol (federation) | Phases 1, 2, 3, 4, 5 | 3–4 weeks |
+a2a	docs/history/founding-readme.md:179	- **The full syscall catalog and gateway.** Phase 5 ships the minimum syscalls needed to validate the trust model (`ReadFile`, `WriteFile`, `ContextPin`, stub `
+a2a	docs/prds/byzantion/README.md:25	> `proxenos/a2a/1` (and its `a2a` service string and `mesh.a2a_*` audit kinds)
+a2a	docs/prds/byzantion/README.md:83	`proxenos/a2a/1` bound with the first cross-node operation, an envelope-gated
+a2a	docs/prds/byzantion/README.md:96	P2P over a2a (`CrossNodeBackendView` finally constructed — `endpoint_url` never
+a2a	docs/prds/byzantion/phase-1-mesh-transport.md:55	> `proxenos/a2a/1` (and its `a2a` service string and `mesh.a2a_*` audit kinds)
+a2a	docs/prds/byzantion/phase-1-mesh-transport.md:606	cross-node A2A confirmation, 2026-07-03).** M1.3 mints the first production
+a2a	docs/prds/byzantion/phase-1-mesh-transport.md:610	APPEND-ONLY (ALPN strings are wire-visible forever), and the A2A confirmation
+a2a	docs/prds/byzantion/phase-1-mesh-transport.md:611	adds exactly two freeze-adjacent items: (1) **`proxenos/a2a/1`** is reserved
+a2a	docs/prds/byzantion/phase-1-mesh-transport.md:616	presence / inference / a2a); recorded here and in the byzantion README
+a2a	docs/prds/byzantion/phase-1-mesh-transport.md:617	phase-2 sketch. The A2A tunneling semantics themselves stay a TWO-WAY DOOR —
+a2a	docs/prds/byzantion/phase-1-mesh-transport.md:768	> APPEND-ONLY: `proxenos/presence/1` (bound, M1.3); `proxenos/a2a/1` +
+a2a	docs/prds/byzantion/phase-1-mesh-transport.md:770	> binding; the A2A tunneling semantics stay a two-way door).
+a2a	docs/prds/byzantion/phase-1-mesh-transport.md:795	(`future/0036` trigger); no A2A implementation (ALPN reservation only); `mesh`
+a2a	docs/prds/byzantion/phase-10-audit-findings.md:512	drops every live QUIC connection — presence, a2a, in-flight mesh inference — on a
+a2a	docs/prds/byzantion/phase-10-billing-and-subscription.md:1387	> only — a2a still needs the byzantion/3.2 envelope, inference the tag-25
+a2a	docs/prds/byzantion/phase-2-fleet-coordination.md:36	> `proxenos/a2a/1` (and its `a2a` service string and `mesh.a2a_*` audit kinds)
+a2a	docs/prds/byzantion/phase-2-fleet-coordination.md:93	- **Binding `proxenos/inference/1` or `proxenos/a2a/1`**, and the cross-node
+a2a	docs/prds/byzantion/phase-2-fleet-coordination.md:97	the inference/a2a slots exist and stay unbound. NO model IDs or namespace
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:29	> (`codec::encode_grant`; the a2a grant variants — in code, unseeded),
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:44	> `proxenos/a2a/1` (and its `a2a` service string and `mesh.a2a_*` audit kinds)
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:75	and the audit envelope, binds **`proxenos/a2a/1`** (reserved since
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:102	3. **The mesh ingress into dispatch**: `proxenos/a2a/1` bound (the byzantion/1.3
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:120	`proxenos/coord/1` streams in this phase; binding a2a/1 does not touch that
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:141	unseeded. Trigger: a multi-op a2a catalog / resident orchestrators
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:223	**4 — Bind `proxenos/a2a/1`; the first operation is the cross-node audit
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:236	a2a task op (heavyweight; the tunneling semantics stay a deliberate two-way
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:260	the a2a operations carrying attribution. Count citations move IN THE SAME
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:264	OPTIONAL at daemon startup: missing ⇒ outbound a2a refused loudly (the
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:286	│   ▼                           │      │   └─ a2a/1 conns ──► a2a handler   │
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:297	│ dial B, ALPN proxenos/a2a/1 ──┼──────┼──►      ▼               envelope_  │
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:340	**Attribution threading:** every consequential record on the a2a path carries
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:363	= epoch true), and never learns credentials or inference content from the a2a
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:366	coordinator sees NOTHING new: envelopes travel peer-to-peer over a2a/1;
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:403	> both production call sites (`daemon/src/a2a.rs`, `daemon/src/inference.rs`)
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:480	> widening; the fail-closed a2a substrate; tag 96 + the serving gate +
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:491	> admission refusal; sweep-kills-in-flight-a2a and
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:492	> a2a-never-moves-presence are proven at the mesh layer. The
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:529	`{origin_device_uuid, entries}`) + the serving-side a2a handler;
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:533	posture, now typed); `proxenos-mesh` binds `proxenos/a2a/1` (registry row
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:537	coord/1 remains prohibited) + gains the supervisor→daemon a2a handle;
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:549	kernel). **Fail-closed binding**: the supervisor binds a2a/1 IFF a handler
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:550	is configured; no handler ⇒ the ALPN is not offered. a2a connections
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:552	in-flight a2a connection dies on epoch advance like any other).
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:553	- **The a2a stream protocol** (two-way door behind the ALPN version; frames =
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:589	- **NodeAddr `a2a` service flag**: seats with a configured handler publish
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:590	`"a2a"` in their directory services — advisory reachability only (the
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:608	refused at admission), sweep kills in-flight a2a conns on epoch advance.
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:750	seat) over `proxenos/a2a/1`; entries returned origin-tagged; the wrapped
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:770	*Milestone non-goals:* no inference over a2a; no persistent foreign-audit
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:811	> on `proxenos/a2a/1` only — envelope-gated dispatch: every a2a operation
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:819	> The a2a ALPN is bound IFF a handler is configured (fail-closed); presence
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:822	> The a2a stream semantics are a two-way door behind the ALPN version; the
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:832	> actors — they ARE kernel work); the byzantion/3.2 a2a kinds carry the
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:883	- **The CI mesh lane (grows):** the hermetic two-daemon a2a pair (happy path,
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:884	every refusal arm, sweep-kills-a2a, admission symmetry) — software certs
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:902	3. `proxenos/a2a/1` is BOUND fail-closed behind a configured handler; the
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:926	- **The iroh ~30 s idle timeout vs a2a conversations** (the M1.3 lesson): a2a
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:928	runner and tests must not assume a held-open a2a conn survives idle —
+a2a	docs/prds/byzantion/phase-3-cross-machine-identity.md:962	(`future/0033`); the aggregation store; a2a task semantics (the two-way door
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:37	> `crates/proxenos-mesh` (supervisor, `a2a.rs` — the tag-96 pattern every
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:38	> new op follows; the ALPN registry), `crates/proxenos-daemon/src/a2a.rs`
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:50	> `proxenos/a2a/1` (and its `a2a` service string and `mesh.a2a_*` audit kinds)
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:80	descriptors P2P over the mesh** (a new envelope-gated a2a operation; the
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:102	2. **Cross-node pool visibility, P2P** (byzantion/4.2): the `query_pools` a2a
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:150	multi-op a2a task catalog / resident orchestrators (`future/0017`-era).
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:204	separate ALPN (not a new a2a op) follows the recorded control-vs-data-plane
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:206	decision) — inference bytes never ride the a2a control ALPN. The stream/frame
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:209	serve opt-in is configured (the a2a-handler precedent). Alternatives
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:210	recorded: tunneling over a2a (rejected — mixes data plane into control,
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:215	**3 — Pool visibility is P2P pull over a2a; never via agora; `PoolManage`
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:221	gains only the `inference` service flag, parity with `a2a`). Pull-based on a
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:259	the planning text had miscounted from the a2a grants at 16/17.)* Cross-node inference has no local grant to mirror — the host
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:351	**Rider — wire/tag allocations (all append-only).** a2a request `op` oneof:
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:391	│   │ /v1/messages                 │    │   ├─ a2a/1: query_pools op ──►   │
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:446	inference bytes travel peer-to-peer on a2a/1 and inference/1; the directory
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:631	> `proxenos-kernel::a2a` with its append pin. The **`FleetView` is
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:636	> commit-split deviation, gate-hygiene-motivated). Wire as allocated: a2a
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:641	*What lands where:* `proxenos-mesh` — a2a op tag 3 (`query_pools`), the
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:648	the CLI subcommand. NO new audit kinds (the a2a `op` vocabulary grows).
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:801	(the a2a parity) then a per-frame GAP timeout ≈ 60 s reset by any frame,
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:850	and audits `mesh.inference_served` per stream (fail-closed, the a2a
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:876	no relay/discovery/coordinator change; the a2a audit-read path untouched.
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:1055	> is P2P over a2a (`query_pools`, the `op` vocabulary append): the fleet
+a2a	docs/prds/byzantion/phase-4-fleet-aware-routing.md:1240	envelopes; hosted pools cross-node; `PoolObserve`; a2a task semantics (the
+a2a	docs/prds/byzantion/phase-5-fleet-discovery-and-embedded-coordinator.md:20	> presence/RTT surfaces, `ConnKind::{Presence, A2a, Inference}`) — cited as
+a2a	docs/prds/byzantion/phase-5-fleet-discovery-and-embedded-coordinator.md:421	tags, NO new capability grants, NO new ALPNs, NO new a2a ops, NO new
+a2a	docs/prds/byzantion/phase-5-fleet-discovery-and-embedded-coordinator.md:543	public artifacts and exercise no authority; the a2a five-clause gate is
+a2a	docs/prds/byzantion/phase-5-fleet-discovery-and-embedded-coordinator.md:853	`[[mesh.peers]].relay_url` + directory-derived) and the a2a/inference
+a2a	docs/prds/byzantion/phase-5-fleet-discovery-and-embedded-coordinator.md:1359	9. The host listener, egress proxy, IPC tag set, grant set, a2a op set,
+a2a	docs/prds/byzantion/phase-6-fleet-ui-and-relay-selection.md:319	append-only from birth). NO new grants, NO new ALPNs, NO new a2a ops,
+a2a	docs/prds/byzantion/phase-6-fleet-ui-and-relay-selection.md:451	> the loop** (the a2a precedent — proto is already the loop's
+a2a	docs/prds/byzantion/phase-6-fleet-ui-and-relay-selection.md:1150	a2a ops, coord frames, MeshEvent names, proto field changes to
+a2a	docs/prds/byzantion/phase-7-windows-seat.md:101	under `Production` + the durable M1.5 SE root; presence + a2a validated
+a2a	docs/prds/byzantion/phase-7-windows-seat.md:663	(c) FIVE fixtures (supervisor ×2, daemon a2a + inference, agora coord)
+a2a	docs/prds/byzantion/phase-7-windows-seat.md:697	> both directions → a2a both directions → inference arm (a) from-Windows →
+a2a	docs/prds/byzantion/phase-7-windows-seat.md:898	9. `results/M7.4.jsonl` PASS on every gating criterion: presence + a2a both
+a2a	docs/prds/byzantion/results/M10.6.jsonl:1	{"hypothesis": "M10.6", "run_id": "1786084375-24721-m106", "host": "thor", "pin": "08f834e", "criteria": [{"id": "M10.6.paid_voucher_admitted", "expected": true
+a2a	docs/prds/byzantion/results/transcripts/M10.6-lan-only-live-seat.log:21	2026-08-06T07:25:44.733710Z  INFO mesh: no capability key; outbound a2a (byzantion/3.2) will refuse until one is provisioned path=/private/tmp/claude-501/lanonl
+a2a	docs/prds/byzantion/results/transcripts/M10.6-mesh-full.log:13	PASS [   0.012s] ( 9/81) proxenos-mesh a2a::tests::frames_round_trip_every_arm
+a2a	docs/prds/gortyn/phase-1-capability-grant-model.md:535	| Installed-grants read (IPC tag 99, gortyn/1.1) | The installed set projected to a local IPC client: set metadata, drop diagnostics, and every verified record 
+a2a	docs/prds/gortyn/phase-1-capability-grant-model.md:609	and deliberately absent from the a2a vocabulary. The response shape was
+a2a	docs/prds/gortyn/phase-1-capability-grant-model.md:628	(2) **anyone proposes a grant-read op on the a2a
+a2a	docs/prds/gortyn/phase-1-capability-grant-model.md:629	vocabulary** — the sharper trigger, and it FAILS OPEN, because `a2a.rs`'s
+a2a	docs/prds/gortyn/phase-1-capability-grant-model.md:636	handler's doc comment (the point where someone would add the a2a op), the
+a2a	docs/prds/gortyn/phase-1-code-security-review.md:32	| `crates/proxenos-daemon/src/a2a.rs` | +146 | **none** (tests at 483) |
+a2a	docs/prds/gortyn/phase-1-code-security-review.md:272	voucher · daemon a2a/inference · agora · mesh supervisor · iOS ceremony v4 ·
+a2a	docs/prds/gortyn/phase-1-transition-ceremony-runbook.md:72	- [ ] No active offload/a2a sessions (each install opens a ≤300 s
+a2a	docs/prds/gortyn/phase-1-transition-ceremony-runbook.md:394	- [ ] **a2a round-trip:** `source ~/m24-artifacts/aliases-epoch$NEW_EPOCH.sh`
+a2a	docs/prds/gortyn/phase-2-ssh-stream-bridge.md:526	| Flow audit rows | Dialer seat, target seat, timestamps, byte counts, duration, path kind — never content | Local hash-chained audit log on each end; **fleet-r
+a2a	docs/prds/gortyn/phase-3-ssh-agent-brokering.md:1754	| Verdict audit rows | Parsed context metadata (user, service, dest host-key fp, bound_by, derived seat, namespace, key fp), verdict, grant id — never TBS paylo
+a2a	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:1249	leg runs with a2a, inference, coord AND ssh all configured, so a refusal
+a2a	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:1518	presence, a2a, coord, inference and ssh connections — the ssh one holding
+a2a	docs/prds/gortyn/phase-6-touch-approval.md:3193	either: the a2a peer-audit refusal (an IPC error message, "the serving seat
+a2a	docs/prds/gortyn/phase-6-touch-approval.md:4511	> that consult no registry, the a2a peer-audit refusal and the fleet
+a2a	docs/prds/gortyn/results/M1.1-b4.jsonl:1	{"hypothesis": "M1.1-b4", "run_id": "20260810-epoch18-transition", "host": "mac (workstation) + odin + frigg + mjolnir + fsn1", "pin": "binaries 1846f90 (docs-o
+a2a	docs/prds/gortyn/results/M2.4-real-fleet.md:283	the a2a capability key it requires; no live operation was run to establish
+a2a	docs/prds/gortyn/results/M2.4-real-fleet.md:348	because local a2a-key provisioning was not proved. On the relay leg the
+a2a	docs/prds/gortyn/results/M2.4-real-fleet.md:452	not run on the fleet because its local a2a-key precondition is unproved.
+a2a	docs/prds/gortyn/results/M4.6-pins.md:90	| **P4-1c** no-handler inbound closes `agent-not-served`, with EVERY OTHER conditional service ON | GREEN-SPLICE→NEW-TEST (strengthened) | `register_routes_agen
+a2a	docs/prds/gortyn/results/hermes-daily.md:59	all 32 of its closes were `a2a-done` fleet polls (`hermes-daily-s0-d3-odin-recount.txt`; the live
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:8	[2m2026-09-23T18:51:45.937861Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m876696262489da2c5068452772ed6aec71a4c3c667dfecaa9be14e
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:10	[2m2026-09-23T18:51:46.139015Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f4
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:18	[2m2026-09-23T18:51:55.938033Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m876696262489da2c5068452772ed6aec71a4c3c667dfecaa9be14e
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:26	[2m2026-09-23T18:52:05.938171Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m876696262489da2c5068452772ed6aec71a4c3c667dfecaa9be14e
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:36	[2m2026-09-23T18:52:15.936679Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m876696262489da2c5068452772ed6aec71a4c3c667dfecaa9be14e
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:39	[2m2026-09-23T18:52:16.144640Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f4
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:49	[2m2026-09-23T18:52:25.937393Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m876696262489da2c5068452772ed6aec71a4c3c667dfecaa9be14e
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:59	[2m2026-09-23T18:52:35.938960Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m876696262489da2c5068452772ed6aec71a4c3c667dfecaa9be14e
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:67	[2m2026-09-23T18:52:45.938081Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m876696262489da2c5068452772ed6aec71a4c3c667dfecaa9be14e
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:69	[2m2026-09-23T18:52:46.147160Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f4
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:75	[2m2026-09-23T18:52:55.937971Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m876696262489da2c5068452772ed6aec71a4c3c667dfecaa9be14e
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:81	[2m2026-09-23T18:53:05.938968Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m876696262489da2c5068452772ed6aec71a4c3c667dfecaa9be14e
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:87	[2m2026-09-23T18:53:15.938832Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m876696262489da2c5068452772ed6aec71a4c3c667dfecaa9be14e
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:89	[2m2026-09-23T18:53:16.140210Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f4
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:95	[2m2026-09-23T18:53:25.937291Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m876696262489da2c5068452772ed6aec71a4c3c667dfecaa9be14e
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:102	[2m2026-09-23T18:53:35.937297Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m876696262489da2c5068452772ed6aec71a4c3c667dfecaa9be14e
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:118	[2m2026-09-23T18:53:45.937225Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m876696262489da2c5068452772ed6aec71a4c3c667dfecaa9be14e
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:120	[2m2026-09-23T18:53:46.138598Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f4
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:138	[2m2026-09-23T18:53:55.937442Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m876696262489da2c5068452772ed6aec71a4c3c667dfecaa9be14e
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:155	[2m2026-09-23T18:54:05.938425Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m876696262489da2c5068452772ed6aec71a4c3c667dfecaa9be14e
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:172	[2m2026-09-23T18:54:15.938887Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m876696262489da2c5068452772ed6aec71a4c3c667dfecaa9be14e
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:176	[2m2026-09-23T18:54:16.147736Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f4
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:194	[2m2026-09-23T18:54:25.937458Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m876696262489da2c5068452772ed6aec71a4c3c667dfecaa9be14e
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:210	[2m2026-09-23T18:54:35.938200Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m876696262489da2c5068452772ed6aec71a4c3c667dfecaa9be14e
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:228	[2m2026-09-23T18:54:45.938866Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m876696262489da2c5068452772ed6aec71a4c3c667dfecaa9be14e
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:230	[2m2026-09-23T18:54:46.144758Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f4
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g6-detach-mesh-log-x.txt:12	[2m2026-09-23T20:41:46.202622Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f4
+a2a	docs/prds/gortyn/results/transcripts/M4.6-g6-detach-mesh-log-x.txt:34	[2m2026-09-23T20:42:16.340126Z[0m [32m INFO[0m [2mmesh[0m[2m:[0m conn_closed [3mpeer[0m[2m=[0m7f48a6fe066e29a65b0213321b0c182faf994afadb1dd480b5b8f4
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-manifest-7d72e465.sha256:299	492b8a37608ad9dc5ff80fa9d3572f904fd3a49438cdeb494abc8418532b31cf  crates/proxenos-daemon/src/a2a.rs
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-manifest-7d72e465.sha256:459	48b27c2117b28a72a59c6e35aa53c0481807765c4623a2a09b6953951e790e17  crates/proxenos-kernel/src/a2a.rs
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-manifest-7d72e465.sha256:601	c642241c7221d17f35984e50e389c3de396c9aad773b21ec28f6d3739f616551  crates/proxenos-mesh/src/a2a.rs
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-manifest-7d72e465.sha256:1298	673a0b4f32aacb63f8c203fc9d80fd970a656c297573cc66e2ab10541b87401a  docs/prds/gortyn/results/transcripts/M1.1-b4-a2a-peer-audit.json
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:5975	PASS [   0.025s] ( 654/2858) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:5979	test a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row ... ok
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:6017	PASS [   0.063s] ( 658/2858) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_fills_bound_addrs_at_construction
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:6021	test a2a::tests::mesh_status_adapter_fills_bound_addrs_at_construction ... ok
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:6035	PASS [   0.057s] ( 660/2858) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_reports_the_last_host_resume
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:6039	test a2a::tests::mesh_status_adapter_reports_the_last_host_resume ... ok
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:6044	PASS [   0.060s] ( 661/2858) proxenos-daemon::bin/proxd a2a::tests::outbound_ready_refuses_without_a_capability_key_naming_the_keyfile
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:6048	test a2a::tests::outbound_ready_refuses_without_a_capability_key_naming_the_keyfile ... ok
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:6271	PASS [   0.277s] ( 686/2858) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:6275	test a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit ... ok
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:8070	PASS [   0.621s] ( 882/2858) proxenos-daemon::bin/proxd a2a::tests::a2a_two_seat_end_to_end
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:8074	test a2a::tests::a2a_two_seat_end_to_end ... ok
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:11434	PASS [   0.003s] (1254/2858) proxenos-kernel a2a::tests::a2a_op_vocabulary_is_append_only
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:11438	test a2a::tests::a2a_op_vocabulary_is_append_only ... ok
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:11443	PASS [   0.002s] (1255/2858) proxenos-kernel a2a::tests::clause_5_pool_manage_arm
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:11447	test a2a::tests::clause_5_pool_manage_arm ... ok
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:11452	PASS [   0.003s] (1256/2858) proxenos-kernel a2a::tests::clause_5_table
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:11456	test a2a::tests::clause_5_table ... ok
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:13351	PASS [   0.014s] (1467/2858) proxenos-mesh a2a::tests::frames_round_trip_every_arm
+a2a	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:13355	test a2a::tests::frames_round_trip_every_arm ... ok
+a2a	docs/prds/gortyn/results/transcripts/M8.0-mjolnir.txt:531	2026-10-13T07:55:47.589856Z  INFO mesh: conn_closed peer=7f48a6fe direction=they_dialed reason=peer_closed(code=0, reason="a2a-done")
+a2a	docs/prds/gortyn/results/transcripts/M8.0-mjolnir.txt:535	2026-10-13T07:56:17.580704Z  INFO mesh: conn_closed peer=7f48a6fe direction=they_dialed reason=peer_closed(code=0, reason="a2a-done")
+a2a	docs/prds/gortyn/results/transcripts/M8.0-mjolnir.txt:537	2026-10-13T07:56:47.583475Z  INFO mesh: conn_closed peer=7f48a6fe direction=they_dialed reason=peer_closed(code=0, reason="a2a-done")
+a2a	docs/prds/gortyn/results/transcripts/M8.4-mjolnir.txt:55	proxenos-ssh: internal: ssh dial protocol fault: a2a protocol error: ssh acceptance carried no host keys (version-skew fail-closed; upgrade the target)
+a2a	docs/prds/gortyn/results/transcripts/hermes-daily-s0-d3-odin-recount.txt:10	32 reason=peer_closed(code=0, reason="a2a-done")
+a2a	docs/prds/gortyn/results/transcripts/hermes-daily-s0-d3-odin-recount.txt:11	# Net 134 - 32 = 102, all 32 closes being a2a fleet polls; mac-dev's side at the same time:
+a2a	docs/prds/gortyn/threat-model-review.md:49	envelope authority is a different plane, and the a2a mesh ingress is
+a2a	docs/prds/release-readiness/README.md:3362	No wire change: the a2a projection already sends every Local view with
+a2a	docs/prds/release-readiness/README.md:3410	(`crates/proxenos-daemon/src/a2a.rs`). Each was proved to discriminate:
+a2a	docs/prds/release-readiness/README.md:3416	- S4 a2a projects reachable views only: `20261030-193313Z-8952-000000`, 1/1;
+a2a	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:1	# owed/release-readiness/t13/104 — the mesh's fleet operations move off the a2a channel to a stoa channel in one cutover sitting
+a2a	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:18	makes of another; `crates/proxenos-daemon/src/a2a.rs:171-182`) travel on the ALPN `proxenos/a2a/1`
+a2a	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:25	(today `a2a`: the registry row at `crates/proxenos-mesh/src/lib.rs:272`, `A2A_SERVICE` at
+a2a	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:28	`proxenos/a2a/1`. Until then the string is bound to nothing. That is the arbiter's reading of
+a2a	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:57	The command `git grep -l -E 'A2A_ALPN|A2A_SERVICE|proxenos/a2a/1|a2a_requested|a2a_served'
+a2a	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:66	`crates/proxenos-mesh/src/a2a.rs` (six lines: `:4`, the `A2A_ALPN` import at `:47`, `:282`, the
+a2a	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:72	- the daemon's serving side (`crates/proxenos-daemon/src/a2a.rs`, 24 hits), its fleet-view puller
+a2a	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:76	- the kernel: `crates/proxenos-kernel/src/a2a.rs` (`:32`, `:122`, `:128`),
+a2a	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:89	- the milestone tool `tools/gortyn-m24/g6-real-pair.mjs` (`:106`) uses the plain word `a2a`, so the
+a2a	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:112	- the byzantion PRD forward notes that name `proxenos/a2a/1`
+a2a	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:123	- A classified prose sweep over the repository for `a2a/1`, `A2A_ALPN`, `A2A_SERVICE`,
+a2a	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:124	`a2a_requested`, `a2a_served`, `query_pools`, `a2a`, `agent/1`, `AGENT_ALPN` and `serve_agent`,
+a2a	docs/prds/release-readiness/owed/t13/12-a-pre-move-ssh-connection-wedges-new-dials.md:30	`proxenos/a2a/1` connections to odin connected in about 0.1 s every 30 s.
+a2a	docs/prds/release-readiness/owed/t13/89-a-mesh-seat-serves-its-audit-log-to-any-member-on-that-members-own-grant.md:31	- **No grant class covers an a2a read** (`crates/proxenos-grants/src/lib.rs:103-112`: SSH
+a2a	docs/prds/release-readiness/owed/t13/89-a-mesh-seat-serves-its-audit-log-to-any-member-on-that-members-own-grant.md:38	- **The other a2a reads are narrower:** pool reads and mesh inference need `serve_inference = true`
+a2a	docs/prds/release-readiness/owed/t13/README.md:212	**[104](./104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md)** the mesh's fleet operations move off the a2a cha
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:38	PASS [   0.043s] (   3/1258) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:42	test a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row ... ok
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:47	PASS [   0.058s] (   4/1258) proxenos-daemon::bin/proxd a2a::tests::outbound_ready_refuses_without_a_capability_key_naming_the_keyfile
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:51	test a2a::tests::outbound_ready_refuses_without_a_capability_key_naming_the_keyfile ... ok
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:56	PASS [   0.059s] (   5/1258) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_fills_bound_addrs_at_construction
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:60	test a2a::tests::mesh_status_adapter_fills_bound_addrs_at_construction ... ok
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:74	PASS [   0.059s] (   7/1258) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_reports_the_last_host_resume
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:78	test a2a::tests::mesh_status_adapter_reports_the_last_host_resume ... ok
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:173	PASS [   0.288s] (  18/1258) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:177	test a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit ... ok
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:407	PASS [   0.739s] (  44/1258) proxenos-daemon::bin/proxd a2a::tests::a2a_two_seat_end_to_end
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:411	test a2a::tests::a2a_two_seat_end_to_end ... ok
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:90	PASS [   0.034s] (   3/1258) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:94	test a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row ... ok
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:108	PASS [   0.060s] (   5/1258) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_reports_the_last_host_resume
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:112	test a2a::tests::mesh_status_adapter_reports_the_last_host_resume ... ok
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:117	PASS [   0.065s] (   6/1258) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_fills_bound_addrs_at_construction
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:121	test a2a::tests::mesh_status_adapter_fills_bound_addrs_at_construction ... ok
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:126	PASS [   0.068s] (   7/1258) proxenos-daemon::bin/proxd a2a::tests::outbound_ready_refuses_without_a_capability_key_naming_the_keyfile
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:130	test a2a::tests::outbound_ready_refuses_without_a_capability_key_naming_the_keyfile ... ok
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:351	PASS [   0.287s] (  32/1258) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:355	test a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit ... ok
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:4119	PASS [   5.580s] ( 429/1258) proxenos-daemon::bin/proxd a2a::tests::a2a_two_seat_end_to_end
+a2a	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:4123	test a2a::tests::a2a_two_seat_end_to_end ... ok
+a2a	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:90	PASS [   0.028s] (  3/991) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+a2a	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:94	test a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row ... ok
+a2a	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:99	PASS [   0.052s] (  4/991) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_reports_the_last_host_resume
+a2a	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:103	test a2a::tests::mesh_status_adapter_reports_the_last_host_resume ... ok
+a2a	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:117	PASS [   0.053s] (  6/991) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_fills_bound_addrs_at_construction
+a2a	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:121	test a2a::tests::mesh_status_adapter_fills_bound_addrs_at_construction ... ok
+a2a	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:126	PASS [   0.056s] (  7/991) proxenos-daemon::bin/proxd a2a::tests::outbound_ready_refuses_without_a_capability_key_naming_the_keyfile
+a2a	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:130	test a2a::tests::outbound_ready_refuses_without_a_capability_key_naming_the_keyfile ... ok
+a2a	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:369	PASS [   0.277s] ( 34/991) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+a2a	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:373	test a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit ... ok
+a2a	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:972	PASS [   0.527s] (101/991) proxenos-daemon::bin/proxd a2a::tests::a2a_two_seat_end_to_end
+a2a	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:976	test a2a::tests::a2a_two_seat_end_to_end ... ok
+a2a	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/A1-alias-still-names-the-door.patch:26	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/A1-alias-still-names-the-door.patch:27	use proxenos_mesh::a2a::A2aCallError;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D1-door-through-a-non-rs-include.patch:25	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D1-door-through-a-non-rs-include.patch:26	use proxenos_mesh::a2a::A2aCallError;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D2-door-through-an-include-outside-src.patch:25	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D2-door-through-an-include-outside-src.patch:26	use proxenos_mesh::a2a::A2aCallError;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D3e-door-reexported-by-the-endpoint-itself.patch:25	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D3e-door-reexported-by-the-endpoint-itself.patch:26	use proxenos_mesh::a2a::A2aCallError;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D4-door-hidden-by-a-cr-string.patch:26	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D4-door-hidden-by-a-cr-string.patch:27	use proxenos_mesh::a2a::A2aCallError;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D5-door-in-a-file-outside-crates.patch:25	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D5-door-in-a-file-outside-crates.patch:26	use proxenos_mesh::a2a::A2aCallError;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D6-macro-assembles-the-identifier.patch:49	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D6-macro-assembles-the-identifier.patch:50	use proxenos_mesh::a2a::A2aCallError;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D6b-build-script-writes-the-name.patch:41	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D6b-build-script-writes-the-name.patch:42	use proxenos_mesh::a2a::A2aCallError;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D7-door-in-a-directory-named-target.patch:25	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D7-door-in-a-directory-named-target.patch:26	use proxenos_mesh::a2a::A2aCallError;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/X3b2-mesh-handler-calls-the-hidden-door.patch:13	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/X3b2o-wrapper-calls-the-hidden-door.patch:25	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/X3b2o-wrapper-calls-the-hidden-door.patch:26	use proxenos_mesh::a2a::A2aCallError;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3c.nff.log:43	PASS [   0.048s] ( 39/843) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+a2a	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3c.nff.log:44	PASS [   0.061s] ( 40/843) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_fills_bound_addrs_at_construction
+a2a	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3c.nff.log:45	PASS [   0.052s] ( 41/843) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_reports_the_last_host_resume
+a2a	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3c.nff.log:47	PASS [   0.047s] ( 43/843) proxenos-daemon::bin/proxd a2a::tests::outbound_ready_refuses_without_a_capability_key_naming_the_keyfile
+a2a	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3c.nff.log:51	PASS [   0.308s] ( 47/843) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+a2a	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3c.nff.log:431	PASS [   5.428s] (427/843) proxenos-daemon::bin/proxd a2a::tests::a2a_two_seat_end_to_end
+a2a	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3d.nff.log:42	PASS [   0.037s] ( 38/843) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+a2a	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3d.nff.log:43	PASS [   0.050s] ( 39/843) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_fills_bound_addrs_at_construction
+a2a	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3d.nff.log:46	PASS [   0.059s] ( 42/843) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_reports_the_last_host_resume
+a2a	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3d.nff.log:48	PASS [   0.067s] ( 44/843) proxenos-daemon::bin/proxd a2a::tests::outbound_ready_refuses_without_a_capability_key_naming_the_keyfile
+a2a	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3d.nff.log:52	PASS [   0.309s] ( 48/843) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+a2a	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3d.nff.log:432	PASS [   5.438s] (428/843) proxenos-daemon::bin/proxd a2a::tests::a2a_two_seat_end_to_end
+a2a	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/splices/X3b2-mesh-handler-calls-the-hidden-door.patch:13	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/bed061ec/splices/A1-alias-still-names-the-door.patch:14	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/bed061ec/splices/A1-alias-still-names-the-door.patch:15	use proxenos_mesh::a2a::A2aCallError;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/bed061ec/splices/D1-door-through-a-non-rs-include.patch:13	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/bed061ec/splices/D2-door-through-an-include-outside-src.patch:13	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/bed061ec/splices/D3-door-through-an-endpoint-reexport.patch:13	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/bed061ec/splices/D4-door-hidden-by-a-cr-string.patch:14	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/bed061ec/splices/D4-door-hidden-by-a-cr-string.patch:15	use proxenos_mesh::a2a::A2aCallError;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/bed061ec/splices/X3b2-mesh-handler-calls-the-hidden-door.patch:13	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3c.nff.log:56	PASS [   0.038s] ( 38/843) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3c.nff.log:58	PASS [   0.061s] ( 40/843) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_fills_bound_addrs_at_construction
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3c.nff.log:59	PASS [   0.051s] ( 41/843) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_reports_the_last_host_resume
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3c.nff.log:61	PASS [   0.049s] ( 43/843) proxenos-daemon::bin/proxd a2a::tests::outbound_ready_refuses_without_a_capability_key_naming_the_keyfile
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3c.nff.log:65	PASS [   0.289s] ( 47/843) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3c.nff.log:446	PASS [   5.512s] (428/843) proxenos-daemon::bin/proxd a2a::tests::a2a_two_seat_end_to_end
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3d.nff.log:57	PASS [   0.041s] ( 39/843) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3d.nff.log:58	PASS [   0.057s] ( 40/843) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_fills_bound_addrs_at_construction
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3d.nff.log:59	PASS [   0.055s] ( 41/843) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_reports_the_last_host_resume
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3d.nff.log:61	PASS [   0.049s] ( 43/843) proxenos-daemon::bin/proxd a2a::tests::outbound_ready_refuses_without_a_capability_key_naming_the_keyfile
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3d.nff.log:62	PASS [   0.297s] ( 44/843) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3d.nff.log:446	PASS [   5.449s] (428/843) proxenos-daemon::bin/proxd a2a::tests::a2a_two_seat_end_to_end
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-alias-of-the-deleted-door.patch:12	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-alias-of-the-deleted-door.patch:13	use proxenos_mesh::a2a::A2aCallError;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-include-non-rs.patch:11	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-include-non-rs.patch:12	use proxenos_mesh::a2a::A2aCallError;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-macro-assembled.patch:38	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-macro-assembled.patch:39	use proxenos_mesh::a2a::A2aCallError;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-outside-crates.patch:11	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-outside-crates.patch:12	use proxenos_mesh::a2a::A2aCallError;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-private-module-path.patch:12	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-private-module-path.patch:13	use proxenos_mesh::a2a::A2aCallError;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-target-dir.patch:11	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-target-dir.patch:12	use proxenos_mesh::a2a::A2aCallError;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-use-of-serve-consumer.patch:12	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-use-of-serve-consumer.patch:13	use proxenos_mesh::a2a::A2aCallError;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/X9-mesh-handler-takes-the-axum-door.patch:58	use proxenos_kernel::a2a::encode_delegated_grant;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/X9-mesh-handler-takes-the-axum-door.patch:59	use proxenos_mesh::a2a::A2aCallError;
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F1.nff.log:42	PASS [   0.292s] ( 38/843) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F1.nff.log:43	PASS [   0.041s] ( 39/843) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F1.nff.log:44	PASS [   0.060s] ( 40/843) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_fills_bound_addrs_at_construction
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F1.nff.log:45	PASS [   0.055s] ( 41/843) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_reports_the_last_host_resume
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F1.nff.log:47	PASS [   0.108s] ( 43/843) proxenos-daemon::bin/proxd a2a::tests::outbound_ready_refuses_without_a_capability_key_naming_the_keyfile
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F1.nff.log:406	PASS [   5.447s] (402/843) proxenos-daemon::bin/proxd a2a::tests::a2a_two_seat_end_to_end
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F2.nff.log:43	PASS [   0.051s] ( 39/843) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F2.nff.log:44	PASS [   0.064s] ( 40/843) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_reports_the_last_host_resume
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F2.nff.log:45	PASS [   0.081s] ( 41/843) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_fills_bound_addrs_at_construction
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F2.nff.log:47	PASS [   0.057s] ( 43/843) proxenos-daemon::bin/proxd a2a::tests::outbound_ready_refuses_without_a_capability_key_naming_the_keyfile
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F2.nff.log:49	PASS [   0.302s] ( 45/843) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F2.nff.log:53	PASS [   0.445s] ( 49/843) proxenos-daemon::bin/proxd a2a::tests::a2a_two_seat_end_to_end
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F3.nff.log:41	PASS [   0.391s] ( 37/843) proxenos-daemon::bin/proxd a2a::tests::a2a_two_seat_end_to_end
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F3.nff.log:42	PASS [   0.032s] ( 38/843) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F3.nff.log:43	PASS [   0.325s] ( 39/843) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F3.nff.log:44	PASS [   0.058s] ( 40/843) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_fills_bound_addrs_at_construction
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F3.nff.log:45	PASS [   0.051s] ( 41/843) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_reports_the_last_host_resume
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F3.nff.log:47	PASS [   0.051s] ( 43/843) proxenos-daemon::bin/proxd a2a::tests::outbound_ready_refuses_without_a_capability_key_naming_the_keyfile
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/X3c.nff.log:56	PASS [   0.031s] ( 38/843) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/X3c.nff.log:57	PASS [   0.052s] ( 39/843) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_fills_bound_addrs_at_construction
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/X3c.nff.log:62	PASS [   0.083s] ( 44/843) proxenos-daemon::bin/proxd a2a::tests::mesh_status_adapter_reports_the_last_host_resume
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/X3c.nff.log:63	PASS [   0.079s] ( 45/843) proxenos-daemon::bin/proxd a2a::tests::outbound_ready_refuses_without_a_capability_key_naming_the_keyfile
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/X3c.nff.log:64	PASS [   0.292s] ( 46/843) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+a2a	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/X3c.nff.log:68	PASS [   0.465s] ( 50/843) proxenos-daemon::bin/proxd a2a::tests::a2a_two_seat_end_to_end
+a2a	docs/prds/release-readiness/results/transcripts/T13s/odin/treecheck/odin-list.txt:430	100644 e77f136dc1b1bed3488d8e7f2e71ff450f90cffd crates/proxenos-daemon/src/a2a.rs
+a2a	docs/prds/release-readiness/results/transcripts/T13s/odin/treecheck/odin-list.txt:654	100644 afc159e11dbe38eef378af26ff201a547f5e5054 crates/proxenos-kernel/src/a2a.rs
+a2a	docs/prds/release-readiness/results/transcripts/T13s/odin/treecheck/odin-list.txt:827	100644 7549a138a2b74d68e2cb96473645a6284710ba4f crates/proxenos-mesh/src/a2a.rs
+a2a	docs/prds/release-readiness/results/transcripts/T13s/odin/treecheck/odin-list.txt:1770	100644 97203952083669c04eecddea8eca1fbb28fcf03b docs/prds/gortyn/results/transcripts/M1.1-b4-a2a-peer-audit.json
+a2a	docs/release-engineering-followups.md:666	This bit at byzantion/4.4: byzantion/4.2 grew the a2a response oneof with `QueryPools`,
+a2a	docs/spikes/context-delta-spec-draft.md:110	peer-to-peer pool-descriptor replication on the a2a control plane (ADR 0017
+a2a	proto/audit_events.proto:650	// envelope mint + a2a dial follows. REAL LOCAL ACTORS for session-initiated
+a2a	proto/audit_events.proto:734	// byzantion/3.2: a stoa request (an a2a request before release-readiness
+a2a	spikes/iroh-mesh/Cargo.toml:184	# chain captures, the raw a2a refusal arms, the agora boot-file refresh),
+a2a	spikes/iroh-mesh/Cargo.toml:243	# load path (rehearsal + loosened-key refusal), presence/a2a both ways with
+a2a	spikes/iroh-mesh/src/bin/m34.rs:9	//! `proxenos/a2a/1` (tag 96, `Requestor::FleetPeer` attribution on the
+a2a	spikes/iroh-mesh/src/bin/m34.rs:495	// FRESH log (the m24-era binary predates the a2a surface — the script
+a2a	spikes/iroh-mesh/src/bin/m34.rs:511	# a2a-capable proxd as a transient unit; the log APPENDS.\n\
+a2a	spikes/iroh-mesh/src/bin/m34.rs:1107	.map_err(|e| anyhow::anyhow!("open a2a stream: {e}"))?;
+a2a	spikes/iroh-mesh/src/bin/m34.rs:1114	.map_err(|e| anyhow::anyhow!("write a2a request: {e}"))?;
+a2a	spikes/iroh-mesh/src/bin/m34.rs:1117	.map_err(|_| anyhow::anyhow!("a2a response timed out"))?
+a2a	spikes/iroh-mesh/src/bin/m34.rs:1118	.map_err(|e| anyhow::anyhow!("read a2a response: {e}"))?;
+a2a	spikes/iroh-mesh/src/bin/m34.rs:1126	// byzantion/4.2 grew the a2a response oneof with query_pools; this
+a2a	spikes/iroh-mesh/src/bin/m34.rs:1134	/// Dial the serving seat on `proxenos/a2a/1` as the PRESENTER (a member
+a2a	spikes/iroh-mesh/src/bin/m34.rs:1166	.map_err(|_| anyhow::anyhow!("a2a dial to {SERVING} timed out"))?
+a2a	spikes/iroh-mesh/src/bin/m34.rs:1167	.map_err(|e| anyhow::anyhow!("a2a dial to {SERVING}: {e}"))?,
+a2a	spikes/iroh-mesh/src/bin/m74.rs:13	//! (tags 97/98) and a2a (tag 96, `FleetPeer` attribution, one refusal
+a2a	spikes/iroh-mesh/src/bin/m74.rs:64	//! # 5. presence + a2a, both directions (+ the refusal control):
+a2a	spikes/iroh-mesh/src/bin/m74.rs:69	//! cargo run --bin m74 -- drive a2a --direction to-mjolnir --phases ... --fleet ... \
+a2a	spikes/iroh-mesh/src/bin/m74.rs:71	//! cargo run --bin m74 -- drive a2a --direction from-mjolnir --phases ... --fleet ... \
+a2a	spikes/iroh-mesh/src/bin/m74.rs:73	//! cargo run --bin m74 -- drive a2a --direction refusal --phases ... --fleet ... \
+a2a	spikes/iroh-mesh/src/bin/m74.rs:1042	/// The tag-96 a2a reads (both directions) + the ONE refusal control (the m34
+a2a	spikes/iroh-mesh/src/bin/m74.rs:1053	(JOINER, "a2a-mac-reads-mjolnir.json")
+a2a	spikes/iroh-mesh/src/bin/m74.rs:1055	(SECOND, "a2a-mjolnir-reads-mac.json")
+a2a	spikes/iroh-mesh/src/bin/m74.rs:1074	"a2a read ({direction}) OK ({entries} entries) -> {}",
+a2a	spikes/iroh-mesh/src/bin/m74.rs:1080	// mac, audience mjolnir) presented to mjolnir's a2a ingress by
+a2a	spikes/iroh-mesh/src/bin/m74.rs:1113	let out = fleet.join("arms/a2a-refusal.json");
+a2a	spikes/iroh-mesh/src/bin/m74.rs:1134	/// Dial MJOLNIR on `proxenos/a2a/1` as the presenter under the join-epoch
+a2a	spikes/iroh-mesh/src/bin/m74.rs:1164	.map_err(|_| anyhow::anyhow!("a2a dial to {JOINER} timed out"))?
+a2a	spikes/iroh-mesh/src/bin/m74.rs:1165	.map_err(|e| anyhow::anyhow!("a2a dial to {JOINER}: {e}"))?,
+a2a	spikes/iroh-mesh/src/bin/m74.rs:1171	.map_err(|e| anyhow::anyhow!("open a2a stream: {e}"))?;
+a2a	spikes/iroh-mesh/src/bin/m74.rs:1184	.map_err(|e| anyhow::anyhow!("write a2a request: {e}"))?;
+a2a	spikes/iroh-mesh/src/bin/m74.rs:1187	.map_err(|_| anyhow::anyhow!("a2a response timed out"))?
+a2a	spikes/iroh-mesh/src/bin/m74.rs:1188	.map_err(|e| anyhow::anyhow!("read a2a response: {e}"))?;
+a2a	spikes/iroh-mesh/src/bin/m74.rs:1698	&json_file(&reads.join("a2a-mac-reads-mjolnir.json"))?,
+a2a	spikes/iroh-mesh/src/bin/m74.rs:1702	&json_file(&reads.join("a2a-mjolnir-reads-mac.json"))?,
+a2a	spikes/iroh-mesh/src/bin/m74.rs:1714	let refusal_outcomes = json_file(&arms.join("a2a-refusal.json"))?;
+a2a	spikes/iroh-mesh/src/bin/m74.rs:1877	"usage: m74 drive <up|custody|compose|publish|graduate|presence|a2a|infer-from|infer-to|fleetview> [--flags]"
+a2a	spikes/iroh-mesh/src/bin/m74.rs:1888	"a2a" => drive_a2a(&flags),
+a2a	spikes/iroh-mesh/src/m74.rs:24	//! - **The a2a read fold**: the m34 tag-96 shape (origin-tagged, every entry
+a2a	spikes/iroh-mesh/src/m74.rs:28	//! machinery over the shipped byzantion wire (a2a/1, inference/1, tags
+a2a	spikes/iroh-mesh/src/m74.rs:114	// ---------------------------------------------------- the a2a read fold ----
+a2a	tools/gortyn-m24/README.md:21	| `g6-real-pair.mjs` | G6 — keystroke RTT + the fixed/marginal byte model, direct and through fsn1; the TARGET's served row is the path proof; target audit pref
+a2a	tools/gortyn-m24/g6-real-pair.mjs:106	* Read the target's audit through the a2a peer-audit lane. Unlike an SSH
+a2a	tools/gortyn-m24/g6-real-pair.mjs:495	// A2a is fail-closed: a missing capability key/nonzero response, the
+a2a_requested	crates/proxenos-audit/src/lib.rs:443	// work); THESE carry the requestor: mesh.a2a_requested rides real local
+a2a_requested	crates/proxenos-audit/src/lib.rs:456	const KIND: &'static str = "mesh.a2a_requested";
+a2a_requested	crates/proxenos-audit/src/lib.rs:2278	"mesh.a2a_requested",
+a2a_requested	docs/architecture/invariants.md:99	`mesh.a2a_requested`/`mesh.a2a_served`/`mesh.envelope_denied`,
+a2a_requested	docs/architecture/invariants.md:100	byzantion/3.2 — the a2a kinds carry the requestor: `mesh.a2a_requested`
+a2a_requested	docs/architecture/invariants.md:180	payloads field for field; `mesh.a2a_requested` and `mesh.a2a_served` RETIRED, still registered
+a2a_requested	docs/prds/byzantion/phase-3-cross-machine-identity.md:253	**Rider — the three audit kinds (46 → 49).** `mesh.a2a_requested` (issuer
+a2a_requested	docs/prds/byzantion/phase-3-cross-machine-identity.md:341	the requestor. On the issuer seat, `mesh.a2a_requested` rides REAL local
+a2a_requested	docs/prds/byzantion/phase-3-cross-machine-identity.md:509	> never an enforcement input); `mesh.a2a_requested` fires after the gate
+a2a_requested	docs/prds/byzantion/phase-3-cross-machine-identity.md:575	24 h default), `mesh.a2a_requested` audited with REAL actors, dial via the
+a2a_requested	docs/prds/byzantion/phase-3-cross-machine-identity.md:582	registered payloads, the standing test): `mesh.a2a_requested { audience_
+a2a_requested	docs/prds/byzantion/phase-3-cross-machine-identity.md:707	> the issuer's `mesh.a2a_requested`; the reading chain's hash sequence a
+a2a_requested	docs/prds/byzantion/phase-3-cross-machine-identity.md:755	issuer seat's chain carries `mesh.a2a_requested` with REAL actors;
+a2a_requested	docs/prds/byzantion/phase-3-cross-machine-identity.md:833	> requestor: `mesh.a2a_requested` rides real local actors,
+a2a_requested	docs/prds/byzantion/phase-4-fleet-aware-routing.md:234	per-event). Requester-side: `mesh.a2a_requested { op: query_pools }`
+a2a_requested	docs/prds/byzantion/phase-4-fleet-aware-routing.md:347	adds NO kind (it rides `mesh.a2a_requested`/`mesh.a2a_served` with the
+a2a_requested	docs/prds/byzantion/phase-4-fleet-aware-routing.md:669	(`Requestor::Kernel`), coalesced `mesh.a2a_requested` (all-`None` actors
+a2a_requested	docs/prds/gortyn/results/transcripts/M3.4-thor-audit.jsonl:283	{"actor_sandbox":null,"actor_session":null,"actor_task":null,"actor_user":null,"event_kind":"mesh.a2a_requested","id":"01a0a6f3-1020-78d2-abcd-0484334fa44b","pa
+a2a_requested	docs/prds/gortyn/results/transcripts/M3.4-thor-audit.jsonl:284	{"actor_sandbox":null,"actor_session":null,"actor_task":null,"actor_user":null,"event_kind":"mesh.a2a_requested","id":"01a0a6f3-102f-7830-b59e-86c6e9c90e4c","pa
+a2a_requested	docs/prds/gortyn/results/transcripts/M4.6-x-w2-audit.jsonl:117	{"actor_sandbox":null,"actor_session":null,"actor_task":null,"actor_user":null,"event_kind":"mesh.a2a_requested","id":"01a0cff0-3c0f-73a2-8190-58f2f5b71709","pa
+a2a_requested	docs/prds/gortyn/results/transcripts/M4.6-x-w2-audit.jsonl:118	{"actor_sandbox":null,"actor_session":null,"actor_task":null,"actor_user":null,"event_kind":"mesh.a2a_requested","id":"01a0cff0-3c13-7091-b315-f2db3dd5edca","pa
+a2a_requested	docs/prds/gortyn/results/transcripts/M6.5/audit-span-mac-dev.jsonl:707	{"actor_sandbox":null,"actor_session":null,"actor_task":null,"actor_user":null,"event_kind":"mesh.a2a_requested","id":"01a10f2d-69e3-7201-9352-d2fd4a7718d5","pa
+a2a_requested	docs/prds/gortyn/results/transcripts/M6.5/audit-span-mac-dev.jsonl:2033	{"actor_sandbox":null,"actor_session":null,"actor_task":null,"actor_user":null,"event_kind":"mesh.a2a_requested","id":"01a10f3f-454c-7bc2-b959-851188261f99","pa
+a2a_requested	docs/prds/gortyn/results/transcripts/M6.5/audit-span-mac-dev.jsonl:2932	{"actor_sandbox":null,"actor_session":null,"actor_task":null,"actor_user":null,"event_kind":"mesh.a2a_requested","id":"01a10f44-2571-7180-bbac-81ac3697c322","pa
+a2a_requested	docs/prds/gortyn/results/transcripts/M6.5/audit-span-mac-dev.jsonl:7838	{"actor_sandbox":null,"actor_session":null,"actor_task":null,"actor_user":null,"event_kind":"mesh.a2a_requested","id":"01a1128c-bd7c-7242-bbcd-ae625fe733a5","pa
+a2a_requested	docs/prds/gortyn/results/transcripts/M6.5/audit-span-mac-dev.jsonl:9357	{"actor_sandbox":null,"actor_session":null,"actor_task":null,"actor_user":null,"event_kind":"mesh.a2a_requested","id":"01a11296-e344-7bc0-833f-c0233dd09c5a","pa
+a2a_requested	docs/prds/gortyn/results/transcripts/M6.5/audit-span-mac-dev.jsonl:10009	{"actor_sandbox":null,"actor_session":null,"actor_task":null,"actor_user":null,"event_kind":"mesh.a2a_requested","id":"01a11298-c172-74b0-a8e6-f1870ddab59e","pa
+a2a_requested	docs/prds/gortyn/results/transcripts/M6.5/quiet-seat/list-20261006T025703Z.txt:42	1 mesh.a2a_requested
+a2a_requested	docs/prds/gortyn/results/transcripts/M6.5/quiet-seat/list-20261006T180152Z.txt:52	4 mesh.a2a_requested
+a2a_requested	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:121	kind mesh.a2a_requested x1
+a2a_requested	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:134	kind mesh.a2a_requested x2
+a2a_requested	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:161	kind mesh.a2a_requested x1
+a2a_requested	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:184	kind mesh.a2a_requested x1
+a2a_requested	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:200	kind mesh.a2a_requested x2
+a2a_requested	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:281	kind mesh.a2a_requested x1
+a2a_requested	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:335	kind mesh.a2a_requested x4
+a2a_requested	docs/prds/gortyn/results/transcripts/hermes-daily-s4-events.txt:67	18:57:39 mesh.a2a_requested {"raw_payload_bytes": 51}
+a2a_requested	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:47	- **Audit kinds.** `mesh.stoa_requested` and `mesh.stoa_served` are added. `mesh.a2a_requested`
+a2a_requested	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:57	The command `git grep -l -E 'A2A_ALPN|A2A_SERVICE|proxenos/a2a/1|a2a_requested|a2a_served'
+a2a_requested	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:73	(`crates/proxenos-daemon/src/fleet.rs`, the `mesh.a2a_requested` coalescing at `:21`, `:44` and
+a2a_requested	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:124	`a2a_requested`, `a2a_served`, `query_pools`, `a2a`, `agent/1`, `AGENT_ALPN` and `serve_agent`,
+a2a_requested	proto/audit_events.proto:641	// AUDITED: kind = "mesh.a2a_requested"
+a2a_requested	proto/audit_events.proto:692	// proxenos/stoa/1, in place of the retired mesh.a2a_requested; the same
+a2a_requested	spikes/iroh-mesh/results/M3.4.jsonl:1	{"hypothesis":"M3.4","run_id":"1783395407403904000-7484","host":"dev-mac","iroh_version":"1.0.1","criteria":[{"id":"M3.4.same_root_as_m15","expected":true,"actu
+a2a_requested	spikes/iroh-mesh/src/bin/m34.rs:1391	"mesh.a2a_requested" => out.requested.push((
+a2a_requested	spikes/iroh-mesh/src/bin/m34.rs:1747	// mesh.a2a_requested with REAL actors for both audiences.
+a2a_requested	spikes/iroh-mesh/src/bin/m44.rs:1768	"mesh.a2a_requested" | "mesh.snapshot_rejected" | "mesh.peer_removed" => {
+a2a_requested	spikes/iroh-mesh/src/bin/m55.rs:2539	"mesh.a2a_requested",
+a2a_served	crates/proxenos-audit/src/lib.rs:444	// actors (the delegating session), mesh.a2a_served carries
+a2a_served	crates/proxenos-audit/src/lib.rs:459	const KIND: &'static str = "mesh.a2a_served";
+a2a_served	crates/proxenos-audit/src/lib.rs:472	// per-STREAM serving records on the mesh.a2a_served attribution shape
+a2a_served	crates/proxenos-audit/src/lib.rs:2283	"mesh.a2a_served",
+a2a_served	docs/architecture/invariants.md:99	`mesh.a2a_requested`/`mesh.a2a_served`/`mesh.envelope_denied`,
+a2a_served	docs/architecture/invariants.md:101	rides real local actors, `mesh.a2a_served` carries `Requestor::FleetPeer`
+a2a_served	docs/architecture/invariants.md:107	`mesh.a2a_served` FleetPeer-in-payload shape, never coalesced) and its
+a2a_served	docs/architecture/invariants.md:180	payloads field for field; `mesh.a2a_requested` and `mesh.a2a_served` RETIRED, still registered
+a2a_served	docs/prds/byzantion/phase-3-cross-machine-identity.md:255	`mesh.a2a_served` (serving side: FleetPeer attribution via append-only
+a2a_served	docs/prds/byzantion/phase-3-cross-machine-identity.md:300	│   ▲                           │      │         │  AUDITED: mesh.a2a_served│
+a2a_served	docs/prds/byzantion/phase-3-cross-machine-identity.md:566	run the sync internals" precedent); audits `mesh.a2a_served` (FleetPeer
+a2a_served	docs/prds/byzantion/phase-3-cross-machine-identity.md:583	device_uuid, op }` (real local actors); `mesh.a2a_served { issuer_device_
+a2a_served	docs/prds/byzantion/phase-3-cross-machine-identity.md:754	`mesh.a2a_served` with the issuer's device UUID + `on_behalf_of`; the
+a2a_served	docs/prds/byzantion/phase-3-cross-machine-identity.md:834	> `mesh.a2a_served` carries `Requestor::FleetPeer` via append-only payload
+a2a_served	docs/prds/byzantion/phase-4-fleet-aware-routing.md:231	**coalesced**: one `mesh.a2a_served { op: query_pools }` per (peer, daemon
+a2a_served	docs/prds/byzantion/phase-4-fleet-aware-routing.md:341	`mesh.a2a_served` shape) and `mesh.inference_denied { reason,
+a2a_served	docs/prds/byzantion/phase-4-fleet-aware-routing.md:347	adds NO kind (it rides `mesh.a2a_requested`/`mesh.a2a_served` with the
+a2a_served	docs/prds/byzantion/phase-4-fleet-aware-routing.md:662	audit: coalesced `mesh.a2a_served { op: query_pools }` per (peer, boot);
+a2a_served	docs/prds/byzantion/phase-4-fleet-aware-routing.md:964	`mesh.a2a_served { op: query_pools }` (exactly one per boot).
+a2a_served	docs/prds/gortyn/results/transcripts/M3.4-odin-audit.jsonl:34	{"actor_sandbox":null,"actor_session":null,"actor_task":null,"actor_user":null,"event_kind":"mesh.a2a_served","id":"01a0a71d-a2e5-7a00-93ec-fe3749d6bac4","paylo
+a2a_served	docs/prds/gortyn/results/transcripts/M4.6-x-w2-audit.jsonl:136	{"actor_sandbox":null,"actor_session":null,"actor_task":null,"actor_user":null,"event_kind":"mesh.a2a_served","id":"01a0cff0-4908-76c0-8ff6-a541590fced7","paylo
+a2a_served	docs/prds/gortyn/results/transcripts/M5.4-harvest-odin-dev.jsonl:424	{"actor_sandbox":null,"actor_session":null,"actor_task":null,"actor_user":null,"event_kind":"mesh.a2a_served","id":"01a0ea15-f627-7472-a38c-0f10bacacf6a","paylo
+a2a_served	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:122	kind mesh.a2a_served x1
+a2a_served	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:162	kind mesh.a2a_served x1
+a2a_served	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:185	kind mesh.a2a_served x1
+a2a_served	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:282	kind mesh.a2a_served x1
+a2a_served	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:48	and `mesh.a2a_served` (`crates/proxenos-audit/src/lib.rs:450-453`; markers at
+a2a_served	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:57	The command `git grep -l -E 'A2A_ALPN|A2A_SERVICE|proxenos/a2a/1|a2a_requested|a2a_served'
+a2a_served	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:67	dial at `:385-386` and the `mesh.a2a_served` filter at `:439`), the supervisor's 14 lines
+a2a_served	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:75	`mesh.a2a_served` lines at `:1143` and `:1156`);
+a2a_served	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:124	`a2a_requested`, `a2a_served`, `query_pools`, `a2a`, `agent/1`, `AGENT_ALPN` and `serve_agent`,
+a2a_served	docs/prds/release-readiness/owed/t13/85-no-outside-testers-mesh-while-a-company-machine-can-hold-its-coordinators-capability-key.md:46	- **Such a read is recorded, not prevented.** Each served audit read appends `mesh.a2a_served` to
+a2a_served	docs/prds/release-readiness/owed/t13/89-a-mesh-seat-serves-its-audit-log-to-any-member-on-that-members-own-grant.md:47	a third member's, and the seat's `mesh.a2a_served` rows named that issuer beside three
+a2a_served	docs/prds/release-readiness/owed/t13/89-a-mesh-seat-serves-its-audit-log-to-any-member-on-that-members-own-grant.md:53	- **Each served read is recorded, not prevented:** it appends `mesh.a2a_served` to the serving
+a2a_served	proto/audit_events.proto:662	// AUDITED: kind = "mesh.a2a_served"
+a2a_served	proto/audit_events.proto:710	// proxenos/stoa/1, in place of the retired mesh.a2a_served; the same fields
+a2a_served	proto/audit_events.proto:758	// the mesh.a2a_served attribution shape: FleetPeer rides these
+a2a_served	spikes/iroh-mesh/src/bin/m34.rs:1387	"mesh.a2a_served" => out.served.push((
+a2a_served	spikes/iroh-mesh/src/bin/m34.rs:1745	// mesh.a2a_served with the issuer's device UUID + endpoint + a real
+a2a_served	spikes/iroh-mesh/src/bin/m34.rs:1782	// mesh.a2a_served kind, no entry id from the peers' returned sets.
+a2a_served	spikes/iroh-mesh/src/bin/m34.rs:1790	e["kind"] != "mesh.a2a_served"
+a2a_served	spikes/iroh-mesh/src/bin/m34.rs:1830	// before epoch 5 (outcome + the serving chain's a2a_served row), the
+a2a_served	spikes/iroh-mesh/src/bin/m44.rs:1028	/// coalesced `mesh.a2a_served{op:query_pools}` rows are read from the seat
+a2a_served	spikes/iroh-mesh/src/bin/m44.rs:1742	"mesh.a2a_served" => out.served.push((
+a2a_served	spikes/iroh-mesh/src/bin/m44.rs:1999	// coalesced mesh.a2a_served{op:query_pools} per boot.
+a2a_served	spikes/iroh-mesh/src/bin/m55.rs:2540	"mesh.a2a_served",
+a2a_served	spikes/iroh-mesh/src/bin/m74.rs:1366	WHERE event_kind IN ('mesh.a2a_served', 'mesh.inference_served') ORDER BY sequence",
+a2a_served	spikes/iroh-mesh/src/bin/m74.rs:1377	"mesh.a2a_served" => out.served.push((
+A2A_ALPN	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:19	(`crates/proxenos-mesh/src/lib.rs:194-200`, `A2A_ALPN`). The name says "agent-to-agent", and the
+A2A_ALPN	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:57	The command `git grep -l -E 'A2A_ALPN|A2A_SERVICE|proxenos/a2a/1|a2a_requested|a2a_served'
+A2A_ALPN	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:62	- `crates/proxenos-mesh/src/lib.rs` (the registry tables at `:36-48` and `:265-274`, `A2A_ALPN`,
+A2A_ALPN	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:66	`crates/proxenos-mesh/src/a2a.rs` (six lines: `:4`, the `A2A_ALPN` import at `:47`, `:282`, the
+A2A_ALPN	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:69	on `A2A_ALPN`, `:4954` the ALPN it offers, `:4980` in the service list above, and nine lines in
+A2A_ALPN	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:123	- A classified prose sweep over the repository for `a2a/1`, `A2A_ALPN`, `A2A_SERVICE`,
+A2A_SERVICE	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:25	(today `a2a`: the registry row at `crates/proxenos-mesh/src/lib.rs:272`, `A2A_SERVICE` at
+A2A_SERVICE	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:57	The command `git grep -l -E 'A2A_ALPN|A2A_SERVICE|proxenos/a2a/1|a2a_requested|a2a_served'
+A2A_SERVICE	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:63	`A2A_SERVICE`, `AGENT_ALPN`; the lines the pattern matches are `:25`, `:45`, `:200` and `:281`)
+A2A_SERVICE	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:123	- A classified prose sweep over the repository for `a2a/1`, `A2A_ALPN`, `A2A_SERVICE`,
+agent/1	CHANGELOG.md:62	- **On Windows, `[mesh] serve_agent = true` now serves `proxenos/agent/1`
+agent/1	crates/proxenos-mesh/src/lib.rs:48	//! | `proxenos/agent/1` | **retired** (bound gortyn/4.1 to mesh agent forwarding until stoa, owed release-readiness t13/104, renamed it `proxenos/ssh-agent/1`;
+agent/1	crates/proxenos-mesh/src/lib.rs:50	//! | `proxenos/ssh-agent/1` | **bound** (stoa, owed release-readiness t13/104, `SSH_AGENT_ALPN`, ADR 0029 — mesh ssh-agent forwarding, renamed from `proxenos/a
+agent/1	crates/proxenos-mesh/src/supervisor.rs:10805	/// seat offers the retired `proxenos/agent/1`, the ssh-agent tenant
+agent/1	crates/proxenos-mesh/src/supervisor.rs:10809	a_seat_with_every_service_refuses(b"proxenos/agent/1").await;
+agent/1	crates/proxenos-mesh/src/supervisor.rs:11134	for literal in [b"proxenos/a2a/1".as_slice(), b"proxenos/agent/1"] {
+agent/1	crates/proxenos-mesh/tests/vectors/ssh-agent/README.md:3	The ALPN was `proxenos/agent/1` until stoa (owed release-readiness t13/104)
+agent/1	docs/architecture/invariants.md:4808	`proxenos/agent/1` (**RETIRED** — bound gortyn/4.1 to mesh agent forwarding until stoa, owed
+agent/1	docs/architecture/invariants.md:4865	`proxenos/agent/1` (bound gortyn/4.1–4.2) with its frames byte-identical; offered IFF a
+agent/1	docs/decisions/0031-agent-durable-principal.md:147	cheap across the mesh: `proxenos/agent/1`'s open frame names a
+agent/1	docs/decisions/0035-organization-root-of-trust.md:194	`proxenos/agent/1` is gated by `[mesh].serve_agent` plus a class-2
+agent/1	docs/decisions/pending/feat-stoa.md:4	| rr-stoa-agent1-retired-1 | 2026-11-25 | Operator: after the ssh-agent rename, `proxenos/agent/1` is retired: never bound again. The registry wording stays the
+agent/1	docs/decisions/pending/feat-stoa.md:20	### rr-stoa-agent1-retired-1 — `proxenos/agent/1` is retired after the rename
+agent/1	docs/decisions/pending/feat-stoa.md:25	- **Question:** The ssh-agent forwarding channel moves from `proxenos/agent/1` to `proxenos/ssh-agent/1`, and the registry is append-only. Is the old string ret
+agent/1	docs/future/0065-fleet-pane-display-names.md:31	> seat BEFORE the dial, so neither `proxenos/agent/1` nor any grant ever
+agent/1	docs/future/0120-membership-is-time-blind-between-snapshot-installs.md:28	`proxenos/agent/1` closes the gap for itself: the key-holding seat refuses a
+agent/1	docs/future/0134-the-agent-dial-leg-is-a-copy-of-the-ssh-dial-leg.md:21	gortyn/4.3 built the `proxenos/agent/1` dial leg by copying the
+agent/1	docs/future/0256-an-unmodified-cli-in-a-sandbox-cannot-use-a-brokered-credential.md:128	the `proxenos/agent/1` tenant never prompts (invariants.md §Factor-signed
+agent/1	docs/prds/gortyn/README.md:43	> `proxenos/agent/1`, configured by `[mesh].serve_agent`, was renamed
+agent/1	docs/prds/gortyn/README.md:146	as the iroh ALPN tenant `proxenos/agent/1`, so any seat's sandboxes and
+agent/1	docs/prds/gortyn/README.md:246	- **Scope.** The Mac's own sandboxes only; the `proxenos/agent/1` tenant and
+agent/1	docs/prds/gortyn/README.md:318	`proxenos/agent/1` like any other seat, dials `<uuid>.mesh` through a host
+agent/1	docs/prds/gortyn/phase-1-a3-cut-review-brief.md:139	per class; new classes in phases 2/3; the pre-declared `proxenos/agent/1`
+agent/1	docs/prds/gortyn/phase-1-a3-cut-review.md:336	`proxenos/agent/1` name is an ALPN identifier, not a signature-domain label
+agent/1	docs/prds/gortyn/phase-1-capability-grant-model.md:787	duties above); `proxenos/agent/1` is designed with the
+agent/1	docs/prds/gortyn/phase-1-grant-arming-runbook.md:310	`proxenos/agent/1` tenant as served; that is observed from the dialing seat's
+agent/1	docs/prds/gortyn/phase-2-ssh-stream-bridge.md:304	`ssh <frigg>.mesh` session signed at odin-dev through `proxenos/agent/1`
+agent/1	docs/prds/gortyn/phase-3-ssh-agent-brokering.md:67	> Increment 2 (mesh agent forwarding, ALPN `proxenos/agent/1`, gates G5–G6)
+agent/1	docs/prds/gortyn/phase-3-ssh-agent-brokering.md:1595	endpoint as an iroh ALPN tenant (`proxenos/agent/1`; gates G5–G6, numbers
+agent/1	docs/prds/gortyn/phase-3-ssh-agent-brokering.md:1604	the phase-1 close's other scheduled duty (`proxenos/agent/1` designed with
+agent/1	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:85	> `proxenos/agent/1` — so any fleet seat's sandboxes and shells reach the
+agent/1	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:132	2. **The ALPN tenant.** `proxenos/agent/1` joins the append-only ALPN
+agent/1	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:222	`proxenos/agent/1` the requester is `Requester::Peer(uuid)` where `uuid` is
+agent/1	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:801	### The `proxenos/agent/1` wire
+agent/1	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:965	`pub const AGENT_ALPN: &[u8] = b"proxenos/agent/1";` · `ConnKind::Agent` ·
+agent/1	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:1241	b"proxenos/agent/1"` and `ConnKind::Agent`, appended; the ALPN offered by
+agent/1	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:3858	not supported on Windows: … never offers proxenos/agent/1. Remove the
+agent/1	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4179	> tenant — **`proxenos/agent/1`** (registry append; directory service string
+agent/1	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4367	label `proxenos/agent/1`. While traffic is relayed, frame sizes and timing
+agent/1	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4447	| Agent frames over `/1` | Identity lists (comments as fingerprints — an operator's key comments never cross), to-be-signed blobs, signatures, session-bind mess
+agent/1	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4455	| Relay-visible metadata | The pair, the time, the label `proxenos/agent/1`, sizes and timing while relayed (threat model) | The dialer's QUIC Initial and relay
+agent/1	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4519	- The new ALPN `proxenos/agent/1` and the `[mesh] serve_agent` key; tag 29
+agent/1	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4614	- The `proxenos/agent/1` tenant is BORN GATED: the key-holding seat's
+agent/1	docs/prds/gortyn/phase-4-threat-model-review.md:5	> the `proxenos/agent/1` wire froze** — nothing in the phase is built. Eight
+agent/1	docs/prds/gortyn/phase-6-touch-approval.md:77	>   the `proxenos/agent/1` tenant (UNCHANGED here, decision 2), decision 1's
+agent/1	docs/prds/gortyn/phase-6-touch-approval.md:245	- **The tenant is UNCHANGED.** On `proxenos/agent/1`:
+agent/1	docs/prds/gortyn/phase-6-touch-approval.md:2543	forwarding door and the `proxenos/agent/1` tenant write no notice (ruling
+agent/1	docs/prds/gortyn/phase-6-touch-approval.md:4513	> write them to this seat's chain (S12). The `proxenos/agent/1` tenant never
+agent/1	docs/prds/gortyn/phase-6-touch-approval.md:4551	`signing_verdict_holding` on the `proxenos/agent/1` tenant;
+agent/1	docs/prds/gortyn/phase-7-yubikey-approval.md:474	`proxenos/agent/1` tenant keeps `prompt_unavailable`. The phone copy's
+agent/1	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:41	> `.claude/rules/mesh.md` §The `proxenos/agent/1` tenant and §The HOST agent
+agent/1	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:48	the mesh. A Windows seat neither dials nor serves `proxenos/agent/1`
+agent/1	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:62	serves `proxenos/agent/1` like any other seat, dials `<uuid>.mesh` through a
+agent/1	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:105	- **A Windows key-holding seat serves `proxenos/agent/1` (8.1–8.2).** Not a
+agent/1	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:401	**Pinned unchanged (tests name each):** the `proxenos/agent/1` wire and its
+agent/1	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:475	| **8.2 serve `proxenos/agent/1` on Windows** | M, live behind `serve_agent` | the table flip; `mesh_agent` on Windows; the serve site; the live-requester WARN 
+agent/1	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:812	**8.2 — serve `proxenos/agent/1` on Windows**
+agent/1	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:835	*Close texts (2026-10-14, gortyn/8.2 — serve `proxenos/agent/1` on Windows;
+agent/1	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:894	`proxenos/agent/1` from a sandbox (`ssh-add -l`). It was refused
+agent/1	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:1196	served `proxenos/agent/1` for the window only (its restart timed by the
+agent/1	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:1432	signs through `proxenos/agent/1` with the phase-8 key held on mjolnir →
+agent/1	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:1618	| `proxenos/agent/1` streams | the gortyn/phase-4 wire, unchanged | peer ↔ mjolnir over the mesh | never | the stream |
+agent/1	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:1690	- **`invariants.md` ALPN registry, the `proxenos/agent/1` entry** ("set
+agent/1	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:2018	the ALPN registry's `proxenos/agent/1` entry ("AND the seat is Unix")
+agent/1	docs/prds/gortyn/results/M4.5.jsonl:1	{"hypothesis":"M4.5","run_id":"M4.5-2026-09-21-d9e1ab76","ci_run":"35658290599 (CI, pull_request on PR #337, head d9e1ab76) — ACCEPTED: every lane green, Window
+agent/1	docs/prds/gortyn/results/M8.2.jsonl:1	{"hypothesis":"M8.2","run_id":"M8.2-2026-10-14-9352bea5","ci_run":"38523557080 (pull_request, PR #630 into gortyn/phase-8, success at ba7d1e14 — the records com
+agent/1	docs/prds/gortyn/results/evidence-registry.json:31	"M8.1": { "file": "docs/prds/gortyn/phase-8-windows-fleet-ssh.md", "id_pattern": "P8-\\d+[a-z]?", "anchor": "*Close texts (2026-10-13, gortyn/8.1 — ", "end": "*
+agent/1	docs/prds/gortyn/results/transcripts/M4.5-mjolnir.txt:97	Error: [mesh] serve_agent = true is not supported on Windows: the agent door and the upstream agent client are Unix-only, so this seat never offers proxenos/age
+agent/1	docs/prds/gortyn/results/transcripts/M4.5-mjolnir.txt:218	count[proxenos/agent/1]=6
+agent/1	docs/prds/gortyn/results/transcripts/M4.5-mjolnir.txt:226	count[proxenos/agent/1]=1
+agent/1	docs/prds/gortyn/results/transcripts/M4.6-demo-typescript.txt:3	K (holds keys) = c41d6486-5f89-4b3e-9e51-357baef8e1da    serves proxenos/agent/1, signs with the demo key
+agent/1	docs/prds/gortyn/results/transcripts/M4.6-demo-typescript.txt:23	over the mesh (proxenos/agent/1); K runs its OWN grant verdict (requester = R,
+agent/1	docs/prds/gortyn/results/transcripts/M4.6-demo.cast:2	[0.432, "o", "== gortyn/4.6 joint demo — 2026-09-23T19:39:16.187Z ==\r\nR (roams)      = 47a22b92-ecae-4dfc-8e0b-028ea98c47c9    the host door forwards to K\r\n
+agent/1	docs/prds/gortyn/results/transcripts/M4.6-demo.cast:6	[0.002, "o", "\r\n-- what to watch --\r\nR (this Mac) holds NO private key. Every ssh signature it needs is asked of K\r\nover the mesh (proxenos/agent/1); K ru
+agent/1	docs/prds/gortyn/results/transcripts/M4.6-odin-dev-preserve-review.txt:72	> # gortyn/4.6 S7b (2026-09-23): K serves proxenos/agent/1 from the dedicated hold agent
+agent/1	docs/prds/gortyn/results/transcripts/M4.6-odin-dev-preserve-review.txt:101	# verdict: the three WARN lines match the reviewed list one for one (control, counted, demo; requester mac-dev 47a22b92…; valid_now=true); no other peer-request
+agent/1	docs/prds/gortyn/results/transcripts/M8.5/scripts/l3-install.ps1:6	#   [mesh] serve_agent     = true                           (serve proxenos/agent/1, 8.2)
+agent/1	docs/prds/release-readiness/README.md:1065	- **gortyn/8.2** serve `proxenos/agent/1` on Windows — the gortyn README's
+agent/1	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:39	- **The ssh-agent channel is renamed.** `proxenos/agent/1` (`crates/proxenos-mesh/src/lib.rs:48`,
+agent/1	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:108	`proxenos/agent/1` (`:285`), and one line for the retired-kind rule;
+agent/1	docs/prds/release-readiness/owed/t13/23-the-agent-dial-leg-keeps-the-cached-connection-wedge.md:21	The agent half of the first already landed: the supervisor retires the cached `proxenos/agent/1`
+agent/1	docs/versioning.md:154	| `0.27.0` | gortyn/phase-4 close (gortyn/4.6, the real-fleet close of mesh agent forwarding: the `proxenos/agent/1` tenant born gated — the key-holding seat's 
+agent/1	docs/versioning.md:162	| `0.31.0` | gortyn/phase-8 close (gortyn/8.5, the real-fleet close of Windows fleet-SSH parity — the key-holding Windows seat: the 8.0 bring-up on mjolnir (008
+agent/1	tools/gortyn-m46/demo-extract.mjs:10	// through the `proxenos/agent/1` tenant, T (frigg) the `.mesh` target. The
+agent/1	tools/gortyn-m46/demo.sh:8	# upstream agent through `proxenos/agent/1`, judged by K against
+agent/1	tools/gortyn-m46/demo.sh:115	K (holds keys) = $K_UUID    serves proxenos/agent/1, signs with the demo key
+agent/1	tools/gortyn-m46/demo.sh:316	over the mesh (proxenos/agent/1); K runs its OWN grant verdict (requester = R,
+AGENT_ALPN	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:965	`pub const AGENT_ALPN: &[u8] = b"proxenos/agent/1";` · `ConnKind::Agent` ·
+AGENT_ALPN	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:1141	| **4.1 the wire, INERT** (mesh crate + supervisor; no daemon handler) | the `agent` module (grammar, caps, the state machine, timers, per-stream tasks, the per
+AGENT_ALPN	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:1164	- **P4-1** `AGENT_ALPN` and `ConnKind::Agent` are appended and frozen by
+AGENT_ALPN	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:1240	- **P4-1 — the ALPN and the kind.** Shipped: `AGENT_ALPN =
+AGENT_ALPN	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:3846	The supervisor offers `AGENT_ALPN` only with a handler installed, and
+AGENT_ALPN	docs/prds/gortyn/results/M4.5.jsonl:1	{"hypothesis":"M4.5","run_id":"M4.5-2026-09-21-d9e1ab76","ci_run":"35658290599 (CI, pull_request on PR #337, head d9e1ab76) — ACCEPTED: every lane green, Window
+AGENT_ALPN	docs/prds/gortyn/results/M4.6-pins.md:88	| **P4-1b** `AGENT_ALPN` frozen by literal | COVERED-NOW | `supervisor::tests::alpn_registry_literals_are_frozen` supervisor.rs:5406 | lib.rs:247 — literal → `b
+AGENT_ALPN	docs/prds/gortyn/results/M4.6-pins.md:89	| **P4-1b** `ConnKind::Agent` frozen by literal (the wire literal routes to the kind) | COVERED-NOW (by composition), plus a direct literal pin added | NEW `sup
+AGENT_ALPN	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:63	`A2A_SERVICE`, `AGENT_ALPN`; the lines the pattern matches are `:25`, `:45`, `:200` and `:281`)
+AGENT_ALPN	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:124	`a2a_requested`, `a2a_served`, `query_pools`, `a2a`, `agent/1`, `AGENT_ALPN` and `serve_agent`,
+serve_agent	CHANGELOG.md:62	- **On Windows, `[mesh] serve_agent = true` now serves `proxenos/agent/1`
+serve_agent	changelog.d/mesh-ssh-agent-forwarding-renamed.md:4	`[mesh].serve_agent` is now `serve_ssh_agent`.** A config that still holds
+serve_agent	changelog.d/mesh-ssh-agent-forwarding-renamed.md:5	`serve_agent` refuses to start. Upgrade every seat in a mesh together: until
+serve_agent	crates/proxenos-daemon/src/config.rs:1506	/// stoa (owed release-readiness t13/104): `[mesh].serve_agent` is renamed
+serve_agent	crates/proxenos-daemon/src/config.rs:1519	assert!(err.contains("`serve_agent`"), "{err}");
+serve_agent	docs/decisions/0035-organization-root-of-trust.md:194	`proxenos/agent/1` is gated by `[mesh].serve_agent` plus a class-2
+serve_agent	docs/future/0140-phase-4-close-texts-carry-sub-obligations-without-a-recorded-discrimination.md:46	- **P4-28 — `serve_agent` absent means OFF, end to end.** The parse, the
+serve_agent	docs/future/0140-phase-4-close-texts-carry-sub-obligations-without-a-recorded-discrimination.md:48	on their own inputs; the wiring default (`serve_agent.unwrap_or(false)` in
+serve_agent	docs/future/0319-the-no-grant-set-warning-fires-before-the-first-poll.md:12	warns "serve_agent is set but NO grant set is installed: the requester rows this seat is about to
+serve_agent	docs/prds/gortyn/README.md:43	> `proxenos/agent/1`, configured by `[mesh].serve_agent`, was renamed
+serve_agent	docs/prds/gortyn/phase-1-grant-arming-runbook.md:46	- **Setting `[mesh] serve_agent = true` turns every installed `ssh-signing`
+serve_agent	docs/prds/gortyn/phase-1-grant-arming-runbook.md:172	### 4a. Before setting `serve_agent`
+serve_agent	docs/prds/gortyn/phase-1-grant-arming-runbook.md:174	**Setting `[mesh] serve_agent = true` turns every installed `ssh-signing`
+serve_agent	docs/prds/gortyn/phase-1-grant-arming-runbook.md:244	resolve that before touching `serve_agent` — the read-back below describes the
+serve_agent	docs/prds/gortyn/phase-1-grant-arming-runbook.md:274	serve_agent: this ssh-signing record names a PEER requester — within its
+serve_agent	docs/prds/gortyn/phase-1-grant-arming-runbook.md:283	- `serve_agent is set but NO grant set is installed`, with no
+serve_agent	docs/prds/gortyn/phase-1-grant-arming-runbook.md:289	- `serve_agent is set but this seat resolves no device_uuid` / `has no subject
+serve_agent	docs/prds/gortyn/phase-1-grant-arming-runbook.md:291	- An INFO, `serve_agent: no installed ssh-signing record names a peer
+serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:30	> record is installed and `serve_agent` is unset on every seat**: ceremony B
+serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:140	- *Serving key:* `[mesh].serve_agent`, absent = OFF, file-only, the
+serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:552	(unset `serve_agent` and restart), the durable one is omission. A per-peer
+serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:1058	| `serve_agent` | `[mesh]`, file-only | absent = OFF; `true` injects the handler and offers the ALPN; no resolvable `ssh_agent_socket` ⇒ startup refusal; Window
+serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:1142	| **4.2 the key-holding seat** (daemon) | per-request resolution + verdict, every-posture enforcement, the open-time refusals, identities, the sole-parser rule,
+serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:2028	- **P4-28 — `serve_agent`.** Shipped: absent is OFF; set with no resolvable
+serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:2059	only in `serve_agent` (flipping `main.rs`'s `unwrap_or(false)` left the
+serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:2493	`serve_agent` — as the approval-surface block's named duty; the item closes
+serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:2498	tenant is not offered; `serve_agent` and `ssh_agent_forward_seat` each
+serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:3773	setting serve_agent` — a new section, not a renumber — reviewing every
+serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:3776	matching the `serve_agent` WARN lines one for one; P4-53 closes on that
+serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:3843	contain the `serve_agent` Windows-refusal text, which shows the probe reads
+serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:3850	seat without `serve_agent` does, so the dial cannot tell the platforms
+serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:3853	- **P4-54c — `serve_agent` and `ssh_agent_forward_seat` each refuse
+serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:3857	- `serve_agent = true` under `[mesh]` exits 1: `[mesh] serve_agent = true is
+serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4453	| Configuration values | `serve_agent`; the host door's key-holding uuid | Operator-edited launch defaults | `<state_dir>/config.toml` | Until the operator edit
+serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4501	duties: the `serve_agent` startup WARN (P4-28); a pre-serve step in the
+serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4519	- The new ALPN `proxenos/agent/1` and the `[mesh] serve_agent` key; tag 29
+serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4524	authority the moment a seat sets `serve_agent` — review installed
+serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4533	only as a COUNTED record, and unsetting `serve_agent` is the immediate off
+serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4601	- **Forwarding is off at the close**: `serve_agent` is unset on every seat
+serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4603	naming the requester, `serve_agent` on the key-holding seat, and — for a
+serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4722	the daemon handler, `serve_agent`, the audit fields and the registered reason
+serve_agent	docs/prds/gortyn/phase-4-threat-model-review.md:80	| 22 | d | Med | Release-note disclosure of inert→live requester rows has no instrument | P4-28: `serve_agent` WARNs the rows going live at startup and on chang
+serve_agent	docs/prds/gortyn/phase-8-code-security-review.md:126	| W44 | confirmed (V2) | The state directory's `0700` and `state.db`'s `0600` are `cfg(unix)` only; on Windows only key files and the pin file get an owner-only
+serve_agent	docs/prds/gortyn/phase-8-code-security-review.md:151	| W3 | confirmed, minor→note (V4) | Nothing detects the unsupported network-logon seat; the probe passes and each peer sign spends then fails generically. **Fix
+serve_agent	docs/prds/gortyn/phase-8-code-security-review.md:386	network-logon seat refuses `serve_agent` (W3). Earlier the same day the
+serve_agent	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:239	`#[cfg(not(unix))] let _ = serve_agent;` (`main.rs:1870-1871`) goes.
+serve_agent	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:392	| `[mesh] serve_agent = true` on Windows | startup refusal ("the agent door and the upstream agent client are Unix-only") | accepted; requires a resolvable `ssh
+serve_agent	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:419	| Config | no new key | no new key (`serve_agent` + the mount directive already exist) | no new key (`SshDial` already exists) | `[approval]` keys already exist
+serve_agent	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:432	every arm; serves nothing (no key, no `serve_agent`); the agent pipe is
+serve_agent	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:475	| **8.2 serve `proxenos/agent/1` on Windows** | M, live behind `serve_agent` | the table flip; `mesh_agent` on Windows; the serve site; the live-requester WARN 
+serve_agent	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:823	Unix; `#[cfg(not(unix))] let _ = serve_agent;` removed. Pin: a Windows
+serve_agent	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:824	daemon test observes the ALPN offered when `serve_agent = true`.
+serve_agent	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:825	- **P8-15 the live check.** mjolnir with `serve_agent = true` and the pipe
+serve_agent	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:876	`cfg(feature = "mesh")` and `#[cfg(not(unix))] let _ = serve_agent;` is gone;
+serve_agent	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:891	8.2 proxd (the Branch-bundles build of `9352bea5`) ran with `serve_agent =
+serve_agent	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:914	startup rendered the "no set installed" WARN at the serve site (`serve_agent is
+serve_agent	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:917	install-time line `serve_agent: no installed ssh-signing record names a peer
+serve_agent	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:1484	`serve_agent = true`, the pipe upstream and `ssh_agent_forward_seat` =
+serve_agent	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:1668	- a Windows seat can hold keys for the fleet: `[mesh] serve_agent = true`
+serve_agent	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:1687	- **`invariants.md` launch-defaults config bullets** for `serve_agent` and
+serve_agent	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:1691	only when `serve_agent` is configured AND the seat is Unix with a
+serve_agent	docs/prds/gortyn/results/M4-fleet-ops.md:26	| `serve_agent` set | nowhere | nowhere — the new requester rows are INERT |
+serve_agent	docs/prds/gortyn/results/M4-fleet-ops.md:267	requester rows with the arming runbook's §4a filter BEFORE `serve_agent` —
+serve_agent	docs/prds/gortyn/results/M4.2.jsonl:1	{"hypothesis":"M4.2","run_id":"M4.2-2026-09-18-96526595","ci_run":"35394894783 (CI, pull_request on PR #337, head 96526595 \u2014 the merge of sub-PR #338 into 
+serve_agent	docs/prds/gortyn/results/M4.5.jsonl:1	{"hypothesis":"M4.5","run_id":"M4.5-2026-09-21-d9e1ab76","ci_run":"35658290599 (CI, pull_request on PR #337, head d9e1ab76) — ACCEPTED: every lane green, Window
+serve_agent	docs/prds/gortyn/results/M4.6-pins.md:59	4. **`serve_agent`'s default is read twice** — the startup refusal (`config.rs`) and the wiring
+serve_agent	docs/prds/gortyn/results/M4.6-pins.md:63	`main.rs`'s `.expect("serve_agent without an upstream refuses at startup")`.
+serve_agent	docs/prds/gortyn/results/M4.6-pins.md:78	`serve_agent` refusal's by the driver).
+serve_agent	docs/prds/gortyn/results/M4.6-pins.md:293	| P4-28 **absent means OFF, end to end** (`main.rs`'s default) | GREEN-SPLICE→NEW-TEST | NEW `tests/integration/serve_agent_e2e.rs:126` `an_absent_serve_agent_b
+serve_agent	docs/prds/gortyn/results/M4.6-pins.md:295	| P4-28 the "unknown" WARN with no set — AT STARTUP (the call site; the unit pins call the fn directly) | GREEN-SPLICE→NEW-TEST | NEW `serve_agent_e2e.rs:118` (
+serve_agent	docs/prds/gortyn/results/M4.6-pins.md:296	| P4-28 the Windows refusal — `main`'s wiring of the platform at the call site | GREEN-SPLICE→NEW-TEST (driver, at integration) | NEW `mesh_agent::tests::main_t
+serve_agent	docs/prds/gortyn/results/M4.6-real-fleet.md:59	> cleanup). (2) **`serve_agent` was set on two seats** (R and K) for the
+serve_agent	docs/prds/gortyn/results/M4.6-real-fleet.md:77	`log_level = "info,mesh=debug"` and `[mesh] serve_agent = true`
+serve_agent	docs/prds/gortyn/results/M4.6-real-fleet.md:90	`log_level`, `serve_agent = true`, `snapshot_poll_secs` unset (5 s — the G6
+serve_agent	docs/prds/gortyn/results/M8-fleet-ops.md:138	- mac-dev's `serve_agent` is turned on for L3 and off after it, by the operator's ruling; (c)
+serve_agent	docs/prds/gortyn/results/M8.2.jsonl:1	{"hypothesis":"M8.2","run_id":"M8.2-2026-10-14-9352bea5","ci_run":"38523557080 (pull_request, PR #630 into gortyn/phase-8, success at ba7d1e14 — the records com
+serve_agent	docs/prds/gortyn/results/M8.3.jsonl:1	{"hypothesis":"M8.3","run_id":"M8.3-2026-10-15-f1f0713e","ci_run":"38692760224 (pull_request, PR #648 into gortyn/phase-8, success at 5df3af5a — the records com
+serve_agent	docs/prds/gortyn/results/M8.5-real-fleet.md:74	`ssh_agent_forward_seat` (mac-dev) at the top, `serve_agent = true` under
+serve_agent	docs/prds/gortyn/results/M8.5-real-fleet.md:80	`macdev-serve.sh on` added `serve_agent = true` (operator ruling
+serve_agent	docs/prds/gortyn/results/M8.5-real-fleet.md:150	By the operator's rulings: mac-dev's `serve_agent` line came out (ready
+serve_agent	docs/prds/gortyn/results/M8.5-real-fleet.md:167	- **`owed/phase-8/05`**: "serve_agent is set but NO grant set is installed"
+serve_agent	docs/prds/gortyn/results/M8.x-pins.md:79	| S01 | COVERED-NOW | `config::tests::serve_agent_refuses_startup_without_an_upstream_on_both_platforms` config.rs:1624 | config.rs:393 — the base's Windows bai
+serve_agent	docs/prds/gortyn/results/transcripts/M4-ops-closing-checks.txt:2	## serve_agent / forward-seat keys per seat (expect 0 — records stay inert)
+serve_agent	docs/prds/gortyn/results/transcripts/M4.5-mjolnir.txt:91	L11: serve_agent = true
+serve_agent	docs/prds/gortyn/results/transcripts/M4.5-mjolnir.txt:97	Error: [mesh] serve_agent = true is not supported on Windows: the agent door and the upstream agent client are Unix-only, so this seat never offers proxenos/age
+serve_agent	docs/prds/gortyn/results/transcripts/M4.5-mjolnir.txt:217	count[serve_agent = true is not supported on Windows]=1
+serve_agent	docs/prds/gortyn/results/transcripts/M4.5-mjolnir.txt:225	count[serve_agent = true is not supported on Windows]=0
+serve_agent	docs/prds/gortyn/results/transcripts/M4.6-ceremony-b-cleanup-k-revert.txt:4	> # gortyn/4.6 S7c close (2026-09-23): the S7b additions reverted (serve_agent, log_level, the hold agent);
+serve_agent	docs/prds/gortyn/results/transcripts/M4.6-mac-dev-preserve-review.txt:1	# M4.6 — §4a pre-serve review on mac-dev (R, and K′ for the container tier), BEFORE setting [mesh] serve_agent (gortyn/4.6 S7b, 2026-09-23T18:24:23Z)
+serve_agent	docs/prds/gortyn/results/transcripts/M4.6-mac-dev-preserve-review.txt:47	> serve_agent = true
+serve_agent	docs/prds/gortyn/results/transcripts/M4.6-mac-dev-preserve-review.txt:51	2026-09-23T18:24:46.023269Z  WARN grants: serve_agent is set but NO grant set is installed: the requester rows this seat is about to serve are unknown. Review t
+serve_agent	docs/prds/gortyn/results/transcripts/M4.6-mac-dev-preserve-review.txt:55	2026-09-23T18:24:46.080710Z  WARN grants: serve_agent: this ssh-signing record names a PEER requester — within its validity window, any principal on that seat c
+serve_agent	docs/prds/gortyn/results/transcripts/M4.6-odin-dev-preserve-review.txt:1	# M4.6 — §4a pre-serve review on odin-dev (K), BEFORE setting [mesh] serve_agent (gortyn/4.6 S7b, 2026-09-23T18:21:02Z)
+serve_agent	docs/prds/gortyn/results/transcripts/M4.6-odin-dev-preserve-review.txt:77	> serve_agent = true
+serve_agent	docs/prds/gortyn/results/transcripts/M4.6-odin-dev-preserve-review.txt:93	2026-09-23T18:22:29.258438Z  WARN grants: serve_agent is set but NO grant set is installed: the requester rows this seat is about to serve are unknown. Review t
+serve_agent	docs/prds/gortyn/results/transcripts/M4.6-odin-dev-preserve-review.txt:96	2026-09-23T18:22:29.272568Z  WARN grants: serve_agent: this ssh-signing record names a PEER requester — within its validity window, any principal on that seat c
+serve_agent	docs/prds/gortyn/results/transcripts/M4.6-odin-dev-preserve-review.txt:97	2026-09-23T18:22:29.272578Z  WARN grants: serve_agent: this ssh-signing record names a PEER requester — within its validity window, any principal on that seat c
+serve_agent	docs/prds/gortyn/results/transcripts/M4.6-odin-dev-preserve-review.txt:98	2026-09-23T18:22:29.272582Z  WARN grants: serve_agent: this ssh-signing record names a PEER requester — within its validity window, any principal on that seat c
+serve_agent	docs/prds/gortyn/results/transcripts/M8-ops/e31/ruling-31.md:12	| (c) `ssh-signing-mac-dev-odin-dev-from-mjolnir-1` (8.5) | mac-dev | STANDING ssh-signing, key `17bkgg…3vVw`, requester mjolnir only, `allow_self_requester: fa
+serve_agent	docs/prds/gortyn/results/transcripts/M8-ops/e31/ruling-31.md:24	(c) and (d): the operator ruled C1 + (i) + 7d (2026-10-22): mac-dev `serve_agent` is on for L3 only, then off. Their window is `CD_WINDOW` in compose-31.sh: `7d
+serve_agent	docs/prds/gortyn/results/transcripts/M8.2-mjolnir.txt:57	serve_agent = true
+serve_agent	docs/prds/gortyn/results/transcripts/M8.2-mjolnir.txt:81	serve_agent = true
+serve_agent	docs/prds/gortyn/results/transcripts/M8.2-mjolnir.txt:89	2026-10-14T06:25:28.598864Z  WARN grants: serve_agent is set but NO grant set is installed: the requester rows this seat is about to serve are unknown. Review t
+serve_agent	docs/prds/gortyn/results/transcripts/M8.2-mjolnir.txt:92	2026-10-14T06:25:28.658196Z  INFO grants: serve_agent: no installed ssh-signing record names a peer requester, so no peer can be served yet seq=11
+serve_agent	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:9	#   selfhost (dogfood) proxd with `serve_agent = true` for the window only (restart timed by the
+serve_agent	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:97	mac-dev dogfood kickstarted 05:49:38Z, pid 44608 (was 838), `serve_agent = true` under [mesh].
+serve_agent	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:98	2026-10-15T05:49:59.664361Z WARN grants: serve_agent is set but NO grant set is installed: the requester rows this seat is about to serve are unknown. Review th
+serve_agent	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:99	2026-10-15T05:49:59.688801Z INFO grants: serve_agent: no installed ssh-signing record names a peer requester, so no peer can be served yet seq=11
+serve_agent	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:206	serve_agent removed; kickstarted 06:01:32Z, pid 61221; mac-dev back to its pre-window config.
+serve_agent	docs/prds/gortyn/results/transcripts/M8.5/l3-01-install-mjolnir.txt:5	bin replaced; config: +ssh_agent_socket +ssh_agent_forward_seat (top), +serve_agent under [mesh]; was saved to C:\Users\Public\proxenos-8.5-L3\config.toml.befor
+serve_agent	docs/prds/gortyn/results/transcripts/M8.5/l3-01-install-mjolnir.txt:7	2026-10-22T22:15:46.823133Z  WARN grants: serve_agent is set but NO grant set is installed: the requester rows this seat is about to serve are unknown. Review t
+serve_agent	docs/prds/gortyn/results/transcripts/M8.5/l3-01-install-mjolnir.txt:11	2026-10-22T22:15:46.911590Z  WARN grants: serve_agent: this ssh-signing record names a PEER requester â€” within its validity window, any principal on that seat
+serve_agent	docs/prds/gortyn/results/transcripts/M8.5/l3-02-macdev-serve-on.txt:5	> serve_agent = true
+serve_agent	docs/prds/gortyn/results/transcripts/M8.5/l3-02-macdev-serve-on.txt:10	2026-10-22T22:21:25.292394Z  WARN grants: serve_agent is set but NO grant set is installed: the requester rows this seat is about to serve are unknown. Review t
+serve_agent	docs/prds/gortyn/results/transcripts/M8.5/l3-02-macdev-serve-on.txt:12	2026-10-22T22:21:25.309963Z  WARN grants: serve_agent: this ssh-signing record names a PEER requester — within its validity window, any principal on that seat c
+serve_agent	docs/prds/gortyn/results/transcripts/M8.5/l3-06-closeout.txt:1	# gortyn/8.5 L3 step 6: the close-out (operator rulings 2026-10-22: mac-dev's serve_agent off; the two arm-2 keys removed;
+serve_agent	docs/prds/gortyn/results/transcripts/M8.5/l3-06-closeout.txt:2	# mjolnir keeps serve_agent + ssh_agent_socket, the host door's capability pair revoked now, ssh_agent_forward_seat out at the
+serve_agent	docs/prds/gortyn/results/transcripts/M8.5/l3-06-closeout.txt:8	< serve_agent = true
+serve_agent	docs/prds/gortyn/results/transcripts/M8.5/scripts/l3-install.ps1:6	#   [mesh] serve_agent     = true                           (serve proxenos/agent/1, 8.2)
+serve_agent	docs/prds/gortyn/results/transcripts/M8.5/scripts/l3-install.ps1:33	if ($text -match '(?m)^\s*(ssh_agent_socket|ssh_agent_forward_seat|serve_agent)\s*=') { Say "ABORT: an L3 key is already in config.toml"; exit 3 }
+serve_agent	docs/prds/gortyn/results/transcripts/M8.5/scripts/l3-install.ps1:60	Say "bin replaced; config: +ssh_agent_socket +ssh_agent_forward_seat (top), +serve_agent under [mesh]; was saved to $before"
+serve_agent	docs/prds/gortyn/results/transcripts/M8.5/scripts/l3-install.ps1:73	$tail | Where-Object { (Stamp $_) -ge $start -and $_ -match 'WARN|ERROR|serve_agent|ready|mesh_started|forward' } | ForEach-Object { Say $_ }
+serve_agent	docs/prds/gortyn/results/transcripts/M8.5/scripts/macdev-serve.sh:3	#   macdev-serve.sh on    add `serve_agent = true` under [mesh], kickstart, show the serve lines
+serve_agent	docs/prds/gortyn/results/transcripts/M8.5/scripts/macdev-serve.sh:12	on)  grep -q '^serve_agent' "$C" && { echo "ABORT: serve_agent already present"; exit 3; }
+serve_agent	docs/prds/gortyn/results/transcripts/M8.5/scripts/macdev-serve.sh:19	off) grep -q '^serve_agent = true$' "$C" || { echo "ABORT: no serve_agent line"; exit 3; }
+serve_agent	docs/prds/gortyn/results/transcripts/M8.5/scripts/macdev-serve.sh:33	tail -n +$((lines+1)) "$LOG" | sed 's/\x1b\[[0-9;]*m//g' | grep -E 'proxd: ready|serve_agent|WARN|ERROR' | head -12
+serve_agent	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:40	`:251`) becomes `proxenos/ssh-agent/1`, and the config key `serve_agent`
+serve_agent	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:105	`serve_agent` line (`:4789`), the new sentence that defines a retired audit kind, and the
+serve_agent	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:124	`a2a_requested`, `a2a_served`, `query_pools`, `a2a`, `agent/1`, `AGENT_ALPN` and `serve_agent`,
+serve_agent	docs/versioning.md:162	| `0.31.0` | gortyn/phase-8 close (gortyn/8.5, the real-fleet close of Windows fleet-SSH parity — the key-holding Windows seat: the 8.0 bring-up on mjolnir (008
+query_pools	crates/proxenos-daemon/src/config.rs:231	/// byte-identical-daemon default): `true` serves the `query_pools` stoa
+query_pools	crates/proxenos-daemon/src/fleet.rs:11	//! point-in-time snapshots), pull each candidate over `query_pools`
+query_pools	crates/proxenos-daemon/src/fleet.rs:21	//! Audit: COALESCED `mesh.stoa_requested { op: query_pools }` — one record
+query_pools	crates/proxenos-daemon/src/fleet.rs:45	/// {op=query_pools}` — in-memory, lost on restart: exactly the
+query_pools	crates/proxenos-daemon/src/main.rs:1833	// byzantion/4.2: `[mesh].serve_inference` gates the query_pools op
+query_pools	crates/proxenos-daemon/src/main.rs:1844	// resolved value as the query_pools arm and the directory flag
+query_pools	crates/proxenos-daemon/src/stoa.rs:60	/// the `query_pools` op. Static per boot; `false` refuses the op as
+query_pools	crates/proxenos-daemon/src/stoa.rs:64	/// {op=query_pools}` (ledger entry 3): keyed by the VERIFIED issuer
+query_pools	crates/proxenos-daemon/src/stoa.rs:72	/// per-peer serving is acceptable — `query_pools` is a low-cadence pull.
+query_pools	crates/proxenos-daemon/src/stoa.rs:219	stoa_request::Op::QueryPools(_) => self.serve_query_pools(requestor, origin).await,
+query_pools	crates/proxenos-daemon/src/stoa.rs:293	async fn serve_query_pools(&self, requestor: Requestor, origin: String) -> StoaResponse {
+query_pools	crates/proxenos-daemon/src/stoa.rs:336	// {op=query_pools} per (peer, boot) — the boundary crossing lands
+query_pools	crates/proxenos-daemon/src/stoa.rs:667	/// query_pools arm).
+query_pools	crates/proxenos-daemon/src/stoa.rs:866	// ---- M10/R35: the query_pools coalescing set vs its audit -------------
+query_pools	crates/proxenos-daemon/src/stoa.rs:915	/// `serve_query_pools` appends through) is the gated fake. The
+query_pools	crates/proxenos-daemon/src/stoa.rs:1001	async fn a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit() {
+query_pools	crates/proxenos-daemon/src/stoa.rs:1009	h1.serve_query_pools(fleet_peer("peer-1"), "me".into())
+query_pools	crates/proxenos-daemon/src/stoa.rs:1020	h2.serve_query_pools(fleet_peer("peer-1"), "me".into())
+query_pools	crates/proxenos-daemon/src/stoa.rs:1056	async fn concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row() {
+query_pools	crates/proxenos-daemon/src/stoa.rs:1064	h1.serve_query_pools(fleet_peer("peer-1"), "me".into())
+query_pools	crates/proxenos-daemon/src/stoa.rs:1072	h2.serve_query_pools(fleet_peer("peer-1"), "me".into())
+query_pools	crates/proxenos-daemon/src/stoa.rs:1309	// query_pools arm must refuse `unexpected_op`.
+query_pools	crates/proxenos-daemon/src/stoa.rs:1464	// ---- query_pools (byzantion/4.2): the pull round-trip + the
+query_pools	crates/proxenos-daemon/src/stoa.rs:1564	.expect("outbound query_pools timed out")
+query_pools	crates/proxenos-daemon/src/stoa.rs:1600	.filter(|p| p.op == "query_pools")
+query_pools	crates/proxenos-daemon/src/stoa.rs:1605	"exactly ONE mesh.stoa_served{{op=query_pools}} per (peer, boot)"
+query_pools	crates/proxenos-daemon/src/stoa.rs:1761	// ---- The byzantion/4.2 query_pools refusal arms ----
+query_pools	crates/proxenos-daemon/src/stoa.rs:1966	// {op=query_pools} is coalesced per (peer, boot), all-None actors.
+query_pools	crates/proxenos-daemon/src/stoa.rs:1974	.map(|p| p.op == "query_pools")
+query_pools	crates/proxenos-daemon/src/stoa.rs:1981	"exactly ONE mesh.stoa_requested{{op=query_pools}} per (peer, boot)"
+query_pools	crates/proxenos-kernel/src/dispatch/grants.rs:42	///    adds such an op — the vocabulary stays `query_audit` + `query_pools` —
+query_pools	crates/proxenos-kernel/src/stoa.rs:38	pub const STOA_OP_QUERY_POOLS: &str = "query_pools";
+query_pools	crates/proxenos-kernel/src/stoa.rs:244	["query_audit", "query_pools"]
+query_pools	crates/proxenos-mesh-cert/src/envelope.rs:73	/// The per-op envelope TTL for the fleet-view pull (`query_pools`,
+query_pools	crates/proxenos-mesh/src/lib.rs:275	/// | `inference` | **bound** (byzantion/4.2 — self-published IFF the seat serves fleet inference (`[mesh].serve_inference`); advisory only, and NO model IDs or
+query_pools	crates/proxenos-pools/src/codec.rs:63	/// wire-consumed by the `query_pools` stoa op at 4.2; the domain-side
+query_pools	crates/proxenos-pools/src/codec.rs:97	/// Project a [`Pool`] to its cross-node proto form — what the `query_pools`
+query_pools	crates/proxenos-pools/src/types.rs:482	/// (byzantion/4.1; wire-consumed by the `query_pools` stoa op at 4.2).
+query_pools	docs/architecture/invariants.md:4762	gates). Cross-node pool visibility is P2P over stoa (`query_pools`, the
+query_pools	docs/architecture/invariants.md:4767	coordinator or the directory. `query_pools` serving/requesting audits
+query_pools	docs/architecture/invariants.md:5687	inference bytes. Daemon-initiated mints (`query_pools`, inference) carry
+query_pools	docs/architecture/invariants.md:5894	`query_audit` + `query_pools` — but the coupling is invisible from the stoa
+query_pools	docs/future/0075-durable-seat-device-uuid-artifact.md:93	existing a2a request/response vocabulary (`query_audit`, `query_pools`),
+query_pools	docs/prds/byzantion/phase-4-fleet-aware-routing.md:102	2. **Cross-node pool visibility, P2P** (byzantion/4.2): the `query_pools` a2a
+query_pools	docs/prds/byzantion/phase-4-fleet-aware-routing.md:144	- **`PoolObserve` (the read-only pool-grant split)** — `query_pools` wraps
+query_pools	docs/prds/byzantion/phase-4-fleet-aware-routing.md:231	**coalesced**: one `mesh.a2a_served { op: query_pools }` per (peer, daemon
+query_pools	docs/prds/byzantion/phase-4-fleet-aware-routing.md:234	per-event). Requester-side: `mesh.a2a_requested { op: query_pools }`
+query_pools	docs/prds/byzantion/phase-4-fleet-aware-routing.md:275	covers the `query_pools` puller. `credential.resolved` gains a fourth
+query_pools	docs/prds/byzantion/phase-4-fleet-aware-routing.md:308	`query_pools` → `FLEET_VIEW_ENVELOPE_TTL_SECS = 120`; inference →
+query_pools	docs/prds/byzantion/phase-4-fleet-aware-routing.md:346	uuid`, `remote_node_name` — UUID canonical, name decorative). `query_pools`
+query_pools	docs/prds/byzantion/phase-4-fleet-aware-routing.md:348	append-only `op` vocabulary growing `query_pools`). Doc count citations move
+query_pools	docs/prds/byzantion/phase-4-fleet-aware-routing.md:352	`query_pools = 3` (+ response body `query_pools = 3`); IPC `oneof body`:
+query_pools	docs/prds/byzantion/phase-4-fleet-aware-routing.md:364	`serve_inference = false` (default; true ⇒ serve `query_pools`, publish the
+query_pools	docs/prds/byzantion/phase-4-fleet-aware-routing.md:391	│   │ /v1/messages                 │    │   ├─ a2a/1: query_pools op ──►   │
+query_pools	docs/prds/byzantion/phase-4-fleet-aware-routing.md:609	> query_pools → `PoolManage`; every pinned refusal arm is
+query_pools	docs/prds/byzantion/phase-4-fleet-aware-routing.md:641	*What lands where:* `proxenos-mesh` — a2a op tag 3 (`query_pools`), the
+query_pools	docs/prds/byzantion/phase-4-fleet-aware-routing.md:653	`query_pools {}` → response `{ origin_device_uuid, views:
+query_pools	docs/prds/byzantion/phase-4-fleet-aware-routing.md:662	audit: coalesced `mesh.a2a_served { op: query_pools }` per (peer, boot);
+query_pools	docs/prds/byzantion/phase-4-fleet-aware-routing.md:929	> query_pools coalescing fold was recalibrated to the actual
+query_pools	docs/prds/byzantion/phase-4-fleet-aware-routing.md:964	`mesh.a2a_served { op: query_pools }` (exactly one per boot).
+query_pools	docs/prds/byzantion/phase-4-fleet-aware-routing.md:1055	> is P2P over a2a (`query_pools`, the `op` vocabulary append): the fleet
+query_pools	docs/prds/byzantion/phase-4-fleet-aware-routing.md:1059	> metadata NEVER transits the coordinator or the directory. `query_pools`
+query_pools	docs/prds/byzantion/phase-4-fleet-aware-routing.md:1110	> (`query_pools`, inference) carry the nil-UUID `on_behalf_of` sentinel —
+query_pools	docs/prds/byzantion/phase-7-windows-seat.md:739	crosses the node boundary in either direction's `query_pools` view
+query_pools	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:5975	PASS [   0.025s] ( 654/2858) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+query_pools	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:5979	test a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row ... ok
+query_pools	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:6271	PASS [   0.277s] ( 686/2858) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+query_pools	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:6275	test a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit ... ok
+query_pools	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:124	`a2a_requested`, `a2a_served`, `query_pools`, `a2a`, `agent/1`, `AGENT_ALPN` and `serve_agent`,
+query_pools	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:38	PASS [   0.043s] (   3/1258) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+query_pools	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:42	test a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row ... ok
+query_pools	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:173	PASS [   0.288s] (  18/1258) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+query_pools	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:177	test a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit ... ok
+query_pools	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:90	PASS [   0.034s] (   3/1258) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+query_pools	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:94	test a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row ... ok
+query_pools	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:351	PASS [   0.287s] (  32/1258) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+query_pools	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:355	test a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit ... ok
+query_pools	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:90	PASS [   0.028s] (  3/991) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+query_pools	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:94	test a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row ... ok
+query_pools	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:369	PASS [   0.277s] ( 34/991) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+query_pools	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:373	test a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit ... ok
+query_pools	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3c.nff.log:43	PASS [   0.048s] ( 39/843) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+query_pools	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3c.nff.log:51	PASS [   0.308s] ( 47/843) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+query_pools	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3d.nff.log:42	PASS [   0.037s] ( 38/843) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+query_pools	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3d.nff.log:52	PASS [   0.309s] ( 48/843) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+query_pools	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3c.nff.log:56	PASS [   0.038s] ( 38/843) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+query_pools	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3c.nff.log:65	PASS [   0.289s] ( 47/843) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+query_pools	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3d.nff.log:57	PASS [   0.041s] ( 39/843) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+query_pools	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3d.nff.log:62	PASS [   0.297s] ( 44/843) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+query_pools	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F1.nff.log:42	PASS [   0.292s] ( 38/843) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+query_pools	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F1.nff.log:43	PASS [   0.041s] ( 39/843) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+query_pools	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F2.nff.log:43	PASS [   0.051s] ( 39/843) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+query_pools	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F2.nff.log:49	PASS [   0.302s] ( 45/843) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+query_pools	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F3.nff.log:42	PASS [   0.032s] ( 38/843) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+query_pools	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F3.nff.log:43	PASS [   0.325s] ( 39/843) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+query_pools	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/X3c.nff.log:56	PASS [   0.031s] ( 38/843) proxenos-daemon::bin/proxd a2a::tests::concurrent_same_peer_query_pools_still_coalesces_to_one_audit_row
+query_pools	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/X3c.nff.log:64	PASS [   0.292s] ( 46/843) proxenos-daemon::bin/proxd a2a::tests::a_second_same_peer_query_pools_is_never_served_ahead_of_the_audit
+query_pools	docs/prds/repo-correctness-hardening.md:521	`JoinSet` (low). **R35 —** `serve_query_pools` inserts into the coalescing set
+query_pools	proto/audit_events.proto:652	// delegation); the kernel-initiated fleet-view puller (op=query_pools,
+query_pools	proto/audit_events.proto:656	// "query_pools".
+query_pools	proto/audit_events.proto:659	string op = 2;                    // query_audit | query_pools (append-only)
+query_pools	proto/audit_events.proto:677	// The op=query_pools arm (byzantion/4.2) is COALESCED: one record per
+query_pools	proto/audit_events.proto:684	string op = 4;                    // query_audit | query_pools (append-only)
+query_pools	proto/audit_events.proto:685	uint32 entries_returned = 5;      // how many entries the query internals returned (0 for query_pools)
+query_pools	proto/audit_events.proto:699	// (op=query_pools) rides ALL-NONE actors BY DESIGN (the mesh.snapshot_*
+query_pools	proto/audit_events.proto:702	// "query_pools".
+query_pools	proto/audit_events.proto:705	string op = 2;                    // query_audit | query_pools (append-only)
+query_pools	proto/audit_events.proto:720	// The op=query_pools arm is COALESCED: one record per (peer, daemon boot) —
+query_pools	proto/audit_events.proto:727	string op = 4;                    // query_audit | query_pools (append-only)
+query_pools	proto/audit_events.proto:728	uint32 entries_returned = 5;      // how many entries the query internals returned (0 for query_pools)
+query_pools	spikes/iroh-mesh/results/M4.4.jsonl:1	{"hypothesis":"M4.4","run_id":"1783621294778121000-10750","host":"dev-mac","iroh_version":"1.0.1","criteria":[{"id":"M4.4.same_root_as_m15","expected":true,"act
+query_pools	spikes/iroh-mesh/src/bin/m34.rs:1126	// byzantion/4.2 grew the a2a response oneof with query_pools; this
+query_pools	spikes/iroh-mesh/src/bin/m34.rs:1127	// closed m34 arm only presents query_audit, so a query_pools reply is
+query_pools	spikes/iroh-mesh/src/bin/m44.rs:1028	/// coalesced `mesh.a2a_served{op:query_pools}` rows are read from the seat
+query_pools	spikes/iroh-mesh/src/bin/m44.rs:1999	// coalesced mesh.a2a_served{op:query_pools} per boot.
+query_pools	spikes/iroh-mesh/src/bin/m44.rs:2009	// exactly ONE query_pools row per polling peer (mac + frigg poll odin; the
+query_pools	spikes/iroh-mesh/src/bin/m44.rs:2016	let query_pools_rows = odin_chain
+query_pools	spikes/iroh-mesh/src/bin/m44.rs:2019	.filter(|(p, _)| p.op == "query_pools")
+query_pools	spikes/iroh-mesh/src/bin/m44.rs:2026	// query_pools; endpoint_url structurally absent), exactly what the PRD
+query_pools	spikes/iroh-mesh/src/bin/m44.rs:2032	.any(|(p, _)| p.op == "query_pools" && p.issuer_device_uuid == "mac");
+query_pools	spikes/iroh-mesh/src/bin/m44.rs:2033	let coalesced = query_pools_rows >= 1
+query_pools	spikes/iroh-mesh/src/bin/m44.rs:2034	&& query_pools_rows == odin_boots * QUERY_POOLS_POLLERS_OF_ODIN
+query_pools	spikes/iroh-mesh/src/bin/m44.rs:2046	"odin_query_pools_served_rows": query_pools_rows,

@@ -285,7 +285,7 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   `AgentForward{[target]}`, at the ONE site every door shares; the presence cap
   is re-checked per REQUEST before any upstream contact, posture-blind.
 - SSH-agent brokering: attribution is the LISTENER's on every local tier and the
-  CONNECTION's on the `proxenos/agent/1` tenant, never a byte or a peer
+  CONNECTION's on the `proxenos/ssh-agent/1` tenant, never a byte or a peer
   credential (VM guest relay adds no authority, absent ⇒ fail-closed; client
   files ride tag 17; HCS refuses typed); no idle deadline by decision.
 - Egress is the only off-box BYTE STREAM (bar the tag-29 agent-forward door):

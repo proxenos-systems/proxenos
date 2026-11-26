@@ -36,7 +36,7 @@ mesh on).
 The supervisor mints the production ALPN namespace
 `proxenos/<service>/<version>` (registry append-only — the crate docs carry
 the table). It always binds `proxenos/presence/1`, and offers
-`proxenos/a2a/1`, `proxenos/inference/1` and `proxenos/coord/1` each IFF its
+`proxenos/stoa/1`, `proxenos/inference/1` and `proxenos/coord/1` each IFF its
 handler (respectively `serve_coordinator`) is configured — fail-closed, so an
 unconfigured service is not merely refused but unreachable.
 `proxenos/ssh/1` follows the same rule: offered IFF an `SshHandler` is

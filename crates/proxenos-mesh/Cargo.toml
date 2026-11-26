@@ -44,7 +44,7 @@ test-registry-count = []
 [dependencies]
 proxenos-ipc = { workspace = true, optional = true }
 proxenos-mesh-cert = { workspace = true, optional = true }
-# byzantion/3.2: the a2a frames embed the existing QueryAuditLog wire shapes
+# byzantion/3.2: the stoa frames embed the existing QueryAuditLog wire shapes
 # (the op payloads are the IPC messages, verbatim — no re-modeling).
 proxenos-proto = { workspace = true, optional = true }
 # 0.18.1: the shared lowercase-hex render (proxenos_types::hex).

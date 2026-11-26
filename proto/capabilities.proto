@@ -244,7 +244,7 @@ message AgentBrokeringGrant {
 // =============================================================================
 
 // Authority for a forwarding SSH-agent door to reach the named key-holding
-// seats over `proxenos/agent/1`. Each entry is a canonical lowercase
+// seats over `proxenos/ssh-agent/1`. Each entry is a canonical lowercase
 // hyphenated device uuid, decoded exactly as `SshDialGrant`'s. An empty set
 // is the lattice bottom (forwards nowhere). This scopes WHICH SEAT may be
 // forwarded to, never which keys: every key the target seat covers for this

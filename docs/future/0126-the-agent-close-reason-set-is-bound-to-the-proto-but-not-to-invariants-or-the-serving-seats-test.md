@@ -20,7 +20,7 @@ door_closed`. It is written down in FOUR places:
 1. the proto's own reason comment (`audit_events.proto`) — the wire-side record;
 2. `AGENT_CLOSED_REASONS` in the daemon — the code-side record;
 3. the enumeration in `docs/architecture/invariants.md`'s `agent.*` bullet;
-4. a test-local `const REASONS` in `crates/proxenos-daemon/src/mesh_agent/tests.rs`
+4. a test-local `const REASONS` in `crates/proxenos-daemon/src/mesh_ssh_agent/tests.rs`
    (the key-holding seat's served-close test), which lists the FOUR reasons
    that seat can author.
 

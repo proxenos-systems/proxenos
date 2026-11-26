@@ -14,7 +14,7 @@
 > verified against the tree at `21c4cf69`.
 > **Related:** [gortyn/phase-4 PRD](../prds/gortyn/phase-4-mesh-agent-forwarding.md)
 > (P4-45), `crates/proxenos-sandbox/src/agent.rs` (`AGENT_DRIVEN_LIMIT`),
-> `crates/proxenos-mesh/src/agent.rs` (`AGENT_PEER_STREAM_LIMIT`).
+> `crates/proxenos-mesh/src/ssh_agent.rs` (`AGENT_PEER_STREAM_LIMIT`).
 
 ## What it is not
 
@@ -80,7 +80,7 @@ with no local explanation, and that WARN on the dialing seat carrying
 `reason = peer_stream_limit`. The DIALING seat's `agent.request` row records
 the same reason. The key-holding seat writes NO audit row for this refusal:
 the over-bound stream is refused in the mesh layer's accept loop before any
-handler exists for it (`crates/proxenos-mesh/src/agent.rs`, `refuse_open`), so
+handler exists for it (`crates/proxenos-mesh/src/ssh_agent.rs`, `refuse_open`), so
 its only trace there is a `mesh` WARN, `agent stream over the per-peer bound;
 refusing peer_stream_limit`, naming the peer's endpoint (hex) and the cap.
 There is therefore no row to join on the correlation id. Join the dialing

@@ -1,0 +1,931 @@
+# T13v prose sweep: the class of every hit in prose-sweep-hits.txt, in the same order (path:line repeated).
+# Each class is assigned by a rule in sweep.py, from the path, and for live files from the line's text.
+# A class beginning 'stoa:' credits stoa (commits 1-5) and is given only to a line that stoa's diff from the base adds
+# (rr-stoa-sweep-2). No hit is classed wrong and filed. Hits at the base that no longer appear were changed by stoa.
+#
+#  343  left: run record (results/)
+#  254  left: closed PRD/phase record
+#   66  left: spike code as its runs recorded it
+#   56  left: query_pools is the unchanged op string
+#   39  left: the owed item's own text
+#   23  stoa: states the move, retirement or refusal
+#   18  left: a filed future item (names the channel as filed)
+#   14  left: names real A2A (the reserved purpose)
+#   13  left: an accepted ADR as ratified
+#   10  stoa: an approved forward note (rr-stoa-batch4-2, rr-stoa-batch4-3)
+#   10  left: closed record (plan v3 N7.2)
+#    8  left: history clause or text as written before the retirement
+#    8  left: invariants' byzantion/3.2 history clause (left as written)
+#    8  left: rulings ledger (immutable)
+#    8  left: another owed item's text
+#    6  stoa: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)
+#    4  left: the release-readiness PRD's wave record
+#    4  left: a retired kind's registration, kept (rr-stoa-audit-wording-1)
+#    3  stoa: changelog fragment
+#    3  left: history narrative
+#    2  stoa: the retired kinds stay registered (rr-stoa-audit-wording-1)
+#    2  left: released changelog
+#
+class	path:line
+stoa: changelog fragment	changelog.d/mesh-fleet-operations-move-to-stoa.md:4
+left: names real A2A (the reserved purpose)	crates/proxenos-capabilities/src/grant.rs:423
+left: names real A2A (the reserved purpose)	crates/proxenos-capabilities/src/grant.rs:432
+left: history clause or text as written before the retirement	crates/proxenos-daemon/src/stoa.rs:821
+left: history clause or text as written before the retirement	crates/proxenos-daemon/src/stoa.rs:1103
+left: history clause or text as written before the retirement	crates/proxenos-mesh/README.md:24
+stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/lib.rs:45
+stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/lib.rs:49
+stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/lib.rs:274
+stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/stoa.rs:6
+stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/supervisor.rs:10794
+stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/supervisor.rs:10801
+stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/supervisor.rs:10806
+stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/supervisor.rs:11134
+left: names real A2A (the reserved purpose)	docs/architecture/capabilities.md:6
+left: invariants' byzantion/3.2 history clause (left as written)	docs/architecture/invariants.md:100
+stoa: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)	docs/architecture/invariants.md:179
+stoa: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)	docs/architecture/invariants.md:4799
+stoa: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)	docs/architecture/invariants.md:4803
+stoa: states the move, retirement or refusal	docs/architecture/invariants.md:4861
+left: invariants' byzantion/3.2 history clause (left as written)	docs/architecture/invariants.md:4873
+left: invariants' byzantion/3.2 history clause (left as written)	docs/architecture/invariants.md:4874
+stoa: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)	docs/architecture/invariants.md:4881
+stoa: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)	docs/architecture/invariants.md:4882
+stoa: an approved forward note (rr-stoa-batch4-2, rr-stoa-batch4-3)	docs/decisions/0017-fleet-inference-data-plane.md:20
+stoa: an approved forward note (rr-stoa-batch4-2, rr-stoa-batch4-3)	docs/decisions/0017-fleet-inference-data-plane.md:21
+stoa: an approved forward note (rr-stoa-batch4-2, rr-stoa-batch4-3)	docs/decisions/0017-fleet-inference-data-plane.md:23
+left: an accepted ADR as ratified	docs/decisions/0017-fleet-inference-data-plane.md:32
+left: an accepted ADR as ratified	docs/decisions/0017-fleet-inference-data-plane.md:42
+left: an accepted ADR as ratified	docs/decisions/0017-fleet-inference-data-plane.md:46
+left: an accepted ADR as ratified	docs/decisions/0017-fleet-inference-data-plane.md:59
+left: an accepted ADR as ratified	docs/decisions/0020-embedded-coordinator-serving-in-proxd.md:55
+left: an accepted ADR as ratified	docs/decisions/0020-embedded-coordinator-serving-in-proxd.md:106
+left: an accepted ADR as ratified	docs/decisions/0020-embedded-coordinator-serving-in-proxd.md:118
+left: an accepted ADR as ratified	docs/decisions/0030-device-identity-returns-to-uuid.md:421
+left: an accepted ADR as ratified	docs/decisions/0032-continuous-capabilities.md:212
+left: an accepted ADR as ratified	docs/decisions/0033-off-box-audit-attestation.md:175
+left: rulings ledger (immutable)	docs/decisions/pending/docs-lane-h.md:8
+left: rulings ledger (immutable)	docs/decisions/pending/docs-lane-h.md:28
+left: rulings ledger (immutable)	docs/decisions/pending/docs-lane-h.md:29
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:6
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:25
+left: closed PRD/phase record	docs/foundation/phase-2-capability-system.md:10
+left: names real A2A (the reserved purpose)	docs/foundation/phase-2-capability-system.md:39
+left: closed PRD/phase record	docs/foundation/phase-2-capability-system.md:155
+left: names real A2A (the reserved purpose)	docs/foundation/phase-2-capability-system.md:157
+left: names real A2A (the reserved purpose)	docs/foundation/phase-2-capability-system.md:164
+left: closed PRD/phase record	docs/foundation/phase-2-capability-system.md:778
+left: closed PRD/phase record	docs/foundation/phase-2-summary.md:55
+left: names real A2A (the reserved purpose)	docs/foundation/phase-3-credential-broker.md:5
+left: names real A2A (the reserved purpose)	docs/foundation/phase-4-sandboxing-substrate.md:5
+left: names real A2A (the reserved purpose)	docs/future/0022-cross-host-capability-token.md:31
+left: names real A2A (the reserved purpose)	docs/future/0022-cross-host-capability-token.md:85
+left: a filed future item (names the channel as filed)	docs/future/0022-cross-host-capability-token.md:93
+left: a filed future item (names the channel as filed)	docs/future/0055-iroh-endpoint-hook-completion.md:137
+left: a filed future item (names the channel as filed)	docs/future/0060-attenuation-empty-ports-are-read-two-ways.md:102
+left: a filed future item (names the channel as filed)	docs/future/0060-attenuation-empty-ports-are-read-two-ways.md:103
+left: a filed future item (names the channel as filed)	docs/future/0075-durable-seat-device-uuid-artifact.md:93
+left: a filed future item (names the channel as filed)	docs/future/0075-durable-seat-device-uuid-artifact.md:97
+left: a filed future item (names the channel as filed)	docs/future/0075-durable-seat-device-uuid-artifact.md:118
+left: a filed future item (names the channel as filed)	docs/future/0120-membership-is-time-blind-between-snapshot-installs.md:55
+left: a filed future item (names the channel as filed)	docs/future/0121-iroh-upstream-path-open-spin-and-relay-token-refresh.md:271
+left: a filed future item (names the channel as filed)	docs/future/0194-a-restarting-backend-answers-404-not-503.md:36
+left: a filed future item (names the channel as filed)	docs/future/0271-an-unelevated-windows-seat-cannot-read-the-ssh-host-public-keys.md:42
+left: names real A2A (the reserved purpose)	docs/history/founding-readme.md:5
+left: names real A2A (the reserved purpose)	docs/history/founding-readme.md:38
+left: names real A2A (the reserved purpose)	docs/history/founding-readme.md:54
+left: names real A2A (the reserved purpose)	docs/history/founding-readme.md:151
+left: history narrative	docs/history/founding-readme.md:179
+stoa: an approved forward note (rr-stoa-batch4-2, rr-stoa-batch4-3)	docs/prds/byzantion/README.md:25
+left: closed PRD/phase record	docs/prds/byzantion/README.md:83
+left: closed PRD/phase record	docs/prds/byzantion/README.md:96
+stoa: an approved forward note (rr-stoa-batch4-2, rr-stoa-batch4-3)	docs/prds/byzantion/phase-1-mesh-transport.md:55
+left: closed PRD/phase record	docs/prds/byzantion/phase-1-mesh-transport.md:606
+left: closed PRD/phase record	docs/prds/byzantion/phase-1-mesh-transport.md:610
+left: closed PRD/phase record	docs/prds/byzantion/phase-1-mesh-transport.md:611
+left: closed PRD/phase record	docs/prds/byzantion/phase-1-mesh-transport.md:616
+left: closed PRD/phase record	docs/prds/byzantion/phase-1-mesh-transport.md:617
+left: closed PRD/phase record	docs/prds/byzantion/phase-1-mesh-transport.md:768
+left: closed PRD/phase record	docs/prds/byzantion/phase-1-mesh-transport.md:770
+left: closed PRD/phase record	docs/prds/byzantion/phase-1-mesh-transport.md:795
+left: closed PRD/phase record	docs/prds/byzantion/phase-10-audit-findings.md:512
+left: closed PRD/phase record	docs/prds/byzantion/phase-10-billing-and-subscription.md:1387
+stoa: an approved forward note (rr-stoa-batch4-2, rr-stoa-batch4-3)	docs/prds/byzantion/phase-2-fleet-coordination.md:36
+left: closed PRD/phase record	docs/prds/byzantion/phase-2-fleet-coordination.md:93
+left: closed PRD/phase record	docs/prds/byzantion/phase-2-fleet-coordination.md:97
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:29
+stoa: an approved forward note (rr-stoa-batch4-2, rr-stoa-batch4-3)	docs/prds/byzantion/phase-3-cross-machine-identity.md:44
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:75
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:102
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:120
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:141
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:223
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:236
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:260
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:264
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:286
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:297
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:340
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:363
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:366
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:403
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:480
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:491
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:492
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:529
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:533
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:537
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:549
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:550
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:552
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:553
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:589
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:590
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:608
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:750
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:770
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:811
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:819
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:822
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:832
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:883
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:884
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:902
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:926
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:928
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:962
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:37
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:38
+stoa: an approved forward note (rr-stoa-batch4-2, rr-stoa-batch4-3)	docs/prds/byzantion/phase-4-fleet-aware-routing.md:50
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:80
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:102
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:150
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:204
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:206
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:209
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:210
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:215
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:221
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:259
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:351
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:391
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:446
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:631
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:636
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:641
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:648
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:801
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:850
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:876
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:1055
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:1240
+left: closed PRD/phase record	docs/prds/byzantion/phase-5-fleet-discovery-and-embedded-coordinator.md:20
+left: closed PRD/phase record	docs/prds/byzantion/phase-5-fleet-discovery-and-embedded-coordinator.md:421
+left: closed PRD/phase record	docs/prds/byzantion/phase-5-fleet-discovery-and-embedded-coordinator.md:543
+left: closed PRD/phase record	docs/prds/byzantion/phase-5-fleet-discovery-and-embedded-coordinator.md:853
+left: closed PRD/phase record	docs/prds/byzantion/phase-5-fleet-discovery-and-embedded-coordinator.md:1359
+left: closed PRD/phase record	docs/prds/byzantion/phase-6-fleet-ui-and-relay-selection.md:319
+left: closed PRD/phase record	docs/prds/byzantion/phase-6-fleet-ui-and-relay-selection.md:451
+left: closed PRD/phase record	docs/prds/byzantion/phase-6-fleet-ui-and-relay-selection.md:1150
+left: closed PRD/phase record	docs/prds/byzantion/phase-7-windows-seat.md:101
+left: closed PRD/phase record	docs/prds/byzantion/phase-7-windows-seat.md:663
+left: closed PRD/phase record	docs/prds/byzantion/phase-7-windows-seat.md:697
+left: closed PRD/phase record	docs/prds/byzantion/phase-7-windows-seat.md:898
+left: run record (results/)	docs/prds/byzantion/results/M10.6.jsonl:1
+left: run record (results/)	docs/prds/byzantion/results/transcripts/M10.6-lan-only-live-seat.log:21
+left: run record (results/)	docs/prds/byzantion/results/transcripts/M10.6-mesh-full.log:13
+left: closed PRD/phase record	docs/prds/gortyn/phase-1-capability-grant-model.md:535
+left: closed PRD/phase record	docs/prds/gortyn/phase-1-capability-grant-model.md:609
+left: closed PRD/phase record	docs/prds/gortyn/phase-1-capability-grant-model.md:628
+left: closed PRD/phase record	docs/prds/gortyn/phase-1-capability-grant-model.md:629
+left: closed PRD/phase record	docs/prds/gortyn/phase-1-capability-grant-model.md:636
+left: closed PRD/phase record	docs/prds/gortyn/phase-1-code-security-review.md:32
+left: closed PRD/phase record	docs/prds/gortyn/phase-1-code-security-review.md:272
+left: closed PRD/phase record	docs/prds/gortyn/phase-1-transition-ceremony-runbook.md:72
+left: closed PRD/phase record	docs/prds/gortyn/phase-1-transition-ceremony-runbook.md:394
+left: closed PRD/phase record	docs/prds/gortyn/phase-2-ssh-stream-bridge.md:526
+left: closed PRD/phase record	docs/prds/gortyn/phase-3-ssh-agent-brokering.md:1754
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:1249
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:1518
+left: closed PRD/phase record	docs/prds/gortyn/phase-6-touch-approval.md:3193
+left: closed PRD/phase record	docs/prds/gortyn/phase-6-touch-approval.md:4511
+left: run record (results/)	docs/prds/gortyn/results/M1.1-b4.jsonl:1
+left: run record (results/)	docs/prds/gortyn/results/M2.4-real-fleet.md:283
+left: run record (results/)	docs/prds/gortyn/results/M2.4-real-fleet.md:348
+left: run record (results/)	docs/prds/gortyn/results/M2.4-real-fleet.md:452
+left: run record (results/)	docs/prds/gortyn/results/M4.6-pins.md:90
+left: run record (results/)	docs/prds/gortyn/results/hermes-daily.md:59
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:8
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:10
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:18
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:26
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:36
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:39
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:49
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:59
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:67
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:69
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:75
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:81
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:87
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:89
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:95
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:102
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:118
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:120
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:138
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:155
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:172
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:176
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:194
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:210
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:228
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g5-mesh-log-odin-dev.txt:230
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g6-detach-mesh-log-x.txt:12
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-g6-detach-mesh-log-x.txt:34
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-manifest-7d72e465.sha256:299
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-manifest-7d72e465.sha256:459
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-manifest-7d72e465.sha256:601
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-manifest-7d72e465.sha256:1298
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:5975
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:5979
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:6017
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:6021
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:6035
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:6039
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:6044
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:6048
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:6271
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:6275
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:8070
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:8074
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:11434
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:11438
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:11443
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:11447
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:11452
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:11456
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:13351
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:13355
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.0-mjolnir.txt:531
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.0-mjolnir.txt:535
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.0-mjolnir.txt:537
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.4-mjolnir.txt:55
+left: run record (results/)	docs/prds/gortyn/results/transcripts/hermes-daily-s0-d3-odin-recount.txt:10
+left: run record (results/)	docs/prds/gortyn/results/transcripts/hermes-daily-s0-d3-odin-recount.txt:11
+left: closed PRD/phase record	docs/prds/gortyn/threat-model-review.md:49
+left: the release-readiness PRD's wave record	docs/prds/release-readiness/README.md:3362
+left: the release-readiness PRD's wave record	docs/prds/release-readiness/README.md:3410
+left: the release-readiness PRD's wave record	docs/prds/release-readiness/README.md:3416
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:1
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:18
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:25
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:28
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:57
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:66
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:72
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:76
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:89
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:112
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:123
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:124
+left: another owed item's text	docs/prds/release-readiness/owed/t13/12-a-pre-move-ssh-connection-wedges-new-dials.md:30
+left: another owed item's text	docs/prds/release-readiness/owed/t13/89-a-mesh-seat-serves-its-audit-log-to-any-member-on-that-members-own-grant.md:31
+left: another owed item's text	docs/prds/release-readiness/owed/t13/89-a-mesh-seat-serves-its-audit-log-to-any-member-on-that-members-own-grant.md:38
+left: another owed item's text	docs/prds/release-readiness/owed/t13/README.md:212
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:38
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:42
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:47
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:51
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:56
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:60
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:74
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:78
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:173
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:177
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:407
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:411
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:90
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:94
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:108
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:112
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:117
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:121
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:126
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:130
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:351
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:355
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:4119
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:4123
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:90
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:94
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:99
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:103
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:117
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:121
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:126
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:130
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:369
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:373
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:972
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:976
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/A1-alias-still-names-the-door.patch:26
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/A1-alias-still-names-the-door.patch:27
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D1-door-through-a-non-rs-include.patch:25
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D1-door-through-a-non-rs-include.patch:26
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D2-door-through-an-include-outside-src.patch:25
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D2-door-through-an-include-outside-src.patch:26
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D3e-door-reexported-by-the-endpoint-itself.patch:25
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D3e-door-reexported-by-the-endpoint-itself.patch:26
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D4-door-hidden-by-a-cr-string.patch:26
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D4-door-hidden-by-a-cr-string.patch:27
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D5-door-in-a-file-outside-crates.patch:25
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D5-door-in-a-file-outside-crates.patch:26
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D6-macro-assembles-the-identifier.patch:49
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D6-macro-assembles-the-identifier.patch:50
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D6b-build-script-writes-the-name.patch:41
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D6b-build-script-writes-the-name.patch:42
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D7-door-in-a-directory-named-target.patch:25
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/D7-door-in-a-directory-named-target.patch:26
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/X3b2-mesh-handler-calls-the-hidden-door.patch:13
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/X3b2o-wrapper-calls-the-hidden-door.patch:25
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/03b2672b/splices/X3b2o-wrapper-calls-the-hidden-door.patch:26
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3c.nff.log:43
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3c.nff.log:44
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3c.nff.log:45
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3c.nff.log:47
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3c.nff.log:51
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3c.nff.log:431
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3d.nff.log:42
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3d.nff.log:43
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3d.nff.log:46
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3d.nff.log:48
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3d.nff.log:52
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3d.nff.log:432
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/splices/X3b2-mesh-handler-calls-the-hidden-door.patch:13
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/bed061ec/splices/A1-alias-still-names-the-door.patch:14
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/bed061ec/splices/A1-alias-still-names-the-door.patch:15
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/bed061ec/splices/D1-door-through-a-non-rs-include.patch:13
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/bed061ec/splices/D2-door-through-an-include-outside-src.patch:13
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/bed061ec/splices/D3-door-through-an-endpoint-reexport.patch:13
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/bed061ec/splices/D4-door-hidden-by-a-cr-string.patch:14
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/bed061ec/splices/D4-door-hidden-by-a-cr-string.patch:15
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/bed061ec/splices/X3b2-mesh-handler-calls-the-hidden-door.patch:13
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3c.nff.log:56
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3c.nff.log:58
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3c.nff.log:59
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3c.nff.log:61
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3c.nff.log:65
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3c.nff.log:446
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3d.nff.log:57
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3d.nff.log:58
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3d.nff.log:59
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3d.nff.log:61
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3d.nff.log:62
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3d.nff.log:446
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-alias-of-the-deleted-door.patch:12
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-alias-of-the-deleted-door.patch:13
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-include-non-rs.patch:11
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-include-non-rs.patch:12
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-macro-assembled.patch:38
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-macro-assembled.patch:39
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-outside-crates.patch:11
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-outside-crates.patch:12
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-private-module-path.patch:12
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-private-module-path.patch:13
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-target-dir.patch:11
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-target-dir.patch:12
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-use-of-serve-consumer.patch:12
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/CF-use-of-serve-consumer.patch:13
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/X9-mesh-handler-takes-the-axum-door.patch:58
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/splices/X9-mesh-handler-takes-the-axum-door.patch:59
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F1.nff.log:42
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F1.nff.log:43
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F1.nff.log:44
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F1.nff.log:45
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F1.nff.log:47
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F1.nff.log:406
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F2.nff.log:43
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F2.nff.log:44
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F2.nff.log:45
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F2.nff.log:47
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F2.nff.log:49
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F2.nff.log:53
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F3.nff.log:41
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F3.nff.log:42
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F3.nff.log:43
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F3.nff.log:44
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F3.nff.log:45
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F3.nff.log:47
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/X3c.nff.log:56
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/X3c.nff.log:57
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/X3c.nff.log:62
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/X3c.nff.log:63
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/X3c.nff.log:64
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/X3c.nff.log:68
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13s/odin/treecheck/odin-list.txt:430
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13s/odin/treecheck/odin-list.txt:654
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13s/odin/treecheck/odin-list.txt:827
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13s/odin/treecheck/odin-list.txt:1770
+left: history narrative	docs/release-engineering-followups.md:666
+left: history narrative	docs/spikes/context-delta-spec-draft.md:110
+left: history clause or text as written before the retirement	proto/audit_events.proto:650
+stoa: states the move, retirement or refusal	proto/audit_events.proto:734
+left: spike code as its runs recorded it	spikes/iroh-mesh/Cargo.toml:184
+left: spike code as its runs recorded it	spikes/iroh-mesh/Cargo.toml:243
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m34.rs:9
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m34.rs:495
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m34.rs:511
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m34.rs:1107
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m34.rs:1114
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m34.rs:1117
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m34.rs:1118
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m34.rs:1126
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m34.rs:1134
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m34.rs:1166
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m34.rs:1167
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:13
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:64
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:69
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:71
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:73
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:1042
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:1053
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:1055
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:1074
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:1080
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:1113
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:1134
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:1164
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:1165
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:1171
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:1184
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:1187
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:1188
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:1698
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:1702
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:1714
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:1877
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:1888
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/m74.rs:24
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/m74.rs:28
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/m74.rs:114
+left: closed record (plan v3 N7.2)	tools/gortyn-m24/README.md:21
+left: closed record (plan v3 N7.2)	tools/gortyn-m24/g6-real-pair.mjs:106
+left: closed record (plan v3 N7.2)	tools/gortyn-m24/g6-real-pair.mjs:495
+left: history clause or text as written before the retirement	crates/proxenos-audit/src/lib.rs:443
+left: a retired kind's registration, kept (rr-stoa-audit-wording-1)	crates/proxenos-audit/src/lib.rs:456
+stoa: the retired kinds stay registered (rr-stoa-audit-wording-1)	crates/proxenos-audit/src/lib.rs:2278
+left: invariants' byzantion/3.2 history clause (left as written)	docs/architecture/invariants.md:99
+left: invariants' byzantion/3.2 history clause (left as written)	docs/architecture/invariants.md:100
+stoa: states the move, retirement or refusal	docs/architecture/invariants.md:180
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:253
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:341
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:509
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:575
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:582
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:707
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:755
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:833
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:234
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:347
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:669
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M3.4-thor-audit.jsonl:283
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M3.4-thor-audit.jsonl:284
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-x-w2-audit.jsonl:117
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-x-w2-audit.jsonl:118
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M6.5/audit-span-mac-dev.jsonl:707
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M6.5/audit-span-mac-dev.jsonl:2033
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M6.5/audit-span-mac-dev.jsonl:2932
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M6.5/audit-span-mac-dev.jsonl:7838
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M6.5/audit-span-mac-dev.jsonl:9357
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M6.5/audit-span-mac-dev.jsonl:10009
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M6.5/quiet-seat/list-20261006T025703Z.txt:42
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M6.5/quiet-seat/list-20261006T180152Z.txt:52
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:121
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:134
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:161
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:184
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:200
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:281
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:335
+left: run record (results/)	docs/prds/gortyn/results/transcripts/hermes-daily-s4-events.txt:67
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:47
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:57
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:73
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:124
+left: a retired kind's registration, kept (rr-stoa-audit-wording-1)	proto/audit_events.proto:641
+stoa: states the move, retirement or refusal	proto/audit_events.proto:692
+left: run record (results/)	spikes/iroh-mesh/results/M3.4.jsonl:1
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m34.rs:1391
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m34.rs:1747
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m44.rs:1768
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m55.rs:2539
+left: history clause or text as written before the retirement	crates/proxenos-audit/src/lib.rs:444
+left: a retired kind's registration, kept (rr-stoa-audit-wording-1)	crates/proxenos-audit/src/lib.rs:459
+left: history clause or text as written before the retirement	crates/proxenos-audit/src/lib.rs:472
+stoa: the retired kinds stay registered (rr-stoa-audit-wording-1)	crates/proxenos-audit/src/lib.rs:2283
+left: invariants' byzantion/3.2 history clause (left as written)	docs/architecture/invariants.md:99
+left: invariants' byzantion/3.2 history clause (left as written)	docs/architecture/invariants.md:101
+left: invariants' byzantion/3.2 history clause (left as written)	docs/architecture/invariants.md:107
+stoa: states the move, retirement or refusal	docs/architecture/invariants.md:180
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:255
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:300
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:566
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:583
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:754
+left: closed PRD/phase record	docs/prds/byzantion/phase-3-cross-machine-identity.md:834
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:231
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:341
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:347
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:662
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:964
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M3.4-odin-audit.jsonl:34
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-x-w2-audit.jsonl:136
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-harvest-odin-dev.jsonl:424
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:122
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:162
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:185
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:282
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:48
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:57
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:67
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:75
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:124
+left: another owed item's text	docs/prds/release-readiness/owed/t13/85-no-outside-testers-mesh-while-a-company-machine-can-hold-its-coordinators-capability-key.md:46
+left: another owed item's text	docs/prds/release-readiness/owed/t13/89-a-mesh-seat-serves-its-audit-log-to-any-member-on-that-members-own-grant.md:47
+left: another owed item's text	docs/prds/release-readiness/owed/t13/89-a-mesh-seat-serves-its-audit-log-to-any-member-on-that-members-own-grant.md:53
+left: a retired kind's registration, kept (rr-stoa-audit-wording-1)	proto/audit_events.proto:662
+stoa: states the move, retirement or refusal	proto/audit_events.proto:710
+left: history clause or text as written before the retirement	proto/audit_events.proto:758
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m34.rs:1387
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m34.rs:1745
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m34.rs:1782
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m34.rs:1790
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m34.rs:1830
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m44.rs:1028
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m44.rs:1742
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m44.rs:1999
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m55.rs:2540
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:1366
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m74.rs:1377
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:19
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:57
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:62
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:66
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:69
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:123
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:25
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:57
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:63
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:123
+left: released changelog	CHANGELOG.md:62
+stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/lib.rs:48
+stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/lib.rs:50
+stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/supervisor.rs:10805
+stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/supervisor.rs:10809
+stoa: states the move, retirement or refusal	crates/proxenos-mesh/src/supervisor.rs:11134
+stoa: states the move, retirement or refusal	crates/proxenos-mesh/tests/vectors/ssh-agent/README.md:3
+stoa: states the move, retirement or refusal	docs/architecture/invariants.md:4808
+stoa: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)	docs/architecture/invariants.md:4865
+left: an accepted ADR as ratified	docs/decisions/0031-agent-durable-principal.md:147
+left: an accepted ADR as ratified	docs/decisions/0035-organization-root-of-trust.md:194
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:4
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:20
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:25
+left: a filed future item (names the channel as filed)	docs/future/0065-fleet-pane-display-names.md:31
+left: a filed future item (names the channel as filed)	docs/future/0120-membership-is-time-blind-between-snapshot-installs.md:28
+left: a filed future item (names the channel as filed)	docs/future/0134-the-agent-dial-leg-is-a-copy-of-the-ssh-dial-leg.md:21
+left: a filed future item (names the channel as filed)	docs/future/0256-an-unmodified-cli-in-a-sandbox-cannot-use-a-brokered-credential.md:128
+stoa: an approved forward note (rr-stoa-batch4-2, rr-stoa-batch4-3)	docs/prds/gortyn/README.md:43
+left: closed PRD/phase record	docs/prds/gortyn/README.md:146
+left: closed PRD/phase record	docs/prds/gortyn/README.md:246
+left: closed PRD/phase record	docs/prds/gortyn/README.md:318
+left: closed PRD/phase record	docs/prds/gortyn/phase-1-a3-cut-review-brief.md:139
+left: closed PRD/phase record	docs/prds/gortyn/phase-1-a3-cut-review.md:336
+left: closed PRD/phase record	docs/prds/gortyn/phase-1-capability-grant-model.md:787
+left: closed PRD/phase record	docs/prds/gortyn/phase-1-grant-arming-runbook.md:310
+left: closed PRD/phase record	docs/prds/gortyn/phase-2-ssh-stream-bridge.md:304
+left: closed PRD/phase record	docs/prds/gortyn/phase-3-ssh-agent-brokering.md:67
+left: closed PRD/phase record	docs/prds/gortyn/phase-3-ssh-agent-brokering.md:1595
+left: closed PRD/phase record	docs/prds/gortyn/phase-3-ssh-agent-brokering.md:1604
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:85
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:132
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:222
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:801
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:965
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:1241
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:3858
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4179
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4367
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4447
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4455
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4519
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4614
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-threat-model-review.md:5
+left: closed PRD/phase record	docs/prds/gortyn/phase-6-touch-approval.md:77
+left: closed PRD/phase record	docs/prds/gortyn/phase-6-touch-approval.md:245
+left: closed PRD/phase record	docs/prds/gortyn/phase-6-touch-approval.md:2543
+left: closed PRD/phase record	docs/prds/gortyn/phase-6-touch-approval.md:4513
+left: closed PRD/phase record	docs/prds/gortyn/phase-6-touch-approval.md:4551
+left: closed PRD/phase record	docs/prds/gortyn/phase-7-yubikey-approval.md:474
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:41
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:48
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:62
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:105
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:401
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:475
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:812
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:835
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:894
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:1196
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:1432
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:1618
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:1690
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:2018
+left: run record (results/)	docs/prds/gortyn/results/M4.5.jsonl:1
+left: run record (results/)	docs/prds/gortyn/results/M8.2.jsonl:1
+left: run record (results/)	docs/prds/gortyn/results/evidence-registry.json:31
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.5-mjolnir.txt:97
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.5-mjolnir.txt:218
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.5-mjolnir.txt:226
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-demo-typescript.txt:3
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-demo-typescript.txt:23
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-demo.cast:2
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-demo.cast:6
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-odin-dev-preserve-review.txt:72
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-odin-dev-preserve-review.txt:101
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.5/scripts/l3-install.ps1:6
+left: the release-readiness PRD's wave record	docs/prds/release-readiness/README.md:1065
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:39
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:108
+left: another owed item's text	docs/prds/release-readiness/owed/t13/23-the-agent-dial-leg-keeps-the-cached-connection-wedge.md:21
+left: closed record (plan v3 N7.2)	docs/versioning.md:154
+left: closed record (plan v3 N7.2)	docs/versioning.md:162
+left: closed record (plan v3 N7.2)	tools/gortyn-m46/demo-extract.mjs:10
+left: closed record (plan v3 N7.2)	tools/gortyn-m46/demo.sh:8
+left: closed record (plan v3 N7.2)	tools/gortyn-m46/demo.sh:115
+left: closed record (plan v3 N7.2)	tools/gortyn-m46/demo.sh:316
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:965
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:1141
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:1164
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:1240
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:3846
+left: run record (results/)	docs/prds/gortyn/results/M4.5.jsonl:1
+left: run record (results/)	docs/prds/gortyn/results/M4.6-pins.md:88
+left: run record (results/)	docs/prds/gortyn/results/M4.6-pins.md:89
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:63
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:124
+left: released changelog	CHANGELOG.md:62
+stoa: changelog fragment	changelog.d/mesh-ssh-agent-forwarding-renamed.md:4
+stoa: changelog fragment	changelog.d/mesh-ssh-agent-forwarding-renamed.md:5
+stoa: states the move, retirement or refusal	crates/proxenos-daemon/src/config.rs:1506
+stoa: states the move, retirement or refusal	crates/proxenos-daemon/src/config.rs:1519
+left: an accepted ADR as ratified	docs/decisions/0035-organization-root-of-trust.md:194
+left: a filed future item (names the channel as filed)	docs/future/0140-phase-4-close-texts-carry-sub-obligations-without-a-recorded-discrimination.md:46
+left: a filed future item (names the channel as filed)	docs/future/0140-phase-4-close-texts-carry-sub-obligations-without-a-recorded-discrimination.md:48
+left: a filed future item (names the channel as filed)	docs/future/0319-the-no-grant-set-warning-fires-before-the-first-poll.md:12
+stoa: an approved forward note (rr-stoa-batch4-2, rr-stoa-batch4-3)	docs/prds/gortyn/README.md:43
+left: closed PRD/phase record	docs/prds/gortyn/phase-1-grant-arming-runbook.md:46
+left: closed PRD/phase record	docs/prds/gortyn/phase-1-grant-arming-runbook.md:172
+left: closed PRD/phase record	docs/prds/gortyn/phase-1-grant-arming-runbook.md:174
+left: closed PRD/phase record	docs/prds/gortyn/phase-1-grant-arming-runbook.md:244
+left: closed PRD/phase record	docs/prds/gortyn/phase-1-grant-arming-runbook.md:274
+left: closed PRD/phase record	docs/prds/gortyn/phase-1-grant-arming-runbook.md:283
+left: closed PRD/phase record	docs/prds/gortyn/phase-1-grant-arming-runbook.md:289
+left: closed PRD/phase record	docs/prds/gortyn/phase-1-grant-arming-runbook.md:291
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:30
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:140
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:552
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:1058
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:1142
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:2028
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:2059
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:2493
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:2498
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:3773
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:3776
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:3843
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:3850
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:3853
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:3857
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4453
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4501
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4519
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4524
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4533
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4601
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4603
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:4722
+left: closed PRD/phase record	docs/prds/gortyn/phase-4-threat-model-review.md:80
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-code-security-review.md:126
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-code-security-review.md:151
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-code-security-review.md:386
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:239
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:392
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:419
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:432
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:475
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:823
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:824
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:825
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:876
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:891
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:914
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:917
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:1484
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:1668
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:1687
+left: closed PRD/phase record	docs/prds/gortyn/phase-8-windows-fleet-ssh.md:1691
+left: run record (results/)	docs/prds/gortyn/results/M4-fleet-ops.md:26
+left: run record (results/)	docs/prds/gortyn/results/M4-fleet-ops.md:267
+left: run record (results/)	docs/prds/gortyn/results/M4.2.jsonl:1
+left: run record (results/)	docs/prds/gortyn/results/M4.5.jsonl:1
+left: run record (results/)	docs/prds/gortyn/results/M4.6-pins.md:59
+left: run record (results/)	docs/prds/gortyn/results/M4.6-pins.md:63
+left: run record (results/)	docs/prds/gortyn/results/M4.6-pins.md:78
+left: run record (results/)	docs/prds/gortyn/results/M4.6-pins.md:293
+left: run record (results/)	docs/prds/gortyn/results/M4.6-pins.md:295
+left: run record (results/)	docs/prds/gortyn/results/M4.6-pins.md:296
+left: run record (results/)	docs/prds/gortyn/results/M4.6-real-fleet.md:59
+left: run record (results/)	docs/prds/gortyn/results/M4.6-real-fleet.md:77
+left: run record (results/)	docs/prds/gortyn/results/M4.6-real-fleet.md:90
+left: run record (results/)	docs/prds/gortyn/results/M8-fleet-ops.md:138
+left: run record (results/)	docs/prds/gortyn/results/M8.2.jsonl:1
+left: run record (results/)	docs/prds/gortyn/results/M8.3.jsonl:1
+left: run record (results/)	docs/prds/gortyn/results/M8.5-real-fleet.md:74
+left: run record (results/)	docs/prds/gortyn/results/M8.5-real-fleet.md:80
+left: run record (results/)	docs/prds/gortyn/results/M8.5-real-fleet.md:150
+left: run record (results/)	docs/prds/gortyn/results/M8.5-real-fleet.md:167
+left: run record (results/)	docs/prds/gortyn/results/M8.x-pins.md:79
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4-ops-closing-checks.txt:2
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.5-mjolnir.txt:91
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.5-mjolnir.txt:97
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.5-mjolnir.txt:217
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.5-mjolnir.txt:225
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-ceremony-b-cleanup-k-revert.txt:4
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-mac-dev-preserve-review.txt:1
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-mac-dev-preserve-review.txt:47
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-mac-dev-preserve-review.txt:51
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-mac-dev-preserve-review.txt:55
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-odin-dev-preserve-review.txt:1
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-odin-dev-preserve-review.txt:77
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-odin-dev-preserve-review.txt:93
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-odin-dev-preserve-review.txt:96
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-odin-dev-preserve-review.txt:97
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M4.6-odin-dev-preserve-review.txt:98
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8-ops/e31/ruling-31.md:12
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8-ops/e31/ruling-31.md:24
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.2-mjolnir.txt:57
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.2-mjolnir.txt:81
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.2-mjolnir.txt:89
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.2-mjolnir.txt:92
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:9
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:97
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:98
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:99
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.3-mjolnir.txt:206
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.5/l3-01-install-mjolnir.txt:5
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.5/l3-01-install-mjolnir.txt:7
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.5/l3-01-install-mjolnir.txt:11
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.5/l3-02-macdev-serve-on.txt:5
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.5/l3-02-macdev-serve-on.txt:10
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.5/l3-02-macdev-serve-on.txt:12
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.5/l3-06-closeout.txt:1
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.5/l3-06-closeout.txt:2
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.5/l3-06-closeout.txt:8
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.5/scripts/l3-install.ps1:6
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.5/scripts/l3-install.ps1:33
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.5/scripts/l3-install.ps1:60
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.5/scripts/l3-install.ps1:73
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.5/scripts/macdev-serve.sh:3
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.5/scripts/macdev-serve.sh:12
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.5/scripts/macdev-serve.sh:19
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M8.5/scripts/macdev-serve.sh:33
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:40
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:105
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:124
+left: closed record (plan v3 N7.2)	docs/versioning.md:162
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/config.rs:231
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/fleet.rs:11
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/fleet.rs:21
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/fleet.rs:45
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/main.rs:1833
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/main.rs:1844
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:60
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:64
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:72
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:219
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:293
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:336
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:667
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:866
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:915
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:1001
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:1009
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:1020
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:1056
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:1064
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:1072
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:1309
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:1464
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:1564
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:1600
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:1605
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:1761
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:1966
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:1974
+left: query_pools is the unchanged op string	crates/proxenos-daemon/src/stoa.rs:1981
+left: query_pools is the unchanged op string	crates/proxenos-kernel/src/dispatch/grants.rs:42
+left: query_pools is the unchanged op string	crates/proxenos-kernel/src/stoa.rs:38
+left: query_pools is the unchanged op string	crates/proxenos-kernel/src/stoa.rs:244
+left: query_pools is the unchanged op string	crates/proxenos-mesh-cert/src/envelope.rs:73
+left: query_pools is the unchanged op string	crates/proxenos-mesh/src/lib.rs:275
+left: query_pools is the unchanged op string	crates/proxenos-pools/src/codec.rs:63
+left: query_pools is the unchanged op string	crates/proxenos-pools/src/codec.rs:97
+left: query_pools is the unchanged op string	crates/proxenos-pools/src/types.rs:482
+left: query_pools is the unchanged op string	docs/architecture/invariants.md:4762
+left: query_pools is the unchanged op string	docs/architecture/invariants.md:4767
+left: query_pools is the unchanged op string	docs/architecture/invariants.md:5687
+left: query_pools is the unchanged op string	docs/architecture/invariants.md:5894
+left: query_pools is the unchanged op string	docs/future/0075-durable-seat-device-uuid-artifact.md:93
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:102
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:144
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:231
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:234
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:275
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:308
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:346
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:348
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:352
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:364
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:391
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:609
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:641
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:653
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:662
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:929
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:964
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:1055
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:1059
+left: closed PRD/phase record	docs/prds/byzantion/phase-4-fleet-aware-routing.md:1110
+left: closed PRD/phase record	docs/prds/byzantion/phase-7-windows-seat.md:739
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:5975
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:5979
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:6271
+left: run record (results/)	docs/prds/gortyn/results/transcripts/M5.4-remote-linux-nextest.log:6275
+left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:124
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:38
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:42
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:173
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a-2/suites.log:177
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:90
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:94
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:351
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/BunBump/odin/out-ad9a6a9a/suites.log:355
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:90
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:94
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:369
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/EmudhraGuest/odin/suites.log:373
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3c.nff.log:43
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3c.nff.log:51
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3d.nff.log:42
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/0c2afa3e/macdev/X3d.nff.log:52
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3c.nff.log:56
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3c.nff.log:65
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3d.nff.log:57
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/eb66ce11/macdev/X3d.nff.log:62
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F1.nff.log:42
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F1.nff.log:43
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F2.nff.log:43
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F2.nff.log:49
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F3.nff.log:42
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/F3.nff.log:43
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/X3c.nff.log:56
+left: run record (results/)	docs/prds/release-readiness/results/transcripts/T13h/f5c251c0/macdev/X3c.nff.log:64
+left: query_pools is the unchanged op string	docs/prds/repo-correctness-hardening.md:521
+left: query_pools is the unchanged op string	proto/audit_events.proto:652
+left: query_pools is the unchanged op string	proto/audit_events.proto:656
+left: query_pools is the unchanged op string	proto/audit_events.proto:659
+left: query_pools is the unchanged op string	proto/audit_events.proto:677
+left: query_pools is the unchanged op string	proto/audit_events.proto:684
+left: query_pools is the unchanged op string	proto/audit_events.proto:685
+left: query_pools is the unchanged op string	proto/audit_events.proto:699
+left: query_pools is the unchanged op string	proto/audit_events.proto:702
+left: query_pools is the unchanged op string	proto/audit_events.proto:705
+left: query_pools is the unchanged op string	proto/audit_events.proto:720
+left: query_pools is the unchanged op string	proto/audit_events.proto:727
+left: query_pools is the unchanged op string	proto/audit_events.proto:728
+left: run record (results/)	spikes/iroh-mesh/results/M4.4.jsonl:1
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m34.rs:1126
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m34.rs:1127
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m44.rs:1028
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m44.rs:1999
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m44.rs:2009
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m44.rs:2016
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m44.rs:2019
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m44.rs:2026
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m44.rs:2032
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m44.rs:2033
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m44.rs:2034
+left: spike code as its runs recorded it	spikes/iroh-mesh/src/bin/m44.rs:2046

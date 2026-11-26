@@ -24,7 +24,7 @@ machine.
   `owed/release-readiness/t13/83`). That text treats the membership as transport admission only.
 - **A member that holds a capability key can sign its own request envelope.** A serving seat checks
   that the issuer is a member and that the grant wrapped in the envelope covers the operation
-  (`crates/proxenos-daemon/src/a2a.rs:149-173`; clause 5, `crates/proxenos-kernel/src/a2a.rs:13-19`).
+  (`crates/proxenos-daemon/src/stoa.rs:149-173`; clause 5, `crates/proxenos-kernel/src/stoa.rs:13-19`).
   The operations this reaches include a seat's audit-log read, its pool read, and local inference on
   a seat that serves it. So the coordinator is "transport admission only" exactly when nobody holds a
   capability secret for it. Read from the code, and RUN on mac-dev against a real proxd by the
@@ -36,7 +36,7 @@ machine.
   from an endpoint the seat admits as a member; the seat tears down any other
   (`crates/proxenos-mesh/src/supervisor.rs:3176-3187`). The envelope's issuer is not tied to the
   connecting peer (`crates/proxenos-mesh-cert/src/envelope.rs:409-414`: no presenter argument;
-  `crates/proxenos-daemon/src/a2a.rs:135-153`: the peer is used only for a deny's attribution). The coordinator's transport key lives on the relay, so the relay operator has
+  `crates/proxenos-daemon/src/stoa.rs:135-153`: the peer is used only for a deny's attribution). The coordinator's transport key lives on the relay, so the relay operator has
   such an endpoint. The exposure is therefore the company, or whoever compromises the relay,
   holding the coordinator's capability secret. Grant enforcement on or off makes no difference to
   the audit-log read: the spike ran it with enforcement off AND on, the latter with NO grant set
@@ -45,7 +45,7 @@ machine.
   connection (`owed/release-readiness/t13/89`).
 - **Such a read is recorded, not prevented.** Each served audit read appends `mesh.a2a_served` to
   the serving seat's own chain, fail-closed, naming the issuer device and endpoint
-  (`crates/proxenos-daemon/src/a2a.rs:247-275`). That is a detection fact, not a protection.
+  (`crates/proxenos-daemon/src/stoa.rs:247-275`). That is a detection fact, not a protection.
 - **The assisted path does not guarantee that today.** `mesh-root compose-request --new <petname>`
   takes exactly one of `--mint` (it generates the new member's keys into `--artifacts` on the
   composing machine) or `--adopt` (the keys must already be there); either way the secrets sit on
