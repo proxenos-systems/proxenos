@@ -142,9 +142,10 @@ pub const COORDINATOR_CAP_WHEN_ABSENT: CapSetting = CapSetting::Off(OffWord::Off
 /// What an ABSENT `door_per_source_live_conns` means: on at 4
 /// (rr-door-cap-default-1). Computed, not measured: a quarter of the door's
 /// box-wide bound of 16 live connections ([`crate::door::DoorBounds`]),
-/// where a join holds one connection for at most about 17 s (the 10 s read
-/// and 5 s answer deadlines, then up to 2 s waiting for the submitter to
-/// close).
+/// where a join holds one connection for about 17 s of the door's own
+/// deadlines (the 10 s read and 5 s answer deadlines, then up to 2 s
+/// waiting for the submitter to close), plus its handshake and the door's
+/// decision, which the door's deadlines do not cover.
 pub const DOOR_CAP_WHEN_ABSENT: CapSetting =
     CapSetting::Share(std::num::NonZeroUsize::new(4).unwrap());
 

@@ -90,8 +90,11 @@ door_per_source_live_conns = 4   # the door's; absent means 4
 ```
 
 - **`door_per_source_live_conns`**: absent means 4, a quarter of the door's
-  box-wide bound of 16 live connections (a join holds one for at most about
-  15 s).
+  box-wide bound of 16 live connections (a join holds one for about 17 s of
+  the door's own deadlines: the 10 s read and 5 s answer deadlines, then up
+  to 2 s waiting for the submitter to close; plus its handshake and the
+  door's decision, which the door's deadlines do not cover). A cap turned on
+  by a re-read counts only the connections accepted after it.
 - **`coordinator_per_source_live_conns`**: its absent value is not yet
   chosen; see `COORDINATOR_CAP_WHEN_ABSENT` in `src/config.rs`. Until it is,
   an absent key leaves the coordinator uncapped. Set it only with a measured
