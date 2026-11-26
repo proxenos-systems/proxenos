@@ -479,15 +479,16 @@ fn write_record(
         // checks is someone else's.
         {
             if let Err(e) = (seams.link)(&paths.record_temp, &paths.record) {
-                let _ = std::fs::remove_file(&paths.record_temp);
-                if e.kind() == std::io::ErrorKind::AlreadyExists {
-                    bail!(
+                let err = if e.kind() == std::io::ErrorKind::AlreadyExists {
+                    anyhow::anyhow!(
                         "{} appeared after this join's checks (another program wrote it); it was \
                          not replaced. If it is not needed, move it away, then join again",
                         paths.record.display()
-                    );
-                }
-                return Err(no_link(e, &paths.record_temp, &paths.record));
+                    )
+                } else {
+                    no_link(e, &paths.record_temp, &paths.record)
+                };
+                return Err(remove_after_failure(&paths.record_temp, err));
             }
             std::fs::remove_file(&paths.record_temp)
                 .with_context(|| format!("remove {}", paths.record_temp.display()))?;
@@ -512,10 +513,25 @@ fn write_new(path: &Path, bytes: &[u8], seams: &mut Seams<'_>) -> Result<()> {
     // Closed before anything else touches it: on Windows the creating handle
     // shares nothing, not even with this process's own by-name calls.
     drop(file);
-    if written.is_err() {
-        let _ = std::fs::remove_file(path);
+    written.map_err(|e| {
+        remove_after_failure(
+            path,
+            anyhow::Error::new(e).context(format!("write {}", path.display())),
+        )
+    })
+}
+
+/// Remove `path`, a temp this join created, after the step that failed with
+/// `err`. A failed removal is never dropped: the person is told the file was
+/// left and to delete it, and the failed step stays the cause underneath.
+fn remove_after_failure(path: &Path, err: anyhow::Error) -> anyhow::Error {
+    match std::fs::remove_file(path) {
+        Ok(()) => err,
+        Err(e) => err.context(format!(
+            "{} was left, since removing it failed ({e}); delete it by hand",
+            path.display()
+        )),
     }
-    written.with_context(|| format!("write {}", path.display()))
 }
 
 /// The real write: all of `bytes`, then a sync.
