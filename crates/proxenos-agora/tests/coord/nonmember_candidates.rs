@@ -1,99 +1,174 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! Does a seat's address-candidate advertisement reach an endpoint it then
-//! refuses at admission? (The relay QAD plan's M1a, owed
-//! release-readiness/t8/09.)
+//! Does a seat's address-candidate advertisement reach an endpoint it does
+//! not admit? (The relay QAD plan's M1a, owed release-readiness/t8/09; the
+//! fix is owed release-readiness/t8/11, the remainder t8/13.)
 //!
-//! A seat refuses a non-member in iroh's `after_handshake` hook
-//! (`proxenos_ipc::AdmissionHook`, close code 1). iroh 1.4.1 registers an
-//! accepted connection with its socket BEFORE that hook runs, and the
-//! registration queues the seat's local candidates on the connection as noq
-//! ADD_ADDRESS frames. Whether a queued frame leaves before the refusal's
-//! CONNECTION_CLOSE is a scheduling order inside iroh; this test measures it.
+//! A seat admits a peer in iroh's `after_handshake` hook
+//! (`proxenos_ipc::AdmissionHook`, close code 1). iroh registers an accepted
+//! connection with its socket BEFORE that hook runs, and the registration
+//! queues the seat's local candidates on the connection as noq ADD_ADDRESS
+//! frames, so a dialer the hook then refuses can receive them first. The
+//! seat's accept loop now leaves a dial unanswered when the relay that
+//! carries it attributes it to a non-member (`proxenos_ipc`'s
+//! `early_admission`): that dialer never completes a handshake, so it gets
+//! no frame at all. A direct dial carries no endpoint id before the
+//! handshake, so it still reaches the hook and can still receive them.
 //!
-//! What it measures, exactly: the number of ADD_ADDRESS frames the dialer's
-//! connection counted (`Connection::stats().frame_rx.add_address`) by the
-//! time the seat's refusal closed it. A frame carries one candidate address;
-//! the count says candidates were advertised, not which addresses. The seat
-//! is the product's own bind (`proxenos_mesh::endpoint::bind_endpoint`,
-//! loopback socket), behind an in-process relay that admits everyone — one of
-//! the paths the leak can use (a relay both endpoints can use). The dialers are
-//! raw iroh endpoints with no IP transport, so every packet rides the relay.
+//! What the frame arms measure: the number of ADD_ADDRESS frames the
+//! dialer's connection counted (`Connection::stats().frame_rx.add_address`)
+//! by the time the seat's refusal closed it. A frame carries one candidate;
+//! the count says candidates were advertised, not which. iroh gives a dialer
+//! no read of the addresses themselves, so the direct arm also prints, per
+//! dial, the seat's advertised direct addresses at that moment by class
+//! (`class_of`): counts only, never an address. The seat is the product's
+//! own bind (`proxenos_mesh::endpoint::bind_endpoint`) with `loopback_only`,
+//! which puts its IPv4 socket on loopback but leaves iroh's IPv6 socket on
+//! every interface (`bind_addr` restricts one address family), so on a host
+//! with IPv6 addresses the seat also advertises those. It sits behind an
+//! in-process relay that admits everyone.
 //!
-//! The member arm is the instrument's control: an admitted connection must
-//! count at least one ADD_ADDRESS frame, or a zero from the refused arm
-//! would mean nothing.
-//!
-//! The refused arm pins that the leak EXISTS: every refused dial must end
-//! with the admission refusal (code 1), and at least one of the 10 must
-//! have counted a candidate frame. It fails if the order changes so that no
-//! candidate reaches a refused dialer, which is the change to re-measure.
-//! The order is a race: measured 2026-11-21 on one macOS arm64 machine, 297
-//! of 300 refused dials (30 runs of this test) counted one frame and 3
-//! counted none. That rate is a dated fact, not asserted; a stricter floor
-//! would pin one scheduler's rate instead of the leak.
+//! - The relay non-member arm pins that the relay-carried leak is closed:
+//!   every one of ten concurrent relay-only dials is still pending at the
+//!   test's deadline, with no connection and no answer.
+//! - The direct non-member arm pins that the direct-dial leak still EXISTS
+//!   (t8/13): every dial ends with the admission refusal (code 1), either
+//!   after the dialer's own handshake completed or during it (the seat's
+//!   close can win that race, and a dial that ends that way has no
+//!   connection to count), and at least one of the ten counted a candidate
+//!   frame. It fails if no candidate reaches a refused direct dialer, which
+//!   is the change to re-measure. The rate is a dated fact in the record, not
+//!   asserted: a stricter floor would pin one scheduler's rate.
+//! - The two member arms (relay and direct) are the instrument's controls:
+//!   an admitted connection must count at least one ADD_ADDRESS frame, or a
+//!   zero from a refused arm would mean nothing.
+//! - The prober arm pins what the silence does NOT hide (t8/15): the seat's
+//!   QUIC stack, below proxd, answers a wrong-version packet statelessly,
+//!   relay-carried too, so a prober on the seat's relay learns it is online.
+//!   A red there after an iroh or noq update is a result to record, not a
+//!   regression to fix here. Its control: a well-formed-looking Initial with a
+//!   garbage payload draws no answer.
 
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use iroh::endpoint::{ConnectionError, RelayMode};
-use iroh::{Endpoint, EndpointAddr, RelayMap, RelayUrl, SecretKey};
-use iroh_relay::server::{RelayConfig, Server, ServerConfig};
-use proxenos_ipc::{IrohTransport, MeshTransport};
+use futures_util::{SinkExt, StreamExt};
+use iroh::endpoint::{ConnectError, ConnectingError, ConnectionError, RelayMode};
+use iroh::{Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey};
+use iroh_relay::client::ClientBuilder;
+use iroh_relay::protos::relay::{ClientToRelayMsg, Datagrams, RelayToClientMsg};
+use iroh_relay::server::Server;
+use iroh_relay::tls::CaTlsConfig;
+use proxenos_ipc::MeshTransport;
 use proxenos_mesh::endpoint::{RelayAuth, bind_endpoint};
 use proxenos_mesh_cert::MeshRoot;
 
+use super::local_twin::await_relay_connected;
+use super::relay_liveness::{endpoint as relay_only_endpoint, relay};
 use super::{PATIENCE, secret, set_from, snapshot_bytes};
 
 const SEAT_ALPN: &[u8] = proxenos_mesh::PRESENCE_ALPN;
 const REFUSED_DIALS: u8 = 10;
-
-async fn relay() -> (Server, RelayUrl) {
-    let mut config = ServerConfig::default();
-    config.relay = Some(RelayConfig::new(
-        "127.0.0.1:0"
-            .parse::<std::net::SocketAddr>()
-            .expect("loopback"),
-    ));
-    let server = Server::spawn(config).await.expect("relay spawns");
-    let addr = server.http_addr().expect("plain-HTTP listener bound");
-    let url: RelayUrl = format!("http://{addr}").parse().expect("relay url");
-    (server, url)
-}
-
-/// Relay-only: no IP transport, so the dialer's packets ride the relay.
-async fn dialer(key: SecretKey, url: &RelayUrl) -> Endpoint {
-    Endpoint::builder(iroh::endpoint::presets::Minimal)
-        .secret_key(key)
-        .relay_mode(RelayMode::Custom(RelayMap::from_iter([url.clone()])))
-        .clear_ip_transports()
-        .bind()
-        .await
-        .expect("dialer binds")
-}
-
-async fn await_relay_connected(seat: &IrohTransport) {
-    tokio::time::timeout(PATIENCE, async {
-        while !seat.home_relay_status().iter().any(|(_, up, _)| *up) {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("the seat should reach the relay");
-}
+/// How long the prober listens for the seat's answer.
+const PROBE_WINDOW: Duration = Duration::from_secs(3);
 
 /// The seat behind its relay, and what a dialer needs to reach it.
 struct Rig {
     _relay: Server,
     _dir: tempfile::TempDir,
     url: RelayUrl,
-    seat_addr: EndpointAddr,
+    seat_id: EndpointId,
+    seat_endpoint: Endpoint,
+    /// The seat's loopback IPv4 socket, for the direct arms.
+    seat_direct: SocketAddr,
     member: SecretKey,
 }
 
+impl Rig {
+    fn via_relay(&self) -> EndpointAddr {
+        EndpointAddr::new(self.seat_id).with_relay_url(self.url.clone())
+    }
+
+    fn direct(&self) -> EndpointAddr {
+        EndpointAddr::new(self.seat_id).with_ip_addr(self.seat_direct)
+    }
+
+    /// The seat's advertised direct addresses right now, counted by class.
+    fn advertised_classes(&self) -> String {
+        let mut counts = [0usize; CLASS_NAMES.len()];
+        for addr in self.seat_endpoint.addr().ip_addrs() {
+            counts[class_of(addr.ip()) as usize] += 1;
+        }
+        CLASS_NAMES
+            .iter()
+            .zip(counts)
+            .map(|(name, n)| format!("{name} {n}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+#[derive(Clone, Copy)]
+enum AddrClass {
+    Loopback,
+    LinkLocal,
+    Private,
+    Shared,
+    Unspecified,
+    Other,
+    Public,
+}
+
+const CLASS_NAMES: [&str; 7] = [
+    "loopback",
+    "link-local",
+    "private",
+    "shared",
+    "unspecified",
+    "other non-global",
+    "public",
+];
+
+/// Private is RFC 1918 and IPv6 unique-local; shared is the RFC 6598
+/// shared address space; other non-global is multicast, broadcast and the
+/// documentation ranges.
+/// An IPv4-mapped IPv6 address is classed as its IPv4 address.
+fn class_of(ip: IpAddr) -> AddrClass {
+    let ip = match ip {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
+        v4 => v4,
+    };
+    match ip {
+        IpAddr::V4(v4) if v4.is_unspecified() => AddrClass::Unspecified,
+        IpAddr::V4(v4) if v4.is_loopback() => AddrClass::Loopback,
+        IpAddr::V4(v4) if v4.is_link_local() => AddrClass::LinkLocal,
+        IpAddr::V4(v4) if v4.is_private() => AddrClass::Private,
+        IpAddr::V4(v4) if v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64 => {
+            AddrClass::Shared
+        }
+        IpAddr::V4(v4) if v4.is_multicast() || v4.is_broadcast() || v4.is_documentation() => {
+            AddrClass::Other
+        }
+        IpAddr::V6(v6) if v6.is_unspecified() => AddrClass::Unspecified,
+        IpAddr::V6(v6) if v6.is_loopback() => AddrClass::Loopback,
+        IpAddr::V6(v6) if v6.is_unicast_link_local() => AddrClass::LinkLocal,
+        IpAddr::V6(v6) if v6.is_unique_local() => AddrClass::Private,
+        IpAddr::V6(v6)
+            if v6.is_multicast() || v6.segments()[0] == 0x2001 && v6.segments()[1] == 0x0db8 =>
+        {
+            AddrClass::Other
+        }
+        _ => AddrClass::Public,
+    }
+}
+
 async fn rig() -> Rig {
-    let (relay, url) = relay().await;
+    let relay = relay("127.0.0.1:0".parse().expect("loopback"), None).await;
+    let url: RelayUrl = format!("http://{}", relay.http_addr().expect("plain-HTTP listener"))
+        .parse()
+        .expect("relay url");
     let dir = tempfile::tempdir().expect("tempdir");
     let root = MeshRoot::generate();
     let seat_key = proxenos_mesh::load_or_create_transport_key(&dir.path().join("transport.key"))
@@ -120,16 +195,19 @@ async fn rig() -> Rig {
         vec![SEAT_ALPN.to_vec()],
         &[url.to_string()],
         authorized,
-        true,  // loopback_only: the seat's candidates are loopback addresses
+        true,  // loopback_only: IPv4 on loopback; IPv6 is not confined (module doc)
         false, // lan_discovery: a broadcasting test is a polluting test
-        RelayAuth {
-            token: None,
-            managed_suffixes: &[],
-        },
+        RelayAuth::NONE,
     )
     .await
     .expect("seat binds");
     await_relay_connected(&seat).await;
+    let seat_endpoint = seat.endpoint();
+    let seat_direct = seat
+        .bound_sockets()
+        .into_iter()
+        .find(SocketAddr::is_ipv4)
+        .expect("the seat binds a loopback IPv4 socket");
     // Admitted connections are held so a member's stays open.
     tokio::spawn(async move {
         let mut held = Vec::new();
@@ -137,29 +215,32 @@ async fn rig() -> Rig {
             held.push(conn);
         }
     });
-    let seat_addr =
-        EndpointAddr::new(iroh::PublicKey::from_bytes(&seat_key.endpoint_id()).expect("seat id"))
-            .with_relay_url(url.clone());
     Rig {
         _relay: relay,
         _dir: dir,
         url,
-        seat_addr,
+        seat_id: iroh::PublicKey::from_bytes(&seat_key.endpoint_id()).expect("seat id"),
+        seat_endpoint,
+        seat_direct,
         member,
     }
 }
 
-/// The instrument's control: an admitted connection counts the seat's
-/// ADD_ADDRESS frames, so the seat in this rig has candidates to advertise.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn an_admitted_dialer_counts_the_seats_candidate_frames() {
-    let rig = rig().await;
-    let ep = dialer(rig.member.clone(), &rig.url).await;
-    let conn = tokio::time::timeout(PATIENCE, ep.connect(rig.seat_addr.clone(), SEAT_ALPN))
+/// Direct only: no relay, a loopback socket.
+async fn direct_dialer(key: SecretKey) -> Endpoint {
+    Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .secret_key(key)
+        .relay_mode(RelayMode::Disabled)
+        .bind_addr((std::net::Ipv4Addr::LOCALHOST, 0))
+        .expect("loopback bind address")
+        .bind()
         .await
-        .expect("member dial in time")
-        .expect("member admitted");
-    let frames = tokio::time::timeout(PATIENCE, async {
+        .expect("direct dialer binds")
+}
+
+/// Wait until an admitted connection counts a candidate frame.
+async fn candidate_frames(conn: &iroh::endpoint::Connection, arm: &str) -> u64 {
+    tokio::time::timeout(PATIENCE, async {
         loop {
             let n = conn.stats().frame_rx.add_address;
             if n > 0 {
@@ -169,37 +250,224 @@ async fn an_admitted_dialer_counts_the_seats_candidate_frames() {
         }
     })
     .await
-    .expect("an admitted connection must count the seat's ADD_ADDRESS frames");
-    eprintln!("member: {frames} ADD_ADDRESS frame(s)");
+    .unwrap_or_else(|_| {
+        panic!("{arm}: an admitted connection must count the seat's ADD_ADDRESS frames")
+    })
 }
 
-/// The measured arm (see the module doc): each non-member is refused with
-/// code 1; count the candidate frames it received by then.
+fn is_refusal(err: &ConnectionError) -> bool {
+    matches!(err, ConnectionError::ApplicationClosed(close) if u64::from(close.error_code) == 1)
+}
+
+/// Control: an admitted relay dial counts the seat's candidate frames.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_refused_dialer_counts_the_seats_candidate_frames() {
+async fn an_admitted_relay_dialer_counts_the_seats_candidate_frames() {
+    let rig = rig().await;
+    let ep = relay_only_endpoint(0x52, &rig.url).await;
+    let conn = tokio::time::timeout(PATIENCE, ep.connect(rig.via_relay(), SEAT_ALPN))
+        .await
+        .expect("member dial in time")
+        .expect("member admitted over the relay");
+    let frames = candidate_frames(&conn, "relay member").await;
+    eprintln!("relay member: {frames} ADD_ADDRESS frame(s)");
+}
+
+/// Control: an admitted direct dial counts the seat's candidate frames.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_admitted_direct_dialer_counts_the_seats_candidate_frames() {
+    let rig = rig().await;
+    let ep = direct_dialer(rig.member.clone()).await;
+    let conn = tokio::time::timeout(PATIENCE, ep.connect(rig.direct(), SEAT_ALPN))
+        .await
+        .expect("member dial in time")
+        .expect("member admitted directly");
+    let frames = candidate_frames(&conn, "direct member").await;
+    eprintln!("direct member: {frames} ADD_ADDRESS frame(s)");
+}
+
+/// The relay-carried leak is closed: a non-member's relay dial is never
+/// answered, so it is still pending at the deadline (the dialer's own idle
+/// timeout is longer). The ten dials run at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_relay_dialer_the_seat_does_not_admit_is_left_unanswered() {
+    let rig = rig().await;
+    let mut dials = tokio::task::JoinSet::new();
+    for i in 0..REFUSED_DIALS {
+        let ep = relay_only_endpoint(0x60 + i, &rig.url).await;
+        let addr = rig.via_relay();
+        dials.spawn(async move {
+            let outcome = tokio::time::timeout(PATIENCE, ep.connect(addr, SEAT_ALPN)).await;
+            ep.close().await;
+            (i, outcome)
+        });
+    }
+    while let Some(joined) = dials.join_next().await {
+        let (i, outcome) = joined.expect("dial task");
+        match outcome {
+            Err(_elapsed) => {}
+            Ok(Ok(_)) => panic!(
+                "relay dial {i}: a non-member completed a handshake with the seat, so it \
+                 could receive the seat's candidates: the relay-carried refusal is not in place"
+            ),
+            Ok(Err(err)) => panic!(
+                "relay dial {i}: the seat answered a non-member ({err}) instead of leaving \
+                 the dial unanswered"
+            ),
+        }
+    }
+    eprintln!("relay non-member dials: {REFUSED_DIALS} of {REFUSED_DIALS} pending at the deadline");
+}
+
+/// The direct-dial remainder (t8/13): each non-member is refused with code 1,
+/// after or during its own handshake; count the candidate frames it received.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames() {
     let rig = rig().await;
     let mut per_dial = Vec::new();
     for i in 0..REFUSED_DIALS {
-        let ep = dialer(secret(0x60 + i), &rig.url).await;
-        let conn = tokio::time::timeout(PATIENCE, ep.connect(rig.seat_addr.clone(), SEAT_ALPN))
+        let classes = rig.advertised_classes();
+        let ep = direct_dialer(secret(0x70 + i)).await;
+        let outcome = tokio::time::timeout(PATIENCE, ep.connect(rig.direct(), SEAT_ALPN))
             .await
-            .expect("non-member dial in time")
-            .expect("the dialer's own handshake completes before the seat's refusal");
-        let cause = tokio::time::timeout(PATIENCE, conn.closed())
-            .await
-            .expect("the refusal arrives");
-        match &cause {
-            ConnectionError::ApplicationClosed(close) => {
-                assert_eq!(u64::from(close.error_code), 1, "admission refusal code")
+            .unwrap_or_else(|_| panic!("direct dial {i}: no answer in time"));
+        let (frames, ended) = match outcome {
+            Ok(conn) => {
+                let cause = tokio::time::timeout(PATIENCE, conn.closed())
+                    .await
+                    .unwrap_or_else(|_| panic!("direct dial {i}: the refusal never arrived"));
+                assert!(
+                    is_refusal(&cause),
+                    "direct dial {i}: expected the admission refusal, got {cause:?}"
+                );
+                (conn.stats().frame_rx.add_address, "after")
             }
-            other => panic!("dial {i}: expected the admission refusal, got {other:?}"),
-        }
-        per_dial.push(conn.stats().frame_rx.add_address);
+            Err(ConnectError::Connecting {
+                source: ConnectingError::ConnectionError { source, .. },
+                ..
+            })
+            | Err(ConnectError::Connection { source, .. })
+                if is_refusal(&source) =>
+            {
+                (0, "during")
+            }
+            Err(other) => panic!("direct dial {i}: expected the admission refusal, got {other:?}"),
+        };
+        eprintln!(
+            "direct refused dial {i}: {frames} ADD_ADDRESS frame(s), refused {ended} its \
+             handshake; the seat advertised: {classes}"
+        );
+        per_dial.push(frames);
         ep.close().await;
     }
-    eprintln!("refused dials: ADD_ADDRESS frames per dial {per_dial:?}");
+    eprintln!("direct refused dials: ADD_ADDRESS frames per dial {per_dial:?}");
     assert!(
         per_dial.iter().any(|&frames| frames >= 1),
-        "no refused dial counted a candidate frame ({per_dial:?}): the order changed; re-measure"
+        "no refused direct dial counted a candidate frame ({per_dial:?}): the order changed; \
+         re-measure"
+    );
+}
+
+/// What a stranger on the seat's relay gets back for one raw datagram.
+async fn probe_answers(rig: &Rig, packet: &[u8]) -> Vec<Vec<u8>> {
+    let tls = CaTlsConfig::default()
+        .client_config(Arc::new(rustls::crypto::ring::default_provider()))
+        .expect("client TLS config");
+    let mut prober = ClientBuilder::new(
+        rig.url.clone(),
+        secret(0x44),
+        iroh::dns::DnsResolver::builder().build(),
+    )
+    .tls_client_config(tls)
+    .connect()
+    .await
+    .expect("the prober reaches the relay");
+    prober
+        .send(ClientToRelayMsg::Datagrams {
+            dst_endpoint_id: rig.seat_id,
+            datagrams: Datagrams::from(packet),
+        })
+        .await
+        .expect("the relay takes the datagram");
+    let mut answers = Vec::new();
+    let deadline = tokio::time::Instant::now() + PROBE_WINDOW;
+    while let Ok(Some(Ok(msg))) = tokio::time::timeout_at(deadline, prober.next()).await {
+        if let RelayToClientMsg::Datagrams {
+            remote_endpoint_id,
+            datagrams,
+        } = msg
+            && remote_endpoint_id == rig.seat_id
+        {
+            answers.push(datagrams.contents.to_vec());
+        }
+    }
+    answers
+}
+
+/// The wrong-version probe's version: unsupported by noq.
+const PROBE_VERSION: u32 = 0x1a2a_3a4a;
+
+/// A long header with `version` and 8-byte connection ids, zero-padded to
+/// 1200 bytes.
+fn wrong_version_probe(version: u32) -> Vec<u8> {
+    let mut p = vec![0xC0];
+    p.extend_from_slice(&version.to_be_bytes());
+    p.push(8);
+    p.extend_from_slice(&[0xAA; 8]);
+    p.push(8);
+    p.extend_from_slice(&[0xBB; 8]);
+    p.resize(1200, 0);
+    p
+}
+
+/// A v1 Initial with 8-byte connection ids and a garbage payload: it passes
+/// noq's early checks and reaches the accept loop.
+fn garbage_initial() -> Vec<u8> {
+    let mut p = vec![0xC3];
+    p.extend_from_slice(&1u32.to_be_bytes());
+    p.push(8);
+    p.extend_from_slice(&[0xEE; 8]);
+    p.push(8);
+    p.extend_from_slice(&[0xFF; 8]);
+    p.push(0); // token length
+    let rest = 1200 - (p.len() + 2);
+    p.extend_from_slice(&(0x4000u16 | rest as u16).to_be_bytes()); // 2-byte varint length
+    p.resize(1200, 0x5A);
+    p
+}
+
+/// The prober residual (t8/15): a wrong-version packet through the relay
+/// draws the seat's Version Negotiation, from below proxd's accept loop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_wrong_version_probe_through_the_relay_draws_a_version_negotiation() {
+    let rig = rig().await;
+    let answers = probe_answers(&rig, &wrong_version_probe(PROBE_VERSION)).await;
+    assert_eq!(
+        answers.len(),
+        1,
+        "one answer from the seat to a wrong-version probe; a change here is a result for \
+         t8/15, not a regression"
+    );
+    let answer = &answers[0];
+    assert!(
+        answer.len() >= 5 && answer[0] & 0x80 != 0 && answer[1..5] == [0, 0, 0, 0],
+        "the answer is a Version Negotiation (long header, version 0), {} bytes",
+        answer.len()
+    );
+    eprintln!(
+        "wrong-version probe: one Version Negotiation of {} bytes",
+        answer.len()
+    );
+}
+
+/// The prober arm's control: a v1 Initial with a garbage payload reaches the
+/// accept loop as a non-member's relay dial and draws nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_garbage_initial_through_the_relay_draws_no_answer() {
+    let rig = rig().await;
+    let answers = probe_answers(&rig, &garbage_initial()).await;
+    assert!(
+        answers.is_empty(),
+        "a garbage Initial drew {} answer(s): the prober arm cannot tell an answer from silence",
+        answers.len()
     );
 }

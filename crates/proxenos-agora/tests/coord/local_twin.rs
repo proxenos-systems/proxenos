@@ -287,7 +287,7 @@ fn seat_id(dir: &Path, name: &str) -> [u8; 32] {
 }
 
 /// Poll until the seat reports a live relay connection.
-async fn await_relay_connected(transport: &IrohTransport) {
+pub(crate) async fn await_relay_connected(transport: &IrohTransport) {
     tokio::time::timeout(PATIENCE, async {
         loop {
             if transport

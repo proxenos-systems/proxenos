@@ -5537,6 +5537,7 @@ version = "0.31.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "futures-util",
  "http",
  "iroh",
  "iroh-relay",
