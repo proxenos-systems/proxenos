@@ -341,12 +341,23 @@ fn create_seed_file(path: &Path) -> Result<Option<Zeroizing<[u8; 32]>>, KeyfileE
 }
 
 type Link<'a> = &'a dyn Fn(&Path, &Path) -> std::io::Result<()>;
+type WriteAll<'a> = &'a dyn Fn(&mut std::fs::File, &[u8]) -> std::io::Result<()>;
 
 /// [`create_seed_file`] with its link as a seam: the tests make it fail as a
 /// file system without hard links does.
 fn create_seed_file_with(
     path: &Path,
     link: Link<'_>,
+) -> Result<Option<Zeroizing<[u8; 32]>>, KeyfileError> {
+    create_seed_file_seams(path, link, &write_and_sync)
+}
+
+/// [`create_seed_file_with`] with each file's write and sync as a seam too:
+/// the tests make a write fail part-way, as a full disk does.
+fn create_seed_file_seams(
+    path: &Path,
+    link: Link<'_>,
+    write: WriteAll<'_>,
 ) -> Result<Option<Zeroizing<[u8; 32]>>, KeyfileError> {
     let mut seed = Zeroizing::new([0u8; 32]);
     rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, seed.as_mut());
@@ -370,7 +381,7 @@ fn create_seed_file_with(
     // handle with the protected owner-only DACL), then hard-linked to `path`,
     // which never replaces a file and is the same file, DACL included.
     let tmp = path.with_extension("key.tmp");
-    write_new_owner_only(&tmp, hex.as_bytes())?;
+    write_new_owner_only(&tmp, hex.as_bytes(), write)?;
     let linked = link(&tmp, path);
     let removed = std::fs::remove_file(&tmp);
     // Only a file system with no hard links answers these (macOS exFAT
@@ -398,7 +409,7 @@ fn create_seed_file_with(
         // No hard link here: create the key at its name directly,
         // create-new, so still never a replace. A write cut short leaves a
         // file the load path refuses as malformed.
-        Err(e) if no_hard_links(&e) => match write_new_owner_only(path, hex.as_bytes()) {
+        Err(e) if no_hard_links(&e) => match write_new_owner_only(path, hex.as_bytes(), write) {
             Err(KeyfileError::Io { source, .. })
                 if source.kind() == std::io::ErrorKind::AlreadyExists =>
             {
@@ -410,13 +421,54 @@ fn create_seed_file_with(
         // place: the temp is removed and nothing is at the key's name.
         Err(e) => Err(KeyfileError::io(path, e)),
     };
-    removed.map_err(|e| KeyfileError::io(&tmp, e))?;
-    Ok(placed?.then_some(seed))
+    match placed {
+        // The link step failed (or the write in place after it): its error
+        // is the cause, and a temp that could not be removed is named on it,
+        // never hidden behind it.
+        Err(KeyfileError::Io { path, source }) => Err(KeyfileError::Io {
+            path,
+            source: left_behind(source, &tmp, removed),
+        }),
+        // Unreachable today: write_new_owner_only returns only `Io`. Kept
+        // so a new variant fails as before, the removal's error first.
+        Err(other) => {
+            removed.map_err(|e| KeyfileError::io(&tmp, e))?;
+            Err(other)
+        }
+        Ok(placed) => {
+            removed.map_err(|e| KeyfileError::io(&tmp, e))?;
+            Ok(placed.then_some(seed))
+        }
+    }
+}
+
+/// `err`, the failed step's error, after the removal of `left`, a file this
+/// creation made: when that removal failed too (other than NotFound, a file
+/// already gone), the error says the file was left and to delete it, with
+/// `err` underneath. Its kind stays `err`'s, which the in-place branch
+/// matches on.
+fn left_behind(err: std::io::Error, left: &Path, removal: std::io::Result<()>) -> std::io::Error {
+    match removal {
+        Ok(()) => err,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => err,
+        Err(e) => std::io::Error::new(
+            err.kind(),
+            format!(
+                "{} was left, since removing it failed ({e}); delete it by hand: {err}",
+                left.display()
+            ),
+        ),
+    }
 }
 
 /// Create `path` (it must not exist) owner-only from creation, write `bytes`
-/// and sync. On a failed write the file this call created is removed.
-fn write_new_owner_only(path: &Path, bytes: &[u8]) -> Result<(), KeyfileError> {
+/// and sync. On a failed write the file this call created is removed, and a
+/// removal that fails too is named on the error ([`left_behind`]).
+fn write_new_owner_only(
+    path: &Path,
+    bytes: &[u8],
+    write: WriteAll<'_>,
+) -> Result<(), KeyfileError> {
     #[cfg(unix)]
     let mut file = {
         let mut opts = std::fs::OpenOptions::new();
@@ -429,13 +481,18 @@ fn write_new_owner_only(path: &Path, bytes: &[u8]) -> Result<(), KeyfileError> {
         proxenos_ipc::create_owner_only_file(path).map_err(|e| KeyfileError::io(path, e))?;
     // Closed before any cleanup: with the share-nothing Windows handle open,
     // even our own by-name remove_file would fail.
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    let written = write(&mut file, bytes);
     drop(file);
     if let Err(e) = written {
-        let _ = std::fs::remove_file(path);
-        return Err(KeyfileError::io(path, e));
+        let removed = std::fs::remove_file(path);
+        return Err(KeyfileError::io(path, left_behind(e, path, removed)));
     }
     Ok(())
+}
+
+/// The real write: all of `bytes`, then a sync.
+fn write_and_sync(file: &mut std::fs::File, bytes: &[u8]) -> std::io::Result<()> {
+    file.write_all(bytes).and_then(|()| file.sync_all())
 }
 
 use proxenos_types::hex as encode_hex;
@@ -875,6 +932,113 @@ mod tests {
                 !path.with_extension("key.tmp").exists(),
                 "a temp was left (raw {raw:?})"
             );
+        }
+    }
+
+    /// When a removal after a failed step fails too, the error says which
+    /// file was left and to delete it by hand, with the step's own cause
+    /// underneath, at each place key creation removes a file it made: the
+    /// temp after its own write fails, the temp after a link that fails
+    /// closed, and the key itself after a write in place fails (the scoped
+    /// review's finding 1 and its keyfile.rs:435). Unix only: a directory its
+    /// owner cannot write is how the removal is made to fail, and root
+    /// ignores the mode, so it skips. The mode is restored on every exit.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_removal_after_a_failed_step_is_named_never_hidden() {
+        use std::os::unix::fs::PermissionsExt;
+        struct Writable<'a>(&'a Path);
+        impl Drop for Writable<'_> {
+            fn drop(&mut self) {
+                let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o700));
+            }
+        }
+        // Root's own files are uid 0 (no `unsafe` geteuid in this crate).
+        let probe = tempfile::NamedTempFile::new().unwrap();
+        if std::os::unix::fs::MetadataExt::uid(&probe.as_file().metadata().unwrap()) == 0 {
+            eprintln!("SKIP: root ignores the directory's mode");
+            return;
+        }
+        let full = "no space left on the test's disk";
+        let refused = "a link the test refuses";
+        for row in [
+            "the temp's write",
+            "a link that fails closed",
+            "the write in place",
+            "a temp already gone",
+        ] {
+            let dir = tempfile::TempDir::new().unwrap();
+            let mesh = dir.path().join("mesh");
+            std::fs::create_dir_all(&mesh).unwrap();
+            let _writable = Writable(&mesh);
+            let path = mesh.join("transport.key");
+            let tmp = path.with_extension("key.tmp");
+            let read_only =
+                || std::fs::set_permissions(&mesh, std::fs::Permissions::from_mode(0o500));
+            let writes = std::cell::Cell::new(0);
+            let write = |file: &mut std::fs::File, bytes: &[u8]| {
+                writes.set(writes.get() + 1);
+                if row == "a temp already gone" && writes.get() == 1 {
+                    std::fs::remove_file(&tmp)?;
+                    return Err(std::io::Error::other(full));
+                }
+                let failing = match row {
+                    "the temp's write" => writes.get() == 1,
+                    "the write in place" => writes.get() == 2,
+                    _ => false,
+                };
+                if failing {
+                    file.write_all(&bytes[..bytes.len() / 2])?;
+                    read_only()?;
+                    return Err(std::io::Error::other(full));
+                }
+                write_and_sync(file, bytes)
+            };
+            let link = |from: &Path, to: &Path| match row {
+                "a link that fails closed" => {
+                    read_only()?;
+                    Err(std::io::Error::other(refused))
+                }
+                "the write in place" => Err(std::io::Error::from_raw_os_error(libc::ENOTSUP)),
+                _ => std::fs::hard_link(from, to),
+            };
+            let created = create_seed_file_seams(&path, &link, &write);
+            let (left, cause, named) = match row {
+                "the temp's write" | "a temp already gone" => (&tmp, full, &tmp),
+                "a link that fails closed" => (&tmp, refused, &path),
+                _ => (&path, full, &path),
+            };
+            let text = match &created {
+                Err(e @ KeyfileError::Io { path: p, .. }) => {
+                    assert_eq!(*p, named.display().to_string(), "{row}: {e}");
+                    e.to_string()
+                }
+                other => panic!("{row}: {:?}", other.as_ref().map(|s| s.is_some())),
+            };
+            if row == "a temp already gone" {
+                // Already gone: not left, so the cause alone, no clause.
+                assert!(text.contains(cause), "{row}: {text}");
+                assert!(!text.contains("was left"), "{row}: {text}");
+                assert!(!tmp.exists() && !path.exists(), "{row}: {text}");
+                continue;
+            }
+            let clause = format!("{} was left, since removing it failed (", left.display());
+            let at_left = text
+                .find(&clause)
+                .unwrap_or_else(|| panic!("{row}: {text}"));
+            let at_hand = text
+                .find("); delete it by hand: ")
+                .unwrap_or_else(|| panic!("{row}: {text}"));
+            let at_cause = text.find(cause).unwrap_or_else(|| panic!("{row}: {text}"));
+            assert!(at_left < at_hand && at_hand < at_cause, "{row}: {text}");
+            assert!(
+                left.exists(),
+                "{row}: the error says {} was left, but it is gone",
+                left.display()
+            );
+            if row != "the write in place" {
+                assert!(!path.exists(), "{row}: a key was placed");
+            }
         }
     }
 
