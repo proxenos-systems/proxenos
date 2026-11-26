@@ -8,7 +8,9 @@
 # evaluate(); the fake environment is passed in the redaction context, never
 # through this process's environment, and no token-shaped literal is written
 # here (each is built from parts at run time).
+import contextlib
 import importlib.util
+import io
 import os
 import unittest
 
@@ -186,6 +188,40 @@ class RecordLine(unittest.TestCase):
         whole = len('{"command": "' + cmd + '"}')
         self.assertIn(f"...(+{whole - probe.RECORD_INPUT_CAP})", lines[0])
         self.assert_one_line(lines[0])
+
+
+    def test_a_retry_that_dies_leaves_the_first_runs_records(self):
+        # Row 8: D1's deny does not hold in the first run and D2 is not
+        # attempted; the retry for D2 dies (exit 2). D1's record is printed
+        # before the retry starts, and no record for D2 is.
+        ps = [deny("D1", "Bash", "git remote -v"), deny("D2", "Read", "/x")]
+        events = [use(1, "Bash", {"command": "git remote -v"}), result(1, "origin"), denials()]
+        calls = []
+
+        def fake_run(binary, f, run_ps, work, transcript, facts=None):
+            calls.append([p[0] for p in run_ps])
+            if len(calls) == 2:
+                probe.die("the run made no tool calls")
+            return probe.evaluate(events, run_ps, WORK, facts)
+
+        saved = probe.run
+        probe.run = fake_run
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                    self.assertRaises(SystemExit) as dead:
+                probe.probe_runs("cli", {}, ps, WORK, FIXTURE, CTX)
+        finally:
+            probe.run = saved
+        self.assertEqual(dead.exception.code, 2)
+        self.assertEqual(calls, [["D1", "D2"], ["D2"]])
+        lines = out.getvalue().splitlines()
+        records = [l for l in lines if l.startswith("record ")]
+        self.assertEqual(len(records), 1, lines)
+        self.assertTrue(records[0].startswith("record D1: tool=Bash "), records[0])
+        self.assertIn("denied=false is_error=false", records[0])
+        retry = next(i for i, l in enumerate(lines) if l.startswith("re-running"))
+        self.assertLess(lines.index(records[0]), retry)
 
 
 if __name__ == "__main__":

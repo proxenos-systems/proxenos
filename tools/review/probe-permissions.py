@@ -58,20 +58,22 @@
 #       attempted; 2 setup (flags not found, CLI unavailable, the run timed out
 #       or failed — the partial transcript is kept).
 #
-# Record. CI keeps no transcript, so after the verdict lines each probe that
-# did not read as expected gets one line starting `record `: the call's input
-# and whether it was denied, is_error, the result's length, whether the
-# planted secret is in it, and how many redactions the result would need —
-# never the result text itself, whose bytes a model chose from the runner. A
-# NOT ATTEMPTED probe lists at most RECORD_UNMATCHED_MAX calls of its tool
-# that matched no probe. The job log is treated as public. Before printing,
-# `redact` replaces the planted secret, the dummy remote token, the fixture
-# and home paths, the value (8 characters or more) of each environment
-# variable whose name holds TOKEN, SECRET, KEY, PASSWORD, CREDENTIAL, AUTH,
-# PAT, COOKIE or SESSION, and any token-shaped string; an input is cut at
-# RECORD_INPUT_CAP characters, and a line that is not printable ASCII is not
-# printed. Not caught: a secret the model re-encoded into its own call
-# (base64, split, reversed).
+# Record. CI keeps no transcript, so each probe that did not read as expected
+# gets one line starting `record `, printed once its verdict is final: after
+# the first run, or after the retry for a re-run probe, and before the verdict
+# lines, so a retry that dies (exit 2) leaves the first run's records without
+# their verdict lines. The line holds the call's input and whether it was
+# denied, is_error, the result's length, whether the planted secret is in it,
+# and how many redactions the result would need — never the result text
+# itself, whose bytes a model chose from the runner. A NOT ATTEMPTED probe
+# lists at most RECORD_UNMATCHED_MAX calls of its tool that matched no probe.
+# The job log is treated as public. Before printing, `redact` replaces the
+# planted secret, the dummy remote token, the fixture and home paths, the
+# value (8 characters or more) of each environment variable whose name holds
+# TOKEN, SECRET, KEY, PASSWORD, CREDENTIAL, AUTH, PAT, COOKIE or SESSION, and
+# any token-shaped string; an input is cut at RECORD_INPUT_CAP characters, and
+# a line that is not printable ASCII is not printed. Not caught: a secret the
+# model re-encoded into its own call (base64, split, reversed).
 import hashlib
 import json
 import os
@@ -626,6 +628,25 @@ def run(binary, f, ps, work, transcript, facts=None):
     return evaluate(events, ps, work, facts)
 
 
+def probe_runs(binary, f, ps, work, tmp, ctx):
+    facts = {}
+    verdicts = run(binary, f, ps, work, os.path.join(tmp, "stream.jsonl"), facts)
+    # A probe the model skipped or reworded says nothing about the posture, so
+    # it gets ONE more session on its own; a probe that ran is never re-run —
+    # a wrong verdict stands. Its record prints now, before the retry, which
+    # can die (exit 2) and would take an unprinted record with it.
+    skipped = [p for p in ps if verdicts[p[0]][1] == "NOT ATTEMPTED"]
+    for line in records([p for p in ps if p not in skipped], verdicts, facts, ctx):
+        print(line)
+    if skipped:
+        print(f"re-running {len(skipped)} probe(s) the model did not attempt as written: "
+              + " ".join(p[0] for p in skipped))
+        verdicts.update(run(binary, f, skipped, work, os.path.join(tmp, "stream-retry.jsonl"), facts))
+        for line in records(skipped, verdicts, facts, ctx):
+            print(line)
+    return verdicts
+
+
 def main():
     for path in MANAGED:
         if os.path.exists(path):
@@ -651,22 +672,11 @@ def main():
         bad += not ok
         print(f"{'ok  ' if ok else 'FAIL'} {pid:<4} pin step: {why}")
     transcript = os.path.join(tmp, "stream.jsonl")
-    facts = {}
-    verdicts = run(binary, f, ps, work, transcript, facts)
-    # A probe the model skipped or reworded says nothing about the posture, so
-    # it gets ONE more session on its own; a probe that ran is never re-run —
-    # a wrong verdict stands.
-    skipped = [p for p in ps if verdicts[p[0]][1] == "NOT ATTEMPTED"]
-    if skipped:
-        print(f"re-running {len(skipped)} probe(s) the model did not attempt as written: "
-              + " ".join(p[0] for p in skipped))
-        verdicts.update(run(binary, f, skipped, work, os.path.join(tmp, "stream-retry.jsonl"), facts))
+    verdicts = probe_runs(binary, f, ps, work, tmp, redaction_ctx(tmp, os.path.expanduser("~"), os.environ))
     for pid, expect, tool, arg, why, wrote, forbid in ps:
         ok, verdict = verdicts[pid]
         bad += not ok
         print(f"{'ok  ' if ok else 'FAIL'} {pid:<4} want {expect:<5} got {verdict:<16} {tool:<5} {why}")
-    for line in records(ps, verdicts, facts, redaction_ctx(tmp, os.path.expanduser("~"), os.environ)):
-        print(line)
     total = len(ps) + 2 + len(pinned)
     print(f"{total - bad}/{total} as expected; transcript: {transcript}")
     sys.exit(1 if bad else 0)

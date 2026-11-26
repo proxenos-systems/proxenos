@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-tooling-local1-triage-1 | 2026-11-26 | Arbiter: the probe prints each failed probe's record once its verdict is final, so a retry that dies keeps the first run's records; a probe the model skips in both runs records both runs' unmatched calls on one line; the PAT/PATH over-match stays. [§](#rr-tooling-local1-triage-1--the-first-local-review-rounds-findings-on-the-probe-record-pr) |
 | rr-probe-record-red-1 | 2026-11-26 | Arbiter: a red review-probe run on the probe-record PR stops it with no rerun; if a record shows a deny did not hold, the PR stops and the posture fix is its own plan; otherwise a single rerun is put to the operator. [§](#rr-probe-record-red-1--a-red-review-probe-on-the-probe-record-pr-is-a-stop) |
 | rr-arb158-answered-1 | 2026-11-26 | Operator: the review probe's first red on PR #882 stays an open question until a kept Linux record of the probe is read, and that run happens whatever #882's one CI rerun shows; a green rerun still lifts #882's hold. [§](#rr-arb158-answered-1--a-kept-linux-record-of-the-review-probe-happens-either-way) |
 | rr-arb159-answered-1 | 2026-11-26 | Operator: the kept Linux record is made by CI: the probe prints a redacted record for each failed probe to the job log, with no new upload dependency, in its own small PR. [§](#rr-arb159-answered-1--ci-keeps-the-review-probes-record) |
@@ -43,4 +44,14 @@
 - **Question:** The probe-record PR changes `tools/review/`, so its own CI run runs review-probe, which gates merges. If that run is red, the PR cannot merge, and its plan said only that a red run's record lines are the first kept record. What follows a red?
 - **Decision:** A red review-probe run on the PR is a stop: no rerun and no further push. The record lines, as printed, go to the arbiter with what each shows. If a record shows that a deny did not hold (the call was not denied and succeeded, or the planted secret is in its result), the PR stops there, the posture fix becomes its own plan, and the operator is told at once. If every record shows a call that was refused or failed another way, a single rerun is put to the operator, as for #882. Merging on a red probe is not offered. A green first run prints nothing and is one more green sample.
 - **Why:** The job exists so that a posture change does not land unprobed; a record that shows a deny not holding is a gap in the review's posture, which comes before this PR.
+- **Supersedes:** none
+
+### rr-tooling-local1-triage-1 — the first local review round's findings on the probe-record PR
+
+- **Date:** 2026-11-26
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** A local review round on the probe-record PR found that the record lines print only after the retry session, so a retry that dies (exit 2) loses every first-run record, a deny that did not hold included. It also found that a probe skipped in both runs records only the retry's unmatched calls, checked against the skipped probes alone, and that the environment-name part PAT also matches every name ending in PATH. Which of these does the PR fix?
+- **Decision:** A failed probe's record prints once its verdict is final: after the first run for a probe that is not re-run, after the retry for a re-run probe, and before the verdict lines. A retry that dies then leaves the first run's records in the log without their verdict lines, and the probe's header, the review-process row and the PR body say so. This amends the plan's "after the verdict lines". Unmatched calls are checked against the full probe set. A probe skipped in both runs gets one line with both runs' counts, run 1's inputs first, and at most five inputs in all; this amends the plan's NOT ATTEMPTED line. A null path in a call no longer stops the probe. The PAT/PATH over-match is kept: the plan accepts it, and over-matching is the safe direction for a redaction.
+- **Why:** The record exists to keep the evidence of a red run, and the case it exists for, a deny that did not hold, was the one a dying retry lost. A narrowing rule inside the redaction would be a heuristic in the instrument; if a runner variable's value is ever found in a probe's input, the over-match is ruled on again.
 - **Supersedes:** none
