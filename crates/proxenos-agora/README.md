@@ -143,6 +143,13 @@ wants the warning needs one of: an alert to a person on any
 the relay's public name and port 443 at least daily and alerts at the same
 points. Without one of them the lines can only be read after the fact.
 
+A checker that disconnects right after the TLS handshake, without sending a
+request, can make iroh-relay write a `failed to handle connection` error line.
+One test of this change measured such a connection counted as errored; the line
+itself is read in iroh-relay's source, not seen in a journal, and a checker that
+closes TLS cleanly was not tried. Run the checker once, read the relay's
+journal, and keep any alert on error lines from firing on it.
+
 Once a relay a seat uses serves QUIC address discovery, which an agora relay
 does only after it is redeployed from this release with `[relay.tls]` set and
 UDP 7842 open, the addresses the seat advertises include its public address
