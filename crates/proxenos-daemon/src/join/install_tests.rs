@@ -1053,12 +1053,21 @@ fn a_snapshot_the_join_cannot_have_placed_is_never_offered() {
 /// When the removal after a failed step fails too, the error says which file
 /// was left and to delete it by hand, with the step's own cause underneath:
 /// a failed write, then a failed link, of the first record's temp (finding F1
-/// of the local read). Unix only: a directory its owner cannot write is how
-/// the removal is made to fail, and root ignores the mode, so it skips.
+/// of the local read). A temp already gone when the removal runs was not
+/// left, so the error is the step's own, with no such clause (the scoped
+/// review's finding 3). Unix only: a directory its owner cannot write is how
+/// the removal is made to fail, and root ignores the mode, so it skips. The
+/// directory's mode is restored on every exit, a panic included.
 #[cfg(unix)]
 #[test]
 fn a_failed_removal_after_a_failed_step_is_named_never_dropped() {
     use std::os::unix::fs::PermissionsExt;
+    struct Writable<'a>(&'a Path);
+    impl Drop for Writable<'_> {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o700));
+        }
+    }
     if rustix::process::geteuid().is_root() {
         eprintln!("SKIP: root ignores the directory's mode");
         return;
@@ -1066,17 +1075,26 @@ fn a_failed_removal_after_a_failed_step_is_named_never_dropped() {
     for (row, cause) in [
         ("a failed write", "no space left on the test's disk"),
         ("a failed link", "a link the test refuses"),
+        ("a temp already gone", "no space left on the test's disk"),
     ] {
         let rig = Rig::new();
         let paths = Paths::new(&rig.state_dir);
         check_destinations(&paths, &rig.root_pub()).unwrap();
         let dir = paths.record_temp.parent().unwrap().to_path_buf();
+        let _writable = Writable(&dir);
         let read_only = || std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500));
         let mut write = |file: &mut std::fs::File, bytes: &[u8]| {
-            if row == "a failed write" {
-                std::io::Write::write_all(file, &bytes[..bytes.len() / 2])?;
-                read_only()?;
-                return Err(std::io::Error::other(cause));
+            match row {
+                "a failed write" => {
+                    std::io::Write::write_all(file, &bytes[..bytes.len() / 2])?;
+                    read_only()?;
+                    return Err(std::io::Error::other(cause));
+                }
+                "a temp already gone" => {
+                    std::fs::remove_file(&paths.record_temp)?;
+                    return Err(std::io::Error::other(cause));
+                }
+                _ => {}
             }
             write_and_sync(file, bytes)
         };
@@ -1099,8 +1117,14 @@ fn a_failed_removal_after_a_failed_step_is_named_never_dropped() {
             },
         )
         .unwrap_err();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         let text = format!("{err:#}");
+        assert!(!paths.record.exists(), "{row}: {text}");
+        if row == "a temp already gone" {
+            assert!(text.contains(cause), "{row}: {text}");
+            assert!(!text.contains("was left"), "{row}: {text}");
+            assert!(!paths.record_temp.exists(), "{row}: {text}");
+            continue;
+        }
         let left = format!(
             "{} was left, since removing it failed (",
             paths.record_temp.display()
@@ -1115,7 +1139,6 @@ fn a_failed_removal_after_a_failed_step_is_named_never_dropped() {
             paths.record_temp.exists(),
             "{row}: the error says the temp was left, but it is gone"
         );
-        assert!(!paths.record.exists(), "{row}: {text}");
     }
 }
 

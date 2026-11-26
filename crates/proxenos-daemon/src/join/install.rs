@@ -523,10 +523,12 @@ fn write_new(path: &Path, bytes: &[u8], seams: &mut Seams<'_>) -> Result<()> {
 
 /// Remove `path`, a temp this join created, after the step that failed with
 /// `err`. A failed removal is never dropped: the person is told the file was
-/// left and to delete it, and the failed step stays the cause underneath.
+/// left and to delete it, and the failed step stays the cause underneath. A
+/// temp already gone (NotFound) was not left, so nothing is added.
 fn remove_after_failure(path: &Path, err: anyhow::Error) -> anyhow::Error {
     match std::fs::remove_file(path) {
         Ok(()) => err,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => err,
         Err(e) => err.context(format!(
             "{} was left, since removing it failed ({e}); delete it by hand",
             path.display()
