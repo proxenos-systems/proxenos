@@ -1007,6 +1007,21 @@ fn the_printed_coordinator_entry_follows_the_signed_relays() {
             hint: coord(&other_hex, prod),
             want: Err("mix relays under this machine's relay-subscription settings"),
         },
+        // Both rings signed, one selected: relay_selection settles the mix, so
+        // the check reads the selected relays, not the signed ones. Each row
+        // catches the signed set read on one side of the check.
+        Case {
+            relays: vec![relay("eu1", prod), relay("own", own)],
+            selection: "relay_selection = [\"eu1\"]",
+            hint: coord(&other_hex, prod),
+            want: Ok("relay_url = \"https://eu1.relay.proxenos.systems\""),
+        },
+        Case {
+            relays: vec![relay("eu1", prod), relay("own", own)],
+            selection: "relay_selection = [\"own\"]",
+            hint: coord(&other_hex, own),
+            want: Ok("for the beta\n# relays, the tester notice"),
+        },
     ];
     for case in cases {
         let rig = Rig::new();
