@@ -133,9 +133,11 @@ holds the private key), and writes these lines under `proxenos_agora::cert`:
 - `warn` "certificate check failed", with a `reason` and the check's `error`
   text, when the read fails. The relay keeps serving.
 
-The overdue, lapse and failure lines repeat at every check while they hold. A
-plain-HTTP relay has no certificate and runs no check. A relay has the check
-once it is redeployed from a build that carries it.
+Every line but "served certificate" repeats at every check while it holds:
+the overdue, lapse, not-yet-valid and failure lines. The first check waits 10
+minutes after each start, so a relay that restarts more often than that runs
+no check. A plain-HTTP relay has no certificate and runs no check. A relay has
+the check once it is redeployed from a build that carries it.
 
 **Those lines warn no one unless something reads them.** A deployment that
 wants the warning needs one of: an alert to a person on any
@@ -146,10 +148,12 @@ points. Without one of them the lines can only be read after the fact.
 
 A checker that disconnects right after the TLS handshake, without sending a
 request, can make iroh-relay write a `failed to handle connection` error line.
-One test of this change measured such a connection counted as errored; the line
-itself is read in iroh-relay's source, not seen in a journal, and a checker that
-closes TLS cleanly was not tried. Run the checker once, read the relay's
-journal, and keep any alert on error lines from firing on it.
+A proof run of this change measured such a connection counted as errored:
+splice S7 in owed t8/16 drops the request, and under it iroh-relay's errored
+count read 1 (`20261126-225947Z-71815-000000`). The line itself is read in
+iroh-relay's source, not seen in a journal, and a checker that closes TLS
+cleanly was not tried. Run the checker once, read the relay's journal, and keep
+any alert on error lines from firing on it.
 
 Once a relay a seat uses serves QUIC address discovery, which an agora relay
 does only after it is redeployed from this release with `[relay.tls]` set and
