@@ -374,10 +374,22 @@ fn create_seed_file_with(
     let linked = link(&tmp, path);
     let removed = std::fs::remove_file(&tmp);
     // Only a file system with no hard links answers these (macOS exFAT
-    // answers ENOTSUP, measured). Windows has no such code here, so no link
+    // answers ENOTSUP, measured). Linux's link(2) gives EPERM for one too, as
+    // vfat, which has no link operation (read, not measured). Its other three
+    // EPERM causes (a directory, another owner's file under
+    // protected_hardlinks, a file marked immutable or append-only) do not fit
+    // the temp, our own file just created, and the in-place path never
+    // replaces a key either way. Elsewhere EPERM means other things, so it
+    // stays Linux only. Windows has no such code here, so no link
     // error there takes the in-place path; an existing key is still loaded.
     #[cfg(unix)]
-    let no_hard_links = |e: &std::io::Error| matches!(e.raw_os_error(), Some(code) if code == libc::ENOTSUP || code == libc::EOPNOTSUPP);
+    let no_hard_links = |e: &std::io::Error| {
+        e.raw_os_error().is_some_and(|code| {
+            code == libc::ENOTSUP
+                || code == libc::EOPNOTSUPP
+                || (cfg!(target_os = "linux") && code == libc::EPERM)
+        })
+    };
     #[cfg(not(unix))]
     let no_hard_links = |_: &std::io::Error| false;
     let placed = match linked {
@@ -788,13 +800,18 @@ mod tests {
     }
 
     /// Where the file system has no hard links (the link fails with ENOTSUP,
-    /// as macOS exFAT fails it, or EOPNOTSUPP), the key is created at its name
-    /// directly, owner-only, and reloads; a key already there is still never
-    /// replaced. Unix only: Windows has no such code, so it never falls back.
+    /// as macOS exFAT fails it, or EOPNOTSUPP, or on Linux EPERM, as vfat
+    /// fails it), the key is created at its name directly, owner-only, and
+    /// reloads; a key already there is still never replaced. Unix only:
+    /// Windows has no such code, so it never falls back.
     #[cfg(unix)]
     #[test]
     fn without_hard_links_the_key_is_created_in_place_never_replacing() {
-        for code in [libc::ENOTSUP, libc::EOPNOTSUPP] {
+        #[cfg(target_os = "linux")]
+        let codes = [libc::ENOTSUP, libc::EOPNOTSUPP, libc::EPERM];
+        #[cfg(not(target_os = "linux"))]
+        let codes = [libc::ENOTSUP, libc::EOPNOTSUPP];
+        for code in codes {
             let no_links = |_: &Path, _: &Path| Err(std::io::Error::from_raw_os_error(code));
             let dir = tempfile::TempDir::new().unwrap();
             let path = dir.path().join("mesh").join("transport.key");
@@ -821,26 +838,44 @@ mod tests {
 
     /// A link error that does not say "no hard links here" fails closed
     /// (finding 4): it is returned with the key's path, nothing is written at
-    /// the key's name, and no temp is left. Only ENOTSUP/EOPNOTSUPP fall back.
+    /// the key's name, and no temp is left. Only ENOTSUP/EOPNOTSUPP (and on
+    /// Linux EPERM) fall back. The rows: an error with no raw code, on every
+    /// platform; a raw EACCES on every unix; a raw EPERM on a unix that is not
+    /// Linux, where EPERM does not mean "no hard links".
     #[test]
     fn a_link_error_other_than_no_hard_links_fails_closed() {
-        let denied =
-            |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
-        let dir = tempfile::TempDir::new().unwrap();
-        let path = dir.path().join("mesh").join("transport.key");
-        let created = create_seed_file_with(&path, &denied);
-        assert!(
-            matches!(
-                &created,
-                Err(KeyfileError::Io { path: p, source })
-                    if source.kind() == std::io::ErrorKind::PermissionDenied
-                        && *p == path.display().to_string()
-            ),
-            "{:?}",
-            created.map(|s| s.is_some())
-        );
-        assert!(!path.exists(), "a key was written in place");
-        assert!(!path.with_extension("key.tmp").exists(), "a temp was left");
+        #[cfg(target_os = "linux")]
+        let codes: &[i32] = &[libc::EACCES];
+        #[cfg(all(unix, not(target_os = "linux")))]
+        let codes: &[i32] = &[libc::EACCES, libc::EPERM];
+        #[cfg(not(unix))]
+        let codes: &[i32] = &[];
+        for raw in std::iter::once(None).chain(codes.iter().copied().map(Some)) {
+            let make = || match raw {
+                None => std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+                Some(code) => std::io::Error::from_raw_os_error(code),
+            };
+            let denied = |_: &Path, _: &Path| Err(make());
+            let dir = tempfile::TempDir::new().unwrap();
+            let path = dir.path().join("mesh").join("transport.key");
+            let created = create_seed_file_with(&path, &denied);
+            assert!(
+                matches!(
+                    &created,
+                    Err(KeyfileError::Io { path: p, source })
+                        if source.kind() == make().kind()
+                            && source.raw_os_error() == raw
+                            && *p == path.display().to_string()
+                ),
+                "raw {raw:?}: {:?}",
+                created.map(|s| s.is_some())
+            );
+            assert!(!path.exists(), "a key was written in place (raw {raw:?})");
+            assert!(
+                !path.with_extension("key.tmp").exists(),
+                "a temp was left (raw {raw:?})"
+            );
+        }
     }
 
     /// A key file cut short (a write that did not finish) is refused by the

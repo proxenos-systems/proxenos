@@ -1,11 +1,12 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-856-fix4-eperm-1 | 2026-11-25 | Operator, replacing in part rr-856-fix4-libc-1 and rr-856-cert-triage-1's fix 4: on Linux, a link that fails with EPERM also takes the mesh key's in-place create-new, which still never replaces a key; Linux documents EPERM for a file system without hard links, as vfat is (read, not measured on a vfat mount); the extended pin gets one proof run on odin, with the error given by the test. [§](#rr-856-fix4-eperm-1--on-linux-eperm-from-the-link-also-makes-the-key-in-place) |
 | rr-856-pass-call-1 | 2026-11-25 | Arbiter: after #856's record pass, eleven corrections narrow sentences of its record texts (the ledger fragment and owed t9/61, t9/68 and t9/74) to what the code and the record show, or make a status true, and the code comments that carried two of those claims are worded to match; no behaviour changes and no run is made. |
 | rr-856-fix6-declined-1 | 2026-11-25 | Arbiter, replacing in part rr-856-cert-triage-1's fix 6: declined, the failure case was run and leave did not refuse; the behaviour is pinned instead. |
-| rr-856-fix4-libc-1 | 2026-11-25 | Arbiter: proxenos-mesh takes the workspace `libc` dependency, unix-only and under its `mesh` feature, so the mesh key's in-place fallback is chosen by libc's own ENOTSUP and EOPNOTSUPP values rather than numbers copied by hand. [§](#rr-856-fix4-libc-1--the-mesh-keys-fallback-codes-come-from-libc) |
+| rr-856-fix4-libc-1 | 2026-11-25 | Partly superseded by rr-856-fix4-eperm-1. Arbiter: proxenos-mesh takes the workspace `libc` dependency, unix-only and under its `mesh` feature, so the mesh key's in-place fallback is chosen by libc's own ENOTSUP and EOPNOTSUPP values rather than numbers copied by hand. [§](#rr-856-fix4-libc-1--the-mesh-keys-fallback-codes-come-from-libc) |
 | rr-t974-scope-2 | 2026-11-18 | Operator: owed t9/74 (`evidence.mjs touched` does not read pins that only docs cite) is low and blocks nothing; owed t9/75 (a census of pins cited in closed docs) blocks the public release. |
 | rr-t974-scope-1 | 2026-11-18 | Arbiter: a census of the pins that closed docs cite, edited in merged work without a `Re-verified:` trailer, is warranted before the public release, as its own owed item (t9/75), apart from the tooling gap (t9/74). |
-| rr-856-cert-triage-1 | 2026-11-18 | Partly superseded by rr-856-fix6-declined-1. Arbiter: of #856's certified review's findings, 1, 3, 4, 6 and 9 are fixed in #856, 2 is a stated limit and 8 is declined; the five record-cited pins the PR's store-open edit touched are re-verified with fresh splices; owed t9/74 is filed, and t9/75 beside it. The operator approved 5 and 10. [§](#rr-856-cert-triage-1--the-certified-reviews-findings) |
+| rr-856-cert-triage-1 | 2026-11-18 | Partly superseded by rr-856-fix6-declined-1; rr-856-fix4-eperm-1. Arbiter: of #856's certified review's findings, 1, 3, 4, 6 and 9 are fixed in #856, 2 is a stated limit and 8 is declined; the five record-cited pins the PR's store-open edit touched are re-verified with fresh splices; owed t9/74 is filed, and t9/75 beside it. The operator approved 5 and 10. [§](#rr-856-cert-triage-1--the-certified-reviews-findings) |
 | rr-856-round2-fixes-1 | 2026-11-17 | Operator: the findings of #856's third outside read are fixed, including two older-code changes (the daemon's key and config decoders accept only strict hex; lock files never follow a symlink, so a daemon whose daemon.lock is a symlink refuses to start), followed by one more outside round; after it, only findings a stranger's input or a plain mistake can reach are fixed, and crafted files in the owner-only folder are stated limits. |
 | rr-856-behaviours-1 | 2026-11-17 | Operator: two #856 behaviours are approved. Join, leave and a key-making identity refuse, changing nothing, when the state directory cannot be searched, rather than repairing it silently. A retried join prepares the directory before refusing as interrupted (item 8b), kept as a stated limit, rather than reading the join record first. |
 | rr-856-guide-1 | 2026-11-17 | Arbiter: when `proxd leave` can prove nothing is the join's, it still names no file; the user guide says when leave names files and when it names none, and lists the files a join installs for the person to check before removing any. |
@@ -35,11 +36,29 @@
 | rr-join-j2-plan-2 | 2026-11-15 | Arbiter: the join base part (the first build of the join design: the daemon's join, leave and identity commands)'s install record, printed config lines, `identity` lock rule, crate surface and strings review. [§](#rr-join-j2-plan-2--the-rest-of-the-join-base-plan) |
 | rr-join-j2-plan-1 | 2026-11-15 | Operator: daemon startup and the join commands share one lock file beside the state directory, taken first. [§](#rr-join-j2-plan-1--the-early-lock) |
 
+### rr-856-fix4-eperm-1 — on Linux, EPERM from the link also makes the key in place
+
+- **Date:** 2026-11-25
+- **Decided by:** operator (the arbiter recommended it)
+- **Status:** in force
+- **Question:** #856's delta review (run 45715353894, its finding 5) found that Linux answers a hard
+  link on vfat with EPERM, so since fix 4 a new mesh key on a Linux vfat state directory fails, where
+  before fix 4 it was created in place. Should EPERM on Linux also take the in-place path, or is the
+  regression kept as a stated limit?
+- **Decision:** On Linux only, a link that fails with `libc::EPERM` also takes the in-place
+  create-new, which never replaces a key. The in-place pin is extended to that code on Linux, and it
+  gets one discrimination run on odin. Other unix targets keep ENOTSUP and EOPNOTSUPP only, and on
+  Windows no link error takes the in-place path.
+- **Why:** The recommendation's reasons: the change is narrow and keeps the never-replace property,
+  where a stated limit would record a known regression on a supported file system.
+- **Supersedes:** rr-856-fix4-libc-1 (in part: the codes compared on Linux); rr-856-cert-triage-1
+  (in part: fix 4's codes on Linux and its stated vfat regression)
+
 ### rr-856-fix4-libc-1 — the mesh key's fallback codes come from libc
 
 - **Date:** 2026-11-25
 - **Decided by:** arbiter
-- **Status:** in force
+- **Status:** partly superseded by rr-856-fix4-eperm-1
 - **Question:** Fix 4 (rr-856-cert-triage-1) lets the mesh key be written in place only when the
   link error says the file system has no hard links, ENOTSUP or EOPNOTSUPP. Rust's standard error
   kinds do not map those two to one kind, and proxenos-mesh had no `libc` dependency. Should the
@@ -57,7 +76,7 @@
 
 - **Date:** 2026-11-18
 - **Decided by:** arbiter (findings 5 and 10: the operator approved them)
-- **Status:** partly superseded by rr-856-fix6-declined-1
+- **Status:** partly superseded by rr-856-fix6-declined-1; rr-856-fix4-eperm-1
 - **Question:** #856's certified review (run 44429356578, at `1ab6d57c`) returned ten findings. Which
   are fixed in #856, and how?
 - **Decision:**

@@ -110,11 +110,12 @@ From #856's certified review (stated in its description too):
   file system has no hard links, the key is written at its own name, so a
   crash during the write leaves a short key file; every load refuses it
   as malformed and leaves it, and a person deletes it. That path is taken
-  only when the link fails with ENOTSUP or EOPNOTSUPP. A key already at
-  the name is loaded; any other link error fails the creation, naming it.
-  On Windows no link error takes it.
+  only when the link fails with ENOTSUP or EOPNOTSUPP, or on Linux EPERM.
+  A key already at the name is loaded; any other link error fails the
+  creation, naming it. On Windows no link error takes it.
 - **What Linux vfat answers to a hard link was read, not measured**
-  (finding 4; vfat beside exFAT's t9/54). Before #856 a new key was
-  written to a temporary file and renamed into place. If vfat answers a
-  link with an error other than ENOTSUP or EOPNOTSUPP, a key creation
-  there that worked before #856 now fails, naming the link error.
+  (finding 4; vfat beside exFAT's t9/54). Linux's link(2) gives EPERM
+  where the file system has no hard links, and vfat has none, so on Linux
+  EPERM takes the in-place path too, whatever its cause; it still never
+  replaces a key. No vfat mount was tried: the pin gives the link that
+  error.
