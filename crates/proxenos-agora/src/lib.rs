@@ -184,9 +184,6 @@ mod run_loop {
 
         // The coordinator half.
         let shutdown = CancellationToken::new();
-        if let (Some(section), Some(server)) = (&config.relay, &server) {
-            crate::cert::spawn(section, server.https_addr(), shutdown.child_token());
-        }
         let sweep_interval = Duration::from_secs(config.sweep_secs.max(1));
         let mut coord_task = None;
         if let Some(section) = &config.coordinator {
@@ -224,6 +221,11 @@ mod run_loop {
 
         #[cfg(unix)]
         let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+        // The certificate check starts after the last setup step that can
+        // fail, so no early return leaves it running.
+        if let (Some(section), Some(server)) = (&config.relay, &server) {
+            crate::cert::spawn(section, server.https_addr(), shutdown.child_token());
+        }
         let mut epoch_rx = state.subscribe();
         let _ = *epoch_rx.borrow_and_update();
         let mut tick = tokio::time::interval(sweep_interval);
@@ -449,7 +451,6 @@ mod run_loop {
         // The coordinator half — admission over the registry view (any slot ∪
         // warming), served via the slot-resolving router.
         let shutdown = CancellationToken::new();
-        crate::cert::spawn(relay_section, server.https_addr(), shutdown.child_token());
         let view: Arc<dyn MembershipView> = registry.clone();
         let transport = Arc::new(
             proxenos_mesh::endpoint::bind_endpoint_view(
@@ -481,6 +482,8 @@ mod run_loop {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         #[cfg(unix)]
         let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+        // After the last setup step that can fail, as in `run`.
+        crate::cert::spawn(relay_section, server.https_addr(), shutdown.child_token());
 
         loop {
             #[cfg(unix)]

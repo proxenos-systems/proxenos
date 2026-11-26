@@ -14,22 +14,22 @@
 //! What it writes, under this module's target (`proxenos_agora::cert`):
 //! - `info` "served certificate" whenever the served dates change, at the
 //!   first check and at each renewal;
-//! - `warn`, then `error` once less than 7 days (`LEAD`) is left, while a renewal
-//!   is overdue; `error` once the certificate has lapsed; `warn` while it is
-//!   not yet valid;
+//! - `warn`, then `error` once at most 7 days (`LEAD`) are left, while a
+//!   renewal is overdue; `error` once the certificate has lapsed; `warn` while
+//!   it is not yet valid;
 //! - `warn` "certificate check failed" when the read fails. The relay keeps
 //!   serving and the next check runs on schedule.
 //!
-//! Overdue and lapse lines repeat at every check while they hold: the point
-//! is that someone reads them (the agora README's reading contract).
+//! Every line but "served certificate" repeats at every check while it holds:
+//! the point is that someone reads them (the agora README's reading contract).
 //!
 //! A plain-HTTP relay has no certificate and starts no check.
 
 use std::fmt;
-use std::io::{Read as _, Write as _};
+use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
@@ -67,7 +67,8 @@ const GRACE: u64 = 24 * 3600;
 /// when it becomes overdue reads `error` at once, with no warning stage.
 const LEAD: u64 = 7 * 86_400;
 
-/// Each socket step's bound: the connect, and every read and write.
+/// The whole read's bound, from the connect to the end of the reply: a
+/// listener that trickles bytes or never closes is cut off at it.
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A certificate's validity, in Unix seconds. Built only with
@@ -185,7 +186,7 @@ pub(crate) fn target(
 
 /// Start the check for a relay whose HTTPS listener is bound at `https`;
 /// nothing for a plain-HTTP relay. It stops when `cancel` fires; a read in
-/// flight then finishes within its socket timeouts.
+/// flight then finishes within [`IO_TIMEOUT`].
 pub(crate) fn spawn(section: &RelaySection, https: Option<SocketAddr>, cancel: CancellationToken) {
     if let Some((addr, domain)) = target(section, https) {
         tokio::spawn(watch(addr, domain, cancel));
@@ -268,9 +269,15 @@ impl fmt::Display for Rfc3339 {
 }
 
 /// One read: a TLS handshake with the listener at `addr` (SNI `domain`),
-/// one fixed `GET /healthz`, and the leaf's validity. Blocking; bounded by
-/// [`IO_TIMEOUT`] per socket step.
+/// one fixed `GET /healthz`, and the leaf's validity. Blocking; it ends
+/// within [`IO_TIMEOUT`].
 pub(crate) fn read(addr: SocketAddr, domain: &str) -> Result<Validity, ReadError> {
+    read_within(addr, domain, IO_TIMEOUT)
+}
+
+/// [`read`], ending within `bound` (a test passes a shorter one).
+fn read_within(addr: SocketAddr, domain: &str, bound: Duration) -> Result<Validity, ReadError> {
+    let until = Instant::now() + bound;
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let recorder = Arc::new(RecordLeaf {
         provider: provider.clone(),
@@ -287,22 +294,19 @@ pub(crate) fn read(addr: SocketAddr, domain: &str) -> Result<Validity, ReadError
     let conn = rustls::ClientConnection::new(Arc::new(config), name)
         .map_err(|e| ReadError::Tls(e.to_string()))?;
 
-    let sock = TcpStream::connect_timeout(&addr, IO_TIMEOUT)
-        .map_err(|e| ReadError::Connect(e.to_string()))?;
-    sock.set_read_timeout(Some(IO_TIMEOUT))
-        .and_then(|()| sock.set_write_timeout(Some(IO_TIMEOUT)))
-        .map_err(|e| ReadError::Connect(e.to_string()))?;
-    let mut tls = rustls::StreamOwned::new(conn, sock);
+    let sock =
+        TcpStream::connect_timeout(&addr, bound).map_err(|e| ReadError::Connect(e.to_string()))?;
+    let mut tls = rustls::StreamOwned::new(conn, Deadline { sock, until });
     // The write drives the handshake; a handshake failure surfaces here.
     let request = format!("GET /healthz HTTP/1.1\r\nHost: {domain}\r\nConnection: close\r\n\r\n");
     tls.write_all(request.as_bytes())
         .and_then(|()| tls.flush())
         .map_err(|e| ReadError::Tls(e.to_string()))?;
     // The reply is read so the connection ends the way a client's does; its
-    // status is not judged, and an error past the handshake changes nothing
-    // the check reads.
-    let mut reply = Vec::new();
-    let _ = tls.read_to_end(&mut reply);
+    // bytes are dropped and its status is not judged, and an error past the
+    // handshake changes nothing the check reads.
+    let mut sink = [0u8; 4096];
+    while tls.read(&mut sink).is_ok_and(|n| n > 0) {}
 
     let leaf = recorder
         .leaf
@@ -316,6 +320,44 @@ pub(crate) fn read(addr: SocketAddr, domain: &str) -> Result<Validity, ReadError
         validity.not_before.to_unix_duration().as_secs(),
         validity.not_after.to_unix_duration().as_secs(),
     )
+}
+
+/// The socket under the check's TLS stream: each read and write may take
+/// only the time left before `until`, so the whole read ends by then.
+struct Deadline {
+    sock: TcpStream,
+    until: Instant,
+}
+
+impl Deadline {
+    fn left(&self) -> io::Result<Duration> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            Err(io::ErrorKind::TimedOut.into())
+        } else {
+            Ok(left)
+        }
+    }
+}
+
+impl Read for Deadline {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let left = self.left()?;
+        self.sock.set_read_timeout(Some(left))?;
+        self.sock.read(buf)
+    }
+}
+
+impl Write for Deadline {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let left = self.left()?;
+        self.sock.set_write_timeout(Some(left))?;
+        self.sock.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.sock.flush()
+    }
 }
 
 /// The check's certificate verifier: it records the leaf the listener
@@ -557,7 +599,7 @@ mod tests {
         // 2026-01-01T00:00:00Z and 2026-03-01T00:00:00Z.
         assert_eq!(got, Validity::new(T0, 1_772_323_200).expect("valid"));
 
-        let metrics = &server.metrics().server;
+        let metrics = server.metrics().server.clone();
         tokio::time::timeout(Duration::from_secs(10), async {
             while metrics.http_connections_closed.get() < 1 {
                 tokio::time::sleep(Duration::from_millis(20)).await;
@@ -565,12 +607,35 @@ mod tests {
         })
         .await
         .expect("the relay closed the check's connection");
-        // `closed` is counted just before `errored`; give the errored count
-        // the same moment to land before reading it.
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        assert_eq!(metrics.http_connections_errored.get(), 0);
-
+        // iroh-relay counts `errored` after `closed` in the same connection
+        // task, with no await between; the shutdown ends that task, so the
+        // count read after it is final.
         server.shutdown().await.expect("relay stops");
+        assert_eq!(metrics.http_connections_errored.get(), 0);
+    }
+
+    /// A listener that keeps a handshake going a byte at a time never trips
+    /// a per-step timeout; the read is cut off at its whole bound.
+    #[test]
+    fn a_trickling_listener_is_cut_off_at_the_bound() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let feeder = std::thread::spawn(move || {
+            let (mut peer, _) = listener.accept().expect("accept");
+            // A handshake record header announcing 16 KiB, then one byte at
+            // a time for at most 5 s.
+            let _ = peer.write_all(&[0x16, 0x03, 0x03, 0x40, 0x00]);
+            let stop = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < stop && peer.write_all(&[0]).is_ok() {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let started = Instant::now();
+        let got = read_within(addr, "relay.example.org", Duration::from_secs(1));
+        let took = started.elapsed();
+        assert!(matches!(got, Err(ReadError::Tls(_))), "{got:?}");
+        assert!(took < Duration::from_secs(3), "the read took {took:?}");
+        feeder.join().expect("the feeder");
     }
 
     /// A listener that is not there fails the read as `connect`, never a
