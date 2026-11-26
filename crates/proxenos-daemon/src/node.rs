@@ -28,30 +28,12 @@ const PIN_FILE: &str = "node-name";
 ///    the sanitized OS hostname; else fall back to `local`. The resolved
 ///    name is validated through [`NodeId::new`] and written to the pin.
 pub fn resolve_and_pin_node_name(state_dir: &Path, cli_node_name: Option<&str>) -> Result<NodeId> {
-    let pin_path = state_dir.join(PIN_FILE);
-
-    if pin_path.exists() {
-        let raw = std::fs::read_to_string(&pin_path)
-            .with_context(|| format!("read node-name pin {}", pin_path.display()))?;
-        let pinned = NodeId::new(raw.trim()).with_context(|| {
-            format!("node-name pin {} holds an invalid name", pin_path.display())
-        })?;
-        if let Some(requested) = cli_node_name {
-            let requested = requested_name(requested)?;
-            if requested != pinned {
-                return Err(pin_conflict(&pinned, &requested, &pin_path));
-            }
-        }
-        return Ok(pinned);
+    let (resolved, pinned) = resolve(state_dir, cli_node_name)?;
+    if !pinned {
+        let pin_path = state_dir.join(PIN_FILE);
+        std::fs::write(&pin_path, format!("{resolved}\n"))
+            .with_context(|| format!("write node-name pin {}", pin_path.display()))?;
     }
-
-    let resolved = match cli_node_name {
-        Some(name) => requested_name(name)?,
-        None => derive_from_hostname(),
-    };
-
-    std::fs::write(&pin_path, format!("{resolved}\n"))
-        .with_context(|| format!("write node-name pin {}", pin_path.display()))?;
     Ok(resolved)
 }
 
@@ -62,6 +44,13 @@ pub fn resolve_and_pin_node_name(state_dir: &Path, cli_node_name: Option<&str>) 
 /// start owns.
 #[cfg(feature = "mesh")]
 pub fn peek_node_name(state_dir: &Path, cli_node_name: Option<&str>) -> Result<NodeId> {
+    resolve(state_dir, cli_node_name).map(|(name, _)| name)
+}
+
+/// The one resolution rule both callers share: the name, and whether it came
+/// from an existing pin. Only NotFound means no pin; any other failure to
+/// read it is an error.
+fn resolve(state_dir: &Path, cli_node_name: Option<&str>) -> Result<(NodeId, bool)> {
     let pin_path = state_dir.join(PIN_FILE);
     let pinned = match std::fs::read_to_string(&pin_path) {
         Ok(raw) => Some(NodeId::new(raw.trim()).with_context(|| {
@@ -77,9 +66,9 @@ pub fn peek_node_name(state_dir: &Path, cli_node_name: Option<&str>) -> Result<N
         (Some(pinned), Some(requested)) if requested != pinned => {
             Err(pin_conflict(&pinned, &requested, &pin_path))
         }
-        (Some(pinned), _) => Ok(pinned),
-        (None, Some(requested)) => Ok(requested),
-        (None, None) => Ok(derive_from_hostname()),
+        (Some(pinned), _) => Ok((pinned, true)),
+        (None, Some(requested)) => Ok((requested, false)),
+        (None, None) => Ok((derive_from_hostname(), false)),
     }
 }
 
@@ -203,6 +192,25 @@ mod tests {
         resolve_and_pin_node_name(tmp.path(), Some("node-a")).unwrap();
         let err = resolve_and_pin_node_name(tmp.path(), Some("node-b")).unwrap_err();
         assert!(err.to_string().contains("pinned"));
+    }
+
+    /// An existing pin is read, never rewritten: its bytes stay exactly as
+    /// they were, here a spelling the write would not produce (other case,
+    /// no newline), with no override and with a matching one.
+    #[test]
+    fn an_existing_pin_is_never_rewritten() {
+        let tmp = TempDir::new().unwrap();
+        let pin = tmp.path().join("node-name");
+        std::fs::write(&pin, "Node-A").unwrap();
+        for cli in [None, Some("node-a")] {
+            let name = resolve_and_pin_node_name(tmp.path(), cli).unwrap();
+            assert_eq!(name.as_str(), "node-a", "{cli:?}");
+            assert_eq!(
+                std::fs::read(&pin).unwrap(),
+                b"Node-A",
+                "{cli:?}: the pin was rewritten"
+            );
+        }
     }
 
     #[test]
