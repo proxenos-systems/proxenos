@@ -69,7 +69,7 @@
 
 - **Date:** 2026-11-21
 - **Decided by:** arbiter
-- **Status:** in force
+- **Status:** partly superseded by rr-seat-refusal-plan-3
 - **Question:** The non-member candidate test's dials were mixed (most received a candidate frame before the refusal, a few did not), so an exact count would be flaky. What does the pin assert?
 - **Decision:** Every refused dial ends with the admission refusal, and at least one of ten received a candidate frame. No floor above one in ten. The measured rate is a dated fact in the test's doc, and a red on another platform is a result to report, not a fix.
 - **Why:** the order is a scheduling race; the pin is meant to fail when the order changes so that no candidate reaches a refused dialer, not to pin one machine's scheduler.

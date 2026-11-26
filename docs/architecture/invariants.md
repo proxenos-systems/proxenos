@@ -4629,8 +4629,13 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   `[mesh]`-config refusal arm tested by the ci.yml no-mesh check; runtime
   enablement stays config-gated (`[mesh]` table presence = mesh on). Admission is the H1
   one-way door — a peer absent from the validated, unrevoked `AuthorizedSet` is
-  rejected at `after_handshake` before any application byte — and enforcement is
-  **symmetric** (every production endpoint installs the hook, dial-side included).
+  rejected at `after_handshake` before any application byte; a dial that a relay
+  attributes to a non-member goes unanswered before the handshake: the relay's
+  attribution can only turn a dial away, never admit one, and the hook stays the
+  authority; the QUIC layer below it still answers a malformed or wrong-version
+  packet statelessly, so this silence does not hide a seat from a prober on its
+  relay — and enforcement is **symmetric** (every production endpoint installs the
+  hook, dial-side included).
   Presence/keepalive is proxd's, never iroh's (H8: iroh does no liveness detection).
   Production relays are self-hosted `iroh-relay` with access control (never an open
   relay; n0's hosted relay is not a production path) — the un-exercised Custom-relay

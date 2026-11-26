@@ -1,5 +1,12 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-seat-refusal-plan-3 | 2026-11-24 | Arbiter: the relay arm of the non-member candidate test asserts that each dial is still pending at its deadline, with no connection and no answer; the direct arm keeps rr-relay-m1a-pin-1's form. [§](#rr-seat-refusal-plan-3--the-relay-arm-asserts-the-dial-goes-unanswered) |
+| rr-seat-refusal-t813-2 | 2026-11-26 | Operator, choosing the options the arbiter recommended: owed t8/13, the direct-dial remainder, is Severity moderate and not a release gate, with the limit stated in the agora README and the changelog; owed t8/15, the prober residual, carries no Severity line and is not a release gate. [§](#rr-seat-refusal-t813-2--the-direct-dial-remainder-is-moderate-neither-item-gates-the-release) |
+| rr-seat-refusal-loopback-1 | 2026-11-26 | Spent. Arbiter: the test rig's `loopback_only` seat keeps an IPv6 socket on every interface; the gap is filed as owed t8/17, Severity minor and not a release gate by default, and is not fixed in the change that found it, whose measurements were taken on the rig as it is. |
+| rr-arb90-arb91-answered-1 | 2026-11-24 | Operator, on the arbiter's recommendation: the seat-side refusal leaves a relay-attributed non-member's dial unanswered (`ignore` stands); invariants.md's admission sentence gains a second clause, approved by name, saying the QUIC layer below still answers a malformed or wrong-version packet statelessly, so the silence does not hide a seat from a prober on its relay; that residual is owed t8/15, Kind hardening; the same answer also approved three texts of #874, which landed with #874. [§](#rr-arb90-arb91-answered-1--ignore-stands-and-the-prober-limit-enters-the-invariant) |
+| rr-seat-refusal-invariant-1 | 2026-11-24 | Operator, approving the arbiter's wording by name: invariants.md's admission sentence gains the clause that a dial a relay attributes to a non-member goes unanswered before the handshake, that the relay's attribution can only turn a dial away and never admit one, and that the hook stays the authority. [§](#rr-seat-refusal-invariant-1--the-invariant-names-the-pre-handshake-refusal) |
+| rr-seat-refusal-removed-seat-1 | 2026-11-24 | Operator: that a removed seat sees its old peers time out over a relay, rather than refuse it, is disclosed in the changelog and filed as owed t8/14, Severity minor and not a release gate, converting to a minor docs/future item if it is unfixed at the release cut. [§](#rr-seat-refusal-removed-seat-1--a-removed-seat-sees-its-peers-time-out-over-a-relay) |
+| rr-seat-refusal-plan-1 | 2026-11-24 | Spent. Arbiter: the seat-side refusal's change closes owed t8/11 as Fixed, scoped in its close text to the relay-carried case, and files the direct-dial remainder in the same change with a header the operator sets; no hole-punch pin is added. |
 | rr-seat-refusal-p3-classes-1 | 2026-11-26 | Arbiter: iroh gives a dialer no read of the candidate addresses it was sent, so the direct-dial test reports, per dial, the dialer's candidate-frame count beside the seat's own advertised direct addresses counted by class, never an address; one uncommitted run against a seat bound to the host's interfaces, with iroh's portmapper off, adds the classes such a seat advertises. [§](#rr-seat-refusal-p3-classes-1--the-direct-dial-test-reports-address-classes-from-the-seat) |
 | rr-seat-refusal-plan-4 | 2026-11-24 | Arbiter: proxenos-agora's tests take `futures-util`, already a workspace dependency, as a dev-dependency (one lock edge, no new package) for the relay prober test, whose proof adds a test-side splice; owed t8/15 is Kind hardening. [§](#rr-seat-refusal-plan-4--a-dev-dependency-edge-for-the-prober-test-t815-is-hardening) |
 | rr-seat-refusal-ignore-1 | 2026-11-24 | Operator, on the arbiter's recommendation: a seat sends nothing in answer to a dial that a relay attributes to a non-member (iroh's `ignore`), rather than refusing it with a reply (`refuse`). [§](#rr-seat-refusal-ignore-1--a-relay-attributed-non-member-dial-goes-unanswered) |
@@ -33,4 +40,54 @@
 - **Question:** The seat-side refusal of a relay-carried dial from a non-member, before the handshake (rr-t811-prehandshake-2), can either answer the dial with a refusal (`refuse`, a QUIC CONNECTION_REFUSED) or leave it unanswered (`ignore`, no packet in reply). Which does a seat do?
 - **Decision:** `ignore`: the seat sends nothing in answer to that dial, and the dialer waits out its own timeout (the operator's word, paraphrased).
 - **Why:** the operator gave no further reason. The arbiter's and the builder's: a refusal is a reply, so it tells a stranger who shares the seat's relay that the seat is online, and the relay then records the stranger as one the seat sent to and tells it when the seat leaves; an unanswered dial tells an ordinary dialer nothing it could not see from an offline seat.
+- **Supersedes:** none
+
+### rr-seat-refusal-t813-2 — the direct-dial remainder is moderate; neither item gates the release
+
+- **Date:** 2026-11-26
+- **Decided by:** operator, choosing the option the arbiter recommended for each of two questions
+- **Status:** in force
+- **Question:** After the seat-side refusal closes owed t8/11 for a relay-carried dial, what are the headers of the two items it leaves: owed t8/13 (a refused direct dialer can still be sent the seat's other addresses, public ones included, as measured on one host) and owed t8/15 (a prober on the seat's relay can still tell the seat is online)?
+- **Decision:** t8/13 is Kind defect, Severity moderate, not a release gate, with the limit stated in the agora README and the changelog. t8/15 is Kind hardening with no Severity line, not a release gate, and joins the report to n0 (the operator's picks, paraphrased).
+- **Why:** the operator gave no further reason. The option they chose said the dialer needs a working address of the seat first, the fix sits in iroh, and a release gate can still be set later.
+- **Supersedes:** none
+
+### rr-arb90-arb91-answered-1 — ignore stands, and the prober limit enters the invariant
+
+- **Date:** 2026-11-24
+- **Decided by:** operator, taking the arbiter's recommended updates
+- **Status:** in force
+- **Question:** A measurement showed that a seat's QUIC stack still answers some crafted packets statelessly through the relay, so a seat that leaves a non-member's dial unanswered is not hidden from a deliberate prober. Does the unanswered refusal stand, does the approved invariants clause gain a sentence saying so, and is the residual filed?
+- **Decision:** The unanswered refusal stands. invariants.md's admission sentence gains, after the approved clause, the words the operator approved by name: the QUIC layer below still answers a malformed or wrong-version packet statelessly, so the silence does not hide a seat from a prober on its relay. The residual is owed t8/15, Kind hardening (the operator's words, paraphrased). The same answer also approved three texts of #874, which landed with #874.
+- **Why:** the operator gave no further reason. The arbiter's: a refusal would tell every dialer that the seat is online, and the silence still hides it from every ordinary dialer.
+- **Supersedes:** none
+
+### rr-seat-refusal-invariant-1 — the invariant names the pre-handshake refusal
+
+- **Date:** 2026-11-24
+- **Decided by:** operator, approving by name the wording the arbiter proposed
+- **Status:** in force
+- **Question:** invariants.md's mesh bullet says a non-member is rejected at `after_handshake`. With the seat now leaving a relay-attributed non-member's dial unanswered before the handshake, which words does the bullet gain?
+- **Decision:** After "rejected at `after_handshake` before any application byte", the clause: a dial that a relay attributes to a non-member goes unanswered before the handshake; the relay's attribution can only turn a dial away, never admit one, and the hook stays the authority (the arbiter's wording, which the operator approved).
+- **Why:** the operator gave no further reason. The arbiter's: the early id is the relay's attribution, not verified by TLS, so the invariant must say it only refuses and that the hook remains the one admission authority.
+- **Supersedes:** none
+
+### rr-seat-refusal-plan-3 — the relay arm asserts the dial goes unanswered
+
+- **Date:** 2026-11-24
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** Under the seat-side refusal, a relay-carried dial from a non-member gets no answer, so the non-member candidate test's relay arm can no longer require the dial to complete and then be refused. What does that arm assert, and what happens to the pin rr-relay-m1a-pin-1 set?
+- **Decision:** The relay arm asserts that each of its dials is still pending at the test's deadline, with no connection and no answer, the deadline below the dialer's own idle timeout. The direct arm keeps rr-relay-m1a-pin-1's form: every refused dial ends with the admission refusal, and at least one of ten received a candidate frame.
+- **Why:** the relay arm now pins that the leak is closed; the direct arm pins the remainder that is still open, as rr-relay-m1a-pin-1's arm did.
+- **Supersedes:** rr-relay-m1a-pin-1 (in part)
+
+### rr-seat-refusal-removed-seat-1 — a removed seat sees its peers time out over a relay
+
+- **Date:** 2026-11-24
+- **Decided by:** operator; the item's Kind, defect, is the arbiter's call
+- **Status:** in force
+- **Question:** Under the seat-side refusal, a seat removed from a mesh no longer sees its old peers refuse it over a relay; its dials time out and its mesh status shows those peers as it would offline ones. Is that disclosed, filed, or both?
+- **Decision:** It is disclosed in the changelog and filed as owed t8/14, Severity minor and not a release gate; if it is unfixed at the release cut it converts to a minor docs/future item (the operator's words, paraphrased).
+- **Why:** the operator gave none of their own.
 - **Supersedes:** none

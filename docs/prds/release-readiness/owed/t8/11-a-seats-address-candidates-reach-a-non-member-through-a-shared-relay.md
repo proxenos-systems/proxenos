@@ -1,9 +1,22 @@
 # owed/release-readiness/t8/11 — A seat's address candidates reach a non-member that completes a handshake through a shared relay
-> **Status:** Owed
+> **Status:** Fixed
 > **Kind:** defect
 > **Severity:** moderate
 > **Owed-because:** later-phase
 > **Filed:** 2026-11-23 — the relay-qad build lane, from an in-process measurement
+> **Fixed:** PR #880 (2026-11-26) — shipped: a seat leaves unanswered, with iroh's `ignore`
+> and before the handshake, a dial that a relay attributes to an endpoint id its admission hook
+> refuses (crates/proxenos-ipc/src/transport.rs, `early_admission` over the hook's one membership
+> decision, `refuses_non_member`), so through a relay a non-member completes no handshake and is
+> sent no candidate; deviation: a direct dial still reaches the hook after registration and is
+> filed as owed t8/13, and a prober on the seat's relay can still tell the seat is online (owed
+> t8/15); pins: `a_relay_dialer_the_seat_does_not_admit_is_left_unanswered` and
+> `early_admission_leaves_only_a_relay_attributed_non_member_unanswered`, proved by splices S-a
+> (the early check removed), S-c (a poisoned set admits) and S-e (`refuse` for `ignore`) at
+> daaca000, a measurement commit of e414e9e1's tree: `20261126-175353Z-42199-000000`,
+> `20261126-175407Z-56757-000000`, `20261126-175440Z-92459-000000` and
+> `20261126-175444Z-95965-000000` MET, controls `20261126-175505Z-18377-000000` and
+> `20261126-175528Z-47800-000000` VIOLATED (record T13u)
 > **Blocking:** Gate RELEASE (REL-9; rr-t811-header-1): closed by the seat-side refusal of
 > relay-carried dials from non-members before the handshake (rr-t811-prehandshake-2), or by an
 > upstream iroh release that holds a connection's candidates until the admission hook accepts
@@ -52,7 +65,8 @@ zero candidate frames):
   handshake (crates/proxenos-ipc/src/transport.rs:855), refuses one whose relay-attributed
   endpoint id (`IncomingAddr::Relay`, below) the membership does not admit, by the same set
   lookup the admission hook makes (transport.rs:434), with `Incoming::refuse()` (iroh
-  src/endpoint/connection.rs:175). It needs no iroh change. That id is the relay's
+  src/endpoint/connection.rs:175); built with `Incoming::ignore()` instead (:192), the
+  operator's pick (rr-seat-refusal-ignore-1). It needs no iroh change. That id is the relay's
   attribution, which TLS has not verified at that point; how iroh-relay authenticates the id
   it stamps was not read for this item. A direct dial carries no id before the handshake, so
   the same-network path still leaks. Whether a refused relay dial then receives no candidate
