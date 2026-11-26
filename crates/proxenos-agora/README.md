@@ -35,12 +35,13 @@ below `error`, only agora's own targets reach it (an allow-list; iroh and its
 network stack write peer addresses into their own warnings); no line prints a
 span's fields (iroh's `conn` span carries the client's IP and port); and a
 line prints only the fields named in `JOURNAL_FIELDS`, an allow-list of
-identity-free names (counts, outcomes, agora's own configuration and its own
-`coordinator_id`). A device or slot id (`peer`, `endpoint_id`, `slot`, …) is
-never listed, so it is never printed, and neither is a field a future line
-adds until someone lists it. Access events also trace at `debug`. Changing
-any of this is a rebuild: there is no runtime override, by design (the
-identifying build for the operator's own relays is release-readiness T8.6's).
+identity-free names (counts, outcomes, agora's own configuration, its own
+`coordinator_id` and its own certificate's dates). A device or slot id
+(`peer`, `endpoint_id`, `slot`, …) is never listed, so it is never printed,
+and neither is a field a future line adds until someone lists it. Access
+events also trace at `debug`. Changing any of this is a rebuild: there is no
+runtime override, by design (the identifying build for the operator's own
+relays is release-readiness T8.6's).
 
 **The box clock must be synced before agora starts.** Every install verifies
 each member cert against this box's clock. That check refuses:
@@ -109,6 +110,38 @@ port 7842 at `https_bind`'s IP address; with `0.0.0.0` that is IPv4 only. The
 box's firewall must allow UDP 7842 inbound, with a per-source limit on new
 flows. agora does not start if it cannot bind UDP 7842 on that address. A
 plain-HTTP relay serves no address discovery.
+
+**A TLS relay checks the certificate it serves.** With `[relay.tls]` set,
+iroh-relay orders and renews the certificate itself: a failed order writes an
+`error` line under `iroh_relay::server`, and a successful one writes nothing.
+So agora connects to its own HTTPS listener 10 minutes after it starts and
+every 6 hours after that, reads the dates of the certificate it is serving
+(never the ACME cache, which holds the private key), and writes these lines
+under `proxenos_agora::cert`:
+- `info` "served certificate", with `not_before`, `not_after` and `renew_at`,
+  at the first check and whenever the dates change, so a renewal shows as a
+  new line;
+- `warn` "certificate renewal overdue" once the renewal point (`renew_at`, a
+  third of the certificate's lifetime before `not_after`, when iroh-relay's
+  ACME client orders) is 24 hours past, sooner for a certificate that lives
+  under 6 days; from 7 days before `not_after` the same line is an `error`. A
+  certificate with less than 7 days left when its renewal becomes overdue, as
+  a short one can have, reads `error` at once, with no `warn` first;
+- `error` "served certificate has lapsed", and `warn` "served certificate is
+  not yet valid";
+- `warn` "certificate check failed", with a `reason` and the check's `error`
+  text, when the read fails. The relay keeps serving.
+
+The overdue, lapse and failure lines repeat at every check while they hold. A
+plain-HTTP relay has no certificate and runs no check. A relay has the check
+once it is redeployed from a build that carries it.
+
+**Those lines warn no one unless something reads them.** A deployment that
+wants the warning needs one of: an alert to a person on any
+`proxenos_agora::cert` line at `warn` or above, and on iroh-relay's ACME
+`error` lines; or a check from outside the box that reads the certificate on
+the relay's public name and port 443 at least daily and alerts at the same
+points. Without one of them the lines can only be read after the fact.
 
 Once a relay a seat uses serves QUIC address discovery, which an agora relay
 does only after it is redeployed from this release with `[relay.tls]` set and
