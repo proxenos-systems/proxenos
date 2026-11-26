@@ -38,6 +38,7 @@
 #  16. a clean file, the commit MESSAGE carries a literal → blocked
 #  17. that commit already on origin/main, a new clean one on top → passes
 #  21. a push of an empty commit (no file changed)    → passes, said as nothing to check
+#  22. an empty commit whose MESSAGE carries a literal → blocked
 #
 # And the avf lane, on the Darwin/arm64 shims with a FAKE scripts/gate.sh
 # (gate.sh avf itself takes the mac-dev lock: scripts/gate-avf-lock-table.sh):
@@ -199,6 +200,9 @@ g checkout -q -b a21 "$base"
 row "21 a push of an empty commit → passes" 0 "$(g commit -q --allow-empty -m "empty"; run_hook "$(g rev-parse HEAD)")"
 row "21 … said as nothing to check" yes \
   "$(grep -q 'no file changed, nothing to check' "$root/out" && echo yes || echo no)"
+g checkout -q -b a22 "$base"
+row "22 an empty commit whose message carries a literal → blocked" 1 \
+  "$(g commit -q --allow-empty -m "moved to $priv"; run_hook "$(g rev-parse HEAD)")"
 
 # --- the avf lane: the launchd stamp current, so only win and avf run.
 g checkout -q -b avf "$base"
@@ -224,5 +228,5 @@ g checkout -q main
 # Nothing left behind: every temporary worktree was removed.
 [[ "$(g worktree list | wc -l | tr -d ' ')" == 1 ]] || { echo "FAIL a temporary worktree was left registered"; g worktree list; fail=1; }
 
-((fail == 0)) && echo "pre-push-table: OK (22 rows)"
+((fail == 0)) && echo "pre-push-table: OK (23 rows)"
 exit "$fail"
