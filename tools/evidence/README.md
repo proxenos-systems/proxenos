@@ -249,8 +249,9 @@ diff from `merge-base(<base>, <head>)` and:
   the blank line) is a change to the pin. The diff is read with `--no-color --no-ext-diff`
   and explicit prefixes, so the user's git config cannot empty it;
 - **fails** (exit 1) when the diff deletes or renames a pin's file, or a hunk
-  lands inside a pin's span, unless a commit in the range re-verifies that pin
-  in one of three forms (operator ruling, 2026-10-17):
+  lands inside a pin's span, unless a commit in the range, at or after the last
+  commit that changes that pin, re-verifies it in one of three forms (operator
+  ruling, 2026-10-17):
   `Re-verified: <record> <pin> — splice <text naming a panoptest run id> at <sha>`
   (re-proved to discriminate; a label or a note may sit before `at <sha>`,
   which ends the line, but since 2026-10-29 a prose "red" with no run id is
