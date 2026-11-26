@@ -112,7 +112,7 @@
 
 **[54](./54-on-a-macos-exfat-mount-without-ownership-the-owner-only-checks-pass-on-every-file.md)** On a macOS exFAT mount without ownership, the owner-only checks pass on every file — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/55: unfiled -->
+**[55](./55-the-reviews-report-step-depends-on-the-default-branchs-checker-and-git-settings.md)** The review's Report step depends on the default branch's checker and git settings, and three log details from #861 are loose — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t9/56: unfiled -->
 
@@ -174,21 +174,21 @@
 
 **[85](./85-the-filed-check-s-history-walk-has-two-known-limits.md)** The Filed check's history walk has two known limits — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/86: unfiled -->
+**[86](./86-a-large-review-range-cannot-certify-and-a-failed-certification-cannot-be-examined.md)** a large review range cannot certify, and a failed certification cannot be examined — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/87: unfiled -->
+**[87](./87-the-approval-runners-cap-pin-can-lose-its-race-with-the-deadline-under-load.md)** the approval runner's cap pin can lose its race with the deadline under load — Owed · defect · low · cost.
 
 **[88](./88-key-and-join-creation-name-a-file-they-left-behind-on-some-failure-arms-not-all.md)** Key and join creation name a file they left behind on some failure arms, not all, in two copies of the approved clause — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/89: unfiled -->
+**[89](./89-proxds-helper-waiting-signing-tests-time-out-in-local-gates-under-load.md)** proxd's helper-waiting signing tests time out in local gates under load — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/90: unfiled -->
+**[90](./90-two-closed-texts-still-say-buns-share-install-fails.md)** two closed texts still say bun's share install fails — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/91: unfiled -->
+**[91](./91-t13ss-close-text-names-a-1-4-4-stub-as-refused.md)** T13s's close text names a 1.4.4 stub as refused — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t9/92: unfiled -->
+**[92](./92-every-worktree-runs-the-primary-checkouts-git-hooks.md)** every worktree runs the primary checkout's git hooks — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/93: unfiled -->
+**[93](./93-the-macs-home-directory-path-is-in-committed-files-on-main.md)** the Mac's home directory path is in committed files on main — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/94: unfiled -->
 
@@ -203,5 +203,25 @@
 <!-- owed/release-readiness/t9/99: unfiled -->
 
 <!-- owed/release-readiness/t9/100: unfiled -->
+
+<!-- owed/release-readiness/t9/101: unfiled -->
+
+<!-- owed/release-readiness/t9/102: unfiled -->
+
+<!-- owed/release-readiness/t9/103: unfiled -->
+
+<!-- owed/release-readiness/t9/104: unfiled -->
+
+<!-- owed/release-readiness/t9/105: unfiled -->
+
+<!-- owed/release-readiness/t9/106: unfiled -->
+
+<!-- owed/release-readiness/t9/107: unfiled -->
+
+<!-- owed/release-readiness/t9/108: unfiled -->
+
+<!-- owed/release-readiness/t9/109: unfiled -->
+
+<!-- owed/release-readiness/t9/110: unfiled -->
 
 <!-- tracker:index:end -->

@@ -1,5 +1,14 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-flip-delete-runs-1 | 2026-11-26 | Operator: before the repository is made public, every workflow run is deleted with its logs and artifacts, not only the review workflow's, after the runs are backed up to a private repository. [§](#rr-flip-delete-runs-1--every-workflow-run-is-deleted-before-the-go-public-flip) |
+| rr-home-path-owed-1 | 2026-11-26 | Operator, as the arbiter records it: the Mac's home directory path already in committed files on `main` is filed as one owed item and nothing is cleaned now; the item states the exposure, that most files are closed records whose clean-up is a record revision, that a broader pattern is unsorted, and two ends, neither chosen; its Blocking line is the operator's to set at filing. [§](#rr-home-path-owed-1--the-home-path-already-on-main-is-an-owed-item) |
+| rr-tooling-guard-reach-1 | 2026-11-26 | Arbiter: the primary-checkout guard and the git hooks reach a checkout only through what that checkout holds: a session loads its project hooks from the checkout it runs in, and every worktree runs the primary checkout's git hooks through the shared `core.hooksPath`; the PR body states both reaches, and the second is owed t9/92. [§](#rr-tooling-guard-reach-1--the-guards-and-the-git-hooks-reach-is-stated-and-owed) |
+| rr-review-instrument-1 | 2026-11-25 | Arbiter: a delta review whose base predates a merge of main was not read by its session and could not certify (that such a range is too large for one session is inferred); nothing warns before the run and the execution file is not kept; owed t9/86 records the three limits and three candidate fixes, outside the tooling lane's scope. [§](#rr-review-instrument-1--a-large-review-range-and-an-unkept-execution-file-are-owed-t986) |
+| rr-gate-flake-5 | 2026-11-26 | Spent. Arbiter: four proxd signing tests that failed once in a full local gate on a staged merge are re-run alone and then in one more full gate, with nothing else building on the Mac; the observation joins the lane's owed item, every cause marked not measured. |
+| rr-gate-flake-4 | 2026-11-25 | Spent. Arbiter: recorded that the helper test of rr-gate-flake-2 passed alone five times. |
+| rr-gate-flake-3 | 2026-11-25 | Spent. Arbiter: recorded the coordinator's facts on rr-gate-flake-2's test: a named pin of closed gortyn/phase-6 records, named by no owed or future item. |
+| rr-gate-flake-2 | 2026-11-25 | Spent. Arbiter: a fast gate that failed once on a test the change does not touch is re-run once, unchanged, and both runs are stated; a second red is a stop. |
+| rr-gate-flake-1 | 2026-11-25 | Arbiter: the approval runner's cap pin that lost its race with the deadline once is owed t9/87, its cause marked inferred, its two candidate fixes unchosen; a change to the pin is a record question with a `Re-verified:` proof, and until then a local red is re-run once and a CI red goes to the arbiter. [§](#rr-gate-flake-1--the-approval-runners-cap-pin-race-is-owed-t987) |
 | rr-tooling-h1-1 | 2026-11-26 | Arbiter: the cite sweep corrects every open owed item's cite into the release-readiness README that a change moved, each to its entry's anchor with the lines and the commit they were read at beside it; a cite into another file or branch, or inside a closed record, is left; the classification is a record text (T13w) the commit points to. [§](#rr-tooling-h1-1--moved-readme-cites-in-open-owed-items-become-anchors) |
 | rr-856-delta-routing-1 | 2026-11-25 | Arbiter: routed #856's delta-review findings on main's code: owed t13/48's moved README cite is corrected now with a sweep for others the same shift moved; the closed texts that still say bun's share install fails and T13s's close text naming a 1.4.4 stub as refused become owed items, not edits. [§](#rr-856-delta-routing-1--856s-delta-review-findings-on-mains-code-are-routed) |
 | rr-t980-assigned-1 | 2026-11-19 | Arbiter, recording the coordinator's assignment: owed t9/80 is a non-administrator local account on mjolnir in Hyper-V Administrators with its own ssh key, so sessions can run the HCS tests unelevated; creating the account and its `authorized_keys` entry is the operator's act. [§](#rr-t980-assigned-1--owed-t980-is-a-non-administrator-account-on-mjolnir) |
@@ -120,4 +129,54 @@
 - **Question:** #856's delta review raised eight findings on code and texts already on main, outside #856's own change. Where does each go?
 - **Decision:** Four are covered by existing rulings and owed items. Owed t13/48's Blocking cite, off by eleven lines, is corrected now in a docs commit, with a sweep for other cites the same shift moved. The closed byzantion/phase-9 as-built and ADR 0027, which still say bun's share install fails, become an owed item: a closed record and an ADR are not edited by a docs sweep. T13s's close text, which names a 1.4.4 stub as refused while the pin is now 1.4.4, becomes an owed item, since that text is indexed by its evidence record. The tooling lane carries the correction and the filings. One finding on a test that races a seat's close goes to the lane whose plan rewrites those tests.
 - **Why:** A finding on main's code is routed to the owner of what it touches; a closed text is never rewritten by a sweep.
+- **Supersedes:** none
+
+### rr-review-instrument-1 — a large review range and an unkept execution file are owed t9/86
+
+- **Date:** 2026-11-25
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** #856's delta review read none of its diff parts and could not certify. Is the certifying instrument at fault, and what is owed?
+- **Decision:** The instrument did its job: the session read nothing it was given, and "not certified" was true. What is owed is upstream, as owed t9/86: a delta whose base predates a merge of main was not read by its session (that such a range is too large for one session to read is inferred, not measured); nothing warns of that before the run; and the execution file certification reads is not kept, so a failed run cannot be examined. Its three candidate fixes are recorded; the fix is not in the filing lane's scope.
+- **Why:** A failure that cannot be examined afterwards cannot be told apart from a broken instrument.
+- **Supersedes:** none
+
+### rr-gate-flake-1 — the approval runner's cap pin race is owed t9/87
+
+- **Date:** 2026-11-25
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** `an_endless_line_is_refused_at_the_cap_not_at_the_deadline` failed once in a local fast gate under load, then passed alone and in a second gate. It is a named pin of a closed gortyn/phase-6 record. What is done?
+- **Decision:** Owed t9/87, Kind defect, Severity low: the one observation, the cause marked inferred, the closed record named, and both candidate fixes (a wider deadline; the cap reached by a smaller line) unchosen. A change to the test is a record question with a `Re-verified:` proof, not a test edit. Until then, a red from this test in a local gate is re-run once and both runs are stated; a red in CI goes to the arbiter.
+- **Why:** The test pins a closed record's claim; editing it to stop a flake would weaken the claim unseen.
+- **Supersedes:** none
+
+### rr-tooling-guard-reach-1 — the guard's and the git hooks' reach is stated and owed
+
+- **Date:** 2026-11-26
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** A side note the operator passed on said the guard does not reach the primary checkout when its PR merges. What reaches which checkout, and what is done?
+- **Decision:** A session loads `.claude/settings.json` from the checkout it runs in, so the guard reaches the primary checkout only once that checkout is updated, which is the operator's act after the merge. Every worktree runs the primary checkout's git hooks through the shared config's absolute `core.hooksPath`, so a hook change is not live in a worktree until the primary is updated, and a branch's own hook change is not exercised by its own pushes. The PR body states both reaches in a line each; whether a running session picks up a newly wired hook is measured; the git-hooks reach is filed as owed t9/92. A pre-push refusal reading "nothing was checked" on a no-change push from the branch is this interaction and is a stop, not retried.
+- **Why:** A guard that is believed live where it is not protects nothing.
+- **Supersedes:** none
+
+### rr-home-path-owed-1 — the home path already on main is an owed item
+
+- **Date:** 2026-11-26
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** Committed files on `main` carry the Mac's home directory path, mostly in closed evidence records. Clean them now, or file them?
+- **Decision:** File one owed item and clean nothing now; no closed record is edited. The item gives its own counts by folder with the head they were read at, does not write the user name, states that most files are closed records whose clean-up is a record revision, that a broader pattern is unsorted, and the two ends (accept as is; revise the records), neither chosen. Its Blocking line is the operator's to set at filing. Its gate is the repository's public availability. A new commit carries no absolute home or scratch path.
+- **Why:** The operator picked the recommended option and gave no reason of their own.
+- **Supersedes:** none
+
+### rr-flip-delete-runs-1 — every workflow run is deleted before the go-public flip
+
+- **Date:** 2026-11-26
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The go-public flip step in `docs/release-engineering-followups.md` deleted only the review workflow's logs before the visibility switch, because those runs wrote full review transcripts into their logs. Does the same step cover the repository's other workflow runs?
+- **Decision:** Yes. Before the switch, every workflow run is deleted, with its logs and artifacts, after the runs are backed up to a private repository. The review transcripts' own reason and the step's timing, in the same window as the scrub commit, are unchanged. The deletion is the operator's act at the switch; nothing is deleted before it.
+- **Why:** The arbiter's proposal, which the operator accepted: making the repository public exposes all its retained run history (90 days), and the ordinary CI logs come from the project's own runners.
 - **Supersedes:** none
