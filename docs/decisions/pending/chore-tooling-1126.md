@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-t980-assigned-1 | 2026-11-19 | Arbiter, recording the coordinator's assignment: owed t9/80 is a non-administrator local account on mjolnir in Hyper-V Administrators with its own ssh key, so sessions can run the HCS tests unelevated; creating the account and its `authorized_keys` entry is the operator's act. [§](#rr-t980-assigned-1--owed-t980-is-a-non-administrator-account-on-mjolnir) |
 | rr-tooling-late-hits-1 | 2026-11-26 | Arbiter: the merged PRs that the stricter `touched` flags are reported in a record text, each pin with its later commit and what that commit changed inside it, read from the diff; merged history gets no new trailer, and nothing is re-run unless the operator asks. [§](#rr-tooling-late-hits-1--the-merged-prs-the-stricter-touched-flags-go-in-a-record-text) |
 | rr-arb148-answered-1 | 2026-11-26 | Operator: approved by name the evidence README's sentences on how `touched` reads a merge after a trailer, and that the PR fixing the address check marks owed t13/63 Fixed (recorded under rr-tooling-t1363-1). [§](#rr-arb148-answered-1--the-touched-merge-sentences-are-approved) |
 | rr-tooling-guard-scope-1 | 2026-11-26 | Arbiter: the primary-checkout guard refuses only in the repository it is installed in (the file's checkout shares the hook's own git common dir); an edit in any other repository, a symlink into one included, passes. [§](#rr-tooling-guard-scope-1--the-primary-checkout-guard-judges-only-its-own-repository) |
@@ -87,4 +88,14 @@
 - **Question:** The evidence README's `touched` section needed sentences on how a merge after a trailer is read (a merge of the base, any other merge, and the whole-diff path), and the PR fixing the address check's empty-input pass asked whether it marks owed t13/63 Fixed.
 - **Decision:** The sentences are approved by name as written, and go into the README word for word. The PR marks owed t13/63 Fixed with its close text (rr-tooling-t1363-1).
 - **Why:** The operator picked the recommended options and gave no reason of their own.
+- **Supersedes:** none
+
+### rr-t980-assigned-1 — owed t9/80 is a non-administrator account on mjolnir
+
+- **Date:** 2026-11-19
+- **Decided by:** arbiter
+- **Status:** in force
+- **Question:** #869's mjolnir runs were refused by the state directory's custody check under an elevated token. What does the next owed item ask for, and who acts on it?
+- **Decision:** Owed t9/80: a local account on mjolnir that is not an administrator, a member of Hyper-V Administrators, with its own ssh key, so a session can run the HCS tests unelevated. Creating the account, the group membership and the `authorized_keys` entry are the operator's act. Whether HCS and the tests' ACL steps need more than that group is not known. A later docs lane files the item.
+- **Why:** An elevated token's owner refusal hides whatever else the tests would show; the account removes that one refusal.
 - **Supersedes:** none

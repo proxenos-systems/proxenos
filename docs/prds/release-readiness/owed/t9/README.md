@@ -162,7 +162,7 @@
 
 **[79](./79-the-1-4-4-windows-guest-has-not-booted-on-hcs.md)** the Bun 1.4.4 Windows guest has not booted on HCS — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t9/80: unfiled -->
+**[80](./80-a-non-administrator-account-on-mjolnir-for-unelevated-hcs-runs.md)** a non-administrator account on mjolnir for unelevated HCS runs — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/81: unfiled -->
 
