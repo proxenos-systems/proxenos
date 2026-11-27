@@ -5898,6 +5898,35 @@ comment 5c6246df and 1a6ad66b change, and `crates/proxenos-mesh/src/supervisor.r
     and for the second delta review `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED on
     tree 2b8da935 (18401efd), each read the same way.
 
+*Close texts (2026-11-27, release-readiness/T13z — the referenced form, as T13u's block above:
+the item below is indexed by `results/T13z.jsonl`, registered in
+`results/evidence-registry.json`, and its cited runs' verdicts are
+`results/transcripts/T13z/evidence/verdicts.jsonl`. Branch `feat/audit-retired-kind-refusal`
+from main b557b947. Every leg ran on mac-dev (macOS 27.2.1, arm64; panoptest 0.6.0-dev) under
+the mac-dev lock, at a12f81f4 on a clean tree dirty only by the splice; the prediction, the patch
+and the batch log are in `results/transcripts/T13z/`. The commits after a12f81f4 up to this
+record's rev change docs only.)*
+
+- **owed/release-readiness/t13/105 — The audit log's write step refuses a retired kind**
+  - **What shipped** (a12f81f4): `SqliteAuditLog::append` refuses an event whose kind is in
+    `RETIRED_KINDS` with `AuditError::RetiredKind`, before the write lock and the transaction;
+    nothing is written and no sequence number is used. `query` and `verify_chain` are
+    unchanged. The source scan `retired_audit_kinds_are_never_constructed` stays, frozen, as the
+    early warning, and reads its kinds from `RETIRED_KINDS`. The phase-1 `AuditError` listing,
+    the invariant and the agent guide's checklist line say so (rr-retired-kind-texts-1).
+  - **The pin, both ways** (panoptest `discriminate`, filter
+    `test(/(^|::)append_refuses_a_retired_kind_and_leaves_the_chain_unchanged$/)`, one
+    prediction frozen first): splice S1 (`9bac9a3a025d4ac9`, the refusal's `if` removed) at
+    a12f81f4: discriminate `20261127-231625Z-4604-000000` MET, 1 selected / 1 failed, the
+    failing test `sqlite::tests::append_refuses_a_retired_kind_and_leaves_the_chain_unchanged`;
+    control `20261127-231643Z-5427-000000` VIOLATED, 1 selected / 0 failed.
+  - **Not spliced:** `append_or_log_on_a_retired_kind_writes_nothing` and
+    `a_stored_retired_kind_row_still_reads_and_verifies` run in CI. The test fakes that
+    implement `AuditLog` do not refuse; they are not the log.
+  - **Deviations:** none.
+  - **Gates:** `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED on a12f81f4's tree;
+    `cargo test --doc -p proxenos-audit` passed.
+
 ## Appendix A — W1 operator checklist (the Apple portal)
 
 1. Confirm the Proxenos Systems PBC developer membership is Active; record

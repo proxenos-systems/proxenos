@@ -142,9 +142,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 - Every `// AUDITED:` marker ↔ a registered `AuditPayload`; registered kinds
   total **63** (test `proto_audited_markers_match_registered_kinds`; the
   docs-cited count is CI-checked).
-- A retired audit kind stays registered and counted (its rows still decode); no
-  code path writes it and its name is never reused (`mesh.a2a_*`, retired for
-  `mesh.stoa_*`; test `retired_audit_kinds_are_never_constructed`).
+- A retired audit kind stays registered and counted (its rows still decode);
+  `append` refuses it (`AuditError::RetiredKind`) and its name is never reused
+  (`mesh.a2a_*`, retired for `mesh.stoa_*`).
 - IPC error codes are append-only — exactly the **8** strings; every
   `*Error`→wire mapping targets these.
 - `auth_methods.parameters` is canonical JSON from a `BTreeMap<&str,&str>`;
