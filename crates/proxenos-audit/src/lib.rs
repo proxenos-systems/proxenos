@@ -157,6 +157,11 @@ pub enum AuditError {
     /// malformed timestamp, wrong-sized hash column, etc.).
     #[error("chain integrity violation at sequence {0}")]
     ChainBroken(u64),
+    /// The event's kind is in [`RETIRED_KINDS`]: `append` refused it before
+    /// writing, so the chain and its sequence numbers are unchanged. Only a
+    /// bug in our own code builds such an event.
+    #[error("audit kind {0} is retired; no new row may carry it")]
+    RetiredKind(String),
 }
 
 /// Hash-chained, tamper-evident audit log.
@@ -448,9 +453,9 @@ impl AuditPayload for proxenos_proto::audit::MeshPeerRemovedPayload {
 // and the daemon's kernel-wrapping StoaHandler (served/denied).
 //
 // The two mesh.a2a_* kinds are RETIRED (release-readiness t13/104): still
-// registered and counted, so rows that carry them still decode; no code path
-// writes them (`retired_audit_kinds_are_never_constructed`). The fleet
-// operations write the mesh.stoa_* pair below in their place, field for
+// registered and counted, so rows that carry them still decode; the audit log
+// refuses to write them (`RETIRED_KINDS`, `AuditError::RetiredKind`). The
+// fleet operations write the mesh.stoa_* pair below in their place, field for
 // field.
 impl AuditPayload for proxenos_proto::audit::MeshA2aRequestedPayload {
     const KIND: &'static str = "mesh.a2a_requested";
@@ -458,6 +463,16 @@ impl AuditPayload for proxenos_proto::audit::MeshA2aRequestedPayload {
 impl AuditPayload for proxenos_proto::audit::MeshA2aServedPayload {
     const KIND: &'static str = "mesh.a2a_served";
 }
+
+/// The retired audit kinds: each stays in [`REGISTERED_AUDIT_KINDS`] and
+/// keeps its [`AuditPayload`] impl, so rows that carry it still decode and
+/// verify, and [`SqliteAuditLog`]'s `append` refuses a new event of it with
+/// [`AuditError::RetiredKind`]. The list only grows: a retired name never
+/// takes a new meaning.
+pub const RETIRED_KINDS: &[&str] = &[
+    <proxenos_proto::audit::MeshA2aRequestedPayload as AuditPayload>::KIND,
+    <proxenos_proto::audit::MeshA2aServedPayload as AuditPayload>::KIND,
+];
 impl AuditPayload for proxenos_proto::audit::MeshStoaRequestedPayload {
     const KIND: &'static str = "mesh.stoa_requested";
 }
@@ -2258,40 +2273,43 @@ mod tests {
         );
     }
 
-    /// The retired-kind rule (docs/architecture/invariants.md, Audit &
-    /// identity), mechanically: a RETIRED kind stays registered and counted,
-    /// so rows that carry it still decode, and no code path writes it. A row
-    /// is written from a payload of the retired type, and a type can be built
-    /// without its name beside a brace (an alias, an annotated
-    /// `Default::default()`), so the guard refuses any line under `crates/`,
-    /// tests included, that NAMES a retired payload type, unless the line
-    /// decodes it (`<Type>::decode`). A decoder names the type on its decode
-    /// line, never through an import. Only this file names the types otherwise,
-    /// for their `impl AuditPayload`, so the type check skips it. A row can also
-    /// be written by spelling its kind (`AuditEvent.kind` is a public field that
-    /// `append` does not check), so the guard also refuses any line that quotes
-    /// a retired kind as a string literal (`"mesh.a2a_served"`). That check
-    /// covers this file too, which owns `AuditEvent` and `append`: only its
-    /// `const KIND` lines and its test module may quote a retired kind. A kind
-    /// computed at runtime (`format!`, a concatenation) is not caught. A
-    /// source-shape guard like the one above: it fails at authoring time, never
-    /// at runtime.
+    /// The retired-kind rule's early warning (docs/architecture/invariants.md,
+    /// Audit & identity). The rule's check is the write step's refusal
+    /// (`AuditError::RetiredKind`, pinned by the `sqlite` tests
+    /// `append_refuses_a_retired_kind_and_leaves_the_chain_unchanged` and its
+    /// two siblings); it fires only when a path runs. This scan fails at
+    /// authoring time instead, on every `nextest` run, and is kept FROZEN: a
+    /// gap found in it later is not patched, because the refusal covers it.
+    /// What it checks: each kind in `RETIRED_KINDS` stays registered, so rows
+    /// that carry it still decode; no line under `crates/`, tests included,
+    /// NAMES a retired payload type unless the line decodes it
+    /// (`<Type>::decode`); only this file names the types otherwise, for their
+    /// `impl AuditPayload` and `RETIRED_KINDS`, so the type check skips it; and
+    /// no line quotes a retired kind as a string literal (`"mesh.a2a_served"`),
+    /// this file included, where only its `const KIND` lines and its test
+    /// module may. Known gaps, left open: the type check skips this file, a
+    /// kind computed at runtime (`format!`, a concatenation) is not caught, and
+    /// only `.rs` files under `crates/` are read.
     #[test]
     fn retired_audit_kinds_are_never_constructed() {
-        // (payload type, kind, the type that replaced it)
-        const RETIRED: &[(&str, &str, &str)] = &[
-            (
-                "MeshA2aRequestedPayload",
-                "mesh.a2a_requested",
-                "MeshStoaRequestedPayload",
-            ),
-            (
-                "MeshA2aServedPayload",
-                "mesh.a2a_served",
-                "MeshStoaServedPayload",
-            ),
+        // (retired payload type, the type that replaced it), one row per
+        // `RETIRED_KINDS` entry, in its order; the kinds come from that list.
+        const RETIRED_TYPES: &[(&str, &str)] = &[
+            ("MeshA2aRequestedPayload", "MeshStoaRequestedPayload"),
+            ("MeshA2aServedPayload", "MeshStoaServedPayload"),
         ];
-        for (_, kind, _) in RETIRED {
+        assert_eq!(
+            RETIRED_TYPES.len(),
+            RETIRED_KINDS.len(),
+            "one (retired type, replacement) row per RETIRED_KINDS entry"
+        );
+        let retired: Vec<(&str, &str, &str)> = RETIRED_TYPES
+            .iter()
+            .zip(RETIRED_KINDS)
+            .map(|((retired, replacement), kind)| (*retired, *kind, *replacement))
+            .collect();
+        let retired = retired.as_slice();
+        for (_, kind, _) in retired {
             assert!(
                 REGISTERED_AUDIT_KINDS.contains(kind),
                 "retired kind {kind} must stay registered, so rows that carry it decode"
@@ -2299,7 +2317,7 @@ mod tests {
         }
         // Per entry: its construction (`<Type> {`), its decode, its kind as a
         // literal. Built once, not per scanned line.
-        let needles: Vec<(String, String, String)> = RETIRED
+        let needles: Vec<(String, String, String)> = retired
             .iter()
             .map(|(retired, kind, replacement)| {
                 (
@@ -2319,7 +2337,7 @@ mod tests {
         // Each replacement must be found built (`<Type> {`) under crates/: the
         // scan then provably reaches the code that writes these rows, so a scan
         // that stopped reaching it fails rather than passing on nothing.
-        let mut replacements_seen = vec![false; RETIRED.len()];
+        let mut replacements_seen = vec![false; retired.len()];
         while let Some(dir) = stack.pop() {
             let entries =
                 std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("read {}: {e}", dir.display()));
@@ -2350,7 +2368,7 @@ mod tests {
                 };
                 for (lineno, line) in text.lines().enumerate() {
                     for (i, ((retired, kind, replacement), (built, decode, literal))) in
-                        RETIRED.iter().zip(&needles).enumerate()
+                        retired.iter().zip(&needles).enumerate()
                     {
                         if !own {
                             if line.contains(built.as_str()) {
@@ -2393,11 +2411,11 @@ mod tests {
         );
         assert_eq!(
             own_kind_consts,
-            RETIRED.len(),
+            retired.len(),
             "the literal check must reach proxenos-audit/src/lib.rs and see each retired \
              kind's `const KIND` line there"
         );
-        for (seen, (_, _, replacement)) in replacements_seen.iter().zip(RETIRED) {
+        for (seen, (_, _, replacement)) in replacements_seen.iter().zip(retired) {
             assert!(
                 seen,
                 "no `{replacement} {{` construction found under crates/: the scan no \
