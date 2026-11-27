@@ -5905,7 +5905,9 @@ the item below is indexed by `results/T13z.jsonl`, registered in
 from main b557b947. Every leg ran on mac-dev (macOS 27.2.1, arm64; panoptest 0.6.0-dev) under
 the mac-dev lock, at a12f81f4 on a clean tree dirty only by the splice; the prediction, the patch
 and the batch log are in `results/transcripts/T13z/`. The commits after a12f81f4 up to this
-record's rev change docs only.)*
+record's rev change docs, except the local review round's commit, which also rewords two
+comments in `proto/audit_events.proto` and the failure message of
+`retired_audit_kinds_are_never_constructed`; no assertion changes.)*
 
 - **owed/release-readiness/t13/105 — The audit log's write step refuses a retired kind**
   - **What shipped** (a12f81f4): `SqliteAuditLog::append` refuses an event whose kind is in
@@ -5924,8 +5926,9 @@ record's rev change docs only.)*
     `a_stored_retired_kind_row_still_reads_and_verifies` run in CI. The test fakes that
     implement `AuditLog` do not refuse; they are not the log.
   - **Deviations:** none.
-  - **Gates:** `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED on a12f81f4's tree;
-    `cargo test --doc -p proxenos-audit` passed.
+  - **Gates:** `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED on a12f81f4's tree and
+    on the review round's commit's tree; `cargo test --doc -p proxenos-audit` passed on
+    a12f81f4's tree.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

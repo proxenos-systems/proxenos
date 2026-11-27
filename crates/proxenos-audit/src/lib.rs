@@ -2424,8 +2424,8 @@ mod tests {
         }
         assert!(
             offenders.is_empty(),
-            "no code path writes a RETIRED audit kind (docs/architecture/invariants.md, \
-             Audit & identity): {offenders:#?}"
+            "no line under crates/ may build or quote a RETIRED audit kind \
+             (docs/architecture/invariants.md, Audit & identity): {offenders:#?}"
         );
     }
 

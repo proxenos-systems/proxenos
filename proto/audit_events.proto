@@ -641,8 +641,8 @@ message MeshPeerRemovedPayload {
 // AUDITED: kind = "mesh.a2a_requested"
 // RETIRED (release-readiness t13/104): the fleet operations write
 // mesh.stoa_requested in its place. Still registered and counted, so rows
-// that carry it still decode; no code path writes it (the guard
-// retired_audit_kinds_are_never_constructed). The text below is as written
+// that carry it still decode; the audit log refuses to write it
+// (AuditError::RetiredKind). The text below is as written
 // before the retirement.
 // byzantion/3.2: a local session delegated its authority across a node
 // boundary — the outbound query_peer_audit arm passed its session gate
@@ -662,8 +662,8 @@ message MeshA2aRequestedPayload {
 // AUDITED: kind = "mesh.a2a_served"
 // RETIRED (release-readiness t13/104): the fleet operations write
 // mesh.stoa_served in its place. Still registered and counted, so rows that
-// carry it still decode; no code path writes it (the guard
-// retired_audit_kinds_are_never_constructed). The text below is as written
+// carry it still decode; the audit log refuses to write it
+// (AuditError::RetiredKind). The text below is as written
 // before the retirement.
 // byzantion/3.2: this seat served a cross-node operation under a verified
 // capability envelope — the five-clause contract passed and the existing
