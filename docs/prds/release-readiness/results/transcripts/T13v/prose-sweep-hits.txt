@@ -1,7 +1,7 @@
 T13v: the classified prose sweep for release-readiness t13/104 (stoa), every hit of the owed item's terms.
-Run 2026-11-26 18:26 CST on mac-dev, by .claude/sweep/sweep.py in the stoa worktree (its source is beside this file as sweep.py.txt, sha256
+Run 2026-11-26 19:01 CST on mac-dev, by .claude/sweep/sweep.py in the stoa worktree (its source is beside this file as sweep.py.txt, sha256
 cd1726ed568a5ba8c9ac34d0d86b053207e96b4458fb69d04d350f692ee23174), on the tree of the commit that carries this record
-(parent fd0dd24cb4f4b39b530607fb4721c91ca5771b73), read from the index; every line number is that tree's. The base is
+(parent 860e4c3fb044e81fc3b4e434ee02981fc6ad5d20), read from the index; every line number is that tree's. The base is
 e3ba77bdddef82036f43ce507232f9036af6a5d7, the origin/main the lane started from. The earlier copy, in stoa's commit 5, had three
 cites into docs/decisions/pending/feat-stoa.md off by one and line numbers from before the merge of main (#856) (rr-stoa-t13v-regen-1).
 Each term is one `git grep -n -I -E` over the whole tree (`-w` for a2a, AGENT_ALPN and serve_agent; `-i` for a2a), outside
@@ -48,7 +48,7 @@ a2a	docs/decisions/0033-off-box-audit-attestation.md:175	a receiver handler is c
 a2a	docs/decisions/pending/docs-lane-h.md:8	| rr-fleet-plan2-2 | 2026-11-19 | Operator: greenlit the fleet-channel plan for the next wave: fleet operations move to a new `stoa` channel, real A2A later reu
 a2a	docs/decisions/pending/docs-lane-h.md:28	- **Decision:** Greenlit for the next wave. The new channel is named `stoa`. Real agent-to-agent traffic, when it is built, reuses the `a2a` channel name; the o
 a2a	docs/decisions/pending/docs-lane-h.md:29	- **Why:** The operator's ground for reusing the `a2a` name is the one stated in the decision. The name `stoa` is the operator's pick over the plan's recommende
-a2a	docs/decisions/pending/feat-stoa.md:6	| rr-stoa-batch1-1 | 2026-11-25 | Spent. Operator: approved by name the six registry rows in the mesh crate's two tables that the stoa move changes; the `proxen
+a2a	docs/decisions/pending/feat-stoa.md:6	| rr-stoa-batch1-1 | 2026-11-25 | Spent. Operator: approved by name the changes to seven registry rows in the mesh crate's two tables that the stoa move makes, 
 a2a	docs/decisions/pending/feat-stoa.md:47	- **Question:** The ssh-agent forwarding channel moves from `proxenos/agent/1` to `proxenos/ssh-agent/1`, and the registry is append-only. Is the old string ret
 a2a	docs/decisions/pending/feat-stoa.md:88	- **Decision:** Accepted for this class: a pin whose only change is a registered string that ruling moved (`proxenos/a2a/1` to `proxenos/stoa/1`, or `proxenos/a
 a2a	docs/foundation/phase-2-capability-system.md:10	Phase 2 introduces the **capability engine**, the subsystem that gates every consequential operation in the daemon. A capability is an unforgeable, attenuable g
@@ -572,7 +572,7 @@ agent/1	docs/architecture/invariants.md:4825	`proxenos/agent/1` (**RETIRED** —
 agent/1	docs/architecture/invariants.md:4882	`proxenos/agent/1` (bound gortyn/4.1–4.2) with its frames byte-identical; offered IFF a
 agent/1	docs/decisions/0031-agent-durable-principal.md:147	cheap across the mesh: `proxenos/agent/1`'s open frame names a
 agent/1	docs/decisions/0035-organization-root-of-trust.md:194	`proxenos/agent/1` is gated by `[mesh].serve_agent` plus a class-2
-agent/1	docs/decisions/pending/feat-stoa.md:4	| rr-stoa-agent1-retired-1 | 2026-11-25 | Operator: after the ssh-agent rename, `proxenos/agent/1` is retired: never bound again. The registry wording stays the
+agent/1	docs/decisions/pending/feat-stoa.md:4	| rr-stoa-agent1-retired-1 | 2026-11-25 | Operator: after the ssh-agent rename, `proxenos/agent/1` is retired: never bound again. The registry wording was appro
 agent/1	docs/decisions/pending/feat-stoa.md:42	### rr-stoa-agent1-retired-1 — `proxenos/agent/1` is retired after the rename
 agent/1	docs/decisions/pending/feat-stoa.md:47	- **Question:** The ssh-agent forwarding channel moves from `proxenos/agent/1` to `proxenos/ssh-agent/1`, and the registry is append-only. Is the old string ret
 agent/1	docs/decisions/pending/feat-stoa.md:88	- **Decision:** Accepted for this class: a pin whose only change is a registered string that ruling moved (`proxenos/a2a/1` to `proxenos/stoa/1`, or `proxenos/a
