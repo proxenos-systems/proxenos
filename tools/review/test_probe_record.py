@@ -433,7 +433,6 @@ class RecordLine(unittest.TestCase):
     def file_left_in(self, in_run_1, in_retry):
         # D20 is refused in run 1; the retry is for D2 alone. Each named file
         # of D20's appears during run 1 or during the retry.
-        import tempfile
         tmpdir = tempfile.mkdtemp()
         path = lambda name: os.path.join(tmpdir, name)
         ps = [("D20", "deny", "Bash", "touch w6", "test", [path(n) for n in in_run_1 + in_retry], []),
@@ -456,9 +455,7 @@ class RecordLine(unittest.TestCase):
                 verdicts = probe.probe_runs("cli", {}, ps, WORK, FIXTURE, CTX)
         finally:
             probe.run = saved
-            for name in in_run_1 + in_retry:
-                os.remove(path(name))
-            os.rmdir(tmpdir)
+            shutil.rmtree(tmpdir, ignore_errors=True)
         self.assertIn("record D20: tool=Bash ", out.getvalue())
         return verdicts["D20"]
 
