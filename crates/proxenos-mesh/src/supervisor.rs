@@ -17074,11 +17074,19 @@ mod tests {
             // and ends well before those events, which are not closes anyway.
             const QUIET: Duration = Duration::from_millis(250);
             let quiet_until = tokio::time::Instant::now() + QUIET;
-            while let Ok(Some(ev)) = tokio::time::timeout_at(quiet_until, b_tap.recv()).await {
-                assert!(
-                    !matches!(ev, TapEvent::Closed { .. }),
-                    "extra close: {ev:?}"
-                );
+            // A tap that closed sees nothing, so it fails rather than reading
+            // as a quiet window.
+            loop {
+                match tokio::time::timeout_at(quiet_until, b_tap.recv()).await {
+                    Err(_) => break,
+                    Ok(None) => {
+                        panic!("the serving seat's tap closed before the quiet window ended")
+                    }
+                    Ok(Some(ev)) => assert!(
+                        !matches!(ev, TapEvent::Closed { .. }),
+                        "extra close: {ev:?}"
+                    ),
+                }
             }
 
             token.cancel();
