@@ -1744,6 +1744,17 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   spliced back fails 2–9 sandbox tests; the old wire text fails the dispatch
   table), on odin.
 
+- **DIST-2 (docs-lane-j, 2026-11-27):** every beta relay runs in a US region
+  and the beta entitlement host runs in the US. W2 (2026-11-10 and 11) built
+  the beta ring on two new hosts in Hetzner's US West location, one for the
+  entitlement service and one for the relay (`docs/beta/operator-runbook.md`,
+  "As run in W2: two dedicated US hosts"), and on 2026-11-27 the operator read
+  in the cloud console that the beta entitlement host and the one beta relay
+  run in a US region (rr-dist2-us-hosts-1). Deviation: two of
+  `owed/release-readiness/t13/64`'s beta bullets, the relays' voucher-issuer
+  pin and the app's default managed-relay set, are not shown (its 2026-11-27
+  note); that item stays Owed. No pin: a fact about hosts.
+
 *Close texts (2026-10-12, release-readiness/T9 — the referenced form: each
 item below is indexed by a record in `results/`, built with `tools/evidence`
 and registered in `results/evidence-registry.json`. The `- **NNNN (…):**`
