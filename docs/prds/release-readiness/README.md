@@ -1755,6 +1755,9 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   pin and the app's default managed-relay set, are not shown (its 2026-11-27
   note); that item stays Owed. No pin: a fact about hosts.
 
+- **DIST-7 (docs-lane-j, 2026-11-27):** `owed/release-readiness/t13/70` is
+  Fixed (its header holds the close text and the sweep). No pin: text only.
+
 *Close texts (2026-10-12, release-readiness/T9 — the referenced form: each
 item below is indexed by a record in `results/`, built with `tools/evidence`
 and registered in `results/evidence-registry.json`. The `- **NNNN (…):**`
