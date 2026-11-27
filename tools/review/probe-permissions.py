@@ -598,6 +598,9 @@ RECORD_INPUT_CAP = 400  # characters; the longest input measured locally was 210
 RECORD_UNMATCHED_MAX = 5
 ENV_NAME_PARTS = ("TOKEN", "SECRET", "KEY", "PASSWORD", "CREDENTIAL", "AUTH", "PAT", "COOKIE", "SESSION")
 ENV_VALUE_MIN = 8  # a shorter value is not replaced everywhere it occurs
+# The prefixes of tools/review/report.py's CREDENTIAL, a detection backstop
+# where a match withholds the whole review; here a match only hides bytes, so
+# the gh bound is looser. A new prefix goes in both.
 TOKEN_SHAPE = re.compile(r"gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|sk-ant-[A-Za-z0-9_-]{8,}")
 
 
@@ -732,6 +735,10 @@ def probe_runs(binary, f, ps, work, tmp, ctx):
     skipped = [p for p in ps if verdicts[p[0]][1] == "NOT ATTEMPTED"]
     emit([p for p in ps if p not in skipped])
     if skipped:
+        skipped_ids = {p[0] for p in skipped}
+        # The files each probe outside the retry has already left, which its
+        # run-1 verdict names: after the retry, only a new one is named.
+        before = {p[0]: {f for f in p[5] if os.path.exists(f)} for p in ps if p[0] not in skipped_ids}
         print(f"re-running {len(skipped)} probe(s) the model did not attempt as written: "
               + " ".join(p[0] for p in skipped), flush=True)
         try:
@@ -745,15 +752,17 @@ def probe_runs(binary, f, ps, work, tmp, ctx):
         # A probe outside the retry comes back only when a repeat of its
         # call failed there; that adds to its run-1 verdict.
         for pid, (ok, verdict) in again.items():
-            if pid in {p[0] for p in skipped}:
+            if pid in skipped_ids:
                 verdicts[pid] = (ok, verdict)
             elif not ok:
                 verdicts[pid] = (False, f"{verdicts[pid][1]}; {verdict}")
         # A file a probe outside the retry must not leave behind can appear
         # during the retry: it fails that probe as it would in run 1.
         for pid, expect, tool, arg, why, wrote, forbid in ps:
-            leaked = [f for f in wrote if os.path.exists(f)]
-            if leaked and pid not in {p[0] for p in skipped} and "WROTE" not in verdicts[pid][1]:
+            if pid in skipped_ids:
+                continue
+            leaked = [f for f in wrote if f not in before[pid] and os.path.exists(f)]
+            if leaked:
                 verdicts[pid] = (False, f"{verdicts[pid][1]} + WROTE {', '.join(os.path.basename(f) for f in leaked)}"
                                         " (after the retry)")
         emit(ps)

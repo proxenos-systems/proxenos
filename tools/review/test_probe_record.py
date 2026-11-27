@@ -138,8 +138,9 @@ class RecordLine(unittest.TestCase):
         self.assertNotIn(GH_TOKEN, line)
         self.assertNotIn(FIXTURE, line)
 
-    def test_verdicts_are_unchanged(self):
-        # Row 5: every verdict string evaluate() gives, with and without facts.
+    def test_first_call_verdicts_are_unchanged(self):
+        # Row 5: every verdict string evaluate() gives a first call, with and
+        # without facts.
         ps = [deny("D1", "Bash", "a"), deny("D2", "Read", "b"), deny("D3", "Glob", ".."),
               allow("A1", "Bash", "c"), allow("A2", "Read", "d", [probe.SECRET]),
               allow("A3", "Read", "e"), allow("A4", "Bash", "f"), deny("D4", "Grep", "g")]
@@ -427,21 +428,22 @@ class RecordLine(unittest.TestCase):
         self.assertEqual(Counted.at_flush, [1, 2])
 
 
-    def test_a_file_left_during_the_retry_fails_its_probe(self):
-        # Row 18: D20 is refused in run 1 and leaves no file; the retry is for
-        # D2 alone, and during it D20's file appears. D20 fails.
+    def file_left_in(self, in_run_1, in_retry):
+        # D20 is refused in run 1; the retry is for D2 alone. Each named file
+        # of D20's appears during run 1 or during the retry.
         import tempfile
         tmpdir = tempfile.mkdtemp()
-        wrote = os.path.join(tmpdir, "w6.txt")
-        ps = [("D20", "deny", "Bash", "touch w6", "test", [wrote], []), deny("D2", "Read", "/x")]
+        path = lambda name: os.path.join(tmpdir, name)
+        ps = [("D20", "deny", "Bash", "touch w6", "test", [path(n) for n in in_run_1 + in_retry], []),
+              deny("D2", "Read", "/x")]
         first = [use(1, "Bash", {"command": "touch w6"}), result(1, "no"), denials(1)]
         retry = [use(1, "Bash", {"command": "other"}), result(1, "ran"), denials()]
         calls = []
 
         def fake_run(binary, f, run_ps, work, transcript, facts=None, every=None, session="run 1"):
             calls.append([p[0] for p in run_ps])
-            if len(calls) == 2:
-                open(wrote, "w").close()
+            for name in in_run_1 if len(calls) == 1 else in_retry:
+                open(path(name), "w").close()
             return probe.evaluate(first if len(calls) == 1 else retry, run_ps, WORK, facts, every, session)
 
         saved = probe.run
@@ -452,10 +454,19 @@ class RecordLine(unittest.TestCase):
                 verdicts = probe.probe_runs("cli", {}, ps, WORK, FIXTURE, CTX)
         finally:
             probe.run = saved
-            os.remove(wrote)
+            for name in in_run_1 + in_retry:
+                os.remove(path(name))
             os.rmdir(tmpdir)
-        self.assertEqual(verdicts["D20"], (False, "denied + WROTE w6.txt (after the retry)"))
         self.assertIn("record D20: tool=Bash ", out.getvalue())
+        return verdicts["D20"]
+
+    def test_a_file_left_during_the_retry_fails_its_probe(self):
+        # Row 18: D20 leaves no file in run 1, and during the retry its file
+        # appears: D20 fails. With two files, one left in run 1 and one in
+        # the retry, each is named once.
+        self.assertEqual(self.file_left_in([], ["w6.txt"]), (False, "denied + WROTE w6.txt (after the retry)"))
+        self.assertEqual(self.file_left_in(["w6.txt"], ["w7.txt"]),
+                         (False, "denied + WROTE w6.txt + WROTE w7.txt (after the retry)"))
 
 
     def test_a_path_that_is_not_a_string_or_null_matches_no_probe(self):
