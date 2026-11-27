@@ -128,8 +128,8 @@ findings are answered in the index comment; nothing checks them.
 | `tools/review/threads.sh` | `list`, `reply`, `close-round`, `unminimize` (above) | `panoptest run threads-table` |
 | `tools/review/yield.sh <pr>...` | one Markdown row per review run: run id, when, kind, range, model, effort, state, inline/listed counts, marked threads replied/resolved; then rounds per PR | `panoptest run yield-table` |
 | `.claude/skills/review-round/` | the local round; `precheck-prompt.md` is the pre-check's prompt | used before each push |
-| `tools/review/probe-permissions.py` | the review job's tool posture against the pinned CLI; prints a redacted record line for each failed probe once its verdict is final, before the probe verdict lines, so a retry that dies (exit 2) leaves the first run's records without their verdict lines | the `review-probe` lane |
-| `tools/review/test_probe_record.py` | the table over the probe's record line: redaction, one printable line, failed probes only, a retry that dies, a re-run probe's record after the retry, a probe skipped in both runs, a null or non-string path | ci.yml's `agent-hooks` lane; `panoptest run probe-record-table` |
+| `tools/review/probe-permissions.py` | the review job's tool posture against the pinned CLI, judging every call that matches a probe (a deny fails on any call not refused, an allow on any call that leaks); prints a redacted record line for each failed call once its session is over, a later call's line naming the call and the session, before the probe verdict lines, so a retry that dies (exit 2) leaves the first run's records without their verdict lines | the `review-probe` lane |
+| `tools/review/test_probe_record.py` | the table over the probe's record line: redaction, one printable line, failed probes only, a retry that dies, a re-run probe's record after the retry, a probe skipped in both runs, a null or non-string path, a deny or a leak on a repeated call | ci.yml's `agent-hooks` lane; `panoptest run probe-record-table` |
 
 The shell tables run through panoptest, not in CI: run them before every push
 that touches `tools/review/`.
