@@ -148,9 +148,12 @@ const CLASS_NAMES: [&str; 7] = [
 /// lists. Classed non-global on purpose although the registry marks them
 /// reachable: 64:ff9b::/96 (NAT64); in 2001::/23, 2001:1::1, 2001:1::2 and
 /// 2001:1::3, 2001:3::/32, 2001:4:112::/48, 2001:20::/28 and 2001:30::/28; in
-/// 192.0.0.0/24, 192.0.0.9 and 192.0.0.10. So the public count can err
-/// low, not high. Public is every other address. An IPv4-mapped IPv6
-/// address is classed as its IPv4 address.
+/// 192.0.0.0/24, 192.0.0.9 and 192.0.0.10. Also non-global, whole:
+/// 192.88.99.0/24, the deprecated 6to4 relay anycast block (RFC 7526),
+/// terminated in 2015, whose attribute cells in the IPv4 registry are empty,
+/// neither False nor N/A. So the public count can err low, not high. Public
+/// is every other address. An IPv4-mapped IPv6 address is classed as its
+/// IPv4 address.
 fn class_of(ip: IpAddr) -> AddrClass {
     let ip = match ip {
         IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, IpAddr::V4),
@@ -170,7 +173,7 @@ fn class_of(ip: IpAddr) -> AddrClass {
         IpAddr::V4(v4)
             if matches!(
                 v4.octets(),
-                [0, ..] | [192, 0, 0, _] | [192, 88, 99, 2] | [198, 18 | 19, ..] | [240..=255, ..]
+                [0, ..] | [192, 0, 0, _] | [192, 88, 99, _] | [198, 18 | 19, ..] | [240..=255, ..]
             ) =>
         {
             AddrClass::Other
@@ -535,7 +538,7 @@ async fn a_garbage_initial_through_the_relay_draws_no_answer() {
 /// addresses next to them: the printed counts are only as good as this sort.
 #[test]
 fn class_of_sorts_special_purpose_ranges_out_of_public() {
-    let cases: [(&str, AddrClass); 25] = [
+    let cases: [(&str, AddrClass); 38] = [
         ("127.0.0.1", AddrClass::Loopback),
         ("10.1.2.3", AddrClass::Private), // private-address: fixture
         ("100.64.0.1", AddrClass::Shared), // private-address: fixture
@@ -550,6 +553,7 @@ fn class_of_sorts_special_purpose_ranges_out_of_public() {
         ("2001:db8::1", AddrClass::Other),
         ("::ffff:198.18.0.1", AddrClass::Other),
         ("192.88.99.2", AddrClass::Other),
+        ("192.88.99.1", AddrClass::Other),
         ("::1.2.3.4", AddrClass::Other),
         ("64:ff9b:1::1", AddrClass::Other),
         ("100:0:0:1::1", AddrClass::Other),
@@ -561,6 +565,18 @@ fn class_of_sorts_special_purpose_ranges_out_of_public() {
         ("2600:1f18::1", AddrClass::Public),
         ("2001:200::1", AddrClass::Public),
         ("3fff:1000::1", AddrClass::Public),
+        ("1.0.0.1", AddrClass::Public),
+        ("192.0.1.1", AddrClass::Public),
+        ("192.88.100.1", AddrClass::Public),
+        ("64:ff9b::1:0:0:1", AddrClass::Public),
+        ("::1:0:0:1", AddrClass::Public),
+        ("64:ff9b:2::1", AddrClass::Public),
+        ("ff::1", AddrClass::Public),
+        ("100:0:0:2::1", AddrClass::Public),
+        ("2003::1", AddrClass::Public),
+        ("5f01::1", AddrClass::Public),
+        ("100.128.0.1", AddrClass::Public),
+        ("2001:db9::1", AddrClass::Public),
     ];
     for (text, want) in cases {
         let ip: IpAddr = text.parse().expect("a test address");
