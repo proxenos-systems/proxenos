@@ -2563,10 +2563,12 @@ checks the lines against it.
    > checked over one coherent installed state. EVERY refusal is one identical answer, an
    > equal or older epoch included. It checks the root's signature alone, then the epoch,
    > before any certificate, and charges nothing per root. Before any handshake, the
-   > box's door and coordinator endpoints cap live connections per validated source
-   > address, keeping nothing after they close; the cap is a relay setting of its own,
-   > with its own off. Application refusal state is
-   > counts-only; transport state and the standing epoch floors are separate RAM state,
+   > box's door endpoint caps live connections per validated source address, and so does
+   > its coordinator endpoint when its own key sets a share (off by default), keeping
+   > nothing after they close; the cap is a relay setting of its own, with its own off.
+   > The relay's own refusal state is counts only; with the opt-in event file on, a
+   > refusal's event names the endpoint and the slot, never an address, a record like a
+   > debug line. Transport state and the standing epoch floors are separate RAM state,
    > with retention stated in the ADR.
 
    *In plain words:* every way a member list reaches a hosted relay's slot decides in one
