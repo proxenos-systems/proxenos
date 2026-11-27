@@ -11,6 +11,7 @@ TERMS = [  # (name, git-grep -E pattern, flags)
 ]
 RULES = [  # (class, path regex) — first match wins
     ("left: run record (results/)", r"(^|/)results/"),
+    ("left: the live grant-arming runbook's dated note and As-run history (rr-878-review1-triage-1)", r"^docs/prds/gortyn/phase-1-grant-arming-runbook\.md$"),
     ("left: closed PRD/phase record", r"^docs/prds/(byzantion|gortyn|argos|v1\.0)/|^docs/foundation/"),
     ("left: the owed item's own text", r"^docs/prds/release-readiness/owed/t13/104-"),
     ("left: rulings ledger (immutable)", r"^docs/decisions/rulings\.md$|^docs/decisions/pending/"),
@@ -27,6 +28,7 @@ RULES = [  # (class, path regex) — first match wins
 ]
 # content rules, checked before the path rules for these paths only
 CONTENT = [
+    ("this change: the retired-kind guard's own doc, naming the literal it refuses (rr-878-review1-triage-1)", r'^/// string literal \(`"mesh\.a2a_served"`\)'),
     ("this change: states the move, retirement or refusal", r"(?i)unbound|retired|renamed|moved (them )?(to|from)|until stoa|before release-readiness|in place of the retired|refuses?|old key|former ALPN|for literal in|err\.contains"),
     ("this change: the retired kinds stay registered (rr-stoa-audit-wording-1)", r'AUDITED: kind = "mesh\.a2a_|const KIND: &.static str = "mesh\.a2a_|^"mesh\.a2a_(requested|served)",$'),
     ("left: an open item's non-path token (rr-stoa-sweep path-only rewrite)", r"serve_agent = true|KernelAgentHandler::retains_key"),
@@ -74,7 +76,7 @@ def _classify(path, text="", term="", ln=0):
             return "this change: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)"
         if "service-string registry gained `a2a`" in text or "self-published IFF the seat serves a2a" in text:
             return "left: invariants' byzantion/3.2 history clause (left as written)"
-    if not re.match(r"^(docs/prds/(byzantion|gortyn)/|docs/prds/[^/]+/results/|spikes/|docs/decisions/rulings\.md$|docs/decisions/pending/|docs/prds/release-readiness/owed/t13/104-|CHANGELOG\.md$|changelog\.d/)", path):
+    if path == "docs/prds/gortyn/phase-1-grant-arming-runbook.md" or not re.match(r"^(docs/prds/(byzantion|gortyn)/|docs/prds/[^/]+/results/|spikes/|docs/decisions/rulings\.md$|docs/decisions/pending/|docs/prds/release-readiness/owed/t13/104-|CHANGELOG\.md$|changelog\.d/)", path):
         for cls, rx in CONTENT:
             if (term == "query_pools" and cls.startswith("left: query_pools")) or (term != "query_pools" and re.search(rx, text) and not cls.startswith("left: query_pools")):
                 return cls

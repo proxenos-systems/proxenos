@@ -9,7 +9,7 @@
 ## The gap
 
 With `serve_ssh_agent = true`, `warn_live_requester_rows` (`crates/proxenos-daemon/src/mesh_ssh_agent.rs`)
-warns "serve_agent is set but NO grant set is installed: the requester rows this seat is about to
+warns "serve_ssh_agent is set but NO grant set is installed: the requester rows this seat is about to
 serve are unknown" whenever the grant plane holds no set yet. At boot that is every start: the set
 on disk is installed by the first poll tick, after the warning.
 

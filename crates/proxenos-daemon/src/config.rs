@@ -283,8 +283,8 @@ pub struct MeshFileConfig {
     /// verdict. It publishes NO directory service, decided against rather than
     /// deferred: an `agent` flag would be a fleet-wide map of where the keys
     /// are, readable passively by every member, with zero consumers — the
-    /// dialing seat names its key-holding seat by uuid. The rollout ordering
-    /// rider (binary-before-config, the `serve_inference` precedent) applies.
+    /// dialing seat names its key-holding seat by uuid. Renamed from `serve_agent`, no alias: each
+    /// seat's binary swap and config edit happen together, in the cutover sitting (t13/104).
     ///
     /// Set with no resolvable `ssh_agent_socket` it REFUSES STARTUP rather
     /// than serving something the operator did not mean: there would be no
