@@ -1,7 +1,7 @@
 T13v: the classified prose sweep for release-readiness t13/104 (stoa), every hit of the owed item's terms.
-Run 2026-11-27 12:21 CST on mac-dev, by .claude/sweep/sweep.py in the stoa worktree (its source is beside this file as sweep.py.txt, sha256
+Run 2026-11-27 14:18 CST on mac-dev, by .claude/sweep/sweep.py in the stoa worktree (its source is beside this file as sweep.py.txt, sha256
 fa464d302f515079972031f0a22c00c03b8406309195b7a6c18aae5c804004c8), on the tree of the commit that carries this record
-(parent 531cfa83c93330e9b3a3c6dd626122ba7c8cb78c), read from the index; every line number is that tree's. The base is
+(parent 5fb860e4158cd85fb24ef6c1420bb48be6f3d2d0), read from the index; every line number is that tree's. The base is
 e3ba77bdddef82036f43ce507232f9036af6a5d7, the origin/main the lane started from. The earlier copy, in stoa's commit 5, had three
 cites into docs/decisions/pending/feat-stoa.md off by one and line numbers from before the merge of main (#856) (rr-stoa-t13v-regen-1).
 Each term is one `git grep -n -I -E` over the whole tree (`-w` for a2a, AGENT_ALPN and serve_agent; `-i` for a2a), outside
@@ -48,9 +48,9 @@ a2a	docs/decisions/0033-off-box-audit-attestation.md:175	a receiver handler is c
 a2a	docs/decisions/pending/docs-lane-h.md:8	| rr-fleet-plan2-2 | 2026-11-19 | Operator: greenlit the fleet-channel plan for the next wave: fleet operations move to a new `stoa` channel, real A2A later reu
 a2a	docs/decisions/pending/docs-lane-h.md:28	- **Decision:** Greenlit for the next wave. The new channel is named `stoa`. Real agent-to-agent traffic, when it is built, reuses the `a2a` channel name; the o
 a2a	docs/decisions/pending/docs-lane-h.md:29	- **Why:** The operator's ground for reusing the `a2a` name is the one stated in the decision. The name `stoa` is the operator's pick over the plan's recommende
-a2a	docs/decisions/pending/feat-stoa.md:12	| rr-stoa-batch1-1 | 2026-11-25 | Spent. Operator: approved by name the changes to seven registry rows in the mesh crate's two tables that the stoa move makes, 
-a2a	docs/decisions/pending/feat-stoa.md:63	- **Question:** The ssh-agent forwarding channel moves from `proxenos/agent/1` to `proxenos/ssh-agent/1`, and the registry is append-only. Is the old string ret
-a2a	docs/decisions/pending/feat-stoa.md:104	- **Decision:** Accepted for this class: a pin whose only change is a registered string that ruling moved (`proxenos/a2a/1` to `proxenos/stoa/1`, or `proxenos/a
+a2a	docs/decisions/pending/feat-stoa.md:13	| rr-stoa-batch1-1 | 2026-11-25 | Spent. Operator: approved by name the changes to seven registry rows in the mesh crate's two tables that the stoa move makes, 
+a2a	docs/decisions/pending/feat-stoa.md:64	- **Question:** The ssh-agent forwarding channel moves from `proxenos/agent/1` to `proxenos/ssh-agent/1`, and the registry is append-only. Is the old string ret
+a2a	docs/decisions/pending/feat-stoa.md:105	- **Decision:** Accepted for this class: a pin whose only change is a registered string that ruling moved (`proxenos/a2a/1` to `proxenos/stoa/1`, or `proxenos/a
 a2a	docs/foundation/phase-2-capability-system.md:10	Phase 2 introduces the **capability engine**, the subsystem that gates every consequential operation in the daemon. A capability is an unforgeable, attenuable g
 a2a	docs/foundation/phase-2-capability-system.md:39	- Signed capability tokens (for transmission off-host or across A2A peers). Phase 7 will add a signed-token wrapper for cross-host capability delegation; v1 cap
 a2a	docs/foundation/phase-2-capability-system.md:155	// ---- Phase 7 (forward-declared; A2A) ----
@@ -575,10 +575,10 @@ agent/1	docs/architecture/invariants.md:4825	`proxenos/agent/1` (**RETIRED** —
 agent/1	docs/architecture/invariants.md:4882	`proxenos/agent/1` (bound gortyn/4.1–4.2) with its frames byte-identical; offered IFF a
 agent/1	docs/decisions/0031-agent-durable-principal.md:147	cheap across the mesh: `proxenos/agent/1`'s open frame names a
 agent/1	docs/decisions/0035-organization-root-of-trust.md:194	`proxenos/agent/1` is gated by `[mesh].serve_agent` plus a class-2
-agent/1	docs/decisions/pending/feat-stoa.md:10	| rr-stoa-agent1-retired-1 | 2026-11-25 | Operator: after the ssh-agent rename, `proxenos/agent/1` is retired: never bound again. The registry wording was appro
-agent/1	docs/decisions/pending/feat-stoa.md:58	### rr-stoa-agent1-retired-1 — `proxenos/agent/1` is retired after the rename
-agent/1	docs/decisions/pending/feat-stoa.md:63	- **Question:** The ssh-agent forwarding channel moves from `proxenos/agent/1` to `proxenos/ssh-agent/1`, and the registry is append-only. Is the old string ret
-agent/1	docs/decisions/pending/feat-stoa.md:104	- **Decision:** Accepted for this class: a pin whose only change is a registered string that ruling moved (`proxenos/a2a/1` to `proxenos/stoa/1`, or `proxenos/a
+agent/1	docs/decisions/pending/feat-stoa.md:11	| rr-stoa-agent1-retired-1 | 2026-11-25 | Operator: after the ssh-agent rename, `proxenos/agent/1` is retired: never bound again. The registry wording was appro
+agent/1	docs/decisions/pending/feat-stoa.md:59	### rr-stoa-agent1-retired-1 — `proxenos/agent/1` is retired after the rename
+agent/1	docs/decisions/pending/feat-stoa.md:64	- **Question:** The ssh-agent forwarding channel moves from `proxenos/agent/1` to `proxenos/ssh-agent/1`, and the registry is append-only. Is the old string ret
+agent/1	docs/decisions/pending/feat-stoa.md:105	- **Decision:** Accepted for this class: a pin whose only change is a registered string that ruling moved (`proxenos/a2a/1` to `proxenos/stoa/1`, or `proxenos/a
 agent/1	docs/future/0065-fleet-pane-display-names.md:31	> seat BEFORE the dial, so neither `proxenos/agent/1` nor any grant ever
 agent/1	docs/future/0120-membership-is-time-blind-between-snapshot-installs.md:28	`proxenos/agent/1` closes the gap for itself: the key-holding seat refuses a
 agent/1	docs/future/0134-the-agent-dial-leg-is-a-copy-of-the-ssh-dial-leg.md:21	gortyn/4.3 built the `proxenos/agent/1` dial leg by copying the

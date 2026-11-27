@@ -71,9 +71,9 @@ left: an accepted ADR as ratified	docs/decisions/0033-off-box-audit-attestation.
 left: rulings ledger (immutable)	docs/decisions/pending/docs-lane-h.md:8
 left: rulings ledger (immutable)	docs/decisions/pending/docs-lane-h.md:28
 left: rulings ledger (immutable)	docs/decisions/pending/docs-lane-h.md:29
-left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:12
-left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:63
-left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:104
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:13
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:64
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:105
 left: closed PRD/phase record	docs/foundation/phase-2-capability-system.md:10
 left: names real A2A (the reserved purpose)	docs/foundation/phase-2-capability-system.md:39
 left: closed PRD/phase record	docs/foundation/phase-2-capability-system.md:155
@@ -598,10 +598,10 @@ stoa: states the move, retirement or refusal	docs/architecture/invariants.md:482
 stoa: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)	docs/architecture/invariants.md:4882
 left: an accepted ADR as ratified	docs/decisions/0031-agent-durable-principal.md:147
 left: an accepted ADR as ratified	docs/decisions/0035-organization-root-of-trust.md:194
-left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:10
-left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:58
-left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:63
-left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:104
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:11
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:59
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:64
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:105
 left: a filed future item (names the channel as filed)	docs/future/0065-fleet-pane-display-names.md:31
 left: a filed future item (names the channel as filed)	docs/future/0120-membership-is-time-blind-between-snapshot-installs.md:28
 left: a filed future item (names the channel as filed)	docs/future/0134-the-agent-dial-leg-is-a-copy-of-the-ssh-dial-leg.md:21
