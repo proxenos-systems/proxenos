@@ -1,0 +1,16 @@
+# THROWAWAY instrument for seat-refusal (arbiter conditions 7 and 8), plan v4 copy at the iroh 1.5.0 lock. Never committed.
+[package]
+name = "probe-ignore"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+iroh = "=1.5.0"
+iroh-relay = { version = "=1.5.0", features = ["server"] }
+iroh-base = "=1.5.0"
+n0-future = "=0.3.2"
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "std"] }
+tokio = { version = "=1.53.3", features = ["full"] }

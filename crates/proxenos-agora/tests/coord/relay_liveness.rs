@@ -36,7 +36,7 @@ const OPEN_BYTES: usize = 32;
 const DECISION_BYTES: usize = 800;
 const BULK_CHUNK: usize = 16 * 1024;
 
-async fn relay(bind: std::net::SocketAddr, client_rx: Option<u32>) -> Server {
+pub(crate) async fn relay(bind: std::net::SocketAddr, client_rx: Option<u32>) -> Server {
     let mut relay = RelayConfig::new(bind);
     relay.limits.client_rx =
         client_rx.map(|bps| ClientRateLimit::new(NonZeroU32::new(bps).expect("non-zero rate")));
@@ -46,7 +46,7 @@ async fn relay(bind: std::net::SocketAddr, client_rx: Option<u32>) -> Server {
 }
 
 /// Relay-ONLY: no IP transport, so every packet rides the relay.
-async fn endpoint(seed: u8, url: &RelayUrl) -> Endpoint {
+pub(crate) async fn endpoint(seed: u8, url: &RelayUrl) -> Endpoint {
     Endpoint::builder(iroh::endpoint::presets::Minimal)
         .secret_key(SecretKey::from_bytes(&[seed; 32]))
         .alpns(vec![EXCHANGE_ALPN.to_vec(), BULK_ALPN.to_vec()])

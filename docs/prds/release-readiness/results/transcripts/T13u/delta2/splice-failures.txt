@@ -1,0 +1,14 @@
+# the failing assertion of each splice run of batch-18401efd.log (c27dc808…), from `panoptest output <id> --stream stderr`; 2026-11-27 10:47:55 CST
+20261127-164531Z-36191-000000  assertion `left == right` failed: 1.0.0.1 left: Other right: Public
+20261127-164534Z-36293-000000  assertion `left == right` failed: 192.0.1.1 left: Other right: Public
+20261127-164536Z-36444-000000  assertion `left == right` failed: 192.88.100.1 left: Other right: Public
+20261127-164538Z-36629-000000  assertion `left == right` failed: 192.88.99.1 left: Public right: Other
+20261127-164541Z-36748-000000  assertion `left == right` failed: 64:ff9b::1:0:0:1 left: Other right: Public
+20261127-164543Z-36853-000000  assertion `left == right` failed: ::1:0:0:1 left: Other right: Public
+20261127-164546Z-36987-000000  assertion `left == right` failed: 64:ff9b:2::1 left: Other right: Public
+20261127-164548Z-37138-000000  assertion `left == right` failed: ff::1 left: Other right: Public
+20261127-164550Z-37344-000000  assertion `left == right` failed: 100:0:0:2::1 left: Other right: Public
+20261127-164553Z-37513-000000  assertion `left == right` failed: 2003::1 left: Other right: Public
+20261127-164555Z-37770-000000  assertion `left == right` failed: 5f01::1 left: Other right: Public
+20261127-164558Z-37880-000000  assertion `left == right` failed: 100.128.0.1 left: Shared right: Public
+20261127-164600Z-38086-000000  assertion `left == right` failed: 2001:db9::1 left: Other right: Public

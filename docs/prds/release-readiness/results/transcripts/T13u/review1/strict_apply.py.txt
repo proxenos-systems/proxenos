@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+# Strict splice applier, no git (rr-880-landing-check-1). Usage:
+#   strict_apply.py <file> <patch>
+# Applies a single-file unified diff to <file>'s bytes at the patch's own line numbers: no fuzz, no
+# offset. Every context and removed line must equal the file's line at that position, byte for
+# byte, or it stops (exit 5). Prints the sha256 of the result; writes nothing.
+import hashlib, re, sys
+
+path, patch = sys.argv[1:3]
+src = open(path, 'rb').read().decode().splitlines(True)
+plines = open(patch, 'rb').read().decode().splitlines(True)
+i = 0
+while i < len(plines) and not plines[i].startswith('@@'):
+    i += 1
+out, pos = [], 0  # pos: 0-based index into src of the next unconsumed line
+while i < len(plines):
+    m = re.match(r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@', plines[i])
+    if not m:
+        print(f"STOP: not a hunk header: {plines[i]!r}"); sys.exit(5)
+    old_start = int(m.group(1)); old_len = int(m.group(2) or 1)
+    start = old_start - 1 if old_len else old_start
+    if start < pos:
+        print("STOP: hunks overlap or go backwards"); sys.exit(5)
+    out += src[pos:start]; pos = start
+    i += 1
+    seen = 0
+    while i < len(plines) and not plines[i].startswith('@@'):
+        line = plines[i]; tag, body = line[0], line[1:]
+        if tag in ' -':
+            if pos >= len(src) or src[pos] != body:
+                have = src[pos] if pos < len(src) else '<EOF>'
+                print(f"STOP: line {pos + 1} is {have!r}, the patch expects {body!r}"); sys.exit(5)
+            if tag == ' ':
+                out.append(body)
+            pos += 1; seen += 1
+        elif tag == '+':
+            out.append(body)
+        elif line.startswith('\\'):
+            pass
+        else:
+            print(f"STOP: unexpected patch line {line!r}"); sys.exit(5)
+        i += 1
+    if seen != old_len:
+        print(f"STOP: hunk at -{old_start} covers {seen} old lines, its header says {old_len}"); sys.exit(5)
+out += src[pos:]
+print(hashlib.sha256(''.join(out).encode()).hexdigest())

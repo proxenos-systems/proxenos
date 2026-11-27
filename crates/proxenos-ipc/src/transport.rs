@@ -19,7 +19,9 @@
 //! - **Admission is the one-way door (H1).** [`AdmissionHook`] rejects a peer
 //!   whose TLS-verified `EndpointId` is not in the phone-rooted
 //!   [`AuthorizedSet`] at iroh's `after_handshake` — before any application
-//!   stream can open (`app_bytes_from_unauthorized == 0`, recorded).
+//!   stream can open (`app_bytes_from_unauthorized == 0`, recorded). Before
+//!   that, the accept loop leaves unanswered a dial that a relay attributes
+//!   to a non-member, by the hook's own decision (`early_admission`).
 //! - **Presence is proxd's, not iroh's (H8).** iroh signals connection state
 //!   but performs no liveness detection or offline buffering; keepalive and
 //!   presence live above this seam.
@@ -34,7 +36,8 @@ use async_trait::async_trait;
 use futures_util::StreamExt;
 use futures_util::stream::FuturesUnordered;
 use iroh::endpoint::{
-    AfterHandshakeOutcome, ConnectingError, Connection, ConnectionError, EndpointHooks, RelayMode,
+    AfterHandshakeOutcome, ConnectingError, Connection, ConnectionError, EndpointHooks,
+    IncomingAddr, RelayMode,
 };
 use iroh::{Endpoint, EndpointAddr, RelayUrl, SecretKey, TransportAddr};
 use proxenos_mesh_cert::AuthorizedSet;
@@ -420,6 +423,18 @@ impl AdmissionHook {
     pub fn with_view(view: Arc<dyn MembershipView>) -> Self {
         Self { view }
     }
+
+    /// Whether the hook refuses `id` as a non-member: the ONE membership
+    /// decision. `after_handshake` asks it of the TLS-verified id; the accept
+    /// loop asks it of a relay-attributed id before the handshake
+    /// (`early_admission`), where a refusal only turns the dial away and an
+    /// admission still meets this hook. A refusal that needs the handshake
+    /// (the negotiated ALPN, the connection's side) is never added here: it
+    /// goes in `after_handshake`, after this answer, so the early check stays
+    /// the non-member case. A poisoned set refuses (the view fails closed).
+    pub(crate) fn refuses_non_member(&self, id: &MeshId) -> bool {
+        !self.view.admits(id)
+    }
 }
 
 impl EndpointHooks for AdmissionHook {
@@ -431,7 +446,7 @@ impl EndpointHooks for AdmissionHook {
         // post-handshake and the decision is a set lookup. No lock is held
         // across an await point. A poisoned lock fails closed (deny).
         let id = *conn.remote_id().as_bytes();
-        let authorized = self.view.admits(&id);
+        let authorized = !self.refuses_non_member(&id);
         async move {
             if authorized {
                 AfterHandshakeOutcome::Accept
@@ -450,6 +465,36 @@ impl EndpointHooks for AdmissionHook {
 /// head-of-line-blocking admissions (a real rate limit is a mesh-phase
 /// concern; this only keeps the accept path un-wedgeable and bounded).
 const MAX_INFLIGHT_HANDSHAKES: usize = 64;
+
+/// What the accept loop does with an `Incoming` before its handshake.
+#[derive(Debug, PartialEq, Eq)]
+enum Early {
+    /// Leave the dial unanswered: no packet in reply and no handshake slot.
+    Ignore,
+    /// Drive the handshake; the admission hook decides at `after_handshake`.
+    Handshake,
+}
+
+/// The pre-handshake decision (owed release-readiness/t8/11). A dial that the
+/// relay attributes to an endpoint id the hook refuses is left unanswered, so
+/// over that relay a non-member never completes a handshake and never receives
+/// the seat's address candidates, which iroh queues when it registers a
+/// connection, before `after_handshake` runs. The relay's attribution is not
+/// TLS-verified: it can only turn a dial away, never admit one, and every dial
+/// that goes on still meets the hook on its verified id. A direct (`Ip`) dial
+/// carries no id before the handshake, and neither does a custom transport's
+/// address, so both go to the handshake, as does any variant iroh adds later.
+/// A gate on `IncomingAddr::Ip` (a per-source cap) goes after this check.
+fn early_admission(addr: &IncomingAddr, hook: &AdmissionHook) -> Early {
+    match addr {
+        IncomingAddr::Relay { endpoint_id, .. }
+            if hook.refuses_non_member(endpoint_id.as_bytes()) =>
+        {
+            Early::Ignore
+        }
+        _ => Early::Handshake,
+    }
+}
 
 // Boxed because iroh's `Incoming` is `IntoFuture` (its concrete future type is
 // not re-exported); one allocation per inbound handshake is negligible.
@@ -854,7 +899,27 @@ impl MeshTransport for IrohTransport {
             tokio::select! {
                 maybe = endpoint.accept(), if inflight.len() < MAX_INFLIGHT_HANDSHAKES => {
                     match maybe {
-                        Some(incoming) => inflight.push(Box::pin(incoming.into_future())),
+                        Some(incoming) => {
+                            let addr = incoming.remote_addr();
+                            match early_admission(&addr, &self.recipe.admission) {
+                                Early::Ignore => {
+                                    // The URL is this seat's own relay; no peer
+                                    // id or peer-chosen byte is logged.
+                                    if let IncomingAddr::Relay { url, .. } = &addr {
+                                        tracing::debug!(
+                                            relay = %url,
+                                            "mesh inbound relay dial from a non-member left unanswered"
+                                        );
+                                    }
+                                    // `ignore`, not `refuse`: a refusal is a reply,
+                                    // which would tell the dialer the seat is up.
+                                    incoming.ignore();
+                                }
+                                Early::Handshake => {
+                                    inflight.push(Box::pin(incoming.into_future()))
+                                }
+                            }
+                        }
                         None => {
                             // Endpoint closed: drain what's already
                             // handshaking, then either follow a rebind's
@@ -1025,6 +1090,80 @@ mod tests {
         let mut seed = [0u8; 32];
         rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut seed);
         SecretKey::from_bytes(&seed)
+    }
+
+    /// A view that admits exactly one id.
+    #[derive(Debug)]
+    struct AdmitsOnly(MeshId);
+
+    impl MembershipView for AdmitsOnly {
+        fn admits(&self, id: &MeshId) -> bool {
+            *id == self.0
+        }
+    }
+
+    /// The pre-handshake decision (owed release-readiness/t8/11), row by row:
+    /// only a relay-attributed id the hook refuses is left unanswered, a
+    /// poisoned set refuses there as it does at the hook, and a direct dial
+    /// always goes to the handshake, even when the hook would refuse everyone.
+    /// It pins the decision only. The one `ignore()` call in the accept loop is
+    /// observed by the agora `coord` suite's relay non-member test, not here;
+    /// so is the handshake slot it never takes. A custom-transport row is not
+    /// built: `iroh_base::CustomAddr` is not re-exported by iroh, and that
+    /// variant falls to the same `_` arm as the `Ip` rows.
+    #[test]
+    fn early_admission_leaves_only_a_relay_attributed_non_member_unanswered() {
+        let member = random_secret().public();
+        let stranger = random_secret().public();
+        let admits_member = AdmissionHook::with_view(Arc::new(AdmitsOnly(*member.as_bytes())));
+        let admits_nobody = AdmissionHook::new(Arc::new(RwLock::new(AuthorizedSet::default())));
+        let poisoned = Arc::new(RwLock::new(AuthorizedSet::default()));
+        let writer = poisoned.clone();
+        let _ = std::thread::spawn(move || {
+            let _held = writer.write().unwrap();
+            panic!("poisons the set on purpose");
+        })
+        .join();
+        assert!(poisoned.is_poisoned(), "the rig must poison the set");
+        let poisoned = AdmissionHook::new(poisoned);
+
+        let url: RelayUrl = "https://relay.example.test".parse().unwrap();
+        let relay = |endpoint_id| IncomingAddr::Relay {
+            url: url.clone(),
+            endpoint_id,
+        };
+        let ip = IncomingAddr::Ip("127.0.0.1:4433".parse().unwrap());
+
+        let rows = [
+            (
+                "relay, member",
+                relay(member),
+                &admits_member,
+                Early::Handshake,
+            ),
+            (
+                "relay, non-member",
+                relay(stranger),
+                &admits_member,
+                Early::Ignore,
+            ),
+            (
+                "relay, poisoned set",
+                relay(member),
+                &poisoned,
+                Early::Ignore,
+            ),
+            (
+                "ip, hook admits nobody",
+                ip.clone(),
+                &admits_nobody,
+                Early::Handshake,
+            ),
+            ("ip, poisoned set", ip, &poisoned, Early::Handshake),
+        ];
+        for (row, addr, hook, want) in rows {
+            assert_eq!(early_admission(&addr, hook), want, "{row}");
+        }
     }
 
     /// The stranger's endpoint: RAW iroh, same posture as `bind_local` but no

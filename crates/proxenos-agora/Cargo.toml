@@ -101,6 +101,10 @@ tempfile = { workspace = true }
 # so an iroh bump may break this test.
 iroh = { workspace = true, features = ["unstable-net-report"] }
 iroh-relay = { workspace = true, features = ["server", "test-utils"] }
+# The `Sink`/`Stream` extension traits for iroh-relay's raw client in the
+# prober test (nonmember_candidates.rs; ruling rr-seat-refusal-plan-4): one
+# lock edge to a package the workspace already resolves.
+futures-util = { workspace = true }
 
 [[bin]]
 name = "proxenos-agora"

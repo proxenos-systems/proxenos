@@ -459,6 +459,8 @@ recorded; `AllowDevSoftware` stated — software roots).**
 > "unauthorized: endpoint not in mesh membership")` — criterion 4's evidence
 > model keys on those); cross-LAN mDNS lookup did not resolve in the pre-run
 > smoke (derived dialing rode the directory relay path; non-load-bearing).
+>
+> **Note (2026-11-26):** From release-readiness t8/11 (PR #880), a seat leaves a relay-carried dial from a non-member unanswered, before the handshake. What a removed seat now sees is owed release-readiness t8/14. The byzantion/2.2 and 2.4 records here are left as written.
 
 *Operational (never a test dependency):* fsn1 redeploys `proxenos-agora`
 replacing the spike-built `relay-server` (the M1.2 atomic rollout recipe:
@@ -591,6 +593,8 @@ recorded; hardware-gated; its close IS the phase close, `0.14.0`).**
 > single-instance agora (multi-region identity stays the recorded OPEN
 > question); `Requestor::FleetPeer` attribution stays byzantion/phase-3.
 > ZERO wire change held: no proto/format/API change; kinds stay 46.
+>
+> **Note (2026-11-27):** From release-readiness t8/11 (PR #880), a seat leaves a relay-carried dial from a non-member unanswered, before the handshake. What a removed seat now sees is owed release-readiness t8/14. The byzantion/2.2 and 2.4 records here are left as written.
 
 *What it proves — three phase-1 leftovers in one recorded run:* the
 durable-root gap (the SAME M1.5 SE root signs epochs 2 and 3), automated
