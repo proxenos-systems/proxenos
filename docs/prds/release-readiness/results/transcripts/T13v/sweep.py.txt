@@ -11,7 +11,6 @@ TERMS = [  # (name, git-grep -E pattern, flags)
 ]
 RULES = [  # (class, path regex) — first match wins
     ("left: run record (results/)", r"(^|/)results/"),
-    ("left: the live grant-arming runbook's dated note and As-run history (rr-878-review1-triage-1)", r"^docs/prds/gortyn/phase-1-grant-arming-runbook\.md$"),
     ("left: closed PRD/phase record", r"^docs/prds/(byzantion|gortyn|argos|v1\.0)/|^docs/foundation/"),
     ("left: the owed item's own text", r"^docs/prds/release-readiness/owed/t13/104-"),
     ("left: rulings ledger (immutable)", r"^docs/decisions/rulings\.md$|^docs/decisions/pending/"),
@@ -28,7 +27,8 @@ RULES = [  # (class, path regex) — first match wins
 ]
 # content rules, checked before the path rules for these paths only
 CONTENT = [
-    ("this change: the retired-kind guard's own doc, naming the literal it refuses (rr-878-review1-triage-1)", r'^/// string literal \(`"mesh\.a2a_served"`\)'),
+    ("this change: the retired-kind guard's own doc, naming the literal it refuses (rr-878-review1-triage-1)", r'^/// (a retired kind as a )?string literal \(`"mesh\.a2a_served"`\)'),
+    ("this change: the old run's log text, quoted as that run printed it (rr-arb198-answered-1)", r"\(then as `serve_agent is set"),
     ("this change: states the move, retirement or refusal", r"(?i)unbound|retired|renamed|moved (them )?(to|from)|until stoa|before release-readiness|in place of the retired|refuses?|old key|former ALPN|for literal in|err\.contains"),
     ("this change: the retired kinds stay registered (rr-stoa-audit-wording-1)", r'AUDITED: kind = "mesh\.a2a_|const KIND: &.static str = "mesh\.a2a_|^"mesh\.a2a_(requested|served)",$'),
     ("left: an open item's non-path token (rr-stoa-sweep path-only rewrite)", r"serve_agent = true|KernelAgentHandler::retains_key"),
@@ -55,6 +55,26 @@ NOTE_FILES = {"docs/decisions/0017-fleet-inference-data-plane.md": (20, 24), "do
               "docs/prds/byzantion/phase-4-fleet-aware-routing.md": None}
 NOTE_TEXT = ("this phase built on", "service string and `mesh.a2a_*`", "these phases built on",
              "configured by `[mesh].serve_agent`", "this ADR calls the a2a", "four mentions in the body", 'read "a2a" in this ADR')
+RUNBOOK = "docs/prds/gortyn/phase-1-grant-arming-runbook.md"
+RUNBOOK_HISTORY_CLASS = "left: the live grant-arming runbook's dated note and As-run history (rr-878-review1-triage-1, rr-878-delta1-triage-1)"
+def runbook_history_lines(rev):
+    """The runbook's dated note (its "(This section named the key" paragraph) and its As-run paragraph (from "*As run (" to
+    the next heading), as line numbers at rev. Only these lines are history; every other line of the runbook is live."""
+    spec = f":{RUNBOOK}" if rev == "INDEX" else f"{rev}:{RUNBOOK}"
+    lines = subprocess.run(["git", "show", spec], capture_output=True, text=True, check=True).stdout.splitlines()
+    keep, i = set(), 0
+    while i < len(lines):
+        if lines[i].startswith("(This section named the key"):
+            j = i
+            while not lines[j].rstrip().endswith(".)"): j += 1
+            keep.update(range(i + 1, j + 2)); i = j + 1; continue
+        if lines[i].startswith("*As run ("):
+            j = i
+            while j + 1 < len(lines) and not lines[j + 1].startswith("#"): j += 1
+            keep.update(range(i + 1, j + 2)); i = j + 1; continue
+        i += 1
+    assert keep, "no dated note or As-run paragraph found in the runbook"
+    return keep
 def classify(path, text="", term="", ln=0):
     c = _classify(path, text, term, ln)
     if c.startswith("this change: the retired kinds") and (path, text.strip()) not in ADDED:
@@ -76,14 +96,19 @@ def _classify(path, text="", term="", ln=0):
             return "this change: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)"
         if "service-string registry gained `a2a`" in text or "self-published IFF the seat serves a2a" in text:
             return "left: invariants' byzantion/3.2 history clause (left as written)"
-    if path == "docs/prds/gortyn/phase-1-grant-arming-runbook.md" or not re.match(r"^(docs/prds/(byzantion|gortyn)/|docs/prds/[^/]+/results/|spikes/|docs/decisions/rulings\.md$|docs/decisions/pending/|docs/prds/release-readiness/owed/t13/104-|CHANGELOG\.md$|changelog\.d/)", path):
+    if path == RUNBOOK and ln in RUNBOOK_HISTORY:
+        return RUNBOOK_HISTORY_CLASS
+    if path == RUNBOOK or not re.match(r"^(docs/prds/(byzantion|gortyn)/|docs/prds/[^/]+/results/|spikes/|docs/decisions/rulings\.md$|docs/decisions/pending/|docs/prds/release-readiness/owed/t13/104-|CHANGELOG\.md$|changelog\.d/)", path):
         for cls, rx in CONTENT:
             if (term == "query_pools" and cls.startswith("left: query_pools")) or (term != "query_pools" and re.search(rx, text) and not cls.startswith("left: query_pools")):
                 return cls
+    if path == RUNBOOK:
+        return "REVIEW"  # a live runbook line that no content rule explains stands out; it is never filed as a record
     for cls, rx in RULES:
         if re.search(rx, path): return cls
     return "REVIEW"
 base, tree, out = sys.argv[1:4]
+RUNBOOK_HISTORY = runbook_history_lines(tree)
 ADDED = set()
 _d = subprocess.run(["git", "diff", "--cached" if tree == "INDEX" else tree, base, "-R", "--unified=0", "--no-color", "--", ".", *EXCL] if False else
                     ["git", "diff", "--unified=0", "--no-color", base, *(["--cached"] if tree == "INDEX" else [tree]), "--", ".", *EXCL],

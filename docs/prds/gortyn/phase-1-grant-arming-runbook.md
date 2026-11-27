@@ -289,8 +289,8 @@ that list and mean the review has not happened yet:
   `grant_set_installed … source=file` line after it — the set has not landed
   (or the first poll tick has not run). Review once it does. The same line
   followed by that install is the normal startup order, not this case: at
-  gortyn/4.6 both seats logged it 14–57 ms before the file-sourced install
-  and their per-record WARNs.
+  gortyn/4.6 both seats logged it (then as `serve_agent is set ...`) 14–57 ms
+  before the file-sourced install and their per-record WARNs.
 - `serve_ssh_agent is set but this seat resolves no device_uuid` / `has no subject
   user` — the seat authorizes nothing yet.
 - An INFO, `serve_ssh_agent: no installed ssh-signing record names a peer

@@ -1,7 +1,7 @@
 T13v: the classified prose sweep for release-readiness t13/104 (stoa), every hit of the owed item's terms.
-Run 2026-11-27 01:10 CST on mac-dev, by .claude/sweep/sweep.py in the stoa worktree (its source is beside this file as sweep.py.txt, sha256
-1ce4558453eef82708fa4b02dfa92bf18ff6814a85d5a279b29dd9a65a8a6426), on the tree of the commit that carries this record
-(parent 9c861b525d945c2e5deac8804bdbe3a3a3eb1e43), read from the index; every line number is that tree's. The base is
+Run 2026-11-27 11:36 CST on mac-dev, by .claude/sweep/sweep.py in the stoa worktree (its source is beside this file as sweep.py.txt, sha256
+2c589e5f60ec3dc600f7911c68dbfbcd0d8eb44b4cf6b36ade130b51fcafba0d), on the tree of the commit that carries this record
+(parent 62848dae03a70dd9e9b943cee2a46c3c8c5515d3), read from the index; every line number is that tree's. The base is
 e3ba77bdddef82036f43ce507232f9036af6a5d7, the origin/main the lane started from. The earlier copy, in stoa's commit 5, had three
 cites into docs/decisions/pending/feat-stoa.md off by one and line numbers from before the merge of main (#856) (rr-stoa-t13v-regen-1).
 Each term is one `git grep -n -I -E` over the whole tree (`-w` for a2a, AGENT_ALPN and serve_agent; `-i` for a2a), outside
@@ -48,9 +48,9 @@ a2a	docs/decisions/0033-off-box-audit-attestation.md:175	a receiver handler is c
 a2a	docs/decisions/pending/docs-lane-h.md:8	| rr-fleet-plan2-2 | 2026-11-19 | Operator: greenlit the fleet-channel plan for the next wave: fleet operations move to a new `stoa` channel, real A2A later reu
 a2a	docs/decisions/pending/docs-lane-h.md:28	- **Decision:** Greenlit for the next wave. The new channel is named `stoa`. Real agent-to-agent traffic, when it is built, reuses the `a2a` channel name; the o
 a2a	docs/decisions/pending/docs-lane-h.md:29	- **Why:** The operator's ground for reusing the `a2a` name is the one stated in the decision. The name `stoa` is the operator's pick over the plan's recommende
-a2a	docs/decisions/pending/feat-stoa.md:8	| rr-stoa-batch1-1 | 2026-11-25 | Spent. Operator: approved by name the changes to seven registry rows in the mesh crate's two tables that the stoa move makes, 
-a2a	docs/decisions/pending/feat-stoa.md:49	- **Question:** The ssh-agent forwarding channel moves from `proxenos/agent/1` to `proxenos/ssh-agent/1`, and the registry is append-only. Is the old string ret
-a2a	docs/decisions/pending/feat-stoa.md:90	- **Decision:** Accepted for this class: a pin whose only change is a registered string that ruling moved (`proxenos/a2a/1` to `proxenos/stoa/1`, or `proxenos/a
+a2a	docs/decisions/pending/feat-stoa.md:10	| rr-stoa-batch1-1 | 2026-11-25 | Spent. Operator: approved by name the changes to seven registry rows in the mesh crate's two tables that the stoa move makes, 
+a2a	docs/decisions/pending/feat-stoa.md:51	- **Question:** The ssh-agent forwarding channel moves from `proxenos/agent/1` to `proxenos/ssh-agent/1`, and the registry is append-only. Is the old string ret
+a2a	docs/decisions/pending/feat-stoa.md:92	- **Decision:** Accepted for this class: a pin whose only change is a registered string that ruling moved (`proxenos/a2a/1` to `proxenos/stoa/1`, or `proxenos/a
 a2a	docs/foundation/phase-2-capability-system.md:10	Phase 2 introduces the **capability engine**, the subsystem that gates every consequential operation in the daemon. A capability is an unforgeable, attenuable g
 a2a	docs/foundation/phase-2-capability-system.md:39	- Signed capability tokens (for transmission off-host or across A2A peers). Phase 7 will add a signed-token wrapper for cross-host capability delegation; v1 cap
 a2a	docs/foundation/phase-2-capability-system.md:155	// ---- Phase 7 (forward-declared; A2A) ----
@@ -457,7 +457,7 @@ a2a	tools/gortyn-m24/g6-real-pair.mjs:106	* Read the target's audit through the 
 a2a	tools/gortyn-m24/g6-real-pair.mjs:495	// A2a is fail-closed: a missing capability key/nonzero response, the
 a2a_requested	crates/proxenos-audit/src/lib.rs:443	// work); THESE carry the requestor: mesh.a2a_requested rides real local
 a2a_requested	crates/proxenos-audit/src/lib.rs:456	const KIND: &'static str = "mesh.a2a_requested";
-a2a_requested	crates/proxenos-audit/src/lib.rs:2282	"mesh.a2a_requested",
+a2a_requested	crates/proxenos-audit/src/lib.rs:2285	"mesh.a2a_requested",
 a2a_requested	docs/architecture/invariants.md:99	`mesh.a2a_requested`/`mesh.a2a_served`/`mesh.envelope_denied`,
 a2a_requested	docs/architecture/invariants.md:100	byzantion/3.2 — the a2a kinds carry the requestor: `mesh.a2a_requested`
 a2a_requested	docs/architecture/invariants.md:180	payloads field for field; `mesh.a2a_requested` and `mesh.a2a_served` RETIRED, still registered
@@ -506,8 +506,8 @@ a2a_requested	spikes/iroh-mesh/src/bin/m55.rs:2539	"mesh.a2a_requested",
 a2a_served	crates/proxenos-audit/src/lib.rs:444	// actors (the delegating session), mesh.a2a_served carries
 a2a_served	crates/proxenos-audit/src/lib.rs:459	const KIND: &'static str = "mesh.a2a_served";
 a2a_served	crates/proxenos-audit/src/lib.rs:472	// per-STREAM serving records on the mesh.a2a_served attribution shape
-a2a_served	crates/proxenos-audit/src/lib.rs:2273	/// string literal (`"mesh.a2a_served"`). A kind computed at runtime
-a2a_served	crates/proxenos-audit/src/lib.rs:2287	"mesh.a2a_served",
+a2a_served	crates/proxenos-audit/src/lib.rs:2273	/// a retired kind as a string literal (`"mesh.a2a_served"`). That check
+a2a_served	crates/proxenos-audit/src/lib.rs:2290	"mesh.a2a_served",
 a2a_served	docs/architecture/invariants.md:99	`mesh.a2a_requested`/`mesh.a2a_served`/`mesh.envelope_denied`,
 a2a_served	docs/architecture/invariants.md:101	rides real local actors, `mesh.a2a_served` carries `Requestor::FleetPeer`
 a2a_served	docs/architecture/invariants.md:107	`mesh.a2a_served` FleetPeer-in-payload shape, never coalesced) and its
@@ -573,18 +573,18 @@ agent/1	docs/architecture/invariants.md:4825	`proxenos/agent/1` (**RETIRED** —
 agent/1	docs/architecture/invariants.md:4882	`proxenos/agent/1` (bound gortyn/4.1–4.2) with its frames byte-identical; offered IFF a
 agent/1	docs/decisions/0031-agent-durable-principal.md:147	cheap across the mesh: `proxenos/agent/1`'s open frame names a
 agent/1	docs/decisions/0035-organization-root-of-trust.md:194	`proxenos/agent/1` is gated by `[mesh].serve_agent` plus a class-2
-agent/1	docs/decisions/pending/feat-stoa.md:6	| rr-stoa-agent1-retired-1 | 2026-11-25 | Operator: after the ssh-agent rename, `proxenos/agent/1` is retired: never bound again. The registry wording was appro
-agent/1	docs/decisions/pending/feat-stoa.md:44	### rr-stoa-agent1-retired-1 — `proxenos/agent/1` is retired after the rename
-agent/1	docs/decisions/pending/feat-stoa.md:49	- **Question:** The ssh-agent forwarding channel moves from `proxenos/agent/1` to `proxenos/ssh-agent/1`, and the registry is append-only. Is the old string ret
-agent/1	docs/decisions/pending/feat-stoa.md:90	- **Decision:** Accepted for this class: a pin whose only change is a registered string that ruling moved (`proxenos/a2a/1` to `proxenos/stoa/1`, or `proxenos/a
+agent/1	docs/decisions/pending/feat-stoa.md:8	| rr-stoa-agent1-retired-1 | 2026-11-25 | Operator: after the ssh-agent rename, `proxenos/agent/1` is retired: never bound again. The registry wording was appro
+agent/1	docs/decisions/pending/feat-stoa.md:46	### rr-stoa-agent1-retired-1 — `proxenos/agent/1` is retired after the rename
+agent/1	docs/decisions/pending/feat-stoa.md:51	- **Question:** The ssh-agent forwarding channel moves from `proxenos/agent/1` to `proxenos/ssh-agent/1`, and the registry is append-only. Is the old string ret
+agent/1	docs/decisions/pending/feat-stoa.md:92	- **Decision:** Accepted for this class: a pin whose only change is a registered string that ruling moved (`proxenos/a2a/1` to `proxenos/stoa/1`, or `proxenos/a
 agent/1	docs/future/0065-fleet-pane-display-names.md:31	> seat BEFORE the dial, so neither `proxenos/agent/1` nor any grant ever
 agent/1	docs/future/0120-membership-is-time-blind-between-snapshot-installs.md:28	`proxenos/agent/1` closes the gap for itself: the key-holding seat refuses a
 agent/1	docs/future/0134-the-agent-dial-leg-is-a-copy-of-the-ssh-dial-leg.md:21	gortyn/4.3 built the `proxenos/agent/1` dial leg by copying the
 agent/1	docs/future/0256-an-unmodified-cli-in-a-sandbox-cannot-use-a-brokered-credential.md:128	the `proxenos/agent/1` tenant never prompts (invariants.md §Factor-signed
 agent/1	docs/prds/gortyn/README.md:43	> `proxenos/agent/1`, configured by `[mesh].serve_agent`, was renamed
-agent/1	docs/prds/gortyn/README.md:146	as the iroh ALPN tenant `proxenos/agent/1`, so any seat's sandboxes and
-agent/1	docs/prds/gortyn/README.md:246	- **Scope.** The Mac's own sandboxes only; the `proxenos/agent/1` tenant and
-agent/1	docs/prds/gortyn/README.md:318	`proxenos/agent/1` like any other seat, dials `<uuid>.mesh` through a host
+agent/1	docs/prds/gortyn/README.md:148	as the iroh ALPN tenant `proxenos/agent/1`, so any seat's sandboxes and
+agent/1	docs/prds/gortyn/README.md:248	- **Scope.** The Mac's own sandboxes only; the `proxenos/agent/1` tenant and
+agent/1	docs/prds/gortyn/README.md:320	`proxenos/agent/1` like any other seat, dials `<uuid>.mesh` through a host
 agent/1	docs/prds/gortyn/phase-1-a3-cut-review-brief.md:139	per class; new classes in phases 2/3; the pre-declared `proxenos/agent/1`
 agent/1	docs/prds/gortyn/phase-1-a3-cut-review.md:336	`proxenos/agent/1` name is an ALPN identifier, not a signature-domain label
 agent/1	docs/prds/gortyn/phase-1-capability-grant-model.md:787	duties above); `proxenos/agent/1` is designed with the
@@ -673,6 +673,7 @@ serve_agent	docs/prds/gortyn/README.md:43	> `proxenos/agent/1`, configured by `[
 serve_agent	docs/prds/gortyn/phase-1-grant-arming-runbook.md:174	(This section named the key `serve_agent`, and quoted log lines that began
 serve_agent	docs/prds/gortyn/phase-1-grant-arming-runbook.md:175	`serve_agent`, until release-readiness t13/104 renamed it; this note is of
 serve_agent	docs/prds/gortyn/phase-1-grant-arming-runbook.md:177	an unknown-field error naming `serve_agent`.)
+serve_agent	docs/prds/gortyn/phase-1-grant-arming-runbook.md:292	gortyn/4.6 both seats logged it (then as `serve_agent is set ...`) 14–57 ms
 serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:30	> record is installed and `serve_agent` is unset on every seat**: ceremony B
 serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:140	- *Serving key:* `[mesh].serve_agent`, absent = OFF, file-only, the
 serve_agent	docs/prds/gortyn/phase-4-mesh-agent-forwarding.md:552	(unset `serve_agent` and restart), the durable one is omission. A per-peer
