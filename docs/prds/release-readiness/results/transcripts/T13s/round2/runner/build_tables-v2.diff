@@ -1,0 +1,17 @@
+11c11
+< # Usage: python3 -I build_tables.py <batch dir> <runs dir> <tree>
+---
+> # Usage: python3 -I build_tables-v2.py <batch dir> <runs dir> <tree> <head> <runs jsonl> <package=control label,...>
+14d13
+< HEAD = "024850cbf1668655c44e17f4d3e847180e78a39b"
+15a15,16
+> HEAD, RUNS_FILE = sys.argv[4], sys.argv[5]
+> CONTROL = dict(kv.split("=", 1) for kv in sys.argv[6].split(","))
+19c20
+< recs = [json.loads(l) for l in open(os.path.join(batch, "runs-nextest.jsonl"))]
+---
+> recs = [json.loads(l) for l in open(os.path.join(batch, RUNS_FILE))]
+45c46
+<     lab = {"proxenos-kernel": "ctl-kernel", "proxenos-capabilities": "ctl-caps", "proxenos-mesh": "ctl-mesh"}[pkg]
+---
+>     lab = CONTROL[pkg]

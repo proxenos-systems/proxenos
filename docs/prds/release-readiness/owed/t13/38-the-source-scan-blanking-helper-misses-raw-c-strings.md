@@ -4,6 +4,9 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** cost
+> **Blocking:** None: Nothing for a user or tester: a test-side scan helper would skip code only
+> if a daemon file gains a `cr"…"` literal ahead of an offending call, and none has one
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-30 — found by T13h's non-author verifier on #790, ruled by rr-audit-attribution-34; number reserved by proxenos-cf
 
 ## The gap

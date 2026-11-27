@@ -4,7 +4,7 @@
 > **Kind:** hardening
 > **Owed-because:** cost
 > **Blocking:** None (the arbiter's default; not an operator ruling, and the operator may set it)
-> **Filed:** 2026-11-19 — guard-tree-entry, from #868's delta review (finding 4622966437), on the arbiter's triage of that review, carried by the operator's rr-arb12-answer-1; number assigned by the orchestrator
+> **Filed:** 2026-11-20 — guard-tree-entry, from #868's delta review (finding 4622966437), on the arbiter's triage of that review, carried by the operator's rr-arb12-answer-1; number assigned by the orchestrator
 
 Anchors: `release-readiness/beta-2` at `33271eb7`; `ios/tools/assert-bounded-egress.sh` as of #868's head.
 

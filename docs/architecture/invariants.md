@@ -3340,7 +3340,24 @@ Capabilities above; this section covers the app + the distribution build.)
   key). Both are launch-defaults semantics — "applies at daemon restart" is
   stated in the UI, and the daemon gains no write RPC and no config re-read
   (`future/0045` records the live-reload upgrade + its triggers). No new
-  authority, no audit kind. Impl: `proxenos-daemon/src/config.rs`.
+  authority, no audit kind. Join, leave and daemon startup share exclusion
+  over the same state directory. Startup takes it before the first settings or
+  trust read and any mutable state preparation, and holds it for the daemon's
+  lifetime without a gap at store open. Join and leave hold it from their
+  checks through their mutations. A busy refusal precedes every mutation; the
+  person stops the daemon before either command. The base join refuses ANY
+  installed root, including the same root, and writes no config keys. The
+  commands refuse relative or non-default root or snapshot paths, and the
+  grant set's when the join places one. Leave removes only files proven
+  installed by the join and config keys the join wrote; absent or ambiguous
+  ownership evidence refuses before deletion. A snapshot or grant set replaced
+  at its recorded destination stays the join's while it verifies under the
+  recorded root; the root stays the join's only while its bytes are the
+  recorded root's. A pre-existing operator-managed file is never adopted or
+  deleted. The builder's ownership evidence must survive interruption and
+  later commands; its format and custody require their own explicit design
+  before deletion ships. With no such evidence, the fallback is refusal and
+  printed by-hand handling. Impl: `proxenos-daemon/src/config.rs`.
 - **Updater trust model: pinned pubkey, signed static manifest, downloads in
   the Rust core (v1.0/8.6).** `tauri-plugin-updater` verifies each update against
   the public key pinned in `tauri.conf.json` (`plugins.updater`); the endpoint is
@@ -4653,39 +4670,51 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   Presence/keepalive is proxd's, never iroh's (H8: iroh does no liveness detection).
   Production relays are self-hosted `iroh-relay` with access control (never an open
   relay; n0's hosted relay is not a production path) — the un-exercised Custom-relay
-  round-trip is a mesh-phase entry gate.
-- **`iroh` resolves from crates.io at a floor of `1.4.1`, the first releases
-  carrying the path-open fix (future/0121 part A).** Before 1.4.0, upstream's
-  `RemoteStateActor` pushed a blocked path-open onto `pending_open_paths` with
-  no dedup. The 333 ms retry drains the queue through every connection to that
-  remote, and each still-blocked connection pushed the address again. So after a
-  relay loss (an fsn1 outage, or the seat's own link dropping) the queue
-  multiplied per tick: a multi-core spin in a drain that never awaits (every
-  new dial to that remote timed out), a PATHS_BLOCKED datagram flood at a
-  healthy peer, and tens of GB of queue (mac-dev: 135 GB on 2026-09-18, 22 GB
-  on 2026-09-28; upstream n0-computer/iroh #4390 / #4509). n0-computer/iroh
-  #4551 (in 1.4.0 and 1.4.1, not 1.3.0) guards that single `push_back` with
-  `if !pending_open_paths.contains(..)`, the dedup the workspace vendored
-  under `third_party/iroh` from 0.27.2 until 2026-11-05. The requirement is a
-  caret (`iroh = "1.4.1"`), not an exact pin. No patch has to stay in use,
-  `Cargo.lock` holds the resolved version, and the floor keeps every
-  resolution off a release without the fix. It is 1.4.1, not 1.4.0, for the
-  rustls-webpki update (#4624). The discriminating test is
+  round-trip is a mesh-phase entry gate. That access control gates the relay
+  protocol only (iroh-relay's `/relay` upgrade). Outside it, a relay's QUIC address
+  discovery listener (UDP 7842, served whenever `[relay.tls]` is set) tells any
+  prober the address the relay sees it at, and it relays nothing; and its HTTP(S)
+  listener serves iroh-relay's fixed pages to anyone (at iroh-relay 1.5.0: `/`,
+  `/index.html`, `/ping`, `/robots.txt`, `/healthz`, and `/generate_204` on the
+  plain-HTTP port). With `[relay.tls]` set, those pages come after a TLS
+  handshake any prober completes, and agora's Let's Encrypt setup also answers
+  ACME's TLS-ALPN-01 challenge on that listener.
+- **`iroh` resolves from crates.io at a floor of `1.5.0`.** 1.4.0 is the first
+  release carrying the path-open fix (future/0121 part A); 1.4.1 adds the
+  rustls-webpki update (#4624); 1.4.2 and 1.5.0 add relay-actor and relay-server
+  fixes, among them 1.5.0's bound on the relay handshake (#4621); and 1.5.0
+  moves noq to 1.5.0, whose noq-udp carries upstream's fix for a busy spin in
+  the macOS receive path (read in its diff, not reproduced here). Before 1.4.0,
+  upstream's `RemoteStateActor` pushed a blocked path-open onto
+  `pending_open_paths` with no dedup. The 333 ms retry drains the queue through
+  every connection to that remote, and each still-blocked connection pushed the
+  address again. So after a relay loss (an fsn1 outage, or the seat's own link
+  dropping) the queue multiplied per tick: a multi-core spin in a drain that
+  never awaits (every new dial to that remote timed out), a PATHS_BLOCKED
+  datagram flood at a healthy peer, and tens of GB of queue (mac-dev: 135 GB on
+  2026-09-18, 22 GB on 2026-09-28; upstream n0-computer/iroh #4390 / #4509).
+  n0-computer/iroh #4551 (in 1.4.0, 1.4.1 and 1.5.0, not 1.3.0) guards that
+  single `push_back` with `if !pending_open_paths.contains(..)`, the dedup the
+  workspace vendored under `third_party/iroh` from 0.27.2 until 2026-11-05. The
+  requirement is a caret (`iroh = "1.5.0"`), not an exact pin. No patch has to
+  stay in use, `Cargo.lock` holds the resolved version, and the floor keeps
+  every resolution off a release without the fix. The discriminating test is
   `relay_outage_does_not_spin`
   (`crates/proxenos-agora/tests/coord/path_open_spin.rs`: raw iroh endpoints,
-  three held connections, a short-lived dial every 0.5 s, the relay shut
-  down). It FAILS on registry 1.2.0 (220 % of one core ~145 s into the
-  outage) and PASSES on 1.4.1 (record T13n). It stays `#[ignore]`d by
-  decision (~3.5–5 min of wall clock) and is RUN BY HAND at every iroh
-  version move through panoptest's `discriminate-ignored` suite: the old
-  version must fail it and the new one pass it. iroh is visible to `cargo
-  deny check advisories`: a fixture advisory naming every iroh version fails
-  the registry lock and passed the old path-patched one (record T13n; `p9`
-  keeps the path-patch blind spot, `future/0172`). Each iroh version move is a
-  security-sensitive review: diff `Cargo.lock` by edges, run the repro both
-  ways, read what moved in `noq*` and `iroh-relay`, and show that the new
-  version interoperates with the fleet's deployed seats and relays (panoptest
-  `iroh-interop-matrix`, `tools/iroh-interop`, re-pinned to the two versions).
+  three held connections, a short-lived dial every 0.5 s, the relay shut down).
+  It FAILS on registry 1.2.0 (220 % of one core ~145 s into the outage) and
+  PASSES on 1.4.1 (record T13n) and on 1.5.0 (record T13t). It stays
+  `#[ignore]`d by decision (~3.5–5 min of wall clock) and is RUN BY HAND at
+  every iroh version move through panoptest's `discriminate-ignored` suite: a
+  version without the fix (registry 1.2.0) must fail it and the new one pass it.
+  iroh is visible to `cargo deny check advisories`: a fixture advisory naming
+  every iroh version fails the registry lock and passed the old path-patched one
+  (record T13n; `p9` keeps the path-patch blind spot, `future/0172`). Each iroh
+  version move is a security-sensitive review: diff `Cargo.lock` by edges, run
+  the repro both ways, read what moved in `noq*` and `iroh-relay`, and show that
+  the new version interoperates with the fleet's deployed seats and relays
+  (panoptest `iroh-interop-matrix`, `tools/iroh-interop`, re-pinned to the two
+  versions).
 - **The mesh endpoint resolves names through the system's nameservers only:
   iroh's public resolver fallback is off, and a system resolver failure is a
   resolution failure.**
@@ -4919,8 +4948,15 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   always-running system `mDNSResponder` and breaks all Bonjour (fix/macos-mdns;
   `LAN_DISCOVERY_DEFAULT`); `lan_discovery = false` disables it anywhere and
   `lan_discovery = true` opts back in on macOS — a stated local-segment
-  broadcast concession, admission-gated; the fleet never depends on it (peers
-  are found via the relay + coordinator). The service name `proxenosv1` is
+  broadcast concession, admission-gated; a mesh with a relay never depends on
+  it (peers are found via the relay + coordinator); a mesh with NO relay finds
+  a peer only by it or by the `direct_hints` on that peer's `[[mesh.peers]]`
+  entry, which hold only until that peer restarts (proxd binds no fixed port),
+  so a Mac there with no current hints is not found until it sets
+  `lan_discovery = true`; on macOS that Mac also needs proxd's Local Network
+  permission, without which it reaches no peer on the LAN, and macOS asks for
+  it (a refusal is switched back on in System Settings → Privacy &
+  Security → Local Network). The service name `proxenosv1` is
   append-only like the ALPN registry. The macOS-native delegated responder
   (`DNSServiceRegister`/`Browse`, coexists with `mDNSResponder`) is
   `future/0054`.
@@ -5110,7 +5146,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   its coordinator fill resolve to ONE slot. **Admission is the SINGULAR
   predicate**: a valid `tier=paid` voucher for root R AND R's endpoint in R's own
   verified snapshot — there is **no exempt path and no universal key** (the
-  boot-seeded operator slot is a membership *bootstrap*, still voucher-gated). A
+  boot-seeded operator slot is a membership *bootstrap*, still voucher-gated).
+  QUIC address discovery is not admission: it is served to any prober with no
+  voucher and no membership, and it admits nobody to the relay. A
   `MeshSlot` IS a per-root `AgoraState`, so a slot installs only against ITS OWN
   pinned root — a mesh-A snapshot can never install into slot B (verify-on-ingest
   is the isolation fence; registry routing is a convenience). Two bounded per-slot
@@ -5300,7 +5338,9 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   has). The voucher gates who PAYS; membership gates who gets IN — so the "wardrive
   and use it free" worry has no surface. The honest limit, stated: a relay's
   EXISTENCE stays discoverable (public DNS/TLS + ADR 0015's liveness-to-any-prober
-  concession) — discovery is possible, USE is not.
+  concession) — discovery is possible, USE is not. With `[relay.tls]` set, the
+  relay also tells any prober that prober's own address by QUIC address discovery,
+  and relays nothing for it.
 - **The mesh-status read (byzantion/6.1, ADR 0021).** `query_mesh_status`
   (IPC tag 98, `PoolManage`-gated — the tag-97 twin; the `PoolObserve`
   split stays the recorded org-tier trigger) surfaces the seat's OWN

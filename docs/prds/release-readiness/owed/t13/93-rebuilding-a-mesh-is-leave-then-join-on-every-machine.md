@@ -5,7 +5,7 @@
 > **Owed-because:** later-phase
 > **Blocking:** No (the operator's word, rr-join-rebuild-1, 2026-11-14): it does not block public
 > release.
-> **Filed:** 2026-11-14 — proxenos-cf, on the operator's ruling rr-join-rebuild-1 (relayed by
+> **Filed:** 2026-11-15 — proxenos-cf, on the operator's ruling rr-join-rebuild-1 (relayed by
 > rr-arbiter-session); number assigned by proxenos-cf
 
 ## The limit

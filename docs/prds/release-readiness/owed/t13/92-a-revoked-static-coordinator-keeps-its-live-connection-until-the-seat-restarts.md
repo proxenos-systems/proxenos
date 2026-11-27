@@ -8,11 +8,15 @@
 > the testing releases are still running (a goal, not a gate) (the operator's ruling
 > rr-t13-92-blocking-1, 2026-11-14). The arbiter's reading: the beta and outside testers are not
 > held on it.
-> **Filed:** 2026-11-14 — proxenos-cf, on rr-arbiter-session's direction (from the
+> **Filed:** 2026-11-15 — proxenos-cf, on rr-arbiter-session's direction (from the
 > coordinator-roles design's first read) and the operator's ruling rr-t13-92-blocking-1; number
 > assigned by proxenos-cf
 
 *Severity medium is the filer's proposal; the severity is the operator's call, pending.*
+
+*Where this gate is listed (2026-11-17, the owed triage): no REL-n in the release plan names this item. It is covered by
+REL-9: T13 is a Gate-RELEASE track, and every owed item of such a track needs its fate by the cut. The
+plan's lists hold the cut's conditions, not each item, so no line is added there.*
 
 ## The gap
 

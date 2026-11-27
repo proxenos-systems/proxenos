@@ -1,0 +1,58 @@
+{
+ "rows": {
+  "ctl-caps-3": {
+   "verdict": "violated",
+   "counts": {
+    "run": 1,
+    "passed": 1,
+    "failed": 0
+   },
+   "failing": []
+  },
+  "ctl-kernel-3": {
+   "verdict": "violated",
+   "counts": {
+    "run": 1,
+    "passed": 1,
+    "failed": 0
+   },
+   "failing": []
+  },
+  "t13-11-C.table": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-capabilities::integration session_seal_table::a_sealed_session_mints_nothing_on_any_path"
+   ],
+   "first_issue": "crates/proxenos-capabilities/tests/integration/session_seal_table.rs:217"
+  },
+  "t13-11-D.table": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-capabilities::integration session_seal_table::a_sealed_session_mints_nothing_on_any_path"
+   ],
+   "first_issue": "crates/proxenos-capabilities/tests/integration/session_seal_table.rs:217"
+  },
+  "t13-11-E.jobs": {
+   "verdict": "met",
+   "counts": {
+    "run": 1,
+    "passed": 0,
+    "failed": 1
+   },
+   "failing": [
+    "proxenos-kernel jobs::tests::drop_session_stops_only_its_running_jobs"
+   ],
+   "first_issue": "crates/proxenos-kernel/src/jobs.rs:405"
+  }
+ }
+}

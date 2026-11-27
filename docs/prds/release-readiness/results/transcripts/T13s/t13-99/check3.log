@@ -1,0 +1,12 @@
+Tue Nov 17 18:28:20 PST 2026
+bun on PATH: <stubbin>/bun 1.4.2
+bun.lock before: af50f8cb5f769d7d9ad5b6a53c3a8c3f680bec8bdcbc052e23760a575aef8914  c3/app/bun.lock
+$ PATH=<stubbin>:$PATH bash c3/scripts/build-app-dmg-macos.sh
+==> installing the app's packages (bun 1.4.2, frozen lockfile)
+error: GET https://registry.npmjs.org/marked - ConnectionRefused
+build-app-dmg-macos.sh: bun install --frozen-lockfile failed; bun's reason is above: if it says the lockfile would change, update app/bun.lock in a reviewed change; otherwise fix what it names, then build
+exit=1
+bun.lock after: af50f8cb5f769d7d9ad5b6a53c3a8c3f680bec8bdcbc052e23760a575aef8914  c3/app/bun.lock
+bun.lock
+bunfig.toml
+package.json

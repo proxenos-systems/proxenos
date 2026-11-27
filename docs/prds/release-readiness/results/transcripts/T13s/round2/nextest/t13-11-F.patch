@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-kernel/src/dispatch/mod.rs b/crates/proxenos-kernel/src/dispatch/mod.rs
+index 03af0913..8c289644 100644
+--- a/crates/proxenos-kernel/src/dispatch/mod.rs
++++ b/crates/proxenos-kernel/src/dispatch/mod.rs
+@@ -385,7 +385,7 @@ pub async fn handle_connection(
+     } else {
+         ExecStopCause::ClientDisconnected
+     };
+-    kernel.jobs.drop_session(session_id, job_stop);
++    let _ = job_stop;
+ 
+     // 8. Revoke any session-bound capabilities before closing the
+     //    session, so the audit log reflects the right ordering

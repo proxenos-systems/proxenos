@@ -156,6 +156,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   (precedence flag ▸ env ▸ file ▸ default; launch-defaults only); the app's
   config write surface is KEY-SCOPED and enumerated: `http_listen` +
   `[mesh].relay_selection` (format-preserving `toml_edit`, app core only).
+- Join, leave and daemon startup share exclusion before reads or mutations;
+  base join refuses installed roots and uses default trust paths; leave
+  removes only proven join-owned files.
 - Windows state-dir custody: the state dir and store files (by name), and
   `config.toml`, the mesh trust chain and `ssh\host-pins` (on the read
   handle) are judged (owner + DACL) before use; only NotFound is absent.
@@ -423,7 +426,9 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   command) and is confirmed stopped at session close; the SessionStart hook
   `.claude/hooks/orphan-process-report.py` names survivors to the next session.
 - When compacting, preserve: the active kickoff path, the commit table state,
-  modified files, and the gate commands.
+  modified files, and the gate commands. `/flushcompact` queues `/flush-state`,
+  then `/compact`; the PreCompact hook (`.claude/hooks/compact-handoff.py`)
+  carries this list, plus every open question.
 
 ## Code conventions
 
@@ -448,9 +453,11 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
 ## Tooling notes
 
 - **sqlx without the compile-time query macros** (runtime API;
-  `sqlx::migrate!` is fine). `Store::open` is the only migrations/lock path
-  (tests: `tempfile::TempDir`); never bypass `SqliteAuditLog::open` (the
-  genesis-hash check).
+  `sqlx::migrate!` is fine). `Store::open` (and `Store::open_prepared`, its
+  startup form) is the only migrations path; startup and every `proxd`
+  subcommand that changes the state dir take the early lock beside the state
+  dir first, then `daemon.lock` (tests: `tempfile::TempDir`); never bypass
+  `SqliteAuditLog::open` (the genesis-hash check).
 - **Property tests** live in `crates/<name>/tests/*_proptest.rs` (case count in
   code, `ProptestConfig::cases`; `PROPTEST_CASES` overrides; commit
   `proptest-regressions/`); table-driven twins live in `*_table.rs`. Both kinds

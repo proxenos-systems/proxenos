@@ -19,10 +19,10 @@ node tools/evidence/evidence.mjs --self-test         # hermetic; a throwaway git
 
 It is an internal process tool, deliberately NOT a panoptest suite: panoptest
 orchestrates test runs, and this checks a document against git history. It is
-also not a `tracker.mjs` subcommand — tracker lint runs on shallow checkouts,
-and this cannot. The older per-milestone validators (`tools/gortyn-m2x`,
-`-m3x`) check the *copied* record form against committed transcripts and are
-unaffected.
+also not a `tracker.mjs` subcommand — tracker's `sync` runs on a shallow
+checkout (`tracker.yml`), and this cannot. The older per-milestone validators
+(`tools/gortyn-m2x`, `-m3x`) check the *copied* record form against committed
+transcripts and are unaffected.
 
 ## Why "referenced"
 

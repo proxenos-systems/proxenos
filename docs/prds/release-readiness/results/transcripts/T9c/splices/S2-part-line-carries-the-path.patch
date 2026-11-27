@@ -1,0 +1,13 @@
+diff --git a/tools/review/report.py b/tools/review/report.py
+index b15b0f44..182c5bac 100644
+--- a/tools/review/report.py
++++ b/tools/review/report.py
+@@ -466,7 +466,7 @@ def credited_headers(messages, workspace="", pr="", parts=None, notes=None):
+                     continue
+                 n = first_mismatch(t, part)
+                 if n:
+-                    notes.append(f"part {f.removesuffix('.diff')}: first mismatching line {n}")
++                    notes.append(f"part {f.removesuffix('.diff')} ({name}): first mismatching line {n}")
+             if unread:
+                 notes.append(f"file {ps[0][0].partition('-')[0]}: {unread} of {len(ps)} parts never Read")
+         read_paths = (os.path.normpath(os.path.join(workspace, path)) for path, _ in reads

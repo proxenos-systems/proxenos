@@ -3,6 +3,9 @@
 > **Kind:** defect
 > **Severity:** medium
 > **Owed-because:** fix-optimization
+> **Blocking:** None: Nothing for a user or tester. It is the developers' fleet box lock: a remote
+> gate whose client dies without exiting keeps the lock until its gate ends, other sessions wait
+> or exit 75, and the holder can be stopped by pid (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-21 — rr-fleet-lock-lifetime builder, by the operator's ruling of 2026-10-21 (the lease owed, not built in the t9/07 fix)
 
 ## The gap

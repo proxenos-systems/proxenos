@@ -1,0 +1,20 @@
+[
+ {
+  "label": "ctl-kernel-4",
+  "kind": "control",
+  "patch": null,
+  "suite": "discriminate-package",
+  "package": "proxenos-kernel",
+  "features": "",
+  "filter": "test(=recipe_dispatch::an_async_launch_setup_command_stops_when_its_client_is_gone)"
+ },
+ {
+  "label": "t13-11-F.async",
+  "kind": "splice",
+  "patch": "t13-11-F.patch",
+  "suite": "discriminate-package",
+  "package": "proxenos-kernel",
+  "features": "",
+  "filter": "test(=recipe_dispatch::an_async_launch_setup_command_stops_when_its_client_is_gone)"
+ }
+]

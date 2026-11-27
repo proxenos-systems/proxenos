@@ -1,0 +1,80 @@
+Thu Nov 19 11:17:03 AM PST 2026
+== pgrep firecracker
+== pgrep proxd
+== user units matching proxd
+  UNIT                     LOAD   ACTIVE SUB     DESCRIPTION
+  proxenos-dogfood.service loaded active running Proxenos self-hosted dogfood daemon (selfhost)
+  proxenos-vm.slice        loaded active active  Slice /proxenos/vm
+  proxenos.slice           loaded active active  Slice /proxenos
+
+Legend: LOAD   → Reflects whether the unit definition was properly loaded.
+        ACTIVE → The high-level unit activation state, i.e. generalization of SUB.
+        SUB    → The low-level unit activation state, values depend on unit type.
+
+3 loaded units listed.
+To show all installed unit files use 'systemctl list-unit-files'.
+== cat proxenos-dogfood.service
+# /home/dustin/.config/systemd/user/proxenos-dogfood.service -> /var/home/dustin/.config/systemd/user/proxenos-dogfood.service
+[Unit]
+Description=Proxenos self-hosted dogfood daemon (selfhost)
+After=default.target
+
+[Service]
+Type=simple
+ExecStart="/home/dustin/.proxenos/selfhost/bin/current" --state-dir "/home/dustin/.proxenos/selfhost/state"
+Restart=on-failure
+RestartSec=2
+# An opened 9p fid holds two host fds. Admission reserves 8196 fds per share,
+# up to 16 shares daemon-wide, plus 65536 fds of non-share daemon headroom.
+# The daemon also raises its own soft limit at startup; this raises the ceiling
+# that request is bounded by on hosts with a low DefaultLimitNOFILE hard cap.
+LimitNOFILE=262144
+
+[Install]
+WantedBy=default.target
+
+# /usr/lib/systemd/user/service.d/10-timeout-abort.conf
+# This file is part of the systemd package.
+# See https://fedoraproject.org/wiki/Changes/Shorter_Shutdown_Timer.
+#
+# To facilitate debugging when a service fails to stop cleanly,
+# TimeoutStopFailureMode=abort is set to "crash" services that fail to stop in
+# the time allotted. This will cause the service to be terminated with SIGABRT
+# and a coredump to be generated.
+#
+# To undo this configuration change, create a mask file:
+#   sudo mkdir -p /etc/systemd/user/service.d
+#   sudo ln -sv /dev/null /etc/systemd/user/service.d/10-timeout-abort.conf
+
+[Service]
+TimeoutStopFailureMode=abort
+
+# /var/home/dustin/.config/systemd/user/proxenos-dogfood.service.d/override.conf
+[Service]
+Environment=PROXENOS_SKIP_BACKEND_DOCTOR=1
+== show proxenos-dogfood.service
+MainPID=2066494
+ExecStart={ path=/home/dustin/.proxenos/selfhost/bin/current ; argv[]=/home/dustin/.proxenos/selfhost/bin/current --state-dir /home/dustin/.proxenos/selfhost/state ; ignore_errors=no ; start_time=[Fri 2026-11-13 13:11:34 PST] ; stop_time=[n/a] ; pid=2066494 ; code=(null) ; status=0/0 }
+Environment=PROXENOS_SKIP_BACKEND_DOCTOR=1
+== cat proxenos-vm.slice
+# /usr/lib/systemd/user/slice.d/10-oomd-per-slice-defaults.conf
+[Slice]
+ManagedOOMMemoryPressure=kill
+ManagedOOMMemoryPressureLimit=80%
+== show proxenos-vm.slice
+== cat proxenos.slice
+# /usr/lib/systemd/user/slice.d/10-oomd-per-slice-defaults.conf
+[Slice]
+ManagedOOMMemoryPressure=kill
+ManagedOOMMemoryPressureLimit=80%
+== show proxenos.slice
+== config.toml firecracker lines
+== proxd process env FIRECRACKER
+== fc-spike/bin
+total 12896
+-rwxr-xr-x. 1 dustin dustin 3527456 Jul 16 22:38 firecracker
+-rw-r--r--. 1 dustin dustin 7486686 Jul 16 22:38 firecracker-v1.16.1-x86_64.tgz
+-rw-r--r--. 1 dustin dustin      97 Jul 16 22:38 firecracker-v1.16.1-x86_64.tgz.sha256.txt
+-rwxr-xr-x. 1 dustin dustin 2181264 Jul 16 22:38 jailer
+drwxr-xr-x. 1 dustin dustin    1126 Jul 16 22:38 release-v1.16.1-x86_64
+2fd0171309af7e24cf8dafc8a6f921c1434c49b5f9349bb996b7ed0a4deb8aa7  /home/dustin/fc-spike/bin/firecracker

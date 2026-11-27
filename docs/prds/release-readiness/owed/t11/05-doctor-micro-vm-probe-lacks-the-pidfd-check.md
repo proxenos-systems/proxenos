@@ -3,6 +3,9 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: On a host without pidfd support, `proxenos-doctor` prints OK for the
+> micro-VM tier while the daemon's posture line names it absent; the daemon's decision is the
+> right one (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-26 — PR #762's delta review (run 40390160077, a summary finding on `crates/proxenos-doctor/src/main.rs:418`); arbiter ruling rr-t11-01-9 (D8); number claimed by proxenos-cf
 
 ## The gap

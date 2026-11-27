@@ -3,6 +3,10 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** later-phase
+> **Blocking:** after 1.0: A Windows laptop seat's first ssh or agent dial after a sleep waits
+> about 30 s (about 2 min after an hour's sleep), once per wake; Gate BETA has no Windows testers
+> (`README.md:175-176`) and `future/0154`, which owns the detector, reads "Not blocking"
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-29 — release-readiness t13-12 builder (#779's residual; the operator chose its own owed item over a note in `docs/future/0154` at merge words; the number assigned by the release-readiness coordinator)
 
 ## The gap

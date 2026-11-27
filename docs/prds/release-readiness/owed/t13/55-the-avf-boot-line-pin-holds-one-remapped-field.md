@@ -3,6 +3,8 @@
 > **Status:** Owed
 > **Kind:** limitation
 > **Owed-because:** cost
+> **Blocking:** None: Nothing. The pin still fails on a wrong constant; only a full boot line
+> re-captured from a live guest is missing (rr-owed-bulk-1117-1).
 > **Filed:** 2026-11-04 — release-readiness refusal legibility (future/0214), the AVF leg; filed owed by the arbiter's ruling rr-refusal-legibility-13 (1)(b); number claimed from proxenos-cf
 
 ## The gap

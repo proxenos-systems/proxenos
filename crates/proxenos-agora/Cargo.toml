@@ -84,6 +84,16 @@ http = "1"
 p256 = { workspace = true }
 proptest = { workspace = true }
 tempfile = { workspace = true }
+# Test-only features for relay.rs's QAD round trip (ruling
+# rr-relay-qad-client-1): iroh-relay's `test-utils` gives the self-signed QAD
+# server config and the client's cert-skip (`CaTlsConfig::insecure_skip_verify`);
+# iroh's `unstable-net-report` lets the client read the address QAD returned.
+# Both features are `[]` (no crate), and a dev-dependency feature never reaches
+# a normal build (resolver 3); ci.yml's shipped-graph guard refuses
+# `test-utils` there. `unstable-net-report` is outside iroh's semver promise,
+# so an iroh bump may break this test.
+iroh = { workspace = true, features = ["unstable-net-report"] }
+iroh-relay = { workspace = true, features = ["server", "test-utils"] }
 
 [[bin]]
 name = "proxenos-agora"

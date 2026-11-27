@@ -10,6 +10,7 @@ header grammar** the lint enforces.
 node tools/tracker/tracker.mjs lint     # schemas + index freshness + citations + shape + changelog (CI: docs-tracker)
 node tools/tracker/tracker.mjs cite     # the citation checks alone (they also run inside lint)
 node tools/tracker/tracker.mjs rulings <base> [<head>]   # each `Ruling:` trailer in base..head is one id with a ledger row at head (CI: docs-tracker)
+node tools/tracker/tracker.mjs ruling-message <file>     # one message file: no `Ruling:` line outside git's trailer block, each value one id (the commit-msg hook's rule 6)
 node tools/tracker/tracker.mjs index    # regenerate the README index regions in place
 node tools/tracker/tracker.mjs triage <track>/<phase>
                                         # one phase-owed dir's items and fates (the close triage)
@@ -33,7 +34,8 @@ A tracked doc's machine-read surface is its **H1 plus the metadata blockquote
 directly under it**. Everything else in the file is free.
 
 - Filename: `NNNN-<lower-kebab-slug>.md`, zero-padded 4-digit ID (2-digit in a
-  phase-owed dir), unique within the corpus, append-only. Digit-prefixed *directories* (e.g.
+  phase-owed dir, then three digits from the 100th item), unique within the
+  corpus, append-only. Digit-prefixed *directories* (e.g.
   `0013-evidence/`) and `README.md` are not tracked docs.
 - H1 is the first content line and its number must equal the filename number.
 - Blockquote fields are `> **Field:** value` — colon **outside** the bold.
@@ -92,10 +94,14 @@ the plan template's §Deferrals.
   `<phase>` is `phase-N` under every track but release-readiness, and `tN` (a
   track, `t8`) under it; a dir of any other shape is a finding, since close
   rules 2 and 4 each key on one shape.
-  `NN` is two digits, unique in the dir, never reused; a 100th item is refused
-  (`100-…` fails the filename rule). When two sub-PRs take the same number,
-  the one that integrates later renumbers its own item, so a number is stable
-  once it is on the phase branch.
+  `NN` is two digits, then three from the 100th item (`100-…` to `999-…`); it is
+  unique in the dir and never reused, and a 1000th item is refused. Under
+  release-readiness an item is filed in the dir of the track that owns its
+  subject, by the PRD's track table (for example relay `t8`, Windows `t6`,
+  tooling and CI `t9`, the phone app and its ceremonies `t14`); an item no other
+  track owns goes to `t13`. An item already filed keeps its dir and number.
+  When two sub-PRs take the same number, the one that integrates later renumbers
+  its own item, so a number is stable once it is on the phase branch.
 - **H1 and cited form:** `# owed/<track>/<phase>/NN — Title`; cite it as
   `owed/gortyn/phase-8/07` or `owed/release-readiness/t8/07`, never `8.7` (a
   milestone) and never a bare phase number.
@@ -115,7 +121,9 @@ the plan template's §Deferrals.
 
 `second-opinion` is rule A, `fix-optimization` rule B; `cost` is any other gap
 too costly to fix at this stage, `later-phase` one a named later phase owns.
-Each fate field appears on its status alone. **Fixed**'s close-text line is
+Each fate field appears on its status alone. **Filed**'s date is the author
+date of the commit that files the item, not the day the gap was found; the
+source after the dash says where it came from. **Fixed**'s close-text line is
 the per-item one CLAUDE.md requires (what shipped, the deviation, the pin
 proved to discriminate). **Promotion** moves the content and leaves a pointer:
 the future takes the whole body plus `> **Origin:** owed/<track>/<phase>/NN`;
@@ -124,6 +132,24 @@ one nonblank line, so every citation of the owed path still resolves. The lint
 checks both directions: `Promoted-to:` names a future whose `Origin:` names the
 item back, and every future's `Origin:` names an item promoted to it. A
 follow-up that is cut is promoted the same way, when it is cut.
+
+`tracker.mjs lint` checks each owed item's **Filed** date against the commit
+that files it: the oldest commit that added the item's file, renames followed,
+dated in the author's own offset (git's `%as`). An item not yet committed is
+checked against today's local date, except a staged rename (`git mv`), which is
+judged against the filing commit of the file it renames. Two cases git does
+not see as renames: a rename made with plain `mv` and not staged reads as a new
+file, and a content swap between two paths in one commit reads as two edits, so
+each path keeps its own filing. History is read in git's date order, so no
+commit is read before its parents. Two known limits (`owed/release-readiness/t9/85`): a path
+added on two lines of history takes the add the walk reads first, after git's
+history simplification, which may not be the oldest by author date, so such an
+item is flagged, and until t9/85 is fixed the finding clears only by writing the
+date of the add the walk read, which is not the item's oldest add; and deletes
+are not read, so a rename onto a deleted item's path, from a file with no filing
+of its own, takes the deleted item's filing. The check reads the full history,
+so a shallow clone or a tree without git is a finding, never a pass; `index`,
+`sync` and `triage` do not read it.
 
 Each dir has a `README.md`:
 
@@ -135,7 +161,7 @@ Each dir has a `README.md`:
 
 then the generated index region (below), one line per item: status · kind ·
 severity · owed-because, then its fate field. An owed dir's slot grid is 10
-with a margin of 10, clamped at 99 (placeholders read
+with a margin of 10, clamped at 999 (placeholders read
 `<!-- owed/gortyn/phase-8/07: unfiled -->`).
 
 #### The close triage

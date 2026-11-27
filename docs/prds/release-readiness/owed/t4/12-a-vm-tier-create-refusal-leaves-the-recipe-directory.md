@@ -3,6 +3,9 @@
 > **Kind:** defect
 > **Severity:** low
 > **Owed-because:** later-phase
+> **Blocking:** None: Nothing a user notices: a refused virtualized-tier launch leaves one empty
+> 0700 directory in the user's own collection, and the next launch of that recipe reuses it
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-20 — the harness-image build (PR A), the #701 delta review; filed on the release-readiness arbiter's away-mode ruling the same day, not the operator's (paraphrased: file it; a pre-mint tier gate at the review cap is new mechanism)
 
 ## The gap

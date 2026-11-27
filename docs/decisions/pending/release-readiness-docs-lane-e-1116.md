@@ -1053,7 +1053,7 @@
 
 - **Date:** 2026-11-15
 - **Decided by:** arbiter
-- **Status:** in force
+- **Status:** partly superseded by rr-owed-partition-1
 - **Question:** The tracker allows two-digit owed numbers only, and release-readiness t13 has reached 99. Where does a new release-readiness owed item go?
 - **Decision:** By subject, in the open owed directory of the track that owns it; the directory chosen must stay open through the item's Blocking horizon. Three-digit owed numbers are themselves owed, as t11/11.
 - **Why:** The tracker refuses a hundredth item in a directory (`tools/tracker/README.md`).

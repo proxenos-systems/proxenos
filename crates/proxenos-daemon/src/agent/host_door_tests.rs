@@ -1487,7 +1487,8 @@ mod socket {
         // CONSUMES it, and its place before any state is touched.
         let sun_path = at("config::refuse_door_path_if_too_long(&door, config::SUN_PATH_LEN)?;");
         assert!(
-            at("door_path_beside(&socket_path)") < sun_path && sun_path < at("Store::open("),
+            at("door_path_beside(&socket_path)") < sun_path
+                && sun_path < at("Store::open_prepared("),
             "a door path over sun_path must refuse before any state is touched"
         );
         // The runtime directory is judged EARLY too. At the bind alone the
@@ -1495,20 +1496,20 @@ mod socket {
         // sandbox — an orphan-and-die loop under a restart policy.
         let early = at("agent::host_door::verify_parent(runtime_dir, uid)?;");
         assert!(
-            early < at("Store::open(") && early < at(".reconcile_at_startup()"),
+            early < at("Store::open_prepared(") && early < at(".reconcile_at_startup()"),
             "a runtime directory the door refuses must fail startup before any state \
              is touched and before any sandbox is orphaned"
         );
         let placement = at("config::refuse_runtime_dir_if_in_state_dir(runtime_dir, &state_dir)?;");
         assert!(
-            early < placement && placement < at("Store::open("),
+            early < placement && placement < at("Store::open_prepared("),
             "the state/runtime placement refusal must follow verify_parent before state opens"
         );
         // The PATH is judged early as well (review F-33): a file or symlink
         // left there refuses at the bind, after the orphaning.
         let path = at("agent::host_door::classify_door_path(&door)?;");
         assert!(
-            path < at("Store::open(") && path < at(".reconcile_at_startup()"),
+            path < at("Store::open_prepared(") && path < at(".reconcile_at_startup()"),
             "a door path the bind will refuse must fail startup before any state is \
              touched and before any sandbox is orphaned"
         );

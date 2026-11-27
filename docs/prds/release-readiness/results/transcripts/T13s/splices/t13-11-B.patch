@@ -1,0 +1,12 @@
+diff --git a/crates/proxenos-capabilities/src/engine.rs b/crates/proxenos-capabilities/src/engine.rs
+index 68fd0137..6dbb8da7 100644
+--- a/crates/proxenos-capabilities/src/engine.rs
++++ b/crates/proxenos-capabilities/src/engine.rs
+@@ -321,7 +321,6 @@ impl CapabilityEngine for CapabilityEngineImpl {
+         label: String,
+     ) -> Result<Capability, CapabilityError> {
+         let sealed = self.sealed.read().await;
+-        refuse_sealed(&sealed, &binding, issued_by)?;
+         let cap = build_capability(grant, None, binding, owner, issued_by, expires_at, label)?;
+         self.store.insert_capability(&cap).await?;
+         self.emit_issued(&cap).await?;

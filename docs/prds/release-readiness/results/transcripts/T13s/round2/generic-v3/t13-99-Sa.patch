@@ -1,0 +1,15 @@
+diff --git a/scripts/build-app-dmg-macos.sh b/scripts/build-app-dmg-macos.sh
+index 064ead8f..f62ca2ec 100755
+--- a/scripts/build-app-dmg-macos.sh
++++ b/scripts/build-app-dmg-macos.sh
+@@ -41,10 +41,6 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ #    by scripts/ci-gate-table.py's local_build_rows(): change both together.
+ BUN_PIN="$(tr -d '[:space:]' < "${REPO_ROOT}/.bun-version")"
+ BUN_HAVE="$(bun --version 2>/dev/null || true)"
+-if [[ "${BUN_HAVE}" != "${BUN_PIN}" ]]; then
+-    echo "build-app-dmg-macos.sh: bun on PATH is ${BUN_HAVE:-missing}; .bun-version pins ${BUN_PIN}: install bun ${BUN_PIN} first on PATH" >&2
+-    exit 1
+-fi
+ echo "==> installing the app's packages (bun ${BUN_HAVE}, frozen lockfile)"
+ ( cd "${REPO_ROOT}/app" && bun install --frozen-lockfile ) || {
+     echo "build-app-dmg-macos.sh: bun install --frozen-lockfile failed; bun's reason is above: if it says the lockfile would change, update app/bun.lock in a reviewed change; otherwise fix what it names, then build" >&2

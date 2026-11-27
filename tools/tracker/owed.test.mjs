@@ -30,9 +30,9 @@ function future(n, extra = '') {
   return `# future/${id} — Note ${n}\n\n> **Status:** Open\n> **Kind:** design-input\n> **Blocking:** Not blocking.\n${extra}`;
 }
 
-function item(nn, status, fate = '', { body = 'The gap, its bounds, and the candidate fixes.\n', because = 'second-opinion', title = `Item ${nn}` } = {}) {
+function item(nn, status, fate = '', { body = 'The gap, its bounds, and the candidate fixes.\n', because = 'second-opinion', title = `Item ${nn}`, filed = '2026-10-17' } = {}) {
   return `# owed/gortyn/phase-8/${nn} — ${title}\n\n> **Status:** ${status}\n> **Kind:** defect\n> **Severity:** minor\n` +
-    `> **Owed-because:** ${because}\n> **Filed:** 2026-10-17 — the phase-8 security round, finding F3\n${fate}\n${body}`;
+    `> **Owed-because:** ${because}\n> **Filed:** ${filed} — the phase-8 security round, finding F3\n${fate}\n${body}`;
 }
 
 function readme(phase, closedAt) {
@@ -143,9 +143,13 @@ test('promotion is checked both ways', async (t) => {
   }
 });
 
-test('names: 2-digit IDs only, the H1 matches the filename and the dir', async (t) => {
+test('names: 2- and 3-digit IDs, the H1 matches the filename and the dir', async (t) => {
   const files = {
     [`${P8}/100-big.md`]: item('100', 'Owed'),
+    [`${P8}/1000-huge.md`]: item('1000', 'Owed'),
+    [`${P8}/099-padded.md`]: item('099', 'Owed'),
+    [`${P8}/007-padded.md`]: item('007', 'Owed'),
+    [`${P8}/101-a.md`]: item('10', 'Owed'),
     [`${P8}/07-x.md`]: item('08', 'Owed'),
     [`${P8}/09-y.md`]: item('09', 'Owed').replace('owed/gortyn/phase-8/09', 'owed/gortyn/phase-7/09'),
     'docs/prds/gortyn/owed/Phase_9/README.md': '# x\n',
@@ -154,19 +158,64 @@ test('names: 2-digit IDs only, the H1 matches the filename and the dir', async (
     'docs/prds/byzantion/owed/t8/README.md': '# x\n',
   };
   const { msgs } = await lint(t, { files });
-  assertFinding(msgs, /100-big\.md:0: filename must match NN-<lower-kebab-slug>\.md \(2-digit/);
+  assert.ok(!msgs.some((m) => /100-big\.md/.test(m)), `100-big.md is a valid item; got:\n${msgs.join('\n')}`);
+  // Two digits, then three from 100 to 999: never four, never a zero-padded three.
+  for (const bad of ['1000-huge', '099-padded', '007-padded']) {
+    assertFinding(msgs, new RegExp(`${bad}\\.md:0: filename must match \\(NN\\|NNN\\)-<lower-kebab-slug>\\.md \\(2 digits, then 3 from 100: an owed dir holds at most 999 items\\)`));
+  }
+  assertFinding(msgs, /101-a\.md:1: H1 number 10 does not match filename number 101/);
   assertFinding(msgs, /07-x\.md:1: H1 number 08 does not match filename number 07/);
-  assertFinding(msgs, /09-y\.md:1: first content line must be `# owed\/gortyn\/phase-8\/NN — Title`/);
+  assertFinding(msgs, /09-y\.md:1: first content line must be `# owed\/gortyn\/phase-8\/\(NN\|NNN\) — Title`/);
   for (const dir of ['gortyn/owed/Phase_9', 'gortyn/owed/phase-8-capstone', 'release-readiness/owed/phase-1', 'byzantion/owed/t8']) {
     assertFinding(msgs, new RegExp(`${dir}:0: an owed dir is docs/prds/<track>/owed/phase-N/, or docs/prds/release-readiness/owed/tN/`));
   }
 });
 
-test('the index ceiling clamps at 99', async (t) => {
-  const { dir, msgs } = await lint(t, { files: { [`${P8}/95-late.md`]: item('95', 'Owed') } });
+test('the index ceiling clamps at 999', async (t) => {
+  const near = await lint(t, { files: { [`${P8}/95-late.md`]: item('95', 'Owed') } });
+  assert.deepEqual(near.msgs, []);
+  const nearIdx = readFileSync(path.join(near.dir, P8, 'README.md'), 'utf8');
+  assert.match(nearIdx, /phase-8\/110: unfiled -->\n\n<!-- tracker:index:end -->/); // grid 10, margin 10, past 99
+  const top = await lint(t, { files: { [`${P8}/995-last.md`]: item('995', 'Owed') } });
+  assert.deepEqual(top.msgs, []);
+  const topIdx = readFileSync(path.join(top.dir, P8, 'README.md'), 'utf8');
+  assert.match(topIdx, /\*\*\[995\]\(\.\/995-last\.md\)\*\* Item 995/);
+  assert.match(topIdx, /phase-8\/999: unfiled -->\n\n<!-- tracker:index:end -->/);
+  assert.doesNotMatch(topIdx, /phase-8\/1000:/);
+});
+
+test('a 3-digit item sorts after 99, in the index and in triage', async (t) => {
+  const files = { [`${P8}/99-last-two.md`]: item('99', 'Owed'), [`${P8}/100-first-three.md`]: item('100', 'Owed') };
+  const { dir, msgs } = await lint(t, { files });
   assert.deepEqual(msgs, []);
   const idx = readFileSync(path.join(dir, P8, 'README.md'), 'utf8');
-  assert.match(idx, /phase-8\/99: unfiled -->\n\n<!-- tracker:index:end -->/);
+  assert.match(idx, /\*\*\[99\]\(\.\/99-last-two\.md\)\*\* Item 99 — [^\n]*\n\n\*\*\[100\]\(\.\/100-first-three\.md\)\*\* Item 100 — /);
+  const out = execFileSync('node', ['tools/tracker/tracker.mjs', 'triage', 'gortyn/phase-8'], { cwd: dir, encoding: 'utf8' });
+  assert.match(out, /\n +99 +Owed [^\n]*\n +100 +Owed /);
+});
+
+test("a future's Origin may name a 3-digit owed item", async (t) => {
+  const T13 = 'docs/prds/release-readiness/owed/t13';
+  const files = {
+    [`${T13}/README.md`]: '# owed/release-readiness/t13 — owed items\n\n> **Phase:** Open\n\n' + marked,
+    [`${T13}/104-x.md`]: item('104', 'Promoted', '> **Promoted-to:** future/0003\n', { body: 'Promoted: the content lives in future/0003.\n', because: 'cost' })
+      .replace('owed/gortyn/phase-8/104', 'owed/release-readiness/t13/104'),
+    'docs/future/0003-note-3.md': future(3, '> **Origin:** owed/release-readiness/t13/104\n\nThe full write-up.\n'),
+  };
+  assert.deepEqual((await lint(t, { files, phase: null })).msgs, []);
+});
+
+test('OWED_NUM accepts two digits, or three from 100', async () => {
+  const { OWED_NUM } = await import(pathToFileURL(trackerSource).href);
+  const re = new RegExp(`^${OWED_NUM}$`);
+  for (let n = 0; n <= 1200; n++) {
+    for (let width = 1; width <= 4; width++) {
+      const spelling = String(n).padStart(width, '0');
+      if (spelling.length !== width) continue; // n is wider than this width
+      const want = width === 2 || (width === 3 && n >= 100);
+      assert.equal(re.test(spelling), want, `${spelling}: expected ${want ? 'accepted' : 'refused'}`);
+    }
+  }
 });
 
 test('a dir README is required, with its Phase header', async (t) => {
@@ -229,4 +278,263 @@ test('triage prints every item with its fate', async (t) => {
   assert.match(out, /5 item\(s\); 1 still Owed/);
   const none = spawnSync('node', ['tools/tracker/tracker.mjs', 'triage', 'gortyn/phase-9'], { cwd: dir, encoding: 'utf8' });
   assert.equal(none.status, 1);
+});
+
+// rr-filed-date-1, checked by lintFiledDates (rr-hook-lints-plan-1): an item's Filed date is
+// the author date, in the author's own offset, of the oldest commit that added its file,
+// renames followed; an uncommitted item is held to today's local date; the check needs the
+// full history and says so when it is missing. Each case is a real git repo.
+// lintFiledDates runs git in this process, so an inherited GIT_DIR or GIT_INDEX_FILE (a hook
+// exports them) is dropped from process.env itself, as rulings.test.mjs does.
+const gitEnv = (() => {
+  const local = spawnSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' });
+  if (local.status !== 0 || !local.stdout) throw new Error('git rev-parse --local-env-vars failed: the env scrub would be empty');
+  for (const name of local.stdout.split('\n').filter(Boolean)) delete process.env[name];
+  return { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+})();
+const gitIn = (dir) => (args, date) =>
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], {
+    cwd: dir,
+    env: date ? { ...gitEnv, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : gitEnv,
+    stdio: 'pipe',
+  }).toString().trim();
+const filedItem = (nn, filed) => item(nn, 'Owed', '', { filed });
+const localToday = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+// Lays the WORKED repo down (no item of its own), commits it as the base, then files each
+// step's items in a commit of its own at that step's author date. Returns the dir and a
+// runner for the dir's copy of lintFiledDates.
+async function filedRepo(t, steps) {
+  const { dir } = await lint(t, { files: {} });
+  const git = gitIn(dir);
+  git(['init', '-q', '-b', 'main']);
+  git(['add', '.']);
+  git(['commit', '-q', '-m', 'base'], '2026-10-01T12:00:00Z');
+  for (const step of steps) step(git, dir);
+  return { dir, git, run: (root = dir, today = localToday()) => filedFindings(root, today) };
+}
+async function filedFindings(root, today) {
+  const mod = await import(`${pathToFileURL(path.join(root, 'tools/tracker/tracker.mjs')).href}?${Math.random()}`);
+  const scratch = [];
+  const { owed } = await mod.lintCorpora(scratch);
+  const findings = [];
+  mod.lintFiledDates(owed, findings, today);
+  return findings.map((f) => `${f.rel}:${f.line}: ${f.msg}`);
+}
+const fileAt = (git, dir, rel, text, date, msg = 'file') => {
+  write(dir, rel, text);
+  git(['add', rel]);
+  git(['commit', '-q', '-m', msg], date);
+};
+
+test('Filed: the filing commit\'s author date, in the author\'s own offset', async (t) => {
+  const { run } = await filedRepo(t, [
+    (git, dir) => {
+      write(dir, `${P8}/01-same-day.md`, filedItem('01', '2026-11-20'));
+      write(dir, `${P8}/02-a-day-early.md`, filedItem('02', '2026-11-19'));
+      git(['add', '.']);
+      git(['commit', '-q', '-m', 'file 01 and 02'], '2026-11-20T10:00:00-08:00');
+    },
+    // 23:30 at -08:00 is 07:30 UTC the next day: the author's own date is the 20th.
+    (git, dir) => {
+      write(dir, `${P8}/03-late-evening.md`, filedItem('03', '2026-11-20'));
+      write(dir, `${P8}/04-utc-date.md`, filedItem('04', '2026-11-21'));
+      git(['add', '.']);
+      git(['commit', '-q', '-m', 'file 03 and 04'], '2026-11-20T23:30:00-08:00');
+    },
+  ]);
+  const msgs = await run();
+  assert.equal(msgs.length, 2, msgs.join('\n'));
+  assertFinding(msgs, /02-a-day-early\.md:\d+: Filed 2026-11-19 is not the author date of the commit that files this item: [0-9a-f]{12} on 2026-11-20/);
+  assertFinding(msgs, /04-utc-date\.md:\d+: Filed 2026-11-21 is not the author date of the commit that files this item: [0-9a-f]{12} on 2026-11-20/);
+});
+
+test('Filed: a rename is not a filing; the oldest add counts', async (t) => {
+  const { run, git } = await filedRepo(t, [
+    (git, dir) => {
+      write(dir, `${P8}/05-kept-date.md`, filedItem('05', '2026-11-18'));
+      write(dir, `${P8}/06-moved-date.md`, filedItem('06', '2026-11-19'));
+      git(['add', '.']);
+      git(['commit', '-q', '-m', 'file 05 and 06'], '2026-11-18T12:00:00Z');
+    },
+    (git) => {
+      git(['mv', `${P8}/05-kept-date.md`, `${P8}/07-kept-date.md`]);
+      git(['mv', `${P8}/06-moved-date.md`, `${P8}/08-moved-date.md`]);
+      git(['commit', '-q', '-m', 'renumber'], '2026-11-19T12:00:00Z');
+    },
+  ]);
+  const first = git(['rev-list', '--max-count=1', 'HEAD~1']).slice(0, 12);
+  const msgs = await run();
+  assert.deepEqual(msgs.map((m) => m.replace(/:\d+: /, ': ')), [
+    `${P8}/08-moved-date.md: Filed 2026-11-19 is not the author date of the commit that files this item: ${first} on 2026-11-18 (rr-filed-date-1: the oldest commit that added the file, renames followed, in the author's own offset)`,
+  ]);
+});
+
+test('Filed: an item not yet committed is held to today\'s local date', async (t) => {
+  const { run, dir } = await filedRepo(t, []);
+  write(dir, `${P8}/09-today.md`, filedItem('09', '2026-11-25'));
+  write(dir, `${P8}/10-not-today.md`, filedItem('10', '2026-11-24'));
+  const msgs = await run(dir, '2026-11-25');
+  assert.equal(msgs.length, 1, msgs.join('\n'));
+  assertFinding(msgs, /10-not-today\.md:\d+: Filed 2026-11-24, and this item is not committed yet: it is checked against today's local date, 2026-11-25, the author date a commit made today carries/);
+});
+
+test('Filed: an item only a merge adds has no filing commit', async (t) => {
+  const { run } = await filedRepo(t, [
+    (git, dir) => {
+      git(['checkout', '-q', '-b', 'side']);
+      git(['commit', '-q', '--allow-empty', '-m', 'side'], '2026-11-20T12:00:00Z');
+      git(['checkout', '-q', 'main']);
+      git(['commit', '-q', '--allow-empty', '-m', 'main'], '2026-11-20T12:00:00Z');
+      git(['merge', '-q', '--no-ff', '--no-commit', 'side']);
+      write(dir, `${P8}/11-in-a-merge.md`, filedItem('11', '2026-11-20'));
+      git(['add', '.']);
+      git(['commit', '-q', '-m', 'merge'], '2026-11-20T12:00:00Z');
+    },
+  ]);
+  const msgs = await run();
+  assert.equal(msgs.length, 1, msgs.join('\n'));
+  assertFinding(msgs, /11-in-a-merge\.md:\d+: no commit adds this item's file \(a merge's own change is not a filing\)/);
+});
+
+test('Filed: a shallow clone or a tree without git is a finding, never a pass', async (t) => {
+  const { dir } = await filedRepo(t, [
+    (git, d) => fileAt(git, d, `${P8}/12-x.md`, filedItem('12', '2026-11-20'), '2026-11-20T12:00:00Z'),
+    (git, d) => fileAt(git, d, `${P8}/13-y.md`, filedItem('13', '2026-11-21'), '2026-11-21T12:00:00Z'),
+  ]);
+  const shallow = mkdtempSync(path.join(tmpdir(), 'tracker-owed-shallow-'));
+  t.after(() => rmSync(shallow, { recursive: true, force: true }));
+  execFileSync('git', ['clone', '-q', '--depth', '1', pathToFileURL(dir).href, shallow], { env: gitEnv, stdio: 'pipe' });
+  const msgs = await filedFindings(shallow, localToday());
+  assert.deepEqual(msgs, [`${'docs/prds'}:0: the Filed-date check needs this repository's full git history: this clone is shallow (git fetch --unshallow)`]);
+  // The corpora themselves still load there: index, sync and triage never read history.
+  const mod = await import(`${pathToFileURL(path.join(shallow, 'tools/tracker/tracker.mjs')).href}?${Math.random()}`);
+  const scratch = [];
+  await mod.lintCorpora(scratch);
+  assert.ok(!scratch.some((f) => /history/.test(f.msg)), scratch.map((f) => f.msg).join('\n'));
+
+  const { dir: bare } = await lint(t, { files: { [`${P8}/14-z.md`]: filedItem('14', '2026-11-20') } });
+  const none = await filedFindings(bare, localToday());
+  assert.equal(none.length, 1, none.join('\n'));
+  assert.match(none[0], /^docs\/prds:0: the Filed-date check needs this repository's full git history: /);
+});
+
+// rr-877-r1-triage-1: no commit is read before its parents (a rename committed under an older
+// clock than its add still carries the add's date), a rename drops its source (a later add at
+// the old path is a filing of its own), and a staged `git mv` is judged against the filing
+// commit. git's default order does not promise the first: across a merge the walk can reach the
+// add down the other parent before the rename, when the rename's clock is behind; --date-order
+// (read reversed) does. Both sides touch docs/prds, so neither is dropped.
+test('Filed: a rename committed under an older clock than its add keeps the add\'s date', async (t) => {
+  const { run } = await filedRepo(t, [
+    (git, dir) => fileAt(git, dir, `${P8}/15-skewed.md`, filedItem('15', '2026-11-18'), '2026-11-18T12:00:00Z'),
+    (git) => {
+      git(['checkout', '-q', '-b', 'slow-clock']);
+      git(['mv', `${P8}/15-skewed.md`, `${P8}/16-skewed.md`]);
+      git(['commit', '-q', '-m', 'renumber on a slow clock'], '2026-11-10T12:00:00Z');
+      git(['checkout', '-q', 'main']);
+    },
+    (git, dir) => fileAt(git, dir, `${P8}/25-other.md`, filedItem('25', '2026-11-19'), '2026-11-19T12:00:00Z'),
+    (git) => git(['merge', '-q', '--no-ff', '-m', 'merge', 'slow-clock'], '2026-11-20T12:00:00Z'),
+  ]);
+  assert.deepEqual(await run(), []);
+});
+
+test('Filed: an add at a renamed-away path is a filing of its own', async (t) => {
+  const { run } = await filedRepo(t, [
+    (git, dir) => fileAt(git, dir, `${P8}/17-first.md`, filedItem('17', '2026-11-18'), '2026-11-18T12:00:00Z'),
+    (git) => {
+      git(['mv', `${P8}/17-first.md`, `${P8}/18-first.md`]);
+      git(['commit', '-q', '-m', 'renumber'], '2026-11-19T12:00:00Z');
+    },
+    (git, dir) => fileAt(git, dir, `${P8}/17-first.md`, filedItem('17', '2026-11-20').replace('The gap, its bounds', 'Another gap entirely, with its own bounds'), '2026-11-20T12:00:00Z'),
+  ]);
+  assert.deepEqual(await run(), []);
+});
+
+test('Filed: a staged git mv is judged against its filing commit, not today', async (t) => {
+  const { run, git } = await filedRepo(t, [
+    (g, dir) => {
+      write(dir, `${P8}/19-right.md`, filedItem('19', '2026-11-18'));
+      write(dir, `${P8}/20-wrong.md`, filedItem('20', '2026-11-17'));
+      g(['add', '.']);
+      g(['commit', '-q', '-m', 'file 19 and 20'], '2026-11-18T12:00:00Z');
+    },
+  ]);
+  git(['mv', `${P8}/19-right.md`, `${P8}/23-right.md`]);
+  git(['mv', `${P8}/20-wrong.md`, `${P8}/24-wrong.md`]);
+  const filing = git(['rev-parse', 'HEAD']).slice(0, 12);
+  const msgs = await run(undefined, '2026-11-25');
+  assert.deepEqual(msgs.map((m) => m.replace(/:\d+: /, ': ')), [
+    `${P8}/24-wrong.md: Filed 2026-11-17 is not the author date of the commit that files this item: ${filing} on 2026-11-18 (rr-filed-date-1: the oldest commit that added the file, renames followed, in the author's own offset)`,
+  ]);
+});
+
+// What git prints for a content swap between two paths in one commit: two edits (M, M), not two
+// renames, so each path keeps its own add's filing (a residual the tracker README states).
+test('Filed: a content swap in one commit is two edits; each path keeps its own filing', async (t) => {
+  const { run, dir, git } = await filedRepo(t, [
+    (g, d) => fileAt(g, d, `${P8}/21-swap.md`, filedItem('21', '2026-11-18'), '2026-11-18T12:00:00Z'),
+    (g, d) => fileAt(g, d, `${P8}/22-swap.md`, filedItem('22', '2026-11-19'), '2026-11-19T12:00:00Z'),
+  ]);
+  const a = readFileSync(path.join(dir, `${P8}/21-swap.md`), 'utf8');
+  const b = readFileSync(path.join(dir, `${P8}/22-swap.md`), 'utf8');
+  write(dir, `${P8}/21-swap.md`, b);
+  write(dir, `${P8}/22-swap.md`, a);
+  git(['add', '.']);
+  git(['commit', '-q', '-m', 'swap'], '2026-11-20T12:00:00Z');
+  assert.deepEqual(git(['log', '-1', '-M', '--name-status', '--format=']).split('\n').filter(Boolean), [`M\t${P8}/21-swap.md`, `M\t${P8}/22-swap.md`]);
+  const msgs = await run();
+  assert.equal(msgs.length, 2, msgs.join('\n'));
+  assertFinding(msgs, /21-swap\.md:\d+: Filed 2026-11-19 is not the author date of the commit that files this item: [0-9a-f]{12} on 2026-11-18/);
+  assertFinding(msgs, /22-swap\.md:\d+: Filed 2026-11-18 is not the author date of the commit that files this item: [0-9a-f]{12} on 2026-11-19/);
+});
+
+// rr-877-r2-triage-1: when both lines are walked (here each side also files an item of its own,
+// so git's history simplification keeps both), the older-committed of two adds of one path is
+// the filing, whichever side the merge takes first; and a second rename of a source already
+// renamed away (the same renumber on another line) keeps the target's filing.
+for (const into of ['main', 'early']) {
+  test(`Filed: one path added on two lines, merged into ${into}: the older add is the filing`, async (t) => {
+    const { run } = await filedRepo(t, [
+      (git, dir) => {
+        git(['checkout', '-q', '-b', 'early']);
+        write(dir, `${P8}/26-twice.md`, filedItem('26', '2026-11-18'));
+        write(dir, `${P8}/27-early-only.md`, filedItem('27', '2026-11-18'));
+        git(['add', '.']);
+        git(['commit', '-q', '-m', 'file 26 on the early line'], '2026-11-18T12:00:00Z');
+        git(['checkout', '-q', 'main']);
+        write(dir, `${P8}/26-twice.md`, filedItem('26', '2026-11-18'));
+        write(dir, `${P8}/28-main-only.md`, filedItem('28', '2026-11-20'));
+        git(['add', '.']);
+        git(['commit', '-q', '-m', 'file 26 again on main'], '2026-11-20T12:00:00Z');
+        if (into === 'early') git(['checkout', '-q', 'early']);
+        git(['merge', '-q', '--no-ff', '-m', 'merge', into === 'main' ? 'early' : 'main'], '2026-11-21T12:00:00Z');
+      },
+    ]);
+    assert.deepEqual(await run(), []);
+  });
+}
+
+test('Filed: the same renumber on a second line of history keeps the item\'s filing', async (t) => {
+  const { run } = await filedRepo(t, [
+    (git, dir) => fileAt(git, dir, `${P8}/29-renumbered.md`, filedItem('29', '2026-11-18'), '2026-11-18T12:00:00Z'),
+    (git, dir) => {
+      git(['checkout', '-q', '-b', 'side']);
+      git(['checkout', '-q', 'main']);
+      git(['mv', `${P8}/29-renumbered.md`, `${P8}/30-renumbered.md`]);
+      git(['commit', '-q', '-m', 'renumber'], '2026-11-19T12:00:00Z');
+      const renumber = git(['rev-parse', 'HEAD']);
+      fileAt(git, dir, `${P8}/31-main-only.md`, filedItem('31', '2026-11-20'), '2026-11-20T12:00:00Z');
+      git(['checkout', '-q', 'side']);
+      git(['cherry-pick', renumber]); // keeps its author date, 2026-11-19
+      fileAt(git, dir, `${P8}/32-side-only.md`, filedItem('32', '2026-11-21'), '2026-11-21T12:00:00Z');
+      git(['checkout', '-q', 'main']);
+      git(['merge', '-q', '--no-ff', '-m', 'merge', 'side'], '2026-11-22T12:00:00Z');
+    },
+  ]);
+  assert.deepEqual(await run(), []);
 });

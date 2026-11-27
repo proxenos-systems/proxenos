@@ -1,0 +1,119 @@
+#0 building with "desktop-linux" instance using docker driver
+
+#1 [internal] load build definition from Containerfile
+#1 transferring dockerfile: 663B done
+#1 WARN: InvalidDefaultArgInFrom: Default value for ARG ${BUN_DONOR} results in empty or invalid base image name (line 4)
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea
+#3 DONE 0.0s
+
+#4 [internal] load metadata for docker.io/oven/bun:1.4.2-debian@sha256:4f6e31d1a54d6a3dd312daef655fc998101b5043d52e12592ac293ef04b9bc73
+#4 DONE 0.0s
+
+#5 [internal] load .dockerignore
+#5 transferring context: 2B done
+#5 DONE 0.0s
+
+#6 [stage-2 1/6] FROM docker.io/library/debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a
+#6 resolve docker.io/library/debian:trixie-slim@sha256:cedb1ef40439206b673ee8b33a46a03a0c9fa90bf3732f54704f99cb061d2c5a done
+#6 CACHED
+
+#7 [bun 1/1] FROM docker.io/oven/bun:1.4.2-debian@sha256:4f6e31d1a54d6a3dd312daef655fc998101b5043d52e12592ac293ef04b9bc73
+#7 resolve docker.io/oven/bun:1.4.2-debian@sha256:4f6e31d1a54d6a3dd312daef655fc998101b5043d52e12592ac293ef04b9bc73 done
+#7 CACHED
+
+#8 [node 1/1] FROM docker.io/library/node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea
+#8 resolve docker.io/library/node:24-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea done
+#8 CACHED
+
+#9 [internal] load build context
+#9 transferring context: 5.33kB done
+#9 DONE 0.0s
+
+#10 [stage-2 2/6] RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates  && dpkg-query -W ca-certificates
+#10 0.107 Get:1 http://deb.debian.org/debian trixie InRelease [140 kB]
+#10 0.127 Get:2 http://deb.debian.org/debian trixie-updates InRelease [47.3 kB]
+#10 0.136 Get:3 http://deb.debian.org/debian-security trixie-security InRelease [43.4 kB]
+#10 0.160 Get:4 http://deb.debian.org/debian trixie/main arm64 Packages [9614 kB]
+#10 0.752 Get:5 http://deb.debian.org/debian trixie-updates/main arm64 Packages [1108 B]
+#10 0.755 Get:6 http://deb.debian.org/debian-security trixie-security/main arm64 Packages [306 kB]
+#10 1.288 Fetched 10.2 MB in 1s (8461 kB/s)
+#10 1.288 Reading package lists...
+#10 1.523 Reading package lists...
+#10 1.752 Building dependency tree...
+#10 1.819 Reading state information...
+#10 1.907 The following additional packages will be installed:
+#10 1.907   libssl3t64 openssl openssl-provider-legacy
+#10 1.916 The following NEW packages will be installed:
+#10 1.917   ca-certificates openssl
+#10 1.917 The following packages will be upgraded:
+#10 1.917   libssl3t64 openssl-provider-legacy
+#10 1.938 2 upgraded, 2 newly installed, 0 to remove and 28 not upgraded.
+#10 1.938 Need to get 4718 kB of archives.
+#10 1.938 After this operation, 3022 kB of additional disk space will be used.
+#10 1.938 Get:1 http://deb.debian.org/debian-security trixie-security/main arm64 openssl-provider-legacy arm64 3.5.7-1~deb13u3 [314 kB]
+#10 1.953 Get:2 http://deb.debian.org/debian-security trixie-security/main arm64 libssl3t64 arm64 3.5.7-1~deb13u3 [2770 kB]
+#10 2.000 Get:3 http://deb.debian.org/debian-security trixie-security/main arm64 openssl arm64 3.5.7-1~deb13u3 [1473 kB]
+#10 2.026 Get:4 http://deb.debian.org/debian-security trixie-security/main arm64 ca-certificates all 20250419+deb13u1 [161 kB]
+#10 2.301 Preconfiguring packages ...
+#10 2.325 Fetched 4718 kB in 0s (44.3 MB/s)
+#10 2.330 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 4934 files and directories currently installed.)
+#10 2.333 Preparing to unpack .../openssl-provider-legacy_3.5.7-1~deb13u3_arm64.deb ...
+#10 2.336 Unpacking openssl-provider-legacy (3.5.7-1~deb13u3) over (3.5.5-1~deb13u2) ...
+#10 2.350 Setting up openssl-provider-legacy (3.5.7-1~deb13u3) ...
+#10 2.362 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 4934 files and directories currently installed.)
+#10 2.364 Preparing to unpack .../libssl3t64_3.5.7-1~deb13u3_arm64.deb ...
+#10 2.367 Unpacking libssl3t64:arm64 (3.5.7-1~deb13u3) over (3.5.5-1~deb13u2) ...
+#10 2.449 Setting up libssl3t64:arm64 (3.5.7-1~deb13u3) ...
+#10 2.458 Selecting previously unselected package openssl.
+#10 2.458 (Reading database ... (Reading database ... 5%(Reading database ... 10%(Reading database ... 15%(Reading database ... 20%(Reading database ... 25%(Reading database ... 30%(Reading database ... 35%(Reading database ... 40%(Reading database ... 45%(Reading database ... 50%(Reading database ... 55%(Reading database ... 60%(Reading database ... 65%(Reading database ... 70%(Reading database ... 75%(Reading database ... 80%(Reading database ... 85%(Reading database ... 90%(Reading database ... 95%(Reading database ... 100%(Reading database ... 4934 files and directories currently installed.)
+#10 2.460 Preparing to unpack .../openssl_3.5.7-1~deb13u3_arm64.deb ...
+#10 2.462 Unpacking openssl (3.5.7-1~deb13u3) ...
+#10 2.514 Selecting previously unselected package ca-certificates.
+#10 2.514 Preparing to unpack .../ca-certificates_20250419+deb13u1_all.deb ...
+#10 2.515 Unpacking ca-certificates (20250419+deb13u1) ...
+#10 2.532 Setting up openssl (3.5.7-1~deb13u3) ...
+#10 2.536 Setting up ca-certificates (20250419+deb13u1) ...
+#10 2.695 Updating certificates in /etc/ssl/certs...
+#10 2.903 148 added, 0 removed; done.
+#10 2.911 Processing triggers for libc-bin (2.41-12+deb13u2) ...
+#10 2.917 Processing triggers for ca-certificates (20250419+deb13u1) ...
+#10 2.919 Updating certificates in /etc/ssl/certs...
+#10 3.065 0 added, 0 removed; done.
+#10 3.065 Running hooks in /etc/ca-certificates/update.d...
+#10 3.065 done.
+#10 3.073 ca-certificates	20250419+deb13u1
+#10 DONE 3.1s
+
+#11 [stage-2 3/6] COPY --from=node /usr/local/bin/node /usr/local/bin/node
+#11 DONE 0.1s
+
+#12 [stage-2 4/6] COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+#12 DONE 0.0s
+
+#13 [stage-2 5/6] COPY check.sh /tmp/check.sh
+#13 DONE 0.0s
+
+#14 [stage-2 6/6] RUN sh /tmp/check.sh
+#14 0.108 guest-trust-check: bun 1.4.2 still bundles emSign ECC Root CA - G3 (mozilla/emSign_ECC_Root_CA_-_G3.crt) (owed/release-readiness/t7/25)
+#14 0.108 guest-trust-check: ok (node 24.22.1, bun 1.4.2)
+#14 DONE 0.1s
+
+#15 exporting to image
+#15 exporting layers
+#15 exporting layers 2.0s done
+#15 exporting manifest sha256:67d5bda435fde2e502f3f75d03ed4842b40394271773aa90e47227aa58e93427 done
+#15 exporting config sha256:8557ccbcdd3e69b2e03c8db6cbbee0e6513be50e7fbb6760829222bfc327943d done
+#15 exporting attestation manifest sha256:51276690ebbd7209659b144b455f7faee52fe1f75f699bd0abe0e6585e142709 done
+#15 exporting manifest list sha256:17fe2f99e22acf4a7ee4fb1e357c5f6065a776854bc3db344ff70e30435ef593 done
+#15 naming to docker.io/library/rr-bun-bump-tc:42-cur done
+#15 unpacking to docker.io/library/rr-bun-bump-tc:42-cur
+#15 unpacking to docker.io/library/rr-bun-bump-tc:42-cur 0.7s done
+#15 DONE 2.7s
+
+ [33m1 warning found (use docker --debug to expand):
+[0m - InvalidDefaultArgInFrom: Default value for ARG ${BUN_DONOR} results in empty or invalid base image name (line 4)

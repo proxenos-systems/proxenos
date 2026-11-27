@@ -3,6 +3,10 @@
 > **Status:** Owed
 > **Kind:** deferred-refinement
 > **Owed-because:** later-phase
+> **Blocking:** before public launch: A user writing a client from `docs/user/local-endpoint.md`
+> learns of one 503 (the offline seat) and not the backend-down 503, its `Retry-After`, or that a
+> class alias still answers 404; the guide is what an outside reader gets once the repository is
+> public (rr-owed-gates-1117-1).
 > **Filed:** 2026-10-30 — rr-endpoint-503 (future/0194), #786's delta review (run 41121580010, the close text's uncovered prose-sweep hit); filed per the operator's ruling of 2026-10-30 (minors as docs only, no code); number reserved by proxenos-cf
 
 ## The gap

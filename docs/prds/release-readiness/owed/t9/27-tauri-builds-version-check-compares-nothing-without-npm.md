@@ -2,6 +2,10 @@
 > **Status:** Owed
 > **Kind:** hardening
 > **Owed-because:** fix-optimization
+> **Blocking:** None: Nothing for a user or tester: a mismatch stops a build before it compiles on
+> any host with npm (the local disk-image script, and `release.yml`'s runners as the item
+> assumes), so it cannot ship. The cost is a late red build that a re-resolve fixes
+> (rr-owed-bulk-1117-1).
 > **Filed:** 2026-10-30 — rr-zip-advisory, #791's delta review, by operator ruling (via proxenos-cf)
 
 ## The gap
@@ -17,7 +21,7 @@ Measured on main at 7db94a6c, which has four mismatched pairs:
 CI's `linux-app-build` lane runs `tauri build` through `scripts/build-app-appimage-linux.sh`, inside the
 `scripts/ci-app-image` container, which installs bun and no npm. So it passed on trees with mismatched pairs:
 run 41149623515 at #791's 7ce03eff, with two. A host with npm refuses those same trees, including a Mac running
-`tools/selfhost/selfhost` or the release scripts (`scripts/build-app-dmg-macos.sh:129`,
+`tools/selfhost/selfhost` or the release scripts (`scripts/build-app-dmg-macos.sh:146`,
 `scripts/build-app-appimage-linux.sh:138`, no ignore flag in either).
 
 `release.yml` runs those scripts directly on hosted `macos-15` and `ubuntu-22.04` runners. That they carry npm,

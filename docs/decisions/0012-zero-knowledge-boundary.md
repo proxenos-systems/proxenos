@@ -122,6 +122,12 @@ revocation alone.
 > concession — the hosted relay must not expose it to other customers as an
 > enumeration oracle (ADR 0028 build item).
 
+> ⚠ **QUIC address discovery (release-readiness t8/09, 2026-11-24):** a paid or
+> hosted relay that serves QUIC address discovery (UDP 7842, whenever
+> `[relay.tls]` is set; it needs no voucher) sees any prober's source IP and UDP
+> port, returns them to that prober, and keeps them only for the connection's
+> life; it could join that port to a device's relay connection by IP and timing.
+
 > ⚠ **ADR 0028 amendment (free relay tier, ratified 2026-10-15):** the
 > conceded entries, all outside §1:
 > - **A per-root free-registration row**, at the `ee/` entitlement service
@@ -141,6 +147,10 @@ revocation alone.
 >       id, role and allowed routes (fixed values today), and when the cert
 >       was signed;
 >     - the device's IP.
+>   - On its QUIC address discovery listener (UDP 7842), which needs no
+>     voucher, it sees any prober's source IP and UDP port, returns them to
+>     that prober, and keeps them only for the connection's life; it could
+>     join that port to a device's relay connection by IP and timing.
 >   - While the device is connected, it holds one RAM record (root
 >     fingerprint, endpoint id, connection id, expiry), plus iroh-relay's
 >     note of which devices talk through it.

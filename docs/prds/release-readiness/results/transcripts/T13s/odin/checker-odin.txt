@@ -1,0 +1,10 @@
+prediction file builder: sha256 1cd6ea6409cc41fe658b927367cb064faf1840ab82448b31eeaded7508ccaf22
+table sha256 1e51f3d5bc29c4a03468c1b8553ea9ab810505a2f30657ad0fa44e2832d83e7c; polarity discriminate; suite discriminate-package; head 024850cbf1668655c44e17f4d3e847180e78a39b (from --head)
+DIFF row 1 ctl-sandbox :: meta.json lacks 'context.git.head'; meta.json lacks 'context.git.dirty'; meta.json lacks 'context.git.head'; meta.json lacks 'context.git.dirty'
+DIFF row 2 t11-07-A.rollback :: meta.json lacks 'context.git.head'; meta.json lacks 'context.git.dirty'; meta.json lacks 'context.git.head'; meta.json lacks 'context.git.dirty'
+DIFF index pair ('t11-07-A', 'test(=backend::native_linux::tests::an_unaddressable_create_rollback_keeps_the_sandbox_for_its_supervisor)') has 0 rows
+run ids unique: 2 of 2
+SKIPPED --applied-dir: applied patches were NOT compared with the frozen patches
+SKIPPED --base-file/--target-path: spliced-file hashes were NOT recomputed
+SKIPPED --splice-log: the splice log was NOT compared (patch name, exit, hash)
+TOTAL rows=2 ok=0 DIFF=3 skipped-checks=3 splice-rows-caught=1 of 1 (rows declared uncaught: 0)

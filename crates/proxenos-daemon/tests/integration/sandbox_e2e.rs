@@ -40,7 +40,6 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
-use tempfile::TempDir;
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 use tokio::process::{Child, Command};
@@ -53,7 +52,7 @@ const FIXTURE_A_NAME: &str = "e2e-fixture-a";
 
 #[tokio::test]
 async fn sandbox_management_through_ipc() -> Result<()> {
-    let state_dir = TempDir::new().context("create tempdir")?;
+    let (_state_parent, state_dir) = crate::isolated::state_tempdir().context("create tempdir")?;
     let daemon_bin = env!("CARGO_BIN_EXE_proxd");
     crate::common::link_shared_firecracker_guest(state_dir.path())?;
     let mut child = Command::new(daemon_bin)

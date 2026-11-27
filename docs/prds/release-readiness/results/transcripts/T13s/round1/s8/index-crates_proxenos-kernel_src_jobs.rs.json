@@ -1,0 +1,9 @@
+[
+ {
+  "splice": "t13-11-E",
+  "patch": "t13-11-E.patch",
+  "tests": [
+   "test(=jobs::tests::drop_session_stops_only_its_running_jobs)"
+  ]
+ }
+]

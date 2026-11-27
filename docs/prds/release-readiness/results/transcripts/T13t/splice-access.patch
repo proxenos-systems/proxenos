@@ -1,0 +1,11 @@
+--- a/crates/proxenos-agora/tests/coord/relay_pages.rs
++++ b/crates/proxenos-agora/tests/coord/relay_pages.rs
+@@ -199,7 +199,7 @@
+     };
+ 
+     assert!(
+-        connect(STRANGER_SEED).await.is_err(),
++        connect(STRANGER_SEED).await.is_ok(),
+         "a key outside the set must be refused"
+     );
+     let member = connect(MEMBER_SEED).await;

@@ -19,13 +19,13 @@
 
 **[08](./08-a-seat-whose-clock-runs-ahead-may-step-its-tier-expiry-back.md)** a seat whose clock runs ahead may step its relay tier expiry back at each refresh — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t8/09: unfiled -->
+**[09](./09-off-lan-mesh-legs-took-the-relay-on-both-networks-measured-2026-11-16.md)** Off-LAN mesh legs took the relay on both networks measured 2026-11-16 — Owed · defect · minor · cost.
 
-<!-- owed/release-readiness/t8/10: unfiled -->
+**[10](./10-the-relays-quic-address-discovery-listener-has-no-per-source-connection-cap.md)** The relay's QUIC address discovery listener has no per-source connection cap — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t8/11: unfiled -->
+**[11](./11-a-seats-address-candidates-reach-a-non-member-through-a-shared-relay.md)** A seat's address candidates reach a non-member that completes a handshake through a shared relay — Owed · defect · moderate · later-phase.
 
-<!-- owed/release-readiness/t8/12: unfiled -->
+**[12](./12-a-relay-url-with-a-path-no-longer-compares-equal-between-mesh-cert-and-iroh.md)** A relay URL with a path no longer compares equal between mesh-cert and iroh 1.5.0 — Owed · limitation · cost.
 
 <!-- owed/release-readiness/t8/13: unfiled -->
 
@@ -33,7 +33,7 @@
 
 <!-- owed/release-readiness/t8/15: unfiled -->
 
-<!-- owed/release-readiness/t8/16: unfiled -->
+**[16](./16-a-relay-first-runs-the-new-acme-renewal-live-with-no-test-reaching-the-ca.md)** A relay first runs tokio-rustls-acme 0.10.0's certificate renewal live, with no test reaching the certificate authority — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t8/17: unfiled -->
 
@@ -42,5 +42,25 @@
 <!-- owed/release-readiness/t8/19: unfiled -->
 
 <!-- owed/release-readiness/t8/20: unfiled -->
+
+<!-- owed/release-readiness/t8/21: unfiled -->
+
+<!-- owed/release-readiness/t8/22: unfiled -->
+
+<!-- owed/release-readiness/t8/23: unfiled -->
+
+<!-- owed/release-readiness/t8/24: unfiled -->
+
+<!-- owed/release-readiness/t8/25: unfiled -->
+
+<!-- owed/release-readiness/t8/26: unfiled -->
+
+<!-- owed/release-readiness/t8/27: unfiled -->
+
+<!-- owed/release-readiness/t8/28: unfiled -->
+
+<!-- owed/release-readiness/t8/29: unfiled -->
+
+<!-- owed/release-readiness/t8/30: unfiled -->
 
 <!-- tracker:index:end -->
