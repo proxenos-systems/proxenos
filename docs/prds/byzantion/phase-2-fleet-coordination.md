@@ -593,6 +593,8 @@ recorded; hardware-gated; its close IS the phase close, `0.14.0`).**
 > single-instance agora (multi-region identity stays the recorded OPEN
 > question); `Requestor::FleetPeer` attribution stays byzantion/phase-3.
 > ZERO wire change held: no proto/format/API change; kinds stay 46.
+>
+> **Note (2026-11-27):** From release-readiness t8/11 (PR #880), a seat leaves a relay-carried dial from a non-member unanswered, before the handshake. What a removed seat now sees is owed release-readiness t8/14. The byzantion/2.2 and 2.4 records here are left as written.
 
 *What it proves — three phase-1 leftovers in one recorded run:* the
 durable-root gap (the SAME M1.5 SE root signs epochs 2 and 3), automated

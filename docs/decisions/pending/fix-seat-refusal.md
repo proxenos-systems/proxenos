@@ -26,6 +26,7 @@
 | rr-arb185-answered-1 | 2026-11-26 | Operator, after the change's delta review: a dated note in the closed byzantion phase doc points to owed t8/14 and leaves the records there as written; the finding on T13t's close is declined; a new member's unanswered relay dial to a seat that has not yet installed it is filed as an owed item, Severity minor and not a release gate; one more delta review follows the fixes. |
 | rr-arb186-answered-1 | 2026-11-26 | Operator, approving by name the byzantion phase doc's dated note in the arbiter's wording. |
 | rr-880-delta2-triage-1 | 2026-11-27 | Arbiter: triaged this change's second delta review: the test's address classifier classes the terminated 6to4 relay anycast block whole as non-global, and its table pins a public address just outside each special-purpose block that lacked one; the texts say which classifier the repeat runs' address counts came from and that those runs predate the relay test's member dial; a ruling entry's line cite names its commit; the record counts its shortened copies as copies and names the first review round's fix commits; no further review round. |
+| rr-arb197-answered-1 | 2026-11-27 | Operator, after the change's second delta review: the dated note in the closed byzantion phase doc is not changed, and the same line is added after that phase's 2.4 close; a commit already pushed and reviewed is not rewritten; no further review round. |
 
 ### rr-seat-refusal-p3-classes-1 — the direct-dial test reports address classes from the seat
 
@@ -94,7 +95,7 @@
 - **Status:** in force
 - **Question:** Under the seat-side refusal, a relay-carried dial from a non-member gets no answer, so the non-member candidate test's relay arm can no longer require the dial to complete and then be refused. What does that arm assert, and what happens to the pin rr-relay-m1a-pin-1 set?
 - **Decision:** The relay arm asserts that each of its dials is still pending at the test's deadline, with no connection and no answer, the deadline below the dialer's own idle timeout. The direct arm keeps rr-relay-m1a-pin-1's form: every refused dial ends with the admission refusal, and at least one of ten received a candidate frame.
-- **Why:** the arbiter accepted the two arms' forms as ruled and gave no reason of its own; the forms' reasons are in the test's doc comment (crates/proxenos-agora/tests/coord/nonmember_candidates.rs:32-42).
+- **Why:** the arbiter accepted the two arms' forms as ruled and gave no reason of its own; the forms' reasons are in the test's doc comment (crates/proxenos-agora/tests/coord/nonmember_candidates.rs:32-42 at 7255a5d0).
 - **Supersedes:** rr-relay-m1a-pin-1 (in part)
 
 ### rr-seat-refusal-removed-seat-1 — a removed seat sees its peers time out over a relay

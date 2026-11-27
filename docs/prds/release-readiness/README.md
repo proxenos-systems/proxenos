@@ -5678,17 +5678,19 @@ the item below is indexed by `results/T13u.jsonl`, registered in
 PR #880. Every leg ran on mac-dev (macOS 27.2.1, arm64; panoptest 0.6.0-dev): the splices at
 daaca000, a measurement commit of e414e9e1's tree, and at 11f2ae35, one of
 0e1571d1's; the repeat runs at 5242e402; the first review round's runs at 5c6246df; the delta
-review's runs at 92d306ed; and the runs never committed where
+review's runs at 92d306ed; the second delta review's runs at 18401efd; and the runs never
+committed where
 `results/transcripts/T13u/README.txt` says, each one's saved output there. The commits after
 5242e402 up to this record's rev add this block, its transcripts, the fragment's rows, the
 corrections to owed t8/13 and t8/17 and the dated note on owed t8/11 that the sweep below names,
 the record's first build (00bb3ef1), the corrections from this record's pass, the first review
-round's commits, 1ede421a to b205380a, and the delta review's, 92d306ed and this record's rev.
+round's commits, 1ede421a to b205380a, the delta review's, 92d306ed to 6cf911b8, and the second
+delta review's, 18401efd and this record's rev.
 Outside `docs/` and `changelog.d/` they change four files: `crates/proxenos-agora/README.md`
 (7255a5d0), `.claude/rules/mesh.md` (7d83d1a1),
 `crates/proxenos-agora/tests/coord/nonmember_candidates.rs`, whose tests 1ede421a, ebc238aa,
-1943abe7 and 92d306ed change (the review rounds' proofs below) and whose module doc comment
-5c6246df and this record's rev change, and `crates/proxenos-mesh/src/supervisor.rs`, where
+1943abe7, 92d306ed and 18401efd change (the review rounds' proofs below) and whose module doc
+comment 5c6246df and 1a6ad66b change, and `crates/proxenos-mesh/src/supervisor.rs`, where
 5c6246df changes a doc comment.)*
 
 - **owed/release-readiness/t8/11 — A seat leaves a relay-carried dial from a non-member
@@ -5734,15 +5736,21 @@ Outside `docs/` and `changelog.d/` they change four files: `crates/proxenos-agor
       selected / 4 passed; P5 `20261126-175528Z-47800-000000` VIOLATED, 1 / 1 passed.
   - **P1 and P3, 30 runs each** at 5242e402 on a clean tree, 12:35:24 to 12:47:57 CST, one
     test thread (`transcripts/T13u/p1p3-30-runs.log`): both passed in all 30 runs. P1: all 300 relay
-    non-member dials were pending at the 15 s deadline. P3: all 300 direct non-member dials were
+    non-member dials were pending at the 15 s deadline. These runs were of P1's body at 5242e402;
+    the member dial that 1ede421a added to P1 was not in them, and no repeat run of P1's body with
+    it was made. P3: all 300 direct non-member dials were
     refused with code 1 after the dialer's handshake and none during it; 260 counted 3 ADD_ADDRESS
     frames, 10 (every dial of run 17) counted 4 and 30, in 13 runs, counted none, and every run had
     a dial that counted frames. The cause of the dials that counted none was not measured.
   - **The direct-dial remainder (owed t8/13), by class:** in those runs the rig's seat, bound
     `loopback_only`, advertised one loopback and two public addresses at every dial of 29
     runs, and one loopback and three public at every dial of run 17; the cause of the third was
-    not measured. The rig binds the seat's IPv4 socket to loopback; its IPv6 socket is on every
-    interface (`loopback_only` restricts IPv4 only; owed t8/17, rr-seat-refusal-loopback-1;
+    not measured. These classes are by the test's classifier at 5242e402; under the corrected
+    classifiers, the single P3 print runs at 5c6246df, 92d306ed and 18401efd (below) read
+    loopback 1, public 2 and other non-global 0 at every dial. Run 17's third address was not
+    recorded, so it cannot be re-classed. The rig binds the seat's IPv4 socket to loopback;
+    its IPv6 socket is on
+    every interface (`loopback_only` restricts IPv4 only; owed t8/17, rr-seat-refusal-loopback-1;
     `transcripts/T13u/diag-public-pm-off.log` and `diag-bound-sockets.log`: with iroh's
     portmapper disabled two public IPv6 addresses remained, on a port the seat bound, and the
     seat's IPv6 socket was on the unspecified address; both are single runs never committed, by
@@ -5852,6 +5860,26 @@ Outside `docs/` and `changelog.d/` they change four files: `crates/proxenos-agor
     - P3 once more with its prints shown (`delta1/batch-92d306ed.log`): all ten dials refused after
       the dialer's handshake, the seat advertising loopback 1, public 2 and other non-global 0 at
       every dial under that classifier.
+  - **The second delta review's proofs** (panoptest `discriminate-package`, features `mesh`), at
+    18401efd, on a clean tree dirty only by each splice; each splice landed with no offset and its
+    spliced file's sha256 equal to the one `strict_apply.py` computed first (the splices, the batch
+    log and each splice run's failing assertion in `transcripts/T13u/delta2/`):
+    - S-l1 to S-l13 on `class_of_sorts_special_purpose_ranges_out_of_public`: twelve each widen
+      one hand-written range of `class_of` to take the public address just outside it (0.0.0.0/8,
+      192.0.0.0/24, 192.88.99.0/24, 64:ff9b::/96, ::/96, 64:ff9b:1::/48, 100::/64,
+      100:0:0:1::/64, 2002::/16, 5f00::/16, the RFC 6598 shared address space and 2001:db8::/32),
+      and S-l4 narrows 192.88.99.0/24 back to 192.88.99.2/32: `20261127-164531Z-36191-000000`,
+      `20261127-164534Z-36293-000000`, `20261127-164536Z-36444-000000`,
+      `20261127-164538Z-36629-000000`, `20261127-164541Z-36748-000000`,
+      `20261127-164543Z-36853-000000`, `20261127-164546Z-36987-000000`,
+      `20261127-164548Z-37138-000000`, `20261127-164550Z-37344-000000`,
+      `20261127-164553Z-37513-000000`, `20261127-164555Z-37770-000000`,
+      `20261127-164558Z-37880-000000` and `20261127-164600Z-38086-000000` MET, 1 selected / 1
+      failed each, each failing at the row its frozen prediction named;
+    - the control, unspliced, `20261127-164529Z-36026-000000` VIOLATED, 1 selected / 1 passed;
+    - P3 once more with its prints shown (`delta2/batch-18401efd.log`): all ten dials refused after
+      the dialer's handshake, the seat advertising loopback 1, public 2 and other non-global 0 at
+      every dial under that classifier.
   - **Gates:** `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED on each commit's tree,
     1aed0534 (e414e9e1), 2adc82a9 (0e1571d1) and 5b9a5fed (5242e402), each read from the index
     of a clean worktree; and the pre-push hook's `scripts/gate.sh win` PASSED at the pushes of
@@ -5865,7 +5893,10 @@ Outside `docs/` and `changelog.d/` they change four files: `crates/proxenos-agor
     `scripts/gate.sh fast` PASSED on trees 084cdbb3 (6ec1d5dc), 11c65c97 (1a5bfb2e) and 30507f1d
     (b205380a), and for the delta review `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED
     on tree 47e161bf (92d306ed), each read the same way; and the pre-push hook's evidence check
-    passed at the push of 1a5bfb2e.
+    passed at the push of 1a5bfb2e. After 92d306ed, `scripts/gate.sh fast` PASSED on trees
+    22b8a9db (1a6ad66b, with `scripts/gate.sh win`), b7a5bdda (decae1a1) and 881a2aa6 (6cf911b8),
+    and for the second delta review `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED on
+    tree 2b8da935 (18401efd), each read the same way.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

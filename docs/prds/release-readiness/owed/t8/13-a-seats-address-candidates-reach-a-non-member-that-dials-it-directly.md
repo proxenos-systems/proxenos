@@ -32,7 +32,10 @@ addresses counted by class, no address recorded:
   loopback and three public at every dial of the other; of the 300 dials, 260 counted three
   candidate frames, 10 (that run's) counted four and 30 counted none, and every run had a dial
   that counted frames. The cause of the third address and of the dials that counted none was not
-  measured;
+  measured. These classes are by the test's classifier at 5242e402; under the corrected
+  classifiers, single runs at 5c6246df, 92d306ed and 18401efd (record T13u) read one loopback,
+  two public and no other non-global address at every dial. The other run's third address was
+  not recorded, so it cannot be re-classed;
 - one uncommitted run with the seat bound to the host's interfaces and iroh's portmapper
   disabled: one private-range, one shared-range (the RFC 6598 shared address space) and two public
   addresses, four candidate frames per dial.
