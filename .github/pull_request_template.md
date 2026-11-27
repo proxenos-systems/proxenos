@@ -1,5 +1,7 @@
 ## Summary
 
+**Tier:** <!-- T1 security or normative, T2 ordinary code, T3 docs or record only: docs/build/review-process.md, "Risk tiers" -->
+
 <!-- What does this PR change, and why? -->
 
 ## Evidence touched
