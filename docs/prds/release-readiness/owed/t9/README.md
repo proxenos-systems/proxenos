@@ -198,7 +198,7 @@
 
 **[97](./97-the-pre-push-address-check-skips-a-range-with-no-base-messages-included.md)** the pre-push address check skips a range with no base, messages included — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t9/98: unfiled -->
+**[98](./98-evidence-touched-a-change-to-a-test-file-asks-no-re-verification-of-a-record-that-names-the-file-and-pins-no-function-in-it.md)** evidence touched: a change to a test file asks no re-verification of a record that names the file and pins no function in it — Owed · defect · moderate · cost.
 
 <!-- owed/release-readiness/t9/99: unfiled -->
 
