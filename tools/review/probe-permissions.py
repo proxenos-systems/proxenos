@@ -707,10 +707,13 @@ def probe_runs(binary, f, ps, work, tmp, ctx):
     printed = set()
 
     def emit(group):
+        # Flushed one by one: CI's stdout is a pipe, which Python buffers, and
+        # a job killed at its limit during the retry's wait would lose a line
+        # still in the buffer.
         for line in records(group, verdicts, facts, ctx):
             if line not in printed:
                 printed.add(line)
-                print(line)
+                print(line, flush=True)
 
     verdicts = run(binary, f, ps, work, os.path.join(tmp, "stream.jsonl"), facts)
     # A probe the model skipped or reworded says nothing about the posture, so

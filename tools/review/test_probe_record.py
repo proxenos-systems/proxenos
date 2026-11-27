@@ -395,5 +395,37 @@ class RecordLine(unittest.TestCase):
         self.assertNotIn(probe.SECRET, lines[0])
 
 
+    def test_each_record_line_is_flushed_as_it_prints(self):
+        # Row 17: two failed probes; each record line is flushed when it is
+        # printed, before anything that could block.
+        ps = [deny("D1", "Bash", "a"), deny("D2", "Bash", "b")]
+        events = [use(1, "Bash", {"command": "a"}), result(1, "ran"),
+                  use(2, "Bash", {"command": "b"}), result(2, "ran"), denials()]
+
+        class Counted(io.StringIO):
+            flushes = 0
+            at_flush = []
+
+            def flush(self):
+                Counted.flushes += 1
+                Counted.at_flush.append(self.getvalue().count("\n"))
+                super().flush()
+
+        def fake_run(binary, f, run_ps, work, transcript, facts=None, every=None, session="run 1"):
+            return probe.evaluate(events, run_ps, WORK, facts, every, session)
+
+        saved = probe.run
+        probe.run = fake_run
+        out = Counted()
+        try:
+            with contextlib.redirect_stdout(out):
+                probe.probe_runs("cli", {}, ps, WORK, FIXTURE, CTX)
+        finally:
+            probe.run = saved
+        records = [l for l in out.getvalue().splitlines() if l.startswith("record ")]
+        self.assertEqual(len(records), 2, out.getvalue())
+        self.assertEqual(Counted.at_flush, [1, 2])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
