@@ -11,7 +11,7 @@ refusal of owed t8/11, a peer refused such a dial after the handshake, at its ad
 close code 1 and the reason `unauthorized: endpoint not in mesh membership`
 (crates/proxenos-ipc/src/transport.rs:453-457). A dial that connected before the refusal arrived
 reset that peer's redial attempt to 0 (crates/proxenos-mesh/src/supervisor.rs:3196-3201), and
-attempt 0 redials at once (supervisor.rs:4599-4605, `backoff_delay`).
+attempt 0 has no backoff delay (supervisor.rs:4599-4605, `backoff_delay`).
 
 Now a peer leaves a relay-carried dial from a non-member unanswered (t8/11). Over a relay the
 removed seat's dial to that peer times out instead (about 30 s: the dialer's wait in record

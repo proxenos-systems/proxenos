@@ -4,7 +4,7 @@ the splice patches its panoptest runs applied, from mac-dev (arm64, macOS 27.2.1
 (line 2), probe-ignore-150.log (line 2), probe-ignore-150-attempt1-wrongpath.log (lines 2-3),
 run-p1p3-30.sh.txt (line 4), probe-ignore-150-build.log (lines 18-20, 25-27 and 128),
 delta1/batch-92d306ed.log (lines 2-9) and delta2/batch-18401efd.log (lines 2-15), the home
-directory's prefix is shortened to `~` by one scripted substitution of that exact prefix, and
+directory's prefix is shortened to `~` by one substitution of that exact prefix, and
 nothing else is changed. For each of the eight,
 the original's sha256 and the copy's are given
 below; the originals are kept outside the repository with those hashes. A source file is renamed
@@ -125,7 +125,7 @@ copy):
   the re-cut tool. The two shell scripts that drove them, run-splice-v2.sh (26f2a376…) and
   run-batch-final-v2.sh (b0223f34…), name this machine's paths and are kept outside the repository
   with those hashes. strict_apply.py splits lines with Python's str.splitlines, which also splits
-  at \x0b, \x0c, \x1c to \x1e, \x85, U+2028 and U+2029, where git splits at \n only. No file a
+  at \r, \x0b, \x0c, \x1c to \x1e, \x85, U+2028 and U+2029, where git splits at \n only. No file a
   splice here, in delta1/ or in delta2/ changed holds any of those characters at the commit it was
   spliced at (nonmember_candidates.rs and transport.rs at 5c6246df, nonmember_candidates.rs at
   92d306ed and at 18401efd): in each, the splitlines count equals the \n count.
@@ -146,11 +146,11 @@ The second delta review (in delta2/, added after the record's fourth build):
   on a clean tree: the hash check of its frozen predictions and splices, each splice's landing
   check (the spliced file's sha256 against strict_apply.py's, and git apply's remark), each
   panoptest run's verdict and id, the control, and P3's nextest print run.
-- splice-Sl1-v4-this-network-widened.patch to splice-Sl13-v6-doc-db8-widened.patch: one splice
-  per hand-written range of class_of that had no public row just outside it, each that range
-  widened to take the row, and one (Sl4) narrowing 192.88.99.0/24 back to 192.88.99.2/32, made
+- splice-Sl1-v4-this-network-widened.patch to splice-Sl13-v6-doc-db8-widened.patch: twelve
+  splices, each widening one hand-written range of class_of to take the public address just
+  outside it, and one (Sl4) narrowing 192.88.99.0/24 back to 192.88.99.2/32, made
   against 18401efd's file. The script that made them, make-splices-v2.py (75311e8e…), and the one
-  that ran them, run-d2-batch.sh (d4e86b5b…), name this machine's paths and are kept outside the
+  that ran them, run-d2-batch.sh (d4e86b5b…), are kept outside the
   repository with those hashes; it called review1/'s strict_apply.py (the same 81cb353f…) through
   run-splice-v2.sh (26f2a376…).
 - splice-failures.txt: each splice run's failing assertion (the row, then left and right), from

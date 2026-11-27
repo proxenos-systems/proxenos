@@ -10,5 +10,4 @@ section: Security
   can still tell the seat is online (owed t8/15). A member's relay dial to a
   seat that has not yet installed the membership that adds it is also left
   unanswered: within the same dial a later retransmit can connect, and past it the
-  dialer waits out its redial backoff, where it used to be refused and redial
-  at once (owed t8/18).
+  dialer waits out its redial backoff, where it used to be refused (owed t8/18).

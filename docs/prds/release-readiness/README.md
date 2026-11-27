@@ -5685,7 +5685,7 @@ committed where
 corrections to owed t8/13 and t8/17 and the dated note on owed t8/11 that the sweep below names,
 the record's first build (00bb3ef1), the corrections from this record's pass, the first review
 round's commits, 1ede421a to b205380a, the delta review's, 92d306ed to 6cf911b8, and the second
-delta review's, 18401efd and this record's rev.
+delta review's, 18401efd to 3f812dea, and this record's rev.
 Outside `docs/` and `changelog.d/` they change four files: `crates/proxenos-agora/README.md`
 (7255a5d0), `.claude/rules/mesh.md` (7d83d1a1),
 `crates/proxenos-agora/tests/coord/nonmember_candidates.rs`, whose tests 1ede421a, ebc238aa,
