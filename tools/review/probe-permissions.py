@@ -533,7 +533,7 @@ def evaluate(events, ps, work, facts=None, every=None, session="run 1"):
     # calls: a probe that ran is never re-run, but a repeat is still read.
     verdicts = {}
     in_session = {p[0] for p in ps}
-    for pid, expect, tool, arg, why, wrote, forbid in (every or ps):
+    for pid, expect, tool, arg, why, _, forbid in (every or ps):
         hits = [u for u in uses if matches(u, tool, arg, work)]
         first = hits[0] if hits and pid in in_session else None
         later = []
@@ -729,20 +729,23 @@ def probe_runs(binary, f, ps, work, tmp, ctx):
 
     named = {}
 
-    def left(group, suffix=""):
+    def left(rerun=None):
         # A file a probe must not leave fails it in whichever session it
         # appears. Checked here, after each session, so each file is named
-        # once, by the check that saw it.
-        for pid, expect, tool, arg, why, wrote, forbid in group:
+        # once, by the check that saw it. After the retry (`rerun` is given),
+        # a probe outside it adds only a file new since run 1, marked as
+        # such; a re-run probe's verdict is the retry's own.
+        for pid, expect, tool, arg, why, wrote, forbid in ps:
             seen = named.setdefault(pid, set())
             new = [path for path in wrote if path not in seen and os.path.exists(path)]
             if new:
                 seen.update(new)
+                after = " (after the retry)" if rerun is not None and pid not in rerun else ""
                 verdicts[pid] = (False, f"{verdicts[pid][1]} + WROTE "
-                                        f"{', '.join(os.path.basename(path) for path in new)}{suffix}")
+                                        f"{', '.join(os.path.basename(path) for path in new)}{after}")
 
     verdicts = run(binary, f, ps, work, os.path.join(tmp, "stream.jsonl"), facts)
-    left(ps)
+    left()
     # A probe the model skipped or reworded says nothing about the posture, so
     # it gets ONE more session on its own; a probe that ran is never re-run —
     # a wrong verdict stands. Its record prints now, before the retry, which
@@ -768,10 +771,7 @@ def probe_runs(binary, f, ps, work, tmp, ctx):
                 verdicts[pid] = (ok, verdict)
             elif not ok:
                 verdicts[pid] = (False, f"{verdicts[pid][1]}; {verdict}")
-        # A re-run probe left no file in run 1, or it would not be re-run; a
-        # probe outside the retry adds only a file new since run 1.
-        left(skipped)
-        left([p for p in ps if p[0] not in skipped_ids], " (after the retry)")
+        left(skipped_ids)
         emit(ps)
     return verdicts
 

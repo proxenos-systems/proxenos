@@ -5,7 +5,7 @@
 # Table tests for the record line tools/review/probe-permissions.py prints for
 # each failed probe. Run: python3 -I tools/review/test_probe_record.py (stdlib
 # only; no CLI, no network). Fake transcripts go through the probe's own
-# evaluate(); the fake environment is passed in the redaction context, never
+# evaluate() and probe_runs(); the fake environment is passed in the redaction context, never
 # through this process's environment, and no token-shaped literal is written
 # here (each is built from parts at run time).
 import contextlib
@@ -570,6 +570,36 @@ class RecordLine(unittest.TestCase):
         d1 = [i for i, l in enumerate(lines) if l.startswith("record D1: tool=Bash ")]
         self.assertEqual(len(d1), 1, lines)
         self.assertLess(d1[0], retry)
+
+    def test_a_file_that_appears_after_run_1s_transcript_is_judged_is_named_in_run_1(self):
+        # Row 23: D20 is refused in run 1, and its file appears just after run
+        # 1's transcript is judged; the retry is for D2 alone. D20 fails, with
+        # the file named for run 1.
+        tmpdir = tempfile.mkdtemp()
+        w6 = os.path.join(tmpdir, "w6.txt")
+        ps = [("D20", "deny", "Bash", "touch w6", "test", [w6], []), deny("D2", "Read", "/x")]
+        first = [use(1, "Bash", {"command": "touch w6"}), result(1, "no"), denials(1)]
+        retry = [use(1, "Bash", {"command": "other"}), result(1, "ran"), denials()]
+        calls = []
+
+        def fake_run(binary, f, run_ps, work, transcript, facts=None, every=None, session="run 1"):
+            calls.append([p[0] for p in run_ps])
+            verdicts = probe.evaluate(first if len(calls) == 1 else retry, run_ps, WORK, facts, every, session)
+            if len(calls) == 1:
+                open(w6, "w").close()
+            return verdicts
+
+        saved = probe.run
+        probe.run = fake_run
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                verdicts = probe.probe_runs("cli", {}, ps, WORK, FIXTURE, CTX)
+        finally:
+            probe.run = saved
+            shutil.rmtree(tmpdir, ignore_errors=True)
+        self.assertEqual(calls, [["D20", "D2"], ["D2"]])
+        self.assertEqual(verdicts["D20"], (False, "denied + WROTE w6.txt"))
 
 
 if __name__ == "__main__":
