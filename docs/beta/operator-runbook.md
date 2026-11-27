@@ -184,10 +184,10 @@ That keeps the volume; `-v` is only for decommission (A10).
 
 ### A6b. A time bound on the container log
 
-The container log records each mesh's root fingerprint every time its
-machines fetch their daily voucher (`voucher minted`, at `info`;
-`docs/future/0189`), plus subscribe binds and Apple's notifications. The
-service never logs a client IP address. The size caps (10 MB × 3) are
+The container log gets a line every time a mesh's machines fetch their
+daily voucher (`voucher minted`, at `info`; it names no root,
+`docs/future/0189`, resolved), plus subscribe binds and Apple's
+notifications. The service never logs a client IP address. The size caps (10 MB × 3) are
 far more than a handful of testers write, so size rotation alone keeps
 these lines for the whole beta. Recreating the container deletes its log,
 so a weekly recreate bounds it at about 7 days (the operator's ruling,
