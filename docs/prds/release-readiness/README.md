@@ -5697,13 +5697,20 @@ source, test, tool, manifest or lock file.)*
     `ignore` rather than `refuse` is the
     operator's pick (rr-seat-refusal-ignore-1). Normative text: `invariants.md`'s mesh bullet,
     its two approved clauses (rr-seat-refusal-invariant-1, rr-arb90-arb91-answered-1; 5242e402).
-  - **Deviations:** a direct dial carries no endpoint id before the handshake and still reaches
-    the hook after iroh registers the connection: filed as owed t8/13. A prober on the seat's
-    relay can still tell the seat is online: owed t8/15. A seat removed from a mesh now sees its
-    old peers time out over a relay rather than refuse it: owed t8/14 (rr-seat-refusal-removed-seat-1).
-    The early check's table has no custom-transport row, since iroh 1.5.0 does not re-export
-    `iroh_base::CustomAddr`. The fix and its test are one commit, since the old relay arm cannot
-    pass with the fix in place.
+  - **Deviations:** a direct dial carries no endpoint id before the handshake and still reaches the
+    hook after iroh registers the connection: filed as owed t8/13. A prober on the seat's relay can
+    still tell the seat is online: owed t8/15. A seat removed from a mesh now sees its old peers
+    time out over a relay rather than refuse it: owed t8/14 (rr-seat-refusal-removed-seat-1; its
+    grade confirmed on the fleet records, rr-arb176-answered-1). In byzantion/2.2 and 2.4 the
+    removed seat's refused redials, code 1, were half of criterion 4's evidence; the other half, no
+    survivor registering the removed seat, is unchanged. M2.2 records that its run's derived dialing
+    rode the directory relay path, and a re-run of that criterion as recorded would now see timeouts
+    over a relay. The closed records stand as recorded. A member's relay dial to a seat that has not
+    yet installed the membership that adds it is also left unanswered: within that dial a later
+    retransmit connects (the probe's C8 lines, measured with a raw iroh 1.5.0 seat, not proxd), and
+    past it the member waits out its redial backoff. The early check's table has no custom-transport
+    row, since iroh 1.5.0 does not re-export `iroh_base::CustomAddr`. The fix and its test are one
+    commit, since the old relay arm cannot pass with the fix in place.
   - **The pins, both ways** (panoptest `discriminate-package`, features `mesh`; splices
     `transcripts/T13u/splice-*.patch`, their failing excerpts in
     `transcripts/T13u/splice-failures.txt`), at daaca000:
@@ -5789,6 +5796,14 @@ source, test, tool, manifest or lock file.)*
     `gh pr checks 880`): 19 pass, 7 skipping (bundle-sbom, guest-image-macos,
     guest-image-windows, msrv, proxd-artifact-linux, proxd-artifact-macos and
     proxd-artifact-windows), none failed.
+  - **What `evidence.mjs touched` reads here:** it takes as pins the test fns a registered record's
+    close texts name in backticks. T13t's block names the module `nonmember_candidates`, not its two
+    re-measured tests, so T13t pins nothing in that file, and touched prints nothing for it when the
+    file changes. Yet this PR replaced those two tests (the refused-dialer and admitted-dialer tests
+    of 0656bc33, at e414e9e1, by its four dial arms) and removed from the test's doc the 2026-11-21
+    rate that T13t classed as dated text that stays; that fact stays in owed t8/11's body, and
+    T13t's record stands as recorded. The names are written here without backticks so that touched
+    does not read them as this record's pins.
   - **Gates:** `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED on each commit's tree,
     1aed0534 (e414e9e1), 2adc82a9 (0e1571d1) and 5b9a5fed (5242e402), each read from the index
     of a clean worktree; and the pre-push hook's `scripts/gate.sh win` PASSED at the pushes of

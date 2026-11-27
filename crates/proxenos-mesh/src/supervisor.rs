@@ -5464,13 +5464,14 @@ mod tests {
         iroh::SecretKey::from_bytes(&seed)
     }
 
-    /// `backoff_delay`'s values: attempt 0 is immediate; attempt n waits
-    /// min(2^(n-1), 60) s plus up to 25% jitter, capped at 60 s from attempt 7
-    /// on. The jitter is random, so each attempt is sampled many times; every
-    /// sample must fall in its band. It pins the function's values, not that
-    /// a caller uses them: presence and the coordinator client back off
-    /// through it after a failed dial, which is how they pace redials to a
-    /// seat that leaves their dial unanswered (owed release-readiness/t8/11).
+    /// `backoff_delay`'s values: attempt 0 is immediate; attempt n waits a base
+    /// of min(2^(n-1), 60) s plus up to 25% of it as jitter, so the base caps
+    /// at 60 s from attempt 7 on and a wait reaches 75 s. The jitter is random,
+    /// so each attempt is sampled many times; every sample must fall in its
+    /// band. It pins the function's values, not that a caller uses them:
+    /// presence and the coordinator client back off through it after a failed
+    /// dial, which is how they pace redials to a seat that leaves their dial
+    /// unanswered (owed release-readiness/t8/11).
     #[test]
     fn backoff_delay_doubles_from_one_second_to_a_jittered_sixty_second_cap() {
         assert_eq!(backoff_delay(0), Duration::ZERO, "attempt 0 dials at once");

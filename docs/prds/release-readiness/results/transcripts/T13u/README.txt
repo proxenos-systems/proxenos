@@ -1,15 +1,17 @@
-T13u transcripts: the saved output of every run record T13u cites that is not a panoptest run,
-and the splice patches its panoptest runs applied, from mac-dev (arm64, macOS 27.2.1),
-2026-11-26. Every file is a byte copy of the file the run wrote or read, its sha256 unchanged by
-the copy, except five: in hostif-run.log (lines 3-8), measure-ignore-timeout-150.log (line 2),
-probe-ignore-150.log (line 2), probe-ignore-150-attempt1-wrongpath.log (lines 2-3) and
-run-p1p3-30.sh.txt (line 4), the home directory's prefix is shortened to `~` by one scripted
-substitution of that exact prefix, and nothing else is changed. For each of the five, the
-original's sha256 and the copy's are given below; the originals are kept outside the repository
-with those hashes. A source file is renamed with a .txt suffix so that no build or licence check
-reads it as code. Nothing here was committed to a branch before this record.
+T13u transcripts: the saved output of every run record T13u cites that is not a panoptest run, and
+the splice patches its panoptest runs applied, from mac-dev (arm64, macOS 27.2.1), 2026-11-26.
+Every file is a byte copy of the file the run wrote or read, its sha256 unchanged by the copy,
+except six: in hostif-run.log (lines 3-8), measure-ignore-timeout-150.log (line 2),
+probe-ignore-150.log (line 2), probe-ignore-150-attempt1-wrongpath.log (lines 2-3),
+run-p1p3-30.sh.txt (line 4) and probe-ignore-150-build.log (lines 18-20, 25-27 and 128), the home
+directory's prefix is shortened to `~` by one scripted substitution of that exact prefix, and
+nothing else is changed. For each of the six, the original's sha256 and the copy's are given
+below; the originals are kept outside the repository with those hashes. A source file is renamed
+with a .txt suffix so that no build or licence check reads it as code. Nothing here was committed
+to a branch before this record, except the two probe build files below, added after the record's
+first review.
 
-The five shortened copies, original sha256 then committed copy's:
+The six shortened copies, original sha256 then committed copy's:
 - hostif-run.log: 739b0d5fc0a5c61b15d1d4cbb6b7285968dcd80efa15580f252561133c3e3deb,
   d3bfcc7eddbdbd0c4780db451489c4194a46cb1a708a41e9ce44ef6e8dd7c180
 - measure-ignore-timeout-150.log: 1284bbe6d761f16589912c910cdd092edc92b35b895673f97699befeaa2b1de6,
@@ -21,6 +23,8 @@ The five shortened copies, original sha256 then committed copy's:
   87cb087382974c4fc1fa73f6eccc6948d0d31367a7da35c03876ce79d483a60f
 - run-p1p3-30.sh.txt: f838c501316ec7faa31b97f9c0ea7deae057b801a31eed84c5c594256b2369ad,
   51ff1e9a728444ed9ea7fbf97e1a2d2c75fd700b6afc996807c5f12e09f30e7c
+- probe-ignore-150-build.log: 00ac3153b33c9a9c2908758ec85987e907ec93514a081ca7526a6fadcf32795d,
+  5ce002da16b21ae18b6d92dc4d9dc27020ff3d8ca86c5f40e47ddeaacf0ec08b
 
 The hashes a log's own header names (an instrument's, a patch's, a binary's) are of the
 originals, which those lines' paths named.
@@ -38,8 +42,16 @@ The uncommitted runs that owed t8/13, t8/15 and t8/17 quote:
 - probe-ignore-150.log (original 44482acf…): t8/15's throwaway probe, a standalone crate at iroh,
   iroh-relay and iroh-base 1.5.0 (probe-ignore-150-main.rs.txt 19acbf3f…,
   probe-ignore-150-Cargo.toml.txt fad89795…, the two hashes the log's header names). The crate's
-  Cargo.lock (sha256 048a5fd6…, in the log's header) is not copied. It ran on mac-dev (the
-  header: arm64, macOS 27.2.1), from a throwaway crate in the seat-refusal worktree's ignored
+  Cargo.lock (sha256 048a5fd6…, in the log's header) is copied byte for byte as
+  probe-ignore-150-Cargo.lock.txt; it lists iroh, iroh-relay, noq and noq-proto at 1.5.0. The
+  binary the log's header names (95a8c8d1…, built 10:44:15) was built into the worktree's shared
+  target directory, which is why the first attempt found none in the crate's own; its build output
+  is probe-ignore-150-build.log (original 00ac3153…): two cargo builds, their command lines not
+  kept, the first a test build in seat-refusal-m150, the second compiling probe-ignore v0.0.0 from
+  the probe crate's folder against iroh, iroh-relay, noq and noq-proto 1.5.0 and finishing at
+  10:44:15. The second line of probe-ignore-150-main.rs.txt, "iroh 1.4.1 / iroh-relay 1.4.1 / noq
+  1.4.0", is a comment carried over from the 1.4.1 copy; the copy is not edited. It ran on mac-dev
+  (the header: arm64, macOS 27.2.1), from a throwaway crate in the seat-refusal worktree's ignored
   .claude/ folder (the header's main.rs path, home prefix shortened). Lines C7: four crafted
   packets to a raw iroh seat that ignores every incoming dial, three runs. Lines C8: a dialer
   added to the seat's set mid-dial is admitted by a later retransmit, five runs.

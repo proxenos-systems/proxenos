@@ -85,7 +85,7 @@
 - **Status:** in force
 - **Question:** Under the seat-side refusal, a relay-carried dial from a non-member gets no answer, so the non-member candidate test's relay arm can no longer require the dial to complete and then be refused. What does that arm assert, and what happens to the pin rr-relay-m1a-pin-1 set?
 - **Decision:** The relay arm asserts that each of its dials is still pending at the test's deadline, with no connection and no answer, the deadline below the dialer's own idle timeout. The direct arm keeps rr-relay-m1a-pin-1's form: every refused dial ends with the admission refusal, and at least one of ten received a candidate frame.
-- **Why:** the arbiter accepted the two arms' forms as ruled and gave no reason of its own; the forms' reasons are in the test's doc comment (crates/proxenos-agora/tests/coord/nonmember_candidates.rs:32-42).
+- **Why:** the arbiter accepted the two arms' forms as ruled and gave no reason of its own; the forms' reasons are in the test's doc comment (crates/proxenos-agora/tests/coord/nonmember_candidates.rs:32-45).
 - **Supersedes:** rr-relay-m1a-pin-1 (in part)
 
 ### rr-seat-refusal-removed-seat-1 — a removed seat sees its peers time out over a relay

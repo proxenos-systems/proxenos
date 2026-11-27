@@ -38,8 +38,11 @@
 //!   close can win that race, and a dial that ends that way has no
 //!   connection to count), and at least one of the ten counted a candidate
 //!   frame. It fails if no candidate reaches a refused direct dialer, which
-//!   is the change to re-measure. The rate is a dated fact in the record, not
-//!   asserted: a stricter floor would pin one scheduler's rate.
+//!   is the change to re-measure. Measured 2026-11-26 at 5242e402 on one
+//!   macOS arm64 machine (record T13u): of 300 refused direct dials over 30
+//!   runs of this test, 270 counted a candidate frame and 30 none. That rate
+//!   is a dated fact, not asserted: a stricter floor would pin one
+//!   scheduler's rate.
 //! - The two member arms (relay and direct) are the instrument's controls:
 //!   an admitted connection must count at least one ADD_ADDRESS frame, or a
 //!   zero from a refused arm would mean nothing.
