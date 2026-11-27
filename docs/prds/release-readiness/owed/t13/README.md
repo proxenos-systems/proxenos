@@ -211,7 +211,7 @@
 
 **[104](./104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md)** the mesh's fleet operations move off the a2a channel to a stoa channel in one cutover sitting — Owed · defect · low · later-phase.
 
-<!-- owed/release-readiness/t13/105: unfiled -->
+**[105](./105-the-audit-log-does-not-itself-refuse-a-retired-kind.md)** the audit log does not itself refuse a retired kind — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t13/106: unfiled -->
 

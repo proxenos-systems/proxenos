@@ -66,7 +66,8 @@ def runbook_history_lines(rev):
     while i < len(lines):
         if lines[i].startswith("(This section named the key"):
             j = i
-            while not lines[j].rstrip().endswith(".)"): j += 1
+            while j < len(lines) and not lines[j].rstrip().endswith(".)"): j += 1
+            assert j < len(lines), f"the runbook's dated note from line {i + 1} never ends in '.)'"
             keep.update(range(i + 1, j + 2)); i = j + 1; continue
         if lines[i].startswith("*As run ("):
             j = i
@@ -77,6 +78,8 @@ def runbook_history_lines(rev):
     return keep
 def classify(path, text="", term="", ln=0):
     c = _classify(path, text, term, ln)
+    if path == RUNBOOK and c.startswith("this change") and (path, text.strip()) not in ADDED:
+        return "REVIEW"  # a live runbook line this change did not add is never filed as a record
     if c.startswith("this change: the retired kinds") and (path, text.strip()) not in ADDED:
         return "left: a retired kind's registration, kept (rr-stoa-audit-wording-1)"
     if c.startswith("this change") and (path, text.strip()) not in ADDED:

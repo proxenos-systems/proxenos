@@ -1,7 +1,7 @@
 # T13v prose sweep: the class of every hit in prose-sweep-hits.txt, in the same order (path:line repeated).
-# Each class is assigned by a rule in sweep.py (sweep.py.txt beside this file, sha256 2c589e5f60ec3dc600f7911c68dbfbcd0d8eb44b4cf6b36ade130b51fcafba0d), from the path,
+# Each class is assigned by a rule in sweep.py (sweep.py.txt beside this file, sha256 fa464d302f515079972031f0a22c00c03b8406309195b7a6c18aae5c804004c8), from the path,
 # and for live files from the line's text.
-# A class beginning 'stoa:' credits stoa (commits 1-5) and is given only to a line that stoa's diff from the base adds
+# A class beginning 'stoa:' credits stoa and is given only to a line that stoa's diff from the base adds
 # (rr-stoa-sweep-2). No hit is classed wrong and filed. Hits at the base that no longer appear were changed by stoa.
 #
 #  343  left: run record (results/)
@@ -9,7 +9,7 @@
 #   66  left: spike code as its runs recorded it
 #   56  left: query_pools is the unchanged op string
 #   39  left: the owed item's own text
-#   24  stoa: states the move, retirement or refusal
+#   26  stoa: states the move, retirement or refusal
 #   17  left: a filed future item (names the channel as filed)
 #   14  left: names real A2A (the reserved purpose)
 #   13  left: an accepted ADR as ratified
@@ -71,9 +71,9 @@ left: an accepted ADR as ratified	docs/decisions/0033-off-box-audit-attestation.
 left: rulings ledger (immutable)	docs/decisions/pending/docs-lane-h.md:8
 left: rulings ledger (immutable)	docs/decisions/pending/docs-lane-h.md:28
 left: rulings ledger (immutable)	docs/decisions/pending/docs-lane-h.md:29
-left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:10
-left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:51
-left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:92
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:12
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:63
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:104
 left: closed PRD/phase record	docs/foundation/phase-2-capability-system.md:10
 left: names real A2A (the reserved purpose)	docs/foundation/phase-2-capability-system.md:39
 left: closed PRD/phase record	docs/foundation/phase-2-capability-system.md:155
@@ -519,6 +519,7 @@ left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh
 left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:57
 left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:73
 left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:124
+stoa: states the move, retirement or refusal	docs/prds/release-readiness/owed/t13/105-the-audit-log-does-not-itself-refuse-a-retired-kind.md:9
 left: a retired kind's registration, kept (rr-stoa-audit-wording-1)	proto/audit_events.proto:641
 stoa: states the move, retirement or refusal	proto/audit_events.proto:692
 left: run record (results/)	spikes/iroh-mesh/results/M3.4.jsonl:1
@@ -558,6 +559,7 @@ left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh
 left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:67
 left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:75
 left: the owed item's own text	docs/prds/release-readiness/owed/t13/104-the-mesh-fleet-operations-move-off-the-a2a-channel-to-a-stoa-channel-in-one-cutover-sitting.md:124
+stoa: states the move, retirement or refusal	docs/prds/release-readiness/owed/t13/105-the-audit-log-does-not-itself-refuse-a-retired-kind.md:9
 left: another owed item's text	docs/prds/release-readiness/owed/t13/85-no-outside-testers-mesh-while-a-company-machine-can-hold-its-coordinators-capability-key.md:46
 left: another owed item's text	docs/prds/release-readiness/owed/t13/89-a-mesh-seat-serves-its-audit-log-to-any-member-on-that-members-own-grant.md:47
 left: another owed item's text	docs/prds/release-readiness/owed/t13/89-a-mesh-seat-serves-its-audit-log-to-any-member-on-that-members-own-grant.md:53
@@ -596,10 +598,10 @@ stoa: states the move, retirement or refusal	docs/architecture/invariants.md:482
 stoa: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)	docs/architecture/invariants.md:4882
 left: an accepted ADR as ratified	docs/decisions/0031-agent-durable-principal.md:147
 left: an accepted ADR as ratified	docs/decisions/0035-organization-root-of-trust.md:194
-left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:8
-left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:46
-left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:51
-left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:92
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:10
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:58
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:63
+left: rulings ledger (immutable)	docs/decisions/pending/feat-stoa.md:104
 left: a filed future item (names the channel as filed)	docs/future/0065-fleet-pane-display-names.md:31
 left: a filed future item (names the channel as filed)	docs/future/0120-membership-is-time-blind-between-snapshot-installs.md:28
 left: a filed future item (names the channel as filed)	docs/future/0134-the-agent-dial-leg-is-a-copy-of-the-ssh-dial-leg.md:21
