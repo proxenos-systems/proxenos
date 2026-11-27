@@ -1,15 +1,13 @@
 T13u transcripts: the saved output of every run record T13u cites that is not a panoptest run, and
-the splice patches its panoptest runs applied, from mac-dev (arm64, macOS 27.2.1), 2026-11-26.
-Every file is a byte copy of the file the run wrote or read, its sha256 unchanged by the copy,
-except six: in hostif-run.log (lines 3-8), measure-ignore-timeout-150.log (line 2),
+the splice patches its panoptest runs applied, from mac-dev (arm64, macOS 27.2.1), 2026-11-26. In
+six files, hostif-run.log (lines 3-8), measure-ignore-timeout-150.log (line 2),
 probe-ignore-150.log (line 2), probe-ignore-150-attempt1-wrongpath.log (lines 2-3),
 run-p1p3-30.sh.txt (line 4) and probe-ignore-150-build.log (lines 18-20, 25-27 and 128), the home
 directory's prefix is shortened to `~` by one scripted substitution of that exact prefix, and
 nothing else is changed. For each of the six, the original's sha256 and the copy's are given
 below; the originals are kept outside the repository with those hashes. A source file is renamed
 with a .txt suffix so that no build or licence check reads it as code. Nothing here was committed
-to a branch before this record, except the two probe build files below, added after the record's
-first review.
+to a branch before this record.
 
 The six shortened copies, original sha256 then committed copy's:
 - hostif-run.log: 739b0d5fc0a5c61b15d1d4cbb6b7285968dcd80efa15580f252561133c3e3deb,
@@ -100,3 +98,21 @@ The splices (panoptest discriminate-package, features mesh; verdicts under evide
   2adc82a9. splice-batch-0e1571d1.log is that batch's output.
 - splice-failures.txt: the failing excerpt of each of the eight MET splice runs, verbatim from
   its stderr.log after cargo's Finished line, with the whole log's sha256.
+
+The first review round (in review1/, added after the record's first review; every file a byte
+copy):
+- batch-5c6246df.log: the round's proof batch at 5c6246df, on a clean tree: the re-cuts, then each
+  splice's landing check (the spliced file's sha256 against strict_apply.py's, and git apply's
+  remark), each panoptest run's verdict and id, the control, and P3's nextest print run. Its first
+  lines record a move of four earlier re-cut files out of the way, nothing deleted.
+- splice-Sj1-relay-not-served.patch, splice-Sh1-stream-ends.patch, splice-Sh2-stream-errs.patch,
+  splice-Si1-v4-arm-dropped.patch and splice-Si2-v6-arm-dropped.patch: the round's frozen splices,
+  made with Python's difflib against the fixes on 5642255b.
+- each -at-5c6246df.patch: that frozen patch re-cut for 5c6246df, the frozen bytes with only its
+  @@ numbers shifted by the offset git apply reported;
+  splice-Sg-probe-version-1-v2-at-5c6246df.patch is this folder's parent's
+  splice-Sg-probe-version-1-v2.patch re-cut the same way.
+- strict_apply.py.txt (81cb353f…) and recut-v3.py.txt (72fa3fd3…): the landing check's applier and
+  the re-cut tool. The two shell scripts that drove them, run-splice-v2.sh (26f2a376…) and
+  run-batch-final-v2.sh (b0223f34…), name this machine's paths and are kept outside the repository
+  with those hashes.

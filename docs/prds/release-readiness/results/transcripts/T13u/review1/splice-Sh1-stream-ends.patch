@@ -1,0 +1,11 @@
+--- a/crates/proxenos-agora/tests/coord/nonmember_candidates.rs
++++ b/crates/proxenos-agora/tests/coord/nonmember_candidates.rs
+@@ -388,6 +388,8 @@
+         })
+         .await
+         .expect("the relay takes the datagram");
++    // SPLICE S-h1: the prober's stream ends at once.
++    let mut prober = futures_util::stream::iter(Vec::<Result<RelayToClientMsg, std::io::Error>>::new());
+     let mut answers = Vec::new();
+     let deadline = tokio::time::Instant::now() + PROBE_WINDOW;
+     // Only the window's end stops the listening quietly: a stream that ends or

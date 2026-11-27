@@ -5701,12 +5701,8 @@ source, test, tool, manifest or lock file.)*
     hook after iroh registers the connection: filed as owed t8/13. A prober on the seat's relay can
     still tell the seat is online: owed t8/15. A seat removed from a mesh now sees its old peers
     time out over a relay rather than refuse it: owed t8/14 (rr-seat-refusal-removed-seat-1; its
-    grade confirmed on the fleet records, rr-arb176-answered-1). In byzantion/2.2 and 2.4 the
-    removed seat's refused redials, code 1, were half of criterion 4's evidence; the other half, no
-    survivor registering the removed seat, is unchanged. M2.2 records that its run's derived dialing
-    rode the directory relay path, and a re-run of that criterion as recorded would now see timeouts
-    over a relay. The closed records stand as recorded. A member's relay dial to a seat that has not
-    yet installed the membership that adds it is also left unanswered: within that dial a later
+    grade confirmed , rr-arb176-answered-1). A member's relay dial to a seat that has not yet
+    installed the membership that adds it is also left unanswered: within that dial a later
     retransmit connects (the probe's C8 lines, measured with a raw iroh 1.5.0 seat, not proxd), and
     past it the member waits out its redial backoff. The early check's table has no custom-transport
     row, since iroh 1.5.0 does not re-export `iroh_base::CustomAddr`. The fix and its test are one
@@ -5804,6 +5800,36 @@ source, test, tool, manifest or lock file.)*
     rate that T13t classed as dated text that stays; that fact stays in owed t8/11's body, and
     T13t's record stands as recorded. The names are written here without backticks so that touched
     does not read them as this record's pins.
+  - **And for this PR's own pins:** `node tools/evidence/evidence.mjs touched origin/main HEAD` at
+    5c6246df prints "808 pin(s) named by 66 record(s); 0656bc33..5c6246df touches 0, 0 without a
+    Re-verified trailer". A pin added by this PR (e414e9e1) is not a test fn at the merge base
+    0656bc33, so touched counts none of this record's pins in nonmember_candidates.rs.
+  - **The first review round's proofs** (panoptest `discriminate-package`, features `mesh`), at
+    5c6246df, the round's last commit that changes a file under `crates/`, on a clean tree dirty
+    only by each splice; each splice landed with no offset and its spliced file's sha256 equal to
+    the one `strict_apply.py` computed first. Six splices are the frozen patch re-cut at an offset
+    (the frozen bytes with only their `@@` numbers shifted; the re-cut patches and the batch log in
+    `transcripts/T13u/review1/`):
+    - the T13u splices again: S-a on P1 `20261127-021032Z-85846-000000` MET, 1 / 1; S-b on the
+      direct non-member and direct member arms `20261127-021047Z-90971-000000` MET, 2 / 2; S-e on P1
+      `20261127-021112Z-95619-000000` MET, 1 / 1; S-g (re-cut) on P7 `20261127-021124Z-96202-000000`
+      MET, 1 / 1;
+    - S-j1 (re-cut), the dials sent to a relay the rig does not serve, on P1
+      `20261127-021136Z-97000-000000` MET, 1 / 1 (the member's dial through the rig's relay did not
+      connect);
+    - S-h1 and S-h2 (re-cut), the prober's relay stream ending or erring, on
+      `a_garbage_initial_through_the_relay_draws_no_answer` `20261127-021215Z-7993-000000` and
+      `20261127-021223Z-10537-000000` MET, 1 / 1 each;
+    - S-i1 and S-i2 (re-cut), the classifier's new IPv4 or IPv6 arm removed, on
+      `class_of_sorts_special_purpose_ranges_out_of_public` `20261127-021229Z-12529-000000` and
+      `20261127-021234Z-12907-000000` MET, 1 / 1 each (the frozen prediction for S-i1 named the
+      right case, 0.1.2.3, with its two sides swapped: the run shows left Public, right Other);
+    - the control, unspliced, the seven tests of nonmember_candidates.rs
+      `20261127-021238Z-13165-000000` VIOLATED, 7 selected / 7 passed;
+    - P3 once more with its prints shown (a nextest run, `--no-capture`, in
+      `review1/batch-5c6246df.log`): all ten dials refused with code 1 after the dialer's handshake,
+      3 ADD_ADDRESS frames each, the seat advertising loopback 1, public 2 and other non-global 0 at
+      every dial under the corrected classifier.
   - **Gates:** `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED on each commit's tree,
     1aed0534 (e414e9e1), 2adc82a9 (0e1571d1) and 5b9a5fed (5242e402), each read from the index
     of a clean worktree; and the pre-push hook's `scripts/gate.sh win` PASSED at the pushes of
