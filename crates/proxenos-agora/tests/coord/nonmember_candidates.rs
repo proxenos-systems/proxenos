@@ -110,7 +110,7 @@ impl Rig {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum AddrClass {
     Loopback,
     LinkLocal,
@@ -132,8 +132,11 @@ const CLASS_NAMES: [&str; 7] = [
 ];
 
 /// Private is RFC 1918 and IPv6 unique-local; shared is the RFC 6598
-/// shared address space; other non-global is multicast, broadcast and the
-/// documentation ranges.
+/// shared address space; other non-global is multicast, broadcast, the
+/// documentation ranges, and these special-purpose ranges: IPv4 0.0.0.0/8,
+/// 192.0.0.0/24, 198.18.0.0/15 (benchmarking) and 240.0.0.0/4 (reserved);
+/// IPv6 64:ff9b::/96 (NAT64), 100::/64 (discard), 2001::/32 (Teredo) and
+/// 2002::/16 (6to4). Public is every other address.
 /// An IPv4-mapped IPv6 address is classed as its IPv4 address.
 fn class_of(ip: IpAddr) -> AddrClass {
     let ip = match ip {
@@ -151,12 +154,29 @@ fn class_of(ip: IpAddr) -> AddrClass {
         IpAddr::V4(v4) if v4.is_multicast() || v4.is_broadcast() || v4.is_documentation() => {
             AddrClass::Other
         }
+        IpAddr::V4(v4)
+            if matches!(v4.octets(), [0, ..] | [192, 0, 0, _] | [198, 18 | 19, ..])
+                || v4.octets()[0] >= 240 =>
+        {
+            AddrClass::Other
+        }
         IpAddr::V6(v6) if v6.is_unspecified() => AddrClass::Unspecified,
         IpAddr::V6(v6) if v6.is_loopback() => AddrClass::Loopback,
         IpAddr::V6(v6) if v6.is_unicast_link_local() => AddrClass::LinkLocal,
         IpAddr::V6(v6) if v6.is_unique_local() => AddrClass::Private,
         IpAddr::V6(v6)
             if v6.is_multicast() || v6.segments()[0] == 0x2001 && v6.segments()[1] == 0x0db8 =>
+        {
+            AddrClass::Other
+        }
+        IpAddr::V6(v6)
+            if matches!(
+                v6.segments(),
+                [0x64, 0xff9b, 0, 0, 0, 0, _, _]
+                    | [0x100, 0, 0, 0, ..]
+                    | [0x2001, 0, ..]
+                    | [0x2002, ..]
+            ) =>
         {
             AddrClass::Other
         }
@@ -489,4 +509,32 @@ async fn a_garbage_initial_through_the_relay_draws_no_answer() {
         "a garbage Initial drew {} answer(s): the prober arm cannot tell an answer from silence",
         answers.len()
     );
+}
+
+/// `class_of` against one address from each range it names, and the public
+/// addresses next to them: the printed counts are only as good as this sort.
+#[test]
+fn class_of_sorts_special_purpose_ranges_out_of_public() {
+    let cases: [(&str, AddrClass); 16] = [
+        ("127.0.0.1", AddrClass::Loopback),
+        ("10.1.2.3", AddrClass::Private), // private-address: fixture
+        ("100.64.0.1", AddrClass::Shared), // private-address: fixture
+        ("0.1.2.3", AddrClass::Other),
+        ("192.0.0.8", AddrClass::Other),
+        ("198.19.0.1", AddrClass::Other),
+        ("240.0.0.1", AddrClass::Other),
+        ("64:ff9b::1.2.3.4", AddrClass::Other),
+        ("100::1", AddrClass::Other),
+        ("2001:0:4136:e378::1", AddrClass::Other),
+        ("2002:c000:204::1", AddrClass::Other),
+        ("2001:db8::1", AddrClass::Other),
+        ("::ffff:198.18.0.1", AddrClass::Other),
+        ("8.8.8.8", AddrClass::Public),
+        ("198.20.0.1", AddrClass::Public),
+        ("2600:1f18::1", AddrClass::Public),
+    ];
+    for (text, want) in cases {
+        let ip: IpAddr = text.parse().expect("a test address");
+        assert_eq!(class_of(ip), want, "{text}");
+    }
 }
