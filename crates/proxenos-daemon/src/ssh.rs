@@ -9,11 +9,11 @@
 //! `proxenos-mesh` [`SshHandler`] impl the supervisor injects when
 //! `[mesh].serve_ssh` is on. The mesh crate carries the wire and stays
 //! grant-blind; this file runs the whole gate and writes the seat's audit
-//! chain — the [`crate::a2a::KernelA2aHandler`] / [`crate::inference`]
+//! chain — the [`crate::stoa::KernelStoaHandler`] / [`crate::inference`]
 //! division, verbatim. [`crate::grants::signing::signing_verdict`] is the ssh-agent signing gate,
 //! whose wires are the per-sandbox `agent.sock` door (`crate::agent`; the
 //! door is `cfg(unix)`, gortyn/3.2) and the key-holding seat's tenant
-//! (`crate::mesh_agent`, every platform since gortyn/8.2).
+//! (`crate::mesh_ssh_agent`, every platform since gortyn/8.2).
 //!
 //! The entry points ask DIFFERENT predicates, and the split is the one thing a
 //! reviewer should check hardest:
@@ -29,7 +29,7 @@
 //! handle for the local door because a SIGN_REQUEST arrives on an agent
 //! socket rather than on a mesh stream: there is no per-request snapshot it
 //! could answer against, so the current set is both the right one and the only
-//! one available. The `proxenos/agent/1` key-holding seat (gortyn/4.2) DOES
+//! one available. The `proxenos/ssh-agent/1` key-holding seat (gortyn/4.2) DOES
 //! have one — the same snapshot its requester was resolved from — and hands it
 //! in, because re-reading the live handle there would judge a set the
 //! requester was not resolved in. Which of the two runs is the caller's
@@ -568,7 +568,7 @@ pub(crate) async fn drain_flow_audit(sink: FlowAuditSink, task: tokio::task::Joi
     }
 }
 
-/// Wall-clock unix seconds — the `grants`/`a2a`/`inference` helper.
+/// Wall-clock unix seconds — the `grants`/`stoa`/`inference` helper.
 fn now_unix() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -643,8 +643,8 @@ async fn enqueue_then_guard_dial<E, R>(
     dial_started: std::time::Instant,
 ) -> Result<proxenos_kernel::ssh::SshDialed, proxenos_kernel::ssh::SshDialError>
 where
-    E: std::future::Future<Output = Result<R, proxenos_mesh::A2aCallError>> + Send,
-    R: std::future::Future<Output = Result<proxenos_mesh::SshDialed, proxenos_mesh::A2aCallError>>
+    E: std::future::Future<Output = Result<R, proxenos_mesh::MeshCallError>> + Send,
+    R: std::future::Future<Output = Result<proxenos_mesh::SshDialed, proxenos_mesh::MeshCallError>>
         + Send
         + 'static,
 {
@@ -678,7 +678,7 @@ async fn guard_enqueued_dial_result<F>(
     dial_started: std::time::Instant,
 ) -> Result<proxenos_kernel::ssh::SshDialed, proxenos_kernel::ssh::SshDialError>
 where
-    F: std::future::Future<Output = Result<proxenos_mesh::SshDialed, proxenos_mesh::A2aCallError>>
+    F: std::future::Future<Output = Result<proxenos_mesh::SshDialed, proxenos_mesh::MeshCallError>>
         + Send
         + 'static,
 {
@@ -742,21 +742,23 @@ where
 }
 
 /// Map the mesh-layer call error onto the kernel ssh seam's vocabulary (the
-/// `map_call_error` twin in `a2a.rs`). `Refused` carries the target's
+/// `map_call_error` twin in `stoa.rs`). `Refused` carries the target's
 /// append-only denial reason VERBATIM (future/0096). The mint-shaped
 /// variants are structurally unreachable for an ssh dial — nothing on this
 /// path mints — but map defensively rather than panic.
-fn map_ssh_dial_error(e: proxenos_mesh::A2aCallError) -> proxenos_kernel::ssh::SshDialError {
+fn map_ssh_dial_error(e: proxenos_mesh::MeshCallError) -> proxenos_kernel::ssh::SshDialError {
     use proxenos_kernel::ssh::SshDialError;
-    use proxenos_mesh::A2aCallError;
+    use proxenos_mesh::MeshCallError;
     match e {
-        A2aCallError::UnknownPeer(device) => SshDialError::UnknownPeer(device),
-        A2aCallError::Unreachable(_)
-        | A2aCallError::SupervisorStopped
-        | A2aCallError::SelfNotInSet
-        | A2aCallError::NoCapabilityKey { .. } => SshDialError::Unavailable(e.to_string()),
-        A2aCallError::Refused(reason) => SshDialError::Refused(reason),
-        A2aCallError::Mint(_) | A2aCallError::Protocol(_) => SshDialError::Protocol(e.to_string()),
+        MeshCallError::UnknownPeer(device) => SshDialError::UnknownPeer(device),
+        MeshCallError::Unreachable(_)
+        | MeshCallError::SupervisorStopped
+        | MeshCallError::SelfNotInSet
+        | MeshCallError::NoCapabilityKey { .. } => SshDialError::Unavailable(e.to_string()),
+        MeshCallError::Refused(reason) => SshDialError::Refused(reason),
+        MeshCallError::Mint(_) | MeshCallError::Protocol(_) => {
+            SshDialError::Protocol(e.to_string())
+        }
     }
 }
 
@@ -1381,7 +1383,7 @@ mod tests {
             .verdict
         }
 
-        /// Ask the signing point as the `proxenos/agent/1` KEY-HOLDING SEAT
+        /// Ask the signing point as the `proxenos/ssh-agent/1` KEY-HOLDING SEAT
         /// does: a per-request membership snapshot, the presenting endpoint,
         /// and a peer requester — so the posture short-circuits are
         /// unreachable (gortyn/4.2, decision 4).
@@ -2272,9 +2274,9 @@ mod tests {
                 queue_tx
                     .send(())
                     .await
-                    .map_err(|_| proxenos_mesh::A2aCallError::SupervisorStopped)?;
+                    .map_err(|_| proxenos_mesh::MeshCallError::SupervisorStopped)?;
                 Ok(std::future::pending::<
-                    Result<proxenos_mesh::SshDialed, proxenos_mesh::A2aCallError>,
+                    Result<proxenos_mesh::SshDialed, proxenos_mesh::MeshCallError>,
                 >())
             },
             flow_audit,
@@ -2324,7 +2326,7 @@ mod tests {
         let (flow_audit, _flow_audit_task) = start_flow_audit(audit.clone());
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel::<
-            Result<proxenos_mesh::SshDialed, proxenos_mesh::A2aCallError>,
+            Result<proxenos_mesh::SshDialed, proxenos_mesh::MeshCallError>,
         >();
         let caller = tokio::spawn(guard_enqueued_dial_result(
             async move {
@@ -2413,7 +2415,7 @@ mod tests {
         let (cap, slot) = one_slot();
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let (reply_tx, reply_rx) = tokio::sync::oneshot::channel::<
-            Result<proxenos_mesh::SshDialed, proxenos_mesh::A2aCallError>,
+            Result<proxenos_mesh::SshDialed, proxenos_mesh::MeshCallError>,
         >();
         let caller = tokio::spawn(enqueue_then_guard_dial(
             async move {
@@ -2480,9 +2482,9 @@ mod tests {
                 std::future::pending::<
                     Result<
                         std::future::Ready<
-                            Result<proxenos_mesh::SshDialed, proxenos_mesh::A2aCallError>,
+                            Result<proxenos_mesh::SshDialed, proxenos_mesh::MeshCallError>,
                         >,
-                        proxenos_mesh::A2aCallError,
+                        proxenos_mesh::MeshCallError,
                     >,
                 >()
                 .await
@@ -2519,7 +2521,7 @@ mod tests {
         let refused = enqueue_then_guard_dial(
             async move {
                 Ok(async move {
-                    Err(proxenos_mesh::A2aCallError::Refused(
+                    Err(proxenos_mesh::MeshCallError::Refused(
                         "no_matching_grant".into(),
                     ))
                 })
@@ -2860,25 +2862,25 @@ mod tests {
     #[test]
     fn the_dial_error_map_carries_the_refusal_reason_verbatim() {
         use proxenos_kernel::ssh::SshDialError;
-        use proxenos_mesh::A2aCallError;
-        match map_ssh_dial_error(A2aCallError::Refused("budget_exhausted".into())) {
+        use proxenos_mesh::MeshCallError;
+        match map_ssh_dial_error(MeshCallError::Refused("budget_exhausted".into())) {
             SshDialError::Refused(reason) => assert_eq!(reason, "budget_exhausted"),
             other => panic!("expected Refused, got {other:?}"),
         }
-        match map_ssh_dial_error(A2aCallError::UnknownPeer("dev-x".into())) {
+        match map_ssh_dial_error(MeshCallError::UnknownPeer("dev-x".into())) {
             SshDialError::UnknownPeer(dev) => assert_eq!(dev, "dev-x"),
             other => panic!("expected UnknownPeer, got {other:?}"),
         }
         assert!(matches!(
-            map_ssh_dial_error(A2aCallError::Unreachable("gone".into())),
+            map_ssh_dial_error(MeshCallError::Unreachable("gone".into())),
             SshDialError::Unavailable(_)
         ));
         assert!(matches!(
-            map_ssh_dial_error(A2aCallError::SupervisorStopped),
+            map_ssh_dial_error(MeshCallError::SupervisorStopped),
             SshDialError::Unavailable(_)
         ));
         assert!(matches!(
-            map_ssh_dial_error(A2aCallError::Protocol("empty ssh decision".into())),
+            map_ssh_dial_error(MeshCallError::Protocol("empty ssh decision".into())),
             SshDialError::Protocol(_)
         ));
     }

@@ -9,7 +9,7 @@
 //! `ssh_signing` stays ONE enforcement point with two callers, and they differ
 //! in three ways the [`SigningRequest`] carries explicitly:
 //!
-//! | | the local door | the `proxenos/agent/1` tenant |
+//! | | the local door | the `proxenos/ssh-agent/1` tenant |
 //! |---|---|---|
 //! | requester | `SelfSeat` | `Peer(uuid)`, resolved per request from the connection |
 //! | membership set | the LIVE handle | the request's own snapshot (`verify_against`) |
@@ -26,7 +26,7 @@
 
 // The production callers are the per-sandbox agent door (`crate::agent`'s
 // asking path, `cfg(unix)`) and the mesh key-holding seat
-// (`crate::mesh_agent`, `feature = "mesh"`, every platform since gortyn/8.2
+// (`crate::mesh_ssh_agent`, `feature = "mesh"`, every platform since gortyn/8.2
 // P8-13; gortyn/phase-4 decision 13 kept it Unix-only before that). So the
 // module is dead only on a non-Unix build WITHOUT the mesh feature, where it
 // is reached only by `ssh.rs`'s tests; silencing dead-code there alone keeps
@@ -183,7 +183,7 @@ pub(crate) struct DenialRequest {
 /// to. Audit metadata only; it never grants authority.
 ///
 /// It lives HERE rather than in the tenant because both callers need it (the
-/// agent door in `crate::agent` and the tenant in `crate::mesh_agent`) and
+/// agent door in `crate::agent` and the tenant in `crate::mesh_ssh_agent`) and
 /// this module compiles on every platform. It was put here while the tenant
 /// was `cfg(unix)` (gortyn/phase-4 decision 13; the tenant is
 /// `feature = "mesh"` on every platform since gortyn/8.2). The Windows lane is

@@ -79,7 +79,7 @@ stopped by hand on 2026-11-10, before it was inspected. What ended its ssh was n
   `crates/proxenos-kernel/src/dispatch/ssh.rs:158-160`; the cap is the egress `.mesh` branch's).
   The stream is one of the transport's 100 concurrent incoming bidirectional streams on the
   peer's connection (noq's default, which iroh does not override,
-  `crates/proxenos-mesh/src/agent.rs:206-208`).
+  `crates/proxenos-mesh/src/ssh_agent.rs:206-208`).
 - **The target's sshd connection.** The target-side relay to its sshd stays open while the
   stream does, so the sshd session is held (from the code; not measured on the target).
 - **The same relay as `owed/release-readiness/t13/14`.** The tag-102 relay checks its `SshDial`

@@ -328,7 +328,7 @@ fn the_upstream_slot_rides_the_dial_into_the_blocking_attempt() {
             .0
             .to_owned()
     };
-    let mesh = code(include_str!("../mesh_agent.rs"));
+    let mesh = code(include_str!("../mesh_ssh_agent.rs"));
     let round_trip = body(&mesh, "async fn round_trip(");
     let shared = round_trip
         .find("let slot = Arc::new(match reserved {")

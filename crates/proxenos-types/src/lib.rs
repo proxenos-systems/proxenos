@@ -285,7 +285,7 @@ pub enum Requestor {
         /// name) — an audit datum, never branched on.
         reason: String,
     },
-    /// A verified fleet peer calling over the mesh ingress (`proxenos/a2a/1`),
+    /// A verified fleet peer calling over the mesh ingress (`proxenos/stoa/1`),
     /// its authority carried by a signed capability envelope — the v1.0/8r
     /// seat boundary. No session is ever minted for a fleet peer; this
     /// variant IS the attribution.

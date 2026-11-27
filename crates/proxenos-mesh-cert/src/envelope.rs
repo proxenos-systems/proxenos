@@ -3,7 +3,7 @@
 
 //! The signed capability envelope (byzantion/3.1 — `future/0022` made real):
 //! the wrapper that makes a remote principal's authority non-forgeable when it
-//! crosses a node boundary over `proxenos/a2a/1`.
+//! crosses a node boundary over `proxenos/stoa/1`.
 //!
 //! An envelope wraps an **opaque** grant encoding (`grant_payload` — this
 //! crate never decodes grants and takes no dependency on the capabilities
@@ -372,7 +372,7 @@ impl VerifiedEnvelope {
 /// would collapse audience-binding into "the audience is whoever presents
 /// it": a self-addressed envelope, or one addressed to seat B, would then be
 /// accepted at any seat the named audience dials — cross-seat replay. Both
-/// production call sites (`daemon/src/a2a.rs`, `daemon/src/inference.rs`)
+/// production call sites (`daemon/src/stoa.rs`, `daemon/src/inference.rs`)
 /// pass `self.local_endpoint_id`, and the mint side sets
 /// `audience_device_uuid` to the seat being DIALED, so this is the contract
 /// the code has always implemented; only the parameter name and this

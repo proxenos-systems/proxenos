@@ -14,7 +14,6 @@
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
-pub mod a2a;
 mod dispatch;
 mod error;
 pub mod error_codes;
@@ -26,6 +25,7 @@ pub mod recipe_launch;
 mod sandbox_create;
 pub mod ssh;
 pub mod ssh_egress;
+pub mod stoa;
 
 pub use dispatch::handle_connection;
 pub use error::KernelError;
@@ -155,27 +155,27 @@ pub struct Kernel {
     /// persisted, constructed internally by [`Kernel::new`] (no
     /// constructor churn).
     pub jobs: Arc<jobs::JobRegistry>,
-    /// The outbound a2a seam (byzantion/3.2 — the mesh ingress's dial-out
+    /// The outbound stoa seam (byzantion/3.2 — the mesh ingress's dial-out
     /// half). Set ONCE by the daemon after the mesh supervisor starts (the
     /// kernel is built first; the handler wraps it; the dialer lands here —
     /// no constructor churn, the `jobs` precedent); never set when mesh is
     /// off, and the `query_peer_audit` arm answers `unavailable` then. The
     /// kernel never sees iroh or the capability key — the dialer hides both
     /// behind this trait (dependency direction preserved).
-    pub peer_audit: std::sync::OnceLock<Arc<dyn a2a::PeerAuditDialer>>,
+    pub peer_audit: std::sync::OnceLock<Arc<dyn stoa::PeerAuditDialer>>,
     /// The RAM-only fleet view (byzantion/4.2). Set ONCE by the daemon at
     /// startup (the `peer_audit` idiom); the view is mesh-free and present
     /// on every daemon — empty when the puller is off — so the tag-97 read
     /// always answers; unset only in kernel-level tests, where the arm
     /// answers `unavailable`.
-    pub fleet_view: std::sync::OnceLock<a2a::FleetViewHandle>,
+    pub fleet_view: std::sync::OnceLock<stoa::FleetViewHandle>,
     /// The mesh-status read's source (byzantion/6.1, ADR 0021). Set ONCE by
     /// the daemon after the mesh supervisor starts (the `peer_audit` idiom,
     /// and like it NOT gated on `use_fleet_inference`); never set when mesh
     /// is off — the tag-98 arm answers `enabled = false` then (a state, not
     /// an error). The kernel never sees iroh — the daemon's adapter hides
     /// the supervisor client behind this trait.
-    pub mesh_status: std::sync::OnceLock<Arc<dyn a2a::MeshStatusSource>>,
+    pub mesh_status: std::sync::OnceLock<Arc<dyn stoa::MeshStatusSource>>,
     /// The outbound ssh dial seam (gortyn/2.1 P2-2). Set ONCE by the daemon
     /// after the mesh supervisor starts (the `peer_audit` idiom; NOT gated
     /// on `serve_ssh` — a dialer-only seat is legal by design); never set

@@ -22,7 +22,7 @@
 //!
 //! Scope (byzantion/3.2 — `future/0022` discharged): supervised connections
 //! carry presence, and — on the service ALPNs — envelope-gated dispatch:
-//! `proxenos/a2a/1` through the injected `A2aHandler` (byzantion/3.2) and,
+//! `proxenos/stoa/1` through the injected `StoaHandler` (byzantion/3.2) and,
 //! since byzantion/4.3, `proxenos/inference/1` through the injected
 //! `InferenceHandler` (each bound IFF its handler is configured;
 //! fail-closed). NO session is ever minted for a fleet peer; attribution is
@@ -42,10 +42,12 @@
 //! |---|---|
 //! | `proxenos/presence/1` | **bound** (byzantion/1.3, `PRESENCE_ALPN`) |
 //! | `proxenos/coord/1` | **bound** (byzantion/2.1, `COORD_ALPN` — the coordination service: membership fetch/publish/notify + the advisory directory; served by `proxenos-agora` AND, as of byzantion/5.4, by the daemon supervisor IFF `serve_coordinator` (fail-closed; ADR 0020); spoken client-side by every seat) |
-//! | `proxenos/a2a/1` | **bound** (byzantion/3.2, `A2A_ALPN` — envelope-gated agent-to-agent dispatch; offered IFF an `A2aHandler` is configured, fail-closed; the stream semantics stay a two-way door behind the ALPN version) |
+//! | `proxenos/a2a/1` | **unbound** (bound byzantion/3.2 to the fleet operations until stoa, owed release-readiness t13/104, moved them to `proxenos/stoa/1`; this build has no constant for it and does not offer it. That binding was a mis-implementation of the string's reserved purpose, corrected while only the company's own seats spoke it (rr-fleet-plan2-2): a correction, not a precedent, and the registry stays append-only. Reserved for real A2A) |
 //! | `proxenos/inference/1` | **bound** (byzantion/4.3, `INFERENCE_ALPN` — the envelope-gated fleet inference data plane, ADR 0017; offered IFF an `InferenceHandler` is configured, fail-closed; chunked-symmetric framed streams with progress heartbeats; the stream semantics stay a two-way door behind the ALPN version) |
-//! | `proxenos/ssh/1` | **bound** (gortyn/1.1 admission + gortyn/2.1 splice, `SSH_ALPN`, ADR 0029 — the fleet-SSH stream bridge). Offered IFF an `SshHandler` is configured (`[mesh].serve_ssh`, fail-closed — the a2a idiom; the outbound dial leg registers handler-free, the inference `WeDialed` exemption's twin); membership gates the connection at accept, the `ssh-admission` grant gates each STREAM at its open frame, an admitted stream splices to the seat-local destination, and the grant-coverage sweep clause is scoped to `ConnKind::Ssh` + `Direction::TheyDialed` — obligations whose discriminating tests are NOT the obvious ones (see the `ssh` module docs) |
-//! | `proxenos/agent/1` | **bound** (gortyn/4.1, `AGENT_ALPN`, ADR 0029 — mesh agent forwarding: the key-holding seat's upstream ssh-agent reached per signature through its own `ssh-signing` verdict). Offered IFF an `AgentHandler` is configured (`[mesh].serve_agent`, fail-closed — the a2a idiom; the outbound dial leg registers handler-free, the ssh `WeDialed` exemption's twin); membership gates the connection at accept; framed throughout with its OWN caps, never the shared 4 MiB; ONE bidi stream per dialing agent connection FOR LIFE; bounds are per PEER across that peer's connections; retention is KEY-granular through the `Event::AgentKeyServed` write-site guard, and the grant-coverage sweep clause is scoped to `ConnKind::Agent` + `Direction::TheyDialed` — the same not-the-obvious-one discriminating-test shape as ssh (see the `agent` module docs). Served by the daemon's `KernelAgentHandler` (gortyn/4.2) when `[mesh].serve_agent` is set; dialed by the forwarding door (gortyn/4.3) |
+//! | `proxenos/ssh/1` | **bound** (gortyn/1.1 admission + gortyn/2.1 splice, `SSH_ALPN`, ADR 0029 — the fleet-SSH stream bridge). Offered IFF an `SshHandler` is configured (`[mesh].serve_ssh`, fail-closed — the stoa idiom; the outbound dial leg registers handler-free, the inference `WeDialed` exemption's twin); membership gates the connection at accept, the `ssh-admission` grant gates each STREAM at its open frame, an admitted stream splices to the seat-local destination, and the grant-coverage sweep clause is scoped to `ConnKind::Ssh` + `Direction::TheyDialed` — obligations whose discriminating tests are NOT the obvious ones (see the `ssh` module docs) |
+//! | `proxenos/agent/1` | **retired** (bound gortyn/4.1 to mesh agent forwarding until stoa, owed release-readiness t13/104, renamed it `proxenos/ssh-agent/1`; this build has no constant for it and does not offer it. Never bound again (rr-stoa-agent1-retired-1)) |
+//! | `proxenos/stoa/1` | **bound** (stoa, owed release-readiness t13/104, `STOA_ALPN` — the fleet operations: one seat's envelope-gated audit and pool reads of another, moved from `proxenos/a2a/1` with their frames, envelope and gates unchanged; offered IFF a `StoaHandler` is configured, fail-closed; the stream semantics stay a two-way door behind the ALPN version) |
+//! | `proxenos/ssh-agent/1` | **bound** (stoa, owed release-readiness t13/104, `SSH_AGENT_ALPN`, ADR 0029 — mesh ssh-agent forwarding, renamed from `proxenos/agent/1` (bound gortyn/4.1) with its frames byte-identical: the key-holding seat's upstream ssh-agent reached per signature through its own `ssh-signing` verdict). Offered IFF an `SshAgentHandler` is configured (`[mesh].serve_ssh_agent`, fail-closed — the stoa idiom; the outbound dial leg registers handler-free, the ssh `WeDialed` exemption's twin); membership gates the connection at accept; framed throughout with its OWN caps, never the shared 4 MiB; ONE bidi stream per dialing agent connection FOR LIFE; bounds are per PEER across that peer's connections; retention is KEY-granular through the `Event::SshAgentKeyServed` write-site guard, and the grant-coverage sweep clause is scoped to `ConnKind::SshAgent` + `Direction::TheyDialed` — the same not-the-obvious-one discriminating-test shape as ssh (see the `ssh_agent` module docs). Served by the daemon's `KernelSshAgentHandler` (gortyn/4.2) when `[mesh].serve_ssh_agent` is set; dialed by the forwarding door (gortyn/4.3) |
 //! | `proxenos/submit/1` | **bound** (join-ceremony, `SUBMIT_ALPN` — the hosted relay's snapshot door, ADR 0028's door amendment: one request (a paid voucher and a signed snapshot) and one reply per connection, on the door's own endpoint under its own key, a member of no mesh; offered only by `proxenos-agora` IFF the door's config table is present (fail-closed); spoken only by the join step's short-lived endpoint, never by the running daemon) |
 //!
 //! # Close-code table (documented consts; informational, never trust-bearing)
@@ -114,10 +116,6 @@
 //! what was OBSERVED, never inferred.
 
 #[cfg(feature = "mesh")]
-pub mod a2a;
-#[cfg(feature = "mesh")]
-pub mod agent;
-#[cfg(feature = "mesh")]
 pub mod coord;
 #[cfg(feature = "mesh")]
 pub mod coord_server;
@@ -138,18 +136,12 @@ mod relays;
 #[cfg(feature = "mesh")]
 pub mod ssh;
 #[cfg(feature = "mesh")]
+pub mod ssh_agent;
+#[cfg(feature = "mesh")]
+pub mod stoa;
+#[cfg(feature = "mesh")]
 mod supervisor;
 
-#[cfg(feature = "mesh")]
-pub use a2a::{A2aCallError, A2aClient, A2aHandler, A2aRequest, A2aResponse};
-#[cfg(feature = "mesh")]
-pub use agent::{
-    AGENT_MAX_FRAME_LEN, AGENT_MAX_INNER_MESSAGE_LEN, AGENT_OPEN_MAX_LEN,
-    AGENT_PEER_CONNECTION_LIMIT, AGENT_PEER_STREAM_LIMIT, AgentClient, AgentClientError,
-    AgentClientStream, AgentDialed, AgentHandler, AgentKeySink, AgentKeySinkError, AgentOpen,
-    AgentOpenVerdict, AgentOutcome, AgentSession, AgentStreamEnd, AttestedPrincipal,
-    agent_stream_end_str,
-};
 /// The ONE managed-relay matching rule (byzantion/10.5a): the supervisor
 /// decides where a voucher attaches with it, and the daemon decides whether to
 /// fetch one at all with it.
@@ -173,7 +165,7 @@ pub use keyfile::{
 /// surface; consumers should not need a direct proxenos-mesh-cert edge).
 #[cfg(feature = "mesh")]
 pub use proxenos_mesh_cert::VerifierPolicy;
-/// Re-exported for the daemon's a2a handler (byzantion/3.2 — the serving
+/// Re-exported for the daemon's stoa handler (byzantion/3.2 — the serving
 /// gate runs clauses 1–4 via [`verify_envelope`] and clause 5 on
 /// [`VerifiedEnvelope::grant_payload`]; the `VerifierPolicy` precedent:
 /// consumers should not need a direct proxenos-mesh-cert edge).
@@ -183,6 +175,16 @@ pub use proxenos_mesh_cert::{
 };
 #[cfg(feature = "mesh")]
 pub use ssh::{SshAdmission, SshClient, SshDialed, SshHandler, SshOpen};
+#[cfg(feature = "mesh")]
+pub use ssh_agent::{
+    AGENT_MAX_FRAME_LEN, AGENT_MAX_INNER_MESSAGE_LEN, AGENT_OPEN_MAX_LEN,
+    AGENT_PEER_CONNECTION_LIMIT, AGENT_PEER_STREAM_LIMIT, AgentClient, AgentClientError,
+    AgentClientStream, AgentDialed, AgentKeySink, AgentKeySinkError, AgentOpen, AgentOpenVerdict,
+    AgentOutcome, AgentSession, AgentStreamEnd, AttestedPrincipal, SshAgentHandler,
+    agent_stream_end_str,
+};
+#[cfg(feature = "mesh")]
+pub use stoa::{StoaClient, StoaHandler, StoaRequest, StoaResponse};
 #[cfg(feature = "mesh")]
 pub use supervisor::{
     CoordinatorPeer, GrantSweepClient, HostResumeClient, KeepaliveConfig, MeshConfig, MeshEvent,
@@ -195,18 +197,18 @@ pub use supervisor::{
 #[cfg(feature = "mesh")]
 pub const PRESENCE_ALPN: &[u8] = b"proxenos/presence/1";
 
-/// The agent-to-agent dispatch ALPN (byzantion/3.2; see the crate-level
-/// registry table). Bound by the supervisor IFF an [`A2aHandler`] is
-/// configured (fail-closed); every operation on it presents a signed
-/// capability envelope, verified on the serving seat against its own
-/// installed set.
+/// The stoa ALPN: the fleet operations, one seat's audit and pool reads of
+/// another (see the crate-level registry table). Bound by the supervisor IFF
+/// a [`StoaHandler`] is configured (fail-closed); every operation on it
+/// presents a signed capability envelope, verified on the serving seat
+/// against its own installed set.
 #[cfg(feature = "mesh")]
-pub const A2A_ALPN: &[u8] = b"proxenos/a2a/1";
+pub const STOA_ALPN: &[u8] = b"proxenos/stoa/1";
 
 /// The coordination-service ALPN (byzantion/2.1; see the crate-level registry
 /// table). Bound by `proxenos-agora`'s coordinator half AND, as of
 /// byzantion/5.4 (ADR 0020), by the daemon supervisor IFF
-/// `serve_coordinator` (fail-closed — the a2a/inference idiom); spoken
+/// `serve_coordinator` (fail-closed — the stoa/inference idiom); spoken
 /// client-side by every seat (dialed connections to configured/derived
 /// coordinators). Both personas serve the ONE `coord_server`
 /// implementation.
@@ -215,7 +217,7 @@ pub const COORD_ALPN: &[u8] = b"proxenos/coord/1";
 
 /// The fleet inference data-plane ALPN (byzantion/4.3, ADR 0017; see the
 /// crate-level registry table). Bound by the supervisor IFF an
-/// [`InferenceHandler`] is configured (fail-closed — the a2a precedent);
+/// [`InferenceHandler`] is configured (fail-closed — the stoa precedent);
 /// every stream presents a signed capability envelope, verified at stream
 /// START on the serving seat; stream LIFE is governed by the epoch sweep
 /// (inference connections register in the supervisor registry BOTH
@@ -226,7 +228,7 @@ pub const INFERENCE_ALPN: &[u8] = b"proxenos/inference/1";
 /// The fleet-SSH admission ALPN (gortyn/1.1, ADR 0029; see the crate-level
 /// registry table) — **BOUND.** Offered by `MeshSupervisor::start` IFF
 /// [`MeshConfig::ssh_handler`] is configured (`[mesh].serve_ssh`, fail-closed
-/// — the a2a idiom); `register()`'s no-handler leg still closes it
+/// — the stoa idiom); `register()`'s no-handler leg still closes it
 /// `ssh-not-served`, which is unreachable through the transport and kept as
 /// the refusal a missing handler must produce rather than a panic. Admission
 /// is per STREAM against the `ssh-admission` grant; teardown is the grant
@@ -236,10 +238,10 @@ pub const INFERENCE_ALPN: &[u8] = b"proxenos/inference/1";
 pub const SSH_ALPN: &[u8] = b"proxenos/ssh/1";
 
 /// The mesh agent-forwarding ALPN (gortyn/4.1; see the crate-level registry
-/// table) — **BOUND**, and served by the daemon's `KernelAgentHandler`
+/// table) — **BOUND**, and served by the daemon's `KernelSshAgentHandler`
 /// (gortyn/4.2). Offered by `MeshSupervisor::start` IFF
-/// [`MeshConfig::agent_handler`] is configured (`[mesh].serve_agent`,
-/// fail-closed — the a2a idiom);
+/// [`MeshConfig::ssh_agent_handler`] is configured (`[mesh].serve_ssh_agent`,
+/// fail-closed — the stoa idiom);
 /// `register()`'s no-handler leg closes it `agent-not-served`, which is
 /// unreachable through the transport and kept as the refusal a missing
 /// handler must produce rather than a panic.
@@ -252,7 +254,7 @@ pub const SSH_ALPN: &[u8] = b"proxenos/ssh/1";
 /// nothing. (What this does not hide: a member can still probe which seats
 /// offer the ALPN, and audit rows name the pairs.)
 #[cfg(feature = "mesh")]
-pub const AGENT_ALPN: &[u8] = b"proxenos/agent/1";
+pub const SSH_AGENT_ALPN: &[u8] = b"proxenos/ssh-agent/1";
 
 /// The hosted relay's snapshot-door ALPN (join-ceremony; see the crate-level
 /// registry table): ONE request (a paid voucher and a signed snapshot) and
@@ -281,16 +283,16 @@ pub const LAN_DISCOVERY_SERVICE_NAME: &str = "proxenosv1";
 /// | service string | status |
 /// |---|---|
 /// | `presence` | **bound** (byzantion/2.1 — the daemon's self-published flag; derived dialing targets entries advertising it) |
-/// | `a2a` | **bound** (byzantion/3.2 — self-published IFF the seat serves a2a; advisory reachability only, never authorization) |
-/// | `inference` | **bound** (byzantion/4.2 — self-published IFF the seat serves fleet inference (`[mesh].serve_inference`); advisory only, and NO model IDs or namespace strings ever enter the directory (ADR 0018). Since byzantion/4.3 the flag names BOTH halves: `query_pools` over a2a and the bound `proxenos/inference/1` data plane) |
+/// | `a2a` | **unbound** (bound byzantion/3.2 until stoa, t13/104; this build does not publish it. Reserved for real A2A, with `proxenos/a2a/1`) |
+/// | `inference` | **bound** (byzantion/4.2 — self-published IFF the seat serves fleet inference (`[mesh].serve_inference`); advisory only, and NO model IDs or namespace strings ever enter the directory (ADR 0018). Since byzantion/4.3 the flag names BOTH halves: `query_pools` over stoa and the bound `proxenos/inference/1` data plane) |
 /// | `coord` | **bound** (byzantion/5.4, ADR 0020 — self-published IFF the seat serves the embedded coordinator (`[mesh].serve_coordinator`); advisory reachability only, AND consumed: seats derive coordinator fetch targets from membership ∩ directory entries advertising it — static `[[mesh.coordinators]]` stays the bootstrap + manual override) |
+/// | `stoa` | **bound** (stoa, t13/104 — self-published IFF the seat serves stoa; advisory reachability only, never authorization) |
 #[cfg(feature = "mesh")]
 pub const PRESENCE_SERVICE: &str = "presence";
 
-/// The a2a directory service string (byzantion/3.2; see the registry table
-/// above).
+/// The stoa directory service string (see the registry table above).
 #[cfg(feature = "mesh")]
-pub const A2A_SERVICE: &str = "a2a";
+pub const STOA_SERVICE: &str = "stoa";
 
 /// The inference directory service string (byzantion/4.2; see the registry
 /// table above — the fleet puller targets present peers advertising it).
@@ -333,3 +335,43 @@ pub const CLOSE_PROTOCOL_ERROR: u32 = 4;
 /// the relay analog of [`CLOSE_REVOKED`]).
 #[cfg(feature = "mesh")]
 pub const CLOSE_RELAY_DEAUTHORIZED: u32 = 5;
+
+#[cfg(feature = "mesh")]
+/// Why an outbound mesh call failed. The daemon maps these onto the eight
+/// wire error codes at the dispatch site (no new codes — the standing rule).
+#[derive(Debug, thiserror::Error)]
+pub enum MeshCallError {
+    /// This seat has no capability signing key — the phase-3 rider's
+    /// outbound-refusal posture; the message names the keyfile to provision.
+    #[error("no capability key at {}: provision the seat's capability key; this call needs it", path.display())]
+    NoCapabilityKey {
+        /// The configured keyfile path.
+        path: std::path::PathBuf,
+    },
+    /// The named peer device is not in OUR installed authorized set.
+    #[error("peer device {0} is not in the installed authorized set")]
+    UnknownPeer(String),
+    /// Our own endpoint has no cert in the installed set (a bootstrap-order
+    /// posture: an issuer outside the fleet can mint nothing verifiable).
+    #[error("this seat's endpoint has no cert in the installed authorized set")]
+    SelfNotInSet,
+    /// The envelope mint refused the payload shape (a structural bug — a
+    /// well-formed dispatch arm never produces one).
+    #[error("envelope mint refused: {0}")]
+    Mint(&'static str),
+    /// Dial / stream / timeout failure.
+    #[error("peer unreachable: {0}")]
+    Unreachable(String),
+    /// The serving seat refused (envelope denial or insufficient grant);
+    /// carries the append-only denial reason.
+    #[error("peer refused the request: {0}")]
+    Refused(String),
+    /// The peer answered outside the protocol (missing body). On the ssh-agent
+    /// dial, any wire violation on the decision frame, after the stream is
+    /// reset.
+    #[error("mesh protocol error: {0}")]
+    Protocol(String),
+    /// The mesh supervisor is not running (shutdown race).
+    #[error("mesh supervisor stopped")]
+    SupervisorStopped,
+}

@@ -215,7 +215,7 @@ pub fn load_or_create_transport_key(path: &Path) -> Result<TransportKey, Keyfile
 
 /// Load the seat's OPTIONAL capability signing key at `path`
 /// (byzantion/3.1): `Ok(None)` when the file is absent — the outbound-refusal
-/// startup posture (a keyless seat serves a2a and verifies envelopes fine;
+/// startup posture (a keyless seat serves stoa and verifies envelopes fine;
 /// the byzantion/3.2 outbound arm refuses loudly naming this file). This
 /// loader never generates: daemon startup uses it, and a seat makes its key
 /// only through the join step's [`load_or_create_capability_key`] (or has one

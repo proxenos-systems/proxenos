@@ -700,7 +700,7 @@ fn a_key_only_an_allowance_covers_reaches_the_verdict_not_key_not_covered() {
 }
 
 /// `future/0214` (pin 16): only the LOCAL door's listing gains the notice
-/// pointer. With no hook — the `proxenos/agent/1` tenant and the forwarding
+/// pointer. With no hook — the `proxenos/ssh-agent/1` tenant and the forwarding
 /// door, neither of which writes a notice — every listed key's comment is its
 /// plain fingerprint at an enforcing AND an advisory posture, byte-identical
 /// to before. A splice that decorates on `None` turns this red.

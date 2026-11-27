@@ -141,14 +141,14 @@ only cross-cutting rules.
   kinds are append-only; `set_installed` carries the anchor + the revoked ids.
 - Tag 99 is a local `SystemMetadata` read returning the whole set in signed
   order, never a verdict; `GrantObserve` is the recorded split with two
-  triggers, one of which (an a2a grant-read op) fails open.
+  triggers, one of which (a stoa grant-read op) fails open.
 - Runtime approval CONSUMES, never creates (gortyn/phase-6, ADR 0034): a
   `human_in_loop` record spends only at the local agent door of the seat with
   the enrolled factor (Touch ID, or a YubiKey PIN + touch at that seat), after
   every standing candidate, one sheet daemon-wide, fallback only before
   readiness; its four reasons are local-only and the tenant never prompts.
 
-### The `proxenos/agent/1` tenant (gortyn/4.1–4.6)
+### The `proxenos/ssh-agent/1` tenant (gortyn/4.1–4.6)
 - BORN GATED: the key-holding seat's `ssh-signing` verdict is enforced at
   EVERY posture for a peer (the requester TYPE, not a posture read); the
   requester resolves per REQUEST from the connection via ONE snapshot, never
@@ -212,7 +212,7 @@ launch-defaults config bullets).**
 
 **Windows seats in the tenant (gortyn/phase-8; full text: invariants.md's
 key-holding seat and launch-defaults config bullets; `results/M8.5-real-fleet.md`).**
-- A Windows seat dials AND serves `proxenos/agent/1`: the upstream is the
+- A Windows seat dials AND serves `proxenos/ssh-agent/1`: the upstream is the
   OpenSSH agent's pipe, admitted only when its OWNER is `LocalSystem` or the
   daemon's own SID, else `upstream_unavailable` before any frame; the HCS
   sandbox tier still has no agent door (refused typed).

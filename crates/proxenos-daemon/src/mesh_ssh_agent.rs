@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Proxenos Systems PBC
 
-//! The KEY-HOLDING SEAT: the daemon-side handler for `proxenos/agent/1`
+//! The KEY-HOLDING SEAT: the daemon-side handler for `proxenos/ssh-agent/1`
 //! (gortyn/4.2). The mesh crate carries the wire and stays grant-blind; this
 //! file runs the whole gate and writes the seat's audit chain — the
 //! [`crate::ssh::KernelSshHandler`] division, verbatim.
@@ -80,8 +80,8 @@ use proxenos_grants::{DenyReason, Requester};
 use proxenos_ipc::MeshId;
 use proxenos_kernel::GrantPlane;
 use proxenos_mesh::{
-    AgentHandler, AgentKeySink, AgentOpen, AgentOpenVerdict, AgentOutcome, AgentSession,
-    AgentStreamEnd,
+    AgentKeySink, AgentOpen, AgentOpenVerdict, AgentOutcome, AgentSession, AgentStreamEnd,
+    SshAgentHandler,
 };
 use proxenos_mesh_cert::AuthorizedSet;
 use proxenos_proto::audit::{AgentConnectionClosedPayload, AgentRequestPayload};
@@ -288,12 +288,12 @@ const _: () = assert!(
 /// fleet's lawful traffic. No knob is added for a configuration nobody runs.
 pub(crate) const AGENT_PENDING_SIGN_LIMIT: usize = 16;
 
-/// The `proxenos/agent/1` key-holding seat.
+/// The `proxenos/ssh-agent/1` key-holding seat.
 ///
 /// A thin handle over [`Inner`] so `open` can hand each accepted stream an
 /// owned reference: the seam takes `&self`, and a session outlives the call
 /// that created it.
-pub(crate) struct KernelAgentHandler {
+pub(crate) struct KernelSshAgentHandler {
     inner: Arc<Inner>,
 }
 
@@ -302,7 +302,7 @@ struct Inner {
     audit: Arc<dyn AuditLog>,
     pins: Arc<proxenos_kernel::ssh::SshPinStore>,
     /// The operator's upstream agent socket. NOT an `Option`: a seat that set
-    /// `serve_agent` with no resolvable upstream refuses STARTUP, so by the
+    /// `serve_ssh_agent` with no resolvable upstream refuses STARTUP, so by the
     /// time a handler exists there is a path. An upstream that is configured
     /// but DOWN stays a per-request `upstream_unavailable`.
     upstream: PathBuf,
@@ -329,7 +329,7 @@ struct Inner {
     _producer: tokio_util::task::task_tracker::TaskTrackerToken,
 }
 
-impl KernelAgentHandler {
+impl KernelSshAgentHandler {
     pub(crate) fn new(
         plane: Arc<GrantPlane>,
         audit: Arc<dyn AuditLog>,
@@ -379,7 +379,7 @@ impl Inner {
     /// snapshot installs (`future/0120`), and a path attacker can delay the
     /// snapshot that would detach a seat.
     ///
-    /// Retention resolves through here too ([`AgentHandler::retains_key`]),
+    /// Retention resolves through here too ([`SshAgentHandler::retains_key`]),
     /// so the expiry is re-checked by the SWEEP as well as at open and per
     /// request: a lapsed requester's connection that served a key retains
     /// nothing, and the supervisor's next sweep closes it — recorded
@@ -540,7 +540,7 @@ impl Inner {
 }
 
 #[async_trait::async_trait]
-impl AgentHandler for KernelAgentHandler {
+impl SshAgentHandler for KernelSshAgentHandler {
     /// The open-time gate, in the order the normative surface fixes. None of
     /// these contacts the upstream, and each writes exactly ONE budgeted row.
     ///
@@ -1429,7 +1429,7 @@ async fn refuse(
 /// This is the first of the approval surface's three carrying duties, and it
 /// exists because the phone's grant rendering cannot yet show a requester
 /// subtitle: an operator approved those requester rows while the dimension was
-/// INERT, and setting `serve_agent` is what turns them into live authority.
+/// INERT, and setting `serve_ssh_agent` is what turns them into live authority.
 /// The gap is named and accepted in the PRD; this WARN, the arming runbook's
 /// pre-serve step and the detection property (a served row with an empty
 /// `peer_attested_sandbox_id` is a host-side or unattributed request) are what
@@ -1451,7 +1451,7 @@ pub(crate) fn warn_live_requester_rows(plane: &GrantPlane) {
         // claim than "unknown".
         tracing::warn!(
             target: "grants",
-            "serve_agent is set but NO grant set is installed: the requester rows this \
+            "serve_ssh_agent is set but NO grant set is installed: the requester rows this \
              seat is about to serve are unknown. Review them once the set lands."
         );
         return;
@@ -1470,7 +1470,7 @@ pub(crate) fn warn_changed_requester_rows(
     let Some(seat) = plane.seat_device_uuid() else {
         tracing::warn!(
             target: "grants",
-            "serve_agent is set but this seat resolves no device_uuid in the installed \
+            "serve_ssh_agent is set but this seat resolves no device_uuid in the installed \
              membership: it authorizes nothing until it is enrolled."
         );
         return;
@@ -1478,7 +1478,7 @@ pub(crate) fn warn_changed_requester_rows(
     let Some(subject) = plane.subject_user() else {
         tracing::warn!(
             target: "grants",
-            "serve_agent is set but this seat has no subject user: it authorizes nothing."
+            "serve_ssh_agent is set but this seat has no subject user: it authorizes nothing."
         );
         return;
     };
@@ -1552,7 +1552,7 @@ pub(crate) fn warn_changed_requester_rows(
             not_before_unix = current.not_before_unix(),
             expires_at_unix = current.expires_at_unix(),
             valid_now = current.not_before_unix() <= now,
-            "serve_agent: this ssh-signing record names a PEER requester \
+            "serve_ssh_agent: this ssh-signing record names a PEER requester \
              — within its validity window, any principal on that seat can ask for these keys"
         );
     }
@@ -1560,7 +1560,7 @@ pub(crate) fn warn_changed_requester_rows(
         tracing::info!(
             target: "grants",
             seq = set.seq(),
-            "serve_agent: no installed ssh-signing record names a peer requester, so no \
+            "serve_ssh_agent: no installed ssh-signing record names a peer requester, so no \
              peer can be served yet"
         );
     }

@@ -15,8 +15,8 @@
 //! it is about the SWEEP — a supervisor closing a live connection out from
 //! under a request already past its verdict. Nothing below the supervisor can
 //! show that. So this runs a real `MeshSupervisor` with the real
-//! `KernelAgentHandler` injected, over a real iroh endpoint pair on loopback,
-//! dialled by a raw member endpoint that speaks `proxenos/agent/1` by hand —
+//! `KernelSshAgentHandler` injected, over a real iroh endpoint pair on loopback,
+//! dialled by a raw member endpoint that speaks `proxenos/ssh-agent/1` by hand —
 //! the `grants::spike` two-endpoint mould, aimed at this tenant.
 //!
 //! It is still a RIG, not the fleet: one process, two in-process endpoints,
@@ -52,12 +52,12 @@
 use super::*;
 use prost::Message as _;
 use proxenos_ipc::{AdmissionHook, IrohTransport, MeshTransport};
-use proxenos_mesh::agent::{
+use proxenos_mesh::ssh_agent::{
     AgentDecision, AgentFrame, AgentOpenFrame, AgentRequest, AttestedPrincipalProto,
     agent_decision, agent_frame,
 };
 use proxenos_mesh::{
-    AGENT_ALPN, GrantSweepClient, KeepaliveConfig, MeshConfig, MeshSupervisor,
+    GrantSweepClient, KeepaliveConfig, MeshConfig, MeshSupervisor, SSH_AGENT_ALPN,
     load_or_create_transport_key,
 };
 use std::time::Duration;
@@ -241,10 +241,10 @@ impl G6 {
             lan_discovery: false,
             loopback_only: true,
             events: None,
-            a2a_handler: None,
+            stoa_handler: None,
             inference_handler: None,
             ssh_handler: None,
-            agent_handler: Some(Arc::new(KernelAgentHandler::new(
+            ssh_agent_handler: Some(Arc::new(KernelSshAgentHandler::new(
                 plane.clone(),
                 audit.clone(),
                 Arc::new(proxenos_kernel::ssh::SshPinStore::new(dir.path())),
@@ -290,7 +290,7 @@ impl G6 {
             .await
             .expect("dialer bind"),
         );
-        let conn = tokio::time::timeout(PATIENCE, dialer.dial(seat_ep, &hints, AGENT_ALPN))
+        let conn = tokio::time::timeout(PATIENCE, dialer.dial(seat_ep, &hints, SSH_AGENT_ALPN))
             .await
             .expect("dial within patience")
             .expect("dial the key-holding seat");
@@ -498,8 +498,8 @@ impl G6 {
 
 /// **gortyn/8.2 P8-14, and P8-15's rig twin — on EVERY lane, Windows
 /// included, where the handler's upstream is a pipe.** With the handler
-/// configured the tenant is OFFERED: a member's `proxenos/agent/1` dial forms
-/// a connection (`boot` expects it; with `agent_handler: None` the same dial
+/// configured the tenant is OFFERED: a member's `proxenos/ssh-agent/1` dial forms
+/// a connection (`boot` expects it; with `ssh_agent_handler: None` the same dial
 /// is refused at the handshake — the mesh crate's
 /// `agent_alpn_binds_fail_closed_on_a_configured_handler`). With no record
 /// naming the dialer, the open is refused `no_matching_grant`; the seat
@@ -766,7 +766,7 @@ async fn read_mesh_frame<M: prost::Message + Default>(
         .await
         .map_err(|_| ReadFault::Malformed)?;
     let len = u32::from_be_bytes(header);
-    if len > proxenos_mesh::agent::AGENT_MAX_FRAME_LEN {
+    if len > proxenos_mesh::ssh_agent::AGENT_MAX_FRAME_LEN {
         return Err(ReadFault::Malformed);
     }
     let mut body = Zeroizing::new(vec![0u8; len as usize]);

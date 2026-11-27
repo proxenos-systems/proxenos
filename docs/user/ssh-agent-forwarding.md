@@ -12,7 +12,7 @@ Three seats, named the way the rest of this page names them:
 | | Role |
 |---|---|
 | **R** | This seat — the one you run `ssh` from. It holds no keys. It runs the host agent door. |
-| **K** | The **key-holding** seat: it holds the private keys, serves `proxenos/agent/1` (`[mesh] serve_agent = true`), and its signed grant decides what R may use. |
+| **K** | The **key-holding** seat: it holds the private keys, serves `proxenos/ssh-agent/1` (`[mesh] serve_ssh_agent = true`), and its signed grant decides what R may use. |
 | **T** | The **target** you are logging in to: a `<device-uuid>.mesh` host, reached through the fleet-SSH bridge. |
 
 K's answer is the control. R's door adds no authority of its own: it forwards,
@@ -96,7 +96,7 @@ In this order. Step 5 refuses unless step 2 has already happened.
 
 ### 1. On K — the seat with the keys
 
-K serves the tenant (`[mesh] serve_agent = true`, with a resolvable
+K serves the tenant (`[mesh] serve_ssh_agent = true`, with a resolvable
 `ssh_agent_socket`), and an installed `ssh-signing` grant record names **R's
 device uuid** as a requester and names the keys R may use. Composing,
 approving and installing that record is the grant ceremony; reviewing it before

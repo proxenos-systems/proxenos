@@ -40,8 +40,8 @@ use proxenos_endpoint::{
     MeshInferenceResponse, ServeBody, resolve_serve_target, serve_target,
 };
 use proxenos_ipc::MeshId;
-use proxenos_kernel::a2a::encode_delegated_grant;
-use proxenos_mesh::a2a::A2aCallError;
+use proxenos_kernel::stoa::encode_delegated_grant;
+use proxenos_mesh::MeshCallError;
 use proxenos_mesh::inference::{InfHeader, InferenceOutcome, RemoteInferenceRequest};
 use proxenos_mesh::{
     AuthorizedSet, CapabilityEnvelopePayload, InferenceClient, InferenceHandler, verify_envelope,
@@ -174,11 +174,11 @@ impl MeshInferenceDialer for SupervisorInferenceDialer {
 /// Map the mesh call error onto the endpoint's dialer vocabulary — every
 /// arm is before-first-byte, so the split is log honesty only (the
 /// `MeshPeerAuditDialer::map_call_error` discipline).
-fn map_call_error(e: A2aCallError) -> MeshDialError {
+fn map_call_error(e: MeshCallError) -> MeshDialError {
     match e {
-        A2aCallError::Refused(reason) => MeshDialError::Refused(reason),
-        A2aCallError::Mint(m) => MeshDialError::Internal(format!("envelope mint refused: {m}")),
-        A2aCallError::Protocol(p) => MeshDialError::Internal(p),
+        MeshCallError::Refused(reason) => MeshDialError::Refused(reason),
+        MeshCallError::Mint(m) => MeshDialError::Internal(format!("envelope mint refused: {m}")),
+        MeshCallError::Protocol(p) => MeshDialError::Internal(p),
         other => MeshDialError::Unavailable(other.to_string()),
     }
 }
@@ -259,7 +259,7 @@ impl InferenceHandler for KernelInferenceHandler {
         header: InfHeader,
         body: Vec<u8>,
     ) -> InferenceOutcome {
-        // The CLAIMED issuer for denial attribution (the a2a discipline).
+        // The CLAIMED issuer for denial attribution (the stoa discipline).
         let issuer_claim = header
             .envelope
             .as_ref()
@@ -298,7 +298,7 @@ impl InferenceHandler for KernelInferenceHandler {
                     .await;
             }
         }
-        // Request-shape parses (the a2a on_behalf_of discipline: a
+        // Request-shape parses (the stoa on_behalf_of discipline: a
         // well-behaved requester always writes valid values; anything else
         // is a malformed request).
         let flavor = match header.flavor.as_str() {
@@ -355,7 +355,7 @@ impl InferenceHandler for KernelInferenceHandler {
             model_patterns: vec![target.pool.model_variant_id.clone()],
         };
         if let Err(reason) =
-            proxenos_kernel::a2a::enforce_envelope_grant(verified.grant_payload(), &required)
+            proxenos_kernel::stoa::enforce_envelope_grant(verified.grant_payload(), &required)
         {
             return self.deny(peer, verified.issuer_device_uuid(), reason).await;
         }
@@ -400,7 +400,7 @@ impl InferenceHandler for KernelInferenceHandler {
         };
 
         // The serving record — fail-closed BEFORE the response header
-        // crosses (the a2a idiom: a chain that cannot record the crossing
+        // crosses (the stoa idiom: a chain that cannot record the crossing
         // does not serve it). Dropping `reply` on failure aborts the
         // upstream via the in-flight guard.
         if let Err(e) = self
@@ -708,7 +708,7 @@ mod tests {
             lan_discovery: false,
             loopback_only: true,
             events: None,
-            a2a_handler: None,
+            stoa_handler: None,
             advertise_inference: serve_inference,
             inference_handler: serve_inference.then(|| {
                 Arc::new(KernelInferenceHandler::new(endpoint.clone(), local_id))
@@ -716,7 +716,7 @@ mod tests {
             }),
             ssh_handler: None,
             // gortyn/4.1: `None` IS the inertness claim.
-            agent_handler: None,
+            ssh_agent_handler: None,
             serve_coordinator: false,
             authorized: None,
         };
@@ -1262,7 +1262,7 @@ mod tests {
                 ))
                 .await;
         assert!(
-            matches!(&got, Err(A2aCallError::Refused(r)) if r == "insufficient_grant"),
+            matches!(&got, Err(MeshCallError::Refused(r)) if r == "insufficient_grant"),
             "PoolManage wrap must refuse the inference gate: {got:?}"
         );
 
@@ -1278,7 +1278,7 @@ mod tests {
                     false,
                 ))
                 .await;
-        assert!(matches!(&got, Err(A2aCallError::Refused(r)) if r == "insufficient_grant"));
+        assert!(matches!(&got, Err(MeshCallError::Refused(r)) if r == "insufficient_grant"));
 
         // unknown_pool.
         let got =
@@ -1290,7 +1290,7 @@ mod tests {
                     false,
                 ))
                 .await;
-        assert!(matches!(&got, Err(A2aCallError::Refused(r)) if r == "unknown_pool"));
+        assert!(matches!(&got, Err(MeshCallError::Refused(r)) if r == "unknown_pool"));
 
         // not_routable.
         let got =
@@ -1302,7 +1302,7 @@ mod tests {
                     false,
                 ))
                 .await;
-        assert!(matches!(&got, Err(A2aCallError::Refused(r)) if r == "not_routable"));
+        assert!(matches!(&got, Err(MeshCallError::Refused(r)) if r == "not_routable"));
 
         // hosted_excluded.
         let got =
@@ -1314,7 +1314,7 @@ mod tests {
                     false,
                 ))
                 .await;
-        assert!(matches!(&got, Err(A2aCallError::Refused(r)) if r == "hosted_excluded"));
+        assert!(matches!(&got, Err(MeshCallError::Refused(r)) if r == "hosted_excluded"));
 
         // saturated: budget 1 + one parked flight on the SERVING seat.
         f.b.router_state.set_in_flight(sat_backend, 1);
@@ -1327,7 +1327,7 @@ mod tests {
                     false,
                 ))
                 .await;
-        assert!(matches!(&got, Err(A2aCallError::Refused(r)) if r == "saturated"));
+        assert!(matches!(&got, Err(MeshCallError::Refused(r)) if r == "saturated"));
         f.b.router_state.set_in_flight(sat_backend, 0);
 
         // budget == 0 NEVER fast-rejects: a preposterous in-flight count
@@ -1641,7 +1641,7 @@ mod tests {
                 ))
                 .await;
         assert!(
-            matches!(&got, Err(A2aCallError::Unreachable(_))),
+            matches!(&got, Err(MeshCallError::Unreachable(_))),
             "a revoked peer must not redial: {got:?}"
         );
         // The swept connection is gone from both registries, and the

@@ -12,13 +12,13 @@
 > **Related:** [gortyn/phase-4 PRD](../prds/gortyn/phase-4-mesh-agent-forwarding.md)
 > (decision 7, the sweep's agent clause), `crates/proxenos-mesh/src/supervisor.rs`
 > (`agent_coverage_close`, `sweep`, `recheck_agent_conn`),
-> `crates/proxenos-daemon/src/mesh_agent.rs` (`KernelAgentHandler::retains_key`).
+> `crates/proxenos-daemon/src/mesh_ssh_agent.rs` (`KernelSshAgentHandler::retains_key`).
 
 ## What is repeated
 
 `agent_coverage_close` asks `served_keys.iter().any(|k| !h.retains_key(peer,
 set, k))` for every serving agent connection on every sweep, and on the
-record-time re-check. `KernelAgentHandler::retains_key` resolves the peer to
+record-time re-check. `KernelSshAgentHandler::retains_key` resolves the peer to
 its requester (a membership and cert-expiry read) and then calls
 `covered_signing_keys_against` for that requester, which walks the grant set's
 signing records, only to test one fingerprint against the result. A

@@ -31,6 +31,11 @@
 > **Version:** NO bump during the phase (bump-at-close only). Close version:
 > **`0.14.0`** — the next `0.x` minor (`docs/versioning.md`; the row is
 > pre-written marked PLANNED; the close drops the marker).
+>
+> **Note (2026-11-26):** the fleet operations this phase built on
+> `proxenos/a2a/1` (and its `a2a` service string and `mesh.a2a_*` audit kinds)
+> moved to `proxenos/stoa/1`, `stoa` and `mesh.stoa_*` at release-readiness
+> t13/104. This record is left as written.
 
 ## Phase summary
 

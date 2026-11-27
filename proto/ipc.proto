@@ -99,7 +99,7 @@ message ClientFrame {
     // ---- byzantion/3.2 (the mesh ingress — cross-node audit read) ----
     // The outbound arm: session-gated on HOLDING SystemMetadata (the grant
     // the envelope wraps — you cannot delegate what you do not hold), then
-    // a daemon-internal envelope mint + the a2a dial. No raw mint-envelope
+    // a daemon-internal envelope mint + the stoa dial. No raw mint-envelope
     // RPC exists (a recorded non-goal); minting happens only at the point
     // of this call.
     QueryPeerAuditLogRequest query_peer_audit = 96;
@@ -121,7 +121,7 @@ message ClientFrame {
     // `GrantObserve` is the recorded org-tier split, with two triggers; see the
     // handler doc. Deliberately UNNUMBERED there — naming a capability tag this
     // read does not mint would hold a slot nothing has reserved. LOCAL ONLY:
-    // absent from the a2a vocabulary, because the same-grant rule there would
+    // absent from the stoa vocabulary, because the same-grant rule there would
     // hand every peer holding a query_audit envelope this seat's whole binding
     // graph with no new authorization decision anywhere.
     QueryInstalledGrantsRequest query_installed_grants = 99;
@@ -135,7 +135,7 @@ message ClientFrame {
     // admission authority lives on the TARGET (its ssh-admission grant).
     SshDialRequest ssh_dial = 102;
     // The KnownHostsCommand read: the pinned sshd host keys for ONE seat.
-    // SystemMetadata-gated, LOCAL (the tag-99 rule: absent from the a2a
+    // SystemMetadata-gated, LOCAL (the tag-99 rule: absent from the stoa
     // vocabulary), RAM+file only, never a dial.
     SshKnownHostsRequest ssh_known_hosts = 103;
     // ---- release-readiness T13 (0268: in-place recipe update) ----
