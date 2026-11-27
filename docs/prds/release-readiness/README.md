@@ -5677,16 +5677,18 @@ the item below is indexed by `results/T13u.jsonl`, registered in
 `results/transcripts/T13u/evidence/verdicts.jsonl`. Branch `fix/seat-refusal` from main 0656bc33,
 PR #880. Every leg ran on mac-dev (macOS 27.2.1, arm64; panoptest 0.6.0-dev): the splices at
 daaca000, a measurement commit of e414e9e1's tree, and at 11f2ae35, one of
-0e1571d1's; the repeat runs at 5242e402; the first review round's runs at 5c6246df; and the runs
-never committed where `results/transcripts/T13u/README.txt` says, each one's saved output there.
-The commits after 5242e402 up to this record's rev add this block, its transcripts, the
-fragment's rows, the corrections to owed t8/13 and t8/17 and the dated note on owed t8/11 that
-the sweep below names, the record's first build (00bb3ef1), the corrections from this record's
-pass, and the first review round's commits, 1ede421a to bfbbe035. Outside `docs/` and
-`changelog.d/` they change four files: `crates/proxenos-agora/README.md` (7255a5d0),
-`.claude/rules/mesh.md` (7d83d1a1), `crates/proxenos-agora/tests/coord/nonmember_candidates.rs`,
-whose tests 1ede421a, ebc238aa and 1943abe7 change (the first review round's proofs below) and
-whose module doc comment 5c6246df changes, and `crates/proxenos-mesh/src/supervisor.rs`, where
+0e1571d1's; the repeat runs at 5242e402; the first review round's runs at 5c6246df; the delta
+review's runs at 92d306ed; and the runs never committed where
+`results/transcripts/T13u/README.txt` says, each one's saved output there. The commits after
+5242e402 up to this record's rev add this block, its transcripts, the fragment's rows, the
+corrections to owed t8/13 and t8/17 and the dated note on owed t8/11 that the sweep below names,
+the record's first build (00bb3ef1), the corrections from this record's pass, the first review
+round's commits, 1ede421a to b205380a, and the delta review's, 92d306ed and this record's rev.
+Outside `docs/` and `changelog.d/` they change four files: `crates/proxenos-agora/README.md`
+(7255a5d0), `.claude/rules/mesh.md` (7d83d1a1),
+`crates/proxenos-agora/tests/coord/nonmember_candidates.rs`, whose tests 1ede421a, ebc238aa,
+1943abe7 and 92d306ed change (the review rounds' proofs below) and whose module doc comment
+5c6246df and this record's rev change, and `crates/proxenos-mesh/src/supervisor.rs`, where
 5c6246df changes a doc comment.)*
 
 - **owed/release-readiness/t8/11 — A seat leaves a relay-carried dial from a non-member
@@ -5709,9 +5711,9 @@ whose module doc comment 5c6246df changes, and `crates/proxenos-mesh/src/supervi
     grade confirmed, rr-arb176-answered-1). A member's relay dial to a seat that has not yet
     installed the membership that adds it is also left unanswered: within that dial a later
     retransmit connects (the probe's C8 lines, measured with a raw iroh 1.5.0 seat, not proxd), and
-    past it the member waits out its redial backoff. The early check's table has no custom-transport
-    row, since iroh 1.5.0 does not re-export `iroh_base::CustomAddr`. The fix and its test are one
-    commit, since the old relay arm cannot pass with the fix in place.
+    past it the member waits out its redial backoff: owed t8/18. The early check's table has no
+    custom-transport row, since iroh 1.5.0 does not re-export `iroh_base::CustomAddr`. The fix and
+    its test are one commit, since the old relay arm cannot pass with the fix in place.
   - **The pins, both ways** (panoptest `discriminate-package`, features `mesh`; splices
     `transcripts/T13u/splice-*.patch`, their failing excerpts in
     `transcripts/T13u/splice-failures.txt`), at daaca000:
@@ -5835,6 +5837,21 @@ whose module doc comment 5c6246df changes, and `crates/proxenos-mesh/src/supervi
       `review1/batch-5c6246df.log`): all ten dials refused with code 1 after the dialer's handshake,
       3 ADD_ADDRESS frames each, the seat advertising loopback 1, public 2 and other non-global 0 at
       every dial under the corrected classifier.
+  - **The delta review's proofs** (panoptest `discriminate-package`, features `mesh`), at
+    92d306ed, on a clean tree dirty only by each splice; each splice landed with no offset and its
+    spliced file's sha256 equal to the one `strict_apply.py` computed first (the splices and the
+    batch log in `transcripts/T13u/delta1/`):
+    - S-k1 to S-k7, each arm that 92d306ed added to `class_of` removed in turn (IPv4
+      192.88.99.2/32; IPv6 ::/96, 64:ff9b:1::/48, 100:0:0:1::/64, 2001::/23, 3fff::/20 and
+      5f00::/16), on `class_of_sorts_special_purpose_ranges_out_of_public`:
+      `20261127-055853Z-21781-000000`, `20261127-055855Z-21914-000000`,
+      `20261127-055858Z-22067-000000`, `20261127-055901Z-22232-000000`,
+      `20261127-055903Z-22383-000000`, `20261127-055906Z-22540-000000` and
+      `20261127-055908Z-22692-000000` MET, 1 selected / 1 failed each;
+    - the control, unspliced, `20261127-055848Z-21622-000000` VIOLATED, 1 selected / 1 passed;
+    - P3 once more with its prints shown (`delta1/batch-92d306ed.log`): all ten dials refused after
+      the dialer's handshake, the seat advertising loopback 1, public 2 and other non-global 0 at
+      every dial under that classifier.
   - **Gates:** `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED on each commit's tree,
     1aed0534 (e414e9e1), 2adc82a9 (0e1571d1) and 5b9a5fed (5242e402), each read from the index
     of a clean worktree; and the pre-push hook's `scripts/gate.sh win` PASSED at the pushes of
@@ -5844,7 +5861,11 @@ whose module doc comment 5c6246df changes, and `crates/proxenos-mesh/src/supervi
     (7d83d1a1) and 42ee704b (bfbbe035), each read with `git write-tree` from a worktree whose
     unstaged bytes and untracked files read 0 before and after the run (the first two in
     seat-refusal-m150, at its measurement commits 3ca86581 and a7de2e5f of those trees); and the
-    pre-push hook's `scripts/gate.sh win` PASSED at the push of bfbbe035.
+    pre-push hook's `scripts/gate.sh win` PASSED at the push of bfbbe035. After it,
+    `scripts/gate.sh fast` PASSED on trees 084cdbb3 (6ec1d5dc), 11c65c97 (1a5bfb2e) and 30507f1d
+    (b205380a), and for the delta review `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED
+    on tree 47e161bf (92d306ed), each read the same way; and the pre-push hook's evidence check
+    passed at the push of 1a5bfb2e.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

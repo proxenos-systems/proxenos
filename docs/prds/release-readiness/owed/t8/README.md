@@ -37,7 +37,7 @@
 
 **[17](./17-a-loopback-only-mesh-bind-leaves-its-ipv6-socket-on-every-interface.md)** A `loopback_only` mesh bind leaves its IPv6 socket on every interface — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t8/18: unfiled -->
+**[18](./18-a-new-members-relay-dial-to-a-seat-that-has-not-yet-installed-it-goes-unanswered.md)** A new member's relay dial to a seat that has not yet installed it goes unanswered — Owed · defect · minor · later-phase.
 
 <!-- owed/release-readiness/t8/19: unfiled -->
 

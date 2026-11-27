@@ -31,7 +31,9 @@
 //!
 //! - The relay non-member arm pins that the relay-carried leak is closed:
 //!   every one of ten concurrent relay-only dials is still pending at the
-//!   test's deadline, with no connection and no answer.
+//!   test's deadline, with no connection and no answer. Then a member dials
+//!   the seat through the same rig's relay and must connect, so the ten
+//!   timeouts are the seat's silence, not a broken rig.
 //! - The direct non-member arm pins that the direct-dial leak still EXISTS
 //!   (t8/13): every dial ends with the admission refusal (code 1), either
 //!   after the dialer's own handshake completed or during it (the seat's

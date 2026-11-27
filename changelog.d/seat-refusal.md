@@ -11,4 +11,4 @@ section: Security
   seat that has not yet installed the membership that adds it is also left
   unanswered: within the same dial a later retransmit can connect, and past it the
   dialer waits out its redial backoff, where it used to be refused and redial
-  at once.
+  at once (owed t8/18).

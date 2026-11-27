@@ -1,15 +1,16 @@
 T13u transcripts: the saved output of every run record T13u cites that is not a panoptest run, and
 the splice patches its panoptest runs applied, from mac-dev (arm64, macOS 27.2.1), 2026-11-26. In
-six files, hostif-run.log (lines 3-8), measure-ignore-timeout-150.log (line 2),
+seven files, hostif-run.log (lines 3-8), measure-ignore-timeout-150.log (line 2),
 probe-ignore-150.log (line 2), probe-ignore-150-attempt1-wrongpath.log (lines 2-3),
-run-p1p3-30.sh.txt (line 4) and probe-ignore-150-build.log (lines 18-20, 25-27 and 128), the home
-directory's prefix is shortened to `~` by one scripted substitution of that exact prefix, and
-nothing else is changed. For each of the six, the original's sha256 and the copy's are given
+run-p1p3-30.sh.txt (line 4), probe-ignore-150-build.log (lines 18-20, 25-27 and 128) and
+delta1/batch-92d306ed.log (lines 2-9), the home directory's prefix is shortened to `~` by one
+scripted substitution of that exact prefix, and nothing else is changed. For each of the seven,
+the original's sha256 and the copy's are given
 below; the originals are kept outside the repository with those hashes. A source file is renamed
 with a .txt suffix so that no build or licence check reads it as code. Nothing here was committed
 to a branch before this record.
 
-The six shortened copies, original sha256 then committed copy's:
+The seven shortened copies, original sha256 then committed copy's:
 - hostif-run.log: 739b0d5fc0a5c61b15d1d4cbb6b7285968dcd80efa15580f252561133c3e3deb,
   d3bfcc7eddbdbd0c4780db451489c4194a46cb1a708a41e9ce44ef6e8dd7c180
 - measure-ignore-timeout-150.log: 1284bbe6d761f16589912c910cdd092edc92b35b895673f97699befeaa2b1de6,
@@ -23,6 +24,8 @@ The six shortened copies, original sha256 then committed copy's:
   51ff1e9a728444ed9ea7fbf97e1a2d2c75fd700b6afc996807c5f12e09f30e7c
 - probe-ignore-150-build.log: 00ac3153b33c9a9c2908758ec85987e907ec93514a081ca7526a6fadcf32795d,
   5ce002da16b21ae18b6d92dc4d9dc27020ff3d8ca86c5f40e47ddeaacf0ec08b
+- delta1/batch-92d306ed.log: 0c83b85efd7274ba6515f0baeb3955a29d80ecbbadad92af77a3931c8669d0cf,
+  f617fe2fed8c83a2c9b0760888dc70634338899b10b1db1fd49120db8a1223a3
 
 The hashes a log's own header names (an instrument's, a patch's, a binary's) are of the
 originals, which those lines' paths named.
@@ -104,7 +107,10 @@ copy):
 - batch-5c6246df.log: the round's proof batch at 5c6246df, on a clean tree: the re-cuts, then each
   splice's landing check (the spliced file's sha256 against strict_apply.py's, and git apply's
   remark), each panoptest run's verdict and id, the control, and P3's nextest print run. Its first
-  lines record a move of four earlier re-cut files out of the way, nothing deleted.
+  lines record a move of four earlier re-cut files out of the way, nothing deleted. Its re-cut
+  heading names rr-880-recut-splices-2, which rr-880-recut-splices-4 superseded; the script that
+  printed it, run-batch-final-v2.sh, runs recut-v3.py (its line 22), and the log's re-cut lines
+  ("@@ numbers shifted") are recut-v3.py's.
 - splice-Sj1-relay-not-served.patch, splice-Sh1-stream-ends.patch, splice-Sh2-stream-errs.patch,
   splice-Si1-v4-arm-dropped.patch and splice-Si2-v6-arm-dropped.patch: the round's frozen splices,
   made with Python's difflib against the fixes on 5642255b.
@@ -115,4 +121,19 @@ copy):
 - strict_apply.py.txt (81cb353f…) and recut-v3.py.txt (72fa3fd3…): the landing check's applier and
   the re-cut tool. The two shell scripts that drove them, run-splice-v2.sh (26f2a376…) and
   run-batch-final-v2.sh (b0223f34…), name this machine's paths and are kept outside the repository
-  with those hashes.
+  with those hashes. strict_apply.py splits lines with Python's str.splitlines, which also splits
+  at \x0b, \x0c, \x1c to \x1e, \x85, U+2028 and U+2029, where git splits at \n only. No file a
+  splice here or in delta1/ changed holds any of those characters at the commit it was spliced at
+  (nonmember_candidates.rs and transport.rs at 5c6246df, nonmember_candidates.rs at 92d306ed): in
+  each, the splitlines count equals the \n count.
+
+The delta review (in delta1/, added after the record's second build):
+- batch-92d306ed.log (original 0c83b85e…, shortened above): the review's proof batch at 92d306ed,
+  on a clean tree: the hash check of its frozen predictions and splices, each splice's landing
+  check (the spliced file's sha256 against strict_apply.py's, and git apply's remark), each
+  panoptest run's verdict and id, the control, and P3's nextest print run.
+- splice-Sk1-v4-6a44-arm-dropped.patch to splice-Sk7-v6-srv6-arm-dropped.patch: one splice per
+  arm that 92d306ed added to class_of, each that arm removed, made against 92d306ed's file. The
+  script that ran them, run-d7-batch.sh (0c27ecf0…), names this machine's paths and is kept
+  outside the repository with that hash; it called review1/'s strict_apply.py (the same 81cb353f…)
+  through run-splice-v2.sh (26f2a376…).
