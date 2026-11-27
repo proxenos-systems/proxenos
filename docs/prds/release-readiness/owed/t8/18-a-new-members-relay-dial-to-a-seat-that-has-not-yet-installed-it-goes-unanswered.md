@@ -3,7 +3,7 @@
 > **Kind:** defect
 > **Severity:** minor
 > **Owed-because:** later-phase
-> **Filed:** 2026-11-26 — the seat-refusal lane, from #880's delta review
+> **Filed:** 2026-11-27 — the seat-refusal lane, from #880's delta review
 > **Blocking:** None (rr-arb185-answered-1).
 
 A seat leaves a relay-carried dial from a non-member unanswered, before the handshake (owed
