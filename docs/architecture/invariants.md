@@ -5129,7 +5129,11 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   verified snapshot — there is **no exempt path and no universal key** (the
   boot-seeded operator slot is a membership *bootstrap*, still voucher-gated).
   QUIC address discovery is not admission: it is served to any prober with no
-  voucher and no membership, and it admits nobody to the relay. A
+  voucher and no membership, and it admits nobody to the relay. Nor is the
+  snapshot door, where a relay runs one: within its connection bounds (below), it
+  completes a handshake with an endpoint of any id and reads one submission from
+  it before any voucher or membership check, and it admits nobody to the relay
+  either. A
   `MeshSlot` IS a per-root `AgoraState`, so a slot installs only against ITS OWN
   pinned root — a mesh-A snapshot can never install into slot B (verify-on-ingest
   is the isolation fence; registry routing is a convenience). Two bounded per-slot
@@ -5143,7 +5147,32 @@ zero-knowledge boundary the Licensing & contribution open/closed line above fall
   the sweep disconnects a slot's connections once `now > horizon +
   sweep_slack_secs`, `entitlement_disconnect`). `get_or_create` is
   **purchase-gated** — only the voucher-verified path (or the boot seed) mints a
-  slot, the coordinator only ever fills an existing one. ONE unified sweep, run on
+  slot, the coordinator only ever fills an existing one.
+  Every intake of a slot's install gate (the boot seed, re-evaluation, a member's
+  publish and the snapshot door) takes its final decision as ONE step at the slot's
+  one entrance, serialized with installs, re-evaluation and slot pruning; pruning
+  detaches a slot only under that step's lock, and the epoch floor is read and
+  raised inside it. A member's publish commits only into a slot still registered at
+  that step, and may still fill an empty one during its warming window. A hosted
+  relay may also run the **snapshot door** (ADR 0028's door amendment): a second
+  endpoint, under its own key and a member of no mesh, that admits NOBODY. A paid
+  voucher plus a root-signed, strictly newer snapshot that names the
+  handshake-proven submitter in the exact verified set committed installs through
+  that same step, only into a slot still registered AND FILLED, under the current
+  epoch/floor checks. The door never creates or fills a slot and never serves a
+  read. It has two answers, "installed" and "already current", each only to a
+  submitter the corresponding verified set names; equality is checked over one
+  coherent installed state. EVERY refusal is one identical answer, an equal or older
+  epoch included. It checks the root's signature alone, then the epoch, before any
+  certificate, and charges nothing per root. Before any handshake, the box's door
+  endpoint caps live connections per validated source address, and so does its
+  coordinator endpoint when its own key sets a share (off by default), keeping
+  nothing after they close; the cap is a relay setting of its own, with its
+  own off. The relay's own refusal state is counts only; with the opt-in event
+  file on, a refusal's event names the endpoint and the slot, never an address, a
+  record like a debug line. Transport state and the standing epoch floors are
+  separate RAM state, with retention stated in the ADR.
+  ONE unified sweep, run on
   every install (via a wake `Notify`) AND the periodic tick, with precedence
   **entitlement-expiry > warming > membership**; dead slots are pruned on the tick
   (the boot slot never). The deny grammar is parsing-stable — `entitlement:

@@ -1,5 +1,7 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-arb172-answered-1 | 2026-11-26 | Operator: approved by name the reworded sentences of the relay door's invariant and ADR amendment, included the cap sentence on a share turned on by a re-read, kept the rules headline as held, and set owed t9/96 to gate nothing. [§](#rr-arb172-answered-1--the-door-texts-approved-by-name) |
+| rr-arb171-answered-1 | 2026-11-26 | Operator, choosing the option the arbiter recommended: the relay door's normative texts land with their open items stated and named as owed, rather than waiting on the measurements; the door's computed default share is recorded with its basis, the text no longer says the door's numbers were measured at the build, and the coordinator's default stays off; the PR merges after its outside review round and the security review of the relay door. [§](#rr-arb171-answered-1--the-held-texts-land-with-their-open-items-named-as-owed) |
 | rr-arb170-answered-1 | 2026-11-26 | Operator: the door's refusal event keeps the refused endpoint's id; the relay door's held texts are reworded to match, saying the relay's own refusal state is counts only, and that with the opt-in event file on a refusal's event names the endpoint and the slot, never an address. [§](#rr-arb170-answered-1--the-doors-refusal-event-keeps-the-endpoint) |
 | rr-join-r2b-local1-triage-1 | 2026-11-26 | Spent. Arbiter: triaged the relay door branch's first local review round: the reclaim mark's fix (an intake refuses only on a slot still due for reclaim), the decode count and three doc fixes are built; the runtime-worker finding is declined there and filed as owed t9/95 for both intakes, minor and not a release gate by default; the cap's count after it is turned on is stated in code docs only; the event-record finding went to the operator (rr-arb170-answered-1). |
 | rr-join-r2b-replan2-1 | 2026-11-26 | Arbiter: the relay door's branch takes main by merge commits, now and again as the cert-lapse warning, seat-refusal and stoa changes land; the record section that conflicts with main keeps both sides, the door's block in close-date order. [§](#rr-join-r2b-replan2-1--the-door-branch-takes-main-by-merge-commits) |
@@ -23,6 +25,27 @@
 | rr-door-cap-setting-1 | 2026-11-17 | Operator: the per-source cap is a relay setting of its own, separate from the door's table, with its own off, changeable without a new build. [§](#rr-door-cap-setting-1--the-per-source-cap-is-its-own-relay-setting) |
 | rr-door-approve-1 | 2026-11-17 | Operator: the join ceremony's relay door (plan 2) is approved as behaviour in form 2b, the door under its own key. [§](#rr-door-approve-1--the-relay-door-approved-as-behaviour-form-2b) |
 
+
+
+### rr-arb172-answered-1 — the door texts approved by name
+
+- **Date:** 2026-11-26
+- **Decided by:** operator
+- **Status:** in force
+- **Question:** The relay door's held texts are put to the operator by name: the reworded sentences of the invariants entry and of ADR 0028's door amendment, an optional sentence on a cap turned on by a re-read, an optional change to the mesh rules headline, and owed t9/96's gate.
+- **Decision:** The reworded sentences are approved by name as shown. The cap sentence is included in rule 7. The rules headline is kept as held. Owed t9/96 gates nothing. This answer is not a word to push.
+- **Why:** The operator picked the recommended option for three of the four and gave no reason of their own for any.
+- **Supersedes:** none
+
+### rr-arb171-answered-1 — the held texts land with their open items named as owed
+
+- **Date:** 2026-11-26
+- **Decided by:** operator, choosing the option the arbiter recommended
+- **Status:** in force
+- **Question:** The relay door's held texts still have open items: the debug lines' route and retention, the held-memory bound, the coordinator's default, and numbers that were not measured. Do they wait for the measurements or land as they stand, and when does the PR merge?
+- **Decision:** They land with each open item stated and naming the owed item that closes it, rather than waiting on the measurements. The door's default share of 4 is recorded with its computed basis. The text no longer says the door's numbers were measured at the build. The coordinator's default stays off. The PR merges after its outside review round and the security review of the relay door. The option named two new owed items gating the door's being turned on at a relay. The arbiter then found both steps already owed under t9/66 and t9/43, which gate the release, filed no new item for them, and told the operator. One new item, t9/96, covers the door's four bounds. No fleet run is authorized by this answer, and no text is approved by name by it.
+- **Why:** The operator picked the recommended option and gave no reason of their own. The reason shown with it: the door serves nowhere yet, so what the measurements guard starts when a relay turns it on.
+- **Supersedes:** none
 
 ### rr-arb170-answered-1 — the door's refusal event keeps the endpoint
 

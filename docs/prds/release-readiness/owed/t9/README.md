@@ -194,7 +194,7 @@
 
 **[95](./95-a-hosted-slot-s-install-decisions-run-on-the-relay-s-runtime-workers.md)** A hosted slot's install decisions run on the relay's runtime workers — Owed · hardening · minor · cost.
 
-<!-- owed/release-readiness/t9/96: unfiled -->
+**[96](./96-the-relay-door-s-four-bounds-have-no-measured-basis.md)** The relay door's four bounds have no measured basis — Owed · hardening · later-phase.
 
 <!-- owed/release-readiness/t9/97: unfiled -->
 
