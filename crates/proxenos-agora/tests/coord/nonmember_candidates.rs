@@ -287,7 +287,9 @@ async fn an_admitted_direct_dialer_counts_the_seats_candidate_frames() {
 
 /// The relay-carried leak is closed: a non-member's relay dial is never
 /// answered, so it is still pending at the deadline (the dialer's own idle
-/// timeout is longer). The ten dials run at once.
+/// timeout is longer). The ten dials run at once. Then a member dials the seat
+/// through the same rig's relay and must connect: the relay forwards to the
+/// seat, so the ten timeouts are the seat's silence, not a broken rig.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_relay_dialer_the_seat_does_not_admit_is_left_unanswered() {
     let rig = rig().await;
@@ -315,7 +317,14 @@ async fn a_relay_dialer_the_seat_does_not_admit_is_left_unanswered() {
             ),
         }
     }
-    eprintln!("relay non-member dials: {REFUSED_DIALS} of {REFUSED_DIALS} pending at the deadline");
+    let member = relay_only_endpoint(0x52, &rig.url).await;
+    tokio::time::timeout(PATIENCE, member.connect(rig.via_relay(), SEAT_ALPN))
+        .await
+        .expect("a member's dial through the rig's relay did not connect in time, so the timeouts prove nothing")
+        .expect("a member's dial through the rig's relay failed, so the timeouts prove nothing");
+    eprintln!(
+        "relay non-member dials: {REFUSED_DIALS} of {REFUSED_DIALS} pending at the deadline; the relay member connected"
+    );
 }
 
 /// The direct-dial remainder (t8/13): each non-member is refused with code 1,
