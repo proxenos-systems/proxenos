@@ -352,6 +352,9 @@ Its firewall admits tcp/22, tcp/443 and the `http_bind` port. Create user
 
 ### B0b. A second IP on fsn1 (the alternative)
 
+**Not for the beta:** every beta relay runs in a US region, and no beta host
+is built in fsn1 (PRD DIST-2; rr-w2-rehearsal-region-1).
+
 Attach a second public IPv4 to fsn1 and configure it on the interface. Then
 narrow PRODUCTION's binds to the primary address. That is a production edit
 and restart, so stage its rollback first:
