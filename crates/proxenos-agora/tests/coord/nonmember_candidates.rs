@@ -399,7 +399,17 @@ async fn probe_answers(rig: &Rig, packet: &[u8]) -> Vec<Vec<u8>> {
         .expect("the relay takes the datagram");
     let mut answers = Vec::new();
     let deadline = tokio::time::Instant::now() + PROBE_WINDOW;
-    while let Ok(Some(Ok(msg))) = tokio::time::timeout_at(deadline, prober.next()).await {
+    // Only the window's end stops the listening quietly: a stream that ends or
+    // errs is a broken relay connection, and silence from it would mean nothing.
+    loop {
+        let msg = match tokio::time::timeout_at(deadline, prober.next()).await {
+            Err(_window_over) => break,
+            Ok(Some(Ok(msg))) => msg,
+            Ok(Some(Err(err))) => {
+                panic!("the prober's relay connection broke ({err}); silence would mean nothing")
+            }
+            Ok(None) => panic!("the prober's relay connection ended; silence would mean nothing"),
+        };
         if let RelayToClientMsg::Datagrams {
             remote_endpoint_id,
             datagrams,
