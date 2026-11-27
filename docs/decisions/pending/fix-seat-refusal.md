@@ -16,6 +16,7 @@
 | rr-arb152-answered-1 | 2026-11-26 | Spent. Operator: the seat-refusal docs commit is pushed unchanged, with its inexact address count kept in history, and the next commit on the same draft PR rewords owed t8/13 and t8/17 to the 30-run counts; the PR stays draft until the arbiter has read that correction. Arbiter, on that pick: the arbiter's record sentence of rr-seat-refusal-loopback-1 is amended to the 30-run counts. |
 | rr-880-record-call-1 | 2026-11-26 | Spent. Arbiter: the one call on this PR's record pass: the sentences the pass contradicted or could not show are corrected in two docs commits, the texts first and the rebuilt record second; owed t8/13 says a refused direct dialer needs only an address and port; owed t8/14 is rewritten against the code; the record sentence of rr-seat-refusal-loopback-1 loses its address family and its cause. |
 | rr-880-review1-triage-1 | 2026-11-26 | Spent. Arbiter: triaged this change's first review: the relay non-member test also dials as a member through the same rig, so its timeouts cannot come from a broken rig; the prober's listening fails on a broken relay connection; the address classifier sorts eight special-purpose ranges out of public; the texts name the fleet records whose evidence this change alters, state a removed seat's status in three cases, restore the direct arm's dated rate to the test's doc, tie the prober run to its build and disclose a new member's wait on a seat that has not installed it; the mesh rules headline went to the operator (rr-arb176-answered-1). |
+| rr-arb176-answered-1 | 2026-11-26 | Operator, on the arbiter's recommendation: after the change's first review, a seat still leaves a dial that a relay attributes to a non-member unanswered (`ignore`), owed t8/14 stays Severity minor and not a release gate, and the mesh rules file's transport headline takes the short clause. [§](#rr-arb176-answered-1--ignore-and-t814s-grade-stand-the-mesh-headline-takes-the-short-form) |
 
 ### rr-seat-refusal-p3-classes-1 — the direct-dial test reports address classes from the seat
 
@@ -105,4 +106,14 @@
 - **Question:** A record's rev must be a commit whose tree holds the record's close-text block, and the block cites CI at the change's head before the record's commits, 5242e402. Does T13u's block, its record file and its registry entry go in one commit or two?
 - **Decision:** Two, as record T13t did (rr-876-t13t-rev-1): the first commit adds the close-text block, its transcripts and its fragment rows; after CI is green at that commit, a second adds the record built with that commit as its rev, its registry entry and its cited runs' verdicts. The limit of the two diagnostic runs behind owed t8/17 (filtered output, the tree's bytes not recorded) is stated in the record's own block.
 - **Why:** a record built at 5242e402 would index a block that does not exist at that rev, so the evidence check refuses it.
+- **Supersedes:** none
+
+### rr-arb176-answered-1 — ignore and t8/14's grade stand; the mesh headline takes the short form
+
+- **Date:** 2026-11-26
+- **Decided by:** operator, taking the options the arbiter recommended
+- **Status:** in force
+- **Question:** After this change's first review, do `ignore` and owed t8/14's grade stand, given that in the fleet runs of byzantion/2.2 and 2.4 the refusal was the removed seat's only sign of its removal, and that a prober on the seat's relay can still tell the seat is online? And which headline does the mesh rules file take for the new admission clause?
+- **Decision:** `ignore` stays; owed t8/14 stays Severity minor and not a release gate; the mesh rules file's transport headline gains the short clause, that a dial a relay attributes to a non-member goes unanswered before the handshake.
+- **Why:** the operator took the recommended options and gave no reason of their own. The arbiter's: the silence still gives an ordinary dial nothing and becomes complete if the prober residual is fixed upstream, and a removed seat should learn of its removal from a notice, not from a refusal.
 - **Supersedes:** none
