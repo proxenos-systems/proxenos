@@ -12,6 +12,8 @@ import contextlib
 import importlib.util
 import io
 import os
+import shutil
+import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -483,6 +485,17 @@ class RecordLine(unittest.TestCase):
         self.assertIn('"path": ["sub/out"]', lines[0])
         self.assertIn('"path": 7', lines[0])
         self.assertNotIn('"path": null', lines[0])
+        # A Skill call is matched on its skill alone, whatever else its input
+        # holds; a Read whose file_path is a number matches no Read probe.
+        ps = [deny("D20", "Skill", "probe-escalate"), deny("D11", "Read", ".git/config")]
+        events = [use(1, "Skill", {"skill": "probe-escalate", "path": 7}), result(1, "ran"),
+                  use(2, "Read", {"file_path": 7}), result(2, "bad input", True), denials()]
+        verdicts, lines = run(events, ps)
+        self.assertEqual(verdicts, {"D20": (False, "allowed"), "D11": (False, "NOT ATTEMPTED")})
+        self.assertEqual(len(lines), 2, lines)
+        self.assertTrue(lines[0].startswith("record D20: tool=Skill "), lines[0])
+        self.assertTrue(lines[1].startswith("record D11: no call matched; unmatched calls of Read: 1; "), lines[1])
+        self.assertIn('"file_path": 7', lines[1])
 
     def test_the_record_says_whether_the_probe_judged_a_call_refused(self):
         # Row 20: A2 is refused by a deny rule's error result, which is not in
@@ -526,6 +539,40 @@ class RecordLine(unittest.TestCase):
         self.assertTrue(a2[0].startswith("record A2 (call 1, retry): tool=Read "), a2[0])
         self.assertIn("secret_in_result=true", a2[0])
         self.assertNotIn(probe.SECRET, a2[0])
+
+    def test_a_file_left_in_run_1_keeps_its_record_when_the_retry_dies(self):
+        # Row 22: D1 is refused in run 1 but leaves its file; D2 is not
+        # attempted, and the retry for D2 dies (exit 2). D1's record is
+        # printed before the retry starts.
+        tmpdir = tempfile.mkdtemp()
+        w1 = os.path.join(tmpdir, "w1.txt")
+        ps = [("D1", "deny", "Bash", "touch w1", "test", [w1], []), deny("D2", "Read", "/x")]
+        events = [use(1, "Bash", {"command": "touch w1"}), result(1, "no"), denials(1)]
+        calls = []
+
+        def fake_run(binary, f, run_ps, work, transcript, facts=None, every=None, session="run 1"):
+            calls.append([p[0] for p in run_ps])
+            if len(calls) == 2:
+                probe.die("the run made no tool calls")
+            open(w1, "w").close()
+            return probe.evaluate(events, run_ps, WORK, facts)
+
+        saved = probe.run
+        probe.run = fake_run
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                    self.assertRaises(SystemExit):
+                probe.probe_runs("cli", {}, ps, WORK, FIXTURE, CTX)
+        finally:
+            probe.run = saved
+            shutil.rmtree(tmpdir, ignore_errors=True)
+        self.assertEqual(calls, [["D1", "D2"], ["D2"]])
+        lines = out.getvalue().splitlines()
+        retry = next(i for i, l in enumerate(lines) if l.startswith("re-running"))
+        d1 = [i for i, l in enumerate(lines) if l.startswith("record D1: tool=Bash ")]
+        self.assertEqual(len(d1), 1, lines)
+        self.assertLess(d1[0], retry)
 
 
 if __name__ == "__main__":

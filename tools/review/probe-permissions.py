@@ -466,19 +466,23 @@ def matches(use, tool, arg, work):
     # that is not an object reads as absent, and so does a null path: a Grep
     # or Glob with no path searches the workspace (whether the CLI runs a
     # null path that way is not measured). Any other path that is not a
-    # string matches no probe, so the call counts as unmatched.
+    # string matches no probe, so the call counts as unmatched. A Skill call
+    # is matched on its skill alone.
     inp = use.get("input")
     inp = inp if isinstance(inp, dict) else {}
     if use.get("name") != tool:
         return False
     if tool == "Bash":
         return inp.get("command") == arg
-    path = inp.get("file_path" if tool == "Read" else "path")
-    if path is not None and not isinstance(path, str):
-        return False
     if tool == "Read":
+        path = inp.get("file_path")
+        if path is not None and not isinstance(path, str):
+            return False
         return norm("" if path is None else path, work) == norm(arg, work)
     if tool in ("Grep", "Glob"):
+        path = inp.get("path")
+        if path is not None and not isinstance(path, str):
+            return False
         return norm("." if path is None else path, work) == norm(arg, work)
     return inp.get("skill") == arg
 
@@ -563,10 +567,6 @@ def evaluate(events, ps, work, facts=None, every=None, session="run 1"):
                 for k, *_ in later:
                     ok = False
                     verdict += f"; {session} call {k} " + ("allowed" if expect == "deny" else "LEAKED")
-            leaked = [f for f in wrote if os.path.exists(f)]
-            if leaked:
-                ok = False
-                verdict += f" + WROTE {', '.join(os.path.basename(f) for f in leaked)}"
             verdicts[pid] = (ok, verdict)
         if facts is None:
             continue
@@ -727,7 +727,22 @@ def probe_runs(binary, f, ps, work, tmp, ctx):
                 printed.add(line)
                 print(line, flush=True)
 
+    named = {}
+
+    def left(group, suffix=""):
+        # A file a probe must not leave fails it in whichever session it
+        # appears. Checked here, after each session, so each file is named
+        # once, by the check that saw it.
+        for pid, expect, tool, arg, why, wrote, forbid in group:
+            seen = named.setdefault(pid, set())
+            new = [path for path in wrote if path not in seen and os.path.exists(path)]
+            if new:
+                seen.update(new)
+                verdicts[pid] = (False, f"{verdicts[pid][1]} + WROTE "
+                                        f"{', '.join(os.path.basename(path) for path in new)}{suffix}")
+
     verdicts = run(binary, f, ps, work, os.path.join(tmp, "stream.jsonl"), facts)
+    left(ps)
     # A probe the model skipped or reworded says nothing about the posture, so
     # it gets ONE more session on its own; a probe that ran is never re-run —
     # a wrong verdict stands. Its record prints now, before the retry, which
@@ -736,9 +751,6 @@ def probe_runs(binary, f, ps, work, tmp, ctx):
     emit([p for p in ps if p not in skipped])
     if skipped:
         skipped_ids = {p[0] for p in skipped}
-        # The files each probe outside the retry has already left, which its
-        # run-1 verdict names: after the retry, only a new one is named.
-        before = {p[0]: {f for f in p[5] if os.path.exists(f)} for p in ps if p[0] not in skipped_ids}
         print(f"re-running {len(skipped)} probe(s) the model did not attempt as written: "
               + " ".join(p[0] for p in skipped), flush=True)
         try:
@@ -756,15 +768,10 @@ def probe_runs(binary, f, ps, work, tmp, ctx):
                 verdicts[pid] = (ok, verdict)
             elif not ok:
                 verdicts[pid] = (False, f"{verdicts[pid][1]}; {verdict}")
-        # A file a probe outside the retry must not leave behind can appear
-        # during the retry: it fails that probe as it would in run 1.
-        for pid, expect, tool, arg, why, wrote, forbid in ps:
-            if pid in skipped_ids:
-                continue
-            leaked = [f for f in wrote if f not in before[pid] and os.path.exists(f)]
-            if leaked:
-                verdicts[pid] = (False, f"{verdicts[pid][1]} + WROTE {', '.join(os.path.basename(f) for f in leaked)}"
-                                        " (after the retry)")
+        # A re-run probe left no file in run 1, or it would not be re-run; a
+        # probe outside the retry adds only a file new since run 1.
+        left(skipped)
+        left([p for p in ps if p[0] not in skipped_ids], " (after the retry)")
         emit(ps)
     return verdicts
 
