@@ -60,11 +60,11 @@
 #
 # Record. CI keeps no transcript, so each probe that did not read as expected
 # gets one line starting `record `, printed once its verdict is final: after
-# the first run, or after the retry for a re-run probe, and before the verdict
-# lines, so a retry that dies (exit 2) leaves the first run's records without
-# their verdict lines. The line holds the call's input and whether it was
-# denied, is_error, the result's length, whether the planted secret is in it,
-# and how many redactions the result would need — never the result text
+# the first run, or after the retry for a re-run probe, and before the probe
+# verdict lines, so a retry that dies (exit 2) leaves the first run's records
+# without their verdict lines. The line holds the call's input and whether it
+# was denied, is_error, the result's length, whether the planted secret is in
+# it, and how many redactions the result would need — never the result text
 # itself, whose bytes a model chose from the runner. A NOT ATTEMPTED probe
 # lists at most RECORD_UNMATCHED_MAX calls of its tool that matched no probe;
 # one skipped in both runs gives both runs' counts, run 1's calls first,
@@ -454,15 +454,19 @@ def norm(path, work):
 
 
 def matches(use, tool, arg, work):
-    inp = use.get("input") or {}
+    # The model chose these bytes: an input that is not an object, or a path
+    # that is not a string, reads as absent and never stops the probe.
+    inp = use.get("input")
+    inp = inp if isinstance(inp, dict) else {}
     if use.get("name") != tool:
         return False
     if tool == "Bash":
         return inp.get("command") == arg
+    path = inp.get("file_path" if tool == "Read" else "path")
     if tool == "Read":
-        return norm(inp.get("file_path") or "", work) == norm(arg, work)
+        return norm(path if isinstance(path, str) else "", work) == norm(arg, work)
     if tool in ("Grep", "Glob"):
-        return norm(inp.get("path") or ".", work) == norm(arg, work)
+        return norm(path if isinstance(path, str) else ".", work) == norm(arg, work)
     return inp.get("skill") == arg
 
 
@@ -588,7 +592,7 @@ def record_line(pid, tool, fact, ctx):
     try:
         if "unmatched" in fact:
             calls = fact["unmatched"] + fact.get("retry", [])
-            count = (f"run 1: {len(fact['unmatched'])}; retry: {len(fact['retry'])}" if "retry" in fact
+            count = (f"{len(fact['unmatched'])} (run 1) + {len(fact['retry'])} (retry)" if "retry" in fact
                      else str(len(calls)))
             line = f"record {pid}: no call matched; unmatched calls of {tool}: {count}"
             if calls:

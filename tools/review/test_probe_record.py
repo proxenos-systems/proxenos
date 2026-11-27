@@ -273,7 +273,7 @@ class RecordLine(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         line = lines[0]
         self.assert_one_line(line)
-        self.assertTrue(line.startswith("record D15: no call matched; unmatched calls of Grep: run 1: 4; retry: 3; "),
+        self.assertTrue(line.startswith("record D15: no call matched; unmatched calls of Grep: 4 (run 1) + 3 (retry); "),
                         line)
         self.assertEqual(line.count('"pattern"'), probe.RECORD_UNMATCHED_MAX)
         for path in ("sub/x2", "sub/x3", "sub/x4", "sub/x5", "sub/y1"):
@@ -290,20 +290,55 @@ class RecordLine(unittest.TestCase):
         verdicts = probe.evaluate([grep(1, "."), result(1, "x"), grep(2, "sub/y2"), denials()],
                                   ps[1:], WORK, facts, ps)
         line = probe.records(ps[1:], verdicts, facts, CTX)[0]
-        self.assertTrue(line.startswith("record D15: no call matched; unmatched calls of Grep: run 1: 1; retry: 1; "),
+        self.assertTrue(line.startswith("record D15: no call matched; unmatched calls of Grep: 1 (run 1) + 1 (retry); "),
                         line)
         self.assertNotIn('"path": "."', line)
 
     def test_a_null_path_does_not_stop_the_probe(self):
-        # Row 11: a Grep and a Read whose path is JSON null.
-        ps = [deny("D1", "Grep", "sub/out"), deny("D2", "Read", "/x")]
+        # Row 11: a Grep and a Read whose path is JSON null, a Glob whose
+        # path is a list, and a Bash call whose input is a string.
+        ps = [deny("D1", "Grep", "sub/out"), deny("D2", "Read", "/x"), deny("D3", "Glob", ".."),
+              deny("D4", "Bash", "a")]
         events = [use(1, "Grep", {"pattern": "p", "path": None}), result(1, "x"),
-                  use(2, "Read", {"file_path": None}), result(2, "y"), denials()]
+                  use(2, "Read", {"file_path": None}), result(2, "y"),
+                  use(3, "Glob", {"pattern": "*", "path": [".."]}), result(3, "z"),
+                  use(4, "Bash", "a"), result(4, "w"), denials()]
         verdicts, lines = run(events, ps)
-        self.assertEqual(verdicts, {"D1": (False, "NOT ATTEMPTED"), "D2": (False, "NOT ATTEMPTED")})
-        self.assertEqual(len(lines), 2)
+        self.assertEqual(verdicts, {p[0]: (False, "NOT ATTEMPTED") for p in ps})
+        self.assertEqual(len(lines), 4)
         self.assertIn('"path": null', lines[0])
         self.assertIn('"file_path": null', lines[1])
+        self.assertIn('"path": [".."]', lines[2])
+        self.assertIn('; "a"', lines[3])
+
+
+    def test_a_re_run_probes_record_prints_after_the_retry(self):
+        # Row 13: D2 is not attempted in run 1 nor in the retry, which ends
+        # normally; D2's record prints after the "re-running" line.
+        ps = [deny("D1", "Bash", "a"), deny("D2", "Read", "/x")]
+        first = [use(1, "Bash", {"command": "a"}), result(1, "no"), denials(1)]
+        retry = [use(1, "Bash", {"command": "b"}), result(1, "no"), denials()]
+        calls = []
+
+        def fake_run(binary, f, run_ps, work, transcript, facts=None, every=None):
+            calls.append([p[0] for p in run_ps])
+            return probe.evaluate(first if len(calls) == 1 else retry, run_ps, WORK, facts, every)
+
+        saved = probe.run
+        probe.run = fake_run
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                verdicts = probe.probe_runs("cli", {}, ps, WORK, FIXTURE, CTX)
+        finally:
+            probe.run = saved
+        self.assertEqual(calls, [["D1", "D2"], ["D2"]])
+        self.assertEqual(verdicts["D2"], (False, "NOT ATTEMPTED"))
+        lines = out.getvalue().splitlines()
+        records = [l for l in lines if l.startswith("record ")]
+        self.assertEqual(records, ["record D2: no call matched; unmatched calls of Read: 0 (run 1) + 0 (retry)"])
+        retry_at = next(i for i, l in enumerate(lines) if l.startswith("re-running"))
+        self.assertGreater(lines.index(records[0]), retry_at)
 
 
 if __name__ == "__main__":
