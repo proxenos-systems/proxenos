@@ -797,7 +797,7 @@ function changedAfter(repo, c, tip, file, name, firstParents, base) {
   if (!merges || !firstParents.has(c)) return spanChange(repo, c, tip, file, name);
   const onBase = (p) => git(repo, ["merge-base", "--is-ancestor", p, base]).status === 0;
   for (const x of mustGit(repo, ["rev-list", "--first-parent", `${c}..${tip}`]).split("\n").filter(Boolean)) {
-    const parents = mustGit(repo, ["log", "-1", "--format=%P", x]).trim().split(" ");
+    const parents = mustGit(repo, ["rev-list", "--parents", "-n", "1", x]).trim().split(" ").slice(1);
     const why = parents.length > 1 && parents.slice(1).every(onBase) ? mergeOwnChange(repo, x, parents, file, name) : spanChange(repo, parents[0], x, file, name);
     if (why) return `${why}, in ${x.slice(0, 8)}`;
   }
@@ -811,15 +811,22 @@ function changedAfter(repo, c, tip, file, name, firstParents, base) {
 // A merge-commit queue is assumed: any other HEAD is an instrument error, never
 // read as the head itself (rr-tooling-t2-v2-1).
 export function prHead(repo, rev = "HEAD") {
-  const parents = mustGit(repo, ["log", "-1", "--format=%P", rev]).trim().split(" ").filter(Boolean);
+  noShallow(repo);
+  const parents = mustGit(repo, ["rev-list", "--parents", "-n", "1", rev]).trim().split(" ").slice(1);
   if (parents.length !== 2) throw new InstrumentError(`--from-merge: ${rev} has ${parents.length} parent(s), not the two of the merge commit CI checks out`);
   return parents[1];
 }
 
-export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
+// A shallow clone grafts parents away: the records' revs, the merge-base and
+// the merge's second parent cannot be read from it.
+function noShallow(repo) {
   if (git(repo, ["rev-parse", "--is-shallow-repository"]).stdout.trim() === "true") {
     throw new InstrumentError("this is a shallow clone — the records' revs and the merge-base cannot be resolved here (CI: fetch-depth: 0)");
   }
+}
+
+export function touched({ repo = REPO, scopes = SCOPES, base, head = "HEAD" }) {
+  noShallow(repo);
   const mb = mustGit(repo, ["merge-base", base, head]).trim();
   const tip = mustGit(repo, ["rev-parse", head]).trim();
 
@@ -1670,6 +1677,10 @@ ${extra}`;
       seq("a pull request's merge, read --from-merge", [[branchSide, `branch\n\n${liveSplice}`]], { failed: "", covered: "live_case" }, `base-${n}^1`, prMerge(n), fromMerge);
       n = cases;
       seq("a second queue entry, read --from-merge", [[branchSide, `branch\n\n${liveSplice}`]], { failed: "", covered: "live_case" }, "main", queueEntry2(n), fromMerge);
+      // The same entry with its base read as the entry ahead of it, the
+      // merge group's parent commit, the other reading of merge_group.base_sha.
+      n = cases;
+      seq("a second queue entry, its base the entry ahead, read --from-merge", [[branchSide, `branch\n\n${liveSplice}`]], { failed: "", covered: "live_case" }, `queue-${n}^1`, queueEntry2(n), fromMerge);
       // A known limit of the walk, pinned: from the merge commit itself, the
       // PR's commit is off the first-parent chain, its trailer falls back to the
       // net diff to the merge, and the base's change reads as a later one.

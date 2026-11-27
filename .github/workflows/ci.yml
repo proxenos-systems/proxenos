@@ -3112,6 +3112,8 @@ jobs:
         # line git did not parse as a trailer is refused (rr-rulings-ledger-28;
         # history's older free-text lines predate every range, measured in
         # tools/tracker/README.md). Same base as touched, and pushes have none.
+        # The head stays HEAD, the merge commit, on purpose: its tree holds every
+        # fragment a trailer's id needs; touched reads from the PR head instead.
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
           BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.merge_group.base_sha }}

@@ -196,7 +196,7 @@
 
 <!-- owed/release-readiness/t9/96: unfiled -->
 
-<!-- owed/release-readiness/t9/97: unfiled -->
+**[97](./97-the-pre-push-address-check-skips-a-range-with-no-base-messages-included.md)** the pre-push address check skips a range with no base, messages included — Owed · hardening · cost.
 
 <!-- owed/release-readiness/t9/98: unfiled -->
 

@@ -273,8 +273,9 @@ def run_tests():
             took = time.monotonic() - began
         finally:
             GIT_BUDGET = saved_budget
+        # It must reach the budget: a git that cannot run fails open at once.
         report("primary on main, a slow git past the whole check's budget (allow: fail open, in budget)",
-               r is None and took < 1.5, "took {:.2f} s, {}".format(took, r))
+               r is None and 0.8 <= took < 1.5, "took {:.2f} s, {}".format(took, r))
 
         g(primary, "switch", "-q", "-c", "side")
         r = guard(edit(tracked), none)
