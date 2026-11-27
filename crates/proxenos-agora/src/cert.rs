@@ -103,7 +103,7 @@ impl Validity {
 pub(crate) enum Verdict {
     Healthy,
     NotYetValid,
-    /// Past the renewal point by more than the grace. `lead_reached`: at
+    /// Past the renewal point by at least the grace. `lead_reached`: at
     /// most [`LEAD`] is left before `not_after`.
     Overdue {
         lead_reached: bool,
@@ -634,6 +634,9 @@ mod tests {
         let got = read_within(addr, "relay.example.org", Duration::from_secs(1));
         let took = started.elapsed();
         assert!(matches!(got, Err(ReadError::Tls(_))), "{got:?}");
+        // At least most of the bound: the read waited for the deadline
+        // rather than failing on the record at once.
+        assert!(took >= Duration::from_millis(900), "the read took {took:?}");
         assert!(took < Duration::from_secs(3), "the read took {took:?}");
         feeder.join().expect("the feeder");
     }
