@@ -1,0 +1,46 @@
+T13u prose sweep: scripts/prose-grep.sh (from the seat-refusal worktree) over 5242e402's tree of the PR's 18 text files (git archive), plus the PR's three commit messages (git log 0656bc33..5242e402) as pr-commit-msgs.txt and its draft description v2 as pr-body-v2-copy.md. Each command, then its hits.
+
+$ scripts/prose-grep.sh 'two public' <files>
+docs/prds/release-readiness/owed/t8/17-a-loopback-only-mesh-bind-leaves-its-ipv6-socket-on-every-interface.md:17:the unspecified address and advertised one loopback and two public IPv6 addresses, on its own
+docs/prds/release-readiness/owed/t8/13-a-seats-address-candidates-reach-a-non-member-that-dials-it-directly.md:24:  `loopback_only` (its IPv6 socket on every interface, owed t8/17): one loopback and two public
+docs/prds/release-readiness/owed/t8/13-a-seats-address-candidates-reach-a-non-member-that-dials-it-directly.md:27:  disabled: one private-range, one shared-range (the RFC 6598 shared address space) and two public
+
+$ scripts/prose-grep.sh 'three public' <files>
+
+$ scripts/prose-grep.sh 'one loopback' <files>
+docs/prds/release-readiness/owed/t8/17-a-loopback-only-mesh-bind-leaves-its-ipv6-socket-on-every-interface.md:17:the unspecified address and advertised one loopback and two public IPv6 addresses, on its own
+docs/prds/release-readiness/owed/t8/11-a-seats-address-candidates-reach-a-non-member-through-a-shared-relay.md:34:addresses; its seat was bound to loopback, with one loopback IP address as its only direct
+docs/prds/release-readiness/owed/t8/13-a-seats-address-candidates-reach-a-non-member-that-dials-it-directly.md:24:  `loopback_only` (its IPv6 socket on every interface, owed t8/17): one loopback and two public
+
+$ scripts/prose-grep.sh 'three candidate frames' <files>
+docs/prds/release-readiness/owed/t8/13-a-seats-address-candidates-reach-a-non-member-that-dials-it-directly.md:25:  IPv6 addresses, three candidate frames per dial;
+
+$ scripts/prose-grep.sh 'three frames' <files>
+crates/proxenos-ipc/src/transport.rs:843:                    // typed `entitlement:` / `unauthorized:` reason sits three
+crates/proxenos-ipc/src/transport.rs:844:                    // frames down, so `{}` silently discards exactly the text
+
+$ scripts/prose-grep.sh '3 frames' <files>
+
+$ scripts/prose-grep.sh '3 ADD_ADDRESS' <files>
+
+$ scripts/prose-grep.sh 'frames per dial' <files>
+crates/proxenos-agora/tests/coord/nonmember_candidates.rs:362:    eprintln!("direct refused dials: ADD_ADDRESS frames per dial {per_dial:?}");
+docs/prds/release-readiness/owed/t8/13-a-seats-address-candidates-reach-a-non-member-that-dials-it-directly.md:25:  IPv6 addresses, three candidate frames per dial;
+docs/prds/release-readiness/owed/t8/13-a-seats-address-candidates-reach-a-non-member-that-dials-it-directly.md:28:  addresses, four candidate frames per dial.
+
+$ scripts/prose-grep.sh 'per dial' <files>
+crates/proxenos-agora/tests/coord/nonmember_candidates.rs:23://! no read of the addresses themselves, so the direct arm also prints, per
+crates/proxenos-agora/tests/coord/nonmember_candidates.rs:24://! dial, the seat's advertised direct addresses at that moment by class
+crates/proxenos-agora/tests/coord/nonmember_candidates.rs:362:    eprintln!("direct refused dials: ADD_ADDRESS frames per dial {per_dial:?}");
+docs/prds/release-readiness/owed/t8/13-a-seats-address-candidates-reach-a-non-member-that-dials-it-directly.md:25:  IPv6 addresses, three candidate frames per dial;
+docs/prds/release-readiness/owed/t8/13-a-seats-address-candidates-reach-a-non-member-that-dials-it-directly.md:28:  addresses, four candidate frames per dial.
+docs/decisions/pending/fix-seat-refusal.md:10:| rr-seat-refusal-p3-classes-1 | 2026-11-26 | Arbiter: iroh gives a dialer no read of the candidate addresses it was sent, so the direct-dial test reports, per dial, the dialer's candidate-frame count beside the seat's own advertised direct addresses counted by class, never an address; one uncommitted run against a seat bound to the host's interfaces, with iroh's portmapper off, adds the classes such a seat advertises. [§](#rr-seat-refusal-p3-classes-1--the-direct-dial-test-reports-address-classes-from-the-seat) |
+docs/decisions/pending/fix-seat-refusal.md:21:- **Decision:** The committed direct-dial test prints, per dial, the dialer's ADD_ADDRESS frame count and the seat's own advertised direct addresses at that dial, counted by class, with no address printed. One measurement, never committed, runs the same refused dial against a seat bound to the host's interfaces with iroh's portmapper disabled, the rig's in-process relay only and rig keys only, with its predictions frozen first; the record states any class it could not observe.
+docs/architecture/invariants.md:593:  door (`proxenos-ssh` mints a single-target instance per dial through the
+
+$ scripts/prose-grep.sh 'four candidate frames' <files>
+docs/prds/release-readiness/owed/t8/13-a-seats-address-candidates-reach-a-non-member-that-dials-it-directly.md:28:  addresses, four candidate frames per dial.
+
+$ scripts/prose-grep.sh 'loopback 1' <files>
+
+$ scripts/prose-grep.sh 'public 2' <files>

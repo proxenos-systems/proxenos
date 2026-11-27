@@ -23,21 +23,21 @@
 
 **[10](./10-the-relays-quic-address-discovery-listener-has-no-per-source-connection-cap.md)** The relay's QUIC address discovery listener has no per-source connection cap — Owed · defect · minor · later-phase.
 
-**[11](./11-a-seats-address-candidates-reach-a-non-member-through-a-shared-relay.md)** A seat's address candidates reach a non-member that completes a handshake through a shared relay — Owed · defect · moderate · later-phase.
+**[11](./11-a-seats-address-candidates-reach-a-non-member-through-a-shared-relay.md)** A seat's address candidates reach a non-member that completes a handshake through a shared relay — Fixed · defect · moderate · later-phase. Fixed: PR #880 (2026-11-26) — shipped: a seat leaves unanswered, with iroh's `ignore` and before the handshake, a dial that a relay attributes to an endpoint id its admission hook refuses (crates/proxenos-ipc/src/transport.rs, `early_admission` over the hook's one membership decision, `refuses_non_member`), so a non-member whose dial a relay attributes to it completes no handshake and is sent no candidate (measured with an in-process relay), while a dial that a relay attributes to an id the hook admits, rightly or not, goes to the handshake and the hook, as a direct dial does; deviation: a direct dial still reaches the hook after registration and is filed as owed t8/13, and a prober on the seat's relay can still tell the seat is online (owed t8/15) (the full list is in record T13u's block); pins: `a_relay_dialer_the_seat_does_not_admit_is_left_unanswered` and `early_admission_leaves_only_a_relay_attributed_non_member_unanswered`, proved by splices S-a (the early check removed), S-c (a poisoned set admits) and S-e (`refuse` for `ignore`) at daaca000, a measurement commit of e414e9e1's tree: `20261126-175353Z-42199-000000`, `20261126-175407Z-56757-000000`, `20261126-175440Z-92459-000000` and `20261126-175444Z-95965-000000` MET, controls `20261126-175505Z-18377-000000` and `20261126-175528Z-47800-000000` VIOLATED (record T13u)
 
 **[12](./12-a-relay-url-with-a-path-no-longer-compares-equal-between-mesh-cert-and-iroh.md)** A relay URL with a path no longer compares equal between mesh-cert and iroh 1.5.0 — Owed · limitation · cost.
 
-<!-- owed/release-readiness/t8/13: unfiled -->
+**[13](./13-a-seats-address-candidates-reach-a-non-member-that-dials-it-directly.md)** A seat's address candidates reach a non-member that dials it directly — Owed · defect · moderate · later-phase.
 
-<!-- owed/release-readiness/t8/14: unfiled -->
+**[14](./14-a-removed-seat-sees-its-old-peers-as-timed-out-not-as-refusing-it-over-a-relay.md)** A removed seat sees its old peers as timed out, not as refusing it, over a relay — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t8/15: unfiled -->
+**[15](./15-a-prober-on-a-seats-relay-can-still-tell-the-seat-is-online.md)** A prober on a seat's relay can still tell the seat is online — Owed · hardening · later-phase.
 
 **[16](./16-a-relay-first-runs-the-new-acme-renewal-live-with-no-test-reaching-the-ca.md)** A relay first runs tokio-rustls-acme 0.10.0's certificate renewal live, with no test reaching the certificate authority — Owed · hardening · cost.
 
-<!-- owed/release-readiness/t8/17: unfiled -->
+**[17](./17-a-loopback-only-mesh-bind-leaves-its-ipv6-socket-on-every-interface.md)** A `loopback_only` mesh bind leaves its IPv6 socket on every interface — Owed · defect · minor · later-phase.
 
-<!-- owed/release-readiness/t8/18: unfiled -->
+**[18](./18-a-new-members-relay-dial-to-a-seat-that-has-not-yet-installed-it-goes-unanswered.md)** A new member's relay dial to a seat that has not yet installed it goes unanswered — Owed · defect · minor · later-phase.
 
 <!-- owed/release-readiness/t8/19: unfiled -->
 

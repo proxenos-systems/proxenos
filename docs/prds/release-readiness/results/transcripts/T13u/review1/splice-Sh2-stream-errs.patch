@@ -1,0 +1,11 @@
+--- a/crates/proxenos-agora/tests/coord/nonmember_candidates.rs
++++ b/crates/proxenos-agora/tests/coord/nonmember_candidates.rs
+@@ -388,6 +388,8 @@
+         })
+         .await
+         .expect("the relay takes the datagram");
++    // SPLICE S-h2: the prober's stream errs at once.
++    let mut prober = futures_util::stream::iter(vec![Err::<RelayToClientMsg, _>(std::io::Error::other("splice"))]);
+     let mut answers = Vec::new();
+     let deadline = tokio::time::Instant::now() + PROBE_WINDOW;
+     // Only the window's end stops the listening quietly: a stream that ends or

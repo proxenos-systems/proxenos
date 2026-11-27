@@ -1,0 +1,12 @@
+--- a/crates/proxenos-agora/tests/coord/nonmember_candidates.rs
++++ b/crates/proxenos-agora/tests/coord/nonmember_candidates.rs
+@@ -91,7 +91,8 @@
+ 
+ impl Rig {
+     fn via_relay(&self) -> EndpointAddr {
+-        EndpointAddr::new(self.seat_id).with_relay_url(self.url.clone())
++        // SPLICE S-j1: dials go to a relay the rig does not serve.
++        EndpointAddr::new(self.seat_id).with_relay_url("http://127.0.0.1:9/".parse().unwrap())
+     }
+ 
+     fn direct(&self) -> EndpointAddr {

@@ -1,0 +1,35 @@
+2026-11-26 11:48:45 CST
+head fedcaf822f0a17053fac032382eebd1e1e2f02a8; instrument patch fb0153e5638bfcf194eba169291f007d4270b57eb75c4cd56c62d2d228c10048  -; predictions f4cac3859687b64b1243a90fea0676aebfaa17a9fdd59204587198b30facd2bd
+   Compiling proxenos-proto v0.31.0 (~/workspace/proxenos-wt/seat-refusal-hostif/crates/proxenos-proto)
+   Compiling proxenos-types v0.31.0 (~/workspace/proxenos-wt/seat-refusal-hostif/crates/proxenos-types)
+   Compiling proxenos-mesh-cert v0.31.0 (~/workspace/proxenos-wt/seat-refusal-hostif/crates/proxenos-mesh-cert)
+   Compiling proxenos-ipc v0.31.0 (~/workspace/proxenos-wt/seat-refusal-hostif/crates/proxenos-ipc)
+   Compiling proxenos-mesh v0.31.0 (~/workspace/proxenos-wt/seat-refusal-hostif/crates/proxenos-mesh)
+   Compiling proxenos-agora v0.31.0 (~/workspace/proxenos-wt/seat-refusal-hostif/crates/proxenos-agora)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 13.55s
+────────────
+ Nextest run ID ea566887-5284-418d-a5c7-48aaa9ad35e3 with nextest profile: default
+    Starting 1 test across 1 binary (64 tests skipped)
+       START [         ] (1/1) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+
+running 1 test
+direct refused dial 0: 4 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 0, link-local 0, private 1, shared 1, unspecified 0, other non-global 0, public 2
+direct refused dial 1: 4 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 0, link-local 0, private 1, shared 1, unspecified 0, other non-global 0, public 2
+direct refused dial 2: 4 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 0, link-local 0, private 1, shared 1, unspecified 0, other non-global 0, public 2
+direct refused dial 3: 4 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 0, link-local 0, private 1, shared 1, unspecified 0, other non-global 0, public 2
+direct refused dial 4: 4 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 0, link-local 0, private 1, shared 1, unspecified 0, other non-global 0, public 2
+direct refused dial 5: 4 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 0, link-local 0, private 1, shared 1, unspecified 0, other non-global 0, public 2
+direct refused dial 6: 4 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 0, link-local 0, private 1, shared 1, unspecified 0, other non-global 0, public 2
+direct refused dial 7: 4 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 0, link-local 0, private 1, shared 1, unspecified 0, other non-global 0, public 2
+direct refused dial 8: 4 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 0, link-local 0, private 1, shared 1, unspecified 0, other non-global 0, public 2
+direct refused dial 9: 4 ADD_ADDRESS frame(s), refused after its handshake; the seat advertised: loopback 0, link-local 0, private 1, shared 1, unspecified 0, other non-global 0, public 2
+direct refused dials: ADD_ADDRESS frames per dial [4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+test nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 64 filtered out; finished in 3.16s
+
+        PASS [   3.170s] (1/1) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+────────────
+     Summary [   3.171s] 1 test run: 1 passed, 64 skipped
+rc=0
+2026-11-26 11:49:03 CST

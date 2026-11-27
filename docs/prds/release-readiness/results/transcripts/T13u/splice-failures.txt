@@ -1,0 +1,272 @@
+T13u: the failing excerpt of each MET splice run the close text cites.
+Each excerpt is verbatim from .panoptest/runs/<run id>/stderr.log on mac-dev, from the line after
+cargo's "Finished" line to the end; the lines before it are cargo's compile lines.
+
+=== run 20261126-175353Z-42199-000000 (panoptest discriminate-package, splice splice-Sa-check-reverted.patch): stderr.log lines 26-52, sha256 of the whole log 00ea21cea8d90ee66e546ec87c719ee7a51eea9a860ea60008575fc4e9ce6965
+────────────
+ Nextest run ID 653fc9da-bee9-4f21-81f2-7dc3308328c3 with nextest profile: panoptest_isolated
+    Starting 1 test across 3 binaries (153 tests skipped)
+        FAIL [   3.139s] (1/1) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+  stdout ───
+
+    running 1 test
+    test nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered ... FAILED
+
+    failures:
+
+    failures:
+        nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 64 filtered out; finished in 3.12s
+
+  stderr ───
+
+    thread 'nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered' (146783604) panicked at crates/proxenos-agora/tests/coord/nonmember_candidates.rs:308:26:
+    relay dial 0: a non-member completed a handshake with the seat, so it could receive the seat's candidates: the relay-carried refusal is not in place
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  Cancelling due to test failure: 
+────────────
+     Summary [   3.140s] 1 test run: 0 passed, 1 failed, 153 skipped
+        FAIL [   3.139s] (1/1) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+error: test run failed
+
+=== run 20261126-175407Z-56757-000000 (panoptest discriminate-package, splice splice-Sa-check-reverted.patch): stderr.log lines 25-56, sha256 of the whole log 6c6978da85fff63a390191cf3ed2be08be71dc45b7b296eb8e3258c5480bc950
+────────────
+ Nextest run ID 606a9b00-7ec4-4402-ba76-421fd9c9c84d with nextest profile: panoptest_isolated
+    Starting 1 test across 2 binaries (62 tests skipped)
+        FAIL [   0.009s] (1/1) proxenos-ipc transport::tests::early_admission_leaves_only_a_relay_attributed_non_member_unanswered
+  stdout ───
+
+    running 1 test
+    test transport::tests::early_admission_leaves_only_a_relay_attributed_non_member_unanswered ... FAILED
+
+    failures:
+
+    failures:
+        transport::tests::early_admission_leaves_only_a_relay_attributed_non_member_unanswered
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 55 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread '<unnamed>' (146794136) panicked at crates/proxenos-ipc/src/transport.rs:1119:13:
+    poisons the set on purpose
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+    thread 'transport::tests::early_admission_leaves_only_a_relay_attributed_non_member_unanswered' (146794130) panicked at crates/proxenos-ipc/src/transport.rs:1160:13:
+    assertion `left == right` failed: relay, non-member
+      left: Handshake
+     right: Ignore
+
+  Cancelling due to test failure: 
+────────────
+     Summary [   0.009s] 1 test run: 0 passed, 1 failed, 62 skipped
+        FAIL [   0.009s] (1/1) proxenos-ipc transport::tests::early_admission_leaves_only_a_relay_attributed_non_member_unanswered
+error: test run failed
+
+=== run 20261126-175411Z-60822-000000 (panoptest discriminate-package, splice splice-Sb-ignore-every-ip.patch): stderr.log lines 5-51, sha256 of the whole log b21c4d3e6d7a07609c9bfde9bf5b7e473806e95bb374dec073e8bc13cf240652
+────────────
+ Nextest run ID 97ed8118-f952-4d2e-b4ea-4992da823e28 with nextest profile: panoptest_isolated
+    Starting 2 tests across 3 binaries (152 tests skipped)
+        FAIL [  18.065s] (1/2) proxenos-agora::coord nonmember_candidates::an_admitted_direct_dialer_counts_the_seats_candidate_frames
+  stdout ───
+
+    running 1 test
+    test nonmember_candidates::an_admitted_direct_dialer_counts_the_seats_candidate_frames ... FAILED
+
+    failures:
+
+    failures:
+        nonmember_candidates::an_admitted_direct_dialer_counts_the_seats_candidate_frames
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 64 filtered out; finished in 18.06s
+
+  stderr ───
+
+    thread 'nonmember_candidates::an_admitted_direct_dialer_counts_the_seats_candidate_frames' (146806184) panicked at crates/proxenos-agora/tests/coord/nonmember_candidates.rs:282:10:
+    member dial in time: Elapsed(())
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  Cancelling due to test failure: 1 test still running
+        FAIL [  18.112s] (2/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+  stdout ───
+
+    running 1 test
+    test nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames ... FAILED
+
+    failures:
+
+    failures:
+        nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 64 filtered out; finished in 18.10s
+
+  stderr ───
+
+    thread 'nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames' (146806183) panicked at crates/proxenos-agora/tests/coord/nonmember_candidates.rs:332:33:
+    direct dial 0: no answer in time
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+────────────
+     Summary [  18.113s] 2 tests run: 0 passed, 2 failed, 152 skipped
+        FAIL [  18.065s] (1/2) proxenos-agora::coord nonmember_candidates::an_admitted_direct_dialer_counts_the_seats_candidate_frames
+        FAIL [  18.112s] (2/2) proxenos-agora::coord nonmember_candidates::a_direct_dialer_the_seat_refuses_counts_the_seats_candidate_frames
+error: test run failed
+
+=== run 20261126-175437Z-88889-000000 (panoptest discriminate-package, splice splice-Sb-ignore-every-ip.patch): stderr.log lines 3-34, sha256 of the whole log d746c12c931875d897b85d0ac6abdc965d503a1f816790fee0e4cdac25f36892
+────────────
+ Nextest run ID 6001b072-9790-41a9-bd0f-a6be6d8156a9 with nextest profile: panoptest_isolated
+    Starting 1 test across 2 binaries (62 tests skipped)
+        FAIL [   0.010s] (1/1) proxenos-ipc transport::tests::early_admission_leaves_only_a_relay_attributed_non_member_unanswered
+  stdout ───
+
+    running 1 test
+    test transport::tests::early_admission_leaves_only_a_relay_attributed_non_member_unanswered ... FAILED
+
+    failures:
+
+    failures:
+        transport::tests::early_admission_leaves_only_a_relay_attributed_non_member_unanswered
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 55 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread '<unnamed>' (146837164) panicked at crates/proxenos-ipc/src/transport.rs:1125:13:
+    poisons the set on purpose
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+    thread 'transport::tests::early_admission_leaves_only_a_relay_attributed_non_member_unanswered' (146837162) panicked at crates/proxenos-ipc/src/transport.rs:1166:13:
+    assertion `left == right` failed: ip, hook admits nobody
+      left: Ignore
+     right: Handshake
+
+  Cancelling due to test failure: 
+────────────
+     Summary [   0.011s] 1 test run: 0 passed, 1 failed, 62 skipped
+        FAIL [   0.010s] (1/1) proxenos-ipc transport::tests::early_admission_leaves_only_a_relay_attributed_non_member_unanswered
+error: test run failed
+
+=== run 20261126-175440Z-92459-000000 (panoptest discriminate-package, splice splice-Sc-poison-admits.patch): stderr.log lines 3-34, sha256 of the whole log f9339c8febcbaafefb5a5e8bfe59c139a8192d903cc616467a5bee1654fd9b1e
+────────────
+ Nextest run ID 0f767234-9659-43fd-8f78-b62dcd678f17 with nextest profile: panoptest_isolated
+    Starting 1 test across 2 binaries (62 tests skipped)
+        FAIL [   0.009s] (1/1) proxenos-ipc transport::tests::early_admission_leaves_only_a_relay_attributed_non_member_unanswered
+  stdout ───
+
+    running 1 test
+    test transport::tests::early_admission_leaves_only_a_relay_attributed_non_member_unanswered ... FAILED
+
+    failures:
+
+    failures:
+        transport::tests::early_admission_leaves_only_a_relay_attributed_non_member_unanswered
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 55 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread '<unnamed>' (146842501) panicked at crates/proxenos-ipc/src/transport.rs:1124:13:
+    poisons the set on purpose
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+    thread 'transport::tests::early_admission_leaves_only_a_relay_attributed_non_member_unanswered' (146842500) panicked at crates/proxenos-ipc/src/transport.rs:1165:13:
+    assertion `left == right` failed: relay, poisoned set
+      left: Handshake
+     right: Ignore
+
+  Cancelling due to test failure: 
+────────────
+     Summary [   0.010s] 1 test run: 0 passed, 1 failed, 62 skipped
+        FAIL [   0.009s] (1/1) proxenos-ipc transport::tests::early_admission_leaves_only_a_relay_attributed_non_member_unanswered
+error: test run failed
+
+=== run 20261126-175444Z-95965-000000 (panoptest discriminate-package, splice splice-Se-refuse-not-ignore.patch): stderr.log lines 5-31, sha256 of the whole log d2dc0a6b2e282a7af329c11eb5307cf28766f65ef5952db0c7d1891e7303fbf1
+────────────
+ Nextest run ID fbfb587b-e6b3-4872-b219-f3014b124b1e with nextest profile: panoptest_isolated
+    Starting 1 test across 3 binaries (153 tests skipped)
+        FAIL [   3.168s] (1/1) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+  stdout ───
+
+    running 1 test
+    test nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered ... FAILED
+
+    failures:
+
+    failures:
+        nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 64 filtered out; finished in 3.16s
+
+  stderr ───
+
+    thread 'nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered' (146852759) panicked at crates/proxenos-agora/tests/coord/nonmember_candidates.rs:312:29:
+    relay dial 0: the seat answered a non-member (aborted by peer: the server refused to accept a new connection) instead of leaving the dial unanswered
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  Cancelling due to test failure: 
+────────────
+     Summary [   3.169s] 1 test run: 0 passed, 1 failed, 153 skipped
+        FAIL [   3.168s] (1/1) proxenos-agora::coord nonmember_candidates::a_relay_dialer_the_seat_does_not_admit_is_left_unanswered
+error: test run failed
+
+=== run 20261126-175454Z-7426-000000 (panoptest discriminate-package, splice splice-Sg-probe-version-1-v2.patch): stderr.log lines 5-33, sha256 of the whole log 725eef5ba29c5bbd1cd15390c2b3cfe871967219f8cb7b101174a8d5b725c852
+────────────
+ Nextest run ID 15c51e11-a3be-4dd6-bcc4-6159989e1e5d with nextest profile: panoptest_isolated
+    Starting 1 test across 3 binaries (153 tests skipped)
+        FAIL [   6.052s] (1/1) proxenos-agora::coord nonmember_candidates::a_wrong_version_probe_through_the_relay_draws_a_version_negotiation
+  stdout ───
+
+    running 1 test
+    test nonmember_candidates::a_wrong_version_probe_through_the_relay_draws_a_version_negotiation ... FAILED
+
+    failures:
+
+    failures:
+        nonmember_candidates::a_wrong_version_probe_through_the_relay_draws_a_version_negotiation
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 64 filtered out; finished in 6.04s
+
+  stderr ───
+
+    thread 'nonmember_candidates::a_wrong_version_probe_through_the_relay_draws_a_version_negotiation' (146863977) panicked at crates/proxenos-agora/tests/coord/nonmember_candidates.rs:444:5:
+    assertion `left == right` failed: one answer from the seat to a wrong-version probe; a change here is a result for t8/15, not a regression
+      left: 0
+     right: 1
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  Cancelling due to test failure: 
+────────────
+     Summary [   6.053s] 1 test run: 0 passed, 1 failed, 153 skipped
+        FAIL [   6.052s] (1/1) proxenos-agora::coord nonmember_candidates::a_wrong_version_probe_through_the_relay_draws_a_version_negotiation
+error: test run failed
+
+=== run 20261126-180522Z-86176-000000 (panoptest discriminate-package, splice splice-Sf-backoff-zero.patch): stderr.log lines 4-30, sha256 of the whole log b8f265b67d63fed303d681a3cf4456d2fc03fbd2b59cfe27e92ecc0a39636bd6
+────────────
+ Nextest run ID c0f64024-349a-433d-9963-624b45731552 with nextest profile: panoptest_isolated
+    Starting 1 test across 5 binaries (263 tests skipped)
+        FAIL [   0.008s] (1/1) proxenos-mesh supervisor::tests::backoff_delay_doubles_from_one_second_to_a_jittered_sixty_second_cap
+  stdout ───
+
+    running 1 test
+    test supervisor::tests::backoff_delay_doubles_from_one_second_to_a_jittered_sixty_second_cap ... FAILED
+
+    failures:
+
+    failures:
+        supervisor::tests::backoff_delay_doubles_from_one_second_to_a_jittered_sixty_second_cap
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 248 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'supervisor::tests::backoff_delay_doubles_from_one_second_to_a_jittered_sixty_second_cap' (147546653) panicked at crates/proxenos-mesh/src/supervisor.rs:5493:17:
+    attempt 1: 0ns outside [1s, 1.25s]
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  Cancelling due to test failure: 
+────────────
+     Summary [   0.010s] 1 test run: 0 passed, 1 failed, 263 skipped
+        FAIL [   0.008s] (1/1) proxenos-mesh supervisor::tests::backoff_delay_doubles_from_one_second_to_a_jittered_sixty_second_cap
+error: test run failed
