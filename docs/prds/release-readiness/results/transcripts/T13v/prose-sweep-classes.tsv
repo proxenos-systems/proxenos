@@ -1,5 +1,6 @@
 # T13v prose sweep: the class of every hit in prose-sweep-hits.txt, in the same order (path:line repeated).
-# Each class is assigned by a rule in sweep.py, from the path, and for live files from the line's text.
+# Each class is assigned by a rule in sweep.py (sweep.py.txt beside this file, sha256 cd1726ed568a5ba8c9ac34d0d86b053207e96b4458fb69d04d350f692ee23174), from the path,
+# and for live files from the line's text.
 # A class beginning 'stoa:' credits stoa (commits 1-5) and is given only to a line that stoa's diff from the base adds
 # (rr-stoa-sweep-2). No hit is classed wrong and filed. Hits at the base that no longer appear were changed by stoa.
 #

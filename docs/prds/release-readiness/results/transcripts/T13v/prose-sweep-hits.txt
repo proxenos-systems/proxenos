@@ -1,6 +1,7 @@
 T13v: the classified prose sweep for release-readiness t13/104 (stoa), every hit of the owed item's terms.
-Run 2026-11-26 16:13 CST on mac-dev, by .claude/sweep/sweep.py in the stoa worktree, on the tree of the commit that carries this record
-(parent 6fd78505db4ade8eab98d1cb03f9b65edb89bbda), read from the index; every line number is that tree's. The base is
+Run 2026-11-26 18:26 CST on mac-dev, by .claude/sweep/sweep.py in the stoa worktree (its source is beside this file as sweep.py.txt, sha256
+cd1726ed568a5ba8c9ac34d0d86b053207e96b4458fb69d04d350f692ee23174), on the tree of the commit that carries this record
+(parent fd0dd24cb4f4b39b530607fb4721c91ca5771b73), read from the index; every line number is that tree's. The base is
 e3ba77bdddef82036f43ce507232f9036af6a5d7, the origin/main the lane started from. The earlier copy, in stoa's commit 5, had three
 cites into docs/decisions/pending/feat-stoa.md off by one and line numbers from before the merge of main (#856) (rr-stoa-t13v-regen-1).
 Each term is one `git grep -n -I -E` over the whole tree (`-w` for a2a, AGENT_ALPN and serve_agent; `-i` for a2a), outside

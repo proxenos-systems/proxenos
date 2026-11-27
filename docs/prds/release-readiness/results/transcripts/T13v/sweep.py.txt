@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""t13/104 prose sweep: every hit of the owed item's terms at a tree, classified by rule.
+usage: sweep.py <base-rev> <tree-rev> <out.tsv>   (run from the worktree root)"""
+import re, subprocess, sys, collections
+TERMS = [  # (name, git-grep -E pattern, flags)
+    ("a2a", r"a2a", ["-i", "-w"]),
+    ("a2a_requested", r"a2a_requested", []), ("a2a_served", r"a2a_served", []),
+    ("A2A_ALPN", r"A2A_ALPN", []), ("A2A_SERVICE", r"A2A_SERVICE", []),
+    ("agent/1", r"proxenos/agent/1", []), ("AGENT_ALPN", r"AGENT_ALPN", ["-w"]),
+    ("serve_agent", r"serve_agent", ["-w"]), ("query_pools", r"query_pools", []),
+]
+RULES = [  # (class, path regex) — first match wins
+    ("left: run record (results/)", r"(^|/)results/"),
+    ("left: closed PRD/phase record", r"^docs/prds/(byzantion|gortyn|argos|v1\.0)/|^docs/foundation/"),
+    ("left: the owed item's own text", r"^docs/prds/release-readiness/owed/t13/104-"),
+    ("left: rulings ledger (immutable)", r"^docs/decisions/rulings\.md$|^docs/decisions/pending/"),
+    ("left: released changelog", r"^CHANGELOG\.md$"),
+    ("left: spike code as its runs recorded it", r"^spikes/"),
+    ("this change: changelog fragment", r"^changelog\.d/"),
+    ("left: closed record (plan v3 N7.2)", r"^docs/versioning\.md$|^tools/gortyn-m46/|^tools/gortyn-m24/|(^|/)transcripts/"),
+    ("left: history narrative", r"^docs/history/|^docs/release-engineering-followups\.md$|^docs/spikes/"),
+    ("left: an accepted ADR as ratified", r"^docs/decisions/00[0-9][0-9]-"),
+    ("left: history clause or text as written before the retirement", r"^crates/proxenos-audit/src/lib\.rs$|^proto/audit_events\.proto$|^crates/proxenos-mesh/README\.md$|^crates/proxenos-daemon/src/stoa\.rs$|^docs/architecture/capabilities\.md$"),
+    ("left: a filed future item (names the channel as filed)", r"^docs/future/"),
+    ("left: another owed item's text", r"^docs/prds/release-readiness/owed/"),
+    ("left: the release-readiness PRD's wave record", r"^docs/prds/release-readiness/README\.md$"),
+]
+# content rules, checked before the path rules for these paths only
+CONTENT = [
+    ("this change: states the move, retirement or refusal", r"(?i)unbound|retired|renamed|moved (them )?(to|from)|until stoa|before release-readiness|in place of the retired|refuses?|old key|former ALPN|for literal in|err\.contains"),
+    ("this change: the retired kinds stay registered (rr-stoa-audit-wording-1)", r'AUDITED: kind = "mesh\.a2a_|const KIND: &.static str = "mesh\.a2a_|^"mesh\.a2a_(requested|served)",$'),
+    ("left: an open item's non-path token (rr-stoa-sweep path-only rewrite)", r"serve_agent = true|KernelAgentHandler::retains_key"),
+    ("left: names real A2A (the reserved purpose)", r"A2A (peer|protocol|federation|grant|\(Phase)|Agent-to-Agent|a2a_task|a2a_peer_manage|A2aTask|A2aPeerManage|founding sketch"),
+    ("left: query_pools is the unchanged op string", r"query_pools"),
+]
+EXCL = [":!.claude", ":!docs/prds/release-readiness/results/transcripts/T13v"]
+def grep(rev, pat, flags):
+    pre, post = (["--cached"], []) if rev == "INDEX" else ([], [rev])
+    r = subprocess.run(["git", "grep", *pre, "-n", "-I", "-E", *flags, "-e", pat, *post, "--", ".", *EXCL],
+                       capture_output=True, text=True)
+    out = []
+    for line in r.stdout.splitlines():
+        if rev == "INDEX":
+            path, ln, text = line.split(":", 2)
+        else:
+            _, path, ln, text = line.split(":", 3)
+        out.append((path, int(ln), text.strip()))
+    return out
+NOTE_FILES = {"docs/decisions/0017-fleet-inference-data-plane.md": (20, 24), "docs/prds/gortyn/README.md": None,
+              "docs/prds/byzantion/README.md": None, "docs/prds/byzantion/phase-1-mesh-transport.md": None,
+              "docs/prds/byzantion/phase-2-fleet-coordination.md": None,
+              "docs/prds/byzantion/phase-3-cross-machine-identity.md": None,
+              "docs/prds/byzantion/phase-4-fleet-aware-routing.md": None}
+NOTE_TEXT = ("this phase built on", "service string and `mesh.a2a_*`", "these phases built on",
+             "configured by `[mesh].serve_agent`", "this ADR calls the a2a", "four mentions in the body", 'read "a2a" in this ADR')
+def classify(path, text="", term="", ln=0):
+    c = _classify(path, text, term, ln)
+    if c.startswith("this change: the retired kinds") and (path, text.strip()) not in ADDED:
+        return "left: a retired kind's registration, kept (rr-stoa-audit-wording-1)"
+    if c.startswith("this change") and (path, text.strip()) not in ADDED:
+        for cls, rx in RULES:
+            if re.search(rx, path): return cls
+        return "REVIEW"
+    if c.startswith("this change"):
+        c = "stoa" + c[len("this change"):]
+    return c
+def _classify(path, text="", term="", ln=0):
+    if path in NOTE_FILES and text.startswith(">") and (any(t in text for t in NOTE_TEXT) or
+            (NOTE_FILES[path] and NOTE_FILES[path][0] <= ln <= NOTE_FILES[path][1])):
+        return "this change: an approved forward note (rr-stoa-batch4-2, rr-stoa-batch4-3)"
+    if path == "docs/architecture/invariants.md":
+        if 99 <= ln <= 107: return "left: invariants' byzantion/3.2 history clause (left as written)"
+        if ln == 179 or ("UNBOUND" in text or "Reserved for real A2A" in text or "renamed from" in text or "with its frames byte-identical" in text or text.startswith("`proxenos/a2a/1`).")):
+            return "this change: the approved normative text (rr-stoa-audit-wording-1, rr-stoa-batch4-2)"
+        if "service-string registry gained `a2a`" in text or "self-published IFF the seat serves a2a" in text:
+            return "left: invariants' byzantion/3.2 history clause (left as written)"
+    if not re.match(r"^(docs/prds/(byzantion|gortyn)/|docs/prds/[^/]+/results/|spikes/|docs/decisions/rulings\.md$|docs/decisions/pending/|docs/prds/release-readiness/owed/t13/104-|CHANGELOG\.md$|changelog\.d/)", path):
+        for cls, rx in CONTENT:
+            if (term == "query_pools" and cls.startswith("left: query_pools")) or (term != "query_pools" and re.search(rx, text) and not cls.startswith("left: query_pools")):
+                return cls
+    for cls, rx in RULES:
+        if re.search(rx, path): return cls
+    return "REVIEW"
+base, tree, out = sys.argv[1:4]
+ADDED = set()
+_d = subprocess.run(["git", "diff", "--cached" if tree == "INDEX" else tree, base, "-R", "--unified=0", "--no-color", "--", ".", *EXCL] if False else
+                    ["git", "diff", "--unified=0", "--no-color", base, *(["--cached"] if tree == "INDEX" else [tree]), "--", ".", *EXCL],
+                    capture_output=True, text=True).stdout
+_cur = None
+for _l in _d.splitlines():
+    if _l.startswith("+++ b/"): _cur = _l[6:]
+    elif _l.startswith("+") and not _l.startswith("+++") and _cur: ADDED.add((_cur, _l[1:].strip()))
+rows, counts = [], collections.Counter()
+for name, pat, flags in TERMS:
+    b = grep(base, pat, flags); t = grep(tree, pat, flags)
+    counts[(name, "base")] = len(b); counts[(name, "tree")] = len(t)
+    for path, ln, text in t:
+        rows.append((name, path, ln, classify(path, text, name, ln), text[:160].replace("\t", " ")))
+with open(out, "w") as f:
+    f.write("term\tpath\tline\tclass\ttext\n")
+    for r in rows: f.write("\t".join(map(str, r)) + "\n")
+if not any(counts[(n, "tree")] for n, _, _ in TERMS) or not any(counts[(n, "base")] for n, _, _ in TERMS):
+    sys.exit("instrument error: a side of the sweep found no hit at all")
+for name, _, _ in TERMS:
+    print(f"{name}\tbase {counts[(name,'base')]}\ttree {counts[(name,'tree')]}")
+by = collections.Counter(r[3] for r in rows)
+for k, v in by.most_common(): print(f"{v}\t{k}")
+if len(sys.argv) > 4:
+    with open(sys.argv[4], "w") as f:
+        f.write("| Term | Hits at the base | Hits at this tree |\n|---|---|---|\n")
+        for name, _, _ in TERMS:
+            f.write(f"| `{name}` | {counts[(name,'base')]} | {counts[(name,'tree')]} |\n")
+        f.write("\n| Class (every hit at this tree) | Hits |\n|---|---|\n")
+        for k, v in by.most_common(): f.write(f"| {k} | {v} |\n")

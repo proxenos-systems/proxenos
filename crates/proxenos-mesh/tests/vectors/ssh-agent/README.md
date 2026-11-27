@@ -19,8 +19,8 @@ decoder move together. These files are the second implementation.
 
 Two tests, and the PAIR is the claim — a byte-compare alone passes against a
 decoder that has stopped understanding the bytes, and a decode alone passes
-against a renumbered tag. Both live in `proxenos-mesh`'s `agent` module
-(`src/agent.rs`, `mod tests`) rather than a `tests/` binary: the macOS
+against a renumbered tag. Both live in `proxenos-mesh`'s `ssh_agent` module
+(`src/ssh_agent.rs`, `mod tests`) rather than a `tests/` binary: the macOS
 test-binary count is this repo's standing build-time pain and these need no
 harness of their own.
 
@@ -41,7 +41,7 @@ bytes and two 3-byte length varints, which is what `AGENT_MAX_FRAME_LEN`'s
 
 Every committed byte is a pure function of these, so a regeneration with
 different inputs is itself a reviewable diff. They live in code, in
-`src/agent.rs`'s test module.
+`src/ssh_agent.rs`'s test module.
 
 | Input | Value |
 |---|---|
