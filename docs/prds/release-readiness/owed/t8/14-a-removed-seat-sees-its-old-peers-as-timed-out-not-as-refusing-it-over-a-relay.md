@@ -27,7 +27,7 @@ best-effort. Three cases follow from the code and the fleet records:
 - The close is delivered: the removed seat records it as the peer's gone reason (the in-process
   test at supervisor.rs:6524-6539; supervisor.rs:3245-3253, :4586-4588), and mesh status reports
   it (supervisor.rs:4062-4064).
-- The close is lost, as it was on the fleet in byzantion/2.2 : the removed side saw its
+- The close is lost, as it was on the fleet in byzantion/2.2: the removed side saw its
   connections die by keepalive, `transport_error("timed out")`, not the peers' close
   (spikes/iroh-mesh/results/M2.2.jsonl). Its peers then look offline.
 - The seat was offline at its removal, or has restarted since: the records are held in memory only
