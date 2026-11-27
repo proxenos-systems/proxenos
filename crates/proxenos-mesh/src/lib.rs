@@ -328,13 +328,13 @@ pub const CLOSE_PROTOCOL_ERROR: u32 = 4;
 pub const CLOSE_RELAY_DEAUTHORIZED: u32 = 5;
 
 #[cfg(feature = "mesh")]
-/// Why an outbound stoa call failed. The daemon maps these onto the eight
+/// Why an outbound mesh call failed. The daemon maps these onto the eight
 /// wire error codes at the dispatch site (no new codes — the standing rule).
 #[derive(Debug, thiserror::Error)]
 pub enum MeshCallError {
     /// This seat has no capability signing key — the phase-3 rider's
     /// outbound-refusal posture; the message names the keyfile to provision.
-    #[error("no capability key at {}: provision the seat's capability key to enable outbound stoa", path.display())]
+    #[error("no capability key at {}: provision the seat's capability key to enable outbound mesh calls", path.display())]
     NoCapabilityKey {
         /// The configured keyfile path.
         path: std::path::PathBuf,
@@ -357,10 +357,10 @@ pub enum MeshCallError {
     /// carries the append-only denial reason.
     #[error("peer refused the request: {0}")]
     Refused(String),
-    /// The peer answered outside the protocol (missing body). On the agent
+    /// The peer answered outside the protocol (missing body). On the ssh-agent
     /// dial, any wire violation on the decision frame, after the stream is
     /// reset.
-    #[error("stoa protocol error: {0}")]
+    #[error("mesh protocol error: {0}")]
     Protocol(String),
     /// The mesh supervisor is not running (shutdown race).
     #[error("mesh supervisor stopped")]

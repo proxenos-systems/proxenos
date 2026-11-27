@@ -140,7 +140,7 @@ pub struct StoaQueryAuditResult {
     pub response: Option<proxenos_proto::ipc::QueryAuditLogResponse>,
 }
 
-/// An stoa refusal. `reason` strings are append-only from birth (the
+/// A stoa refusal. `reason` strings are append-only from birth (the
 /// `mesh.envelope_denied` vocabulary: the nine
 /// [`proxenos_mesh_cert::EnvelopeError::reason`] strings plus the daemon's
 /// clause-5 additions).

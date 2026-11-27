@@ -2775,7 +2775,7 @@ impl SupervisorCore {
         let targets = self.dial_targets();
         for target in targets {
             let peer = target.id;
-            // A live PRESENCE connection suppresses the redial; an stoa-only
+            // A live PRESENCE connection suppresses the redial; a stoa-only
             // entry must not (byzantion/3.2 — a request-scoped stoa conn is
             // not presence coverage).
             if self
@@ -2897,7 +2897,7 @@ impl SupervisorCore {
             conn.close(CLOSE_PROTOCOL_ERROR, b"unexpected-alpn");
             return false;
         };
-        // Fail closed: an stoa/inference/coord connection can only exist
+        // Fail closed: a stoa/inference/coord connection can only exist
         // when the ALPN was offered, which start() gates on a configured
         // handler (or the serve_coordinator state) — but a missing one here
         // must still refuse, never panic or hang. An OUTBOUND inference
@@ -5821,7 +5821,7 @@ mod tests {
     #[tokio::test]
     async fn stoa_alpn_bound_iff_handler_configured_and_presence_unaffected() {
         // Fail-closed binding (byzantion/3.2): no handler => the ALPN is not
-        // offered and an stoa dial cannot connect; with a handler, a member
+        // offered and a stoa dial cannot connect; with a handler, a member
         // peer round-trips a request stream — and the stoa connection never
         // moves presence (it is transport, not liveness).
         let dir = custody_tempdir();
@@ -5937,7 +5937,7 @@ mod tests {
             match ev {
                 TapEvent::Registered { peer, .. } if peer == id_p => saw_registered = true,
                 TapEvent::Presence { peer, .. } => {
-                    assert_ne!(peer, id_p, "an stoa connection must never move presence");
+                    assert_ne!(peer, id_p, "a stoa connection must never move presence");
                 }
                 _ => {}
             }
@@ -8601,7 +8601,7 @@ mod tests {
             },
         );
         core.register(Arc::new(d_conn), Direction::TheyDialed);
-        // dev-e: an stoa-only connection — transport, never a liveness signal.
+        // dev-e: a stoa-only connection — transport, never a liveness signal.
         let e_entry = SupervisedConn {
             id: 100,
             conn: Arc::new(StubConn::new(id_e)),
