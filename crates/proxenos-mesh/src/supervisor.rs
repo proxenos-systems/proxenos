@@ -17063,7 +17063,18 @@ mod tests {
                 };
                 assert_eq!(reason, SERVER_SEES, "close {n} of {requests}");
             }
-            while let Ok(ev) = b_tap.try_recv() {
+            // "Nothing else closes there": a close that lands after the
+            // counted ones must be seen, so the tap is watched for QUIET
+            // before shutdown, not merely drained of what is already queued.
+            // Measured 2026-11-26 on one macOS arm64 machine (30 runs, 150 closes): a close
+            // reached the tap at most 4,074 us after its requests finished,
+            // and in no run did another close follow within 2 s; the seat's
+            // next events (registered, presence, path report) came 939 ms or more
+            // after the last close. QUIET is about 60 times the worst close
+            // and ends well before those events, which are not closes anyway.
+            const QUIET: Duration = Duration::from_millis(250);
+            let quiet_until = tokio::time::Instant::now() + QUIET;
+            while let Ok(Some(ev)) = tokio::time::timeout_at(quiet_until, b_tap.recv()).await {
                 assert!(
                     !matches!(ev, TapEvent::Closed { .. }),
                     "extra close: {ev:?}"
