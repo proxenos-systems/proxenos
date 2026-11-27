@@ -2267,12 +2267,15 @@ mod tests {
     /// tests included, that NAMES a retired payload type, unless the line
     /// decodes it (`<Type>::decode`). A decoder names the type on its decode
     /// line, never through an import. Only this file names the types otherwise,
-    /// for their `impl AuditPayload`. A row can also be written by spelling its
-    /// kind (`AuditEvent.kind` is a public field that `append` does not check),
-    /// so the guard also refuses any such line that quotes a retired kind as a
-    /// string literal (`"mesh.a2a_served"`). A kind computed at runtime
-    /// (`format!`, a concatenation) is not caught. A source-shape guard like the
-    /// one above: it fails at authoring time, never at runtime.
+    /// for their `impl AuditPayload`, so the type check skips it. A row can also
+    /// be written by spelling its kind (`AuditEvent.kind` is a public field that
+    /// `append` does not check), so the guard also refuses any line that quotes
+    /// a retired kind as a string literal (`"mesh.a2a_served"`). That check
+    /// covers this file too, which owns `AuditEvent` and `append`: only its
+    /// `const KIND` lines and its test module may quote a retired kind. A kind
+    /// computed at runtime (`format!`, a concatenation) is not caught. A
+    /// source-shape guard like the one above: it fails at authoring time, never
+    /// at runtime.
     #[test]
     fn retired_audit_kinds_are_never_constructed() {
         // (payload type, kind, the type that replaced it)
@@ -2294,10 +2297,25 @@ mod tests {
                 "retired kind {kind} must stay registered, so rows that carry it decode"
             );
         }
+        // Per entry: its construction (`<Type> {`), its decode, its kind as a
+        // literal. Built once, not per scanned line.
+        let needles: Vec<(String, String, String)> = RETIRED
+            .iter()
+            .map(|(retired, kind, replacement)| {
+                (
+                    format!("{replacement} {{"),
+                    format!("{retired}::decode"),
+                    format!("\"{kind}\""),
+                )
+            })
+            .collect();
         let crates_dir = format!("{}/..", env!("CARGO_MANIFEST_DIR"));
         let mut stack = vec![std::path::PathBuf::from(&crates_dir)];
         let mut scanned = 0_usize;
         let mut offenders: Vec<String> = Vec::new();
+        // This file's `const KIND` lines for the retired kinds, seen by the
+        // literal check: proof that the check reached this file.
+        let mut own_kind_consts = 0_usize;
         // Each replacement must be found built (`<Type> {`) under crates/: the
         // scan then provably reaches the code that writes these rows, so a scan
         // that stopped reaching it fails rather than passing on nothing.
@@ -2315,35 +2333,56 @@ mod tests {
                     }
                     continue;
                 }
-                if !name.ends_with(".rs") || path.ends_with("proxenos-audit/src/lib.rs") {
-                    continue; // this file names the types for their impls
+                if !name.ends_with(".rs") {
+                    continue;
                 }
+                // This file names the types for their impls, so the type check
+                // skips it; the literal check does not.
+                let own = path.ends_with("proxenos-audit/src/lib.rs");
                 let text = std::fs::read_to_string(&path)
                     .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
                 scanned += 1;
+                let own_tests_from = if own {
+                    let at = text.lines().position(|l| l == "mod tests {");
+                    Some(at.expect("this file's `mod tests {` line"))
+                } else {
+                    None
+                };
                 for (lineno, line) in text.lines().enumerate() {
-                    for (i, (retired, kind, replacement)) in RETIRED.iter().enumerate() {
-                        if line.contains(&format!("{replacement} {{")) {
-                            replacements_seen[i] = true;
+                    for (i, ((retired, kind, replacement), (built, decode, literal))) in
+                        RETIRED.iter().zip(&needles).enumerate()
+                    {
+                        if !own {
+                            if line.contains(built.as_str()) {
+                                replacements_seen[i] = true;
+                            }
+                            if line.contains(retired) && !line.contains(decode.as_str()) {
+                                offenders.push(format!(
+                                    "{}:{}: names {retired}, the RETIRED {kind}, outside a \
+                                     decode; use {replacement}",
+                                    path.display(),
+                                    lineno + 1,
+                                ));
+                            }
                         }
-                        let names =
-                            line.contains(retired) && !line.contains(&format!("{retired}::decode"));
-                        if names {
-                            offenders.push(format!(
-                                "{}:{}: names {retired}, the RETIRED {kind}, outside a \
-                                 decode; use {replacement}",
-                                path.display(),
-                                lineno + 1,
-                            ));
+                        if !line.contains(literal.as_str()) {
+                            continue;
                         }
-                        if line.contains(&format!("\"{kind}\"")) {
-                            offenders.push(format!(
-                                "{}:{}: spells the RETIRED kind {kind} as a literal; build \
-                                 the row with build_event from {replacement}",
-                                path.display(),
-                                lineno + 1,
-                            ));
+                        if let Some(tests_from) = own_tests_from {
+                            if lineno >= tests_from {
+                                continue; // this test's own table and doc
+                            }
+                            if line.trim_start().starts_with("const KIND: &'static str = ") {
+                                own_kind_consts += 1;
+                                continue;
+                            }
                         }
+                        offenders.push(format!(
+                            "{}:{}: spells the RETIRED kind {kind} as a literal; build \
+                             the row with build_event from {replacement}",
+                            path.display(),
+                            lineno + 1,
+                        ));
                     }
                 }
             }
@@ -2351,6 +2390,12 @@ mod tests {
         assert!(
             scanned > 100,
             "the workspace scan found only {scanned} source files"
+        );
+        assert_eq!(
+            own_kind_consts,
+            RETIRED.len(),
+            "the literal check must reach proxenos-audit/src/lib.rs and see each retired \
+             kind's `const KIND` line there"
         );
         for (seen, (_, _, replacement)) in replacements_seen.iter().zip(RETIRED) {
             assert!(
