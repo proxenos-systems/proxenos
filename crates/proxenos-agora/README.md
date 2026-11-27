@@ -126,7 +126,7 @@ holds the private key), and writes these lines under `proxenos_agora::cert`:
   third of the certificate's lifetime before `not_after`, when iroh-relay's
   ACME client orders) is 24 hours past, sooner for a certificate that lives
   under 6 days; from 7 days before `not_after` the same line is an `error`. A
-  certificate with less than 7 days left when its renewal becomes overdue, as
+  certificate with at most 7 days left when its renewal becomes overdue, as
   a short one can have, reads `error` at once, with no `warn` first;
 - `error` "served certificate has lapsed", and `warn` "served certificate is
   not yet valid";
@@ -150,7 +150,7 @@ A checker that disconnects right after the TLS handshake, without sending a
 request, can make iroh-relay write a `failed to handle connection` error line.
 A proof run of this change measured such a connection counted as errored:
 splice S7 in owed t8/16 drops the request, and under it iroh-relay's errored
-count read 1 (`20261126-225947Z-71815-000000`). The line itself is read in
+count read 1 (`20261127-003734Z-40278-000000`). The line itself is read in
 iroh-relay's source, not seen in a journal, and a checker that closes TLS
 cleanly was not tried. Run the checker once, read the relay's journal, and keep
 any alert on error lines from firing on it.
