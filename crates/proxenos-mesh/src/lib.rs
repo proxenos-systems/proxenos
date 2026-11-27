@@ -334,7 +334,7 @@ pub const CLOSE_RELAY_DEAUTHORIZED: u32 = 5;
 pub enum MeshCallError {
     /// This seat has no capability signing key — the phase-3 rider's
     /// outbound-refusal posture; the message names the keyfile to provision.
-    #[error("no capability key at {}: provision the seat's capability key to enable outbound mesh calls", path.display())]
+    #[error("no capability key at {}: provision the seat's capability key; this call needs it", path.display())]
     NoCapabilityKey {
         /// The configured keyfile path.
         path: std::path::PathBuf,

@@ -4787,7 +4787,7 @@ impl MeshSupervisor {
             None => tracing::info!(
                 target: "mesh",
                 path = %cfg.capability_key_path.display(),
-                "no capability key; outbound stoa (byzantion/3.2) will refuse \
+                "no capability key; outbound mesh calls that need one will refuse \
                  until one is provisioned or made by `proxd identity` and \
                  certified at a ceremony"
             ),
