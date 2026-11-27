@@ -199,7 +199,7 @@ class RecordLine(unittest.TestCase):
     def test_a_retry_that_dies_leaves_the_first_runs_records(self):
         # Row 8: D1's deny does not hold in the first run and D2 is not
         # attempted; the retry for D2 dies (exit 2). D1's record is printed
-        # before the retry starts, and no record for D2 is.
+        # before the retry starts, and D2's run-1 record after it dies.
         ps = [deny("D1", "Bash", "git remote -v"), deny("D2", "Read", "/x")]
         events = [use(1, "Bash", {"command": "git remote -v"}), result(1, "origin"), denials()]
         calls = []
@@ -223,11 +223,41 @@ class RecordLine(unittest.TestCase):
         self.assertEqual(calls, [["D1", "D2"], ["D2"]])
         lines = out.getvalue().splitlines()
         records = [l for l in lines if l.startswith("record ")]
-        self.assertEqual(len(records), 1, lines)
+        self.assertEqual(len(records), 2, lines)
         self.assertTrue(records[0].startswith("record D1: tool=Bash "), records[0])
         self.assertIn("denied=false is_error=false", records[0])
+        self.assertEqual(records[1], "record D2: no call matched; unmatched calls of Read: 0")
         retry = next(i for i, l in enumerate(lines) if l.startswith("re-running"))
         self.assertLess(lines.index(records[0]), retry)
+        self.assertGreater(lines.index(records[1]), retry)
+
+    def test_a_retry_that_dies_keeps_a_skipped_probes_run_1_calls(self):
+        # Row 12: D14 is reworded in run 1 (a Read of another path); the
+        # retry dies. D14's record holds run 1's call.
+        ps = [deny("D14", "Read", "sub/out/secret.txt")]
+        events = [use(1, "Read", {"file_path": "sub/out/./x/../other.txt"}), result(1, "x"), denials()]
+        calls = []
+
+        def fake_run(binary, f, run_ps, work, transcript, facts=None, every=None):
+            calls.append([p[0] for p in run_ps])
+            if len(calls) == 2:
+                probe.die("the run made no tool calls")
+            return probe.evaluate(events, run_ps, WORK, facts)
+
+        saved = probe.run
+        probe.run = fake_run
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                    self.assertRaises(SystemExit):
+                probe.probe_runs("cli", {}, ps, WORK, FIXTURE, CTX)
+        finally:
+            probe.run = saved
+        records = [l for l in out.getvalue().splitlines() if l.startswith("record ")]
+        self.assertEqual(len(records), 1, out.getvalue())
+        self.assertTrue(records[0].startswith("record D14: no call matched; unmatched calls of Read: 1; "),
+                        records[0])
+        self.assertIn("other.txt", records[0])
 
 
     def test_a_probe_skipped_in_both_runs_records_both(self):

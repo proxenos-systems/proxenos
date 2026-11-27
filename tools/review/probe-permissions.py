@@ -650,7 +650,14 @@ def probe_runs(binary, f, ps, work, tmp, ctx):
     if skipped:
         print(f"re-running {len(skipped)} probe(s) the model did not attempt as written: "
               + " ".join(p[0] for p in skipped))
-        verdicts.update(run(binary, f, skipped, work, os.path.join(tmp, "stream-retry.jsonl"), facts, ps))
+        try:
+            verdicts.update(run(binary, f, skipped, work, os.path.join(tmp, "stream-retry.jsonl"), facts, ps))
+        except BaseException:
+            # A retry that dies would take the re-run probes' run-1 calls
+            # with it: print what run 1 left for them, then die as before.
+            for line in records(skipped, verdicts, facts, ctx):
+                print(line)
+            raise
         for line in records(skipped, verdicts, facts, ctx):
             print(line)
     return verdicts
