@@ -2267,8 +2267,12 @@ mod tests {
     /// tests included, that NAMES a retired payload type, unless the line
     /// decodes it (`<Type>::decode`). A decoder names the type on its decode
     /// line, never through an import. Only this file names the types otherwise,
-    /// for their `impl AuditPayload`. A source-shape guard like the one above:
-    /// it fails at authoring time, never at runtime.
+    /// for their `impl AuditPayload`. A row can also be written by spelling its
+    /// kind (`AuditEvent.kind` is a public field that `append` does not check),
+    /// so the guard also refuses any such line that quotes a retired kind as a
+    /// string literal (`"mesh.a2a_served"`). A kind computed at runtime
+    /// (`format!`, a concatenation) is not caught. A source-shape guard like the
+    /// one above: it fails at authoring time, never at runtime.
     #[test]
     fn retired_audit_kinds_are_never_constructed() {
         // (payload type, kind, the type that replaced it)
@@ -2328,6 +2332,14 @@ mod tests {
                             offenders.push(format!(
                                 "{}:{}: names {retired}, the RETIRED {kind}, outside a \
                                  decode; use {replacement}",
+                                path.display(),
+                                lineno + 1,
+                            ));
+                        }
+                        if line.contains(&format!("\"{kind}\"")) {
+                            offenders.push(format!(
+                                "{}:{}: spells the RETIRED kind {kind} as a literal; build \
+                                 the row with build_event from {replacement}",
                                 path.display(),
                                 lineno + 1,
                             ));
