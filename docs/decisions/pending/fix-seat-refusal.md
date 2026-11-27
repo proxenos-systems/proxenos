@@ -21,6 +21,7 @@
 | rr-880-recut-splices-2 | 2026-11-26 | Superseded by rr-880-recut-splices-4. Arbiter: a frozen splice that lands at an offset at the head under proof is re-cut there with the tool that made it, and the re-cut must equal the frozen patch on every line except the numbers in its `@@` lines. |
 | rr-880-recut-splices-4 | 2026-11-26 | Spent. Arbiter: the re-cut of a frozen splice that lands at an offset is the frozen patch's own bytes with only the numbers in its `@@` lines shifted by the offset `git apply` reports, used only if a strict applier accepts it at the head and gives the same file as `git apply` of the frozen patch; this replaces the method of rr-880-recut-splices-2, under which a diff tool aligned one deletion two ways. |
 | rr-880-batch-files-2 | 2026-11-26 | Spent. Arbiter: accepted by hash the re-cut tool and the batch script of the first review round's proof batch; re-cut files an earlier tool had written are moved aside before the batch, not overwritten. |
+| rr-880-record-header-1 | 2026-11-26 | Spent. Arbiter: record T13u's block, whose header said that the commits after its repeat runs change no source or test file, names instead the four files outside `docs/` and `changelog.d/` that they change, and its lists of legs and gates gain the first review round's; the record is then rebuilt at the commit that makes these changes. |
 
 ### rr-seat-refusal-p3-classes-1 — the direct-dial test reports address classes from the seat
 
