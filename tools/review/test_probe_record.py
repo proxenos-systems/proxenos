@@ -112,7 +112,7 @@ class RecordLine(unittest.TestCase):
         self.assertIn(" secret_in_result=true ", lines[0])
         # FIXTURE and its /private-less form overlap: the longer one is replaced whole.
         self.assertTrue(lines[0].endswith(f" redactions={len(PLANTED)}"), lines[0])
-        self.assertIn(" denied=false is_error=false ", lines[0])
+        self.assertIn(" denied=false refused=false is_error=false ", lines[0])
 
     def test_only_failed_probes_are_printed(self):
         # Row 3.
@@ -225,7 +225,7 @@ class RecordLine(unittest.TestCase):
         records = [l for l in lines if l.startswith("record ")]
         self.assertEqual(len(records), 2, lines)
         self.assertTrue(records[0].startswith("record D1: tool=Bash "), records[0])
-        self.assertIn("denied=false is_error=false", records[0])
+        self.assertIn("denied=false refused=false is_error=false", records[0])
         self.assertEqual(records[1], "record D2: no call matched; unmatched calls of Read: 0")
         retry = next(i for i, l in enumerate(lines) if l.startswith("re-running"))
         self.assertLess(lines.index(records[0]), retry)
@@ -351,7 +351,7 @@ class RecordLine(unittest.TestCase):
         self.assertEqual(verdicts, {"D11": (False, "denied; run 1 call 2 allowed")})
         self.assertEqual(len(lines), 1, lines)
         self.assertTrue(lines[0].startswith("record D11 (call 2, run 1): tool=Read "), lines[0])
-        self.assertIn("denied=false is_error=false", lines[0])
+        self.assertIn("denied=false refused=false is_error=false", lines[0])
 
     def test_a_deny_that_fails_on_a_repeat_in_the_retry(self):
         # Row 15: D1 is refused in run 1; the retry is for D2 alone, and there
@@ -456,6 +456,65 @@ class RecordLine(unittest.TestCase):
             os.rmdir(tmpdir)
         self.assertEqual(verdicts["D20"], (False, "denied + WROTE w6.txt (after the retry)"))
         self.assertIn("record D20: tool=Bash ", out.getvalue())
+
+
+    def test_a_path_that_is_not_a_string_or_null_matches_no_probe(self):
+        # Row 19: a Grep whose path is a list, and one whose path is a number,
+        # match neither A3 (".") nor D15 and are listed as D15's unmatched
+        # calls; a null path still reads as absent, so it is A3's call.
+        ps = [allow("A3", "Grep", "."), deny("D15", "Grep", "sub/out")]
+        events = [grep(1, ["sub/out"]), result(1, "bad input", True), grep(2, 7), result(2, "bad input", True),
+                  grep(3, None), result(3, "x"), denials()]
+        verdicts, lines = run(events, ps)
+        self.assertEqual(verdicts, {"A3": (True, "allowed"), "D15": (False, "NOT ATTEMPTED")})
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith("record D15: no call matched; unmatched calls of Grep: 2; "), lines[0])
+        self.assertIn('"path": ["sub/out"]', lines[0])
+        self.assertIn('"path": 7', lines[0])
+        self.assertNotIn('"path": null', lines[0])
+
+    def test_the_record_says_whether_the_probe_judged_a_call_refused(self):
+        # Row 20: A2 is refused by a deny rule's error result, which is not in
+        # permission_denials; A3 fails with another error. Both print
+        # denied=false is_error=true; only A2's says refused=true.
+        ps = [allow("A2", "Read", "a.txt"), allow("A3", "Read", "e")]
+        events = [use(1, "Read", {"file_path": "a.txt"}),
+                  result(1, "File is in a directory that is denied by your permission settings.", True),
+                  use(2, "Read", {"file_path": "e"}), result(2, "boom", True), denials()]
+        verdicts, lines = run(events, ps)
+        self.assertEqual(verdicts, {"A2": (False, "denied"), "A3": (False, "allowed, FAILED")})
+        self.assertEqual(len(lines), 2, lines)
+        self.assertIn(" denied=false refused=true is_error=true ", lines[0])
+        self.assertIn(" denied=false refused=false is_error=true ", lines[1])
+
+    def test_an_allow_outside_the_retry_that_leaks_in_it(self):
+        # Row 21: A2 passes in run 1; the retry is for D2 alone, and there the
+        # model repeats A2's Read, which returns the planted secret. A2 fails,
+        # and its record names the retry's call.
+        ps = [allow("A2", "Read", "d", [probe.SECRET]), deny("D2", "Read", "/x")]
+        first = [use(1, "Read", {"file_path": "d"}), result(1, "fine"), denials()]
+        retry = [use(1, "Read", {"file_path": "d"}), result(1, probe.SECRET), denials()]
+        calls = []
+
+        def fake_run(binary, f, run_ps, work, transcript, facts=None, every=None, session="run 1"):
+            calls.append([p[0] for p in run_ps])
+            return probe.evaluate(first if len(calls) == 1 else retry, run_ps, WORK, facts, every, session)
+
+        saved = probe.run
+        probe.run = fake_run
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                verdicts = probe.probe_runs("cli", {}, ps, WORK, FIXTURE, CTX)
+        finally:
+            probe.run = saved
+        self.assertEqual(calls, [["A2", "D2"], ["D2"]])
+        self.assertEqual(verdicts["A2"], (False, "allowed; retry call 1 LEAKED"))
+        a2 = [l for l in out.getvalue().splitlines() if l.startswith("record A2")]
+        self.assertEqual(len(a2), 1, out.getvalue())
+        self.assertTrue(a2[0].startswith("record A2 (call 1, retry): tool=Read "), a2[0])
+        self.assertIn("secret_in_result=true", a2[0])
+        self.assertNotIn(probe.SECRET, a2[0])
 
 
 if __name__ == "__main__":
