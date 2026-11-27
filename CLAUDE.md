@@ -415,9 +415,10 @@ packaging, release) · `licensing.md` · `docs-tracker.md` · `claude-review.md`
   "doesn't exist" and "only these" as unverified. Behaviour, analysis and
   absence questions stay on the default model.
 - **PR review is on demand**: a maintainer comments `/review [delta]
-  [effort] [model]`; the round before each push and the threads after it:
-  `docs/build/review-process.md`. Offer effort/model options calibrated
-  to the PR's risk and scope, with cost and time — never a fixed rule.
+  [effort] [model]`; the round before each push, deltas by the PR's risk
+  tier and the threads after it: `docs/build/review-process.md`. Offer
+  effort/model options calibrated to the PR's risk and scope, with cost
+  and time — never a fixed rule.
 - **Review question for every per-request resource** (connection, stream,
   task, permit, counter): where is it released on each exit path, and which
   test pins that release? (`RouterState`'s balance rule, generalized.)

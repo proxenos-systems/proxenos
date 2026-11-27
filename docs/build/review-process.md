@@ -15,7 +15,18 @@ on are under Metrics below.
 | before EVERY push | the `review-round` skill (`/review-round [lens]`) in the worktree | `medium` |
 | PR open | a maintainer's `/review medium` (asked for, never assumed) | `medium`; `high` for a risky PR |
 | after each review's fix push | the round again, then a reply on every finding, then `close-round` | `medium` |
-| one fix round in | `/review delta medium`, only if worth it | `medium` |
+| after a fix push | `/review delta medium`, when the PR's tier earns it (below) | `medium` |
+
+**Risk tiers.** Every PR carries one, named in its first body and judged
+again whenever its diff changes; anyone may raise it, and only the operator
+lowers it.
+
+- **T1, security or normative:** keys, trust files, the relay or seat door,
+  `docs/architecture/invariants.md`, `CLAUDE.md`, `.claude/rules/`, ADRs,
+  publication.
+- **T2, ordinary code, tooling included:** crates, the app, tools, hooks,
+  dependency bumps.
+- **T3, docs or record only:** docs, owed items, READMEs, ledger fixes.
 
 **The local round** (`.claude/skills/review-round/SKILL.md` has the steps):
 commit the work; fix the range by sha (the last push for a fix round; the
@@ -63,16 +74,19 @@ claim a phase or milestone close made (its close texts, its evidence record),
 and a yes is a finding. It covers what `evidence.mjs touched` cannot see: a
 claim made in prose, a pin cited only as a suite (plan-template §Evidence).
 
-**The caps are soft, for a MAJOR only** (operator, 2026-10-09). Locally: two
+**The local cap is soft, for a MAJOR only** (operator, 2026-10-09): two
 loops by default; a further round needs a named reason — a MAJOR, including
-one a fix introduced — and the operator's go-ahead. On the PR: the first
-pass plus ONE `delta` (TWO on a close, record or version-bump PR: operator,
-2026-10-23); a further `delta` needs a MAJOR from the last review
-(or one a fix introduced), written as the reason in the `/review` request
-comment. Never for minors or polish. Past the cap, the local pre-check
-replaces review. An "incomplete" run writes no `reviewed=` marker, so the
-next `delta` starts again from the last certified one (the same range); on a
-PR with no certified review at all, `delta` reviews the whole PR and its
+one a fix introduced — and the operator's go-ahead.
+
+**On the PR, the tier decides** (operator, 2026-11-26). On T1 and T2, a
+`delta` follows a fix push while the last review found a code defect or a
+test gap (one a fix introduced counts), and the `/review` request comment
+names that finding as its reason. On T3, at most one `delta`. A wording or
+polish finding never earns a `delta`. A third or later `delta` on one PR
+also needs the operator's go-ahead. Once no `delta` is earned, the local
+pre-check replaces review. An "incomplete" run writes no `reviewed=` marker,
+so the next `delta` starts again from the last certified one (the same range);
+on a PR with no certified review at all, `delta` reviews the whole PR and its
 status comment says so (S1, #573). Either way, first read the incomplete run's commands: a compound
 `git show … && git diff …` or a path-limited diff is a false incomplete, and
 its findings stand.
