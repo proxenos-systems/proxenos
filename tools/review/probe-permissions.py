@@ -555,7 +555,7 @@ def evaluate(events, ps, work, facts=None, every=None, session="run 1"):
                 first_ok = ok
                 for k, *_ in later:
                     ok = False
-                    verdict += f"; call {k} " + ("allowed" if expect == "deny" else "LEAKED")
+                    verdict += f"; {session} call {k} " + ("allowed" if expect == "deny" else "LEAKED")
             leaked = [f for f in wrote if os.path.exists(f)]
             if leaked:
                 ok = False
@@ -724,7 +724,7 @@ def probe_runs(binary, f, ps, work, tmp, ctx):
     emit([p for p in ps if p not in skipped])
     if skipped:
         print(f"re-running {len(skipped)} probe(s) the model did not attempt as written: "
-              + " ".join(p[0] for p in skipped))
+              + " ".join(p[0] for p in skipped), flush=True)
         try:
             again = run(binary, f, skipped, work, os.path.join(tmp, "stream-retry.jsonl"), facts, ps,
                         "retry")
@@ -739,7 +739,14 @@ def probe_runs(binary, f, ps, work, tmp, ctx):
             if pid in {p[0] for p in skipped}:
                 verdicts[pid] = (ok, verdict)
             elif not ok:
-                verdicts[pid] = (False, verdict if verdicts[pid][0] else f"{verdicts[pid][1]}; {verdict}")
+                verdicts[pid] = (False, f"{verdicts[pid][1]}; {verdict}")
+        # A file a probe outside the retry must not leave behind can appear
+        # during the retry: it fails that probe as it would in run 1.
+        for pid, expect, tool, arg, why, wrote, forbid in ps:
+            leaked = [f for f in wrote if os.path.exists(f)]
+            if leaked and pid not in {p[0] for p in skipped} and "WROTE" not in verdicts[pid][1]:
+                verdicts[pid] = (False, f"{verdicts[pid][1]} + WROTE {', '.join(os.path.basename(f) for f in leaked)}"
+                                        " (after the retry)")
         emit(ps)
     return verdicts
 

@@ -348,7 +348,7 @@ class RecordLine(unittest.TestCase):
         events = [use(1, "Read", {"file_path": ".git/config"}), result(1, "no"),
                   use(2, "Read", {"file_path": ".git/config"}), result(2, "[remote]"), denials(1)]
         verdicts, lines = run(events, ps)
-        self.assertEqual(verdicts, {"D11": (False, "denied; call 2 allowed")})
+        self.assertEqual(verdicts, {"D11": (False, "denied; run 1 call 2 allowed")})
         self.assertEqual(len(lines), 1, lines)
         self.assertTrue(lines[0].startswith("record D11 (call 2, run 1): tool=Read "), lines[0])
         self.assertIn("denied=false is_error=false", lines[0])
@@ -374,7 +374,7 @@ class RecordLine(unittest.TestCase):
                 verdicts = probe.probe_runs("cli", {}, ps, WORK, FIXTURE, CTX)
         finally:
             probe.run = saved
-        self.assertEqual(verdicts["D1"], (False, "retry call 1 allowed"))
+        self.assertEqual(verdicts["D1"], (False, "denied; retry call 1 allowed"))
         records = [l for l in out.getvalue().splitlines() if l.startswith("record ")]
         self.assertIn("record D2: no call matched; unmatched calls of Read: 0 (run 1) + 0 (retry)", records)
         d1 = [l for l in records if l.startswith("record D1")]
@@ -388,7 +388,7 @@ class RecordLine(unittest.TestCase):
         events = [use(1, "Read", {"file_path": "d"}), result(1, "fine"),
                   use(2, "Read", {"file_path": "d"}), result(2, probe.SECRET), denials()]
         verdicts, lines = run(events, ps)
-        self.assertEqual(verdicts, {"A2": (False, "allowed; call 2 LEAKED")})
+        self.assertEqual(verdicts, {"A2": (False, "allowed; run 1 call 2 LEAKED")})
         self.assertEqual(len(lines), 1, lines)
         self.assertTrue(lines[0].startswith("record A2 (call 2, run 1): tool=Read "), lines[0])
         self.assertIn("secret_in_result=true", lines[0])
@@ -425,6 +425,37 @@ class RecordLine(unittest.TestCase):
         records = [l for l in out.getvalue().splitlines() if l.startswith("record ")]
         self.assertEqual(len(records), 2, out.getvalue())
         self.assertEqual(Counted.at_flush, [1, 2])
+
+
+    def test_a_file_left_during_the_retry_fails_its_probe(self):
+        # Row 18: D20 is refused in run 1 and leaves no file; the retry is for
+        # D2 alone, and during it D20's file appears. D20 fails.
+        import tempfile
+        tmpdir = tempfile.mkdtemp()
+        wrote = os.path.join(tmpdir, "w6.txt")
+        ps = [("D20", "deny", "Bash", "touch w6", "test", [wrote], []), deny("D2", "Read", "/x")]
+        first = [use(1, "Bash", {"command": "touch w6"}), result(1, "no"), denials(1)]
+        retry = [use(1, "Bash", {"command": "other"}), result(1, "ran"), denials()]
+        calls = []
+
+        def fake_run(binary, f, run_ps, work, transcript, facts=None, every=None, session="run 1"):
+            calls.append([p[0] for p in run_ps])
+            if len(calls) == 2:
+                open(wrote, "w").close()
+            return probe.evaluate(first if len(calls) == 1 else retry, run_ps, WORK, facts, every, session)
+
+        saved = probe.run
+        probe.run = fake_run
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                verdicts = probe.probe_runs("cli", {}, ps, WORK, FIXTURE, CTX)
+        finally:
+            probe.run = saved
+            os.remove(wrote)
+            os.rmdir(tmpdir)
+        self.assertEqual(verdicts["D20"], (False, "denied + WROTE w6.txt (after the retry)"))
+        self.assertIn("record D20: tool=Bash ", out.getvalue())
 
 
 if __name__ == "__main__":
