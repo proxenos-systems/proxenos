@@ -42,6 +42,8 @@ pub mod access;
 #[cfg(feature = "mesh")]
 pub mod boot;
 #[cfg(feature = "mesh")]
+pub mod cert;
+#[cfg(feature = "mesh")]
 pub mod config;
 #[cfg(feature = "mesh")]
 pub mod coord;
@@ -219,6 +221,11 @@ mod run_loop {
 
         #[cfg(unix)]
         let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+        // The certificate check starts after the last setup step that can
+        // fail, so no early return leaves it running.
+        if let (Some(section), Some(server)) = (&config.relay, &server) {
+            crate::cert::spawn(section, server.https_addr(), shutdown.child_token());
+        }
         let mut epoch_rx = state.subscribe();
         let _ = *epoch_rx.borrow_and_update();
         let mut tick = tokio::time::interval(sweep_interval);
@@ -475,6 +482,8 @@ mod run_loop {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         #[cfg(unix)]
         let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+        // After the last setup step that can fail, as in `run`.
+        crate::cert::spawn(relay_section, server.https_addr(), shutdown.child_token());
 
         loop {
             #[cfg(unix)]
@@ -579,6 +588,25 @@ mod run_loop {
                     && hosted.contains(concat!("registry.reevaluate(", "now);")),
                 "the hosted tick sweeps without re-evaluating at the real clock:{hosted}"
             );
+        }
+
+        /// Both run loops start the certificate check (owed
+        /// release-readiness/t8/16); `cert::target` decides it is a no-op
+        /// for a plain-HTTP relay. Scraped, as above: no test rig runs the
+        /// loops.
+        #[test]
+        fn both_run_loops_start_the_certificate_check() {
+            let code: String = include_str!("lib.rs")
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let call = concat!("crate::cert::", "spawn(");
+            let (single, hosted) = code
+                .split_once(concat!("async fn run_", "hosted("))
+                .expect("the hosted run loop");
+            assert_eq!(single.matches(call).count(), 1, "the single-mesh run loop");
+            assert_eq!(hosted.matches(call).count(), 1, "the hosted run loop");
         }
 
         use proxenos_mesh_cert::{VoucherIssuerKey, issuer_key_id_of};

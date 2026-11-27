@@ -430,6 +430,11 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 # gains the der / spki / const-oid stack too). Default features off: no PEM,
 # no builder.
 x509-cert = { version = "0.3", default-features = false }
+# Test-only: proxenos-agora's certificate check reads a served certificate of a
+# chosen lifetime from a relay spawned in-process (owed release-readiness/t8/16).
+# Already in the lock through iroh-relay's ACME and test certificates; this
+# entry adds no package, only the dev edge.
+rcgen = "0.14"
 proxenos-types = { path = "crates/proxenos-types" }
 proxenos-store = { path = "crates/proxenos-store" }
 proxenos-audit = { path = "crates/proxenos-audit" }

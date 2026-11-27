@@ -5547,6 +5547,7 @@ dependencies = [
  "proxenos-mesh",
  "proxenos-mesh-cert",
  "proxenos-types",
+ "rcgen",
  "rustls",
  "serde",
  "serde_json",
@@ -5556,6 +5557,7 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
+ "x509-cert",
 ]
 
 [[package]]
