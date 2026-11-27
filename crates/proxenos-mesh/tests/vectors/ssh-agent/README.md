@@ -1,4 +1,8 @@
-# `proxenos/agent/1` wire vectors (gortyn/4.1, P4-2)
+# `proxenos/ssh-agent/1` wire vectors (gortyn/4.1, P4-2)
+
+The ALPN was `proxenos/agent/1` until stoa (owed release-readiness t13/104)
+renamed it, and these files moved here from `tests/vectors/agent/` with the
+rename; no `.bin` vector changed.
 
 Frozen raw bytes for every message on the mesh agent-forwarding wire. The
 ALPN is append-only from birth and a peer on an older binary is a permanent
@@ -15,8 +19,8 @@ decoder move together. These files are the second implementation.
 
 Two tests, and the PAIR is the claim — a byte-compare alone passes against a
 decoder that has stopped understanding the bytes, and a decode alone passes
-against a renumbered tag. Both live in `proxenos-mesh`'s `agent` module
-(`src/agent.rs`, `mod tests`) rather than a `tests/` binary: the macOS
+against a renumbered tag. Both live in `proxenos-mesh`'s `ssh_agent` module
+(`src/ssh_agent.rs`, `mod tests`) rather than a `tests/` binary: the macOS
 test-binary count is this repo's standing build-time pain and these need no
 harness of their own.
 
@@ -37,7 +41,7 @@ bytes and two 3-byte length varints, which is what `AGENT_MAX_FRAME_LEN`'s
 
 Every committed byte is a pure function of these, so a regeneration with
 different inputs is itself a reviewable diff. They live in code, in
-`src/agent.rs`'s test module.
+`src/ssh_agent.rs`'s test module.
 
 | Input | Value |
 |---|---|
@@ -70,4 +74,4 @@ cargo test -p proxenos-mesh --features mesh --lib \
 The regeneration test is `#[ignore]`d so it never runs in the gate. **A diff
 in these files is reviewed as a WIRE change, never accepted as a fixture
 refresh**: the only legitimate diff is a purely additive, deliberate one, and
-a semantic break is a new `proxenos/agent/2`.
+a semantic break is a new `proxenos/ssh-agent/2`.

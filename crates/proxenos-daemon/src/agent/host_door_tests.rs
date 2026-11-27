@@ -2096,7 +2096,7 @@ fn every_declared_close_reason_is_reachable_and_the_writers_are_counted() {
     let sources = [
         ("agent.rs", include_str!("../agent.rs")),
         ("forward.rs", include_str!("forward.rs")),
-        ("mesh_agent.rs", include_str!("../mesh_agent.rs")),
+        ("mesh_ssh_agent.rs", include_str!("../mesh_ssh_agent.rs")),
         ("host_door.rs", include_str!("host_door.rs")),
     ];
     let writers: usize = sources

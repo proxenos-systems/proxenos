@@ -53,7 +53,7 @@ mod pipe_server;
 #[cfg(windows)]
 mod pipe_security;
 // Windows-only (gortyn/phase-8 review W3): whether this process's token holds
-// a group, enabled — the network-logon read behind the serve_agent refusal.
+// a group, enabled — the network-logon read behind the serve_ssh_agent refusal.
 #[cfg(windows)]
 mod token_groups;
 // `mesh` feature only (ADR 0015): the graduated mesh transport seam —

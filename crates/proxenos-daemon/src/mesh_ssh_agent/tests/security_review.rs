@@ -361,8 +361,8 @@ fn shutdown_handler(
     rig: &Rig,
     held: &Arc<HeldAudit>,
     work: &tokio_util::task::TaskTracker,
-) -> KernelAgentHandler {
-    KernelAgentHandler::new(
+) -> KernelSshAgentHandler {
+    KernelSshAgentHandler::new(
         rig.plane.clone(),
         held.clone(),
         rig.handler.inner.pins.clone(),

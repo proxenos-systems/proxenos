@@ -7,7 +7,7 @@
 //! # Why this exists at all
 //!
 //! Every other refusal on the grant plane is written by something local. The
-//! `proxenos/agent/1` tenant is the first where a REMOTE member controls the
+//! `proxenos/ssh-agent/1` tenant is the first where a REMOTE member controls the
 //! rate: it can open streams and send requests, and each refusal that spent
 //! nothing would otherwise be a permanent row on an append-only hash chain
 //! with one process-wide writer. The stale-set suppression's own rationale
@@ -70,7 +70,7 @@
 //! rows would not close that path, so they are not budgeted.
 
 // The module is compiled on EVERY build so its table tests run on every lane,
-// but its only production consumer — the `proxenos/agent/1` key-holding seat —
+// but its only production consumer — the `proxenos/ssh-agent/1` key-holding seat —
 // needs the mesh feature, so on the `--no-default-features` lane the
 // constructors are genuinely unreachable, which that lane reports as dead
 // code. (Until gortyn/8.2 Windows was such a lane too: gortyn/phase-4's PRD

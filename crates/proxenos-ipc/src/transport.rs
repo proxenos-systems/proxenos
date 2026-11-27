@@ -78,7 +78,7 @@ pub const STREAM_RESET_PROTOCOL_ERROR: u32 = 4;
 /// the H5 seam.
 ///
 /// **Why this is not a blanket impl over every duplex** (gortyn/4.1): the
-/// `proxenos/agent/1` tenant's terminal table distinguishes a clean FIN from
+/// `proxenos/ssh-agent/1` tenant's terminal table distinguishes a clean FIN from
 /// a wire violation, and the peer must be able to tell them apart. Dropping
 /// a QUIC send half calls `finish()` — a clean FIN, which the peer reads as
 /// `Ok(0)`/EOF — so "drop the stream on a violation" would make every

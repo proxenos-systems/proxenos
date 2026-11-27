@@ -2121,7 +2121,7 @@ impl AuthorizedSet {
 
     /// The cert-bound `EndpointId` for `device_uuid`, if it is an authorized
     /// member — public cert claims only. Added at byzantion/3.2 for the
-    /// outbound a2a dial (the caller names a peer by its stable device UUID;
+    /// outbound stoa dial (the caller names a peer by its stable device UUID;
     /// the transport dials the cert-bound endpoint).
     pub fn endpoint_of(&self, device_uuid: &str) -> Option<[u8; 32]> {
         self.members.get(device_uuid).map(|m| m.endpoint_id)

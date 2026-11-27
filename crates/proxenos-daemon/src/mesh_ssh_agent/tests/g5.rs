@@ -5,14 +5,14 @@
 //! (gortyn/4.3 P4-46).
 //!
 //! Everything else in this module drives ONE seat. This is the only place
-//! both halves of `proxenos/agent/1` run at once: a sandbox's signing request
+//! both halves of `proxenos/ssh-agent/1` run at once: a sandbox's signing request
 //! leaves a forwarding door on the DIALING seat R, crosses a real mesh, is
-//! judged by the real `KernelAgentHandler` on the KEY-HOLDING seat K, reaches
+//! judged by the real `KernelSshAgentHandler` on the KEY-HOLDING seat K, reaches
 //! a real `ssh-agent`, and comes back. Nothing below fakes a seam.
 //!
 //! # Why in-module, and why one process
 //!
-//! `proxd` is a binary crate: neither `KernelAgentHandler` nor the forwarding
+//! `proxd` is a binary crate: neither `KernelSshAgentHandler` nor the forwarding
 //! door is constructible from a `tests/` binary. Both seats therefore live in
 //! one test process — two `MeshSupervisor`s over loopback iroh, each with its
 //! own store, audit chain and grant plane, which is what makes the cross-seat
@@ -457,7 +457,7 @@ impl G5 {
             &snap,
             k_dir.path(),
             &k_key_path,
-            Some(Arc::new(KernelAgentHandler::new(
+            Some(Arc::new(KernelSshAgentHandler::new(
                 k_plane.clone(),
                 k_audit.clone(),
                 Arc::new(proxenos_kernel::ssh::SshPinStore::new(k_dir.path())),
@@ -497,7 +497,7 @@ impl G5 {
             // discrimination this choice buys.
             EnforcePosture::On,
         ));
-        // R serves no agent tenant: it DIALS. `agent_handler: None` means the
+        // R serves no agent tenant: it DIALS. `ssh_agent_handler: None` means the
         // ALPN is never offered on R's endpoint, so the rig cannot
         // accidentally measure R answering itself.
         let r_cfg = mesh_config(
@@ -787,7 +787,7 @@ fn mesh_config(
     snap: &[u8],
     dir: &std::path::Path,
     key_path: &std::path::Path,
-    agent_handler: Option<Arc<KernelAgentHandler>>,
+    ssh_agent_handler: Option<Arc<KernelSshAgentHandler>>,
     authorized: Arc<RwLock<AuthorizedSet>>,
     static_peers: Vec<StaticPeer>,
 ) -> MeshConfig {
@@ -819,10 +819,10 @@ fn mesh_config(
         lan_discovery: false,
         loopback_only: true,
         events: None,
-        a2a_handler: None,
+        stoa_handler: None,
         inference_handler: None,
         ssh_handler: None,
-        agent_handler: agent_handler.map(|h| h as Arc<dyn proxenos_mesh::AgentHandler>),
+        ssh_agent_handler: ssh_agent_handler.map(|h| h as Arc<dyn proxenos_mesh::SshAgentHandler>),
         advertise_inference: false,
         serve_coordinator: false,
         authorized: Some(authorized),

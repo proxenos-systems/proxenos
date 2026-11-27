@@ -1208,7 +1208,7 @@ impl CoverageCheck {
 }
 
 /// The ONE `Record` -> `AgentRequestPayload` mapping, shared by the local
-/// door and the `proxenos/agent/1` key-holding seat (gortyn/4.2). `sandbox_id`
+/// door and the `proxenos/ssh-agent/1` key-holding seat (gortyn/4.2). `sandbox_id`
 /// is a string rather than a [`SandboxId`] because a SERVED mesh row has no
 /// local sandbox: its attribution is the peer, in-payload. The two callers
 /// must not grow separate mappings — a row that said `destination_bound` on
