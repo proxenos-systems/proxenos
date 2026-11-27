@@ -35,10 +35,10 @@ use proxenos_kernel::stoa::{
     STOA_OP_QUERY_AUDIT, STOA_OP_QUERY_POOLS,
 };
 use proxenos_mesh::stoa::{
-    MeshCallError, StoaClient, StoaHandler, StoaQueryAuditResult, StoaQueryPoolsResult,
-    StoaRefused, StoaRequest, StoaResponse, stoa_request, stoa_response,
+    StoaClient, StoaHandler, StoaQueryAuditResult, StoaQueryPoolsResult, StoaRefused, StoaRequest,
+    StoaResponse, stoa_request, stoa_response,
 };
-use proxenos_mesh::{AuthorizedSet, CapabilityEnvelopePayload, verify_envelope};
+use proxenos_mesh::{AuthorizedSet, CapabilityEnvelopePayload, MeshCallError, verify_envelope};
 use proxenos_pools::codec::{cross_node_view_to_proto, pool_cross_node_proto};
 use proxenos_pools::registry::PoolFilter;
 use proxenos_proto::audit as audit_proto;

@@ -84,8 +84,8 @@ use proxenos_mesh_cert::{AuthorizedSet, CapabilityEnvelope, INFERENCE_ENVELOPE_T
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot};
 
+use crate::MeshCallError;
 use crate::coord::{read_frame, write_frame};
-use crate::stoa::MeshCallError;
 use crate::supervisor::{Event, hex};
 use crate::{CLOSE_SHUTDOWN, INFERENCE_ALPN};
 

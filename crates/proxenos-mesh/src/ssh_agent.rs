@@ -124,7 +124,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 use zeroize::{Zeroize as _, Zeroizing};
 
-use crate::stoa::MeshCallError;
+use crate::MeshCallError;
 #[cfg(test)]
 use crate::supervisor::path_kind_str;
 use crate::supervisor::{ConnKey, Event, hex};

@@ -41,8 +41,8 @@ use proxenos_endpoint::{
 };
 use proxenos_ipc::MeshId;
 use proxenos_kernel::stoa::encode_delegated_grant;
+use proxenos_mesh::MeshCallError;
 use proxenos_mesh::inference::{InfHeader, InferenceOutcome, RemoteInferenceRequest};
-use proxenos_mesh::stoa::MeshCallError;
 use proxenos_mesh::{
     AuthorizedSet, CapabilityEnvelopePayload, InferenceClient, InferenceHandler, verify_envelope,
 };

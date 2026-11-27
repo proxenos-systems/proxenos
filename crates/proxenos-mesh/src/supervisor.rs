@@ -54,9 +54,9 @@ use crate::presence::{
     ConnHealth, ConnMachine, GoneReason, Input, PeerPresence, Thresholds, derive_peer,
 };
 use crate::relays::{RelayCeiling, effective_relays};
-use crate::stoa::{self, MeshCallError, StoaHandler, StoaRequest, stoa_request, stoa_response};
+use crate::stoa::{self, StoaHandler, StoaRequest, stoa_request, stoa_response};
 use crate::{
-    CLOSE_PROTOCOL_ERROR, CLOSE_SHUTDOWN, COORD_ALPN, INFERENCE_ALPN, PRESENCE_ALPN,
+    CLOSE_PROTOCOL_ERROR, CLOSE_SHUTDOWN, COORD_ALPN, INFERENCE_ALPN, MeshCallError, PRESENCE_ALPN,
     SSH_AGENT_ALPN, SSH_ALPN, STOA_ALPN,
 };
 
@@ -6289,7 +6289,7 @@ mod tests {
             .await
             .unwrap_err();
         match err {
-            crate::stoa::MeshCallError::NoCapabilityKey { path } => assert_eq!(path, cap_path),
+            crate::MeshCallError::NoCapabilityKey { path } => assert_eq!(path, cap_path),
             other => panic!("expected NoCapabilityKey, got {other:?}"),
         }
         token.cancel();
@@ -6319,7 +6319,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            matches!(err, crate::stoa::MeshCallError::SelfNotInSet),
+            matches!(err, crate::MeshCallError::SelfNotInSet),
             "issuer outside its own set must refuse: {err:?}"
         );
 
@@ -6338,7 +6338,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(matches!(err, crate::stoa::MeshCallError::UnknownPeer(_)));
+        assert!(matches!(err, crate::MeshCallError::UnknownPeer(_)));
 
         let result = tokio::time::timeout(
             PATIENCE,

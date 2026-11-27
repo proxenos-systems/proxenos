@@ -88,8 +88,8 @@ use proxenos_ipc::{IrohTransport, MeshConn, MeshId, MeshStream, MeshTransport};
 use proxenos_mesh_cert::AuthorizedSet;
 use tokio::sync::{mpsc, oneshot};
 
+use crate::MeshCallError;
 use crate::coord::{read_frame, write_frame};
-use crate::stoa::MeshCallError;
 use crate::supervisor::{ConnKey, Event, hex};
 use crate::{CLOSE_SHUTDOWN, SSH_ALPN};
 
@@ -1866,7 +1866,7 @@ mod dial_tests {
     use tokio::sync::{mpsc, oneshot};
 
     use super::*;
-    use crate::stoa::MeshCallError;
+    use crate::MeshCallError;
 
     const HOST_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeFakeFake";
     /// Generous outer bound for dial-completing awaits (the supervisor

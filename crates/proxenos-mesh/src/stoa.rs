@@ -35,7 +35,6 @@
 //! machinery (no pinger/attendant, no presence derivation input).
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
@@ -46,7 +45,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::coord::{read_frame, write_frame};
 use crate::supervisor::{Event, hex};
-use crate::{CLOSE_SHUTDOWN, STOA_ALPN};
+use crate::{CLOSE_SHUTDOWN, MeshCallError, STOA_ALPN};
 
 /// Bound on one outbound stoa phase (dial, and separately the response wait) —
 /// the redial-machinery bound reused; a wedged peer must not park a dispatch
@@ -225,45 +224,6 @@ pub(crate) async fn serve_conn(
             return;
         }
     }
-}
-
-/// Why an outbound stoa call failed. The daemon maps these onto the eight
-/// wire error codes at the dispatch site (no new codes — the standing rule).
-#[derive(Debug, thiserror::Error)]
-pub enum MeshCallError {
-    /// This seat has no capability signing key — the phase-3 rider's
-    /// outbound-refusal posture; the message names the keyfile to provision.
-    #[error("no capability key at {}: provision the seat's capability key to enable outbound stoa", path.display())]
-    NoCapabilityKey {
-        /// The configured keyfile path.
-        path: PathBuf,
-    },
-    /// The named peer device is not in OUR installed authorized set.
-    #[error("peer device {0} is not in the installed authorized set")]
-    UnknownPeer(String),
-    /// Our own endpoint has no cert in the installed set (a bootstrap-order
-    /// posture: an issuer outside the fleet can mint nothing verifiable).
-    #[error("this seat's endpoint has no cert in the installed authorized set")]
-    SelfNotInSet,
-    /// The envelope mint refused the payload shape (a structural bug — a
-    /// well-formed dispatch arm never produces one).
-    #[error("envelope mint refused: {0}")]
-    Mint(&'static str),
-    /// Dial / stream / timeout failure.
-    #[error("peer unreachable: {0}")]
-    Unreachable(String),
-    /// The serving seat refused (envelope denial or insufficient grant);
-    /// carries the append-only denial reason.
-    #[error("peer refused the request: {0}")]
-    Refused(String),
-    /// The peer answered outside the protocol (missing body). On the agent
-    /// dial, any wire violation on the decision frame, after the stream is
-    /// reset.
-    #[error("stoa protocol error: {0}")]
-    Protocol(String),
-    /// The mesh supervisor is not running (shutdown race).
-    #[error("mesh supervisor stopped")]
-    SupervisorStopped,
 }
 
 /// The daemon-facing outbound handle: a clonable sender into the supervisor
