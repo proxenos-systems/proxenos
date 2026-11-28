@@ -219,7 +219,7 @@
 
 **[108](./108-an-inbound-mesh-handshake-has-no-deadline.md)** an inbound mesh handshake has no deadline — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t13/109: unfiled -->
+**[109](./109-a-peer-that-keeps-opening-handshakes-can-still-fill-an-endpoints-handshake-slots.md)** a peer that keeps opening handshakes can still fill an endpoint's handshake slots — Owed · defect · medium · cost.
 
 <!-- owed/release-readiness/t13/110: unfiled -->
 
