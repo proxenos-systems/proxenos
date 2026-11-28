@@ -31,6 +31,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use futures_util::StreamExt;
@@ -466,6 +467,22 @@ impl EndpointHooks for AdmissionHook {
 /// concern; this only keeps the accept path un-wedgeable and bounded).
 const MAX_INFLIGHT_HANDSHAKES: usize = 64;
 
+/// How long one inbound handshake may hold its slot before the accept loop
+/// abandons it (owed release-readiness/t13/108). The QUIC idle timeout does not
+/// bound a handshake a peer keeps from completing, so without this a slot
+/// could be held for good.
+///
+/// The value is a stated reason, not a measurement: it equals proxenos-mesh's
+/// `DIAL_BOUND`, the bound every outbound proxenos redial runs under (presence
+/// and coordinator alike), and an accept-side window opens no earlier than the
+/// dial it answers, so an honest proxenos dial that is still trying when the
+/// deadline fires has nothing left to wait for. proxenos-mesh asserts at
+/// compile time that its dial bound is not above this.
+///
+/// It bounds how long ONE handshake holds a slot, not how many new handshakes a
+/// peer opens: a per-source cap or a rate limit is what bounds that.
+pub const INBOUND_HANDSHAKE_DEADLINE: Duration = Duration::from_secs(30);
+
 /// What the accept loop does with an `Incoming` before its handshake.
 #[derive(Debug, PartialEq, Eq)]
 enum Early {
@@ -497,9 +514,15 @@ fn early_admission(addr: &IncomingAddr, hook: &AdmissionHook) -> Early {
 }
 
 // Boxed because iroh's `Incoming` is `IntoFuture` (its concrete future type is
-// not re-exported); one allocation per inbound handshake is negligible.
-type InflightHandshake =
-    std::pin::Pin<Box<dyn Future<Output = Result<Connection, ConnectingError>> + Send>>;
+// not re-exported); one allocation per inbound handshake is negligible. The
+// outer `Err` is the handshake's deadline elapsing.
+type InflightHandshake = std::pin::Pin<
+    Box<
+        dyn Future<
+                Output = Result<Result<Connection, ConnectingError>, tokio::time::error::Elapsed>,
+            > + Send,
+    >,
+>;
 
 /// The bind inputs [`IrohTransport::rebind`] must reproduce (byzantion/10.5a):
 /// everything the original bind consumed EXCEPT the relay posture (supplied
@@ -530,16 +553,21 @@ pub struct IrohTransport {
     recipe: BindRecipe,
     // In-flight inbound handshakes, driven concurrently by `accept`. An
     // un-polled iroh `Incoming` makes no handshake progress, so awaiting them
-    // one at a time would serialize every admission behind the slowest peer —
-    // a silent dialer would hold the loop for the full QUIC idle timeout
-    // (~30 s). Behind a tokio Mutex: concurrent `accept` callers serialize,
-    // which matches the one-accept-loop usage.
+    // one at a time would serialize every admission behind the slowest peer.
+    // The QUIC idle timeout does not bound a handshake a peer keeps from
+    // completing; each one ends by `INBOUND_HANDSHAKE_DEADLINE` instead, which
+    // frees its slot. Behind a tokio Mutex: concurrent `accept` callers
+    // serialize, which matches the one-accept-loop usage.
     inflight: tokio::sync::Mutex<FuturesUnordered<InflightHandshake>>,
     // Serializes rebinds. The supervisor's ordered relay-op executor is the
     // one production caller, so this is belt-and-suspenders — but two
     // concurrent rebinds interleaving build/swap/close would leak a live
     // endpoint, which is worth a Mutex to make unrepresentable.
     rebind_serial: tokio::sync::Mutex<()>,
+    // A test's shorter stand-in for `INBOUND_HANDSHAKE_DEADLINE`; absent from
+    // every non-test build, where the constant is the only value.
+    #[cfg(test)]
+    handshake_deadline: Duration,
 }
 
 impl IrohTransport {
@@ -618,7 +646,19 @@ impl IrohTransport {
             recipe,
             inflight: tokio::sync::Mutex::new(FuturesUnordered::new()),
             rebind_serial: tokio::sync::Mutex::new(()),
+            #[cfg(test)]
+            handshake_deadline: INBOUND_HANDSHAKE_DEADLINE,
         })
+    }
+
+    #[cfg(test)]
+    fn handshake_deadline(&self) -> Duration {
+        self.handshake_deadline
+    }
+
+    #[cfg(not(test))]
+    fn handshake_deadline(&self) -> Duration {
+        INBOUND_HANDSHAKE_DEADLINE
     }
 
     /// The one endpoint constructor — `bind` and `rebind` MUST produce
@@ -892,7 +932,9 @@ impl MeshTransport for IrohTransport {
         // the rejected peer cannot reach the application layer). Handshakes
         // are driven CONCURRENTLY (bounded by MAX_INFLIGHT_HANDSHAKES): a
         // stalled or slow peer cannot head-of-line-block admissions, because
-        // the next incoming is polled while earlier ones are still shaking.
+        // the next incoming is polled while earlier ones are still shaking,
+        // and each handshake that has not completed by its deadline fails and
+        // frees its slot. Dropping the abandoned future closes the connection.
         let mut inflight = self.inflight.lock().await;
         let (mut endpoint, mut generation) = self.current_with_generation();
         loop {
@@ -915,9 +957,12 @@ impl MeshTransport for IrohTransport {
                                     // which would tell the dialer the seat is up.
                                     incoming.ignore();
                                 }
-                                Early::Handshake => {
-                                    inflight.push(Box::pin(incoming.into_future()))
-                                }
+                                Early::Handshake => inflight.push(Box::pin(
+                                    tokio::time::timeout(
+                                        self.handshake_deadline(),
+                                        incoming.into_future(),
+                                    ),
+                                )),
                             }
                         }
                         None => {
@@ -930,10 +975,14 @@ impl MeshTransport for IrohTransport {
                             // report closure.
                             while let Some(res) = inflight.next().await {
                                 match res {
-                                    Ok(conn) => return Ok(Box::new(IrohConn { conn })),
-                                    Err(e) => tracing::debug!(
+                                    Ok(Ok(conn)) => return Ok(Box::new(IrohConn { conn })),
+                                    Ok(Err(e)) => tracing::debug!(
                                         error = %e,
                                         "mesh inbound handshake failed (admission reject or transport error)"
+                                    ),
+                                    Err(e) => tracing::debug!(
+                                        error = %e,
+                                        "mesh inbound handshake failed (its deadline elapsed)"
                                     ),
                                 }
                             }
@@ -948,13 +997,17 @@ impl MeshTransport for IrohTransport {
                     }
                 }
                 Some(res) = inflight.next() => match res {
-                    Ok(conn) => return Ok(Box::new(IrohConn { conn })),
+                    Ok(Ok(conn)) => return Ok(Box::new(IrohConn { conn })),
                     // An intended H1 rejection and a systemic failure (ALPN
                     // mismatch, clock skew rejecting every member) look the
                     // same to a silent loop — keep the error visible.
-                    Err(e) => tracing::debug!(
+                    Ok(Err(e)) => tracing::debug!(
                         error = %e,
                         "mesh inbound handshake failed (admission reject or transport error)"
+                    ),
+                    Err(e) => tracing::debug!(
+                        error = %e,
+                        "mesh inbound handshake failed (its deadline elapsed)"
                     ),
                 },
             }
@@ -1771,6 +1824,11 @@ mod tests {
         // The rebind: same identity, fresh endpoint (and, on loopback,
         // fresh ephemeral ports).
         a.rebind(RelayMode::Disabled).await.unwrap();
+        assert_eq!(
+            a.handshake_deadline(),
+            INBOUND_HANDSHAKE_DEADLINE,
+            "a rebind keeps the production handshake deadline"
+        );
         assert_eq!(a.local_id(), id_a, "identity is permanent across rebinds");
 
         // The dial targets the NEW sockets — a peer re-learning the seat's
@@ -1924,5 +1982,88 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Owed release-readiness/t13/108: an inbound handshake that never
+    /// completes gives its slot back by the deadline, so with every slot taken
+    /// by such handshakes an honest member's dial is still accepted. Each
+    /// stalled dialer reaches the server through a forwarder that passes the
+    /// first datagram and drops the rest. The deadline is shortened through the
+    /// test-only field; the one time bound asserted is the honest dial's
+    /// patience, well under the QUIC idle timeout, so without the deadline the
+    /// honest dial is what fails, not a slot freeing itself.
+    #[tokio::test]
+    async fn a_handshake_that_never_completes_frees_its_slot_by_the_deadline() {
+        const PATIENCE: Duration = Duration::from_secs(10);
+        let (sk_a, sk_b) = (random_secret(), random_secret());
+        let (id_a, id_b) = (*sk_a.public().as_bytes(), *sk_b.public().as_bytes());
+        let mut a = IrohTransport::bind_local(
+            sk_a,
+            vec![ALPN.to_vec()],
+            AdmissionHook::with_view(Arc::new(AdmitsOnly(id_b))),
+        )
+        .await
+        .unwrap();
+        a.handshake_deadline = Duration::from_millis(500);
+        let b = IrohTransport::bind_local(
+            sk_b,
+            vec![ALPN.to_vec()],
+            AdmissionHook::with_view(Arc::new(AdmitsOnly(id_a))),
+        )
+        .await
+        .unwrap();
+        let a_hints = a.bound_sockets();
+        let a_v4 = *a_hints
+            .iter()
+            .find(|addr| addr.is_ipv4())
+            .expect("a loopback v4 socket");
+        let a_key = iroh::PublicKey::from_bytes(&id_a).unwrap();
+
+        let mut rig = tokio::task::JoinSet::new();
+        let (passed_tx, mut passed_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+        for _ in 0..MAX_INFLIGHT_HANDSHAKES {
+            let forwarder = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+                .await
+                .unwrap();
+            let forwarder_addr = forwarder.local_addr().unwrap();
+            let passed = passed_tx.clone();
+            rig.spawn(async move {
+                let mut buf = vec![0u8; 65_535];
+                let (n, _) = forwarder.recv_from(&mut buf).await.unwrap();
+                forwarder.send_to(&buf[..n], a_v4).await.unwrap();
+                let _ = passed.send(());
+                loop {
+                    let _ = forwarder.recv_from(&mut buf).await;
+                }
+            });
+            let stalled = raw_stranger_endpoint(random_secret()).await;
+            let target = EndpointAddr::new(a_key).with_ip_addr(forwarder_addr);
+            rig.spawn(async move {
+                let _ = stalled.connect(target, ALPN).await;
+                std::future::pending::<()>().await;
+            });
+        }
+        drop(passed_tx);
+
+        let server = tokio::spawn(async move { a.accept().await.map(|conn| conn.peer_id()) });
+        for _ in 0..MAX_INFLIGHT_HANDSHAKES {
+            tokio::time::timeout(PATIENCE, passed_rx.recv())
+                .await
+                .expect("rig: every forwarder passes a first datagram")
+                .expect("rig: a forwarder ended early");
+        }
+
+        let conn = tokio::time::timeout(PATIENCE, b.dial(id_a, &a_hints, ALPN))
+            .await
+            .expect("an honest dial is accepted while stalled handshakes hold every slot")
+            .expect("the honest dial is admitted");
+        assert_eq!(conn.peer_id(), id_a);
+        let accepted = tokio::time::timeout(PATIENCE, server)
+            .await
+            .expect("accept returns the honest connection")
+            .unwrap()
+            .unwrap();
+        assert_eq!(accepted, id_b);
+        rig.abort_all();
     }
 }
