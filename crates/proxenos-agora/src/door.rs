@@ -300,11 +300,7 @@ pub async fn start(
         Arc::new(crate::boot::now_unix),
         events,
     );
-    tracing::info!(
-        door_id = %proxenos_types::hex(&key.endpoint_id()),
-        bind = %section.bind,
-        "agora snapshot door up (proxenos/submit/1)"
-    );
+    tracing::info!("agora snapshot door up (proxenos/submit/1)");
     let task = tokio::spawn(door.clone().serve(transport.clone(), shutdown));
     Ok(Some(RunningDoor {
         door,

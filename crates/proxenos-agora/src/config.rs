@@ -82,11 +82,11 @@ pub struct Config {
 /// connections accepted after it: those a source already holds from while
 /// it was off are not counted, so until they close that source can hold
 /// them plus its share.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TransportSection {
     /// The coordinator endpoint's cap. Absent: see
-    /// [`COORDINATOR_CAP_WHEN_ABSENT`] (HELD).
+    /// [`COORDINATOR_CAP_WHEN_ABSENT`] (off).
     pub coordinator_per_source_live_conns: Option<CapSetting>,
     /// The snapshot door's cap; it matters only when the door's table is
     /// present. Absent: [`DOOR_CAP_WHEN_ABSENT`] (4).
@@ -99,12 +99,6 @@ pub enum CapSetting {
     /// Live connections per source (1 or more).
     Share(std::num::NonZeroUsize),
     /// `"off"`: the accept path is the uncapped one.
-    Off(OffWord),
-}
-
-/// The one word that turns the cap off.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OffWord {
     Off,
 }
 
@@ -126,18 +120,17 @@ impl<'de> Deserialize<'de> for CapSetting {
                 .and_then(std::num::NonZeroUsize::new)
                 .map(Self::Share)
                 .ok_or_else(|| D::Error::custom(format!("{WANT}; got {n}"))),
-            Ok(Raw::Word(w)) if w == "off" => Ok(Self::Off(OffWord::Off)),
+            Ok(Raw::Word(w)) if w == "off" => Ok(Self::Off),
             Ok(Raw::Word(w)) => Err(D::Error::custom(format!("{WANT}; got {w:?}"))),
             Err(_) => Err(D::Error::custom(WANT)),
         }
     }
 }
 
-/// What an ABSENT `coordinator_per_source_live_conns` means. HELD for the
-/// operator's pick: until it is made, the placeholder is off, today's
-/// accept behaviour, and no merge clear is given before the pick is
-/// recorded and built. It is a placeholder, not a ruling.
-pub const COORDINATOR_CAP_WHEN_ABSENT: CapSetting = CapSetting::Off(OffWord::Off);
+/// What an ABSENT `coordinator_per_source_live_conns` means: off, today's
+/// accept behaviour, until the starvation run of owed
+/// release-readiness/t9/43 is done (ADR 0028's door amendment).
+pub const COORDINATOR_CAP_WHEN_ABSENT: CapSetting = CapSetting::Off;
 
 /// What an ABSENT `door_per_source_live_conns` means: on at 4
 /// (rr-door-cap-default-1). Computed, not measured: a quarter of the door's
@@ -154,7 +147,7 @@ impl CapSetting {
     pub fn share(self) -> usize {
         match self {
             Self::Share(n) => n.get(),
-            Self::Off(_) => 0,
+            Self::Off => 0,
         }
     }
 }
@@ -280,8 +273,9 @@ pub struct DoorSection {
     /// The one UDP address the door binds (`0.0.0.0:<port>`), and no other.
     /// A joining machine dials the relay host's resolved address at the
     /// door's fixed port, the one ADR 0028's door amendment records and the
-    /// join step uses, so this port must be that port. The address serves
-    /// its own family only (iroh's IPv6 sockets are v6-only; owed t9/59).
+    /// join step uses, so this port must be that port: port 0 is refused at
+    /// load. The address serves its own family only (iroh's IPv6 sockets are
+    /// v6-only; owed t9/59).
     pub bind: SocketAddr,
     /// The door's own deployment-INJECTED transport key (64 hex chars, mode
     /// 0600), distinct from the coordinator's. Load-only, as the
@@ -315,6 +309,20 @@ impl Config {
             .map_err(|e| anyhow::anyhow!("read config {}: {e}", path.display()))?;
         let mut config: Self =
             toml::from_str(&text).map_err(|e| anyhow::anyhow!("parse {}: {e}", path.display()))?;
+        if let Some(door) = config
+            .relay
+            .as_ref()
+            .and_then(|r| r.entitlement.as_ref())
+            .and_then(|e| e.door.as_ref())
+            && door.bind.port() == 0
+        {
+            anyhow::bail!(
+                "{}: [relay.entitlement.door] bind = {}: the door needs a fixed port, the one \
+                 joining machines dial; port 0 picks a new port at every start",
+                path.display(),
+                door.bind
+            );
+        }
         config.path = Some(path.to_path_buf());
         Ok(config)
     }
@@ -597,6 +605,24 @@ issuer_pubs = ["/i.sec1"]
 transport_key = "/k"
 "#;
 
+    /// The door's fixed port is refused as 0 at load: an ephemeral port is
+    /// one no joining machine can dial, and start-up would succeed on it.
+    #[test]
+    fn a_door_bind_at_port_0_is_refused_at_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agora.toml");
+        let door = |bind: &str| {
+            format!(
+                "{HOSTED}\n[relay.entitlement.door]\nbind = \"{bind}\"\ntransport_key = \"/d\"\n"
+            )
+        };
+        std::fs::write(&path, door("0.0.0.0:0")).unwrap();
+        let err = Config::load(&path).expect_err("port 0").to_string();
+        assert!(err.contains("the door needs a fixed port"), "{err}");
+        std::fs::write(&path, door("0.0.0.0:443")).unwrap();
+        Config::load(&path).expect("a fixed port loads");
+    }
+
     #[test]
     fn the_door_table_is_absent_unless_written_and_parses_when_it_is() {
         let cfg: Config = toml::from_str(HOSTED).unwrap();
@@ -653,7 +679,7 @@ transport_key = "/k"
             (0, 0)
         );
         // An absent key: the door's is 4 (rr-door-cap-default-1); the
-        // coordinator's is the HELD placeholder.
+        // coordinator's is off (owed t9/43).
         assert_eq!(
             caps("coordinator_per_source_live_conns = 2"),
             (2, 4),

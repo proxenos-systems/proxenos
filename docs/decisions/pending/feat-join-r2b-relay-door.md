@@ -1,5 +1,6 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-door-round1-picks-1 | 2026-11-27 | Operator: from the relay door's first review round, four door changes are built (the door's endpoint gets QUIC limits of its own, an answer the door could not deliver closes as a refusal, a door bind address at port 0 is refused at load, and the journal prints the cap shares and the door's counts), and nine findings are declined in code, each stated as a limit in the texts. [§](#rr-door-round1-picks-1--the-doors-changes-and-declines-from-its-first-review-round) |
 | rr-arb172-answered-1 | 2026-11-26 | Operator: approved by name the reworded sentences of the relay door's invariant and ADR amendment, included the cap sentence on a share turned on by a re-read, kept the rules headline as held, and set owed t9/96 to gate nothing. [§](#rr-arb172-answered-1--the-door-texts-approved-by-name) |
 | rr-arb171-answered-1 | 2026-11-26 | Operator, choosing the option the arbiter recommended: the relay door's normative texts land with their open items stated and named as owed, rather than waiting on the measurements; the door's computed default share is recorded with its basis, the text no longer says the door's numbers were measured at the build, and the coordinator's default stays off; the PR merges after its outside review round and the security review of the relay door. [§](#rr-arb171-answered-1--the-held-texts-land-with-their-open-items-named-as-owed) |
 | rr-arb170-answered-1 | 2026-11-26 | Operator: the door's refusal event keeps the refused endpoint's id; the relay door's held texts are reworded to match, saying the relay's own refusal state is counts only, and that with the opt-in event file on a refusal's event names the endpoint and the slot, never an address. [§](#rr-arb170-answered-1--the-doors-refusal-event-keeps-the-endpoint) |
@@ -26,6 +27,25 @@
 | rr-door-approve-1 | 2026-11-17 | Operator: the join ceremony's relay door (plan 2) is approved as behaviour in form 2b, the door under its own key. [§](#rr-door-approve-1--the-relay-door-approved-as-behaviour-form-2b) |
 
 
+
+### rr-door-round1-picks-1 — the door's changes and declines from its first review round
+
+- **Date:** 2026-11-27
+- **Decided by:** operator, choosing the options recommended to them
+- **Status:** in force for the four changes, which bind the door's wire and its config
+- **Question:** The relay door's first review round (an outside model's round, the PR review and a security review) returned findings whose fix changes what a peer or an operator sees, or that would be declined. Which are built, and which are declined and stated?
+- **Decision:** Four changes are built. The door's endpoint gets QUIC limits of its own: receive windows just above the request cap, one bidirectional stream, no unidirectional stream and the smallest datagram buffer, so one connection cannot buffer far beyond the cap. An answer the door could not deliver within its deadline closes as a refusal, the decision still counted. A door bind address at port 0 is refused at load. The journal prints both cap shares and the door's three counts. Nine findings are declined in code, and the texts state each as a limit:
+  - the two-tick reclaim bound holds when each decision in flight ends within a tick;
+  - a stalled opt-in event sink can hold a door permit;
+  - a dropped accept leaves an in-flight handshake's source charged until accept is polled again or the transport drops;
+  - the root's signature is verified twice for each newer submission;
+  - a root-signed snapshot has byte variants, and the first installed wins (pre-existing; a low owed item);
+  - installs can delay the prune tick (pre-existing; a low owed item);
+  - a retry on a capped coordinator can strand an attempt (a note in owed t9/43);
+  - a connection that moves to a new address keeps charging the one that admitted it (not verified);
+  - a re-read that races an in-place write of the config applies the file as it reads, if it parses.
+- **Why:** The operator picked the recommended options and gave no reason of their own. The reasons shown with them: the four changes close a stranger's buffering, a third observable outcome, a start-up on a port no machine can dial, and a reload an operator cannot see.
+- **Supersedes:** none
 
 ### rr-arb172-answered-1 — the door texts approved by name
 

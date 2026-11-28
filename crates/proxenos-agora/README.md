@@ -97,10 +97,11 @@ door_per_source_live_conns = 4   # the door's; absent means 4
   to 2 s waiting for the submitter to close; plus its handshake and the
   door's decision, which the door's deadlines do not cover). A cap turned on
   by a re-read counts only the connections accepted after it.
-- **`coordinator_per_source_live_conns`**: its absent value is not yet
-  chosen; see `COORDINATOR_CAP_WHEN_ABSENT` in `src/config.rs`. Until it is,
-  an absent key leaves the coordinator uncapped. Set it only with a measured
-  basis: a seat over its address's share is refused outright, not queued.
+- **`coordinator_per_source_live_conns`**: absent, the coordinator is
+  uncapped (`COORDINATOR_CAP_WHEN_ABSENT` in `src/config.rs`), as ADR 0028's
+  door amendment records, until owed t9/43's starvation run is done. Set it
+  only with a measured basis: a seat over its address's share is refused
+  outright, not queued.
 - **A source is one IPv4 address, or one IPv6 /64.** Every machine behind one
   address (one NAT, one household, one office, one prefix) SHARES that
   endpoint's allowance. A machine there that floods also refuses its
