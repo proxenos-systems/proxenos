@@ -238,6 +238,9 @@ pub enum DoorDecision {
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Stage {
+    /// The door's early "already current" check is done and its lock
+    /// released; its signature and epoch checks are next.
+    DoorEarlyChecked,
     BeforeDecision,
     InDecision,
     /// A commit's tail, still inside the decision.
@@ -776,6 +779,39 @@ impl AgoraState {
         }
     }
 
+    /// Step 5 on one hold of the decision lock: the slot detached or empty,
+    /// or `bytes` exactly the installed snapshot ("already current" if the
+    /// current set names `submitter`, the refusal if not). `None`: none of
+    /// these, and the door goes on.
+    fn door_current(
+        &self,
+        bytes: &[u8],
+        submitter: [u8; 32],
+        fence: &SlotFence<'_>,
+    ) -> Option<DoorDecision> {
+        use DoorRefusal as R;
+        let _decision = self.install.lock().unwrap_or_else(PoisonError::into_inner);
+        if !fence.registered() {
+            return Some(DoorDecision::Refused(R::SlotDetached));
+        }
+        let set = self.shared.read().unwrap_or_else(PoisonError::into_inner);
+        if set.is_empty() {
+            return Some(DoorDecision::Refused(R::EmptySlot));
+        }
+        let installed = self
+            .installed
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        if installed.bytes.as_deref() == Some(bytes) {
+            return Some(if set.contains(&submitter) {
+                DoorDecision::AlreadyCurrent
+            } else {
+                DoorDecision::Refused(R::CurrentNotNamed)
+            });
+        }
+        None
+    }
+
     /// The door's staged intake (ADR 0028's door amendment; the PRD's steps 5
     /// to 9). `now` is the door's ONE clock sample; `submitter` is the
     /// handshake-proven endpoint.
@@ -787,7 +823,10 @@ impl AgoraState {
     ///    signature): bytes the root did not sign never reach step 7, so no
     ///    one without the root's signature learns the installed epoch or the
     ///    floor by timing.
-    /// 7. The early epoch check against the installed epoch and the floor.
+    /// 7. The early epoch check: below the installed epoch or the floor
+    ///    refuses. An EQUAL epoch repeats step 5 on one coherent read (another
+    ///    member's offer of the same bytes may have been installed since), and
+    ///    anything but step 5's answer refuses. No equal epoch reaches step 8.
     /// 8. The standing verification at `now` (revocation, every certificate,
     ///    duplicate bindings); the resulting set must name the submitter.
     ///    That set is the one step 9 commits: nothing re-verifies it.
@@ -807,27 +846,11 @@ impl AgoraState {
         use DoorRefusal as R;
         use prost::Message as _;
         // Step 5.
-        {
-            let _decision = self.install.lock().unwrap_or_else(PoisonError::into_inner);
-            if !fence.registered() {
-                return DoorDecision::Refused(R::SlotDetached);
-            }
-            let set = self.shared.read().unwrap_or_else(PoisonError::into_inner);
-            if set.is_empty() {
-                return DoorDecision::Refused(R::EmptySlot);
-            }
-            let installed = self
-                .installed
-                .read()
-                .unwrap_or_else(PoisonError::into_inner);
-            if installed.bytes.as_deref() == Some(bytes) {
-                return if set.contains(&submitter) {
-                    DoorDecision::AlreadyCurrent
-                } else {
-                    DoorDecision::Refused(R::CurrentNotNamed)
-                };
-            }
+        if let Some(decided) = self.door_current(bytes, submitter, fence) {
+            return decided;
         }
+        #[cfg(test)]
+        self.stage(Stage::DoorEarlyChecked);
         // Step 6.
         let Ok(snapshot) = SignedSnapshot::decode(bytes) else {
             return DoorDecision::Refused(R::Decode);
@@ -845,9 +868,19 @@ impl AgoraState {
             }
             Err(_) => return DoorDecision::Refused(R::Signature),
         };
-        // Step 7.
-        if payload.epoch < fence.floor() || payload.epoch <= self.epoch() {
+        // Step 7. An epoch equal to the installed one is not yet early: the
+        // same bytes may have been installed since step 5 (another member's
+        // offer of the same snapshot), so step 5 is repeated on one coherent
+        // read under the decision lock. Anything but its answer is the
+        // refusal. No equal epoch goes on to step 8's certificate pass.
+        let current = self.epoch();
+        if payload.epoch < fence.floor() || payload.epoch < current {
             return DoorDecision::Refused(R::EarlyEpoch);
+        }
+        if payload.epoch == current {
+            return self
+                .door_current(bytes, submitter, fence)
+                .unwrap_or(DoorDecision::Refused(R::EarlyEpoch));
         }
         // Step 8.
         let Ok(candidate) =

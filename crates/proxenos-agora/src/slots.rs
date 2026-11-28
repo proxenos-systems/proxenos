@@ -274,12 +274,19 @@ impl MeshSlot {
     }
 
     /// Owed t9/47's mark as an intake reads it: set by a tick that found this
-    /// slot due while its decision was busy, AND the slot still due at the
-    /// intake's `now`. The decision the tick could not wait for may have
-    /// filled the slot, or a voucher may have moved its horizon, so the mark
-    /// alone is not a reason to refuse.
+    /// slot due while its decision was busy, AND the slot still one prune
+    /// would reclaim at the intake's `now`: no live connection, and due. The
+    /// decision the tick could not wait for may have filled the slot, a
+    /// voucher may have moved its horizon, or a connection may have been
+    /// seated since, so the mark alone is not a reason to refuse.
     fn reclaim_pending(&self, now: u64) -> bool {
-        self.prune_pending.load(Ordering::Acquire) && self.due_for_reclaim(now)
+        self.prune_pending.load(Ordering::Acquire)
+            && self
+                .live
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_empty()
+            && self.due_for_reclaim(now)
     }
 
     /// May `peer` hold a session on this slot right now? The singular
@@ -2915,6 +2922,57 @@ mod tests {
             );
             slot.ratchet(until);
             the_next_intakes_are_decided(&slot, &root, (sub, other), until, T0);
+        }
+
+        /// The mark is read with prune's own test: a connection seated after
+        /// a busy tick marked the slot makes prune keep it, so no intake
+        /// refuses it as pruned either.
+        #[test]
+        fn a_mark_on_a_slot_with_a_live_connection_refuses_nothing() {
+            let reg = registry();
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
+            prunable(&slot);
+            slot.prune_pending.store(true, Ordering::Release);
+            assert!(reg.record_live(&slot, other, conn(other)), "seated");
+            the_next_intakes_are_decided(&slot, &root, (sub, other), until, T0);
+        }
+
+        /// Two named members offer the door the same next snapshot, and one
+        /// is installed between the other's early "already current" check
+        /// and its epoch check. The other is told "already current", not
+        /// refused as early, and no equal epoch reaches the certificate pass.
+        #[test]
+        fn a_racing_identical_door_offer_answers_already_current() {
+            let reg = registry();
+            let root = MeshRoot::generate();
+            let (sub, other) = (ids(2)[0], ids(2)[1]);
+            let until = T0 + 30 * DAY;
+            let slot = filled(&reg, &root, &[(other, OTHER, until)], T0);
+            let bytes = snap(&root, 2, &[(sub, SUB, until), (other, OTHER, until)]);
+            let racer = slot.clone();
+            let same = bytes.clone();
+            once(&slot, Stage::DoorEarlyChecked, move || {
+                assert!(matches!(
+                    racer.install_by(
+                        Intake::Offer {
+                            bytes: &same,
+                            source: IngestSource::Publish,
+                        },
+                        Some(other),
+                        T0,
+                    ),
+                    InstallOutcome::Installed { epoch: 2, .. }
+                ));
+            });
+            assert_eq!(
+                slot.door_offer(&bytes, sub, T0),
+                DoorDecision::AlreadyCurrent
+            );
+            slot.state.set_stage_hook(None);
+            assert_eq!(slot.state.epoch(), 2);
         }
 
         /// After a mark the slot no longer warrants: a member's publish
