@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
+index 829cfb136..d00d11d0a 100644
+--- a/crates/proxenos-ipc/src/transport.rs
++++ b/crates/proxenos-ipc/src/transport.rs
+@@ -1026,7 +1026,7 @@ impl IrohTransport {
+             slot.1 += 1;
+             (old, slot.1)
+         };
+-        old.close().await;
++        drop(old);
+         tracing::info!(target: "mesh", generation, "mesh endpoint rebound");
+         Ok(())
+     }

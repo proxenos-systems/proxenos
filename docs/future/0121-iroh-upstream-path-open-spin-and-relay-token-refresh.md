@@ -10,7 +10,8 @@
 Parts A and B live in upstream iroh, not in Proxenos: first measured on
 `iroh 1.0.1` (`noq 1.0.1`), both still present in 1.2.0 (`noq 1.3.0`), which
 the workspace has built against since 0.27.2 — vendored with the part-A fix.
-Part C was found on 1.4.1; it is located in iroh's source, not yet attributed.
+Part C was found on 1.4.1 and re-read at 1.5.0 (unchanged at each cited line); it is located in
+iroh's source, not yet attributed.
 They are folded into one note because they are one conversation with n0.
 
 ## Part A — a blocked path-open is re-queued once per connection, and the retry loop never ends
@@ -487,7 +488,7 @@ held state is LOCATED in iroh's source and measured, but NOT yet attributed:
 no heap profile has been taken, and most of the bytes are not in the map named
 below.
 
-### Read from source (iroh 1.4.1)
+### Read from source (iroh 1.4.1, re-read at 1.5.0: unchanged)
 
 - A finished handshake is registered with the socket BEFORE the
   after-handshake hook runs (`endpoint/connection.rs` :346-362). A remote the

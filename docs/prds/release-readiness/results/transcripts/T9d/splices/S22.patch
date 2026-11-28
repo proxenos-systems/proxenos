@@ -1,7 +1,8 @@
 diff --git a/crates/proxenos-agora/src/config.rs b/crates/proxenos-agora/src/config.rs
+index ab4c03c94..9a8cab467 100644
 --- a/crates/proxenos-agora/src/config.rs
 +++ b/crates/proxenos-agora/src/config.rs
-@@ -265,10 +265,11 @@
+@@ -263,10 +263,11 @@ pub struct EntitlementSection {
      /// The snapshot door (ADR 0028's door amendment). Absent ⇒ no door
      /// listener starts and nothing else changes. The per-source cap is NOT
      /// behind this table: it is `[transport]`'s.

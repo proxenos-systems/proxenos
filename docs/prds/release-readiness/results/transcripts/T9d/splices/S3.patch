@@ -1,7 +1,8 @@
 diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
+index 829cfb136..39d40dfad 100644
 --- a/crates/proxenos-ipc/src/transport.rs
 +++ b/crates/proxenos-ipc/src/transport.rs
-@@ -557,7 +557,7 @@
+@@ -582,7 +582,7 @@ impl SourceCap {
          let IncomingAddr::Ip(addr) = incoming.remote_addr() else {
              return SourceGate::Take(None);
          };

@@ -24,6 +24,21 @@ None of the four was measured. The door's default per-source share of 4
 from the last: a quarter of 16. ADR 0028's door amendment, rule 7, says so
 and names this item.
 
+Since #867's first review round the door's endpoint also has QUIC limits of its own, derived from
+the request cap (`door_transport_config`, `crates/proxenos-ipc/src/transport.rs`):
+
+| Limit | Value | Basis |
+|---|---|---|
+| Bidirectional streams per connection | 1 | Chosen: a request is one stream |
+| Unidirectional streams per connection | 0 | Chosen: the door uses none |
+| Stream and connection receive windows | the request cap + 1 byte | Derived, so a request one byte over the cap is still seen and refused as oversize |
+| Incoming datagram buffer | none | Chosen: the door uses no datagrams |
+
+By reading the settings and the library's source, not measured: one connection can then hold about
+16 KiB of stream data plus the library's 16 KiB handshake buffer. Its pin
+(`the_door_endpoint_bounds_a_strangers_buffering_near_its_request_cap`) shows only that a 1 KiB
+write stays blocked for a second against a 16-byte cap, and that a second stream cannot open.
+
 This item is a reading of the code and the held ADR text. Nothing in it was
 measured.
 
@@ -36,7 +51,7 @@ measured.
      request over a real relay path;
    - the answer deadline against a joining machine's read of the answer;
    - the box-wide bound against what concurrent joins need, and the door's
-     memory per connection.
+     memory per connection, its QUIC limits' per-connection figure included.
 2. Any bound the measurement moves is changed in code with a pin, and the
    door's default share is recomputed if the box-wide bound moves.
 3. Each measurement is cited by run id in rule 7's text and in this item's

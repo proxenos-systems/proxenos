@@ -19,7 +19,7 @@
       "failing": [
         "proxenos-ipc transport::tests::a_closed_connection_frees_its_share"
       ],
-      "first_issue": "crates/proxenos-ipc/src/transport.rs:2267"
+      "first_issue": "crates/proxenos-ipc/src/transport.rs:2431"
     },
     "S4b-quiet": {
       "verdict": "met",
@@ -31,7 +31,7 @@
       "failing": [
         "proxenos-ipc transport::tests::the_server_dropping_a_connection_frees_its_share"
       ],
-      "first_issue": "crates/proxenos-ipc/src/transport.rs:2267"
+      "first_issue": "crates/proxenos-ipc/src/transport.rs:2431"
     },
     "control-agora-quiet": {
       "verdict": "violated",

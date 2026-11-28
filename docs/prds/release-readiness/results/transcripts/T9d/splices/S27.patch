@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
+index fa35b55f3..7a3dc02a6 100644
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -420,7 +420,7 @@ impl SnapshotDoor {
+     ) {
+         let submitter = conn.peer_id();
+         let mut held = None;
+-        let read = tokio::time::timeout_at(accepted + self.bounds.read_deadline, async {
++        let read = tokio::time::timeout(self.bounds.read_deadline, async {
+             let stream = held.insert(
+                 conn.accept_stream()
+                     .await

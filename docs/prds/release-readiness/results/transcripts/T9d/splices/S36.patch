@@ -1,0 +1,50 @@
+diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
+index fa35b55f3..1b200e502 100644
+--- a/crates/proxenos-agora/src/door.rs
++++ b/crates/proxenos-agora/src/door.rs
+@@ -420,24 +420,33 @@ impl SnapshotDoor {
+     ) {
+         let submitter = conn.peer_id();
+         let mut held = None;
+-        let read = tokio::time::timeout_at(accepted + self.bounds.read_deadline, async {
+-            let stream = held.insert(
++        let arrived = tokio::time::timeout_at(accepted + self.bounds.read_deadline, async {
++            held.insert(
+                 conn.accept_stream()
+                     .await
+                     .map_err(|_| DoorRefusal::Unread)?,
+             );
+-            let mut body = Vec::new();
+-            (&mut *stream)
+-                .take(self.bounds.request_cap as u64 + 1)
+-                .read_to_end(&mut body)
+-                .await
+-                .map_err(|_| DoorRefusal::Unread)?;
+-            if body.len() > self.bounds.request_cap {
+-                return Err(DoorRefusal::Oversize);
+-            }
+-            Ok(body)
++            Ok::<(), DoorRefusal>(())
+         })
+         .await;
++        let read = match arrived {
++            Ok(Ok(())) => Ok(async {
++                let stream = held.as_mut().expect("the stream arrived");
++                let mut body = Vec::new();
++                (&mut *stream)
++                    .take(self.bounds.request_cap as u64 + 1)
++                    .read_to_end(&mut body)
++                    .await
++                    .map_err(|_| DoorRefusal::Unread)?;
++                if body.len() > self.bounds.request_cap {
++                    return Err(DoorRefusal::Oversize);
++                }
++                Ok(body)
++            }
++            .await),
++            Ok(Err(step)) => Ok(Err(step)),
++            Err(elapsed) => Err(elapsed),
++        };
+         let body = match read {
+             Ok(Ok(body)) => body,
+             Ok(Err(step)) => return self.refuse(&*conn, None, step),

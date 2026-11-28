@@ -129,7 +129,9 @@ door_per_source_live_conns = 4   # the door's; absent means 4
   `SIGUSR1: per-source caps re-read (0 = off)` with
   `coordinator_per_source_live_conns` and `door_per_source_live_conns` set to
   the shares now in force; a file that does not read or parse keeps both
-  current shares and logs a warning saying so.
+  current shares and logs a warning saying so. A file that still parses is
+  applied as written, so write the new file in full and move it into place
+  rather than editing it where it is while a signal may arrive.
 - **SIGUSR1 sent to an agora older than this key TERMINATES it:** such a
   binary has no handler for the signal. Deploy the binary first. SIGUSR1 also
   terminates a single-mesh (non-hosted) agora of ANY version: only the hosted

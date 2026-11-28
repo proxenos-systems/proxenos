@@ -1,7 +1,8 @@
 diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/store.rs
+index d38db9cb6..6814521ad 100644
 --- a/crates/proxenos-agora/src/store.rs
 +++ b/crates/proxenos-agora/src/store.rs
-@@ -709,7 +709,7 @@
+@@ -712,7 +712,7 @@ impl AgoraState {
                  candidate = cand,
                  installed,
                  floor,

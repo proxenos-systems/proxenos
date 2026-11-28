@@ -1,7 +1,8 @@
 diff --git a/crates/proxenos-ipc/src/transport.rs b/crates/proxenos-ipc/src/transport.rs
+index 829cfb136..a91e98b17 100644
 --- a/crates/proxenos-ipc/src/transport.rs
 +++ b/crates/proxenos-ipc/src/transport.rs
-@@ -554,7 +554,7 @@
+@@ -579,7 +579,7 @@ impl SourceCap {
          if share == 0 {
              return SourceGate::Take(None);
          }

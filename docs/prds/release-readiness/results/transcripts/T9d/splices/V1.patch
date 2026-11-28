@@ -1,7 +1,8 @@
 diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/store.rs
+index d38db9cb6..c44d38359 100644
 --- a/crates/proxenos-agora/src/store.rs
 +++ b/crates/proxenos-agora/src/store.rs
-@@ -553,7 +553,7 @@
+@@ -556,7 +556,7 @@ impl AgoraState {
          let verified = match door {
              // The door verified at its own clock sample; that set is the one
              // committed, never a second verification.

@@ -23,7 +23,10 @@ task that received it. That covers both intakes:
   `decide_attributed`, which runs the door's gate
   (`AgoraState::door_gate`). That checks the signature at step 6, verifies
   the full set at step 8, and takes the same install lock for its
-  decision.
+  decision. Step 8's set verification checks the root's signature again, so a root-signed,
+  strictly newer submission verifies that signature twice. #867's first review round kept it: a
+  public entry that trusts a payload verified elsewhere would be a new surface, and the cost is one
+  more ECDSA verify per such submission under the door's box-wide bound.
 
 Neither intake moves this work off the runtime's worker threads, for
 example with `tokio::task::spawn_blocking`. A decision that waits on a

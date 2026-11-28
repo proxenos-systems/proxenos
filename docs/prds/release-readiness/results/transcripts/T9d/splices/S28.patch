@@ -1,0 +1,60 @@
+diff --git a/crates/proxenos-agora/src/lib.rs b/crates/proxenos-agora/src/lib.rs
+index f55035654..34cb50ecb 100644
+--- a/crates/proxenos-agora/src/lib.rs
++++ b/crates/proxenos-agora/src/lib.rs
+@@ -495,29 +495,11 @@ mod run_loop {
+             "per-source caps (0 = off)"
+         );
+ 
+-        // The snapshot door (ADR 0028's door amendment): only when its table
+-        // is present. Its own key, its own fixed address, no relay and no
+-        // discovery; its own per-source count, apart from the coordinator's.
+-        // Started BEFORE the relay and the coordinator serve, so a door
+-        // misconfiguration (its key, its address) refuses start-up while
+-        // nothing serves yet.
+-        let door = crate::door::start(
+-            ent.door.as_ref(),
+-            endpoint_id,
+-            registry.clone(),
+-            issuers.clone(),
+-            events.clone(),
+-            caps.door.clone(),
+-            shutdown.child_token(),
+-        )
+-        .await?;
+-        let mut door_counts = (0u64, 0u64, 0u64);
+-
+         // The relay half — the hosted entitlement gate (voucher + membership).
+         let gate = Arc::new(MeshAccessControl::with_entitlement(
+             events.clone(),
+             registry.clone(),
+-            issuers,
++            issuers.clone(),
+             ent.warming_secs,
+             endpoint_id,
+         ));
+@@ -559,6 +541,24 @@ mod run_loop {
+             shutdown.child_token(),
+         ));
+ 
++        // The snapshot door (ADR 0028's door amendment): only when its table
++        // is present. Its own key, its own fixed address, no relay and no
++        // discovery; its own per-source count, apart from the coordinator's.
++        // Started BEFORE the relay and the coordinator serve, so a door
++        // misconfiguration (its key, its address) refuses start-up while
++        // nothing serves yet.
++        let door = crate::door::start(
++            ent.door.as_ref(),
++            endpoint_id,
++            registry.clone(),
++            issuers.clone(),
++            events.clone(),
++            caps.door.clone(),
++            shutdown.child_token(),
++        )
++        .await?;
++        let mut door_counts = (0u64, 0u64, 0u64);
++
+         // Sweep drivers: the registry wake (every install → sweep-on-fill +
+         // per-slot revocation) and the periodic tick (sweep + prune).
+         let wake = registry.wake_handle();

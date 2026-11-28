@@ -1,7 +1,8 @@
 diff --git a/crates/proxenos-agora/src/slots.rs b/crates/proxenos-agora/src/slots.rs
+index 945247cc9..df8f7514b 100644
 --- a/crates/proxenos-agora/src/slots.rs
 +++ b/crates/proxenos-agora/src/slots.rs
-@@ -400,7 +400,7 @@ impl MeshSlot {
+@@ -407,7 +407,7 @@ impl MeshSlot {
      pub(crate) fn door_offer(&self, bytes: &[u8], submitter: [u8; 32], now: u64) -> DoorDecision {
          // A slot marked for reclaim, and still due, takes no new decision
          // (owed t9/47).

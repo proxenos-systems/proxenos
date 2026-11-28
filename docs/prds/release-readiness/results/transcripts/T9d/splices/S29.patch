@@ -1,0 +1,28 @@
+diff --git a/crates/proxenos-agora/src/lib.rs b/crates/proxenos-agora/src/lib.rs
+index f55035654..6cfe5c97a 100644
+--- a/crates/proxenos-agora/src/lib.rs
++++ b/crates/proxenos-agora/src/lib.rs
+@@ -474,11 +474,6 @@ mod run_loop {
+         // The signals first, before anything binds: a SIGHUP or SIGUSR1 sent
+         // once the relay or the coordinator says it is up reaches its arm in
+         // the loop below, not the default disposition, which ends the process.
+-        #[cfg(unix)]
+-        let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+-        #[cfg(unix)]
+-        let mut user1 =
+-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined1())?;
+ 
+         // One token for every task started below. A setup step that fails
+         // after one of them started returns through `?`, and the guard
+@@ -532,6 +527,11 @@ mod run_loop {
+             .relay_service()
+             .expect("relay service was configured")
+             .clone();
++        #[cfg(unix)]
++        let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
++        #[cfg(unix)]
++        let mut user1 =
++            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined1())?;
+ 
+         // The coordinator half — admission over the registry view (any slot ∪
+         // warming), served via the slot-resolving router.

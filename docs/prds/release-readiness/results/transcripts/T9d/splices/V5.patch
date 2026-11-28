@@ -1,12 +1,13 @@
 diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/store.rs
+index d38db9cb6..5c696090b 100644
 --- a/crates/proxenos-agora/src/store.rs
 +++ b/crates/proxenos-agora/src/store.rs
-@@ -821,7 +821,7 @@
-                 .read()
-                 .unwrap_or_else(PoisonError::into_inner);
-             if installed.bytes.as_deref() == Some(bytes) {
--                return if set.contains(&submitter) {
-+                return if true {
-                     DoorDecision::AlreadyCurrent
-                 } else {
-                     DoorDecision::Refused(R::CurrentNotNamed)
+@@ -803,7 +803,7 @@ impl AgoraState {
+             .read()
+             .unwrap_or_else(PoisonError::into_inner);
+         if installed.bytes.as_deref() == Some(bytes) {
+-            return Some(if set.contains(&submitter) {
++            return Some(if true {
+                 DoorDecision::AlreadyCurrent
+             } else {
+                 DoorDecision::Refused(R::CurrentNotNamed)

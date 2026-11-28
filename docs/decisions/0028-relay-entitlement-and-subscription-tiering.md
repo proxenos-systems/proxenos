@@ -875,11 +875,16 @@ rule does not change.
    admission branch decision 7 declined: no endpoint is admitted that the slot's verified
    snapshot does not name, and none without a paid voucher.
 3. **Who may submit.** An endpoint that the SUBMITTED snapshot, verified under the slot's
-   root, names as a member, proven by the door's own handshake. The gate checks inclusion
-   in the exact verified candidate it commits, under one policy and clock sample;
-   a separate precheck followed by a different verification is insufficient. A publisher on the
+   root, names as a member, proven by the door's own handshake. The gate checks inclusion in
+   the exact verified candidate it commits, under one policy and clock sample; a separate
+   precheck followed by a different verification is insufficient. A publisher on the
    coordinator path must be a member of the INSTALLED snapshot; the door asks the same of
-   the candidate (`future/0058`'s guard).
+   the candidate (`future/0058`'s guard). A relay that has not seen a later snapshot cannot
+   tell an endpoint a snapshot adds from one that a later snapshot revokes: such an endpoint
+   can bring the relay forward to the snapshot that names it, and that relay admits it until
+   a current member's snapshot arrives, which evicts it and raises the floor against a
+   repeat. Seats refuse it throughout. [OPEN, its delivery to the relay:
+   owed/release-readiness/t9/99.]
 4. **What installs.** Only what the standing gate installs: verified against the slot's
    own root, at a strictly greater epoch and not below the standing epoch floor. For
    EVERY intake of that gate (the boot seed, re-evaluation, a member's publish and the
@@ -891,18 +896,24 @@ rule does not change.
    commits only into a slot still registered AND FILLED, through that same decision.
    Early checks do not establish that final state. The door never creates a slot and
    never fills an empty one.
-5. **What it never does.** Serve a read (no fetch, no directory, no epoch a submitter
-   does not already hold); extend an entitlement horizon; relay; dial; keep anything
-   durable.
-6. **Two answers, one refusal.** "Installed" answers only a successful commit.
-   "Already current" requires a coherent read of identical installed bytes and the
-   current verified set naming the submitter, while the slot remains registered and
-   filled; the same check handles a concurrent install of those bytes. Every other
-   outcome is ONE identical refusal: a bad
-   voucher, no slot, an empty slot, a signature that fails, an equal or older epoch, a
-   submitter the snapshot does not name, or a final gate refusal after a concurrent change.
-   No internal gate reason or epoch is returned. So the door is no oracle for a slot's existence
-   or its epoch, to a stranger or to a removed member holding an older snapshot.
+5. **What it never does.** Serve a read (no fetch, no directory, no epoch a submitter does
+   not already hold); extend an entitlement horizon; relay; dial; keep anything durable.
+   This rule is about the door's own code. At the pinned version of the QUIC library two
+   transport behaviours cannot be turned off: a peer that has completed the handshake can
+   make the endpoint send path probes to addresses that peer names, and is told the
+   machine's interface addresses. [OPEN, both behaviours on every endpoint:
+   owed/release-readiness/t9/100.]
+6. **Two answers, one refusal.** "Installed" answers only a successful commit. "Already
+   current" requires a coherent read of identical installed bytes and the current verified
+   set naming the submitter, while the slot remains registered and filled; the same check
+   handles a concurrent install of those bytes. Every other outcome is ONE identical
+   refusal: a bad voucher, no slot, an empty slot, a signature that fails, an equal or older
+   epoch, a submitter the snapshot does not name, or a final gate refusal after a concurrent
+   change. An answer the submitter does not take within the answer's deadline closes as the
+   same refusal, and the decision behind it stands: a refusal does not always mean nothing
+   was installed. No internal gate reason or epoch is returned. So the door is no oracle for
+   a slot's existence or its epoch, to a stranger or to a removed member holding an older
+   snapshot.
 7. **Order and bounds.** Before any handshake, the box's door and coordinator endpoints
    refuse a new connection from a validated source address that already holds its share
    of live connections; the cap counts live connections only, keeps nothing after they

@@ -1,0 +1,17 @@
+diff --git a/crates/proxenos-agora/src/slots.rs b/crates/proxenos-agora/src/slots.rs
+index 945247cc9..b0800d2a2 100644
+--- a/crates/proxenos-agora/src/slots.rs
++++ b/crates/proxenos-agora/src/slots.rs
+@@ -281,11 +281,7 @@ impl MeshSlot {
+     /// seated since, so the mark alone is not a reason to refuse.
+     fn reclaim_pending(&self, now: u64) -> bool {
+         self.prune_pending.load(Ordering::Acquire)
+-            && self
+-                .live
+-                .lock()
+-                .unwrap_or_else(PoisonError::into_inner)
+-                .is_empty()
++            && true
+             && self.due_for_reclaim(now)
+     }
+ 

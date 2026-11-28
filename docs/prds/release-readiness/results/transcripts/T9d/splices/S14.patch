@@ -1,7 +1,8 @@
 diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/store.rs
+index d38db9cb6..790036990 100644
 --- a/crates/proxenos-agora/src/store.rs
 +++ b/crates/proxenos-agora/src/store.rs
-@@ -835,16 +835,11 @@ impl AgoraState {
+@@ -858,16 +858,13 @@ impl AgoraState {
          // The payload is decoded before any signature is checked, so bytes
          // no key signed that do not decode are a decode refusal, not a
          // signature one.
@@ -17,8 +18,10 @@ diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/stor
 +        let Ok(payload) = proxenos_mesh_cert::SnapshotPayload::decode(snapshot.payload.as_slice()) else {
 +            return DoorDecision::Refused(R::Decode);
          };
-+        if payload.epoch < fence.floor() || payload.epoch <= self.epoch() { return DoorDecision::Refused(R::EarlyEpoch); }
++        let early = self.epoch();
++        if payload.epoch < fence.floor() || payload.epoch < early { return DoorDecision::Refused(R::EarlyEpoch); }
++        if payload.epoch == early { return self.door_current(bytes, submitter, fence).unwrap_or(DoorDecision::Refused(R::EarlyEpoch)); }
 +        if proxenos_mesh_cert::verify_snapshot_root_signature(&snapshot, self.coord.authority()).is_err() { return DoorDecision::Refused(R::Signature); }
-         // Step 7.
-         if payload.epoch < fence.floor() || payload.epoch <= self.epoch() {
-             return DoorDecision::Refused(R::EarlyEpoch);
+         // Step 7. An epoch equal to the installed one is not yet early: the
+         // same bytes may have been installed since step 5 (another member's
+         // offer of the same snapshot), so step 5 is repeated on one coherent

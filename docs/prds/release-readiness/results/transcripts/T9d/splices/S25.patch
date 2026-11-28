@@ -1,0 +1,13 @@
+diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/store.rs
+index d38db9cb6..12f3f8718 100644
+--- a/crates/proxenos-agora/src/store.rs
++++ b/crates/proxenos-agora/src/store.rs
+@@ -874,7 +874,7 @@ impl AgoraState {
+         // read under the decision lock. Anything but its answer is the
+         // refusal. No equal epoch goes on to step 8's certificate pass.
+         let current = self.epoch();
+-        if payload.epoch < fence.floor() || payload.epoch < current {
++        if payload.epoch < fence.floor() || payload.epoch <= current {
+             return DoorDecision::Refused(R::EarlyEpoch);
+         }
+         if payload.epoch == current {

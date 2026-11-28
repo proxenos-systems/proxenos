@@ -1,5 +1,9 @@
 | Id | Date | Decision |
 |---|---|---|
+| rr-door-rule6-undelivered-1 | 2026-11-27 | Operator: rule 6 of ADR 0028's door amendment gains a sentence: an answer the door could not deliver closes as the same refusal with its decision standing, so a refusal does not always mean nothing was installed. [§](#rr-door-rule6-undelivered-1--rule-6-names-the-undelivered-answer) |
+| rr-door-transport-defaults-1 | 2026-11-27 | Operator: rule 5 of ADR 0028's door amendment gains a sentence saying that two transport behaviours of the QUIC library cannot be turned off at its pinned version, and an owed item records both behaviours on every endpoint. [§](#rr-door-transport-defaults-1--rule-5-names-the-librarys-two-behaviours) |
+| rr-door-relay-lag-1 | 2026-11-27 | Operator: rule 3 of ADR 0028's door amendment gains a sentence on a relay that has not seen a later snapshot, and an owed item records how a revocation reaches the relay, with the direction that the phone delivers it, retries and shows whether it arrived. [§](#rr-door-relay-lag-1--rule-3-names-a-lagging-relay) |
+| rr-867-round1-triage-1 | 2026-11-27 | Spent. Arbiter: triaged the relay door's first review round (an outside model's round, the PR review and a security review) into the code changes, the stated declines, the normative sentences, the owed items, the order of the work and these ledger rows. |
 | rr-door-round1-picks-1 | 2026-11-27 | Operator: from the relay door's first review round, four door changes are built (the door's endpoint gets QUIC limits of its own, an answer the door could not deliver closes as a refusal, a door bind address at port 0 is refused at load, and the journal prints the cap shares and the door's counts), and nine findings are declined in code, each stated as a limit in the texts. [§](#rr-door-round1-picks-1--the-doors-changes-and-declines-from-its-first-review-round) |
 | rr-arb172-answered-1 | 2026-11-26 | Operator: approved by name the reworded sentences of the relay door's invariant and ADR amendment, included the cap sentence on a share turned on by a re-read, kept the rules headline as held, and set owed t9/96 to gate nothing. [§](#rr-arb172-answered-1--the-door-texts-approved-by-name) |
 | rr-arb171-answered-1 | 2026-11-26 | Operator, choosing the option the arbiter recommended: the relay door's normative texts land with their open items stated and named as owed, rather than waiting on the measurements; the door's computed default share is recorded with its basis, the text no longer says the door's numbers were measured at the build, and the coordinator's default stays off; the PR merges after its outside review round and the security review of the relay door. [§](#rr-arb171-answered-1--the-held-texts-land-with-their-open-items-named-as-owed) |
@@ -27,6 +31,36 @@
 | rr-door-approve-1 | 2026-11-17 | Operator: the join ceremony's relay door (plan 2) is approved as behaviour in form 2b, the door under its own key. [§](#rr-door-approve-1--the-relay-door-approved-as-behaviour-form-2b) |
 
 
+
+### rr-door-rule6-undelivered-1 — rule 6 names the undelivered answer
+
+- **Date:** 2026-11-27
+- **Decided by:** operator, choosing the option recommended to them, which approves the sentence by name
+- **Status:** in force
+- **Question:** The door now closes an answer it could not deliver within its deadline as the one refusal, with the decision still counted (rr-door-round1-picks-1). Rule 6 listed the refusal's causes as failures only. Does it say so?
+- **Decision:** Rule 6 gains one sentence, after its list of causes: "An answer the submitter does not take within the answer's deadline closes as the same refusal, and the decision behind it stands: a refusal does not always mean nothing was installed." Nothing else in rule 6 changes.
+- **Why:** The operator picked the recommended option and gave no reason of their own. The reason shown with it: the built pick made the list of causes incomplete, and a submitter could read the refusal as proof that nothing was installed.
+- **Supersedes:** none
+
+### rr-door-transport-defaults-1 — rule 5 names the library's two behaviours
+
+- **Date:** 2026-11-27
+- **Decided by:** operator, choosing the option recommended to them, which approves the sentence by name
+- **Status:** in force
+- **Question:** The security review found two transport behaviours of the QUIC library that the door cannot turn off at the pinned version. Rule 5 says what the door never does. Does it say these exist?
+- **Decision:** Rule 5 gains a sentence: the rule is about the door's own code, and at the pinned version of the library a peer that completed the handshake can make the endpoint send path probes to addresses it names, and is told the machine's interface addresses. Owed t9/100 records both behaviours on every endpoint, with the options. It does not block a relay running the door for testing; its Blocking for the public store release is set once the fix is sized.
+- **Why:** The operator picked the recommended option and gave no reason of their own. The reason shown with it: the rule as written could be read as a property of the endpoint; the library's behaviours are outside the door's code and have no off switch at the pinned version.
+- **Supersedes:** none
+
+### rr-door-relay-lag-1 — rule 3 names a lagging relay
+
+- **Date:** 2026-11-27
+- **Decided by:** operator, approving the recommended sentence by name; the direction and what the item does not block are the operator's own
+- **Status:** in force
+- **Question:** A relay that has not seen a later snapshot cannot tell an endpoint a snapshot adds from one a later snapshot revokes. Does rule 3 say so, and what is owed for the revocation's delivery?
+- **Decision:** Rule 3 gains a sentence: such an endpoint can bring the relay forward to the snapshot that names it, and that relay admits it until a current member's snapshot arrives, which evicts it and raises the floor against a repeat; seats refuse it throughout. Owed t9/99 records today's delivery (a person carries the file to a seat, and nothing confirms it) and the direction: the phone itself delivers the snapshot to the relay, retries, and shows pending, delivered or not delivered. It blocks the public store release, settled by then (built, or accepted with the limit stated to users), and not a relay running the door for testing.
+- **Why:** The operator's own points: delivering the revocation to the relay reliably is the critical piece, the phone delivers it, and the item does not block a relay running the door for testing. For the rest they picked the recommended options and gave no reason of their own. The reason shown with them: every form of the delivery changes the root app's egress rule and who the door accepts, so the item is sized, not designed.
+- **Supersedes:** none
 
 ### rr-door-round1-picks-1 — the door's changes and declines from its first review round
 

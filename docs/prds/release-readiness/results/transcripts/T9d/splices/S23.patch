@@ -1,12 +1,12 @@
 diff --git a/crates/proxenos-agora/src/slots.rs b/crates/proxenos-agora/src/slots.rs
+index 945247cc9..b24740187 100644
 --- a/crates/proxenos-agora/src/slots.rs
 +++ b/crates/proxenos-agora/src/slots.rs
-@@ -279,7 +279,7 @@ impl MeshSlot {
-     /// filled the slot, or a voucher may have moved its horizon, so the mark
-     /// alone is not a reason to refuse.
-     fn reclaim_pending(&self, now: u64) -> bool {
--        self.prune_pending.load(Ordering::Acquire) && self.due_for_reclaim(now)
-+        self.prune_pending.load(Ordering::Acquire)
+@@ -286,7 +286,6 @@ impl MeshSlot {
+                 .lock()
+                 .unwrap_or_else(PoisonError::into_inner)
+                 .is_empty()
+-            && self.due_for_reclaim(now)
      }
  
      /// May `peer` hold a session on this slot right now? The singular

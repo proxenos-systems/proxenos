@@ -11,7 +11,8 @@
 `IrohTransport::bind` with `loopback_only` (and so `bind_local` and
 `bind_endpoint_local`) replaces iroh's IPv4 default socket with `127.0.0.1:0`,
 but iroh's IPv6 default socket, `[::]` at an OS-chosen port, stays bound: in
-iroh 1.4.1 `bind_addr` replaces only the default of its own address family.
+iroh 1.4.1 `bind_addr` replaces only the default of its own address family
+(re-read at 1.5.0, the copy the workspace builds since #876: unchanged).
 Measured during the door build: `bound_sockets()` for such an endpoint returned
 `[127.0.0.1:<port>, [::]:<port>]`. The `bind` doc's "binds `127.0.0.1:0` (no
 LAN exposure)" is untrue for IPv6.

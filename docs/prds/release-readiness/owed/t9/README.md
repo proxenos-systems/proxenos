@@ -96,7 +96,7 @@
 
 **[46](./46-store-close-may-return-with-its-files-still-open-on-windows.md)** `Store::close` can return on Windows with its SQLite files still open — Owed · limitation · cost.
 
-**[47](./47-a-busy-slot-s-reclaim-has-no-bound.md)** A busy slot's reclaim has no bound — Fixed · hardening · later-phase. Fixed: PR #867, 312283db (2026-11-17) — candidate (b): a prune tick that finds a slot due for reclaim but its decision lock busy marks it prune-pending, every new intake on a marked slot (a member's publish and the door's) refuses as detached BEFORE it takes the decision lock, and the next tick takes the lock and reclaims it; a tick that finds the slot no longer due clears the mark; the intake reads the mark only while the slot is still due (da8d66c7), so a mark that a fill or a renewed horizon left behind refuses nothing; the bound is two ticks, provisional pending the review rounds; deviations: the mark is read outside the registry lock as a hint, and the detach is still decided under the lock; each intake's read of the mark has its own pin and splice, proved to discriminate by the T9d batch at 33cf64d7: the door's (slots.rs:403) by `a_slot_held_busy_at_every_tick_is_reclaimed_within_two_ticks` (S16, `door_offer` ignores the mark: `20261127-232838Z-99907-000000` MET at its predicted line), the publish path's (slots.rs:365) by `a_slot_held_busy_by_publishes_is_reclaimed_within_two_ticks` (S16p: `20261127-232843Z-898-000000` MET at its predicted line), and the still-due read by `a_mark_left_by_a_tick_during_a_fill_refuses_nothing_after_it` (S23: `20261127-232847Z-2050-000000` MET at its predicted line); the agora control `20261127-232707Z-75856-000000` VIOLATED; release-readiness README, T9d's close text.
+**[47](./47-a-busy-slot-s-reclaim-has-no-bound.md)** A busy slot's reclaim has no bound — Fixed · hardening · later-phase. Fixed: PR #867, 312283db (2026-11-17) — candidate (b): a prune tick that finds a slot due for reclaim but its decision lock busy marks it prune-pending, every new intake on a marked slot (a member's publish and the door's) refuses as detached BEFORE it takes the decision lock, and the next tick takes the lock and reclaims it; a tick that finds the slot no longer due clears the mark; the intake reads the mark only while the slot is still due (da8d66c7), so a mark that a fill or a renewed horizon left behind refuses nothing; the bound is two ticks, provisional pending the review rounds; deviations: the mark is read outside the registry lock as a hint, and the detach is still decided under the lock; each intake's read of the mark has its own pin and splice, and the intake reads the mark as void while the slot has a live connection, as prune does (cf03ef99, #867's first review round); the two-tick bound holds when each decision in flight ends within a tick (the mark stops new intakes only). Proved to discriminate by the T9d batch at 5bee39fa: the door's (slots.rs:410) by `a_slot_held_busy_at_every_tick_is_reclaimed_within_two_ticks` (S16, `door_offer` ignores the mark: `20261128-051736Z-13082-000000` MET at its predicted line), the publish path's (slots.rs:372) by `a_slot_held_busy_by_publishes_is_reclaimed_within_two_ticks` (S16p: `20261128-051741Z-13287-000000` MET at its predicted line), the still-due read by `a_mark_left_by_a_tick_during_a_fill_refuses_nothing_after_it` (S23: `20261128-051745Z-13466-000000` MET at its predicted line), and the live-connection read by `a_mark_on_a_slot_with_a_live_connection_refuses_nothing` (S26: `20261128-052034Z-19313-000000` MET at its predicted line); the agora control `20261128-051631Z-11028-000000` VIOLATED; release-readiness README, T9d's close text.
 
 <!-- owed/release-readiness/t9/48: unfiled -->
 
@@ -200,19 +200,19 @@
 
 <!-- owed/release-readiness/t9/98: unfiled -->
 
-<!-- owed/release-readiness/t9/99: unfiled -->
+**[99](./99-a-revocation-signed-on-the-phone-reaches-the-relay-only-when-a-person-carries-the-file-to-a-seat.md)** A revocation signed on the phone reaches the relay only when a person carries the file to a seat, and nothing confirms it — Owed · defect · medium · later-phase.
 
-<!-- owed/release-readiness/t9/100: unfiled -->
+**[100](./100-two-nat-traversal-behaviours-of-the-quic-library-run-on-every-endpoint-with-no-off-switch.md)** Two NAT-traversal behaviours of the QUIC library run on every endpoint, with no off switch — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t9/101: unfiled -->
+**[101](./101-a-root-signed-snapshot-has-byte-twins-and-the-first-installed-wins.md)** A root-signed snapshot has byte twins, and the first one installed wins — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/102: unfiled -->
+**[102](./102-installs-can-delay-the-hosted-relay-s-prune-tick.md)** Installs can delay the hosted relay's prune tick — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/103: unfiled -->
+**[103](./103-the-shared-key-file-loader-checks-the-mode-not-the-owner.md)** The shared key-file loader checks the mode, not the owner — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/104: unfiled -->
+**[104](./104-stranger-driven-error-lines-on-the-relay-s-https-listener-can-meet-the-journal-s-rate-limit.md)** Stranger-driven error lines on the relay's HTTPS listener can meet the journal's rate limit — Owed · defect · low · cost.
 
-<!-- owed/release-readiness/t9/105: unfiled -->
+**[105](./105-membership-after-a-certificate-s-expiry-on-the-relay.md)** Membership after a certificate's expiry on the relay — Owed · defect · low · cost.
 
 <!-- owed/release-readiness/t9/106: unfiled -->
 
@@ -223,5 +223,25 @@
 <!-- owed/release-readiness/t9/109: unfiled -->
 
 <!-- owed/release-readiness/t9/110: unfiled -->
+
+<!-- owed/release-readiness/t9/111: unfiled -->
+
+<!-- owed/release-readiness/t9/112: unfiled -->
+
+<!-- owed/release-readiness/t9/113: unfiled -->
+
+<!-- owed/release-readiness/t9/114: unfiled -->
+
+<!-- owed/release-readiness/t9/115: unfiled -->
+
+<!-- owed/release-readiness/t9/116: unfiled -->
+
+<!-- owed/release-readiness/t9/117: unfiled -->
+
+<!-- owed/release-readiness/t9/118: unfiled -->
+
+<!-- owed/release-readiness/t9/119: unfiled -->
+
+<!-- owed/release-readiness/t9/120: unfiled -->
 
 <!-- tracker:index:end -->

@@ -304,7 +304,8 @@
  {
   "splice": "V10a",
   "tests": [
-   "test(=door::the_bound_and_the_deadline_are_released_on_every_exit_path)"
+   "test(=door::the_bound_and_the_deadline_are_released_on_every_exit_path)",
+   "test(=door::tests::a_read_error_mid_body_is_refused_at_once_and_frees_its_permit)"
   ],
   "patch": "V10a.patch"
  },
@@ -328,5 +329,104 @@
    "test(=slots::tests::door_pins::a_slot_pruned_for_being_empty_is_refused_as_detached)"
   ],
   "patch": "V12.patch"
+ },
+ {
+  "splice": "S25",
+  "tests": [
+   "test(=slots::tests::door_pins::a_racing_identical_door_offer_answers_already_current)"
+  ],
+  "patch": "S25.patch"
+ },
+ {
+  "splice": "S26",
+  "tests": [
+   "test(=slots::tests::door_pins::a_mark_on_a_slot_with_a_live_connection_refuses_nothing)"
+  ],
+  "patch": "S26.patch"
+ },
+ {
+  "splice": "S27",
+  "tests": [
+   "test(=door::tests::the_read_deadline_runs_from_the_accept_not_the_first_poll)"
+  ],
+  "patch": "S27.patch"
+ },
+ {
+  "splice": "S28",
+  "tests": [
+   "test(=run_loop::tests::run_hosted_starts_its_signals_and_the_door_before_anything_serves)"
+  ],
+  "patch": "S28.patch"
+ },
+ {
+  "splice": "S29",
+  "tests": [
+   "test(=run_loop::tests::run_hosted_starts_its_signals_and_the_door_before_anything_serves)"
+  ],
+  "patch": "S29.patch"
+ },
+ {
+  "splice": "S30",
+  "tests": [
+   "test(=door::the_answer_deadline_frees_a_permit_whose_client_never_reads)"
+  ],
+  "patch": "S30.patch"
+ },
+ {
+  "splice": "S31",
+  "tests": [
+   "test(=transport::tests::the_door_endpoint_bounds_a_strangers_buffering_near_its_request_cap)"
+  ],
+  "patch": "S31.patch"
+ },
+ {
+  "splice": "S32",
+  "tests": [
+   "test(=transport::tests::the_door_endpoint_maps_no_port)"
+  ],
+  "patch": "S32.patch"
+ },
+ {
+  "splice": "S33",
+  "tests": [
+   "test(=transport::tests::a_failed_handshake_frees_its_share)",
+   "test(=transport::tests::a_hook_refusal_frees_its_share)"
+  ],
+  "patch": "S33.patch"
+ },
+ {
+  "splice": "S34",
+  "tests": [
+   "test(=transport::tests::a_rebind_frees_the_shares_of_the_connections_it_closes)"
+  ],
+  "patch": "S34.patch"
+ },
+ {
+  "splice": "S35",
+  "tests": [
+   "test(=transport::tests::closing_one_of_a_sources_two_connections_keeps_the_other_counted)"
+  ],
+  "patch": "S35.patch"
+ },
+ {
+  "splice": "S36",
+  "tests": [
+   "test(=door::tests::a_body_never_finished_is_refused_at_the_read_deadline)"
+  ],
+  "patch": "S36.patch"
+ },
+ {
+  "splice": "S37",
+  "tests": [
+   "test(=door::tests::a_request_over_the_cap_is_refused_without_waiting_for_its_end)"
+  ],
+  "patch": "S37.patch"
+ },
+ {
+  "splice": "S39",
+  "tests": [
+   "test(=door::the_doors_shutdown_ends_its_live_handlers_before_serve_returns)"
+  ],
+  "patch": "S39.patch"
  }
 ]

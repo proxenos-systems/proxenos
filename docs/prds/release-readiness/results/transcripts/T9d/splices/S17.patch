@@ -1,12 +1,13 @@
 diff --git a/crates/proxenos-agora/src/door.rs b/crates/proxenos-agora/src/door.rs
+index fa35b55f3..6d9ba2cf1 100644
 --- a/crates/proxenos-agora/src/door.rs
 +++ b/crates/proxenos-agora/src/door.rs
-@@ -453,7 +453,7 @@
+@@ -479,7 +479,7 @@ impl SnapshotDoor {
              Some(conn.peer_id()),
              None,
              slot,
 -            Some(step.as_str().to_string()),
 +            Some(format!("{step:?}")),
          );
-         conn.close(REFUSAL_CODE, b"");
      }
+ 

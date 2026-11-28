@@ -59,7 +59,8 @@ in 20 s on loopback, holding 2701 B per connected handshake after 90 s.
 
 ## Read from source
 
-iroh 1.4.1, the registry copy the workspace builds; read, not run:
+iroh 1.4.1, re-read at 1.5.0 (the copy the workspace builds since #876), unchanged at each cited
+line; read, not run:
 - A finished handshake is registered with the socket BEFORE the after-handshake hook runs
   (`endpoint/connection.rs` :346-362).
 - Registration inserts the remote's id into a two-way address map that has no removal function
@@ -91,7 +92,10 @@ any box.
 
 - The door's held memory is bounded by rebuilding the door's endpoint (rr-door-rule8-bound-1, ADR
   0028's door amendment, rule 8). A rebuild drains submissions in flight, each getting the one
-  refusal. The trigger and size are proposed with measurements in the relay door's build.
+  refusal. The trigger and size are proposed with measurements in the relay door's build. At the
+  door's exact address a rebuild must close the old endpoint first: `IrohTransport::rebind` binds
+  the new endpoint before it closes the old one, so at a fixed port it fails while the old one
+  holds it (pinned by `a_fixed_address_binds_there_and_a_rebind_cannot_move_it`).
 - Owed next steps, accepted by the operator with this item:
   - a long idle: whether the state is released after an idle longer than the 13-minute run;
   - the coordinator on Linux (H7's shape on odin x86_64);

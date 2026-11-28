@@ -1,7 +1,8 @@
 diff --git a/crates/proxenos-agora/src/store.rs b/crates/proxenos-agora/src/store.rs
+index d38db9cb6..148678529 100644
 --- a/crates/proxenos-agora/src/store.rs
 +++ b/crates/proxenos-agora/src/store.rs
-@@ -619,7 +619,7 @@
+@@ -622,7 +622,7 @@ impl AgoraState {
  
          // The door only updates a slot that already has members; a member's
          // publish may still fill an empty one in its warming window.
