@@ -5903,18 +5903,25 @@ the item below is indexed by `results/T13z.jsonl`, registered in
 `results/evidence-registry.json`, and its cited runs' verdicts are
 `results/transcripts/T13z/evidence/verdicts.jsonl`. Branch `feat/audit-retired-kind-refusal`
 from main b557b947. Every leg ran on mac-dev (macOS 27.2.1, arm64; panoptest 0.6.0-dev) under
-the mac-dev lock, at a12f81f4 on a clean tree dirty only by the splice; the prediction, the patch
-and the batch log are in `results/transcripts/T13z/`. The commits after a12f81f4 up to this
-record's rev change docs, except the local review round's commit, which also rewords two
-comments in `proto/audit_events.proto` and the failure message of
-`retired_audit_kinds_are_never_constructed`; no assertion changes.)*
+the mac-dev lock, on a clean tree dirty only by the splice: S1 and its control at a12f81f4, and
+the scan's re-verification (S2, S3 and their control) at 7c116dcf; the predictions, the patches
+and the batch logs are in `results/transcripts/T13z/` (the second batch in `review1/`). The
+commits after a12f81f4 up to this record's rev change docs, except two: the local review round's
+commit, which rewords two comments in `proto/audit_events.proto` and the failure message of
+`retired_audit_kinds_are_never_constructed`, with no assertion change; and the review's fix
+commit, which adds a sentence to the `AuditLog::append` doc, gives `append_or_log` its own
+ERROR text for a refused retired kind, and adds one blank line.)*
 
 - **owed/release-readiness/t13/105 — The audit log's write step refuses a retired kind**
   - **What shipped** (a12f81f4): `SqliteAuditLog::append` refuses an event whose kind is in
     `RETIRED_KINDS` with `AuditError::RetiredKind`, before the write lock and the transaction;
     nothing is written and no sequence number is used. `query` and `verify_chain` are
-    unchanged. The source scan `retired_audit_kinds_are_never_constructed` stays, frozen, as the
-    early warning, and reads its kinds from `RETIRED_KINDS`. The phase-1 `AuditError` listing,
+    unchanged. `append_or_log` logs a refused retired kind at ERROR as "audit append REFUSED: the
+    kind is retired (a code bug); no row written", with the kind; every other failed append keeps
+    "audit append FAILED; record lost". The source scan
+    `retired_audit_kinds_are_never_constructed` stays as the early warning; this PR changed it to
+    read its kinds from `RETIRED_KINDS` (a12f81f4) and reworded its failure message (630031a4).
+    The phase-1 `AuditError` listing,
     the invariant and the agent guide's checklist line say so (rr-retired-kind-texts-1).
   - **The pin, both ways** (panoptest `discriminate`, filter
     `test(/(^|::)append_refuses_a_retired_kind_and_leaves_the_chain_unchanged$/)`, one
@@ -5922,13 +5929,20 @@ comments in `proto/audit_events.proto` and the failure message of
     a12f81f4: discriminate `20261127-231625Z-4604-000000` MET, 1 selected / 1 failed, the
     failing test `sqlite::tests::append_refuses_a_retired_kind_and_leaves_the_chain_unchanged`;
     control `20261127-231643Z-5427-000000` VIOLATED, 1 selected / 0 failed.
+  - **The scan, re-verified after this PR's changes to it** (panoptest `discriminate`, filter
+    `test(/(^|::)retired_audit_kinds_are_never_constructed$/)`, the predictions frozen first) at
+    7c116dcf: splice S2 (a comment line naming a retired payload type in `sqlite.rs`)
+    `20261128-003712Z-85607-000000` MET, 1 selected / 1 failed; splice S3 (a comment line quoting
+    a retired kind there) `20261128-003730Z-86599-000000` MET, 1 selected / 1 failed; each failed
+    on its one predicted offender; control `20261128-003744Z-87288-000000` VIOLATED, 1 selected /
+    0 failed.
   - **Not spliced:** `append_or_log_on_a_retired_kind_writes_nothing` and
     `a_stored_retired_kind_row_still_reads_and_verifies` run in CI. The test fakes that
     implement `AuditLog` do not refuse; they are not the log.
   - **Deviations:** none.
-  - **Gates:** `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED on a12f81f4's tree and
-    on the review round's commit's tree; `cargo test --doc -p proxenos-audit` passed on
-    a12f81f4's tree.
+  - **Gates:** `scripts/gate.sh fast` and `scripts/gate.sh win` PASSED on a12f81f4's tree, on
+    the review round's commit's tree and on the review fix commit's tree; `cargo test --doc -p
+    proxenos-audit` passed on a12f81f4's tree and on the review fix commit's tree.
 
 ## Appendix A — W1 operator checklist (the Apple portal)
 

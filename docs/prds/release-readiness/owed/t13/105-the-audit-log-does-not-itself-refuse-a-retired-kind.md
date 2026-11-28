@@ -7,8 +7,8 @@
 > the new `RETIRED_KINDS` list with the new `AuditError::RetiredKind`, before it takes the write
 > lock or opens the transaction, so nothing is written and no sequence number is used; `query`
 > and `verify_chain` are unchanged, so a stored row of a retired kind still reads and verifies.
-> The source scan `retired_audit_kinds_are_never_constructed` stays as the early warning, frozen,
-> its kinds read from `RETIRED_KINDS`. The phase-1 `AuditError` listing, the invariant and the
+> The source scan `retired_audit_kinds_are_never_constructed` stays as the early warning, its
+> kinds now read from `RETIRED_KINDS`. The phase-1 `AuditError` listing, the invariant and the
 > agent guide's checklist line say so (rr-retired-kind-texts-1). Pinned by
 > `append_refuses_a_retired_kind_and_leaves_the_chain_unchanged`, proved to discriminate at
 > a12f81f4 (record T13z): splice S1 (`9bac9a3a025d4ac9`, the refusal's `if` removed) discriminate

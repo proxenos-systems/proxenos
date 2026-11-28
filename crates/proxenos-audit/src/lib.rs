@@ -168,6 +168,10 @@ pub enum AuditError {
 #[async_trait]
 pub trait AuditLog: Send + Sync {
     /// Append `event` to the log, computing the new entry's hash.
+    /// [`SqliteAuditLog`] refuses an event whose kind is in [`RETIRED_KINDS`]
+    /// with [`AuditError::RetiredKind`] and writes nothing; an implementor
+    /// that stores rows must do the same. The test fakes are not the log and
+    /// do not refuse.
     async fn append(&self, event: AuditEvent) -> Result<AuditEntry, AuditError>;
     /// Query entries with the given filter.
     async fn query(&self, filter: AuditQuery) -> Result<Vec<AuditEntry>, AuditError>;
@@ -189,8 +193,15 @@ pub trait AuditLogExt: AuditLog {
     /// Append `event`, logging (rather than returning) any failure.
     async fn append_or_log(&self, event: AuditEvent) {
         let kind = event.kind.clone();
-        if let Err(e) = self.append(event).await {
-            tracing::error!(error = %e, kind = %kind, "audit append FAILED; record lost");
+        match self.append(event).await {
+            Ok(_) => {}
+            Err(AuditError::RetiredKind(_)) => tracing::error!(
+                kind = %kind,
+                "audit append REFUSED: the kind is retired (a code bug); no row written"
+            ),
+            Err(e) => {
+                tracing::error!(error = %e, kind = %kind, "audit append FAILED; record lost");
+            }
         }
     }
 }
@@ -473,6 +484,7 @@ pub const RETIRED_KINDS: &[&str] = &[
     <proxenos_proto::audit::MeshA2aRequestedPayload as AuditPayload>::KIND,
     <proxenos_proto::audit::MeshA2aServedPayload as AuditPayload>::KIND,
 ];
+
 impl AuditPayload for proxenos_proto::audit::MeshStoaRequestedPayload {
     const KIND: &'static str = "mesh.stoa_requested";
 }
