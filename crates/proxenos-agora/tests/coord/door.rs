@@ -929,40 +929,49 @@ fn door_table(dir: &std::path::Path, seed: u8) -> proxenos_agora::config::DoorSe
     .unwrap()
 }
 
-/// The door as agora's start-up starts it (`door::start`), over the rig's
-/// registry, with its own event sink.
-pub(crate) async fn wired_door(
+/// The door as agora's start-up binds it (`door::bind`), over the rig's
+/// registry, with its own event sink, not yet serving.
+pub(crate) async fn bound_door(
     rig: &Rig,
     dir: &std::path::Path,
     cap: proxenos_ipc::SourceCap,
-    shutdown: &CancellationToken,
-) -> proxenos_agora::door::RunningDoor {
-    proxenos_agora::door::start(
+) -> proxenos_agora::door::BoundDoor {
+    proxenos_agora::door::bind(
         Some(&door_table(dir, DOOR_SEED)),
         id(COORD_SEED),
         rig.registry.clone(),
         vec![issuer().public_sec1()],
         Arc::new(EventLog::new(Some(dir.join("door-events.jsonl")))),
         cap,
-        shutdown.child_token(),
     )
     .await
-    .expect("the door starts")
+    .expect("the door binds")
     .expect("the table is present")
+}
+
+/// The door as agora's start-up binds and then serves it.
+pub(crate) async fn wired_door(
+    rig: &Rig,
+    dir: &std::path::Path,
+    cap: proxenos_ipc::SourceCap,
+    shutdown: &CancellationToken,
+) -> proxenos_agora::door::RunningDoor {
+    bound_door(rig, dir, cap)
+        .await
+        .serve(shutdown.child_token())
 }
 
 /// No door table: no door starts, and nothing is bound.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn with_no_door_table_no_door_starts() {
     let rig = Rig::start().await;
-    let started = proxenos_agora::door::start(
+    let started = proxenos_agora::door::bind(
         None,
         id(COORD_SEED),
         rig.registry.clone(),
         vec![issuer().public_sec1()],
         Arc::new(EventLog::new(None)),
         proxenos_ipc::SourceCap::off(),
-        CancellationToken::new(),
     )
     .await
     .expect("no table is not an error");
@@ -975,19 +984,100 @@ async fn with_no_door_table_no_door_starts() {
 async fn a_door_key_equal_to_the_coordinators_refuses_start() {
     let rig = Rig::start().await;
     let dir = tempfile::tempdir().unwrap();
-    let err = proxenos_agora::door::start(
+    let err = proxenos_agora::door::bind(
         Some(&door_table(dir.path(), COORD_SEED)),
         id(COORD_SEED),
         rig.registry.clone(),
         vec![issuer().public_sec1()],
         Arc::new(EventLog::new(None)),
         proxenos_ipc::SourceCap::off(),
-        CancellationToken::new(),
     )
     .await
     .err()
     .expect("the coordinator's key refuses the door");
     assert!(err.to_string().contains("the coordinator's"), "{err}");
+    rig.stop().await;
+}
+
+/// How long a submission to a door not yet serving goes unanswered here.
+const UNSERVED_PATIENCE: Duration = Duration::from_secs(3);
+
+/// A door that is bound and not yet serving answers no submission: start-up
+/// binds the door before the relay and the coordinator are up and serves it
+/// after (#867's first delta review), so nothing is answered for a relay
+/// that may still refuse start-up. The same door then answers the same
+/// submission once it serves, which keeps the first half from passing on a
+/// patience that is merely too short.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_bound_door_answers_nothing_until_it_serves() {
+    let rig = Rig::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let shutdown = CancellationToken::new();
+    let bound = bound_door(&rig, dir.path(), proxenos_ipc::SourceCap::off()).await;
+    let (door_id, hints) = (
+        bound.transport().local_id(),
+        bound.transport().bound_sockets(),
+    );
+    let joiner = rig
+        .seat(JOINER_SEED, SeatHook::Any, Posture::default())
+        .await;
+    let body = encode_request(&rig.token, &rig.snap2());
+    let early =
+        tokio::time::timeout(UNSERVED_PATIENCE, submit(&joiner, door_id, &hints, &body)).await;
+    assert!(early.is_err(), "a door not yet serving answered: {early:?}");
+    let running = bound.serve(shutdown.child_token());
+    assert_eq!(
+        submit(&joiner, door_id, &hints, &body).await,
+        Reply::Installed
+    );
+    assert_eq!(running.door.counters().installed(), 1);
+    shutdown.cancel();
+    rig.stop().await;
+}
+
+/// How long a dropped door's address may take to be free again. iroh
+/// aborts an endpoint dropped without close, and its sockets go when the
+/// runtime reaps the aborted tasks, not inside the drop: a few seconds
+/// leaves a loaded CI host room for that.
+const RELEASE_PATIENCE: Duration = Duration::from_secs(5);
+
+/// A door that start-up bound and then dropped unserved (a later step
+/// failed) frees its address: the same key binds there again within
+/// [`RELEASE_PATIENCE`].
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bound_door_dropped_unserved_frees_its_address() {
+    let rig = Rig::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let bound = bound_door(&rig, dir.path(), proxenos_ipc::SourceCap::off()).await;
+    let [fixed] = bound.transport().bound_sockets()[..] else {
+        panic!("one bound address");
+    };
+    drop(bound);
+    let table: proxenos_agora::config::DoorSection = toml::from_str(&format!(
+        "bind = \"{fixed}\"\ntransport_key = {:?}\n",
+        key_file(dir.path(), "door.key", DOOR_SEED)
+    ))
+    .unwrap();
+    let deadline = Instant::now() + RELEASE_PATIENCE;
+    let again = loop {
+        match proxenos_agora::door::bind(
+            Some(&table),
+            id(COORD_SEED),
+            rig.registry.clone(),
+            vec![issuer().public_sec1()],
+            Arc::new(EventLog::new(None)),
+            proxenos_ipc::SourceCap::off(),
+        )
+        .await
+        {
+            Ok(again) => break again.expect("the table is present"),
+            Err(_) if Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            Err(e) => panic!("the address is not free within {RELEASE_PATIENCE:?}: {e}"),
+        }
+    };
+    assert_eq!(again.transport().bound_sockets(), vec![fixed]);
     rig.stop().await;
 }
 

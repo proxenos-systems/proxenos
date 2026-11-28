@@ -498,17 +498,18 @@ mod run_loop {
         // The snapshot door (ADR 0028's door amendment): only when its table
         // is present. Its own key, its own fixed address, no relay and no
         // discovery; its own per-source count, apart from the coordinator's.
-        // Started BEFORE the relay and the coordinator serve, so a door
+        // Bound BEFORE the relay and the coordinator serve, so a door
         // misconfiguration (its key, its address) refuses start-up while
-        // nothing serves yet.
-        let door = crate::door::start(
+        // nothing serves yet. It serves only once both are up, below: a
+        // submission answered before a later step failed would be lost with
+        // the process. A failure between the two drops it unserved.
+        let door = crate::door::bind(
             ent.door.as_ref(),
             endpoint_id,
             registry.clone(),
             issuers.clone(),
             events.clone(),
             caps.door.clone(),
-            shutdown.child_token(),
         )
         .await?;
         let mut door_counts = (0u64, 0u64, 0u64);
@@ -558,6 +559,8 @@ mod run_loop {
             transport,
             shutdown.child_token(),
         ));
+        // The relay and the coordinator are up: the door serves.
+        let door = door.map(|bound| bound.serve(shutdown.child_token()));
 
         // Sweep drivers: the registry wake (every install → sweep-on-fill +
         // per-slot revocation) and the periodic tick (sweep + prune).
@@ -847,13 +850,13 @@ mod run_loop {
                 "the coordinator does not bind with its own count:{bind}"
             );
             let door = &f[f
-                .find(concat!("crate::door::", "start("))
-                .expect("the door's start")..];
-            let door = &door[..door.find(".await").expect("the start's await")];
+                .find(concat!("crate::door::", "bind("))
+                .expect("the door's bind")..];
+            let door = &door[..door.find(".await").expect("the bind's await")];
             assert!(
                 door.contains(concat!("caps.door", ".clone()"))
                     && !door.contains(concat!("caps.coordinator", ".")),
-                "the door does not start with its own count:{door}"
+                "the door does not bind with its own count:{door}"
             );
             assert_eq!(
                 f.matches(concat!("BoxCaps::", "from_config(")).count(),
@@ -862,10 +865,11 @@ mod run_loop {
             );
         }
 
-        /// `run_hosted`'s start-up order (#867's first review round): its
-        /// signals are registered and the door is started before the relay
-        /// spawns and before the coordinator binds, and the token every task
-        /// is started under is cancelled on any early return. Scraped, as
+        /// `run_hosted`'s start-up order (#867's first review round and its
+        /// first delta review): its signals are registered and the door is
+        /// bound before the relay spawns and before the coordinator binds,
+        /// the door serves only after both, and the token every task is
+        /// started under is cancelled on any early return. Scraped, as
         /// above: no test rig runs the hosted loop.
         #[test]
         fn run_hosted_starts_its_signals_and_the_door_before_anything_serves() {
@@ -889,7 +893,7 @@ mod run_loop {
                     "the SIGUSR1 listener",
                     concat!("SignalKind::", "user_defined1()"),
                 ),
-                ("the door's start", concat!("crate::door::", "start(")),
+                ("the door's bind", concat!("crate::door::", "bind(")),
                 ("the cancel-on-return guard", concat!(".drop", "_guard()")),
             ] {
                 assert!(
@@ -897,6 +901,10 @@ mod run_loop {
                     "{what} comes after something serves"
                 );
             }
+            assert!(
+                at(concat!("bound.", "serve(")) > relay.max(coordinator),
+                "the door serves before the relay and the coordinator are up"
+            );
         }
 
         /// Both run loops start the certificate check (owed

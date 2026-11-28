@@ -250,7 +250,36 @@ impl MembershipView for AdmitAny {
     }
 }
 
-/// A door [`start`] started: the door, its endpoint, and its serve task.
+/// A door [`bind`] bound and that does not serve yet: its endpoint holds
+/// its address and accepts no connection until [`serve`](Self::serve). A
+/// dial meanwhile waits unanswered in the endpoint's queue. Dropped
+/// unserved, the endpoint is dropped with it, which aborts it; its address
+/// is free once the runtime reaps the aborted tasks.
+pub struct BoundDoor {
+    door: Arc<SnapshotDoor>,
+    transport: Arc<IrohTransport>,
+}
+
+impl BoundDoor {
+    /// Its endpoint (its id, its bound address).
+    pub fn transport(&self) -> &Arc<IrohTransport> {
+        &self.transport
+    }
+
+    /// Serve until `shutdown`.
+    pub fn serve(self, shutdown: CancellationToken) -> RunningDoor {
+        tracing::info!("agora snapshot door up (proxenos/submit/1)");
+        let task = tokio::spawn(self.door.clone().serve(self.transport.clone(), shutdown));
+        RunningDoor {
+            door: self.door,
+            transport: self.transport,
+            task,
+        }
+    }
+}
+
+/// A door [`BoundDoor::serve`] started: the door, its endpoint, and its
+/// serve task.
 pub struct RunningDoor {
     /// The door (its counters, its permits).
     pub door: Arc<SnapshotDoor>,
@@ -260,21 +289,22 @@ pub struct RunningDoor {
     pub task: tokio::task::JoinHandle<()>,
 }
 
-/// Start the hosted relay's door from its config table, as agora's start-up
-/// does: `None` (no table) starts nothing and binds nothing. The door's key
-/// is loaded, never generated, and must not be the coordinator's
-/// (`coordinator_id`); it binds exactly the table's address under the door's
-/// own per-source `cap` ([`crate::config::BoxCaps::door`]), and serves until
-/// `shutdown`.
-pub async fn start(
+/// Bind the hosted relay's door from its config table, as agora's start-up
+/// does: `None` (no table) binds nothing. The door's key is loaded, never
+/// generated, and must not be the coordinator's (`coordinator_id`); it binds
+/// exactly the table's address under the door's own per-source `cap`
+/// ([`crate::config::BoxCaps::door`]). It serves nothing until
+/// [`BoundDoor::serve`]: start-up binds it before anything serves, so a
+/// door misconfiguration refuses start-up, and serves it only once the relay
+/// and the coordinator are up.
+pub async fn bind(
     section: Option<&DoorSection>,
     coordinator_id: [u8; 32],
     registry: Arc<SlotRegistry>,
     issuers: Vec<Vec<u8>>,
     events: Arc<EventLog>,
     cap: proxenos_ipc::SourceCap,
-    shutdown: CancellationToken,
-) -> anyhow::Result<Option<RunningDoor>> {
+) -> anyhow::Result<Option<BoundDoor>> {
     let Some(section) = section else {
         return Ok(None);
     };
@@ -303,13 +333,7 @@ pub async fn start(
         Arc::new(crate::boot::now_unix),
         events,
     );
-    tracing::info!("agora snapshot door up (proxenos/submit/1)");
-    let task = tokio::spawn(door.clone().serve(transport.clone(), shutdown));
-    Ok(Some(RunningDoor {
-        door,
-        transport,
-        task,
-    }))
+    Ok(Some(BoundDoor { door, transport }))
 }
 
 /// The door. See the module docs.
