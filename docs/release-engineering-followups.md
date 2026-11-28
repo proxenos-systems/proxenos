@@ -654,8 +654,10 @@ links here rather than carrying the detail inline.
   `avf: true` remains a manual capability verdict, not a public-PR lane. The
   open work is a recurring `macos-avf` tier using `scripts/gate.sh avf`, or an
   explicit decision to retain the local pre-push/phase-close gate. At
-  go-public, any fulla workflow must follow the fleet cutover below: reviewed
-  main-ref code only, never `pull_request` or `merge_group`.
+  go-public, no fork's pull request may reach fulla (the fleet item's flip
+  part, below); before outside contributions are accepted, any fulla workflow
+  must follow the fleet cutover below: reviewed main-ref code only, never
+  `pull_request` or `merge_group`.
 - **Spike compile gate (`spikes/iroh-mesh/`) — add a `spike-build` CI job**: the mesh
   spike is a deliberately-quarantined SEPARATE workspace (its own `[workspace]` root,
   outside `cargo build/clippy/test --workspace` — which since the 2026-08-07
@@ -684,10 +686,25 @@ links here rather than carrying the detail inline.
   `dump_members`). Clippy adds nothing as a gate: without `-D warnings` it only
   prints, and with it a dead experiment bin would red unrelated PRs, which the
   quarantine exists to prevent.
-- **Self-hosted CI fleet — remove public-PR reachability before the repository
-  goes public (HARD FLIP BLOCKER)**: the private-repository speed lanes
-  currently use persistent repo-scoped runners and warm writable state. Before
-  changing visibility, perform one fail-closed cutover:
+- **Self-hosted CI fleet — no fork's pull request reaches it when the
+  repository goes public; the full cutover before outside contributions are
+  accepted**: the private-repository speed lanes currently use persistent
+  repo-scoped runners and warm writable state. The work is split in two (PRD
+  REL-3, rr-rel3-split-1):
+  - **At the flip (the source gate, REL-3's flip part):** the runners may stay
+    for same-repository branches while no fork's pull request can reach them.
+    Step 6's approval setting is on; every `pull_request` and `merge_group`
+    job routes a fork's pull request to a GitHub-hosted runner, as the
+    workflow files show; no `pull_request_target` job checks out the pull
+    request's code; and a fork's run is never approved while a self-hosted
+    label exists (a wanted outside change is re-pushed as an internal branch
+    after review). The proof: a synthetic fork pull request runs only hosted
+    jobs, or none until approved.
+  - **Before outside contributions are accepted (Gate RELEASE, REL-3's
+    contributions part):** perform one fail-closed cutover (steps 1–6), or
+    make every self-hosted runner a contribution's job can reach disposable
+    per job (step 5; the PRD's REL-3 names when such a runner may hold a
+    test-mesh seat):
 
   1. Delete/unset **all five routing variables**: `LINUX_RUNNER`,
      `LINUX_APP_RUNNER`, `MACOS_RUNNER`, `IOS_RUNNER` (fulla's second lane,
@@ -703,8 +720,8 @@ links here rather than carrying the detail inline.
      with that image's Xcode 26.6 and 26.5 SDK where fulla uses Xcode 27.0,
      and nothing exercises the hosted arm while the lane is routed: re-check
      that the image still carries the deployment target's runtime at the
-     flip. **Windows loses no coverage at the
-     flip:** the hosted arm has run the full hermetic gate — clippy with the
+     cutover. **Windows loses no coverage at the
+     cutover:** the hosted arm has run the full hermetic gate — clippy with the
      prover, nextest, doctests, rustdoc — since #321, so no trusted-hardware
      tier or disposable worker is needed to preserve it. Any OTHER lane whose
      hosted fallback is weaker must still record that coverage change rather
@@ -741,13 +758,13 @@ links here rather than carrying the detail inline.
      outside contributor's PR until a maintainer approves it (rr-w1-3,
      2026-11-05).
 
-  Pre-flip acceptance: the repository-variable API shows all six variables
-  absent or empty; the repository runner API shows no repo-scoped
-  registrations; the nightly jobs are skipped; an ordinary PR control shows
-  every required job on GitHub-hosted runners; and no workflow reachable from
-  `pull_request` or `merge_group` contains a self-hosted selector. Immediately
-  after the visibility change, but before accepting an external contribution,
-  repeat the routing proof with a synthetic fork PR and merge-queue entry. See
+  Cutover acceptance (before outside contributions): the repository-variable
+  API shows all six variables absent or empty; the repository runner API shows
+  no repo-scoped registrations; the nightly jobs are skipped; an ordinary PR
+  control shows every required job on GitHub-hosted runners; and no workflow
+  reachable from `pull_request` or `merge_group` contains a self-hosted
+  selector. Then, before accepting an external contribution, repeat the
+  routing proof with a synthetic fork PR and merge-queue entry. See
   the fleet design in
   [`self-hosted-ci-runner.md`](build/self-hosted-ci-runner.md).
 - **A separate GitHub identity for agent sessions (before go-public; rr-w1-3,
