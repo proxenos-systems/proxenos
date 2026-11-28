@@ -34,7 +34,9 @@
 //! one byte each on the request's stream ([`ANSWER_INSTALLED`],
 //! [`ANSWER_ALREADY_CURRENT`]); every refusal, at every step, is the
 //! connection closed with [`REFUSAL_CODE`] and an empty reason, with no
-//! stream bytes.
+//! stream bytes. An answer not delivered within the answer deadline closes
+//! the same way, and its decision stands, so the refusal code does not always
+//! mean nothing was installed.
 //!
 //! Refusals are counted by step in memory. Each decision also emits one
 //! `door_installed`, `door_already_current` or `door_refused` event at
@@ -290,6 +292,7 @@ pub async fn start(
             Arc::new(AdmitAny),
             section.bind,
             cap,
+            DoorBounds::PROVISIONAL.request_cap,
         )
         .await?,
     );

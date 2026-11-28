@@ -91,22 +91,24 @@ pub async fn bind_endpoint_view(
 /// Bind the hosted relay's snapshot door (ADR 0028's door amendment): its
 /// own key, a fixed `bind` address, ONE protocol name, no relay and no
 /// discovery (it is reached directly, and a member of no mesh), the relay
-/// box's per-source cap, and `view` (the door admits any handshake).
+/// box's per-source cap, and `view` (the door admits any handshake). Its QUIC
+/// limits fit a request of at most `request_cap` bytes, and it maps no port
+/// ([`IrohTransport::bind_door`]).
 pub async fn bind_door_endpoint(
     key: &TransportKey,
     alpn: &[u8],
     view: Arc<dyn MembershipView>,
     bind: SocketAddr,
     source_cap: SourceCap,
+    request_cap: usize,
 ) -> Result<IrohTransport, MeshStartError> {
-    Ok(IrohTransport::bind_at(
+    Ok(IrohTransport::bind_door(
         key.secret(),
-        vec![alpn.to_vec()],
-        iroh::RelayMode::Disabled,
+        alpn.to_vec(),
         AdmissionHook::with_view(view),
-        BindAddr::Exactly(bind),
-        None,
+        bind,
         source_cap,
+        request_cap,
     )
     .await?)
 }

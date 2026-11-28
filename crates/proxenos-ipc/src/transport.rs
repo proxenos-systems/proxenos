@@ -479,6 +479,14 @@ impl EndpointHooks for AdmissionHook {
 /// connection, so a cap turned on counts only the connections accepted
 /// after it, and a source's connections from while it was off are not in
 /// its count.
+///
+/// A connection keeps charging the address that admitted it, even after it
+/// moves to another path. A handshake in flight holds its source's charge
+/// in the transport, not in the [`accept`](MeshTransport::accept) future:
+/// if a caller drops that future and keeps the transport, a handshake that
+/// then fails keeps its source charged until `accept` is polled again or the
+/// transport is dropped. Every agora accept loop polls until its shutdown
+/// and then drops its transport.
 /// Seats bind with [`SourceCap::off`].
 #[derive(Clone, Debug, Default)]
 pub struct SourceCap {
@@ -661,6 +669,28 @@ fn early_admission(addr: &IncomingAddr, hook: &AdmissionHook) -> Early {
     }
 }
 
+/// The snapshot door's QUIC limits, for a request of at most `request_cap`
+/// bytes: one bidirectional stream, no unidirectional stream, receive
+/// windows (the stream's and the connection's) of `request_cap + 1` bytes,
+/// so a request one byte over the cap is still seen and refused as
+/// oversize, and no incoming datagram buffer. iroh's other defaults (its
+/// path keep-alive and multipath settings) are kept. By reading, not
+/// measured: a peer can make one connection buffer about `request_cap + 1`
+/// bytes of stream data plus the library's handshake buffer, against the
+/// defaults' 100 + 100 streams of about 1.25 MB each, an unbounded
+/// connection window and a 1.25 MB datagram buffer.
+fn door_transport_config(request_cap: usize) -> iroh::endpoint::QuicTransportConfig {
+    let window = iroh::endpoint::VarInt::from_u64(request_cap as u64 + 1)
+        .unwrap_or(iroh::endpoint::VarInt::MAX);
+    iroh::endpoint::QuicTransportConfig::builder()
+        .max_concurrent_bidi_streams(1u32.into())
+        .max_concurrent_uni_streams(0u32.into())
+        .stream_receive_window(window)
+        .receive_window(window)
+        .datagram_receive_buffer_size(None)
+        .build()
+}
+
 // Boxed because iroh's `Incoming` is `IntoFuture` (its concrete future type is
 // not re-exported); one allocation per inbound handshake is negligible.
 // Each carries the source's hold on its share, if the cap counted it, so a
@@ -679,6 +709,10 @@ struct BindRecipe {
     bind_addr: BindAddr,
     lan_service: Option<String>,
     source_cap: SourceCap,
+    /// The door's request cap: `Some` only for the snapshot door's
+    /// endpoint, which gets QUIC limits of its own ([`door_transport_config`])
+    /// and no port mapping.
+    door_request_cap: Option<usize>,
 }
 
 /// The iroh implementation of the seam (ADR 0015: QUIC/TLS 1.3,
@@ -789,7 +823,11 @@ impl IrohTransport {
     /// the coordinator at its own, each with its own [`SourceCap`] (a hosted
     /// box passes its `BoxCaps::door` and `BoxCaps::coordinator`), so a
     /// source's connections to one never spend its share of the other. A
-    /// [`rebind`](Self::rebind) reproduces the address and keeps the cap.
+    /// [`rebind`](Self::rebind) keeps the cap and asks for the same address;
+    /// at a [`BindAddr::Exactly`] address it fails while the predecessor holds
+    /// the port, because the successor is built before the predecessor
+    /// closes. A rebuild there must close first (owed
+    /// release-readiness/t9/66).
     pub async fn bind_at(
         secret: SecretKey,
         alpns: Vec<Vec<u8>>,
@@ -805,9 +843,53 @@ impl IrohTransport {
             bind_addr,
             lan_service: lan_discovery.map(str::to_string),
             source_cap,
+            door_request_cap: None,
         };
-        let endpoint =
-            Self::build_endpoint(secret, alpns, relay, admission, bind_addr, lan_discovery).await?;
+        Self::bind_recipe(secret, relay, recipe).await
+    }
+
+    /// The hosted relay's snapshot door: [`bind_at`](Self::bind_at) at
+    /// exactly `addr`, one protocol, no relay and no discovery, with QUIC
+    /// limits of its own for a request of at most `request_cap` bytes (one
+    /// bidirectional stream, no unidirectional stream, receive windows of
+    /// `request_cap + 1` bytes, no incoming datagrams) and no port mapping.
+    /// The door's peers are
+    /// strangers who complete a handshake; the limits keep what one of them
+    /// can make the endpoint buffer near the request cap.
+    pub async fn bind_door(
+        secret: SecretKey,
+        alpn: Vec<u8>,
+        admission: AdmissionHook,
+        addr: SocketAddr,
+        source_cap: SourceCap,
+        request_cap: usize,
+    ) -> Result<Self, MeshError> {
+        let recipe = BindRecipe {
+            alpns: vec![alpn],
+            admission,
+            bind_addr: BindAddr::Exactly(addr),
+            lan_service: None,
+            source_cap,
+            door_request_cap: Some(request_cap),
+        };
+        Self::bind_recipe(secret, RelayMode::Disabled, recipe).await
+    }
+
+    async fn bind_recipe(
+        secret: SecretKey,
+        relay: RelayMode,
+        recipe: BindRecipe,
+    ) -> Result<Self, MeshError> {
+        let endpoint = Self::build_endpoint(
+            secret,
+            recipe.alpns.clone(),
+            relay,
+            recipe.admission.clone(),
+            recipe.bind_addr,
+            recipe.lan_service.as_deref(),
+            recipe.door_request_cap,
+        )
+        .await?;
         Ok(Self {
             endpoint: RwLock::new((endpoint, 0)),
             recipe,
@@ -826,6 +908,7 @@ impl IrohTransport {
         admission: AdmissionHook,
         bind_addr: BindAddr,
         lan_discovery: Option<&str>,
+        door_request_cap: Option<usize>,
     ) -> Result<Endpoint, MeshError> {
         let mut builder = Endpoint::builder(iroh::endpoint::presets::Minimal)
             .secret_key(secret)
@@ -845,6 +928,11 @@ impl IrohTransport {
                     .build(),
             )
             .hooks(admission);
+        if let Some(request_cap) = door_request_cap {
+            builder = builder
+                .transport_config(door_transport_config(request_cap))
+                .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled);
+        }
         if let Some(service_name) = lan_discovery {
             builder = builder.address_lookup(
                 iroh_mdns_address_lookup::MdnsAddressLookup::builder()
@@ -926,6 +1014,7 @@ impl IrohTransport {
             self.recipe.admission.clone(),
             self.recipe.bind_addr,
             self.recipe.lan_service.as_deref(),
+            self.recipe.door_request_cap,
         )
         .await?;
         let (old, generation) = {
@@ -1108,6 +1197,11 @@ impl MeshTransport for IrohTransport {
                 maybe = endpoint.accept(), if inflight.len() < MAX_INFLIGHT_HANDSHAKES => {
                     match maybe {
                         Some(incoming) => {
+                            // The order is safe: the check ignores only relay
+                            // dials and the cap counts only direct ones
+                            // (pinned by agora's
+                            // `a_relayed_coordinator_connection_is_not_counted_and_a_direct_one_is`),
+                            // so neither decides a dial the other would.
                             let addr = incoming.remote_addr();
                             match early_admission(&addr, &self.recipe.admission) {
                                 Early::Ignore => {
@@ -2176,6 +2270,69 @@ mod tests {
             self.asked.fetch_add(1, Ordering::Relaxed);
             true
         }
+    }
+
+    /// The snapshot door's endpoint holds what one stranger can make it
+    /// buffer near its request cap: a request of 16 bytes leaves a 17-byte
+    /// stream window, so a client's 1 KiB write blocks while the door has
+    /// not read, and a second bidirectional stream cannot open. Measured as
+    /// "still blocked after a second": a pass waits the full second, so load
+    /// cannot fake it; with iroh's default limits both complete at once.
+    #[tokio::test]
+    async fn the_door_endpoint_bounds_a_strangers_buffering_near_its_request_cap() {
+        let view = Arc::new(CountingView::default());
+        let door = Arc::new(
+            IrohTransport::bind_door(
+                random_secret(),
+                ALPN.to_vec(),
+                AdmissionHook::with_view(view),
+                SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+                SourceCap::off(),
+                16,
+            )
+            .await
+            .unwrap(),
+        );
+        let accepting = door.clone();
+        let held = tokio::spawn(async move { accepting.accept().await });
+        let client = raw_stranger_endpoint(random_secret()).await;
+        let addr = EndpointAddr::new(iroh::PublicKey::from_bytes(&door.local_id()).unwrap())
+            .with_ip_addr(door.bound_sockets()[0]);
+        let conn = tokio::time::timeout(Duration::from_secs(10), client.connect(addr, ALPN))
+            .await
+            .expect("dial finished")
+            .expect("the door admits a handshake");
+        let (mut send, _recv) = conn.open_bi().await.expect("the first stream");
+        let wrote =
+            tokio::time::timeout(Duration::from_secs(1), send.write_all(&[0u8; 1024])).await;
+        assert!(
+            wrote.is_err(),
+            "1 KiB went into a door whose request cap is 16 bytes"
+        );
+        let second = tokio::time::timeout(Duration::from_secs(1), conn.open_bi()).await;
+        assert!(second.is_err(), "a second bidirectional stream opened");
+        drop(held);
+        client.close().await;
+    }
+
+    /// The door maps no port (security review C-U9-1): its endpoint is
+    /// built with iroh's port mapper off. Read from this file's source, since
+    /// no test can see a UPnP search on loopback.
+    #[test]
+    fn the_door_endpoint_maps_no_port() {
+        let code = include_str!("transport.rs");
+        let start = code
+            .find(concat!("if let Some(request_cap) = door_", "request_cap {"))
+            .expect("the door's branch in build_endpoint");
+        let branch = &code[start..];
+        let branch = &branch[..branch.find("\n        }\n").expect("the branch closes")];
+        assert!(
+            branch.contains(concat!(
+                ".portmapper_config(iroh::endpoint::PortmapperConfig::",
+                "Disabled)"
+            )),
+            "the door's endpoint maps ports:{branch}"
+        );
     }
 
     /// A loopback server under `cap` that accepts and HOLDS every admitted
