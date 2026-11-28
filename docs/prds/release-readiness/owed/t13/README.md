@@ -141,7 +141,7 @@
 
 **[69](./69-no-18-plus-age-assurance.md)** no 18+ age assurance — Owed · deferred-feature · cost.
 
-**[70](./70-the-beta-docs-privacy-text-has-drifted.md)** the beta docs' privacy text has drifted — Owed · defect · medium · cost.
+**[70](./70-the-beta-docs-privacy-text-has-drifted.md)** the beta docs' privacy text has drifted — Fixed · defect · medium · cost. Fixed: 5933bb14 (2026-11-27) — the three drift points are corrected in text. The tester notice (paragraph and TestFlight row) and the PRD's TestFlight row say Apple passes crash reports and feedback on to us, that we use them only to fix bugs and that they are kept in App Store Connect; the notice and the PRD row say the name-or-email notes are deleted within 30 days of the beta's end; `compose.beta.yaml`'s log comment says its mint and bind lines name no root. Deviations: the notice's log row and the PRD's log row already said so at 8ad68be7; the runbook's A6b is a fourth place that said a root fingerprint is logged, beyond the three the item names, and is corrected; the TestFlight table rows are beyond the item's `:39-40`; the PRD's §Disclosure is unchanged. Sweep (`scripts/prose-grep.sh` on 8ad68be7's tree for `root hash`, `root fingerprint`, `per voucher mint`, `per mint`, `mesh's root`, `voucher mint and bind` and `hash per`, over `docs/`, `ee/`, `crates/`, `ios/`, `app/` and `changelog.d/`; 143 distinct lines): updated, `compose.beta.yaml:76` and `docs/beta/operator-runbook.md:187`; left as history, `future/0189` (resolved), byzantion/phase-10's findings, PRD and M10.5b record, and this item's own text; left as true or about another thing, the other lines. No pin: text only.
 
 **[71](./71-counsel-reviews-the-terms-and-privacy-text.md)** counsel reviews the terms and privacy text — Owed · hardening · cost.
 
@@ -213,9 +213,9 @@
 
 <!-- owed/release-readiness/t13/105: unfiled -->
 
-<!-- owed/release-readiness/t13/106: unfiled -->
+**[106](./106-the-beta-runbooks-part-a-names-the-pre-w2-shared-host.md)** The beta runbook's Part A, A10 included, still names the pre-W2 shared host — Owed · defect · medium · cost.
 
-<!-- owed/release-readiness/t13/107: unfiled -->
+**[107](./107-two-beta-steps-of-the-us-move-are-not-shown.md)** two beta steps of the US move are not shown — Owed · deferred-feature · medium · cost.
 
 <!-- owed/release-readiness/t13/108: unfiled -->
 

@@ -469,13 +469,13 @@ Other tracks carry their own inventories in their PRDs.
 |---|---|---|---|---|
 | Beta subscription rows | root-pub hash, `originalTransactionId`, environment Sandbox, status, rebind bookkeeping | Proxenos Root (beta) → beta entitlementd; Apple → the notification route | the `entitlement-beta-data` SQLite volume | 180 days after the paid period ends (the retention sweep; a row still marked active whose newest Apple-signed event is dated before its period end is held until the operator deletes it); the volume is destroyed ≤ 30 days after the beta ends |
 | Beta comp rows | a tester's root hash, `--until` | the operator's on-box `comp` CLI | same volume | 180 days after `--until` (≤ 90 days), or `comp remove` |
-| Tester ↔ root-hash mapping | a name or email beside a hash | tester → operator | the operator's notes, never the repository | Ends with the beta |
+| Tester ↔ root-hash mapping | a name or email beside a hash | tester → operator | the operator's notes, never the repository | Deleted within 30 days of the beta's end (`docs/beta/operator-runbook.md` A10) |
 | Beta box notification and mint logs | a `voucher minted` line per mint that names no root and no caller; each App Store notification's type, subtype and outcome, with no transaction id or row id; a `subscription bound` line per subscribe bind with its outcome only (a re-bind logs a count instead, and a refused one a count or the artifact's two signing times); retention-sweep counts; and startup lines naming the service's own bind address, issuer public key, bundle id and product ids. No root hash and no client IP: per-root identifiers left every line at `info` and above in T8.1 (`future/0189`, resolved). Measured on the beta host on 2026-11-12 for the mint, notification (TEST) and startup lines; the bind lines are from source, since no purchase has run on the beta. The service uses a client IP only for rate limiting; the beta Caddy block keeps no access log | the container log | the beta entitlement host | ≤ ~7 days: a weekly container recreate deletes it (`docs/beta/operator-runbook.md` A6b; operator ruling 2026-10-11). The `compose.beta.yaml` caps, `max-size: 10m` × `max-file: 3`, are production's and never fill at beta traffic |
 | Entitlement host proxy errors | client IP and route of a request that fails at Caddy (e.g. a 502 during the weekly recreate); Caddy logs errors without any `log` directive | Caddy → journald | the beta entitlement host's journal (a dedicated host since W2), `Storage=volatile` (RAM) | ≤ ~8 days (`MaxRetentionSec=7day`, `MaxFileSec=1day`) or the next reboot (operator ruling rr-w2-plan-6, 2026-11-10; it replaces the 2026-10-11 "named, not changed" for the shared host) |
 | Beta relay (agora-beta) | slots in RAM; no events file (`events_jsonl` unset) | seats → the beta relay | RAM | Process lifetime. No events file, by the operator's 2026-11-08 relay-logging decision (DIST-3, `owed/release-readiness/t13/65`); the 2026-10-11 logrotate bound no longer applies |
 | Beta relay journal | at `info`, the relay's own startup, snapshot and sweep lines (they name the relay's own endpoint id and bind addresses), and connection-failure error lines from its network library (iroh-relay). No client IP, no seat's endpoint id, no root hash: access events trace at `debug` and the journal prints only allow-listed fields (`future/0188`, resolved by T8.1), and measured on the beta relay 2026-11-12. An error line's message text is not filtered, so one could carry a client address or id. | agora's tracing → journald | the beta relay host's journal, `Storage=volatile` (RAM) | ≤ ~8 days (`MaxRetentionSec=7day`, `MaxFileSec=1day`) or the next reboot (operator ruling 2026-10-11) |
 | Relay QUIC address discovery (agora on UDP 7842, the beta relay and fsn1, from the redeploy) | a prober's source IP and UDP port as the relay sees them, and the QUIC/TLS connection state; no endpoint id and no certificate (the prober presents none), though the relay could join the UDP port to a seat's relay connection by IP and timing | any prober → the relay, which returns that address to the prober | relay RAM only; not the journal, not `events.jsonl` | the connection's life: a seat keeps one connection per address family open while that relay is in its map; it ends when the seat stops, when the relay restarts, or after 35 s without traffic |
-| TestFlight | tester identities, crash logs, feedback screenshots | device → Apple | Apple | Apple's policy; the app adds no analytics |
+| TestFlight | tester identities, crash logs, feedback screenshots | device → Apple; Apple passes the crash logs and feedback on to us, and we use them only to fix bugs | Apple; the crash logs and feedback passed to us are kept in App Store Connect | Apple's policy; the app adds no analytics |
 | New sandbox fixtures | JWS for the refund and expired lifecycles | App Store Server API → the repository | `ee/crates/proxenos-entitlementd/tests/fixtures/appstore/` | Permanent; sandbox ids only, never a key |
 | Production DB archive | the throwaway rehearsal rows and the house comp row; the stopped container's log (rr-w2-plan-25) and three old compose files (copied at W2's step-7 cleanup; no ruling decided it), kept owner-only on the operator's Mac | box → the operator's archive | the operator's archive | Until RELEASE, then deleted |
 | Re-root identity map and rollback kits | verified old/new seat ids and public keys; old config, certs and snapshots; any existing local secrets stay local | coordinator and operator → each seat's local kit | operator notes and access-restricted per-seat files, never the repository | Keep the kits until W3's close (rollback ends at §10), then delete them with the old app; keep the identity map and notes through W4, then delete them, retaining the redacted ceremony record |
@@ -1743,6 +1743,21 @@ with a per-item line here: what shipped, the deviation, and the pinning test
   with the refusal spliced back), and by the label pins (each old variant
   spliced back fails 2–9 sandbox tests; the old wire text fails the dispatch
   table), on odin.
+
+- **DIST-2 (docs-lane-j, 2026-11-27):** every beta relay runs in a US region
+  and the beta entitlement host runs in the US. W2 (2026-11-10 and 11) built
+  the beta ring on two new hosts in Hetzner's US West location, one for the
+  entitlement service and one for the relay (`docs/beta/operator-runbook.md`,
+  "As run in W2: two dedicated US hosts"), and on 2026-11-27 the operator read
+  in the cloud console that the beta entitlement host and the one beta relay
+  run in a US region (rr-dist2-us-hosts-1). Deviation: two of
+  `owed/release-readiness/t13/64`'s beta bullets, the relays' voucher-issuer
+  pin and the app's default managed-relay set, are not shown (its 2026-11-27
+  note; `owed/release-readiness/t13/107`); that item stays Owed. No pin: a
+  fact about hosts.
+
+- **DIST-7 (docs-lane-j, 2026-11-27):** `owed/release-readiness/t13/70` is
+  Fixed (its header holds the close text and the sweep). No pin: text only.
 
 *Close texts (2026-10-12, release-readiness/T9 — the referenced form: each
 item below is indexed by a record in `results/`, built with `tools/evidence`

@@ -51,3 +51,37 @@ and step 4's gap is accepted. Relays could admit two pinned issuers (`issuer_pub
 `crates/proxenos-agora/src/config.rs:119-129`; tested at `crates/proxenos-agora/src/access.rs:839-850`),
 but that overlap is not used. This matches `future/0325` step 4 (operator ruling, 2026-11-04),
 which removes the old key's file, with no overlap, for a possibly exposed key.
+
+## Dated note (2026-11-27): the beta part, bullet by bullet
+
+This item stays Owed: its production part closes at the `future/0325` redeploy
+(Gate RELEASE).
+
+- **The beta relays run in the US, and none outside it: shown.** W2
+  (2026-11-10 and 11) built the beta relay on a new host in Hetzner's US West
+  location (`docs/beta/operator-runbook.md`, "As run in W2: two dedicated US
+  hosts"). On 2026-11-27 the operator read in the cloud console that the one
+  beta relay runs in a US region (rr-dist2-us-hosts-1), and the orchestrator
+  read that public DNS resolves `usw1-1.relay.beta.proxenos.systems` to that
+  server.
+- **The beta entitlement host moved to the US: shown,** by the same sources;
+  public DNS resolves `entitlement.beta.proxenos.systems` to it.
+- **fsn1 leaves every ring an outside user rides: shown for the beta relays
+  only.** No beta host is built in fsn1 (rr-w2-rehearsal-region-1), and the one
+  beta relay is the US one above. The rest of the bullet follows production's
+  move.
+- **The US relays carry the entitlement host's voucher-issuer pin: NOT
+  SHOWN.** No source for it is cited here.
+- **The app's default managed-relay set names the US relays: NOT SHOWN.** No
+  source for it is cited here. What the tree does show is the beta
+  seat-config template: its managed suffix is
+  `relay.beta.proxenos.systems` (`docs/beta/seat-config.toml:17`) and its
+  coordinator's relay is `https://usw1-1.relay.beta.proxenos.systems` (`:24`).
+  Both steps not shown are `owed/release-readiness/t13/107`.
+- **Issuer-key custody ("Open for the operator"): answered for the beta.**
+  `future/0325`, filed on the operator's ruling of 2026-11-04, requires of each
+  ring's new entitlementd its own `keygen`, an old issuer key file that was
+  never copied, and relays that pin only the new public key. The PRD's custody
+  table says the beta issuer key is generated on the entitlement host, never
+  leaves it and has no backup. The runbook's "As run in W2" note says W2 ran
+  Part A's commands, A3's `keygen` among them, on the new host.

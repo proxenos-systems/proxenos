@@ -184,10 +184,10 @@ That keeps the volume; `-v` is only for decommission (A10).
 
 ### A6b. A time bound on the container log
 
-The container log records each mesh's root fingerprint every time its
-machines fetch their daily voucher (`voucher minted`, at `info`;
-`docs/future/0189`), plus subscribe binds and Apple's notifications. The
-service never logs a client IP address. The size caps (10 MB × 3) are
+The container log gets a line every time a mesh's machines fetch their
+daily voucher (`voucher minted`, at `info`; it names no root,
+`docs/future/0189`, resolved), plus subscribe binds and Apple's
+notifications. The service never logs a client IP address. The size caps (10 MB × 3) are
 far more than a handful of testers write, so size rotation alone keeps
 these lines for the whole beta. Recreating the container deletes its log,
 so a weekly recreate bounds it at about 7 days (the operator's ruling,
@@ -351,6 +351,9 @@ Its firewall admits tcp/22, tcp/443 and the `http_bind` port. Create user
 **Undo:** delete the box.
 
 ### B0b. A second IP on fsn1 (the alternative)
+
+**Not for the beta:** every beta relay runs in a US region, and no beta host
+is built in fsn1 (PRD DIST-2; rr-w2-rehearsal-region-1).
 
 Attach a second public IPv4 to fsn1 and configure it on the interface. Then
 narrow PRODUCTION's binds to the primary address. That is a production edit
