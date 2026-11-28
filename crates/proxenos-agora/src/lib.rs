@@ -471,8 +471,49 @@ mod run_loop {
         let key = proxenos_mesh::load_transport_key(&coord_section.transport_key)?;
         let endpoint_id = key.endpoint_id();
 
+        // The signals first, before anything binds: a SIGHUP or SIGUSR1 sent
+        // once the relay or the coordinator says it is up reaches its arm in
+        // the loop below, not the default disposition, which ends the process.
+        #[cfg(unix)]
+        let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+        #[cfg(unix)]
+        let mut user1 =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined1())?;
+
+        // One token for every task started below. A setup step that fails
+        // after one of them started returns through `?`, and the guard
+        // cancels it on the way out: nothing is left serving after start-up
+        // reported failure.
+        let shutdown = CancellationToken::new();
+        let _cancel_on_return = shutdown.clone().drop_guard();
+        // Two counts, one per endpoint (rr-door-cap-split-1): a source's
+        // coordinator connections never spend its allowance at the door.
+        let caps = crate::config::BoxCaps::from_config(&config);
+        tracing::info!(
+            coordinator_per_source_live_conns = caps.coordinator.share(),
+            door_per_source_live_conns = caps.door.share(),
+            "per-source caps (0 = off)"
+        );
+
+        // The snapshot door (ADR 0028's door amendment): only when its table
+        // is present. Its own key, its own fixed address, no relay and no
+        // discovery; its own per-source count, apart from the coordinator's.
+        // Started BEFORE the relay and the coordinator serve, so a door
+        // misconfiguration (its key, its address) refuses start-up while
+        // nothing serves yet.
+        let door = crate::door::start(
+            ent.door.as_ref(),
+            endpoint_id,
+            registry.clone(),
+            issuers.clone(),
+            events.clone(),
+            caps.door.clone(),
+            shutdown.child_token(),
+        )
+        .await?;
+        let mut door_counts = (0u64, 0u64, 0u64);
+
         // The relay half — the hosted entitlement gate (voucher + membership).
-        let door_issuers = issuers.clone();
         let gate = Arc::new(MeshAccessControl::with_entitlement(
             events.clone(),
             registry.clone(),
@@ -494,16 +535,7 @@ mod run_loop {
 
         // The coordinator half — admission over the registry view (any slot ∪
         // warming), served via the slot-resolving router.
-        let shutdown = CancellationToken::new();
         let view: Arc<dyn MembershipView> = registry.clone();
-        // Two counts, one per endpoint (rr-door-cap-split-1): a source's
-        // coordinator connections never spend its allowance at the door.
-        let caps = crate::config::BoxCaps::from_config(&config);
-        tracing::info!(
-            coordinator_per_source_live_conns = caps.coordinator.share(),
-            door_per_source_live_conns = caps.door.share(),
-            "per-source caps (0 = off)"
-        );
         let transport = Arc::new(
             proxenos_mesh::endpoint::bind_endpoint_view(
                 &key,
@@ -527,32 +559,12 @@ mod run_loop {
             shutdown.child_token(),
         ));
 
-        // The snapshot door (ADR 0028's door amendment): only when its table
-        // is present. Its own key, its own fixed address, no relay and no
-        // discovery; its own per-source count, apart from the coordinator's.
-        let door = crate::door::start(
-            ent.door.as_ref(),
-            endpoint_id,
-            registry.clone(),
-            door_issuers,
-            events.clone(),
-            caps.door.clone(),
-            shutdown.child_token(),
-        )
-        .await?;
-        let mut door_counts = (0u64, 0u64, 0u64);
-
         // Sweep drivers: the registry wake (every install → sweep-on-fill +
         // per-slot revocation) and the periodic tick (sweep + prune).
         let wake = registry.wake_handle();
         let sweep_interval = Duration::from_secs(config.sweep_secs.max(1));
         let mut tick = tokio::time::interval(sweep_interval);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        #[cfg(unix)]
-        let mut hangup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
-        #[cfg(unix)]
-        let mut user1 =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined1())?;
         // After the last setup step that can fail, as in `run`.
         crate::cert::spawn(relay_section, server.https_addr(), shutdown.child_token());
 
@@ -848,6 +860,43 @@ mod run_loop {
                 1,
                 "run_hosted builds its counts once"
             );
+        }
+
+        /// `run_hosted`'s start-up order (#867's first review round): its
+        /// signals are registered and the door is started before the relay
+        /// spawns and before the coordinator binds, and the token every task
+        /// is started under is cancelled on any early return. Scraped, as
+        /// above: no test rig runs the hosted loop.
+        #[test]
+        fn run_hosted_starts_its_signals_and_the_door_before_anything_serves() {
+            let code: String = include_str!("lib.rs")
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let start = code
+                .find(concat!("async fn run_", "hosted("))
+                .expect("run_hosted");
+            let f = &code[start..];
+            let f = &f[..f.find("\n    }\n").expect("run_hosted closes")];
+            let at = |needle: &str| f.find(needle).unwrap_or_else(|| panic!("no `{needle}`"));
+            let relay = at(concat!("crate::relay::", "spawn("));
+            let coordinator = at(concat!("bind_endpoint", "_view("));
+            let first_bind = relay.min(coordinator);
+            for (what, needle) in [
+                ("the SIGHUP listener", concat!("SignalKind::", "hangup()")),
+                (
+                    "the SIGUSR1 listener",
+                    concat!("SignalKind::", "user_defined1()"),
+                ),
+                ("the door's start", concat!("crate::door::", "start(")),
+                ("the cancel-on-return guard", concat!(".drop", "_guard()")),
+            ] {
+                assert!(
+                    at(needle) < first_bind,
+                    "{what} comes after something serves"
+                );
+            }
         }
 
         /// Both run loops start the certificate check (owed
