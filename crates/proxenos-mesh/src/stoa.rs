@@ -51,6 +51,9 @@ use crate::{CLOSE_SHUTDOWN, MeshCallError, STOA_ALPN};
 /// the redial-machinery bound reused; a wedged peer must not park a dispatch
 /// arm forever.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+// A dial under this bound must not outlast the accept side's handshake deadline.
+const _: () =
+    assert!(CALL_TIMEOUT.as_nanos() <= proxenos_ipc::INBOUND_HANDSHAKE_DEADLINE.as_nanos());
 
 /// One stoa request: the presented capability envelope + the operation it
 /// authorizes. Tags append-only from birth.

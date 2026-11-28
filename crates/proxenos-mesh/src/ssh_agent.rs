@@ -171,6 +171,9 @@ pub const AGENT_MAX_INNER_MESSAGE_LEN: usize = 262_144;
 /// and expiry ends THAT STREAM ONLY — a broken stream is not authority to
 /// close a connection.
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(30);
+// A dial under this bound must not outlast the accept side's handshake deadline.
+const _: () =
+    assert!(FIRST_FRAME_TIMEOUT.as_nanos() <= proxenos_ipc::INBOUND_HANDSHAKE_DEADLINE.as_nanos());
 
 /// The server's [`AgentProgress`] cadence, from a stream's ACCEPTANCE until
 /// it ends — idle streams included.
