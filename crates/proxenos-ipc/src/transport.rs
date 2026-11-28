@@ -477,7 +477,8 @@ const MAX_INFLIGHT_HANDSHAKES: usize = 64;
 /// and coordinator alike), and an accept-side window opens no earlier than the
 /// dial it answers, so an honest proxenos dial that is still trying when the
 /// deadline fires has nothing left to wait for. proxenos-mesh asserts at
-/// compile time that its dial bound is not above this.
+/// compile time that its dial bound, and each per-call dial bound (stoa, ssh,
+/// ssh-agent, inference), is not above this.
 ///
 /// It bounds how long ONE handshake holds a slot, not how many new handshakes a
 /// peer opens: a per-source cap or a rate limit is what bounds that.
@@ -1991,7 +1992,10 @@ mod tests {
     /// first datagram and drops the rest. The deadline is shortened through the
     /// test-only field; the one time bound asserted is the honest dial's
     /// patience, well under the QUIC idle timeout, so without the deadline the
-    /// honest dial is what fails, not a slot freeing itself.
+    /// honest dial is what fails, not a slot freeing itself. The abandoned
+    /// connection's release on expiry is read from the library's source at the
+    /// pinned version and is NOT pinned by this test, so a library bump must
+    /// re-read it.
     #[tokio::test]
     async fn a_handshake_that_never_completes_frees_its_slot_by_the_deadline() {
         const PATIENCE: Duration = Duration::from_secs(10);
@@ -2032,9 +2036,7 @@ mod tests {
                 let (n, _) = forwarder.recv_from(&mut buf).await.unwrap();
                 forwarder.send_to(&buf[..n], a_v4).await.unwrap();
                 let _ = passed.send(());
-                loop {
-                    let _ = forwarder.recv_from(&mut buf).await;
-                }
+                while forwarder.recv_from(&mut buf).await.is_ok() {}
             });
             let stalled = raw_stranger_endpoint(random_secret()).await;
             let target = EndpointAddr::new(a_key).with_ip_addr(forwarder_addr);

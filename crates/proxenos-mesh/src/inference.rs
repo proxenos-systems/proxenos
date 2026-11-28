@@ -92,6 +92,9 @@ use crate::{CLOSE_SHUTDOWN, INFERENCE_ALPN};
 /// Bound on the dial and on the wait for the FIRST response frame (the stoa
 /// `CALL_TIMEOUT` parity) — a wedged peer must not park a dispatch arm.
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(30);
+// A dial under this bound must not outlast the accept side's handshake deadline.
+const _: () =
+    assert!(FIRST_FRAME_TIMEOUT.as_nanos() <= proxenos_ipc::INBOUND_HANDSHAKE_DEADLINE.as_nanos());
 
 /// The pre-header per-frame gap timeout, reset by ANY frame (`InfProgress`
 /// included — the heartbeat's whole point). Generous against the ~10 s
