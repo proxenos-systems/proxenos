@@ -213,7 +213,7 @@
 
 <!-- owed/release-readiness/t13/105: unfiled -->
 
-<!-- owed/release-readiness/t13/106: unfiled -->
+**[106](./106-the-beta-runbooks-part-a-names-the-pre-w2-shared-host.md)** The beta runbook's Part A, A10 included, still names the pre-W2 shared host — Owed · defect · medium · cost.
 
 <!-- owed/release-readiness/t13/107: unfiled -->
 
